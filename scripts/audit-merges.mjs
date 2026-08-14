@@ -516,12 +516,46 @@ export function classifyReviewEvidence(review, headSha) {
   const present = Boolean(review?.present) || exact;
   const independent = Boolean(review?.independent);
   const formalApproval = Boolean(review?.formalApproval);
+  const measured = review?.measured === true;
+  const providerApprovalAtHead = measured
+    ? Boolean(review?.providerApprovalAtHead)
+    : null;
+  const ownerAttestationAtHead = measured
+    ? Boolean(review?.ownerAttestationAtHead) ||
+      review?.source === "owner-review-attestation"
+    : null;
+  const avoidableOwnerAttestation = measured
+    ? ownerAttestationAtHead && providerApprovalAtHead
+    : null;
+  let providerApprovalPrecededAttestation = null;
+  if (avoidableOwnerAttestation) {
+    const providerAt = parseTime(review?.providerApprovalSubmittedAt);
+    const attestationAt = parseTime(review?.ownerAttestationCreatedAt);
+    if (providerAt !== null && attestationAt !== null) {
+      providerApprovalPrecededAttestation = providerAt < attestationAt;
+    }
+  }
+  const reviewPath = measured
+    ? providerApprovalAtHead
+      ? "trusted-provider-review"
+      : review?.providerEvidenceCommentAtHead
+        ? "provider-evidence-comment"
+        : ownerAttestationAtHead
+          ? "owner-attestation"
+          : review?.reviewEvidenceStatusAtHead
+            ? "status-only"
+            : "none"
+    : "unknown";
   return {
     present,
     exactHead: exact && present,
     independent: independent && exact && present,
     formalApproval,
     source: review?.source ?? null,
+    reviewPath,
+    providerApprovalAtHead,
+    avoidableOwnerAttestation,
+    providerApprovalPrecededAttestation,
   };
 }
 
@@ -741,6 +775,36 @@ function summarize(audits, duplicates, bursts) {
     exactHeadReview: audits.filter((a) => a.review.exactHead).length,
     independentReview: audits.filter((a) => a.review.independent).length,
     formalApprovals: audits.filter((a) => a.review.formalApproval).length,
+    reviewPath: countBy(audits, (a) => a.review.reviewPath),
+    reviewMetricsMeasured: audits.filter(
+      (a) => a.review.reviewPath !== "unknown"
+    ).length,
+    reviewMetricsNotMeasured: audits.filter(
+      (a) => a.review.reviewPath === "unknown"
+    ).length,
+    providerApprovalAtHead: audits.filter(
+      (a) => a.review.providerApprovalAtHead === true
+    ).length,
+    avoidableOwnerAttestation: audits.filter(
+      (a) => a.review.avoidableOwnerAttestation === true
+    ).length,
+    ownerAttestationTotal: audits.filter(
+      (a) => a.review.reviewPath === "owner-attestation" ||
+        a.review.avoidableOwnerAttestation === true
+    ).length,
+    providerApprovalPrecededAttestation: {
+      earlier: audits.filter(
+        (a) => a.review.providerApprovalPrecededAttestation === true
+      ).length,
+      later: audits.filter(
+        (a) => a.review.providerApprovalPrecededAttestation === false
+      ).length,
+      unknown: audits.filter(
+        (a) =>
+          a.review.avoidableOwnerAttestation === true &&
+          a.review.providerApprovalPrecededAttestation === null
+      ).length,
+    },
     branchLag: countBy(audits, (a) => a.branchLag.bucket),
     burstPairs: bursts.length,
     burstPrCount: new Set(bursts.flatMap((b) => b.prs)).size,
@@ -869,6 +933,24 @@ export function renderMarkdownReport(result, { repo = "The-AIE/conference-os" } 
     `| In-flight check at merge | ${summary.inFlightAtMerge}/${summary.total} |`,
     `| In-flight later failed | ${summary.laterFailed}/${summary.total} |`,
     `| Exact-head review evidence | ${summary.exactHeadReview}/${summary.total} |`,
+    `| Review path | ${
+      summary.reviewMetricsMeasured === 0
+        ? "not measured"
+        : `${tallyLine(summary.reviewPath)}${
+            summary.reviewMetricsNotMeasured > 0
+              ? ` (${summary.reviewMetricsNotMeasured} not measured)`
+              : ""
+          }`
+    } |`,
+    `| Avoidable owner attestations | ${
+      summary.reviewMetricsMeasured === 0
+        ? "not measured"
+        : `${summary.avoidableOwnerAttestation}/${summary.ownerAttestationTotal} (provider approval preceded: ${summary.providerApprovalPrecededAttestation.earlier}, later: ${summary.providerApprovalPrecededAttestation.later}, unknown: ${summary.providerApprovalPrecededAttestation.unknown}${
+            summary.reviewMetricsNotMeasured > 0
+              ? `; ${summary.reviewMetricsNotMeasured} not measured`
+              : ""
+          })`
+    } |`,
     `| Independent exact-head review | ${summary.independentReview}/${summary.total} |`,
     `| Formal GitHub approvals | ${summary.formalApprovals}/${summary.total} |`,
     `| Burst merges (≤60s pairs) | ${summary.burstPairs} pairs / ${summary.burstPrCount} PRs |`,
@@ -1019,6 +1101,9 @@ function reviewFromComments(comments, headSha) {
   let exactHead = false;
   let independent = false;
   let source = null;
+  let ownerAttestationAtHead = false;
+  let providerEvidenceCommentAtHead = false;
+  let ownerAttestationCreatedAt = null;
 
   for (const c of comments ?? []) {
     const body = c.body ?? "";
@@ -1047,13 +1132,46 @@ function reviewFromComments(comments, headSha) {
       present = true;
       exactHead = true;
       source = owner ? "owner-review-attestation" : "review-evidence";
+      if (owner) {
+        ownerAttestationAtHead = true;
+        ownerAttestationCreatedAt ??= c.createdAt ?? c.created_at ?? null;
+      } else {
+        providerEvidenceCommentAtHead = true;
+      }
       if (/CODEX REVIEW RESULT/i.test(body) || /independent/i.test(body)) {
         independent = true;
       }
     }
   }
 
-  return { present, exactHead, independent, formalApproval: false, headSha: head, source };
+  return {
+    present,
+    exactHead,
+    independent,
+    formalApproval: false,
+    headSha: head,
+    source,
+    ownerAttestationAtHead,
+    providerEvidenceCommentAtHead,
+    ownerAttestationCreatedAt,
+  };
+}
+
+async function loadTrustedReviewActors() {
+  const trustPath = new URL("../.github/review-evidence-trust.json", import.meta.url);
+  const trust = JSON.parse(await readFile(trustPath, "utf8"));
+  return new Set(
+    (trust.trustedReviewProviders ?? [])
+      .map((provider) => provider.actor)
+      .filter((actor) => typeof actor === "string")
+  );
+}
+
+async function fetchPullRequestReviews(repo, number) {
+  return ghJson([
+    "api",
+    `repos/${repo}/pulls/${number}/reviews?per_page=100`,
+  ]);
 }
 
 async function fetchBranchLag(repo, headOid, mergeOid) {
@@ -1152,6 +1270,9 @@ async function fetchLiveRecords(repo, limit, { skipEnrichment = false } = {}) {
     .slice(0, limit);
 
   const records = [];
+  const trustedReviewActors = skipEnrichment
+    ? null
+    : await loadTrustedReviewActors();
   for (const pr of sorted) {
     const headRefOid = pr.headRefOid;
     const mergeCommitOid = pr.mergeCommit?.oid ?? null;
@@ -1163,10 +1284,28 @@ async function fetchLiveRecords(repo, limit, { skipEnrichment = false } = {}) {
     let onRelease = null;
     let baseBehindCount = null;
 
+    let providerApprovalAtHead = null;
+    let providerApprovalSubmittedAt = null;
+    let reviewDataMeasured = false;
     if (!skipEnrichment) {
       mainIntegrationChecks = await fetchCommitChecks(repo, mergeCommitOid);
       onRelease = await isAncestorOfRelease(repo, mergeCommitOid);
       baseBehindCount = await fetchBranchLag(repo, headRefOid, mergeCommitOid);
+      const providerReviews = await fetchPullRequestReviews(repo, pr.number);
+      const head = (headRefOid ?? "").toLowerCase();
+      const providerApproval = /^[0-9a-f]{40}$/.test(head)
+        ? providerReviews.find(
+            (r) =>
+              trustedReviewActors.has(r.user?.login) &&
+              upper(r.state) === "APPROVED" &&
+              typeof r.commit_id === "string" &&
+              r.commit_id.toLowerCase() === head
+          )
+        : undefined;
+      providerApprovalAtHead = Boolean(providerApproval);
+      providerApprovalSubmittedAt =
+        providerApproval?.submitted_at ?? providerApproval?.submittedAt ?? null;
+      reviewDataMeasured = true;
     }
 
     const review = reviewFromComments(pr.comments, headRefOid);
@@ -1184,6 +1323,10 @@ async function fetchLiveRecords(repo, limit, { skipEnrichment = false } = {}) {
       review.exactHead = true;
       review.source = review.source ?? "review-evidence-status";
     }
+    review.measured = reviewDataMeasured;
+    review.providerApprovalAtHead = providerApprovalAtHead;
+    review.providerApprovalSubmittedAt = providerApprovalSubmittedAt;
+    review.reviewEvidenceStatusAtHead = Boolean(reStatus);
 
     records.push({
       number: pr.number,
