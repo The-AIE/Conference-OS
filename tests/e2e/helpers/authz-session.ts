@@ -21,11 +21,11 @@
  * 1. **Anonymous** — empty browser context (no cookies). Always runnable.
  * 2. **Signed-in roles** — when real Clerk keys are present (same
  *    `isClerkConfigured` rules as `src/lib/auth.ts`), use `@clerk/backend`
- *    (already a runtime dependency; **no new packages**) to:
+ *    (already a runtime dependency) to:
  *      - create ephemeral users with the needed `publicMetadata.role`
  *      - establish a browser session via **Agent Tasks**
- *        (`clerk.agentTasks.create` → `page.goto(task.url)`), which is
- *        Clerk's documented Playwright path without `@clerk/testing`
+ *        (`clerk.agentTasks.create` → `page.goto(task.url)`) with Clerk's
+ *        Playwright testing token installed before navigation
  * 3. **Event-scoped roles** — seed `EventMember` rows with Prisma against
  *    the same `DATABASE_URL` the app uses (same fixture style as
  *    `ticketing-lists.spec.ts`).
@@ -45,6 +45,7 @@
  */
 
 import { createClerkClient, type User } from '@clerk/backend';
+import { setupClerkTestingToken } from '@clerk/testing/playwright';
 import type { BrowserContext, Page } from '@playwright/test';
 import {
   assertAuthzClerkReadyOrThrow,
@@ -60,6 +61,11 @@ export function isClerkConfiguredForE2e(): boolean {
 
 export function clerkSkipReason(): string {
   return clerkAuthzMissingReason();
+}
+
+export async function setupAuthzClerkTestingToken(page: Page): Promise<void> {
+  if (!isClerkConfiguredForE2e()) return;
+  await setupClerkTestingToken({ page });
 }
 
 /**
@@ -186,7 +192,23 @@ export async function signInWithClerkUser(
     sessionMaxDurationInSeconds: 30 * 60,
   });
 
-  await page.goto(task.url, { waitUntil: 'domcontentloaded' });
+  try {
+    await page.goto(task.url, { waitUntil: 'domcontentloaded' });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /ERR_TOO_MANY_REDIRECTS|too many redirects/i.test(error.message)
+    ) {
+      throw new Error(
+        `Clerk handshake redirect loop while signing in as ${userId}. ` +
+          'This looks like a Clerk dev-instance handshake loop; likely cause: ' +
+          'the SameSite=None handshake cookie is not being stored because the ' +
+          'test origin is not HTTPS.',
+        { cause: error }
+      );
+    }
+    throw error;
+  }
   // Agent task URL hands off to our app; wait until we leave Clerk hosts.
   await page.waitForURL(
     (url) => {
@@ -227,10 +249,27 @@ export async function classifyRouteOutcome(
   page: Page,
   path: string
 ): Promise<RouteOutcome> {
-  const response = await page.goto(path, {
-    waitUntil: 'domcontentloaded',
-    timeout: 30_000,
-  });
+  let response: Awaited<ReturnType<Page['goto']>>;
+  try {
+    response = await page.goto(path, {
+      waitUntil: 'domcontentloaded',
+      timeout: 30_000,
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /ERR_TOO_MANY_REDIRECTS|too many redirects/i.test(error.message)
+    ) {
+      throw new Error(
+        `Clerk handshake redirect loop while navigating to ${path}. ` +
+          'This looks like a Clerk dev-instance handshake loop; likely cause: ' +
+          'the SameSite=None handshake cookie is not being stored because the ' +
+          'test origin is not HTTPS.',
+        { cause: error }
+      );
+    }
+    throw error;
+  }
 
   // Soft wait for client redirects (REVIEWER shell → /reviewer).
   await page

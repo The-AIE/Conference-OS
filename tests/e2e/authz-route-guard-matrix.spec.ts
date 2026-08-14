@@ -32,6 +32,7 @@ import {
   enforceAuthzClerkOrSkip,
   isClerkConfiguredForE2e,
   signInWithClerkUser,
+  setupAuthzClerkTestingToken,
   type AuthzPersona,
   type CreatedClerkUser,
   type RouteOutcome,
@@ -284,6 +285,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     );
 
     await clearBrowserSession(context);
+    await setupAuthzClerkTestingToken(page);
 
     // Prefer fixture slug; fall back to seeded public event when DB fixtures
     // were skipped so anonymous public + fail-closed still exercise in CI.
@@ -337,6 +339,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       }
 
       await clearBrowserSession(context);
+      await setupAuthzClerkTestingToken(page);
       await signInWithClerkUser(page, users[persona]!.userId, '/');
 
       const routes = routesForSlug(fixture!.slug);
@@ -387,6 +390,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     }
 
     const foreign = routesForSlug(otherEvent!.slug);
+    await setupAuthzClerkTestingToken(page);
     // Membership is only on event A. Privileged routes on B must never `allow`
     // for event-scoped personas (unauthorized / redirect_reviewer / fail_closed).
     const denialPersonas: Array<{
@@ -475,6 +479,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
     // ── Global admin: every organizer event-nav link must not dead-end ──
     await clearBrowserSession(context);
+    await setupAuthzClerkTestingToken(page);
     await signInWithClerkUser(
       page,
       users.global_admin!.userId,
