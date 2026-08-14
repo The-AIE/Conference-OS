@@ -346,6 +346,99 @@ function fixtureBurstPair() {
 // Unit tests
 // ---------------------------------------------------------------------------
 
+test("classifies every measured review path and avoidable attestation timing", () => {
+  const head = HEAD_CLEAN;
+  const base = {
+    measured: true,
+    present: true,
+    exactHead: true,
+    headSha: head,
+  };
+  assert.equal(
+    classifyReviewEvidence(
+      {
+        ...base,
+        providerApprovalAtHead: true,
+        providerApprovalSubmittedAt: "2026-07-27T00:01:00Z",
+        ownerAttestationAtHead: true,
+        ownerAttestationCreatedAt: "2026-07-27T00:02:00Z",
+      },
+      head
+    ).reviewPath,
+    "trusted-provider-review"
+  );
+  assert.equal(
+    classifyReviewEvidence(
+      { ...base, providerEvidenceCommentAtHead: true },
+      head
+    ).reviewPath,
+    "provider-evidence-comment"
+  );
+  assert.equal(
+    classifyReviewEvidence({ ...base, ownerAttestationAtHead: true }, head)
+      .reviewPath,
+    "owner-attestation"
+  );
+  assert.equal(
+    classifyReviewEvidence({ ...base, reviewEvidenceStatusAtHead: true }, head)
+      .reviewPath,
+    "status-only"
+  );
+  assert.equal(
+    classifyReviewEvidence({ measured: true }, head).reviewPath,
+    "none"
+  );
+
+  const avoidable = classifyReviewEvidence(
+    {
+      ...base,
+      providerApprovalAtHead: true,
+      providerApprovalSubmittedAt: "2026-07-27T00:02:00Z",
+      ownerAttestationAtHead: true,
+      ownerAttestationCreatedAt: "2026-07-27T00:01:00Z",
+    },
+    head
+  );
+  assert.equal(avoidable.avoidableOwnerAttestation, true);
+  assert.equal(avoidable.providerApprovalPrecededAttestation, false);
+  assert.equal(
+    classifyReviewEvidence(
+      {
+        ...base,
+        providerApprovalAtHead: true,
+        ownerAttestationAtHead: true,
+      },
+      head
+    ).providerApprovalPrecededAttestation,
+    null
+  );
+});
+
+test("review-path metrics remain not measured without enrichment data", () => {
+  const audit = auditOneMerge({
+    number: 1334,
+    mergedAt: "2026-07-27T03:00:00Z",
+    headRefOid: HEAD_CLEAN,
+    review: { present: false },
+  });
+  assert.equal(audit.review.reviewPath, "unknown");
+  assert.equal(audit.review.providerApprovalAtHead, null);
+  assert.equal(audit.review.avoidableOwnerAttestation, null);
+
+  const result = auditCohort([
+    {
+      number: 1334,
+      mergedAt: "2026-07-27T03:00:00Z",
+      headRefOid: HEAD_CLEAN,
+      review: { present: false },
+    },
+  ]);
+  assert.equal(result.summary.reviewMetricsMeasured, 0);
+  const md = renderMarkdownReport(result);
+  assert.match(md, /\| Review path \| not measured \|/);
+  assert.match(md, /\| Avoidable owner attestations \| not measured \|/);
+});
+
 test("parseArguments accepts --limit and rejects bad values", () => {
   assert.equal(parseArguments(["--limit", "10"]).limit, 10);
   assert.equal(parseArguments(["-n", "3"]).limit, 3);

@@ -115,6 +115,13 @@ weakening. When a change is technically sound but you are unsure whether it
 also carries a style commitment, flag it for the owner rather than
 self-approving.
 
+Owner attestation is a carve-out, not the default satisfier for routine technical
+PRs: before attesting, the merge captain checks for a trusted-provider review on
+the exact head and waits for or requests that verdict rather than attesting
+around it. A stale `CHANGES_REQUESTED` result from a superseded head requires a
+re-review at the new head; independence, exact-head, three-role, and owner-gate
+requirements remain unchanged.
+
 ## Autonomous development contract
 
 This repo is developed by humans and by coding agents, and it is deliberately
