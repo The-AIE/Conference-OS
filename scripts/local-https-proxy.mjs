@@ -2,6 +2,9 @@
  * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
+ *
+ * This proxy handles HTTP requests only; WebSocket upgrade events are not
+ * forwarded because the authz matrix does not require them.
  */
 
 import http from 'node:http';
@@ -27,16 +30,17 @@ function parseArgs(argv) {
     if (!value || value.startsWith('--')) {
       throw new Error(`Missing value for --${key}`);
     }
+    if (!(key in options)) {
+      throw new Error(`Unknown argument: --${key}`);
+    }
     if (key.endsWith('Port')) {
       const port = Number(value);
       if (!Number.isInteger(port) || port < 1 || port > 65535) {
         throw new Error(`Invalid port for --${key}: ${value}`);
       }
       options[key] = port;
-    } else if (key in options) {
-      options[key] = value;
     } else {
-      throw new Error(`Unknown argument: --${key}`);
+      options[key] = value;
     }
     index += 1;
   }
@@ -60,7 +64,17 @@ const server = https.createServer(
         port: options.targetPort,
         path: request.url,
         method: request.method,
-        headers: { ...request.headers },
+        headers: {
+          ...request.headers,
+          'x-forwarded-for': [
+            request.headers['x-forwarded-for'],
+            request.socket.remoteAddress,
+          ]
+            .filter(Boolean)
+            .join(', '),
+          'x-forwarded-host': request.headers.host,
+          'x-forwarded-proto': 'https',
+        },
       },
       (upstreamResponse) => {
         response.writeHead(
