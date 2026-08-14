@@ -12,6 +12,7 @@
  * themselves so non-admins never reach cookie writes.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { requireAdmin } from "@/lib/auth";
@@ -22,6 +23,8 @@ import {
   QA_MODE_COOKIE_MAX_AGE_SEC,
   QA_MODE_COOKIE_VALUE,
 } from "@/lib/qa/qa-mode";
+
+const log = createLogger("admin-qa-mode-actions");
 
 const ADMIN_QA_MODE_PATH = "/organizer/admin/qa-mode";
 
@@ -53,7 +56,7 @@ export async function activateQaMode(): Promise<ActivateQaModeResult> {
       },
     });
   } catch (error) {
-    console.error("QA mode activation audit write failed; activating anyway.", error);
+    log.error("QA mode activation audit write failed; activating anyway.", error);
   }
 
   const secure = await resolveSecure();
@@ -89,7 +92,7 @@ export async function deactivateQaMode(): Promise<{ ok: true }> {
       },
     });
   } catch (error) {
-    console.error("QA mode deactivation audit write failed; deactivating anyway.", error);
+    log.error("QA mode deactivation audit write failed; deactivating anyway.", error);
   }
 
   const secure = await resolveSecure();

@@ -16,6 +16,7 @@
  * optional Twilio SMS (+ smsConsent for attendees).
  */
 
+import { createLogger } from "@/lib/logger";
 import { inngest } from '@/inngest/client';
 import {
   listEventsForMorningBrief,
@@ -29,6 +30,8 @@ import {
   shouldSendMorningBriefNow,
   type MorningBriefRecipientData,
 } from '@/lib/morning-brief';
+
+const log = createLogger("inngest-morning-brief");
 
 /** Recipients per Inngest send batch (stay under payload limits). */
 const RECIPIENT_CHUNK = 50;
@@ -123,15 +126,12 @@ export const morningBriefCron = inngest.createFunction(
       }
     }
 
-    console.info(
-      '[morning-brief] cron fan-out',
-      JSON.stringify({
-        at: nowIso,
-        eventsConsidered: events.length,
-        eventsDue: dueEvents.length,
-        recipientsQueued,
-      })
-    );
+    log.info('[morning-brief] cron fan-out', { arg0: JSON.stringify({
+              at: nowIso,
+              eventsConsidered: events.length,
+              eventsDue: dueEvents.length,
+              recipientsQueued,
+            }) });
 
     return {
       at: nowIso,

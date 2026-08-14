@@ -14,6 +14,7 @@
  * cookie-write or audit-log code below (server-side, fail-closed).
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { requireAdmin } from "@/lib/auth";
@@ -32,6 +33,8 @@ import {
   TEST_MODE_SESSION_COOKIE,
   TEST_MODE_SESSION_TTL_MS,
 } from "@/lib/test-mode-server";
+
+const log = createLogger("admin-test-mode-actions");
 
 const ADMIN_TEST_MODE_PATH = "/organizer/admin/test-mode";
 
@@ -95,7 +98,7 @@ export async function activateTestMode(
       },
     });
   } catch (error) {
-    console.error("Test Mode enter audit write failed; not activating.", error);
+    log.error("Test Mode enter audit write failed; not activating.", error);
     return {
       ok: false,
       error: "Could not record the required audit entry. Test Mode was not activated.",
@@ -170,7 +173,7 @@ export async function deactivateTestMode(): Promise<{ ok: true }> {
       },
     });
   } catch (error) {
-    console.error("Test Mode exit audit write failed; deactivating anyway.", error);
+    log.error("Test Mode exit audit write failed; deactivating anyway.", error);
   }
 
   const secure = await resolveSecure();

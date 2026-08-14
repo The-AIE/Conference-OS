@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
@@ -12,6 +13,8 @@ import {
   parseVendorInput,
   type VendorFormInput,
 } from '@/lib/vendors-core';
+
+const log = createLogger("slug-vendors-actions");
 
 interface ActionResult {
   success: boolean;
@@ -65,7 +68,7 @@ export async function createVendorAction(
     refresh(slug);
     return { success: true, id: vendor.id };
   } catch (error) {
-    console.error('createVendorAction failed:', error);
+    log.error('createVendorAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create vendor',
@@ -112,7 +115,7 @@ export async function updateVendorAction(
     refresh(slug);
     return { success: true, id: vendorId };
   } catch (error) {
-    console.error('updateVendorAction failed:', error);
+    log.error('updateVendorAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update vendor',
@@ -139,7 +142,7 @@ export async function deleteVendorAction(
     refresh(slug);
     return { success: true };
   } catch (error) {
-    console.error('deleteVendorAction failed:', error);
+    log.error('deleteVendorAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete vendor',

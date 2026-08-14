@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
 import { assertNotBot } from '@/lib/bot-protection';
@@ -33,6 +34,8 @@ import { revalidatePath } from 'next/cache';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
+
+const log = createLogger("eventslug-cfp-actions");
 
 const RETRYABLE_CONFIRMATION_STATUSES: CommStatus[] = ['PENDING', 'FAILED'];
 
@@ -209,7 +212,7 @@ export async function submitCfpProposal(
             subjectId: submission.id,
           });
         } catch (error) {
-          console.error('Failed to record CFP recording/photo release:', error);
+          log.error('Failed to record CFP recording/photo release:', error);
         }
       } catch (error) {
         if (!hasPrismaCode(error, 'P2002')) throw error;
@@ -283,13 +286,13 @@ export async function submitCfpProposal(
           ) {
             confirmationStatus = comm.status;
           } else {
-            console.error('CFP confirmation delivery key collision');
+            log.error('CFP confirmation delivery key collision');
           }
         } catch (lookupError) {
-          console.error('Failed to inspect CFP confirmation delivery:', lookupError);
+          log.error('Failed to inspect CFP confirmation delivery:', lookupError);
         }
       } else {
-        console.error('Failed to create CFP confirmation delivery log:', error);
+        log.error('Failed to create CFP confirmation delivery log:', error);
       }
     }
 
@@ -306,7 +309,7 @@ export async function submitCfpProposal(
           idempotencyKey: `cfp-confirmation-${submission.id}`,
         });
       } catch (error) {
-        console.error('Unexpected CFP confirmation delivery failure:', error);
+        log.error('Unexpected CFP confirmation delivery failure:', error);
         delivery = {
           success: false,
           error: 'Email delivery failed',
@@ -332,7 +335,7 @@ export async function submitCfpProposal(
               },
         });
       } catch (error) {
-        console.error('Failed to update CFP confirmation delivery log:', error);
+        log.error('Failed to update CFP confirmation delivery log:', error);
       }
     }
 
@@ -345,7 +348,7 @@ export async function submitCfpProposal(
         talkFormat: submission.talkFormat,
       });
     } catch (error) {
-      console.error('Failed to send CFP Slack notification:', error);
+      log.error('Failed to send CFP Slack notification:', error);
     }
 
     try {
@@ -357,7 +360,7 @@ export async function submitCfpProposal(
         talkFormat: submission.talkFormat,
       });
     } catch (error) {
-      console.error('Failed to send CFP Discord notification:', error);
+      log.error('Failed to send CFP Discord notification:', error);
     }
 
     // Best-effort karma for a brand-new CFP create (never blocks submit).
@@ -408,7 +411,7 @@ export async function submitCfpProposal(
   } catch (error) {
     // Let Demo Mode rejection propagate — callers need the 403, not a generic error.
     if (error instanceof DemoModeMutationError) throw error;
-    console.error('Error submitting CFP proposal:', error);
+    log.error('Error submitting CFP proposal:', error);
     return {
       success: false,
       error: 'An error occurred while submitting your proposal. Please try again.',
@@ -545,7 +548,7 @@ export async function updateCfpSubmissionStatus(
 
     return { success: true, data: submission };
   } catch (error) {
-    console.error('Error updating CFP submission status:', error);
+    log.error('Error updating CFP submission status:', error);
     return { success: false, error: 'Failed to update submission status' };
   }
 }
@@ -601,7 +604,7 @@ export async function bulkUpdateCfpSubmissionStatus(
           : undefined,
     };
   } catch (error) {
-    console.error('Error bulk updating CFP statuses:', error);
+    log.error('Error bulk updating CFP statuses:', error);
     return { success: false, error: 'Failed to update submission statuses' };
   }
 }
@@ -721,7 +724,7 @@ export async function scoreCfpSubmission(
 
     return { success: true, data: score };
   } catch (error) {
-    console.error('Error scoring CFP submission:', error);
+    log.error('Error scoring CFP submission:', error);
     return { success: false, error: 'Failed to save score' };
   }
 }
@@ -808,7 +811,7 @@ export async function recuseCfpSubmission(
 
     return { success: true, data: recusal };
   } catch (error) {
-    console.error('Error recusing from CFP submission:', error);
+    log.error('Error recusing from CFP submission:', error);
     return { success: false, error: 'Failed to record recusal' };
   }
 }
@@ -888,7 +891,7 @@ export async function clearCfpRecusal(
     if (error instanceof DemoModeMutationError) {
       return { success: false, error: error.message };
     }
-    console.error('Error clearing CFP recusal:', error);
+    log.error('Error clearing CFP recusal:', error);
     return { success: false, error: 'Failed to clear recusal' };
   }
 }
@@ -927,7 +930,7 @@ export async function withdrawCfpSubmission(submissionId: string) {
 
     return { success: true };
   } catch (error) {
-    console.error('Error withdrawing CFP submission:', error);
+    log.error('Error withdrawing CFP submission:', error);
     return { success: false, error: 'Failed to withdraw submission' };
   }
 }

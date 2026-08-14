@@ -17,9 +17,12 @@
  * the DB accessors that require prisma.
  */
 
+import { createLogger } from "@/lib/logger";
 import type { Organization } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { withSerializableRetry } from '@/lib/prisma-retry';
+
+const log = createLogger("lib-organization");
 
 export {
   ORGANIZATION_TEXT_FIELDS,
@@ -53,9 +56,7 @@ export async function getOrganization(): Promise<Organization | null> {
   } catch (error) {
     const code = (error as { code?: string })?.code;
     if (code === 'P2021') {
-      console.warn(
-        '[organization] table does not exist yet; run the migration. Using defaults.'
-      );
+      log.warn('[organization] table does not exist yet; run the migration. Using defaults.');
       return null;
     }
     throw error;

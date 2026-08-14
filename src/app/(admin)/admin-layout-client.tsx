@@ -5,7 +5,8 @@
  * via any medium, is strictly prohibited.
  */
 
-import { ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';

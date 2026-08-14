@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { randomBytes } from 'node:crypto';
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
@@ -23,6 +24,8 @@ import {
   TicketInventoryError,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+
+const log = createLogger("eventslug-scholarships-actions");
 
 /** Optional string fields — empty string accepted and stored as null. */
 const optionalSelfIdSchema = z.string().optional();
@@ -164,7 +167,7 @@ export async function submitScholarshipApplication(
 
     return { success: true, applicationId: application.id };
   } catch (error) {
-    console.error('Error submitting scholarship application:', error);
+    log.error('Error submitting scholarship application:', error);
     if (error instanceof z.ZodError) {
       return { success: false, error: (error as z.ZodError).issues[0]?.message || 'Validation failed' };
     }
@@ -444,7 +447,7 @@ export async function updateScholarshipStatus(
     await prisma.scholarshipApplication.update({ where: { id: applicationId }, data: { status } });
     return { success: true };
   } catch (error) {
-    console.error('Error updating scholarship status:', error);
+    log.error('Error updating scholarship status:', error);
     return { success: false, error: 'Failed to update status. Please try again.' };
   }
 }
@@ -488,7 +491,7 @@ export async function bulkUpdateStatus(
 
     return { success: errors.length === 0, updatedCount, errors: errors.length ? errors : undefined };
   } catch (error) {
-    console.error('Error bulk updating scholarship statuses:', error);
+    log.error('Error bulk updating scholarship statuses:', error);
     return { success: false, error: 'Failed to update statuses. Please try again.' };
   }
 }
@@ -505,7 +508,7 @@ export async function setScholarshipAffiliateOrganization(
     });
     return { success: true };
   } catch (error) {
-    console.error('Error setting affiliate organization:', error);
+    log.error('Error setting affiliate organization:', error);
     return { success: false, error: 'Failed to update affiliated organization' };
   }
 }
@@ -532,7 +535,7 @@ export async function createAffiliateOrganization(
     });
     return { success: true, id: org.id };
   } catch (error) {
-    console.error('Error creating affiliate organization:', error);
+    log.error('Error creating affiliate organization:', error);
     return { success: false, error: 'Failed to create organization (name may already exist for this event)' };
   }
 }
@@ -552,7 +555,7 @@ export async function updateScholarshipDenialDiscountPercent(
     });
     return { success: true };
   } catch (error) {
-    console.error('Error updating denial discount percent:', error);
+    log.error('Error updating denial discount percent:', error);
     return { success: false, error: 'Failed to update setting' };
   }
 }

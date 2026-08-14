@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import {
   Fragment,
   useCallback,
@@ -667,7 +668,14 @@ export default function CfpManagementClient({
         toast.error(message);
       }
     } catch (error) {
-      console.error('Error updating status:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Error updating status:',
+        source: "cfp-management-client",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       const message = 'An error occurred while updating status';
       setBanner({ type: 'error', message });
       toast.error(message);
@@ -714,7 +722,14 @@ export default function CfpManagementClient({
         toast.error(message);
       }
     } catch (error) {
-      console.error('Error bulk updating status:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Error bulk updating status:',
+        source: "cfp-management-client",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       const message = 'An error occurred while bulk updating status';
       setBanner({ type: 'error', message });
       toast.error(message);

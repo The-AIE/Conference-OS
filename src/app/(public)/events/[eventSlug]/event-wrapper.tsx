@@ -5,7 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { ChatWidget } from './components/chat-widget';
 
 interface EventWrapperProps {

@@ -10,6 +10,7 @@
  * from a ProjectTemplate in one transaction, anchored to the event start.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
 import { requireEventMemberAction } from '@/lib/event-member';
@@ -20,6 +21,8 @@ import {
   buildAnchoredPlaybookPlan,
   parseProjectTemplateItems,
 } from '@/lib/project-template-core';
+
+const log = createLogger("slug-projects-playbook-actions");
 
 interface ActionResult<T = undefined> {
   success: boolean;
@@ -182,7 +185,7 @@ export async function createProjectFromPlaybookAction(
       },
     };
   } catch (error) {
-    console.error('createProjectFromPlaybookAction failed:', error);
+    log.error('createProjectFromPlaybookAction failed:', error);
     return {
       success: false,
       error: 'Failed to create from Playbook',
@@ -295,7 +298,7 @@ export async function previewPlaybookAction(
       },
     };
   } catch (error) {
-    console.error('previewPlaybookAction failed:', error);
+    log.error('previewPlaybookAction failed:', error);
     return {
       success: false,
       error: 'Preview failed',

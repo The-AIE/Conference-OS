@@ -3,6 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import type { Page } from '@playwright/test';
 import { test, expect } from '@playwright/test';
 
 /**
@@ -17,7 +18,7 @@ function expectFailClosedDestination(url: string) {
   expect(FAIL_CLOSED_PATHS).toContain(new URL(url, 'http://conference-os.local').pathname);
 }
 
-async function expectNoCriticalA11yViolations(page: import('@playwright/test').Page) {
+async function expectNoCriticalA11yViolations(page: Page) {
   await page.addScriptTag({ url: AXE_CDN });
   const results = await page.evaluate(async () => {
     // @ts-expect-error axe injected at runtime

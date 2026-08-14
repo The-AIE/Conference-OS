@@ -3,7 +3,8 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest } from "next/server";
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -11,6 +12,8 @@ import { validateApiKey, apiResponse, apiError } from "@/lib/api-auth";
 import { isNextControlFlowError, parseBody } from "@/lib/api-validation";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import { publicSessionSelect } from "@/lib/public-event-contract";
+
+const log = createLogger("events-slug-route");
 
 const patchEventBodySchema = z.object({
   name: z.unknown().optional(),
@@ -90,7 +93,7 @@ export async function GET(
     });
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error("GET /api/v1/events/[slug] error:", error);
+    log.error("GET /api/v1/events/[slug] error:", error);
     return apiError("Failed to fetch event", 500);
   }
 }
@@ -171,7 +174,7 @@ export async function PATCH(
     return apiResponse(updated, { updated: true });
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error("PATCH /api/v1/events/[slug] error:", error);
+    log.error("PATCH /api/v1/events/[slug] error:", error);
     if (error instanceof SyntaxError) {
       return apiError("Invalid JSON in request body", 400);
     }

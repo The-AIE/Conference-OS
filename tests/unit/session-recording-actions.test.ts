@@ -35,6 +35,7 @@ vi.mock('@/lib/db', () => ({
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 // Placement guard talks to the DB; unit tests here only cover recording URL wiring.
 vi.mock('@/lib/schedule-service', async () => {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
   const actual = await vi.importActual<typeof import('@/lib/schedule-service')>(
     '@/lib/schedule-service'
   );

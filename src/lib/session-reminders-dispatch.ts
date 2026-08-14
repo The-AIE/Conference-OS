@@ -15,6 +15,7 @@
  * and never sends SMS/email itself.
  */
 
+import { createLogger } from "@/lib/logger";
 import { inngest } from '@/inngest/client';
 import { prisma } from '@/lib/db';
 import { formatAgendaSpeakerLabel } from '@/lib/my-agenda';
@@ -26,6 +27,8 @@ import {
   type SessionReminderCancelData,
   type SessionReminderRequestData,
 } from '@/lib/session-reminders';
+
+const log = createLogger("lib-session-reminders-dispatch");
 
 /**
  * Fire-and-forget schedule of a session reminder via Inngest.
@@ -57,14 +60,11 @@ async function scheduleSessionReminder(
     });
     return true;
   } catch (error) {
-    console.error(
-      '[session-reminders] schedule failed',
-      JSON.stringify({
-        signupId: data.signupId,
-        sessionId: data.sessionId,
-        error: error instanceof Error ? error.message : 'unknown',
-      })
-    );
+    log.error('[session-reminders] schedule failed', JSON.stringify({
+              signupId: data.signupId,
+              sessionId: data.sessionId,
+              error: error instanceof Error ? error.message : 'unknown',
+            }));
     return false;
   }
 }
@@ -144,13 +144,10 @@ export async function scheduleReminderForSignupId(
       timezone: row.session.event.timezone,
     });
   } catch (error) {
-    console.error(
-      '[session-reminders] scheduleReminderForSignupId failed',
-      JSON.stringify({
-        signupId: id,
-        error: error instanceof Error ? error.message : 'unknown',
-      })
-    );
+    log.error('[session-reminders] scheduleReminderForSignupId failed', JSON.stringify({
+              signupId: id,
+              error: error instanceof Error ? error.message : 'unknown',
+            }));
     return false;
   }
 }
@@ -170,13 +167,10 @@ export async function cancelSessionReminder(
     });
     return true;
   } catch (error) {
-    console.error(
-      '[session-reminders] cancel failed',
-      JSON.stringify({
-        signupId: id,
-        error: error instanceof Error ? error.message : 'unknown',
-      })
-    );
+    log.error('[session-reminders] cancel failed', JSON.stringify({
+              signupId: id,
+              error: error instanceof Error ? error.message : 'unknown',
+            }));
     return false;
   }
 }

@@ -9,7 +9,7 @@ import { requireAdminOrDemoSessionForOrganizerHome } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import Link from 'next/link';
 import { ExternalLink, Plus } from 'lucide-react';
-import { EventStatus } from '@prisma/client';
+import type { EventStatus } from '@prisma/client';
 import {
   getEventTypeBadgeClassName,
   getEventTypeLabel,

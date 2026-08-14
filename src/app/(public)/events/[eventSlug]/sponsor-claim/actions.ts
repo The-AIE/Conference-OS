@@ -5,10 +5,13 @@
  */
 "use server";
 
+import { createLogger } from "@/lib/logger";
 import { claimCompTicket } from "@/lib/services/sponsorship";
 import type { RegistrationAnswerInput } from "@/lib/registration-questions";
 import { assertNotBot } from "@/lib/bot-protection";
 import { assertPublicActionRateLimit } from "@/lib/rate-limit";
+
+const log = createLogger("eventslug-sponsor-claim-actions");
 
 export async function claimSponsorCompTicketAction(input: {
   claimToken: string;
@@ -53,10 +56,7 @@ export async function claimSponsorCompTicketAction(input: {
       },
     };
   } catch (error) {
-    console.error(
-      "Sponsor comp claim failed:",
-      error instanceof Error ? error.message : "unknown"
-    );
+    log.error("Sponsor comp claim failed:", error instanceof Error ? error.message : "unknown");
     return {
       error:
         error instanceof Error ? error.message : "Failed to claim complimentary pass",

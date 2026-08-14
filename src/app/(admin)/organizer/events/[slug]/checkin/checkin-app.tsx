@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import {
   useCallback,
   useEffect,
@@ -114,7 +115,14 @@ export default function CheckInApp({ event }: CheckInAppProps) {
     try {
       setStats(await getCheckInStats(event.id));
     } catch (error) {
-      console.error('Failed to load check-in stats:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Failed to load check-in stats:',
+        source: "checkin-app",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
     } finally {
       setIsLoadingStats(false);
     }
@@ -207,7 +215,14 @@ export default function CheckInApp({ event }: CheckInAppProps) {
       }
       await Promise.all([refreshQueue(), refreshStats()]);
     } catch (error) {
-      console.error('Check-in sync failed:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Check-in sync failed:',
+        source: "checkin-app",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       await resetScansToPending(
         event.slug,
         activeBatch.map((scan) => scan.id)
@@ -259,7 +274,14 @@ export default function CheckInApp({ event }: CheckInAppProps) {
       try {
         setAttendees(await searchAttendees(event.id, query));
       } catch (error) {
-        console.error('Search failed:', error);
+        captureClientError({
+          code: "ERR_CLI_002",
+          message: 'Search failed:',
+          source: "checkin-app",
+          context: {
+            error: error instanceof Error ? error.message : String(error),
+          },
+        });
         toast.error('Failed to search attendees');
       } finally {
         setIsSearching(false);
@@ -322,7 +344,14 @@ export default function CheckInApp({ event }: CheckInAppProps) {
       toast.success('Check-in undone');
       await refreshStats();
     } catch (error) {
-      console.error('Undo check-in failed:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Undo check-in failed:',
+        source: "checkin-app",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       toast.error('Failed to undo check-in');
     }
   };

@@ -12,7 +12,9 @@
  * Twilio does not retry-storm; no crash if env is missing.
  */
 
-import { NextRequest, NextResponse } from 'next/server';
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import {
   applySmsStop,
@@ -23,6 +25,8 @@ import { isTwilioConfigured, validateTwilioSignature } from '@/lib/twilio';
 import { publicAppUrl } from '@/lib/public-app-url';
 import { isNextControlFlowError } from '@/lib/api-validation';
 import { errorResponseFromUnknown } from '@/lib/errors';
+
+const log = createLogger("twilio-sms-route");
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -118,7 +122,7 @@ export async function POST(request: NextRequest) {
     const isValid =
       params !== null && validateTwilioSignature(signature, webhookUrl, params);
     if (!isValid) {
-      console.warn('Twilio SMS webhook: signature verification failed, ignoring');
+      log.warn('Twilio SMS webhook: signature verification failed, ignoring');
       return twimlOk();
     }
 
@@ -126,28 +130,20 @@ export async function POST(request: NextRequest) {
     const result = await applySmsStop(from, db);
 
     if (!result.ok) {
-      console.info(
-        'Twilio STOP received but phone could not be normalized',
-        isTwilioConfigured() ? '' : '(Twilio outbound unconfigured)'
-      );
+      log.info('Twilio STOP received but phone could not be normalized', { arg0: isTwilioConfigured() ? '' : '(Twilio outbound unconfigured)' });
       return twimlOk(
         'You are unsubscribed from SMS updates. Reply START only if your organizer supports re-subscribe.'
       );
     }
 
-    console.info(
-      `Twilio STOP applied for ${result.phone}: ${result.emailsUpdated.length} email(s)`
-    );
+    log.info(`Twilio STOP applied for ${result.phone}: ${result.emailsUpdated.length} email(s)`);
 
     return twimlOk(
       'You are unsubscribed from SMS marketing and event updates. Transactional messages may still be sent when required.'
     );
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error(
-      'Twilio SMS webhook failed:',
-      error instanceof Error ? error.name : 'unknown'
-    );
+    log.error('Twilio SMS webhook failed:', error instanceof Error ? error.name : 'unknown');
     // Never 5xx for STOP — opt-out must be soft-fail at the wire.
     return twimlOk();
   }

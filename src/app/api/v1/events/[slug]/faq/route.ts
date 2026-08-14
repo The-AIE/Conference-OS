@@ -3,7 +3,8 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest } from "next/server";
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -22,6 +23,8 @@ const createFaqBodySchema = z.object({
   displayOrder: z.unknown().optional(),
   isPublished: z.unknown().optional(),
 });
+
+const log = createLogger("slug-faq-route");
 
 export async function GET(
   request: NextRequest,
@@ -75,7 +78,7 @@ export async function GET(
     });
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error("GET /api/v1/events/[slug]/faq error:", error);
+    log.error("GET /api/v1/events/[slug]/faq error:", error);
     return apiError("Failed to fetch FAQ items", 500);
   }
 }
@@ -132,7 +135,7 @@ export async function POST(
     return apiResponse(faqItem, { created: true });
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error("POST /api/v1/events/[slug]/faq error:", error);
+    log.error("POST /api/v1/events/[slug]/faq error:", error);
     if (error instanceof SyntaxError) {
       return apiError("Invalid JSON in request body", 400);
     }

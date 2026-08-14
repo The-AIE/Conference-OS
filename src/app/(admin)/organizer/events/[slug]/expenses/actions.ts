@@ -5,10 +5,13 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import * as expenses from '@/lib/services/expenses';
+
+const log = createLogger("slug-expenses-actions");
 
 interface ActionResult {
   success: boolean;
@@ -16,7 +19,7 @@ interface ActionResult {
 }
 
 function fail(error: unknown): ActionResult {
-  console.error('Expense action failed:', error);
+  log.error('Expense action failed:', error);
   return {
     success: false,
     error: error instanceof Error ? error.message : 'Something went wrong',

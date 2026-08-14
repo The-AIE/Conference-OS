@@ -3,7 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import fs from 'fs';
 import { parseTimeRange } from '../src/lib/parse-time-range';
 import { matchesProtectedDatabaseHost } from '../src/lib/protected-database-hosts';

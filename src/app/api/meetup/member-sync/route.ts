@@ -4,12 +4,16 @@
  * via any medium, is strictly prohibited.
  */
 
-import { NextRequest, NextResponse } from "next/server";
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { requireAdminApi } from "@/lib/auth";
 import { syncLinkedMeetupMembers } from "@/lib/meetup-member-link";
 import { isNextControlFlowError } from "@/lib/api-validation";
 import { errorResponseFromUnknown } from "@/lib/errors";
+
+const log = createLogger("meetup-member-sync-route");
 
 /**
  * Idempotent Meetup member-link + attendance sync (#279).
@@ -43,7 +47,7 @@ async function handleSync(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ success: true, ...result });
   } catch (err) {
     if (isNextControlFlowError(err)) throw err;
-    console.error("Meetup member sync failed", err);
+    log.error("Meetup member sync failed", err);
     return NextResponse.json(
       { success: false, error: "Meetup member sync failed" },
       { status: 502 }

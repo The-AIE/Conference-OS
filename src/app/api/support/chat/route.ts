@@ -3,7 +3,9 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest, NextResponse } from "next/server";
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 import { buildSystemPrompt, chatWithAgent } from "@/lib/agent";
 import { isNextControlFlowError, parseBody } from "@/lib/api-validation";
@@ -28,6 +30,8 @@ import {
   supportChatOwnershipCookieOptions,
 } from "@/lib/support-chat-session";
 import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
+
+const log = createLogger("support-chat-route");
 
 type JsonBody = {
   success: boolean;
@@ -402,7 +406,7 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error("POST /api/support/chat error:", error);
+    log.error("POST /api/support/chat error:", error);
     return errorResponseFromUnknown(error, "ERR_API_004", {
       message: "Failed to process chat message",
     });

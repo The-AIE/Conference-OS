@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
@@ -18,6 +19,8 @@ import {
   deleteOffsiteEvent,
   updateOffsiteEvent,
 } from '@/lib/offsite-events';
+
+const log = createLogger("slug-offsite-events-actions");
 
 interface ActionResult {
   success: boolean;
@@ -58,7 +61,7 @@ export async function createOffsiteEventAction(
     refresh(slug);
     return { success: true, id: created.id };
   } catch (error) {
-    console.error('createOffsiteEventAction failed:', error);
+    log.error('createOffsiteEventAction failed:', error);
     return {
       success: false,
       error:
@@ -86,7 +89,7 @@ export async function updateOffsiteEventAction(
     revalidatePath(`/events/${slug}/offsite/${offsiteId}`);
     return { success: true, id: offsiteId };
   } catch (error) {
-    console.error('updateOffsiteEventAction failed:', error);
+    log.error('updateOffsiteEventAction failed:', error);
     return {
       success: false,
       error:
@@ -109,7 +112,7 @@ export async function deleteOffsiteEventAction(
     refresh(slug);
     return { success: true };
   } catch (error) {
-    console.error('deleteOffsiteEventAction failed:', error);
+    log.error('deleteOffsiteEventAction failed:', error);
     return {
       success: false,
       error:

@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
@@ -24,6 +25,8 @@ import {
   SESSION_SIGNUPS_DISABLED_ERROR,
   sessionHasCapacity,
 } from '@/lib/session-signups';
+
+const log = createLogger("slug-schedule-signup-actions");
 
 interface ActionResult {
   success: boolean;
@@ -174,7 +177,7 @@ export async function cancelSessionSignupAsOrganizer(
     refresh(slug, result.sessionId);
     return { success: true, promotedId: result.promotedId };
   } catch (error) {
-    console.error('cancelSessionSignupAsOrganizer failed:', error);
+    log.error('cancelSessionSignupAsOrganizer failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to cancel signup',
@@ -306,7 +309,7 @@ export async function confirmSessionSignupAsOrganizer(
     refresh(slug, result.sessionId);
     return { success: true };
   } catch (error) {
-    console.error('confirmSessionSignupAsOrganizer failed:', error);
+    log.error('confirmSessionSignupAsOrganizer failed:', error);
     return {
       success: false,
       error:
@@ -366,7 +369,7 @@ export async function exportSessionSignupsCsv(
 
     return { success: true, csv };
   } catch (error) {
-    console.error('exportSessionSignupsCsv failed:', error);
+    log.error('exportSessionSignupsCsv failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to export CSV',

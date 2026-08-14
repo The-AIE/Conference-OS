@@ -150,7 +150,7 @@ export function setup() {
   };
 }
 
-export default function (data) {
+export default function eventDaySpike(data) {
   const slug = data.eventSlug;
 
   group("health probe", () => {

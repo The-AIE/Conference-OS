@@ -3,7 +3,8 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest } from "next/server";
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { RegistrationStatus, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -44,6 +45,8 @@ const createRegistrationBodySchema = z
     clerkUserId: z.unknown().optional(),
   })
   .passthrough();
+
+const log = createLogger("slug-registrations-route");
 
 const INVENTORY_OCCUPYING_STATUSES = new Set<RegistrationStatus>([
   RegistrationStatus.PENDING,
@@ -170,7 +173,7 @@ export async function GET(
     });
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error("GET /api/v1/events/[slug]/registrations error:", error);
+    log.error("GET /api/v1/events/[slug]/registrations error:", error);
     return apiError("Failed to fetch registrations", 500);
   }
 }
@@ -316,7 +319,7 @@ export async function POST(
         source: 'registration',
       });
     } catch (linkErr) {
-      console.error('crm contact link after registration failed:', linkErr);
+      log.error('crm contact link after registration failed:', linkErr);
     }
 
     if (registration.status === RegistrationStatus.CONFIRMED) {
@@ -352,7 +355,7 @@ export async function POST(
     );
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error("POST /api/v1/events/[slug]/registrations error:", error);
+    log.error("POST /api/v1/events/[slug]/registrations error:", error);
     if (error instanceof SyntaxError) {
       return apiError("Invalid JSON in request body", 400, "INVALID_JSON");
     }

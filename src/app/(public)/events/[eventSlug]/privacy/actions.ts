@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
@@ -20,6 +21,8 @@ import {
   loadEventSponsorTierScope,
   resolveConsentSourceIp,
 } from '@/lib/sponsor-consent-server';
+
+const log = createLogger("eventslug-privacy-actions");
 
 type ActionResult = { success: boolean; error?: string };
 
@@ -102,7 +105,7 @@ export async function grantSponsorDataSharingAction(
     revalidatePath(`/events/${event.slug}/me`);
     return { success: true };
   } catch (error) {
-    console.error('grantSponsorDataSharingAction failed:', error);
+    log.error('grantSponsorDataSharingAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Could not save consent',
@@ -145,7 +148,7 @@ export async function withdrawSponsorDataSharingAction(
     revalidatePath(`/events/${event.slug}/me`);
     return { success: true };
   } catch (error) {
-    console.error('withdrawSponsorDataSharingAction failed:', error);
+    log.error('withdrawSponsorDataSharingAction failed:', error);
     return {
       success: false,
       error:

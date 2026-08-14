@@ -9,6 +9,7 @@
  * after registration so a consent write never fails the ticket purchase.
  */
 
+import { createLogger } from "@/lib/logger";
 import { headers } from 'next/headers';
 import { prisma } from '@/lib/db';
 import {
@@ -17,6 +18,8 @@ import {
   recordSponsorDataSharingConsent,
   SPONSOR_CONSENT_VERSION,
 } from '@/lib/sponsor-consent';
+
+const log = createLogger("lib-sponsor-consent-server");
 
 /** Best-effort client IP from proxy headers. */
 export async function resolveConsentSourceIp(): Promise<string | undefined> {
@@ -76,10 +79,7 @@ export async function captureSponsorConsentAfterRegistration(
       sourceIp: sourceIp ?? null,
     });
   } catch (error) {
-    console.error(
-      'Sponsor consent capture failed (registration still complete):',
-      error instanceof Error ? error.name : 'unknown'
-    );
+    log.error('Sponsor consent capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
   }
 }
 

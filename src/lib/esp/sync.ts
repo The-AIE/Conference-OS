@@ -8,7 +8,6 @@ import type { EspProvider } from "@prisma/client";
 import { getEspProvider } from "@/lib/esp/index";
 import type {
   AddContactParams,
-  EspProviderInterface,
 } from "@/lib/esp/index";
 import {
   applyFieldMapping,

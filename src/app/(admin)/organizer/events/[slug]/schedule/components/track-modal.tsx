@@ -6,7 +6,7 @@
  */
 
 import { useState, useEffect } from 'react';
-import { Track, Room } from '@prisma/client';
+import type { Track, Room } from '@prisma/client';
 import { X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 

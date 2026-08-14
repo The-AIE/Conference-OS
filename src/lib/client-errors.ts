@@ -45,7 +45,6 @@ export function captureClientError(payload: ClientErrorPayload): void {
     message: payload.message,
     context: payload.context,
   };
-  // eslint-disable-next-line no-console
   console.error(JSON.stringify(entry));
 
   // Best-effort Sentry forward (no-op without DSN). Never await — boundaries

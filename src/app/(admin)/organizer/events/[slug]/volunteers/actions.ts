@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import type { VolunteerSignupStatus } from '@prisma/client';
 import { requireAdmin } from '@/lib/auth';
@@ -14,6 +15,8 @@ import {
   parseVolunteerNeedInput,
   type VolunteerNeedInput,
 } from '@/lib/volunteers-core';
+
+const log = createLogger("slug-volunteers-actions");
 
 interface ActionResult {
   success: boolean;
@@ -68,7 +71,7 @@ export async function createVolunteerNeedAction(
     refresh(slug);
     return { success: true, id: need.id };
   } catch (error) {
-    console.error('createVolunteerNeedAction failed:', error);
+    log.error('createVolunteerNeedAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create need',
@@ -115,7 +118,7 @@ export async function updateVolunteerNeedAction(
     refresh(slug);
     return { success: true, id: needId };
   } catch (error) {
-    console.error('updateVolunteerNeedAction failed:', error);
+    log.error('updateVolunteerNeedAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update need',
@@ -143,7 +146,7 @@ export async function deleteVolunteerNeedAction(
     refresh(slug);
     return { success: true };
   } catch (error) {
-    console.error('deleteVolunteerNeedAction failed:', error);
+    log.error('deleteVolunteerNeedAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete need',
@@ -177,7 +180,7 @@ export async function updateVolunteerSignupStatusAction(
     refresh(slug);
     return { success: true };
   } catch (error) {
-    console.error('updateVolunteerSignupStatusAction failed:', error);
+    log.error('updateVolunteerSignupStatusAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update signup',

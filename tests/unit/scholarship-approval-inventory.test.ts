@@ -46,6 +46,7 @@ vi.mock(
   '@/app/(public)/events/[eventSlug]/register/inventory',
   async (importOriginal) => {
     const original = await importOriginal<
+      // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
       typeof import('@/app/(public)/events/[eventSlug]/register/inventory')
     >();
     return {

@@ -54,6 +54,7 @@ vi.mock('@/lib/activity-write-server', () => ({
 }));
 
 vi.mock('@/lib/comm-preferences', async () => {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
   const actual = await vi.importActual<typeof import('@/lib/comm-preferences')>(
     '@/lib/comm-preferences'
   );

@@ -5,10 +5,13 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { seedDefaultKarmaActivities } from '@/lib/karma';
+
+const log = createLogger("admin-karma-actions");
 
 export type KarmaActivityInput = {
   key: string;
@@ -78,7 +81,7 @@ export async function createKarmaActivity(
     ) {
       return { success: false, error: 'An activity with that key already exists' };
     }
-    console.error('createKarmaActivity failed:', err);
+    log.error('createKarmaActivity failed:', err);
     return { success: false, error: 'Failed to create activity' };
   }
 }
@@ -127,7 +130,7 @@ export async function updateKarmaActivity(
     revalidatePath('/organizer/admin/karma');
     return { success: true, id };
   } catch (err) {
-    console.error('updateKarmaActivity failed:', err);
+    log.error('updateKarmaActivity failed:', err);
     return { success: false, error: 'Failed to update activity' };
   }
 }
@@ -140,7 +143,7 @@ export async function deleteKarmaActivity(id: string): Promise<ActionResult> {
     revalidatePath('/organizer/admin/karma');
     return { success: true, id };
   } catch (err) {
-    console.error('deleteKarmaActivity failed:', err);
+    log.error('deleteKarmaActivity failed:', err);
     return { success: false, error: 'Failed to delete activity' };
   }
 }
@@ -152,7 +155,7 @@ export async function ensureDefaultKarmaActivities(): Promise<ActionResult> {
     revalidatePath('/organizer/admin/karma');
     return { success: true };
   } catch (err) {
-    console.error('ensureDefaultKarmaActivities failed:', err);
+    log.error('ensureDefaultKarmaActivities failed:', err);
     return { success: false, error: 'Failed to seed default activities' };
   }
 }

@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import 'server-only';
 
 import { cookies } from 'next/headers';
@@ -15,6 +16,8 @@ import {
   REFERRAL_COOKIE_MAX_AGE,
   REFERRAL_COUNTED_COOKIE,
 } from '@/lib/referral';
+
+const log = createLogger("lib-referral-click-server");
 
 /**
  * Server-side landing capture: if `?ref=` (or the cos_ref cookie) is present,
@@ -75,7 +78,7 @@ export async function captureReferralClickFromRequest(input?: {
       });
     }
   } catch (err) {
-    console.error('[referral] click capture failed:', err);
+    log.error('[referral] click capture failed:', err);
   }
 }
 

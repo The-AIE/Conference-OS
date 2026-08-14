@@ -5,8 +5,9 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from 'react';
-import { Event, Venue, Room } from '@prisma/client';
+import type { Event, Venue, Room } from '@prisma/client';
 import { updateEventVenue } from '../actions';
 import { toast } from 'sonner';
 import Link from 'next/link';
@@ -37,7 +38,11 @@ export default function VenueAndRoomsSection({
       toast.success('Venue updated successfully');
     } catch (error) {
       toast.error('Failed to update venue');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "venue-and-rooms",
+      });
     } finally {
       setIsLoading(false);
     }

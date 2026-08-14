@@ -6,6 +6,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import type { Prisma, QueueRoutingMatchKind, SupportCasePriority } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
@@ -19,6 +20,8 @@ import {
   supportCaseStatusSideEffects,
   type SupportCaseStatusValue,
 } from '@/lib/support/status';
+
+const log = createLogger("slug-support-actions");
 
 export type SupportActionResult =
   | { success: true; id?: string; message?: string }
@@ -91,7 +94,7 @@ export async function replyToSupportCaseAction(
         : 'Reply sent.',
     };
   } catch (error) {
-    console.error('replyToSupportCaseAction failed:', error);
+    log.error('replyToSupportCaseAction failed:', error);
     return { success: false, error: 'Failed to send reply' };
   }
 }
@@ -157,7 +160,7 @@ export async function addSupportCaseParticipantAction(
     refreshSupport(slug, caseId);
     return { success: true };
   } catch (error) {
-    console.error('addSupportCaseParticipantAction failed:', error);
+    log.error('addSupportCaseParticipantAction failed:', error);
     return { success: false, error: 'Failed to add participant' };
   }
 }
@@ -182,7 +185,7 @@ export async function removeSupportCaseParticipantAction(
     refreshSupport(slug, caseId);
     return { success: true };
   } catch (error) {
-    console.error('removeSupportCaseParticipantAction failed:', error);
+    log.error('removeSupportCaseParticipantAction failed:', error);
     return { success: false, error: 'Failed to remove participant' };
   }
 }
@@ -238,7 +241,7 @@ export async function updateSupportCaseStatusAction(
     refreshSupport(slug, caseId);
     return { success: true, id: existing.id };
   } catch (error) {
-    console.error('updateSupportCaseStatusAction failed:', error);
+    log.error('updateSupportCaseStatusAction failed:', error);
     return { success: false, error: 'Failed to update status' };
   }
 }
@@ -315,7 +318,7 @@ export async function updateSupportCaseAssigneeAction(
     refreshSupport(slug, caseId);
     return { success: true, id: existing.id };
   } catch (error) {
-    console.error('updateSupportCaseAssigneeAction failed:', error);
+    log.error('updateSupportCaseAssigneeAction failed:', error);
     return { success: false, error: 'Failed to update assignee' };
   }
 }
@@ -398,7 +401,7 @@ export async function addSupportCaseNoteAction(
     refreshSupport(slug, caseId);
     return { success: true, id: note.id };
   } catch (error) {
-    console.error('addSupportCaseNoteAction failed:', error);
+    log.error('addSupportCaseNoteAction failed:', error);
     return { success: false, error: 'Failed to add note' };
   }
 }
@@ -476,7 +479,7 @@ export async function heartbeatSupportCasePresenceAction(
 
     return { success: true, viewers };
   } catch (error) {
-    console.error('heartbeatSupportCasePresenceAction failed:', error);
+    log.error('heartbeatSupportCasePresenceAction failed:', error);
     return { success: false, error: 'Presence heartbeat failed' };
   }
 }
@@ -508,7 +511,7 @@ export async function updateSupportCasePriorityAction(
     refreshSupport(slug, caseId);
     return { success: true, id: existing.id };
   } catch (error) {
-    console.error('updateSupportCasePriorityAction failed:', error);
+    log.error('updateSupportCasePriorityAction failed:', error);
     return { success: false, error: 'Failed to update priority' };
   }
 }
@@ -544,7 +547,7 @@ export async function moveSupportCaseQueueAction(
     refreshSupport(slug, caseId);
     return { success: true, id: existing.id };
   } catch (error) {
-    console.error('moveSupportCaseQueueAction failed:', error);
+    log.error('moveSupportCaseQueueAction failed:', error);
     return { success: false, error: 'Failed to move case' };
   }
 }
@@ -623,7 +626,7 @@ export async function createSupportQueueAction(
     refreshSupport(slug);
     return { success: true, id: row.id };
   } catch (error) {
-    console.error('createSupportQueueAction failed:', error);
+    log.error('createSupportQueueAction failed:', error);
     return { success: false, error: 'Failed to create queue' };
   }
 }
@@ -700,7 +703,7 @@ export async function updateSupportQueueAction(
     refreshSupport(slug);
     return { success: true, id: existing.id };
   } catch (error) {
-    console.error('updateSupportQueueAction failed:', error);
+    log.error('updateSupportQueueAction failed:', error);
     return { success: false, error: 'Failed to update queue' };
   }
 }
@@ -744,7 +747,7 @@ export async function deleteSupportQueueAction(
     refreshSupport(slug);
     return { success: true, id: existing.id };
   } catch (error) {
-    console.error('deleteSupportQueueAction failed:', error);
+    log.error('deleteSupportQueueAction failed:', error);
     return { success: false, error: 'Failed to delete queue' };
   }
 }
@@ -803,7 +806,7 @@ export async function createRoutingRuleAction(
     refreshSupport(slug);
     return { success: true, id: row.id };
   } catch (error) {
-    console.error('createRoutingRuleAction failed:', error);
+    log.error('createRoutingRuleAction failed:', error);
     return { success: false, error: 'Failed to create routing rule' };
   }
 }
@@ -877,7 +880,7 @@ export async function updateRoutingRuleAction(
     refreshSupport(slug);
     return { success: true, id: existing.id };
   } catch (error) {
-    console.error('updateRoutingRuleAction failed:', error);
+    log.error('updateRoutingRuleAction failed:', error);
     return { success: false, error: 'Failed to update routing rule' };
   }
 }
@@ -901,7 +904,7 @@ export async function deleteRoutingRuleAction(
     refreshSupport(slug);
     return { success: true, id: existing.id };
   } catch (error) {
-    console.error('deleteRoutingRuleAction failed:', error);
+    log.error('deleteRoutingRuleAction failed:', error);
     return { success: false, error: 'Failed to delete routing rule' };
   }
 }
@@ -929,7 +932,7 @@ export async function ensureDefaultQueuesAction(
           : 'Default queues already present.',
     };
   } catch (error) {
-    console.error('ensureDefaultQueuesAction failed:', error);
+    log.error('ensureDefaultQueuesAction failed:', error);
     return { success: false, error: 'Failed to seed default queues' };
   }
 }
@@ -992,7 +995,7 @@ export async function setQueueCsatEnabledAction(
     refreshSupport(slug);
     return { success: true, message: `CSAT ${csatEnabled ? 'enabled' : 'disabled'} for queue` };
   } catch (error) {
-    console.error('setQueueCsatEnabledAction failed:', error);
+    log.error('setQueueCsatEnabledAction failed:', error);
     return { success: false, error: 'Failed to update CSAT setting' };
   }
 }
@@ -1061,7 +1064,7 @@ export async function setQueueAutoAckAction(
     refreshSupport(slug);
     return { success: true, message: 'Auto-ack settings saved' };
   } catch (error) {
-    console.error('setQueueAutoAckAction failed:', error);
+    log.error('setQueueAutoAckAction failed:', error);
     return { success: false, error: 'Failed to save auto-ack settings' };
   }
 }
@@ -1094,7 +1097,7 @@ export async function setSupportCaseTagsAction(
     refreshSupport(slug, caseId);
     return { success: true };
   } catch (error) {
-    console.error('setSupportCaseTagsAction failed:', error);
+    log.error('setSupportCaseTagsAction failed:', error);
     return { success: false, error: 'Failed to update tags' };
   }
 }
@@ -1130,7 +1133,7 @@ export async function snoozeSupportCaseAction(
       message: until ? `Snoozed until ${until.toLocaleString()}` : 'Snooze cleared',
     };
   } catch (error) {
-    console.error('snoozeSupportCaseAction failed:', error);
+    log.error('snoozeSupportCaseAction failed:', error);
     return { success: false, error: 'Failed to snooze case' };
   }
 }
@@ -1243,7 +1246,7 @@ export async function saveSupportViewAction(
       message: `Saved view “${name}”`,
     };
   } catch (error) {
-    console.error('saveSupportViewAction failed:', error);
+    log.error('saveSupportViewAction failed:', error);
     return { success: false, error: 'Failed to save view' };
   }
 }
@@ -1273,7 +1276,7 @@ export async function deleteSupportViewAction(
     refreshSupport(slug);
     return { success: true };
   } catch (error) {
-    console.error('deleteSupportViewAction failed:', error);
+    log.error('deleteSupportViewAction failed:', error);
     return { success: false, error: 'Failed to delete view' };
   }
 }

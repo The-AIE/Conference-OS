@@ -8,7 +8,7 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import {
+import type {
   EventSponsor,
   Sponsor,
   SponsorTier,

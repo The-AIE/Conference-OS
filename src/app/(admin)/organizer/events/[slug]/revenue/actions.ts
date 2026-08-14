@@ -5,10 +5,13 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { requireAdmin, getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import { setRevenueTarget } from '@/lib/services/revenue-dashboard';
+
+const log = createLogger("slug-revenue-actions");
 
 interface ActionResult {
   success: boolean;
@@ -55,7 +58,7 @@ export async function setRevenueTargetAction(
     revalidatePath(`/organizer/events/${slug}/revenue`);
     return { success: true };
   } catch (error) {
-    console.error('Revenue target action failed:', error);
+    log.error('Revenue target action failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Something went wrong',

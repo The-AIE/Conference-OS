@@ -24,7 +24,7 @@
  *   DATABASE_URL="..." npx tsx scripts/seed-demo-virtual-replays.ts
  */
 
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   DEFAULT_PROTECTED_DATABASE_HOSTS,

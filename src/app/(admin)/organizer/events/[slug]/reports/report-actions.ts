@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { getCurrentUser } from "@/lib/auth";
 import { resolveReport } from "@/lib/reports/resolve";
 import {
@@ -13,6 +14,8 @@ import {
   type ReportRow,
   type ReportSummaryStat,
 } from "@/lib/reports/types";
+
+const log = createLogger("slug-reports-report-actions");
 
 export interface ReportPreview {
   title: string;
@@ -72,7 +75,7 @@ export async function previewReportAction(
       },
     };
   } catch (error) {
-    console.error("previewReportAction failed:", error);
+    log.error("previewReportAction failed:", error);
     return { success: false, error: "Failed to build report preview" };
   }
 }

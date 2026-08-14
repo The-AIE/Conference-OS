@@ -9,7 +9,7 @@ import { useState, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
-import { Event, TicketType, DiscountCode } from '@prisma/client';
+import type { Event, TicketType, DiscountCode } from '@prisma/client';
 import {
   validateDiscountCode,
   createRegistration,
@@ -250,6 +250,7 @@ export default function RegisterClient({
         const invoiceToken = result.data.invoiceToken;
         setSuccessMessage('Invoice created. Opening your invoice...');
         setTimeout(() => {
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- binary PDF download, not a page navigation
           window.location.assign(`/api/invoices/${invoiceToken}/pdf`);
         }, 700);
       }

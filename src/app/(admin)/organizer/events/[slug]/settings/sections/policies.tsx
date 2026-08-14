@@ -5,9 +5,10 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Event, EventPolicy } from '@prisma/client';
+import type { Event, EventPolicy } from '@prisma/client';
 import {
   updatePolicies,
   createCustomPolicy,
@@ -66,7 +67,11 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
       toast.success('Policies updated successfully');
     } catch (error) {
       toast.error('Failed to update policies');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "policies",
+      });
     } finally {
       setIsLoading(false);
     }
@@ -94,7 +99,11 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
       router.refresh();
     } catch (error) {
       toast.error('Failed to create custom policy');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "policies",
+      });
     } finally {
       setIsLoading(false);
     }
@@ -110,7 +119,11 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
       router.refresh();
     } catch (error) {
       toast.error('Failed to delete custom policy');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "policies",
+      });
     } finally {
       setIsLoading(false);
     }

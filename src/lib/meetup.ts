@@ -17,12 +17,15 @@
  * RSVP→registration ingestion and event publishing remain out of scope
  * (see #22 / #279 rescope).
  */
+import { createLogger } from "@/lib/logger";
 import { prisma } from "./db";
 import {
   MEETUP_GROUP_SLUG,
   MEETUP_GROUP_URL,
   MEETUP_ICAL_URL,
 } from "./meetup-shared";
+
+const log = createLogger("lib-meetup");
 
 export { MEETUP_GROUP_SLUG, MEETUP_GROUP_URL, MEETUP_ICAL_URL };
 
@@ -728,7 +731,7 @@ export async function fetchDisplayMeetupEvents(limit = 6) {
       take: limit,
     });
   } catch (err) {
-    console.error("Failed to load community meetups for display", err);
+    log.error("Failed to load community meetups for display", err);
     return [];
   }
 }

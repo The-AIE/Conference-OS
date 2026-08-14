@@ -25,6 +25,7 @@ vi.mock("@/lib/site-integration-settings", () => ({
 
 vi.mock("@/lib/esp/beehiiv-connection", async () => {
   const actual = await vi.importActual<
+    // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
     typeof import("@/lib/esp/beehiiv-connection")
   >("@/lib/esp/beehiiv-connection");
   return {

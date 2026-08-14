@@ -10,7 +10,6 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import type { SessionRoster } from '@/lib/session-attendance-roster';
 import {
-  attendanceTypeLabel,
   attendanceTypeOptions,
   exceptionKindLabel,
   exceptionStatusLabel,

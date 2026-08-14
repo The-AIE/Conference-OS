@@ -3,7 +3,8 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest, NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveMcpAuth } from "@/lib/mcp-auth";
 import { validateJsonRpc, handleMcpRequest } from "@/lib/mcp-server";

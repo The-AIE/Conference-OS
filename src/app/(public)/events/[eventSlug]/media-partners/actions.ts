@@ -189,7 +189,7 @@ export async function submitMediaPartnerApplication(
     };
   } catch (error) {
     // Do not log request body or email — PII (#95).
-    console.error('Error submitting media partner application');
+    log.error('Error submitting media partner application');
     if (error instanceof z.ZodError) {
       return {
         success: false,
@@ -400,7 +400,7 @@ async function decideMediaPartnerApplication(
     }
     eventSponsorId = created.eventSponsorId;
   } catch {
-    console.error('Error approving media partner application');
+    log.error('Error approving media partner application');
     return {
       success: false,
       error: 'Failed to approve application. Please try again.',
@@ -503,7 +503,7 @@ export async function updateMediaPartnerApplicationStatus(
       reviewNotes
     );
   } catch {
-    console.error('Error updating media partner application status');
+    log.error('Error updating media partner application status');
     return { success: false, error: 'Failed to update status. Please try again.' };
   }
 }
@@ -643,7 +643,7 @@ export async function sendMediaPartnerThankYouAction(
       recipientCap: result.recipientCap,
     };
   } catch {
-    console.error('Error sending media partner thank-you email');
+    log.error('Error sending media partner thank-you email');
     return { success: false, error: 'Failed to send thank-you email.' };
   }
 }

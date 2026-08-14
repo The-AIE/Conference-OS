@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
@@ -125,7 +126,11 @@ export default function WorkshopMaterialsEditor({
       }
       resetDraft();
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "workshop-materials-editor",
+      });
       toast.error('Could not save material.');
     } finally {
       setBusy(false);
@@ -145,7 +150,11 @@ export default function WorkshopMaterialsEditor({
       if (editingId === materialId) resetDraft();
       toast.success('Material deleted');
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "workshop-materials-editor",
+      });
       toast.error('Could not delete material.');
     } finally {
       setBusy(false);

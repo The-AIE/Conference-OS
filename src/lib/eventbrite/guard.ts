@@ -12,10 +12,13 @@
  * non-protected host or explicit SEED_FORCE=1 / IMPORT_FORCE=1.
  */
 
+import { createLogger } from "@/lib/logger";
 import {
   DEFAULT_PROTECTED_DATABASE_HOSTS,
   matchesProtectedDatabaseHost,
 } from "@/lib/protected-database-hosts";
+
+const log = createLogger("lib-eventbrite-guard");
 
 export const PRODUCTION_HOST_MARKER: string =
   DEFAULT_PROTECTED_DATABASE_HOSTS[0];
@@ -76,13 +79,11 @@ export function assertLiveImportAllowed(
     } catch {
       host = "(unparseable)";
     }
-    console.error(
-      "\n🛑 Refusing live EventBrite import: DATABASE_URL points at a " +
-        `protected host (${host}).\n` +
-        "   Re-run with --dry-run (default), point DATABASE_URL at nonprod,\n" +
-        "   or set IMPORT_FORCE=1 / SEED_FORCE=1 only when deliberately\n" +
-        "   authorized to write Production.\n",
-    );
+    log.error("\n🛑 Refusing live EventBrite import: DATABASE_URL points at a " +
+              `protected host (${host}).\n` +
+              "   Re-run with --dry-run (default), point DATABASE_URL at nonprod,\n" +
+              "   or set IMPORT_FORCE=1 / SEED_FORCE=1 only when deliberately\n" +
+              "   authorized to write Production.\n");
     exitFn(1);
   }
 }

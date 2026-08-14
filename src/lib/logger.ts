@@ -76,21 +76,38 @@ function write(entry: LogEntry): void {
   const line = JSON.stringify(entry);
   switch (entry.level) {
     case "debug":
-      // eslint-disable-next-line no-console
       console.debug(line);
       break;
     case "info":
-      // eslint-disable-next-line no-console
       console.info(line);
       break;
     case "warn":
-      // eslint-disable-next-line no-console
       console.warn(line);
       break;
     case "error":
-      // eslint-disable-next-line no-console
       console.error(line);
       break;
+  }
+}
+
+function serializeNonError(value: unknown): string {
+  if (typeof value === "string") return value;
+  const seen = new WeakSet<object>();
+  try {
+    const json = JSON.stringify(value, (_key, nested) => {
+      if (typeof nested === "object" && nested !== null) {
+        if (seen.has(nested)) return "[Circular]";
+        seen.add(nested);
+      }
+      return nested;
+    });
+    return json === undefined ? String(value) : json;
+  } catch {
+    try {
+      return String(value);
+    } catch {
+      return "[unserializable]";
+    }
   }
 }
 
@@ -159,18 +176,9 @@ export function logError(
           ? error.name
           : "Error",
       message:
-        error instanceof Error
-          ? error.message
-          : typeof error === "string"
-            ? error
-            : app.message,
+        error instanceof Error ? error.message : serializeNonError(error),
       code: isAppError(error) ? error.code : undefined,
-      stack:
-        process.env.NODE_ENV === "production"
-          ? undefined
-          : error instanceof Error
-            ? error.stack
-            : undefined,
+      stack: error instanceof Error ? error.stack : undefined,
     };
     if (isAppError(error) && error.context) {
       entry.context = { ...error.context, ...entry.context };

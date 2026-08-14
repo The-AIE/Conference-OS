@@ -3,10 +3,13 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest } from "next/server";
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { validateApiKey, apiResponse, apiError } from "@/lib/api-auth";
 import { isNextControlFlowError } from "@/lib/api-validation";
+
+const log = createLogger("slug-stats-route");
 
 export async function GET(
   request: NextRequest,
@@ -178,7 +181,7 @@ export async function GET(
     });
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error("GET /api/v1/events/[slug]/stats error:", error);
+    log.error("GET /api/v1/events/[slug]/stats error:", error);
     return apiError("Failed to fetch event stats", 500);
   }
 }

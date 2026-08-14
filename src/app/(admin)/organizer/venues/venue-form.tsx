@@ -6,7 +6,7 @@
  */
 
 import { useState } from 'react';
-import { Venue } from '@prisma/client';
+import type { Venue } from '@prisma/client';
 import { createVenue, updateVenue } from './actions';
 
 interface VenueFormProps {

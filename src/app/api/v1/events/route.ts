@@ -3,7 +3,8 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest } from "next/server";
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -27,6 +28,8 @@ const createEventBodySchema = z.object({
   startDate: requiredTruthy,
   endDate: requiredTruthy,
 });
+
+const log = createLogger("v1-events-route");
 
 export async function GET(request: NextRequest) {
   try {
@@ -84,7 +87,7 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error("GET /api/v1/events error:", error);
+    log.error("GET /api/v1/events error:", error);
     return apiError("Failed to fetch events", 500);
   }
 }
@@ -139,7 +142,7 @@ export async function POST(request: NextRequest) {
     return apiResponse(event, { created: true });
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error("POST /api/v1/events error:", error);
+    log.error("POST /api/v1/events error:", error);
     if (error instanceof SyntaxError) {
       return apiError("Invalid JSON in request body", 400);
     }

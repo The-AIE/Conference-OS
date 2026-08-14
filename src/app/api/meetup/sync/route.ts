@@ -3,7 +3,8 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest, NextResponse } from "next/server";
+import type { NextRequest} from "next/server";
+import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { requireAdminApi } from "@/lib/auth";
 import { syncMeetupEvents } from "@/lib/meetup";
@@ -43,6 +44,7 @@ async function handleSync(req: NextRequest): Promise<NextResponse> {
     if (isNextControlFlowError(err)) throw err;
     // Log full error server-side only — never echo err.message to the
     // caller (can leak internal URLs, stack-adjacent text, or credentials).
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error("Meetup sync failed", err);
     return NextResponse.json(
       { success: false, error: "Meetup sync failed" },

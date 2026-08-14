@@ -3,8 +3,9 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest, NextResponse } from 'next/server';
-import Stripe from 'stripe';
+import type { NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
+import type Stripe from 'stripe';
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
 import {
@@ -506,12 +507,9 @@ export async function POST(request: NextRequest) {
               confirmation.registration.id,
             );
           } catch (webinarSyncError) {
-            console.error(
-              'Webinar registrant sync dispatch failed (webhook still succeeds):',
-              webinarSyncError instanceof Error
-                ? webinarSyncError.name
-                : 'unknown',
-            );
+            log.error('Webinar registrant sync dispatch failed (webhook still succeeds):', webinarSyncError instanceof Error
+                              ? webinarSyncError.name
+                              : 'unknown');
           }
         } else {
           await retryFailedSlackRegistrationConfirmation({

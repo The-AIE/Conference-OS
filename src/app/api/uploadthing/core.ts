@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { z } from 'zod';
 import { createUploadthing, type FileRouter } from 'uploadthing/next';
 import { UploadThingError } from 'uploadthing/server';
@@ -41,6 +42,7 @@ import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { getCurrentUser, isClerkConfigured } from '@/lib/auth';
 
+const log = createLogger("api-uploadthing-core");
 const f = createUploadthing();
 
 /**
@@ -172,7 +174,7 @@ export const ourFileRouter = {
     .onUploadComplete(async ({ metadata, file }) => {
       const contentType = file.type || 'application/octet-stream';
       if (!isAllowedAttachmentContentType(contentType)) {
-        console.error('Rejected attachment content type after upload', contentType);
+        log.error('Rejected attachment content type after upload', contentType);
         return rejectUploadedFile(file.key, {
           ok: false as const,
           error: 'File type not allowed',
@@ -187,7 +189,7 @@ export const ourFileRouter = {
 
       const url = file.ufsUrl || file.url;
       if (!url || !isAllowedUploadThingUrl(url)) {
-        console.error('Rejected non-UploadThing attachment URL');
+        log.error('Rejected non-UploadThing attachment URL');
         return rejectUploadedFile(file.key, {
           ok: false as const,
           error: 'Invalid file URL',
@@ -328,7 +330,7 @@ export const ourFileRouter = {
             rejection = 'Failed to store attachment';
           }
         } else {
-          console.error(
+          log.error(
             'Attachment persistence failed',
             error instanceof Error ? error.message : 'unknown'
           );
@@ -361,6 +363,7 @@ export const ourFileRouter = {
         actorId: metadata.userId,
         idempotencyKey: `project-task-attachment-added-${row.id}`,
       }).catch((error) => {
+        // eslint-disable-next-line no-console -- spy-tested (#1322)
         console.error(
           'Task attachment-added activity record lost (attachment already saved, no retry queue exists):',
           row.id,
@@ -441,7 +444,7 @@ export const ourFileRouter = {
       const kind = metadata.kind as EventImageKind;
       const contentType = file.type || 'application/octet-stream';
       if (!isAllowedEventImageContentType(contentType)) {
-        console.error('Rejected event-image content type after upload', contentType);
+        log.error('Rejected event-image content type after upload', contentType);
         return rejectUploadedFile(file.key, {
           ok: false as const,
           error: 'File type not allowed',
@@ -456,7 +459,7 @@ export const ourFileRouter = {
 
       const url = file.ufsUrl || file.url;
       if (!url || !isAllowedUploadThingUrl(url)) {
-        console.error('Rejected non-UploadThing event-image URL');
+        log.error('Rejected non-UploadThing event-image URL');
         return rejectUploadedFile(file.key, {
           ok: false as const,
           error: 'Invalid file URL',
@@ -533,7 +536,7 @@ export const ourFileRouter = {
     .onUploadComplete(async ({ metadata, file }) => {
       const contentType = file.type || 'application/octet-stream';
       if (!isAllowedBugReportScreenshotContentType(contentType)) {
-        console.error(
+        log.error(
           'Rejected bug-report screenshot content type after upload',
           contentType
         );
@@ -551,7 +554,7 @@ export const ourFileRouter = {
 
       const url = file.ufsUrl || file.url;
       if (!url || !isAllowedUploadThingUrl(url)) {
-        console.error('Rejected non-UploadThing bug-report screenshot URL');
+        log.error('Rejected non-UploadThing bug-report screenshot URL');
         return rejectUploadedFile(file.key, {
           ok: false as const,
           error: 'Invalid file URL',
@@ -613,7 +616,7 @@ export const ourFileRouter = {
     .onUploadComplete(async ({ metadata, file }) => {
       const contentType = file.type || 'application/octet-stream';
       if (!isAllowedEventImageContentType(contentType)) {
-        console.error('Rejected profile-avatar content type after upload', contentType);
+        log.error('Rejected profile-avatar content type after upload', contentType);
         return rejectUploadedFile(file.key, {
           ok: false as const,
           error: 'File type not allowed',
@@ -632,7 +635,7 @@ export const ourFileRouter = {
 
       const url = file.ufsUrl || file.url;
       if (!url || !isAllowedUploadThingUrl(url)) {
-        console.error('Rejected non-UploadThing profile-avatar URL');
+        log.error('Rejected non-UploadThing profile-avatar URL');
         return rejectUploadedFile(file.key, {
           ok: false as const,
           error: 'Invalid file URL',
@@ -695,7 +698,7 @@ export const ourFileRouter = {
     .onUploadComplete(async ({ metadata, file }) => {
       const contentType = file.type || 'application/octet-stream';
       if (!isAllowedEventImageContentType(contentType)) {
-        console.error('Rejected ai-agent-avatar content type after upload', contentType);
+        log.error('Rejected ai-agent-avatar content type after upload', contentType);
         return rejectUploadedFile(file.key, {
           ok: false as const,
           error: 'File type not allowed',
@@ -714,7 +717,7 @@ export const ourFileRouter = {
 
       const url = file.ufsUrl || file.url;
       if (!url || !isAllowedUploadThingUrl(url)) {
-        console.error('Rejected non-UploadThing ai-agent-avatar URL');
+        log.error('Rejected non-UploadThing ai-agent-avatar URL');
         return rejectUploadedFile(file.key, {
           ok: false as const,
           error: 'Invalid file URL',
@@ -784,7 +787,7 @@ export const ourFileRouter = {
     .onUploadComplete(async ({ metadata, file }) => {
       const contentType = file.type || 'application/octet-stream';
       if (!isAllowedEventImageContentType(contentType)) {
-        console.error(
+        log.error(
           'Rejected organization-image content type after upload',
           contentType
         );
@@ -806,7 +809,7 @@ export const ourFileRouter = {
 
       const url = file.ufsUrl || file.url;
       if (!url || !isAllowedUploadThingUrl(url)) {
-        console.error('Rejected non-UploadThing organization-image URL');
+        log.error('Rejected non-UploadThing organization-image URL');
         return rejectUploadedFile(file.key, {
           ok: false as const,
           error: 'Invalid file URL',

@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
@@ -17,6 +18,8 @@ import {
   deleteCommunityPartner,
   updateCommunityPartner,
 } from '@/lib/community-partners';
+
+const log = createLogger("slug-community-partners-actions");
 
 interface ActionResult {
   success: boolean;
@@ -58,7 +61,7 @@ export async function createCommunityPartnerAction(
     refresh(slug);
     return { success: true, id: created.id };
   } catch (error) {
-    console.error('createCommunityPartnerAction failed:', error);
+    log.error('createCommunityPartnerAction failed:', error);
     return {
       success: false,
       error:
@@ -84,7 +87,7 @@ export async function updateCommunityPartnerAction(
     refresh(slug);
     return { success: true, id: partnerId };
   } catch (error) {
-    console.error('updateCommunityPartnerAction failed:', error);
+    log.error('updateCommunityPartnerAction failed:', error);
     return {
       success: false,
       error:
@@ -106,7 +109,7 @@ export async function deleteCommunityPartnerAction(
     refresh(slug);
     return { success: true };
   } catch (error) {
-    console.error('deleteCommunityPartnerAction failed:', error);
+    log.error('deleteCommunityPartnerAction failed:', error);
     return {
       success: false,
       error:

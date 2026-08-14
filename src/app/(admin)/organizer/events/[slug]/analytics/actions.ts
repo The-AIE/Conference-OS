@@ -5,11 +5,14 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { getEventPnl } from '@/lib/services/expenses';
 import { getRevenueDashboard } from '@/lib/services/revenue-dashboard';
 import type { PnlStatement } from '@/lib/expenses-core';
+
+const log = createLogger("slug-analytics-actions");
 
 export interface AnalyticsData {
   totalRegistrations: number;
@@ -89,7 +92,7 @@ export async function getAnalyticsPnlSummary(
     ]);
     return toPnlSummary(pnl, revenue.totals.targetCents);
   } catch (error) {
-    console.error('getAnalyticsPnlSummary error:', error);
+    log.error('getAnalyticsPnlSummary error:', error);
     throw new Error('Failed to get budget/P&L summary');
   }
 }
@@ -174,7 +177,7 @@ export async function getAnalyticsData(eventId: string): Promise<AnalyticsData> 
       scholarshipApplicationCount,
     };
   } catch (error) {
-    console.error('getAnalyticsData error:', error);
+    log.error('getAnalyticsData error:', error);
     throw new Error('Failed to get analytics data');
   }
 }

@@ -3,7 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import {
+import type {
   EspProviderInterface,
   AddContactParams,
   UpdateContactParams,

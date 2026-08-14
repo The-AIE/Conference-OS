@@ -5,8 +5,9 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from 'react';
-import { Event, EventFormat, EventStatus, EventType } from '@prisma/client';
+import type { Event, EventFormat, EventStatus, EventType } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import {
   validateEventDetailsUrlFields,
@@ -181,7 +182,11 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
       } else {
         toast.error(message || 'Failed to update event details');
       }
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "event-details",
+      });
     } finally {
       setIsLoading(false);
     }

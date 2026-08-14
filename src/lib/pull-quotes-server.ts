@@ -3,6 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import { createLogger } from "@/lib/logger";
 import 'server-only';
 
 import Anthropic from '@anthropic-ai/sdk';
@@ -16,6 +17,8 @@ import {
   parseAiPullQuotePayload,
   type ExtractedPullQuoteCandidate,
 } from '@/lib/pull-quotes';
+
+const log = createLogger("lib-pull-quotes-server");
 
 /**
  * Extract 2–3 (up to 6) pull-quote candidates. Uses Claude Haiku when
@@ -94,7 +97,7 @@ ${safeTranscript}`;
     }
     return { candidates: ai.slice(0, input.limit ?? 3), usedAi: true };
   } catch (err) {
-    console.error('Pull-quote AI extraction failed; using heuristics', err);
+    log.error('Pull-quote AI extraction failed; using heuristics', err);
     return { candidates: heuristic, usedAi: false };
   }
 }

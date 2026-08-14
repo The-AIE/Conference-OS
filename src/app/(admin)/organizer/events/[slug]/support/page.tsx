@@ -5,6 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
+import { createLogger } from "@/lib/logger";
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getCurrentSubject, requireAdminOrDemoEvent } from '@/lib/auth';
@@ -24,6 +25,8 @@ import {
 } from '@/lib/support/status';
 import SupportNav from './support-nav';
 import SupportQueueToolbar from './queue-toolbar';
+
+const log = createLogger("slug-support-page");
 
 interface SupportPageProps {
   params: Promise<{ slug: string }>;
@@ -174,10 +177,7 @@ export default async function SupportDeskPage({
       const s = parseSupportSavedViewSort(view.sortJson);
       if (f === null || s === null) {
         // Malformed shared/owner view must not 500 the desk — skip it.
-        console.warn(
-          '[support] ignoring malformed saved view filtersJson/sortJson',
-          { viewId: view.id, eventId: event.id },
-        );
+        log.warn('[support] ignoring malformed saved view filtersJson/sortJson', { arg0: { viewId: view.id, eventId: event.id } });
         currentViewId = null;
       } else {
         if (f.queue) queueFilter = f.queue;

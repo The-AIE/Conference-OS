@@ -16,7 +16,9 @@
  * notices misconfiguration without silently accepting forged events.
  */
 
-import { NextRequest, NextResponse } from 'next/server';
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import {
@@ -29,6 +31,8 @@ import {
 } from '@/lib/resend-webhooks';
 import { isNextControlFlowError, parseValue } from '@/lib/api-validation';
 import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
+
+const log = createLogger("webhooks-resend-route");
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -49,7 +53,7 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     if (!isResendWebhookConfigured()) {
-      console.error('RESEND_WEBHOOK_SECRET is not configured');
+      log.error('RESEND_WEBHOOK_SECRET is not configured');
       return errorResponse('ERR_INT_001', {
         message: 'Webhook secret not configured',
       });
@@ -73,7 +77,7 @@ export async function POST(request: NextRequest) {
         signature,
       }) as { type: string };
     } catch (err) {
-      console.error(
+      log.error(
         'Resend webhook signature verification failed:',
         err instanceof Error ? err.name : 'unknown'
       );
@@ -109,7 +113,7 @@ export async function POST(request: NextRequest) {
     } catch (err) {
       // Do not 5xx after signature OK when possible — log and ack to avoid
       // retry storms on permanent data issues. Transient DB errors should retry.
-      console.error(
+      log.error(
         'Resend deliverability handler failed:',
         err instanceof Error ? err.name : 'unknown'
       );

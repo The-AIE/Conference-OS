@@ -4,7 +4,9 @@
  * via any medium, is strictly prohibited.
  */
 
-import { NextRequest, NextResponse } from "next/server";
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser, isClerkConfigured } from "@/lib/auth";
 import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
@@ -57,6 +59,8 @@ const meetupPutSchema = z.unknown().superRefine((body, ctx) => {
     profileUrl,
   };
 });
+
+const log = createLogger("profile-meetup-route");
 
 async function requireProfileUser() {
   if (!isClerkConfigured) {
@@ -118,7 +122,7 @@ export async function PUT(req: NextRequest) {
       if (/Meetup profile URL/i.test(message)) {
         return errorResponse("ERR_API_001", { message });
       }
-      console.error("Meetup link update failed", err);
+      log.error("Meetup link update failed", err);
       return errorResponse("ERR_INT_002", {
         message: "Failed to update Meetup link",
       });

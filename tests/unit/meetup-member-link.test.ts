@@ -45,6 +45,7 @@ vi.mock('@/lib/db', () => ({
 }));
 
 vi.mock('@/lib/meetup', async () => {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
   const actual = await vi.importActual<typeof import('../../src/lib/meetup')>(
     '../../src/lib/meetup'
   );

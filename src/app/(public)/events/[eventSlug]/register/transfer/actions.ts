@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { headers } from 'next/headers';
 import { nanoid } from 'nanoid';
 import { Prisma } from '@prisma/client';
@@ -24,6 +25,8 @@ import {
   type TransferIdentityInput,
 } from '@/lib/ticket-transfer';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+
+const log = createLogger("register-transfer-actions");
 
 const TRANSFER_ACTION = 'REGISTRATION_TRANSFERRED';
 const GENERIC_LINK_MESSAGE =
@@ -168,10 +171,7 @@ export async function requestTicketTransferLink(
     }
     return { data: { message: GENERIC_LINK_MESSAGE } };
   } catch (error) {
-    console.error(
-      'Ticket transfer link request failed:',
-      error instanceof Error ? error.name : 'unknown',
-    );
+    log.error('Ticket transfer link request failed:', error instanceof Error ? error.name : 'unknown');
     return { error: 'Could not send a transfer link. Please try again later.' };
   }
 }
@@ -376,10 +376,7 @@ export async function transferTicket(
     return { data: { completed: true, emailWarning } };
   } catch (error) {
     if (error instanceof TransferError) return { error: error.message };
-    console.error(
-      'Ticket transfer failed:',
-      error instanceof Error ? error.name : 'unknown',
-    );
+    log.error('Ticket transfer failed:', error instanceof Error ? error.name : 'unknown');
     return { error: 'The ticket could not be transferred. Please try again.' };
   }
 }

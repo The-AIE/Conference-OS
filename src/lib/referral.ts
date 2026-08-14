@@ -16,6 +16,7 @@
  *   once per registration (self-referral blocked).
  */
 
+import { createLogger } from "@/lib/logger";
 import 'server-only';
 
 import { randomBytes } from 'node:crypto';
@@ -33,6 +34,8 @@ import {
   utcDayKey,
   type ReferralChannel,
 } from '@/lib/referral-core';
+
+const log = createLogger("lib-referral");
 
 export {
   REFERRAL_CHANNELS,
@@ -428,10 +431,7 @@ async function awardReferClickKarmaIfNeeded(input: {
   } catch (err) {
     // Best-effort, matching tryAwardKarma's own contract: a karma failure
     // must never block the referral click itself from being counted.
-    console.error(
-      `[karma] refer_click award failed for ${input.referrerClerkId}:`,
-      err
-    );
+    log.error(`[karma] refer_click award failed for ${input.referrerClerkId}:`, err);
     return false;
   }
 }
@@ -564,7 +564,7 @@ export async function tryAttributeReferralOnRegistration(input: {
       convertingClerkUserId: input.convertingClerkUserId,
     });
   } catch (err) {
-    console.error('[referral] conversion attribution failed:', err);
+    log.error('[referral] conversion attribution failed:', err);
     return null;
   }
 }

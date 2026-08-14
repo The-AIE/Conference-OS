@@ -11,10 +11,9 @@ import tseslint from "typescript-eslint";
  * that surface is 200+ pre-existing errors; enable in a follow-up cleanup).
  *
  * Ratchet:
- * - Type-aware async rules start as **warn** so this tooling PR stays green.
- * - Promote no-floating-promises / no-misused-promises / await-thenable to
- *   **error** after a short cleanup PR (~10-25 call sites).
+ * - no-floating-promises / no-misused-promises / await-thenable: error (#1322).
  * - no-explicit-any: warn → error later.
+ * - no-console: error after logger codemod (#1322); logger/client-errors exempt.
  */
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -44,19 +43,37 @@ const eslintConfig = defineConfig([
         "warn",
         { prefer: "type-imports", fixStyle: "separate-type-imports" },
       ],
-      // Type-aware high-signal (warn until cleanup PR)
-      "@typescript-eslint/no-floating-promises": "warn",
+      // Type-aware high-signal (promoted after #1322 cleanup)
+      "@typescript-eslint/no-floating-promises": "error",
       "@typescript-eslint/no-misused-promises": [
-        "warn",
+        "error",
         { checksVoidReturn: { attributes: false } },
       ],
-      "@typescript-eslint/await-thenable": "warn",
+      "@typescript-eslint/await-thenable": "error",
+      // Structured logger is the only console.* path in app code (#1322).
+      "no-console": "error",
       // Noise under Next / vitest / dynamic import()
       "@typescript-eslint/no-require-imports": "off",
       "@typescript-eslint/ban-ts-comment": [
         "warn",
         { "ts-expect-error": "allow-with-description" },
       ],
+    },
+  },
+  // Logger implementations write JSON lines via console (intentional).
+  {
+    files: ["src/lib/logger.ts", "src/lib/client-errors.ts"],
+    rules: {
+      "no-console": "off",
+    },
+  },
+  // Seeds and test harnesses may use console; prisma/ is not product runtime.
+  {
+    files: ["prisma/**/*.{ts,tsx,js,mjs}", "tests/**/*.{ts,tsx,js,mjs}"],
+    rules: {
+      "no-console": "off",
+      // Seed fixtures intentionally leave destructured names for readability.
+      "@typescript-eslint/no-unused-vars": "off",
     },
   },
   {
@@ -73,6 +90,7 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/await-thenable": "off",
       "@typescript-eslint/no-unused-vars": "off",
       "no-unused-vars": "off",
+      "no-console": "off",
     },
   },
   globalIgnores([

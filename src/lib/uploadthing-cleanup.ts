@@ -17,7 +17,10 @@ import 'server-only';
  * the orphaned keys so an operator (or a future retry job) can reap them.
  */
 
+import { createLogger } from "@/lib/logger";
 import { UTApi } from 'uploadthing/server';
+
+const log = createLogger("lib-uploadthing-cleanup");
 
 export function isUploadThingConfigured(): boolean {
   return Boolean(process.env.UPLOADTHING_TOKEN?.trim());
@@ -44,7 +47,7 @@ export async function deleteUploadThingFiles(
     return { attempted: 0, deleted: true, orphanedKeys: [] };
   }
   if (!isUploadThingConfigured()) {
-    console.error(
+    log.error(
       'UploadThing cleanup skipped (UPLOADTHING_TOKEN unset); orphaned keys:',
       valid.join(',')
     );
@@ -66,6 +69,7 @@ export async function deleteUploadThingFiles(
     if (result.success && result.deletedCount === valid.length) {
       return { attempted: valid.length, deleted: true, orphanedKeys: [] };
     }
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error(
       'UploadThing cleanup reported incomplete deletion; orphaned keys:',
       valid.join(','),
@@ -73,6 +77,7 @@ export async function deleteUploadThingFiles(
     );
     return { attempted: valid.length, deleted: false, orphanedKeys: valid };
   } catch (error) {
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error(
       'UploadThing cleanup failed; orphaned keys:',
       valid.join(','),

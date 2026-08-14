@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   anonymizeEmail,
   eraseDataSubject,

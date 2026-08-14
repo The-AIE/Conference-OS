@@ -5,6 +5,7 @@
  */
 'use server';
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { getCurrentUser, isClerkConfigured } from '@/lib/auth';
 import { assertNotBot } from '@/lib/bot-protection';
@@ -15,6 +16,8 @@ import {
 } from '@/lib/cfp-reviewer-invite';
 import { setCfpReviewerSessionCookie } from '@/lib/cfp-reviewer-session-server';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+
+const log = createLogger("eventslug-reviewer-invite-actions");
 
 export type ClaimCfpReviewerInviteResult =
   | {
@@ -182,10 +185,7 @@ export async function claimCfpReviewerInviteAction(input: {
       linkedClerk: !!linkedClerkId,
     };
   } catch (error) {
-    console.error(
-      'claimCfpReviewerInviteAction failed:',
-      error instanceof Error ? error.message : 'unknown'
-    );
+    log.error('claimCfpReviewerInviteAction failed:', error instanceof Error ? error.message : 'unknown');
     return {
       success: false,
       error:

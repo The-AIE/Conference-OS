@@ -5,7 +5,7 @@
  */
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
-import { NextResponse } from "next/server";
+import type { NextResponse } from "next/server";
 import { buildSignInUrl, normalizeReturnPath } from "@/lib/auth-redirect";
 import {
   buildDemoPreviewInterstitialPath,

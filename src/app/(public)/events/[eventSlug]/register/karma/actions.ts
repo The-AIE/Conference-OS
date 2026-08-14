@@ -7,6 +7,7 @@
 
 import { getCurrentUser, requireAuth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { createLogger } from '@/lib/logger';
 import {
   checkRateLimitPreset,
   clientIpFromHeaders,
@@ -16,6 +17,8 @@ import {
   awardClickOutKarma,
   subscribeNewsletterForKarma,
 } from '@/lib/karma-signup';
+
+const log = createLogger('karma-step-actions');
 
 export type KarmaStepActionResult =
   | {
@@ -140,7 +143,7 @@ export async function awardFollowClickAction(
       targetUrl: result.targetUrl,
     };
   } catch (err) {
-    console.error('awardFollowClickAction failed:', err);
+    log.error('awardFollowClickAction failed:', err);
     return { ok: false, error: 'Could not award karma. Try signing in again.' };
   }
 }
@@ -216,7 +219,7 @@ export async function subscribeNewsletterKarmaAction(input: {
             : 'Subscribed.',
     };
   } catch (err) {
-    console.error('subscribeNewsletterKarmaAction failed:', err);
+    log.error('subscribeNewsletterKarmaAction failed:', err);
     return { ok: false, error: 'Subscribe failed. Please try again.' };
   }
 }

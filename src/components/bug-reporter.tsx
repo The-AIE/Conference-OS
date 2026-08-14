@@ -5,8 +5,8 @@
  * via any medium, is strictly prohibited.
  */
 
+import type { FormEvent } from 'react';
 import {
-  FormEvent,
   useCallback,
   useEffect,
   useId,

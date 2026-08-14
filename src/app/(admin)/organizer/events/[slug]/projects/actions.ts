@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { Prisma } from '@prisma/client';
 import { requireAdmin } from '@/lib/auth';
@@ -39,6 +40,8 @@ import {
   notifyTaskAssigned,
   notifyTaskBlocked,
 } from '@/lib/project-task-notifications';
+
+const log = createLogger("slug-projects-actions");
 
 interface ActionResult<T = undefined> {
   success: boolean;
@@ -119,7 +122,7 @@ export async function createProjectAction(
     refreshProjectsRoot(slug);
     return { success: true, data: { id: project.id } };
   } catch (error) {
-    console.error('createProjectAction failed:', error);
+    log.error('createProjectAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create project',
@@ -162,7 +165,7 @@ export async function updateProjectAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    console.error('updateProjectAction failed:', error);
+    log.error('updateProjectAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update project',
@@ -197,7 +200,7 @@ export async function setProjectStatusAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    console.error('setProjectStatusAction failed:', error);
+    log.error('setProjectStatusAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update project status',
@@ -305,7 +308,7 @@ export async function createTaskAction(
     refreshProjectBoard(slug, projectId);
     return { success: true, data: { id: task.id } };
   } catch (error) {
-    console.error('createTaskAction failed:', error);
+    log.error('createTaskAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create task',
@@ -458,7 +461,7 @@ export async function updateTaskAction(
     refreshProjectBoard(slug, existing.projectId);
     return { success: true };
   } catch (error) {
-    console.error('updateTaskAction failed:', error);
+    log.error('updateTaskAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update task',
@@ -523,7 +526,7 @@ export async function deleteTaskAction(
     refreshProjectBoard(slug, outcome.projectId);
     return { success: true };
   } catch (error) {
-    console.error('deleteTaskAction failed:', error);
+    log.error('deleteTaskAction failed:', error);
     const isSerializationConflict =
       error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034';
     return {
@@ -720,7 +723,7 @@ export async function moveTaskAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    console.error('moveTaskAction failed:', error);
+    log.error('moveTaskAction failed:', error);
     const isSerializationConflict =
       error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034';
     return {
@@ -795,7 +798,7 @@ export async function addTeamMemberAction(
     revalidatePath(`/organizer/events/${slug}/projects/team`);
     return { success: true, data: { id } };
   } catch (error) {
-    console.error('addTeamMemberAction failed:', error);
+    log.error('addTeamMemberAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to add team member',
@@ -830,7 +833,7 @@ export async function removeTeamMemberAction(
     revalidatePath(`/organizer/events/${slug}/projects/team`);
     return { success: true };
   } catch (error) {
-    console.error('removeTeamMemberAction failed:', error);
+    log.error('removeTeamMemberAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to remove team member',

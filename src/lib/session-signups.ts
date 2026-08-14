@@ -506,6 +506,8 @@ export interface WaitlistPromotionNotice {
  * without changing call sites.
  */
 export function notifyWaitlistPromotion(notice: WaitlistPromotionNotice): void {
+  // Pure module (no server imports) — keep console until a client-safe logger exists.
+  // eslint-disable-next-line no-console -- #1322: needs judgment (pure module)
   console.info(
     '[session-signups] waitlist-promoted',
     JSON.stringify({

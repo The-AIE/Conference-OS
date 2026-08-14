@@ -6,7 +6,8 @@
  */
 
 import { useState } from 'react';
-import { Room, type RoomType } from '@prisma/client';
+import type { Room } from '@prisma/client';
+import { type RoomType } from '@prisma/client';
 import { validateRoomCapacityField } from '@/lib/room-capacity';
 import { createRoom, updateRoom } from './actions';
 

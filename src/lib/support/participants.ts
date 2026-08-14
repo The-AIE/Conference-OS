@@ -7,11 +7,7 @@
 import 'server-only';
 
 import { prisma } from '@/lib/db';
-import {
-  type ParticipantCandidate,
-  collectParticipantCandidates,
-  buildReplyAllRecipients,
-} from '@/lib/support/participants-core';
+import type { ParticipantCandidate } from '@/lib/support/participants-core';
 
 export {
   collectParticipantCandidates,

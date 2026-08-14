@@ -217,7 +217,7 @@ function mapProspectCsvRow(
   headers: string[],
   cells: string[],
   mapping: ProspectCsvColumnMapping,
-  lineNumber: number,
+  _lineNumber: number,
 ):
   | { ok: true; prospect: ProspectCsvRow }
   | { ok: false; reason: string; rawEmail?: string } {

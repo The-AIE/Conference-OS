@@ -262,7 +262,6 @@ if (isClerkConfigured) {
     // Deliberately CommonJS: this needs to run synchronously at module
     // load, once, gated on an env check — `await import()` would make
     // this async and change when/whether it's actually skipped.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const clerk = require("@clerk/nextjs/server");
     const isProtectedRoute = clerk.createRouteMatcher(PROTECTED_ROUTE_PATTERNS);
 

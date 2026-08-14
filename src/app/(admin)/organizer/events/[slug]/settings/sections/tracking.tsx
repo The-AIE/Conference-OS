@@ -5,8 +5,9 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from 'react';
-import { Event } from '@prisma/client';
+import type { Event } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { updateTracking } from '../actions';
 import {
@@ -88,7 +89,11 @@ export default function TrackingSection({ event }: TrackingSectionProps) {
       toast.success('Tracking configuration updated');
     } catch (error) {
       toast.error('Failed to update tracking configuration');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "tracking",
+      });
     } finally {
       setIsLoading(false);
     }

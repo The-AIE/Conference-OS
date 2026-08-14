@@ -6,7 +6,7 @@
  */
 
 import { useState } from 'react';
-import {
+import type {
   Event,
   EventPageConfig,
   EventJustificationConfig,

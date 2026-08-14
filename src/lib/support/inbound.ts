@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import 'server-only';
 
 /**
@@ -29,6 +30,7 @@ import 'server-only';
 import { Resend } from 'resend';
 import { inngest } from '@/inngest/client';
 import { prisma } from '@/lib/db';
+import type { CrmSubjectKind } from '@prisma/client';
 import { SUPPORT_CASE_INBOUND } from '@/lib/support/events';
 import {
   listResendAttachmentDownloads,
@@ -63,6 +65,8 @@ import {
   reopenStatusOnInboundReply,
   shouldReopenOnInboundReply,
 } from '@/lib/support/thread';
+
+const log = createLogger("lib-support-inbound");
 
 export type InboundReceivedPayload = {
   type: string;
@@ -119,7 +123,7 @@ async function createCaseWithNumberRetry(input: {
   subject: string;
   fromEmail: string;
   fromName: string | null;
-  subjectKind: import('@prisma/client').CrmSubjectKind | null;
+  subjectKind: CrmSubjectKind | null;
   subjectId: string | null;
   message: {
     messageId: string;
@@ -523,10 +527,7 @@ export async function processInboundEmail(
     });
     attachmentsJson = await storeInboundAttachments(metas);
   } catch (err) {
-    console.error(
-      'support inbound attachment pipeline failed',
-      err instanceof Error ? err.name : 'unknown'
-    );
+    log.error('support inbound attachment pipeline failed', err instanceof Error ? err.name : 'unknown');
   }
 
   let caseId: string;
@@ -641,10 +642,7 @@ export async function processInboundEmail(
       data: { snoozedUntil: null },
     });
   } catch (err) {
-    console.error(
-      'support participant upsert failed',
-      err instanceof Error ? err.message : 'unknown',
-    );
+    log.error('support participant upsert failed', err instanceof Error ? err.message : 'unknown');
   }
 
   // #879: fan out workflows (notify / auto-ack / keywords). Best-effort —
@@ -686,10 +684,7 @@ export async function processInboundEmail(
         },
       });
     } catch (err) {
-      console.error(
-        'support inbound workflow emit failed',
-        err instanceof Error ? err.name : 'unknown'
-      );
+      log.error('support inbound workflow emit failed', err instanceof Error ? err.name : 'unknown');
     }
   }
 

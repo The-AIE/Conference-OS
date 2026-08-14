@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
@@ -24,6 +25,8 @@ import {
 import { normalizeSessionRecordingUrl } from '@/lib/session-recording';
 import { liveCheckHttpUrlOnSave } from '@/lib/link-check/probe';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+
+const log = createLogger("slug-schedule-actions");
 
 /**
  * Format-normalize then optional live HEAD check for outbound content URLs (#14).
@@ -79,7 +82,7 @@ function scheduleActionError(error: unknown) {
   if (error instanceof ScheduleMutationError) {
     return { ok: false as const, code: error.code, error: error.message };
   }
-  console.error('Schedule mutation failed', error);
+  log.error('Schedule mutation failed', error);
   return {
     ok: false as const,
     code: 'UNKNOWN' as const,

@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -39,7 +40,11 @@ export default function TestModeAdminClient({
       }
     } catch (error) {
       toast.error("Failed to activate Test Mode");
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "test-mode-admin-client",
+      });
     } finally {
       setPending(false);
     }
@@ -53,7 +58,11 @@ export default function TestModeAdminClient({
       router.refresh();
     } catch (error) {
       toast.error("Failed to deactivate Test Mode");
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "test-mode-admin-client",
+      });
     } finally {
       setPending(false);
     }

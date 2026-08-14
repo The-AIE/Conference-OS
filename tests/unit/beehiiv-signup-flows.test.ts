@@ -85,6 +85,8 @@ describe("BeehiivProvider — signup flows / subscribe forms (#79)", () => {
   });
 
   it("aborts on the configured timeout and names Beehiiv in the error", async () => {
+    // #1322: mock must return a rejected Promise; void-return typing is wrong here
+    // eslint-disable-next-line @typescript-eslint/no-misused-promises -- #1322: needs judgment
     fetchMock.mockImplementation(async () => {
       const timeout = new Error("The operation was aborted due to timeout");
       timeout.name = "TimeoutError";

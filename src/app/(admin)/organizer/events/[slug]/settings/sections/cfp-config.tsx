@@ -5,9 +5,10 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Event, Track, Room } from '@prisma/client';
+import type { Event, Track, Room } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import {
   updateCfpConfig,
@@ -50,7 +51,11 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
       toast.success('CFP configuration updated');
     } catch (error) {
       toast.error('Failed to update CFP configuration');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "cfp-config",
+      });
     } finally {
       setIsLoading(false);
     }
@@ -77,7 +82,11 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
       router.refresh();
     } catch (error) {
       toast.error('Failed to create track');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "cfp-config",
+      });
     } finally {
       setIsLoading(false);
     }
@@ -93,7 +102,11 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
       router.refresh();
     } catch (error) {
       toast.error('Failed to delete track');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "cfp-config",
+      });
     } finally {
       setIsLoading(false);
     }

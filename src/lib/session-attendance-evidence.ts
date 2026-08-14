@@ -18,11 +18,11 @@ import 'server-only';
  *    they are detector inputs only.
  */
 
-import {
+import type {
   AttendanceEvidenceKind,
-  Prisma,
-  type SessionAttendanceEvidence,
+  SessionAttendanceEvidence,
 } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import {
   isActiveEvidence as isActiveEvidencePure,

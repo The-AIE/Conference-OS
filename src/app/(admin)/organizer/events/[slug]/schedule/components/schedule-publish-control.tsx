@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState, useTransition } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
@@ -52,7 +53,11 @@ export function SchedulePublishControl({
             : 'Schedule returned to draft'
         );
       } catch (error) {
-        console.error(error);
+        captureClientError({
+          code: "ERR_CLI_002",
+          message: error instanceof Error ? error.message : "A client request failed",
+          source: "schedule-publish-control",
+        });
         toast.error('The schedule visibility could not be updated.');
       }
     });

@@ -104,7 +104,6 @@ export function isBugReportSourceFilter(
  */
 function sanitizeContextToken(raw: string, maxLen: number): string | undefined {
   const cleaned = raw
-    // eslint-disable-next-line no-control-regex -- intentional control/bidi strip
     .replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '')
     .trim();
   if (!cleaned) return undefined;

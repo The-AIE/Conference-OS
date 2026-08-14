@@ -6,6 +6,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { requireAuth } from '@/lib/auth';
 import {
@@ -23,6 +24,8 @@ import {
   unblockPeer,
 } from '@/lib/message-safety';
 import type { PushSubscriptionDb } from '@/lib/push-subscriptions';
+
+const log = createLogger("me-messages-actions");
 
 type ActionResult = SendPeerMessageResult;
 
@@ -130,10 +133,7 @@ export async function sendAttendeeMessageAction(input: {
 
     return result;
   } catch (err) {
-    console.error(
-      '[attendee-messages] sendAttendeeMessageAction failed:',
-      err instanceof Error ? err.name : 'unknown'
-    );
+    log.error('[attendee-messages] sendAttendeeMessageAction failed:', err instanceof Error ? err.name : 'unknown');
     return {
       ok: false,
       error: 'Could not send message. Please try again.',
@@ -182,10 +182,7 @@ export async function blockPeerAction(input: {
     if (err instanceof MessageSafetyError) {
       return { ok: false, error: err.message, code: err.code };
     }
-    console.error(
-      '[message-safety] blockPeerAction failed:',
-      err instanceof Error ? err.name : 'unknown'
-    );
+    log.error('[message-safety] blockPeerAction failed:', err instanceof Error ? err.name : 'unknown');
     return {
       ok: false,
       error: 'Could not block attendee. Please try again.',
@@ -231,10 +228,7 @@ export async function unblockPeerAction(input: {
     if (err instanceof MessageSafetyError) {
       return { ok: false, error: err.message, code: err.code };
     }
-    console.error(
-      '[message-safety] unblockPeerAction failed:',
-      err instanceof Error ? err.name : 'unknown'
-    );
+    log.error('[message-safety] unblockPeerAction failed:', err instanceof Error ? err.name : 'unknown');
     return {
       ok: false,
       error: 'Could not unblock attendee. Please try again.',
@@ -282,10 +276,7 @@ export async function reportMessageAction(input: {
     if (err instanceof MessageSafetyError) {
       return { ok: false, error: err.message, code: err.code };
     }
-    console.error(
-      '[message-safety] reportMessageAction failed:',
-      err instanceof Error ? err.name : 'unknown'
-    );
+    log.error('[message-safety] reportMessageAction failed:', err instanceof Error ? err.name : 'unknown');
     return {
       ok: false,
       error: 'Could not submit report. Please try again.',

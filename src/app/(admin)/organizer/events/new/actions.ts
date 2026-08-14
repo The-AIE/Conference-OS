@@ -5,13 +5,16 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { EventFormat, EventStatus, EventType } from '@prisma/client';
+import type { EventFormat, EventStatus, EventType } from '@prisma/client';
 import {
   getSuggestedEventFormat,
   isEventType,
 } from '@/lib/event-type';
+
+const log = createLogger("events-new-actions");
 
 interface CreateEventInput {
   name: string;
@@ -100,7 +103,7 @@ export async function createEvent(input: CreateEventInput): Promise<CreateEventR
       eventId: event.id,
     };
   } catch (error) {
-    console.error('Failed to create event:', error);
+    log.error('Failed to create event:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create event',

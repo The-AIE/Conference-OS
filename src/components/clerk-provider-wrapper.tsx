@@ -5,7 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import Link from 'next/link';
 // Safe to import statically regardless of config: importing the module
 // doesn't validate keys, only mounting <ClerkProvider>/<UserButton> does —

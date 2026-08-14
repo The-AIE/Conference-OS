@@ -5,11 +5,14 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { requireAdmin, getCurrentUser } from '@/lib/auth';
 import { revalidatePath } from 'next/cache';
 import * as sponsorship from '@/lib/services/sponsorship';
 import * as venueBoothLayouts from '@/lib/services/venue-booth-layout';
 import { prisma } from '@/lib/db';
+
+const log = createLogger("slug-sponsorship-actions");
 
 interface ActionResult {
   success: boolean;
@@ -17,7 +20,7 @@ interface ActionResult {
 }
 
 function fail(error: unknown): ActionResult {
-  console.error('Sponsorship action failed:', error);
+  log.error('Sponsorship action failed:', error);
   return {
     success: false,
     error: error instanceof Error ? error.message : 'Something went wrong',

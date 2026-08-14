@@ -5,9 +5,10 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { Venue, Room, VenueBoothLayout, VenueBooth } from '@prisma/client';
+import type { Venue, Room, VenueBoothLayout, VenueBooth } from '@prisma/client';
 import { normalizeOptionalRoomCapacity } from '@/lib/room-capacity';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import {
@@ -15,6 +16,8 @@ import {
   type BoothGeometry,
 } from '@/lib/venue-booth-layout';
 import * as venueBoothLayouts from '@/lib/services/venue-booth-layout';
+
+const log = createLogger("organizer-venues-actions");
 
 export type VenueLayoutWithBooths = VenueBoothLayout & { booths: VenueBooth[] };
 
@@ -100,7 +103,7 @@ export async function getVenues(): Promise<GetVenuesResult> {
       venues,
     };
   } catch (error) {
-    console.error('Failed to get venues:', error);
+    log.error('Failed to get venues:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to load venues',
@@ -144,7 +147,7 @@ export async function createVenue(input: CreateVenueInput): Promise<ActionResult
 
     return { success: true, venueId: venue.id };
   } catch (error) {
-    console.error('Failed to create venue:', error);
+    log.error('Failed to create venue:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create venue',
@@ -195,7 +198,7 @@ export async function updateVenue(input: UpdateVenueInput): Promise<ActionResult
 
     return { success: true };
   } catch (error) {
-    console.error('Failed to update venue:', error);
+    log.error('Failed to update venue:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update venue',
@@ -217,7 +220,7 @@ export async function deleteVenue(venueId: string): Promise<ActionResult> {
 
     return { success: true };
   } catch (error) {
-    console.error('Failed to delete venue:', error);
+    log.error('Failed to delete venue:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete venue',
@@ -264,7 +267,7 @@ export async function createRoom(input: CreateRoomInput): Promise<ActionResult &
 
     return { success: true, roomId: room.id };
   } catch (error) {
-    console.error('Failed to create room:', error);
+    log.error('Failed to create room:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create room',
@@ -321,7 +324,7 @@ export async function updateRoom(input: UpdateRoomInput): Promise<ActionResult> 
 
     return { success: true };
   } catch (error) {
-    console.error('Failed to update room:', error);
+    log.error('Failed to update room:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update room',
@@ -343,7 +346,7 @@ export async function deleteRoom(roomId: string): Promise<ActionResult> {
 
     return { success: true };
   } catch (error) {
-    console.error('Failed to delete room:', error);
+    log.error('Failed to delete room:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete room',
@@ -412,7 +415,7 @@ export async function createLayoutAction(
     const layout = await venueBoothLayouts.createLayout(input);
     return { success: true, layoutId: layout.id };
   } catch (error) {
-    console.error('Failed to create layout:', error);
+    log.error('Failed to create layout:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create layout',
@@ -426,7 +429,7 @@ export async function updateLayoutAction(input: UpdateLayoutInput): Promise<Acti
     await venueBoothLayouts.updateLayout(input);
     return { success: true };
   } catch (error) {
-    console.error('Failed to update layout:', error);
+    log.error('Failed to update layout:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update layout',
@@ -441,7 +444,7 @@ export async function deleteLayoutAction(layoutId: string): Promise<ActionResult
     await venueBoothLayouts.deleteLayout(layoutId);
     return { success: true };
   } catch (error) {
-    console.error('Failed to delete layout:', error);
+    log.error('Failed to delete layout:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete layout',
@@ -463,7 +466,7 @@ export async function createVenueBoothAction(
     });
     return { success: true, boothId: booth.id };
   } catch (error) {
-    console.error('Failed to create booth:', error);
+    log.error('Failed to create booth:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create booth',
@@ -483,7 +486,7 @@ export async function updateVenueBoothAction(input: UpdateBoothInput): Promise<A
     });
     return { success: true };
   } catch (error) {
-    console.error('Failed to update booth:', error);
+    log.error('Failed to update booth:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update booth',
@@ -498,7 +501,7 @@ export async function deleteVenueBoothAction(boothId: string): Promise<ActionRes
     await venueBoothLayouts.deleteVenueBooth(boothId);
     return { success: true };
   } catch (error) {
-    console.error('Failed to delete booth:', error);
+    log.error('Failed to delete booth:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete booth',

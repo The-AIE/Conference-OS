@@ -10,7 +10,7 @@ import { Plus, ChevronDown, ChevronUp, Edit2, Trash2, X } from 'lucide-react';
 import { VenueForm } from './venue-form';
 import { RoomForm } from './room-form';
 import { BoothLayoutSection } from './booth-layout-section';
-import { Venue, Room } from '@prisma/client';
+import type { Venue, Room } from '@prisma/client';
 import {
   deleteVenue,
   deleteRoom,
@@ -35,7 +35,7 @@ export default function VenuesPage() {
 
   // Load venues on mount
   useEffect(() => {
-    loadVenues();
+    void loadVenues();
   }, []);
 
   const loadVenues = async () => {
@@ -97,13 +97,13 @@ export default function VenuesPage() {
   const handleVenueSaved = () => {
     setEditingVenue(null);
     setShowNewVenueForm(false);
-    loadVenues();
+    void loadVenues();
   };
 
   const handleRoomSaved = () => {
     setEditingRoom(null);
     setShowNewRoomForm(null);
-    loadVenues();
+    void loadVenues();
   };
 
   return (

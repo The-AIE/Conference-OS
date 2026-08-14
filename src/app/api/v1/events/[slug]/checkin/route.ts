@@ -3,7 +3,9 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest, NextResponse } from 'next/server';
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { validateApiKey, type ApiAuthResult } from '@/lib/api-auth';
@@ -14,6 +16,8 @@ import {
   type CheckInScanResult,
 } from '@/lib/checkin-contract';
 import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
+
+const log = createLogger("slug-checkin-route");
 
 const checkInBodySchema = z.object({
   scans: z.unknown().optional(),
@@ -192,7 +196,7 @@ export async function POST(
     return legacyResponse(result);
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error('Check-in API error:', error);
+    log.error('Check-in API error:', error);
     return NextResponse.json(
       { success: false, message: 'Internal server error' },
       { status: 500 }
@@ -250,7 +254,7 @@ export async function GET(
     );
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error('Check-in stats API error:', error);
+    log.error('Check-in stats API error:', error);
     return NextResponse.json(
       { success: false, message: 'Internal server error' },
       { status: 500 }

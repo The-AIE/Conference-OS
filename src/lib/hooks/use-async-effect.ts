@@ -3,6 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import { captureClientError } from "@/lib/client-errors";
 import { useEffect, useRef } from 'react';
 
 type AsyncFunction = () => Promise<void>;
@@ -19,7 +20,14 @@ export function useAsyncEffect(effect: AsyncFunction, deps?: React.DependencyLis
 
     effect().catch((error) => {
       if (isMountedRef.current) {
-        console.error('Error in async effect:', error);
+        captureClientError({
+          code: "ERR_CLI_002",
+          message: 'Error in async effect:',
+          source: "use-async-effect",
+          context: {
+            error: error instanceof Error ? error.message : String(error),
+          },
+        });
       }
     });
 

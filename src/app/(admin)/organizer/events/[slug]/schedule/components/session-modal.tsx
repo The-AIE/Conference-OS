@@ -6,7 +6,7 @@
  */
 
 import { useState, useEffect } from 'react';
-import { Session, Track, Room, SessionType } from '@prisma/client';
+import type { Session, Track, Room, SessionType } from '@prisma/client';
 import { X } from 'lucide-react';
 import {
   sessionEnforcesOnePerTimeslot,

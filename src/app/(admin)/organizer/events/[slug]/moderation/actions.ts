@@ -6,6 +6,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
@@ -15,6 +16,8 @@ import {
   type MessageReportActionTaken,
   type MessageSafetyDb,
 } from '@/lib/message-safety';
+
+const log = createLogger("slug-moderation-actions");
 
 const ALLOWED_ACTIONS: MessageReportActionTaken[] = [
   'DISMISS',
@@ -76,10 +79,7 @@ export async function resolvePeerMessageReportAction(input: {
     if (err instanceof MessageSafetyError) {
       return { ok: false, error: err.message, code: err.code };
     }
-    console.error(
-      '[message-safety] resolvePeerMessageReportAction failed:',
-      err instanceof Error ? err.name : 'unknown'
-    );
+    log.error('[message-safety] resolvePeerMessageReportAction failed:', err instanceof Error ? err.name : 'unknown');
     return {
       ok: false,
       error: 'Could not resolve report. Please try again.',

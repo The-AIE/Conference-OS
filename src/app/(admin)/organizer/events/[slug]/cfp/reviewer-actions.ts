@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
 import { getCurrentUser, requireAdmin } from '@/lib/auth';
@@ -21,6 +22,8 @@ import {
   upsertEventMemberReviewer,
 } from '@/lib/event-member';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
+
+const log = createLogger("slug-cfp-reviewer-actions");
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -171,17 +174,11 @@ export async function addCfpReviewer(
           emailSent = true;
         } else {
           emailSkipped = true;
-          console.error(
-            'CFP reviewer invite email failed (non-fatal):',
-            'error' in result ? result.error : 'unknown'
-          );
+          log.error('CFP reviewer invite email failed (non-fatal):', 'error' in result ? result.error : 'unknown');
         }
       } catch (err) {
         emailSkipped = true;
-        console.error(
-          'CFP reviewer invite email failed (non-fatal):',
-          err instanceof Error ? err.message : 'unknown'
-        );
+        log.error('CFP reviewer invite email failed (non-fatal):', err instanceof Error ? err.message : 'unknown');
       }
     } else {
       emailSkipped = true;
@@ -195,7 +192,7 @@ export async function addCfpReviewer(
         email: normalized,
       });
     } catch (syncError) {
-      console.error('EventMember REVIEWER sync failed (non-fatal):', syncError);
+      log.error('EventMember REVIEWER sync failed (non-fatal):', syncError);
     }
 
     revalidatePath(`/organizer/events/${event.slug}/cfp`);
@@ -209,7 +206,7 @@ export async function addCfpReviewer(
     if (error instanceof DemoModeMutationError) {
       return { success: false, error: 'Demo mode is read-only' };
     }
-    console.error('Error adding CFP reviewer:', error);
+    log.error('Error adding CFP reviewer:', error);
     return { success: false, error: 'Failed to add reviewer' };
   }
 }
@@ -264,10 +261,7 @@ export async function removeCfpReviewer(
         email: existing.email,
       });
     } catch (syncError) {
-      console.error(
-        'EventMember REVIEWER soft-remove sync failed (non-fatal):',
-        syncError
-      );
+      log.error('EventMember REVIEWER soft-remove sync failed (non-fatal):', syncError);
     }
 
     revalidatePath(`/organizer/events/${event.slug}/cfp`);
@@ -276,7 +270,7 @@ export async function removeCfpReviewer(
     if (error instanceof DemoModeMutationError) {
       return { success: false, error: 'Demo mode is read-only' };
     }
-    console.error('Error removing CFP reviewer:', error);
+    log.error('Error removing CFP reviewer:', error);
     return { success: false, error: 'Failed to remove reviewer' };
   }
 }

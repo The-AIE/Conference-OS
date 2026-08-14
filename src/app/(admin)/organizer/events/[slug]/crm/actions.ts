@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import type { CrmSubjectKind } from '@prisma/client';
 import { requireAdmin } from '@/lib/auth';
@@ -34,6 +35,8 @@ import {
   type ProspectCsvImportPlan,
 } from '@/lib/crm/prospect-import';
 import { enrichCrmContact } from '@/lib/crm/enrichment';
+
+const log = createLogger("slug-crm-actions");
 
 interface ActionResult {
   success: boolean;
@@ -116,7 +119,7 @@ export async function addCrmNoteAction(
     refreshCrm(slug, kind, subjectId);
     return { success: true, id: note.id };
   } catch (error) {
-    console.error('addCrmNoteAction failed:', error);
+    log.error('addCrmNoteAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to add note',
@@ -143,7 +146,7 @@ export async function deleteCrmNoteAction(
     refreshCrm(slug, note.subjectKind, note.subjectId);
     return { success: true };
   } catch (error) {
-    console.error('deleteCrmNoteAction failed:', error);
+    log.error('deleteCrmNoteAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete note',
@@ -204,7 +207,7 @@ export async function addCrmTaskAction(
     refreshCrm(slug, kind, subjectId);
     return { success: true, id: task.id };
   } catch (error) {
-    console.error('addCrmTaskAction failed:', error);
+    log.error('addCrmTaskAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to add task',
@@ -248,7 +251,7 @@ export async function completeCrmTaskAction(
     refreshCrm(slug, task.subjectKind, task.subjectId);
     return { success: true };
   } catch (error) {
-    console.error('completeCrmTaskAction failed:', error);
+    log.error('completeCrmTaskAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update task',
@@ -275,7 +278,7 @@ export async function deleteCrmTaskAction(
     refreshCrm(slug, task.subjectKind, task.subjectId);
     return { success: true };
   } catch (error) {
-    console.error('deleteCrmTaskAction failed:', error);
+    log.error('deleteCrmTaskAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete task',
@@ -339,7 +342,7 @@ export async function assignCrmTagAction(
     refreshCrm(slug, kind, subjectId);
     return { success: true, id: tag.id };
   } catch (error) {
-    console.error('assignCrmTagAction failed:', error);
+    log.error('assignCrmTagAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to assign tag',
@@ -382,7 +385,7 @@ export async function removeCrmTagAction(
     refreshCrm(slug, assignment.subjectKind, assignment.subjectId);
     return { success: true };
   } catch (error) {
-    console.error('removeCrmTagAction failed:', error);
+    log.error('removeCrmTagAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to remove tag',
@@ -479,7 +482,7 @@ export async function setPipelineStageAction(
     refreshCrm(slug, 'EVENT_SPONSOR', deal.id);
     return { success: true };
   } catch (error) {
-    console.error('setPipelineStageAction failed:', error);
+    log.error('setPipelineStageAction failed:', error);
     return {
       success: false,
       error:
@@ -548,7 +551,7 @@ export async function previewProspectCsvAction(
     }
     return { success: true, plan: plan as ProspectCsvImportPlan };
   } catch (error) {
-    console.error('previewProspectCsvAction failed:', error);
+    log.error('previewProspectCsvAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Preview failed',
@@ -687,7 +690,7 @@ export async function applyProspectCsvAction(
       malformed,
     };
   } catch (error) {
-    console.error('applyProspectCsvAction failed:', error);
+    log.error('applyProspectCsvAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Import failed',
@@ -741,6 +744,7 @@ export async function reEnrichCrmContactAction(
     // Never return raw exception text to the client — it can carry query
     // fragments, connection detail, or provider internals. Log server-side
     // only (no email / PII in either channel). Matches deliverable actions.
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error('reEnrichCrmContactAction failed:', error);
     return {
       success: false,
@@ -798,6 +802,7 @@ export async function createCrmDeliverableAction(
     refreshCrmSubject(slug, input.subjectKind, input.subjectId);
     return { success: true, id: row.id };
   } catch (error) {
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error('createCrmDeliverableAction failed:', error);
     return { success: false, error: 'Failed to create deliverable' };
   }
@@ -829,7 +834,7 @@ export async function setCrmDeliverableStatusAction(
     revalidatePath(`/organizer/events/${slug}/crm`);
     return { success: true, id: row.id };
   } catch (error) {
-    console.error('setCrmDeliverableStatusAction failed:', error);
+    log.error('setCrmDeliverableStatusAction failed:', error);
     return { success: false, error: 'Failed to update deliverable' };
   }
 }
@@ -892,6 +897,7 @@ export async function applySpeakerPackTemplateAction(
       message: `Applied speaker pack (${result.created} items)`,
     };
   } catch (error) {
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error('applySpeakerPackTemplateAction failed:', error);
     return { success: false, error: 'Failed to apply template' };
   }
@@ -928,6 +934,7 @@ export async function generateSponsorDeliverablesAction(
       message: `Generated ${result.created} deliverable(s) from ${result.templates} template(s)`,
     };
   } catch (error) {
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error('generateSponsorDeliverablesAction failed:', error);
     return { success: false, error: 'Failed to generate deliverables' };
   }

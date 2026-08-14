@@ -11,9 +11,12 @@
  * grants general organizer access by itself.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { requireCheckinOrAdmin } from '@/lib/auth';
 import { reconcileCheckInScan } from '@/lib/checkin-reconciliation';
+
+const log = createLogger("lib-checkin-staff-actions");
 
 export interface SearchResult {
   id: string;
@@ -87,7 +90,7 @@ export async function searchAttendees(
       qrCode: reg.qrCode,
     }));
   } catch (error) {
-    console.error('searchAttendees error:', error);
+    log.error('searchAttendees error:', error);
     throw new Error('Failed to search attendees');
   }
 }
@@ -108,7 +111,7 @@ export async function checkInAttendee(
       throw new Error(result.message);
     }
   } catch (error) {
-    console.error('checkInAttendee error:', error);
+    log.error('checkInAttendee error:', error);
     if (error instanceof Error) {
       throw error;
     }
@@ -147,7 +150,7 @@ export async function undoCheckIn(
       throw new Error('Registration changed before the check-in could be undone');
     }
   } catch (error) {
-    console.error('undoCheckIn error:', error);
+    log.error('undoCheckIn error:', error);
     if (error instanceof Error) {
       throw error;
     }
@@ -184,7 +187,7 @@ export async function getCheckInStats(eventId: string): Promise<CheckInStats> {
       percentage,
     };
   } catch (error) {
-    console.error('getCheckInStats error:', error);
+    log.error('getCheckInStats error:', error);
     throw new Error('Failed to get check-in stats');
   }
 }
@@ -225,7 +228,7 @@ export async function lookupByQrCode(
       qrCode: registration.qrCode,
     };
   } catch (error) {
-    console.error('lookupByQrCode error:', error);
+    log.error('lookupByQrCode error:', error);
     throw new Error('Failed to lookup QR code');
   }
 }

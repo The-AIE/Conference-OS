@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
@@ -17,13 +18,15 @@ import {
 } from '@/lib/sponsor-consent';
 import { resolveConsentSourceIp } from '@/lib/sponsor-consent-server';
 
+const log = createLogger("sponsor-eventsponsorid-actions");
+
 interface ActionResult {
   success: boolean;
   error?: string;
 }
 
 function fail(error: unknown): ActionResult {
-  console.error('Sponsor portal action failed:', error);
+  log.error('Sponsor portal action failed:', error);
   return {
     success: false,
     error: error instanceof Error ? error.message : 'Something went wrong',
@@ -361,7 +364,7 @@ export async function discloseConsenteeAttendeesAction(
       disclosedAt: result.disclosedAt,
     };
   } catch (error) {
-    console.error('discloseConsenteeAttendeesAction failed:', error);
+    log.error('discloseConsenteeAttendeesAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Could not load attendees',

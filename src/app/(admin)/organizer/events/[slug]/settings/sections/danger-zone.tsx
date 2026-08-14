@@ -5,8 +5,9 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from 'react';
-import { Event } from '@prisma/client';
+import type { Event } from '@prisma/client';
 import { deleteEvent } from '../actions';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
@@ -30,7 +31,11 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
       router.push('/organizer/events');
     } catch (error) {
       toast.error('Failed to delete event');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "danger-zone",
+      });
     } finally {
       setIsLoading(false);
     }

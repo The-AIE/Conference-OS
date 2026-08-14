@@ -16,10 +16,13 @@
  * records skips and exits without failing the function (degrade cleanly).
  */
 
+import { createLogger } from "@/lib/logger";
 import { inngest } from "@/inngest/client";
 import { createPrismaBeehiivAttendanceStore } from "@/lib/esp/beehiiv-attendance-store";
 import { syncBeehiivAttendanceBatch } from "@/lib/esp/beehiiv-attendance-sync";
 import { createBeehiivWebinarsClient } from "@/lib/esp/beehiiv-webinars";
+
+const log = createLogger("inngest-beehiiv-attendance");
 
 export const BEEHIIV_ATTENDANCE_SYNC_EVENT =
   "virtual-session/attendance.sync" as const;
@@ -49,15 +52,12 @@ export const beehiivAttendanceCron = inngest.createFunction(
         liveOrRecent: true,
         allowLiveStatus: true,
       });
-      console.info(
-        "[beehiiv-attendance] cron",
-        JSON.stringify({
-          considered: result.considered,
-          synced: result.synced,
-          skipped: result.skipped,
-          errors: result.errors,
-        }),
-      );
+      log.info("[beehiiv-attendance] cron", { arg0: JSON.stringify({
+                  considered: result.considered,
+                  synced: result.synced,
+                  skipped: result.skipped,
+                  errors: result.errors,
+                }) });
       return result;
     });
   },
@@ -84,16 +84,13 @@ export const beehiivAttendanceOnDemand = inngest.createFunction(
         liveOrRecent: data.liveOrRecent ?? !data.virtualSessionId,
         allowLiveStatus: data.allowLiveStatus ?? true,
       });
-      console.info(
-        "[beehiiv-attendance] on-demand",
-        JSON.stringify({
-          virtualSessionId: data.virtualSessionId ?? null,
-          considered: result.considered,
-          synced: result.synced,
-          skipped: result.skipped,
-          errors: result.errors,
-        }),
-      );
+      log.info("[beehiiv-attendance] on-demand", { arg0: JSON.stringify({
+                  virtualSessionId: data.virtualSessionId ?? null,
+                  considered: result.considered,
+                  synced: result.synced,
+                  skipped: result.skipped,
+                  errors: result.errors,
+                }) });
       return result;
     });
   },

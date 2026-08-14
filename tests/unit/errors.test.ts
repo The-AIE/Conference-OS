@@ -202,6 +202,34 @@ describe("logger", () => {
     logError("raw", new Error("network"));
     const entry2 = JSON.parse(String(spy.mock.calls[1][0]));
     expect(entry2.code).toBe("ERR_API_004");
+    expect(entry2.err?.message).toBe("network");
+    expect(typeof entry2.err?.stack).toBe("string");
+    expect(entry2.err?.stack).toContain("Error: network");
+  });
+
+  it("includes Error stacks in production and serializes non-Error throws", () => {
+    const previous = process.env.NODE_ENV;
+    (process.env as { NODE_ENV?: string }).NODE_ENV = "production";
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      logError("prod", new Error("x"));
+      const entry = JSON.parse(String(spy.mock.calls[0][0]));
+      expect(entry.err?.message).toBe("x");
+      expect(typeof entry.err?.stack).toBe("string");
+      expect(entry.err.stack).toContain("Error: x");
+
+      const circular: { self?: unknown } = {};
+      circular.self = circular;
+      logError("object", { foo: 1, bar: "two" });
+      const objEntry = JSON.parse(String(spy.mock.calls[1][0]));
+      expect(objEntry.err?.message).toBe('{"foo":1,"bar":"two"}');
+
+      logError("circular", circular);
+      const circEntry = JSON.parse(String(spy.mock.calls[2][0]));
+      expect(circEntry.err?.message).toBe('{"self":"[Circular]"}');
+    } finally {
+      (process.env as { NODE_ENV?: string }).NODE_ENV = previous;
+    }
   });
 });
 

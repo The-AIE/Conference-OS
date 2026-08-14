@@ -640,7 +640,7 @@ describe('materializeEventHeaderNav (#1223)', () => {
     let createSeq = 0;
     const createdIds: string[] = [];
     mocks.navItemCreate.mockImplementation(
-      async (args: { data: { label: string; href: string; parentId: string | null } }) => {
+      async (_args: { data: { label: string; href: string; parentId: string | null } }) => {
         createSeq += 1;
         const id = `real-${createSeq}`;
         createdIds.push(id);
@@ -884,7 +884,7 @@ describe('materializeEventFooterNav (#1232)', () => {
 
     let createSeq = 0;
     mocks.navItemCreate.mockImplementation(
-      async (args: { data: { label: string; href: string; parentId: string | null } }) => {
+      async (_args: { data: { label: string; href: string; parentId: string | null } }) => {
         createSeq += 1;
         const id = `real-${createSeq}`;
         return { id };

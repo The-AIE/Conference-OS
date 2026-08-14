@@ -40,7 +40,7 @@
  * Slack/Discord webhooks use scripts/backfill-slack-webhook-encryption.ts.
  */
 
-import { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   FIELD_AAD,

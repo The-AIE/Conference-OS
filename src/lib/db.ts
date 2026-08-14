@@ -3,6 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import { createLogger } from "@/lib/logger";
 import "server-only";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -10,6 +11,8 @@ import {
   assertDatabaseUrlSafety,
   getCanonicalDatabaseUrl,
 } from "@/lib/database-url";
+
+const log = createLogger("lib-db");
 
 // Fail fast on TLS gaps (#503), legacy-alias-only env (#229), and
 // Production host leaking into non-Production Vercel envs (#229 / #88).
@@ -110,20 +113,16 @@ function resolvePoolMax(limits: readonly string[]): number {
     // SAFE_POOL_MAX instead is a real capacity change worth a log line —
     // the alternative (throwing) would take the app down entirely for a
     // misconfigured, non-security-relevant query param.
-    console.error(
-      `[prisma] connection_limit could not be parsed (raw values: ${JSON.stringify(
-        limits
-      )}); capping pool at ${SAFE_POOL_MAX} instead of the intended value. Fix the connection_limit query param.`
-    );
+    log.error(`[prisma] connection_limit could not be parsed (raw values: ${JSON.stringify(
+              limits
+            )}); capping pool at ${SAFE_POOL_MAX} instead of the intended value. Fix the connection_limit query param.`);
     return SAFE_POOL_MAX;
   }
   const unique = new Set(parsed as number[]);
   if (unique.size !== 1) {
-    console.error(
-      `[prisma] connection_limit values disagree (${JSON.stringify(
-        limits
-      )}); capping pool at ${SAFE_POOL_MAX} instead of picking one. Remove the duplicate query param.`
-    );
+    log.error(`[prisma] connection_limit values disagree (${JSON.stringify(
+              limits
+            )}); capping pool at ${SAFE_POOL_MAX} instead of picking one. Remove the duplicate query param.`);
     return SAFE_POOL_MAX;
   }
   return parsed[0] as number;

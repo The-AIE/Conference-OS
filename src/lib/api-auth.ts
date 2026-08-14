@@ -5,7 +5,8 @@
  */
 import { prisma } from "./db";
 import bcrypt from "bcryptjs";
-import { NextRequest, NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import { isMcpRole, type McpRole } from "./mcp-acl";
 import {
   checkRateLimitPreset,

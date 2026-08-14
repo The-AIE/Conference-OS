@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { assertNotBot } from '@/lib/bot-protection';
@@ -18,6 +19,8 @@ import {
 } from '@/lib/volunteers-core';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { recordRecordingPhotoRelease } from '@/lib/recording-release-consent';
+
+const log = createLogger("eventslug-volunteers-actions");
 
 interface SignupResult {
   success: boolean;
@@ -139,7 +142,7 @@ export async function submitVolunteerSignup(
         subjectId: signup.id,
       });
     } catch (error) {
-      console.error('Failed to record volunteer recording/photo release:', error);
+      log.error('Failed to record volunteer recording/photo release:', error);
     }
 
     revalidatePath(`/events/${event.slug}/volunteers`);
@@ -147,7 +150,7 @@ export async function submitVolunteerSignup(
 
     return { success: true, id: signup.id };
   } catch (error) {
-    console.error('submitVolunteerSignup failed:', error);
+    log.error('submitVolunteerSignup failed:', error);
     return {
       success: false,
       error: 'Failed to submit sign-up. Please try again.',

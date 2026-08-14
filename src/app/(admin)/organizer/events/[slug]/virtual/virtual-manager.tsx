@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from 'react';
 import Link from 'next/link';
 import { format } from 'date-fns';
@@ -168,7 +169,14 @@ export default function VirtualManagerComponent({
         alert(result.error || 'Failed to update link-only mode');
       }
     } catch (error) {
-      console.error('Error updating link-only mode:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Error updating link-only mode:',
+        source: "virtual-manager",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       alert('Failed to update link-only mode');
     } finally {
       setLinkOnlyBusy(false);
@@ -247,7 +255,14 @@ export default function VirtualManagerComponent({
       // Refresh page to show new data
       window.location.reload();
     } catch (error) {
-      console.error('Error saving virtual session:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Error saving virtual session:',
+        source: "virtual-manager",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       alert(
         editingVirtualId
           ? 'Failed to update virtual session'
@@ -298,7 +313,14 @@ export default function VirtualManagerComponent({
       }
       setBeehiivMessage(result.error);
     } catch (error) {
-      console.error('Create on Beehiiv failed:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Create on Beehiiv failed:',
+        source: "virtual-manager",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       setBeehiivMessage(
         'Could not create a Beehiiv webinar. Paste URLs manually below.'
       );
@@ -332,7 +354,14 @@ export default function VirtualManagerComponent({
       }
       setBeehiivMessage(result.error);
     } catch (error) {
-      console.error('Link Beehiiv webinar failed:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Link Beehiiv webinar failed:',
+        source: "virtual-manager",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       setBeehiivMessage(
         'Could not link that Beehiiv webinar. Paste URLs manually below.'
       );
@@ -347,7 +376,14 @@ export default function VirtualManagerComponent({
       await updateVirtualSessionStatus(virtualSessionId, newStatus as VirtualSessionStatus);
       window.location.reload();
     } catch (error) {
-      console.error('Error updating status:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Error updating status:',
+        source: "virtual-manager",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       alert('Failed to update status');
     } finally {
       setIsLoading(false);
@@ -362,7 +398,14 @@ export default function VirtualManagerComponent({
       setSelectedVirtualSessionId(virtualSessionId);
       setShowRegistrationsModal(true);
     } catch (error) {
-      console.error('Error fetching registrations:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Error fetching registrations:',
+        source: "virtual-manager",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       alert('Failed to load registrations');
     } finally {
       setIsLoading(false);
@@ -389,7 +432,14 @@ export default function VirtualManagerComponent({
       await deleteVirtualSession(virtualSessionId);
       window.location.reload();
     } catch (error) {
-      console.error('Error deleting virtual session:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Error deleting virtual session:',
+        source: "virtual-manager",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       alert('Failed to delete virtual session');
     } finally {
       setIsLoading(false);

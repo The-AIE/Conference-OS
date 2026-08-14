@@ -11,6 +11,7 @@
  * REST, and MCP tools should all call these, never route-level prisma.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/db";
 import { z } from "zod";
 import { mediumText } from "@/lib/schemas";
@@ -51,6 +52,8 @@ import {
   sealEventSponsorContractUrl,
   withOpenedEventSponsorContractUrl,
 } from "@/lib/event-sponsor-contract-encryption";
+
+const log = createLogger("lib-services-sponsorship");
 
 export {
   openEventSponsorContractUrl,
@@ -670,7 +673,7 @@ export async function purchaseAddOn(eventSponsorId: string, addOnId: string) {
   try {
     await getEffectiveBenefitsForEventSponsor(eventSponsorId);
   } catch (err) {
-    console.error("purchaseAddOn: checklist refresh failed after claim", err);
+    log.error("purchaseAddOn: checklist refresh failed after claim", err);
   }
   return purchase;
 }

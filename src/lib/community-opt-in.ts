@@ -15,6 +15,7 @@
  * box writes the preference row; unchecked leaves no row so the gate skips.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import {
   isValidCommEmail,
@@ -22,6 +23,8 @@ import {
   upsertCommPreference,
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
+
+const log = createLogger("lib-community-opt-in");
 
 /** Channel × category used by the community invite consent gate. */
 export const COMMUNITY_INVITE_CHANNEL = 'email' as const;
@@ -95,10 +98,7 @@ export async function captureCommunityOptInAfterRegistration(
 
     return { written: result.ok };
   } catch (error) {
-    console.error(
-      'Community opt-in capture failed (registration still complete):',
-      error instanceof Error ? error.name : 'unknown'
-    );
+    log.error('Community opt-in capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
     return { written: false };
   }
 }

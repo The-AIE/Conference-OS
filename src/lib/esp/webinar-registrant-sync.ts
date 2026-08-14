@@ -29,6 +29,7 @@
  * - Idempotent; safe to re-run.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/db";
 import {
   canSend,
@@ -41,6 +42,8 @@ import {
   type BeehiivWebinarRegistrant,
 } from "@/lib/esp/beehiiv-webinars";
 import { recordVirtualRegistrationActivity } from "@/lib/activity-write-server";
+
+const log = createLogger("lib-esp-webinar-registrant-sync");
 
 export type PushSkipReason =
   | "not_found"
@@ -132,10 +135,7 @@ async function logEspSync(input: {
       },
     });
   } catch (err) {
-    console.error(
-      "[webinar-registrant-sync] EspSync log failed",
-      err instanceof Error ? err.message : "unknown",
-    );
+    log.error("[webinar-registrant-sync] EspSync log failed", err instanceof Error ? err.message : "unknown");
   }
 }
 
@@ -879,10 +879,7 @@ export async function autoEnrollVirtualRegistrationsForRegistration(
       });
     } catch (err) {
       if (!isUniqueConstraintError(err)) {
-        console.error(
-          "[webinar-registrant-sync] auto-enroll create failed",
-          err instanceof Error ? err.message : "unknown",
-        );
+        log.error("[webinar-registrant-sync] auto-enroll create failed", err instanceof Error ? err.message : "unknown");
         continue;
       }
       // Second writer lost the race — load the winner and link if needed.

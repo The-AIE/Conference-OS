@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState, useEffect } from 'react';
 import { format, isBefore, isAfter } from 'date-fns';
 import {
@@ -52,7 +53,7 @@ interface VirtualSessionClientProps {
 
 export default function VirtualSessionClient({
   session,
-  eventSlug,
+  eventSlug: _eventSlug,
 }: VirtualSessionClientProps) {
   const [isRegistered, setIsRegistered] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -83,11 +84,18 @@ export default function VirtualSessionClient({
           setSessionStatus(result.status ?? null);
         }
       } catch (err) {
-        console.error('Error fetching session status:', err);
+        captureClientError({
+          code: "ERR_CLI_002",
+          message: 'Error fetching session status:',
+          source: "virtual-session-client",
+          context: {
+            error: err instanceof Error ? err.message : String(err),
+          },
+        });
       }
     };
 
-    fetchStatus();
+    void fetchStatus();
   }, [virtualSession.id]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -118,7 +126,11 @@ export default function VirtualSessionClient({
       }
     } catch (err) {
       setError('An error occurred while registering. Please try again.');
-      console.error(err);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: err instanceof Error ? err.message : "A client request failed",
+        source: "virtual-session-client",
+      });
     } finally {
       setIsLoading(false);
     }

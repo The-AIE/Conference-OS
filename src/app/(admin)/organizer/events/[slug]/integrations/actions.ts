@@ -6,6 +6,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
 import {
@@ -25,6 +26,8 @@ import {
   preserveKnownConfigKeys,
   sanitizeIntegrationConfig,
 } from "@/lib/integrations/config-fields";
+
+const log = createLogger("slug-integrations-actions");
 
 export interface SetEventIntegrationEnabledResult {
   success: boolean;
@@ -133,10 +136,7 @@ export async function setEventIntegrationEnabledAction(
     revalidateIntegrations(resolved.slug);
     return { success: true, enabled: row.enabled };
   } catch (error) {
-    console.error(
-      "Failed to update integration enabled state:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Failed to update integration enabled state:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       error:
@@ -254,10 +254,7 @@ export async function saveEventIntegrationConfigAction(
       rejectedKeys,
     };
   } catch (error) {
-    console.error(
-      "Failed to save integration config:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Failed to save integration config:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       error:
@@ -294,10 +291,7 @@ export async function testMondayConnectionAction(
     }
     return { success: true, detail: result.detail };
   } catch (error) {
-    console.error(
-      "Monday.com connection test failed:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Monday.com connection test failed:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       error:
@@ -355,10 +349,7 @@ export async function pushEventToCrmAction(
     revalidateIntegrations(resolved.slug);
     return { success: true, result };
   } catch (error) {
-    console.error(
-      "CRM bulk push failed:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("CRM bulk push failed:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       error:

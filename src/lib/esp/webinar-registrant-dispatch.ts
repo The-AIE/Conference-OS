@@ -9,6 +9,7 @@
  * Never throws — registration/UX paths stay green when Inngest is down.
  */
 
+import { createLogger } from "@/lib/logger";
 import { inngest } from "@/inngest/client";
 import {
   WEBINAR_REGISTRANT_PUSH_REQUESTED,
@@ -17,6 +18,8 @@ import {
   type WebinarRegistrantReconcileData,
 } from "@/lib/esp/webinar-registrant-events";
 import { autoEnrollVirtualRegistrationsForRegistration } from "@/lib/esp/webinar-registrant-sync";
+
+const log = createLogger("lib-esp-webinar-registrant-dispatch");
 
 /**
  * Enqueue an idempotent Beehiiv push for one VirtualRegistration.
@@ -41,13 +44,10 @@ export async function enqueueBeehiivRegistrantPush(
     });
     return true;
   } catch (error) {
-    console.error(
-      "[webinar-registrant-sync] enqueue push failed",
-      JSON.stringify({
-        virtualRegistrationId: id,
-        error: error instanceof Error ? error.message : "unknown",
-      }),
-    );
+    log.error("[webinar-registrant-sync] enqueue push failed", JSON.stringify({
+              virtualRegistrationId: id,
+              error: error instanceof Error ? error.message : "unknown",
+            }));
     return false;
   }
 }
@@ -73,13 +73,10 @@ export async function enqueueBeehiivRegistrantReconcile(
     });
     return true;
   } catch (error) {
-    console.error(
-      "[webinar-registrant-sync] enqueue reconcile failed",
-      JSON.stringify({
-        virtualSessionId: payload.virtualSessionId ?? null,
-        error: error instanceof Error ? error.message : "unknown",
-      }),
-    );
+    log.error("[webinar-registrant-sync] enqueue reconcile failed", JSON.stringify({
+              virtualSessionId: payload.virtualSessionId ?? null,
+              error: error instanceof Error ? error.message : "unknown",
+            }));
     return false;
   }
 }
@@ -119,13 +116,10 @@ export async function onRegistrationConfirmedForWebinarSync(
       skippedReason: enroll.skippedReason,
     };
   } catch (error) {
-    console.error(
-      "[webinar-registrant-sync] onRegistrationConfirmed failed",
-      JSON.stringify({
-        registrationId,
-        error: error instanceof Error ? error.message : "unknown",
-      }),
-    );
+    log.error("[webinar-registrant-sync] onRegistrationConfirmed failed", JSON.stringify({
+              registrationId,
+              error: error instanceof Error ? error.message : "unknown",
+            }));
     return { enqueued: 0, virtualRegistrationIds: [] };
   }
 }

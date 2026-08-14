@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { WebinarProvider, VirtualSessionStatus } from '@prisma/client';
@@ -28,6 +29,8 @@ import {
 import { mergeEventFeatures } from '@/lib/event-features';
 import { VIRTUAL_LINK_ONLY_FEATURE } from '@/lib/virtual-link-only';
 import { recordVirtualRegistrationActivity } from '@/lib/activity-write-server';
+
+const log = createLogger("slug-virtual-actions");
 
 export interface CreateVirtualSessionData {
   provider: WebinarProvider;
@@ -168,7 +171,7 @@ export async function createVirtualSession(
       virtualSession,
     };
   } catch (error) {
-    console.error('Error creating virtual session:', error);
+    log.error('Error creating virtual session:', error);
     throw error;
   }
 }
@@ -243,7 +246,7 @@ export async function updateVirtualSession(
       virtualSession: updated,
     };
   } catch (error) {
-    console.error('Error updating virtual session:', error);
+    log.error('Error updating virtual session:', error);
     throw error;
   }
 }
@@ -293,10 +296,7 @@ export async function updateVirtualSessionStatus(
           },
         });
       } catch (err) {
-        console.warn(
-          '[virtual-session] attendance sync enqueue failed',
-          err instanceof Error ? err.message : err
-        );
+        log.warn('[virtual-session] attendance sync enqueue failed', { arg0: err instanceof Error ? err.message : err });
       }
     }
 
@@ -305,7 +305,7 @@ export async function updateVirtualSessionStatus(
       virtualSession: updated,
     };
   } catch (error) {
-    console.error('Error updating virtual session status:', error);
+    log.error('Error updating virtual session status:', error);
     throw error;
   }
 }
@@ -332,7 +332,7 @@ export async function getVirtualRegistrations(virtualSessionId: string) {
       registrations,
     };
   } catch (error) {
-    console.error('Error getting virtual registrations:', error);
+    log.error('Error getting virtual registrations:', error);
     throw error;
   }
 }
@@ -417,7 +417,7 @@ export async function recordAttendance(
       isNew: true,
     };
   } catch (error) {
-    console.error('Error recording attendance:', error);
+    log.error('Error recording attendance:', error);
     throw error;
   }
 }
@@ -443,7 +443,7 @@ export async function deleteVirtualSession(virtualSessionId: string) {
       message: 'Virtual session deleted successfully',
     };
   } catch (error) {
-    console.error('Error deleting virtual session:', error);
+    log.error('Error deleting virtual session:', error);
     throw error;
   }
 }
@@ -546,7 +546,7 @@ export async function createBeehiivWebinarForSession(
       message: 'Beehiiv webinar created and linked to this virtual session.',
     };
   } catch (error) {
-    console.error('Error creating Beehiiv webinar for session:', error);
+    log.error('Error creating Beehiiv webinar for session:', error);
     return {
       success: false,
       error:
@@ -655,7 +655,7 @@ export async function linkBeehiivWebinarToSession(
       message: 'Beehiiv webinar linked. URLs filled from the API when present.',
     };
   } catch (error) {
-    console.error('Error linking Beehiiv webinar to session:', error);
+    log.error('Error linking Beehiiv webinar to session:', error);
     return {
       success: false,
       error:
@@ -701,7 +701,7 @@ export async function listBeehiivWebinarsForPicker(): Promise<
       webinars: [],
     };
   } catch (error) {
-    console.error('Error listing Beehiiv webinars:', error);
+    log.error('Error listing Beehiiv webinars:', error);
     return {
       success: false,
       error:
@@ -765,7 +765,7 @@ export async function setVirtualLinkOnlyMode(
 
     return { success: true, linkOnly: enabled };
   } catch (error) {
-    console.error('Error updating virtual link-only mode:', error);
+    log.error('Error updating virtual link-only mode:', error);
     return {
       success: false,
       error: 'Failed to update link-only mode',

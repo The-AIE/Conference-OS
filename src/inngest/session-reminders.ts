@@ -28,6 +28,7 @@
  * Cancelled by `session-signup/reminder.cancelled` matching data.signupId.
  */
 
+import { createLogger } from "@/lib/logger";
 import { inngest } from '@/inngest/client';
 import {
   canSend,
@@ -53,6 +54,8 @@ import {
   normalizePhone,
   sendSms,
 } from '@/lib/twilio';
+
+const log = createLogger("inngest-session-reminders");
 
 /** Fields shared by the email / SMS / push send steps' signup lookup. */
 const SIGNUP_SELECT = {
@@ -143,23 +146,17 @@ export async function sendReminderEmailLeg(
     prisma as unknown as CommPreferenceDb
   );
   if (!allowed) {
-    console.info(
-      '[session-reminders] skipped — CommPreference opt-out',
-      JSON.stringify({ signupId: signup.id, email })
-    );
+    log.info('[session-reminders] skipped — CommPreference opt-out', { arg0: JSON.stringify({ signupId: signup.id, email }) });
     return { sent: false, reason: 'opted_out' };
   }
 
   if (!isResendConfigured()) {
-    console.info(
-      '[session-reminders] Resend not configured; logging only',
-      JSON.stringify({
-        signupId: signup.id,
-        sessionId: signup.session.id,
-        email,
-        sessionTitle: signup.session.title,
-      })
-    );
+    log.info('[session-reminders] Resend not configured; logging only', { arg0: JSON.stringify({
+              signupId: signup.id,
+              sessionId: signup.session.id,
+              email,
+              sessionTitle: signup.session.title,
+            }) });
     return { sent: false, reason: 'resend_unconfigured' };
   }
 
@@ -201,16 +198,10 @@ export async function sendReminderEmailLeg(
 
   if (!delivery.success) {
     if ('skipped' in delivery && delivery.skipped) {
-      console.info(
-        '[session-reminders] send skipped',
-        JSON.stringify({ signupId: signup.id, error: delivery.error })
-      );
+      log.info('[session-reminders] send skipped', { arg0: JSON.stringify({ signupId: signup.id, error: delivery.error }) });
       return { sent: false, reason: 'resend_unconfigured' };
     }
-    console.error(
-      '[session-reminders] send failed',
-      JSON.stringify({ signupId: signup.id, error: delivery.error })
-    );
+    log.error('[session-reminders] send failed', JSON.stringify({ signupId: signup.id, error: delivery.error }));
     // Throw so Inngest retries transient provider failures.
     throw new Error(delivery.error || 'Reminder email failed');
   }
@@ -263,13 +254,10 @@ export async function sendReminderSmsLeg(
 
     // TCPA: explicit registration-time SMS consent only. Null/false → no send.
     if (!registration || registration.smsConsent !== true) {
-      console.info(
-        '[session-reminders] SMS skipped — no Registration.smsConsent',
-        JSON.stringify({
-          signupId: signup.id,
-          hasRegistration: Boolean(registration),
-        })
-      );
+      log.info('[session-reminders] SMS skipped — no Registration.smsConsent', { arg0: JSON.stringify({
+                  signupId: signup.id,
+                  hasRegistration: Boolean(registration),
+                }) });
       return { sent: false, reason: 'no_sms_consent' };
     }
 
@@ -285,21 +273,15 @@ export async function sendReminderSmsLeg(
       prisma as unknown as CommPreferenceDb
     );
     if (!allowed) {
-      console.info(
-        '[session-reminders] SMS skipped — CommPreference opt-out',
-        JSON.stringify({ signupId: signup.id })
-      );
+      log.info('[session-reminders] SMS skipped — CommPreference opt-out', { arg0: JSON.stringify({ signupId: signup.id }) });
       return { sent: false, reason: 'opted_out' };
     }
 
     if (!isTwilioConfigured()) {
-      console.info(
-        '[session-reminders] Twilio not configured; SMS skipped',
-        JSON.stringify({
-          signupId: signup.id,
-          sessionId: signup.session.id,
-        })
-      );
+      log.info('[session-reminders] Twilio not configured; SMS skipped', { arg0: JSON.stringify({
+                  signupId: signup.id,
+                  sessionId: signup.session.id,
+                }) });
       return { sent: false, reason: 'twilio_unconfigured' };
     }
 
@@ -315,29 +297,20 @@ export async function sendReminderSmsLeg(
 
     if (!delivery.success) {
       if (delivery.skipped) {
-        console.info(
-          '[session-reminders] SMS send skipped',
-          JSON.stringify({ signupId: signup.id, error: delivery.error })
-        );
+        log.info('[session-reminders] SMS send skipped', { arg0: JSON.stringify({ signupId: signup.id, error: delivery.error }) });
         return { sent: false, reason: 'twilio_unconfigured' };
       }
-      console.error(
-        '[session-reminders] SMS send failed',
-        JSON.stringify({ signupId: signup.id, error: delivery.error })
-      );
+      log.error('[session-reminders] SMS send failed', JSON.stringify({ signupId: signup.id, error: delivery.error }));
       // Do not throw — SMS is a parallel bonus channel (#1047).
       return { sent: false, reason: 'sms_failed' };
     }
 
     return { sent: true, reason: 'ok' };
   } catch (error) {
-    console.error(
-      '[session-reminders] SMS leg threw',
-      JSON.stringify({
-        signupId: data.signupId,
-        error: error instanceof Error ? error.message : 'unknown',
-      })
-    );
+    log.error('[session-reminders] SMS leg threw', JSON.stringify({
+              signupId: data.signupId,
+              error: error instanceof Error ? error.message : 'unknown',
+            }));
     return { sent: false, reason: 'sms_failed' };
   }
 }
@@ -418,10 +391,7 @@ export async function sendReminderPushLeg(
     });
 
     if (result.skippedPreference) {
-      console.info(
-        '[session-reminders] push skipped — CommPreference opt-out',
-        JSON.stringify({ signupId: signup.id, email })
-      );
+      log.info('[session-reminders] push skipped — CommPreference opt-out', { arg0: JSON.stringify({ signupId: signup.id, email }) });
       return { attempted: 0, sent: 0, reason: 'opted_out' };
     }
 
@@ -436,13 +406,10 @@ export async function sendReminderPushLeg(
             : 'push_failed',
     };
   } catch (error) {
-    console.error(
-      '[session-reminders] push relay threw',
-      JSON.stringify({
-        signupId: data.signupId,
-        error: error instanceof Error ? error.message : 'unknown',
-      })
-    );
+    log.error('[session-reminders] push relay threw', JSON.stringify({
+              signupId: data.signupId,
+              error: error instanceof Error ? error.message : 'unknown',
+            }));
     return { attempted: 0, sent: 0, reason: 'push_failed' };
   }
 }
@@ -467,10 +434,7 @@ export const sessionSignupReminder = inngest.createFunction(
     const reminderAt = computeReminderAt(data.sessionStartTime, minutesBefore);
 
     if (!reminderAt) {
-      console.warn(
-        '[session-reminders] invalid sessionStartTime; skipping',
-        JSON.stringify({ signupId: data.signupId })
-      );
+      log.warn('[session-reminders] invalid sessionStartTime; skipping', { arg0: JSON.stringify({ signupId: data.signupId }) });
       return { skipped: true as const, reason: 'invalid_start' };
     }
 

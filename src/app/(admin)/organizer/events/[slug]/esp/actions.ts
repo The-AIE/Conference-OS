@@ -5,8 +5,9 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/db";
-import { Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { bulkSyncEvent } from "@/lib/esp/sync";
 import { requireAdmin } from "@/lib/auth";
@@ -30,6 +31,8 @@ import type {
   BeehiivSignupFlowSummary,
 } from "@/lib/esp/providers/beehiiv";
 import { reconstructSignupRoutingConfig } from "@/lib/esp/signup-routing";
+
+const log = createLogger("slug-esp-actions");
 
 /** Only Beehiiv has a configurable field-mapping engine today (#80). */
 const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
@@ -82,10 +85,7 @@ export async function updateEspConfigAction(
         "ESP provider and list ID are managed deployment-wide under Site Admin → ESP. This event page is read-only for the binding.",
     };
   } catch (error) {
-    console.error(
-      "Failed to update ESP configuration:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Failed to update ESP configuration:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       error:
@@ -151,10 +151,7 @@ export async function testBeehiivConnectionAction(
         : {}),
     };
   } catch (error) {
-    console.error(
-      "Beehiiv connection test failed:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Beehiiv connection test failed:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       status: "error",
@@ -194,10 +191,7 @@ export async function bulkSyncAction(
       total: result.total,
     };
   } catch (error) {
-    console.error(
-      "Bulk sync failed:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Bulk sync failed:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       error: error instanceof Error ? error.message : "Bulk sync failed",
@@ -265,10 +259,7 @@ export async function getBeehiivFieldMappingConfigAction(
 
     return { success: true, mappings, sourceFields };
   } catch (error) {
-    console.error(
-      "Failed to load Beehiiv field mapping config:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Failed to load Beehiiv field mapping config:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       error:
@@ -383,10 +374,7 @@ export async function saveBeehiivFieldMappingsAction(
 
     return { success: true, mappings: validation.mappings };
   } catch (error) {
-    console.error(
-      "Failed to save Beehiiv field mappings:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Failed to save Beehiiv field mappings:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       error:
@@ -513,10 +501,7 @@ export async function getBeehiivSignupRoutingConfigAction(
       };
     }
   } catch (error) {
-    console.error(
-      "Failed to load Beehiiv signup routing config:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Failed to load Beehiiv signup routing config:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       error:
@@ -734,10 +719,7 @@ export async function saveBeehiivSignupRoutingAction(
       selectedRegistrationFlowId: finalRegistrationSignupFlowId,
     };
   } catch (error) {
-    console.error(
-      "Failed to save Beehiiv signup routing:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Failed to save Beehiiv signup routing:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       error:

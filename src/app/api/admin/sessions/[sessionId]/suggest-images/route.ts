@@ -3,7 +3,9 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest, NextResponse } from 'next/server';
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import Anthropic from '@anthropic-ai/sdk';
@@ -14,6 +16,8 @@ import {
 } from '@/lib/input-security';
 import { isNextControlFlowError } from '@/lib/api-validation';
 import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
+
+const log = createLogger("sessionid-suggest-images-route");
 
 /**
  * POST /api/admin/sessions/[sessionId]/suggest-images
@@ -127,7 +131,7 @@ Generate exactly 6 short, specific Unsplash search keywords (2-3 words each) tha
 
       return NextResponse.json({ images });
     } catch (err) {
-      console.error('Image suggestion failed, using fallback:', err);
+      log.error('Image suggestion failed, using fallback:', err);
       return NextResponse.json({ images: fallbackImages(session.title) });
     }
   } catch (err) {

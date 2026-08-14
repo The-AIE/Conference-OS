@@ -37,12 +37,12 @@ import { createPrismaClient } from "@/lib/prisma-factory";
  *   DATABASE_URL="..." npx tsx scripts/seed-demo.ts
  */
 
-import {
+import type {
+  CfpStatus,
   PrismaClient,
-  type CfpStatus,
-  type RegistrationStatus,
-  type ScholarshipCategory,
-  type ScholarshipStatus,
+  RegistrationStatus,
+  ScholarshipCategory,
+  ScholarshipStatus,
 } from "@prisma/client";
 import {
   DEFAULT_PROTECTED_DATABASE_HOSTS,

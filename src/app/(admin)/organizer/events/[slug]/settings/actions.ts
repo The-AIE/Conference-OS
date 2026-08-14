@@ -10,14 +10,15 @@ import { prisma } from '@/lib/db';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 import { revalidatePath } from 'next/cache';
-import {
+import type {
+  DiscordTrigger,
+  EspProvider,
+  Prisma,
   EventFormat,
   EventStatus,
   EventType,
   EventVisibility,
-  EspProvider,
-  type DiscordTrigger,
-  type SlackTrigger,
+  SlackTrigger,
 } from '@prisma/client';
 import { hashEventAccessPassword } from '@/lib/event-access';
 import {
@@ -1111,7 +1112,7 @@ export async function updateBranding(
   const features = mergeVisualTemplateIntoFeatures(
     existing.features,
     template
-  ) as import('@prisma/client').Prisma.InputJsonValue;
+  ) as Prisma.InputJsonValue;
 
   const updated = await prisma.event.update({
     where: { id: eventId },

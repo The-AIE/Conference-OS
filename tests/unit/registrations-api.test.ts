@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/api-auth', async (importOriginal) => {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
   const original = await importOriginal<typeof import('@/lib/api-auth')>();
   return { ...original, validateApiKey: mocks.validateApiKey };
 });
@@ -49,6 +50,7 @@ vi.mock(
   '@/app/(public)/events/[eventSlug]/register/inventory',
   async (importOriginal) => {
     const original = await importOriginal<
+      // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
       typeof import('@/app/(public)/events/[eventSlug]/register/inventory')
     >();
     return {

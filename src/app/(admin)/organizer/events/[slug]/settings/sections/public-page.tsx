@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import {
   useMemo,
   useRef,
@@ -460,7 +461,11 @@ export default function PublicPageSection({
           ? error.message
           : 'Failed to save public page settings'
       );
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "public-page",
+      });
     } finally {
       setIsLoading(false);
       endMutation();

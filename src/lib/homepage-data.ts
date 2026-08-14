@@ -3,8 +3,11 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/db";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
+
+const log = createLogger("lib-homepage-data");
 
 function databaseErrorCode(error: unknown) {
   if (typeof error !== "object" || error === null || !("code" in error)) {
@@ -86,7 +89,7 @@ export async function loadHomepageData() {
       prisma.organization
         .findFirst({ include: { featuredEvent: { include: { venue: true } } } })
         .catch((error: unknown) => {
-          console.warn(`[homepage] organization unavailable (${databaseErrorCode(error)}); using defaults.`);
+          log.warn(`[homepage] organization unavailable (${databaseErrorCode(error)}); using defaults.`);
           return null;
         }),
 
@@ -134,7 +137,7 @@ export async function loadHomepageData() {
           take: 3,
         })
         .catch((error: unknown) => {
-          console.warn(`[homepage] posts unavailable (${databaseErrorCode(error)}); hiding the news section.`);
+          log.warn(`[homepage] posts unavailable (${databaseErrorCode(error)}); hiding the news section.`);
           return [];
         }),
     ]);
@@ -173,6 +176,7 @@ export async function loadHomepageData() {
       posts,
     };
   } catch (error) {
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error(
       `[homepage] Database query failed (${databaseErrorCode(error)}); rendering static fallback.`
     );

@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/api-auth', async (importOriginal) => {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
   const original = await importOriginal<typeof import('@/lib/api-auth')>();
   return { ...original, validateApiKey: mocks.validateApiKey };
 });

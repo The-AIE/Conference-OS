@@ -5,11 +5,14 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { Prisma } from '@prisma/client';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { parseBadgeCriteria, seedDefaultBadges } from '@/lib/badges';
+
+const log = createLogger("admin-badges-actions");
 
 export type BadgeInput = {
   key: string;
@@ -98,7 +101,7 @@ export async function createBadge(input: BadgeInput): Promise<ActionResult> {
     ) {
       return { success: false, error: 'A badge with that key already exists' };
     }
-    console.error('createBadge failed:', err);
+    log.error('createBadge failed:', err);
     return { success: false, error: 'Failed to create badge' };
   }
 }
@@ -143,7 +146,7 @@ export async function updateBadge(
     revalidatePath('/organizer/admin/badges');
     return { success: true, id };
   } catch (err) {
-    console.error('updateBadge failed:', err);
+    log.error('updateBadge failed:', err);
     return { success: false, error: 'Failed to update badge' };
   }
 }
@@ -157,7 +160,7 @@ export async function deleteBadge(id: string): Promise<ActionResult> {
     revalidatePath('/organizer/admin/badges');
     return { success: true, id };
   } catch (err) {
-    console.error('deleteBadge failed:', err);
+    log.error('deleteBadge failed:', err);
     return { success: false, error: 'Failed to delete badge' };
   }
 }
@@ -169,7 +172,7 @@ export async function ensureDefaultBadges(): Promise<ActionResult> {
     revalidatePath('/organizer/admin/badges');
     return { success: true };
   } catch (err) {
-    console.error('ensureDefaultBadges failed:', err);
+    log.error('ensureDefaultBadges failed:', err);
     return { success: false, error: 'Failed to seed default badges' };
   }
 }

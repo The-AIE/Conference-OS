@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useEffect, useState } from 'react';
 import { ChevronLeft, Save } from 'lucide-react';
 import { scoreCfpSubmission } from '@/app/(public)/events/[eventSlug]/cfp/actions';
@@ -179,7 +180,14 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
         });
       }
     } catch (error) {
-      console.error('Error submitting score:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Error submitting score:',
+        source: "review-content",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       setReviewStatus({
         type: 'error',
         message: 'An error occurred while saving your score',

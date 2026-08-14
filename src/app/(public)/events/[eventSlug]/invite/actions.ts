@@ -5,6 +5,7 @@
  */
 'use server';
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { assertNotBot } from '@/lib/bot-protection';
 import {
@@ -27,6 +28,8 @@ import {
 import { publiclyPurchasableTicketTypeWhere } from '@/lib/public-tickets';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { captureCommunityOptInAfterRegistration } from '@/lib/community-opt-in';
+
+const log = createLogger("eventslug-invite-actions");
 
 export async function claimInviteRegistrationAction(input: {
   claimToken: string;
@@ -244,10 +247,7 @@ export async function claimInviteRegistrationAction(input: {
     if (error instanceof TicketInventoryError) {
       return { error: error.message };
     }
-    console.error(
-      'Invite claim failed:',
-      error instanceof Error ? error.message : 'unknown'
-    );
+    log.error('Invite claim failed:', error instanceof Error ? error.message : 'unknown');
     return { error: 'Failed to complete registration from invitation.' };
   }
 }
@@ -302,9 +302,6 @@ export async function markInviteOpenedByToken(
       },
     });
   } catch (err) {
-    console.error(
-      'markInviteOpenedByToken failed (non-fatal):',
-      err instanceof Error ? err.message : 'unknown'
-    );
+    log.error('markInviteOpenedByToken failed (non-fatal):', err instanceof Error ? err.message : 'unknown');
   }
 }

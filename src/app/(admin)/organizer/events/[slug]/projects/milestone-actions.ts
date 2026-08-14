@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
 import { requireEventMemberAction } from '@/lib/event-member';
@@ -13,6 +14,8 @@ import {
   parseMilestoneInput,
   type MilestoneFormInput,
 } from '@/lib/project-task-forms';
+
+const log = createLogger("slug-projects-milestone-actions");
 
 interface ActionResult<T = undefined> {
   success: boolean;
@@ -85,7 +88,7 @@ export async function createMilestoneAction(
     refreshProjectBoard(slug, projectId);
     return { success: true, data: { id: milestone.id } };
   } catch (error) {
-    console.error('createMilestoneAction failed:', error);
+    log.error('createMilestoneAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create milestone',
@@ -138,7 +141,7 @@ export async function updateMilestoneAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    console.error('updateMilestoneAction failed:', error);
+    log.error('updateMilestoneAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update milestone',
@@ -180,7 +183,7 @@ export async function deleteMilestoneAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    console.error('deleteMilestoneAction failed:', error);
+    log.error('deleteMilestoneAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete milestone',
@@ -249,7 +252,7 @@ export async function rescheduleTaskDatesAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    console.error('rescheduleTaskDatesAction failed:', error);
+    log.error('rescheduleTaskDatesAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to reschedule task',

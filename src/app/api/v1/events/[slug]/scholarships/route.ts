@@ -3,7 +3,8 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest } from "next/server";
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -25,6 +26,8 @@ import {
   clientIpFromRequest,
   rateLimitResponse,
 } from "@/lib/rate-limit";
+
+const log = createLogger("slug-scholarships-route");
 
 const scholarshipsListQuerySchema = z.object({
   status: z.string().optional(),
@@ -140,7 +143,7 @@ export async function GET(
     });
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error("GET /api/v1/events/[slug]/scholarships error:", error);
+    log.error("GET /api/v1/events/[slug]/scholarships error:", error);
     return apiError("Failed to fetch scholarship applications", 500);
   }
 }
@@ -240,7 +243,7 @@ export async function POST(
     return apiResponse(application, { created: true });
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error("POST /api/v1/events/[slug]/scholarships error:", error);
+    log.error("POST /api/v1/events/[slug]/scholarships error:", error);
     if (error instanceof SyntaxError) {
       return apiError("Invalid JSON in request body", 400);
     }

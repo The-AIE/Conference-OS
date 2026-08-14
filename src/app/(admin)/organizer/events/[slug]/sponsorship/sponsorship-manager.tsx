@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Dialog } from 'radix-ui';
-import {
+import type {
   SponsorTier,
   SponsorBenefit,
   SponsorAddOn,
@@ -25,6 +25,7 @@ import { Plus, Trash2, Edit2, Check, X, Award, Gift, Store, Building2, CheckSqua
 import type { InventoryItem, InventoryKpis } from '@/lib/services/sponsorship';
 import { computeEffectiveBenefits } from '@/lib/sponsorship-effective-benefits';
 import { parseAddOnFormInput } from '@/lib/sponsorship-addon-form';
+import type { AddOnInput, BenefitInput, TierInput } from './actions';
 import {
   createTierAction,
   updateTierAction,
@@ -50,10 +51,7 @@ import {
   setInventoryCommitmentAction,
   setProspectusAvailabilityAction,
   setCompAllotmentOverrideAction,
-  allocateCompTicketsAction,
-  TierInput,
-  BenefitInput,
-  AddOnInput,
+  allocateCompTicketsAction
 } from './actions';
 import { EmptyState, ErrorBanner } from '@/components/organizer';
 

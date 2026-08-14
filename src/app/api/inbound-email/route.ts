@@ -18,7 +18,9 @@
  * Naming: creates SupportCase rows — never "tickets".
  */
 
-import { NextRequest, NextResponse } from 'next/server';
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
   isResendWebhookConfigured,
@@ -30,6 +32,8 @@ import {
 } from '@/lib/support/inbound';
 import { isNextControlFlowError, parseValue } from '@/lib/api-validation';
 import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
+
+const log = createLogger("api-inbound-email-route");
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -51,7 +55,7 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     if (!isResendWebhookConfigured()) {
-      console.error('RESEND_WEBHOOK_SECRET is not configured for inbound email');
+      log.error('RESEND_WEBHOOK_SECRET is not configured for inbound email');
       return errorResponse('ERR_INT_001', {
         message: 'Webhook secret not configured',
       });
@@ -75,7 +79,7 @@ export async function POST(request: NextRequest) {
         signature,
       }) as InboundReceivedPayload;
     } catch (err) {
-      console.error(
+      log.error(
         'Inbound email webhook signature verification failed:',
         err instanceof Error ? err.name : 'unknown'
       );
@@ -113,7 +117,7 @@ export async function POST(request: NextRequest) {
           outcome: 'duplicate',
         });
       }
-      console.error(
+      log.error(
         'Inbound email handler failed:',
         err instanceof Error ? err.message : 'unknown'
       );

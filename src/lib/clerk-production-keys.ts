@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
+/* eslint-disable no-console -- #1322: injectable warn sink defaults to console (#1322 follow-up) */
 /**
  * Production Clerk key hard-assert (issue #120).
  *

@@ -5,7 +5,7 @@
  */
 import "server-only";
 
-import {
+import type {
   RegistrationStatus,
 } from "@prisma/client";
 import { prisma } from "@/lib/db";

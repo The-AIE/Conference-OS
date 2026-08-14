@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import { ImageResponse } from 'next/og';
-import { NextRequest } from 'next/server';
+import type { NextRequest } from 'next/server';
 import {
   configuredPublicOrigin,
   formatEventDate,
@@ -379,6 +379,7 @@ export async function GET(req: NextRequest) {
             >
               {portraitUrl ? (
                 // Satori ImageResponse requires a plain <img>, not next/image.
+                // eslint-disable-next-line @next/next/no-img-element -- Satori requires plain img
                 <img
                   src={portraitUrl}
                   width={220}

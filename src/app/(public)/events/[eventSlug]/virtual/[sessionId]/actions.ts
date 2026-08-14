@@ -5,14 +5,16 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { assertNotBot } from '@/lib/bot-protection';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { enqueueBeehiivRegistrantPush } from '@/lib/esp/webinar-registrant-dispatch';
 import { recordVirtualRegistrationActivity } from '@/lib/activity-write-server';
-import { VirtualSessionStatus } from '@prisma/client';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { isVirtualLinkOnlyMode } from '@/lib/virtual-link-only';
+
+const log = createLogger("virtual-sessionid-actions");
 
 export interface RegisterVirtualSessionData {
   firstName: string;
@@ -138,7 +140,7 @@ export async function registerForVirtualSession(
       registrationId: registration.id,
     };
   } catch (error) {
-    console.error('Error registering for virtual session:', error);
+    log.error('Error registering for virtual session:', error);
     return {
       success: false,
       error: 'Failed to register for session. Please try again.',
@@ -174,7 +176,7 @@ export async function getVirtualSessionStatus(virtualSessionId: string) {
       avgWatchTime: virtualSession.avgWatchTime,
     };
   } catch (error) {
-    console.error('Error fetching virtual session status:', error);
+    log.error('Error fetching virtual session status:', error);
     return {
       success: false,
       error: 'Failed to fetch session status',

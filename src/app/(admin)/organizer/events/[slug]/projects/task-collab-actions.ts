@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
 import {
@@ -20,6 +21,8 @@ import {
 } from '@/lib/project-collab-core';
 import { notifyTaskMentions } from '@/lib/project-task-notifications';
 import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
+
+const log = createLogger("slug-projects-task-collab-actions");
 
 interface ActionResult<T = undefined> {
   success: boolean;
@@ -112,6 +115,7 @@ export async function addTaskNoteAction(
       actorId,
       idempotencyKey: `project-task-note-added-${note.id}`,
     }).catch((error) => {
+      // eslint-disable-next-line no-console -- spy-tested (#1322)
       console.error(
         'Task note activity record lost (note already saved, no retry queue exists):',
         note.id,
@@ -133,10 +137,10 @@ export async function addTaskNoteAction(
         excerpt: parsed.value,
         noteId: note.id,
       }).catch((error) => {
-        console.error(
+        log.error(
           'Task note mention fan-out failed (note already saved):',
           note.id,
-          error instanceof Error ? error.message : 'unknown error'
+          { arg0: error instanceof Error ? error.message : 'unknown error' }
         );
       });
     }
@@ -146,6 +150,7 @@ export async function addTaskNoteAction(
       // reported action failure (round 2 review, MEDIUM finding).
       refreshBoard(slug, task.projectId);
     } catch (error) {
+      // eslint-disable-next-line no-console -- spy-tested (#1322)
       console.error(
         'refreshBoard (revalidatePath) failed after note persisted:',
         note.id,
@@ -154,7 +159,7 @@ export async function addTaskNoteAction(
     }
     return { success: true, data: { id: note.id } };
   } catch (error) {
-    console.error('addTaskNoteAction failed:', error);
+    log.error('addTaskNoteAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to add note',
@@ -233,6 +238,7 @@ export async function deleteTaskAttachmentAction(
       actorId,
       idempotencyKey: `project-task-attachment-removed-${attachment.id}`,
     }).catch((error) => {
+      // eslint-disable-next-line no-console -- spy-tested (#1322)
       console.error(
         'Task attachment-removed activity record lost (attachment already deleted, no retry queue exists):',
         attachment.id,
@@ -243,7 +249,7 @@ export async function deleteTaskAttachmentAction(
     refreshBoard(slug, attachment.task.projectId);
     return { success: true };
   } catch (error) {
-    console.error('deleteTaskAttachmentAction failed:', error);
+    log.error('deleteTaskAttachmentAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to remove attachment',
@@ -386,7 +392,7 @@ export async function listTaskCollabAction(
       },
     };
   } catch (error) {
-    console.error('listTaskCollabAction failed:', error);
+    log.error('listTaskCollabAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to load task activity',

@@ -5,6 +5,7 @@
  */
 "use server";
 
+import { createLogger } from "@/lib/logger";
 import { nanoid } from "nanoid";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -46,6 +47,8 @@ import {
   TermsDocumentStaleError,
   type CreateTermsAcceptanceInput,
 } from "@/lib/terms-acceptance";
+
+const log = createLogger("register-group-actions");
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 24 * 60 * 60 * 1000;
@@ -359,10 +362,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
       return { error: error.message };
     }
     if (error instanceof TicketInventoryError) return { error: error.message };
-    console.error(
-      "Error creating group order:",
-      error instanceof Error ? error.message : "unknown",
-    );
+    log.error("Error creating group order:", error instanceof Error ? error.message : "unknown");
     return { error: "Failed to create group order" };
   }
 }
@@ -509,10 +509,7 @@ export async function claimGroupSeat(
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("SEAT:"))
       return { error: error.message.slice(5) };
-    console.error(
-      "Error claiming group seat:",
-      error instanceof Error ? error.message : "unknown",
-    );
+    log.error("Error claiming group seat:", error instanceof Error ? error.message : "unknown");
     return { error: "Failed to claim seat" };
   }
 }

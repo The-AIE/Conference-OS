@@ -3,7 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
@@ -164,11 +164,9 @@ export default async function EventPublicLayout({
       data-visual-template={visualTemplateDataAttr(visualTemplate)}
     >
       {font?.googleCss && (
-        // eslint-disable-next-line @next/next/no-page-custom-font
         <link rel="stylesheet" href={font.googleCss} />
       )}
       {broadsideNeedsLora && (
-        // eslint-disable-next-line @next/next/no-page-custom-font
         <link rel="stylesheet" href={loraCss} />
       )}
       {themeCss && <style dangerouslySetInnerHTML={{ __html: themeCss }} />}

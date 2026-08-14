@@ -22,6 +22,7 @@ vi.mock('@/lib/authz', () => ({
   requireAuthorized: mocks.requireAuthorized,
 }));
 vi.mock('next/navigation', async (importOriginal) => ({
+  // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
   ...(await importOriginal<typeof import('next/navigation')>()),
   redirect: mocks.redirect,
 }));

@@ -76,6 +76,7 @@ export async function loadScheduleTrackPopularity({
       uniqueVisitorsByTrackId
     };
   } catch {
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.warn('Schedule track popularity is unavailable; continuing without it.');
     return {
       available: false,

@@ -10,6 +10,7 @@
  * components can import pure helpers without bundling pg/prisma.
  */
 
+import { createLogger } from "@/lib/logger";
 import 'server-only';
 
 import type { LegalDocType, OrganizationLegalDocument } from '@prisma/client';
@@ -21,6 +22,8 @@ import {
   type LegalDocTypeValue,
 } from '@/lib/legal-documents';
 import { getOrganization } from '@/lib/organization';
+
+const log = createLogger("lib-legal-documents-db");
 
 /**
  * Load the singleton org's document for a docType when published.
@@ -50,7 +53,7 @@ export async function getPublishedLegalDocument(
     // reads is handled here so legal pages stay available offline.
     const code = (error as { code?: string })?.code;
     if (code !== 'P2021' && code !== 'ECONNREFUSED' && code !== 'P1001') {
-      console.warn('[legal-documents] load failed; using template fallback', code);
+      log.warn('[legal-documents] load failed; using template fallback', { code: code });
     }
     return null;
   }

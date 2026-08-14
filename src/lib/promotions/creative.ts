@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import {
   clampToMaxLength,
   sanitizeFreeText,
@@ -12,6 +13,8 @@ import { isValidHex, THEME_PRESETS } from '@/lib/theme';
 import type { AdCopyVariant, AdCreativeAsset, EventAdContext } from './types';
 import type { CampaignIntent } from './types';
 import { intentLabel } from './types';
+
+const log = createLogger("lib-promotions-creative");
 
 /** Launchpad preset — product-default palette when an event has no theme. */
 const DEFAULT_THEME = THEME_PRESETS.find((p) => p.id === 'launchpad')!;
@@ -177,10 +180,7 @@ export async function generateAdCreative(
       provider: 'nano-banana',
     };
   } catch (err) {
-    console.error(
-      '[promotions] creative generation failed, using placeholder:',
-      err
-    );
+    log.error('[promotions] creative generation failed, using placeholder:', err);
     return {
       imageUrl: placeholderCreativeUrl(input.event.slug, variantIndex),
       imagePrompt,

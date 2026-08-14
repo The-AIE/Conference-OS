@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import Anthropic from '@anthropic-ai/sdk';
 import {
   clampToMaxLength,
@@ -22,6 +23,8 @@ import type {
   EventAdContext,
 } from './types';
 import { intentLabel } from './types';
+
+const log = createLogger("lib-promotions-copy");
 
 const MAX_VARIANTS = 6;
 const MIN_VARIANTS = 1;
@@ -410,7 +413,7 @@ Return ONLY a JSON array of objects with keys "headline", "body", "cta". No mark
 
     return { variants: parsed, source: 'llm' };
   } catch (err) {
-    console.error('[promotions] ad copy LLM failed, using fallback:', err);
+    log.error('[promotions] ad copy LLM failed, using fallback:', err);
     return {
       variants: buildFallbackCopyVariants(input.event, input.intent, count),
       source: 'fallback',

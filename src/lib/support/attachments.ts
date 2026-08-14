@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import 'server-only';
 
 /**
@@ -13,6 +14,8 @@ import 'server-only';
  */
 
 import { UTApi } from 'uploadthing/server';
+
+const log = createLogger("lib-support-attachments");
 
 export type StoredAttachmentRef = {
   filename: string;
@@ -63,9 +66,7 @@ export async function storeInboundAttachments(
   if (attachments.length === 0) return [];
   if (!isUploadThingConfigured()) {
     // Fail soft: store nothing rather than Resend expiring URLs as permanent.
-    console.warn(
-      'UPLOADTHING_TOKEN unset; skipping support inbound attachment storage'
-    );
+    log.warn('UPLOADTHING_TOKEN unset; skipping support inbound attachment storage');
     return [];
   }
 
@@ -76,9 +77,7 @@ export async function storeInboundAttachments(
     if (!att.downloadUrl?.trim()) continue;
     // SSRF guard: only Resend-signed download hosts (never arbitrary user URLs).
     if (!isAllowedResendDownloadUrl(att.downloadUrl)) {
-      console.error(
-        'Rejected support attachment download URL (host not allowlisted)'
-      );
+      log.error('Rejected support attachment download URL (host not allowlisted)');
       continue;
     }
     const filename =
@@ -89,10 +88,7 @@ export async function storeInboundAttachments(
         name: filename,
       });
       if (!result || result.error || !result.data) {
-        console.error(
-          'UploadThing upload failed for support attachment',
-          result?.error?.message ?? 'unknown'
-        );
+        log.error('UploadThing upload failed for support attachment', result?.error?.message ?? 'unknown');
         continue;
       }
       const data = result.data;
@@ -105,10 +101,7 @@ export async function storeInboundAttachments(
         resendAttachmentId: att.id,
       });
     } catch (err) {
-      console.error(
-        'UploadThing upload threw for support attachment',
-        err instanceof Error ? err.name : 'unknown'
-      );
+      log.error('UploadThing upload threw for support attachment', err instanceof Error ? err.name : 'unknown');
     }
   }
 
@@ -148,10 +141,7 @@ export async function listResendAttachmentDownloads(input: {
   });
   if (error || !data?.data) {
     if (error) {
-      console.error(
-        'Resend list receiving attachments failed',
-        error.message ?? 'unknown'
-      );
+      log.error('Resend list receiving attachments failed', error.message ?? 'unknown');
     }
     return [];
   }

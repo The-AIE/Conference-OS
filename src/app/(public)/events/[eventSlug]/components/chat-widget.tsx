@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState, useRef, useEffect, useId, useCallback } from 'react';
 import { MessageCircle, X, Send } from 'lucide-react';
 
@@ -166,7 +167,14 @@ export function ChatWidget({ eventSlug, agentName, agentGreeting, agentAvatarUrl
       setMessages((prev) => [...prev, assistantMessage]);
       setLiveStatus(`${agentName} says: ${assistantContent}`);
     } catch (error) {
-      console.error('Error sending message:', error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Error sending message:',
+        source: "chat-widget",
+        context: {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
       const errorContent =
         error instanceof Error && error.message !== 'Failed to send message'
           ? error.message
@@ -188,7 +196,7 @@ export function ChatWidget({ eventSlug, agentName, agentGreeting, agentAvatarUrl
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSendMessage();
+      void handleSendMessage();
     }
   };
 

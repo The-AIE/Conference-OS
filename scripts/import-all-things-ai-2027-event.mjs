@@ -146,7 +146,6 @@ async function main() {
 
   // ─── Event ────────────────────────────────────────────────
   // Strip identity / relation fields we replace for the target venue.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- rest omit
   const {
     id,
     createdAt,

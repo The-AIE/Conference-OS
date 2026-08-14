@@ -5,6 +5,7 @@
  */
 'use server';
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
@@ -20,6 +21,8 @@ import {
   type WebinarCsvImportPlan,
   type WebinarCsvTargetField,
 } from '@/lib/webinar-csv-import';
+
+const log = createLogger("slug-virtual-csv-import-actions");
 
 export type WebinarCsvPreviewResult =
   | {
@@ -235,7 +238,7 @@ export async function previewWebinarRegistrantCsvAction(
       sample,
     };
   } catch (error) {
-    console.error('previewWebinarRegistrantCsvAction failed:', error);
+    log.error('previewWebinarRegistrantCsvAction failed:', error);
     return {
       success: false,
       error:
@@ -481,7 +484,7 @@ export async function commitWebinarRegistrantCsvAction(
       malformed: malformed.slice(0, 50),
     };
   } catch (error) {
-    console.error('commitWebinarRegistrantCsvAction failed:', error);
+    log.error('commitWebinarRegistrantCsvAction failed:', error);
     return {
       success: false,
       error:

@@ -229,7 +229,6 @@ describe("withIdempotency — F-4 §3 contract", () => {
   // hashed payload and the stored result -- `[]` and a length-1 sparse
   // array `[,]` (or `Array(1)`) canonicalized identically.
   it("hashes a sparse array payload differently from an empty array", () => {
-    // eslint-disable-next-line no-sparse-arrays
     const sparse: unknown[] = [, ];
     expect(hashIdempotencyPayload({ items: sparse })).not.toBe(
       hashIdempotencyPayload({ items: [] })
@@ -238,7 +237,6 @@ describe("withIdempotency — F-4 §3 contract", () => {
 
   it("canonicalizes a sparse result array's holes to null instead of preserving the hole", async () => {
     const store = createMemoryIdempotencyStore();
-    // eslint-disable-next-line no-sparse-arrays
     const sparse: Array<number | undefined> = [1, , 3];
     const fn = vi.fn(async () => ({ slots: sparse }));
     const opts = {
@@ -423,7 +421,6 @@ describe("withIdempotency — F-4 §3 contract", () => {
     // on that then threw a TypeError, which the bookkeeping catch
     // swallowed -- leaving the row stuck CLAIMED instead of FAILED.
     const store = createMemoryIdempotencyStore();
-    // eslint-disable-next-line no-throw-literal
     const fn = vi.fn(async () => {
       throw undefined;
     });

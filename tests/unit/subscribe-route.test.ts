@@ -53,6 +53,7 @@ vi.mock('@/lib/site-integration-settings', () => ({
 
 vi.mock('@/lib/esp/newsletter-subscribe', async () => {
   const actual = await vi.importActual<
+    // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
     typeof import('../../src/lib/esp/newsletter-subscribe')
   >('../../src/lib/esp/newsletter-subscribe');
   return {

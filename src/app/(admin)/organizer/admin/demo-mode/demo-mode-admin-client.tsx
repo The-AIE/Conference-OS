@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -59,7 +60,11 @@ export default function DemoModeAdminClient({
       );
     } catch (error) {
       toast.error("Failed to update Demo Mode");
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "demo-mode-admin-client",
+      });
     } finally {
       setPendingId(null);
     }

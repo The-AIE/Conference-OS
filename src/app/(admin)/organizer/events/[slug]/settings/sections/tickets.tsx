@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Event, TicketType } from '@prisma/client';
@@ -89,7 +90,11 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
           ? error.message
           : 'Failed to update ticket configuration';
       toast.error(message);
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "tickets",
+      });
     } finally {
       setIsLoading(false);
     }
@@ -135,7 +140,11 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
       router.refresh();
     } catch (error) {
       toast.error('Failed to create ticket type');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "tickets",
+      });
     } finally {
       setIsLoading(false);
     }
@@ -151,7 +160,11 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
       router.refresh();
     } catch (error) {
       toast.error('Failed to delete ticket type');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "tickets",
+      });
     } finally {
       setIsLoading(false);
     }

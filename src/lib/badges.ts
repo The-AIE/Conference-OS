@@ -15,8 +15,11 @@
  * Deactivating a badge stops new awards; existing UserBadge rows remain.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { karmaScore } from '@/lib/karma';
+
+const log = createLogger("lib-badges");
 
 export type BadgeCriteria = {
   minKarma?: number;
@@ -246,7 +249,7 @@ export async function awardEligibleBadges(
         });
         continue;
       }
-      console.error(`[badges] award failed for ${badge.key} / ${uid}:`, err);
+      log.error(`[badges] award failed for ${badge.key} / ${uid}:`, err);
     }
   }
 
@@ -261,7 +264,7 @@ export async function tryAwardEligibleBadges(
   try {
     return await awardEligibleBadges(clerkUserId, options);
   } catch (err) {
-    console.error(`[badges] evaluate/award failed for ${clerkUserId}:`, err);
+    log.error(`[badges] evaluate/award failed for ${clerkUserId}:`, err);
     return null;
   }
 }

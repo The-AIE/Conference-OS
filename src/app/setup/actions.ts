@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 import { createClerkClient } from "@clerk/backend";
 import { auth } from "@clerk/nextjs/server";
@@ -45,6 +46,8 @@ import {
 import { getThemePreset, type ThemePresetId } from "@/lib/theme";
 import { slugify } from "@/lib/slug";
 import { createEvent as createEventAction } from "@/app/(admin)/organizer/events/new/actions";
+
+const log = createLogger("setup-actions");
 
 const clerk = createClerkClient({
   secretKey: process.env.CLERK_SECRET_KEY!,
@@ -355,10 +358,7 @@ export async function createFirstRunEvent(
           },
         });
       } catch (error) {
-        console.error(
-          `[createFirstRunEvent] Event ${result.eventId} created, but applying theme preset "${input.themePresetId}" failed:`,
-          error
-        );
+        log.error(`[createFirstRunEvent] Event ${result.eventId} created, but applying theme preset "${input.themePresetId}" failed:`, error);
       }
     }
   }

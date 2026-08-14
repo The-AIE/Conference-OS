@@ -10,7 +10,6 @@
  * installable attendee shell + web push notifications.
  */
 
-/* eslint-disable no-restricted-globals */
 const CACHE_VERSION = 'conference-os-pwa-v1';
 const SHELL_URLS = [
   '/',

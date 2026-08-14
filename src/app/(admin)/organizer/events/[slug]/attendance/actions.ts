@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
@@ -22,6 +23,8 @@ import {
   runExceptionDetectorsForEvent,
 } from '@/lib/session-attendance-exceptions';
 import { buildSessionRoster } from '@/lib/session-attendance-roster';
+
+const log = createLogger("slug-attendance-actions");
 
 type ActionResult =
   | { ok: true; message?: string; id?: string; stats?: Record<string, number> }
@@ -91,7 +94,7 @@ export async function recordSessionScanAction(input: {
     if (err instanceof SessionAttendanceError) {
       return { ok: false, error: err.message, code: err.code };
     }
-    console.error('[attendance] recordSessionScanAction failed', err);
+    log.error('[attendance] recordSessionScanAction failed', err);
     return { ok: false, error: 'Could not record evidence', code: 'unexpected' };
   }
 }
@@ -132,7 +135,7 @@ export async function correctEvidenceAction(input: {
     if (err instanceof SessionAttendanceError) {
       return { ok: false, error: err.message, code: err.code };
     }
-    console.error('[attendance] correctEvidenceAction failed', err);
+    log.error('[attendance] correctEvidenceAction failed', err);
     return { ok: false, error: 'Could not correct evidence', code: 'unexpected' };
   }
 }
@@ -167,7 +170,7 @@ export async function resolveExceptionAction(input: {
     if (err instanceof AttendanceExceptionError) {
       return { ok: false, error: err.message, code: err.code };
     }
-    console.error('[attendance] resolveExceptionAction failed', err);
+    log.error('[attendance] resolveExceptionAction failed', err);
     return {
       ok: false,
       error: 'Could not resolve exception',
@@ -201,7 +204,7 @@ export async function syncVirtualEvidenceAction(input: {
       },
     };
   } catch (err) {
-    console.error('[attendance] syncVirtualEvidenceAction failed', err);
+    log.error('[attendance] syncVirtualEvidenceAction failed', err);
     return {
       ok: false,
       error: 'Could not sync virtual evidence',
@@ -227,7 +230,7 @@ export async function runDetectorsAction(input: {
       stats: result,
     };
   } catch (err) {
-    console.error('[attendance] runDetectorsAction failed', err);
+    log.error('[attendance] runDetectorsAction failed', err);
     return {
       ok: false,
       error: 'Could not run detectors',
@@ -255,7 +258,7 @@ export async function loadSessionRosterAction(input: {
     if (!roster) return { ok: false, error: 'Session not found' };
     return { ok: true, roster };
   } catch (err) {
-    console.error('[attendance] loadSessionRosterAction failed', err);
+    log.error('[attendance] loadSessionRosterAction failed', err);
     return { ok: false, error: 'Could not load roster' };
   }
 }
@@ -316,7 +319,7 @@ export async function searchRegistrationsAction(input: {
       })),
     };
   } catch (err) {
-    console.error('[attendance] searchRegistrationsAction failed', err);
+    log.error('[attendance] searchRegistrationsAction failed', err);
     return { ok: false, error: 'Search failed' };
   }
 }

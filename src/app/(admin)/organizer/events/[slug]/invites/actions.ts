@@ -5,6 +5,7 @@
  */
 'use server';
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
@@ -24,6 +25,8 @@ import {
   parseInviteeCsv,
 } from '@/lib/invite-lists';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
+
+const log = createLogger("slug-invites-actions");
 
 interface ActionResult {
   success: boolean;
@@ -84,7 +87,7 @@ export async function createInviteListAction(
     refresh(slug);
     return { success: true, id: list.id };
   } catch (error) {
-    console.error('createInviteListAction failed:', error);
+    log.error('createInviteListAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create list',
@@ -122,7 +125,7 @@ export async function renameInviteListAction(
     refresh(slug, listId);
     return { success: true, id: listId };
   } catch (error) {
-    console.error('renameInviteListAction failed:', error);
+    log.error('renameInviteListAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to rename list',
@@ -150,7 +153,7 @@ export async function deleteInviteListAction(
     refresh(slug);
     return { success: true };
   } catch (error) {
-    console.error('deleteInviteListAction failed:', error);
+    log.error('deleteInviteListAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete list',
@@ -206,7 +209,7 @@ export async function addInviteeAction(
       throw err;
     }
   } catch (error) {
-    console.error('addInviteeAction failed:', error);
+    log.error('addInviteeAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to add invitee',
@@ -287,7 +290,7 @@ export async function importInviteesCsvAction(
       },
     };
   } catch (error) {
-    console.error('importInviteesCsvAction failed:', error);
+    log.error('importInviteesCsvAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to import CSV',
@@ -320,7 +323,7 @@ export async function removeInviteeAction(
     refresh(slug, listId);
     return { success: true };
   } catch (error) {
-    console.error('removeInviteeAction failed:', error);
+    log.error('removeInviteeAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to remove invitee',
@@ -453,10 +456,7 @@ export async function sendInviteListAction(
           }
         } catch (err) {
           // Never crash the send batch on email failure
-          console.error(
-            'Invite email send failed (non-fatal):',
-            err instanceof Error ? err.message : 'unknown'
-          );
+          log.error('Invite email send failed (non-fatal):', err instanceof Error ? err.message : 'unknown');
           emailSkipped += 1;
         }
       } else {
@@ -480,7 +480,7 @@ export async function sendInviteListAction(
       },
     };
   } catch (error) {
-    console.error('sendInviteListAction failed:', error);
+    log.error('sendInviteListAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to send invites',

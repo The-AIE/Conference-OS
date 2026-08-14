@@ -59,6 +59,7 @@ function uniqueViolation() {
 
 vi.mock("@/lib/esp/beehiiv-webinars", async () => {
   const actual = await vi.importActual<
+    // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
     typeof import("@/lib/esp/beehiiv-webinars")
   >("@/lib/esp/beehiiv-webinars");
   return {

@@ -6,7 +6,8 @@
  */
 
 import { useRouter } from 'next/navigation';
-import { FormEvent, useState, useTransition } from 'react';
+import type { FormEvent } from 'react';
+import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { PersonAvatar } from '@/components/person-avatar';
 import { SocialIcon } from '@/components/social-icon';

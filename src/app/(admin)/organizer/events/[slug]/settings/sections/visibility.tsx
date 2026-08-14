@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from 'react';
 import type { EventVisibility } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
@@ -49,7 +50,11 @@ export default function VisibilitySection({ event }: VisibilitySectionProps) {
       toast.error(
         error instanceof Error ? error.message : 'Failed to update visibility'
       );
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "visibility",
+      });
     } finally {
       setIsLoading(false);
     }

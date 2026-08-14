@@ -5,8 +5,9 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from 'react';
-import { Event } from '@prisma/client';
+import type { Event } from '@prisma/client';
 import { updateBranding } from '../actions';
 import { toast } from 'sonner';
 import {
@@ -174,7 +175,11 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
       toast.success('Branding updated');
     } catch (error) {
       toast.error('Failed to update branding');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "branding",
+      });
     } finally {
       setIsLoading(false);
     }

@@ -5,10 +5,13 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/db";
 import type { Prisma, PromoterReportType } from "@prisma/client";
 import crypto from "crypto";
 import { requireAdmin } from "@/lib/auth";
+
+const log = createLogger("slug-reports-actions");
 
 interface GenerateReportResult {
   success: boolean;
@@ -208,7 +211,7 @@ export async function generateReportAction(
       reportId: report.id,
     };
   } catch (error) {
-    console.error("Failed to generate report:", error);
+    log.error("Failed to generate report:", error);
     return {
       success: false,
       error:
@@ -273,7 +276,7 @@ export async function sendReportAction(
         'Email delivery isn’t configured yet. Use “Copy Link” to share this report.',
     };
   } catch (error) {
-    console.error("Failed to send report:", error);
+    log.error("Failed to send report:", error);
     return {
       success: false,
       error:

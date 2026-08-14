@@ -5,7 +5,7 @@
  */
 import "server-only";
 
-import {
+import type {
   ScholarshipCategory,
   ScholarshipStatus,
 } from "@prisma/client";

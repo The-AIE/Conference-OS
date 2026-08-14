@@ -13,7 +13,8 @@
  * Keep both paths. Humans get accountability in AuditLog; keys stay for CI.
  */
 
-import { NextRequest, NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import { validateApiKey } from "./api-auth";
 import { isClerkConfigured } from "./auth";
 import {

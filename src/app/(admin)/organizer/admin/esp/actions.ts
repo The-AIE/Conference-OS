@@ -5,6 +5,7 @@
  */
 "use server";
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 import type { EspProvider } from "@prisma/client";
 import { requireAdmin } from "@/lib/auth";
@@ -19,6 +20,8 @@ import {
   upsertSiteIntegrationSettings,
   type SiteIntegrationSettingsView,
 } from "@/lib/site-integration-settings";
+
+const log = createLogger("admin-esp-actions");
 
 interface UpdateSiteEspResult {
   success: boolean;
@@ -72,10 +75,7 @@ export async function updateSiteEspConfigAction(
 
     return { success: true, settings };
   } catch (error) {
-    console.error(
-      "Failed to update site ESP configuration:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Failed to update site ESP configuration:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       // Never surface error.message: it can reach Prisma and embed model/
@@ -113,10 +113,7 @@ export async function resolveEspDivergenceAction(
 
     return { success: true, settings: result.settings };
   } catch (error) {
-    console.error(
-      "Failed to resolve ESP config divergence:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Failed to resolve ESP config divergence:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       // Never surface error.message — see updateSiteEspConfigAction above.
@@ -159,10 +156,7 @@ export async function testSiteBeehiivConnectionAction(
       ...(result.status !== "connected" ? { error: result.message } : {}),
     };
   } catch (error) {
-    console.error(
-      "Site Beehiiv connection test failed:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    log.error("Site Beehiiv connection test failed:", error instanceof Error ? error.message : "unknown error");
     return {
       success: false,
       status: "error",

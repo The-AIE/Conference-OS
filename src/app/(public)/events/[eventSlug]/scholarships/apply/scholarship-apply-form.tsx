@@ -98,7 +98,7 @@ export default function ScholarshipApplyForm({
       } else {
         setSubmitError(result.error || 'Failed to submit application. Please try again.');
       }
-    } catch (error) {
+    } catch (_error) {
       setSubmitError('An unexpected error occurred. Please try again.');
     } finally {
       setIsSubmitting(false);

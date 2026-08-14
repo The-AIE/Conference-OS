@@ -3,6 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import { createLogger } from "@/lib/logger";
 import Link from "next/link";
 import { format } from "date-fns";
 import { Award, Calendar, ExternalLink, Sparkles, Ticket } from "lucide-react";
@@ -31,6 +32,8 @@ import {
 } from "@/lib/meetup-member-link";
 import { isMeetupProConfigured } from "@/lib/meetup";
 import { headers } from "next/headers";
+
+const log = createLogger("profile-user-profile-page");
 
 // requireAuth() is the fail-closed gate documented in src/lib/auth.ts: it
 // redirects to /setup-required when Clerk isn't configured, and to
@@ -83,10 +86,7 @@ export default async function ProfilePage() {
   try {
     await claimImportedRegistrationsForCurrentUser();
   } catch (claimError) {
-    console.error(
-      "Imported registration claim failed (profile still loads):",
-      claimError instanceof Error ? claimError.name : "unknown"
-    );
+    log.error("Imported registration claim failed (profile still loads):", claimError instanceof Error ? claimError.name : "unknown");
   }
 
   const [

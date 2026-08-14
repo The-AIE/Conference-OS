@@ -74,7 +74,7 @@ export function PushEnableButton({
     if (typeof window === 'undefined') return;
 
     let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         const reg = await navigator.serviceWorker.ready;
         const existing = await reg.pushManager.getSubscription();

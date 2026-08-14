@@ -13,6 +13,7 @@
  * organizer-disabled messaging are enforced server-side on send.
  */
 
+import { createLogger } from "@/lib/logger";
 import {
   canSend,
   type CommPreferenceDb,
@@ -29,6 +30,8 @@ import { sendPushToEmail, type PushSubscriptionDb } from '@/lib/push-subscriptio
 import { publicAppUrl } from '@/lib/public-app-url';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, sendSms } from '@/lib/twilio';
+
+const log = createLogger("lib-attendee-messages");
 
 export const ATTENDEE_MESSAGE_MAX_BODY = 2_000;
 const ATTENDEE_MESSAGE_PREVIEW_CHARS = 180;
@@ -703,11 +706,7 @@ export async function sendPeerMessage(
   const reason =
     delivery.errors.join('; ') ||
     'No notification channel accepted the message.';
-  console.warn(
-    '[attendee-messages] delivery failed for message',
-    created.id,
-    reason
-  );
+  log.warn('[attendee-messages] delivery failed for message', { arg0: created.id, reason: reason });
 
   await db.attendeeMessage.update({
     where: { id: created.id },
@@ -772,7 +771,7 @@ export async function deliverPeerNotification(args: {
       error: 'Recipient opted out of community email',
     };
   } else if (!isResendConfigured()) {
-    console.warn('[attendee-messages] Resend unconfigured; skipping email relay');
+    log.warn('[attendee-messages] Resend unconfigured; skipping email relay');
     emailResult = {
       attempted: false,
       success: false,
@@ -826,7 +825,7 @@ export async function deliverPeerNotification(args: {
         error: 'Recipient opted out of community SMS',
       };
     } else if (!isTwilioConfigured()) {
-      console.warn('[attendee-messages] Twilio unconfigured; skipping SMS relay');
+      log.warn('[attendee-messages] Twilio unconfigured; skipping SMS relay');
       smsResult = {
         attempted: false,
         success: false,
@@ -892,7 +891,7 @@ export async function deliverPeerNotification(args: {
     // Push is a bonus channel — a DB/lookup failure here must never make
     // an otherwise-successful email/SMS relay look failed.
     const message = error instanceof Error ? error.message : 'Push send failed';
-    console.warn('[attendee-messages] push relay threw', message);
+    log.warn('[attendee-messages] push relay threw', { message: message });
     pushResult = { attempted: false, success: false, skipped: true, error: message };
   }
 

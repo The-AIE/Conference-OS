@@ -5,8 +5,9 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState } from 'react';
-import { FaqItem } from '@prisma/client';
+import type { FaqItem } from '@prisma/client';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Plus, Pencil, Trash2, Eye, EyeOff } from 'lucide-react';
@@ -83,7 +84,11 @@ export default function KnowledgeBaseSection({ eventId, faqItems }: KnowledgeBas
       router.refresh();
     } catch (error) {
       toast.error('Failed to add item');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "knowledge-base",
+      });
     } finally {
       setIsSaving(false);
     }
@@ -108,7 +113,11 @@ export default function KnowledgeBaseSection({ eventId, faqItems }: KnowledgeBas
       router.refresh();
     } catch (error) {
       toast.error('Failed to update item');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "knowledge-base",
+      });
     } finally {
       setIsSaving(false);
     }
@@ -121,7 +130,11 @@ export default function KnowledgeBaseSection({ eventId, faqItems }: KnowledgeBas
       router.refresh();
     } catch (error) {
       toast.error('Failed to update item');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "knowledge-base",
+      });
     }
   };
 
@@ -133,7 +146,11 @@ export default function KnowledgeBaseSection({ eventId, faqItems }: KnowledgeBas
       router.refresh();
     } catch (error) {
       toast.error('Failed to delete item');
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "knowledge-base",
+      });
     } finally {
       setIsSaving(false);
     }

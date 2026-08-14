@@ -5,13 +5,15 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { assertNotBot } from '@/lib/bot-protection';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { snapshotRegistrationIdentity } from '@/lib/person-avatar';
 import { parseRegistrationSmsPreferences } from '@/lib/registration-contact';
-import { DiscountCode, Prisma, Registration } from '@prisma/client';
+import type { DiscountCode, Registration } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import {
   createRegistrationInInventoryTransaction,
   occupyingInventoryWhere,
@@ -51,6 +53,8 @@ import {
   resolveTermsSnapshot,
   TermsDocumentStaleError,
 } from '@/lib/terms-acceptance';
+
+const log = createLogger("eventslug-register-actions");
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -237,7 +241,7 @@ export async function validateDiscountCode(
 
     return { data: discountCode };
   } catch (error) {
-    console.error('Error validating discount code:', error);
+    log.error('Error validating discount code:', error);
     return { error: 'Failed to validate discount code' };
   }
 }
@@ -406,10 +410,7 @@ export async function createRegistration(
     try {
       await claimImportedRegistrationsForCurrentUser();
     } catch (claimError) {
-      console.error(
-        'Imported registration claim failed (registration still complete):',
-        claimError instanceof Error ? claimError.name : 'unknown'
-      );
+      log.error('Imported registration claim failed (registration still complete):', claimError instanceof Error ? claimError.name : 'unknown');
     }
 
     if (finalPrice === 0) {
@@ -457,10 +458,7 @@ export async function createRegistration(
           firstTouchUtmContent: registration.firstTouchUtmContent,
         });
       } catch (referralError) {
-        console.error(
-          'Referral conversion attribution failed (registration still complete):',
-          referralError instanceof Error ? referralError.name : 'unknown'
-        );
+        log.error('Referral conversion attribution failed (registration still complete):', referralError instanceof Error ? referralError.name : 'unknown');
       }
 
       // #469: virtual ticket → auto-enroll Beehiiv webinars + enqueue push.
@@ -468,10 +466,7 @@ export async function createRegistration(
       try {
         await onRegistrationConfirmedForWebinarSync(registration.id);
       } catch (webinarSyncError) {
-        console.error(
-          'Webinar registrant sync dispatch failed (registration still complete):',
-          webinarSyncError instanceof Error ? webinarSyncError.name : 'unknown'
-        );
+        log.error('Webinar registrant sync dispatch failed (registration still complete):', webinarSyncError instanceof Error ? webinarSyncError.name : 'unknown');
       }
     }
 
@@ -483,10 +478,7 @@ export async function createRegistration(
         registrationId: registration.id,
       });
     } catch (verifyError) {
-      console.error(
-        'Contact verification issue failed (registration still complete):',
-        verifyError instanceof Error ? verifyError.name : 'unknown'
-      );
+      log.error('Contact verification issue failed (registration still complete):', verifyError instanceof Error ? verifyError.name : 'unknown');
     }
 
     // #200: consent evidence is additive and never fails registration.
@@ -537,7 +529,7 @@ export async function createRegistration(
     if (error instanceof Error && error.message.startsWith('REGISTRATION_ANSWERS:')) {
       return { error: error.message.slice('REGISTRATION_ANSWERS:'.length) };
     }
-    console.error('Error creating registration:', error);
+    log.error('Error creating registration:', error);
     return { error: 'Failed to create registration' };
   }
 }
@@ -814,7 +806,7 @@ export async function requestInvoiceRegistration(
     if (error instanceof Error && error.message.startsWith('REGISTRATION_ANSWERS:')) {
       return { error: error.message.slice('REGISTRATION_ANSWERS:'.length) };
     }
-    console.error('Error requesting invoice:', error instanceof Error ? error.message : 'unknown');
+    log.error('Error requesting invoice:', error instanceof Error ? error.message : 'unknown');
     return { error: 'Failed to request invoice' };
   }
 }

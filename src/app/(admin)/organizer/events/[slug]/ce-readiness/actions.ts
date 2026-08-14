@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import type { CreditBodyKind, Prisma } from '@prisma/client';
 import { requireAdmin } from '@/lib/auth';
@@ -22,6 +23,8 @@ import {
   type CeProviderApprovalInput,
   type CreditBodyKindValue,
 } from '@/lib/ce-readiness';
+
+const log = createLogger("slug-ce-readiness-actions");
 
 interface ActionResult {
   success: boolean;
@@ -126,7 +129,7 @@ export async function createCeProgramAction(
     refresh(slug);
     return { success: true, id: program.id };
   } catch (error) {
-    console.error('createCeProgramAction failed:', error);
+    log.error('createCeProgramAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create program',
@@ -178,7 +181,7 @@ export async function updateCeProgramAction(
     refresh(slug);
     return { success: true, id: programId };
   } catch (error) {
-    console.error('updateCeProgramAction failed:', error);
+    log.error('updateCeProgramAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update program',
@@ -206,7 +209,7 @@ export async function deleteCeProgramAction(
     refresh(slug);
     return { success: true };
   } catch (error) {
-    console.error('deleteCeProgramAction failed:', error);
+    log.error('deleteCeProgramAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete program',
@@ -282,7 +285,7 @@ export async function upsertCeProviderApprovalAction(
     refresh(slug);
     return { success: true, id: created.id };
   } catch (error) {
-    console.error('upsertCeProviderApprovalAction failed:', error);
+    log.error('upsertCeProviderApprovalAction failed:', error);
     return {
       success: false,
       error:
@@ -311,7 +314,7 @@ export async function deleteCeProviderApprovalAction(
     refresh(slug);
     return { success: true };
   } catch (error) {
-    console.error('deleteCeProviderApprovalAction failed:', error);
+    log.error('deleteCeProviderApprovalAction failed:', error);
     return {
       success: false,
       error:
@@ -372,7 +375,7 @@ export async function upsertCeProgramRoleAction(
     refresh(slug);
     return { success: true, id: created.id };
   } catch (error) {
-    console.error('upsertCeProgramRoleAction failed:', error);
+    log.error('upsertCeProgramRoleAction failed:', error);
     const message =
       error instanceof Error && error.message.includes('Unique constraint')
         ? 'That role is already assigned to this email.'
@@ -403,7 +406,7 @@ export async function deleteCeProgramRoleAction(
     refresh(slug);
     return { success: true };
   } catch (error) {
-    console.error('deleteCeProgramRoleAction failed:', error);
+    log.error('deleteCeProgramRoleAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete role',
@@ -436,7 +439,7 @@ export async function runCePreflightAction(
     refresh(slug);
     return { success: true, checks };
   } catch (error) {
-    console.error('runCePreflightAction failed:', error);
+    log.error('runCePreflightAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to run preflight',
@@ -482,7 +485,7 @@ export async function generateAttendeeCopyAction(
 
     return { success: true, attendeeCopy: copy };
   } catch (error) {
-    console.error('generateAttendeeCopyAction failed:', error);
+    log.error('generateAttendeeCopyAction failed:', error);
     return {
       success: false,
       error:

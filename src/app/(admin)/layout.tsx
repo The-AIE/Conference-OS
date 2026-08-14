@@ -5,7 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { SitewideDemoIndicator } from '@/components/demo-discovery';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 import AdminLayoutClient from './admin-layout-client';

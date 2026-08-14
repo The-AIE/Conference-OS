@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { revalidatePath } from 'next/cache';
@@ -30,6 +31,8 @@ import {
   validateLadderMembership,
   type TierProgressionRule,
 } from '@/lib/ticket-tiers';
+
+const log = createLogger("slug-tickets-actions");
 
 /** Revalidate organizer tickets UI by slug (not eventId cuid). See #301. */
 async function revalidateEventTickets(eventId: string) {
@@ -196,7 +199,7 @@ export async function saveRegistrationQuestion(input: SaveRegistrationQuestionIn
     if (!question) return { error: 'Question not found' };
     return { data: question };
   } catch (error) {
-    console.error('Error saving registration question:', error instanceof Error ? error.message : 'unknown');
+    log.error('Error saving registration question:', error instanceof Error ? error.message : 'unknown');
     return { error: 'Failed to save registration question' };
   }
 }
@@ -211,7 +214,7 @@ export async function archiveRegistrationQuestion(id: string, eventId: string) {
     if (result.count !== 1) return { error: 'Question not found' };
     return { success: true };
   } catch (error) {
-    console.error('Error archiving registration question:', error instanceof Error ? error.message : 'unknown');
+    log.error('Error archiving registration question:', error instanceof Error ? error.message : 'unknown');
     return { error: 'Failed to archive registration question' };
   }
 }
@@ -273,7 +276,7 @@ export async function createTicketType(input: CreateTicketTypeInput) {
     await revalidateEventTickets(input.eventId);
     return { data: ticketType };
   } catch (error) {
-    console.error('Error creating ticket type:', error);
+    log.error('Error creating ticket type:', error);
     return { error: 'Failed to create ticket type' };
   }
 }
@@ -392,7 +395,7 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
     await revalidateEventTickets(ticketType.eventId);
     return { data: updated };
   } catch (error) {
-    console.error('Error updating ticket type:', error);
+    log.error('Error updating ticket type:', error);
     return { error: 'Failed to update ticket type' };
   }
 }
@@ -452,7 +455,7 @@ export async function reorderTicketTierGroup(input: {
     await revalidateEventTickets(input.eventId);
     return { success: true as const };
   } catch (error) {
-    console.error('Error reordering ticket tiers:', error);
+    log.error('Error reordering ticket tiers:', error);
     return { error: 'Failed to reorder ticket tiers' };
   }
 }
@@ -483,7 +486,7 @@ export async function deleteTicketType(ticketTypeId: string) {
     await revalidateEventTickets(ticketType.eventId);
     return { success: true };
   } catch (error) {
-    console.error('Error deleting ticket type:', error);
+    log.error('Error deleting ticket type:', error);
     return { error: 'Failed to delete ticket type' };
   }
 }
@@ -562,7 +565,7 @@ export async function createDiscountCode(input: CreateDiscountCodeInput) {
     await revalidateEventTickets(input.eventId);
     return { data: discountCode };
   } catch (error) {
-    console.error('Error creating discount code:', error);
+    log.error('Error creating discount code:', error);
     return { error: 'Failed to create discount code' };
   }
 }
@@ -604,7 +607,7 @@ export async function deleteDiscountCode(discountCodeId: string) {
     await revalidateEventTickets(discountCode.eventId);
     return { success: true };
   } catch (error) {
-    console.error('Error deleting discount code:', error);
+    log.error('Error deleting discount code:', error);
     return { error: 'Failed to delete discount code' };
   }
 }
@@ -651,7 +654,7 @@ export async function listRegistrations(
 
     return { data: registrations };
   } catch (error) {
-    console.error('Error listing registrations:', error);
+    log.error('Error listing registrations:', error);
     return { error: 'Failed to list registrations' };
   }
 }
@@ -698,7 +701,7 @@ export async function cancelRegistration(registrationId: string) {
     await revalidateEventTickets(registration.eventId);
     return { data: updated };
   } catch (error) {
-    console.error('Error cancelling registration:', error);
+    log.error('Error cancelling registration:', error);
     return { error: 'Failed to cancel registration' };
   }
 }
@@ -870,7 +873,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
     revalidatePath(`/organizer/events/${localInvoice.ticketOrder.event.slug}/tickets`);
     return { data: { stripeInvoiceId, hostedInvoiceUrl: stripeInvoice.hosted_invoice_url } };
   } catch (error) {
-    console.error('Stripe invoice error:', error instanceof Error ? error.message : 'unknown');
+    log.error('Stripe invoice error:', error instanceof Error ? error.message : 'unknown');
     return { error: 'Failed to create Stripe invoice' };
   }
 }
@@ -1187,10 +1190,7 @@ export async function bulkRefundRegistrations(input: {
 
     return { data: { results } };
   } catch (error) {
-    console.error(
-      'Bulk refund error:',
-      error instanceof Error ? error.message : 'unknown'
-    );
+    log.error('Bulk refund error:', error instanceof Error ? error.message : 'unknown');
     return { error: 'Failed to process refunds' };
   }
 }

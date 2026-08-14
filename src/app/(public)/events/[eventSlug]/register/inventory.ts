@@ -3,7 +3,8 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { Prisma, type Registration } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
+import { type Registration } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import {
   activePendingWhere,

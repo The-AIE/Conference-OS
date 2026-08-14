@@ -5,9 +5,10 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Event } from '@prisma/client';
+import type { Event } from '@prisma/client';
 import {
   getAnalyticsData,
   type AnalyticsData,
@@ -210,7 +211,14 @@ export default function AnalyticsDashboard({
         setAnalytics(data);
         setLoadError(null);
       } catch (error) {
-        console.error('Failed to load analytics:', error);
+        captureClientError({
+          code: "ERR_CLI_002",
+          message: 'Failed to load analytics:',
+          source: "analytics-dashboard",
+          context: {
+            error: error instanceof Error ? error.message : String(error),
+          },
+        });
         if (cancelled) return;
         setLoadError('Failed to load analytics data');
         toast.error('Failed to load analytics data');
@@ -220,8 +228,10 @@ export default function AnalyticsDashboard({
     };
 
     setIsLoading(true);
-    loadAnalytics();
-    const interval = setInterval(loadAnalytics, 60000); // Auto-refresh every 60 seconds
+    void loadAnalytics();
+    const interval = setInterval(() => {
+      void loadAnalytics();
+    }, 60000); // Auto-refresh every 60 seconds
     return () => {
       cancelled = true;
       clearInterval(interval);

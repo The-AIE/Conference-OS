@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useState, useCallback } from 'react';
 import { Sparkles, RefreshCw, Check, X, Loader2 } from 'lucide-react';
 
@@ -61,7 +62,14 @@ export default function SessionImagePicker({
       setSuggestions(data.images ?? []);
     } catch (err) {
       setError('Could not load suggestions. Check your connection and try again.');
-      console.error('Image suggestion error:', err);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: 'Image suggestion error:',
+        source: "session-image-picker",
+        context: {
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
     } finally {
       setLoading(false);
     }

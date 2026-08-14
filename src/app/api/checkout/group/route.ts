@@ -3,7 +3,9 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest, NextResponse } from "next/server";
+import { createLogger } from "@/lib/logger";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isNextControlFlowError, parseQuery } from "@/lib/api-validation";
 import { prisma } from "@/lib/db";
@@ -13,6 +15,8 @@ import {
   nativePaidCheckoutBlockedReason,
   readExternalTicketUrl,
 } from "@/lib/external-ticket";
+
+const log = createLogger("checkout-group-route");
 
 const groupCheckoutQuerySchema = z.object({
   eventSlug: z.string().optional(),
@@ -168,7 +172,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(session.url);
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    console.error(
+    log.error(
       "Group checkout error:",
       error instanceof Error ? error.message : "unknown",
     );

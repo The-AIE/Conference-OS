@@ -3,7 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { MetadataRoute } from "next";
+import type { MetadataRoute } from "next";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 
 export default function robots(): MetadataRoute.Robots {

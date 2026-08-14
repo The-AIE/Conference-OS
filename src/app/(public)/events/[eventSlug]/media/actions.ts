@@ -209,7 +209,7 @@ export async function submitMediaRegistration(
     };
   } catch (error) {
     // Do not log request body or email — PII (#95).
-    console.error('Error submitting media registration application');
+    log.error('Error submitting media registration application');
     if (error instanceof z.ZodError) {
       return {
         success: false,
@@ -392,8 +392,8 @@ export async function updateMediaRegistrationStatus(
       actorId,
       reviewNotes
     );
-  } catch (error) {
-    console.error('Error updating media registration status');
+  } catch (_error) {
+    log.error('Error updating media registration status');
     return { success: false, error: 'Failed to update status. Please try again.' };
   }
 }
@@ -461,7 +461,7 @@ export async function bulkUpdateMediaRegistrationStatus(
       emailFailedCount,
     };
   } catch {
-    console.error('Error bulk updating media registration statuses');
+    log.error('Error bulk updating media registration statuses');
     return { success: false, error: 'Failed to update statuses. Please try again.' };
   }
 }

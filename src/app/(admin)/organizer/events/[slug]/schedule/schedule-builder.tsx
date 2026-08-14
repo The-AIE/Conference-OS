@@ -5,8 +5,9 @@
  * via any medium, is strictly prohibited.
  */
 
+import { captureClientError } from "@/lib/client-errors";
 import { useMemo, useState } from 'react';
-import { Session, Track, Room, SessionType } from '@prisma/client';
+import type { Session, Track, Room, SessionType } from '@prisma/client';
 import { toast } from 'sonner';
 import {
   createSession,
@@ -195,7 +196,11 @@ export default function ScheduleBuilder({
       setSessionModal({ open: false, mode: 'create' });
       toast.success('Session created successfully');
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "schedule-builder",
+      });
       toast.error(
         error instanceof Error && error.message
           ? error.message
@@ -220,7 +225,11 @@ export default function ScheduleBuilder({
       setSessionModal({ open: false, mode: 'create' });
       toast.success('Session updated successfully');
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "schedule-builder",
+      });
       toast.error(
         error instanceof Error && error.message
           ? error.message
@@ -236,7 +245,11 @@ export default function ScheduleBuilder({
       setDeleteConfirm(null);
       toast.success('Session deleted successfully');
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "schedule-builder",
+      });
       toast.error('Failed to delete session');
     }
   };
@@ -251,7 +264,11 @@ export default function ScheduleBuilder({
       );
       toast.success(`Session ${updated.isPublished ? 'published' : 'unpublished'}`);
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "schedule-builder",
+      });
       toast.error('Failed to update publish status');
     }
   };
@@ -272,7 +289,11 @@ export default function ScheduleBuilder({
       );
       toast.success(updated.isFeatured ? 'Session featured' : 'Session unfeatured');
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "schedule-builder",
+      });
       toast.error('Failed to update featured status');
     }
   };
@@ -292,7 +313,11 @@ export default function ScheduleBuilder({
       );
       toast.success('Featured order updated');
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "schedule-builder",
+      });
       toast.error('Failed to reorder featured session');
     }
   };
@@ -318,7 +343,11 @@ export default function ScheduleBuilder({
       );
       toast.success(`${selectedIds.length} sessions published`);
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "schedule-builder",
+      });
       toast.error('Failed to publish sessions');
     }
   };
@@ -332,7 +361,11 @@ export default function ScheduleBuilder({
       setTracksManagerOpen(true);
       toast.success('Track created successfully');
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "schedule-builder",
+      });
       toast.error('Failed to create track');
     }
   };
@@ -345,7 +378,11 @@ export default function ScheduleBuilder({
       setTracksManagerOpen(true);
       toast.success('Track updated successfully');
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "schedule-builder",
+      });
       toast.error('Failed to update track');
     }
   };
@@ -358,7 +395,11 @@ export default function ScheduleBuilder({
       setTracksManagerOpen(true);
       toast.success('Track deleted successfully');
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "schedule-builder",
+      });
       setDeleteConfirm(null);
       setTracksManagerOpen(true);
       toast.error(error instanceof Error ? error.message : 'Failed to delete track');
@@ -461,7 +502,11 @@ export default function ScheduleBuilder({
       }
       return true;
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "schedule-builder",
+      });
       replaceSession(session);
       toast.error('The schedule could not be updated. Your local change was rolled back.');
       return false;
@@ -535,7 +580,11 @@ export default function ScheduleBuilder({
       toast.success('Accepted talk added to the draft schedule');
       result.warnings.forEach((warning) => toast.warning(warning));
     } catch (error) {
-      console.error(error);
+      captureClientError({
+        code: "ERR_CLI_002",
+        message: error instanceof Error ? error.message : "A client request failed",
+        source: "schedule-builder",
+      });
       setAcceptedTalks((current) =>
         current.some((item) => item.id === talk.id) ? current : [...current, talk]
       );
@@ -934,9 +983,9 @@ export default function ScheduleBuilder({
         description={`Are you sure you want to delete "${deleteConfirm?.title}"? This action cannot be undone.`}
         onConfirm={() => {
           if (deleteConfirm?.type === 'session') {
-            handleDeleteSession(deleteConfirm!.id);
+            void handleDeleteSession(deleteConfirm!.id);
           } else if (deleteConfirm) {
-            handleDeleteTrack(deleteConfirm.id);
+            void handleDeleteTrack(deleteConfirm.id);
           }
         }}
         onCancel={cancelDeletion}

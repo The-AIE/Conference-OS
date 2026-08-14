@@ -21,8 +21,11 @@
  * never blocks registration, CFP, review, etc.
  */
 
+import { createLogger } from "@/lib/logger";
 import { Prisma, type KarmaFulfillment } from '@prisma/client';
 import { prisma } from '@/lib/db';
+
+const log = createLogger("lib-karma");
 
 /**
  * Seed-default one-time keys. Prefer the KarmaActivity.isOneTime column at
@@ -388,10 +391,7 @@ export async function tryAwardKarma(
   try {
     return await awardKarma(clerkUserId, activityKey, options, client);
   } catch (err) {
-    console.error(
-      `[karma] award failed for ${activityKey} / ${clerkUserId}:`,
-      err
-    );
+    log.error(`[karma] award failed for ${activityKey} / ${clerkUserId}:`, err);
     return null;
   }
 }

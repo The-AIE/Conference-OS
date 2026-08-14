@@ -28,6 +28,7 @@
  *   deleting the task itself.
  */
 
+import { createLogger } from "@/lib/logger";
 import { inngest } from '@/inngest/client';
 import { prisma } from '@/lib/db';
 import {
@@ -35,6 +36,8 @@ import {
   maySendProjectReminder,
 } from '@/lib/project-collab-core';
 import { notifyProjectTaskCollaborator } from '@/lib/project-task-notifications';
+
+const log = createLogger("inngest-project-task-reminders");
 
 const PROJECT_TASK_REMINDER_CRON_ID = 'project-task-due-reminders';
 
@@ -235,11 +238,7 @@ export async function runProjectTaskReminderScan(
           idempotencyKey: `project-task-reminder-${kind}-${task.id}-${now.toISOString().slice(0, 10)}`,
         });
       } catch (error) {
-        console.error(
-          'Project task reminder notifier threw; releasing claim',
-          task.id,
-          error instanceof Error ? error.message : 'unknown error'
-        );
+        log.error('Project task reminder notifier threw; releasing claim', task.id, { arg0: error instanceof Error ? error.message : 'unknown error' });
         notify = { sent: false, reason: 'notify_threw' };
       }
 

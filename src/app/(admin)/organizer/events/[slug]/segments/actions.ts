@@ -5,6 +5,7 @@
  */
 'use server';
 
+import { createLogger } from "@/lib/logger";
 import type { Prisma, RegistrationStatus } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
@@ -24,6 +25,8 @@ import {
   segmentMatchPageCount,
   segmentMatchSkip,
 } from '@/lib/segments';
+
+const log = createLogger("slug-segments-actions");
 
 interface ActionResult {
   success: boolean;
@@ -116,7 +119,7 @@ export async function createSegmentAction(
     refresh(slug);
     return { success: true, id: segment.id };
   } catch (error) {
-    console.error('createSegmentAction failed:', error);
+    log.error('createSegmentAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to create segment',
@@ -167,7 +170,7 @@ export async function updateSegmentAction(
     refresh(slug);
     return { success: true, id: segmentId };
   } catch (error) {
-    console.error('updateSegmentAction failed:', error);
+    log.error('updateSegmentAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to update segment',
@@ -197,7 +200,7 @@ export async function deleteSegmentAction(
     refresh(slug);
     return { success: true, id: segmentId };
   } catch (error) {
-    console.error('deleteSegmentAction failed:', error);
+    log.error('deleteSegmentAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete segment',
@@ -230,7 +233,7 @@ export async function previewSegmentCountAction(
     const count = await prisma.registration.count({ where });
     return { success: true, count };
   } catch (error) {
-    console.error('previewSegmentCountAction failed:', error);
+    log.error('previewSegmentCountAction failed:', error);
     return {
       success: false,
       error:
@@ -277,7 +280,7 @@ export async function pushSegmentToCrmAction(
       result: outcome.result,
     };
   } catch (error) {
-    console.error('pushSegmentToCrmAction failed:', error);
+    log.error('pushSegmentToCrmAction failed:', error);
     return {
       success: false,
       error:
@@ -363,7 +366,7 @@ export async function querySegmentMatchesAction(
       })),
     };
   } catch (error) {
-    console.error('querySegmentMatchesAction failed:', error);
+    log.error('querySegmentMatchesAction failed:', error);
     return {
       success: false,
       error:
