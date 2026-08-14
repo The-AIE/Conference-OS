@@ -68,6 +68,24 @@ export async function setupAuthzClerkTestingToken(page: Page): Promise<void> {
   await setupClerkTestingToken({ page });
 }
 
+function clerkHandshakeLoopMessage(action: string): string {
+  if (process.env.BASE_URL?.startsWith('https://')) {
+    return (
+      `Clerk handshake redirect loop while ${action}. ` +
+      'This looks like a Clerk dev-instance handshake loop. The HTTPS test ' +
+      'origin is active, so the SameSite=None handshake-cookie hypothesis is ' +
+      'not supported; inspect the Clerk handshake configuration or session ' +
+      'state instead.'
+    );
+  }
+  return (
+    `Clerk handshake redirect loop while ${action}. ` +
+    'This looks like a Clerk dev-instance handshake loop; likely cause: ' +
+    'the SameSite=None handshake cookie is not being stored because the ' +
+    'test origin is not HTTPS.'
+  );
+}
+
 /**
  * For authenticated matrix rows: skip in secret-free CI, hard-fail when
  * `AUTHZ_REQUIRE_REAL_CLERK=1` and keys are missing/placeholder.
@@ -199,13 +217,9 @@ export async function signInWithClerkUser(
       error instanceof Error &&
       /ERR_TOO_MANY_REDIRECTS|too many redirects/i.test(error.message)
     ) {
-      throw new Error(
-        `Clerk handshake redirect loop while signing in as ${userId}. ` +
-          'This looks like a Clerk dev-instance handshake loop; likely cause: ' +
-          'the SameSite=None handshake cookie is not being stored because the ' +
-          'test origin is not HTTPS.',
-        { cause: error }
-      );
+      throw new Error(clerkHandshakeLoopMessage(`signing in as ${userId}`), {
+        cause: error,
+      });
     }
     throw error;
   }
@@ -260,13 +274,9 @@ export async function classifyRouteOutcome(
       error instanceof Error &&
       /ERR_TOO_MANY_REDIRECTS|too many redirects/i.test(error.message)
     ) {
-      throw new Error(
-        `Clerk handshake redirect loop while navigating to ${path}. ` +
-          'This looks like a Clerk dev-instance handshake loop; likely cause: ' +
-          'the SameSite=None handshake cookie is not being stored because the ' +
-          'test origin is not HTTPS.',
-        { cause: error }
-      );
+      throw new Error(clerkHandshakeLoopMessage(`navigating to ${path}`), {
+        cause: error,
+      });
     }
     throw error;
   }

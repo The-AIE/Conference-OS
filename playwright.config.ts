@@ -5,6 +5,8 @@
  */
 import { defineConfig } from '@playwright/test';
 
+const useHttpsBaseURL = process.env.BASE_URL?.startsWith('https://') ?? false;
+
 /**
  * E2E config. Locally: `BASE_URL=http://localhost:3000 npx playwright test`.
  * In CI, the workflow boots `next start` after build. Cloud agents: Chromium
@@ -28,7 +30,13 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop-chrome', use: { viewport: { width: 1280, height: 800 } } },
+    {
+      name: 'desktop-chrome',
+      use: {
+        viewport: { width: 1280, height: 800 },
+        ignoreHTTPSErrors: useHttpsBaseURL,
+      },
+    },
     {
       name: 'tablet',
       use: { viewport: { width: 820, height: 1180 }, hasTouch: true },
