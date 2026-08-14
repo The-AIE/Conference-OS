@@ -45,10 +45,7 @@
  */
 
 import { createClerkClient, type User } from '@clerk/backend';
-import {
-  clerk,
-  setupClerkTestingToken,
-} from '@clerk/testing/playwright';
+import { clerk, setupClerkTestingToken } from '@clerk/testing/playwright';
 import type { BrowserContext, Page } from '@playwright/test';
 import {
   assertAuthzClerkReadyOrThrow,
@@ -234,9 +231,12 @@ export async function signInWithClerkUser(
       error instanceof Error &&
       /ERR_TOO_MANY_REDIRECTS|too many redirects/i.test(error.message)
     ) {
-      throw new Error(clerkHandshakeLoopMessage(`navigating to ${redirectPath}`), {
-        cause: error,
-      });
+      throw new Error(
+        clerkHandshakeLoopMessage(`navigating to ${redirectPath}`),
+        {
+          cause: error,
+        }
+      );
     }
     throw error;
   }
@@ -263,10 +263,7 @@ export async function clearBrowserSession(
 }
 
 export type RouteOutcome =
-  | 'allow'
-  | 'fail_closed'
-  | 'unauthorized'
-  | 'redirect_reviewer';
+  'allow' | 'fail_closed' | 'unauthorized' | 'redirect_reviewer';
 
 const FAIL_CLOSED_PATHS = ['/sign-in', '/setup-required'];
 

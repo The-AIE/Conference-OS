@@ -94,10 +94,7 @@ type RouteKey =
  *   event-scoped layout in front of them, so they correctly stay
  *   `unauthorized` for `event_reviewer`, matching `site_admin`.
  */
-const MATRIX: Record<
-  AuthzPersona,
-  Record<RouteKey, RouteOutcome>
-> = {
+const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
   anonymous: {
     event_dashboard: 'fail_closed',
     event_cfp: 'fail_closed',
@@ -313,7 +310,10 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     'event_admin',
     'event_owner',
   ] as const) {
-    test(`${PERSONA_LABEL[persona]} matrix`, async ({ page, context }, testInfo) => {
+    test(`${PERSONA_LABEL[persona]} matrix`, async ({
+      page,
+      context,
+    }, testInfo) => {
       test.skip(
         testInfo.project.name !== 'desktop-chrome',
         'Authz matrix runs once on desktop-chrome'
@@ -324,10 +324,14 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
           throw new Error(localDatabaseSkipReason());
         }
         if (!fixture) {
-          throw new Error('Authz event fixture was not created under AUTHZ_REQUIRE_REAL_CLERK=1');
+          throw new Error(
+            'Authz event fixture was not created under AUTHZ_REQUIRE_REAL_CLERK=1'
+          );
         }
         if (!users[persona]) {
-          throw new Error(`Clerk user for ${persona} was not created under AUTHZ_REQUIRE_REAL_CLERK=1`);
+          throw new Error(
+            `Clerk user for ${persona} was not created under AUTHZ_REQUIRE_REAL_CLERK=1`
+          );
         }
       } else {
         test.skip(
@@ -383,7 +387,10 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
         !isLocalDatabaseUrl(process.env.DATABASE_URL),
         localDatabaseSkipReason()
       );
-      test.skip(!fixture || !otherEvent, 'Cross-event fixtures were not created');
+      test.skip(
+        !fixture || !otherEvent,
+        'Cross-event fixtures were not created'
+      );
       test.skip(!users.event_admin, 'event admin user missing');
       test.skip(!users.event_reviewer, 'event reviewer user missing');
       test.skip(!users.global_admin, 'global admin user missing');
@@ -459,10 +466,14 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
         throw new Error(localDatabaseSkipReason());
       }
       if (!fixture) {
-        throw new Error('Authz event fixture was not created under AUTHZ_REQUIRE_REAL_CLERK=1');
+        throw new Error(
+          'Authz event fixture was not created under AUTHZ_REQUIRE_REAL_CLERK=1'
+        );
       }
       if (!users.global_admin || !users.event_reviewer || !users.event_admin) {
-        throw new Error('Required Clerk personas missing under AUTHZ_REQUIRE_REAL_CLERK=1');
+        throw new Error(
+          'Required Clerk personas missing under AUTHZ_REQUIRE_REAL_CLERK=1'
+        );
       }
     } else {
       test.skip(
