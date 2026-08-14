@@ -340,7 +340,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
       await clearBrowserSession(context);
       await setupAuthzClerkTestingToken(page);
-      await signInWithClerkUser(page, users[persona]!.userId, '/');
+      await signInWithClerkUser(page, users[persona]!, '/');
 
       const routes = routesForSlug(fixture!.slug);
       const expected = MATRIX[persona];
@@ -409,7 +409,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
     for (const { key, privileged } of denialPersonas) {
       await clearBrowserSession(context);
-      await signInWithClerkUser(page, users[key]!.userId, '/');
+      await signInWithClerkUser(page, users[key]!, '/');
       for (const routeKey of privileged) {
         const outcome = await classifyRouteOutcome(page, foreign[routeKey]);
         expect(
@@ -431,7 +431,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
     // Site admin (global Clerk admin) may manage any event — control row.
     await clearBrowserSession(context);
-    await signInWithClerkUser(page, users.global_admin!.userId, '/');
+    await signInWithClerkUser(page, users.global_admin!, '/');
     for (const routeKey of [
       'event_dashboard',
       'event_cfp',
@@ -482,7 +482,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     await setupAuthzClerkTestingToken(page);
     await signInWithClerkUser(
       page,
-      users.global_admin!.userId,
+      users.global_admin!,
       `/organizer/events/${slug}/analytics`
     );
     await page.goto(`/organizer/events/${slug}/analytics`, {
@@ -507,7 +507,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     // ── EventMember REVIEWER: if layout ever admits them onto a CFP shell,
     // nav must not advertise pages that 403. Today nav is empty for members.
     await clearBrowserSession(context);
-    await signInWithClerkUser(page, users.event_reviewer!.userId, '/');
+    await signInWithClerkUser(page, users.event_reviewer!, '/');
 
     // Force a CFP organizer URL — layout may admit REVIEWER; page may 403.
     await page.goto(`/organizer/events/${slug}/cfp`, {
@@ -532,7 +532,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
     // ── EventMember ADMIN: same nav reachability contract ──
     await clearBrowserSession(context);
-    await signInWithClerkUser(page, users.event_admin!.userId, '/');
+    await signInWithClerkUser(page, users.event_admin!, '/');
     // Dashboard will unauthorized at page level; still check any rendered nav.
     await page.goto(`/organizer/events/${slug}`, {
       waitUntil: 'domcontentloaded',

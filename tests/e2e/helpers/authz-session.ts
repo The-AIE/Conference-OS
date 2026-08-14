@@ -23,9 +23,9 @@
  *    `isClerkConfigured` rules as `src/lib/auth.ts`), use `@clerk/backend`
  *    (already a runtime dependency) to:
  *      - create ephemeral users with the needed `publicMetadata.role`
- *      - establish a browser session via **Agent Tasks**
- *        (`clerk.agentTasks.create` → `page.goto(task.url)`) with Clerk's
- *        Playwright testing token installed before navigation
+ *      - establish a browser session on the app's own origin via Clerk's
+ *        Playwright password sign-in helper with a testing token installed
+ *        before navigation
  * 3. **Event-scoped roles** — seed `EventMember` rows with Prisma against
  *    the same `DATABASE_URL` the app uses (same fixture style as
  *    `ticketing-lists.spec.ts`).
@@ -45,7 +45,10 @@
  */
 
 import { createClerkClient, type User } from '@clerk/backend';
-import { setupClerkTestingToken } from '@clerk/testing/playwright';
+import {
+  clerk,
+  setupClerkTestingToken,
+} from '@clerk/testing/playwright';
 import type { BrowserContext, Page } from '@playwright/test';
 import {
   assertAuthzClerkReadyOrThrow,
@@ -111,6 +114,7 @@ export type AuthzPersona =
 export type CreatedClerkUser = {
   userId: string;
   email: string;
+  password: string;
   /** Clerk publicMetadata.role (global), not EventMemberRole. */
   globalRole: string;
 };
@@ -172,6 +176,7 @@ export async function createClerkPersonaUser(opts: {
   return {
     userId: user.id,
     email: email.toLowerCase(),
+    password,
     globalRole: opts.globalRole,
   };
 }
@@ -185,59 +190,69 @@ export async function deleteClerkUser(userId: string): Promise<void> {
   }
 }
 
-/**
- * Sign the Playwright page in as the given Clerk user via Agent Tasks.
- * Leaves the browser on `redirectPath` (default `/`).
- */
+/** Sign the Playwright page in as the given Clerk user. */
 export async function signInWithClerkUser(
   page: Page,
-  userId: string,
+  user: Pick<CreatedClerkUser, 'email' | 'password'>,
   redirectPath = '/'
 ): Promise<void> {
-  const clerk = createE2eClerkClient();
   const baseURL =
     process.env.BASE_URL?.replace(/\/$/, '') ?? 'http://localhost:3000';
   const redirectUrl = redirectPath.startsWith('http')
     ? redirectPath
     : `${baseURL}${redirectPath.startsWith('/') ? '' : '/'}${redirectPath}`;
 
-  const task = await clerk.agentTasks.create({
-    onBehalfOf: { userId },
-    permissions: '*',
-    agentName: 'conference-os-e2e-authz-matrix',
-    taskDescription: `issue-588/690 route-guard matrix session for ${userId}`,
-    redirectUrl,
-    sessionMaxDurationInSeconds: 30 * 60,
-  });
-
   try {
-    await page.goto(task.url, { waitUntil: 'domcontentloaded' });
+    await page.goto(baseURL, { waitUntil: 'domcontentloaded' });
+    await clerk.signIn({
+      page,
+      signInParams: {
+        strategy: 'password',
+        identifier: user.email,
+        password: user.password,
+      },
+    });
   } catch (error) {
     if (
       error instanceof Error &&
       /ERR_TOO_MANY_REDIRECTS|too many redirects/i.test(error.message)
     ) {
-      throw new Error(clerkHandshakeLoopMessage(`signing in as ${userId}`), {
+      throw new Error(clerkHandshakeLoopMessage('signing in'), {
         cause: error,
       });
     }
     throw error;
   }
-  // Agent task URL hands off to our app; wait until we leave Clerk hosts.
-  await page.waitForURL(
-    (url) => {
-      const host = url.hostname;
-      return (
-        !host.includes('clerk') &&
-        !host.includes('accounts.') &&
-        (url.pathname === redirectPath ||
-          url.href.startsWith(baseURL) ||
-          url.pathname === '/' ||
-          url.pathname.length > 0)
-      );
-    },
-    { timeout: 30_000 }
+
+  let response: Awaited<ReturnType<Page['goto']>>;
+  try {
+    response = await page.goto(redirectUrl, {
+      waitUntil: 'domcontentloaded',
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /ERR_TOO_MANY_REDIRECTS|too many redirects/i.test(error.message)
+    ) {
+      throw new Error(clerkHandshakeLoopMessage(`navigating to ${redirectPath}`), {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+
+  await clerk.loaded({ page });
+  const sessionEstablished = await page.evaluate(() =>
+    Boolean(window.Clerk?.session)
   );
+  if (!sessionEstablished) {
+    const authReason =
+      response?.headers()['x-clerk-auth-reason'] ?? 'not provided';
+    throw new Error(
+      `Clerk password sign-in completed without an active browser session ` +
+        `(x-clerk-auth-reason=${authReason}; final URL=${page.url()}).`
+    );
+  }
 }
 
 /** Clear all cookies so the next persona starts anonymous. */
