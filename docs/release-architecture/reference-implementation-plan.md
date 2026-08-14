@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| **Issue** | [#466](https://github.com/mrhinkle/conference-os/issues/466) |
-| **Parent epic** | [#293](https://github.com/mrhinkle/conference-os/issues/293) |
+| **Issue** | [#466](https://github.com/The-AIE/conference-os/issues/466) |
+| **Parent epic** | [#293](https://github.com/The-AIE/conference-os/issues/293) |
 | **Status** | Plan (docs only — execution is a later, gated run) |
 | **Depends on** | ADR-001 accepted; [version-pinning-model.md](./version-pinning-model.md); [release-gating-matrix.md](./release-gating-matrix.md); versioning (#458); migration checklist (#460); staged promote (#462); boundary inventory (#456) as available |
 | **Does not replace** | mercury-fixes; [`docs/RELEASING.md`](../RELEASING.md) |
@@ -327,7 +327,7 @@ additive schema — do not couple the first proof to a risky migration.
 | [ADR-001](../adr/001-core-as-versioned-dependency.md) | Git-tag pin decision |
 | [RELEASING.md](../RELEASING.md) | Commands for cut / hotfix / rollback |
 | [DEPLOYMENT.md](../DEPLOYMENT.md) | Prod vs nonprod identity |
-| Epic [#293](https://github.com/mrhinkle/conference-os/issues/293) | Parent epic |
+| Epic [#293](https://github.com/The-AIE/conference-os/issues/293) | Parent epic |
 
 ### Sibling design issues
 

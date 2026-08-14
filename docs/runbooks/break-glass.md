@@ -29,7 +29,7 @@ DNS, rotate a leaked key, or pay the bill. Those need account access.
 | Service | What breaks without a second owner | Status |
 | --- | --- | --- |
 | Vercel team `the-aie` | Deploys, env vars, domains, **and Neon** (see 0.2) | ☐ needs 2nd Owner |
-| GitHub `mrhinkle/conference-os` | Source, CI, branch protection | ☐ needs 2nd admin |
+| GitHub `The-AIE/conference-os` | Source, CI, branch protection | ☐ needs 2nd admin |
 | Neon | Nothing independently — gated by Vercel (0.2) | ⚠ no standalone path |
 | Stripe | Payouts, refunds, key rotation, dispute handling | ☐ needs 2nd member |
 | Clerk | Auth for every user; locked-out tenants | ☐ needs 2nd member |

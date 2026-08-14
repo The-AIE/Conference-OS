@@ -200,7 +200,7 @@ Canonical checkout:
    Read-only recon/analysis agents are the only exception.
 2. **Claim through GitHub, never through a commit.** Before editing and again
    before opening the PR, query all open pull requests with
-   `gh api --paginate 'repos/mrhinkle/conference-os/pulls?state=open&per_page=100'`.
+   `gh api --paginate 'repos/The-AIE/conference-os/pulls?state=open&per_page=100'`.
    Put exactly one `- Active-work claim: <lowercase-kebab-slug>` line in the
    PR body; this open-PR body is the shared claim state. Describe the file
    scope in the PR and stop to ask Mark if it overlaps another live claim.

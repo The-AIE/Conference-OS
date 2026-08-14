@@ -65,7 +65,7 @@ mutation without one.
 `checkout.session.completed`. A refund issued from the Stripe dashboard, by
 Stripe support, or a chargeback dispute is currently invisible to the app —
 the registration stays `CONFIRMED`. Tracked as
-[#1293](https://github.com/mrhinkle/conference-os/issues/1293), with a
+[#1293](https://github.com/The-AIE/conference-os/issues/1293), with a
 researched design (external reference projects, none used by ConferenceOS
 itself — Cal.com / the stripe-sync-engine project (historical Supabase origin, now maintained by Stripe) / t3dotgg
 stripe-recommendations patterns) locked in the issue:

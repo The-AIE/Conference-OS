@@ -2,7 +2,7 @@
 
 **Status:** scripts and production plan only — **no rendered MP4s in this PR.**
 
-GitHub issue [#76](https://github.com/mrhinkle/conference-os/issues/76) (backlog **B35**) asks for auto-generated narrated feature walkthrough videos: Playwright capture of the **real** product, TTS narration, ffmpeg assembly, regenerable when the UI changes.
+GitHub issue [#76](https://github.com/The-AIE/conference-os/issues/76) (backlog **B35**) asks for auto-generated narrated feature walkthrough videos: Playwright capture of the **real** product, TTS narration, ffmpeg assembly, regenerable when the UI changes.
 
 A headless coding agent session **cannot** honestly ship those videos without:
 

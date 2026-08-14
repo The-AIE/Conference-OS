@@ -6,9 +6,9 @@ cases (`SupportCase` — never “ticket”).
 **Agents:** documentation and code only. Do **not** create API keys, edit DNS,
 or change Vercel Production env vars. Verify by observation.
 
-Related: [#877](https://github.com/mrhinkle/conference-os/issues/877) ·
-[#99](https://github.com/mrhinkle/conference-os/issues/99) (domain/email) ·
-[#97](https://github.com/mrhinkle/conference-os/issues/97) (deliverability) ·
+Related: [#877](https://github.com/The-AIE/conference-os/issues/877) ·
+[#99](https://github.com/The-AIE/conference-os/issues/99) (domain/email) ·
+[#97](https://github.com/The-AIE/conference-os/issues/97) (deliverability) ·
 [`domain-and-email.md`](./domain-and-email.md) ·
 [`docs/architecture-notes/support-inbound-pipeline.md`](../architecture-notes/support-inbound-pipeline.md)
 

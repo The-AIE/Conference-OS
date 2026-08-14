@@ -1,6 +1,6 @@
 # Neon schema rehearsal (CI)
 
-**Issue:** [#585](https://github.com/mrhinkle/conference-os/issues/585)  
+**Issue:** [#585](https://github.com/The-AIE/conference-os/issues/585)  
 **Pipeline stage:** Rehearsal in [staged-promotion-pipeline.md](./staged-promotion-pipeline.md)  
 **Workflow:** `.github/workflows/schema-migration-guard.yml` → job `neon-schema-rehearsal`
 

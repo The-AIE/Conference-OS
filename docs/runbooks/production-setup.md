@@ -6,7 +6,7 @@ Current known deployment: Vercel project `conference-os-vercel` (team `the-aie`)
 
 ## 0. Prerequisites
 
-Accounts: Vercel (Pro recommended — cron + faster builds), Neon, Clerk, Stripe, Resend, Twilio (SMS suite), Inngest (jobs), UploadThing (uploads), Anthropic (chatbot), Umami (analytics), Monday.com + HubSpot (optional integrations). GitHub repo: `mrhinkle/conference-os`.
+Accounts: Vercel (Pro recommended — cron + faster builds), Neon, Clerk, Stripe, Resend, Twilio (SMS suite), Inngest (jobs), UploadThing (uploads), Anthropic (chatbot), Umami (analytics), Monday.com + HubSpot (optional integrations). GitHub repo: `The-AIE/conference-os`.
 
 ## 1. Database (Neon)
 

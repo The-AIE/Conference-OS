@@ -17,7 +17,7 @@ Executable companion to [`docs/runbooks/release-manager-protocol.md`](../../docs
 
 ## Prerequisites
 
-- `gh` authenticated with **admin** on `mrhinkle/conference-os` for harden/promote
+- `gh` authenticated with **admin** on `The-AIE/conference-os` for harden/promote
 - `jq`, `git`
 - Clean understanding of freeze window before promote
 

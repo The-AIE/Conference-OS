@@ -1,7 +1,7 @@
 # Staged promotion pipeline
 
-**Issue:** [#462](https://github.com/mrhinkle/conference-os/issues/462)  
-**Epic:** [#293](https://github.com/mrhinkle/conference-os/issues/293)  
+**Issue:** [#462](https://github.com/The-AIE/conference-os/issues/462)  
+**Epic:** [#293](https://github.com/The-AIE/conference-os/issues/293)  
 **Depends on:** [Migration safety checklist](./migration-safety-checklist.md) (#460) for any schema-touching promote  
 **Extends:** [RELEASING.md](../RELEASING.md), [ADR-001](../adr/001-core-as-versioned-dependency.md)  
 **Does not replace:** security gate, #89 build guards, or automatic upgrades (forbidden)
@@ -199,7 +199,7 @@ Pick **one simple mechanism** operators and mercury-fixes can observe. Recommend
 
 ```bash
 # Before promote or when triaging HOTFIX-now vs next-release:
-gh issue list -R mrhinkle/conference-os --label freeze:live-event --state open
+gh issue list -R The-AIE/conference-os --label freeze:live-event --state open
 
 # Scaffolding wrapper (#1090) — same signal, exit codes for scripts:
 node scripts/check-freeze-window.mjs

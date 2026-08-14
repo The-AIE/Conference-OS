@@ -24,9 +24,9 @@ Live boards (always prefer GitHub over this file for counts):
 
 | Milestone | Open | Meaning | Board |
 |-----------|-----:|---------|--------|
-| **Mercury (1.0)** | 46 | The current active push — everything not explicitly deferred | https://github.com/mrhinkle/conference-os/milestone/1 |
-| **Venus (2.0)** | 0 | Reserved for the next release; scope not yet defined | https://github.com/mrhinkle/conference-os/milestone/2 |
-| **Earth (3.0)** | 10 | The `later`-labeled parking lot — deliberately deferred EPICs | https://github.com/mrhinkle/conference-os/milestone/3 |
+| **Mercury (1.0)** | 46 | The current active push — everything not explicitly deferred | https://github.com/The-AIE/conference-os/milestone/1 |
+| **Venus (2.0)** | 0 | Reserved for the next release; scope not yet defined | https://github.com/The-AIE/conference-os/milestone/2 |
+| **Earth (3.0)** | 10 | The `later`-labeled parking lot — deliberately deferred EPICs | https://github.com/The-AIE/conference-os/milestone/3 |
 
 Re-derive full status anytime — **note the milestone-filtering options on this script are stale
 (M0–M3 only, see the known-gap callout above); its non-milestone output may still be useful, but

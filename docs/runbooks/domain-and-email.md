@@ -7,8 +7,8 @@ on `the-aie`, Resend account owner.
 not change Vercel Production environment variables, and do not edit DNS. Verify
 by observation (`dig`, `curl`, `npm run bootstrap -- --prod`) instead.
 
-Related: [#99](https://github.com/mrhinkle/conference-os/issues/99) ·
-[#97](https://github.com/mrhinkle/conference-os/issues/97) ·
+Related: [#99](https://github.com/The-AIE/conference-os/issues/99) ·
+[#97](https://github.com/The-AIE/conference-os/issues/97) ·
 [`production-setup.md`](./production-setup.md) ·
 [`issue-120-clerk-production-keys.md`](./issue-120-clerk-production-keys.md)
 
@@ -47,7 +47,7 @@ crawlers would index.
 
 `demo.` in the hostname reads as "not the real thing" to both people and search
 engines. That is fine while this instance *is* the showcase, and per-event
-custom domains are already scaffolded ([#3](https://github.com/mrhinkle/conference-os/issues/3),
+custom domains are already scaffolded ([#3](https://github.com/The-AIE/conference-os/issues/3),
 `src/lib/custom-domain-core.ts`). If paying customers are ever pointed at this
 host directly, revisit it — SEO authority accrued on `demo.` does not transfer
 for free.
@@ -164,13 +164,13 @@ a newsletter tool — sends as the apex. If anything does, enumerate it first.
 The domain gates three other launch blockers, because each is bound to the host:
 
 1. **This runbook** — domain + `NEXT_PUBLIC_APP_URL` + sending domain.
-2. **Clerk** ([#644](https://github.com/mrhinkle/conference-os/issues/644)) —
+2. **Clerk** ([#644](https://github.com/The-AIE/conference-os/issues/644)) —
    the Production instance needs `clerk.` / `accounts.` CNAMEs on the app host.
    See [`issue-120-clerk-production-keys.md`](./issue-120-clerk-production-keys.md).
-3. **Stripe** ([#92](https://github.com/mrhinkle/conference-os/issues/92)) —
+3. **Stripe** ([#92](https://github.com/The-AIE/conference-os/issues/92)) —
    the webhook endpoint is `https://demo.conferenceos.io/api/webhooks/stripe`;
    its signing secret is host-specific.
-4. **Warm-up** ([#97](https://github.com/mrhinkle/conference-os/issues/97)) —
+4. **Warm-up** ([#97](https://github.com/The-AIE/conference-os/issues/97)) —
    only after all three records verify.
 
 Doing 2–4 before 1 means redoing them.

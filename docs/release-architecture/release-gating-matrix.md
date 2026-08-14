@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| **Issue** | [#465](https://github.com/mrhinkle/conference-os/issues/465) |
-| **Parent epic** | [#293](https://github.com/mrhinkle/conference-os/issues/293) |
+| **Issue** | [#465](https://github.com/The-AIE/conference-os/issues/465) |
+| **Parent epic** | [#293](https://github.com/The-AIE/conference-os/issues/293) |
 | **Status** | Design (docs only) |
 | **Depends on** | [Version pinning model](./version-pinning-model.md) (#464); ADR-001; existing security gate |
 | **Siblings** | [Reference implementation plan](./reference-implementation-plan.md) (#466); migration checklist (#460); staged promote (#462) |
@@ -223,4 +223,4 @@ this path; this delivery publishes the matrix under
 | [ADR-001](../adr/001-core-as-versioned-dependency.md) | Packaging + pin unit decision |
 | [RELEASING.md](../RELEASING.md) | Cut-release / hotfix / freeze / rollback |
 | [DEPLOYMENT.md](../DEPLOYMENT.md) | Prod vs nonprod DB identity |
-| Epic [#293](https://github.com/mrhinkle/conference-os/issues/293) | Parent epic |
+| Epic [#293](https://github.com/The-AIE/conference-os/issues/293) | Parent epic |

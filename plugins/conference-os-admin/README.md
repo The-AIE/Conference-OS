@@ -19,7 +19,7 @@ fixes, schema, deploys), use the `conference-os-dev` plugin instead.
 ## Install (Claude Code plugin)
 
 ```
-/plugin marketplace add mrhinkle/conference-os
+/plugin marketplace add The-AIE/conference-os
 /plugin install conference-os-admin@conference-os
 ```
 

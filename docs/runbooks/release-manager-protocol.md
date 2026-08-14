@@ -1,7 +1,7 @@
 # Release Manager Protocol
 
 **Role:** Release Manager (human or agent operating under this protocol)  
-**Repo:** `mrhinkle/conference-os`  
+**Repo:** `The-AIE/conference-os`  
 **Source of truth for cut/hotfix/rollback:** [`docs/RELEASING.md`](../RELEASING.md)  
 **Gate matrix:** [`docs/release-architecture/release-gating-matrix.md`](../release-architecture/release-gating-matrix.md)  
 **Staged promote:** [`docs/release-architecture/staged-promotion-pipeline.md`](../release-architecture/staged-promotion-pipeline.md)  

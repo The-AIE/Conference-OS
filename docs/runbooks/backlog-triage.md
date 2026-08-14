@@ -169,10 +169,10 @@ Merge lifecycle: `docs/runbooks/merge-cadence.md`, `docs/CODEX-HANDOFF.md`
 
 ```bash
 # Open Dependabot PRs
-gh pr list -R mrhinkle/conference-os --author "app/dependabot" --state open
+gh pr list -R The-AIE/conference-os --author "app/dependabot" --state open
 
 # Majors waiting on owner
-gh pr list -R mrhinkle/conference-os --label owner-gate-major-bump --state open
+gh pr list -R The-AIE/conference-os --label owner-gate-major-bump --state open
 ```
 
 ---
@@ -190,7 +190,7 @@ dispositions in a comment without applying closes.
 
 ```bash
 # Counts
-gh issue list -R mrhinkle/conference-os --state open --limit 300 \
+gh issue list -R The-AIE/conference-os --state open --limit 300 \
   --json number,title,labels,createdAt,milestone \
   > /tmp/cos-open-issues.json
 
@@ -227,7 +227,7 @@ Agents prepare a table; Mark approves. Do not mass-close features without Mark.
 ### 3. Review `blocks-launch`
 
 ```bash
-gh issue list -R mrhinkle/conference-os --label blocks-launch --state open
+gh issue list -R The-AIE/conference-os --label blocks-launch --state open
 ```
 
 Confirm each still gates real money/registration. Remove the label from process
@@ -238,7 +238,7 @@ blocker.
 ### 4. Dependabot
 
 ```bash
-gh pr list -R mrhinkle/conference-os --author "app/dependabot" --state open
+gh pr list -R The-AIE/conference-os --author "app/dependabot" --state open
 ```
 
 - Merge green **routine** patch/minor (and the minor-and-patch group PR).  
