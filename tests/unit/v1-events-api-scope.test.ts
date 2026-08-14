@@ -256,6 +256,32 @@ describe('v1 events API — partner key event scoping (#494)', () => {
     expect(res.status).toBe(200);
   });
 
+  it('GET /events rejects an oversized page with 422, not a route-level 500', async () => {
+    mocks.validateApiKey.mockResolvedValue({
+      ...OTHER_EVENT_AUTH,
+      eventId: null,
+    });
+    const res = await eventsGET(
+      req(`http://localhost/api/v1/events?page=${'9'.repeat(20)}`)
+    );
+    expect(res.status).toBe(422);
+    expect(mocks.eventFindMany).not.toHaveBeenCalled();
+  });
+
+  it('GET /events rejects a safe page×perPage whose skip overflows, never calling findMany', async () => {
+    mocks.validateApiKey.mockResolvedValue({
+      ...OTHER_EVENT_AUTH,
+      eventId: null,
+    });
+    const res = await eventsGET(
+      req(
+        `http://localhost/api/v1/events?page=${Number.MAX_SAFE_INTEGER}&perPage=100`
+      )
+    );
+    expect(res.status).toBe(422);
+    expect(mocks.eventFindMany).not.toHaveBeenCalled();
+  });
+
   it('a key correctly scoped to the requested event may access it', async () => {
     mocks.validateApiKey.mockResolvedValue({
       ...OTHER_EVENT_AUTH,

@@ -5,8 +5,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 import { getCurrentUser } from '@/lib/auth';
 import { assertNotBot } from '@/lib/bot-protection';
+import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
 import {
   isValidCommEmail,
   normalizeCommEmail,
@@ -33,6 +36,17 @@ type Body = {
   token?: string;
   registrationId?: string | null;
 };
+
+const pushBodySchema = z
+  .object({
+    endpoint: z.unknown().optional(),
+    keys: z.unknown().optional(),
+    expirationTime: z.unknown().optional(),
+    email: z.unknown().optional(),
+    token: z.unknown().optional(),
+    registrationId: z.unknown().optional(),
+  })
+  .passthrough();
 
 async function resolveIdentity(input: {
   email?: string;
@@ -81,122 +95,123 @@ async function resolveIdentity(input: {
  * Prompting for permission is client-side only after opt-in.
  */
 export async function POST(request: NextRequest) {
-  const ip = clientIpFromRequest(request);
-  const rl = await checkRateLimitPreset('public:push-subscribe', ip, 'publicBurst');
-  if (!rl.allowed) {
-    return rateLimitResponse(rl);
-  }
-
-  if (!isWebPushConfigured()) {
-    return NextResponse.json(
-      { error: 'Web push is not configured' },
-      { status: 503 }
-    );
-  }
-
-  // #963 item 4 / #965 finding 3: additive bot classification, checked
-  // before any identity resolution or DB write. DELETE is not gated here —
-  // it already requires the same identity check plus row ownership, which
-  // a bot without valid credentials cannot clear anyway.
-  const bot = await assertNotBot();
-  if (!bot.ok) {
-    return NextResponse.json({ error: bot.error }, { status: 403 });
-  }
-
-  let body: Body;
   try {
-    body = (await request.json()) as Body;
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
-  }
+    const ip = clientIpFromRequest(request);
+    const rl = await checkRateLimitPreset('public:push-subscribe', ip, 'publicBurst');
+    if (!rl.allowed) {
+      return rateLimitResponse(rl);
+    }
 
-  const identity = await resolveIdentity({
-    email: body.email,
-    token: body.token,
-  });
-  if (!identity.ok) {
-    return NextResponse.json(
-      { error: identity.error },
-      { status: identity.status }
-    );
-  }
+    if (!isWebPushConfigured()) {
+      return errorResponse('ERR_INT_001', { message: 'Web push is not configured' });
+    }
 
-  const result = await upsertPushSubscription(
-    {
-      endpoint: body.endpoint ?? '',
-      keys: {
-        p256dh: body.keys?.p256dh ?? '',
-        auth: body.keys?.auth ?? '',
+    // #963 item 4 / #965 finding 3: additive bot classification, checked
+    // before any identity resolution or DB write. DELETE is not gated here —
+    // it already requires the same identity check plus row ownership, which
+    // a bot without valid credentials cannot clear anyway.
+    const bot = await assertNotBot();
+    if (!bot.ok) {
+      return errorResponse('ERR_AUTH_002', { message: bot.error });
+    }
+
+    const parsed = await parseBody(pushBodySchema, request);
+    if (parsed instanceof Response) return parsed;
+    const body = parsed as Body;
+
+    const identity = await resolveIdentity({
+      email: body.email,
+      token: body.token,
+    });
+    if (!identity.ok) {
+      return errorResponse(
+        identity.status === 401 ? 'ERR_AUTH_001' : 'ERR_AUTH_002',
+        { message: identity.error }
+      );
+    }
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: body.endpoint ?? '',
+        keys: {
+          p256dh: body.keys?.p256dh ?? '',
+          auth: body.keys?.auth ?? '',
+        },
+        expirationTime: body.expirationTime ?? null,
+        email: identity.email,
+        clerkUserId: identity.clerkUserId,
+        registrationId: body.registrationId ?? null,
+        userAgent: request.headers.get('user-agent'),
       },
-      expirationTime: body.expirationTime ?? null,
-      email: identity.email,
-      clerkUserId: identity.clerkUserId,
-      registrationId: body.registrationId ?? null,
-      userAgent: request.headers.get('user-agent'),
-    },
-    asPushSubscriptionDb(prisma)
-  );
+      asPushSubscriptionDb(prisma)
+    );
 
-  if (!result.ok) {
-    return NextResponse.json({ error: result.error }, { status: 400 });
+    if (!result.ok) {
+      return errorResponse('ERR_API_001', { message: result.error });
+    }
+
+    return NextResponse.json(
+      { ok: true, id: result.id },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
   }
-
-  return NextResponse.json(
-    { ok: true, id: result.id },
-    { status: 200, headers: { 'Cache-Control': 'no-store' } }
-  );
 }
 
 /**
  * Remove a push subscription for the authorized contact.
  */
 export async function DELETE(request: NextRequest) {
-  let body: Body;
   try {
-    body = (await request.json()) as Body;
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
-  }
+    const parsed = await parseBody(pushBodySchema, request);
+    if (parsed instanceof Response) return parsed;
+    const body = parsed as Body;
 
-  const identity = await resolveIdentity({
-    email: body.email,
-    token: body.token,
-  });
-  if (!identity.ok) {
-    return NextResponse.json(
-      { error: identity.error },
-      { status: identity.status }
+    const identity = await resolveIdentity({
+      email: body.email,
+      token: body.token,
+    });
+    if (!identity.ok) {
+      return errorResponse(
+        identity.status === 401 ? 'ERR_AUTH_001' : 'ERR_AUTH_002',
+        { message: identity.error }
+      );
+    }
+
+    const endpoint = body.endpoint?.trim() ?? '';
+    if (!endpoint) {
+      return errorResponse('ERR_API_001', { message: 'endpoint is required' });
+    }
+
+    // Only delete if the row belongs to this identity (or has no email yet).
+    const existing = await prisma.pushSubscription.findUnique({
+      where: { endpoint },
+      select: { email: true, clerkUserId: true },
+    });
+    if (!existing) {
+      return NextResponse.json({ ok: true, removed: 0 });
+    }
+    if (
+      existing.email &&
+      normalizeCommEmail(existing.email) !== identity.email &&
+      existing.clerkUserId !== identity.clerkUserId
+    ) {
+      return errorResponse('ERR_AUTH_002', { message: 'Forbidden' });
+    }
+
+    const removed = await deletePushSubscriptionByEndpoint(
+      endpoint,
+      asPushSubscriptionDb(prisma)
     );
-  }
 
-  const endpoint = body.endpoint?.trim() ?? '';
-  if (!endpoint) {
-    return NextResponse.json({ error: 'endpoint is required' }, { status: 400 });
+    return NextResponse.json(
+      { ok: true, removed },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
   }
-
-  // Only delete if the row belongs to this identity (or has no email yet).
-  const existing = await prisma.pushSubscription.findUnique({
-    where: { endpoint },
-    select: { email: true, clerkUserId: true },
-  });
-  if (!existing) {
-    return NextResponse.json({ ok: true, removed: 0 });
-  }
-  if (
-    existing.email &&
-    normalizeCommEmail(existing.email) !== identity.email &&
-    existing.clerkUserId !== identity.clerkUserId
-  ) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
-
-  const removed = await deletePushSubscriptionByEndpoint(
-    endpoint,
-    asPushSubscriptionDb(prisma)
-  );
-
-  return NextResponse.json(
-    { ok: true, removed },
-    { headers: { 'Cache-Control': 'no-store' } }
-  );
 }

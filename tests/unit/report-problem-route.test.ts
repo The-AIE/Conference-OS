@@ -86,13 +86,13 @@ describe('POST /api/public/report-problem (#46a, anonymous-safe BugReport path)'
     expect(call.data.title.length).toBeLessThanOrEqual(200);
   });
 
-  it('returns 400 without touching the database when the description is missing', async () => {
+  it('returns 422 without touching the database when the description is missing', async () => {
     const res = await POST(makeRequest({ path: '/events/demo' }));
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
     expect(mocks.bugReportCreate).not.toHaveBeenCalled();
   });
 
-  it('returns 400 when the moderation gate rejects the description', async () => {
+  it('returns 422 when the moderation gate rejects the description', async () => {
     const res = await POST(
       makeRequest({
         path: '/events/demo',
@@ -101,7 +101,7 @@ describe('POST /api/public/report-problem (#46a, anonymous-safe BugReport path)'
         description: 'fuck this is broken',
       })
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
     expect(mocks.bugReportCreate).not.toHaveBeenCalled();
   });
 

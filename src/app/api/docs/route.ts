@@ -4,6 +4,9 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { isNextControlFlowError, parseQuery } from '@/lib/api-validation';
+import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
 import { HELP_GUIDES, readHelpGuide } from '@/lib/help-content';
 import { extractHelpSection, getContextualHelpByFeature } from '@/lib/contextual-help';
 import { getMcpCapabilityManifest } from '@/lib/mcp-server';
@@ -19,10 +22,19 @@ function publicMetadata(guide: (typeof HELP_GUIDES)[number]) {
   };
 }
 
+const docsQuerySchema = z.object({
+  feature: z.string().optional(),
+  guide: z.string().optional(),
+  manifest: z.string().optional(),
+});
+
 export async function GET(request: NextRequest) {
-  const feature = request.nextUrl.searchParams.get('feature');
-  const slug = request.nextUrl.searchParams.get('guide');
-  const manifest = request.nextUrl.searchParams.get('manifest');
+  try {
+    const parsed = parseQuery(docsQuerySchema, request);
+    if (parsed instanceof Response) return parsed;
+    const feature = parsed.feature;
+    const slug = parsed.guide;
+    const manifest = parsed.manifest;
 
   // Agent-consumable MCP capability manifest (issue #278 / F-25).
   if (manifest === 'mcp') {
@@ -55,13 +67,13 @@ export async function GET(request: NextRequest) {
   if (feature) {
     const context = getContextualHelpByFeature(feature);
     if (!context) {
-      return NextResponse.json({ error: 'Help feature not found' }, { status: 404 });
+      return errorResponse('ERR_API_002', { message: 'Help feature not found' });
     }
 
     const guide = await readHelpGuide(context.guide);
     const content = guide ? extractHelpSection(guide.content, context.section) : null;
     if (!guide || !content) {
-      return NextResponse.json({ error: 'Help section not found' }, { status: 404 });
+      return errorResponse('ERR_API_002', { message: 'Help section not found' });
     }
 
     return NextResponse.json({
@@ -100,17 +112,21 @@ export async function GET(request: NextRequest) {
   }
 
   const guide = await readHelpGuide(slug);
-  if (!guide) {
-    return NextResponse.json({ error: 'Guide not found' }, { status: 404 });
-  }
+    if (!guide) {
+      return errorResponse('ERR_API_002', { message: 'Guide not found' });
+    }
 
-  return NextResponse.json({
-    guide: {
-      slug: guide.slug,
-      title: guide.title,
-      audience: guide.audience,
-      summary: guide.summary,
-      content: guide.content,
-    },
-  });
+    return NextResponse.json({
+      guide: {
+        slug: guide.slug,
+        title: guide.title,
+        audience: guide.audience,
+        summary: guide.summary,
+        content: guide.content,
+      },
+    });
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }

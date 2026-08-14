@@ -3,9 +3,12 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import { z } from "zod";
+import { isNextControlFlowError, parseBody } from "@/lib/api-validation";
 import { assertNotBot } from "@/lib/bot-protection";
 import { prisma } from "@/lib/db";
 import { checkDemoEventBySlug } from "@/lib/demo-mode-guard";
+import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
 import {
   encodeInterestEntry,
   hasInterestEntry,
@@ -21,15 +24,22 @@ import {
 } from "@/lib/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 
+const notifyBodySchema = z
+  .object({
+    email: z.unknown().optional(),
+    website: z.unknown().optional(),
+    kind: z.unknown().optional(),
+  })
+  .passthrough();
+
 function canAcceptInterest(
   kind: InterestKind,
   event: { status: string; cfpOpen: boolean }
-): { ok: true } | { ok: false; error: string; status: number } {
+): { ok: true } | { ok: false; error: string } {
   if (event.status === "CANCELLED" || event.status === "COMPLETED") {
     return {
       ok: false,
       error: "This event is no longer accepting interest signups",
-      status: 400,
     };
   }
 
@@ -38,7 +48,6 @@ function canAcceptInterest(
       return {
         ok: false,
         error: "CFP is already open — submit a proposal instead",
-        status: 400,
       };
     }
     return { ok: true };
@@ -49,7 +58,6 @@ function canAcceptInterest(
     return {
       ok: false,
       error: "Event is not accepting save-the-date signups right now",
-      status: 400,
     };
   }
   return { ok: true };
@@ -67,7 +75,8 @@ export async function POST(
     }
 
     const { eventSlug } = await params;
-    const body = await request.json();
+    const body = await parseBody(notifyBodySchema, request);
+    if (body instanceof Response) return body;
     const { email, website } = body;
     const kind = parseInterestKind(body.kind);
 
@@ -81,21 +90,17 @@ export async function POST(
     // before any DB read/write.
     const bot = await assertNotBot();
     if (!bot.ok) {
-      return NextResponse.json({ error: bot.error }, { status: 403 });
+      return errorResponse("ERR_AUTH_002", { message: bot.error });
     }
 
     if (!email || typeof email !== "string") {
-      return NextResponse.json(
-        { error: "Valid email address is required" },
-        { status: 400 }
-      );
+      return errorResponse("ERR_API_001", {
+        message: "Valid email address is required",
+      });
     }
 
     if (!isValidInterestEmail(email)) {
-      return NextResponse.json(
-        { error: "Invalid email format" },
-        { status: 400 }
-      );
+      return errorResponse("ERR_API_001", { message: "Invalid email format" });
     }
 
     const normalizedEmail = normalizeInterestEmail(email);
@@ -111,24 +116,20 @@ export async function POST(
     });
 
     if (!event) {
-      return NextResponse.json({ error: "Event not found" }, { status: 404 });
+      return errorResponse("ERR_API_002", { message: "Event not found" });
     }
 
     // Demo Mode: reject all mutations against demo-enabled events.
     const demoCheck = await checkDemoEventBySlug(eventSlug);
     if (demoCheck.rejected) {
-      return NextResponse.json(
-        { error: demoCheck.message },
-        { status: demoCheck.status }
-      );
+      return errorResponse("ERR_AUTH_002", { message: demoCheck.message });
     }
 
     const eligibility = canAcceptInterest(kind, event);
     if (!eligibility.ok) {
-      return NextResponse.json(
-        { error: eligibility.error },
-        { status: eligibility.status }
-      );
+      return errorResponse("ERR_API_006", {
+        message: eligibility.error,
+      });
     }
 
     if (hasInterestEntry(event.earlyAccessEmails, kind, normalizedEmail)) {
@@ -163,10 +164,10 @@ export async function POST(
       alreadyRegistered: false,
       kind,
     });
-  } catch {
-    return NextResponse.json(
-      { error: "Something went wrong" },
-      { status: 500 }
-    );
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err, "ERR_API_004", {
+      message: "Something went wrong",
+    });
   }
 }

@@ -16,6 +16,7 @@
 
 import { z } from 'zod';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+import { shortTextTrimmed } from '@/lib/schemas';
 
 export const COMMUNITY_PARTNER_TIER_NAME = 'Community Partner';
 const COMMUNITY_PARTNER_MARKER = 'cos:communityPartner';
@@ -160,8 +161,8 @@ const optionalTrimmed = z
     return t === '' ? null : t;
   });
 
-const communityPartnerInputSchema = z.object({
-  name: z.string().trim().min(1).max(200),
+export const communityPartnerInputSchema = z.object({
+  name: shortTextTrimmed,
   logoUrl: z
     .string()
     .max(2048)

@@ -4,13 +4,18 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest } from "next/server";
+import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { validateApiKey, apiResponse, apiError } from "@/lib/api-auth";
 import {
-  validateApiKey,
-  apiResponse,
-  apiError,
-  paginationParams,
-} from "@/lib/api-auth";
+  isNextControlFlowError,
+  parseBody,
+  parsePagination,
+  parseQuery,
+  parseValue,
+} from "@/lib/api-validation";
+import { requiredTruthy } from "@/lib/schemas";
 import {
   HttpUrlValidationError,
   normalizeOptionalHttpUrl,
@@ -21,21 +26,56 @@ import {
   rateLimitResponse,
 } from "@/lib/rate-limit";
 
+const scholarshipsListQuerySchema = z.object({
+  status: z.string().optional(),
+  category: z.string().optional(),
+  search: z.string().optional(),
+});
+
+const scholarshipBodySchema = z.object({
+  firstName: z.unknown().optional(),
+  lastName: z.unknown().optional(),
+  email: z.unknown().optional(),
+  phone: z.unknown().optional(),
+  organization: z.unknown().optional(),
+  category: z.unknown().optional(),
+  categoryDetail: z.unknown().optional(),
+  careerSituation: z.unknown().optional(),
+  whyAttending: z.unknown().optional(),
+  linkedinUrl: z.unknown().optional(),
+  xHandle: z.unknown().optional(),
+  referredBy: z.unknown().optional(),
+  website: z.unknown().optional(),
+});
+
+const scholarshipRequiredSchema = z.object({
+  firstName: requiredTruthy,
+  lastName: requiredTruthy,
+  email: requiredTruthy,
+  category: requiredTruthy,
+  careerSituation: requiredTruthy,
+  whyAttending: requiredTruthy,
+});
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const auth = await validateApiKey(request, "scholarships:read");
-  if (auth instanceof Response) return auth;
-
-  const { page, perPage, skip, sortBy, sortDir } = paginationParams(request);
-  const url = new URL(request.url);
-  const status = url.searchParams.get("status");
-  const category = url.searchParams.get("category");
-  const search = url.searchParams.get("search");
-  const { slug } = await params;
-
   try {
+    const auth = await validateApiKey(request, "scholarships:read");
+    if (auth instanceof Response) return auth;
+
+    const pagination = parsePagination(request, { envelope: "v1" });
+    if (pagination instanceof Response) return pagination;
+    const { page, perPage, skip, sortBy, sortDir } = pagination;
+
+    const query = parseQuery(scholarshipsListQuerySchema, request, {
+      envelope: "v1",
+    });
+    if (query instanceof Response) return query;
+    const { status, category, search } = query;
+    const { slug } = await params;
+
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true },
@@ -99,6 +139,7 @@ export async function GET(
       hasMore: skip + perPage < total,
     });
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error("GET /api/v1/events/[slug]/scholarships error:", error);
     return apiError("Failed to fetch scholarship applications", 500);
   }
@@ -108,19 +149,19 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  // Rate limit before auth/DB work — blocks scripted application spam (#499 / #94).
-  const ip = clientIpFromRequest(request);
-  const rl = await checkRateLimitPreset("public:v1-scholarships", ip, "publicBurst");
-  if (!rl.allowed) {
-    return rateLimitResponse(rl);
-  }
-
-  const auth = await validateApiKey(request, "scholarships:write");
-  if (auth instanceof Response) return auth;
-
-  const { slug } = await params;
-
   try {
+    // Rate limit before auth/DB work — blocks scripted application spam (#499 / #94).
+    const ip = clientIpFromRequest(request);
+    const rl = await checkRateLimitPreset("public:v1-scholarships", ip, "publicBurst");
+    if (!rl.allowed) {
+      return rateLimitResponse(rl);
+    }
+
+    const auth = await validateApiKey(request, "scholarships:write");
+    if (auth instanceof Response) return auth;
+
+    const { slug } = await params;
+
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true },
@@ -133,7 +174,10 @@ export async function POST(
       return apiError("API key is not authorized for this event", 403);
     }
 
-    const body = await request.json();
+    const parsed = await parseBody(scholarshipBodySchema, request, {
+      envelope: "v1",
+    });
+    if (parsed instanceof Response) return parsed;
     const {
       firstName,
       lastName,
@@ -148,7 +192,7 @@ export async function POST(
       xHandle,
       referredBy,
       website,
-    } = body;
+    } = parsed;
 
     // Honeypot — bots fill this; humans never see it. Pretend success so bots
     // don't learn the honeypot rejected them. (#499)
@@ -156,18 +200,12 @@ export async function POST(
       return apiResponse({ success: true }, { created: true });
     }
 
-    if (
-      !firstName ||
-      !lastName ||
-      !email ||
-      !category ||
-      !careerSituation ||
-      !whyAttending
-    ) {
-      return apiError(
-        "Missing required fields: firstName, lastName, email, category, careerSituation, whyAttending"
-      );
-    }
+    const required = parseValue(scholarshipRequiredSchema, parsed, {
+      envelope: "v1",
+      message:
+        "Missing required fields: firstName, lastName, email, category, careerSituation, whyAttending",
+    });
+    if (required instanceof Response) return required;
 
     const application = await prisma.scholarshipApplication.create({
       data: {
@@ -187,7 +225,7 @@ export async function POST(
         xHandle: xHandle || null,
         referredBy: referredBy || null,
         status: "PENDING",
-      },
+      } as Prisma.ScholarshipApplicationUncheckedCreateInput,
       select: {
         id: true,
         firstName: true,
@@ -201,6 +239,7 @@ export async function POST(
 
     return apiResponse(application, { created: true });
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error("POST /api/v1/events/[slug]/scholarships error:", error);
     if (error instanceof SyntaxError) {
       return apiError("Invalid JSON in request body", 400);

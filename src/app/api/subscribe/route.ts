@@ -3,8 +3,11 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import { z } from 'zod';
+import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 import { assertNotBot } from '@/lib/bot-protection';
 import { prisma } from '@/lib/db';
+import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
 import {
   newsletterSourceForEvent,
   pushEmailToBeehiiv,
@@ -19,6 +22,15 @@ import {
   rateLimitResponse,
 } from '@/lib/rate-limit';
 import { NextRequest, NextResponse } from 'next/server';
+
+const subscribeBodySchema = z
+  .object({
+    email: z.unknown().optional(),
+    website: z.unknown().optional(),
+    eventSlug: z.unknown().optional(),
+    source: z.unknown().optional(),
+  })
+  .passthrough();
 
 /**
  * #963 item 4 / #965 finding 3 — explicit decision, recorded here rather
@@ -90,6 +102,16 @@ function corsHeaders(request: NextRequest): HeadersInit {
   };
 }
 
+function withCors(request: NextRequest, res: Response): NextResponse {
+  const next =
+    res instanceof NextResponse ? res : new NextResponse(res.body, res);
+  const headers = corsHeaders(request);
+  for (const [k, v] of Object.entries(headers)) {
+    next.headers.set(k, v);
+  }
+  return next;
+}
+
 function json(
   request: NextRequest,
   body: unknown,
@@ -113,15 +135,13 @@ export async function POST(request: NextRequest) {
     const ip = clientIpFromRequest(request);
     const rl = await checkRateLimitPreset('public:subscribe', ip, 'publicSensitive');
     if (!rl.allowed) {
-      const res = rateLimitResponse(rl);
-      const headers = corsHeaders(request);
-      for (const [k, v] of Object.entries(headers)) {
-        res.headers.set(k, v);
-      }
-      return res;
+      return withCors(request, rateLimitResponse(rl));
     }
 
-    const body = await request.json();
+    const body = await parseBody(subscribeBodySchema, request);
+    if (body instanceof Response) {
+      return withCors(request, body);
+    }
     const { email, website, eventSlug: rawEventSlug, source: rawSource } = body;
 
     // Honeypot — a hidden field bots fill in but humans never see.
@@ -143,16 +163,25 @@ export async function POST(request: NextRequest) {
     if (!EXTERNAL_MARKETING_ORIGINS.has(origin)) {
       const bot = await assertNotBot();
       if (!bot.ok) {
-        return json(request, { error: bot.error }, { status: 403 });
+        return withCors(
+          request,
+          errorResponse('ERR_AUTH_002', { message: bot.error }),
+        );
       }
     }
 
     if (!email || typeof email !== 'string') {
-      return json(request, { error: 'Valid email address is required' }, { status: 400 });
+      return withCors(
+        request,
+        errorResponse('ERR_API_001', { message: 'Valid email address is required' }),
+      );
     }
 
     if (!EMAIL_RE.test(email)) {
-      return json(request, { error: 'Invalid email format' }, { status: 400 });
+      return withCors(
+        request,
+        errorResponse('ERR_API_001', { message: 'Invalid email format' }),
+      );
     }
 
     const normalizedEmail = email.toLowerCase().trim();
@@ -189,7 +218,10 @@ export async function POST(request: NextRequest) {
         },
       });
       if (!event) {
-        return json(request, { error: 'Event not found' }, { status: 404 });
+        return withCors(
+          request,
+          errorResponse('ERR_API_002', { message: 'Event not found' }),
+        );
       }
       // Prefer deployment-wide SiteIntegrationSettings (#658).
       const binding = await resolveEspBinding({
@@ -284,7 +316,13 @@ export async function POST(request: NextRequest) {
       beehiiv,
       ...(redirectUrl ? { redirectUrl } : {}),
     });
-  } catch {
-    return json(request, { error: 'Something went wrong' }, { status: 500 });
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return withCors(
+      request,
+      errorResponseFromUnknown(err, 'ERR_API_004', {
+        message: 'Something went wrong',
+      }),
+    );
   }
 }

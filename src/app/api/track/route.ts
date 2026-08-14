@@ -4,6 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 import { prisma } from '@/lib/db';
 import {
   ATTRIBUTION_COOKIE_MAX_AGE,
@@ -25,6 +27,15 @@ import {
 const BOT_RE =
   /bot|crawler|spider|crawling|facebookexternalhit|preview|headless|lighthouse|pingdom|uptime/i;
 
+const trackBodySchema = z
+  .object({
+    path: z.unknown().optional(),
+    eventSlug: z.unknown().optional(),
+    referrer: z.unknown().optional(),
+    utm: z.any().optional(),
+  })
+  .passthrough();
+
 export async function POST(request: NextRequest) {
   try {
     const ip = clientIpFromRequest(request);
@@ -33,8 +44,11 @@ export async function POST(request: NextRequest) {
       return rateLimitResponse(rl);
     }
 
-    const body = await request.json().catch(() => null);
-    if (!body?.path || typeof body.path !== 'string') {
+    const body = await parseBody(trackBodySchema, request);
+    if (body instanceof Response) {
+      return new Response(null, { status: 204 });
+    }
+    if (!body.path || typeof body.path !== 'string') {
       return new Response(null, { status: 204 });
     }
 
@@ -123,7 +137,8 @@ export async function POST(request: NextRequest) {
       );
     }
     return res;
-  } catch {
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
     return new Response(null, { status: 204 });
   }
 }

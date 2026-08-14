@@ -5,10 +5,17 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { z } from 'zod';
+import { requireAdminApi } from '@/lib/auth';
 import { disconnectMetaConnection } from '@/lib/promotions/channels';
+import { isNextControlFlowError, parseQuery } from '@/lib/api-validation';
+import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
 
 export const dynamic = 'force-dynamic';
+
+const disconnectQuerySchema = z.object({
+  eventSlug: z.string().optional(),
+});
 
 /**
  * POST /api/integrations/meta/disconnect
@@ -16,30 +23,40 @@ export const dynamic = 'force-dynamic';
  */
 export async function POST(request: NextRequest) {
   try {
-    await requireAdmin();
-  } catch {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const authError = await requireAdminApi();
+    if (authError) return authError;
+
+    await disconnectMetaConnection();
+
+    const query = parseQuery(disconnectQuerySchema, request);
+    if (query instanceof Response) return query;
+
+    const eventSlug = query.eventSlug;
+    if (eventSlug) {
+      return NextResponse.redirect(
+        new URL(
+          `/organizer/events/${encodeURIComponent(eventSlug)}/promotions?meta=disconnected`,
+          request.url
+        )
+      );
+    }
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
   }
-
-  await disconnectMetaConnection();
-
-  const eventSlug = request.nextUrl.searchParams.get('eventSlug');
-  if (eventSlug) {
-    return NextResponse.redirect(
-      new URL(
-        `/organizer/events/${encodeURIComponent(eventSlug)}/promotions?meta=disconnected`,
-        request.url
-      )
-    );
-  }
-
-  return NextResponse.json({ success: true });
 }
 
 /** GET mutations are CSRF-prone — use POST only. */
 export async function GET() {
-  return NextResponse.json(
-    { error: 'Method not allowed. Use POST to disconnect.' },
-    { status: 405, headers: { Allow: 'POST' } }
-  );
+  try {
+    return errorResponse('ERR_API_005', {
+      message: 'Method not allowed. Use POST to disconnect.',
+      headers: { Allow: 'POST' },
+    });
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }

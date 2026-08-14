@@ -346,7 +346,7 @@ describe('POST /api/subscribe (#720)', () => {
 
   it('rejects invalid email', async () => {
     const res = await POST(makeRequest({ email: 'not-an-email' }));
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
   });
 
   // #963 item 4 / #965 finding 3.

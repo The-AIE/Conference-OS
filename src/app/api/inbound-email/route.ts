@@ -19,6 +19,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import {
   isResendWebhookConfigured,
   verifyResendWebhookPayload,
@@ -27,85 +28,99 @@ import {
   processInboundEmail,
   type InboundReceivedPayload,
 } from '@/lib/support/inbound';
+import { isNextControlFlowError, parseValue } from '@/lib/api-validation';
+import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 export async function GET() {
-  return NextResponse.json({
-    ok: true,
-    service: 'support-inbound-email',
-    webhookConfigured: isResendWebhookConfigured(),
-    resendApiConfigured: Boolean(process.env.RESEND_API_KEY?.trim()),
-  });
+  try {
+    return NextResponse.json({
+      ok: true,
+      service: 'support-inbound-email',
+      webhookConfigured: isResendWebhookConfigured(),
+      resendApiConfigured: Boolean(process.env.RESEND_API_KEY?.trim()),
+    });
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }
 
 export async function POST(request: NextRequest) {
-  if (!isResendWebhookConfigured()) {
-    console.error('RESEND_WEBHOOK_SECRET is not configured for inbound email');
-    return NextResponse.json(
-      { error: 'Webhook secret not configured' },
-      { status: 503 }
-    );
-  }
-
-  const payload = await request.text();
-  const id = request.headers.get('svix-id') ?? '';
-  const timestamp = request.headers.get('svix-timestamp') ?? '';
-  const signature = request.headers.get('svix-signature') ?? '';
-
-  if (!id || !timestamp || !signature) {
-    return NextResponse.json(
-      { error: 'Missing svix signature headers' },
-      { status: 400 }
-    );
-  }
-
-  let event: InboundReceivedPayload;
   try {
-    event = verifyResendWebhookPayload({
-      payload,
-      id,
-      timestamp,
-      signature,
-    }) as InboundReceivedPayload;
-  } catch (err) {
-    console.error(
-      'Inbound email webhook signature verification failed:',
-      err instanceof Error ? err.name : 'unknown'
-    );
-    return NextResponse.json({ error: 'Invalid signature' }, { status: 400 });
-  }
-
-  try {
-    const result = await processInboundEmail(event);
-    if (!result.ok) {
-      return NextResponse.json(
-        { error: result.error },
-        { status: result.status ?? 500 }
-      );
-    }
-    return NextResponse.json({
-      received: true,
-      ...result,
-    });
-  } catch (err) {
-    // Unique violation on messageId = concurrent replay; treat as duplicate.
-    const code =
-      err && typeof err === 'object' && 'code' in err
-        ? String((err as { code: unknown }).code)
-        : '';
-    if (code === 'P2002') {
-      return NextResponse.json({
-        received: true,
-        ok: true,
-        outcome: 'duplicate',
+    if (!isResendWebhookConfigured()) {
+      console.error('RESEND_WEBHOOK_SECRET is not configured for inbound email');
+      return errorResponse('ERR_INT_001', {
+        message: 'Webhook secret not configured',
       });
     }
-    console.error(
-      'Inbound email handler failed:',
-      err instanceof Error ? err.message : 'unknown'
-    );
-    return NextResponse.json({ error: 'Handler failed' }, { status: 500 });
+
+    const payload = await request.text();
+    const id = request.headers.get('svix-id') ?? '';
+    const timestamp = request.headers.get('svix-timestamp') ?? '';
+    const signature = request.headers.get('svix-signature') ?? '';
+
+    if (!id || !timestamp || !signature) {
+      return errorResponse('ERR_EMAIL_003');
+    }
+
+    let event: InboundReceivedPayload;
+    try {
+      event = verifyResendWebhookPayload({
+        payload,
+        id,
+        timestamp,
+        signature,
+      }) as InboundReceivedPayload;
+    } catch (err) {
+      console.error(
+        'Inbound email webhook signature verification failed:',
+        err instanceof Error ? err.name : 'unknown'
+      );
+      return errorResponse('ERR_EMAIL_004', { message: 'Invalid signature' });
+    }
+
+    const verified = parseValue(z.unknown(), event);
+    if (verified instanceof Response) return verified;
+
+    try {
+      const result = await processInboundEmail(event);
+      if (!result.ok) {
+        if (result.status === 503) {
+          return errorResponse('ERR_EMAIL_001', { message: result.error });
+        }
+        if (result.status === 502) {
+          return errorResponse('ERR_INT_002', { message: result.error });
+        }
+        return errorResponse('ERR_API_001', { message: result.error });
+      }
+      return NextResponse.json({
+        received: true,
+        ...result,
+      });
+    } catch (err) {
+      // Unique violation on messageId = concurrent replay; treat as duplicate.
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      if (code === 'P2002') {
+        return NextResponse.json({
+          received: true,
+          ok: true,
+          outcome: 'duplicate',
+        });
+      }
+      console.error(
+        'Inbound email handler failed:',
+        err instanceof Error ? err.message : 'unknown'
+      );
+      return errorResponse('ERR_API_004', { message: 'Handler failed' });
+    }
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
   }
 }

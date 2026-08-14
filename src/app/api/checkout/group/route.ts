@@ -4,6 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { isNextControlFlowError, parseQuery } from "@/lib/api-validation";
 import { prisma } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
 import {
@@ -12,16 +14,23 @@ import {
   readExternalTicketUrl,
 } from "@/lib/external-ticket";
 
+const groupCheckoutQuerySchema = z.object({
+  eventSlug: z.string().optional(),
+  order: z.string().optional(),
+});
+
 export async function GET(request: NextRequest) {
   const url = new URL(request.url);
-  const eventSlug = url.searchParams.get("eventSlug") || "";
-  const accessToken = url.searchParams.get("order");
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || url.origin;
-  const fail = (message: string) =>
-    NextResponse.redirect(
-      `${appUrl}/events/${eventSlug}/register/group?error=${encodeURIComponent(message)}`,
-    );
   try {
+    const parsed = parseQuery(groupCheckoutQuerySchema, request);
+    if (parsed instanceof Response) return parsed;
+    const eventSlug = parsed.eventSlug || "";
+    const accessToken = parsed.order;
+    const fail = (message: string) =>
+      NextResponse.redirect(
+        `${appUrl}/events/${eventSlug}/register/group?error=${encodeURIComponent(message)}`,
+      );
     if (!accessToken || !process.env.STRIPE_SECRET_KEY)
       return fail("Card payment is not configured");
     const order = await prisma.groupOrder.findUnique({
@@ -158,10 +167,17 @@ export async function GET(request: NextRequest) {
     });
     return NextResponse.redirect(session.url);
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error(
       "Group checkout error:",
       error instanceof Error ? error.message : "unknown",
     );
-    return fail("Could not start group checkout");
+    const eventSlug =
+      new URL(request.url).searchParams.get("eventSlug") || "";
+    return NextResponse.redirect(
+      `${appUrl}/events/${eventSlug}/register/group?error=${encodeURIComponent(
+        "Could not start group checkout",
+      )}`,
+    );
   }
 }

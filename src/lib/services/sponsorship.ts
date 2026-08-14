@@ -13,6 +13,7 @@
 
 import { prisma } from "@/lib/db";
 import { z } from "zod";
+import { mediumText } from "@/lib/schemas";
 import { Prisma } from "@prisma/client";
 import {
   HttpUrlValidationError,
@@ -69,7 +70,7 @@ const BOOTH_HOLD_MINUTES = 30;
 
 const tierInputSchema = z.object({
   name: z.string().min(1).max(80),
-  description: z.string().max(2000).optional().nullable(),
+  description: mediumText,
   kind: z.enum(["LEVEL", "ORGANIZING", "MEDIA"]).default("LEVEL"),
   price: z.number().int().min(0), // cents
   maxSponsors: z.number().int().min(1).nullable().optional(),
@@ -98,7 +99,7 @@ const benefitInputSchema = z.object({
  */
 const addOnFieldsSchema = z.object({
   name: z.string().min(1).max(120),
-  description: z.string().max(2000).optional().nullable(),
+  description: mediumText,
   price: z.number().int().min(0), // cents
   inventory: z.number().int().min(1),
   displayOrder: z.number().int(),
@@ -172,7 +173,7 @@ export const sponsorSignupSchema = z
     contactName: z.string().min(1).max(120),
     contactEmail: z.string().email(),
     logoUrl: optionalHttpUrlSchema("Sponsor logo URL", 2_048, "image"),
-    description: z.string().max(2000).optional().nullable(),
+    description: mediumText,
     tierId: z.string().min(1),
   })
   .superRefine((data, ctx) => {

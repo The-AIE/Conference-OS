@@ -8,6 +8,8 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { requireAdminApi } from "@/lib/auth";
 import { syncLinkedMeetupMembers } from "@/lib/meetup-member-link";
+import { isNextControlFlowError } from "@/lib/api-validation";
+import { errorResponseFromUnknown } from "@/lib/errors";
 
 /**
  * Idempotent Meetup member-link + attendance sync (#279).
@@ -40,6 +42,7 @@ async function handleSync(req: NextRequest): Promise<NextResponse> {
     const result = await syncLinkedMeetupMembers();
     return NextResponse.json({ success: true, ...result });
   } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
     console.error("Meetup member sync failed", err);
     return NextResponse.json(
       { success: false, error: "Meetup member sync failed" },
@@ -49,9 +52,19 @@ async function handleSync(req: NextRequest): Promise<NextResponse> {
 }
 
 export async function POST(req: NextRequest) {
-  return handleSync(req);
+  try {
+    return await handleSync(req);
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }
 
 export async function GET(req: NextRequest) {
-  return handleSync(req);
+  try {
+    return await handleSync(req);
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }

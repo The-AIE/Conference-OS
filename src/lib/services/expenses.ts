@@ -20,6 +20,7 @@ import {
   type ExpenseSummary,
   type PnlStatement,
 } from "@/lib/expenses-core";
+import { mediumText, shortTextTrimmed } from "@/lib/schemas";
 import {
   paidOrderCashAsOfWhere,
   singleRegistrationCashAsOfWhere,
@@ -30,12 +31,12 @@ import { getSponsorshipInventory } from "@/lib/services/sponsorship";
 
 const expenseCategoryInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
-  description: z.string().max(2000).optional().nullable(),
+  description: mediumText,
   displayOrder: z.number().int().default(0),
 });
 
 export const expenseItemInputSchema = z.object({
-  description: z.string().trim().min(1).max(200),
+  description: shortTextTrimmed,
   vendor: z.string().max(120).optional().nullable(),
   /** Optional link to structured Vendor (#362). Null clears the link. */
   vendorId: z.string().min(1).max(64).nullable().optional(),
@@ -43,7 +44,7 @@ export const expenseItemInputSchema = z.object({
   actualCents: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
   paid: z.boolean().default(false),
   incurredOn: z.coerce.date().nullable().optional(),
-  notes: z.string().max(2000).optional().nullable(),
+  notes: mediumText,
   displayOrder: z.number().int().default(0),
 });
 

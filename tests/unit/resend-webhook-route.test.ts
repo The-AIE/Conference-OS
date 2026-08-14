@@ -89,27 +89,31 @@ describe('Resend webhook route', () => {
     expect(res.status).toBe(503);
   });
 
-  it('returns 400 on bad signature', async () => {
+  it('returns 401 on bad signature', async () => {
     mocks.verifyResendWebhookPayload.mockImplementation(() => {
       throw new Error('bad sig');
     });
     const res = await POST(
       signedRequest('{}') as unknown as Parameters<typeof POST>[0]
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(401);
     await expect(res.json()).resolves.toMatchObject({
       error: 'Invalid signature',
+      code: 'ERR_EMAIL_004',
     });
   });
 
-  it('returns 400 when svix headers missing', async () => {
+  it('returns 401 when svix headers missing', async () => {
     const res = await POST(
       new Request('http://localhost/api/webhooks/resend', {
         method: 'POST',
         body: '{}',
       }) as unknown as Parameters<typeof POST>[0]
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(401);
+    await expect(res.json()).resolves.toMatchObject({
+      code: "ERR_EMAIL_003",
+    });
   });
 
   it('applies bounce handling for email.bounced', async () => {

@@ -6,15 +6,15 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { validateApiKey, apiResponse, apiError } from "@/lib/api-auth";
+import { isNextControlFlowError } from "@/lib/api-validation";
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const auth = await validateApiKey(request, "events:read");
-  if (auth instanceof Response) return auth;
-
   try {
+    const auth = await validateApiKey(request, "events:read");
+    if (auth instanceof Response) return auth;
     const { slug } = await params;
     const event = await prisma.event.findUnique({
       where: { slug },
@@ -177,6 +177,7 @@ export async function GET(
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error("GET /api/v1/events/[slug]/stats error:", error);
     return apiError("Failed to fetch event stats", 500);
   }

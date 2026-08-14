@@ -5,6 +5,8 @@
  */
 
 import { NextResponse } from "next/server";
+import { isNextControlFlowError } from "@/lib/api-validation";
+import { errorResponseFromUnknown } from "@/lib/errors";
 
 /**
  * Public liveness probe for monitoring. Must never require auth (#385).
@@ -12,22 +14,32 @@ import { NextResponse } from "next/server";
  * when DB connectivity is degraded.
  */
 export async function GET() {
-  return NextResponse.json(
-    { ok: true, status: "healthy" },
-    {
+  try {
+    return NextResponse.json(
+      { ok: true, status: "healthy" },
+      {
+        status: 200,
+        headers: {
+          "Cache-Control": "no-store",
+        },
+      }
+    );
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
+}
+
+export async function HEAD() {
+  try {
+    return new NextResponse(null, {
       status: 200,
       headers: {
         "Cache-Control": "no-store",
       },
-    }
-  );
-}
-
-export async function HEAD() {
-  return new NextResponse(null, {
-    status: 200,
-    headers: {
-      "Cache-Control": "no-store",
-    },
-  });
+    });
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }

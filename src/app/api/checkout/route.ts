@@ -4,6 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { isNextControlFlowError, parseQuery } from '@/lib/api-validation';
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
 import {
@@ -27,24 +29,27 @@ import { buildConfirmationUrl } from '@/lib/confirmation-token';
 const log = createLogger('checkout');
 const STRIPE_MINIMUM_EXPIRY_MS = 30 * 60 * 1000;
 
+const checkoutQuerySchema = z.object({
+  registrationId: z.string().min(1),
+  eventSlug: z.string().min(1),
+});
+
 export async function GET(request: NextRequest) {
   const origin = new URL(request.url).origin;
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || origin;
-  const { searchParams } = new URL(request.url);
-  const slugForRedirect = searchParams.get('eventSlug') || '';
-  const fail = (code: ErrorCode, message?: string) =>
-    NextResponse.redirect(
-      `${appUrl}/events/${slugForRedirect}/register?error=${encodeURIComponent(
-        formatErrorForUser(code, message)
-      )}`
-    );
   try {
-    const registrationId = searchParams.get('registrationId');
-    const eventSlug = searchParams.get('eventSlug');
-
-    if (!registrationId || !eventSlug) {
+    const parsed = parseQuery(checkoutQuerySchema, request);
+    if (parsed instanceof Response) {
       return errorResponse('ERR_REG_004');
     }
+    const { registrationId, eventSlug } = parsed;
+    const slugForRedirect = eventSlug;
+    const fail = (code: ErrorCode, message?: string) =>
+      NextResponse.redirect(
+        `${appUrl}/events/${slugForRedirect}/register?error=${encodeURIComponent(
+          formatErrorForUser(code, message)
+        )}`
+      );
 
     if (!process.env.STRIPE_SECRET_KEY) {
       return fail('ERR_PAY_001');
@@ -222,10 +227,17 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.redirect(session.url);
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     log.error('Checkout error', error, { code: 'ERR_PAY_007' });
-    return fail(
-      'ERR_PAY_007',
-      'Could not start checkout. Please try again or contact the organizers.'
+    const eventSlug =
+      new URL(request.url).searchParams.get('eventSlug') || '';
+    return NextResponse.redirect(
+      `${appUrl}/events/${eventSlug}/register?error=${encodeURIComponent(
+        formatErrorForUser(
+          'ERR_PAY_007',
+          'Could not start checkout. Please try again or contact the organizers.'
+        )
+      )}`
     );
   }
 }

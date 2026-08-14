@@ -127,7 +127,7 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
     );
     const json = await res.json();
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(409);
     expect(json.error).toMatch(/already open/i);
     expect(mocks.update).not.toHaveBeenCalled();
   });

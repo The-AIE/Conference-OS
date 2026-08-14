@@ -4,19 +4,35 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest } from "next/server";
+import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { validateApiKey, apiResponse, apiError } from "@/lib/api-auth";
+import { isNextControlFlowError, parseBody } from "@/lib/api-validation";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import { publicSessionSelect } from "@/lib/public-event-contract";
+
+const patchEventBodySchema = z.object({
+  name: z.unknown().optional(),
+  description: z.unknown().optional(),
+  startDate: z.unknown().optional(),
+  endDate: z.unknown().optional(),
+  status: z.unknown().optional(),
+  totalCapacity: z.unknown().optional(),
+  agentEnabled: z.unknown().optional(),
+  agentName: z.unknown().optional(),
+  agentContext: z.unknown().optional(),
+  venueId: z.unknown().optional(),
+});
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const auth = await validateApiKey(request, "events:read");
-  if (auth instanceof Response) return auth;
-
   try {
+    const auth = await validateApiKey(request, "events:read");
+    if (auth instanceof Response) return auth;
+
     const { slug } = await params;
     const event = await prisma.event.findUnique({
       where: { slug },
@@ -73,6 +89,7 @@ export async function GET(
       sessions: isSchedulePublished(event.scheduleStatus) ? event.sessions : [],
     });
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error("GET /api/v1/events/[slug] error:", error);
     return apiError("Failed to fetch event", 500);
   }
@@ -82,12 +99,15 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const auth = await validateApiKey(request, "events:write");
-  if (auth instanceof Response) return auth;
-
   try {
+    const auth = await validateApiKey(request, "events:write");
+    if (auth instanceof Response) return auth;
+
     const { slug } = await params;
-    const body = await request.json();
+    const parsed = await parseBody(patchEventBodySchema, request, {
+      envelope: "v1",
+    });
+    if (parsed instanceof Response) return parsed;
     const {
       name,
       description,
@@ -99,7 +119,7 @@ export async function PATCH(
       agentName,
       agentContext,
       venueId,
-    } = body;
+    } = parsed;
 
     const event = await prisma.event.findUnique({
       where: { slug },
@@ -116,8 +136,8 @@ export async function PATCH(
     const updateData: Record<string, unknown> = {};
     if (name !== undefined) updateData.name = name;
     if (description !== undefined) updateData.description = description;
-    if (startDate !== undefined) updateData.startDate = new Date(startDate);
-    if (endDate !== undefined) updateData.endDate = new Date(endDate);
+    if (startDate !== undefined) updateData.startDate = new Date(startDate as string | number | Date);
+    if (endDate !== undefined) updateData.endDate = new Date(endDate as string | number | Date);
     if (status !== undefined) updateData.status = status;
     if (totalCapacity !== undefined) updateData.totalCapacity = totalCapacity;
     if (agentEnabled !== undefined) updateData.agentEnabled = agentEnabled;
@@ -131,7 +151,7 @@ export async function PATCH(
 
     const updated = await prisma.event.update({
       where: { id: event.id },
-      data: updateData,
+      data: updateData as Prisma.EventUncheckedUpdateInput,
       select: {
         id: true,
         name: true,
@@ -150,6 +170,7 @@ export async function PATCH(
 
     return apiResponse(updated, { updated: true });
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error("PATCH /api/v1/events/[slug] error:", error);
     if (error instanceof SyntaxError) {
       return apiError("Invalid JSON in request body", 400);

@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest } from "next/server";
+import { z } from "zod";
 import { RegistrationStatus, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
@@ -13,12 +14,36 @@ import {
   isInventorySerializationFailure,
   TicketInventoryError,
 } from "@/app/(public)/events/[eventSlug]/register/inventory";
+import { validateApiKey, apiResponse, apiError } from "@/lib/api-auth";
 import {
-  validateApiKey,
-  apiResponse,
-  apiError,
-  paginationParams,
-} from "@/lib/api-auth";
+  isNextControlFlowError,
+  parseBody,
+  parsePagination,
+  parseQuery,
+} from "@/lib/api-validation";
+
+const registrationsListQuerySchema = z.object({
+  status: z.string().optional(),
+  ticketType: z.string().optional(),
+  checkedIn: z.string().optional(),
+  search: z.string().optional(),
+});
+
+const createRegistrationBodySchema = z
+  .object({
+    firstName: z.unknown().optional(),
+    lastName: z.unknown().optional(),
+    email: z.unknown().optional(),
+    ticketTypeId: z.unknown().optional(),
+    organization: z.unknown().optional(),
+    jobTitle: z.unknown().optional(),
+    xHandle: z.unknown().optional(),
+    linkedinUrl: z.unknown().optional(),
+    status: z.unknown().optional(),
+    isScholarship: z.unknown().optional(),
+    clerkUserId: z.unknown().optional(),
+  })
+  .passthrough();
 
 const INVENTORY_OCCUPYING_STATUSES = new Set<RegistrationStatus>([
   RegistrationStatus.PENDING,
@@ -60,18 +85,21 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const auth = await validateApiKey(request, "registrations:read");
-  if (auth instanceof Response) return auth;
-
-  const { page, perPage, skip, sortBy, sortDir } = paginationParams(request);
-  const url = new URL(request.url);
-  const status = url.searchParams.get("status");
-  const ticketType = url.searchParams.get("ticketType");
-  const checkedIn = url.searchParams.get("checkedIn");
-  const search = url.searchParams.get("search");
-  const { slug } = await params;
-
   try {
+    const auth = await validateApiKey(request, "registrations:read");
+    if (auth instanceof Response) return auth;
+
+    const pagination = parsePagination(request, { envelope: "v1" });
+    if (pagination instanceof Response) return pagination;
+    const { page, perPage, skip, sortBy, sortDir } = pagination;
+
+    const query = parseQuery(registrationsListQuerySchema, request, {
+      envelope: "v1",
+    });
+    if (query instanceof Response) return query;
+    const { status, ticketType, checkedIn, search } = query;
+    const { slug } = await params;
+
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true },
@@ -141,6 +169,7 @@ export async function GET(
       hasMore: skip + perPage < total,
     });
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error("GET /api/v1/events/[slug]/registrations error:", error);
     return apiError("Failed to fetch registrations", 500);
   }
@@ -150,12 +179,12 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const auth = await validateApiKey(request, "registrations:write");
-  if (auth instanceof Response) return auth;
-
-  const { slug } = await params;
-
   try {
+    const auth = await validateApiKey(request, "registrations:write");
+    if (auth instanceof Response) return auth;
+
+    const { slug } = await params;
+
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true },
@@ -168,20 +197,12 @@ export async function POST(
       return apiError("API key is not authorized for this event", 403);
     }
 
-    const parsedBody: unknown = await request.json();
-    if (
-      !parsedBody ||
-      typeof parsedBody !== "object" ||
-      Array.isArray(parsedBody)
-    ) {
-      return apiError(
-        "Request body must be a JSON object",
-        400,
-        "INVALID_REQUEST"
-      );
-    }
+    const parsed = await parseBody(createRegistrationBodySchema, request, {
+      envelope: "v1",
+    });
+    if (parsed instanceof Response) return parsed;
 
-    const body = parsedBody as Record<string, unknown>;
+    const body = parsed as Record<string, unknown>;
     if (hasUnsupportedCapacityOverride(body)) {
       return apiError(
         "Capacity overrides are not supported by this endpoint",
@@ -202,7 +223,7 @@ export async function POST(
       status,
       isScholarship,
       clerkUserId,
-    } = body;
+    } = parsed;
 
     if (
       typeof firstName !== "string" ||
@@ -330,6 +351,7 @@ export async function POST(
       { created: true }
     );
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error("POST /api/v1/events/[slug]/registrations error:", error);
     if (error instanceof SyntaxError) {
       return apiError("Invalid JSON in request body", 400, "INVALID_JSON");

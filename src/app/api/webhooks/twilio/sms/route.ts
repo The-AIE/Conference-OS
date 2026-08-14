@@ -21,6 +21,8 @@ import {
 } from '@/lib/comm-preferences';
 import { isTwilioConfigured, validateTwilioSignature } from '@/lib/twilio';
 import { publicAppUrl } from '@/lib/public-app-url';
+import { isNextControlFlowError } from '@/lib/api-validation';
+import { errorResponseFromUnknown } from '@/lib/errors';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -141,6 +143,7 @@ export async function POST(request: NextRequest) {
       'You are unsubscribed from SMS marketing and event updates. Transactional messages may still be sent when required.'
     );
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error(
       'Twilio SMS webhook failed:',
       error instanceof Error ? error.name : 'unknown'
@@ -152,9 +155,14 @@ export async function POST(request: NextRequest) {
 
 /** Health / Twilio console GET checks. */
 export async function GET() {
-  return NextResponse.json({
-    ok: true,
-    service: 'twilio-sms-inbound',
-    twilioConfigured: isTwilioConfigured(),
-  });
+  try {
+    return NextResponse.json({
+      ok: true,
+      service: 'twilio-sms-inbound',
+      twilioConfigured: isTwilioConfigured(),
+    });
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }

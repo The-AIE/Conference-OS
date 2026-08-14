@@ -4,9 +4,13 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/db";
+import { z } from "zod";
 import { buildSystemPrompt, chatWithAgent } from "@/lib/agent";
+import { isNextControlFlowError, parseBody } from "@/lib/api-validation";
 import { assertNotBot } from "@/lib/bot-protection";
+import { prisma } from "@/lib/db";
+import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
+import { requiredTruthy } from "@/lib/schemas";
 import {
   screenUserInput,
   screenAgentOutput,
@@ -65,56 +69,48 @@ function apiResponse(
   );
 }
 
-function apiError(
-  message: string,
-  status: number = 400,
-  ownershipToken?: string | null
-) {
-  return jsonResponse(
-    {
-      success: false,
-      data: null,
-      error: message,
-      meta: null,
-    },
-    status,
-    ownershipToken
-  );
-}
+const chatBodySchema = z
+  .object({
+    message: requiredTruthy,
+    eventSlug: requiredTruthy,
+    sessionId: z.unknown().optional(),
+  })
+  .passthrough();
 
 export async function POST(request: NextRequest) {
   if (!process.env.ANTHROPIC_API_KEY) {
-    return jsonResponse(
-      {
+    return errorResponse("ERR_INT_001", {
+      message:
+        "The support assistant is not available right now. Please email the event organizers.",
+      extra: {
         success: false,
         data: null,
-        error:
-          "The support assistant is not available right now. Please email the event organizers.",
         meta: { reason: "agent_unconfigured" },
       },
-      503
-    );
+    });
   }
 
   try {
-    const body = await request.json();
+    const body = await parseBody(chatBodySchema, request, {
+      message: "Missing required fields: message, eventSlug",
+    });
+    if (body instanceof Response) return body;
     const { message, sessionId, eventSlug } = body;
-
-    if (!message || !eventSlug) {
-      return apiError("Missing required fields: message, eventSlug", 400);
-    }
 
     // Private / password-gated events: same unlock as public pages.
     const { requirePublicEventAccess } = await import(
       "@/lib/public-event-access"
     );
-    const access = await requirePublicEventAccess(request, eventSlug);
+    const access = await requirePublicEventAccess(
+      request,
+      eventSlug as string
+    );
     if (!access.ok) {
       return access.response;
     }
 
     const event = await prisma.event.findUnique({
-      where: { slug: eventSlug },
+      where: { slug: eventSlug as string },
       select: {
         id: true,
         name: true,
@@ -187,22 +183,21 @@ export async function POST(request: NextRequest) {
     });
 
     if (!event) {
-      return apiError("Event not found", 404);
+      return errorResponse("ERR_API_002", { message: "Event not found" });
     }
 
     // Guardrail: agent must be enabled for this event.
     if (!event.agentEnabled) {
-      return jsonResponse(
-        {
+      return errorResponse("ERR_INT_001", {
+        message: event.supportEmail
+          ? `The support assistant is turned off for this event. Please email ${event.supportEmail}.`
+          : "The support assistant is turned off for this event. Please contact the organizers.",
+        extra: {
           success: false,
           data: null,
-          error: event.supportEmail
-            ? `The support assistant is turned off for this event. Please email ${event.supportEmail}.`
-            : "The support assistant is turned off for this event. Please contact the organizers.",
           meta: { reason: "agent_disabled" },
         },
-        503
-      );
+      });
     }
 
     const agentName = event.agentName || "Conference Assistant";
@@ -232,15 +227,14 @@ export async function POST(request: NextRequest) {
     // durable per-IP rate limit above, checked before any DB/agent work.
     const bot = await assertNotBot();
     if (!bot.ok) {
-      return jsonResponse(
-        {
+      return errorResponse("ERR_AUTH_002", {
+        message: bot.error,
+        extra: {
           success: false,
           data: null,
-          error: bot.error,
           meta: { reason: "bot_detected" },
         },
-        403
-      );
+      });
     }
 
     const existingOwnership = request.cookies.get(
@@ -256,7 +250,7 @@ export async function POST(request: NextRequest) {
 
     if (sessionId) {
       if (typeof sessionId !== "string" || !sessionId) {
-        return apiError("Invalid session ID", 400);
+        return errorResponse("ERR_API_001", { message: "Invalid session ID" });
       }
 
       const found = await prisma.supportChat.findUnique({
@@ -265,12 +259,12 @@ export async function POST(request: NextRequest) {
       });
 
       if (!found || found.eventId !== event.id) {
-        return apiError("Invalid session ID", 400);
+        return errorResponse("ERR_API_001", { message: "Invalid session ID" });
       }
 
       if (!clientOwnsSupportChatSession(existingOwnership, found.id)) {
         // Same public error as a bad id — do not confirm the session exists.
-        return apiError("Invalid session ID", 400);
+        return errorResponse("ERR_API_001", { message: "Invalid session ID" });
       }
 
       supportChat = { id: found.id };
@@ -407,10 +401,10 @@ export async function POST(request: NextRequest) {
       ownershipToken
     );
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error("POST /api/support/chat error:", error);
-    if (error instanceof SyntaxError) {
-      return apiError("Invalid JSON in request body", 400);
-    }
-    return apiError("Failed to process chat message", 500);
+    return errorResponseFromUnknown(error, "ERR_API_004", {
+      message: "Failed to process chat message",
+    });
   }
 }

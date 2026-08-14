@@ -7,6 +7,8 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { requireAdminApi } from "@/lib/auth";
 import { syncMeetupEvents } from "@/lib/meetup";
+import { isNextControlFlowError } from "@/lib/api-validation";
+import { errorResponseFromUnknown } from "@/lib/errors";
 
 /**
  * Pulls upcoming events for the all-things-ai-live Meetup group (via the
@@ -38,6 +40,7 @@ async function handleSync(req: NextRequest): Promise<NextResponse> {
     const result = await syncMeetupEvents();
     return NextResponse.json({ success: true, ...result });
   } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
     // Log full error server-side only — never echo err.message to the
     // caller (can leak internal URLs, stack-adjacent text, or credentials).
     console.error("Meetup sync failed", err);
@@ -49,11 +52,21 @@ async function handleSync(req: NextRequest): Promise<NextResponse> {
 }
 
 export async function POST(req: NextRequest) {
-  return handleSync(req);
+  try {
+    return await handleSync(req);
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }
 
 // Vercel Cron / manual browser-triggered runs use GET; Inngest and
 // scripted callers use POST. Both are gated identically by authorize().
 export async function GET(req: NextRequest) {
-  return handleSync(req);
+  try {
+    return await handleSync(req);
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }

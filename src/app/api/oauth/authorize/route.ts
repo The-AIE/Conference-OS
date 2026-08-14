@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { buildSignInUrl } from "@/lib/auth-redirect";
 import { isClerkConfigured } from "@/lib/auth";
 import {
@@ -13,6 +14,19 @@ import {
   issueAuthorizationCode,
   validateAuthorizeRequest,
 } from "@/lib/mcp-oauth";
+import { isNextControlFlowError, parseQuery } from "@/lib/api-validation";
+import { errorResponseFromUnknown } from "@/lib/errors";
+
+const authorizeQuerySchema = z.object({
+  response_type: z.string().optional(),
+  client_id: z.string().optional(),
+  redirect_uri: z.string().optional(),
+  code_challenge: z.string().optional(),
+  code_challenge_method: z.string().optional(),
+  state: z.string().optional(),
+  scope: z.string().optional(),
+  resource: z.string().optional(),
+});
 
 /**
  * OAuth 2.1 authorization endpoint for MCP (#1190).
@@ -25,81 +39,89 @@ import {
  * 4. If mcpAdmin → issue short-lived code and redirect to client.
  */
 export async function GET(req: NextRequest) {
-  const url = req.nextUrl;
-  const validation = await validateAuthorizeRequest({
-    response_type: url.searchParams.get("response_type"),
-    client_id: url.searchParams.get("client_id"),
-    redirect_uri: url.searchParams.get("redirect_uri"),
-    code_challenge: url.searchParams.get("code_challenge"),
-    code_challenge_method: url.searchParams.get("code_challenge_method"),
-    state: url.searchParams.get("state"),
-    scope: url.searchParams.get("scope"),
-    resource: url.searchParams.get("resource"),
-  });
+  try {
+    const query = parseQuery(authorizeQuerySchema, req);
+    if (query instanceof Response) return query;
 
-  if (!validation.ok) {
-    if (validation.redirectSafe && validation.redirect_uri) {
+    const url = req.nextUrl;
+    const validation = await validateAuthorizeRequest({
+      response_type: query.response_type ?? null,
+      client_id: query.client_id ?? null,
+      redirect_uri: query.redirect_uri ?? null,
+      code_challenge: query.code_challenge ?? null,
+      code_challenge_method: query.code_challenge_method ?? null,
+      state: query.state ?? null,
+      scope: query.scope ?? null,
+      resource: query.resource ?? null,
+    });
+
+    if (!validation.ok) {
+      if (validation.redirectSafe && validation.redirect_uri) {
+        return NextResponse.redirect(
+          appendOAuthRedirectParams(validation.redirect_uri, {
+            error: validation.error,
+            error_description: validation.error_description,
+            state: validation.state,
+          })
+        );
+      }
+      return new NextResponse(
+        oauthErrorHtml(validation.error, validation.error_description),
+        {
+          status: 400,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        }
+      );
+    }
+
+    if (!isClerkConfigured) {
       return NextResponse.redirect(
-        appendOAuthRedirectParams(validation.redirect_uri, {
-          error: validation.error,
-          error_description: validation.error_description,
+        appendOAuthRedirectParams(validation.redirectUri, {
+          error: "server_error",
+          error_description:
+            "Clerk is not configured; MCP OAuth requires Clerk sign-in",
           state: validation.state,
         })
       );
     }
-    return new NextResponse(
-      oauthErrorHtml(validation.error, validation.error_description),
-      {
-        status: 400,
-        headers: { "Content-Type": "text/html; charset=utf-8" },
-      }
-    );
-  }
 
-  if (!isClerkConfigured) {
+    const session = await loadClerkSession();
+    if (!session.userId) {
+      // Preserve the full authorize URL (path + query) across sign-in.
+      const returnPath = `${url.pathname}${url.search}`;
+      const signIn = buildSignInUrl(returnPath, req.url);
+      return NextResponse.redirect(signIn);
+    }
+
+    if (!clerkUserHasMcpAdmin(session.publicMetadata)) {
+      return NextResponse.redirect(
+        appendOAuthRedirectParams(validation.redirectUri, {
+          error: "access_denied",
+          error_description:
+            "MCP admin is disabled for this account. An organizer must set publicMetadata.mcpAdmin=true.",
+          state: validation.state,
+        })
+      );
+    }
+
+    const { code } = await issueAuthorizationCode({
+      clientId: validation.clientId,
+      redirectUri: validation.redirectUri,
+      codeChallenge: validation.codeChallenge,
+      clerkUserId: session.userId,
+      resource: validation.resource,
+    });
+
     return NextResponse.redirect(
       appendOAuthRedirectParams(validation.redirectUri, {
-        error: "server_error",
-        error_description:
-          "Clerk is not configured; MCP OAuth requires Clerk sign-in",
+        code,
         state: validation.state,
       })
     );
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
   }
-
-  const session = await loadClerkSession();
-  if (!session.userId) {
-    // Preserve the full authorize URL (path + query) across sign-in.
-    const returnPath = `${url.pathname}${url.search}`;
-    const signIn = buildSignInUrl(returnPath, req.url);
-    return NextResponse.redirect(signIn);
-  }
-
-  if (!clerkUserHasMcpAdmin(session.publicMetadata)) {
-    return NextResponse.redirect(
-      appendOAuthRedirectParams(validation.redirectUri, {
-        error: "access_denied",
-        error_description:
-          "MCP admin is disabled for this account. An organizer must set publicMetadata.mcpAdmin=true.",
-        state: validation.state,
-      })
-    );
-  }
-
-  const { code } = await issueAuthorizationCode({
-    clientId: validation.clientId,
-    redirectUri: validation.redirectUri,
-    codeChallenge: validation.codeChallenge,
-    clerkUserId: session.userId,
-    resource: validation.resource,
-  });
-
-  return NextResponse.redirect(
-    appendOAuthRedirectParams(validation.redirectUri, {
-      code,
-      state: validation.state,
-    })
-  );
 }
 
 async function loadClerkSession(): Promise<{

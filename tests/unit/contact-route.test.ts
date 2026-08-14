@@ -99,7 +99,7 @@ describe('POST /api/public/contact (#1123)', () => {
     const res = await POST(
       makeRequest({ email: 'a@example.com', website: '' }),
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
     const json = await res.json();
     expect(json.error).toMatch(/category/i);
     expect(mocks.sendEmail).not.toHaveBeenCalled();
@@ -109,7 +109,7 @@ describe('POST /api/public/contact (#1123)', () => {
     const res = await POST(
       makeRequest({ email: 'not-an-email', category: 'General', website: '' }),
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
     expect(mocks.sendEmail).not.toHaveBeenCalled();
   });
 

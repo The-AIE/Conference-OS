@@ -21,7 +21,8 @@ import {
   retryFailedDiscordRegistrationConfirmation,
 } from '@/lib/integrations/discord-notifications';
 import { tryAttributeReferralOnRegistration } from '@/lib/referral';
-import { errorResponse } from '@/lib/errors';
+import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
+import { isNextControlFlowError } from '@/lib/api-validation';
 import { createLogger } from '@/lib/logger';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
@@ -585,7 +586,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ received: true });
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     log.error('Webhook handler error', error, { code: 'ERR_API_004' });
-    return errorResponse('ERR_API_004');
+    return errorResponseFromUnknown(error);
   }
 }

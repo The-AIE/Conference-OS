@@ -7,15 +7,16 @@
 import type { NextRequest } from 'next/server';
 import { createRouteHandler } from 'uploadthing/next';
 import { ourFileRouter } from './core';
+import { wrapProviderHandler } from '@/lib/api-validation';
 
 const handlers = createRouteHandler({
   router: ourFileRouter,
 });
 
 export async function GET(request: NextRequest) {
-  return handlers.GET(request);
+  return wrapProviderHandler(() => handlers.GET(request));
 }
 
 export async function POST(request: NextRequest) {
-  return handlers.POST(request);
+  return wrapProviderHandler(() => handlers.POST(request));
 }

@@ -10,6 +10,7 @@
  */
 
 import { z } from "zod";
+import { shortTextTrimmed } from "@/lib/schemas";
 
 // ─── Money (dollars form string ↔ cents) ──────────────────
 
@@ -66,8 +67,8 @@ const optionalTrimmed = z
     return t === "" ? null : t;
   });
 
-const vendorInputSchema = z.object({
-  name: z.string().trim().min(1).max(200),
+export const vendorInputSchema = z.object({
+  name: shortTextTrimmed,
   contactName: optionalTrimmed,
   contactEmail: z
     .string()

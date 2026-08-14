@@ -63,6 +63,8 @@ Those products should consume the same codes.
 |------|---------|---------------|------------|
 | `ERR_EMAIL_001` | Resend not configured | `RESEND_API_KEY` missing | Email is optional — set key to enable delivery |
 | `ERR_EMAIL_002` | Delivery failed | Resend rejection; domain not verified | Verify sending domain; inspect Resend dashboard |
+| `ERR_EMAIL_003` | Missing Svix signature headers | Non-Resend client hitting `/api/webhooks/resend` or inbound email | Only Resend/Svix should POST those URLs |
+| `ERR_EMAIL_004` | Invalid Svix signature | Wrong `RESEND_WEBHOOK_SECRET`; proxy mangled body | Rotate/sync the webhook secret with Resend |
 
 ## Integrations (`ERR_INT_*`)
 
@@ -84,11 +86,12 @@ Those products should consume the same codes.
 
 | Code | Meaning | Common causes | Resolution |
 |------|---------|---------------|------------|
-| `ERR_API_001` | Bad request | Zod/validation failure | Fix client payload; read validation message |
+| `ERR_API_001` | Validation failed (422) | Zod/query/body validation failure | Fix client payload; read validation message |
 | `ERR_API_002` | Not found | Unknown slug/id | Confirm resource exists and is public/authorized |
 | `ERR_API_003` | Invalid JSON body | Malformed `Content-Type`/body | Send valid JSON with `application/json` |
 | `ERR_API_004` | Internal server error | Unhandled exception | Search logs by `requestId` / stack in non-prod |
 | `ERR_API_005` | Method not allowed | Wrong HTTP verb | Use the method documented for the route |
+| `ERR_API_006` | Conflict (409) | Valid request rejected by current state | Duplicate, already-open CFP, already-reviewed |
 
 ## Database (`ERR_DB_*`)
 

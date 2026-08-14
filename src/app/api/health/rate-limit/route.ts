@@ -5,6 +5,8 @@
  */
 
 import { NextResponse } from "next/server";
+import { isNextControlFlowError } from "@/lib/api-validation";
+import { errorResponseFromUnknown } from "@/lib/errors";
 import {
   checkRateLimit,
   isRateLimitEnabled,
@@ -74,6 +76,7 @@ async function probe(now: number): Promise<ProbeVerdict> {
 }
 
 export async function GET() {
+  try {
   // Rate limiting switched off entirely is a deliberate ops state, not a
   // fault — but production should never be in it, so report it as not-ok
   // while keeping the status code out of the pager path.
@@ -104,6 +107,10 @@ export async function GET() {
       headers: { "Cache-Control": "no-store" },
     }
   );
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }
 
 /** Test-only: drop the memoized verdict so each case probes fresh. */

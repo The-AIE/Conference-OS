@@ -5,14 +5,58 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { getCurrentUser, isClerkConfigured } from "@/lib/auth";
-import { errorResponse } from "@/lib/errors";
+import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
 import {
   readMeetupLinkForUser,
   toMeetupLinkPublicView,
   updateUserMeetupLink,
 } from "@/lib/meetup-member-link";
 import { isMeetupProConfigured } from "@/lib/meetup";
+import { isNextControlFlowError, parseBody } from "@/lib/api-validation";
+
+const meetupPutSchema = z.unknown().superRefine((body, ctx) => {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    ctx.addIssue({ code: "custom", message: "Invalid Meetup link payload" });
+    return;
+  }
+  const rec = body as Record<string, unknown>;
+  if (typeof rec.displayConsent !== "boolean") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["displayConsent"],
+      message: "displayConsent (boolean) is required",
+    });
+    return;
+  }
+  if (
+    rec.profileUrl !== undefined &&
+    rec.profileUrl !== null &&
+    rec.profileUrl !== "" &&
+    typeof rec.profileUrl !== "string"
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["profileUrl"],
+      message: "profileUrl must be a string",
+    });
+  }
+}).transform((body) => {
+  const rec = body as Record<string, unknown>;
+  let profileUrl: string | null | undefined;
+  if (rec.profileUrl === undefined) {
+    profileUrl = undefined;
+  } else if (rec.profileUrl === null || rec.profileUrl === "") {
+    profileUrl = null;
+  } else {
+    profileUrl = rec.profileUrl as string;
+  }
+  return {
+    displayConsent: rec.displayConsent as boolean,
+    profileUrl,
+  };
+});
 
 async function requireProfileUser() {
   if (!isClerkConfigured) {
@@ -27,13 +71,18 @@ async function requireProfileUser() {
 
 /** GET — current user's Meetup link state (consent-aware public view). */
 export async function GET() {
-  const gate = await requireProfileUser();
-  if (gate.error) return gate.error;
-  const { user } = gate;
+  try {
+    const gate = await requireProfileUser();
+    if (gate.error) return gate.error;
+    const { user } = gate;
 
-  const state = await readMeetupLinkForUser(user.id);
-  const view = toMeetupLinkPublicView(state, isMeetupProConfigured());
-  return NextResponse.json({ meetup: view });
+    const state = await readMeetupLinkForUser(user.id);
+    const view = toMeetupLinkPublicView(state, isMeetupProConfigured());
+    return NextResponse.json({ meetup: view });
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }
 
 /**
@@ -43,60 +92,39 @@ export async function GET() {
  * Body: { displayConsent: boolean, profileUrl?: string | null }
  */
 export async function PUT(req: NextRequest) {
-  const gate = await requireProfileUser();
-  if (gate.error) return gate.error;
-  const { user } = gate;
-
-  let body: unknown;
   try {
-    body = await req.json();
-  } catch {
-    return errorResponse("ERR_API_003");
-  }
+    const gate = await requireProfileUser();
+    if (gate.error) return gate.error;
+    const { user } = gate;
 
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return errorResponse("ERR_API_001", { message: "Invalid Meetup link payload" });
-  }
+    const parsed = await parseBody(meetupPutSchema, req);
+    if (parsed instanceof Response) return parsed;
 
-  const rec = body as Record<string, unknown>;
-  if (typeof rec.displayConsent !== "boolean") {
-    return errorResponse("ERR_API_001", {
-      message: "displayConsent (boolean) is required",
-    });
-  }
-
-  let profileUrl: string | null | undefined;
-  if (rec.profileUrl === undefined) {
-    profileUrl = undefined;
-  } else if (rec.profileUrl === null || rec.profileUrl === "") {
-    profileUrl = null;
-  } else if (typeof rec.profileUrl === "string") {
-    profileUrl = rec.profileUrl;
-  } else {
-    return errorResponse("ERR_API_001", { message: "profileUrl must be a string" });
-  }
-
-  try {
-    const { view } = await updateUserMeetupLink(
-      user.id,
-      {
-        displayConsent: rec.displayConsent,
-        profileUrl,
-      },
-      { email: user.email ?? null }
-    );
-    return NextResponse.json({ meetup: view });
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to update Meetup link";
-    // Validation (bad URL) vs server error
-    if (/Meetup profile URL/i.test(message)) {
-      return errorResponse("ERR_API_001", { message });
+    try {
+      const { view } = await updateUserMeetupLink(
+        user.id,
+        {
+          displayConsent: parsed.displayConsent,
+          profileUrl: parsed.profileUrl,
+        },
+        { email: user.email ?? null }
+      );
+      return NextResponse.json({ meetup: view });
+    } catch (err) {
+      if (isNextControlFlowError(err)) throw err;
+      const message =
+        err instanceof Error ? err.message : "Failed to update Meetup link";
+      // Validation (bad URL) vs server error
+      if (/Meetup profile URL/i.test(message)) {
+        return errorResponse("ERR_API_001", { message });
+      }
+      console.error("Meetup link update failed", err);
+      return errorResponse("ERR_INT_002", {
+        message: "Failed to update Meetup link",
+      });
     }
-    console.error("Meetup link update failed", err);
-    return NextResponse.json(
-      { error: "Failed to update Meetup link" },
-      { status: 502 }
-    );
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
   }
 }

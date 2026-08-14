@@ -13,10 +13,13 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { isNextControlFlowError, parseBody } from "@/lib/api-validation";
 import {
   BOOTH_AUTH_FAILURE,
   captureBoothLead,
 } from "@/lib/booth-lead-capture";
+import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
 import {
   BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD,
   BOOTH_LEAD_CAPTURE_RATE_LIMIT,
@@ -33,6 +36,19 @@ import {
 
 const log = createLogger("booth-lead-capture-api");
 
+const boothLeadBodySchema = z
+  .object({
+    deviceFingerprint: z.unknown().optional(),
+    idempotencyKey: z.unknown().optional(),
+    capturedAt: z.unknown().optional(),
+    firstName: z.unknown().optional(),
+    lastName: z.unknown().optional(),
+    email: z.unknown().optional(),
+    companyName: z.unknown().optional(),
+    jobTitle: z.unknown().optional(),
+  })
+  .passthrough();
+
 function extractRawToken(request: NextRequest): string | null {
   const headerToken = request.headers.get("x-booth-staff-token")?.trim();
   if (headerToken) return headerToken;
@@ -43,10 +59,11 @@ function extractRawToken(request: NextRequest): string | null {
 }
 
 export async function POST(request: NextRequest) {
-  const rawToken = extractRawToken(request);
-  if (!rawToken || !isBoothStaffTokenShape(rawToken)) {
-    return NextResponse.json(BOOTH_AUTH_FAILURE, { status: 401 });
-  }
+  try {
+    const rawToken = extractRawToken(request);
+    if (!rawToken || !isBoothStaffTokenShape(rawToken)) {
+      return errorResponse("ERR_AUTH_001", { message: BOOTH_AUTH_FAILURE.error });
+    }
 
   // Resolve token id for rate-limit key without treating missing tokens as
   // a separate error path (still 401 later if invalid).
@@ -95,19 +112,12 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
-  }
-
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
-  }
-
-  const record = body as Record<string, unknown>;
-  const deviceFingerprint =
+    const parsed = await parseBody(boothLeadBodySchema, request, {
+      message: "Invalid JSON body.",
+    });
+    if (parsed instanceof Response) return parsed;
+    const record = parsed;
+    const deviceFingerprint =
     (typeof record.deviceFingerprint === "string"
       ? record.deviceFingerprint
       : null) ||
@@ -138,29 +148,33 @@ export async function POST(request: NextRequest) {
     },
   });
 
-  if (!result.ok) {
-    return NextResponse.json(
-      { error: result.error },
-      { status: result.status }
-    );
-  }
+    if (!result.ok) {
+      return errorResponse(
+        result.status === 401 ? "ERR_AUTH_001" : "ERR_API_001",
+        { message: result.error }
+      );
+    }
 
-  return NextResponse.json(
-    {
-      success: true,
-      created: result.created,
-      lead: {
-        id: result.lead.id,
-        eventSponsorId: result.lead.eventSponsorId,
-        source: result.lead.source,
-        capturedAt: result.lead.capturedAt.toISOString(),
-        firstName: result.lead.firstName,
-        lastName: result.lead.lastName,
-        email: result.lead.email,
-        companyName: result.lead.companyName,
-        jobTitle: result.lead.jobTitle,
+    return NextResponse.json(
+      {
+        success: true,
+        created: result.created,
+        lead: {
+          id: result.lead.id,
+          eventSponsorId: result.lead.eventSponsorId,
+          source: result.lead.source,
+          capturedAt: result.lead.capturedAt.toISOString(),
+          firstName: result.lead.firstName,
+          lastName: result.lead.lastName,
+          email: result.lead.email,
+          companyName: result.lead.companyName,
+          jobTitle: result.lead.jobTitle,
+        },
       },
-    },
-    { status: result.created ? 201 : 200 }
-  );
+      { status: result.created ? 201 : 200 }
+    );
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }

@@ -4,25 +4,43 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest } from "next/server";
+import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { validateApiKey, apiResponse, apiError } from "@/lib/api-auth";
 import {
-  validateApiKey,
-  apiResponse,
-  apiError,
-  paginationParams,
-} from "@/lib/api-auth";
+  isNextControlFlowError,
+  parseBody,
+  parsePagination,
+} from "@/lib/api-validation";
+import { requiredTruthy } from "@/lib/schemas";
+
+const createRoomBodySchema = z.object({
+  name: requiredTruthy,
+  capacity: requiredTruthy,
+  softCapacity: z.unknown().optional(),
+  roomType: z.unknown().optional(),
+  floor: z.unknown().optional(),
+  building: z.unknown().optional(),
+  avEquipment: z.unknown().optional(),
+  accessibleEntrance: z.unknown().optional(),
+  notes: z.unknown().optional(),
+  isActive: z.unknown().optional(),
+});
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const auth = await validateApiKey(request, "rooms:read");
-  if (auth instanceof Response) return auth;
-
-  const { page, perPage, skip, sortBy, sortDir } = paginationParams(request);
-  const { slug } = await params;
-
   try {
+    const auth = await validateApiKey(request, "rooms:read");
+    if (auth instanceof Response) return auth;
+
+    const pagination = parsePagination(request, { envelope: "v1" });
+    if (pagination instanceof Response) return pagination;
+    const { page, perPage, skip, sortBy, sortDir } = pagination;
+    const { slug } = await params;
+
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true, venueId: true },
@@ -75,6 +93,7 @@ export async function GET(
       hasMore: skip + perPage < total,
     });
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error("GET /api/v1/events/[slug]/rooms error:", error);
     return apiError("Failed to fetch rooms", 500);
   }
@@ -84,12 +103,11 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const auth = await validateApiKey(request, "rooms:write");
-  if (auth instanceof Response) return auth;
-
-  const { slug } = await params;
-
   try {
+    const auth = await validateApiKey(request, "rooms:write");
+    if (auth instanceof Response) return auth;
+
+    const { slug } = await params;
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true, venueId: true },
@@ -106,7 +124,11 @@ export async function POST(
       return apiError("Event does not have a venue configured", 400);
     }
 
-    const body = await request.json();
+    const parsed = await parseBody(createRoomBodySchema, request, {
+      envelope: "v1",
+      message: "Missing required fields: name, capacity",
+    });
+    if (parsed instanceof Response) return parsed;
     const {
       name,
       capacity,
@@ -118,11 +140,7 @@ export async function POST(
       accessibleEntrance,
       notes,
       isActive,
-    } = body;
-
-    if (!name || !capacity) {
-      return apiError("Missing required fields: name, capacity");
-    }
+    } = parsed;
 
     const room = await prisma.room.create({
       data: {
@@ -137,7 +155,7 @@ export async function POST(
         accessibleEntrance: accessibleEntrance !== false,
         notes: notes || null,
         isActive: isActive !== false,
-      },
+      } as Prisma.RoomUncheckedCreateInput,
       select: {
         id: true,
         name: true,
@@ -156,6 +174,7 @@ export async function POST(
 
     return apiResponse(room, { created: true });
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error("POST /api/v1/events/[slug]/rooms error:", error);
     if (error instanceof SyntaxError) {
       return apiError("Invalid JSON in request body", 400);

@@ -7,19 +7,33 @@
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { prisma } from '@/lib/db';
-import { createLogger } from '@/lib/logger';
+import { z } from 'zod';
+import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 import {
   normalizeCreateBugReportInput,
   type CreateBugReportInput,
 } from '@/lib/bug-reports';
+import { prisma } from '@/lib/db';
+import { errorResponse } from '@/lib/errors';
 import { InputSecurityError, stripControlChars } from '@/lib/input-security';
+import { createLogger } from '@/lib/logger';
 import { ModerationError } from '@/lib/moderation';
 import {
   checkRateLimitPreset,
   clientIpFromRequest,
   rateLimitResponse,
 } from '@/lib/rate-limit';
+import { requiredTrimmedString } from '@/lib/schemas';
+
+const reportProblemBodySchema = z
+  .object({
+    description: requiredTrimmedString,
+    path: z.unknown().optional(),
+    errorCode: z.unknown().optional(),
+    source: z.unknown().optional(),
+    eventSlug: z.unknown().optional(),
+  })
+  .passthrough();
 
 const log = createLogger('report-problem');
 const MAX_PATH_LENGTH = 300;
@@ -113,22 +127,12 @@ export async function POST(request: NextRequest) {
       return rateLimitResponse(rl);
     }
 
-    const body = await request.json().catch(() => null);
-    if (!body || typeof body !== 'object') {
-      return NextResponse.json(
-        { error: 'invalid request body' },
-        { status: 400 }
-      );
-    }
+    const body = await parseBody(reportProblemBodySchema, request, {
+      message: 'description is required',
+    });
+    if (body instanceof Response) return body;
 
-    const rawDescription =
-      typeof body.description === 'string' ? body.description.trim() : '';
-    if (!rawDescription) {
-      return NextResponse.json(
-        { error: 'description is required' },
-        { status: 400 }
-      );
-    }
+    const rawDescription = body.description;
 
     const path = redactSensitivePathSegments(
       normalizePath(typeof body.path === 'string' ? body.path : '/')
@@ -188,7 +192,7 @@ export async function POST(request: NextRequest) {
       normalized = normalizeCreateBugReportInput(input);
     } catch (err) {
       if (err instanceof InputSecurityError || err instanceof ModerationError) {
-        return NextResponse.json({ error: err.message }, { status: 400 });
+        return errorResponse('ERR_API_001', { message: err.message });
       }
       throw err;
     }
@@ -215,6 +219,7 @@ export async function POST(request: NextRequest) {
     log.info('anonymous problem report recorded', { id: created.id, path });
     return NextResponse.json({ ok: true, id: created.id }, { status: 201 });
   } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
     log.error('failed to record problem report', {
       error: err instanceof Error ? err.message : String(err),
     });

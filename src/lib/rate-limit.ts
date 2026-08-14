@@ -716,6 +716,14 @@ export function _resetRateLimitForTests(): void {
   loggedMemoryRefused = false;
 }
 
+/**
+ * Test-only alias used by the invoice PDF route suite. Lives here so the
+ * production route module does not export a test hook (CONVENTIONS.md §1.6).
+ */
+export function __resetInvoicePdfRateLimitForTests(): void {
+  _resetRateLimitForTests();
+}
+
 /** Test-only: force a backend (memory/db) regardless of env. */
 export function _setRateLimitBackendForTests(
   backend: RateLimitBackend | null

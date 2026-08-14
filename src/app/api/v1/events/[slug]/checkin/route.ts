@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { validateApiKey, type ApiAuthResult } from '@/lib/api-auth';
 import { requireCheckinOrAdminApi } from '@/lib/auth';
@@ -12,15 +13,13 @@ import {
   MAX_CHECK_IN_BATCH_SIZE,
   type CheckInScanResult,
 } from '@/lib/checkin-contract';
+import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 
-interface LegacyCheckInRequest {
-  qrCode?: string;
-  registrationId?: string;
-}
-
-interface BatchCheckInRequest {
-  scans?: unknown[];
-}
+const checkInBodySchema = z.object({
+  scans: z.unknown().optional(),
+  qrCode: z.unknown().optional(),
+  registrationId: z.unknown().optional(),
+});
 
 interface CheckInResponse {
   success: boolean;
@@ -136,21 +135,16 @@ export async function POST(
       );
     }
 
-    let body: LegacyCheckInRequest & BatchCheckInRequest;
-    try {
-      body = (await request.json()) as LegacyCheckInRequest & BatchCheckInRequest;
-    } catch {
-      return NextResponse.json(
-        { success: false, message: 'Request body must be valid JSON' },
-        { status: 400 }
-      );
-    }
+    const parsed = await parseBody(checkInBodySchema, request, {
+      envelope: "legacy",
+    });
+    if (parsed instanceof Response) return parsed as NextResponse;
 
-    if (body.scans !== undefined) {
+    if (parsed.scans !== undefined) {
       if (
-        !Array.isArray(body.scans) ||
-        body.scans.length === 0 ||
-        body.scans.length > MAX_CHECK_IN_BATCH_SIZE
+        !Array.isArray(parsed.scans) ||
+        parsed.scans.length === 0 ||
+        parsed.scans.length > MAX_CHECK_IN_BATCH_SIZE
       ) {
         return NextResponse.json(
           {
@@ -161,7 +155,7 @@ export async function POST(
         );
       }
 
-      const results = await reconcileCheckInBatch(event.id, body.scans);
+      const results = await reconcileCheckInBatch(event.id, parsed.scans);
       return NextResponse.json(
         {
           success: true,
@@ -182,7 +176,7 @@ export async function POST(
       );
     }
 
-    if (!body.qrCode && !body.registrationId) {
+    if (!parsed.qrCode && !parsed.registrationId) {
       return NextResponse.json(
         { success: false, message: 'Either qrCode or registrationId is required' },
         { status: 400 }
@@ -192,11 +186,12 @@ export async function POST(
     const result = await reconcileCheckInScan(event.id, {
       clientScanId: 'single-request',
       scannedAt: new Date().toISOString(),
-      qrCode: body.qrCode,
-      registrationId: body.registrationId,
+      qrCode: parsed.qrCode as string | undefined,
+      registrationId: parsed.registrationId as string | undefined,
     });
     return legacyResponse(result);
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error('Check-in API error:', error);
     return NextResponse.json(
       { success: false, message: 'Internal server error' },
@@ -254,6 +249,7 @@ export async function GET(
       { status: 200 }
     );
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error('Check-in stats API error:', error);
     return NextResponse.json(
       { success: false, message: 'Internal server error' },

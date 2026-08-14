@@ -31,10 +31,8 @@ vi.mock('@/lib/invoice-pdf', () => ({
   renderInvoicePdf: mocks.renderInvoicePdf,
 }));
 
-import {
-  GET,
-  __resetInvoicePdfRateLimitForTests,
-} from '../../src/app/api/invoices/[token]/pdf/route';
+import { GET } from '../../src/app/api/invoices/[token]/pdf/route';
+import { __resetInvoicePdfRateLimitForTests } from '@/lib/rate-limit';
 import { generateAccessToken } from '@/lib/access-token';
 
 function makeRequest(ip = '203.0.113.10') {

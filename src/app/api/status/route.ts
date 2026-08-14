@@ -5,6 +5,8 @@
  */
 
 import { NextResponse } from "next/server";
+import { isNextControlFlowError } from "@/lib/api-validation";
+import { errorResponseFromUnknown } from "@/lib/errors";
 import {
   collectSystemStatus,
   httpStatusForReport,
@@ -18,21 +20,31 @@ import {
  * services are configured. Never requires auth (#10, #385).
  */
 export async function GET() {
-  const report = await collectSystemStatus();
-  return NextResponse.json(report, {
-    status: httpStatusForReport(report),
-    headers: {
-      "Cache-Control": "no-store",
-    },
-  });
+  try {
+    const report = await collectSystemStatus();
+    return NextResponse.json(report, {
+      status: httpStatusForReport(report),
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }
 
 export async function HEAD() {
-  const report = await collectSystemStatus();
-  return new NextResponse(null, {
-    status: httpStatusForReport(report),
-    headers: {
-      "Cache-Control": "no-store",
-    },
-  });
+  try {
+    const report = await collectSystemStatus();
+    return new NextResponse(null, {
+      status: httpStatusForReport(report),
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (err) {
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
+  }
 }

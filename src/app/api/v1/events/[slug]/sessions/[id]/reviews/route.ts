@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { checkDemoEventBySlug } from "@/lib/demo-mode-guard";
 import {
@@ -16,48 +17,70 @@ import {
   rateLimitResponse,
 } from "@/lib/rate-limit";
 import { getCurrentSubject } from "@/lib/auth";
+import {
+  isNextControlFlowError,
+  parseBody,
+} from "@/lib/api-validation";
+import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
+
+const sessionReviewBodySchema = z.object({
+  rating: z.unknown().optional(),
+  comment: z.preprocess(
+    (value) => (typeof value === "string" ? value : undefined),
+    z.string().optional()
+  ),
+  attendeeName: z.preprocess(
+    (value) => (typeof value === "string" ? value : undefined),
+    z.string().optional()
+  ),
+});
 
 // GET - list approved reviews for a session
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string; id: string }> }
 ) {
-  const { slug, id: sessionId } = await params;
+  try {
+    const { slug, id: sessionId } = await params;
 
-  const { requirePublicEventAccess } = await import(
-    "@/lib/public-event-access"
-  );
-  const access = await requirePublicEventAccess(req, slug);
-  if (!access.ok) return access.response;
-  const event = access.event;
+    const { requirePublicEventAccess } = await import(
+      "@/lib/public-event-access"
+    );
+    const access = await requirePublicEventAccess(req, slug);
+    if (!access.ok) return access.response;
+    const event = access.event;
 
-  // Scope reviews to sessions that belong to this event (never trust sessionId alone).
-  const session = await prisma.session.findFirst({
-    where: { id: sessionId, eventId: event.id },
-    select: { id: true },
-  });
-  if (!session) {
-    return NextResponse.json({ error: "Session not found" }, { status: 404 });
+    // Scope reviews to sessions that belong to this event (never trust sessionId alone).
+    const session = await prisma.session.findFirst({
+      where: { id: sessionId, eventId: event.id },
+      select: { id: true },
+    });
+    if (!session) {
+      return errorResponse("ERR_API_002", { message: "Session not found" });
+    }
+
+    const reviews = await prisma.sessionReview.findMany({
+      where: { sessionId: session.id, status: "APPROVED" },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        rating: true,
+        comment: true,
+        attendeeName: true,
+        isHighlighted: true,
+        createdAt: true,
+      },
+    });
+
+    const avg = reviews.length > 0
+      ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+      : 0;
+
+    return NextResponse.json({ reviews, averageRating: Math.round(avg * 10) / 10, count: reviews.length });
+  } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
+    return errorResponseFromUnknown(error);
   }
-
-  const reviews = await prisma.sessionReview.findMany({
-    where: { sessionId: session.id, status: "APPROVED" },
-    orderBy: { createdAt: "desc" },
-    select: {
-      id: true,
-      rating: true,
-      comment: true,
-      attendeeName: true,
-      isHighlighted: true,
-      createdAt: true,
-    },
-  });
-
-  const avg = reviews.length > 0
-    ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
-    : 0;
-
-  return NextResponse.json({ reviews, averageRating: Math.round(avg * 10) / 10, count: reviews.length });
 }
 
 // POST - submit a review
@@ -65,81 +88,91 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string; id: string }> }
 ) {
-  const ip = clientIpFromRequest(req);
-  const rl = await checkRateLimitPreset("public:session-reviews", ip, "publicForm");
-  if (!rl.allowed) {
-    return rateLimitResponse(rl);
-  }
-
-  const { slug, id: sessionId } = await params;
-  const userId = await getCurrentSubject();
-
-  const { requirePublicEventAccess } = await import(
-    "@/lib/public-event-access"
-  );
-  const access = await requirePublicEventAccess(req, slug);
-  if (!access.ok) return access.response;
-  const event = access.event;
-
-  // Demo Mode: reject all mutations against demo-enabled events.
-  const demoCheck = await checkDemoEventBySlug(slug);
-  if (demoCheck.rejected) {
-    return NextResponse.json({ error: demoCheck.message }, { status: demoCheck.status });
-  }
-
-  // Verify session exists and belongs to this event
-  const session = await prisma.session.findFirst({
-    where: { id: sessionId, eventId: event.id },
-  });
-  if (!session) return NextResponse.json({ error: "Session not found" }, { status: 404 });
-
-  const body = await req.json();
-  const { rating, comment, attendeeName } = body;
-
-  if (!rating || rating < 1 || rating > 5) {
-    return NextResponse.json({ error: "Rating must be 1-5" }, { status: 400 });
-  }
-
-  const safeComment =
-    typeof comment === "string" ? comment.slice(0, 1000) : null;
-  const safeName =
-    typeof attendeeName === "string" && attendeeName.trim()
-      ? attendeeName.trim().slice(0, 120)
-      : "Anonymous";
-
-  // Public session reviews: reject disallowed language (do not echo match).
-  if (safeComment && detectDisallowedContent(safeComment).flagged) {
-    return NextResponse.json(
-      { error: MODERATION_REJECTION_MESSAGE },
-      { status: 400 }
-    );
-  }
-  if (detectDisallowedContent(safeName).flagged) {
-    return NextResponse.json(
-      { error: MODERATION_REJECTION_MESSAGE },
-      { status: 400 }
-    );
-  }
-
-  // Prevent duplicate reviews from same user
-  if (userId) {
-    const existing = await prisma.sessionReview.findFirst({
-      where: { sessionId, clerkUserId: userId },
-    });
-    if (existing) {
-      return NextResponse.json({ error: "You have already reviewed this session" }, { status: 409 });
+  try {
+    const ip = clientIpFromRequest(req);
+    const rl = await checkRateLimitPreset("public:session-reviews", ip, "publicForm");
+    if (!rl.allowed) {
+      return rateLimitResponse(rl);
     }
+
+    const { slug, id: sessionId } = await params;
+    const userId = await getCurrentSubject();
+
+    const { requirePublicEventAccess } = await import(
+      "@/lib/public-event-access"
+    );
+    const access = await requirePublicEventAccess(req, slug);
+    if (!access.ok) return access.response;
+    const event = access.event;
+
+    // Demo Mode: reject all mutations against demo-enabled events.
+    const demoCheck = await checkDemoEventBySlug(slug);
+    if (demoCheck.rejected) {
+      return errorResponse("ERR_AUTH_002", {
+        message: demoCheck.message,
+      });
+    }
+
+    // Verify session exists and belongs to this event
+    const session = await prisma.session.findFirst({
+      where: { id: sessionId, eventId: event.id },
+    });
+    if (!session) {
+      return errorResponse("ERR_API_002", { message: "Session not found" });
+    }
+
+    const parsed = await parseBody(sessionReviewBodySchema, req);
+    if (parsed instanceof Response) return parsed;
+    const { rating, comment, attendeeName } = parsed;
+
+    if (!rating || (rating as number) < 1 || (rating as number) > 5) {
+      return errorResponse("ERR_API_001", { message: "Rating must be 1-5" });
+    }
+
+    const safeComment =
+      typeof comment === "string" ? comment.slice(0, 1000) : null;
+    const safeName =
+      typeof attendeeName === "string" && attendeeName.trim()
+        ? attendeeName.trim().slice(0, 120)
+        : "Anonymous";
+
+    // Public session reviews: reject disallowed language (do not echo match).
+    if (safeComment && detectDisallowedContent(safeComment).flagged) {
+      return errorResponse("ERR_API_001", {
+        message: MODERATION_REJECTION_MESSAGE,
+      });
+    }
+    if (detectDisallowedContent(safeName).flagged) {
+      return errorResponse("ERR_API_001", {
+        message: MODERATION_REJECTION_MESSAGE,
+      });
+    }
+
+    // Prevent duplicate reviews from same user
+    if (userId) {
+      const existing = await prisma.sessionReview.findFirst({
+        where: { sessionId, clerkUserId: userId },
+      });
+      if (existing) {
+        return errorResponse("ERR_API_006", {
+          message: "You have already reviewed this session",
+        });
+      }
+    }
+
+    const review = await prisma.sessionReview.create({
+      data: {
+        sessionId,
+        clerkUserId: userId || null,
+        attendeeName: safeName,
+        rating: Math.round(rating as number),
+        comment: safeComment || null,
+      },
+    });
+
+    return NextResponse.json(review, { status: 201 });
+  } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
+    return errorResponseFromUnknown(error);
   }
-
-  const review = await prisma.sessionReview.create({
-    data: {
-      sessionId,
-      clerkUserId: userId || null,
-      attendeeName: safeName,
-      rating: Math.round(rating),
-      comment: safeComment || null,
-    },
-  });
-
-  return NextResponse.json(review, { status: 201 });
 }

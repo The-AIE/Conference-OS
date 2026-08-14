@@ -191,7 +191,7 @@ describe('public session-card data route', () => {
     'http://localhost/api/public/session-card-data?eventSlug=event-one',
   ])('requires both valid route identifiers: %s', async (url) => {
     const response = await getSessionCardData(new NextRequest(url));
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(422);
     expect(mocks.sessionFindFirst).not.toHaveBeenCalled();
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
   });

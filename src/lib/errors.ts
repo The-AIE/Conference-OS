@@ -125,7 +125,7 @@ export const ERROR_CODES = {
   ERR_PAY_003: {
     code: "ERR_PAY_003",
     message: "Invalid webhook signature",
-    httpStatus: 400,
+    httpStatus: 401,
     area: "payment",
     summary: "Stripe webhook signature verification failed",
   },
@@ -146,7 +146,7 @@ export const ERROR_CODES = {
   ERR_PAY_006: {
     code: "ERR_PAY_006",
     message: "Missing stripe-signature header",
-    httpStatus: 400,
+    httpStatus: 401,
     area: "payment",
     summary: "Stripe webhook request missing signature header",
   },
@@ -203,6 +203,20 @@ export const ERROR_CODES = {
     area: "email",
     summary: "Resend rejected the message or network error",
   },
+  ERR_EMAIL_003: {
+    code: "ERR_EMAIL_003",
+    message: "Missing svix signature headers",
+    httpStatus: 401,
+    area: "email",
+    summary: "Resend/Svix webhook request missing svix-id/timestamp/signature",
+  },
+  ERR_EMAIL_004: {
+    code: "ERR_EMAIL_004",
+    message: "Invalid webhook signature",
+    httpStatus: 401,
+    area: "email",
+    summary: "Resend/Svix webhook signature verification failed",
+  },
 
   // ── Third-party integrations ────────────────────────────────────────
   ERR_INT_001: {
@@ -254,7 +268,7 @@ export const ERROR_CODES = {
   ERR_API_001: {
     code: "ERR_API_001",
     message: "Bad request",
-    httpStatus: 400,
+    httpStatus: 422,
     area: "api",
     summary: "Request validation failed",
   },
@@ -285,6 +299,13 @@ export const ERROR_CODES = {
     httpStatus: 405,
     area: "api",
     summary: "HTTP method not supported for this route",
+  },
+  ERR_API_006: {
+    code: "ERR_API_006",
+    message: "Request conflicts with current resource state",
+    httpStatus: 409,
+    area: "api",
+    summary: "Valid request rejected because of current state (duplicate, already-open, already-processed)",
   },
 
   // ── Database ────────────────────────────────────────────────────────

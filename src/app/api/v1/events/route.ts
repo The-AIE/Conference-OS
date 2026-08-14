@@ -4,23 +4,43 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest } from "next/server";
+import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { validateApiKey, apiResponse, apiError } from "@/lib/api-auth";
 import {
-  validateApiKey,
-  apiResponse,
-  apiError,
-  paginationParams,
-} from "@/lib/api-auth";
+  isNextControlFlowError,
+  parseBody,
+  parsePagination,
+  parseQuery,
+} from "@/lib/api-validation";
+import { requiredTruthy } from "@/lib/schemas";
+
+const eventsListQuerySchema = z.object({
+  search: z.string().optional(),
+});
+
+const createEventBodySchema = z.object({
+  name: requiredTruthy,
+  slug: requiredTruthy,
+  description: z.unknown().optional(),
+  startDate: requiredTruthy,
+  endDate: requiredTruthy,
+});
 
 export async function GET(request: NextRequest) {
-  const auth = await validateApiKey(request, "events:read");
-  if (auth instanceof Response) return auth;
-
-  const { page, perPage, skip, sortBy, sortDir } = paginationParams(request);
-  const url = new URL(request.url);
-  const search = url.searchParams.get("search");
-
   try {
+    const auth = await validateApiKey(request, "events:read");
+    if (auth instanceof Response) return auth;
+
+    const pagination = parsePagination(request, { envelope: "v1" });
+    if (pagination instanceof Response) return pagination;
+    const { page, perPage, skip, sortBy, sortDir } = pagination;
+
+    const query = parseQuery(eventsListQuerySchema, request, { envelope: "v1" });
+    if (query instanceof Response) return query;
+    const { search } = query;
+
     const searchWhere = search
       ? {
           OR: [
@@ -63,33 +83,36 @@ export async function GET(request: NextRequest) {
       hasMore: skip + perPage < total,
     });
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error("GET /api/v1/events error:", error);
     return apiError("Failed to fetch events", 500);
   }
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await validateApiKey(request, "events:write");
-  if (auth instanceof Response) return auth;
-
-  // Creating a new event is an account-level action; a key scoped to one
-  // event must not be able to mint another.
-  if (auth.eventId !== null) {
-    return apiError("API key is not authorized to create events", 403);
-  }
-
   try {
-    const body = await request.json();
-    const { name, slug, description, startDate, endDate } = body;
+    const auth = await validateApiKey(request, "events:write");
+    if (auth instanceof Response) return auth;
 
-    if (!name || !slug || !startDate || !endDate) {
-      return apiError("Missing required fields: name, slug, startDate, endDate");
+    // Creating a new event is an account-level action; a key scoped to one
+    // event must not be able to mint another.
+    if (auth.eventId !== null) {
+      return apiError("API key is not authorized to create events", 403);
     }
 
+    const parsed = await parseBody(createEventBodySchema, request, {
+      envelope: "v1",
+      message: "Missing required fields: name, slug, startDate, endDate",
+    });
+    if (parsed instanceof Response) return parsed;
+    const { name, slug, description, startDate, endDate } = parsed;
+
     // Check if slug already exists
-    const existing = await prisma.event.findUnique({ where: { slug } });
+    const existing = await prisma.event.findUnique({
+      where: { slug } as { slug: string },
+    });
     if (existing) {
-      return apiError("Event with this slug already exists", 400);
+      return apiError("Event with this slug already exists", 409);
     }
 
     const event = await prisma.event.create({
@@ -97,10 +120,10 @@ export async function POST(request: NextRequest) {
         name,
         slug,
         description: description || null,
-        startDate: new Date(startDate),
-        endDate: new Date(endDate),
+        startDate: new Date(startDate as string | number | Date),
+        endDate: new Date(endDate as string | number | Date),
         scheduleStatus: "DRAFT",
-      },
+      } as Prisma.EventUncheckedCreateInput,
       select: {
         id: true,
         name: true,
@@ -115,6 +138,7 @@ export async function POST(request: NextRequest) {
 
     return apiResponse(event, { created: true });
   } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     console.error("POST /api/v1/events error:", error);
     if (error instanceof SyntaxError) {
       return apiError("Invalid JSON in request body", 400);

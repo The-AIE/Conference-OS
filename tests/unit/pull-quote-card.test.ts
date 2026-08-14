@@ -49,7 +49,7 @@ describe('quote-card-data API', () => {
     const res = await getQuoteCardData(
       new NextRequest('http://localhost/api/public/quote-card-data?eventSlug=bad slug&quoteId=x'),
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
   });
 
   it('returns 404 when quote missing', async () => {

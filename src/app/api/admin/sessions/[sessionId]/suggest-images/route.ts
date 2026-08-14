@@ -12,6 +12,8 @@ import {
   detectPromptInjection,
   sanitizeFreeText,
 } from '@/lib/input-security';
+import { isNextControlFlowError } from '@/lib/api-validation';
+import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
 
 /**
  * POST /api/admin/sessions/[sessionId]/suggest-images
@@ -56,41 +58,42 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ sessionId: string }> }
 ) {
-  await requireAdmin();
-
-  const { sessionId } = await params;
-
-  const session = await prisma.session.findUnique({
-    where: { id: sessionId },
-    select: { title: true, description: true, sessionType: true, tags: true },
-  });
-
-  if (!session) {
-    return NextResponse.json({ error: 'Session not found' }, { status: 404 });
-  }
-
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-
-  if (!apiKey) {
-    // Graceful degradation: return deterministic Picsum images
-    return NextResponse.json({ images: fallbackImages(session.title) });
-  }
-
   try {
-    // Bound + strip controls before free text reaches the model. If the stored
-    // description looks like injection bait, fall back to non-LLM keywords.
-    const safeTitle = clampToMaxLength(sanitizeFreeText(session.title), 200);
-    const safeDescription = session.description
-      ? clampToMaxLength(sanitizeFreeText(session.description), 300)
-      : '';
-    const freeTextForModel = `${safeTitle}\n${safeDescription}`;
-    if (detectPromptInjection(freeTextForModel).flagged) {
-      return NextResponse.json({ images: fallbackImages(safeTitle || session.title) });
+    await requireAdmin();
+
+    const { sessionId } = await params;
+
+    const session = await prisma.session.findUnique({
+      where: { id: sessionId },
+      select: { title: true, description: true, sessionType: true, tags: true },
+    });
+
+    if (!session) {
+      return errorResponse('ERR_API_002', { message: 'Session not found' });
     }
 
-    const client = new Anthropic({ apiKey });
+    const apiKey = process.env.ANTHROPIC_API_KEY;
 
-    const prompt = `You are helping an event organizer find a feature image for a conference session.
+    if (!apiKey) {
+      // Graceful degradation: return deterministic Picsum images
+      return NextResponse.json({ images: fallbackImages(session.title) });
+    }
+
+    try {
+      // Bound + strip controls before free text reaches the model. If the stored
+      // description looks like injection bait, fall back to non-LLM keywords.
+      const safeTitle = clampToMaxLength(sanitizeFreeText(session.title), 200);
+      const safeDescription = session.description
+        ? clampToMaxLength(sanitizeFreeText(session.description), 300)
+        : '';
+      const freeTextForModel = `${safeTitle}\n${safeDescription}`;
+      if (detectPromptInjection(freeTextForModel).flagged) {
+        return NextResponse.json({ images: fallbackImages(safeTitle || session.title) });
+      }
+
+      const client = new Anthropic({ apiKey });
+
+      const prompt = `You are helping an event organizer find a feature image for a conference session.
 
 Session title: ${safeTitle}
 Session type: ${session.sessionType}
@@ -99,32 +102,36 @@ ${session.tags?.length ? `Tags: ${session.tags.join(', ')}` : ''}
 
 Generate exactly 6 short, specific Unsplash search keywords (2-3 words each) that would find visually compelling, professional, on-topic images for this session. Return ONLY a JSON array of strings, nothing else. Example: ["machine learning","neural network","data visualization","AI chip","cloud computing","tech conference"]`;
 
-    const message = await client.messages.create({
-      model: 'claude-3-haiku-20240307',
-      max_tokens: 200,
-      messages: [{ role: 'user', content: prompt }],
-    });
+      const message = await client.messages.create({
+        model: 'claude-3-haiku-20240307',
+        max_tokens: 200,
+        messages: [{ role: 'user', content: prompt }],
+      });
 
-    const content = message.content[0];
-    if (content.type !== 'text') throw new Error('Unexpected response type');
+      const content = message.content[0];
+      if (content.type !== 'text') throw new Error('Unexpected response type');
 
-    // Parse the JSON array from Claude's response
-    const jsonMatch = content.text.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) throw new Error('No JSON array in response');
+      // Parse the JSON array from Claude's response
+      const jsonMatch = content.text.match(/\[[\s\S]*\]/);
+      if (!jsonMatch) throw new Error('No JSON array in response');
 
-    const keywords: string[] = JSON.parse(jsonMatch[0]);
-    if (!Array.isArray(keywords) || keywords.length === 0) throw new Error('Empty keyword array');
+      const keywords: string[] = JSON.parse(jsonMatch[0]);
+      if (!Array.isArray(keywords) || keywords.length === 0) throw new Error('Empty keyword array');
 
-    const images: SuggestedImage[] = keywords.slice(0, 6).map((kw) => ({
-      // Unsplash Source: free, no API key, redirects to a relevant photo
-      url: `https://source.unsplash.com/featured/800x450/?${encodeURIComponent(kw.replace(/\s+/g, ','))}`,
-      alt: kw,
-      keyword: kw,
-    }));
+      const images: SuggestedImage[] = keywords.slice(0, 6).map((kw) => ({
+        // Unsplash Source: free, no API key, redirects to a relevant photo
+        url: `https://source.unsplash.com/featured/800x450/?${encodeURIComponent(kw.replace(/\s+/g, ','))}`,
+        alt: kw,
+        keyword: kw,
+      }));
 
-    return NextResponse.json({ images });
+      return NextResponse.json({ images });
+    } catch (err) {
+      console.error('Image suggestion failed, using fallback:', err);
+      return NextResponse.json({ images: fallbackImages(session.title) });
+    }
   } catch (err) {
-    console.error('Image suggestion failed, using fallback:', err);
-    return NextResponse.json({ images: fallbackImages(session.title) });
+    if (isNextControlFlowError(err)) throw err;
+    return errorResponseFromUnknown(err);
   }
 }
