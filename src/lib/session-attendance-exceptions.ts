@@ -47,7 +47,7 @@ export function exceptionFingerprint(ex: DetectedException): string {
  * rows with the same fingerprint are left alone; detail is refreshed.
  * Does not re-open RESOLVED/DISMISSED rows.
  */
-export async function persistDetectedExceptions(
+async function persistDetectedExceptions(
   findings: DetectedException[]
 ): Promise<{ created: number; updated: number }> {
   let created = 0;

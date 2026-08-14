@@ -34,9 +34,9 @@ export const DEFAULT_SHORT_TEXT_MAX = 4_000;
 /** Support-chat / agent message hard cap (aligned with agent-guardrails). */
 export const AI_INPUT_MAX_CHARS = 1_500;
 /** Email length cap (RFC 5321 practical bound). */
-export const EMAIL_MAX_LENGTH = 254;
+const EMAIL_MAX_LENGTH = 254;
 /** Phone length cap for E.164-ish strings. */
-export const PHONE_MAX_LENGTH = 32;
+const PHONE_MAX_LENGTH = 32;
 
 // ── Error type ──────────────────────────────────────────────
 

@@ -32,7 +32,7 @@ export type DeliverableItemInput = {
 
 export type TemplateItemsJson = DeliverableItemInput[];
 
-export const DEFAULT_CHASER_CADENCE_DAYS = 7; // first of 7/3/1 schedule (PR2)
+const DEFAULT_CHASER_CADENCE_DAYS = 7; // first of 7/3/1 schedule (PR2)
 
 export async function listDeliverablesForSubject(input: {
   eventId: string;

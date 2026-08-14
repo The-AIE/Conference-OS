@@ -75,8 +75,8 @@ const EXIT_KINDS: AttendanceEvidenceKind[] = [
 ];
 
 /** Default grace for late entry / early exit (minutes). */
-export const DEFAULT_LATE_GRACE_MINUTES = 15;
-export const DEFAULT_EARLY_EXIT_GRACE_MINUTES = 10;
+const DEFAULT_LATE_GRACE_MINUTES = 15;
+const DEFAULT_EARLY_EXIT_GRACE_MINUTES = 10;
 /** Scan-and-leave: exit within this many minutes of entry. */
 export const SCAN_AND_LEAVE_MINUTES = 5;
 

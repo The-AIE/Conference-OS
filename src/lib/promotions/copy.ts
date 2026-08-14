@@ -263,7 +263,7 @@ export function buildFallbackCopyVariants(
   return variants;
 }
 
-export function sanitizeCopyVariant(variant: AdCopyVariant): AdCopyVariant {
+function sanitizeCopyVariant(variant: AdCopyVariant): AdCopyVariant {
   const headline = clampToMaxLength(
     scrubProhibitedWords(sanitizeFreeText(variant.headline)),
     70
@@ -279,7 +279,7 @@ export function sanitizeCopyVariant(variant: AdCopyVariant): AdCopyVariant {
   return { headline, body, cta };
 }
 
-export function assertCopyClean(variant: AdCopyVariant): void {
+function assertCopyClean(variant: AdCopyVariant): void {
   for (const field of [variant.headline, variant.body, variant.cta]) {
     const check = checkProhibitedWords(field);
     if (!check.ok) {

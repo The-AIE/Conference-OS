@@ -34,7 +34,7 @@ const ICONS: Record<string, ReactNode> = {
 };
 
 /** Custom MenuItems driven by Clerk publicMetadata.role. */
-export function AccountMenuItems() {
+function AccountMenuItems() {
   const { user } = useUser();
   const role = (user?.publicMetadata as { role?: string } | undefined)?.role;
   const items = getAccountMenuItems(role);

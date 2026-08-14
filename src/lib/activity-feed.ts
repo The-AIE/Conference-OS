@@ -41,7 +41,7 @@ export const ACTIVITY_FEED_PAGE_SIZE = 50;
  * `cos.activity.hiddenCategories.v1:{organizerKey}` so filters follow the
  * signed-in organizer (or a stable demo/local key), not the event.
  */
-export const ACTIVITY_FILTER_STORAGE_PREFIX =
+const ACTIVITY_FILTER_STORAGE_PREFIX =
   'cos.activity.hiddenCategories.v1';
 
 export function activityFilterStorageKey(organizerKey: string): string {
@@ -150,7 +150,7 @@ export function visibleCategories(
   return ACTIVITY_CATEGORIES.filter((c) => !hide.has(c));
 }
 
-export function isActivityCategory(value: string): value is ActivityCategory {
+function isActivityCategory(value: string): value is ActivityCategory {
   return (ACTIVITY_CATEGORIES as readonly string[]).includes(value);
 }
 

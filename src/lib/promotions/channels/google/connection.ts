@@ -29,7 +29,6 @@ import {
   type GoogleAdsEnv,
 } from './config';
 import {
-  GoogleAdsApiError,
   refreshGoogleAdsAccessToken,
 } from './client';
 import type { AdChannelConnectionState } from '../types';
@@ -374,17 +373,4 @@ export async function getGoogleAdsConnectionState(
     accountLabel: null,
     missingEnv: [],
   };
-}
-
-export function toCredentialError(err: unknown): {
-  message: string;
-  credentialError: boolean;
-} {
-  if (err instanceof GoogleAdsApiError) {
-    return { message: err.message, credentialError: err.credentialError };
-  }
-  if (err instanceof Error) {
-    return { message: err.message, credentialError: false };
-  }
-  return { message: 'Unknown Google Ads error', credentialError: false };
 }

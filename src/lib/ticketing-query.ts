@@ -7,7 +7,6 @@ import type { RegistrationStatus } from '@prisma/client';
 import {
   CURSOR_LIST_PAGE_SIZE,
   boundedText,
-  pageCount as sharedPageCount,
   parseCursorParam,
   type SearchParamsRecord as SharedSearchParamsRecord,
 } from '@/lib/list-pagination';
@@ -15,7 +14,7 @@ import {
 export const REGISTRATION_PAGE_SIZE = CURSOR_LIST_PAGE_SIZE;
 export const DISCOUNT_CODE_PAGE_SIZE = 25;
 
-export const REGISTRATION_SORTS = [
+const REGISTRATION_SORTS = [
   'name',
   'email',
   'ticket',
@@ -25,7 +24,7 @@ export const REGISTRATION_SORTS = [
   'checked-in',
 ] as const;
 
-export const DISCOUNT_CODE_SORTS = [
+const DISCOUNT_CODE_SORTS = [
   'code',
   'uses',
   'revenue',
@@ -80,10 +79,6 @@ function parseDirection(
   fallback: SortDirection
 ): SortDirection {
   return value === 'asc' || value === 'desc' ? value : fallback;
-}
-
-export function pageCount(total: number, pageSize: number): number {
-  return sharedPageCount(total, pageSize);
 }
 
 export function parseRegistrationQuery(

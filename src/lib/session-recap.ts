@@ -23,9 +23,9 @@ import {
 } from '@/lib/content-voice';
 import { normalizeSafeText } from '@/lib/input-security';
 
-export const RECAP_SUMMARY_MAX = 2_000;
-export const NEWSLETTER_SUMMARY_MAX = 4_000;
-export const TRANSCRIPT_EXCERPT_MAX = 12_000;
+const RECAP_SUMMARY_MAX = 2_000;
+const NEWSLETTER_SUMMARY_MAX = 4_000;
+const TRANSCRIPT_EXCERPT_MAX = 12_000;
 
 export type SessionRecapSource = {
   eventName: string;

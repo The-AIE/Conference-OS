@@ -63,7 +63,7 @@ export type EventMemberAccess =
 /**
  * Normalize email for EventMember unique-key matching (same rule as CFP).
  */
-export function normalizeEventMemberEmail(email: string): string {
+function normalizeEventMemberEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 

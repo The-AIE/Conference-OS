@@ -53,10 +53,10 @@ export {
 export const MCP_OAUTH_CLIENT_ID_PREFIX = "mcp_oauth_";
 
 /** Authorization codes live 10 minutes (OAuth 2.1 guidance: short-lived). */
-export const MCP_OAUTH_CODE_TTL_MS = 10 * 60 * 1000;
+const MCP_OAUTH_CODE_TTL_MS = 10 * 60 * 1000;
 
 /** Access tokens (cos_ keys) expire after 24 hours. */
-export const MCP_OAUTH_ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const MCP_OAUTH_ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** Only S256 PKCE is accepted (OAuth 2.1 / MCP requirement). */
 export const MCP_OAUTH_CODE_CHALLENGE_METHOD = "S256" as const;
@@ -105,7 +105,7 @@ export function pkceS256Challenge(verifier: string): string {
   return createHash("sha256").update(verifier, "ascii").digest("base64url");
 }
 
-export function timingSafeEqualString(a: string, b: string): boolean {
+function timingSafeEqualString(a: string, b: string): boolean {
   try {
     const ba = Buffer.from(a);
     const bb = Buffer.from(b);

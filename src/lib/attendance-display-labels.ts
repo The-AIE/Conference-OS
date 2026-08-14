@@ -12,7 +12,7 @@
  */
 
 /** Attendance evidence kinds used on the record/correct forms. */
-export const ATTENDANCE_TYPE_VALUES = [
+const ATTENDANCE_TYPE_VALUES = [
   'ENTRY_SCAN',
   'EXIT_SCAN',
   'CHECKPOINT',
@@ -52,7 +52,7 @@ const EXCEPTION_KIND_LABELS: Record<ExceptionKindValue, string> = {
 };
 
 /** Exception queue status filter values. */
-export const EXCEPTION_STATUS_VALUES = [
+const EXCEPTION_STATUS_VALUES = [
   'OPEN',
   'RESOLVED',
   'DISMISSED',

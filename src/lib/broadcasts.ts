@@ -9,7 +9,7 @@ import type { Prisma, RegistrationStatus } from '@prisma/client';
 export const BROADCAST_CHANNELS = ['EMAIL', 'SMS', 'BOTH'] as const;
 export type BroadcastChannel = (typeof BROADCAST_CHANNELS)[number];
 
-export const CHECKED_IN_FILTERS = [
+const CHECKED_IN_FILTERS = [
   'all',
   'checked_in',
   'not_checked_in',

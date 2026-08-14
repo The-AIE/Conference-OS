@@ -27,7 +27,7 @@ import {
 const log = createLogger('link-check');
 
 export const DEFAULT_LINK_CHECK_CONCURRENCY = 4;
-export const DEFAULT_LINK_CHECK_DELAY_MS = 100;
+const DEFAULT_LINK_CHECK_DELAY_MS = 100;
 /** Hard cap per run so a giant archive cannot runaway. */
 export const DEFAULT_LINK_CHECK_MAX_URLS = 500;
 

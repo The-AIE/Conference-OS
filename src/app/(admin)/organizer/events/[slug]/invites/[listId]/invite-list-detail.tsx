@@ -16,6 +16,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { ErrorBanner } from '@/components/ui/error-banner';
 import type { InviteFunnelCounts } from '@/lib/invite-lists';
 import { statusLabel } from '@/lib/invite-lists';
 import {
@@ -170,17 +171,7 @@ export default function InviteListDetail({
         />
       </div>
 
-      {error && (
-        <div
-          role="alert"
-          className="flex items-center justify-between rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300"
-        >
-          <span>{error}</span>
-          <button type="button" onClick={() => setError(null)} aria-label="Dismiss">
-            <X className="h-4 w-4" aria-hidden={true} />
-          </button>
-        </div>
-      )}
+      <ErrorBanner error={error} onDismiss={() => setError(null)} />
       {message && (
         <div
           role="status"

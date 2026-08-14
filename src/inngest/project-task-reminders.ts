@@ -36,7 +36,7 @@ import {
 } from '@/lib/project-collab-core';
 import { notifyProjectTaskCollaborator } from '@/lib/project-task-notifications';
 
-export const PROJECT_TASK_REMINDER_CRON_ID = 'project-task-due-reminders';
+const PROJECT_TASK_REMINDER_CRON_ID = 'project-task-due-reminders';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Page size for the cursor scan. */
@@ -45,7 +45,7 @@ export const REMINDER_SCAN_PAGE_SIZE = 200;
  * Upper bound of the actionable due range: the farthest window is T-7
  * calendar days; one extra day absorbs timezone offsets (UTC+14 max).
  */
-export const REMINDER_SCAN_HORIZON_MS = 8 * DAY_MS;
+const REMINDER_SCAN_HORIZON_MS = 8 * DAY_MS;
 
 export type ReminderScanTask = {
   id: string;

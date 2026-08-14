@@ -30,7 +30,7 @@ export const MCP_SYNTHETIC_CHECK_REQUEST_ID = "mcp-synthetic-check";
  * Network timeout for the probe. Matches other first-party outbound fetch
  * call sites (Twilio, Slack, Discord: 10_000 ms).
  */
-export const MCP_SYNTHETIC_CHECK_TIMEOUT_MS = 10_000;
+const MCP_SYNTHETIC_CHECK_TIMEOUT_MS = 10_000;
 
 /**
  * Env slice needed by the probe. Intentionally does **not** reuse

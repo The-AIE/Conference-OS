@@ -294,7 +294,7 @@ export function cfpReviewerInviteUnavailableReason(input: {
   return null;
 }
 
-export function escapeHtmlForEmail(value: string): string {
+function escapeHtmlForEmail(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

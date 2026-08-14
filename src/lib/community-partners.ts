@@ -42,7 +42,7 @@ export type CommunityPartnerRow = {
   notes: string | null;
 };
 
-export async function ensureCommunityPartnerTier(eventId: string) {
+async function ensureCommunityPartnerTier(eventId: string) {
   const existing = await prisma.sponsorTier.findFirst({
     where: {
       eventId,

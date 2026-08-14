@@ -213,7 +213,7 @@ function splitFullName(full: string): { firstName: string | null; lastName: stri
   };
 }
 
-export function mapProspectCsvRow(
+function mapProspectCsvRow(
   headers: string[],
   cells: string[],
   mapping: ProspectCsvColumnMapping,

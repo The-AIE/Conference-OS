@@ -22,8 +22,8 @@ import {
 const log = createLogger("crm-enrichment");
 
 /** `NoopEnrichmentProvider.name` — enrichment is switched off. */
-export const ENRICHMENT_DISABLED_PROVIDER = "none";
-export const ENRICHMENT_DISABLED_REASON = "Enrichment provider not configured";
+const ENRICHMENT_DISABLED_PROVIDER = "none";
+const ENRICHMENT_DISABLED_REASON = "Enrichment provider not configured";
 
 /**
  * Resolve the deployment's single Organization.
@@ -45,7 +45,7 @@ async function resolveSiteOrganizationId(): Promise<string | null> {
 }
 
 /** Enrichable professional fields shown side-by-side in the UI. */
-export const ENRICHMENT_DISPLAY_FIELDS = [
+const ENRICHMENT_DISPLAY_FIELDS = [
   "companyName",
   "jobTitle",
   "linkedInUrl",

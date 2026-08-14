@@ -18,7 +18,7 @@ import {
 /**
  * Read the signed unlock cookie for an event slug (server components / actions).
  */
-export async function readEventAccessCookie(
+async function readEventAccessCookie(
   eventSlug: string
 ): Promise<string | undefined> {
   const store = await cookies();

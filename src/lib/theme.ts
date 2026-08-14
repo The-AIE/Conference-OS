@@ -157,7 +157,7 @@ export function matchThemePreset(fields: {
 }
 
 /** Darken a #rrggbb color by a factor (0–1). */
-export function darken(hex: string, factor = 0.15): string {
+function darken(hex: string, factor = 0.15): string {
   const n = parseInt(hex.slice(1), 16);
   const ch = (shift: number) =>
     Math.max(0, Math.round(((n >> shift) & 0xff) * (1 - factor)))
@@ -167,7 +167,7 @@ export function darken(hex: string, factor = 0.15): string {
 }
 
 /** Lighten a #rrggbb color toward white by a factor (0–1). */
-export function lighten(hex: string, factor = 0.35): string {
+function lighten(hex: string, factor = 0.35): string {
   const n = parseInt(hex.slice(1), 16);
   const ch = (shift: number) => {
     const v = (n >> shift) & 0xff;

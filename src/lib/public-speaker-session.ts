@@ -58,7 +58,7 @@ export const findPublicSpeakerSession = cache(findPublicSpeakerSessionUncached);
  * (e.g. "dr-nebula-vex"). Returns all published sessions for that speaker
  * within the event, newest-first by start time.
  */
-export async function findPublicEventSpeakerUncached(
+async function findPublicEventSpeakerUncached(
   eventSlug: string,
   speakerKey: string
 ) {

@@ -540,7 +540,7 @@ export function isSecureDemoCookieHost(
  * Derive Secure for browser client helpers from `location.hostname`.
  * SSR / non-browser: Secure off (no location).
  */
-export function shouldSecureDemoSessionCookie(): boolean {
+function shouldSecureDemoSessionCookie(): boolean {
   if (typeof location === 'undefined') return false;
   return isSecureDemoCookieHost(location.hostname);
 }

@@ -33,7 +33,7 @@ export async function hasAcceptedEulaVersion(
 /**
  * Best-effort client IP from proxy headers. Empty string is treated as unknown.
  */
-export async function resolveClientIpAddress(): Promise<string | undefined> {
+async function resolveClientIpAddress(): Promise<string | undefined> {
   try {
     const requestHeaders = await headers();
     const forwarded = requestHeaders

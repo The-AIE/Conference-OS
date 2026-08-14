@@ -51,7 +51,7 @@ export type AdminClaimStore = {
   }): Promise<number>;
 };
 
-export const prismaAdminClaimStore: AdminClaimStore = {
+const prismaAdminClaimStore: AdminClaimStore = {
   async create(input) {
     const row = await prisma.adminClaim.create({
       data: {

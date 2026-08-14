@@ -127,7 +127,7 @@ async function loadTodaySessions(
 /**
  * Resolve which roles apply for a person on an event (no exclusive pick).
  */
-export async function resolveRolesForPerson(input: {
+async function resolveRolesForPerson(input: {
   eventId: string;
   clerkUserId?: string | null;
   email: string;

@@ -27,7 +27,7 @@ export const ROOT_PATH_CANDIDATES: ReadonlyArray<{ path: string; label: string }
 ];
 
 /** Human sitemap of an event's public sections (routes that exist on disk). */
-export const EVENT_SECTION_CANDIDATES: ReadonlyArray<{
+const EVENT_SECTION_CANDIDATES: ReadonlyArray<{
   sub: string;
   label: string;
 }> = [

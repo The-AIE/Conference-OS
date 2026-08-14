@@ -116,7 +116,7 @@ export async function sendMorningBriefToRecipient(
   };
 }
 
-export async function sendMorningBriefEmail(
+async function sendMorningBriefEmail(
   brief: MorningBrief,
   toEmail: string
 ): Promise<{ sent: boolean; reason: string }> {
@@ -182,7 +182,7 @@ export async function sendMorningBriefEmail(
   return { sent: true, reason: 'ok' };
 }
 
-export async function sendMorningBriefSms(
+async function sendMorningBriefSms(
   brief: MorningBrief,
   recipient: Pick<
     MorningBriefRecipientData,

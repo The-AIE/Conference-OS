@@ -14,7 +14,7 @@ import { randomBytes } from 'node:crypto';
  *
  * 32 bytes → 64 hex chars → 256 bits of entropy.
  */
-export const ACCESS_TOKEN_BYTES = 32;
+const ACCESS_TOKEN_BYTES = 32;
 export const ACCESS_TOKEN_HEX_LENGTH = ACCESS_TOKEN_BYTES * 2;
 
 const HEX_TOKEN = new RegExp(`^[0-9a-f]{${ACCESS_TOKEN_HEX_LENGTH}}$`);

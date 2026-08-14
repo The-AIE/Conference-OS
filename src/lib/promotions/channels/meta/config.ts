@@ -4,6 +4,11 @@
  * via any medium, is strictly prohibited.
  */
 
+import {
+  PLACEHOLDER_ENV_PATTERN as PLACEHOLDER_PATTERN,
+  type ChannelEnv,
+} from '../env';
+
 /**
  * Env-gated Meta Marketing API configuration (#438).
  *
@@ -30,15 +35,7 @@ export const META_ADS_SCOPES = [
   'pages_read_engagement',
 ].join(',');
 
-const PLACEHOLDER_PATTERN =
-  /(?:placeholder|replace[-_ ]?me|change[-_ ]?me|xxx|your[-_ ])/i;
-
-export type MetaEnv = Readonly<Record<string, string | undefined>>;
-
-export function hasUsableEnvValue(env: MetaEnv, name: string): boolean {
-  const value = env[name]?.trim();
-  return Boolean(value && !PLACEHOLDER_PATTERN.test(value));
-}
+export type MetaEnv = ChannelEnv;
 
 export function getMetaAppId(env: MetaEnv = process.env): string | null {
   // Accept FACEBOOK_APP_ID as an alias used by some Meta SDK samples.

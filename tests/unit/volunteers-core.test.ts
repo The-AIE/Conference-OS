@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { toDateTimeLocalValue } from '../../src/lib/format-time';
 import {
   countActiveSignups,
   formatSlotSummary,
@@ -12,7 +13,6 @@ import {
   isNeedFull,
   parseVolunteerNeedInput,
   parseVolunteerSignupInput,
-  toDateTimeLocalValue,
 } from '../../src/lib/volunteers-core';
 
 describe('isActiveSignupStatus / countActiveSignups', () => {

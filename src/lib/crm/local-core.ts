@@ -34,7 +34,7 @@ export const CRM_PIPELINE_STAGES = [
 export type CrmPipelineStageValue = (typeof CRM_PIPELINE_STAGES)[number];
 
 /** Stages that count toward sponsorship pipeline forecast (not LOST). */
-export const CRM_PIPELINE_FORECAST_STAGES: readonly CrmPipelineStageValue[] = [
+const CRM_PIPELINE_FORECAST_STAGES: readonly CrmPipelineStageValue[] = [
   "LEAD",
   "PROSPECT",
   "QUALIFIED",

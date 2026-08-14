@@ -282,7 +282,7 @@ export function buildContentSecurityPolicy(
 }
 
 /** Permissions-Policy: disable powerful features the app does not need. */
-export const PERMISSIONS_POLICY =
+const PERMISSIONS_POLICY =
   "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()";
 
 /**

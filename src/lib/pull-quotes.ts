@@ -21,12 +21,12 @@ import {
   isPublicShareIdentifier,
 } from '@/lib/speaker-share';
 
-export const PULL_QUOTE_MIN_CHARS = 24;
+const PULL_QUOTE_MIN_CHARS = 24;
 export const PULL_QUOTE_MAX_CHARS = 280;
-export const PULL_QUOTE_CANDIDATE_TARGET = 3;
-export const PULL_QUOTE_CANDIDATE_MAX = 6;
+const PULL_QUOTE_CANDIDATE_TARGET = 3;
+const PULL_QUOTE_CANDIDATE_MAX = 6;
 /** Hard cap on pasted / resolved transcript text fed to extractors. */
-export const TRANSCRIPT_EXTRACT_MAX_CHARS = 80_000;
+const TRANSCRIPT_EXTRACT_MAX_CHARS = 80_000;
 
 export type PullQuoteSource = 'AI' | 'MANUAL' | 'HEURISTIC';
 

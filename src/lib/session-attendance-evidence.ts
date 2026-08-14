@@ -41,7 +41,7 @@ export {
   virtualEvidenceClientEventIdPure as virtualEvidenceClientEventId,
 };
 
-export const ATTENDANCE_EVIDENCE_KINDS = [
+const ATTENDANCE_EVIDENCE_KINDS = [
   'ENTRY_SCAN',
   'EXIT_SCAN',
   'VIRTUAL_JOIN',
@@ -53,7 +53,7 @@ export const ATTENDANCE_EVIDENCE_KINDS = [
 export type AttendanceEvidenceKindValue =
   (typeof ATTENDANCE_EVIDENCE_KINDS)[number];
 
-export const ATTENDANCE_CONFIDENCE = ['HIGH', 'MEDIUM', 'LOW'] as const;
+const ATTENDANCE_CONFIDENCE = ['HIGH', 'MEDIUM', 'LOW'] as const;
 export type AttendanceConfidence = (typeof ATTENDANCE_CONFIDENCE)[number];
 
 export class SessionAttendanceError extends Error {
@@ -338,7 +338,7 @@ export type DeriveVirtualResult = {
  * and virtual. Does NOT invent rows for VirtualRegistration without a linked
  * COS registrationId (guest-only webinar rows).
  */
-export async function deriveVirtualAttendanceEvidence(options: {
+async function deriveVirtualAttendanceEvidence(options: {
   eventId: string;
   sessionId: string;
   provider: string;

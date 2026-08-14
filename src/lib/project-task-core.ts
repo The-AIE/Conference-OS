@@ -128,7 +128,7 @@ export function filterMyProjectTasks<T extends ProjectTaskLike>(
 
 // ─── sortOrder placement (gap-of-10 spacing, midpoint insert, rebalance) ───
 
-export const SORT_ORDER_STEP = 10;
+const SORT_ORDER_STEP = 10;
 
 /** sortOrder for appending at the end of a column. */
 export function nextAppendSortOrder(existingOrders: readonly number[]): number {

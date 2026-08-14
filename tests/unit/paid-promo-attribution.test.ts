@@ -44,6 +44,9 @@ describe('paid-promo attribution (#441)', () => {
     expect(roasRatio(50_000, 0)).toBeNull();
     expect(formatCentsUsd(2500)).toBe('$25.00');
     expect(formatCentsUsd(null)).toBe('—');
+    expect(formatCentsUsd(100_000)).toBe('$1,000.00');
+    expect(formatCentsUsd(NaN)).toBe('—');
+    expect(formatCentsUsd(Infinity)).toBe('—');
     expect(formatRoas(5)).toBe('5.00x');
     expect(formatRoas(null)).toBe('—');
   });

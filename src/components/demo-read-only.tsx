@@ -16,7 +16,7 @@ import { Eye } from 'lucide-react';
 
 const DemoReadOnlyContext = createContext(false);
 
-export function useDemoReadOnly(): boolean {
+function useDemoReadOnly(): boolean {
   return useContext(DemoReadOnlyContext);
 }
 

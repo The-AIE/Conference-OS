@@ -36,7 +36,7 @@ const ENV_KEYS: Readonly<Record<TicketRoleKind, string>> = {
 };
 
 /** Config keys stored on EventIntegration.config for Resend. */
-export const REPLY_TO_CONFIG_KEYS: Readonly<
+const REPLY_TO_CONFIG_KEYS: Readonly<
   Record<TicketRoleKind, string>
 > = {
   ATTENDEE: 'replyTo',

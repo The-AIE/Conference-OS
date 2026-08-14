@@ -4,8 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 import { describe, expect, it } from 'vitest';
+import { pageCount } from '@/lib/list-pagination';
 import {
-  pageCount,
   parseDiscountCodeQuery,
   parseRegistrationQuery,
 } from '@/lib/ticketing-query';

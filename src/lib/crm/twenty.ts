@@ -42,7 +42,7 @@ export function isTwentyConfigured(env: Environment = process.env): boolean {
   return Boolean(token && !PLACEHOLDER_TOKEN.test(token));
 }
 
-export function resolveTwentyBaseUrl(env: Environment = process.env): string {
+function resolveTwentyBaseUrl(env: Environment = process.env): string {
   const raw = env.TWENTY_BASE_URL?.trim();
   if (!raw) return DEFAULT_CLOUD_BASE_URL;
   // Strip trailing slash; keep scheme+host[+path] as organizer configured.

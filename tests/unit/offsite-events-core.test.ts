@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { toDateTimeLocalValue } from '../../src/lib/format-time';
 import {
   buildAppleMapsUrl,
   buildGeoUri,
@@ -13,7 +14,6 @@ import {
   mapsQueryFromLocation,
   parseOffsiteEventInput,
   resolveOpenInMapsUrl,
-  toDateTimeLocalValue,
 } from '../../src/lib/offsite-events-core';
 
 describe('mapsQueryFromLocation', () => {

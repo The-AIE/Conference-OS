@@ -54,7 +54,7 @@ export function buildUtmCampaign(
   return `${slug || 'event'}_${intentPart || 'general'}`;
 }
 
-export function publicPathForLanding(
+function publicPathForLanding(
   eventSlug: string,
   landingTarget: LandingTarget
 ): string {
@@ -96,7 +96,7 @@ export function buildAdUtmParams(input: {
  * Attach UTM query params to a path or absolute URL. Existing utm_* keys
  * are overwritten so organizers always get the module's consistent tags.
  */
-export function applyUtmToUrl(
+function applyUtmToUrl(
   baseUrl: string,
   utm: AdUtmParams
 ): string {

@@ -44,7 +44,7 @@ export type QaPageStatus =
   | 'reviewed'
   | 'blocked';
 
-export const QA_PAGE_STATUSES: readonly QaPageStatus[] = [
+const QA_PAGE_STATUSES: readonly QaPageStatus[] = [
   'not_started',
   'in_progress',
   'reviewed',

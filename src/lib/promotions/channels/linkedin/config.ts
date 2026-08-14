@@ -4,6 +4,11 @@
  * via any medium, is strictly prohibited.
  */
 
+import {
+  PLACEHOLDER_ENV_PATTERN as PLACEHOLDER_PATTERN,
+  type ChannelEnv,
+} from '../env';
+
 /**
  * Env-gated LinkedIn Marketing API configuration (#440).
  *
@@ -34,18 +39,7 @@ export const LINKEDIN_MARKETING_SCOPES = [
   'profile',
 ].join(' ');
 
-const PLACEHOLDER_PATTERN =
-  /(?:placeholder|replace[-_ ]?me|change[-_ ]?me|xxx|your[-_ ])/i;
-
-export type LinkedInEnv = Readonly<Record<string, string | undefined>>;
-
-export function hasUsableEnvValue(
-  env: LinkedInEnv,
-  name: string
-): boolean {
-  const value = env[name]?.trim();
-  return Boolean(value && !PLACEHOLDER_PATTERN.test(value));
-}
+export type LinkedInEnv = ChannelEnv;
 
 export function getLinkedInClientId(env: LinkedInEnv = process.env): string | null {
   const v = env.LINKEDIN_CLIENT_ID?.trim();

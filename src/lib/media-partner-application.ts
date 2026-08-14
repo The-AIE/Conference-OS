@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { httpUrlOrEmptySchema, httpUrlSchema } from '@/lib/url-validation';
 
 /** Lifecycle states for MediaPartnerApplication.status (see prisma enum). */
-export const MEDIA_PARTNER_APPLICATION_STATUSES = [
+const MEDIA_PARTNER_APPLICATION_STATUSES = [
   'SUBMITTED',
   'APPROVED',
   'DENIED',
@@ -41,7 +41,7 @@ export function isMediaPartnerApplicationStatus(
   );
 }
 
-export function canTransitionMediaPartnerApplicationStatus(
+function canTransitionMediaPartnerApplicationStatus(
   from: MediaPartnerApplicationStatus,
   to: MediaPartnerApplicationStatus
 ): boolean {

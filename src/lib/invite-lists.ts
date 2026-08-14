@@ -23,7 +23,7 @@ export const INVITEE_STATUSES = [
 export type InviteeStatus = (typeof INVITEE_STATUSES)[number];
 
 /** Default claim link TTL when organizer does not override. */
-export const DEFAULT_INVITE_CLAIM_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const DEFAULT_INVITE_CLAIM_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 const CLAIM_TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

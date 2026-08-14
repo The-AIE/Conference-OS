@@ -76,7 +76,7 @@ export function isSentryConfigured(): boolean {
   return Boolean(getSentryDsn());
 }
 
-export function resolveSentryEnvironment(): string {
+function resolveSentryEnvironment(): string {
   return (
     trimEnv("NEXT_PUBLIC_APP_ENV") ||
     trimEnv("VERCEL_ENV") ||
@@ -89,7 +89,7 @@ export function resolveSentryEnvironment(): string {
  * Conservative sample rate for performance traces. Errors still capture at
  * the default sampleRate (1.0) when the SDK is initialized.
  */
-export function resolveTracesSampleRate(): number {
+function resolveTracesSampleRate(): number {
   const raw = trimEnv("SENTRY_TRACES_SAMPLE_RATE");
   if (raw) {
     const n = Number(raw);

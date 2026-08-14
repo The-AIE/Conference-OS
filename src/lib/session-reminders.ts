@@ -27,7 +27,7 @@ export const SESSION_REMINDER_CANCELLED = 'session-signup/reminder.cancelled' as
 export const DEFAULT_REMINDER_MINUTES_BEFORE = 15;
 
 /** Env key for the lead-time window (minutes before session start). */
-export const REMINDER_MINUTES_ENV = 'SESSION_REMINDER_MINUTES_BEFORE';
+const REMINDER_MINUTES_ENV = 'SESSION_REMINDER_MINUTES_BEFORE';
 
 export type SessionReminderRequestData = {
   signupId: string;

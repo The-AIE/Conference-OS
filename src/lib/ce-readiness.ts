@@ -148,7 +148,7 @@ export const CE_PROGRAM_ROLE_LABELS: Record<CeProgramRoleKindValue, string> = {
 };
 
 /** Roles the preflight treats as required before READY/PUBLISHED. */
-export const REQUIRED_CE_PROGRAM_ROLES: readonly CeProgramRoleKindValue[] = [
+const REQUIRED_CE_PROGRAM_ROLES: readonly CeProgramRoleKindValue[] = [
   "PROGRAM_ADMIN",
   "CONTENT_REVIEWER",
   "EVENT_MONITOR",
@@ -159,19 +159,19 @@ export function isCreditBodyKind(value: string): value is CreditBodyKindValue {
   return (CREDIT_BODY_KINDS as readonly string[]).includes(value);
 }
 
-export function isCeProgramStatus(
+function isCeProgramStatus(
   value: string
 ): value is CeProgramStatusValue {
   return (CE_PROGRAM_STATUSES as readonly string[]).includes(value);
 }
 
-export function isCeProgramRoleKind(
+function isCeProgramRoleKind(
   value: string
 ): value is CeProgramRoleKindValue {
   return (CE_PROGRAM_ROLE_KINDS as readonly string[]).includes(value);
 }
 
-export function isProviderApprovalStatus(
+function isProviderApprovalStatus(
   value: string
 ): value is ProviderApprovalStatusValue {
   return (PROVIDER_APPROVAL_STATUSES as readonly string[]).includes(value);
@@ -803,7 +803,7 @@ export type ParsedCeProgramRole = {
   clerkUserId: string | null;
 };
 
-export function normalizeRoleEmail(email: string): string {
+function normalizeRoleEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 

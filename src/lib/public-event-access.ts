@@ -76,7 +76,7 @@ export async function resolvePublicEventAccess(
 }
 
 /** Read the per-event unlock cookie from a NextRequest (API routes). */
-export function eventAccessTokenFromRequest(
+function eventAccessTokenFromRequest(
   req: NextRequest,
   eventSlug: string
 ): string | undefined {

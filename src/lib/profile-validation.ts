@@ -9,7 +9,7 @@ import { httpUrlOrEmptySchema } from "@/lib/url-validation";
 // PUT /api/profile payload. Every field is optional/nullable — a partial
 // save (e.g. just city+state) must not fail validation. Empty string is
 // treated as "clear this field" so an organizer can remove a stored link.
-export const profileInputSchema = z.object({
+const profileInputSchema = z.object({
   city: z.string().trim().max(120).optional().or(z.literal("")),
   state: z.string().trim().max(120).optional().or(z.literal("")),
   workplace: z.string().trim().max(200).optional().or(z.literal("")),

@@ -31,7 +31,7 @@ function isClerkSecretConfigured(
 }
 
 /** publicMetadata key marking an import-provisioned Clerk account. */
-export const IMPORTED_FROM_METADATA_KEY = "importedFrom" as const;
+const IMPORTED_FROM_METADATA_KEY = "importedFrom" as const;
 
 /** publicMetadata key for when the ephemeral account was created. */
 export const IMPORTED_AT_METADATA_KEY = "importedAt" as const;
@@ -139,7 +139,7 @@ function normalizeEmail(email: string): string {
  * Create a paced Clerk Admin caller. Sequential calls wait `pageDelayMs`
  * after the previous call starts (same shape as EventbriteClient.pageDelayMs).
  */
-export function createClerkCallPacer(options?: {
+function createClerkCallPacer(options?: {
   pageDelayMs?: number;
   sleep?: (ms: number) => Promise<void>;
 }): <T>(fn: () => Promise<T>) => Promise<T> {

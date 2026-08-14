@@ -16,7 +16,7 @@ export const PREFER_NOT_TO_SAY = 'prefer_not_to_say';
 
 export type SelectOption = { value: string; label: string };
 
-export const SELF_ID_GENDER_OPTIONS: SelectOption[] = [
+const SELF_ID_GENDER_OPTIONS: SelectOption[] = [
   { value: 'woman', label: 'Woman' },
   { value: 'man', label: 'Man' },
   { value: 'non_binary', label: 'Non-binary' },
@@ -24,7 +24,7 @@ export const SELF_ID_GENDER_OPTIONS: SelectOption[] = [
   { value: PREFER_NOT_TO_SAY, label: 'Prefer not to say' },
 ];
 
-export const SELF_ID_RACE_ETHNICITY_OPTIONS: SelectOption[] = [
+const SELF_ID_RACE_ETHNICITY_OPTIONS: SelectOption[] = [
   { value: 'asian', label: 'Asian' },
   { value: 'black_african_american', label: 'Black or African American' },
   { value: 'hispanic_latino', label: 'Hispanic or Latino' },
@@ -36,14 +36,14 @@ export const SELF_ID_RACE_ETHNICITY_OPTIONS: SelectOption[] = [
   { value: PREFER_NOT_TO_SAY, label: 'Prefer not to say' },
 ];
 
-export const SELF_ID_DISABILITY_OPTIONS: SelectOption[] = [
+const SELF_ID_DISABILITY_OPTIONS: SelectOption[] = [
   { value: 'yes', label: 'Yes' },
   { value: 'no', label: 'No' },
   { value: PREFER_NOT_TO_SAY, label: 'Prefer not to say' },
 ];
 
 /** Matches schema comment: employed | unemployed | student | career-change | … */
-export const EMPLOYMENT_STATUS_OPTIONS: SelectOption[] = [
+const EMPLOYMENT_STATUS_OPTIONS: SelectOption[] = [
   { value: 'employed', label: 'Employed' },
   { value: 'unemployed', label: 'Unemployed' },
   { value: 'student', label: 'Student' },

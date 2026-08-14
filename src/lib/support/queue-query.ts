@@ -8,7 +8,7 @@
  * Server-side sort + filter helpers for the support case queue (#891).
  */
 
-export const SUPPORT_SORT_FIELDS = [
+const SUPPORT_SORT_FIELDS = [
   'number',
   'subject',
   'fromEmail',

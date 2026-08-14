@@ -137,7 +137,7 @@ export function buildDirectorySpeakers(
  * is public (null scheduleStatus treated as published for legacy rows).
  */
 /** Hard cap for directory materialization (#450). Beyond this, paginate by event. */
-export const SPEAKER_DIRECTORY_SESSION_CAP = 2_000;
+const SPEAKER_DIRECTORY_SESSION_CAP = 2_000;
 
 export async function fetchAllPublishedSpeakerSessions(): Promise<
   DirectorySessionInput[]

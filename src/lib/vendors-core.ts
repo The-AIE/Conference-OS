@@ -66,7 +66,7 @@ const optionalTrimmed = z
     return t === "" ? null : t;
   });
 
-export const vendorInputSchema = z.object({
+const vendorInputSchema = z.object({
   name: z.string().trim().min(1).max(200),
   contactName: optionalTrimmed,
   contactEmail: z

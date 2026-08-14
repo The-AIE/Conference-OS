@@ -570,7 +570,7 @@ export function isGitHubBugReportConfigured(
   return true;
 }
 
-export function getGitHubBugReportConfig(
+function getGitHubBugReportConfig(
   env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env
 ): { token: string; owner: string; repo: string } | null {
   if (!isGitHubBugReportConfigured(env)) return null;

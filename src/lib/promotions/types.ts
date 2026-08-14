@@ -27,7 +27,7 @@ export const CAMPAIGN_INTENTS = [
 export type CampaignIntent = (typeof CAMPAIGN_INTENTS)[number];
 
 /** Public landing surface the ad should drive traffic to. */
-export const LANDING_TARGETS = ['register', 'cfp', 'event'] as const;
+const LANDING_TARGETS = ['register', 'cfp', 'event'] as const;
 export type LandingTarget = (typeof LANDING_TARGETS)[number];
 
 /**
@@ -36,7 +36,7 @@ export type LandingTarget = (typeof LANDING_TARGETS)[number];
  * The promotions page produces downloadable ad asset packages only — organizers
  * paste them into the ad platform tools themselves.
  */
-export const CHANNEL_HINTS = ['meta', 'google', 'linkedin', 'generic'] as const;
+const CHANNEL_HINTS = ['meta', 'google', 'linkedin', 'generic'] as const;
 export type ChannelHint = (typeof CHANNEL_HINTS)[number];
 
 export interface AdUtmParams {

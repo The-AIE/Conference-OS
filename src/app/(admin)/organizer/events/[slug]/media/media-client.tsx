@@ -150,7 +150,7 @@ function DetailEssay({
   );
 }
 
-export function MediaRegistrationDetail({ app }: { app: MediaRegistrationRow }) {
+function MediaRegistrationDetail({ app }: { app: MediaRegistrationRow }) {
   const submittedAt = (() => {
     try {
       return new Date(app.createdAt).toLocaleString();

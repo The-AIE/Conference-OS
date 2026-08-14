@@ -35,7 +35,7 @@ function isUploadThingConfigured(): boolean {
 }
 
 /** Allow only https Resend attachment/download hosts (SSRF defense). */
-export function isAllowedResendDownloadUrl(raw: string): boolean {
+function isAllowedResendDownloadUrl(raw: string): boolean {
   try {
     const u = new URL(raw);
     if (u.protocol !== 'https:') return false;

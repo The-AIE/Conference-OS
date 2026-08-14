@@ -32,7 +32,7 @@ export const BUG_REPORT_SCREENSHOT_MAX_BYTES = 8 * 1024 * 1024;
  * "image"). GIF is allowed here (unlike event branding images) because a
  * reporter may capture an animated reproduction of a UI bug.
  */
-export const BUG_REPORT_SCREENSHOT_ALLOWED_CONTENT_TYPES = [
+const BUG_REPORT_SCREENSHOT_ALLOWED_CONTENT_TYPES = [
   'image/png',
   'image/jpeg',
   'image/gif',

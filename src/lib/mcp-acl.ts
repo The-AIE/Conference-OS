@@ -94,7 +94,7 @@ export function isMcpRole(value: unknown): value is McpRole {
 }
 
 /** No role → read-only (rank 0). Otherwise the role's max tier. */
-export function roleRank(role: McpRole | null): number {
+function roleRank(role: McpRole | null): number {
   return role ? ROLE_RANK[role] : CAP_RANK.read;
 }
 
@@ -103,7 +103,7 @@ export function roleCanReach(role: McpRole | null, tier: McpToolTier): boolean {
 }
 
 /** Map a tool tier to the documented minimum mintable/synthetic role. */
-export function minRoleForTier(tier: McpToolTier): McpMinRole {
+function minRoleForTier(tier: McpToolTier): McpMinRole {
   if (tier === "system") return "cos_admin";
   if (tier === "event") return "event_admin";
   if (tier === "speaker") return "speaker_admin";
