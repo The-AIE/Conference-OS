@@ -156,7 +156,7 @@ export async function createClerkPersonaUser(opts: {
 }): Promise<CreatedClerkUser> {
   const clerk = createE2eClerkClient();
   const suffix = uniqueSuffix();
-  const email = `e2e-authz-${opts.label}-${suffix}@example.com`;
+  const email = `e2e-authz-${opts.label}-${suffix}+clerk_test@example.com`;
   const password = `E2eAuthz!${suffix}Aa1`;
 
   const user: User = await clerk.users.createUser({
@@ -202,7 +202,7 @@ export async function deleteClerkUser(userId: string): Promise<void> {
 /** Sign the Playwright page in as the given Clerk user. */
 export async function signInWithClerkUser(
   page: Page,
-  user: Pick<CreatedClerkUser, 'email' | 'password'>,
+  user: Pick<CreatedClerkUser, 'email'>,
   redirectPath = '/'
 ): Promise<void> {
   const baseURL =
@@ -215,11 +215,7 @@ export async function signInWithClerkUser(
     await page.goto(baseURL, { waitUntil: 'domcontentloaded' });
     await clerk.signIn({
       page,
-      signInParams: {
-        strategy: 'password',
-        identifier: user.email,
-        password: user.password,
-      },
+      emailAddress: user.email,
     });
   } catch (error) {
     if (
@@ -260,9 +256,18 @@ export async function signInWithClerkUser(
   if (!sessionEstablished) {
     const authReason =
       response?.headers()['x-clerk-auth-reason'] ?? 'not provided';
+    const signInState = await page.evaluate(() => ({
+      signInStatus: window.Clerk?.client?.signIn?.status ?? 'not provided',
+      firstFactorVerificationStatus:
+        window.Clerk?.client?.signIn?.firstFactorVerification?.status ??
+        'not provided',
+    }));
     throw new Error(
-      `Clerk password sign-in completed without an active browser session ` +
-        `(x-clerk-auth-reason=${authReason}; final URL=${page.url()}).`
+      `Clerk sign-in completed without an active browser session ` +
+        `(x-clerk-auth-reason=${authReason}; ` +
+        `signIn.status=${signInState.signInStatus}; ` +
+        `firstFactorVerification.status=${signInState.firstFactorVerificationStatus}; ` +
+        `final URL=${page.url()}).`
     );
   }
 }
