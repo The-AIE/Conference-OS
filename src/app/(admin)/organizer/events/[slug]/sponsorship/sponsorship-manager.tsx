@@ -15,6 +15,7 @@ import type {
   EventSponsorAddOn,
   BoothSpace,
   EventSponsor,
+  OrgPartnerContact,
   Sponsor,
   SponsorBenefitStatus,
   VirtualBooth,
@@ -45,6 +46,9 @@ import {
   getVenueLayoutsForEventAction,
   instantiateVenueBoothsAction,
   addSponsorAction,
+  addSponsorContactAction,
+  updateSponsorContactAction,
+  deleteSponsorContactAction,
   setEventSponsorLogoAction,
   setSponsorPaidAction,
   removeSponsorAction,
@@ -56,6 +60,8 @@ import {
 } from './actions';
 import { EmptyState, ErrorBanner } from '@/components/organizer';
 import { HostedImageField } from '@/components/hosted-image-field';
+import OrgPartnerContactsPanel from '@/components/organizer/org-partner-contacts-panel';
+import { resolvePrimaryContact } from '@/lib/org-partner-contacts-core';
 
 type TierFull = SponsorTier & {
   benefitItems: SponsorBenefit[];
@@ -71,7 +77,7 @@ type BoothFull = BoothSpace & {
 };
 
 type EventSponsorFull = EventSponsor & {
-  sponsor: Sponsor;
+  sponsor: Sponsor & { contacts: OrgPartnerContact[] };
   tier: SponsorTier & { benefitItems: SponsorBenefit[] };
   benefitStatuses: SponsorBenefitStatus[];
   addOns: (EventSponsorAddOn & { addOn: SponsorAddOn })[];
@@ -1716,7 +1722,13 @@ function SponsorsTab({
                   })()}
                 </div>
                 <p className="text-xs text-gray-500 mt-1">
-                  {es.sponsor.contactName} · {es.sponsor.contactEmail}
+                  {(() => {
+                    const primary = resolvePrimaryContact(es.sponsor.contacts, {
+                      name: es.sponsor.contactName,
+                      email: es.sponsor.contactEmail,
+                    });
+                    return `${primary.name} · ${primary.email}`;
+                  })()}
                 </p>
               </button>
               <div className="flex gap-1 shrink-0">
@@ -1735,6 +1747,19 @@ function SponsorsTab({
 
             {expanded === es.id && (
               <div className="mt-4 border-t border-gray-700 pt-4 grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="lg:col-span-2">
+                  <OrgPartnerContactsPanel
+                    contacts={es.sponsor.contacts}
+                    embeddedName={es.sponsor.contactName}
+                    embeddedEmail={es.sponsor.contactEmail}
+                    disabled={isPending}
+                    onAdd={(input) => addSponsorContactAction(slug, es.sponsor.id, input)}
+                    onUpdate={(id, input) =>
+                      updateSponsorContactAction(slug, es.sponsor.id, id, input)
+                    }
+                    onDelete={(id) => deleteSponsorContactAction(slug, es.sponsor.id, id)}
+                  />
+                </div>
                 <div>
                   <h4 className="text-sm font-medium text-gray-300 mb-2">Benefit checklist</h4>
                   {effectiveBenefits.length === 0 && (

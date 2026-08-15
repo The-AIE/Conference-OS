@@ -11,6 +11,11 @@ import { revalidatePath } from 'next/cache';
 import * as sponsorship from '@/lib/services/sponsorship';
 import * as venueBoothLayouts from '@/lib/services/venue-booth-layout';
 import { prisma } from '@/lib/db';
+import {
+  addOrgPartnerContact,
+  deleteOrgPartnerContact,
+  updateOrgPartnerContact,
+} from '@/lib/org-partner-contacts';
 
 const log = createLogger("slug-sponsorship-actions");
 
@@ -564,6 +569,81 @@ export async function revokeCompTicketAction(
   try {
     await requireAdmin();
     await sponsorship.revokeCompTicket(compTicketId);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+// ─── Sponsor contacts (#1221) ─────────────────────────────
+
+export interface ContactActionResult {
+  success: boolean;
+  error?: string;
+  warning?: string | null;
+}
+
+async function requireSponsorOnEvent(slug: string, sponsorId: string) {
+  const event = await resolveEventBySlug(slug);
+  if (!event) throw new Error('Event not found');
+  const link = await prisma.eventSponsor.findFirst({
+    where: { eventId: event.id, sponsorId },
+    select: { id: true },
+  });
+  if (!link) throw new Error('Sponsor not found for this event');
+  return event;
+}
+
+export async function addSponsorContactAction(
+  slug: string,
+  sponsorId: string,
+  input: { name: string; email: string; role: string; isPrimary: boolean }
+): Promise<ContactActionResult> {
+  try {
+    await requireAdmin();
+    await requireSponsorOnEvent(slug, sponsorId);
+    const result = await addOrgPartnerContact(
+      { kind: 'sponsor', id: sponsorId },
+      input
+    );
+    refresh(slug);
+    return { success: true, warning: result.warning };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function updateSponsorContactAction(
+  slug: string,
+  sponsorId: string,
+  contactId: string,
+  input: { name: string; email: string; role: string; isPrimary: boolean }
+): Promise<ContactActionResult> {
+  try {
+    await requireAdmin();
+    await requireSponsorOnEvent(slug, sponsorId);
+    const result = await updateOrgPartnerContact(
+      { kind: 'sponsor', id: sponsorId },
+      contactId,
+      input
+    );
+    refresh(slug);
+    return { success: true, warning: result.warning };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteSponsorContactAction(
+  slug: string,
+  sponsorId: string,
+  contactId: string
+): Promise<ContactActionResult> {
+  try {
+    await requireAdmin();
+    await requireSponsorOnEvent(slug, sponsorId);
+    await deleteOrgPartnerContact({ kind: 'sponsor', id: sponsorId }, contactId);
     refresh(slug);
     return { success: true };
   } catch (error) {

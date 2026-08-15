@@ -11,6 +11,7 @@ import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import {
   parseCommunityPartnerInput,
+  parseCommunityPartnerNotes,
   type CommunityPartnerFormInput,
 } from '@/lib/community-partners-core';
 import {
@@ -18,6 +19,11 @@ import {
   deleteCommunityPartner,
   updateCommunityPartner,
 } from '@/lib/community-partners';
+import {
+  addOrgPartnerContact,
+  deleteOrgPartnerContact,
+  updateOrgPartnerContact,
+} from '@/lib/org-partner-contacts';
 
 const log = createLogger("slug-community-partners-actions");
 
@@ -114,6 +120,93 @@ export async function deleteCommunityPartnerAction(
       success: false,
       error:
         error instanceof Error ? error.message : 'Failed to delete community partner',
+    };
+  }
+}
+
+export interface ContactActionResult {
+  success: boolean;
+  error?: string;
+  warning?: string | null;
+}
+
+async function requirePartnerOnEvent(slug: string, partnerId: string) {
+  const event = await resolveEventBySlug(slug);
+  if (!event) throw new Error('Event not found');
+  const org = await prisma.affiliateOrganization.findFirst({
+    where: { id: partnerId, eventId: event.id },
+    select: { id: true, notes: true },
+  });
+  if (!org || !parseCommunityPartnerNotes(org.notes).isCommunityPartner) {
+    throw new Error('Community partner not found for this event');
+  }
+  return event;
+}
+
+export async function addPartnerContactAction(
+  slug: string,
+  partnerId: string,
+  input: { name: string; email: string; role: string; isPrimary: boolean }
+): Promise<ContactActionResult> {
+  try {
+    await requireAdmin();
+    await requirePartnerOnEvent(slug, partnerId);
+    const result = await addOrgPartnerContact(
+      { kind: 'partner', id: partnerId },
+      input
+    );
+    refresh(slug);
+    return { success: true, warning: result.warning };
+  } catch (error) {
+    log.error('addPartnerContactAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to add contact',
+    };
+  }
+}
+
+export async function updatePartnerContactAction(
+  slug: string,
+  partnerId: string,
+  contactId: string,
+  input: { name: string; email: string; role: string; isPrimary: boolean }
+): Promise<ContactActionResult> {
+  try {
+    await requireAdmin();
+    await requirePartnerOnEvent(slug, partnerId);
+    const result = await updateOrgPartnerContact(
+      { kind: 'partner', id: partnerId },
+      contactId,
+      input
+    );
+    refresh(slug);
+    return { success: true, warning: result.warning };
+  } catch (error) {
+    log.error('updatePartnerContactAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to update contact',
+    };
+  }
+}
+
+export async function deletePartnerContactAction(
+  slug: string,
+  partnerId: string,
+  contactId: string
+): Promise<ContactActionResult> {
+  try {
+    await requireAdmin();
+    await requirePartnerOnEvent(slug, partnerId);
+    await deleteOrgPartnerContact({ kind: 'partner', id: partnerId }, contactId);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    log.error('deletePartnerContactAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to delete contact',
     };
   }
 }

@@ -47,7 +47,13 @@ export default async function SponsorshipPage({ params }: SponsorshipPageProps) 
       sponsors: {
         orderBy: { createdAt: 'asc' },
         include: {
-          sponsor: true,
+          sponsor: {
+            include: {
+              contacts: {
+                orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+              },
+            },
+          },
           tier: { include: { benefitItems: { orderBy: { displayOrder: 'asc' } } } },
           benefitStatuses: true,
           addOns: { include: { addOn: true } },

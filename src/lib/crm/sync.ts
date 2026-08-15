@@ -22,6 +22,7 @@ import {
   type CrmBatchLimits,
 } from "@/lib/crm/batch";
 import { parseStoredIntegrationConfig } from "@/lib/integrations/config-fields";
+import { primaryFromSponsor } from "@/lib/org-partner-contacts";
 import {
   buildSegmentRegistrationWhere,
   parseSegmentDefinition,
@@ -470,6 +471,12 @@ export async function pushSponsorToCrm(
           contactEmail: true,
           contactPhone: true,
           website: true,
+          contacts: {
+            where: { isPrimary: true },
+            take: 1,
+            orderBy: { createdAt: "asc" as const },
+            select: { name: true, email: true, isPrimary: true },
+          },
         },
       },
       tier: {
@@ -554,7 +561,8 @@ export async function pushSponsorToCrm(
   }
 
   const company = eventSponsor.sponsor.companyName;
-  const name = company || eventSponsor.sponsor.contactName || eventSponsor.id;
+  const primary = primaryFromSponsor(eventSponsor.sponsor);
+  const name = company || primary.name || eventSponsor.id;
 
   return pushWithIdempotency({
     adapter,
@@ -563,11 +571,11 @@ export async function pushSponsorToCrm(
     recordType: "sponsor",
     recordId: eventSponsor.id,
     name,
-    email: eventSponsor.sponsor.contactEmail,
+    email: primary.email,
     fields: {
-      email: eventSponsor.sponsor.contactEmail,
+      email: primary.email,
       company: company,
-      contact_name: eventSponsor.sponsor.contactName,
+      contact_name: primary.name,
       contact_phone: eventSponsor.sponsor.contactPhone ?? "",
       website: eventSponsor.sponsor.website ?? "",
       tier: eventSponsor.tier.name,

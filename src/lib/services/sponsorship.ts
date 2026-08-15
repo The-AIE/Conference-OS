@@ -23,6 +23,7 @@ import {
   optionalHttpUrlSchema,
 } from "@/lib/url-validation";
 import { computeEffectiveBenefits } from "@/lib/sponsorship-effective-benefits";
+import { ensurePrimaryFromEmbedded } from "@/lib/org-partner-contacts";
 import {
   isPlaceholderEmail,
   isPlaceholderUrl,
@@ -955,6 +956,11 @@ export async function addSponsorToEvent(eventId: string, input: z.infer<typeof s
         },
       });
     }
+    await ensurePrimaryFromEmbedded(
+      { kind: "sponsor", id: sponsor.id },
+      { name: data.contactName, email: data.contactEmail },
+      tx
+    );
     const existing = await tx.eventSponsor.findFirst({
       where: { eventId, sponsorId: sponsor.id },
     });
@@ -1054,15 +1060,29 @@ export async function removeSponsorFromEvent(eventSponsorId: string) {
  * organizer/admin (checked by the caller).
  */
 export async function sponsorForUser(clerkUserId: string, email?: string | null) {
-  let sponsor = await prisma.sponsor.findFirst({ where: { clerkUserId } });
+  let sponsor = await prisma.sponsor.findFirst({
+    where: { clerkUserId },
+    include: { contacts: true },
+  });
   if (!sponsor && email) {
     sponsor = await prisma.sponsor.findFirst({
-      where: { contactEmail: { equals: email, mode: "insensitive" } },
+      where: {
+        OR: [
+          { contactEmail: { equals: email, mode: "insensitive" } },
+          {
+            contacts: {
+              some: { email: { equals: email, mode: "insensitive" } },
+            },
+          },
+        ],
+      },
+      include: { contacts: true },
     });
     if (sponsor && !sponsor.clerkUserId) {
       sponsor = await prisma.sponsor.update({
         where: { id: sponsor.id },
         data: { clerkUserId },
+        include: { contacts: true },
       });
     }
   }

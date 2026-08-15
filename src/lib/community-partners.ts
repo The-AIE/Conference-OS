@@ -24,6 +24,12 @@ import {
   type CommunityPartnerParsedInput,
   type PartnerKind,
 } from '@/lib/community-partners-core';
+import {
+  ALL_CONTACTS_INCLUDE,
+  ensurePrimaryFromEmbedded,
+  primaryFromPartner,
+  type OrgPartnerContactView,
+} from '@/lib/org-partner-contacts';
 import { publicEventSponsorWhere } from '@/lib/public-sponsors';
 
 export type CommunityPartnerRow = {
@@ -36,6 +42,7 @@ export type CommunityPartnerRow = {
   website: string | null;
   contactName: string | null;
   contactEmail: string | null;
+  contacts: OrgPartnerContactView[];
   quota: number;
   used: number;
   remaining: number;
@@ -92,6 +99,7 @@ export async function listCommunityPartners(
     where: { eventId },
     orderBy: { name: 'asc' },
     include: {
+      ...ALL_CONTACTS_INCLUDE,
       _count: {
         select: {
           scholarshipApplications: { where: { status: 'APPROVED' } },
@@ -127,6 +135,7 @@ export async function listCommunityPartners(
       org.quota,
       org._count.scholarshipApplications
     );
+    const primary = primaryFromPartner(org);
     rows.push({
       id: org.id,
       eventSponsorId: es?.id ?? meta.eventSponsorId ?? '',
@@ -134,8 +143,16 @@ export async function listCommunityPartners(
       name: org.name,
       logoUrl: es?.logoUrl || es?.sponsor.logoUrl || null,
       website: es?.sponsor.website ?? null,
-      contactName: org.contactName,
-      contactEmail: org.contactEmail,
+      contactName: primary.name || org.contactName,
+      contactEmail: primary.email || org.contactEmail,
+      contacts: org.contacts.map((c) => ({
+        id: c.id,
+        name: c.name,
+        email: c.email,
+        role: c.role,
+        isPrimary: c.isPrimary,
+        createdAt: c.createdAt,
+      })),
       quota: usage.quota,
       used: usage.used,
       remaining: usage.remaining,
@@ -324,6 +341,17 @@ export async function createCommunityPartner(
       },
     });
 
+    await ensurePrimaryFromEmbedded(
+      { kind: 'partner', id: org.id },
+      { name: contactName, email: contactEmail },
+      tx
+    );
+    await ensurePrimaryFromEmbedded(
+      { kind: 'sponsor', id: sponsor.id },
+      { name: contactName, email: contactEmail },
+      tx
+    );
+
     return { id: org.id };
   });
 }
@@ -365,8 +393,8 @@ export async function updateCommunityPartner(
     freeText: input.notes,
   });
 
-  await prisma.$transaction([
-    prisma.affiliateOrganization.update({
+  await prisma.$transaction(async (tx) => {
+    await tx.affiliateOrganization.update({
       where: { id: org.id },
       data: {
         name,
@@ -375,8 +403,8 @@ export async function updateCommunityPartner(
         quota: input.quota,
         notes,
       },
-    }),
-    prisma.sponsor.update({
+    });
+    await tx.sponsor.update({
       where: { id: eventSponsor.sponsorId },
       data: {
         companyName: name,
@@ -385,15 +413,43 @@ export async function updateCommunityPartner(
         contactName,
         contactEmail,
       },
-    }),
-    prisma.eventSponsor.update({
+    });
+    await tx.eventSponsor.update({
       where: { id: eventSponsor.id },
       data: {
         logoUrl: input.logoUrl ?? null,
         notes,
       },
-    }),
-  ]);
+    });
+    const partnerPrimary = await ensurePrimaryFromEmbedded(
+      { kind: 'partner', id: org.id },
+      { name: contactName, email: contactEmail },
+      tx
+    );
+    if (partnerPrimary && (
+      partnerPrimary.name !== contactName ||
+      partnerPrimary.email !== contactEmail
+    )) {
+      await tx.orgPartnerContact.update({
+        where: { id: partnerPrimary.id },
+        data: { name: contactName, email: contactEmail },
+      });
+    }
+    const sponsorPrimary = await ensurePrimaryFromEmbedded(
+      { kind: 'sponsor', id: eventSponsor.sponsorId },
+      { name: contactName, email: contactEmail },
+      tx
+    );
+    if (sponsorPrimary && (
+      sponsorPrimary.name !== contactName ||
+      sponsorPrimary.email !== contactEmail
+    )) {
+      await tx.orgPartnerContact.update({
+        where: { id: sponsorPrimary.id },
+        data: { name: contactName, email: contactEmail },
+      });
+    }
+  });
 }
 
 export async function deleteCommunityPartner(

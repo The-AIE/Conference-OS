@@ -9,6 +9,10 @@ import { prisma } from "@/lib/db";
 import { dt, finalize, QUERY_LIMIT } from "../runner-utils";
 import { REPORT_EXPORT_LIMIT } from "../types";
 import type { ReportRunner } from "../runner-types";
+import {
+  PRIMARY_CONTACTS_SELECT,
+  primaryFromSponsor,
+} from "@/lib/org-partner-contacts";
 
 const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
   const sponsors = await prisma.eventSponsor.findMany({
@@ -22,6 +26,7 @@ const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
           companyName: true,
           contactName: true,
           contactEmail: true,
+          ...PRIMARY_CONTACTS_SELECT,
         },
       },
       tier: {
@@ -121,8 +126,8 @@ const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
         delivered,
         completedAt: dt(status?.completedAt, timezone),
         notes: status?.notes ?? "",
-        contactName: es.sponsor.contactName,
-        contactEmail: es.sponsor.contactEmail,
+        contactName: primaryFromSponsor(es.sponsor).name,
+        contactEmail: primaryFromSponsor(es.sponsor).email,
       });
     };
 

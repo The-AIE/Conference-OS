@@ -13,6 +13,10 @@ import {
 } from "../runner-utils";
 import { REPORT_EXPORT_LIMIT } from "../types";
 import type { ReportRunner } from "../runner-types";
+import {
+  PRIMARY_CONTACTS_SELECT,
+  primaryFromSponsor,
+} from "@/lib/org-partner-contacts";
 
 
 const runner: ReportRunner = async ({ eventId, filters }) => {
@@ -34,6 +38,7 @@ const runner: ReportRunner = async ({ eventId, filters }) => {
           contactEmail: true,
           contactPhone: true,
           website: true,
+          ...PRIMARY_CONTACTS_SELECT,
         },
       },
       tier: { select: { name: true, price: true } },
@@ -49,8 +54,8 @@ const runner: ReportRunner = async ({ eventId, filters }) => {
       value: usd(eventSponsor.tier.price),
       paid: eventSponsor.paid ? "Yes" : "No",
       booth: eventSponsor.boothNumber ?? "",
-      contactName: eventSponsor.sponsor.contactName,
-      contactEmail: eventSponsor.sponsor.contactEmail,
+      contactName: primaryFromSponsor(eventSponsor.sponsor).name,
+      contactEmail: primaryFromSponsor(eventSponsor.sponsor).email,
       contactPhone: eventSponsor.sponsor.contactPhone ?? "",
       website: eventSponsor.sponsor.website ?? "",
     })),

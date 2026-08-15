@@ -32,6 +32,10 @@ import {
   type CrmTimelineItem,
 } from "@/lib/crm/local-core";
 import { getSiteOrganizationId } from "@/lib/crm/contact-spine";
+import {
+  PRIMARY_CONTACTS_SELECT,
+  primaryFromSponsor,
+} from "@/lib/org-partner-contacts";
 
 export interface CrmPersonRow {
   kind: CrmPersonKind;
@@ -343,6 +347,7 @@ export async function listCrmPeople(
               companyName: true,
               contactName: true,
               contactEmail: true,
+              ...PRIMARY_CONTACTS_SELECT,
             },
           },
         },
@@ -382,11 +387,12 @@ export async function listCrmPeople(
   >();
   for (const es of sponsors) {
     if (!sponsorContacts.has(es.sponsor.id)) {
+      const primary = primaryFromSponsor(es.sponsor);
       sponsorContacts.set(es.sponsor.id, {
         id: es.sponsor.id,
         companyName: es.sponsor.companyName,
-        contactName: es.sponsor.contactName,
-        contactEmail: es.sponsor.contactEmail,
+        contactName: primary.name,
+        contactEmail: primary.email,
       });
     }
   }
@@ -562,6 +568,7 @@ export async function listCrmOrgs(
           companyName: true,
           contactName: true,
           contactEmail: true,
+          ...PRIMARY_CONTACTS_SELECT,
         },
       },
       tier: { select: { name: true } },
@@ -586,8 +593,8 @@ export async function listCrmOrgs(
         kind: "EVENT_SPONSOR" as const,
         id: d.id,
         name: d.sponsor.companyName,
-        contactName: d.sponsor.contactName,
-        contactEmail: d.sponsor.contactEmail,
+        contactName: primaryFromSponsor(d.sponsor).name,
+        contactEmail: primaryFromSponsor(d.sponsor).email,
         tierName: d.tier.name,
         stage,
         paid: d.paid,
@@ -699,14 +706,16 @@ export async function resolveCrmSubject(
           contactEmail: true,
           contactPhone: true,
           website: true,
+          ...PRIMARY_CONTACTS_SELECT,
         },
       });
       if (!sponsor) return null;
+      const primary = primaryFromSponsor(sponsor);
       return {
         kind,
         id: sponsor.id,
-        name: sponsor.contactName || sponsor.companyName,
-        email: sponsor.contactEmail,
+        name: primary.name || sponsor.companyName,
+        email: primary.email,
         organization: sponsor.companyName,
         roles: [CRM_ROLE_LABELS.SPONSOR_CONTACT],
         extra: {
@@ -731,6 +740,7 @@ export async function resolveCrmSubject(
               companyName: true,
               contactName: true,
               contactEmail: true,
+              ...PRIMARY_CONTACTS_SELECT,
             },
           },
           tier: { select: { name: true } },
@@ -745,11 +755,11 @@ export async function resolveCrmSubject(
         kind,
         id: es.id,
         name: es.sponsor.companyName,
-        email: es.sponsor.contactEmail,
+        email: primaryFromSponsor(es.sponsor).email,
         organization: es.sponsor.companyName,
         roles: [CRM_ROLE_LABELS.EVENT_SPONSOR],
         extra: {
-          contactName: es.sponsor.contactName,
+          contactName: primaryFromSponsor(es.sponsor).name,
           tier: es.tier.name,
           stage,
           paid: es.paid ? "yes" : "no",
@@ -1701,6 +1711,7 @@ export async function listUnrenewedSponsors(input: {
           id: true,
           companyName: true,
           contactEmail: true,
+          ...PRIMARY_CONTACTS_SELECT,
         },
       },
     },
@@ -1715,6 +1726,7 @@ export async function listUnrenewedSponsors(input: {
         select: {
           companyName: true,
           contactEmail: true,
+          ...PRIMARY_CONTACTS_SELECT,
         },
       },
     },
@@ -1732,7 +1744,7 @@ export async function listUnrenewedSponsors(input: {
     s?.trim().toLowerCase() || null;
 
   for (const d of targetDeals) {
-    const email = normEmail(d.sponsor.contactEmail);
+    const email = normEmail(primaryFromSponsor(d.sponsor).email);
     if (email) renewedKeys.add(`email:${email}`);
     renewedKeys.add(`company:${normCompany(d.sponsor.companyName)}`);
   }
@@ -1740,7 +1752,7 @@ export async function listUnrenewedSponsors(input: {
   if (organizationId) {
     matchMode = "contact_spine";
     const targetEmails = targetDeals
-      .map((d) => normEmail(d.sponsor.contactEmail))
+      .map((d) => normEmail(primaryFromSponsor(d.sponsor).email))
       .filter((e): e is string => Boolean(e));
     if (targetEmails.length > 0) {
       const contacts = await prisma.crmContact.findMany({
@@ -1766,7 +1778,7 @@ export async function listUnrenewedSponsors(input: {
 
   // Resolve prior deal → contactId when possible.
   const priorEmails = priorDeals
-    .map((d) => normEmail(d.sponsor.contactEmail))
+    .map((d) => normEmail(primaryFromSponsor(d.sponsor).email))
     .filter((e): e is string => Boolean(e));
   const emailToContact = new Map<string, string>();
   if (organizationId && priorEmails.length > 0) {
@@ -1794,7 +1806,7 @@ export async function listUnrenewedSponsors(input: {
   const byKey = new Map<string, UnrenewedRow>();
 
   for (const d of priorDeals) {
-    const email = normEmail(d.sponsor.contactEmail);
+    const email = normEmail(primaryFromSponsor(d.sponsor).email);
     const contactId = email ? (emailToContact.get(email) ?? null) : null;
     const companyKey = `company:${normCompany(d.sponsor.companyName)}`;
     const emailKey = email ? `email:${email}` : null;
@@ -1829,7 +1841,7 @@ export async function listUnrenewedSponsors(input: {
     } else {
       byKey.set(matchKey, {
         companyName: d.sponsor.companyName,
-        contactEmail: d.sponsor.contactEmail,
+        contactEmail: primaryFromSponsor(d.sponsor).email,
         contactId,
         matchKey,
         priorDeals: [dealRow],

@@ -28,6 +28,10 @@ import {
   type DeliveryOutcome,
 } from '@/lib/broadcasts';
 import { prisma } from '@/lib/db';
+import {
+  PRIMARY_CONTACTS_SELECT,
+  primaryFromSponsor,
+} from '@/lib/org-partner-contacts';
 import { compileSegmentFilter } from '@/lib/segments';
 import {
   normalizeEmailSubject,
@@ -207,6 +211,7 @@ async function resolveSponsorRecipients(
           contactEmail: true,
           contactPhone: true,
           companyName: true,
+          ...PRIMARY_CONTACTS_SELECT,
         },
       },
     },
@@ -215,10 +220,11 @@ async function resolveSponsorRecipients(
 
   return rows
     .map((row): ResolvedRecipient | null => {
-      const email = row.sponsor.contactEmail?.trim() ?? '';
+      const primary = primaryFromSponsor(row.sponsor);
+      const email = primary.email?.trim() ?? '';
       if (!email) return null;
       const name =
-        row.sponsor.contactName?.trim() ||
+        primary.name?.trim() ||
         row.sponsor.companyName?.trim() ||
         email;
       return {
