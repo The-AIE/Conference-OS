@@ -189,6 +189,13 @@ describe('parseCommunityPartnerInput', () => {
         quota: 1,
       }).ok
     ).toBe(false);
+    expect(
+      parseCommunityPartnerInput({
+        name: 'Ok',
+        logoUrl: 'data:image/png;base64,abc',
+        quota: 1,
+      }).ok
+    ).toBe(false);
   });
 });
 

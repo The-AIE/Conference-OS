@@ -45,6 +45,7 @@ import {
   getVenueLayoutsForEventAction,
   instantiateVenueBoothsAction,
   addSponsorAction,
+  setEventSponsorLogoAction,
   setSponsorPaidAction,
   removeSponsorAction,
   setBenefitStatusAction,
@@ -54,6 +55,7 @@ import {
   allocateCompTicketsAction
 } from './actions';
 import { EmptyState, ErrorBanner } from '@/components/organizer';
+import { HostedImageField } from '@/components/hosted-image-field';
 
 type TierFull = SponsorTier & {
   benefitItems: SponsorBenefit[];
@@ -133,7 +135,14 @@ const emptyBenefitForm = {
 };
 const emptyAddOnForm = { name: '', description: '', price: '', inventory: '1' };
 const emptyBoothForm = { sizeLabel: '10x10', prefix: '', startNumber: '101', count: '10', price: '' };
-const emptySponsorForm = { companyName: '', contactName: '', contactEmail: '', website: '', tierId: '' };
+const emptySponsorForm = {
+  companyName: '',
+  contactName: '',
+  contactEmail: '',
+  website: '',
+  logoUrl: '',
+  tierId: '',
+};
 
 export default function SponsorshipManager({
   eventId,
@@ -1482,6 +1491,58 @@ function BoothsTab({
 
 // ─── Sponsors & checklists ─────────────────────────────────
 
+function EventSponsorLogoEditor({
+  eventId,
+  slug,
+  eventSponsorId,
+  initialUrl,
+  inputClass,
+  run,
+  isPending,
+}: {
+  eventId: string;
+  slug: string;
+  eventSponsorId: string;
+  initialUrl: string;
+  inputClass: string;
+  run: RunFn;
+  isPending: boolean;
+}) {
+  const [logoUrl, setLogoUrl] = useState(initialUrl);
+  useEffect(() => {
+    setLogoUrl(initialUrl);
+  }, [initialUrl]);
+  const dirty = logoUrl !== initialUrl;
+
+  return (
+    <div className="space-y-2">
+      <HostedImageField
+        eventId={eventId}
+        kind="logo"
+        id={`sponsor-logo-${eventSponsorId}`}
+        label="Logo"
+        value={logoUrl}
+        onChange={setLogoUrl}
+        disabled={isPending}
+        inputClassName={inputClass}
+        placeholder="https://…"
+      />
+      <button
+        type="button"
+        disabled={isPending || !dirty}
+        onClick={() =>
+          run(() =>
+            setEventSponsorLogoAction(slug, eventSponsorId, logoUrl.trim() || null)
+          )
+        }
+        className="rounded-lg bg-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-600 disabled:opacity-50"
+      >
+        Save logo
+      </button>
+    </div>
+  );
+}
+
 function SponsorsTab({
   eventId,
   slug,
@@ -1542,6 +1603,7 @@ function SponsorsTab({
         contactName: form.contactName,
         contactEmail: form.contactEmail,
         website: form.website || null,
+        logoUrl: form.logoUrl || null,
         tierId: form.tierId,
       })
     );
@@ -1576,6 +1638,19 @@ function SponsorsTab({
             <input required value={form.contactName} onChange={(e) => setForm({ ...form, contactName: e.target.value })} className={inputClass} placeholder="Contact name *" />
             <input required type="email" value={form.contactEmail} onChange={(e) => setForm({ ...form, contactEmail: e.target.value })} className={inputClass} placeholder="Contact email *" />
             <input value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} className={inputClass} placeholder="Website (https://…)" />
+            <div className="md:col-span-2">
+              <HostedImageField
+                eventId={eventId}
+                kind="logo"
+                id="sponsor-logo-url"
+                label="Logo"
+                value={form.logoUrl}
+                onChange={(logoUrl) => setForm({ ...form, logoUrl })}
+                disabled={isPending}
+                inputClassName={inputClass}
+                placeholder="https://…"
+              />
+            </div>
           </div>
           <div className="flex gap-2">
             <button type="submit" disabled={isPending} className="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-500 disabled:opacity-50">
@@ -1699,6 +1774,15 @@ function SponsorsTab({
                   </ul>
                 </div>
                 <div className="space-y-4">
+                  <EventSponsorLogoEditor
+                    eventId={eventId}
+                    slug={slug}
+                    eventSponsorId={es.id}
+                    initialUrl={es.logoUrl || es.sponsor.logoUrl || ''}
+                    inputClass={inputClass}
+                    run={run}
+                    isPending={isPending}
+                  />
                   <div>
                     <h4 className="text-sm font-medium text-gray-300 mb-2">Add-ons</h4>
                     {es.addOns.length > 0 && (

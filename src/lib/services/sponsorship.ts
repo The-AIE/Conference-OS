@@ -973,6 +973,36 @@ export async function setSponsorPaid(eventSponsorId: string, paid: boolean) {
 }
 
 /**
+ * Set or clear EventSponsor.logoUrl (#1220). Empty/null clears the
+ * event-scoped override; the company Sponsor.logoUrl is left untouched.
+ * data: URIs and other non-HTTPS schemes fail closed via the shared
+ * image-URL normalizer.
+ */
+export async function setEventSponsorLogoUrl(
+  eventSponsorId: string,
+  logoUrl: string | null | undefined
+) {
+  const es = await prisma.eventSponsor.findUnique({
+    where: { id: eventSponsorId },
+    select: { id: true },
+  });
+  if (!es) throw new Error('Sponsorship not found.');
+
+  const normalized =
+    logoUrl == null || logoUrl === ''
+      ? null
+      : normalizeOptionalHttpUrl(logoUrl, {
+          label: 'Sponsor logo URL',
+          kind: 'image',
+        });
+
+  return prisma.eventSponsor.update({
+    where: { id: eventSponsorId },
+    data: { logoUrl: normalized },
+  });
+}
+
+/**
  * Set or clear EventSponsor.contractUrl. The URL is sealed at rest under
  * FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL (#95 / I-14). Empty/null clears.
  * Prefer this over raw prisma writes so dual-write sealing stays consistent.

@@ -414,6 +414,21 @@ export async function setSponsorPaidAction(slug: string, eventSponsorId: string,
   }
 }
 
+export async function setEventSponsorLogoAction(
+  slug: string,
+  eventSponsorId: string,
+  logoUrl: string | null
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.setEventSponsorLogoUrl(eventSponsorId, logoUrl);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
 export async function removeSponsorAction(slug: string, eventSponsorId: string): Promise<ActionResult> {
   try {
     await requireAdmin();
