@@ -9,6 +9,10 @@ import { prisma } from "@/lib/db";
 import { dt, finalize, QUERY_LIMIT, usd } from "../runner-utils";
 import { REPORT_EXPORT_LIMIT } from "../types";
 import type { ReportRunner } from "../runner-types";
+import {
+  PRIMARY_CONTACTS_SELECT,
+  primaryFromSponsor,
+} from "@/lib/org-partner-contacts";
 
 /** Aging for unpaid balances, keyed off commitment date (createdAt). */
 function agingBucket(
@@ -44,6 +48,7 @@ const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
           companyName: true,
           contactName: true,
           contactEmail: true,
+          ...PRIMARY_CONTACTS_SELECT,
         },
       },
       tier: { select: { name: true, price: true } },
@@ -90,8 +95,8 @@ const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
         paymentDates: "",
         agingBucket: bucket,
         committedAt: dt(es.createdAt, timezone),
-        contactName: es.sponsor.contactName,
-        contactEmail: es.sponsor.contactEmail,
+        contactName: primaryFromSponsor(es.sponsor).name,
+        contactEmail: primaryFromSponsor(es.sponsor).email,
       };
     })
     .filter((row) => {

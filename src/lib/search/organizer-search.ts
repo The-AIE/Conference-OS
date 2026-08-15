@@ -19,6 +19,7 @@ import type {
   SearchResultItem,
 } from "./types";
 import { ORGANIZER_GROUP_LABELS } from "./types";
+import { resolvePrimaryContact } from "../org-partner-contacts-core";
 
 /**
  * Prisma-shaped deps injectable for unit tests.
@@ -57,7 +58,12 @@ type OrgRegRow = {
 type OrgSponsorRow = {
   id: string;
   eventId: string;
-  sponsor: { companyName: string; contactEmail: string };
+  sponsor: {
+    companyName: string;
+    contactEmail: string;
+    contactName?: string;
+    contacts?: Array<{ name: string; email: string; isPrimary: boolean }>;
+  };
 };
 
 type OrgCfpRow = {
@@ -184,13 +190,24 @@ export async function searchOrganizerContent(
           { sponsor: { companyName: contains(q) } },
           { sponsor: { contactEmail: contains(q) } },
           { sponsor: { contactName: contains(q) } },
+          { sponsor: { contacts: { some: { email: contains(q) } } } },
+          { sponsor: { contacts: { some: { name: contains(q) } } } },
         ],
       },
       select: {
         id: true,
         eventId: true,
         sponsor: {
-          select: { companyName: true, contactEmail: true },
+          select: {
+            companyName: true,
+            contactEmail: true,
+            contactName: true,
+            contacts: {
+              where: { isPrimary: true },
+              take: 1,
+              select: { name: true, email: true, isPrimary: true },
+            },
+          },
         },
       },
       take,
@@ -305,8 +322,12 @@ export async function searchOrganizerContent(
   const sponsors: SearchResultItem[] = [];
   for (const es of sponsorsRaw) {
     if (!isEventScoped(es.eventId, eventId)) continue;
+    const primary = resolvePrimaryContact(es.sponsor.contacts, {
+      name: es.sponsor.contactName,
+      email: es.sponsor.contactEmail,
+    });
     const rank = bestFieldRank(
-      [es.sponsor.companyName, es.sponsor.contactEmail],
+      [es.sponsor.companyName, primary.email, primary.name],
       q
     );
     if (rank === null) continue;
@@ -314,7 +335,7 @@ export async function searchOrganizerContent(
       id: es.id,
       type: "sponsor",
       title: es.sponsor.companyName,
-      subtitle: es.sponsor.contactEmail,
+      subtitle: primary.email,
       href: `${base}/sponsorship`,
       rank,
       label: es.sponsor.companyName,

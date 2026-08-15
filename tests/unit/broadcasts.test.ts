@@ -215,7 +215,12 @@ describe('broadcast multi-source audiences (#178)', () => {
     expect(buildEventSponsorWhere('event_1', parsed.value)).toEqual({
       eventId: 'event_1',
       tierId: { in: ['tier_a'] },
-      sponsor: { contactEmail: { not: '' } },
+      sponsor: {
+        OR: [
+          { contactEmail: { not: '' } },
+          { contacts: { some: { isPrimary: true } } },
+        ],
+      },
     });
   });
 

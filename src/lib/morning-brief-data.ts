@@ -32,6 +32,7 @@ import {
 } from '@/lib/morning-brief';
 import { ACTIVE_SESSION_SIGNUP_STATUSES } from '@/lib/session-signups';
 import { sponsorForUser } from '@/lib/services/sponsorship';
+import { resolvePrimaryContact } from '@/lib/org-partner-contacts-core';
 
 export type EventBriefContext = {
   id: string;
@@ -395,7 +396,12 @@ async function assembleSponsor(
   if (!es) return null;
 
   return buildSponsorBrief({
-    recipientName: person.name || sponsor.contactName,
+    recipientName:
+      person.name ||
+      resolvePrimaryContact(sponsor.contacts, {
+        name: sponsor.contactName,
+        email: sponsor.contactEmail,
+      }).name,
     eventName: event.name,
     eventSlug: event.slug,
     eventId: event.id,
@@ -782,6 +788,12 @@ export async function listMorningBriefRecipients(
               contactName: true,
               contactPhone: true,
               clerkUserId: true,
+              contacts: {
+                where: { isPrimary: true },
+                take: 1,
+                orderBy: { createdAt: 'asc' as const },
+                select: { name: true, email: true, isPrimary: true },
+              },
             },
           },
         },
@@ -851,14 +863,18 @@ export async function listMorningBriefRecipients(
   }
   for (const row of sponsors) {
     const s = row.sponsor;
-    if (!s?.contactEmail) continue;
-    upsert(s.contactEmail, {
+    const primary = resolvePrimaryContact(s?.contacts, {
+      name: s?.contactName,
+      email: s?.contactEmail,
+    });
+    if (!primary.email) continue;
+    upsert(primary.email, {
       eventId: event.id,
       eventSlug: event.slug,
       eventName: event.name,
       timezone: event.timezone,
       role: 'sponsor',
-      name: s.contactName || 'there',
+      name: primary.name || 'there',
       phone: s.contactPhone,
       clerkUserId: s.clerkUserId,
     });

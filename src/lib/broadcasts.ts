@@ -361,9 +361,12 @@ export function buildEventSponsorWhere(
   if (audience.sponsorTierIds.length) {
     where.tierId = { in: audience.sponsorTierIds };
   }
-  // Require a usable contact email on the linked Sponsor.
+  // Require a usable contact email on the linked Sponsor (embedded or primary).
   where.sponsor = {
-    contactEmail: { not: '' },
+    OR: [
+      { contactEmail: { not: "" } },
+      { contacts: { some: { isPrimary: true } } },
+    ],
   };
   return where;
 }

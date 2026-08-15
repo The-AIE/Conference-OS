@@ -894,6 +894,8 @@ model AffiliateOrganization {
   quota                   Int
   notes                   String?
   createdAt               DateTime                 @default(now())
+  /// #1221 multiple contacts; embedded contactName/contactEmail stay as source.
+  contacts                OrgPartnerContact[]
   scholarshipApplications ScholarshipApplication[]
 
   @@unique([eventId, name])
@@ -1396,6 +1398,8 @@ model Sponsor {
   linkedinUrl   String?
   xHandle       String?
   clerkUserId   String?
+  /// #1221 multiple contacts; embedded contact* columns stay as source.
+  contacts      OrgPartnerContact[]
   events        EventSponsor[]
   offsiteEvents OffsiteEvent[]
   createdAt     DateTime       @default(now())
@@ -4663,4 +4667,40 @@ enum IdempotencyClaimStatus {
   /// This attempt failed. Same (scope, key, requestHash) may reclaim
   /// and retry; different payload is still a 409 conflict.
   FAILED
+}
+
+/// #1221 role on a sponsor or community-partner contact. Independent of
+/// `isPrimary` — a billing contact may or may not be the primary.
+enum OrgPartnerContactRole {
+  BILLING
+  SIGNATORY
+  MARKETING
+  ONSITE
+  OTHER
+}
+
+/// #1221 Multiple contacts per sponsor or community-partner affiliate org.
+/// Additive only: existing embedded contact columns stay and are the
+/// backfill source. Cascade-deletes when the parent is deleted.
+model OrgPartnerContact {
+  id                      String                 @id @default(cuid())
+  sponsorId               String?
+  sponsor                 Sponsor?               @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  affiliateOrganizationId String?
+  affiliateOrganization   AffiliateOrganization? @relation(fields: [affiliateOrganizationId], references: [id], onDelete: Cascade)
+  name                    String
+  email                   String
+  role                    OrgPartnerContactRole  @default(OTHER)
+  isPrimary               Boolean                @default(false)
+  /// Set to the parent id when this row is primary; null otherwise.
+  /// Unique so the database enforces at most one primary per parent.
+  sponsorPrimaryFor       String?                @unique
+  affiliatePrimaryFor     String?                @unique
+  createdAt               DateTime               @default(now())
+  updatedAt               DateTime               @updatedAt
+
+  @@index([sponsorId])
+  @@index([affiliateOrganizationId])
+  @@index([sponsorId, isPrimary])
+  @@index([affiliateOrganizationId, isPrimary])
 }

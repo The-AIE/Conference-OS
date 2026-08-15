@@ -5,7 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useState, useTransition } from 'react';
+import { Fragment, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Handshake, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { CommunityPartnerRow } from '@/lib/community-partners';
@@ -14,8 +14,12 @@ import {
   createCommunityPartnerAction,
   updateCommunityPartnerAction,
   deleteCommunityPartnerAction,
+  addPartnerContactAction,
+  updatePartnerContactAction,
+  deletePartnerContactAction,
 } from './actions';
 import { HostedImageField } from '@/components/hosted-image-field';
+import OrgPartnerContactsPanel from '@/components/organizer/org-partner-contacts-panel';
 
 interface PartnerFormState {
   name: string;
@@ -82,6 +86,7 @@ export default function CommunityPartnersManager({
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<PartnerFormState>(EMPTY_FORM);
+  const [contactsOpenId, setContactsOpenId] = useState<string | null>(null);
 
   const openCreate = () => {
     setEditingId(null);
@@ -321,6 +326,9 @@ export default function CommunityPartnersManager({
                 <th scope="col" className="px-4 py-3 text-left font-medium text-gray-300">
                   Remaining
                 </th>
+                <th scope="col" className="px-4 py-3 text-left font-medium text-gray-300">
+                  Primary contact
+                </th>
                 <th scope="col" className="px-4 py-3 text-right font-medium text-gray-300">
                   Actions
                 </th>
@@ -328,7 +336,8 @@ export default function CommunityPartnersManager({
             </thead>
             <tbody className="divide-y divide-gray-800 bg-gray-950/40">
               {partners.map((p) => (
-                <tr key={p.id}>
+                <Fragment key={p.id}>
+                <tr>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
                       {p.logoUrl ? (
@@ -371,6 +380,21 @@ export default function CommunityPartnersManager({
                       {p.remaining}
                     </span>
                   </td>
+                  <td className="px-4 py-3 text-gray-300">
+                    <div className="text-sm">{p.contactName || '—'}</div>
+                    <div className="text-xs text-gray-500">{p.contactEmail || ''}</div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setContactsOpenId((id) => (id === p.id ? null : p.id))
+                      }
+                      className="mt-1 text-xs text-blue-400 hover:underline"
+                    >
+                      {contactsOpenId === p.id
+                        ? 'Hide contacts'
+                        : `Manage contacts (${p.contacts.length})`}
+                    </button>
+                  </td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex gap-1">
                       <button
@@ -394,6 +418,24 @@ export default function CommunityPartnersManager({
                     </div>
                   </td>
                 </tr>
+                {contactsOpenId === p.id && (
+                  <tr>
+                    <td colSpan={6} className="bg-gray-950/50 px-4 py-4">
+                      <OrgPartnerContactsPanel
+                        contacts={p.contacts}
+                        embeddedName={p.contactName}
+                        embeddedEmail={p.contactEmail}
+                        disabled={isPending}
+                        onAdd={(input) => addPartnerContactAction(slug, p.id, input)}
+                        onUpdate={(id, input) =>
+                          updatePartnerContactAction(slug, p.id, id, input)
+                        }
+                        onDelete={(id) => deletePartnerContactAction(slug, p.id, id)}
+                      />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
