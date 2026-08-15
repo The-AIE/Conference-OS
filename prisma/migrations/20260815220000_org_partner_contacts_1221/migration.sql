@@ -20,7 +20,7 @@ CREATE TABLE "OrgPartnerContact" (
     "sponsorPrimaryFor" TEXT,
     "affiliatePrimaryFor" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "OrgPartnerContact_pkey" PRIMARY KEY ("id")
 );
