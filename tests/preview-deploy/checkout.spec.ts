@@ -28,8 +28,9 @@ async function skipLoud(testInfo: TestInfo, reason: string): Promise<never> {
   testInfo.annotations.push({ type: 'preview-smoke-skip', description: reason });
   // Visible in the GitHub Actions log and Playwright HTML report.
   console.warn(`[preview-smoke] SKIP checkout happy path: ${reason}`);
-  test.skip(true, reason);
-  // test.skip throws; this is for TypeScript exhaustiveness.
+  // Runtime skip via TestInfo — not test.skip(title), which the
+  // test-integrity sensor treats as an unsupported registration.
+  testInfo.skip(true, reason);
   throw new Error(reason);
 }
 
@@ -119,8 +120,9 @@ test.describe('preview-deploy Stripe test-mode checkout', () => {
       );
     }
 
-    // Prefer a paid purchasable ticket so we hit Hosted Checkout (not free $0.00).
+    // A pass requires a paid purchasable ticket so we hit Hosted Checkout.
     // Price is rendered as "$299.00" on the label (see register-client.tsx).
+    // Do not fall back to a free ticket: that confirms without Stripe.
     const paidTicket = page
       .locator('label')
       .filter({
@@ -128,17 +130,13 @@ test.describe('preview-deploy Stripe test-mode checkout', () => {
       })
       .filter({ hasText: /\$[1-9]\d*\.\d{2}/ })
       .first();
-    if (await paidTicket.isVisible().catch(() => false)) {
-      await paidTicket.click();
-    } else {
-      // Fallback: any enabled ticket radio (may be free → confirmation without Stripe).
-      const anyTicket = page
-        .locator('input[type="radio"][name="ticket"]:not([disabled])')
-        .first();
-      if (await anyTicket.isVisible().catch(() => false)) {
-        await anyTicket.check();
-      }
+    if (!(await paidTicket.isVisible().catch(() => false))) {
+      throw new Error(
+        `No paid ticket on /events/${slug}/register; Stripe TEST-mode checkout was not exercised. ` +
+          'A pass requires a paid purchasable ticket and a completed Hosted Checkout Session.',
+      );
     }
+    await paidTicket.click();
 
     // Card, not invoice. .first() for the same strict-mode reason as openCopy above.
     const cardRadio = page.getByRole('radio', { name: /Pay by card/i }).first();
@@ -151,8 +149,9 @@ test.describe('preview-deploy Stripe test-mode checkout', () => {
 
     await page.getByRole('button', { name: 'Proceed to Checkout' }).click();
 
-    // Free tickets redirect to confirmation; paid go to /api/checkout → Stripe.
-    // Wait for either outcome, then branch.
+    // Paid tickets go to /api/checkout → Stripe. Wait for Hosted Checkout or
+    // an on-page error. Confirmation without checkout.stripe.com is a fail:
+    // that is the free-ticket / non-Stripe path.
     await Promise.race([
       page.waitForURL(/checkout\.stripe\.com/, { timeout: 60_000 }),
       page.waitForURL(/\/confirmation/, { timeout: 60_000 }),
@@ -165,8 +164,15 @@ test.describe('preview-deploy Stripe test-mode checkout', () => {
 
     const url = page.url();
 
+    if (/\/confirmation/.test(url) && !/checkout\.stripe\.com/.test(url)) {
+      throw new Error(
+        `Reached confirmation without Stripe Hosted Checkout (${url}). ` +
+          'A pass requires checkout.stripe.com and a completed test-mode charge.',
+      );
+    }
+
     // Error surface after submit (missing Stripe secret, inventory, bot, etc.).
-    if (!/checkout\.stripe\.com|\/confirmation/.test(url)) {
+    if (!/checkout\.stripe\.com/.test(url)) {
       const errorText = (
         await page
           .locator('.text-red-700, [role="alert"]')
@@ -184,24 +190,9 @@ test.describe('preview-deploy Stripe test-mode checkout', () => {
         );
       }
       throw new Error(
-        `Expected Stripe Checkout or confirmation after register; landed on ${url}` +
+        `Expected Stripe Hosted Checkout after register; landed on ${url}` +
           (errorText ? ` (error: ${errorText})` : ''),
       );
-    }
-
-    if (/\/confirmation/.test(url)) {
-      // Free ticket path — registration still exercised end-to-end.
-      testInfo.annotations.push({
-        type: 'note',
-        description:
-          'Selected ticket was free; confirmation reached without Stripe Hosted Checkout.',
-      });
-      await expect(
-        page.getByRole('heading', {
-          name: /confirmed|thank you|payment processing/i,
-        }),
-      ).toBeVisible({ timeout: 30_000 });
-      return;
     }
 
     // Paid path: complete Hosted Checkout with the published success card.

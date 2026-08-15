@@ -46,12 +46,25 @@ test('preview smoke authorizes the deployed source before secret use', async () 
   );
 });
 
-test('workflow_dispatch checks out the dispatched SHA so a PR harness can be proved', async () => {
+test('secret-bearing checkout is always default-branch code', async () => {
   const workflow = await readFile(WORKFLOW, 'utf8');
+  const checkout = workflow.indexOf('uses: actions/checkout@v7');
+  const install = workflow.indexOf('Install dependencies');
+  assert.ok(checkout > 0);
+  assert.ok(install > checkout);
+  const checkoutBlock = workflow.slice(checkout, install);
+
   assert.match(
-    workflow,
+    checkoutBlock,
+    /ref:\s*\$\{\{\s*github\.event\.repository\.default_branch\s*\}\}/,
+  );
+  assert.doesNotMatch(
+    checkoutBlock,
     /github\.event_name == 'workflow_dispatch' && github\.sha/,
   );
+  assert.doesNotMatch(checkoutBlock, /github\.sha/);
+  assert.doesNotMatch(checkoutBlock, /github\.event\.inputs/);
+  assert.doesNotMatch(checkoutBlock, /github\.event\.deployment\.sha/);
 });
 
 test('preview smoke binds a named status to the deployed SHA', async () => {
@@ -70,11 +83,20 @@ test('bypass secret is exchanged once and never follows Stripe off-origin', asyn
     readFile(SETUP, 'utf8'),
   ]);
 
-  const readiness = workflow.slice(
-    workflow.indexOf('Wait for preview to answer'),
-    workflow.indexOf('Preview-deploy Playwright smoke'),
+  const readinessStart = workflow.indexOf('Wait for preview to answer');
+  const readinessEnd = workflow.indexOf('Preview-deploy Playwright smoke');
+  assert.ok(readinessStart >= 0, 'missing readiness-step marker');
+  assert.ok(
+    readinessEnd > readinessStart,
+    'readiness markers missing or out of order',
   );
-  assert.doesNotMatch(readiness, /curl[^\n]*\s-L(?:\s|\\)/);
+
+  const readiness = workflow.slice(readinessStart, readinessEnd);
+  // Reject every curl redirect form, including --location, -L, and
+  // combined short options such as -fsSL / -LfsS. Scan the whole step
+  // (not one line) so a continued `curl \` / `-L` split still fails.
+  assert.doesNotMatch(readiness, /--location(?:-trusted)?\b/);
+  assert.doesNotMatch(readiness, /(?:^|[\s"'=])-[A-Za-z]*L[A-Za-z]*/m);
   assert.match(config, /globalSetup/);
   assert.match(config, /storageState: previewStorageStatePath\(\)/);
   assert.doesNotMatch(config, /^\s*extraHTTPHeaders\s*:/m);
@@ -118,8 +140,22 @@ test('sensor coverage is not weakened: public routes plus Stripe test checkout',
   assert.match(checkout, /completeStripeTestCheckout/);
   assert.match(helpers, /4242424242424242/);
   assert.match(checkout, /skipLoud/);
+  assert.match(checkout, /testInfo\.skip/);
+  assert.doesNotMatch(checkout, /test\.skip\s*\(\s*true/);
   assert.match(checkout, /data-stripe-test-mode-banner/);
-  assert.doesNotMatch(workflow, /continue-on-error:\s*true/);
+  assert.match(
+    checkout,
+    /No paid ticket[\s\S]*Stripe TEST-mode checkout was not exercised/,
+  );
+  assert.match(
+    checkout,
+    /Reached confirmation without Stripe Hosted Checkout/,
+  );
+  assert.doesNotMatch(
+    checkout,
+    /Selected ticket was free; confirmation reached without Stripe/,
+  );
+  assert.doesNotMatch(workflow, /^\s*continue-on-error\s*:/m);
   assert.match(workflow, /npx playwright test -c playwright\.preview\.config\.ts/);
 });
 
