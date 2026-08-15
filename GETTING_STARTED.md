@@ -134,7 +134,7 @@ openssl rand -base64 32   # Use for SECRETS_ENCRYPTION_KEY
 ## 1. Clone and Install
 
 ```bash
-git clone https://github.com/mrhinkle/conference-os.git
+git clone https://github.com/The-AIE/conference-os.git
 cd conference-os
 npm install
 ```
@@ -523,4 +523,4 @@ optimization errors, check the image host against that allowlist.
 - **API Docs**: `http://localhost:3111/api/docs?manifest=openapi` (OpenAPI) and
   `/organizer/docs` (organizer surface) — not `/admin/api-docs`
 - **Prisma Studio**: `npx prisma studio` (visual database browser)
-- **GitHub Issues**: [github.com/mrhinkle/conference-os/issues](https://github.com/mrhinkle/conference-os/issues)
+- **GitHub Issues**: [github.com/The-AIE/conference-os/issues](https://github.com/The-AIE/conference-os/issues)

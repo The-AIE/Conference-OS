@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Issue | [#4](https://github.com/mrhinkle/conference-os/issues/4) |
+| Issue | [#4](https://github.com/The-AIE/conference-os/issues/4) |
 | Status | **Design only — do not implement** |
 | Decision class | Tier C (architecture; needs Mark review before any schema) |
 | Date | 2026-07-23 |

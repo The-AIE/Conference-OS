@@ -10,7 +10,7 @@ advances only by a deliberate, human-initiated promotion.
 One customer install =
 
 1. **One dedicated Vercel project** (never the canonical
-   `conference-os-vercel`), git-linked to `mrhinkle/conference-os`, with its
+   `conference-os-vercel`), git-linked to `The-AIE/conference-os`, with its
    own database and full env-var set.
 2. **One pin branch** named `<install>/release` whose tip is exactly what that
    install serves. The Vercel project's Production Branch is set to this pin

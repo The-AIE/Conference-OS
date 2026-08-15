@@ -12,8 +12,8 @@ below remains empty until live keys are installed.
 
 Related:
 
-- Issue: [#120](https://github.com/mrhinkle/conference-os/issues/120)
-- Launch cutover / remove override: [#644](https://github.com/mrhinkle/conference-os/issues/644)
+- Issue: [#120](https://github.com/The-AIE/conference-os/issues/120)
+- Launch cutover / remove override: [#644](https://github.com/The-AIE/conference-os/issues/644)
 - Install doctor (prefix check): `npm run bootstrap -- --prod` (`scripts/bootstrap.ts`)
 - Build-time hard-assert: `scripts/build.mjs` → `scripts/clerk-production-keys.mjs`
 - Startup hard-assert: `src/lib/clerk-production-keys.ts` (imported from auth + middleware)
@@ -62,7 +62,7 @@ keys, that auth is not production-grade, and that issue **#644** tracks
 removing the override. Live keys under the override produce **no** warning
 (nothing to warn about). Non-production environments never emit this warning.
 
-**This is temporary.** Issue [#644](https://github.com/mrhinkle/conference-os/issues/644)
+**This is temporary.** Issue [#644](https://github.com/The-AIE/conference-os/issues/644)
 tracks the launch step: install matched `pk_live_` / `sk_live_` keys in
 Vercel Production, remove `ALLOW_CLERK_TEST_KEYS` from Production (and
 Preview if set), redeploy, and confirm the assert passes without the hatch.

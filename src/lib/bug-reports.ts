@@ -554,7 +554,7 @@ export function bugReportsToJson(rows: BugReportLike[]): string {
 /**
  * Env:
  *   GITHUB_BUGREPORT_TOKEN — fine-grained or classic PAT with issues:write
- *   GITHUB_BUGREPORT_REPO  — owner/name (e.g. mrhinkle/conference-os)
+ *   GITHUB_BUGREPORT_REPO  — owner/name (e.g. The-AIE/conference-os)
  *
  * When either is missing/placeholder, GitHub actions are disabled.
  */

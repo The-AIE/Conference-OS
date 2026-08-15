@@ -60,7 +60,7 @@ Confirm with `tools/list` — you should see only the tools your role allows.
 ### Claude Code plugin (from the private repo marketplace)
 
 ```
-/plugin marketplace add mrhinkle/conference-os
+/plugin marketplace add The-AIE/conference-os
 /plugin install conference-os-admin@conference-os
 ```
 

@@ -1,7 +1,7 @@
 # Migration safety checklist
 
-**Issue:** [#460](https://github.com/mrhinkle/conference-os/issues/460)  
-**Epic:** [#293](https://github.com/mrhinkle/conference-os/issues/293)  
+**Issue:** [#460](https://github.com/The-AIE/conference-os/issues/460)  
+**Epic:** [#293](https://github.com/The-AIE/conference-os/issues/293)  
 **Sibling:** [Staged promotion pipeline](./staged-promotion-pipeline.md) (#462)  
 **Extends:** [RELEASING.md](../RELEASING.md) (freeze / hotfix / rollback), ADR-001, #89 guards in `scripts/build.mjs`
 

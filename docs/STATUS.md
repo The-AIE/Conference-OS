@@ -14,7 +14,7 @@ open-PR-body claims, and recent merges — read straight from GitHub at the
 moment you run it.
 
 **If you cannot run it** (no `gh`, no token), read the mirror issue labeled
-[`status-report`](https://github.com/mrhinkle/conference-os/issues?q=is%3Aissue+is%3Aopen+label%3Astatus-report).
+[`status-report`](https://github.com/The-AIE/conference-os/issues?q=is%3Aissue+is%3Aopen+label%3Astatus-report).
 `.github/workflows/status-refresh.yml` refreshes it on every push to `main` and
 every 6 hours, and also writes the report into each run's job summary. Check the
 `_Generated:` timestamp before trusting it.

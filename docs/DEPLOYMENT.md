@@ -11,7 +11,7 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
 - Team: **the-aie** (`team_uY30O2yqZCvo3E2BptyJQmXi`). Project id `prj_w7ADWVbL…`.
 - Production domain: **https://conference-os-vercel.vercel.app**. The live
   Vercel project is configured with Production Branch **`release`**.
-- Git-linked to `mrhinkle/conference-os`; `main` auto-deploys as the Integration
+- Git-linked to `The-AIE/conference-os`; `main` auto-deploys as the Integration
   Preview, while Production advances only from an authorized fast-forward of
   `release`. Other branches/PRs build previews.
 - Holds the full production secret set: unprefixed `DATABASE_URL` + Production-scoped Neon Marketplace sidecars (`POSTGRES_*` / `PG*` / `NEON_PROJECT_ID`; historical docs said `conferenceos_*`), Clerk, Stripe, Anthropic, Resend.

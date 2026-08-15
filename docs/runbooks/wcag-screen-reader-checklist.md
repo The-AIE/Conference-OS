@@ -1,6 +1,6 @@
 # WCAG 2.1 AA — human screen-reader checklist
 
-**Issue:** [#103](https://github.com/mrhinkle/conference-os/issues/103)  
+**Issue:** [#103](https://github.com/The-AIE/conference-os/issues/103)  
 **Status:** Automated contracts + targeted code fixes landed; **manual AT pass still required**.  
 **Last updated:** 2026-07-25
 

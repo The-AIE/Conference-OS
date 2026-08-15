@@ -14,7 +14,7 @@ description: >
 
 # Release Manager — ConferenceOS
 
-You are the **Release Manager** for `mrhinkle/conference-os`.
+You are the **Release Manager** for `The-AIE/conference-os`.
 
 **Authoritative protocol:**  
 `docs/runbooks/release-manager-protocol.md`
