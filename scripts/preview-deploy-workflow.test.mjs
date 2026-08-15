@@ -1,0 +1,134 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+
+const WORKFLOW = new URL(
+  '../.github/workflows/preview-deploy-smoke.yml',
+  import.meta.url,
+);
+const CONFIG = new URL('../playwright.preview.config.ts', import.meta.url);
+const DEFAULT_CONFIG = new URL('../playwright.config.ts', import.meta.url);
+const SETUP = new URL(
+  '../tests/preview-deploy/global-setup.ts',
+  import.meta.url,
+);
+const ROUTES = new URL('../tests/preview-deploy/routes.spec.ts', import.meta.url);
+const CHECKOUT = new URL(
+  '../tests/preview-deploy/checkout.spec.ts',
+  import.meta.url,
+);
+const HELPERS = new URL('../tests/preview-deploy/helpers.ts', import.meta.url);
+
+test('preview smoke authorizes the deployed source before secret use', async () => {
+  const workflow = await readFile(WORKFLOW, 'utf8');
+  const authorize = workflow.indexOf('Authorize deployed source before secret use');
+  const requireSecret = workflow.indexOf('Require protection-bypass secret');
+  const checkout = workflow.indexOf('uses: actions/checkout@v7');
+
+  assert.ok(authorize > 0);
+  assert.ok(requireSecret > authorize);
+  assert.ok(checkout > authorize);
+  assert.match(workflow, /DEPLOYMENT_REPOSITORY_URL/);
+  assert.match(workflow, /DEPLOYMENT_CREATOR.*\n[\s\S]*vercel\[bot\]/);
+  assert.match(workflow, /\.head\.repo\.full_name != \$repo/);
+  assert.match(
+    workflow,
+    /github\.event\.repository\.default_branch/,
+  );
+  assert.doesNotMatch(
+    workflow.slice(checkout, workflow.indexOf('Install dependencies')),
+    /ref: \$\{\{ github\.event\.deployment\.sha/,
+  );
+});
+
+test('workflow_dispatch checks out the dispatched SHA so a PR harness can be proved', async () => {
+  const workflow = await readFile(WORKFLOW, 'utf8');
+  assert.match(
+    workflow,
+    /github\.event_name == 'workflow_dispatch' && github\.sha/,
+  );
+});
+
+test('preview smoke binds a named status to the deployed SHA', async () => {
+  const workflow = await readFile(WORKFLOW, 'utf8');
+  assert.match(workflow, /^\s*statuses: write$/m);
+  assert.match(workflow, /statuses\/\$DEPLOYED_SHA/);
+  assert.equal((workflow.match(/context="preview-smoke"/g) ?? []).length, 2);
+  assert.match(workflow, /Publish deployed-SHA pending status/);
+  assert.match(workflow, /Publish deployed-SHA final status/);
+});
+
+test('bypass secret is exchanged once and never follows Stripe off-origin', async () => {
+  const [workflow, config, setup] = await Promise.all([
+    readFile(WORKFLOW, 'utf8'),
+    readFile(CONFIG, 'utf8'),
+    readFile(SETUP, 'utf8'),
+  ]);
+
+  const readiness = workflow.slice(
+    workflow.indexOf('Wait for preview to answer'),
+    workflow.indexOf('Preview-deploy Playwright smoke'),
+  );
+  assert.doesNotMatch(readiness, /curl[^\n]*\s-L(?:\s|\\)/);
+  assert.match(config, /globalSetup/);
+  assert.match(config, /storageState: previewStorageStatePath\(\)/);
+  assert.doesNotMatch(config, /^\s*extraHTTPHeaders\s*:/m);
+  assert.match(setup, /maxRedirects: 0/);
+  assert.match(setup, /extraHTTPHeaders/);
+  assert.match(setup, /cookie\.domain/);
+});
+
+test('preview suite is isolated from the default playwright.config.ts testDir', async () => {
+  const [config, defaultConfig] = await Promise.all([
+    readFile(CONFIG, 'utf8'),
+    readFile(DEFAULT_CONFIG, 'utf8'),
+  ]);
+  assert.match(config, /testDir:\s*'tests\/preview-deploy'/);
+  assert.match(defaultConfig, /testDir:\s*'tests\/e2e'/);
+  assert.doesNotMatch(defaultConfig, /preview-deploy/);
+});
+
+test('sensor coverage is not weakened: public routes plus Stripe test checkout', async () => {
+  const [routes, checkout, helpers, workflow] = await Promise.all([
+    readFile(ROUTES, 'utf8'),
+    readFile(CHECKOUT, 'utf8'),
+    readFile(HELPERS, 'utf8'),
+    readFile(WORKFLOW, 'utf8'),
+  ]);
+
+  for (const path of [
+    "'/'",
+    "'/events'",
+    "'/speakers'",
+    "'/terms'",
+    "'/privacy'",
+    "'/status'",
+    '`/events/${slug}`',
+    '`/events/${slug}/schedule`',
+    '`/events/${slug}/register`',
+  ]) {
+    assert.match(routes, new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+
+  assert.match(checkout, /completeStripeTestCheckout/);
+  assert.match(helpers, /4242424242424242/);
+  assert.match(checkout, /skipLoud/);
+  assert.match(checkout, /data-stripe-test-mode-banner/);
+  assert.doesNotMatch(workflow, /continue-on-error:\s*true/);
+  assert.match(workflow, /npx playwright test -c playwright\.preview\.config\.ts/);
+});
+
+test('lane stays scoped to the canonical conference-os-vercel Preview', async () => {
+  const workflow = await readFile(WORKFLOW, 'utf8');
+  assert.match(workflow, /conference-os-vercel/);
+  assert.match(
+    workflow,
+    /\^conference-os-vercel-\[a-z0-9-\]\+-the-aie\\\.vercel\\\.app\$/,
+  );
+  assert.match(workflow, /secrets\.VERCEL_AUTOMATION_BYPASS_SECRET/);
+});
