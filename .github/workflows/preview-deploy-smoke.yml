@@ -1,0 +1,376 @@
+name: Preview deploy smoke
+
+# Issue #1289 — runtime smoke against the live Vercel PREVIEW deployment.
+#
+# Why this exists:
+#   The existing `build-e2e` job builds and unit-tests against localhost. It
+#   never executes the app that was actually deployed. A missing import that
+#   blank-page-crashes at render is invisible to that job. This workflow is
+#   the additive layer that closes that gap.
+#
+# Trigger:
+#   Vercel reports a GitHub `deployment_status` when a deployment becomes
+#   READY. We run only for the canonical `conference-os-vercel` Preview
+#   (never Production, never the deprecated `conference-os` puce project,
+#   never `conference-os-demo` / `conference-os-ata`).
+#   This workflow is deployment_status-only. That event always executes
+#   default-branch YAML, so a PR cannot run branch-authored workflow YAML
+#   with VERCEL_AUTOMATION_BYPASS_SECRET. Harness changes are therefore
+#   only provable post-merge, on the first Preview deployment after
+#   landing — accepted under advisory-first doctrine
+#   (The-AIE/the-gibson#210).
+#
+# Soft-launch (first week):
+#   This check is intentionally NOT added to branch-protection required
+#   contexts yet — calibrate flakiness first. Fast-follow: promote to a
+#   required status on `main` once the false-positive rate is known. Do not
+#   leave it in non-required limbo past that window.
+#
+# Flake policy:
+#   Playwright retries=1 (see playwright.preview.config.ts). A route assert
+#   that fails twice is a real failure. No unconditional retries-until-green.
+#
+# ---------------------------------------------------------------------------
+# REQUIRED SECRET (owner provisions once — never commit the value)
+# ---------------------------------------------------------------------------
+#   Name:   VERCEL_AUTOMATION_BYPASS_SECRET
+#   Where:  GitHub repo secret on The-AIE/conference-os
+#           (Settings → Secrets and variables → Actions)
+#           OR a dedicated GitHub Environment if you prefer environment-
+#           scoped secrets later.
+#   Value:  The "Protection Bypass for Automation" secret from the Vercel
+#           project Settings → Deployment Protection for
+#           `conference-os-vercel` (team the-aie).
+#   Why:    Canonical Preview URLs 302 to vercel.com/sso-api. Playwright
+#           cannot execute the app without this header. The secret is
+#           missing on The-AIE/conference-os (and was never on the old
+#           mrhinkle/conference-os repo either) — that is why every
+#           completed run of this lane has failed. Owner must create the
+#           Vercel bypass and store it under this exact name.
+#   Usage:  Sent as the `x-vercel-protection-bypass` request header (and
+#           `x-vercel-set-bypass-cookie: true`) so headless Playwright can
+#           reach the preview without team SSO. See Vercel docs:
+#           https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation
+#
+# ---------------------------------------------------------------------------
+
+on:
+  deployment_status:
+
+concurrency:
+  # One smoke run per deployed commit. deployment_status.environment is a
+  # constant ("Preview") across every branch, so keying on it would cancel
+  # unrelated branches' runs against each other.
+  group: preview-smoke-${{ github.event.deployment.sha || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  # Publish the soft-launch result on the commit that was actually deployed,
+  # not on the default-branch SHA that receives deployment_status workflows.
+  statuses: write
+
+# Heap parity with ci.yml — not required for Playwright-only, but cheap insurance
+# if a future step imports the app graph.
+env:
+  NODE_OPTIONS: --max-old-space-size=6144
+
+jobs:
+  preview-smoke:
+    name: preview-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Only succeed-state previews of the canonical project.
+    # Environment name is usually "Preview" or "Preview – conference-os-vercel".
+    # target_url for this project always embeds `conference-os-vercel` in the
+    # hostname (e.g. conference-os-vercel-git-<branch>-the-aie.vercel.app).
+    # That rejects Production, demo (conference-os-demo), and ATA installs.
+    if: >
+      github.event.deployment_status.state == 'success' &&
+      github.event.deployment.environment != 'Production' &&
+      github.event.deployment_status.environment != 'Production' &&
+      (
+        contains(github.event.deployment.environment, 'Preview') ||
+        contains(github.event.deployment_status.environment, 'Preview') ||
+        startsWith(github.event.deployment.environment, 'preview') ||
+        startsWith(github.event.deployment_status.environment, 'preview')
+      ) &&
+      (
+        contains(github.event.deployment.environment, 'conference-os-vercel') ||
+        contains(github.event.deployment_status.environment, 'conference-os-vercel') ||
+        contains(github.event.deployment_status.target_url, 'conference-os-vercel')
+      )
+    steps:
+      - name: Authorize deployed source before secret use
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          DEPLOYED_SHA: ${{ github.event.deployment.sha }}
+          DEPLOYMENT_REPOSITORY_URL: ${{ github.event.deployment.repository_url || github.event.repository.url }}
+          EXPECTED_REPOSITORY_URL: ${{ github.event.repository.url }}
+          DEPLOYMENT_CREATOR: ${{ github.event.deployment.creator.login }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Deployment did not identify an exact 40-character commit SHA."
+            exit 1
+          fi
+          if [ "$DEPLOYMENT_REPOSITORY_URL" != "$EXPECTED_REPOSITORY_URL" ]; then
+            echo "::error::Refusing a deployment owned by a different repository."
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "deployment_status" ] && [ "$DEPLOYMENT_CREATOR" != "vercel[bot]" ]; then
+            echo "::error::Refusing a deployment_status not created by vercel[bot]."
+            exit 1
+          fi
+
+          # A Vercel preview approved from a fork can still emit a deployment
+          # event in the base repository. Fail closed before checkout, npm ci,
+          # or any step that receives VERCEL_AUTOMATION_BYPASS_SECRET.
+          associated_pulls="$(
+            gh api \
+              -H "Accept: application/vnd.github+json" \
+              "repos/$GH_REPO/commits/$DEPLOYED_SHA/pulls?per_page=100"
+          )"
+          foreign_heads="$(
+            jq -r \
+              --arg sha "$DEPLOYED_SHA" \
+              --arg repo "$GH_REPO" \
+              '.[] | select(.head.sha == $sha and .head.repo.full_name != $repo) | "#\(.number) \(.head.repo.full_name)"' \
+              <<<"$associated_pulls"
+          )"
+          if [ -n "$foreign_heads" ]; then
+            echo "::error::Refusing fork-sourced deployment for commit $DEPLOYED_SHA."
+            while IFS= read -r foreign_head; do
+              echo "::error::Foreign pull-request head: $foreign_head"
+            done <<<"$foreign_heads"
+            exit 1
+          fi
+          echo "deployed_sha=$DEPLOYED_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Publish deployed-SHA pending status
+        id: pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEPLOYED_SHA: ${{ steps.source.outputs.deployed_sha }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GH_REPO/statuses/$DEPLOYED_SHA" \
+            -f state="pending" \
+            -f context="preview-smoke" \
+            -f description="IN PROGRESS: exercising the deployed preview" \
+            -f target_url="$TARGET_URL" >/dev/null
+
+      - name: Resolve preview base URL
+        id: url
+        env:
+          STATUS_TARGET: ${{ github.event.deployment_status.target_url }}
+          DEPLOY_URL: ${{ github.event.deployment.payload.web_url }}
+          ENV_URL: ${{ github.event.deployment.payload.url }}
+        run: |
+          set -euo pipefail
+          CANDIDATE="${STATUS_TARGET:-}"
+          if [ -z "$CANDIDATE" ]; then CANDIDATE="${DEPLOY_URL:-}"; fi
+          if [ -z "$CANDIDATE" ]; then CANDIDATE="${ENV_URL:-}"; fi
+          if [ -z "$CANDIDATE" ]; then
+            echo "::error::No preview URL on this event. Vercel must set target_url on deployment_status."
+            exit 1
+          fi
+          # Normalize: strip trailing slash.
+          CANDIDATE="${CANDIDATE%/}"
+          # Allowlist (not denylist): this step's output later has
+          # VERCEL_AUTOMATION_BYPASS_SECRET sent to it as a header. A denylist
+          # of known-bad hosts leaves every other host — including a
+          # crafted deployment_status target_url — able to receive that
+          # secret. Only the canonical Preview project's Vercel-generated
+          # hostnames are allowed, checked as an exact hostname match
+          # (not substring) on a parsed https:// URL. Both real Vercel
+          # preview hostname forms are covered by one pattern:
+          #   conference-os-vercel-git-<branch-slug>-the-aie.vercel.app
+          #   conference-os-vercel-<deployment-hash>-the-aie.vercel.app
+          HOST=$(CANDIDATE="$CANDIDATE" node -e '
+            try {
+              const u = new URL(process.env.CANDIDATE);
+              if (u.protocol !== "https:") process.exit(1);
+              if (u.username || u.password || u.port) process.exit(1);
+              if (u.pathname !== "/" || u.search || u.hash) process.exit(1);
+              process.stdout.write(u.hostname);
+            } catch {
+              process.exit(1);
+            }
+          ') || {
+            echo "::error::Preview URL is not a valid https:// URL: $CANDIDATE"
+            exit 1
+          }
+          if ! [[ "$HOST" =~ ^conference-os-vercel-[a-z0-9-]+-the-aie\.vercel\.app$ ]]; then
+            echo "::error::Refusing preview URL host outside the conference-os-vercel Preview allowlist: $HOST"
+            exit 1
+          fi
+          BASE_URL="https://$HOST"
+          echo "base_url=$BASE_URL" >> "$GITHUB_OUTPUT"
+          echo "Preview base URL: $BASE_URL"
+
+      - name: Require protection-bypass secret
+        env:
+          # Do not echo. Presence-only check.
+          HAS_BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_BYPASS" != "true" ]; then
+            echo "::error::Missing GitHub Actions secret VERCEL_AUTOMATION_BYPASS_SECRET."
+            echo "Create Vercel's Protection Bypass for Automation on conference-os-vercel"
+            echo "(team the-aie → Project Settings → Deployment Protection),"
+            echo "then store the value as a repo (or environment) secret with that exact name"
+            echo "on The-AIE/conference-os. The lane cannot reach SSO-protected previews"
+            echo "without it. This is an owner-only provisioning step."
+            echo "See the header comment in this workflow file."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          # The deployed app is the untrusted system under test. The harness
+          # that receives VERCEL_AUTOMATION_BYPASS_SECRET must come from
+          # trusted default-branch code. Do not check out the deployment
+          # SHA here.
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Confirm preview harness is on the checked-out ref
+        run: |
+          set -euo pipefail
+          if [ ! -f playwright.preview.config.ts ] || [ ! -d tests/preview-deploy ]; then
+            echo "::error::Preview smoke harness is not on the default branch."
+            echo "This job always checks out github.event.repository.default_branch"
+            echo "so only default-branch harness code receives VERCEL_AUTOMATION_BYPASS_SECRET."
+            echo "Harness changes are only executable after they merge."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+
+      - name: Install dependencies
+        # Only need Playwright + its browser — no Prisma, no Next build.
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Wait for preview to answer (cold start)
+        env:
+          BASE_URL: ${{ steps.url.outputs.base_url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: |
+          set -euo pipefail
+          # Preview can take a few seconds after deployment_status=success
+          # before the edge is fully serving. Probe with the bypass header.
+          #
+          # Never follow a redirect while the secret header is attached: curl
+          # would otherwise be able to forward it to a different origin. A
+          # same-origin application redirect is healthy; Vercel's external SSO
+          # redirect means the bypass credential is invalid and fails loudly.
+          #
+          # Worst case per attempt is --max-time (15s) + sleep (5s) = 20s;
+          # 30 attempts ≈ up to 600s (~10 minutes), not ~150s — the prior
+          # message only counted the sleeps, not curl's own timeout budget.
+          headers_file="$(mktemp)"
+          trap 'rm -f "$headers_file"' EXIT
+          for i in $(seq 1 30); do
+            : > "$headers_file"
+            if ! code=$(curl -sS -D "$headers_file" -o /dev/null -w '%{http_code}' \
+                --max-time 15 \
+                -H "x-vercel-protection-bypass: ${VERCEL_AUTOMATION_BYPASS_SECRET}" \
+                -H "x-vercel-set-bypass-cookie: true" \
+                "$BASE_URL/"); then
+              code="000"
+            fi
+            echo "attempt $i → HTTP $code"
+            case "$code" in
+              200|204|304)
+                exit 0
+                ;;
+              301|302|303|307|308)
+                location="$(awk '
+                  BEGIN { IGNORECASE = 1 }
+                  /^location:/ {
+                    sub(/\r$/, "")
+                    sub(/^[^:]*:[[:space:]]*/, "")
+                    print
+                    exit
+                  }
+                ' "$headers_file")"
+                if [ -z "$location" ]; then
+                  echo "::error::Preview redirected without a Location header."
+                  exit 1
+                fi
+                if BASE_URL="$BASE_URL" LOCATION="$location" node -e '
+                  const base = new URL(process.env.BASE_URL);
+                  const target = new URL(process.env.LOCATION, base);
+                  if (target.origin !== base.origin) process.exit(1);
+                '; then
+                  exit 0
+                fi
+                echo "::error::Preview redirected outside its own origin; check VERCEL_AUTOMATION_BYPASS_SECRET."
+                exit 1
+                ;;
+            esac
+            sleep 5
+          done
+          echo "::error::Preview did not become reachable within ~10 minutes (30 attempts, up to 20s each): $BASE_URL"
+          exit 1
+
+      - name: Preview-deploy Playwright smoke
+        env:
+          BASE_URL: ${{ steps.url.outputs.base_url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          # Outside the workspace and artifact paths: this file contains only
+          # a domain-scoped bypass cookie, but is still treated as a credential.
+          PREVIEW_STORAGE_STATE_PATH: ${{ runner.temp }}/preview-storage-state.json
+          CI: "true"
+        # Invoked directly (not via package.json) so this lane does not need
+        # to touch package.json, which is claimed by other open PRs.
+        run: npx playwright test -c playwright.preview.config.ts
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: preview-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            playwright-report-preview/
+            test-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Publish deployed-SHA final status
+        if: always() && steps.pending.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEPLOYED_SHA: ${{ steps.source.outputs.deployed_sha }}
+          JOB_STATUS: ${{ job.status }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          case "$JOB_STATUS" in
+            success)
+              state="success"
+              description="PASS: deployed preview smoke completed"
+              ;;
+            *)
+              state="failure"
+              description="FAIL: deployed preview smoke did not complete"
+              ;;
+          esac
+          gh api --method POST "repos/$GH_REPO/statuses/$DEPLOYED_SHA" \
+            -f state="$state" \
+            -f context="preview-smoke" \
+            -f description="$description" \
+            -f target_url="$TARGET_URL" >/dev/null

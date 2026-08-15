@@ -1,0 +1,183 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+
+const WORKFLOW = new URL(
+  '../.github/workflows/preview-deploy-smoke.yml',
+  import.meta.url,
+);
+const CONFIG = new URL('../playwright.preview.config.ts', import.meta.url);
+const DEFAULT_CONFIG = new URL('../playwright.config.ts', import.meta.url);
+const SETUP = new URL(
+  '../tests/preview-deploy/global-setup.ts',
+  import.meta.url,
+);
+const ROUTES = new URL('../tests/preview-deploy/routes.spec.ts', import.meta.url);
+const CHECKOUT = new URL(
+  '../tests/preview-deploy/checkout.spec.ts',
+  import.meta.url,
+);
+const HELPERS = new URL('../tests/preview-deploy/helpers.ts', import.meta.url);
+
+test('preview smoke authorizes the deployed source before secret use', async () => {
+  const workflow = await readFile(WORKFLOW, 'utf8');
+  const authorize = workflow.indexOf('Authorize deployed source before secret use');
+  const requireSecret = workflow.indexOf('Require protection-bypass secret');
+  const checkout = workflow.indexOf('uses: actions/checkout@v7');
+
+  assert.ok(authorize > 0);
+  assert.ok(requireSecret > authorize);
+  assert.ok(checkout > authorize);
+  assert.match(workflow, /DEPLOYMENT_REPOSITORY_URL/);
+  assert.match(workflow, /DEPLOYMENT_CREATOR.*\n[\s\S]*vercel\[bot\]/);
+  assert.match(workflow, /\.head\.repo\.full_name != \$repo/);
+  assert.match(
+    workflow,
+    /github\.event\.repository\.default_branch/,
+  );
+  assert.doesNotMatch(
+    workflow.slice(checkout, workflow.indexOf('Install dependencies')),
+    /ref: \$\{\{ github\.event\.deployment\.sha/,
+  );
+});
+
+test('secret-bearing checkout is always default-branch code', async () => {
+  const workflow = await readFile(WORKFLOW, 'utf8');
+  const checkout = workflow.indexOf('uses: actions/checkout@v7');
+  const install = workflow.indexOf('Install dependencies');
+  assert.ok(checkout > 0);
+  assert.ok(install > checkout);
+  const checkoutBlock = workflow.slice(checkout, install);
+
+  assert.match(
+    checkoutBlock,
+    /ref:\s*\$\{\{\s*github\.event\.repository\.default_branch\s*\}\}/,
+  );
+  assert.doesNotMatch(
+    checkoutBlock,
+    /github\.event_name == 'workflow_dispatch' && github\.sha/,
+  );
+  assert.doesNotMatch(checkoutBlock, /github\.sha/);
+  assert.doesNotMatch(checkoutBlock, /github\.event\.inputs/);
+  assert.doesNotMatch(checkoutBlock, /github\.event\.deployment\.sha/);
+});
+
+test('workflow_dispatch is absent so branch-authored YAML never runs with secrets', async () => {
+  const workflow = await readFile(WORKFLOW, 'utf8');
+  // GitHub executes workflow YAML from the dispatched ref. A
+  // workflow_dispatch trigger would run branch-authored YAML with
+  // VERCEL_AUTOMATION_BYPASS_SECRET regardless of checkout pinning.
+  assert.doesNotMatch(workflow, /^\s*workflow_dispatch\s*:/m);
+  assert.doesNotMatch(workflow, /github\.event\.inputs/);
+  assert.doesNotMatch(workflow, /^\s*preview_url\s*:/m);
+  assert.doesNotMatch(workflow, /^\s*preview_sha\s*:/m);
+  assert.match(workflow, /^\s*deployment_status\s*:/m);
+  assert.doesNotMatch(workflow, /^\s*on:\s*\n(?:[ \t]+.+\n)*[ \t]+workflow_dispatch\s*:/m);
+});
+
+test('preview smoke binds a named status to the deployed SHA', async () => {
+  const workflow = await readFile(WORKFLOW, 'utf8');
+  assert.match(workflow, /^\s*statuses: write$/m);
+  assert.match(workflow, /statuses\/\$DEPLOYED_SHA/);
+  assert.equal((workflow.match(/context="preview-smoke"/g) ?? []).length, 2);
+  assert.match(workflow, /Publish deployed-SHA pending status/);
+  assert.match(workflow, /Publish deployed-SHA final status/);
+});
+
+test('bypass secret is exchanged once and never follows Stripe off-origin', async () => {
+  const [workflow, config, setup] = await Promise.all([
+    readFile(WORKFLOW, 'utf8'),
+    readFile(CONFIG, 'utf8'),
+    readFile(SETUP, 'utf8'),
+  ]);
+
+  const readinessStart = workflow.indexOf('Wait for preview to answer');
+  const readinessEnd = workflow.indexOf('Preview-deploy Playwright smoke');
+  assert.ok(readinessStart >= 0, 'missing readiness-step marker');
+  assert.ok(
+    readinessEnd > readinessStart,
+    'readiness markers missing or out of order',
+  );
+
+  const readiness = workflow.slice(readinessStart, readinessEnd);
+  // Reject every curl redirect form, including --location, -L, and
+  // combined short options such as -fsSL / -LfsS. Scan the whole step
+  // (not one line) so a continued `curl \` / `-L` split still fails.
+  assert.doesNotMatch(readiness, /--location(?:-trusted)?\b/);
+  assert.doesNotMatch(readiness, /(?:^|[\s"'=])-[A-Za-z]*L[A-Za-z]*/m);
+  assert.match(config, /globalSetup/);
+  assert.match(config, /storageState: previewStorageStatePath\(\)/);
+  assert.doesNotMatch(config, /^\s*extraHTTPHeaders\s*:/m);
+  assert.match(setup, /maxRedirects: 0/);
+  assert.match(setup, /extraHTTPHeaders/);
+  assert.match(setup, /cookie\.domain/);
+});
+
+test('preview suite is isolated from the default playwright.config.ts testDir', async () => {
+  const [config, defaultConfig] = await Promise.all([
+    readFile(CONFIG, 'utf8'),
+    readFile(DEFAULT_CONFIG, 'utf8'),
+  ]);
+  assert.match(config, /testDir:\s*'tests\/preview-deploy'/);
+  assert.match(defaultConfig, /testDir:\s*'tests\/e2e'/);
+  assert.doesNotMatch(defaultConfig, /preview-deploy/);
+});
+
+test('sensor coverage is not weakened: public routes plus Stripe test checkout', async () => {
+  const [routes, checkout, helpers, workflow] = await Promise.all([
+    readFile(ROUTES, 'utf8'),
+    readFile(CHECKOUT, 'utf8'),
+    readFile(HELPERS, 'utf8'),
+    readFile(WORKFLOW, 'utf8'),
+  ]);
+
+  for (const path of [
+    "'/'",
+    "'/events'",
+    "'/speakers'",
+    "'/terms'",
+    "'/privacy'",
+    "'/status'",
+    '`/events/${slug}`',
+    '`/events/${slug}/schedule`',
+    '`/events/${slug}/register`',
+  ]) {
+    assert.match(routes, new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+
+  assert.match(checkout, /completeStripeTestCheckout/);
+  assert.match(helpers, /4242424242424242/);
+  assert.match(checkout, /skipLoud/);
+  assert.match(checkout, /testInfo\.skip/);
+  assert.doesNotMatch(checkout, /test\.skip\s*\(\s*true/);
+  assert.match(checkout, /data-stripe-test-mode-banner/);
+  assert.match(
+    checkout,
+    /No paid ticket[\s\S]*Stripe TEST-mode checkout was not exercised/,
+  );
+  assert.match(
+    checkout,
+    /Reached confirmation without Stripe Hosted Checkout/,
+  );
+  assert.doesNotMatch(
+    checkout,
+    /Selected ticket was free; confirmation reached without Stripe/,
+  );
+  assert.doesNotMatch(workflow, /^\s*continue-on-error\s*:/m);
+  assert.match(workflow, /npx playwright test -c playwright\.preview\.config\.ts/);
+});
+
+test('lane stays scoped to the canonical conference-os-vercel Preview', async () => {
+  const workflow = await readFile(WORKFLOW, 'utf8');
+  assert.match(workflow, /conference-os-vercel/);
+  assert.match(
+    workflow,
+    /\^conference-os-vercel-\[a-z0-9-\]\+-the-aie\\\.vercel\\\.app\$/,
+  );
+  assert.match(workflow, /secrets\.VERCEL_AUTOMATION_BYPASS_SECRET/);
+});
