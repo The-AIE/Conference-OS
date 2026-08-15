@@ -65,7 +65,7 @@ export default function ProspectImportForm({ slug }: { slug: string }) {
         return;
       }
       setApplyResult(
-        `Imported: ${res.created} created, ${res.linked} linked/updated, ${res.skipped} skipped, ${res.collisions} collisions left for review, ${res.malformed} malformed.`,
+        `Imported: ${res.created} created, ${res.linked} linked/updated, ${res.skipped} skipped, ${res.collisions} collisions left for review, ${res.malformed} malformed, ${res.failed} failed.`,
       );
     });
   }

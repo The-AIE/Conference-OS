@@ -405,6 +405,28 @@ export async function createRegistration(
       throw error;
     }
 
+    // #1313: CRM contact spine — after the inventory transaction commits.
+    // Best-effort; a CRM failure must never fail or retry payment.
+    try {
+      const { linkPublicRegistrationToCrmSafe } = await import(
+        '@/lib/crm/contact-spine'
+      );
+      await linkPublicRegistrationToCrmSafe({
+        email: registration.email,
+        eventId: registration.eventId,
+        registrationId: registration.id,
+        firstName: registration.firstName,
+        lastName: registration.lastName,
+        companyName: registration.organization,
+        phone: registration.phone,
+      });
+    } catch (crmError) {
+      log.error(
+        'CRM contact link after public registration failed (registration still complete):',
+        crmError instanceof Error ? crmError.name : 'unknown',
+      );
+    }
+
     // #1180: after a successful native create, attach any unowned imported
     // history for this signed-in user's verified email (no-op when anon).
     try {
@@ -763,6 +785,27 @@ export async function requestInvoiceRegistration(
         }
       } else {
         throw error;
+      }
+    }
+
+    // #1313: CRM link after the invoice inventory transaction commits.
+    if (createdFresh && result.registrationId) {
+      try {
+        const { linkPublicRegistrationToCrmSafe } = await import(
+          '@/lib/crm/contact-spine'
+        );
+        await linkPublicRegistrationToCrmSafe({
+          email,
+          eventId: input.eventId,
+          registrationId: result.registrationId,
+          firstName,
+          lastName,
+        });
+      } catch (crmError) {
+        log.error(
+          'CRM contact link after invoice registration failed (registration still complete):',
+          crmError instanceof Error ? crmError.name : 'unknown',
+        );
       }
     }
 

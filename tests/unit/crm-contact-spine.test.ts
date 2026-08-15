@@ -1,0 +1,522 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+type ContactRow = {
+  id: string;
+  organizationId: string;
+  email: string;
+  firstName: string | null;
+  lastName: string | null;
+  phone: string | null;
+  companyName: string | null;
+  jobTitle: string | null;
+  source: string | null;
+  isProspect: boolean;
+  tags: string[];
+  roleHints: string[];
+};
+
+type LinkRow = {
+  id: string;
+  contactId: string;
+  eventId: string | null;
+  subjectKind: string;
+  subjectId: string;
+};
+
+type CollisionRow = {
+  id: string;
+  organizationId: string;
+  contactId: string;
+  source: string;
+  sourceFingerprint: string;
+  incomingEmail: string;
+  incomingFirstName: string | null;
+  incomingLastName: string | null;
+  incomingTags: string[];
+  incomingRoleHints: string[];
+  incomingSubjectKind: string;
+  incomingSubjectId: string;
+  incomingEventId: string | null;
+  status: string;
+};
+
+const store = vi.hoisted(() => ({
+  contacts: [] as ContactRow[],
+  links: [] as LinkRow[],
+  collisions: [] as CollisionRow[],
+  orgId: 'org-1',
+  nextId: 1,
+}));
+
+function resetStore() {
+  store.contacts = [];
+  store.links = [];
+  store.collisions = [];
+  store.nextId = 1;
+}
+
+function id(prefix: string) {
+  store.nextId += 1;
+  return `${prefix}-${store.nextId}`;
+}
+
+vi.mock('@/lib/crm/enrichment', () => ({
+  enrichCrmContactSafe: vi.fn(async () => undefined),
+}));
+
+vi.mock('@/lib/db', () => {
+  return {
+    prisma: {
+      organization: {
+        findFirst: vi.fn(async () => ({ id: store.orgId })),
+      },
+      crmContact: {
+        findUnique: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { organizationId_email?: { organizationId: string; email: string } };
+          }) => {
+            const key = where.organizationId_email;
+            if (!key) return null;
+            return (
+              store.contacts.find(
+                (c) =>
+                  c.organizationId === key.organizationId && c.email === key.email,
+              ) ?? null
+            );
+          },
+        ),
+        upsert: vi.fn(
+          async ({
+            where,
+            create,
+            update,
+          }: {
+            where: { organizationId_email: { organizationId: string; email: string } };
+            create: Omit<ContactRow, 'id'> & { id?: string };
+            update: {
+              firstName?: string;
+              lastName?: string;
+              phone?: string;
+              companyName?: string;
+              jobTitle?: string;
+              isProspect?: boolean;
+              tags?: { push: string[] };
+              roleHints?: { push: string[] };
+            };
+          }) => {
+            const key = where.organizationId_email;
+            const existing = store.contacts.find(
+              (c) =>
+                c.organizationId === key.organizationId && c.email === key.email,
+            );
+            if (!existing) {
+              const created: ContactRow = {
+                id: create.id ?? id('c'),
+                organizationId: create.organizationId,
+                email: create.email,
+                firstName: create.firstName ?? null,
+                lastName: create.lastName ?? null,
+                phone: create.phone ?? null,
+                companyName: create.companyName ?? null,
+                jobTitle: create.jobTitle ?? null,
+                source: create.source ?? null,
+                isProspect: create.isProspect ?? false,
+                tags: [...(create.tags ?? [])],
+                roleHints: [...(create.roleHints ?? [])],
+              };
+              store.contacts.push(created);
+              return created;
+            }
+            if (update.firstName) existing.firstName = update.firstName;
+            if (update.lastName) existing.lastName = update.lastName;
+            if (update.phone) existing.phone = update.phone;
+            if (update.companyName) existing.companyName = update.companyName;
+            if (update.jobTitle) existing.jobTitle = update.jobTitle;
+            if (update.isProspect !== undefined) existing.isProspect = update.isProspect;
+            if (update.tags?.push) existing.tags.push(...update.tags.push);
+            if (update.roleHints?.push) existing.roleHints.push(...update.roleHints.push);
+            return existing;
+          },
+        ),
+      },
+      crmContactLink: {
+        findUnique: vi.fn(
+          async ({
+            where,
+          }: {
+            where: {
+              contactId_subjectKind_subjectId: {
+                contactId: string;
+                subjectKind: string;
+                subjectId: string;
+              };
+            };
+          }) => {
+            const key = where.contactId_subjectKind_subjectId;
+            return (
+              store.links.find(
+                (l) =>
+                  l.contactId === key.contactId &&
+                  l.subjectKind === key.subjectKind &&
+                  l.subjectId === key.subjectId,
+              ) ?? null
+            );
+          },
+        ),
+        findFirst: vi.fn(
+          async ({
+            where,
+          }: {
+            where: {
+              contactId: string;
+              subjectKind: string;
+              subjectId: string;
+              eventId?: string;
+            };
+          }) =>
+            store.links.find(
+              (l) =>
+                l.contactId === where.contactId &&
+                l.subjectKind === where.subjectKind &&
+                l.subjectId === where.subjectId &&
+                (where.eventId ? l.eventId === where.eventId : true),
+            ) ?? null,
+        ),
+        upsert: vi.fn(
+          async ({
+            where,
+            create,
+          }: {
+            where: {
+              contactId_subjectKind_subjectId: {
+                contactId: string;
+                subjectKind: string;
+                subjectId: string;
+              };
+            };
+            create: Omit<LinkRow, 'id'>;
+          }) => {
+            const key = where.contactId_subjectKind_subjectId;
+            const existing = store.links.find(
+              (l) =>
+                l.contactId === key.contactId &&
+                l.subjectKind === key.subjectKind &&
+                l.subjectId === key.subjectId,
+            );
+            if (existing) return existing;
+            const created: LinkRow = { id: id('l'), ...create };
+            store.links.push(created);
+            return created;
+          },
+        ),
+        update: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string };
+            data: { subjectId: string };
+          }) => {
+            const row = store.links.find((l) => l.id === where.id);
+            if (row) row.subjectId = data.subjectId;
+            return row;
+          },
+        ),
+      },
+      crmContactCollision: {
+        findUnique: vi.fn(
+          async ({
+            where,
+          }: {
+            where: {
+              id?: string;
+              organizationId_sourceFingerprint?: {
+                organizationId: string;
+                sourceFingerprint: string;
+              };
+            };
+          }) => {
+            if (where.id) return store.collisions.find((c) => c.id === where.id) ?? null;
+            const key = where.organizationId_sourceFingerprint;
+            if (!key) return null;
+            return (
+              store.collisions.find(
+                (c) =>
+                  c.organizationId === key.organizationId &&
+                  c.sourceFingerprint === key.sourceFingerprint,
+              ) ?? null
+            );
+          },
+        ),
+        upsert: vi.fn(
+          async ({
+            where,
+            create,
+          }: {
+            where: {
+              organizationId_sourceFingerprint: {
+                organizationId: string;
+                sourceFingerprint: string;
+              };
+            };
+            create: Omit<CollisionRow, 'id' | 'status'> & { status?: string };
+          }) => {
+            const key = where.organizationId_sourceFingerprint;
+            const existing = store.collisions.find(
+              (c) =>
+                c.organizationId === key.organizationId &&
+                c.sourceFingerprint === key.sourceFingerprint,
+            );
+            if (existing) return existing;
+            const created: CollisionRow = {
+              ...create,
+              incomingTags: create.incomingTags ?? [],
+              incomingRoleHints: create.incomingRoleHints ?? [],
+              id: id('col'),
+              status: create.status ?? 'open',
+            };
+            store.collisions.push(created);
+            return created;
+          },
+        ),
+        update: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string };
+            data: Partial<CollisionRow>;
+          }) => {
+            const row = store.collisions.find((c) => c.id === where.id);
+            if (row) Object.assign(row, data);
+            return row;
+          },
+        ),
+      },
+    },
+  };
+});
+
+import {
+  acceptCrmContactCollision,
+  ensureCrmContact,
+  ensureCrmContactLink,
+  linkGroupOrderRegistrationsToCrmSafe,
+  linkSubjectToContactByEmail,
+  partnerSelfLinkSubjectId,
+  recordCrmContactCollision,
+} from '@/lib/crm/contact-spine';
+
+describe('ensureCrmContact concurrency (#1313 Step A)', () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it('creates exactly one row for concurrent same-email upserts', async () => {
+    const [a, b] = await Promise.all([
+      ensureCrmContact({
+        organizationId: 'org-1',
+        email: 'shared@example.com',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        tags: ['vip'],
+      }),
+      ensureCrmContact({
+        organizationId: 'org-1',
+        email: 'Shared@example.com',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        tags: ['speaker'],
+      }),
+    ]);
+
+    expect(a.status).not.toBe('invalid_email');
+    expect(b.status).not.toBe('invalid_email');
+    expect(store.contacts).toHaveLength(1);
+    expect(store.contacts[0].email).toBe('shared@example.com');
+  });
+
+  it('merges tags on concurrent enrichers of an existing contact', async () => {
+    await ensureCrmContact({
+      organizationId: 'org-1',
+      email: 'shared@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+    });
+    await Promise.all([
+      ensureCrmContact({
+        organizationId: 'org-1',
+        email: 'shared@example.com',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        tags: ['vip'],
+      }),
+      ensureCrmContact({
+        organizationId: 'org-1',
+        email: 'shared@example.com',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        tags: ['speaker'],
+      }),
+    ]);
+    expect(store.contacts).toHaveLength(1);
+    expect(new Set(store.contacts[0].tags)).toEqual(new Set(['vip', 'speaker']));
+  });
+
+  it('flags a name collision without creating a second contact', async () => {
+    await ensureCrmContact({
+      organizationId: 'org-1',
+      email: 'shared@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+    });
+    const second = await ensureCrmContact({
+      organizationId: 'org-1',
+      email: 'shared@example.com',
+      firstName: 'Charles',
+      lastName: 'Babbage',
+    });
+    expect(second.status).toBe('collision');
+    expect(store.contacts).toHaveLength(1);
+  });
+});
+
+describe('collision persistence + accept (#1313 Step C/4.7)', () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it('upserts one collision row per sourceFingerprint across re-runs', async () => {
+    await ensureCrmContact({
+      organizationId: 'org-1',
+      email: 'shared@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+    });
+    const first = await linkSubjectToContactByEmail({
+      email: 'shared@example.com',
+      eventId: 'evt-1',
+      subjectKind: 'REGISTRATION',
+      subjectId: 'reg-1',
+      firstName: 'Charles',
+      lastName: 'Babbage',
+      collisionSource: 'registration_api',
+    });
+    const second = await linkSubjectToContactByEmail({
+      email: 'shared@example.com',
+      eventId: 'evt-1',
+      subjectKind: 'REGISTRATION',
+      subjectId: 'reg-1',
+      firstName: 'Charles',
+      lastName: 'Babbage',
+      collisionSource: 'registration_api',
+    });
+    expect(first.status).toBe('collision_linked');
+    expect(second.status).toBe('collision_linked');
+    expect(store.collisions).toHaveLength(1);
+    expect(store.collisions[0].sourceFingerprint).toBe(
+      'registration_api:REGISTRATION:reg-1',
+    );
+    expect(store.links).toHaveLength(1);
+  });
+
+  it('accept replays the stored payload into a PARTNER link', async () => {
+    const contact = await ensureCrmContact({
+      organizationId: 'org-1',
+      email: 'ada@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+    });
+    if (contact.status === 'invalid_email') throw new Error('setup');
+    await recordCrmContactCollision({
+      organizationId: 'org-1',
+      contactId: contact.contactId,
+      source: 'csv_import',
+      sourceFingerprint: 'csv_import:PARTNER:charles@example.com:evt-1',
+      incomingEmail: 'ada@example.com',
+      incomingFirstName: 'Ada',
+      incomingLastName: 'Lovelace',
+      incomingTags: ['vip'],
+      incomingRoleHints: ['sponsor'],
+      incomingSubjectKind: 'PARTNER',
+      incomingSubjectId: 'ada@example.com:evt-1',
+      incomingEventId: 'evt-1',
+      existingFirstName: 'Ada',
+      existingLastName: 'Lovelace',
+    });
+    const accepted = await acceptCrmContactCollision({
+      collisionId: store.collisions[0].id,
+      resolvedByUserId: 'user-1',
+    });
+    expect(accepted.ok).toBe(true);
+    if (!accepted.ok) return;
+    expect(accepted.linkStatus).toBe('created');
+    expect(store.links).toHaveLength(1);
+    expect(store.links[0].subjectId).toBe(
+      partnerSelfLinkSubjectId(contact.contactId, 'evt-1'),
+    );
+    expect(store.collisions[0].status).toBe('accepted');
+  });
+});
+
+describe('group-order suppression (#1313 Step E)', () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it('links five mixed-name seats on one email with zero collision rows', async () => {
+    const registrationIds = ['r1', 'r2', 'r3', 'r4', 'r5'];
+    await linkGroupOrderRegistrationsToCrmSafe({
+      eventId: 'evt-1',
+      purchaserEmail: 'buyer@example.com',
+      purchaserFirstName: 'Pat',
+      purchaserLastName: 'Purchaser',
+      registrationIds,
+    });
+    expect(store.contacts).toHaveLength(1);
+    expect(store.links).toHaveLength(5);
+    expect(store.collisions).toHaveLength(0);
+    expect(new Set(store.links.map((l) => l.contactId)).size).toBe(1);
+  });
+});
+
+describe('PARTNER event-scoped self-link (#1313 Step B)', () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it('creates distinct links per event and keeps the other after rewrite', async () => {
+    const created = await ensureCrmContact({
+      organizationId: 'org-1',
+      email: 'partner@example.com',
+      firstName: 'Pat',
+      lastName: 'Ner',
+      isProspect: true,
+    });
+    if (created.status === 'invalid_email') throw new Error('setup');
+    const a = partnerSelfLinkSubjectId(created.contactId, 'evt-a');
+    const b = partnerSelfLinkSubjectId(created.contactId, 'evt-b');
+    await ensureCrmContactLink({
+      contactId: created.contactId,
+      eventId: 'evt-a',
+      subjectKind: 'PARTNER',
+      subjectId: a,
+    });
+    await ensureCrmContactLink({
+      contactId: created.contactId,
+      eventId: 'evt-b',
+      subjectKind: 'PARTNER',
+      subjectId: b,
+    });
+    expect(store.links).toHaveLength(2);
+    expect(store.links.map((l) => l.subjectId).sort()).toEqual([a, b].sort());
+  });
+});

@@ -363,6 +363,8 @@ model Organization {
 
   // #876 org-scoped CRM contact spine (people across events)
   crmContacts       CrmContact[]
+  /// #1313 collision review queue (relation only; no Organization column)
+  crmContactCollisions CrmContactCollision[]
   /// #1108 site-wide legal documents (terms, privacy, …) — not event-scoped.
   legalDocuments    OrganizationLegalDocument[]
   /// #1066: tenant-scoped karma activity rows (null organizationId = site-wide).
@@ -2930,6 +2932,8 @@ model CrmContact {
   links          CrmContactLink[]
   /// #1250 Provider enrichment (1:1). Entered contact fields stay untouched.
   enrichment     CrmContactEnrichment?
+  /// #1313 name-collision review rows against this contact
+  collisions     CrmContactCollision[]
 
   @@unique([organizationId, email])
   @@index([organizationId, lastName, firstName])
@@ -2977,6 +2981,47 @@ model CrmContactLink {
   @@unique([contactId, subjectKind, subjectId])
   @@index([subjectKind, subjectId])
   @@index([eventId, subjectKind])
+  @@index([contactId])
+}
+
+/// #1313 Full-payload collision review row. Writers upsert on
+/// (organizationId, sourceFingerprint) so re-runs do not flood the queue.
+model CrmContactCollision {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contactId      String
+  contact        CrmContact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  /// backfill | csv_import | registration_api | registration_public | historical_audit
+  source            String
+  sourceLabel       String?
+  /// Stable dedupe key, e.g. `${source}:${subjectKind}:${subjectId}`
+  sourceFingerprint String
+
+  incomingEmail       String
+  incomingFirstName   String?
+  incomingLastName    String?
+  incomingPhone       String?
+  incomingCompanyName String?
+  incomingJobTitle    String?
+  incomingTags        String[]       @default([])
+  incomingRoleHints   String[]       @default([])
+  incomingSubjectKind CrmSubjectKind
+  incomingSubjectId   String
+  incomingEventId     String?
+
+  existingFirstName String?
+  existingLastName  String?
+
+  /// open | accepted | rejected
+  status           String    @default("open")
+  resolvedByUserId String?
+  resolvedAt       DateTime?
+  createdAt        DateTime  @default(now())
+
+  @@unique([organizationId, sourceFingerprint])
+  @@index([organizationId, status])
   @@index([contactId])
 }
 

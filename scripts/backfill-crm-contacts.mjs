@@ -19,6 +19,10 @@
  */
 
 import { createPrismaClient } from "./lib/prisma-client.mjs";
+import {
+  crmCollisionSourceFingerprint,
+  crmNameCollision,
+} from "./lib/crm-name-collision.mjs";
 
 const prisma = createPrismaClient();
 
@@ -29,22 +33,58 @@ function normalizeEmail(raw) {
   return email.slice(0, 320);
 }
 
-function nameCollision(existing, incoming) {
-  const eLast = (existing.lastName ?? "").trim().toLowerCase();
-  const iLast = (incoming.lastName ?? "").trim().toLowerCase();
-  const eFirst = (existing.firstName ?? "").trim().toLowerCase();
-  const iFirst = (incoming.firstName ?? "").trim().toLowerCase();
-  if (eLast && iLast && eLast !== iLast) return true;
-  if (eFirst && iFirst && eLast && iLast && eFirst !== iFirst && eLast === iLast) {
-    return true;
-  }
-  return false;
-}
-
 function parseArgs(argv) {
   const dryRun = argv.includes("--dry-run") || !argv.includes("--apply");
   const apply = argv.includes("--apply");
   return { dryRun: apply ? false : dryRun, apply };
+}
+
+async function persistCollision(orgId, collision, dryRun) {
+  if (dryRun) return;
+  await prisma.crmContactCollision.upsert({
+    where: {
+      organizationId_sourceFingerprint: {
+        organizationId: orgId,
+        sourceFingerprint: crmCollisionSourceFingerprint({
+          source: "backfill",
+          subjectKind: collision.subjectKind,
+          subjectId: collision.subjectId,
+        }),
+      },
+    },
+    create: {
+      organizationId: orgId,
+      contactId: collision.existingId,
+      source: "backfill",
+      sourceLabel: collision.source,
+      sourceFingerprint: crmCollisionSourceFingerprint({
+        source: "backfill",
+        subjectKind: collision.subjectKind,
+        subjectId: collision.subjectId,
+      }),
+      incomingEmail: collision.email,
+      incomingFirstName: collision.incomingFirstName ?? null,
+      incomingLastName: collision.incomingLastName ?? null,
+      incomingPhone: collision.incomingPhone ?? null,
+      incomingCompanyName: collision.incomingCompanyName ?? null,
+      incomingSubjectKind: collision.subjectKind,
+      incomingSubjectId: collision.subjectId,
+      incomingEventId: collision.eventId ?? null,
+      existingFirstName: collision.existingFirstName ?? null,
+      existingLastName: collision.existingLastName ?? null,
+    },
+    update: {
+      contactId: collision.existingId,
+      incomingEmail: collision.email,
+      incomingFirstName: collision.incomingFirstName ?? null,
+      incomingLastName: collision.incomingLastName ?? null,
+      incomingPhone: collision.incomingPhone ?? null,
+      incomingCompanyName: collision.incomingCompanyName ?? null,
+      incomingEventId: collision.eventId ?? null,
+      existingFirstName: collision.existingFirstName ?? null,
+      existingLastName: collision.existingLastName ?? null,
+    },
+  });
 }
 
 async function ensureContact(orgId, person, stats, dryRun) {
@@ -62,12 +102,12 @@ async function ensureContact(orgId, person, stats, dryRun) {
 
   if (existing) {
     if (
-      nameCollision(existing, {
+      crmNameCollision(existing, {
         firstName: person.firstName,
         lastName: person.lastName,
       })
     ) {
-      stats.collisions.push({
+      const collision = {
         email,
         existingId: existing.id,
         existingName: `${existing.firstName ?? ""} ${existing.lastName ?? ""}`.trim(),
@@ -75,7 +115,16 @@ async function ensureContact(orgId, person, stats, dryRun) {
         source: person.source,
         subjectKind: person.subjectKind,
         subjectId: person.subjectId,
-      });
+        existingFirstName: existing.firstName,
+        existingLastName: existing.lastName,
+        incomingFirstName: person.firstName,
+        incomingLastName: person.lastName,
+        incomingPhone: person.phone ?? null,
+        incomingCompanyName: person.companyName ?? null,
+        eventId: person.eventId ?? null,
+      };
+      stats.collisions.push(collision);
+      await persistCollision(orgId, collision, dryRun);
       // Still link — email is the identity key; name is review-only.
       return existing.id;
     }
@@ -88,8 +137,11 @@ async function ensureContact(orgId, person, stats, dryRun) {
     return `dry-${email}`;
   }
 
-  const created = await prisma.crmContact.create({
-    data: {
+  const created = await prisma.crmContact.upsert({
+    where: {
+      organizationId_email: { organizationId: orgId, email },
+    },
+    create: {
       organizationId: orgId,
       email,
       firstName: person.firstName ?? null,
@@ -99,6 +151,7 @@ async function ensureContact(orgId, person, stats, dryRun) {
       source: "backfill",
       isProspect: false,
     },
+    update: {},
     select: { id: true },
   });
   stats.created++;
@@ -165,6 +218,7 @@ async function main() {
     linksExisting: 0,
     skippedNoEmail: 0,
     collisions: [],
+    failed: 0,
   };
 
   const people = [];
@@ -293,9 +347,17 @@ async function main() {
   console.log(`Subjects to process: ${people.length}`);
 
   for (const person of people) {
-    const contactId = await ensureContact(org.id, person, stats, dryRun);
-    if (contactId) {
-      await ensureLink(contactId, person, stats, dryRun);
+    try {
+      const contactId = await ensureContact(org.id, person, stats, dryRun);
+      if (contactId) {
+        await ensureLink(contactId, person, stats, dryRun);
+      }
+    } catch (err) {
+      stats.failed++;
+      console.error(
+        `row failed (${person.subjectKind}/${person.subjectId}):`,
+        err instanceof Error ? err.message : err,
+      );
     }
   }
 
@@ -310,6 +372,7 @@ async function main() {
     linksExisting: stats.linksExisting,
     skippedNoEmail: stats.skippedNoEmail,
     collisionCount: stats.collisions.length,
+    failed: stats.failed,
   }, null, 2));
 
   if (stats.collisions.length > 0) {

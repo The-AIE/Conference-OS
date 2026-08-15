@@ -33,14 +33,13 @@ export const CRM_PIPELINE_STAGES = [
 ] as const;
 export type CrmPipelineStageValue = (typeof CRM_PIPELINE_STAGES)[number];
 
-/** Stages that count toward sponsorship pipeline forecast (not LOST). */
+/** Stages that count toward sponsorship pipeline forecast (not LOST or PAID). */
 const CRM_PIPELINE_FORECAST_STAGES: readonly CrmPipelineStageValue[] = [
   "LEAD",
   "PROSPECT",
   "QUALIFIED",
   "PROPOSAL",
   "COMMITTED",
-  "PAID",
 ];
 
 export const CRM_PERSON_KINDS = [
@@ -118,8 +117,12 @@ export function normalizeCrmEmail(raw: string | null | undefined): string | null
 }
 
 /**
- * Collision check for backfill / import: same email but materially different
- * names → flag for manual review; never auto-merge.
+ * Collision check for backfill / import / live registration: same email but
+ * materially different names → flag for manual review; never auto-merge.
+ *
+ * Canonical algorithm (#1313 / Phase 1.1): comparison is case-insensitive
+ * and trimmed. Blank incoming names flag when the existing contact has a
+ * last name (decision 2026-08-11: flag, not pass-through).
  */
 export function crmNameCollision(
   existing: {
@@ -137,13 +140,35 @@ export function crmNameCollision(
   const eLast = (existing.lastName ?? "").trim().toLowerCase();
   const iFirst = (incoming.firstName ?? "").trim().toLowerCase();
   const iLast = (incoming.lastName ?? "").trim().toLowerCase();
-  // Only flag when both sides have a last name and they disagree.
-  if (eLast && iLast && eLast !== iLast) return true;
-  if (eFirst && iFirst && eLast && iLast && eFirst !== iFirst && eLast === iLast) {
-    // Same last, different first — possible; flag for review.
-    return true;
+  if (!iFirst && !iLast) {
+    return Boolean(eLast);
+  }
+  if (eLast && iLast) {
+    if (eLast !== iLast) return true;
+    if (eFirst && iFirst && eFirst !== iFirst) return true;
   }
   return false;
+}
+
+/** Stable CrmContactCollision.upsert key. */
+export function crmCollisionSourceFingerprint(input: {
+  source: string;
+  subjectKind: string;
+  subjectId: string;
+}): string {
+  return `${input.source}:${input.subjectKind}:${input.subjectId}`;
+}
+
+/**
+ * PARTNER self-link identity. Encodes eventId so the same prospect can
+ * exist on two events without collapsing under
+ * @@unique([contactId, subjectKind, subjectId]).
+ */
+export function partnerSelfLinkSubjectId(
+  contactId: string,
+  eventId: string,
+): string {
+  return `${contactId}:${eventId}`;
 }
 
 export function normalizeCrmTagName(raw: string): string {
