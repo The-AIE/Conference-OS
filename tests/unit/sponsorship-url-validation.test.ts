@@ -45,6 +45,13 @@ describe('sponsorship URL schemas', () => {
     })],
     ['offer', () => offerInputSchema.safeParse({ title: 'Deal', url: 'ftp://example.com' })],
     ['asset', () => assetInputSchema.safeParse({ url: 'data:text/plain,unsafe' })],
+    ['sponsor logo', () => sponsorSignupSchema.safeParse({
+      companyName: 'Acme',
+      contactName: 'Ada',
+      contactEmail: 'ada@acmecorp.io',
+      logoUrl: 'data:image/png;base64,abc',
+      tierId: 'tier-1',
+    })],
   ])('rejects an unsafe %s URL', (_name, parse) => {
     expect(parse().success).toBe(false);
   });

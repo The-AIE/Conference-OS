@@ -15,6 +15,7 @@ import {
   updateCommunityPartnerAction,
   deleteCommunityPartnerAction,
 } from './actions';
+import { HostedImageField } from '@/components/hosted-image-field';
 
 interface PartnerFormState {
   name: string;
@@ -198,16 +199,19 @@ export default function CommunityPartnersManager({
                 placeholder="Meetup, nonprofit, or community org"
               />
             </label>
-            <label className="block text-sm text-gray-300">
-              Logo URL
-              <input
-                type="url"
+            <div className="sm:col-span-2">
+              <HostedImageField
+                eventId={eventId}
+                kind="logo"
+                id="partner-logo-url"
+                label="Logo"
                 value={form.logoUrl}
-                onChange={(e) => setForm((f) => ({ ...f, logoUrl: e.target.value }))}
-                className={fieldClass}
+                onChange={(logoUrl) => setForm((f) => ({ ...f, logoUrl }))}
+                disabled={isPending}
+                inputClassName={fieldClass}
                 placeholder="https://…"
               />
-            </label>
+            </div>
             <label className="block text-sm text-gray-300">
               Free-pass quota <span className="text-red-400">*</span>
               <input
