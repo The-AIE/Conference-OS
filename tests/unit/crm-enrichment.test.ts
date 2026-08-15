@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   crmContactFindUnique: vi.fn(),
   crmContactFindMany: vi.fn(),
   crmContactCreate: vi.fn(),
+  crmContactUpsert: vi.fn(),
   crmContactUpdate: vi.fn(),
   crmContactEnrichmentUpdate: vi.fn(),
   crmContactEnrichmentUpsert: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock("@/lib/db", () => ({
       findUnique: mocks.crmContactFindUnique,
       findMany: mocks.crmContactFindMany,
       create: mocks.crmContactCreate,
+      upsert: mocks.crmContactUpsert,
       update: mocks.crmContactUpdate,
     },
     crmContactEnrichment: {
@@ -297,7 +299,12 @@ describe("ensureCrmContact fires enrichment on creation", () => {
         jobTitle: null,
         enrichment: null,
       });
-    mocks.crmContactCreate.mockResolvedValueOnce({ id: "new_contact" });
+    mocks.crmContactUpsert.mockResolvedValueOnce({
+      id: "new_contact",
+      firstName: "New",
+      lastName: "Person",
+      companyName: "Acme",
+    });
     mocks.crmContactEnrichmentUpsert.mockResolvedValueOnce({
       id: "enr_new",
       provider: "fixture",
@@ -313,7 +320,7 @@ describe("ensureCrmContact fires enrichment on creation", () => {
     });
 
     expect(result).toEqual({ status: "created", contactId: "new_contact" });
-    expect(mocks.crmContactCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.crmContactUpsert).toHaveBeenCalledTimes(1);
     expect(mocks.crmContactEnrichmentUpsert).toHaveBeenCalledTimes(1);
   });
 
@@ -331,6 +338,13 @@ describe("ensureCrmContact fires enrichment on creation", () => {
       isProspect: false,
     });
 
+    mocks.crmContactUpsert.mockResolvedValueOnce({
+      id: "existing",
+      firstName: "Bob",
+      lastName: "Builder",
+      companyName: "Acme",
+    });
+
     const result = await ensureCrmContact({
       organizationId: "org_1",
       email: "bob@acme.com",
@@ -339,6 +353,7 @@ describe("ensureCrmContact fires enrichment on creation", () => {
     });
 
     expect(result.status).toBe("existing");
+    expect(mocks.crmContactUpsert).toHaveBeenCalledTimes(1);
     expect(mocks.crmContactCreate).not.toHaveBeenCalled();
     expect(mocks.crmContactEnrichmentUpsert).not.toHaveBeenCalled();
   });
@@ -836,7 +851,12 @@ describe("ensureCrmContact enrichment timeout", () => {
           jobTitle: null,
           enrichment: null,
         });
-      mocks.crmContactCreate.mockResolvedValueOnce({ id: "new_contact" });
+      mocks.crmContactUpsert.mockResolvedValueOnce({
+        id: "new_contact",
+        firstName: "Slow",
+        lastName: "Person",
+        companyName: "Acme",
+      });
 
       const pending = ensureCrmContact({
         organizationId: "org_1",
@@ -852,7 +872,7 @@ describe("ensureCrmContact enrichment timeout", () => {
       const result = await pending;
 
       expect(result).toEqual({ status: "created", contactId: "new_contact" });
-      expect(mocks.crmContactCreate).toHaveBeenCalledTimes(1);
+      expect(mocks.crmContactUpsert).toHaveBeenCalledTimes(1);
       // Provider never resolved, so no enrichment row was written.
       expect(mocks.crmContactEnrichmentUpsert).not.toHaveBeenCalled();
       expect(mocks.crmContactEnrichmentUpdate).not.toHaveBeenCalled();

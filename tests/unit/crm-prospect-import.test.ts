@@ -30,10 +30,30 @@ describe('crmNameCollision', () => {
   });
 
   it('allows same email identity with blank names', () => {
+    // #1313: blank incoming names flag when existing lastName is present
+    // (decision 2026-08-11). Name kept for test-integrity; assertion flipped.
     expect(
       crmNameCollision(
         { firstName: 'Ada', lastName: 'Lovelace' },
         { firstName: null, lastName: null },
+      ),
+    ).toBe(true);
+  });
+
+  it('does not flag blank incoming when existing lastName is also blank', () => {
+    expect(
+      crmNameCollision(
+        { firstName: 'Ada', lastName: null },
+        { firstName: null, lastName: null },
+      ),
+    ).toBe(false);
+  });
+
+  it('is case-insensitive and trimmed', () => {
+    expect(
+      crmNameCollision(
+        { firstName: 'Ada', lastName: 'Lovelace' },
+        { firstName: 'ada', lastName: ' lovelace ' },
       ),
     ).toBe(false);
   });
@@ -64,6 +84,15 @@ describe('pipeline stages #876', () => {
         { stage: 'COMMITTED', amountCents: 2000 },
       ]),
     ).toBe(3000);
+  });
+
+  it('excludes PAID amounts from the forecast sum', () => {
+    expect(
+      sumPipelineForecastCents([
+        { stage: 'COMMITTED', amountCents: 2000 },
+        { stage: 'PAID', amountCents: 9999 },
+      ]),
+    ).toBe(2000);
   });
 });
 

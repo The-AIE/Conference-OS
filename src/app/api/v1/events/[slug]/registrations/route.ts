@@ -317,6 +317,7 @@ export async function POST(
         lastName: registration.lastName,
         companyName: registration.organization,
         source: 'registration',
+        collisionSource: 'registration_api',
       });
     } catch (linkErr) {
       log.error('crm contact link after registration failed:', linkErr);

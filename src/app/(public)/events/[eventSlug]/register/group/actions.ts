@@ -326,8 +326,29 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
         groupOrderId: groupOrder.id,
         accessToken: groupOrder.accessToken,
         invoiceToken,
+        registrationIds: termsAcceptanceRows.map((row) => row.registrationId),
       };
     });
+    // #1313: after the group inventory transaction commits. One contact
+    // per purchaser email; mixed attendee names in the same order are
+    // not collisions.
+    try {
+      const { linkGroupOrderRegistrationsToCrmSafe } = await import(
+        "@/lib/crm/contact-spine"
+      );
+      await linkGroupOrderRegistrationsToCrmSafe({
+        eventId: input.eventId,
+        purchaserEmail: email,
+        purchaserFirstName: firstName,
+        purchaserLastName: lastName,
+        registrationIds: result.registrationIds,
+      });
+    } catch (crmError) {
+      log.error(
+        "CRM contact link after group order failed (order still complete):",
+        crmError instanceof Error ? crmError.name : "unknown",
+      );
+    }
     if (amountCents === 0) {
       await notifySlackRegistrationConfirmed({
         eventId: input.eventId,

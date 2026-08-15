@@ -25,10 +25,16 @@ import { recordCrmActivity, resolveCrmSubject } from '@/lib/crm/local';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
 import {
+  acceptCrmContactCollision,
+  CRM_COLLISION_SOURCES,
   ensureCrmContact,
   ensureCrmContactLink,
   getSiteOrganizationId,
+  partnerSelfLinkSubjectId,
+  recordCrmContactCollision,
+  rejectCrmContactCollision,
 } from '@/lib/crm/contact-spine';
+import { crmCollisionSourceFingerprint } from '@/lib/crm/local-core';
 import {
   planProspectCsvImport,
   type ProspectCsvColumnMapping,
@@ -560,8 +566,9 @@ export async function previewProspectCsvAction(
 }
 
 /**
- * #876 Apply prospect CSV after dry-run. Skips collision rows (never auto-merge).
- * Creates CrmContact (isProspect) + optional PARTNER self-link for event scope.
+ * #876 Apply prospect CSV after dry-run. Collision rows persist a full
+ * payload at apply time (#1313) and never auto-merge. Per-row failures
+ * do not abort the batch.
  */
 export async function applyProspectCsvAction(
   slug: string,
@@ -575,6 +582,7 @@ export async function applyProspectCsvAction(
       skipped: number;
       collisions: number;
       malformed: number;
+      failed: number;
     }
   | { success: false; error: string }
 > {
@@ -630,54 +638,111 @@ export async function applyProspectCsvAction(
     let skipped = 0;
     let collisions = 0;
     let malformed = 0;
+    let failed = 0;
 
     for (const row of plan.rows) {
-      if (row.action === 'malformed') {
-        malformed++;
-        continue;
-      }
-      if (row.action === 'skip') {
-        skipped++;
-        continue;
-      }
-      if (row.action === 'collision') {
-        collisions++;
-        continue;
-      }
+      try {
+        if (row.action === 'malformed') {
+          malformed++;
+          continue;
+        }
+        if (row.action === 'skip') {
+          skipped++;
+          continue;
+        }
+        if (row.action === 'collision') {
+          const existingId = row.existingContactId;
+          if (existingId) {
+            const existing = existingByEmail.get(row.prospect.email);
+            await recordCrmContactCollision({
+              organizationId,
+              contactId: existingId,
+              source: CRM_COLLISION_SOURCES.csvImport,
+              sourceLabel: `csv:${slug}:line:${row.lineNumber}`,
+              sourceFingerprint: crmCollisionSourceFingerprint({
+                source: CRM_COLLISION_SOURCES.csvImport,
+                subjectKind: 'PARTNER',
+                subjectId: `${row.prospect.email}:${event.id}`,
+              }),
+              incomingEmail: row.prospect.email,
+              incomingFirstName: row.prospect.firstName,
+              incomingLastName: row.prospect.lastName,
+              incomingPhone: row.prospect.phone,
+              incomingCompanyName: row.prospect.companyName,
+              incomingJobTitle: row.prospect.jobTitle,
+              incomingTags: row.prospect.tags,
+              incomingRoleHints: row.prospect.roleHints,
+              incomingSubjectKind: 'PARTNER',
+              incomingSubjectId: `${row.prospect.email}:${event.id}`,
+              incomingEventId: event.id,
+              existingFirstName: existing?.firstName ?? null,
+              existingLastName: existing?.lastName ?? null,
+            });
+          }
+          collisions++;
+          continue;
+        }
 
-      const ensured = await ensureCrmContact({
-        organizationId,
-        email: row.prospect.email,
-        firstName: row.prospect.firstName,
-        lastName: row.prospect.lastName,
-        companyName: row.prospect.companyName,
-        jobTitle: row.prospect.jobTitle,
-        phone: row.prospect.phone,
-        tags: row.prospect.tags,
-        roleHints: row.prospect.roleHints,
-        source: 'import',
-        isProspect: true,
-      });
+        const ensured = await ensureCrmContact({
+          organizationId,
+          email: row.prospect.email,
+          firstName: row.prospect.firstName,
+          lastName: row.prospect.lastName,
+          companyName: row.prospect.companyName,
+          jobTitle: row.prospect.jobTitle,
+          phone: row.prospect.phone,
+          tags: row.prospect.tags,
+          roleHints: row.prospect.roleHints,
+          source: 'import',
+          isProspect: true,
+        });
 
-      if (ensured.status === 'invalid_email') {
-        malformed++;
-        continue;
+        if (ensured.status === 'invalid_email') {
+          malformed++;
+          continue;
+        }
+        if (ensured.status === 'collision') {
+          await recordCrmContactCollision({
+            organizationId,
+            contactId: ensured.contactId,
+            source: CRM_COLLISION_SOURCES.csvImport,
+            sourceLabel: `csv:${slug}:line:${row.lineNumber}`,
+            sourceFingerprint: crmCollisionSourceFingerprint({
+              source: CRM_COLLISION_SOURCES.csvImport,
+              subjectKind: 'PARTNER',
+              subjectId: `${row.prospect.email}:${event.id}`,
+            }),
+            incomingEmail: row.prospect.email,
+            incomingFirstName: row.prospect.firstName,
+            incomingLastName: row.prospect.lastName,
+            incomingPhone: row.prospect.phone,
+            incomingCompanyName: row.prospect.companyName,
+            incomingJobTitle: row.prospect.jobTitle,
+            incomingTags: row.prospect.tags,
+            incomingRoleHints: row.prospect.roleHints,
+            incomingSubjectKind: 'PARTNER',
+            incomingSubjectId: `${row.prospect.email}:${event.id}`,
+            incomingEventId: event.id,
+            existingFirstName: ensured.existingFirstName,
+            existingLastName: ensured.existingLastName,
+          });
+          collisions++;
+          continue;
+        }
+
+        await ensureCrmContactLink({
+          contactId: ensured.contactId,
+          eventId: event.id,
+          subjectKind: 'PARTNER',
+          subjectId: partnerSelfLinkSubjectId(ensured.contactId, event.id),
+        });
+
+        if (row.action === 'create' || ensured.status === 'created') created++;
+        else linked++;
+      } catch (rowError) {
+        failed++;
+        log.error('applyProspectCsvAction row failed:', rowError);
       }
-      if (ensured.status === 'collision') {
-        collisions++;
-        continue;
-      }
-
-      // Self-link as PARTNER so the contact appears on this event's people list.
-      await ensureCrmContactLink({
-        contactId: ensured.contactId,
-        eventId: event.id,
-        subjectKind: 'PARTNER',
-        subjectId: ensured.contactId,
-      });
-
-      if (row.action === 'create' || ensured.status === 'created') created++;
-      else linked++;
     }
 
     refreshCrm(slug);
@@ -688,12 +753,82 @@ export async function applyProspectCsvAction(
       skipped,
       collisions,
       malformed,
+      failed,
     };
   } catch (error) {
     log.error('applyProspectCsvAction failed:', error);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Import failed',
+    };
+  }
+}
+
+/**
+ * #1313 Accept a stored collision: replay the incoming payload into
+ * CrmContact + CrmContactLink, then mark accepted. Not a merge/split.
+ */
+export async function acceptCrmContactCollisionAction(
+  slug: string,
+  collisionId: string,
+): Promise<ActionResult> {
+  try {
+    const userId = await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    if (!collisionId || typeof collisionId !== 'string') {
+      return { success: false, error: 'Collision id required' };
+    }
+    const result = await acceptCrmContactCollision({
+      collisionId,
+      resolvedByUserId: userId,
+    });
+    if (!result.ok) return { success: false, error: result.error };
+    refreshCrm(slug);
+    return {
+      success: true,
+      id: result.contactId,
+      message:
+        result.linkStatus === 'created'
+          ? 'Collision accepted — contact linked'
+          : 'Collision accepted — link already existed',
+    };
+  } catch (error) {
+    log.error('acceptCrmContactCollisionAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Accept failed',
+    };
+  }
+}
+
+/**
+ * #1313 Reject a stored collision: record the decision only. The system
+ * cannot represent two people sharing one email beyond this flag.
+ */
+export async function rejectCrmContactCollisionAction(
+  slug: string,
+  collisionId: string,
+): Promise<ActionResult> {
+  try {
+    const userId = await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    if (!collisionId || typeof collisionId !== 'string') {
+      return { success: false, error: 'Collision id required' };
+    }
+    const result = await rejectCrmContactCollision({
+      collisionId,
+      resolvedByUserId: userId,
+    });
+    if (!result.ok) return { success: false, error: result.error };
+    refreshCrm(slug);
+    return { success: true, message: 'Collision rejected' };
+  } catch (error) {
+    log.error('rejectCrmContactCollisionAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Reject failed',
     };
   }
 }
