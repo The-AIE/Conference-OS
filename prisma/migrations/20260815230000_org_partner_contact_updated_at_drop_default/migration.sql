@@ -1,0 +1,1 @@
+ALTER TABLE "OrgPartnerContact" ALTER COLUMN "updatedAt" DROP DEFAULT;

@@ -14,5 +14,13 @@
     "approvedAt": "2026-08-09",
     "issue": "#1251",
     "reason": "Room.capacity must be optional so organizers can save rooms without a known seat count. DROP NOT NULL only relaxes the constraint; existing numeric rows are unchanged. Null means unlimited/unknown (same semantic as Session.capacityOverride), not zero."
+  },
+  {
+    "migration": "20260815230000_org_partner_contact_updated_at_drop_default",
+    "statementHash": "81f05e531c930d97090514a834af2e79e088cfaee5c8771eb367f0e98726d92a",
+    "approvedBy": "Mark Hinkle",
+    "approvedAt": "2026-08-15",
+    "issue": "#1221",
+    "reason": "OrgPartnerContact.updatedAt was created WITH DEFAULT CURRENT_TIMESTAMP in already-applied 20260815220000; Prisma @updatedAt requires no DB default. DROP DEFAULT is constraint-only (no row rewrite). Append-only follow-up so applied nonprod and fresh installs converge without rewriting applied history."
   }
 ]
