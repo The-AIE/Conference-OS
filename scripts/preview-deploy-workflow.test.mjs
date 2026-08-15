@@ -67,6 +67,19 @@ test('secret-bearing checkout is always default-branch code', async () => {
   assert.doesNotMatch(checkoutBlock, /github\.event\.deployment\.sha/);
 });
 
+test('workflow_dispatch is absent so branch-authored YAML never runs with secrets', async () => {
+  const workflow = await readFile(WORKFLOW, 'utf8');
+  // GitHub executes workflow YAML from the dispatched ref. A
+  // workflow_dispatch trigger would run branch-authored YAML with
+  // VERCEL_AUTOMATION_BYPASS_SECRET regardless of checkout pinning.
+  assert.doesNotMatch(workflow, /^\s*workflow_dispatch\s*:/m);
+  assert.doesNotMatch(workflow, /github\.event\.inputs/);
+  assert.doesNotMatch(workflow, /^\s*preview_url\s*:/m);
+  assert.doesNotMatch(workflow, /^\s*preview_sha\s*:/m);
+  assert.match(workflow, /^\s*deployment_status\s*:/m);
+  assert.doesNotMatch(workflow, /^\s*on:\s*\n(?:[ \t]+.+\n)*[ \t]+workflow_dispatch\s*:/m);
+});
+
 test('preview smoke binds a named status to the deployed SHA', async () => {
   const workflow = await readFile(WORKFLOW, 'utf8');
   assert.match(workflow, /^\s*statuses: write$/m);

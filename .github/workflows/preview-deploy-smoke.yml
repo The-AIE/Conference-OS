@@ -13,6 +13,12 @@ name: Preview deploy smoke
 #   READY. We run only for the canonical `conference-os-vercel` Preview
 #   (never Production, never the deprecated `conference-os` puce project,
 #   never `conference-os-demo` / `conference-os-ata`).
+#   This workflow is deployment_status-only. That event always executes
+#   default-branch YAML, so a PR cannot run branch-authored workflow YAML
+#   with VERCEL_AUTOMATION_BYPASS_SECRET. Harness changes are therefore
+#   only provable post-merge, on the first Preview deployment after
+#   landing — accepted under advisory-first doctrine
+#   (The-AIE/the-gibson#210).
 #
 # Soft-launch (first week):
 #   This check is intentionally NOT added to branch-protection required
@@ -46,33 +52,16 @@ name: Preview deploy smoke
 #           reach the preview without team SSO. See Vercel docs:
 #           https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation
 #
-# Optional:
-#   workflow_dispatch with `preview_url` + `preview_sha` to re-run against
-#   a known URL. Both triggers check out default-branch harness code so a
-#   dispatch-selected ref never runs with VERCEL_AUTOMATION_BYPASS_SECRET
-#   (same trusted-base rule as pr-review-evidence.yml). Harness changes are
-#   therefore only executable after they merge (advisory-first / gibson#210).
-#   deployment_status is unchanged: it already used default-branch code.
 # ---------------------------------------------------------------------------
 
 on:
   deployment_status:
-  workflow_dispatch:
-    inputs:
-      preview_url:
-        description: "Vercel preview URL (e.g. https://….vercel.app)"
-        required: true
-        type: string
-      preview_sha:
-        description: "Exact 40-character commit SHA deployed at preview_url"
-        required: true
-        type: string
 
 concurrency:
   # One smoke run per deployed commit. deployment_status.environment is a
   # constant ("Preview") across every branch, so keying on it would cancel
   # unrelated branches' runs against each other.
-  group: preview-smoke-${{ github.event.deployment.sha || github.event.inputs.preview_sha || github.run_id }}
+  group: preview-smoke-${{ github.event.deployment.sha || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -92,28 +81,25 @@ jobs:
     name: preview-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Only succeed-state previews of the canonical project, or a manual dispatch.
+    # Only succeed-state previews of the canonical project.
     # Environment name is usually "Preview" or "Preview – conference-os-vercel".
     # target_url for this project always embeds `conference-os-vercel` in the
     # hostname (e.g. conference-os-vercel-git-<branch>-the-aie.vercel.app).
     # That rejects Production, demo (conference-os-demo), and ATA installs.
     if: >
-      github.event_name == 'workflow_dispatch' ||
+      github.event.deployment_status.state == 'success' &&
+      github.event.deployment.environment != 'Production' &&
+      github.event.deployment_status.environment != 'Production' &&
       (
-        github.event.deployment_status.state == 'success' &&
-        github.event.deployment.environment != 'Production' &&
-        github.event.deployment_status.environment != 'Production' &&
-        (
-          contains(github.event.deployment.environment, 'Preview') ||
-          contains(github.event.deployment_status.environment, 'Preview') ||
-          startsWith(github.event.deployment.environment, 'preview') ||
-          startsWith(github.event.deployment_status.environment, 'preview')
-        ) &&
-        (
-          contains(github.event.deployment.environment, 'conference-os-vercel') ||
-          contains(github.event.deployment_status.environment, 'conference-os-vercel') ||
-          contains(github.event.deployment_status.target_url, 'conference-os-vercel')
-        )
+        contains(github.event.deployment.environment, 'Preview') ||
+        contains(github.event.deployment_status.environment, 'Preview') ||
+        startsWith(github.event.deployment.environment, 'preview') ||
+        startsWith(github.event.deployment_status.environment, 'preview')
+      ) &&
+      (
+        contains(github.event.deployment.environment, 'conference-os-vercel') ||
+        contains(github.event.deployment_status.environment, 'conference-os-vercel') ||
+        contains(github.event.deployment_status.target_url, 'conference-os-vercel')
       )
     steps:
       - name: Authorize deployed source before secret use
@@ -122,7 +108,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
-          DEPLOYED_SHA: ${{ github.event.deployment.sha || github.event.inputs.preview_sha }}
+          DEPLOYED_SHA: ${{ github.event.deployment.sha }}
           DEPLOYMENT_REPOSITORY_URL: ${{ github.event.deployment.repository_url || github.event.repository.url }}
           EXPECTED_REPOSITORY_URL: ${{ github.event.repository.url }}
           DEPLOYMENT_CREATOR: ${{ github.event.deployment.creator.login }}
@@ -183,30 +169,28 @@ jobs:
       - name: Resolve preview base URL
         id: url
         env:
-          DISPATCH_URL: ${{ github.event.inputs.preview_url }}
           STATUS_TARGET: ${{ github.event.deployment_status.target_url }}
           DEPLOY_URL: ${{ github.event.deployment.payload.web_url }}
           ENV_URL: ${{ github.event.deployment.payload.url }}
         run: |
           set -euo pipefail
-          CANDIDATE="${DISPATCH_URL:-}"
-          if [ -z "$CANDIDATE" ]; then CANDIDATE="${STATUS_TARGET:-}"; fi
+          CANDIDATE="${STATUS_TARGET:-}"
           if [ -z "$CANDIDATE" ]; then CANDIDATE="${DEPLOY_URL:-}"; fi
           if [ -z "$CANDIDATE" ]; then CANDIDATE="${ENV_URL:-}"; fi
           if [ -z "$CANDIDATE" ]; then
-            echo "::error::No preview URL on this event. For deployment_status, Vercel must set target_url; for dispatch, pass preview_url."
+            echo "::error::No preview URL on this event. Vercel must set target_url on deployment_status."
             exit 1
           fi
           # Normalize: strip trailing slash.
           CANDIDATE="${CANDIDATE%/}"
           # Allowlist (not denylist): this step's output later has
           # VERCEL_AUTOMATION_BYPASS_SECRET sent to it as a header. A denylist
-          # of known-bad hosts leaves every other host — including one an
-          # attacker supplies via workflow_dispatch's preview_url input —
-          # able to receive that secret. Only the canonical Preview project's
-          # Vercel-generated hostnames are allowed, checked as an exact
-          # hostname match (not substring) on a parsed https:// URL. Both
-          # real Vercel preview hostname forms are covered by one pattern:
+          # of known-bad hosts leaves every other host — including a
+          # crafted deployment_status target_url — able to receive that
+          # secret. Only the canonical Preview project's Vercel-generated
+          # hostnames are allowed, checked as an exact hostname match
+          # (not substring) on a parsed https:// URL. Both real Vercel
+          # preview hostname forms are covered by one pattern:
           #   conference-os-vercel-git-<branch-slug>-the-aie.vercel.app
           #   conference-os-vercel-<deployment-hash>-the-aie.vercel.app
           HOST=$(CANDIDATE="$CANDIDATE" node -e '
@@ -252,9 +236,8 @@ jobs:
         with:
           # The deployed app is the untrusted system under test. The harness
           # that receives VERCEL_AUTOMATION_BYPASS_SECRET must come from
-          # trusted default-branch code on every trigger, including
-          # workflow_dispatch. Do not check out the dispatched commit, a
-          # dispatch input, or the deployment SHA here.
+          # trusted default-branch code. Do not check out the deployment
+          # SHA here.
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
           persist-credentials: false
@@ -265,7 +248,7 @@ jobs:
           if [ ! -f playwright.preview.config.ts ] || [ ! -d tests/preview-deploy ]; then
             echo "::error::Preview smoke harness is not on the default branch."
             echo "This job always checks out github.event.repository.default_branch"
-            echo "so a dispatch-selected ref cannot run with VERCEL_AUTOMATION_BYPASS_SECRET."
+            echo "so only default-branch harness code receives VERCEL_AUTOMATION_BYPASS_SECRET."
             echo "Harness changes are only executable after they merge."
             exit 1
           fi
