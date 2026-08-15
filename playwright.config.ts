@@ -14,7 +14,6 @@ const useHttpsBaseURL = process.env.BASE_URL?.startsWith('https://') ?? false;
  */
 export default defineConfig({
   testDir: 'tests/e2e',
-  globalSetup: './tests/e2e/clerk-global-setup.ts',
   timeout: 30_000,
   retries: process.env.CI ? 1 : 0,
   workers: process.env.CI ? 2 : 3,
@@ -29,17 +28,24 @@ export default defineConfig({
   },
   projects: [
     {
+      name: 'setup',
+      testMatch: /clerk-global-setup\.ts/,
+    },
+    {
       name: 'desktop-chrome',
+      dependencies: ['setup'],
       use: {
         viewport: { width: 1280, height: 800 },
       },
     },
     {
       name: 'tablet',
+      dependencies: ['setup'],
       use: { viewport: { width: 820, height: 1180 }, hasTouch: true },
     },
     {
       name: 'mobile',
+      dependencies: ['setup'],
       use: {
         viewport: { width: 390, height: 844 },
         isMobile: true,

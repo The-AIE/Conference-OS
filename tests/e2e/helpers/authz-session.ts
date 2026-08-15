@@ -45,7 +45,11 @@
  */
 
 import { createClerkClient, type User } from '@clerk/backend';
-import { clerk, setupClerkTestingToken } from '@clerk/testing/playwright';
+import {
+  clerk,
+  clerkSetup,
+  setupClerkTestingToken,
+} from '@clerk/testing/playwright';
 import type { BrowserContext, Page } from '@playwright/test';
 import {
   assertAuthzClerkReadyOrThrow,
@@ -65,7 +69,15 @@ export function clerkSkipReason(): string {
 
 export async function setupAuthzClerkTestingToken(page: Page): Promise<void> {
   if (!isClerkConfiguredForE2e()) return;
+  await ensureClerkTestingSetupForWorker();
   await setupClerkTestingToken({ page });
+}
+
+let clerkWorkerSetup: Promise<void> | undefined;
+
+async function ensureClerkTestingSetupForWorker(): Promise<void> {
+  clerkWorkerSetup ??= clerkSetup();
+  await clerkWorkerSetup;
 }
 
 function clerkHandshakeLoopMessage(action: string): string {

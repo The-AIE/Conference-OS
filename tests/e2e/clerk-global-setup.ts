@@ -4,9 +4,10 @@
  * via any medium, is strictly prohibited.
  */
 
+import { test as setup } from '@playwright/test';
 import { clerkSetup } from '@clerk/testing/playwright';
 
-export default async function globalSetup(): Promise<void> {
+setup('configure Clerk testing', async () => {
   const secretKey = process.env.CLERK_SECRET_KEY;
   const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
   if (
@@ -19,4 +20,4 @@ export default async function globalSetup(): Promise<void> {
   }
 
   await clerkSetup();
-}
+});
