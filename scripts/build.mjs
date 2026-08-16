@@ -27,6 +27,31 @@ import {
 } from "./migrate-deploy-policy.mjs";
 import { assertBuildHardeningPass } from "./hardening-pass.mjs";
 
+/**
+ * A fail-closed gate has to be diagnosable, or it stops being a gate and
+ * becomes a wall.
+ *
+ * The rejection messages used to slice statements at 180 (drift) and 120
+ * (migrations) characters. That truncates exactly the part that explains
+ * WHY something was rejected: an ALTER TABLE lists its clauses in order,
+ * so the additive `ADD COLUMN`s print and the one offending clause that
+ * actually tripped the classifier falls off the end. The visible prefix
+ * then looks perfectly benign, which is worse than printing nothing —
+ * it invites the reader to conclude the guard is wrong.
+ *
+ * #1357: production deploys were blocked for days behind a message whose
+ * readable half was four innocuous ADD COLUMNs. Cap generously, and when
+ * the cap does bite, say so rather than eliding silently.
+ */
+const STATEMENT_PREVIEW_LIMIT = 2000;
+
+function previewStatement(statement, limit = STATEMENT_PREVIEW_LIMIT) {
+  const normalized = String(statement).trim().replace(/\s+/g, " ");
+  if (normalized.length <= limit) return normalized;
+  const dropped = normalized.length - limit;
+  return `${normalized.slice(0, limit)} … [truncated ${dropped} of ${normalized.length} characters]`;
+}
+
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   ".."
@@ -170,15 +195,14 @@ async function main() {
   const migrationsDir = path.join(repositoryRoot, "prisma", "migrations");
   const migrationInspection = inspectCommittedMigrations(migrationsDir, fs);
   if (!migrationInspection.safe) {
+    const hidden = migrationInspection.rejected.length - 8;
     const preview = migrationInspection.rejected
       .slice(0, 8)
-      .map(
-        (item) =>
-          `${item.migration}: ${item.reason} — ${item.statement.trim().replace(/\s+/g, " ").slice(0, 120)}`
-      )
+      .map((item) => `${item.migration}: ${item.reason} — ${previewStatement(item.statement)}`)
       .join("\n- ");
     throw new Error(
-      `[schema] Refusing destructive SQL in committed migrations:\n- ${preview}`
+      `[schema] Refusing destructive SQL in committed migrations:\n- ${preview}` +
+        (hidden > 0 ? `\n(+${hidden} further rejected statement(s) not shown)` : "")
     );
   }
   console.log(
@@ -189,11 +213,10 @@ async function main() {
   const inspection = inspectSchemaDiff(diffResult.stdout);
 
   if (!inspection.safe) {
-    const preview = inspection.rejected
-      .map((statement) => statement.trim().replace(/\s+/g, " ").slice(0, 180))
-      .join("\n- ");
+    const preview = inspection.rejected.map(previewStatement).join("\n- ");
     throw new Error(
-      `[schema] Refusing non-additive or unknown schema drift. Rejected statement(s):\n- ${preview}`
+      `[schema] Refusing non-additive or unknown schema drift. ` +
+        `${inspection.rejected.length} rejected statement(s):\n- ${preview}`
     );
   }
 
