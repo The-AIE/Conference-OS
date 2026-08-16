@@ -352,6 +352,19 @@ export async function classifyRouteOutcome(
     return 'unauthorized';
   }
 
+  // #1358: the partner wizard returns HTTP 200 "Invitation unavailable"
+  // when decideRedeem fails (email mismatch / replay). That is a denial,
+  // not an allow. Scoped to /sponsor/onboarding/:id so existing organizer
+  // and admin matrix cells are unchanged.
+  if (/\/sponsor\/onboarding\/[^/]+/.test(path)) {
+    const unavailable = page.getByRole('heading', {
+      name: /invitation unavailable/i,
+    });
+    if ((await unavailable.count()) > 0) {
+      return 'unauthorized';
+    }
+  }
+
   // Pure REVIEWER non-CFP organizer paths redirect to the public portal.
   const requestedOrganizer =
     path.startsWith('/organizer') && !path.includes('/cfp');

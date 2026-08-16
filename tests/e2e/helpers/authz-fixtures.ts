@@ -95,6 +95,77 @@ export async function upsertEventMember(opts: {
   });
 }
 
+export type AuthzPartnerInviteFixture = {
+  sponsorId: string;
+  eventSponsorId: string;
+  inviteId: string;
+  wizardPath: string;
+};
+
+/**
+ * Seed a redeemed PartnerOnboardingInvite (#1358) bound to an ephemeral
+ * Sponsor + EventSponsor on `eventId`. Local-only, same safety rail as
+ * EventMember fixtures. Caller deletes the Sponsor after the Event
+ * (EventSponsor restricts Sponsor delete while the event still exists).
+ */
+export async function createAuthzPartnerOnboardingFixture(opts: {
+  eventId: string;
+  email: string;
+  clerkUserId?: string | null;
+  label: string;
+}): Promise<AuthzPartnerInviteFixture> {
+  const email = opts.email.trim().toLowerCase();
+  const suffix = `${opts.label}-${Date.now().toString(36)}`;
+  const sponsor = await authzPrisma.sponsor.create({
+    data: {
+      companyName: `Authz Partner ${suffix}`,
+      contactName: `Contact ${opts.label}`,
+      contactEmail: email,
+    },
+    select: { id: true },
+  });
+  const tier = await authzPrisma.sponsorTier.create({
+    data: {
+      eventId: opts.eventId,
+      name: `Authz Tier ${suffix}`,
+      price: 0,
+      logoSize: 'small',
+      benefits: [],
+    },
+    select: { id: true },
+  });
+  const eventSponsor = await authzPrisma.eventSponsor.create({
+    data: {
+      eventId: opts.eventId,
+      sponsorId: sponsor.id,
+      tierId: tier.id,
+    },
+    select: { id: true },
+  });
+  const now = new Date();
+  const invite = await authzPrisma.partnerOnboardingInvite.create({
+    data: {
+      sponsorId: sponsor.id,
+      eventSponsorId: eventSponsor.id,
+      email,
+      clerkKind: 'SIGN_IN_TOKEN',
+      clerkUserId: opts.clerkUserId ?? null,
+      status: 'REDEEMED',
+      wizardStep: 'profile',
+      expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      redeemedAt: now,
+      issuedByUserId: 'authz-matrix-issuer',
+    },
+    select: { id: true },
+  });
+  return {
+    sponsorId: sponsor.id,
+    eventSponsorId: eventSponsor.id,
+    inviteId: invite.id,
+    wizardPath: `/sponsor/onboarding/${invite.id}`,
+  };
+}
+
 /** Best-effort teardown of fixture event (cascades EventMember). */
 export async function destroyAuthzEventFixture(
   eventId: string | undefined
@@ -104,6 +175,20 @@ export async function destroyAuthzEventFixture(
     await authzPrisma.event.delete({ where: { id: eventId } });
   } catch {
     // Already removed or never created.
+  }
+}
+
+/** Best-effort teardown of Sponsors created for partner-onboarding rows. */
+export async function destroyAuthzSponsors(
+  sponsorIds: Array<string | undefined>
+): Promise<void> {
+  for (const id of sponsorIds) {
+    if (!id) continue;
+    try {
+      await authzPrisma.sponsor.delete({ where: { id } });
+    } catch {
+      // Already removed or never created.
+    }
   }
 }
 

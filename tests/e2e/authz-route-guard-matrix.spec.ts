@@ -21,6 +21,10 @@
  * - Protected `clerk-authz-ci` lane (#690): set `AUTHZ_REQUIRE_REAL_CLERK=1`
  *   so missing credentials **fail** rather than skip. Cross-event denial is
  *   covered when fixtures are available.
+ * - Partner-onboarding rows (#1358 / #1356 M4): a redeemed partner-invite
+ *   session reaches only its own `/sponsor/onboarding/:inviteId` wizard;
+ *   existing personas are denied that wizard. `/partner-onboarding/redeem`
+ *   stays public.
  */
 
 import { expect, test, type Page } from '@playwright/test';
@@ -43,12 +47,15 @@ import {
 } from './helpers/authz-require';
 import {
   createAuthzEventFixture,
+  createAuthzPartnerOnboardingFixture,
   destroyAuthzEventFixture,
+  destroyAuthzSponsors,
   disconnectAuthzPrisma,
   isLocalDatabaseUrl,
   localDatabaseSkipReason,
   upsertEventMember,
   type AuthzEventFixture,
+  type AuthzPartnerInviteFixture,
 } from './helpers/authz-fixtures';
 
 /** Representative routes from the issue (slug filled at runtime). */
@@ -61,7 +68,9 @@ type RouteKey =
   | 'site_admin_integrations'
   | 'site_admin_esp'
   | 'event_integrations'
-  | 'event_esp';
+  | 'event_esp'
+  | 'partner_wizard'
+  | 'partner_redeem';
 
 /**
  * Expected outcomes match production guards after #446 / #554:
@@ -93,6 +102,10 @@ type RouteKey =
  *   the layout redirect fires first). The two SITE-admin routes have no
  *   event-scoped layout in front of them, so they correctly stay
  *   `unauthorized` for `event_reviewer`, matching `site_admin`.
+ * - Partner wizard (#1358): `/sponsor/onboarding/:inviteId` is protected.
+ *   Anonymous fail-closes. Signed-in personas whose email is not bound to
+ *   that invite get the 200 "Invitation unavailable" page, classified as
+ *   `unauthorized`. `/partner-onboarding/redeem` is public (`allow`).
  */
 const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
   anonymous: {
@@ -105,6 +118,8 @@ const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
     site_admin_esp: 'fail_closed',
     event_integrations: 'fail_closed',
     event_esp: 'fail_closed',
+    partner_wizard: 'fail_closed',
+    partner_redeem: 'allow',
   },
   global_admin: {
     event_dashboard: 'allow',
@@ -116,6 +131,11 @@ const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
     site_admin_esp: 'allow',
     event_integrations: 'allow',
     event_esp: 'allow',
+    // Admin role is allowed by the wizard page only after decideRedeem
+    // binds the session email to this invite. The matrix invite is bound
+    // to the partner persona, so admin is denied this surface.
+    partner_wizard: 'unauthorized',
+    partner_redeem: 'allow',
   },
   event_reviewer: {
     event_dashboard: 'redirect_reviewer',
@@ -131,6 +151,8 @@ const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
     // ever runs — same as event_dashboard, not event_cfp.
     event_integrations: 'redirect_reviewer',
     event_esp: 'redirect_reviewer',
+    partner_wizard: 'unauthorized',
+    partner_redeem: 'allow',
   },
   event_admin: {
     event_dashboard: 'unauthorized',
@@ -142,6 +164,8 @@ const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
     site_admin_esp: 'unauthorized',
     event_integrations: 'unauthorized',
     event_esp: 'unauthorized',
+    partner_wizard: 'unauthorized',
+    partner_redeem: 'allow',
   },
   event_owner: {
     event_dashboard: 'unauthorized',
@@ -153,10 +177,15 @@ const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
     site_admin_esp: 'unauthorized',
     event_integrations: 'unauthorized',
     event_esp: 'unauthorized',
+    partner_wizard: 'unauthorized',
+    partner_redeem: 'allow',
   },
 };
 
-function routesForSlug(slug: string): Record<RouteKey, string> {
+function routesForSlug(
+  slug: string,
+  partnerInviteId?: string
+): Record<RouteKey, string> {
   return {
     event_dashboard: `/organizer/events/${slug}`,
     event_cfp: `/organizer/events/${slug}/cfp`,
@@ -167,6 +196,10 @@ function routesForSlug(slug: string): Record<RouteKey, string> {
     site_admin_esp: '/organizer/admin/esp',
     event_integrations: `/organizer/events/${slug}/integrations`,
     event_esp: `/organizer/events/${slug}/esp`,
+    partner_wizard: partnerInviteId
+      ? `/sponsor/onboarding/${partnerInviteId}`
+      : '/sponsor/onboarding',
+    partner_redeem: '/partner-onboarding/redeem',
   };
 }
 
@@ -185,7 +218,12 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
   let fixture: AuthzEventFixture | undefined;
   /** Second event with no memberships — cross-event denial target (#690). */
   let otherEvent: AuthzEventFixture | undefined;
+  /** Redeemed invite bound to the partner persona on event A (#1358). */
+  let partnerInvite: AuthzPartnerInviteFixture | undefined;
+  /** Redeemed invite bound to a different email on event B (#1358 M4). */
+  let foreignPartnerInvite: AuthzPartnerInviteFixture | undefined;
   const users: Partial<Record<AuthzPersona, CreatedClerkUser>> = {};
+  let partnerUser: CreatedClerkUser | undefined;
   const createdUserIds: string[] = [];
 
   test.beforeAll(async () => {
@@ -211,6 +249,27 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       .slice(2, 8)}`;
     fixture = await createAuthzEventFixture(unique, 'a');
     otherEvent = await createAuthzEventFixture(unique, 'b');
+
+    if (isClerkConfiguredForE2e()) {
+      partnerUser = await createClerkPersonaUser({
+        label: 'partner',
+        globalRole: 'sponsor',
+      });
+      createdUserIds.push(partnerUser.userId);
+    }
+
+    partnerInvite = await createAuthzPartnerOnboardingFixture({
+      eventId: fixture.eventId,
+      email: partnerUser?.email ?? `e2e-authz-partner-a-${unique}@example.com`,
+      clerkUserId: partnerUser?.userId ?? null,
+      label: 'a',
+    });
+    foreignPartnerInvite = await createAuthzPartnerOnboardingFixture({
+      eventId: otherEvent.eventId,
+      email: `e2e-authz-partner-b-${unique}@example.com`,
+      clerkUserId: null,
+      label: 'b',
+    });
 
     if (!isClerkConfiguredForE2e()) {
       // Require mode already threw above; secret-free CI continues anonymous-only.
@@ -269,6 +328,10 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     }
     await destroyAuthzEventFixture(fixture?.eventId);
     await destroyAuthzEventFixture(otherEvent?.eventId);
+    await destroyAuthzSponsors([
+      partnerInvite?.sponsorId,
+      foreignPartnerInvite?.sponsorId,
+    ]);
     await disconnectAuthzPrisma();
   });
 
@@ -287,7 +350,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     // Prefer fixture slug; fall back to seeded public event when DB fixtures
     // were skipped so anonymous public + fail-closed still exercise in CI.
     const slug = fixture?.slug ?? 'all-things-ai-2027';
-    const routes = routesForSlug(slug);
+    const routes = routesForSlug(slug, partnerInvite?.inviteId);
     const expected = MATRIX.anonymous;
 
     for (const key of Object.keys(expected) as RouteKey[]) {
@@ -333,6 +396,11 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
             `Clerk user for ${persona} was not created under AUTHZ_REQUIRE_REAL_CLERK=1`
           );
         }
+        if (!partnerInvite) {
+          throw new Error(
+            'Partner invite fixture was not created under AUTHZ_REQUIRE_REAL_CLERK=1'
+          );
+        }
       } else {
         test.skip(
           !isLocalDatabaseUrl(process.env.DATABASE_URL),
@@ -340,13 +408,14 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
         );
         test.skip(!fixture, 'Authz event fixture was not created');
         test.skip(!users[persona], `Clerk user for ${persona} was not created`);
+        test.skip(!partnerInvite, 'Partner invite fixture was not created');
       }
 
       await clearBrowserSession(context);
       await setupAuthzClerkTestingToken(page);
       await signInWithClerkUser(page, users[persona]!, '/');
 
-      const routes = routesForSlug(fixture!.slug);
+      const routes = routesForSlug(fixture!.slug, partnerInvite?.inviteId);
       const expected = MATRIX[persona];
 
       for (const key of Object.keys(expected) as RouteKey[]) {
@@ -358,6 +427,82 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       }
     });
   }
+
+  test('partner-invite session reaches only its own onboarding wizard (#1358 M4)', async ({
+    page,
+    context,
+  }, testInfo) => {
+    test.skip(
+      testInfo.project.name !== 'desktop-chrome',
+      'Authz matrix runs once on desktop-chrome'
+    );
+    enforceAuthzClerkOrSkip(test.skip.bind(test));
+    if (isAuthzRequireRealClerk()) {
+      if (!isLocalDatabaseUrl(process.env.DATABASE_URL)) {
+        throw new Error(localDatabaseSkipReason());
+      }
+      if (!fixture || !otherEvent || !partnerInvite || !foreignPartnerInvite) {
+        throw new Error(
+          'Partner-onboarding fixtures required under AUTHZ_REQUIRE_REAL_CLERK=1'
+        );
+      }
+      if (!partnerUser) {
+        throw new Error(
+          'Partner Clerk persona was not created under AUTHZ_REQUIRE_REAL_CLERK=1'
+        );
+      }
+    } else {
+      test.skip(
+        !isLocalDatabaseUrl(process.env.DATABASE_URL),
+        localDatabaseSkipReason()
+      );
+      test.skip(!fixture || !partnerInvite, 'Partner invite fixture was not created');
+      test.skip(
+        !foreignPartnerInvite,
+        'Foreign partner invite fixture was not created'
+      );
+      test.skip(!partnerUser, 'Partner Clerk persona was not created');
+    }
+
+    await clearBrowserSession(context);
+    await setupAuthzClerkTestingToken(page);
+    await signInWithClerkUser(page, partnerUser!, '/');
+
+    const ownWizard = await classifyRouteOutcome(page, partnerInvite!.wizardPath);
+    expect(
+      ownWizard,
+      `partner-invite must allow own wizard ${partnerInvite!.wizardPath} (got ${ownWizard})`
+    ).toBe('allow');
+
+    const organizerRoutes: RouteKey[] = ['event_dashboard', 'site_admin'];
+    const ownOrganizer = routesForSlug(fixture!.slug, partnerInvite!.inviteId);
+    for (const key of organizerRoutes) {
+      const outcome = await classifyRouteOutcome(page, ownOrganizer[key]);
+      expect(
+        outcome,
+        `partner-invite must not allow ${key} (${ownOrganizer[key]}); got ${outcome}`
+      ).not.toBe('allow');
+    }
+
+    const foreignOutcome = await classifyRouteOutcome(
+      page,
+      foreignPartnerInvite!.wizardPath
+    );
+    expect(
+      foreignOutcome,
+      `partner-invite must be denied the other org wizard ` +
+        `${foreignPartnerInvite!.wizardPath}; got ${foreignOutcome}`
+    ).toBe('unauthorized');
+
+    const redeemOutcome = await classifyRouteOutcome(
+      page,
+      '/partner-onboarding/redeem'
+    );
+    expect(
+      redeemOutcome,
+      `partner redeem path is public (got ${redeemOutcome})`
+    ).toBe('allow');
+  });
 
   test('cross-event: EventMember of A denied privileged routes on B (#690)', async ({
     page,
