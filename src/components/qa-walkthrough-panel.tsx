@@ -23,7 +23,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
 import {
@@ -36,14 +36,17 @@ import {
   X,
 } from 'lucide-react';
 import { Dialog } from 'radix-ui';
+import { BugReportScreenshotField } from '@/components/bug-report-screenshot-field';
 import {
   getQaPageFeedbackAction,
   submitBugReportAction,
   type QaPageFeedbackEntry,
 } from '@/app/(admin)/organizer/bug-reports/actions';
 import {
+  BUG_REPORT_SEVERITIES,
   capturePageContextClient,
   type BugReportPageContext,
+  type BugReportSeverity,
 } from '@/lib/bug-reports';
 import {
   QA_PAGE_TREE,
@@ -91,7 +94,8 @@ export type QaFeedbackInput = {
     qaPageKey: string | null;
     qaWalkthrough: true;
   };
-  screenshotUrl: null;
+  severity: BugReportSeverity | null;
+  screenshotUrl: string | null;
   reporterName: null;
   reporterEmail: string;
 };
@@ -145,12 +149,35 @@ export type QaWalkthroughPanelProps = {
    * can safely resolve against.
    */
   linkParams?: Record<string, string>;
+  /**
+   * Screenshot field renderer for the feedback form. Defaults to
+   * ConferenceOS's UploadThing-backed uploader (the same component the
+   * standalone bug-reporter widget uses, so both surfaces file identically
+   * capable reports). Pass null to omit the screenshot field entirely.
+   */
+  renderScreenshotField?:
+    | ((props: {
+        value: string;
+        onChange: (url: string) => void;
+        disabled: boolean;
+      }) => ReactNode)
+    | null;
 };
 
 const DEFAULT_LINK_PARAMS: Record<string, string> = {
   eventSlug: 'ai-space-jam',
   slug: 'ai-space-jam',
 };
+
+const DEFAULT_RENDER_SCREENSHOT_FIELD: NonNullable<
+  QaWalkthroughPanelProps['renderScreenshotField']
+> = ({ value, onChange, disabled }) => (
+  <BugReportScreenshotField
+    value={value}
+    onChange={onChange}
+    disabled={disabled}
+  />
+);
 
 export function QaWalkthroughPanel(props: QaWalkthroughPanelProps = {}) {
   if (isClerkConfigured) {
@@ -185,6 +212,7 @@ function QaWalkthroughPanelInner({
   onFetchFeedback = DEFAULT_ON_FETCH_FEEDBACK,
   cookieName = QA_MODE_COOKIE,
   linkParams = DEFAULT_LINK_PARAMS,
+  renderScreenshotField = DEFAULT_RENDER_SCREENSHOT_FIELD,
   auth,
 }: QaWalkthroughPanelProps & { auth: AuthPrefill }) {
   const pathname = usePathname() ?? '';
@@ -204,6 +232,8 @@ function QaWalkthroughPanelInner({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [feedbackType, setFeedbackType] = useState<'BUG' | 'FEEDBACK'>('BUG');
+  const [severity, setSeverity] = useState<BugReportSeverity | ''>('');
+  const [screenshotUrl, setScreenshotUrl] = useState('');
   const [pageContext, setPageContext] = useState<BugReportPageContext | null>(
     null,
   );
@@ -435,7 +465,8 @@ function QaWalkthroughPanelInner({
           qaPageKey: targetKey,
           qaWalkthrough: true,
         },
-        screenshotUrl: null,
+        severity: feedbackType === 'BUG' && severity ? severity : null,
+        screenshotUrl: screenshotUrl.trim() || null,
         reporterName: null,
         reporterEmail: email.trim(),
       });
@@ -447,6 +478,8 @@ function QaWalkthroughPanelInner({
       setTitle('');
       setDescription('');
       setFeedbackType('BUG');
+      setSeverity('');
+      setScreenshotUrl('');
       refreshFeedback();
       clearSuccessTimer();
       successTimerRef.current = window.setTimeout(() => {
@@ -527,6 +560,31 @@ function QaWalkthroughPanelInner({
             <option value="FEEDBACK">Feedback — enhancement</option>
           </select>
         </div>
+        {feedbackType === 'BUG' ? (
+          <div>
+            <label
+              htmlFor={`${idBase}-severity`}
+              className="mb-1 block text-[11px] font-medium text-gray-300"
+            >
+              Severity <span className="text-gray-500">(optional)</span>
+            </label>
+            <select
+              id={`${idBase}-severity`}
+              value={severity}
+              onChange={(event) =>
+                setSeverity((event.target.value as BugReportSeverity | '') || '')
+              }
+              className="w-full rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            >
+              <option value="">Not set</option>
+              {BUG_REPORT_SEVERITIES.map((s) => (
+                <option key={s} value={s}>
+                  {s.charAt(0) + s.slice(1).toLowerCase()}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
         <div>
           <label
             htmlFor={`${idBase}-title`}
@@ -559,6 +617,13 @@ function QaWalkthroughPanelInner({
             className="w-full resize-y rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
         </div>
+        {renderScreenshotField
+          ? renderScreenshotField({
+              value: screenshotUrl,
+              onChange: setScreenshotUrl,
+              disabled: submitting,
+            })
+          : null}
         {error ? (
           <p className="text-xs text-red-400" role="alert">
             {error}

@@ -15,9 +15,9 @@ import {
 } from 'react';
 import { usePathname } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
-import { Bug, ImagePlus, Loader2, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { Bug, Loader2, X } from 'lucide-react';
 import { submitBugReportAction } from '@/app/(admin)/organizer/bug-reports/actions';
+import { BugReportScreenshotField } from '@/components/bug-report-screenshot-field';
 import {
   BUG_REPORT_SEVERITIES,
   BUG_REPORT_TYPES,
@@ -30,8 +30,6 @@ import {
   DEMO_SESSION_COOKIE,
   isDemoSessionCookieActive,
 } from '@/lib/demo-mode';
-import { extractUploadRejectionMessage } from '@/lib/project-collab-core';
-import { UploadButton } from '@/lib/uploadthing';
 
 function readCookie(name: string): string | null {
   if (typeof document === 'undefined') return null;
@@ -104,10 +102,6 @@ function BugReporterInner({ auth }: { auth: AuthPrefill }) {
   const [reporterName, setReporterName] = useState('');
   const [reporterEmail, setReporterEmail] = useState('');
   const [screenshotUrl, setScreenshotUrl] = useState('');
-  const [screenshotUploading, setScreenshotUploading] = useState(false);
-  const [screenshotUploadError, setScreenshotUploadError] = useState<
-    string | null
-  >(null);
   const [pageContext, setPageContext] = useState<BugReportPageContext | null>(
     null
   );
@@ -198,7 +192,6 @@ function BugReporterInner({ auth }: { auth: AuthPrefill }) {
       setReportType('BUG');
       setSeverity('');
       setScreenshotUrl('');
-      setScreenshotUploadError(null);
       window.setTimeout(() => {
         setOpen(false);
         setSuccess(false);
@@ -405,125 +398,11 @@ function BugReporterInner({ auth }: { auth: AuthPrefill }) {
               </div>
             </div>
 
-            <div>
-              <span className="mb-1 block text-xs font-medium text-gray-300">
-                Screenshot{' '}
-                <span className="font-normal text-gray-500">(optional)</span>
-              </span>
-              {screenshotUrl ? (
-                <div className="flex items-start gap-2 rounded-md border border-gray-700 bg-gray-950/60 p-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- UploadThing URL; not a known static asset */}
-                  <img
-                    src={screenshotUrl}
-                    alt="Screenshot preview"
-                    className="h-16 w-16 shrink-0 rounded object-cover"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs text-gray-400">
-                      Screenshot attached
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScreenshotUrl('');
-                        setScreenshotUploadError(null);
-                      }}
-                      disabled={submitting || screenshotUploading}
-                      className="mt-1 text-xs text-gray-400 underline-offset-2 hover:text-white hover:underline disabled:opacity-50"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div
-                  className={
-                    submitting
-                      ? 'pointer-events-none opacity-50'
-                      : '[&_label]:cursor-pointer'
-                  }
-                  aria-disabled={submitting || undefined}
-                >
-                  <UploadButton
-                    endpoint="bugReportScreenshot"
-                    onUploadBegin={() => {
-                      setScreenshotUploading(true);
-                      setScreenshotUploadError(null);
-                    }}
-                    onClientUploadComplete={(res) => {
-                      setScreenshotUploading(false);
-                      // Surface server-side post-upload rejections instead of
-                      // silently ignoring `{ ok: false }` (same discipline as
-                      // event-image / task attachments). Never block the form.
-                      const rejectionMessage =
-                        extractUploadRejectionMessage(res);
-                      if (rejectionMessage) {
-                        setScreenshotUploadError(rejectionMessage);
-                        toast.error(rejectionMessage);
-                        return;
-                      }
-                      const first = res?.[0];
-                      const serverData = first?.serverData as
-                        | { ok?: boolean; url?: string }
-                        | undefined;
-                      const url =
-                        (serverData?.ok !== false && serverData?.url) ||
-                        first?.ufsUrl ||
-                        first?.url;
-                      if (!url || typeof url !== 'string') {
-                        const msg =
-                          'Upload completed but no URL was returned. You can still submit without a screenshot.';
-                        setScreenshotUploadError(msg);
-                        toast.error(msg);
-                        return;
-                      }
-                      setScreenshotUrl(url);
-                      setScreenshotUploadError(null);
-                      toast.success('Screenshot uploaded');
-                    }}
-                    onUploadError={(uploadError) => {
-                      // Graceful: upload is optional. Report still submits with
-                      // title+description alone if UploadThing is unset or fails.
-                      setScreenshotUploading(false);
-                      const msg =
-                        uploadError.message ||
-                        'Screenshot upload failed. You can still submit without one.';
-                      setScreenshotUploadError(msg);
-                      toast.error(msg);
-                    }}
-                    appearance={{
-                      button:
-                        'ut-ready:bg-gray-800 ut-uploading:bg-gray-700 text-xs text-gray-200 rounded-md px-3 py-2 border border-gray-600 hover:bg-gray-700 min-h-11',
-                      allowedContent: 'text-[10px] text-gray-500',
-                      container: 'flex flex-col items-start gap-1',
-                    }}
-                    content={{
-                      button({ ready, isUploading }) {
-                        if (isUploading) return 'Uploading…';
-                        if (ready) {
-                          return (
-                            <span className="inline-flex items-center gap-1.5">
-                              <ImagePlus
-                                className="h-3.5 w-3.5"
-                                aria-hidden={true}
-                              />
-                              Upload screenshot
-                            </span>
-                          );
-                        }
-                        return 'Preparing…';
-                      },
-                      allowedContent: 'PNG, JPG, GIF, or WebP · max 8MB',
-                    }}
-                  />
-                </div>
-              )}
-              {screenshotUploadError ? (
-                <p className="mt-1 text-xs text-amber-400/90" role="status">
-                  {screenshotUploadError}
-                </p>
-              ) : null}
-            </div>
+            <BugReportScreenshotField
+              value={screenshotUrl}
+              onChange={setScreenshotUrl}
+              disabled={submitting}
+            />
 
             {error ? (
               <p className="text-sm text-red-400" role="alert">
