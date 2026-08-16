@@ -213,7 +213,11 @@ async function main() {
   const inspection = inspectSchemaDiff(diffResult.stdout);
 
   if (!inspection.safe) {
-    const preview = inspection.rejected.map(previewStatement).join("\n- ");
+    // Wrap the callback: bare `.map(previewStatement)` feeds the array index
+    // into the `limit` parameter, so index 0 truncates to zero characters.
+    const preview = inspection.rejected
+      .map((statement) => previewStatement(statement))
+      .join("\n- ");
     throw new Error(
       `[schema] Refusing non-additive or unknown schema drift. ` +
         `${inspection.rejected.length} rejected statement(s):\n- ${preview}`
