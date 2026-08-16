@@ -34,9 +34,9 @@ AI assistance, but it does not replace that author's own sign-off.
 ### Agent-lane commits
 
 Mark R. Hinkle, as the owner, authorizes commits authored by the automation
-identities he operates for this repository — currently the three lane-bot
-identities in STATE.md's per-lane registry (`cos-agent-lanes[bot]`,
-`aie-agent-lanes-grok[bot]`, `aie-agent-lanes-mini[bot]`)
+identities he operates for this repository — currently the three GitHub App
+lane-bot identities in STATE.md's per-lane registry: `cos-agent-lanes[bot]`,
+`aie-agent-lanes-grok[bot]`, and `aie-agent-lanes-mini[bot]`
 GitHub App (see `STATE.md`) — to carry that identity's own `Signed-off-by`
 trailer, so the trailer continues to match the commit author. Such a commit is
 made at the owner's direction and under his review, and the owner makes the
