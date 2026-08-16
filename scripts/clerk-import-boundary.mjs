@@ -42,6 +42,12 @@ export const ALLOWED_CLERK_IMPORT_FILES = new Set([
   // createUser / getUser) — same exception category as mcp-admin-users.ts.
   "src/lib/ephemeral-clerk-user.ts",
   "src/lib/registration-claim.ts",
+  // #1222: Clerk application invitations + sign-in tokens for partner
+  // onboarding. Product code talks to this adapter; it is the only new
+  // Backend API import. The redeem client uses the ticket strategy the
+  // same way /sign-up does.
+  "src/lib/identity/clerk-invitations.ts",
+  "src/app/(public)/partner-onboarding/redeem/redeem-client.tsx",
 ]);
 
 const DIRECT_CLERK_IMPORT =

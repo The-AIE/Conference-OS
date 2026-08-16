@@ -22,7 +22,7 @@ import type {
   VirtualBoothOffer,
   VirtualBoothAsset,
 } from '@prisma/client';
-import { Plus, Trash2, Edit2, Check, X, Award, Gift, Store, Building2, CheckSquare, Square, Ban, Unlock, BarChart3, Map as MapIcon } from 'lucide-react';
+import { Plus, Trash2, Edit2, Check, X, Award, Gift, Store, Building2, CheckSquare, Square, Ban, Unlock, BarChart3, Map as MapIcon, Mail } from 'lucide-react';
 import type { InventoryItem, InventoryKpis } from '@/lib/services/sponsorship';
 import { computeEffectiveBenefits } from '@/lib/sponsorship-effective-benefits';
 import { parseAddOnFormInput } from '@/lib/sponsorship-addon-form';
@@ -58,6 +58,7 @@ import {
   setCompAllotmentOverrideAction,
   allocateCompTicketsAction
 } from './actions';
+import { invitePartnerToOnboardingAction } from './invite-actions';
 import { EmptyState, ErrorBanner } from '@/components/organizer';
 import { HostedImageField } from '@/components/hosted-image-field';
 import OrgPartnerContactsPanel from '@/components/organizer/org-partner-contacts-panel';
@@ -1732,6 +1733,13 @@ function SponsorsTab({
                 </p>
               </button>
               <div className="flex gap-1 shrink-0">
+                <button
+                  onClick={() => run(() => invitePartnerToOnboardingAction(slug, es.id))}
+                  className="rounded p-2 text-gray-400 hover:bg-gray-700 hover:text-blue-300"
+                  title="Email onboarding invite"
+                >
+                  <Mail className="h-4 w-4" />
+                </button>
                 <button
                   onClick={() => run(() => setSponsorPaidAction(slug, es.id, !es.paid))}
                   className="rounded p-2 text-gray-400 hover:bg-gray-700 hover:text-emerald-400"

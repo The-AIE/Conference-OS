@@ -100,6 +100,8 @@ describe("protected-route invert (#385 #389)", () => {
       "/profile",
       "/speaker",
       "/sponsor",
+      "/sponsor/onboarding",
+      "/sponsor/onboarding/inv_1",
       "/api/admin/reviews/rev_1",
       "/events/ai-space-jam/me",
       "/events/ai-space-jam/privacy",
@@ -126,6 +128,9 @@ describe("protected-route invert (#385 #389)", () => {
       "/events/ai-space-jam/register/transfer/tok",
       "/events/ai-space-jam/sponsor-claim",
       "/events/ai-space-jam/sponsor-claim/tok",
+      // #1222: Clerk ticket redeem must stay public so the invitee can
+      // establish a session before hitting the protected wizard.
+      "/partner-onboarding/redeem",
       "/events/ai-space-jam/verify",
       "/events/ai-space-jam/verify/email",
       "/events/ai-space-jam/virtual/session-1",

@@ -1402,6 +1402,8 @@ model Sponsor {
   contacts      OrgPartnerContact[]
   events        EventSponsor[]
   offsiteEvents OffsiteEvent[]
+  /// #1222 partner onboarding invites bound to this existing sponsor.
+  onboardingInvites PartnerOnboardingInvite[]
   createdAt     DateTime       @default(now())
 }
 
@@ -1452,6 +1454,8 @@ model EventSponsor {
   sponsoredMediaRegistrations MediaRegistration[]
   /// #1248: applications that were approved into this EventSponsor row.
   mediaPartnerApplications    MediaPartnerApplication[]
+  /// #1222 onboarding wizard invites for this event-sponsor row.
+  onboardingInvites           PartnerOnboardingInvite[]
 }
 
 // ─── ESP INTEGRATION ──────────────────────────────────────
@@ -4703,4 +4707,49 @@ model OrgPartnerContact {
   @@index([affiliateOrganizationId])
   @@index([sponsorId, isPrimary])
   @@index([affiliateOrganizationId, isPrimary])
+}
+
+// ─── PARTNER ONBOARDING (#1222) ───────────────────────────
+// Additive invite-tracking only. Clerk owns the single-use expiring
+// credential (application invitation or sign-in token). This row binds
+// that Clerk object to an EXISTING sponsor/partner record and holds
+// wizard state. Never store the Clerk ticket / token / URL here.
+
+enum PartnerOnboardingInviteStatus {
+  PENDING
+  REDEEMED
+  EXPIRED
+  REVOKED
+}
+
+enum PartnerOnboardingClerkKind {
+  INVITATION
+  SIGN_IN_TOKEN
+}
+
+model PartnerOnboardingInvite {
+  id                 String                         @id @default(cuid())
+  sponsorId          String
+  sponsor            Sponsor                        @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  eventSponsorId     String?
+  eventSponsor       EventSponsor?                  @relation(fields: [eventSponsorId], references: [id], onDelete: SetNull)
+  email              String
+  clerkKind          PartnerOnboardingClerkKind
+  clerkInvitationId  String?                        @unique
+  clerkSignInTokenId String?                        @unique
+  clerkUserId        String?
+  status             PartnerOnboardingInviteStatus  @default(PENDING)
+  wizardStep         String                         @default("profile")
+  expiresAt          DateTime
+  redeemedAt         DateTime?
+  revokedAt          DateTime?
+  completedAt        DateTime?
+  issuedByUserId     String
+  createdAt          DateTime                       @default(now())
+  updatedAt          DateTime                       @updatedAt
+
+  @@index([email, createdAt])
+  @@index([sponsorId, status])
+  @@index([eventSponsorId])
+  @@index([status, expiresAt])
 }

@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   requireEventMemberAction: vi.fn(),
   attachmentFindUnique: vi.fn(),
   deleteUploadThingFiles: vi.fn(),
+  getCurrentUser: vi.fn(),
+  authorizePartnerLogoUpload: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -42,6 +44,15 @@ vi.mock('@/lib/db', () => ({
 
 vi.mock('@/lib/event-member', () => ({
   requireEventMemberAction: mocks.requireEventMemberAction,
+}));
+
+vi.mock('@/lib/auth', () => ({
+  getCurrentUser: mocks.getCurrentUser,
+  isClerkConfigured: true,
+}));
+
+vi.mock('@/lib/partner-onboarding-server', () => ({
+  authorizePartnerLogoUpload: mocks.authorizePartnerLogoUpload,
 }));
 
 vi.mock('@/lib/uploadthing-cleanup', () => ({
@@ -123,6 +134,8 @@ describe('eventImage UploadThing route (#1099)', () => {
     vi.clearAllMocks();
     mocks.eventFindFirst.mockResolvedValue(EVENT);
     mocks.requireEventMemberAction.mockResolvedValue(MEMBER_ACCESS);
+    mocks.getCurrentUser.mockResolvedValue(null);
+    mocks.authorizePartnerLogoUpload.mockResolvedValue(null);
     mocks.attachmentFindUnique.mockResolvedValue(null);
     mocks.deleteUploadThingFiles.mockResolvedValue({
       attempted: 1,
@@ -146,6 +159,36 @@ describe('eventImage UploadThing route (#1099)', () => {
       expect(mocks.requireEventMemberAction).toHaveBeenCalledWith(
         EVENT.id,
         'event:manage'
+      );
+    });
+
+    it('allows a redeemed partner session to upload a logo (#1222)', async () => {
+      mocks.requireEventMemberAction.mockResolvedValue(null);
+      mocks.getCurrentUser.mockResolvedValue({
+        id: 'user_sponsor_1',
+        email: 'ada@partner.test',
+        role: 'sponsor',
+      });
+      mocks.authorizePartnerLogoUpload.mockResolvedValue({
+        id: 'poi_1',
+        sponsorId: 'spn_1',
+      });
+
+      const meta = await middleware()({
+        input: { eventId: EVENT.id, kind: 'logo' },
+        files: [{ name: 'logo.png', size: 1024, type: 'image/png' }],
+      });
+
+      expect(meta).toEqual(
+        expect.objectContaining({
+          userId: 'user_sponsor_1',
+          eventId: EVENT.id,
+          kind: 'logo',
+        })
+      );
+      expect(mocks.authorizePartnerLogoUpload).toHaveBeenCalledWith(
+        EVENT.id,
+        'user_sponsor_1'
       );
     });
 

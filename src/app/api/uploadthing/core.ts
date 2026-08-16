@@ -41,6 +41,7 @@ import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { getCurrentUser, isClerkConfigured } from '@/lib/auth';
+import { authorizePartnerLogoUpload } from '@/lib/partner-onboarding-server';
 
 const log = createLogger("api-uploadthing-core");
 const f = createUploadthing();
@@ -418,8 +419,14 @@ export const ourFileRouter = {
       }
 
       // Organizer-level authorization: EventMember OWNER/ADMIN or global admin.
+      // #1222: a redeemed partner-onboarding session may upload a logo only.
       const access = await requireEventMemberAction(event.id, 'event:manage');
-      if (!access) {
+      const user = access ? null : await getCurrentUser();
+      const partnerAccess =
+        !access && kind === 'logo' && user
+          ? await authorizePartnerLogoUpload(event.id, user.id)
+          : null;
+      if (!access && !partnerAccess) {
         throw new UploadThingError('Unauthorized');
       }
 
@@ -434,7 +441,7 @@ export const ourFileRouter = {
       }
 
       return {
-        userId: access.clerkUserId,
+        userId: access?.clerkUserId ?? user?.id ?? 'partner',
         eventId: event.id,
         eventSlug: event.slug,
         kind: kind as EventImageKind,
