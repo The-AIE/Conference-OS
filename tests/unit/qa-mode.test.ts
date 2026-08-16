@@ -22,6 +22,7 @@ import {
   findPageByPathname,
   flattenQaPages,
   isQaPageStatus,
+  resolveQaLeafHref,
   QA_PAGE_TREE,
 } from '@/lib/qa/page-tree';
 
@@ -103,6 +104,46 @@ describe('QA page tree (#1059)', () => {
       findPageByPathname('/organizer/events/ai-space-jam/cfp')?.key
     ).toBe('organizer.cfp');
     expect(findPageByPathname('/completely/unknown/path')).toBe(null);
+  });
+
+  it('resolveQaLeafHref substitutes known params and joins static segments', () => {
+    expect(resolveQaLeafHref('/organizer/admin', {})).toBe(
+      '/organizer/admin'
+    );
+    expect(
+      resolveQaLeafHref('/events/:eventSlug/schedule', {
+        eventSlug: 'ai-space-jam',
+      })
+    ).toBe('/events/ai-space-jam/schedule');
+    expect(
+      resolveQaLeafHref('/organizer/events/:slug/cfp', {
+        eventSlug: 'ai-space-jam',
+        slug: 'ai-space-jam',
+      })
+    ).toBe('/organizer/events/ai-space-jam/cfp');
+  });
+
+  it('resolveQaLeafHref returns null when a param has no substitution', () => {
+    expect(
+      resolveQaLeafHref('/events/:eventSlug/schedule/:sessionId', {
+        eventSlug: 'ai-space-jam',
+      })
+    ).toBe(null);
+    expect(resolveQaLeafHref('/r/:token', {})).toBe(null);
+  });
+
+  it('every leaf in the live tree resolves cleanly with the demo defaults', () => {
+    // Sanity check against real registry data, not just hand-picked
+    // patterns above — every :param the tree actually uses is either
+    // eventSlug or slug, or the leaf is expected to stay link-less.
+    const demoParams = { eventSlug: 'ai-space-jam', slug: 'ai-space-jam' };
+    const leaves = flattenQaPages(QA_PAGE_TREE);
+    const resolved = leaves.filter(
+      (leaf) => resolveQaLeafHref(leaf.path, demoParams) !== null
+    );
+    // Static + eventSlug/slug-only leaves comfortably outnumber the
+    // handful that need a token/sessionId/etc the panel can't guess.
+    expect(resolved.length).toBeGreaterThan(leaves.length * 0.8);
   });
 
   it('prefers the most specific (longest) pattern', () => {

@@ -49,6 +49,7 @@ import {
   QA_PAGE_TREE,
   findPageByPathname,
   flattenQaPages,
+  resolveQaLeafHref,
   type QaPageGroup,
   type QaPageLeaf,
   type QaPageStatus,
@@ -135,6 +136,20 @@ export type QaWalkthroughPanelProps = {
   ) => Promise<Record<string, QaPageFeedbackEntry[]>>;
   /** QA-mode cookie name. Defaults to 'cos-qa-mode'. */
   cookieName?: string;
+  /**
+   * Route-param substitutions for turning a leaf's `:param` path pattern
+   * into a real clickable link (e.g. `:eventSlug` -> an event slug that
+   * actually exists). A leaf whose path has a param with no entry here
+   * renders without a link rather than guessing. Defaults to
+   * ConferenceOS's demo event, since that's the only fixture every leaf
+   * can safely resolve against.
+   */
+  linkParams?: Record<string, string>;
+};
+
+const DEFAULT_LINK_PARAMS: Record<string, string> = {
+  eventSlug: 'ai-space-jam',
+  slug: 'ai-space-jam',
 };
 
 export function QaWalkthroughPanel(props: QaWalkthroughPanelProps = {}) {
@@ -169,6 +184,7 @@ function QaWalkthroughPanelInner({
   onSubmitFeedback = DEFAULT_ON_SUBMIT_FEEDBACK,
   onFetchFeedback = DEFAULT_ON_FETCH_FEEDBACK,
   cookieName = QA_MODE_COOKIE,
+  linkParams = DEFAULT_LINK_PARAMS,
   auth,
 }: QaWalkthroughPanelProps & { auth: AuthPrefill }) {
   const pathname = usePathname() ?? '';
@@ -756,6 +772,7 @@ function QaWalkthroughPanelInner({
                             : status === 'pass'
                               ? 'Done'
                               : 'Untested';
+                        const href = resolveQaLeafHref(leaf.path, linkParams);
                         return (
                           <div key={leaf.key} className="px-1">
                             <div
@@ -796,6 +813,17 @@ function QaWalkthroughPanelInner({
                                   </span>
                                 ) : null}
                               </button>
+                              {href ? (
+                                <a
+                                  href={href}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={`Open ${href}`}
+                                  className="inline-flex min-h-7 items-center rounded border border-gray-700 px-1.5 text-[10px] font-medium text-gray-300 hover:bg-gray-800"
+                                >
+                                  Open ↗
+                                </a>
+                              ) : null}
                               {!leaf.flagScenarios?.length &&
                               status !== 'fail' ? (
                                 <button

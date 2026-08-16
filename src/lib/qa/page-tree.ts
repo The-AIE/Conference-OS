@@ -607,6 +607,28 @@ function matchesRequiredSearchParams(
 }
 
 /**
+ * Resolve a leaf's `:param` path pattern into a real, navigable URL using
+ * the given substitutions (e.g. `:eventSlug` -> an event slug that
+ * actually exists). Returns null when any segment's param has no
+ * substitution — there's no safe guess to make for a token/id the caller
+ * doesn't know, so that leaf is left unresolved rather than linking
+ * somewhere wrong.
+ */
+export function resolveQaLeafHref(
+  path: string,
+  params: Record<string, string>
+): string | null {
+  const segments = path.split('/').map((segment) => {
+    if (!segment.startsWith(':')) return segment;
+    const value = params[segment.slice(1)];
+    return value ?? null;
+  });
+  return segments.some((segment) => segment === null)
+    ? null
+    : segments.join('/');
+}
+
+/**
  * Match a pathname or path-with-query/fragment to the most specific leaf.
  * Query and fragment requirements are compared separately, so `?tab=` and
  * section-anchor entries cannot shadow their base route. Returns null when
