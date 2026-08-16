@@ -618,14 +618,31 @@ export function resolveQaLeafHref(
   path: string,
   params: Record<string, string>
 ): string | null {
-  const segments = path.split('/').map((segment) => {
+  const hashIndex = path.indexOf('#');
+  const hash = hashIndex === -1 ? '' : path.slice(hashIndex);
+  const beforeHash = hashIndex === -1 ? path : path.slice(0, hashIndex);
+
+  const queryIndex = beforeHash.indexOf('?');
+  const query = queryIndex === -1 ? '' : beforeHash.slice(queryIndex);
+  const pathname = queryIndex === -1 ? beforeHash : beforeHash.slice(0, queryIndex);
+
+  const segments = pathname.split('/').map((segment) => {
     if (!segment.startsWith(':')) return segment;
     const value = params[segment.slice(1)];
     return value ?? null;
   });
-  return segments.some((segment) => segment === null)
-    ? null
-    : segments.join('/');
+  if (segments.some((segment) => segment === null)) return null;
+
+  // The query string can itself carry a `:param` value (e.g. `?taskId=:taskId`).
+  // The fragment never does — anchor ids here are always static headings.
+  let resolvedQuery = query;
+  for (const match of query.match(/:[A-Za-z0-9_]+/g) ?? []) {
+    const value = params[match.slice(1)];
+    if (value === undefined) return null;
+    resolvedQuery = resolvedQuery.replace(match, value);
+  }
+
+  return segments.join('/') + resolvedQuery + hash;
 }
 
 /**

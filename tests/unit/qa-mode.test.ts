@@ -132,6 +132,38 @@ describe('QA page tree (#1059)', () => {
     expect(resolveQaLeafHref('/r/:token', {})).toBe(null);
   });
 
+  it('resolveQaLeafHref resolves the path before a static fragment', () => {
+    expect(
+      resolveQaLeafHref('/events/:eventSlug#event-hero-heading', {
+        eventSlug: 'ai-space-jam',
+      })
+    ).toBe('/events/ai-space-jam#event-hero-heading');
+  });
+
+  it('resolveQaLeafHref passes through a static query string', () => {
+    expect(
+      resolveQaLeafHref('/organizer/events/:slug/settings?tab=branding', {
+        slug: 'ai-space-jam',
+      })
+    ).toBe('/organizer/events/ai-space-jam/settings?tab=branding');
+  });
+
+  it('resolveQaLeafHref substitutes a :param inside the query string too', () => {
+    expect(
+      resolveQaLeafHref(
+        '/organizer/events/:slug/projects/:projectId?taskId=:taskId',
+        { slug: 'ai-space-jam', projectId: 'proj-1', taskId: 'task-1' }
+      )
+    ).toBe('/organizer/events/ai-space-jam/projects/proj-1?taskId=task-1');
+    // Same pattern, but projectId isn't known -> stays unresolved.
+    expect(
+      resolveQaLeafHref(
+        '/organizer/events/:slug/projects/:projectId?taskId=:taskId',
+        { slug: 'ai-space-jam' }
+      )
+    ).toBe(null);
+  });
+
   it('every leaf in the live tree resolves cleanly with the demo defaults', () => {
     // Sanity check against real registry data, not just hand-picked
     // patterns above — every :param the tree actually uses is either
