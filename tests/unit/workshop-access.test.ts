@@ -26,6 +26,10 @@ describe('registrationGrantsWorkshopAccess', () => {
     expect(registrationGrantsWorkshopAccess('user_abc', 'CANCELLED')).toBe(false);
   });
 
+  it('returns false for a disputed (frozen) registration', () => {
+    expect(registrationGrantsWorkshopAccess('user_abc', 'DISPUTED')).toBe(false);
+  });
+
   it('returns false when the viewer is logged out', () => {
     expect(registrationGrantsWorkshopAccess(null, 'CONFIRMED')).toBe(false);
     expect(registrationGrantsWorkshopAccess(undefined, 'CONFIRMED')).toBe(false);

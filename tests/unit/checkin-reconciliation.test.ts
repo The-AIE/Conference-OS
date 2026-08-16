@@ -106,6 +106,21 @@ describe('check-in reconciliation', () => {
     expect(mocks.recordActivity).not.toHaveBeenCalled();
   });
 
+  it('blocks a disputed registration as a visible freeze conflict', async () => {
+    mocks.findFirst.mockResolvedValue(
+      registration({ status: RegistrationStatus.DISPUTED })
+    );
+
+    const result = await reconcileCheckInScan('event-1', scan(), now);
+
+    expect(result).toMatchObject({
+      status: 'conflict',
+      code: 'REGISTRATION_DISPUTED',
+      attendee: { firstName: 'Ada', lastName: 'Lovelace' },
+    });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
   it('blocks a cancelled or refunded registration as a visible conflict', async () => {
     mocks.findFirst.mockResolvedValue(
       registration({ status: RegistrationStatus.CANCELLED })

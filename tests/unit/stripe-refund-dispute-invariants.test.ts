@@ -1,0 +1,878 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * #1293 oracle — webhook replay / out-of-order suite.
+ *
+ * Each test attempts to VIOLATE one named invariant (I1–I7). A green
+ * suite is proof the handlers refused the violation. This file is the
+ * acceptance oracle; implement handlers against it, not the other way.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+import { RegistrationStatus } from '@prisma/client';
+import { createMemoryIdempotencyStore } from '@/lib/idempotency';
+import { transferUnavailableReason } from '@/lib/ticket-transfer';
+import { registrationGrantsWorkshopAccess } from '@/lib/workshop-access';
+import {
+  createMemoryPaymentStateStore,
+  createPrismaPaymentStateStore,
+  handlePaymentLifecycleEvent,
+  isKnownStripeWebhookEventType,
+  isPaymentLifecycleEventType,
+  type CanonicalCharge,
+  type CanonicalDispute,
+  type CanonicalRefund,
+  type LiveRegistration,
+  type StripeCanonicalReader,
+  type StripeEventLike,
+} from '@/lib/registration-payment-state';
+import { prisma } from '@/lib/db';
+
+const routeMocks = vi.hoisted(() => ({
+  constructEvent: vi.fn(),
+  logWarn: vi.fn(),
+  logError: vi.fn(),
+  logInfo: vi.fn(),
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    registration: {},
+    auditLog: {},
+    $transaction: vi.fn(),
+  },
+}));
+
+vi.mock('@/lib/stripe', () => ({
+  stripe: {
+    webhooks: { constructEvent: routeMocks.constructEvent },
+    charges: { retrieve: vi.fn() },
+    refunds: { retrieve: vi.fn() },
+    disputes: { retrieve: vi.fn() },
+  },
+  getStripe: vi.fn(),
+}));
+
+vi.mock('@/lib/logger', () => ({
+  createLogger: (scope: string) => ({
+    scope,
+    debug: vi.fn(),
+    info: routeMocks.logInfo,
+    warn: routeMocks.logWarn,
+    error: routeMocks.logError,
+    appError: vi.fn(),
+  }),
+}));
+
+vi.mock('@/lib/integrations/slack-notifications', () => ({
+  notifySlackRegistrationConfirmed: vi.fn(),
+  retryFailedSlackRegistrationConfirmation: vi.fn(),
+}));
+vi.mock('@/lib/integrations/discord-notifications', () => ({
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+  notifyDiscordCfpSubmission: vi.fn(),
+  notifyDiscordAnnouncement: vi.fn(),
+  retryFailedDiscordRegistrationConfirmation: vi.fn(),
+}));
+
+import { POST } from '@/app/api/webhooks/stripe/route';
+
+const originalWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  process.env.STRIPE_WEBHOOK_SECRET = 'whsec_invariants';
+});
+
+afterEach(() => {
+  process.env.STRIPE_WEBHOOK_SECRET = originalWebhookSecret;
+});
+
+function soloReg(
+  overrides: Partial<LiveRegistration> = {}
+): LiveRegistration {
+  return {
+    id: 'reg_solo',
+    eventId: 'evt_1',
+    status: 'CONFIRMED',
+    stripePaymentId: 'pi_solo',
+    paidAmountCents: 12000,
+    ...overrides,
+  };
+}
+
+function groupRegs(): LiveRegistration[] {
+  return [
+    {
+      id: 'reg_a',
+      eventId: 'evt_1',
+      status: 'CONFIRMED',
+      stripePaymentId: 'pi_group',
+      paidAmountCents: 8000,
+    },
+    {
+      id: 'reg_b',
+      eventId: 'evt_1',
+      status: 'CONFIRMED',
+      stripePaymentId: 'pi_group',
+      paidAmountCents: 12000,
+    },
+  ];
+}
+
+function chargeFixture(
+  overrides: Partial<CanonicalCharge> = {}
+): CanonicalCharge {
+  return {
+    id: 'ch_1',
+    amount: 12000,
+    amount_refunded: 0,
+    refunded: false,
+    payment_intent: 'pi_solo',
+    ...overrides,
+  };
+}
+
+function refundFixture(
+  overrides: Partial<CanonicalRefund> = {}
+): CanonicalRefund {
+  return {
+    id: 're_1',
+    amount: 12000,
+    status: 'succeeded',
+    payment_intent: 'pi_solo',
+    charge: 'ch_1',
+    metadata: {},
+    ...overrides,
+  };
+}
+
+function disputeFixture(
+  overrides: Partial<CanonicalDispute> = {}
+): CanonicalDispute {
+  return {
+    id: 'dp_1',
+    amount: 12000,
+    status: 'needs_response',
+    charge: 'ch_1',
+    payment_intent: 'pi_solo',
+    ...overrides,
+  };
+}
+
+function eventFixture(
+  type: string,
+  object: { id: string } & Record<string, unknown>,
+  eventId = `evt_${type}_${object.id}`
+): StripeEventLike {
+  return {
+    id: eventId,
+    type,
+    data: { object },
+  };
+}
+
+function reader(objects: {
+  charges?: Record<string, CanonicalCharge>;
+  refunds?: Record<string, CanonicalRefund>;
+  disputes?: Record<string, CanonicalDispute>;
+}): StripeCanonicalReader {
+  return {
+    async retrieveCharge(id) {
+      const found = objects.charges?.[id];
+      if (!found) throw new Error(`missing charge ${id}`);
+      return found;
+    },
+    async retrieveRefund(id) {
+      const found = objects.refunds?.[id];
+      if (!found) throw new Error(`missing refund ${id}`);
+      return found;
+    },
+    async retrieveDispute(id) {
+      const found = objects.disputes?.[id];
+      if (!found) throw new Error(`missing dispute ${id}`);
+      return found;
+    },
+  };
+}
+
+async function apply(
+  event: StripeEventLike,
+  regs: LiveRegistration[],
+  stripe: StripeCanonicalReader,
+  idempotency = createMemoryIdempotencyStore()
+) {
+  const store = createMemoryPaymentStateStore(regs);
+  const result = await handlePaymentLifecycleEvent({
+    event,
+    store,
+    stripe,
+    idempotencyStore: idempotency,
+  });
+  return { store, result, idempotency };
+}
+
+describe('oracle classification', () => {
+  it('treats refund and dispute types as lifecycle events', () => {
+    expect(isPaymentLifecycleEventType('charge.refunded')).toBe(true);
+    expect(isPaymentLifecycleEventType('refund.updated')).toBe(true);
+    expect(isPaymentLifecycleEventType('charge.dispute.created')).toBe(true);
+    expect(isPaymentLifecycleEventType('charge.dispute.closed')).toBe(true);
+    expect(isPaymentLifecycleEventType('checkout.session.completed')).toBe(
+      false
+    );
+  });
+});
+
+describe('I1 — no valid ticket without held money', () => {
+  it('violates I1 if a full charge.refunded leaves the registration CONFIRMED', async () => {
+    const full = chargeFixture({
+      amount_refunded: 12000,
+      refunded: true,
+      refunds: { data: [refundFixture()] },
+    });
+    const { store } = await apply(
+      eventFixture('charge.refunded', { id: 'ch_1', refunded: false }),
+      [soloReg()],
+      reader({ charges: { ch_1: full } })
+    );
+
+    expect(store.registrations[0].status).not.toBe('CONFIRMED');
+    expect(store.registrations[0].status).toBe('CANCELLED');
+  });
+
+  it('violates I1 if CHECKED_IN stays live after a full refund', async () => {
+    const full = chargeFixture({
+      amount_refunded: 12000,
+      refunded: true,
+      refunds: { data: [refundFixture()] },
+    });
+    const { store } = await apply(
+      eventFixture('charge.refunded', { id: 'ch_1' }),
+      [soloReg({ status: 'CHECKED_IN' })],
+      reader({ charges: { ch_1: full } })
+    );
+    expect(store.registrations[0].status).toBe('CANCELLED');
+  });
+
+  it('violates I1 if a fully refunded group PaymentIntent leaves any seat CONFIRMED', async () => {
+    const full = chargeFixture({
+      id: 'ch_g',
+      amount: 20000,
+      amount_refunded: 20000,
+      refunded: true,
+      payment_intent: 'pi_group',
+      refunds: {
+        data: [
+          refundFixture({
+            id: 're_g',
+            amount: 20000,
+            payment_intent: 'pi_group',
+            charge: 'ch_g',
+          }),
+        ],
+      },
+    });
+    const { store } = await apply(
+      eventFixture('charge.refunded', { id: 'ch_g' }),
+      groupRegs(),
+      reader({ charges: { ch_g: full } })
+    );
+    expect(store.registrations.every((row) => row.status === 'CANCELLED')).toBe(
+      true
+    );
+  });
+});
+
+describe('I2 — partial refunds never silently degrade', () => {
+  it('violates I2 if a partial refund cancels a still-funded solo registration', async () => {
+    const partialCharge = chargeFixture({
+      amount_refunded: 4000,
+      refunded: false,
+      refunds: { data: [refundFixture({ id: 're_part', amount: 4000 })] },
+    });
+    const { store } = await apply(
+      eventFixture('charge.refunded', { id: 'ch_1' }),
+      [soloReg()],
+      reader({
+        charges: { ch_1: partialCharge },
+      })
+    );
+    expect(store.registrations[0].status).toBe('CONFIRMED');
+    expect(
+      store.audits.some(
+        (entry) =>
+          entry.action === 'registration.partial_refund' &&
+          entry.diff.amountCents === 4000
+      )
+    ).toBe(true);
+  });
+
+  it('violates I2 if refund.updated that completes the refund leaves CONFIRMED', async () => {
+    const completing = refundFixture({ id: 're_rest', amount: 12000 });
+    const fullCharge = chargeFixture({
+      amount_refunded: 12000,
+      refunded: true,
+    });
+    const { store } = await apply(
+      eventFixture('refund.updated', { id: 're_rest' }),
+      [soloReg()],
+      reader({
+        refunds: { re_rest: completing },
+        charges: { ch_1: fullCharge },
+      })
+    );
+    expect(store.registrations[0].status).toBe('CANCELLED');
+  });
+
+  it('violates I2 if an ambiguous group partial cancels a seat', async () => {
+    const ambiguous = refundFixture({
+      id: 're_amb',
+      amount: 5000,
+      payment_intent: 'pi_group',
+      charge: 'ch_g',
+      metadata: {},
+    });
+    const charge = chargeFixture({
+      id: 'ch_g',
+      amount: 20000,
+      amount_refunded: 5000,
+      refunded: false,
+      payment_intent: 'pi_group',
+    });
+    const { store } = await apply(
+      eventFixture('refund.updated', { id: 're_amb' }),
+      groupRegs(),
+      reader({
+        refunds: { re_amb: ambiguous },
+        charges: { ch_g: charge },
+      })
+    );
+    expect(store.registrations.map((row) => row.status)).toEqual([
+      'CONFIRMED',
+      'CONFIRMED',
+    ]);
+    expect(
+      store.audits.some(
+        (entry) =>
+          entry.action === 'registration.refund_unmapped' &&
+          entry.diff.reconciliationRequired === true
+      )
+    ).toBe(true);
+  });
+
+  it('maps a group refund to the seat stamped in refund metadata', async () => {
+    const stamped = refundFixture({
+      id: 're_meta',
+      amount: 5000,
+      payment_intent: 'pi_group',
+      charge: 'ch_g',
+      metadata: { registrationId: 'reg_a' },
+    });
+    const charge = chargeFixture({
+      id: 'ch_g',
+      amount: 20000,
+      amount_refunded: 5000,
+      refunded: false,
+      payment_intent: 'pi_group',
+    });
+    const { store } = await apply(
+      eventFixture('refund.updated', { id: 're_meta' }),
+      groupRegs(),
+      reader({
+        refunds: { re_meta: stamped },
+        charges: { ch_g: charge },
+      })
+    );
+    expect(store.registrations.find((row) => row.id === 'reg_a')?.status).toBe(
+      'CONFIRMED'
+    );
+    expect(store.registrations.find((row) => row.id === 'reg_b')?.status).toBe(
+      'CONFIRMED'
+    );
+    expect(
+      store.audits.some(
+        (entry) =>
+          entry.entityId === 'reg_a' &&
+          entry.action === 'registration.partial_refund' &&
+          entry.diff.amountCents === 5000
+      )
+    ).toBe(true);
+  });
+
+  it('cancels only the uniquely matched group seat on a partial refund', async () => {
+    const matched = refundFixture({
+      id: 're_b',
+      amount: 12000,
+      payment_intent: 'pi_group',
+      charge: 'ch_g',
+    });
+    const charge = chargeFixture({
+      id: 'ch_g',
+      amount: 20000,
+      amount_refunded: 12000,
+      refunded: false,
+      payment_intent: 'pi_group',
+    });
+    const { store } = await apply(
+      eventFixture('refund.updated', { id: 're_b' }),
+      groupRegs(),
+      reader({
+        refunds: { re_b: matched },
+        charges: { ch_g: charge },
+      })
+    );
+    expect(store.registrations.find((row) => row.id === 'reg_a')?.status).toBe(
+      'CONFIRMED'
+    );
+    expect(store.registrations.find((row) => row.id === 'reg_b')?.status).toBe(
+      'CANCELLED'
+    );
+  });
+});
+
+describe('I3 — dispute freezes, never deletes', () => {
+  it('violates I3 if charge.dispute.created cancels instead of freezing', async () => {
+    const { store } = await apply(
+      eventFixture('charge.dispute.created', { id: 'dp_1' }),
+      [soloReg()],
+      reader({
+        disputes: { dp_1: disputeFixture() },
+        charges: { ch_1: chargeFixture() },
+      })
+    );
+    expect(store.registrations[0].status).not.toBe('CANCELLED');
+    expect(store.registrations[0].status).toBe('DISPUTED');
+  });
+
+  it('violates I3 if a disputed ticket can still check in or transfer', async () => {
+    const { store } = await apply(
+      eventFixture('charge.dispute.created', { id: 'dp_1' }),
+      [soloReg()],
+      reader({
+        disputes: { dp_1: disputeFixture() },
+        charges: { ch_1: chargeFixture() },
+      })
+    );
+    const status = store.registrations[0].status;
+    expect(status).toBe('DISPUTED');
+    expect(status === RegistrationStatus.CONFIRMED).toBe(false);
+    expect(
+      transferUnavailableReason({
+        transfersEnabled: true,
+        cutoffAt: new Date('2099-01-01T00:00:00.000Z'),
+        status,
+        checkInAt: null,
+      })
+    ).toBe('Only confirmed tickets can be transferred');
+    expect(registrationGrantsWorkshopAccess('user_1', status)).toBe(false);
+  });
+
+  it('closure won restores CONFIRMED when the charge is still held', async () => {
+    const idempotency = createMemoryIdempotencyStore();
+    const stripe = reader({
+      disputes: {
+        dp_1: disputeFixture({ status: 'needs_response' }),
+      },
+      charges: { ch_1: chargeFixture() },
+    });
+    const first = await apply(
+      eventFixture('charge.dispute.created', { id: 'dp_1' }, 'evt_open'),
+      [soloReg()],
+      stripe,
+      idempotency
+    );
+    expect(first.store.registrations[0].status).toBe('DISPUTED');
+
+    const closed = await handlePaymentLifecycleEvent({
+      event: eventFixture(
+        'charge.dispute.closed',
+        { id: 'dp_1' },
+        'evt_closed'
+      ),
+      store: first.store,
+      stripe: reader({
+        disputes: { dp_1: disputeFixture({ status: 'won' }) },
+        charges: { ch_1: chargeFixture() },
+      }),
+      idempotencyStore: idempotency,
+    });
+    expect(closed.transitions.some((item) => item.to === 'CONFIRMED')).toBe(
+      true
+    );
+    expect(first.store.registrations[0].status).toBe('CONFIRMED');
+  });
+
+  it('closure lost finalizes CANCELLED and does not leave a live ticket', async () => {
+    const idempotency = createMemoryIdempotencyStore();
+    const opened = await apply(
+      eventFixture('charge.dispute.created', { id: 'dp_1' }, 'evt_open'),
+      [soloReg()],
+      reader({
+        disputes: { dp_1: disputeFixture() },
+        charges: { ch_1: chargeFixture() },
+      }),
+      idempotency
+    );
+    await handlePaymentLifecycleEvent({
+      event: eventFixture(
+        'charge.dispute.closed',
+        { id: 'dp_1' },
+        'evt_lost'
+      ),
+      store: opened.store,
+      stripe: reader({
+        disputes: { dp_1: disputeFixture({ status: 'lost' }) },
+        charges: {
+          ch_1: chargeFixture({
+            amount_refunded: 12000,
+            refunded: true,
+          }),
+        },
+      }),
+      idempotencyStore: idempotency,
+    });
+    expect(opened.store.registrations[0].status).toBe('CANCELLED');
+  });
+});
+
+describe('I4 — idempotent replay', () => {
+  it('violates I4 if replaying charge.refunded double-applies or duplicates the audit', async () => {
+    const full = chargeFixture({
+      amount_refunded: 12000,
+      refunded: true,
+      refunds: { data: [refundFixture()] },
+    });
+    const store = createMemoryPaymentStateStore([soloReg()]);
+    const idempotency = createMemoryIdempotencyStore();
+    const event = eventFixture('charge.refunded', { id: 'ch_1' }, 'evt_replay');
+    const stripe = reader({ charges: { ch_1: full } });
+
+    await handlePaymentLifecycleEvent({
+      event,
+      store,
+      stripe,
+      idempotencyStore: idempotency,
+    });
+    await handlePaymentLifecycleEvent({
+      event,
+      store,
+      stripe,
+      idempotencyStore: idempotency,
+    });
+    await handlePaymentLifecycleEvent({
+      event,
+      store,
+      stripe,
+      idempotencyStore: idempotency,
+    });
+
+    expect(store.registrations[0].status).toBe('CANCELLED');
+    expect(
+      store.audits.filter((entry) => entry.diff.stripeEventId === 'evt_replay')
+    ).toHaveLength(1);
+  });
+
+  it('violates I4 if replaying dispute.created writes two freeze audits', async () => {
+    const store = createMemoryPaymentStateStore([soloReg()]);
+    const idempotency = createMemoryIdempotencyStore();
+    const event = eventFixture(
+      'charge.dispute.created',
+      { id: 'dp_1' },
+      'evt_dp_replay'
+    );
+    const stripe = reader({
+      disputes: { dp_1: disputeFixture() },
+      charges: { ch_1: chargeFixture() },
+    });
+    await handlePaymentLifecycleEvent({
+      event,
+      store,
+      stripe,
+      idempotencyStore: idempotency,
+    });
+    await handlePaymentLifecycleEvent({
+      event,
+      store,
+      stripe,
+      idempotencyStore: idempotency,
+    });
+    expect(store.registrations[0].status).toBe('DISPUTED');
+    expect(
+      store.audits.filter((entry) => entry.action === 'registration.dispute_opened')
+    ).toHaveLength(1);
+  });
+});
+
+describe('I5 — out-of-order safety', () => {
+  it('violates I5 if a stale charge.refunded payload is trusted over the current Charge', async () => {
+    const current = chargeFixture({
+      amount_refunded: 12000,
+      refunded: true,
+      refunds: { data: [refundFixture()] },
+    });
+    const { store } = await apply(
+      eventFixture('charge.refunded', {
+        id: 'ch_1',
+        refunded: false,
+        amount_refunded: 0,
+      }),
+      [soloReg()],
+      reader({ charges: { ch_1: current } })
+    );
+    expect(store.registrations[0].status).toBe('CANCELLED');
+  });
+
+  it('violates I5 if refund.updated arriving before charge.refunded corrupts state', async () => {
+    const store = createMemoryPaymentStateStore([soloReg()]);
+    const idempotency = createMemoryIdempotencyStore();
+    const fullRefund = refundFixture({ id: 're_1', amount: 12000 });
+    const fullCharge = chargeFixture({
+      amount_refunded: 12000,
+      refunded: true,
+    });
+
+    await handlePaymentLifecycleEvent({
+      event: eventFixture('refund.updated', { id: 're_1' }, 'evt_ru_first'),
+      store,
+      stripe: reader({
+        refunds: { re_1: fullRefund },
+        charges: { ch_1: fullCharge },
+      }),
+      idempotencyStore: idempotency,
+    });
+    expect(store.registrations[0].status).toBe('CANCELLED');
+
+    await handlePaymentLifecycleEvent({
+      event: eventFixture('charge.refunded', { id: 'ch_1' }, 'evt_cr_second'),
+      store,
+      stripe: reader({
+        charges: {
+          ch_1: {
+            ...fullCharge,
+            refunds: { data: [fullRefund] },
+          },
+        },
+      }),
+      idempotencyStore: idempotency,
+    });
+    expect(store.registrations[0].status).toBe('CANCELLED');
+    expect(
+      store.audits.filter((entry) => entry.diff.status === 'CANCELLED')
+    ).toHaveLength(1);
+  });
+
+  it('violates I5 if a dispute-before-refund sequence cancels instead of freezing', async () => {
+    const store = createMemoryPaymentStateStore([soloReg()]);
+    const idempotency = createMemoryIdempotencyStore();
+
+    await handlePaymentLifecycleEvent({
+      event: eventFixture('charge.dispute.created', { id: 'dp_1' }, 'evt_dp'),
+      store,
+      stripe: reader({
+        disputes: { dp_1: disputeFixture() },
+        charges: { ch_1: chargeFixture() },
+      }),
+      idempotencyStore: idempotency,
+    });
+    expect(store.registrations[0].status).toBe('DISPUTED');
+
+    await handlePaymentLifecycleEvent({
+      event: eventFixture('charge.refunded', { id: 'ch_1' }, 'evt_rf'),
+      store,
+      stripe: reader({
+        charges: {
+          ch_1: chargeFixture({
+            amount_refunded: 12000,
+            refunded: true,
+            refunds: { data: [refundFixture()] },
+          }),
+        },
+      }),
+      idempotencyStore: idempotency,
+    });
+    expect(store.registrations[0].status).toBe('DISPUTED');
+    expect(store.registrations[0].status).not.toBe('CANCELLED');
+  });
+
+  it('does not cancel when the current Refund status is failed', async () => {
+    const { store } = await apply(
+      eventFixture('refund.updated', { id: 're_fail' }),
+      [soloReg()],
+      reader({
+        refunds: {
+          re_fail: refundFixture({
+            id: 're_fail',
+            status: 'failed',
+          }),
+        },
+        charges: { ch_1: chargeFixture() },
+      })
+    );
+    expect(store.registrations[0].status).toBe('CONFIRMED');
+  });
+});
+
+describe('I6 — unknown events are ignored loudly', () => {
+  it('does not classify invoice.paid as a known or lifecycle type', () => {
+    expect(isKnownStripeWebhookEventType('invoice.paid')).toBe(false);
+    expect(isPaymentLifecycleEventType('invoice.paid')).toBe(false);
+    expect(isKnownStripeWebhookEventType('charge.refunded')).toBe(true);
+  });
+
+  it('violates I6 if an unknown event type returns 500 or is silently dropped without a log', async () => {
+    routeMocks.constructEvent.mockReturnValue({
+      id: 'evt_unknown',
+      type: 'invoice.paid',
+      data: { object: { id: 'in_1' } },
+    });
+    const response = await POST(
+      new NextRequest('http://localhost:3000/api/webhooks/stripe', {
+        method: 'POST',
+        body: '{}',
+        headers: { 'stripe-signature': 'test-signature' },
+      })
+    );
+    expect(response.status).toBe(200);
+    expect(routeMocks.logWarn).toHaveBeenCalledWith(
+      'Ignoring unhandled Stripe event type',
+      expect.objectContaining({
+        eventType: 'invoice.paid',
+        eventId: 'evt_unknown',
+      })
+    );
+  });
+});
+
+describe('I7 — audit trail carries the Stripe event id', () => {
+  it('violates I7 if a refund transition is written without the event id', async () => {
+    const full = chargeFixture({
+      amount_refunded: 12000,
+      refunded: true,
+      refunds: { data: [refundFixture()] },
+    });
+    const { store, result } = await apply(
+      eventFixture('charge.refunded', { id: 'ch_1' }, 'evt_i7_refund'),
+      [soloReg()],
+      reader({ charges: { ch_1: full } })
+    );
+    expect(result.transitions).toHaveLength(1);
+    expect(store.audits).toHaveLength(1);
+    expect(store.audits[0].diff.stripeEventId).toBe('evt_i7_refund');
+  });
+
+  it('violates I7 if a dispute freeze is written without the event id', async () => {
+    const { store } = await apply(
+      eventFixture('charge.dispute.created', { id: 'dp_1' }, 'evt_i7_dp'),
+      [soloReg()],
+      reader({
+        disputes: { dp_1: disputeFixture() },
+        charges: { ch_1: chargeFixture() },
+      })
+    );
+    expect(store.audits[0].diff.stripeEventId).toBe('evt_i7_dp');
+    expect(store.audits[0].action).toBe('registration.dispute_opened');
+  });
+
+  it('rolls back the registration write when the audit write fails inside the transition transaction', async () => {
+    const committed = {
+      status: 'CONFIRMED' as RegistrationStatus,
+      audits: [] as Array<{
+        action: string;
+        entityId: string;
+        diff: Record<string, unknown>;
+      }>,
+    };
+    let stagedStatus: RegistrationStatus | null = null;
+
+    function lazyPrismaOp<T>(run: () => T): Promise<T> {
+      return {
+        then(
+          onFulfilled?: ((value: T) => unknown) | null,
+          onRejected?: ((reason: unknown) => unknown) | null
+        ) {
+          return Promise.resolve()
+            .then(run)
+            .then(onFulfilled ?? undefined, onRejected ?? undefined);
+        },
+      } as Promise<T>;
+    }
+
+    const db = prisma as unknown as {
+      registration: {
+        findMany: ReturnType<typeof vi.fn>;
+        update: ReturnType<typeof vi.fn>;
+      };
+      auditLog: {
+        create: ReturnType<typeof vi.fn>;
+        findMany: ReturnType<typeof vi.fn>;
+      };
+      $transaction: ReturnType<typeof vi.fn>;
+    };
+
+    db.registration.findMany = vi.fn(async () => [
+      {
+        id: 'reg_solo',
+        eventId: 'evt_1',
+        status: committed.status,
+        stripePaymentId: 'pi_solo',
+        paidAmountCents: 12000,
+      },
+    ]);
+    db.registration.update = vi.fn(
+      (args: { where: { id: string }; data: { status: RegistrationStatus } }) =>
+        lazyPrismaOp(() => {
+          stagedStatus = args.data.status;
+          return { id: args.where.id, status: args.data.status };
+        })
+    );
+    db.auditLog.create = vi.fn(() =>
+      lazyPrismaOp(() => {
+        throw new Error('audit write failed');
+      })
+    );
+    db.auditLog.findMany = vi.fn(async () => committed.audits);
+    db.$transaction = vi.fn(async (ops: Promise<unknown>[]) => {
+      if (!Array.isArray(ops)) {
+        throw new Error('expected array-form $transaction');
+      }
+      stagedStatus = null;
+      try {
+        const results = [];
+        for (const op of ops) {
+          results.push(await op);
+        }
+        if (stagedStatus) committed.status = stagedStatus;
+        return results;
+      } catch (error) {
+        stagedStatus = null;
+        throw error;
+      }
+    });
+
+    const full = chargeFixture({
+      amount_refunded: 12000,
+      refunded: true,
+      refunds: { data: [refundFixture()] },
+    });
+
+    await expect(
+      handlePaymentLifecycleEvent({
+        event: eventFixture('charge.refunded', { id: 'ch_1' }, 'evt_tx_rollback'),
+        store: createPrismaPaymentStateStore(),
+        stripe: reader({ charges: { ch_1: full } }),
+        idempotencyStore: createMemoryIdempotencyStore(),
+      })
+    ).rejects.toThrow('audit write failed');
+
+    expect(committed.status).toBe('CONFIRMED');
+    expect(committed.audits).toHaveLength(0);
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+    expect(db.$transaction.mock.calls[0][0]).toHaveLength(2);
+  });
+});

@@ -803,6 +803,10 @@ enum RegistrationStatus {
   CONFIRMED
   CANCELLED
   CHECKED_IN
+  /// Frozen while a Stripe dispute is open. Occupies inventory, cannot
+  /// check in / transfer / receive outbound ticket actions. Not a cancel —
+  /// disputes can be won (#1293 I3).
+  DISPUTED
 }
 
 enum RegistrationSource {

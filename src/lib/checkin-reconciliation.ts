@@ -112,6 +112,17 @@ function classifyRegistration(
   clientScanId: string,
   registration: RegistrationSnapshot
 ): CheckInScanResult | null {
+  if (registration.status === RegistrationStatus.DISPUTED) {
+    return {
+      clientScanId,
+      status: 'conflict',
+      code: 'REGISTRATION_DISPUTED',
+      message:
+        'Registration is frozen by a payment dispute. Do not admit until the dispute is resolved.',
+      attendee: attendeeData(registration),
+    };
+  }
+
   if (
     registration.status === RegistrationStatus.CANCELLED
   ) {

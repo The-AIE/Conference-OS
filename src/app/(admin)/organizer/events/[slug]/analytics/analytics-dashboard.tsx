@@ -389,12 +389,14 @@ export default function AnalyticsDashboard({
                 CONFIRMED: 'bg-blue-600',
                 CHECKED_IN: 'bg-green-600',
                 CANCELLED: 'bg-red-600',
+                DISPUTED: 'bg-orange-600',
               };
               const statusLabels: Record<string, string> = {
                 PENDING: 'Pending',
                 CONFIRMED: 'Confirmed',
                 CHECKED_IN: 'Checked In',
                 CANCELLED: 'Cancelled',
+                DISPUTED: 'Disputed',
               };
 
               return (

@@ -30,6 +30,11 @@ import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
 import { checkAllInPricingInvariant } from '@/lib/all-in-pricing';
 import { sendRegistrationConfirmationEmail } from '@/lib/registration-confirmation-email';
+import {
+  handlePaymentLifecycleEvent,
+  isKnownStripeWebhookEventType,
+  isPaymentLifecycleEventType,
+} from '@/lib/registration-payment-state';
 
 const log = createLogger('stripe-webhook');
 
@@ -306,6 +311,22 @@ export async function POST(request: NextRequest) {
       return errorResponse('ERR_PAY_003');
     }
 
+    if (isPaymentLifecycleEventType(event.type)) {
+      try {
+        await handlePaymentLifecycleEvent({ event });
+      } catch (error) {
+        log.error('Failed to apply Stripe payment lifecycle event', error, {
+          code: 'ERR_API_004',
+          eventType: event.type,
+          eventId: event.id,
+        });
+        return errorResponse('ERR_API_004', {
+          message: 'Failed to apply payment lifecycle event',
+        });
+      }
+      return NextResponse.json({ received: true });
+    }
+
     // Handle checkout.session.completed event
     if (event.type === 'checkout.session.completed') {
       const session = event.data.object as Stripe.Checkout.Session;
@@ -579,6 +600,13 @@ export async function POST(request: NextRequest) {
       log.warn('Payment failed for registration', {
         code: 'ERR_PAY_007',
         registrationId: paymentIntent.metadata.registrationId,
+      });
+    }
+
+    if (!isKnownStripeWebhookEventType(event.type)) {
+      log.warn('Ignoring unhandled Stripe event type', {
+        eventType: event.type,
+        eventId: event.id,
       });
     }
 

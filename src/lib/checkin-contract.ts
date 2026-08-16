@@ -39,6 +39,7 @@ export interface CheckInScanResult {
     | 'INVALID_SCAN'
     | 'REGISTRATION_NOT_FOUND'
     | 'REGISTRATION_CANCELLED'
+    | 'REGISTRATION_DISPUTED'
     | 'REGISTRATION_NOT_CONFIRMED';
   attendee?: CheckInAttendee;
 }

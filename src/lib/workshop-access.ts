@@ -20,8 +20,8 @@ export type WorkshopMaterialKind = (typeof WORKSHOP_MATERIAL_KINDS)[number];
  * Pure gate used by unit tests and the server helper.
  *
  * Ticket access requires a Clerk user id AND a registration for the event
- * whose status is not CANCELLED. PENDING / GROUP_RESERVED / CONFIRMED /
- * CHECKED_IN all count as holding a ticket for materials unlock.
+ * whose status is not CANCELLED or DISPUTED. PENDING / GROUP_RESERVED /
+ * CONFIRMED / CHECKED_IN all count as holding a ticket for materials unlock.
  */
 export function registrationGrantsWorkshopAccess(
   clerkUserId: string | null | undefined,
@@ -30,6 +30,7 @@ export function registrationGrantsWorkshopAccess(
   if (!clerkUserId) return false;
   if (!registrationStatus) return false;
   if (registrationStatus === 'CANCELLED') return false;
+  if (registrationStatus === 'DISPUTED') return false;
   return true;
 }
 

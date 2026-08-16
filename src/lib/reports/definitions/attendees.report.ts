@@ -36,6 +36,7 @@ const registration: ReportRegistration = {
           { value: "PENDING", label: "Pending" },
           { value: "CHECKED_IN", label: "Checked in" },
           { value: "CANCELLED", label: "Cancelled" },
+          { value: "DISPUTED", label: "Disputed" },
         ],
       },
       { key: "checkedIn", label: "Checked in?", options: YES_NO },

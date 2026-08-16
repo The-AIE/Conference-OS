@@ -482,7 +482,7 @@ export default function CheckInApp({ event }: CheckInAppProps) {
           <div className="border-b border-red-500/30 px-6 py-4">
             <h2 className="text-lg font-semibold">Scans needing staff review</h2>
             <p className="mt-1 text-sm text-gray-300">
-              Cancelled or refunded registrations stay blocked. Verify the ticket before retrying.
+              Cancelled, refunded, or disputed registrations stay blocked. Verify the ticket before retrying.
             </p>
           </div>
           <div className="divide-y divide-red-500/20">

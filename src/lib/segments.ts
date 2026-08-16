@@ -90,6 +90,7 @@ export const REGISTRATION_STATUSES = [
   'CONFIRMED',
   'CANCELLED',
   'CHECKED_IN',
+  'DISPUTED',
 ] as const satisfies readonly RegistrationStatus[];
 
 /**

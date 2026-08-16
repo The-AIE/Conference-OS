@@ -63,6 +63,7 @@ const REGISTRATION_STATUSES = new Set<RegistrationStatus>([
   'CONFIRMED',
   'CANCELLED',
   'CHECKED_IN',
+  'DISPUTED',
 ]);
 
 function first(value: string | string[] | undefined): string | undefined {

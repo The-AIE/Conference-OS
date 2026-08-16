@@ -78,6 +78,7 @@ export function RegistrationStatusBadge({
     CONFIRMED: 'bg-green-900 text-green-200',
     CANCELLED: 'bg-red-900 text-red-200',
     CHECKED_IN: 'bg-blue-900 text-blue-200',
+    DISPUTED: 'bg-orange-900 text-orange-200',
   };
 
   return (
