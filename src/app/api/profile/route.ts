@@ -100,9 +100,15 @@ export async function PUT(req: NextRequest) {
     });
 
     // Best-effort karma (#54): one-time profile_complete when the profile
-    // looks complete enough. Never blocks the save. Then evaluate badges.
+    // looks complete enough, and one-time profile_photo once an avatar is
+    // set. Never blocks the save. Then evaluate badges.
     if (isProfileCompleteEnough(profile)) {
       await tryAwardKarma(user.id, "profile_complete", {
+        metadata: { source: "profile_put" },
+      });
+    }
+    if (profile.avatarUrl?.trim()) {
+      await tryAwardKarma(user.id, "profile_photo", {
         metadata: { source: "profile_put" },
       });
     }

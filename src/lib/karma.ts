@@ -34,12 +34,15 @@ const log = createLogger("lib-karma");
  */
 export const ONE_TIME_ACTIVITY_KEYS = new Set<string>([
   'profile_complete',
+  'profile_photo',
   'meetup_member',
   'follow_x',
   'follow_linkedin',
   'newsletter_subscribe',
   'follow_linkedin_person',
   'newsletter_subscribe_alt',
+  'follow_facebook',
+  'follow_instagram',
 ]);
 
 export type AwardKarmaOptions = {
@@ -111,6 +114,17 @@ export const DEFAULT_KARMA_ACTIVITIES: ReadonlyArray<DefaultKarmaActivitySeed> =
       points: 50,
       description: 'Fill out your attendee profile (once).',
       eventDescription: 'Complete your attendee profile to unlock profile karma.',
+      isOneTime: true,
+      fulfillment: 'AUTOMATIC',
+      category: 'profile',
+      sortOrder: 0,
+    },
+    {
+      key: 'profile_photo',
+      label: 'Add a profile photo',
+      points: 15,
+      description: 'Upload a profile photo (once).',
+      eventDescription: 'Add a profile photo to help others recognize you.',
       isOneTime: true,
       fulfillment: 'AUTOMATIC',
       category: 'profile',
@@ -267,6 +281,35 @@ export const DEFAULT_KARMA_ACTIVITIES: ReadonlyArray<DefaultKarmaActivitySeed> =
       category: 'newsletter',
       incentiveCopy: 'Join the secondary list — earn karma when you subscribe.',
       sortOrder: 60,
+      isActive: false,
+    },
+    {
+      key: 'follow_facebook',
+      label: 'Follow on Facebook',
+      points: 15,
+      description: 'Follow the organizer on Facebook (once).',
+      eventDescription:
+        'Follow the organizer Page on Facebook. Points award when you open the follow link.',
+      isOneTime: true,
+      fulfillment: 'CLICK_OUT',
+      category: 'social_follow',
+      incentiveCopy: 'Follow us on Facebook — earn karma for following.',
+      sortOrder: 70,
+      // Inactive until organizer sets targetUrl (no hardcoded handles).
+      isActive: false,
+    },
+    {
+      key: 'follow_instagram',
+      label: 'Follow on Instagram',
+      points: 15,
+      description: 'Follow the organizer on Instagram (once).',
+      eventDescription:
+        'Follow the organizer on Instagram. Points award when you open the follow link.',
+      isOneTime: true,
+      fulfillment: 'CLICK_OUT',
+      category: 'social_follow',
+      incentiveCopy: 'Follow us on Instagram — earn karma for following.',
+      sortOrder: 80,
       isActive: false,
     },
   ] as const;

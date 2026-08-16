@@ -266,9 +266,12 @@ describe('DEFAULT_KARMA_ACTIVITIES catalog', () => {
         'newsletter_subscribe',
         'follow_linkedin_person',
         'newsletter_subscribe_alt',
+        'profile_photo',
+        'follow_facebook',
+        'follow_instagram',
       ])
     );
-    expect(keys).toHaveLength(14);
+    expect(keys).toHaveLength(17);
   });
 
   it('sets refer_click=5 and refer_signup=50 (#1134)', () => {
@@ -290,6 +293,14 @@ describe('DEFAULT_KARMA_ACTIVITIES catalog', () => {
     expect(byKey.newsletter_subscribe?.providerKey).toBe('beehiiv');
     expect(byKey.meetup_member?.fulfillment).toBe('IN_APP');
     expect(byKey.meetup_member?.isOneTime).toBe(true);
+    expect(byKey.follow_facebook?.fulfillment).toBe('CLICK_OUT');
+    expect(byKey.follow_facebook?.isOneTime).toBe(true);
+    expect(byKey.follow_facebook?.isActive).toBe(false);
+    expect(byKey.follow_instagram?.fulfillment).toBe('CLICK_OUT');
+    expect(byKey.follow_instagram?.isOneTime).toBe(true);
+    expect(byKey.follow_instagram?.isActive).toBe(false);
+    expect(byKey.profile_photo?.fulfillment).toBe('AUTOMATIC');
+    expect(byKey.profile_photo?.isOneTime).toBe(true);
   });
 
   it('seedDefaultKarmaActivities upserts each catalog row by key', async () => {
