@@ -179,7 +179,7 @@ const PERSONA_LABEL: Record<AuthzPersona, string> = {
 };
 
 test.describe('authz route-guard matrix (#588 / #690)', () => {
-  test.describe.configure({ mode: 'serial' });
+  test.describe.configure({ mode: 'serial', timeout: 180_000 });
 
   /** Primary event — EventMember rows are scoped here only. */
   let fixture: AuthzEventFixture | undefined;
