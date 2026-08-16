@@ -32,6 +32,7 @@ import {
   enforceAuthzClerkOrSkip,
   isClerkConfiguredForE2e,
   signInWithClerkUser,
+  setupAuthzClerkTestingToken,
   type AuthzPersona,
   type CreatedClerkUser,
   type RouteOutcome,
@@ -93,10 +94,7 @@ type RouteKey =
  *   event-scoped layout in front of them, so they correctly stay
  *   `unauthorized` for `event_reviewer`, matching `site_admin`.
  */
-const MATRIX: Record<
-  AuthzPersona,
-  Record<RouteKey, RouteOutcome>
-> = {
+const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
   anonymous: {
     event_dashboard: 'fail_closed',
     event_cfp: 'fail_closed',
@@ -181,7 +179,7 @@ const PERSONA_LABEL: Record<AuthzPersona, string> = {
 };
 
 test.describe('authz route-guard matrix (#588 / #690)', () => {
-  test.describe.configure({ mode: 'serial' });
+  test.describe.configure({ mode: 'serial', timeout: 180_000 });
 
   /** Primary event — EventMember rows are scoped here only. */
   let fixture: AuthzEventFixture | undefined;
@@ -284,6 +282,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     );
 
     await clearBrowserSession(context);
+    await setupAuthzClerkTestingToken(page);
 
     // Prefer fixture slug; fall back to seeded public event when DB fixtures
     // were skipped so anonymous public + fail-closed still exercise in CI.
@@ -311,7 +310,10 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     'event_admin',
     'event_owner',
   ] as const) {
-    test(`${PERSONA_LABEL[persona]} matrix`, async ({ page, context }, testInfo) => {
+    test(`${PERSONA_LABEL[persona]} matrix`, async ({
+      page,
+      context,
+    }, testInfo) => {
       test.skip(
         testInfo.project.name !== 'desktop-chrome',
         'Authz matrix runs once on desktop-chrome'
@@ -322,10 +324,14 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
           throw new Error(localDatabaseSkipReason());
         }
         if (!fixture) {
-          throw new Error('Authz event fixture was not created under AUTHZ_REQUIRE_REAL_CLERK=1');
+          throw new Error(
+            'Authz event fixture was not created under AUTHZ_REQUIRE_REAL_CLERK=1'
+          );
         }
         if (!users[persona]) {
-          throw new Error(`Clerk user for ${persona} was not created under AUTHZ_REQUIRE_REAL_CLERK=1`);
+          throw new Error(
+            `Clerk user for ${persona} was not created under AUTHZ_REQUIRE_REAL_CLERK=1`
+          );
         }
       } else {
         test.skip(
@@ -337,7 +343,8 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       }
 
       await clearBrowserSession(context);
-      await signInWithClerkUser(page, users[persona]!.userId, '/');
+      await setupAuthzClerkTestingToken(page);
+      await signInWithClerkUser(page, users[persona]!, '/');
 
       const routes = routesForSlug(fixture!.slug);
       const expected = MATRIX[persona];
@@ -380,13 +387,17 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
         !isLocalDatabaseUrl(process.env.DATABASE_URL),
         localDatabaseSkipReason()
       );
-      test.skip(!fixture || !otherEvent, 'Cross-event fixtures were not created');
+      test.skip(
+        !fixture || !otherEvent,
+        'Cross-event fixtures were not created'
+      );
       test.skip(!users.event_admin, 'event admin user missing');
       test.skip(!users.event_reviewer, 'event reviewer user missing');
       test.skip(!users.global_admin, 'global admin user missing');
     }
 
     const foreign = routesForSlug(otherEvent!.slug);
+    await setupAuthzClerkTestingToken(page);
     // Membership is only on event A. Privileged routes on B must never `allow`
     // for event-scoped personas (unauthorized / redirect_reviewer / fail_closed).
     const denialPersonas: Array<{
@@ -405,7 +416,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
     for (const { key, privileged } of denialPersonas) {
       await clearBrowserSession(context);
-      await signInWithClerkUser(page, users[key]!.userId, '/');
+      await signInWithClerkUser(page, users[key]!, '/');
       for (const routeKey of privileged) {
         const outcome = await classifyRouteOutcome(page, foreign[routeKey]);
         expect(
@@ -427,7 +438,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
     // Site admin (global Clerk admin) may manage any event — control row.
     await clearBrowserSession(context);
-    await signInWithClerkUser(page, users.global_admin!.userId, '/');
+    await signInWithClerkUser(page, users.global_admin!, '/');
     for (const routeKey of [
       'event_dashboard',
       'event_cfp',
@@ -455,10 +466,14 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
         throw new Error(localDatabaseSkipReason());
       }
       if (!fixture) {
-        throw new Error('Authz event fixture was not created under AUTHZ_REQUIRE_REAL_CLERK=1');
+        throw new Error(
+          'Authz event fixture was not created under AUTHZ_REQUIRE_REAL_CLERK=1'
+        );
       }
       if (!users.global_admin || !users.event_reviewer || !users.event_admin) {
-        throw new Error('Required Clerk personas missing under AUTHZ_REQUIRE_REAL_CLERK=1');
+        throw new Error(
+          'Required Clerk personas missing under AUTHZ_REQUIRE_REAL_CLERK=1'
+        );
       }
     } else {
       test.skip(
@@ -475,9 +490,10 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
     // ── Global admin: every organizer event-nav link must not dead-end ──
     await clearBrowserSession(context);
+    await setupAuthzClerkTestingToken(page);
     await signInWithClerkUser(
       page,
-      users.global_admin!.userId,
+      users.global_admin!,
       `/organizer/events/${slug}/analytics`
     );
     await page.goto(`/organizer/events/${slug}/analytics`, {
@@ -502,7 +518,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     // ── EventMember REVIEWER: if layout ever admits them onto a CFP shell,
     // nav must not advertise pages that 403. Today nav is empty for members.
     await clearBrowserSession(context);
-    await signInWithClerkUser(page, users.event_reviewer!.userId, '/');
+    await signInWithClerkUser(page, users.event_reviewer!, '/');
 
     // Force a CFP organizer URL — layout may admit REVIEWER; page may 403.
     await page.goto(`/organizer/events/${slug}/cfp`, {
@@ -527,7 +543,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
     // ── EventMember ADMIN: same nav reachability contract ──
     await clearBrowserSession(context);
-    await signInWithClerkUser(page, users.event_admin!.userId, '/');
+    await signInWithClerkUser(page, users.event_admin!, '/');
     // Dashboard will unauthorized at page level; still check any rendered nav.
     await page.goto(`/organizer/events/${slug}`, {
       waitUntil: 'domcontentloaded',

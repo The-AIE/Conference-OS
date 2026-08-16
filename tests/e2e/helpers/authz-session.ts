@@ -21,11 +21,11 @@
  * 1. **Anonymous** — empty browser context (no cookies). Always runnable.
  * 2. **Signed-in roles** — when real Clerk keys are present (same
  *    `isClerkConfigured` rules as `src/lib/auth.ts`), use `@clerk/backend`
- *    (already a runtime dependency; **no new packages**) to:
+ *    (already a runtime dependency) to:
  *      - create ephemeral users with the needed `publicMetadata.role`
- *      - establish a browser session via **Agent Tasks**
- *        (`clerk.agentTasks.create` → `page.goto(task.url)`), which is
- *        Clerk's documented Playwright path without `@clerk/testing`
+ *      - establish a browser session on the app's own origin via Clerk's
+ *        Playwright password sign-in helper with a testing token installed
+ *        before navigation
  * 3. **Event-scoped roles** — seed `EventMember` rows with Prisma against
  *    the same `DATABASE_URL` the app uses (same fixture style as
  *    `ticketing-lists.spec.ts`).
@@ -45,6 +45,11 @@
  */
 
 import { createClerkClient, type User } from '@clerk/backend';
+import {
+  clerk,
+  clerkSetup,
+  setupClerkTestingToken,
+} from '@clerk/testing/playwright';
 import type { BrowserContext, Page } from '@playwright/test';
 import {
   assertAuthzClerkReadyOrThrow,
@@ -60,6 +65,37 @@ export function isClerkConfiguredForE2e(): boolean {
 
 export function clerkSkipReason(): string {
   return clerkAuthzMissingReason();
+}
+
+export async function setupAuthzClerkTestingToken(page: Page): Promise<void> {
+  if (!isClerkConfiguredForE2e()) return;
+  await ensureClerkTestingSetupForWorker();
+  await setupClerkTestingToken({ page });
+}
+
+let clerkWorkerSetup: Promise<void> | undefined;
+
+async function ensureClerkTestingSetupForWorker(): Promise<void> {
+  clerkWorkerSetup ??= clerkSetup();
+  await clerkWorkerSetup;
+}
+
+function clerkHandshakeLoopMessage(action: string): string {
+  if (process.env.BASE_URL?.startsWith('https://')) {
+    return (
+      `Clerk handshake redirect loop while ${action}. ` +
+      'This looks like a Clerk dev-instance handshake loop. The HTTPS test ' +
+      'origin is active, so the SameSite=None handshake-cookie hypothesis is ' +
+      'not supported; inspect the Clerk handshake configuration or session ' +
+      'state instead.'
+    );
+  }
+  return (
+    `Clerk handshake redirect loop while ${action}. ` +
+    'This looks like a Clerk dev-instance handshake loop; likely cause: ' +
+    'the SameSite=None handshake cookie is not being stored because the ' +
+    'test origin is not HTTPS.'
+  );
 }
 
 /**
@@ -87,6 +123,7 @@ export type AuthzPersona =
 export type CreatedClerkUser = {
   userId: string;
   email: string;
+  password: string;
   /** Clerk publicMetadata.role (global), not EventMemberRole. */
   globalRole: string;
 };
@@ -119,7 +156,7 @@ export async function createClerkPersonaUser(opts: {
 }): Promise<CreatedClerkUser> {
   const clerk = createE2eClerkClient();
   const suffix = uniqueSuffix();
-  const email = `e2e-authz-${opts.label}-${suffix}@example.com`;
+  const email = `e2e-authz-${opts.label}-${suffix}+clerk_test@example.com`;
   const password = `E2eAuthz!${suffix}Aa1`;
 
   const user: User = await clerk.users.createUser({
@@ -148,6 +185,7 @@ export async function createClerkPersonaUser(opts: {
   return {
     userId: user.id,
     email: email.toLowerCase(),
+    password,
     globalRole: opts.globalRole,
   };
 }
@@ -161,47 +199,77 @@ export async function deleteClerkUser(userId: string): Promise<void> {
   }
 }
 
-/**
- * Sign the Playwright page in as the given Clerk user via Agent Tasks.
- * Leaves the browser on `redirectPath` (default `/`).
- */
+/** Sign the Playwright page in as the given Clerk user. */
 export async function signInWithClerkUser(
   page: Page,
-  userId: string,
+  user: Pick<CreatedClerkUser, 'email'>,
   redirectPath = '/'
 ): Promise<void> {
-  const clerk = createE2eClerkClient();
   const baseURL =
     process.env.BASE_URL?.replace(/\/$/, '') ?? 'http://localhost:3000';
   const redirectUrl = redirectPath.startsWith('http')
     ? redirectPath
     : `${baseURL}${redirectPath.startsWith('/') ? '' : '/'}${redirectPath}`;
 
-  const task = await clerk.agentTasks.create({
-    onBehalfOf: { userId },
-    permissions: '*',
-    agentName: 'conference-os-e2e-authz-matrix',
-    taskDescription: `issue-588/690 route-guard matrix session for ${userId}`,
-    redirectUrl,
-    sessionMaxDurationInSeconds: 30 * 60,
-  });
+  try {
+    await page.goto(baseURL, { waitUntil: 'domcontentloaded' });
+    await clerk.signIn({
+      page,
+      emailAddress: user.email,
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /ERR_TOO_MANY_REDIRECTS|too many redirects/i.test(error.message)
+    ) {
+      throw new Error(clerkHandshakeLoopMessage('signing in'), {
+        cause: error,
+      });
+    }
+    throw error;
+  }
 
-  await page.goto(task.url, { waitUntil: 'domcontentloaded' });
-  // Agent task URL hands off to our app; wait until we leave Clerk hosts.
-  await page.waitForURL(
-    (url) => {
-      const host = url.hostname;
-      return (
-        !host.includes('clerk') &&
-        !host.includes('accounts.') &&
-        (url.pathname === redirectPath ||
-          url.href.startsWith(baseURL) ||
-          url.pathname === '/' ||
-          url.pathname.length > 0)
+  let response: Awaited<ReturnType<Page['goto']>>;
+  try {
+    response = await page.goto(redirectUrl, {
+      waitUntil: 'domcontentloaded',
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /ERR_TOO_MANY_REDIRECTS|too many redirects/i.test(error.message)
+    ) {
+      throw new Error(
+        clerkHandshakeLoopMessage(`navigating to ${redirectPath}`),
+        {
+          cause: error,
+        }
       );
-    },
-    { timeout: 30_000 }
+    }
+    throw error;
+  }
+
+  await clerk.loaded({ page });
+  const sessionEstablished = await page.evaluate(() =>
+    Boolean(window.Clerk?.session)
   );
+  if (!sessionEstablished) {
+    const authReason =
+      response?.headers()['x-clerk-auth-reason'] ?? 'not provided';
+    const signInState = await page.evaluate(() => ({
+      signInStatus: window.Clerk?.client?.signIn?.status ?? 'not provided',
+      firstFactorVerificationStatus:
+        window.Clerk?.client?.signIn?.firstFactorVerification?.status ??
+        'not provided',
+    }));
+    throw new Error(
+      `Clerk sign-in completed without an active browser session ` +
+        `(x-clerk-auth-reason=${authReason}; ` +
+        `signIn.status=${signInState.signInStatus}; ` +
+        `firstFactorVerification.status=${signInState.firstFactorVerificationStatus}; ` +
+        `final URL=${page.url()}).`
+    );
+  }
 }
 
 /** Clear all cookies so the next persona starts anonymous. */
@@ -212,10 +280,7 @@ export async function clearBrowserSession(
 }
 
 export type RouteOutcome =
-  | 'allow'
-  | 'fail_closed'
-  | 'unauthorized'
-  | 'redirect_reviewer';
+  'allow' | 'fail_closed' | 'unauthorized' | 'redirect_reviewer';
 
 const FAIL_CLOSED_PATHS = ['/sign-in', '/setup-required'];
 
@@ -227,10 +292,23 @@ export async function classifyRouteOutcome(
   page: Page,
   path: string
 ): Promise<RouteOutcome> {
-  const response = await page.goto(path, {
-    waitUntil: 'domcontentloaded',
-    timeout: 30_000,
-  });
+  let response: Awaited<ReturnType<Page['goto']>>;
+  try {
+    response = await page.goto(path, {
+      waitUntil: 'domcontentloaded',
+      timeout: 30_000,
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /ERR_TOO_MANY_REDIRECTS|too many redirects/i.test(error.message)
+    ) {
+      throw new Error(clerkHandshakeLoopMessage(`navigating to ${path}`), {
+        cause: error,
+      });
+    }
+    throw error;
+  }
 
   // Soft wait for client redirects (REVIEWER shell → /reviewer).
   await page

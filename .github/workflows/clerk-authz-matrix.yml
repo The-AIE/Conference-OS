@@ -69,8 +69,8 @@ jobs:
     environment: clerk-authz-ci
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cos_ci
-      NEXT_PUBLIC_APP_URL: http://localhost:3000
-      BASE_URL: http://localhost:3000
+      NEXT_PUBLIC_APP_URL: https://localhost:3443
+      BASE_URL: https://localhost:3443
       # Fail authenticated rows when keys are absent — do not skip (#690).
       AUTHZ_REQUIRE_REAL_CLERK: "1"
       # Isolated Clerk test instance only (environment secrets).
@@ -104,11 +104,39 @@ jobs:
       - name: Build app with Clerk test keys
         run: npm run build
 
+      - name: Generate localhost TLS certificate
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout /tmp/conference-os-localhost.key \
+            -out /tmp/conference-os-localhost.crt \
+            -days 1 \
+            -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+
       - name: Boot app
         run: |
           npm run start > /tmp/server.log 2>&1 &
           echo $! > /tmp/server.pid
           npx wait-on http://localhost:3000
+
+      - name: Boot HTTPS terminator
+        run: |
+          node scripts/local-https-proxy.mjs \
+            --key /tmp/conference-os-localhost.key \
+            --cert /tmp/conference-os-localhost.crt \
+            > /tmp/https-proxy.log 2>&1 &
+          echo $! > /tmp/https-proxy.pid
+          for attempt in $(seq 1 30); do
+            : "$attempt"
+            if curl --fail --silent --show-error --insecure \
+              --connect-timeout 1 --max-time 5 \
+              https://localhost:3443/ >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/https-proxy.log
+          exit 1
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
@@ -137,4 +165,7 @@ jobs:
           if [ -f /tmp/server.log ]; then
             # Strip any accidental key-shaped tokens if the app ever logged them.
             sed -E 's/(sk|pk)_(test|live)_[A-Za-z0-9]+/\1_\2_[REDACTED]/g' /tmp/server.log || true
+          fi
+          if [ -f /tmp/https-proxy.log ]; then
+            cat /tmp/https-proxy.log
           fi
