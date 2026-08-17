@@ -89,8 +89,12 @@ Do not deploy, migrate, or seed an ambiguous target.
 
 5. Inspect the build log. It must log only the demo database hostname (never a
    secret), pass the non-Production database isolation check, scan committed
-   migrations, and complete `prisma migrate deploy`. The checked-in
-   `scripts/build.mjs` is the migration path — `db push` was retired as the apply path and must never be reintroduced (#89).
+   migrations, and complete `prisma migrate deploy` when additive drift is
+   pending. Do **not** expect the shared-production skip line
+   (`skipping migrate deploy in the Vercel build (#1290)`): that applies only
+   when `DATABASE_URL` fingerprints as `ep-noisy-wildflower-amb4t05z` (#1365).
+   The checked-in `scripts/build.mjs` is the demo migration path.
+   `db push` is no longer the apply path and must never be reintroduced (#89).
 6. Confirm the new deployment is `READY` and that
    `https://demo.conferenceos.io/api/status` reports database + auth
    **operational** before treating the refresh as complete.

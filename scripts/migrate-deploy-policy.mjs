@@ -12,49 +12,227 @@
  * not configurable). Overlapping non-schema previews then fail with P1002 even
  * though their code is fine (#678).
  *
- * Production apply is decoupled from the Vercel build (#1290): production
- * never runs migrate deploy inside scripts/build.mjs. The controlled post-
- * release path is scripts/apply-production-migrations.mjs (the manually
- * dispatched production-migrate.yml workflow, pinned to `release`).
+ * Canonical shared production (`conference-os-vercel` → Neon endpoint
+ * `ep-noisy-wildflower-amb4t05z`) applies outside the Vercel build (#1290):
+ * scripts/apply-production-migrations.mjs via the manually dispatched
+ * production-migrate.yml workflow, pinned to `release`. The production Vercel
+ * build keeps the read-only drift CHECK but must never apply.
+ *
+ * Other projects' own Production environments (e.g. `conference-os-demo`) also
+ * set VERCEL_ENV=production, but they are not that shared production database.
+ * They still apply at build time when additive drift is pending — the demo
+ * refresh path depends on it (#1365). Identity is the DATABASE_URL hostname
+ * fingerprint, not VERCEL_ENV alone. Ambiguous/missing identity fail-closes
+ * to skip (never apply against a database we cannot identify).
+ *
  * Preview/dev still take the lock only when the additive schema diff shows
  * pending drift — schema PRs prove their migration applies; presentational
  * PRs skip the lock entirely.
  */
 
+import { PRODUCTION_DATABASE_HOST_MARKER } from "./protected-database-hosts.mjs";
+
+/** Re-export the marker so tests can assert the fail-closed invariant. */
+export { PRODUCTION_DATABASE_HOST_MARKER };
+
+/**
+ * @typedef {'run' | 'skip-canonical-production' | 'skip-no-drift' | 'skip-unidentified-production-database'} MigrateDeployDecisionReason
+ */
+
+/**
+ * @param {string | null | undefined} databaseUrl
+ * @returns {string | null}
+ */
+function extractDatabaseHostname(databaseUrl) {
+  if (databaseUrl == null || !String(databaseUrl).trim()) return null;
+  try {
+    const host = new URL(String(databaseUrl)).hostname;
+    return host && String(host).trim() ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when hostname is the canonical shared Mercury production Neon endpoint
+ * (docs/DEPLOYMENT.md). Substring match covers pooler hosts
+ * (`ep-…-pooler.…`).
+ *
+ * @param {string | null | undefined} host
+ * @param {string} [marker]
+ * @returns {boolean}
+ */
+export function isCanonicalProductionDatabaseHost(
+  host,
+  marker = PRODUCTION_DATABASE_HOST_MARKER,
+) {
+  if (!host || !marker) return false;
+  return String(host).toLowerCase().includes(String(marker).toLowerCase());
+}
+
+/**
+ * Resolve DATABASE_URL for the policy decision.
+ * Explicit `databaseUrl` wins; otherwise fall back to process.env so
+ * scripts/build.mjs keeps working without a call-site change.
+ *
+ * @param {string | null | undefined} databaseUrl
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
+ * @returns {string | null | undefined}
+ */
+function resolveDatabaseUrl(databaseUrl, env = process.env) {
+  if (databaseUrl !== undefined) return databaseUrl;
+  return env.DATABASE_URL;
+}
+
+/**
+ * Loud one-line warning when production apply is skipped because the target
+ * database cannot be identified (#1365 fail-closed).
+ * @returns {string}
+ */
+export function unidentifiedProductionDatabaseWarning() {
+  return (
+    "[schema] production: skipping migrate deploy — DATABASE_URL missing or " +
+    "unparseable; cannot confirm this is not the shared production database " +
+    `(${PRODUCTION_DATABASE_HOST_MARKER}) (#1365). Fail-closed: refuse ` +
+    "build-time apply."
+  );
+}
+
+/**
+ * Full policy evaluation with an explicit reason (for tests and logging).
+ *
+ * @param {{
+ *   vercelEnvironment: string,
+ *   approvedDriftCount: number,
+ *   databaseUrl?: string | null,
+ *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
+ *   warn?: (message: string) => void,
+ * }} input
+ * @returns {{ run: boolean, reason: MigrateDeployDecisionReason, warning?: string }}
+ */
+export function evaluateMigrateDeploy({
+  vercelEnvironment,
+  approvedDriftCount,
+  databaseUrl,
+  env = process.env,
+  warn = console.warn,
+}) {
+  const drift = Number(approvedDriftCount) || 0;
+  const resolvedUrl = resolveDatabaseUrl(databaseUrl, env);
+  const host = extractDatabaseHostname(resolvedUrl);
+
+  // Environment-independent: the shared Mercury production database never
+  // receives a build-time apply, whatever VERCEL_ENV claims (#1290/#1365).
+  // VERCEL_ENV is not a trustworthy proxy for identity — a preview build can
+  // legitimately carry the production URL (ALLOW_PRODUCTION_DATABASE_URL=1
+  // downgrades the isolation gate to a warning), so identity is checked
+  // before the environment branch, not inside it.
+  if (isCanonicalProductionDatabaseHost(host)) {
+    return {
+      run: false,
+      reason: "skip-canonical-production",
+    };
+  }
+
+  if (vercelEnvironment === "production") {
+    // Fail-closed: never apply when we cannot prove the target is *not*
+    // the shared production database (#1365).
+    if (!host) {
+      const warning = unidentifiedProductionDatabaseWarning();
+      warn(warning);
+      return {
+        run: false,
+        reason: "skip-unidentified-production-database",
+        warning,
+      };
+    }
+
+    // Other projects' Production env (demo, future installs): apply on drift.
+    if (drift > 0) {
+      return { run: true, reason: "run" };
+    }
+    return { run: false, reason: "skip-no-drift" };
+  }
+
+  if (drift > 0) {
+    return { run: true, reason: "run" };
+  }
+  return { run: false, reason: "skip-no-drift" };
+}
+
 /**
  * @param {{
  *   vercelEnvironment: string,
  *   approvedDriftCount: number,
+ *   databaseUrl?: string | null,
+ *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
+ *   warn?: (message: string) => void,
  * }} input
  * @returns {boolean}
  */
-export function shouldRunMigrateDeploy({
-  vercelEnvironment,
-  approvedDriftCount,
-}) {
-  // Production: apply lives outside the build (#1290). Never block/ship
-  // schema from the production Vercel build path.
-  if (vercelEnvironment === "production") {
-    return false;
-  }
-
-  return approvedDriftCount > 0;
+export function shouldRunMigrateDeploy(input) {
+  return evaluateMigrateDeploy(input).run;
 }
 
 /**
  * Human-readable reason for skipping migrate deploy.
  * @param {string} vercelEnvironment
+ * @param {{
+ *   databaseUrl?: string | null,
+ *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
+ *   reason?: MigrateDeployDecisionReason,
+ * }} [options]
  * @returns {string}
  */
-export function skipMigrateDeployMessage(vercelEnvironment) {
+export function skipMigrateDeployMessage(vercelEnvironment, options = {}) {
+  // Canonical-production identity outranks the environment label, matching
+  // evaluateMigrateDeploy: a non-production build pointed at the shared
+  // production database skips for safety, not because drift is zero (#1365).
+  if (
+    vercelEnvironment !== "production" &&
+    options.reason === "skip-canonical-production"
+  ) {
+    return (
+      `[schema] ${vercelEnvironment}: DATABASE_URL points at the shared ` +
+      `production database (${PRODUCTION_DATABASE_HOST_MARKER}); refusing ` +
+      "build-time migrate deploy regardless of VERCEL_ENV (#1365). " +
+      "Production schema is applied only by the manually dispatched " +
+      "production-migrate workflow (#1290)."
+    );
+  }
+
   if (vercelEnvironment === "production") {
+    if (options.reason === "skip-unidentified-production-database") {
+      return unidentifiedProductionDatabaseWarning();
+    }
+
+    const resolvedUrl = resolveDatabaseUrl(options.databaseUrl, options.env);
+    const host = extractDatabaseHostname(resolvedUrl);
+
+    if (!host) {
+      return unidentifiedProductionDatabaseWarning();
+    }
+
+    // Non-canonical production (demo, future installs): no-drift skip only.
+    if (!isCanonicalProductionDatabaseHost(host)) {
+      return (
+        `[schema] production (${host}): database already matches ` +
+        "prisma/schema.prisma; skipping migrate deploy (#678 / #1365). " +
+        "This is not the shared production database " +
+        `(${PRODUCTION_DATABASE_HOST_MARKER}); build-time apply remains ` +
+        "enabled for this project when additive drift is pending."
+      );
+    }
+
     return (
       "[schema] production: skipping migrate deploy in the Vercel build (#1290). " +
       "Production schema is applied by manually running the post-release " +
       "production-migrate workflow (scripts/apply-production-migrations.mjs). " +
       "That workflow is pinned to `release`; it is not automatic. The drift " +
       "CHECK above remains in the build and still fails closed on " +
-      "non-additive/unknown SQL."
+      "non-additive/unknown SQL. Target host fingerprint matches the " +
+      `shared production database (${PRODUCTION_DATABASE_HOST_MARKER}); ` +
+      "other projects' Production environments still apply at build time (#1365)."
     );
   }
 

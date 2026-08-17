@@ -3,27 +3,173 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  evaluateMigrateDeploy,
+  isCanonicalProductionDatabaseHost,
   productionPendingDriftMessage,
+  PRODUCTION_DATABASE_HOST_MARKER,
   shouldRunMigrateDeploy,
   skipMigrateDeployMessage,
+  unidentifiedProductionDatabaseWarning,
 } from "../../scripts/migrate-deploy-policy.mjs";
 
+/** Canonical shared Mercury production (docs/DEPLOYMENT.md). */
+const CANONICAL_PROD_URL =
+  "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+
+/** conference-os-demo Production-scoped Neon fingerprint. */
+const DEMO_PROD_URL =
+  "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+
+const OTHER_NONPROD_URL =
+  "postgresql://u:p@ep-bold-base-avsfy12a-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+
+/** Empty env so process.env.DATABASE_URL cannot leak into pure unit tests. */
+const EMPTY_ENV = {};
+
+// Host-identity cases for #1365 live in the nested describe below; this
+// block keeps its original title so the test-integrity sensor can track it.
 describe("migrate deploy policy (#678 / #1290)", () => {
   it("never runs migrate deploy in the production Vercel build (#1290)", () => {
+    // Without a recognizable non-canonical DATABASE_URL the policy fail-closes
+    // to skip (#1365). Isolates env so a local DATABASE_URL cannot flip this.
+    const warn = vi.fn();
     expect(
       shouldRunMigrateDeploy({
         vercelEnvironment: "production",
         approvedDriftCount: 0,
-      })
+        env: EMPTY_ENV,
+        warn,
+      }),
     ).toBe(false);
     expect(
       shouldRunMigrateDeploy({
         vercelEnvironment: "production",
         approvedDriftCount: 2,
-      })
+        env: EMPTY_ENV,
+        warn,
+      }),
     ).toBe(false);
+  });
+
+  it("never runs migrate deploy against the canonical production database host (#1290 / #1365)", () => {
+    expect(PRODUCTION_DATABASE_HOST_MARKER).toBe("ep-noisy-wildflower-amb4t05z");
+    expect(
+      isCanonicalProductionDatabaseHost(
+        "ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech",
+      ),
+    ).toBe(true);
+
+    for (const approvedDriftCount of [0, 2, 99]) {
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: "production",
+        approvedDriftCount,
+        databaseUrl: CANONICAL_PROD_URL,
+        env: EMPTY_ENV,
+      });
+      expect(decision.run).toBe(false);
+      expect(decision.reason).toBe("skip-canonical-production");
+      expect(
+        shouldRunMigrateDeploy({
+          vercelEnvironment: "production",
+          approvedDriftCount,
+          databaseUrl: CANONICAL_PROD_URL,
+          env: EMPTY_ENV,
+        }),
+      ).toBe(false);
+    }
+  });
+
+  it("still skips production when databaseUrl is omitted and env has the canonical host (build.mjs path)", () => {
+    const decision = evaluateMigrateDeploy({
+      vercelEnvironment: "production",
+      approvedDriftCount: 3,
+      env: { DATABASE_URL: CANONICAL_PROD_URL },
+    });
+    expect(decision.run).toBe(false);
+    expect(decision.reason).toBe("skip-canonical-production");
+  });
+
+  it("runs migrate deploy on production env when DATABASE_URL is a non-canonical host (demo) (#1365)", () => {
+    const withDrift = evaluateMigrateDeploy({
+      vercelEnvironment: "production",
+      approvedDriftCount: 2,
+      databaseUrl: DEMO_PROD_URL,
+      env: EMPTY_ENV,
+    });
+    expect(withDrift.run).toBe(true);
+    expect(withDrift.reason).toBe("run");
+    expect(
+      shouldRunMigrateDeploy({
+        vercelEnvironment: "production",
+        approvedDriftCount: 2,
+        databaseUrl: DEMO_PROD_URL,
+        env: EMPTY_ENV,
+      }),
+    ).toBe(true);
+
+    const otherHost = evaluateMigrateDeploy({
+      vercelEnvironment: "production",
+      approvedDriftCount: 1,
+      databaseUrl: OTHER_NONPROD_URL,
+      env: EMPTY_ENV,
+    });
+    expect(otherHost.run).toBe(true);
+    expect(otherHost.reason).toBe("run");
+  });
+
+  it("skips migrate deploy on production env + non-canonical host when there is no drift", () => {
+    const decision = evaluateMigrateDeploy({
+      vercelEnvironment: "production",
+      approvedDriftCount: 0,
+      databaseUrl: DEMO_PROD_URL,
+      env: EMPTY_ENV,
+    });
+    expect(decision.run).toBe(false);
+    expect(decision.reason).toBe("skip-no-drift");
+  });
+
+  it("skips and warns on production env when DATABASE_URL is missing (#1365 fail-closed)", () => {
+    const warn = vi.fn();
+    const decision = evaluateMigrateDeploy({
+      vercelEnvironment: "production",
+      approvedDriftCount: 5,
+      databaseUrl: null,
+      env: EMPTY_ENV,
+      warn,
+    });
+    expect(decision.run).toBe(false);
+    expect(decision.reason).toBe("skip-unidentified-production-database");
+    expect(decision.warning).toContain("#1365");
+    expect(decision.warning).toContain(PRODUCTION_DATABASE_HOST_MARKER);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toBe(unidentifiedProductionDatabaseWarning());
+
+    expect(
+      shouldRunMigrateDeploy({
+        vercelEnvironment: "production",
+        approvedDriftCount: 5,
+        databaseUrl: undefined,
+        env: EMPTY_ENV,
+        warn: vi.fn(),
+      }),
+    ).toBe(false);
+  });
+
+  it("skips and warns on production env when DATABASE_URL is malformed (#1365 fail-closed)", () => {
+    const warn = vi.fn();
+    const decision = evaluateMigrateDeploy({
+      vercelEnvironment: "production",
+      approvedDriftCount: 1,
+      databaseUrl: "not-a-valid-url",
+      env: EMPTY_ENV,
+      warn,
+    });
+    expect(decision.run).toBe(false);
+    expect(decision.reason).toBe("skip-unidentified-production-database");
+    expect(warn).toHaveBeenCalledOnce();
+    expect(String(warn.mock.calls[0][0])).toMatch(/Fail-closed|unparseable|#1365/i);
   });
 
   it("skips migrate deploy on preview/dev when schema already matches", () => {
@@ -31,14 +177,20 @@ describe("migrate deploy policy (#678 / #1290)", () => {
       shouldRunMigrateDeploy({
         vercelEnvironment: "preview",
         approvedDriftCount: 0,
-      })
+      }),
     ).toBe(false);
     expect(
       shouldRunMigrateDeploy({
         vercelEnvironment: "development",
         approvedDriftCount: 0,
-      })
+      }),
     ).toBe(false);
+    expect(
+      evaluateMigrateDeploy({
+        vercelEnvironment: "preview",
+        approvedDriftCount: 0,
+      }).reason,
+    ).toBe("skip-no-drift");
   });
 
   it("runs migrate deploy on preview/dev when additive drift is pending", () => {
@@ -46,14 +198,20 @@ describe("migrate deploy policy (#678 / #1290)", () => {
       shouldRunMigrateDeploy({
         vercelEnvironment: "preview",
         approvedDriftCount: 1,
-      })
+      }),
     ).toBe(true);
     expect(
       shouldRunMigrateDeploy({
         vercelEnvironment: "development",
         approvedDriftCount: 3,
-      })
+      }),
     ).toBe(true);
+    expect(
+      evaluateMigrateDeploy({
+        vercelEnvironment: "preview",
+        approvedDriftCount: 1,
+      }).reason,
+    ).toBe("run");
   });
 
   it("explains the preview skip in build logs", () => {
@@ -62,15 +220,131 @@ describe("migrate deploy policy (#678 / #1290)", () => {
   });
 
   it("explains production's decoupled apply path in build logs (#1290)", () => {
-    expect(skipMigrateDeployMessage("production")).toContain("#1290");
-    expect(skipMigrateDeployMessage("production")).toContain(
-      "production-migrate"
-    );
-    expect(skipMigrateDeployMessage("production")).toContain(
-      "pinned to `release`"
-    );
-    expect(skipMigrateDeployMessage("production")).toContain("not automatic");
+    expect(
+      skipMigrateDeployMessage("production", {
+        databaseUrl: CANONICAL_PROD_URL,
+        env: EMPTY_ENV,
+      }),
+    ).toContain("#1290");
+    expect(
+      skipMigrateDeployMessage("production", {
+        databaseUrl: CANONICAL_PROD_URL,
+        env: EMPTY_ENV,
+      }),
+    ).toContain("production-migrate");
+    expect(
+      skipMigrateDeployMessage("production", {
+        databaseUrl: CANONICAL_PROD_URL,
+        env: EMPTY_ENV,
+      }),
+    ).toContain("pinned to `release`");
+    expect(
+      skipMigrateDeployMessage("production", {
+        databaseUrl: CANONICAL_PROD_URL,
+        env: EMPTY_ENV,
+      }),
+    ).toContain("not automatic");
     expect(productionPendingDriftMessage(2)).toContain("2 pending");
     expect(productionPendingDriftMessage(2)).toMatch(/expand\/contract/i);
+  });
+
+  it("explains fail-closed skip when production database identity is unknown (#1365)", () => {
+    const msg = skipMigrateDeployMessage("production", {
+      reason: "skip-unidentified-production-database",
+      env: EMPTY_ENV,
+    });
+    expect(msg).toContain("#1365");
+    expect(msg).toMatch(/Fail-closed|missing or unparseable/i);
+    expect(msg).toContain(PRODUCTION_DATABASE_HOST_MARKER);
+  });
+
+  it("explains no-drift skip for non-canonical production hosts without claiming the #1290 path", () => {
+    const msg = skipMigrateDeployMessage("production", {
+      databaseUrl: DEMO_PROD_URL,
+      env: EMPTY_ENV,
+    });
+    expect(msg).toContain("#1365");
+    expect(msg).not.toContain("production-migrate");
+    expect(msg).toContain("ep-divine-mud-aub01pjx");
+  });
+
+  // The binding invariant (#1365): identity, not VERCEL_ENV, decides. A
+  // preview/dev build can carry the production URL because
+  // ALLOW_PRODUCTION_DATABASE_URL=1 downgrades the isolation gate to a
+  // warning, so every environment must refuse the canonical host.
+  describe("shared production database is never applied to, in any environment", () => {
+    /** Every case must refuse; only the environment label varies. */
+    const expectRefused = (environment: string) => {
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: environment,
+        approvedDriftCount: 1,
+        databaseUrl: CANONICAL_PROD_URL,
+        env: EMPTY_ENV,
+        warn: vi.fn(),
+      });
+
+      expect(decision.run).toBe(false);
+      expect(decision.reason).toBe("skip-canonical-production");
+    };
+
+    // Titles are static, not generated in a loop: the test-integrity sensor
+    // cannot diff dynamically registered names across revisions.
+    it("refuses the canonical production host under VERCEL_ENV=production", () => {
+      expectRefused("production");
+    });
+
+    it("refuses the canonical production host under VERCEL_ENV=preview", () => {
+      expectRefused("preview");
+    });
+
+    it("refuses the canonical production host under VERCEL_ENV=development", () => {
+      expectRefused("development");
+    });
+
+    it("refuses the canonical production host when VERCEL_ENV is empty", () => {
+      expectRefused("");
+    });
+
+    it("refuses the canonical production host under an unknown VERCEL_ENV", () => {
+      expectRefused("some-future-environment");
+    });
+
+    it("refuses the canonical host on the unpooled endpoint too", () => {
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: "preview",
+        approvedDriftCount: 3,
+        databaseUrl: CANONICAL_PROD_URL.replace("-pooler", ""),
+        env: EMPTY_ENV,
+        warn: vi.fn(),
+      });
+
+      expect(decision.run).toBe(false);
+      expect(decision.reason).toBe("skip-canonical-production");
+    });
+
+    it("still applies on drift for non-canonical hosts outside production", () => {
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: "preview",
+        approvedDriftCount: 1,
+        databaseUrl: OTHER_NONPROD_URL,
+        env: EMPTY_ENV,
+        warn: vi.fn(),
+      });
+
+      expect(decision.run).toBe(true);
+      expect(decision.reason).toBe("run");
+    });
+
+    it("does not claim zero drift when a non-production build skips for canonical-host safety", () => {
+      const msg = skipMigrateDeployMessage("preview", {
+        databaseUrl: CANONICAL_PROD_URL,
+        env: EMPTY_ENV,
+        reason: "skip-canonical-production",
+      });
+
+      expect(msg).not.toMatch(/already matches/i);
+      expect(msg).toContain(PRODUCTION_DATABASE_HOST_MARKER);
+      expect(msg).toContain("#1365");
+    });
   });
 });
