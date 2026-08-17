@@ -3,12 +3,12 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { format } from 'date-fns';
 import { AlertCircle } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { loadPastTalkExamples } from '@/lib/cfp-past-talks';
+import { resolveCfpPublicCopy } from '@/lib/cfp-public-copy';
 import CfpForm from './cfp-form';
 
 interface CfpPageProps {
@@ -37,32 +37,41 @@ export default async function CfpPage({ params }: CfpPageProps) {
 
   if (!event) notFound();
 
-  if (!event.cfpOpen) {
+  const copy = resolveCfpPublicCopy({
+    cfpOpen: event.cfpOpen,
+    cfpCloseDate: event.cfpCloseDate,
+    now: new Date(),
+  });
+
+  if (copy.state !== 'open') {
     return (
       <div className="min-h-screen bg-gray-50 py-12">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-8 text-center">
             <AlertCircle className="mx-auto mb-4 h-12 w-12 text-yellow-600" />
             <h1 className="text-2xl font-bold text-yellow-900 mb-2">
-              CFP Currently Closed
+              {copy.heading}
             </h1>
-            <p className="text-yellow-800">
-              The call for proposals for {event.name} is not currently open.
-            </p>
-            {event.cfpCloseDate && (
-              <p className="text-sm text-yellow-700 mt-2">
-                CFP closed on {format(event.cfpCloseDate, 'MMMM d, yyyy')}
+            {copy.showInterestList && (
+              <p className="text-yellow-800">
+                Want a heads-up when it opens?{' '}
+                <Link
+                  href={`/events/${event.slug}/speak`}
+                  className="font-semibold text-nebula-700 underline hover:text-nebula-800"
+                >
+                  Join the speaker interest list
+                </Link>
+                .
               </p>
             )}
-            <p className="mt-4 text-sm text-yellow-800">
-              Want a heads-up when it opens?{' '}
-              <Link
-                href={`/events/${event.slug}/speak`}
-                className="font-semibold text-nebula-700 underline hover:text-nebula-800"
-              >
-                Join the speaker interest list
-              </Link>
-              .
+            <p
+              className={
+                copy.showInterestList
+                  ? 'text-sm text-yellow-700 mt-2'
+                  : 'text-yellow-800'
+              }
+            >
+              {copy.body}
             </p>
           </div>
         </div>
@@ -82,6 +91,7 @@ export default async function CfpPage({ params }: CfpPageProps) {
         cfpCloseDate: event.cfpCloseDate?.toISOString() ?? null,
       }}
       pastTalkExamples={pastTalkExamples}
+      statusLine={copy.body}
     />
   );
 }

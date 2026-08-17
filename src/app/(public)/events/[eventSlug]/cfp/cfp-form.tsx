@@ -8,7 +8,6 @@
 import { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { format } from 'date-fns';
 import { CheckCircle, ArrowRight } from 'lucide-react';
 import {
   createCfpRequestId,
@@ -41,9 +40,12 @@ export interface CfpPastTalkExample {
 export default function CfpForm({
   event,
   pastTalkExamples = [],
+  statusLine,
 }: {
   event: CfpFormEvent;
   pastTalkExamples?: CfpPastTalkExample[];
+  /** Open-state sentence from resolveCfpPublicCopy (when the CFP closes). */
+  statusLine?: string;
 }) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [submitSuccess, setSubmitSuccess] = useState(false);
@@ -121,12 +123,9 @@ export default function CfpForm({
           <p className="text-xl text-gray-600 mb-2">
             Join us at {event.name} as a speaker
           </p>
-          {event.cfpCloseDate && (
-            <p className="text-sm text-gray-500">
-              CFP closes on{' '}
-              {format(new Date(event.cfpCloseDate), 'MMMM d, yyyy')}
-            </p>
-          )}
+          {statusLine ? (
+            <p className="text-lg text-gray-600 mb-2">{statusLine}</p>
+          ) : null}
         </div>
 
         {pastTalkExamples.length > 0 && (
