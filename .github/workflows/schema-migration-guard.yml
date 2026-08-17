@@ -32,7 +32,10 @@ name: schema-migration-guard
 on:
   pull_request:
     branches: [main, release]
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # edited: re-run when the PR body gains/loses
+    # `- Migration-edit: intentional #N` (same precedent as
+    # agent-quality-sensors.yml for Test-integrity annotations).
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
 
 concurrency:
   group: schema-migration-guard-${{ github.event.pull_request.number || github.run_id }}
@@ -215,6 +218,48 @@ jobs:
           else
             node scripts/migration-lint.mjs "${NEW_SQL[@]}"
           fi
+
+      # Gate C (advisory, #1354): flag in-place modify/delete of any migration
+      # file that already existed earlier in this PR's history (or on base).
+      # Proxy for "already deployed by a prior head of this PR" — git cannot
+      # know which heads were built. Default is advisory (exit 0 + ::warning::);
+      # do NOT set MIGRATION_IMMUTABILITY_ENFORCE here. Escape hatch:
+      #   - Migration-edit: intentional #<issue>
+      # (same list-marker shape as Test-integrity). fetch-depth: 0 above is
+      # required so git log base..HEAD sees the full PR commit range.
+      - name: Advisory — migration file immutability within PR history
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          # Advisory first per doctrine — leave unset / do not pass --enforce.
+          # MIGRATION_IMMUTABILITY_ENFORCE: "1"
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_REF"
+          BASE_SHA="$(git rev-parse "origin/$BASE_REF")"
+          if [ -z "$BASE_SHA" ]; then
+            BASE_SHA="$EVENT_BASE_SHA"
+            git fetch --no-tags origin "$BASE_SHA"
+          fi
+
+          # Prefer the PR merge-base so we only scan this PR's commits, not
+          # unrelated main history after the branch point.
+          if MB=$(git merge-base "$BASE_SHA" HEAD 2>/dev/null); then
+            BASE_SHA="$MB"
+          fi
+          echo "Immutability base SHA: ${BASE_SHA}"
+
+          # Always invoke the script. Do NOT skip on `git diff --quiet` of the
+          # end-state tree: add-then-delete (and edit-then-revert) are net-zero
+          # in the final tree but are exactly the history violations this
+          # sensor flags. The script evaluates collected git-log history and
+          # exits clean when there is nothing to flag.
+          # Do not pass --advisory: it used to override MIGRATION_IMMUTABILITY_ENFORCE
+          # and would silently keep the check advisory after someone uncommented
+          # that env var in the step env block above. Env var is the single control.
+          node scripts/migration-immutability-guard.mjs --base "$BASE_SHA"
 
   # ---------------------------------------------------------------------------
   # Detect whether this PR touches prisma/**. Cheap job; gates the rehearsal.
