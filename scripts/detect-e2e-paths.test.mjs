@@ -1,0 +1,103 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+import {
+  classifyChangedFiles,
+  formatGithubOutput,
+} from "./detect-e2e-paths.mjs";
+
+const workflow = readFileSync(
+  new URL("../.github/workflows/ci.yml", import.meta.url),
+  "utf8"
+);
+const detectorScript = fileURLToPath(
+  new URL("./detect-e2e-paths.mjs", import.meta.url)
+);
+
+/**
+ * Run the same CLI the workflow pipes changed files into.
+ * @param {string[]} files
+ */
+function runDetector(files) {
+  const dir = mkdtempSync(join(tmpdir(), "detect-e2e-paths-"));
+  const githubOutput = join(dir, "github-output");
+  writeFileSync(githubOutput, "");
+  const result = spawnSync(process.execPath, [detectorScript], {
+    encoding: "utf8",
+    input: files.join("\n") + "\n",
+    env: { ...process.env, GITHUB_OUTPUT: githubOutput },
+  });
+  const output = readFileSync(githubOutput, "utf8");
+  rmSync(dir, { recursive: true, force: true });
+  return { ...result, githubOutput: output };
+}
+
+test("the workflow calls this script and does not keep a second PATTERN copy", () => {
+  assert.match(workflow, /node scripts\/detect-e2e-paths\.mjs/);
+  assert.doesNotMatch(workflow, /\bPATTERN=/);
+  assert.doesNotMatch(workflow, /\bPERF_PATTERN=/);
+});
+
+test("a changed-file list of only .github/workflows/ci.yml emits e2e=true (#1407)", () => {
+  const classified = classifyChangedFiles([".github/workflows/ci.yml"]);
+  assert.equal(classified.e2e, true);
+  assert.equal(classified.lighthouse, false);
+  assert.equal(
+    formatGithubOutput(classified),
+    "e2e=true\nlighthouse=false\n"
+  );
+
+  const cli = runDetector([".github/workflows/ci.yml"]);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.githubOutput, /^e2e=true$/m);
+  assert.match(cli.githubOutput, /^lighthouse=false$/m);
+  assert.match(cli.stdout, /build-e2e required/);
+});
+
+test("a changed-file list of only docs/** emits e2e=false (#648)", () => {
+  const docsOnly = [
+    "docs/README.md",
+    "docs/runbooks/merge-cadence.md",
+    "docs/BACKLOG.md",
+  ];
+  const classified = classifyChangedFiles(docsOnly);
+  assert.equal(classified.e2e, false);
+  assert.equal(classified.lighthouse, false);
+  assert.equal(
+    formatGithubOutput(classified),
+    "e2e=false\nlighthouse=false\n"
+  );
+
+  const cli = runDetector(docsOnly);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.githubOutput, /^e2e=false$/m);
+  assert.match(cli.githubOutput, /^lighthouse=false$/m);
+  assert.match(cli.stdout, /build-e2e skipped/);
+});
+
+test("other workflow files stay e2e-irrelevant so the #648 skip survives", () => {
+  assert.equal(
+    classifyChangedFiles([".github/workflows/preview-deploy.yml"]).e2e,
+    false
+  );
+  assert.equal(
+    classifyChangedFiles([".github/workflows/clerk-authz-matrix.yml"]).e2e,
+    false
+  );
+});

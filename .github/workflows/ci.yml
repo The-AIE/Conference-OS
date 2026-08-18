@@ -90,8 +90,10 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Detect whether this run touches paths that can break build/e2e/Lighthouse.
-  # Cheap job; gates build-e2e so doc-only and workflow-only PRs skip the
-  # expensive matrix (issue #648). quality always runs (see comment above).
+  # Cheap job; gates build-e2e so doc-only and other-workflow-only PRs skip
+  # the expensive matrix (issue #648). A change to this workflow file itself
+  # is e2e-relevant so the job verifies itself (issue #1407). quality always
+  # runs (see comment above).
   # ---------------------------------------------------------------------------
   detect-e2e-paths:
     name: Detect e2e-relevant path changes
@@ -109,12 +111,6 @@ jobs:
         name: Detect e2e-relevant path changes
         run: |
           set -euo pipefail
-
-          # Paths that can break build, Playwright e2e, or Lighthouse.
-          # Err toward INCLUDE when uncertain — a false positive costs minutes;
-          # a false negative ships a broken main. Doc-only and workflow-only
-          # changes intentionally do NOT match.
-          PATTERN='^(src/|prisma/|tests/e2e/|public/|scripts/build\.mjs$|scripts/schema-diff-guard\.mjs$|scripts/database-env-guard\.mjs$|vercel\.json$|playwright\.config\.|lighthouserc\.json$|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|components\.json$)'
 
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE_SHA="${{ github.event.pull_request.base.sha }}"
@@ -145,36 +141,13 @@ jobs:
           echo "Changed files:"
           echo "$CHANGED"
 
-          if echo "$CHANGED" | grep -qE "$PATTERN"; then
-            echo "e2e=true" >> "$GITHUB_OUTPUT"
-            echo "e2e-relevant paths changed — build-e2e required."
-          else
-            echo "e2e=false" >> "$GITHUB_OUTPUT"
-            echo "No e2e-relevant path changes — build-e2e skipped (docs/workflow-only)."
-          fi
-
-          # Lighthouse audits exactly two routes: / and /events/all-things-ai-2026.
-          # Their markup, and therefore their performance, accessibility and SEO
-          # scores, are produced by src/ plus the build config. If none of those
-          # changed, those two pages render identically and Lighthouse can only
-          # re-measure the runner — which is what blocked PR #665, an SVG-and-
-          # generator change with zero runtime code.
-          #
-          # Deliberately NARROWER than $PATTERN: asset-only, script-only and
-          # test-only diffs skip the audit, while anything touching rendered
-          # output still runs it. Residual gap: replacing an asset the two
-          # audited pages already reference (e.g. public/hero-*.webp) would be
-          # skipped. Accept that knowingly — those files are rare, reviewed, and
-          # the perf assertion is a warn now, so the cost is a missed warning.
-          PERF_PATTERN='^(src/|prisma/|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|lighthouserc\.json$|public/hero-)'
-
-          if echo "$CHANGED" | grep -qE "$PERF_PATTERN"; then
-            echo "lighthouse=true" >> "$GITHUB_OUTPUT"
-            echo "Rendered-output paths changed — Lighthouse audit required."
-          else
-            echo "lighthouse=false" >> "$GITHUB_OUTPUT"
-            echo "No rendered-output changes — Lighthouse audit skipped (asset/script/test-only)."
-          fi
+          # Classify via scripts/detect-e2e-paths.mjs (single source of truth;
+          # tests call the same file). Err toward INCLUDE. Doc-only and
+          # other-workflow-only changes do NOT match; .github/workflows/ci.yml
+          # does, so a change to the e2e job is exercised by that job (#1407).
+          # Lighthouse stays narrower than e2e — a workflow edit cannot change
+          # the two audited pages.
+          echo "$CHANGED" | node scripts/detect-e2e-paths.mjs
 
   build-e2e:
     name: build-e2e (${{ matrix.shard }}/2)
@@ -184,8 +157,9 @@ jobs:
     timeout-minutes: 30
     # Independent of quality: both jobs run (when e2e paths change) so one red
     # check cannot hide the other (issue #586 — quality failures previously
-    # skipped e2e). Doc/workflow-only PRs skip this job via detect-e2e-paths
-    # (issue #648). Sharded across 2 runners via Playwright --shard. Check
+    # skipped e2e). Doc-only and other-workflow-only PRs skip this job via
+    # detect-e2e-paths (issue #648); edits to this file do not (#1407).
+    # Sharded across 2 runners via Playwright --shard. Check
     # names become "build-e2e (1/2)" … "build-e2e (2/2)". Branch protection
     # must require the stable build-e2e-required aggregate below, not the
     # individual matrix-expanded names.
