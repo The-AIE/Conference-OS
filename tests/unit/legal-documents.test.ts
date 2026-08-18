@@ -292,6 +292,32 @@ describe('legal go-live readiness (#1131)', () => {
   });
 });
 
+describe('legal mustache tokens (#1129)', () => {
+  it('does not treat a resolved {{REFUND_DEADLINE}} as an unpublished placeholder', async () => {
+    const { unpublishedLegalTemplateTokenError } = await import(
+      '@/lib/ticket-refund-deadline'
+    );
+    const body = 'Transfers close on {{REFUND_DEADLINE}}.';
+    expect(
+      unpublishedLegalTemplateTokenError(body, {
+        REFUND_DEADLINE: 'February 15, 2026',
+      })
+    ).toBeUndefined();
+  });
+
+  it('blocks publish when {{REFUND_DEADLINE}} cannot resolve', async () => {
+    const { unpublishedLegalTemplateTokenError } = await import(
+      '@/lib/ticket-refund-deadline'
+    );
+    const error = unpublishedLegalTemplateTokenError(
+      'Transfers close on {{REFUND_DEADLINE}}.',
+      { REFUND_DEADLINE: null }
+    );
+    expect(error).toMatch(/Unsubstituted template tokens cannot be published/);
+    expect(error).toMatch(/\{\{REFUND_DEADLINE\}\}/);
+  });
+});
+
 describe('date helpers', () => {
   it('parseIsoDateOnly and formatEffectiveDateIso round-trip UTC calendar days', () => {
     const parsed = parseIsoDateOnly('2026-08-06');

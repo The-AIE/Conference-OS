@@ -23,6 +23,10 @@ import {
   TERMS_OF_SERVICE_TEMPLATE_TEXT,
   TERMS_TEMPLATE_DOCUMENT_UPDATED_AT,
 } from '@/lib/terms-template-content';
+import {
+  formatTicketRefundTransferDeadline,
+  substituteRefundDeadlineToken,
+} from '@/lib/ticket-refund-deadline';
 
 export const TERMS_ACCEPTANCE_REQUIRED_ERROR =
   'You must accept the Terms of Service to register';
@@ -75,7 +79,16 @@ export type TermsSnapshot = {
 
 type TermsSnapshotClient = {
   organization: {
-    findFirst: () => Promise<{ id: string } | null>;
+    findFirst: () => Promise<{
+      id: string;
+      featuredEventId?: string | null;
+    } | null>;
+  };
+  event?: {
+    findUnique: (args: {
+      where: { id: string };
+      select: { startDate: true; timezone: true };
+    }) => Promise<{ startDate: Date; timezone: string } | null>;
   };
   organizationLegalDocument: {
     findUnique: (args: {
@@ -97,6 +110,19 @@ type TermsSnapshotClient = {
     } | null>;
   };
 };
+
+async function featuredEventDeadlineLabel(
+  db: TermsSnapshotClient,
+  featuredEventId: string | null | undefined
+): Promise<string | null> {
+  if (!featuredEventId || !db.event?.findUnique) return null;
+  const event = await db.event.findUnique({
+    where: { id: featuredEventId },
+    select: { startDate: true, timezone: true },
+  });
+  if (!event) return null;
+  return formatTicketRefundTransferDeadline(event.startDate, event.timezone);
+}
 
 function templateSnapshot(): TermsSnapshot {
   return {
@@ -134,11 +160,22 @@ async function loadTermsSnapshot(
         },
       });
       if (isPublishedLegalDocument(doc) && doc) {
+        const deadlineLabel = await featuredEventDeadlineLabel(
+          db,
+          organization.featuredEventId
+        );
         return {
           docType: 'TERMS',
-          contentSnapshot: doc.body,
+          contentSnapshot: substituteRefundDeadlineToken(
+            doc.body,
+            deadlineLabel
+          ),
           documentUpdatedAt: doc.updatedAt,
-          versionToken: doc.updatedAt.toISOString(),
+          // The snapshot embeds a deadline resolved from the featured event,
+          // so the version must bind that value too. Versioning on the
+          // document's updatedAt alone let the event move underneath an
+          // in-flight acceptance and store terms the buyer never saw (#1129).
+          versionToken: `${doc.updatedAt.toISOString()}|deadline=${deadlineLabel ?? 'none'}`,
         };
       }
     }

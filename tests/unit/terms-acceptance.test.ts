@@ -79,13 +79,97 @@ describe('resolveTermsSnapshot', () => {
       },
     };
 
-    const snapshot = await resolveTermsSnapshot(db, updatedAt.toISOString());
+    const snapshot = await resolveTermsSnapshot(
+      db,
+      `${updatedAt.toISOString()}|deadline=none`
+    );
     expect(snapshot.docType).toBe('TERMS');
     expect(snapshot.contentSnapshot).toBe(
       '# Custom Terms\n\nOrganizer counsel review.'
     );
     expect(snapshot.documentUpdatedAt).toEqual(updatedAt);
-    expect(snapshot.versionToken).toBe(updatedAt.toISOString());
+    expect(snapshot.versionToken).toBe(
+      `${updatedAt.toISOString()}|deadline=none`
+    );
+  });
+
+  it('resolves {{REFUND_DEADLINE}} from the featured event when snapshotting TERMS', async () => {
+    const updatedAt = new Date('2026-06-15T12:00:00.000Z');
+    const db = {
+      organization: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'org-1',
+          featuredEventId: 'evt-1',
+        }),
+      },
+      event: {
+        findUnique: vi.fn().mockResolvedValue({
+          startDate: new Date('2026-03-27T13:00:00.000Z'),
+          timezone: 'America/New_York',
+        }),
+      },
+      organizationLegalDocument: {
+        findUnique: vi.fn().mockResolvedValue({
+          body: 'Transfers close on {{REFUND_DEADLINE}}.',
+          isPublished: true,
+          updatedAt,
+        }),
+      },
+    };
+
+    const snapshot = await resolveTermsSnapshot(
+      db,
+      `${updatedAt.toISOString()}|deadline=March 20, 2026`
+    );
+    expect(snapshot.contentSnapshot).toBe(
+      'Transfers close on March 20, 2026.'
+    );
+    expect(db.event.findUnique).toHaveBeenCalled();
+  });
+
+  it('binds the resolved deadline into the version token, so moving the featured event invalidates an in-flight acceptance (#1129)', async () => {
+    const updatedAt = new Date('2026-06-15T12:00:00.000Z');
+    const dbFor = (startDate: string) => ({
+      organization: {
+        findFirst: vi
+          .fn()
+          .mockResolvedValue({ id: 'org-1', featuredEventId: 'evt-1' }),
+      },
+      event: {
+        findUnique: vi.fn().mockResolvedValue({
+          startDate: new Date(startDate),
+          timezone: 'America/New_York',
+        }),
+      },
+      organizationLegalDocument: {
+        findUnique: vi.fn().mockResolvedValue({
+          body: 'Transfers close on {{REFUND_DEADLINE}}.',
+          isPublished: true,
+          updatedAt,
+        }),
+      },
+    });
+
+    const march = await resolveTermsSnapshot(
+      dbFor('2026-03-27T13:00:00.000Z'),
+      `${updatedAt.toISOString()}|deadline=March 20, 2026`
+    );
+    const april = await resolveTermsSnapshot(
+      dbFor('2026-04-17T13:00:00.000Z'),
+      `${updatedAt.toISOString()}|deadline=April 10, 2026`
+    );
+
+    expect(march.contentSnapshot).toBe('Transfers close on March 20, 2026.');
+    expect(april.contentSnapshot).toBe('Transfers close on April 10, 2026.');
+
+    // Same document, same updatedAt — versioning on updatedAt alone would make
+    // these identical and let the April text be stored against a March consent.
+    expect(march.versionToken).not.toBe(april.versionToken);
+
+    // A buyer who saw "March 20" cannot have "April 10" stored under them.
+    await expect(
+      resolveTermsSnapshot(dbFor('2026-04-17T13:00:00.000Z'), march.versionToken)
+    ).rejects.toThrow();
   });
 
   it('falls back to in-repo template when no org doc exists (non-empty)', async () => {
@@ -283,8 +367,10 @@ describe('getTermsDocumentUpdatedAtForForm', () => {
         }),
       },
     };
+    // The form field carries the full version token, which now binds the
+    // resolved refund deadline as well as the document's updatedAt (#1129).
     await expect(getTermsDocumentUpdatedAtForForm(db)).resolves.toBe(
-      updatedAt.toISOString()
+      `${updatedAt.toISOString()}|deadline=none`
     );
   });
 });
@@ -640,7 +726,7 @@ describe('createRegistration termsAccepted gate (#20)', () => {
     const result = await createRegistration({
       ...BASE_INPUT,
       termsAccepted: true,
-      termsDocumentUpdatedAt: orgUpdatedAt.toISOString(),
+      termsDocumentUpdatedAt: `${orgUpdatedAt.toISOString()}|deadline=none`,
     });
 
     expect(result.error).toBeUndefined();

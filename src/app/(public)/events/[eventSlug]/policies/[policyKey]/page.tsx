@@ -9,6 +9,10 @@ import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
+import {
+  formatTicketRefundTransferDeadline,
+  substituteRefundDeadlineToken,
+} from '@/lib/ticket-refund-deadline';
 
 const BUILT_IN: Record<string, { field: string; label: string }> = {
   'terms-of-service': { field: 'termsOfService', label: 'Terms of Service' },
@@ -58,6 +62,12 @@ export default async function PolicyPage({
 
   if (!body) notFound();
 
+  const deadlineLabel = formatTicketRefundTransferDeadline(
+    event.startDate,
+    event.timezone
+  );
+  const resolvedBody = substituteRefundDeadlineToken(body, deadlineLabel);
+
   return (
     <div className="mx-auto max-w-3xl px-4 py-16 sm:px-6">
       <Link
@@ -69,7 +79,7 @@ export default async function PolicyPage({
       <h1 className="mb-2 text-3xl font-bold text-gray-900">{title}</h1>
       <p className="mb-10 text-sm text-gray-500">{event.name}</p>
       <div className="prose prose-gray max-w-none whitespace-pre-wrap text-gray-700 leading-relaxed">
-        {body}
+        {resolvedBody}
       </div>
     </div>
   );

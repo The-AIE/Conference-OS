@@ -36,6 +36,7 @@ import {
   TIER_LADDER_STATUS_LABELS,
   type TierLadderStatus,
 } from '@/lib/ticket-tiers';
+import { formatTicketRefundTransferDeadline } from '@/lib/ticket-refund-deadline';
 
 interface RegisterClientProps {
   event: Event;
@@ -69,6 +70,10 @@ export default function RegisterClient({
 }: RegisterClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const refundDeadlineLabel = formatTicketRefundTransferDeadline(
+    event.startDate,
+    event.timezone
+  );
   const defaultTicketId =
     ticketTypes.find((t) => t.purchasable !== false)?.id ||
     ticketTypes[0]?.id ||
@@ -741,6 +746,9 @@ export default function RegisterClient({
               <Link href="/refunds" className="underline hover:text-gray-800">
                 refund policy
               </Link>
+              {refundDeadlineLabel
+                ? `. Refunds and transfers are available through ${refundDeadlineLabel}`
+                : ''}
               .
             </p>
           </div>

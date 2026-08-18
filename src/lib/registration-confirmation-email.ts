@@ -14,6 +14,10 @@ import { format } from 'date-fns';
 import { buildConfirmationUrl } from '@/lib/confirmation-token';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import { escapeHtml } from '@/lib/safe-html';
+import {
+  formatEventDateInTimeZone,
+  formatTicketRefundTransferDeadline,
+} from '@/lib/ticket-refund-deadline';
 
 export type RegistrationConfirmationEmailInput = {
   to: string;
@@ -21,6 +25,8 @@ export type RegistrationConfirmationEmailInput = {
   lastName: string;
   eventName: string;
   eventStartDate: Date;
+  /** Event IANA timezone; used to compute the refund/transfer deadline. */
+  eventTimezone?: string;
   eventSlug: string;
   registrationId: string;
   ticketName: string;
@@ -43,13 +49,26 @@ export function buildRegistrationConfirmationEmailContent(input: {
   lastName: string;
   eventName: string;
   eventStartDate: Date;
+  eventTimezone?: string;
   ticketName: string;
   registrationId: string;
   refundsUrl: string;
   confirmationUrl: string;
 }): { subject: string; html: string; text: string } {
   const name = `${input.firstName} ${input.lastName}`.trim() || 'there';
-  const eventDate = format(input.eventStartDate, 'MMMM d, yyyy');
+  // Event date and refund deadline must be expressed in the same zone: with
+  // the date in server-local time and the deadline in event-local time, a
+  // cross-midnight event reads as an eight-day window (#1129).
+  const eventDate =
+    (input.eventTimezone
+      ? formatEventDateInTimeZone(input.eventStartDate, input.eventTimezone)
+      : null) ?? format(input.eventStartDate, 'MMMM d, yyyy');
+  const deadlineLabel = input.eventTimezone
+    ? formatTicketRefundTransferDeadline(
+        input.eventStartDate,
+        input.eventTimezone
+      )
+    : null;
   const subject = `Registration confirmed — ${input.eventName}`;
   const safeName = escapeHtml(name);
   const safeEvent = escapeHtml(input.eventName);
@@ -58,6 +77,10 @@ export function buildRegistrationConfirmationEmailContent(input: {
   const safeRegId = escapeHtml(input.registrationId);
   const safeRefunds = escapeHtml(input.refundsUrl);
   const safeConfirm = escapeHtml(input.confirmationUrl);
+  const deadlineClause = deadlineLabel
+    ? ` through ${escapeHtml(deadlineLabel)}`
+    : '';
+  const deadlineText = deadlineLabel ? ` through ${deadlineLabel}` : '';
 
   const html = `
 <p>Hi ${safeName},</p>
@@ -70,7 +93,7 @@ export function buildRegistrationConfirmationEmailContent(input: {
 </ul>
 <p><a href="${safeConfirm}">View your confirmation</a></p>
 <p>Refunds and transfers are governed by our
-<a href="${safeRefunds}">refund policy</a>.</p>
+<a href="${safeRefunds}">refund policy</a>${deadlineClause}.</p>
 <p>See you at the event.</p>
 `.trim();
 
@@ -85,6 +108,7 @@ export function buildRegistrationConfirmationEmailContent(input: {
     '',
     `View your confirmation: ${input.confirmationUrl}`,
     `Refund policy: ${input.refundsUrl}`,
+    `Refunds and transfers are governed by our refund policy${deadlineText}.`,
     '',
     'See you at the event.',
   ].join('\n');
@@ -116,6 +140,7 @@ export async function sendRegistrationConfirmationEmail(
     lastName: input.lastName,
     eventName: input.eventName,
     eventStartDate: input.eventStartDate,
+    eventTimezone: input.eventTimezone,
     ticketName: input.ticketName,
     registrationId: input.registrationId,
     refundsUrl,

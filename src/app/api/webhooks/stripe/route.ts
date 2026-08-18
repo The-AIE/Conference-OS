@@ -418,7 +418,7 @@ export async function POST(request: NextRequest) {
             clerkUserId: string | null;
             lastTouchUtmContent: string | null;
             firstTouchUtmContent: string | null;
-            event: { name: string; slug: string; startDate: Date };
+            event: { name: string; slug: string; startDate: Date; timezone: string };
             ticketType: { name: string };
           } | null = null;
           try {
@@ -439,6 +439,7 @@ export async function POST(request: NextRequest) {
                     name: true,
                     slug: true,
                     startDate: true,
+                    timezone: true,
                   },
                 },
                 ticketType: { select: { name: true } },
@@ -505,6 +506,7 @@ export async function POST(request: NextRequest) {
                 lastName: reg.lastName,
                 eventName: reg.event.name,
                 eventStartDate: reg.event.startDate,
+                eventTimezone: reg.event.timezone,
                 eventSlug: reg.event.slug,
                 registrationId: reg.id,
                 ticketName: reg.ticketType.name,
