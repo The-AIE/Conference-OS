@@ -47,8 +47,8 @@ describe('registration confirmation email (#20)', () => {
         'https://example.com/events/all-things-ai/confirmation?token=abc.sig',
     });
 
-    expect(content.html).toContain('through February 27, 2026');
-    expect(content.text).toContain('through February 27, 2026');
+    expect(content.html).toContain('through March 20, 2026');
+    expect(content.text).toContain('through March 20, 2026');
   });
 
   it('sends via the injected transport with an idempotency key', async () => {

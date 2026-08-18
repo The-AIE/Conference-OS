@@ -114,7 +114,7 @@ describe('resolveTermsSnapshot', () => {
 
     const snapshot = await resolveTermsSnapshot(db, updatedAt.toISOString());
     expect(snapshot.contentSnapshot).toBe(
-      'Transfers close on February 27, 2026.'
+      'Transfers close on March 20, 2026.'
     );
     expect(db.event.findUnique).toHaveBeenCalled();
   });
