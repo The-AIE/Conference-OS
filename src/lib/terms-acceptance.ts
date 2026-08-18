@@ -171,7 +171,11 @@ async function loadTermsSnapshot(
             deadlineLabel
           ),
           documentUpdatedAt: doc.updatedAt,
-          versionToken: doc.updatedAt.toISOString(),
+          // The snapshot embeds a deadline resolved from the featured event,
+          // so the version must bind that value too. Versioning on the
+          // document's updatedAt alone let the event move underneath an
+          // in-flight acceptance and store terms the buyer never saw (#1129).
+          versionToken: `${doc.updatedAt.toISOString()}|deadline=${deadlineLabel ?? 'none'}`,
         };
       }
     }

@@ -14,7 +14,10 @@ import { format } from 'date-fns';
 import { buildConfirmationUrl } from '@/lib/confirmation-token';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import { escapeHtml } from '@/lib/safe-html';
-import { formatTicketRefundTransferDeadline } from '@/lib/ticket-refund-deadline';
+import {
+  formatEventDateInTimeZone,
+  formatTicketRefundTransferDeadline,
+} from '@/lib/ticket-refund-deadline';
 
 export type RegistrationConfirmationEmailInput = {
   to: string;
@@ -53,7 +56,13 @@ export function buildRegistrationConfirmationEmailContent(input: {
   confirmationUrl: string;
 }): { subject: string; html: string; text: string } {
   const name = `${input.firstName} ${input.lastName}`.trim() || 'there';
-  const eventDate = format(input.eventStartDate, 'MMMM d, yyyy');
+  // Event date and refund deadline must be expressed in the same zone: with
+  // the date in server-local time and the deadline in event-local time, a
+  // cross-midnight event reads as an eight-day window (#1129).
+  const eventDate =
+    (input.eventTimezone
+      ? formatEventDateInTimeZone(input.eventStartDate, input.eventTimezone)
+      : null) ?? format(input.eventStartDate, 'MMMM d, yyyy');
   const deadlineLabel = input.eventTimezone
     ? formatTicketRefundTransferDeadline(
         input.eventStartDate,

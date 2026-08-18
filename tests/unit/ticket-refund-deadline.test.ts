@@ -16,6 +16,8 @@ import {
   formatCalendarDateLong,
   formatTicketRefundTransferDeadline,
   substituteRefundDeadlineToken,
+  endOfDayInTimeZone,
+  refundTransferDeadlineInstant,
   subtractOneWeek,
   unpublishedLegalTemplateTokenError,
   unresolvedLegalTemplateTokens,
@@ -23,7 +25,8 @@ import {
 
 describe('ticket refund/transfer deadline (#1129)', () => {
   it('subtracts one week from an ordinary mid-month start date', () => {
-    // 15 March 2026 09:00 America/New_York = 2026-03-15T13:00:00.000Z
+    // 15 March 2026 09:00 America/New_York = 2026-03-15T13:00:00.000Z;
+    // one week earlier is 8 March 2026.
     const start = new Date('2026-03-15T13:00:00.000Z');
     const deadline = computeTicketRefundTransferDeadline(
       start,
@@ -202,5 +205,68 @@ describe('attendee-facing refund copy (#1129)', () => {
     expect(source).not.toMatch(/February 27|Feb 27|2026-02-27|02\/27/);
     expect(source).not.toContain('[TRANSFER DEADLINE]');
     expect(source).not.toContain('[REFUND CUTOFF BEFORE EVENT]');
+  });
+});
+
+describe('deadline as an enforceable instant (#1129)', () => {
+  it('runs to the END of the deadline day in the event timezone, not its midnight', () => {
+    // Event 27 March 2026 in New York -> deadline day 20 March.
+    // 20 March 2026 23:59:59.999 EDT (UTC-4) = 2026-03-21T03:59:59.999Z.
+    const instant = refundTransferDeadlineInstant(
+      new Date('2026-03-27T13:00:00.000Z'),
+      'America/New_York'
+    );
+    expect(instant?.toISOString()).toBe('2026-03-21T03:59:59.999Z');
+
+    // Midnight-boundary semantics would have silently cost attendees a day:
+    // an attendee acting at 10am on 20 March must still be inside the window.
+    const tenAmOnDeadlineDay = new Date('2026-03-20T14:00:00.000Z');
+    expect(instant!.getTime()).toBeGreaterThan(tenAmOnDeadlineDay.getTime());
+  });
+
+  it('resolves the local end-of-day correctly on either side of a DST change', () => {
+    // US DST began 8 March 2026. A deadline day before the change is UTC-5,
+    // after it is UTC-4; a single fixed offset would be wrong for one of them.
+    expect(
+      endOfDayInTimeZone({ year: 2026, month: 3, day: 1 }, 'America/New_York')
+        ?.toISOString()
+    ).toBe('2026-03-02T04:59:59.999Z');
+    expect(
+      endOfDayInTimeZone({ year: 2026, month: 3, day: 20 }, 'America/New_York')
+        ?.toISOString()
+    ).toBe('2026-03-21T03:59:59.999Z');
+  });
+
+  it('matches the date shown to attendees', () => {
+    const start = new Date('2026-03-27T13:00:00.000Z');
+    const zone = 'America/New_York';
+    const shown = formatTicketRefundTransferDeadline(start, zone);
+    const enforced = refundTransferDeadlineInstant(start, zone);
+    // The enforced instant must fall on the very calendar day advertised.
+    expect(calendarDateInTimeZone(enforced!, zone)).toEqual(
+      computeTicketRefundTransferDeadline(start, zone)
+    );
+    expect(shown).toBe('March 20, 2026');
+  });
+
+  it('returns null for an unusable timezone', () => {
+    expect(
+      refundTransferDeadlineInstant(
+        new Date('2026-03-27T13:00:00.000Z'),
+        'Not/A_Zone'
+      )
+    ).toBeNull();
+    expect(
+      endOfDayInTimeZone({ year: 2026, month: 3, day: 20 }, 'Not/A_Zone')
+    ).toBeNull();
+  });
+
+  it('does not remap two-digit years into the 1900s', () => {
+    // Date.UTC(99, ...) means 1999; the helper must preserve year 99.
+    expect(subtractOneWeek({ year: 99, month: 1, day: 8 })).toEqual({
+      year: 99,
+      month: 1,
+      day: 1,
+    });
   });
 });

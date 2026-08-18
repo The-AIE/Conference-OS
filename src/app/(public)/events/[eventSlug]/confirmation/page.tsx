@@ -16,7 +16,11 @@ import { isResendConfigured } from '@/lib/resend';
 import { isTwilioConfigured } from '@/lib/twilio';
 import { verifyConfirmationToken } from '@/lib/confirmation-token';
 import { getCurrentSubject } from '@/lib/auth';
-import { formatTicketRefundTransferDeadline } from '@/lib/ticket-refund-deadline';
+import {
+  formatEventDateInTimeZone,
+  formatTicketRefundTransferDeadline,
+  refundTransferDeadlineInstant,
+} from '@/lib/ticket-refund-deadline';
 
 interface ConfirmationPageProps {
   params: Promise<{
@@ -215,12 +219,22 @@ export default async function ConfirmationPage({
   }
 
   const finalPrice = Math.max(0, ticketPrice - discountAmount);
-  const eventStartDate = format(registration.event.startDate, 'MMMM d, yyyy');
+  // Format the event date in the EVENT's timezone, matching the deadline
+  // below. Mixing server-local and event-local dates made the gap between
+  // them read as eight days instead of seven (#1129).
+  const eventStartDate =
+    formatEventDateInTimeZone(
+      registration.event.startDate,
+      registration.event.timezone
+    ) ?? format(registration.event.startDate, 'MMMM d, yyyy');
   const refundDeadlineLabel = formatTicketRefundTransferDeadline(
     registration.event.startDate,
     registration.event.timezone
   );
-  const transferCutoff = registration.event.ticketTransferCutoffAt;
+  const transferCutoff = refundTransferDeadlineInstant(
+    registration.event.startDate,
+    registration.event.timezone
+  );
   const canRequestTransfer =
     registration.event.ticketTransfersEnabled &&
     transferCutoff &&
