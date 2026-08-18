@@ -65,10 +65,15 @@ Clerk keys #120, domain #99, deliverability #97, backups #90, EULA #107, GDPR
    ```
 3. Vercel deploys `release` to Production. Wait for the exact promoted SHA to
    report READY and exercise critical Production paths. If the release
-   includes schema changes, manually run **Actions → `production-migrate` →
-   Run workflow** and inspect the log — this step is `workflow_dispatch`-only
-   (not automatic on push to `release`; see note in the workflow file), so it
-   will not run itself.
+   includes schema changes, dispatch **Actions → `production-migrate`** from
+   the default branch (`main`). Choose the `install` (canonical
+   `conference-os-vercel` or `conference-os-ata`). For the first run of a
+   given span, set `rehearsal_target` to a Neon branch cloned from that
+   install's production branch and inspect the log before an empty
+   `rehearsal_target` apply against live production. The workflow is
+   `workflow_dispatch`-only (not automatic on push to `release`). The
+   running YAML and apply script come from the default branch; only
+   `*/migration.sql` comes from the install's pin.
 4. Tag the verified SHA. Pushing the tag triggers
    `.github/workflows/release.yml` → a GitHub Release with generated notes:
    ```bash
@@ -172,8 +177,10 @@ Production apply is the post-release workflow
 `.github/workflows/production-migrate.yml` →
 `scripts/apply-production-migrations.mjs`, triggered manually
 (`workflow_dispatch`-only — see [Cut a release](#cut-a-release-normal-path)
-step 3). Preview/Development still apply in the build under the #678
-advisory-lock policy.
+step 3). The workflow checks out the default branch as the trusted control
+plane and copies only `*/migration.sql` from the install's pin
+(`migration_lock.toml` stays trusted). Preview/Development still apply in
+the build under the #678 advisory-lock policy.
 
 That decoupling creates a brief window where **deployed code and production
 schema can be one migration apart**. Rollback must account for both sides:
@@ -184,7 +191,7 @@ schema can be one migration apart**. Rollback must account for both sides:
 | Bad **code** deploy; migration apply job **failed** or has not run yet | Instant Vercel promote / re-point `release`. Schema is still on the previous version — safest case. Fix the migration on `main`, re-promote. | Do not force-run production-migrate against a broken SQL file. |
 | Migration **applied**, new code depends on it, and you must roll code back | Only safe if the rolled-back code still works against the new schema (optional columns, dual-read, etc.). If it does not, this was an expand/contract violation — fix forward with a new release, or escalate to PITR (below). | Do not DROP/RENAME to “match” old code. |
 | Migration applied data-destroying or irreversible shape (should be impossible: CI lint + drift gate + no override) | Treat as incident: stop promotes, freeze schema, open owner-led recovery. PITR / Neon branch restore per [neon-pitr-restore.md](./runbooks/neon-pitr-restore.md) if data was harmed. | Do not reintroduce `db push`. Do not edit prod rows as “rollback.” |
-| Need to re-run apply after a transient failure | Actions → `production-migrate` → `Run workflow` (`workflow_dispatch`). The script is idempotent (`migrate deploy` + zero-drift verify). | Do not paste Production `DATABASE_URL` into a laptop shell casually. |
+| Need to re-run apply after a transient failure | Actions → `production-migrate` → `Run workflow` (`workflow_dispatch`) from the default branch, same `install`, empty `rehearsal_target`. The script is idempotent (`migrate deploy` + zero-drift verify). | Do not paste Production `DATABASE_URL` into a laptop shell casually. |
 
 **Forward-only schema rule (unchanged):** Prisma does not ship automatic
 down-migrations. A “schema rollback” is always a **new forward migration**

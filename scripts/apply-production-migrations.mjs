@@ -6,23 +6,35 @@
  */
 
 /**
- * Controlled production schema apply (#1290).
+ * Controlled production schema apply (#1290, redesign #1375).
  *
  * Production `prisma migrate deploy` no longer runs inside the Vercel build
  * (scripts/build.mjs). This script is the post-release apply path:
  *   .github/workflows/production-migrate.yml via explicit workflow_dispatch.
  *
+ * Trust split (endorsed on #1380, implemented here — do not invert it):
+ *   - This script, config/install-database-map.json, and target resolution
+ *     come from the TRUSTED default-branch checkout.
+ *   - The pinned ref contributes INERT DATA only: each migration.sql file.
+ *   - `migration_lock.toml` is owned by the trusted checkout.
+ *   - `prisma migrate deploy` reads schema.prisma only to locate the
+ *     datasource; it does not diff models. Trusted schema over pinned
+ *     migrations is therefore well defined.
+ *
  * Safety chain (same gates as the historical build path, without blocking
  * the Next.js build):
- *   1. Resolve DATABASE_URL (env, or Neon API for the canonical prod project)
- *   2. Refuse non-production hosts
+ *   1. Resolve DATABASE_URL (env, or Neon API for the selected install)
+ *   2. Refuse non-production hosts (skipped only after a rehearsal target
+ *      has been proven to be a distinct Neon branch id in the same project)
  *   3. inspectCommittedMigrations — destructive SQL fail-closed
  *   4. prisma migrate diff + inspectSchemaDiff — non-additive fail-closed
  *   5. prisma migrate deploy (with advisory-lock retries)
- *   6. zero-drift verify
+ *   6. zero-drift verify (against schema.prisma, or against the staged
+ *      migrations directory when the pin is a strict prefix of trusted)
  *
  * Preview/dev still apply inside the Vercel build under migrate-deploy-policy
- * (#678). This script is production-only and must never be pointed at nonprod.
+ * (#678). This script is production-only and must never be pointed at nonprod
+ * except via the explicit, validated rehearsal-target path.
  */
 
 import { spawn } from "node:child_process";
@@ -61,8 +73,54 @@ const DEFAULT_INSTALL_MAP = path.join(
   "config",
   "install-database-map.json"
 );
+const DEFAULT_WORKFLOW_PATH = path.join(
+  repositoryRoot,
+  ".github",
+  "workflows",
+  "production-migrate.yml"
+);
 const NEON_API = "https://console.neon.tech/api/v2";
 const NEON_API_TIMEOUT_MS = 15_000;
+const SAFE_TOKEN = /^[A-Za-z0-9._/-]{1,200}$/;
+
+/**
+ * Install whose production database this script targets when nothing selects
+ * another one. Historically the only choice (#1290); kept as the default so
+ * an unparameterized call behaves exactly as before.
+ */
+export const DEFAULT_INSTALL = "conference-os-vercel";
+
+/**
+ * Env var naming the install to migrate. Each install in
+ * config/install-database-map.json owns a distinct production Neon project
+ * and a distinct pinned git branch.
+ */
+export const INSTALL_ENV_VAR = "PRODUCTION_MIGRATE_INSTALL";
+
+/**
+ * Optional Neon branch name in the install's production project. When set,
+ * the apply targets that branch instead of neon.production. Refused unless
+ * it resolves to a branch id distinct from the configured production branch.
+ */
+export const REHEARSAL_ENV_VAR = "PRODUCTION_MIGRATE_REHEARSAL_TARGET";
+
+/** Drift-check destination. Default matches the #1290 script byte-for-byte. */
+export const DRIFT_TARGET_ENV_VAR = "PRODUCTION_MIGRATE_DRIFT_TARGET";
+
+export const PINNED_PREFIX_DIVERGED_MESSAGE =
+  "Pinned migration list is not an ordered prefix of the trusted branch";
+export const PINNED_SQL_MISMATCH_MESSAGE =
+  "Pinned migration.sql is not byte-identical to the trusted copy";
+export const REHEARSAL_NOT_DISTINCT_MESSAGE =
+  "Rehearsal target resolved to the install production branch id";
+export const REHEARSAL_DATABASE_URL_REFUSED_MESSAGE =
+  "Refusing DATABASE_URL override while a rehearsal target is set";
+export const NONCANONICAL_DATABASE_URL_REFUSED_MESSAGE =
+  "Refusing DATABASE_URL override for a non-canonical install";
+export const INSTALL_CHOICE_MISMATCH_MESSAGE =
+  "production-migrate install choice list does not match config/install-database-map.json keys";
+export const INSTALL_NOT_CHOICE_MESSAGE =
+  "production-migrate workflow install input must be type: choice";
 
 async function fetchWithTimeout(fetchImpl, input, init = {}) {
   const controller = new AbortController();
@@ -128,7 +186,114 @@ function describeTransientRetry(error) {
 }
 
 /**
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
+ * @returns {string}
+ */
+export function resolveInstallName(env = process.env) {
+  const raw = env[INSTALL_ENV_VAR];
+  return raw != null && String(raw).trim()
+    ? String(raw).trim()
+    : DEFAULT_INSTALL;
+}
+
+/**
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
+ * @returns {string} empty string when the rehearsal input is absent
+ */
+export function resolveRehearsalTarget(env = process.env) {
+  const raw = env[REHEARSAL_ENV_VAR];
+  return raw != null && String(raw).trim() ? String(raw).trim() : "";
+}
+
+/**
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
+ * @returns {"schema" | "migrations"}
+ */
+export function resolveDriftTarget(env = process.env) {
+  const raw = env[DRIFT_TARGET_ENV_VAR];
+  const value = raw != null && String(raw).trim() ? String(raw).trim() : "schema";
+  if (value !== "schema" && value !== "migrations") {
+    throw new Error(
+      `Unknown ${DRIFT_TARGET_ENV_VAR} "${value}". Expected "schema" or "migrations".`
+    );
+  }
+  return value;
+}
+
+/**
+ * @param {string} name
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function assertSafeToken(name, value) {
+  const text = String(value ?? "");
+  if (!SAFE_TOKEN.test(text)) {
+    throw new Error(
+      `Refusing unsafe value for ${name}: ${JSON.stringify(text)}`
+    );
+  }
+  return text;
+}
+
+/**
+ * Load one install's production Neon project/branch from the trusted map.
+ *
+ * @param {string} [install]
+ * @param {string} [mapPath]
+ * @param {{ readFileSync: Function }} [fsModule]
+ */
+export function loadInstallProductionNeonTarget(
+  install = DEFAULT_INSTALL,
+  mapPath = DEFAULT_INSTALL_MAP,
+  fsModule = fs
+) {
+  const raw = fsModule.readFileSync(mapPath, "utf8");
+  const parsed = JSON.parse(raw);
+  const entry = parsed?.installs?.[install];
+  if (!entry) {
+    const known = Object.keys(parsed?.installs ?? {}).join(", ") || "(none)";
+    throw new Error(
+      `Unknown install "${install}". config/install-database-map.json defines: ${known}.`
+    );
+  }
+  const prod = entry?.neon?.production;
+  if (!prod?.projectId || !prod?.branch) {
+    throw new Error(
+      `config/install-database-map.json missing ${install}.neon.production projectId/branch`
+    );
+  }
+  return {
+    install,
+    pinBranch: entry.pinBranch ? String(entry.pinBranch) : null,
+    projectId: String(prod.projectId),
+    branch: String(prod.branch),
+    databaseName: String(parsed.defaultDatabaseName || "neondb"),
+  };
+}
+
+/**
+ * An install with no pinned git branch has no controlled production apply
+ * path — nothing defines which reviewed commit its migrations come from.
+ *
+ * @param {{ install: string, pinBranch: string | null }} target
+ */
+export function assertInstallHasControlledApplyPath(target) {
+  if (!target?.pinBranch) {
+    throw new Error(
+      `Install "${target?.install}" has no pinBranch in config/install-database-map.json; ` +
+        "it has no controlled production apply path and must not be migrated by this script."
+    );
+  }
+  return target;
+}
+
+/**
  * Load the canonical production Neon project/branch for conference-os-vercel.
+ *
+ * Return shape is deliberately the original three fields so existing callers
+ * and their tests stay byte-identical. New code should call
+ * loadInstallProductionNeonTarget.
+ *
  * @param {string} [mapPath]
  * @param {{ readFileSync: Function }} [fsModule]
  */
@@ -136,19 +301,312 @@ export function loadCanonicalProductionNeonTarget(
   mapPath = DEFAULT_INSTALL_MAP,
   fsModule = fs
 ) {
-  const raw = fsModule.readFileSync(mapPath, "utf8");
-  const parsed = JSON.parse(raw);
-  const prod = parsed?.installs?.["conference-os-vercel"]?.neon?.production;
-  if (!prod?.projectId || !prod?.branch) {
+  const target = loadInstallProductionNeonTarget(
+    DEFAULT_INSTALL,
+    mapPath,
+    fsModule
+  );
+  return {
+    projectId: target.projectId,
+    branch: target.branch,
+    databaseName: target.databaseName,
+  };
+}
+
+/**
+ * Migration directories Prisma would apply, in apply order (lexicographic
+ * folder name). `migration_lock.toml` is a file, not a migration, and is
+ * never part of this list.
+ *
+ * @param {string} migrationsDir
+ * @param {{ readdirSync: Function, readFileSync: Function }} [fsModule]
+ * @returns {string[]}
+ */
+export function listMigrationDirectoryNames(migrationsDir, fsModule = fs) {
+  let entries;
+  try {
+    entries = fsModule.readdirSync(migrationsDir, { withFileTypes: true });
+  } catch (error) {
     throw new Error(
-      "config/install-database-map.json missing conference-os-vercel.neon.production projectId/branch"
+      `Cannot read migrations directory ${migrationsDir}: ${
+        error instanceof Error ? error.message : error
+      }`
     );
   }
+  const names = [];
+  for (const entry of entries) {
+    const name = typeof entry === "string" ? entry : entry?.name;
+    if (!name || name === "migration_lock.toml") continue;
+    const isDirectory =
+      typeof entry === "string"
+        ? true
+        : typeof entry?.isDirectory === "function"
+          ? entry.isDirectory()
+          : false;
+    if (!isDirectory) continue;
+    try {
+      fsModule.readFileSync(path.join(migrationsDir, name, "migration.sql"));
+    } catch {
+      continue;
+    }
+    names.push(String(name));
+  }
+  names.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  return names;
+}
+
+/**
+ * Load-bearing prefix check. `prisma migrate deploy` checksums only
+ * migrations already recorded in `_prisma_migrations`. A pinned history
+ * that is not an ancestor-consistent prefix of the trusted branch can
+ * introduce divergent, unchecked SQL. This must run in the trusted
+ * position before any apply.
+ *
+ * @param {string} pinnedMigrationsDir
+ * @param {string} trustedMigrationsDir
+ * @param {{ readdirSync: Function, readFileSync: Function }} [fsModule]
+ */
+export function assertPinnedMigrationsAreTrustedPrefix(
+  pinnedMigrationsDir,
+  trustedMigrationsDir,
+  fsModule = fs
+) {
+  const pinned = listMigrationDirectoryNames(pinnedMigrationsDir, fsModule);
+  const trusted = listMigrationDirectoryNames(trustedMigrationsDir, fsModule);
+
+  for (let index = 0; index < pinned.length; index += 1) {
+    if (index >= trusted.length || pinned[index] !== trusted[index]) {
+      throw new Error(
+        `${PINNED_PREFIX_DIVERGED_MESSAGE}: at index ${index} ` +
+          `pinned=${JSON.stringify(pinned[index] ?? "<end>")} ` +
+          `trusted=${JSON.stringify(trusted[index] ?? "<end>")}.`
+      );
+    }
+    const pinnedBytes = Buffer.from(
+      fsModule.readFileSync(
+        path.join(pinnedMigrationsDir, pinned[index], "migration.sql")
+      )
+    );
+    const trustedBytes = Buffer.from(
+      fsModule.readFileSync(
+        path.join(trustedMigrationsDir, trusted[index], "migration.sql")
+      )
+    );
+    if (!pinnedBytes.equals(trustedBytes)) {
+      throw new Error(`${PINNED_SQL_MISMATCH_MESSAGE}: ${pinned[index]}.`);
+    }
+  }
+
   return {
-    projectId: String(prod.projectId),
-    branch: String(prod.branch),
-    databaseName: String(parsed.defaultDatabaseName || "neondb"),
+    pinned,
+    trusted,
+    strictPrefix: pinned.length < trusted.length,
   };
+}
+
+/**
+ * Copy only each pinned migration.sql into the trusted
+ * workspace migrations directory.
+ *
+ * migration_lock.toml is owned by the TRUSTED checkout. A naive
+ * `cp -R pinned/prisma/migrations/. prisma/migrations/` would overwrite
+ * the trusted lock file with the pinned one. We never copy the pinned
+ * lock file; we keep (or restore) the trusted one and replace only SQL.
+ *
+ * Extra trusted-only migration directories are removed so `migrate deploy`
+ * cannot apply migrations that exist only on the trusted branch.
+ *
+ * @param {{
+ *   pinnedMigrationsDir: string,
+ *   workspaceMigrationsDir: string,
+ *   fsModule?: typeof fs,
+ * }} input
+ */
+export function stagePinnedMigrationSql(input) {
+  const fsModule = input.fsModule ?? fs;
+  const pinnedDir = input.pinnedMigrationsDir;
+  const workspaceDir = input.workspaceMigrationsDir;
+  const lockName = "migration_lock.toml";
+  const lockPath = path.join(workspaceDir, lockName);
+
+  // Take migration_lock.toml from the TRUSTED checkout and copy only
+  // each pinned <migration-dir>/migration.sql. The pinned lock file is
+  // inert data we deliberately do not own here.
+  let trustedLock = null;
+  try {
+    trustedLock = fsModule.readFileSync(lockPath);
+  } catch {
+    trustedLock = null;
+  }
+
+  const existing = fsModule.readdirSync(workspaceDir, { withFileTypes: true });
+  for (const entry of existing) {
+    const name = typeof entry === "string" ? entry : entry?.name;
+    if (!name || name === lockName) continue;
+    const entryPath = path.join(workspaceDir, name);
+    const isDirectory =
+      typeof entry === "string"
+        ? true
+        : typeof entry?.isDirectory === "function"
+          ? entry.isDirectory()
+          : false;
+    if (isDirectory) {
+      fsModule.rmSync(entryPath, { recursive: true, force: true });
+    }
+  }
+
+  const pinnedNames = listMigrationDirectoryNames(pinnedDir, fsModule);
+  for (const name of pinnedNames) {
+    const sql = fsModule.readFileSync(
+      path.join(pinnedDir, name, "migration.sql")
+    );
+    const destDir = path.join(workspaceDir, name);
+    fsModule.mkdirSync(destDir, { recursive: true });
+    fsModule.writeFileSync(path.join(destDir, "migration.sql"), sql);
+  }
+
+  if (trustedLock != null) {
+    fsModule.writeFileSync(lockPath, trustedLock);
+  }
+
+  return { copied: pinnedNames, preservedLock: trustedLock != null };
+}
+
+/**
+ * Extract `on.workflow_dispatch.inputs.install` from the workflow YAML
+ * without a YAML library (js-yaml is an override, not a direct dependency).
+ *
+ * @param {string} workflowSource
+ * @returns {{ type: string | null, options: string[] }}
+ */
+export function readWorkflowInstallChoiceOptions(workflowSource) {
+  const lines = String(workflowSource).split(/\n/);
+  let seenOn = false;
+  let seenDispatch = false;
+  let seenInputs = false;
+  let inInstall = false;
+  let inOptions = false;
+  let installIndent = null;
+  let optionsIndent = null;
+  let type = null;
+  const options = [];
+
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/\t/g, "  ");
+    if (/^\s*#/.test(line) || line.trim() === "") continue;
+    const indent = line.match(/^ */)[0].length;
+    const trimmed = line.trim();
+
+    if (!seenOn) {
+      if (/^on:\s*$/.test(line) || /^on:\s+\S/.test(line)) {
+        seenOn = true;
+        if (trimmed.includes("workflow_dispatch")) seenDispatch = true;
+      }
+      continue;
+    }
+
+    if (!seenDispatch) {
+      if (indent === 0 && /:$/.test(trimmed) && !trimmed.startsWith("on:")) {
+        break;
+      }
+      if (/^workflow_dispatch:\s*$/.test(trimmed)) {
+        seenDispatch = true;
+      }
+      continue;
+    }
+
+    if (!seenInputs) {
+      if (indent === 0) break;
+      if (/^inputs:\s*$/.test(trimmed)) {
+        seenInputs = true;
+      }
+      continue;
+    }
+
+    if (!inInstall) {
+      if (indent === 0) break;
+      if (/^install:\s*$/.test(trimmed)) {
+        inInstall = true;
+        installIndent = indent;
+      }
+      continue;
+    }
+
+    if (!inOptions && indent <= installIndent) {
+      break;
+    }
+
+    if (!inOptions) {
+      const typeMatch = trimmed.match(/^type:\s*(\S+)\s*$/);
+      if (typeMatch) type = typeMatch[1];
+      if (/^options:\s*$/.test(trimmed)) {
+        inOptions = true;
+        optionsIndent = indent;
+      }
+      continue;
+    }
+
+    if (indent <= optionsIndent) break;
+    const item = trimmed.match(/^- \s*(.+?)\s*$/);
+    if (!item) break;
+    options.push(item[1]);
+  }
+
+  if (!inInstall) {
+    throw new Error(
+      "production-migrate workflow is missing workflow_dispatch.inputs.install"
+    );
+  }
+  return { type, options };
+}
+
+/**
+ * The workflow `type: choice` list and the trusted map key set must be
+ * identical. A choice list that silently disagrees with the map reintroduces
+ * a targeting surprise by another route.
+ *
+ * @param {string} workflowSource
+ * @param {string} mapSource
+ */
+export function assertWorkflowInstallChoicesMatchMap(
+  workflowSource,
+  mapSource
+) {
+  const parsed = readWorkflowInstallChoiceOptions(workflowSource);
+  if (parsed.type !== "choice") {
+    throw new Error(
+      `${INSTALL_NOT_CHOICE_MESSAGE} (found ${JSON.stringify(parsed.type)}).`
+    );
+  }
+  const map = JSON.parse(mapSource);
+  const mapKeys = Object.keys(map?.installs ?? {}).sort();
+  const choices = [...parsed.options].sort();
+  if (
+    mapKeys.length !== choices.length ||
+    mapKeys.some((key, index) => key !== choices[index])
+  ) {
+    throw new Error(
+      `${INSTALL_CHOICE_MISMATCH_MESSAGE}. ` +
+        `workflow=[${choices.join(", ")}] map=[${mapKeys.join(", ")}]`
+    );
+  }
+  return { choices, mapKeys };
+}
+
+/**
+ * @param {string} [workflowPath]
+ * @param {string} [mapPath]
+ * @param {{ readFileSync: Function }} [fsModule]
+ */
+export function assertCommittedWorkflowInstallChoices(
+  workflowPath = DEFAULT_WORKFLOW_PATH,
+  mapPath = DEFAULT_INSTALL_MAP,
+  fsModule = fs
+) {
+  return assertWorkflowInstallChoicesMatchMap(
+    fsModule.readFileSync(workflowPath, "utf8"),
+    fsModule.readFileSync(mapPath, "utf8")
+  );
 }
 
 /**
@@ -176,82 +634,59 @@ export function assertProductionDatabaseUrl(databaseUrl, options = {}) {
 }
 
 /**
- * Fetch a direct (non-pooler) connection URI for the production Neon branch.
- * Prefer DATABASE_URL when already set (tests / operator override).
+ * @param {string} databaseUrl
+ * @returns {string} hostname
+ */
+export function assertRehearsalDatabaseUrl(databaseUrl) {
+  if (!databaseUrl || typeof databaseUrl !== "string") {
+    throw new Error("DATABASE_URL is required for rehearsal migration apply.");
+  }
+  let host;
+  try {
+    host = new URL(databaseUrl).hostname;
+  } catch {
+    throw new Error("DATABASE_URL is not a valid URL.");
+  }
+  if (!host.toLowerCase().includes("neon.tech")) {
+    throw new Error(
+      `Refusing rehearsal apply against non-Neon host "${host}".`
+    );
+  }
+  return host;
+}
+
+/**
+ * Fetch a direct (non-pooler) connection URI for a Neon branch.
  *
  * @param {{
- *   apiKey?: string,
- *   mapPath?: string,
- *   fetchImpl?: typeof fetch,
- *   fsModule?: { readFileSync: Function },
- * }} [options]
+ *   apiKey: string,
+ *   projectId: string,
+ *   branchId: string,
+ *   databaseName: string,
+ *   fetchImpl: typeof fetch,
+ * }} input
  * @returns {Promise<string>}
  */
-export async function resolveProductionDatabaseUrl(options = {}) {
-  if (process.env.DATABASE_URL?.trim()) {
-    return process.env.DATABASE_URL.trim();
-  }
-
-  const apiKey = options.apiKey ?? process.env.NEON_API_KEY;
-  if (!apiKey) {
-    throw new Error(
-      "Production migrate apply needs DATABASE_URL or NEON_API_KEY to resolve the canonical production connection string."
-    );
-  }
-
-  const target = loadCanonicalProductionNeonTarget(
-    options.mapPath ?? DEFAULT_INSTALL_MAP,
-    options.fsModule ?? fs
-  );
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  if (typeof fetchImpl !== "function") {
-    throw new Error("fetch is not available to call the Neon API.");
-  }
-
-  const branchesResponse = await fetchWithTimeout(
-    fetchImpl,
-    `${NEON_API}/projects/${encodeURIComponent(target.projectId)}/branches`,
-    {
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-    }
-  );
-  if (!branchesResponse.ok) {
-    throw new Error(
-      `Neon list branches failed HTTP ${branchesResponse.status} for project ${target.projectId}`
-    );
-  }
-  const branchesBody = await branchesResponse.json();
-  const branch = (branchesBody.branches ?? []).find(
-    (entry) => entry?.name === target.branch
-  );
-  if (!branch?.id) {
-    throw new Error(
-      `Neon project ${target.projectId} has no branch named "${target.branch}"`
-    );
-  }
-
+async function fetchNeonConnectionUri(input) {
   const roleName = process.env.NEON_ROLE_NAME || "neondb_owner";
   const uriUrl = new URL(
-    `${NEON_API}/projects/${encodeURIComponent(target.projectId)}/connection_uri`
+    `${NEON_API}/projects/${encodeURIComponent(input.projectId)}/connection_uri`
   );
-  uriUrl.searchParams.set("branch_id", branch.id);
-  uriUrl.searchParams.set("database_name", target.databaseName);
+  uriUrl.searchParams.set("branch_id", input.branchId);
+  uriUrl.searchParams.set("database_name", input.databaseName);
   uriUrl.searchParams.set("role_name", roleName);
   // Direct endpoint preferred for migrate deploy (matches rehearsal workflow).
   uriUrl.searchParams.set("pooled", "false");
 
-  const uriResponse = await fetchWithTimeout(fetchImpl, uriUrl, {
+  const uriResponse = await fetchWithTimeout(input.fetchImpl, uriUrl, {
     headers: {
       Accept: "application/json",
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${input.apiKey}`,
     },
   });
   if (!uriResponse.ok) {
     throw new Error(
-      `Neon connection_uri failed HTTP ${uriResponse.status} for branch ${branch.id}`
+      `Neon connection_uri failed HTTP ${uriResponse.status} for branch ${input.branchId}`
     );
   }
   const uriBody = await uriResponse.json();
@@ -262,21 +697,176 @@ export async function resolveProductionDatabaseUrl(options = {}) {
   return uri;
 }
 
-async function readSchemaDiff(databaseUrl, runCommand = run) {
+/**
+ * @param {{
+ *   apiKey: string,
+ *   projectId: string,
+ *   fetchImpl: typeof fetch,
+ * }} input
+ */
+async function listNeonBranches(input) {
+  const branchesResponse = await fetchWithTimeout(
+    input.fetchImpl,
+    `${NEON_API}/projects/${encodeURIComponent(input.projectId)}/branches`,
+    {
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${input.apiKey}`,
+      },
+    }
+  );
+  if (!branchesResponse.ok) {
+    throw new Error(
+      `Neon list branches failed HTTP ${branchesResponse.status} for project ${input.projectId}`
+    );
+  }
+  const branchesBody = await branchesResponse.json();
+  return branchesBody.branches ?? [];
+}
+
+/**
+ * Fetch a direct (non-pooler) connection URI for the production Neon branch.
+ * Prefer DATABASE_URL when already set (tests / operator override) — but
+ * only for the canonical install with no rehearsal target. That preference
+ * is load-bearing: a single PRODUCTION_DATABASE_URL secret names one
+ * database, so leaving it in scope for ATA or a rehearsal would silently
+ * outrank the trusted map.
+ *
+ * When rehearsalTarget is absent, the Neon fetch sequence for the default
+ * install is the same as #1290: list branches, pick neon.production.branch,
+ * request connection_uri for that branch id.
+ *
+ * @param {{
+ *   apiKey?: string,
+ *   mapPath?: string,
+ *   fetchImpl?: typeof fetch,
+ *   fsModule?: { readFileSync: Function },
+ *   install?: string,
+ *   rehearsalTarget?: string,
+ * }} [options]
+ * @returns {Promise<string>}
+ */
+export async function resolveProductionDatabaseUrl(options = {}) {
+  const install = options.install ?? resolveInstallName();
+  const rehearsalTarget =
+    options.rehearsalTarget === undefined
+      ? resolveRehearsalTarget()
+      : String(options.rehearsalTarget ?? "").trim();
+
+  if (rehearsalTarget) {
+    assertSafeToken("rehearsal_target", rehearsalTarget);
+    if (process.env.DATABASE_URL?.trim()) {
+      throw new Error(
+        `${REHEARSAL_DATABASE_URL_REFUSED_MESSAGE}. ` +
+          "The rehearsal URI must come from the Neon API in the trusted position."
+      );
+    }
+  } else if (process.env.DATABASE_URL?.trim()) {
+    if (install !== DEFAULT_INSTALL) {
+      throw new Error(
+        `${NONCANONICAL_DATABASE_URL_REFUSED_MESSAGE} "${install}". ` +
+          "PRODUCTION_DATABASE_URL names the canonical database only."
+      );
+    }
+    return process.env.DATABASE_URL.trim();
+  }
+
+  const apiKey = options.apiKey ?? process.env.NEON_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      "Production migrate apply needs DATABASE_URL or NEON_API_KEY to resolve the canonical production connection string."
+    );
+  }
+
+  const target = loadInstallProductionNeonTarget(
+    install,
+    options.mapPath ?? DEFAULT_INSTALL_MAP,
+    options.fsModule ?? fs
+  );
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  if (typeof fetchImpl !== "function") {
+    throw new Error("fetch is not available to call the Neon API.");
+  }
+
+  const branches = await listNeonBranches({
+    apiKey,
+    projectId: target.projectId,
+    fetchImpl,
+  });
+  const productionBranch = branches.find(
+    (entry) => entry?.name === target.branch
+  );
+  if (!productionBranch?.id) {
+    throw new Error(
+      `Neon project ${target.projectId} has no branch named "${target.branch}"`
+    );
+  }
+
+  let branch = productionBranch;
+  if (rehearsalTarget) {
+    if (rehearsalTarget === target.branch) {
+      throw new Error(
+        `${REHEARSAL_NOT_DISTINCT_MESSAGE}: "${rehearsalTarget}" is the install's configured production branch.`
+      );
+    }
+    const rehearsalBranch = branches.find(
+      (entry) => entry?.name === rehearsalTarget
+    );
+    if (!rehearsalBranch?.id) {
+      throw new Error(
+        `Neon project ${target.projectId} has no rehearsal branch named "${rehearsalTarget}"`
+      );
+    }
+    if (String(rehearsalBranch.id) === String(productionBranch.id)) {
+      throw new Error(
+        `${REHEARSAL_NOT_DISTINCT_MESSAGE}: "${rehearsalTarget}" is id ${rehearsalBranch.id}, ` +
+          `same as production branch "${target.branch}".`
+      );
+    }
+    branch = rehearsalBranch;
+  }
+
+  return fetchNeonConnectionUri({
+    apiKey,
+    projectId: target.projectId,
+    branchId: branch.id,
+    databaseName: target.databaseName,
+    fetchImpl,
+  });
+}
+
+/**
+ * @param {"schema" | "migrations"} driftTarget
+ * @returns {string[]}
+ */
+export function migrateDiffArgs(driftTarget = "schema") {
+  if (driftTarget === "migrations") {
+    return [
+      "migrate",
+      "diff",
+      "--from-config-datasource",
+      "--to-migrations",
+      "prisma/migrations",
+      "--script",
+    ];
+  }
+  return [
+    "migrate",
+    "diff",
+    "--from-config-datasource",
+    "--to-schema",
+    "prisma/schema.prisma",
+    "--script",
+  ];
+}
+
+async function readSchemaDiff(
+  databaseUrl,
+  runCommand = run,
+  driftTarget = "schema"
+) {
   return retryTransientDatabaseOperation(
-    () =>
-      runCommand(
-        prismaExecutable,
-        [
-          "migrate",
-          "diff",
-          "--from-config-datasource",
-          "--to-schema",
-          "prisma/schema.prisma",
-          "--script",
-        ],
-        databaseUrl
-      ),
+    () => runCommand(prismaExecutable, migrateDiffArgs(driftTarget), databaseUrl),
     {
       onRetry: ({ nextAttempt, maxAttempts, delayMs, error }) => {
         console.warn(
@@ -296,18 +886,34 @@ async function readSchemaDiff(databaseUrl, runCommand = run) {
  *   readDiff?: typeof readSchemaDiff,
  *   fsModule?: typeof fs,
  *   repositoryRoot?: string,
+ *   install?: string,
+ *   allowNonProductionHost?: boolean,
+ *   driftTarget?: "schema" | "migrations",
  * }} input
  */
 export async function applyProductionMigrations(input) {
   const databaseUrl = input.databaseUrl;
   const runCommand = input.runCommand ?? run;
+  const driftTarget = input.driftTarget ?? "schema";
+  if (driftTarget !== "schema" && driftTarget !== "migrations") {
+    throw new Error(
+      `Unknown drift target "${driftTarget}". Expected "schema" or "migrations".`
+    );
+  }
   const readDiff =
-    input.readDiff ?? (() => readSchemaDiff(databaseUrl, runCommand));
+    input.readDiff ??
+    (() => readSchemaDiff(databaseUrl, runCommand, driftTarget));
   const fsModule = input.fsModule ?? fs;
   const root = input.repositoryRoot ?? repositoryRoot;
 
-  const host = assertProductionDatabaseUrl(databaseUrl);
-  console.log(`[schema] Production migrate apply targeting host ${host} (#1290).`);
+  const host = input.allowNonProductionHost
+    ? assertRehearsalDatabaseUrl(databaseUrl)
+    : assertProductionDatabaseUrl(databaseUrl);
+  const installLabel = input.install ?? resolveInstallName();
+  console.log(
+    `[schema] Production migrate apply for install "${installLabel}" ` +
+      `targeting host ${host} (#1290).`
+  );
 
   const migrationsDir = path.join(root, "prisma", "migrations");
   const migrationInspection = inspectCommittedMigrations(
@@ -375,8 +981,31 @@ export async function applyProductionMigrations(input) {
   );
 }
 
+function writeGitHubOutput(pairs) {
+  const dest = process.env.GITHUB_OUTPUT;
+  const lines = [];
+  for (const [key, value] of Object.entries(pairs)) {
+    assertSafeToken(key, key);
+    assertSafeToken(key, value);
+    lines.push(`${key}=${value}`);
+  }
+  const payload = `${lines.join("\n")}\n`;
+  if (dest) {
+    fs.appendFileSync(dest, payload);
+  }
+  process.stdout.write(payload);
+}
+
 export async function main() {
-  const databaseUrl = await resolveProductionDatabaseUrl();
+  const install = resolveInstallName();
+  // Fail before touching Neon if the install is unknown or has no
+  // controlled apply path, so the error names the real problem.
+  assertInstallHasControlledApplyPath(loadInstallProductionNeonTarget(install));
+  const rehearsalTarget = resolveRehearsalTarget();
+  const databaseUrl = await resolveProductionDatabaseUrl({
+    install,
+    rehearsalTarget,
+  });
   // Never log the URL. Mask password fragment if present for GH Actions.
   try {
     const password = new URL(databaseUrl).password;
@@ -384,10 +1013,83 @@ export async function main() {
       console.log(`::add-mask::${password}`);
     }
   } catch {
-    // assertProductionDatabaseUrl will fail closed next.
+    // assertProductionDatabaseUrl / assertRehearsalDatabaseUrl will fail closed next.
   }
   console.log(`::add-mask::${databaseUrl}`);
-  await applyProductionMigrations({ databaseUrl });
+  await applyProductionMigrations({
+    databaseUrl,
+    install,
+    allowNonProductionHost: Boolean(rehearsalTarget),
+    driftTarget: resolveDriftTarget(),
+  });
+}
+
+/**
+ * Trusted-position helpers the workflow invokes before any secret is in
+ * scope. These are data/control-plane operations on the trusted checkout
+ * plus the pinned SQL tree — never the pinned script.
+ *
+ * @param {string[]} argv
+ */
+export function dispatchTrustedCli(argv) {
+  const args = argv.slice(2);
+  const command = args[0];
+
+  if (command === "--assert-prefix") {
+    const pinnedDir = args[1];
+    const trustedDir = args[2];
+    if (!pinnedDir || !trustedDir) {
+      throw new Error(
+        "usage: apply-production-migrations.mjs --assert-prefix <pinnedDir> <trustedDir>"
+      );
+    }
+    const result = assertPinnedMigrationsAreTrustedPrefix(
+      pinnedDir,
+      trustedDir
+    );
+    writeGitHubOutput({
+      drift_target: result.strictPrefix ? "migrations" : "schema",
+      pinned_count: String(result.pinned.length),
+      trusted_count: String(result.trusted.length),
+      strict_prefix: result.strictPrefix ? "true" : "false",
+    });
+    return result;
+  }
+
+  if (command === "--stage-pinned-sql") {
+    const pinnedDir = args[1];
+    const workspaceDir =
+      args[2] ?? path.join(repositoryRoot, "prisma", "migrations");
+    if (!pinnedDir) {
+      throw new Error(
+        "usage: apply-production-migrations.mjs --stage-pinned-sql <pinnedDir> [workspaceDir]"
+      );
+    }
+    return stagePinnedMigrationSql({
+      pinnedMigrationsDir: pinnedDir,
+      workspaceMigrationsDir: workspaceDir,
+    });
+  }
+
+  if (command === "--resolve-install") {
+    const install = resolveInstallName();
+    const target = assertInstallHasControlledApplyPath(
+      loadInstallProductionNeonTarget(install)
+    );
+    writeGitHubOutput({
+      branch: assertSafeToken("pinBranch", target.pinBranch),
+      neon_project: assertSafeToken("projectId", target.projectId),
+      neon_branch: assertSafeToken("neon.production.branch", target.branch),
+      neon_db: assertSafeToken("databaseName", target.databaseName),
+    });
+    return target;
+  }
+
+  if (command === "--assert-install-choices") {
+    return assertCommittedWorkflowInstallChoices();
+  }
+
+  return null;
 }
 
 const isDirectRun =
@@ -396,9 +1098,15 @@ const isDirectRun =
     path.resolve(fileURLToPath(import.meta.url));
 
 if (isDirectRun) {
-  main().catch((error) => {
-    if (error?.result) printCommandOutput(error.result);
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  });
+  Promise.resolve()
+    .then(() => {
+      const handled = dispatchTrustedCli(process.argv);
+      if (handled !== null) return handled;
+      return main();
+    })
+    .catch((error) => {
+      if (error?.result) printCommandOutput(error.result);
+      console.error(error instanceof Error ? error.message : error);
+      process.exitCode = 1;
+    });
 }
