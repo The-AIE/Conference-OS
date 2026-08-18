@@ -28,15 +28,24 @@
  * Preview/dev still take the lock only when the additive schema diff shows
  * pending drift — schema PRs prove their migration applies; presentational
  * PRs skip the lock entirely.
+ *
+ * Preview/branch builds also refuse to apply against *any* host in
+ * config/protected-database-hosts.json (or the PROTECTED_DATABASE_HOSTS
+ * override). Those markers are install production databases, not only the
+ * canonical shared production host. A silent skip is not acceptable — the
+ * decision fails closed and names the resolved host (#1097).
  */
 
-import { PRODUCTION_DATABASE_HOST_MARKER } from "./protected-database-hosts.mjs";
+import {
+  PRODUCTION_DATABASE_HOST_MARKER,
+  resolveProtectedDatabaseHosts,
+} from "./protected-database-hosts.mjs";
 
 /** Re-export the marker so tests can assert the fail-closed invariant. */
 export { PRODUCTION_DATABASE_HOST_MARKER };
 
 /**
- * @typedef {'run' | 'skip-canonical-production' | 'skip-no-drift' | 'skip-unidentified-production-database'} MigrateDeployDecisionReason
+ * @typedef {'run' | 'skip-canonical-production' | 'skip-no-drift' | 'skip-unidentified-production-database' | 'refuse-protected-production-host'} MigrateDeployDecisionReason
  */
 
 /**
@@ -68,6 +77,53 @@ export function isCanonicalProductionDatabaseHost(
 ) {
   if (!host || !marker) return false;
   return String(host).toLowerCase().includes(String(marker).toLowerCase());
+}
+
+/**
+ * First protected-host marker that matches `host` (substring, case-insensitive),
+ * or null. Uses the same matching rule as matchesProtectedDatabaseHost.
+ *
+ * @param {string | null | undefined} host
+ * @param {readonly string[]} hosts
+ * @returns {string | null}
+ */
+function matchingProtectedHostMarker(host, hosts) {
+  if (!host) return null;
+  const needle = String(host).toLowerCase();
+  for (const marker of hosts) {
+    if (marker && needle.includes(String(marker).toLowerCase())) {
+      return marker;
+    }
+  }
+  return null;
+}
+
+/**
+ * Loud fail-closed message when a non-production build would apply against
+ * an install's production database (#1097).
+ *
+ * @param {{
+ *   vercelEnvironment: string,
+ *   host?: string | null,
+ *   marker?: string | null,
+ * }} input
+ * @returns {string}
+ */
+export function refuseProtectedProductionHostMessage({
+  vercelEnvironment,
+  host,
+  marker,
+}) {
+  const resolvedHost = host && String(host).trim() ? host : "(unparseable)";
+  const resolvedMarker =
+    marker && String(marker).trim() ? marker : "(unknown marker)";
+  return (
+    `[schema] ${vercelEnvironment}: DATABASE_URL host ${resolvedHost} ` +
+    `matches protected install production marker ${resolvedMarker}; ` +
+    "refusing build-time migrate deploy (#1097). Preview and other " +
+    "non-production builds must never apply schema to any install's " +
+    "production database. Fail-closed."
+  );
 }
 
 /**
@@ -108,7 +164,13 @@ export function unidentifiedProductionDatabaseWarning() {
  *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
  *   warn?: (message: string) => void,
  * }} input
- * @returns {{ run: boolean, reason: MigrateDeployDecisionReason, warning?: string }}
+ * @returns {{
+ *   run: boolean,
+ *   reason: MigrateDeployDecisionReason,
+ *   warning?: string,
+ *   host?: string | null,
+ *   protectedMarker?: string | null,
+ * }}
  */
 export function evaluateMigrateDeploy({
   vercelEnvironment,
@@ -154,6 +216,32 @@ export function evaluateMigrateDeploy({
     return { run: false, reason: "skip-no-drift" };
   }
 
+  // Preview/dev/branch: never apply against any install production host
+  // listed in config/protected-database-hosts.json or the
+  // PROTECTED_DATABASE_HOSTS override (#1097). Canonical shared production
+  // already returned above; this covers ATA and future installs. Isolation
+  // (database-env-guard) can be downgraded by ALLOW_PRODUCTION_DATABASE_URL=1,
+  // so this policy is the last apply-time line of defense.
+  const matchedMarker = matchingProtectedHostMarker(
+    host,
+    resolveProtectedDatabaseHosts(env),
+  );
+  if (matchedMarker) {
+    const warning = refuseProtectedProductionHostMessage({
+      vercelEnvironment,
+      host,
+      marker: matchedMarker,
+    });
+    warn(warning);
+    return {
+      run: false,
+      reason: "refuse-protected-production-host",
+      warning,
+      host,
+      protectedMarker: matchedMarker,
+    };
+  }
+
   if (drift > 0) {
     return { run: true, reason: "run" };
   }
@@ -185,6 +273,20 @@ export function shouldRunMigrateDeploy(input) {
  * @returns {string}
  */
 export function skipMigrateDeployMessage(vercelEnvironment, options = {}) {
+  if (options.reason === "refuse-protected-production-host") {
+    const resolvedUrl = resolveDatabaseUrl(options.databaseUrl, options.env);
+    const host = extractDatabaseHostname(resolvedUrl);
+    const marker = matchingProtectedHostMarker(
+      host,
+      resolveProtectedDatabaseHosts(options.env ?? process.env),
+    );
+    return refuseProtectedProductionHostMessage({
+      vercelEnvironment,
+      host,
+      marker,
+    });
+  }
+
   // Canonical-production identity outranks the environment label, matching
   // evaluateMigrateDeploy: a non-production build pointed at the shared
   // production database skips for safety, not because drift is zero (#1365).

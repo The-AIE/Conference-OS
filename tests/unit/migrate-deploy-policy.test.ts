@@ -9,6 +9,7 @@ import {
   isCanonicalProductionDatabaseHost,
   productionPendingDriftMessage,
   PRODUCTION_DATABASE_HOST_MARKER,
+  refuseProtectedProductionHostMessage,
   shouldRunMigrateDeploy,
   skipMigrateDeployMessage,
   unidentifiedProductionDatabaseWarning,
@@ -24,6 +25,11 @@ const DEMO_PROD_URL =
 
 const OTHER_NONPROD_URL =
   "postgresql://u:p@ep-bold-base-avsfy12a-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+
+/** ATA install production (second default protected-host marker). */
+const ATA_PROD_HOST = "ep-misty-poetry-awxezivj";
+const ATA_PROD_URL =
+  "postgresql://u:p@ep-misty-poetry-awxezivj-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
 
 /** Empty env so process.env.DATABASE_URL cannot leak into pure unit tests. */
 const EMPTY_ENV = {};
@@ -345,6 +351,124 @@ describe("migrate deploy policy (#678 / #1290)", () => {
       expect(msg).not.toMatch(/already matches/i);
       expect(msg).toContain(PRODUCTION_DATABASE_HOST_MARKER);
       expect(msg).toContain("#1365");
+    });
+  });
+
+  describe("preview/branch builds refuse any install production host (#1097)", () => {
+    it("refuses a preview build against a protected install host and names the host", () => {
+      const warn = vi.fn();
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: "preview",
+        approvedDriftCount: 2,
+        databaseUrl: ATA_PROD_URL,
+        env: EMPTY_ENV,
+        warn,
+      });
+
+      expect(decision.run).toBe(false);
+      expect(decision.reason).toBe("refuse-protected-production-host");
+      expect(decision.protectedMarker).toBe(ATA_PROD_HOST);
+      expect(decision.host).toContain(ATA_PROD_HOST);
+      expect(decision.warning).toContain(ATA_PROD_HOST);
+      expect(decision.warning).toContain("#1097");
+      expect(decision.warning).toMatch(/Fail-closed/i);
+      expect(warn).toHaveBeenCalledOnce();
+      expect(warn.mock.calls[0][0]).toBe(
+        refuseProtectedProductionHostMessage({
+          vercelEnvironment: "preview",
+          host: decision.host,
+          marker: ATA_PROD_HOST,
+        }),
+      );
+      expect(
+        skipMigrateDeployMessage("preview", {
+          databaseUrl: ATA_PROD_URL,
+          env: EMPTY_ENV,
+          reason: "refuse-protected-production-host",
+        }),
+      ).toContain(ATA_PROD_HOST);
+    });
+
+    it("still applies preview drift on a normal nonprod host", () => {
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: "preview",
+        approvedDriftCount: 1,
+        databaseUrl: OTHER_NONPROD_URL,
+        env: EMPTY_ENV,
+      });
+
+      expect(decision.run).toBe(true);
+      expect(decision.reason).toBe("run");
+    });
+
+    it("still skips canonical shared production build-time apply", () => {
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: "production",
+        approvedDriftCount: 4,
+        databaseUrl: CANONICAL_PROD_URL,
+        env: EMPTY_ENV,
+      });
+
+      expect(decision.run).toBe(false);
+      expect(decision.reason).toBe("skip-canonical-production");
+    });
+
+    it("still applies another project's Production on a non-protected host with drift", () => {
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: "production",
+        approvedDriftCount: 2,
+        databaseUrl: DEMO_PROD_URL,
+        env: EMPTY_ENV,
+      });
+
+      expect(decision.run).toBe(true);
+      expect(decision.reason).toBe("run");
+    });
+
+    it("honors PROTECTED_DATABASE_HOSTS as a full list replacement", () => {
+      const overrideHost = "ep-brand-new-install";
+      const overrideUrl =
+        "postgresql://u:p@ep-brand-new-install-pooler.us-east-1.aws.neon.tech/neondb";
+      const overrideEnv = { PROTECTED_DATABASE_HOSTS: overrideHost };
+
+      const againstOverride = evaluateMigrateDeploy({
+        vercelEnvironment: "preview",
+        approvedDriftCount: 1,
+        databaseUrl: overrideUrl,
+        env: overrideEnv,
+        warn: vi.fn(),
+      });
+      expect(againstOverride.run).toBe(false);
+      expect(againstOverride.reason).toBe("refuse-protected-production-host");
+      expect(againstOverride.protectedMarker).toBe(overrideHost);
+      expect(againstOverride.warning).toContain(overrideHost);
+
+      // Replacement, not extension: the default ATA marker is no longer protected.
+      const againstDefaultAta = evaluateMigrateDeploy({
+        vercelEnvironment: "preview",
+        approvedDriftCount: 1,
+        databaseUrl: ATA_PROD_URL,
+        env: overrideEnv,
+        warn: vi.fn(),
+      });
+      expect(againstDefaultAta.run).toBe(true);
+      expect(againstDefaultAta.reason).toBe("run");
+    });
+
+    it("still fails closed when production database identity is unidentifiable", () => {
+      const warn = vi.fn();
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: "production",
+        approvedDriftCount: 3,
+        databaseUrl: null,
+        env: EMPTY_ENV,
+        warn,
+      });
+
+      expect(decision.run).toBe(false);
+      expect(decision.reason).toBe("skip-unidentified-production-database");
+      expect(decision.warning).toContain("#1365");
+      expect(warn).toHaveBeenCalledOnce();
     });
   });
 });
