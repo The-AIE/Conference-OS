@@ -27,6 +27,7 @@ describe("hardening-pass.mjs build registry (#667)", () => {
     const ids = checks.map((c) => c.id);
     assert.deepEqual(ids, [
       "database-env-isolation",
+      "production-database-binding",
       "secrets-encryption-key",
       "clerk-production-keys",
     ]);
@@ -67,6 +68,7 @@ describe("hardening-pass.mjs build registry (#667)", () => {
         CLERK_SECRET_KEY: "sk_live_x",
         DATABASE_URL:
           "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require",
+        EXPECTED_DATABASE_HOST: "ep-noisy-wildflower-amb4t05z",
       },
       { warn: () => {}, log: () => {} },
     );

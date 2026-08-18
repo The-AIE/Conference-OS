@@ -18,10 +18,19 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
 
 ## Production database: Neon endpoint `ep-noisy-wildflower-amb4t05z` (db `neondb`)
 
-- This is `conference-os-vercel`'s Production `DATABASE_URL`.
-- Production is the only environment allowed to receive this endpoint through
-  the canonical `DATABASE_URL`. Do not copy it into Preview, Development, or a
-  local `.env`.
+- This is the **canonical** shared production Neon endpoint (`neondb`). It is
+  the protected host that non-production environments must never point at
+  (`config/protected-database-hosts.json`, overridable per install by the
+  comma-separated `PROTECTED_DATABASE_HOSTS` env var).
+- **Current Production target is deliberate (#1361, 2026-08-16):**
+  `conference-os-vercel`'s Production `DATABASE_URL` points at the nonprod
+  endpoint (`ep-little-sound-avxpucoh`) so that `main` Integration Preview
+  traffic and Production-env deploys land only in nonprod. The canonical
+  production database is migrated solely by dispatching
+  `.github/workflows/production-migrate.yml` from the `release` branch.
+- The isolation guard (`database-env-isolation`) still refuses this protected
+  host when `VERCEL_ENV` is not `production`. Do not copy the canonical
+  production endpoint into Preview, Development, or a local `.env`.
 - **Pooled (PgBouncer) URL is required for serverless app traffic.** The host
   must be the Neon pooler (`…-pooler…` / `ep-…-pooler…`). Direct (non-pooler)
   endpoints exhaust connections under concurrent Vercel functions. Runtime
@@ -47,6 +56,28 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
   Until the Owner completes #229, reverify Production Neon aliases after any
   resource reconnect or rotation.
 - Production's Prisma `_prisma_migrations` table was reconciled with `prisma/migrations/` on 2026-07-22 (issue #89, closed — verified via a rehearsed `migrate resolve --applied` walk on a Neon COW clone of prod first). Schema ships via `prisma migrate deploy` with full migration history. Production apply is the post-release workflow `.github/workflows/production-migrate.yml` (`scripts/apply-production-migrations.mjs`, #1290); the production Vercel build keeps the read-only drift CHECK in `scripts/build.mjs` but does not apply. Preview/Development still apply inside the Vercel build when drift is pending (#678). The historical `db push` apply path was retired and must never be reintroduced.
+
+### Declared database binding (`EXPECTED_DATABASE_HOST`)
+
+The build-time hardening check `production-database-binding` (issue #1374)
+does not encode a topology. It asserts that the resolved `DATABASE_URL` host
+matches the host this environment *declared* it would use.
+
+- Set `EXPECTED_DATABASE_HOST` in the Vercel project environment variables,
+  per environment (Production / Preview / Development). The value is a host
+  marker (substring fingerprint), for example `ep-little-sound-avxpucoh`.
+- On Production (`VERCEL_ENV=production`) the variable is required. Leaving
+  it unset fails the build. That is fail-closed: production cannot be
+  vacuously satisfied by omitting the declaration.
+- On non-production environments the variable is optional. If it is set, the
+  same match is enforced; if it is unset, the check is skipped. Non-production
+  isolation remains the job of `database-env-isolation` /
+  `PROTECTED_DATABASE_HOSTS`.
+- Changing `DATABASE_URL` without updating `EXPECTED_DATABASE_HOST` (or the
+  reverse) is what fails. The protected-host list and this declaration are
+  independent: `PROTECTED_DATABASE_HOSTS` is the one-way "non-production must
+  not point at these hosts" list; `EXPECTED_DATABASE_HOST` is the declared
+  target for this environment.
 
 ## Preview and Development database: `conference-os-nonprod`
 

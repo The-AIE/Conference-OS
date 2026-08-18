@@ -16,6 +16,7 @@ import {
   withDatabaseUrlTls,
 } from "@/lib/hardening";
 import { KEY_LENGTH } from "@/lib/secrets-encryption-key-guard";
+import { evaluateBuildHardeningChecks } from "../../scripts/hardening-pass.mjs";
 
 function validKeyB64(): string {
   return randomBytes(KEY_LENGTH).toString("base64");
@@ -223,5 +224,157 @@ describe("hardening registry (#667)", () => {
     });
     expect(report.environment.isVercel).toBe(false);
     expect(report.checks.length).toBe(HARDENING_CHECKS.length);
+  });
+
+  describe("production-database-binding (#1374)", () => {
+    const NONPROD_URL =
+      "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+    const CANONICAL_PROD_URL =
+      "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+    const OVERRIDE_URL =
+      "postgresql://u:p@ep-custom-override-host.example.com/db?sslmode=require";
+    const NONPROD_HOST =
+      "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech";
+
+    function byId(env: Record<string, string | undefined>) {
+      const checks = evaluateBuildHardeningChecks(env);
+      return {
+        binding: checks.find((c) => c.id === "production-database-binding"),
+        isolation: checks.find((c) => c.id === "database-env-isolation"),
+      };
+    }
+
+    function withProtectedHosts<T>(
+      value: string,
+      run: () => T,
+    ): T {
+      const previous = process.env.PROTECTED_DATABASE_HOSTS;
+      process.env.PROTECTED_DATABASE_HOSTS = value;
+      try {
+        return run();
+      } finally {
+        if (previous === undefined) {
+          delete process.env.PROTECTED_DATABASE_HOSTS;
+        } else {
+          process.env.PROTECTED_DATABASE_HOSTS = previous;
+        }
+      }
+    }
+
+    it("production + matching declared host passes", () => {
+      const { binding, isolation } = byId({
+        VERCEL_ENV: "production",
+        DATABASE_URL: NONPROD_URL,
+        EXPECTED_DATABASE_HOST: "ep-little-sound-avxpucoh",
+      });
+      expect(binding?.status).toBe("pass");
+      expect(isolation?.status).toBe("pass");
+    });
+
+    it("production + mismatched declared host fails and names the actual host", () => {
+      const { binding, isolation } = byId({
+        VERCEL_ENV: "production",
+        DATABASE_URL: NONPROD_URL,
+        EXPECTED_DATABASE_HOST: "ep-noisy-wildflower-amb4t05z",
+      });
+      expect(binding?.status).toBe("fail");
+      expect(binding?.severity).toBe("fail");
+      expect(binding?.message).toContain(NONPROD_HOST);
+      expect(binding?.message).toContain("ep-noisy-wildflower-amb4t05z");
+      expect(binding?.remediation).toMatch(/DEPLOYMENT\.md/);
+      expect(isolation?.status).toBe("pass");
+    });
+
+    it("production + unset EXPECTED_DATABASE_HOST fails closed and names the actual host", () => {
+      const { binding, isolation } = byId({
+        VERCEL_ENV: "PRODUCTION",
+        DATABASE_URL: NONPROD_URL,
+      });
+      expect(binding?.status).toBe("fail");
+      expect(binding?.severity).toBe("fail");
+      expect(binding?.message).toMatch(/must declare EXPECTED_DATABASE_HOST/i);
+      expect(binding?.message).toContain(NONPROD_HOST);
+      expect(binding?.remediation).toMatch(/DEPLOYMENT\.md/);
+      expect(isolation?.status).toBe("pass");
+    });
+
+    it("production + missing or unparseable DATABASE_URL fails", () => {
+      const missing = byId({
+        VERCEL_ENV: "production",
+        EXPECTED_DATABASE_HOST: "ep-little-sound-avxpucoh",
+      });
+      expect(missing.binding?.status).toBe("fail");
+      expect(missing.binding?.severity).toBe("fail");
+      expect(missing.binding?.remediation).toMatch(/DEPLOYMENT\.md/);
+      expect(missing.isolation?.status).toBe("pass");
+
+      const unparseable = byId({
+        VERCEL_ENV: "production",
+        DATABASE_URL: "not-a-url",
+        EXPECTED_DATABASE_HOST: "ep-little-sound-avxpucoh",
+      });
+      expect(unparseable.binding?.status).toBe("fail");
+      expect(unparseable.binding?.message).toMatch(/missing or unparseable/i);
+      expect(unparseable.isolation?.status).toBe("pass");
+    });
+
+    it("non-production + no declaration is skipped", () => {
+      const { binding, isolation } = byId({
+        VERCEL_ENV: "preview",
+        DATABASE_URL: NONPROD_URL,
+      });
+      expect(binding?.status).toBe("skipped");
+      expect(isolation?.status).toBe("pass");
+    });
+
+    it("non-production + matching declaration passes", () => {
+      const { binding, isolation } = byId({
+        VERCEL_ENV: "preview",
+        DATABASE_URL: NONPROD_URL,
+        EXPECTED_DATABASE_HOST: "ep-little-sound-avxpucoh",
+      });
+      expect(binding?.status).toBe("pass");
+      expect(isolation?.status).toBe("pass");
+    });
+
+    it("non-production + mismatched declaration fails and names the actual host", () => {
+      const { binding, isolation } = byId({
+        VERCEL_ENV: "preview",
+        DATABASE_URL: NONPROD_URL,
+        EXPECTED_DATABASE_HOST: "ep-noisy-wildflower-amb4t05z",
+      });
+      expect(binding?.status).toBe("fail");
+      expect(binding?.severity).toBe("fail");
+      expect(binding?.message).toContain(NONPROD_HOST);
+      expect(binding?.message).toContain("ep-noisy-wildflower-amb4t05z");
+      expect(binding?.remediation).toMatch(/DEPLOYMENT\.md/);
+      expect(isolation?.status).toBe("pass");
+    });
+
+    it("PROTECTED_DATABASE_HOSTS override fully replaces the isolation list (match fails)", () => {
+      const { isolation, binding } = withProtectedHosts(
+        "ep-custom-override-host",
+        () =>
+          byId({
+            VERCEL_ENV: "preview",
+            DATABASE_URL: OVERRIDE_URL,
+          }),
+      );
+      expect(isolation?.status).toBe("fail");
+      expect(binding?.status).toBe("skipped");
+    });
+
+    it("PROTECTED_DATABASE_HOSTS override fully replaces the isolation list (non-match passes)", () => {
+      const { isolation, binding } = withProtectedHosts(
+        "ep-custom-override-host",
+        () =>
+          byId({
+            VERCEL_ENV: "preview",
+            DATABASE_URL: CANONICAL_PROD_URL,
+          }),
+      );
+      expect(isolation?.status).toBe("pass");
+      expect(binding?.status).toBe("skipped");
+    });
   });
 });
