@@ -16,6 +16,7 @@ import { isResendConfigured } from '@/lib/resend';
 import { isTwilioConfigured } from '@/lib/twilio';
 import { verifyConfirmationToken } from '@/lib/confirmation-token';
 import { getCurrentSubject } from '@/lib/auth';
+import { formatTicketRefundTransferDeadline } from '@/lib/ticket-refund-deadline';
 
 interface ConfirmationPageProps {
   params: Promise<{
@@ -215,6 +216,10 @@ export default async function ConfirmationPage({
 
   const finalPrice = Math.max(0, ticketPrice - discountAmount);
   const eventStartDate = format(registration.event.startDate, 'MMMM d, yyyy');
+  const refundDeadlineLabel = formatTicketRefundTransferDeadline(
+    registration.event.startDate,
+    registration.event.timezone
+  );
   const transferCutoff = registration.event.ticketTransferCutoffAt;
   const canRequestTransfer =
     registration.event.ticketTransfersEnabled &&
@@ -438,6 +443,7 @@ export default async function ConfirmationPage({
             >
               refund policy
             </Link>
+            {refundDeadlineLabel ? ` through ${refundDeadlineLabel}` : ''}
             .
           </p>
         </div>

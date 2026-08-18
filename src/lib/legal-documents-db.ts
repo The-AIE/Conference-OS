@@ -22,6 +22,7 @@ import {
   type LegalDocTypeValue,
 } from '@/lib/legal-documents';
 import { getOrganization } from '@/lib/organization';
+import { formatTicketRefundTransferDeadline } from '@/lib/ticket-refund-deadline';
 
 const log = createLogger("lib-legal-documents-db");
 
@@ -94,4 +95,34 @@ export async function listLegalDocumentsForAdmin(): Promise<
     shortLabel: LEGAL_DOC_META[docType].shortLabel,
     document: byType.get(docType) ?? null,
   }));
+}
+
+/**
+ * Site-wide legal pages are not event-scoped. `{{REFUND_DEADLINE}}` therefore
+ * resolves from the organization's featured event (the homepage current event).
+ * Multi-event installs that should not name a single date should write
+ * "one month before the event start date" in prose instead of the token.
+ */
+export async function getFeaturedEventRefundDeadlineLabel(): Promise<
+  string | null
+> {
+  try {
+    const organization = await getOrganization();
+    if (!organization?.featuredEventId) return null;
+
+    const event = await prisma.event.findUnique({
+      where: { id: organization.featuredEventId },
+      select: { startDate: true, timezone: true },
+    });
+    if (!event) return null;
+    return formatTicketRefundTransferDeadline(event.startDate, event.timezone);
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code !== 'P2021' && code !== 'ECONNREFUSED' && code !== 'P1001') {
+      log.warn('[legal-documents] featured-event deadline lookup failed', {
+        code: code,
+      });
+    }
+    return null;
+  }
 }

@@ -45,8 +45,8 @@ function RefundsTemplateFallback() {
       <p>
         Unless a specific Event page states otherwise, you may request a refund
         of the ticket purchase price within <code>[REFUND WINDOW]</code> of the
-        original purchase date, provided the request is received no later than{' '}
-        <code>[REFUND CUTOFF BEFORE EVENT]</code> before the Event start date.
+        original purchase date, provided the request is received no later than
+        one month before the Event start date.
       </p>
       <ul>
         <li>
@@ -97,8 +97,8 @@ function RefundsTemplateFallback() {
       </p>
       <ul>
         <li>
-          Transfer requests must be submitted by{' '}
-          <code>[TRANSFER DEADLINE]</code> before the Event starts.
+          Transfer requests must be submitted by one month before the Event
+          start date.
         </li>
         <li>
           Provide the new attendee&apos;s full name, email, and any required

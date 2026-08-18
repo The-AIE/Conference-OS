@@ -33,6 +33,24 @@ describe('registration confirmation email (#20)', () => {
     expect(content.text).toContain('All Things AI');
   });
 
+  it('includes the computed refund/transfer deadline when the event timezone is provided', () => {
+    const content = buildRegistrationConfirmationEmailContent({
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      eventName: 'All Things AI',
+      eventStartDate: new Date('2026-03-27T13:00:00.000Z'),
+      eventTimezone: 'America/New_York',
+      ticketName: 'General Admission',
+      registrationId: 'reg_123',
+      refundsUrl: 'https://example.com/refunds',
+      confirmationUrl:
+        'https://example.com/events/all-things-ai/confirmation?token=abc.sig',
+    });
+
+    expect(content.html).toContain('through February 27, 2026');
+    expect(content.text).toContain('through February 27, 2026');
+  });
+
   it('sends via the injected transport with an idempotency key', async () => {
     const send = vi.fn().mockResolvedValue({ success: true as const, data: { id: 'email_1' } });
 

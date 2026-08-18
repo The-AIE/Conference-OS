@@ -88,6 +88,37 @@ describe('resolveTermsSnapshot', () => {
     expect(snapshot.versionToken).toBe(updatedAt.toISOString());
   });
 
+  it('resolves {{REFUND_DEADLINE}} from the featured event when snapshotting TERMS', async () => {
+    const updatedAt = new Date('2026-06-15T12:00:00.000Z');
+    const db = {
+      organization: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'org-1',
+          featuredEventId: 'evt-1',
+        }),
+      },
+      event: {
+        findUnique: vi.fn().mockResolvedValue({
+          startDate: new Date('2026-03-27T13:00:00.000Z'),
+          timezone: 'America/New_York',
+        }),
+      },
+      organizationLegalDocument: {
+        findUnique: vi.fn().mockResolvedValue({
+          body: 'Transfers close on {{REFUND_DEADLINE}}.',
+          isPublished: true,
+          updatedAt,
+        }),
+      },
+    };
+
+    const snapshot = await resolveTermsSnapshot(db, updatedAt.toISOString());
+    expect(snapshot.contentSnapshot).toBe(
+      'Transfers close on February 27, 2026.'
+    );
+    expect(db.event.findUnique).toHaveBeenCalled();
+  });
+
   it('falls back to in-repo template when no org doc exists (non-empty)', async () => {
     const db = {
       organization: {
