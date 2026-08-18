@@ -37,15 +37,20 @@ cells **in place**, with:
 | `GoogleAdsConnection` | `accessToken` | `GOOGLE_ADS_ACCESS_TOKEN` |
 | `GoogleAdsConnection` | `refreshToken` | `GOOGLE_ADS_REFRESH_TOKEN` |
 | `EventSponsor` | `contractUrl` | `EVENT_SPONSOR_CONTRACT_URL` |
+| `Lead` | `firstName` | `LEAD_FIRST_NAME` |
+| `Lead` | `lastName` | `LEAD_LAST_NAME` |
+| `Lead` | `email` | `LEAD_EMAIL` |
+| `Lead` | `companyName` | `LEAD_COMPANY_NAME` |
+| `Lead` | `jobTitle` | `LEAD_JOB_TITLE` |
 
 **Not covered here** (use existing script): Slack/Discord webhooks →
 `scripts/backfill-slack-webhook-encryption.ts` (#502).
 
 **Not covered by design** (catalogued, write path not fully dual-read yet):
 `CeParticipantProfile.licenseIdsJson`, sensitive `RegistrationAnswer.value`
-(seals on write; no bulk backfill here), booth/lead tokens (models not on
-schema). Do not seal those until consumers always open via `openField` /
-`openJsonField`.
+(seals on write; no bulk backfill here). Booth staff tokens are SHA-256
+hashes (`tokenHash`), not sealField. Do not seal those until consumers
+always open via `openField` / `openJsonField`.
 
 ## Prerequisites
 

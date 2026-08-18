@@ -63,10 +63,12 @@ export const DEFAULT_BATCH_SIZE = 50;
 
 /**
  * Wired string columns that seal/open via field-encryption. Catalogued-but-
- * unwired fields (CeParticipantProfile.licenseIdsJson, booth/lead tokens)
- * stay excluded — sealing them before openField is on every read path would
- * break the app. Dietary RegistrationAnswer rows seal on write (#1087) and
- * are not bulk-backfilled here.
+ * unwired fields (CeParticipantProfile.licenseIdsJson) stay excluded —
+ * sealing them before openField is on every read path would break the app.
+ * Booth staff tokens are SHA-256 hashes, not sealField. Dietary
+ * RegistrationAnswer rows seal on write (#1087) and are not bulk-backfilled
+ * here. Lead contact columns (#1120) are included once dual-read is on
+ * every reader.
  *
  * AAD strings MUST match FIELD_AAD exactly. Do not invent alternate strings.
  */
@@ -112,6 +114,41 @@ export const BACKFILL_TARGETS = [
     column: 'contractUrl',
     aad: FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL,
     aadKey: 'EVENT_SPONSOR_CONTRACT_URL' as const,
+  },
+  {
+    table: 'Lead',
+    model: 'lead' as const,
+    column: 'firstName',
+    aad: FIELD_AAD.LEAD_FIRST_NAME,
+    aadKey: 'LEAD_FIRST_NAME' as const,
+  },
+  {
+    table: 'Lead',
+    model: 'lead' as const,
+    column: 'lastName',
+    aad: FIELD_AAD.LEAD_LAST_NAME,
+    aadKey: 'LEAD_LAST_NAME' as const,
+  },
+  {
+    table: 'Lead',
+    model: 'lead' as const,
+    column: 'email',
+    aad: FIELD_AAD.LEAD_EMAIL,
+    aadKey: 'LEAD_EMAIL' as const,
+  },
+  {
+    table: 'Lead',
+    model: 'lead' as const,
+    column: 'companyName',
+    aad: FIELD_AAD.LEAD_COMPANY_NAME,
+    aadKey: 'LEAD_COMPANY_NAME' as const,
+  },
+  {
+    table: 'Lead',
+    model: 'lead' as const,
+    column: 'jobTitle',
+    aad: FIELD_AAD.LEAD_JOB_TITLE,
+    aadKey: 'LEAD_JOB_TITLE' as const,
   },
 ] as const;
 
@@ -635,7 +672,7 @@ async function main(): Promise<void> {
   const mode = apply ? 'APPLY' : verify ? 'VERIFY' : 'DRY-RUN';
   console.log(
     `\nbackfill-field-encryption [${mode}] batchSize=${batchSize}\n` +
-      `Targets: ${BACKFILL_TARGETS.length} columns (wired OAuth tokens only)\n`
+      `Targets: ${BACKFILL_TARGETS.length} columns (wired field-encryption columns)\n`
   );
 
   // Catalog integrity check before any I/O.

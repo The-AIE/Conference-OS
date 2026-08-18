@@ -98,8 +98,13 @@ describe('backfill-field-encryption (#638)', () => {
       'GoogleAdsConnection.accessToken',
       'GoogleAdsConnection.refreshToken',
       'EventSponsor.contractUrl',
+      'Lead.firstName',
+      'Lead.lastName',
+      'Lead.email',
+      'Lead.companyName',
+      'Lead.jobTitle',
     ]);
-    expect(columns.join(' ')).not.toMatch(/CeParticipant|BoothStaff|RegistrationAnswer/);
+    expect(columns.join(' ')).not.toMatch(/CeParticipant|BoothStaff|RegistrationAnswer|CrmContact/);
   });
 
   it('plans seal for plaintext and round-trips under the correct AAD', () => {

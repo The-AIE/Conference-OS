@@ -83,6 +83,16 @@ export const FIELD_AAD = {
   BOOTH_STAFF_TOKEN: 'BoothStaffToken.token',
   LEAD_CAPTURE_TOKEN: 'LeadCapture.token',
 
+  // ── Lead contact PII (#1120 / F-39) ──
+  // Captured attendee contact fields. Not lookup keys: Lead is never queried
+  // by these columns (dedup is capturedByTokenId+idempotencyKey; listing
+  // orders by capturedAt). CrmContact.email stays plaintext and out of scope.
+  LEAD_FIRST_NAME: 'Lead.firstName',
+  LEAD_LAST_NAME: 'Lead.lastName',
+  LEAD_EMAIL: 'Lead.email',
+  LEAD_COMPANY_NAME: 'Lead.companyName',
+  LEAD_JOB_TITLE: 'Lead.jobTitle',
+
   // Integration secrets remain on SECRET_AAD (re-exported for catalog unity).
   SLACK_WEBHOOK_URL: SECRET_AAD.SLACK_WEBHOOK_URL,
   DISCORD_WEBHOOK_URL: SECRET_AAD.DISCORD_WEBHOOK_URL,

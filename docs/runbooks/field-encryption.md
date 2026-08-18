@@ -1,9 +1,10 @@
 # Field-level encryption at rest (#95 / I-14)
 
-> **Scope, as of 2026-08-09:** OAuth tokens, webhook URLs, dietary /
-> accessibility registration answers, EventSponsor.contractUrl, **and
-> SiteIntegrationSettings.webinarApiKey** are wired. CE license maps remain
-> catalogued-but-unwired (no write consumer yet).
+> **Scope, as of 2026-08-18:** OAuth tokens, webhook URLs, dietary /
+> accessibility registration answers, EventSponsor.contractUrl,
+> SiteIntegrationSettings.webinarApiKey, **and Lead contact fields**
+> (`firstName`, `lastName`, `email`, `companyName`, `jobTitle`) are wired.
+> CE license maps remain catalogued-but-unwired (no write consumer yet).
 > Booth staff scanning credentials (#1249 / F-39) use **one-way SHA-256**
 > (`BoothStaffToken.tokenHash`), not sealField — reversible storage would let a
 > leaked `SECRETS_ENCRYPTION_KEY` recover every live scanner secret. Issue #95 is
@@ -82,13 +83,21 @@ Empty string is intentionally never sealed so disconnect paths that clear
 | `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, ESP sync, and DSR export |
 | `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | `event-sponsor-contract-encryption.ts` + sponsorship service choke-points (`setEventSponsorContractUrl` / `getEventSponsorWithContractUrl`); public booth strips the field |
 | `SiteIntegrationSettings.webinarApiKey` | `FIELD_AAD.SITE_WEBINAR_API_KEY` | `site-integration-settings-encryption.ts` + `site-integration-settings.ts` choke-points; site-admin ESP form shows last-4 only |
+| `Lead.firstName` | `FIELD_AAD.LEAD_FIRST_NAME` | `lead-contact-encryption.ts` + `booth-lead-capture.ts` write choke-point (`sealLeadContactFields` after normalize); dual-read in `leadPublicFields`, `getLeadForEventSponsor`, and `crm/enrichment.ts` |
+| `Lead.lastName` | `FIELD_AAD.LEAD_LAST_NAME` | same |
+| `Lead.email` | `FIELD_AAD.LEAD_EMAIL` | same — not a lookup key; `CrmContact.email` stays plaintext |
+| `Lead.companyName` | `FIELD_AAD.LEAD_COMPANY_NAME` | same |
+| `Lead.jobTitle` | `FIELD_AAD.LEAD_JOB_TITLE` | same |
 
 Schema comments on LinkedIn/Meta marketing connections already pointed at #95
 for these OAuth tokens. Existing plaintext rows dual-read; the next OAuth
 connect/refresh seals them. Dietary/accessibility answers seal when the
 question **label** matches the special-needs classifiers (t-shirt sizes stay
 plaintext — lower sensitivity). Contract URLs seal via the sponsorship service
-write path; legacy plaintext dual-reads until operator backfill.
+write path; legacy plaintext dual-reads until operator backfill. Lead contact
+fields seal at the booth capture write path after normalization (email
+lowercased first); `CrmContact.email` is a separate lookup key and stays
+plaintext. Legacy Lead plaintext dual-reads until operator backfill.
 
 ### Catalogued, not yet wired (helpers ready)
 
@@ -119,6 +128,14 @@ import {
 } from '@/lib/event-sponsor-contract-encryption';
 const sealedUrl = sealEventSponsorContractUrl(plaintextUrl);
 const liveUrl = openEventSponsorContractUrl(row.contractUrl);
+
+// Lead contact PII (normalize first; prefer booth-lead-capture choke-points)
+import {
+  sealLeadContactFields,
+  withOpenedLeadContactFields,
+} from '@/lib/lead-contact-encryption';
+const sealedContact = sealLeadContactFields(normalizedContact);
+const liveLead = withOpenedLeadContactFields(row);
 
 // Json columns (dietary answers, license id maps)
 const sealedJson = sealJsonField(answerValue, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
@@ -154,9 +171,11 @@ Agents do not execute it.
 
 Dietary/accessibility answers seal on the next write; legacy plaintext rows
 are not bulk-backfilled here (operator procedure for answers, agents do not
-run it). `EventSponsor.contractUrl` is included in
-`scripts/backfill-field-encryption.ts` once the dual-read choke-points are
-deployed. CE license map backfill waits until that write path is wired.
+run it). `EventSponsor.contractUrl` and the five `Lead` contact columns are
+included in `scripts/backfill-field-encryption.ts` once the dual-read
+choke-points are deployed. Deploy readers first, then backfill — `openField`
+passes legacy plaintext through, so mixed rows stay readable. CE license map
+backfill waits until that write path is wired.
 
 ## Tests
 
@@ -166,6 +185,7 @@ npx vitest run tests/unit/secrets-encryption.test.ts
 npx vitest run tests/unit/registration-answer-encryption.test.ts
 npx vitest run tests/unit/event-sponsor-contract-encryption.test.ts
 npx vitest run tests/unit/site-integration-settings-encryption.test.ts
+npx vitest run tests/unit/lead-contact-encryption.test.ts
 ```
 
 Coverage includes round-trip encrypt/decrypt, random IV, AAD mismatch, tamper

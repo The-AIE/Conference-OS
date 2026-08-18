@@ -13,7 +13,7 @@
  * that only exist as live Prisma calls, mocked here.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   eventSponsorFindFirst: vi.fn(),
@@ -82,8 +82,21 @@ function baseTokenRow(overrides: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+const originalSecretsKey = process.env.SECRETS_ENCRYPTION_KEY;
+
 beforeEach(() => {
   vi.clearAllMocks();
+  // Existing capture assertions cover the unconfigured-key path.
+  // Sealed-at-rest coverage is in lead-contact-encryption.test.ts.
+  delete process.env.SECRETS_ENCRYPTION_KEY;
+});
+
+afterEach(() => {
+  if (originalSecretsKey === undefined) {
+    delete process.env.SECRETS_ENCRYPTION_KEY;
+  } else {
+    process.env.SECRETS_ENCRYPTION_KEY = originalSecretsKey;
+  }
 });
 
 describe("issueBoothStaffToken", () => {
@@ -448,7 +461,11 @@ describe("captureBoothLead — idempotent offline replay", () => {
     expect(result).toEqual(
       expect.objectContaining({ ok: true, created: true })
     );
-    // Email normalized to lowercase before the create call.
+    // Email normalized to lowercase BEFORE persist. This case is the
+    // unconfigured-key dual-write path (local/dev): sealField passes
+    // plaintext through. Sealed-at-rest coverage lives in
+    // lead-contact-encryption.test.ts (#1120).
+    expect(process.env.SECRETS_ENCRYPTION_KEY).toBeUndefined();
     expect(mocks.leadCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
