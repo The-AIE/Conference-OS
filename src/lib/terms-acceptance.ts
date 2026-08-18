@@ -12,9 +12,11 @@
  * Registration so a partial failure never leaves a ticket without proof.
  *
  * Consent-evidence binding: forms submit the version token they rendered
- * (`termsDocumentUpdatedAt` = published doc ISO `updatedAt`, or the literal
- * `"template"`). Accept-time resolve rejects on mismatch so we never store
- * text the buyer did not see.
+ * (`termsDocumentUpdatedAt` = published doc ISO `updatedAt`; when the
+ * published body interpolates `{{REFUND_DEADLINE}}` the token is
+ * `<iso>|deadline=<label-or-none>`; otherwise the literal `"template"`).
+ * Accept-time resolve rejects on mismatch so we never store text the
+ * buyer did not see.
  */
 
 import type { LegalDocType, Prisma } from '@prisma/client';
@@ -72,8 +74,9 @@ export type TermsSnapshot = {
   documentUpdatedAt: Date;
   /**
    * Form-binding token: `TERMS_TEMPLATE_VERSION_TOKEN` ("template") when the
-   * in-repo fallback applies, otherwise the published doc’s `updatedAt`
-   * as an ISO-8601 string.
+   * in-repo fallback applies; otherwise the published doc’s `updatedAt` as
+   * an ISO-8601 string, with `|deadline=<label>` appended only when the
+   * published body interpolates `{{REFUND_DEADLINE}}`.
    */
   versionToken: string;
 };

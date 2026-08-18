@@ -289,6 +289,11 @@ describe('offset resolution that needs the second pass (#1129 follow-up)', () =>
     // (23:59:59.999 read as UTC) falls AFTER that onset and yields +3, which
     // would return 20:59:59.999Z — still 22:59 local, an hour short. Only the
     // second resolution pass produces the correct instant.
+    //
+    // tzdata dependency: 21:59:59.999Z is the second-pass result only on
+    // tzdata that carries that 2026-04-23T22:00Z onset. On tzdata that treats
+    // Africa/Cairo as fixed +2, the one-pass guess already yields
+    // 21:59:59.999Z and this test no longer exercises the second pass.
     expect(
       endOfDayInTimeZone({ year: 2026, month: 4, day: 23 }, 'Africa/Cairo')
         ?.toISOString()
@@ -305,5 +310,20 @@ describe('offset resolution that needs the second pass (#1129 follow-up)', () =>
       month: 4,
       day: 23,
     });
+    // A calendar-day assertion alone is vacuous for the second pass: the
+    // first-guess instant 20:59:59.999Z is still 23 April in Cairo at +2
+    // and at +3. The local clock must be 23:59:59, which only the second
+    // pass produces (first pass lands at 22:59:59).
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Africa/Cairo',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(resolved!);
+    const clock = ['hour', 'minute', 'second']
+      .map((type) => parts.find((part) => part.type === type)?.value)
+      .join(':');
+    expect(clock).toBe('23:59:59');
   });
 });
