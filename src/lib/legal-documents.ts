@@ -85,6 +85,227 @@ export function isPublishedLegalDocument(
   return doc.body.trim().length > 0;
 }
 
+/**
+ * Document types that must be published and placeholder-free before an
+ * organizer takes real registrations or payments (#1131).
+ *
+ * Required (gates taking money / collecting registrant PII):
+ * - TERMS — clickwrap contract on every paid/free registration path
+ * - PRIVACY — PII collection disclosure at signup
+ * - REFUNDS — cancellation/refund disclosure when taking payment
+ *
+ * Recommended, not required: CODE_OF_CONDUCT, COOKIE, ACCESSIBILITY.
+ */
+export const REQUIRED_GO_LIVE_LEGAL_DOC_TYPES = [
+  'TERMS',
+  'PRIVACY',
+  'REFUNDS',
+] as const;
+
+export type RequiredGoLiveLegalDocType =
+  (typeof REQUIRED_GO_LIVE_LEGAL_DOC_TYPES)[number];
+
+export type LegalDocumentStateInput = {
+  docType: LegalDocTypeValue;
+  isPublished: boolean;
+  body: string;
+};
+
+export type LegalDocumentReadinessReason =
+  | 'missing'
+  | 'unpublished'
+  | 'empty'
+  | 'fallback'
+  | 'placeholder'
+  | 'ready';
+
+export type LegalDocumentReadiness = {
+  docType: LegalDocTypeValue;
+  ready: boolean;
+  reason: LegalDocumentReadinessReason;
+  unresolvedPlaceholders: string[];
+};
+
+/**
+ * Bracket tokens like `[ORGANISATION NAME]` / `[JURISDICTION]`.
+ * Requires ALL-CAPS words so markdown links such as `[Privacy Policy](/privacy)`
+ * are not treated as unresolved placeholders.
+ */
+const LEGAL_BRACKET_PLACEHOLDER_RE =
+  /\[([A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*)\]/g;
+
+/**
+ * Distinctive phrases from the in-repo starter templates. A published body
+ * that still contains these is the unmodified fallback, not a real policy.
+ */
+const UNMODIFIED_FALLBACK_MARKERS: readonly RegExp[] = [
+  /these terms are a template/i,
+  /this page is a starter template/i,
+  /template\s+[—–-]\s+not legal advice/i,
+  /have counsel adapt this document/i,
+  /should not be treated as a finished, enforceable legal document/i,
+];
+
+/** Unique `[PLACEHOLDER]` tokens still sitting in `text`, in first-seen order. */
+export function findUnresolvedLegalPlaceholders(text: string): string[] {
+  const seen = new Set<string>();
+  const found: string[] = [];
+  const re = new RegExp(LEGAL_BRACKET_PLACEHOLDER_RE.source, 'g');
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    const token = match[0];
+    if (!seen.has(token)) {
+      seen.add(token);
+      found.push(token);
+    }
+  }
+  return found;
+}
+
+export function isUnmodifiedLegalFallbackTemplate(body: string): boolean {
+  return UNMODIFIED_FALLBACK_MARKERS.some((marker) => marker.test(body));
+}
+
+export function evaluateLegalDocumentReadiness(
+  docType: LegalDocTypeValue,
+  doc: Pick<LegalDocumentStateInput, 'isPublished' | 'body'> | null | undefined
+): LegalDocumentReadiness {
+  if (!doc) {
+    return {
+      docType,
+      ready: false,
+      reason: 'missing',
+      unresolvedPlaceholders: [],
+    };
+  }
+  if (!doc.isPublished) {
+    return {
+      docType,
+      ready: false,
+      reason: 'unpublished',
+      unresolvedPlaceholders: findUnresolvedLegalPlaceholders(doc.body),
+    };
+  }
+  if (doc.body.trim().length === 0) {
+    return {
+      docType,
+      ready: false,
+      reason: 'empty',
+      unresolvedPlaceholders: [],
+    };
+  }
+  const unresolvedPlaceholders = findUnresolvedLegalPlaceholders(doc.body);
+  if (unresolvedPlaceholders.length > 0) {
+    return {
+      docType,
+      ready: false,
+      reason: 'placeholder',
+      unresolvedPlaceholders,
+    };
+  }
+  if (isUnmodifiedLegalFallbackTemplate(doc.body)) {
+    return {
+      docType,
+      ready: false,
+      reason: 'fallback',
+      unresolvedPlaceholders: [],
+    };
+  }
+  return {
+    docType,
+    ready: true,
+    reason: 'ready',
+    unresolvedPlaceholders: [],
+  };
+}
+
+export function toLegalDocumentStateInputs(
+  items: ReadonlyArray<{
+    docType: LegalDocTypeValue;
+    document: { isPublished: boolean; body: string } | null;
+  }>
+): LegalDocumentStateInput[] {
+  const inputs: LegalDocumentStateInput[] = [];
+  for (const item of items) {
+    if (!item.document) continue;
+    inputs.push({
+      docType: item.docType,
+      isPublished: item.document.isPublished,
+      body: item.document.body,
+    });
+  }
+  return inputs;
+}
+
+function joinEnglishList(items: readonly string[]): string {
+  if (items.length === 0) return '';
+  if (items.length === 1) return items[0] ?? '';
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+}
+
+function describeOneLegalReadiness(result: LegalDocumentReadiness): string {
+  const label = LEGAL_DOC_META[result.docType].shortLabel;
+  switch (result.reason) {
+    case 'placeholder': {
+      const token = result.unresolvedPlaceholders[0] ?? '[PLACEHOLDER]';
+      return `Replace ${token} in ${label} before taking registrations.`;
+    }
+    case 'fallback':
+      return `Replace the ConferenceOS template for ${label} — the published text is still the unmodified starter.`;
+    case 'unpublished':
+    case 'empty':
+      return `Publish ${label} — a draft or empty page is not shown on the public site.`;
+    case 'missing':
+      return `Publish ${label} — the public page still shows the ConferenceOS template.`;
+    case 'ready':
+      return `${label} is published without unreplaced placeholders.`;
+  }
+}
+
+/**
+ * Aggregate readiness for the required go-live set. `done` is true only when
+ * every required type exists, is published, is not the starter template, and
+ * contains no `[PLACEHOLDER]` tokens.
+ */
+export function evaluateRequiredLegalDocumentsReadiness(
+  documents: readonly LegalDocumentStateInput[]
+): {
+  done: boolean;
+  description: string;
+  results: LegalDocumentReadiness[];
+} {
+  const byType = new Map(documents.map((doc) => [doc.docType, doc]));
+  const results = REQUIRED_GO_LIVE_LEGAL_DOC_TYPES.map((docType) =>
+    evaluateLegalDocumentReadiness(docType, byType.get(docType))
+  );
+  const labels = results.map((r) => LEGAL_DOC_META[r.docType].shortLabel);
+  const done = results.every((r) => r.ready);
+  if (done) {
+    return {
+      done: true,
+      description: `${joinEnglishList(labels)} are published without unreplaced placeholders.`,
+      results,
+    };
+  }
+  const allMissing = results.every((r) => r.reason === 'missing');
+  if (allMissing) {
+    return {
+      done: false,
+      description: `Publish ${joinEnglishList(labels)} so attendees are not sent to placeholder legal pages.`,
+      results,
+    };
+  }
+  return {
+    done: false,
+    description: results
+      .filter((r) => !r.ready)
+      .map(describeOneLegalReadiness)
+      .join(' '),
+    results,
+  };
+}
+
 export type LegalDocumentSource =
   | {
       kind: 'override';

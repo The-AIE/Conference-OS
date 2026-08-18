@@ -59,6 +59,8 @@ export default async function GroupRegistrationPage({
       id: true,
       slug: true,
       name: true,
+      startDate: true,
+      timezone: true,
       ticketSaleOpen: true,
       externalTicketUrl: true,
       totalCapacity: true,
@@ -142,6 +144,8 @@ export default async function GroupRegistrationPage({
           id: event.id,
           slug: event.slug,
           name: event.name,
+          startDate: event.startDate,
+          timezone: event.timezone,
           ticketSaleOpen: event.ticketSaleOpen,
           ticketTypes: [],
         }}
@@ -197,6 +201,8 @@ export default async function GroupRegistrationPage({
         id: event.id,
         slug: event.slug,
         name: event.name,
+        startDate: event.startDate,
+        timezone: event.timezone,
         ticketSaleOpen: event.ticketSaleOpen,
         ticketTypes: availableTicketTypes,
       }}

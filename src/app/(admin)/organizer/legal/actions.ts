@@ -17,7 +17,9 @@ import {
   type LegalDocumentFormInput,
   type LegalDocTypeValue,
 } from '@/lib/legal-documents';
+import { getFeaturedEventRefundDeadlineLabel } from '@/lib/legal-documents-db';
 import { getOrCreateOrganization } from '@/lib/organization';
+import { unpublishedLegalTemplateTokenError } from '@/lib/ticket-refund-deadline';
 
 export interface SaveLegalDocumentResult {
   ok: boolean;
@@ -51,6 +53,16 @@ export async function saveLegalDocument(
     input.effectiveDate && input.effectiveDate.trim() !== ''
       ? parseIsoDateOnly(input.effectiveDate)
       : null;
+
+  if (isPublished) {
+    const deadlineLabel = await getFeaturedEventRefundDeadlineLabel();
+    const tokenError = unpublishedLegalTemplateTokenError(body, {
+      REFUND_DEADLINE: deadlineLabel,
+    });
+    if (tokenError) {
+      return { ok: false, errors: { body: tokenError } };
+    }
+  }
 
   try {
     const organization = await getOrCreateOrganization();
