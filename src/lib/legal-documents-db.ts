@@ -101,7 +101,7 @@ export async function listLegalDocumentsForAdmin(): Promise<
  * Site-wide legal pages are not event-scoped. `{{REFUND_DEADLINE}}` therefore
  * resolves from the organization's featured event (the homepage current event).
  * Multi-event installs that should not name a single date should write
- * "one month before the event start date" in prose instead of the token.
+ * "one week before the event start date" in prose instead of the token.
  */
 export async function getFeaturedEventRefundDeadlineLabel(): Promise<
   string | null

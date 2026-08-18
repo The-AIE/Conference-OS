@@ -8,23 +8,26 @@
  * Ticket refund / transfer deadline (#1129).
  *
  * Computed, never stored: always the event's local start calendar date minus
- * one month, in `Event.timezone`. Organizers do not edit this date; a hardcoded
+ * one week, in `Event.timezone`. Organizers do not edit this date; a hardcoded
  * calendar day in legal copy goes stale the next year.
  *
- * Month-arithmetic rule (explicit):
- *   Subtract one calendar month from the event's local Y/M/D. If the start
- *   day does not exist in the destination month, clamp to that month's last
- *   day. Do not roll forward into the following month.
+ * Week-arithmetic rule (explicit):
+ *   Subtract exactly 7 calendar days from the event's local Y/M/D. Unlike
+ *   calendar-month arithmetic this needs no clamping — every date has a
+ *   well-defined day 7 earlier, across month, year, and leap-day boundaries.
  *
- *   "One month before March 31" is February 28 (or February 29 in a leap
- *   year), never March 2/3. January 31 becomes December 31 of the prior year.
+ *   "One week before March 3, 2026" is February 24, 2026. "One week before
+ *   January 4, 2027" is December 28, 2026. "One week before March 5, 2024"
+ *   (leap year) is February 27, 2024.
  *
  * Calendar arithmetic is done on Y/M/D parts extracted with Intl in the event
  * timezone so a UTC instant that falls on a different date than the local
- * calendar day still produces the attendee's local deadline. The formatted
- * label is built from those parts (not by formatting a UTC-midnight Date
- * through the event zone), so the same calendar day is shown regardless of
- * the server's TZ.
+ * calendar day still produces the attendee's local deadline. The subtraction
+ * runs through a UTC-anchored Date so month/year rollback is handled by the
+ * platform, and the result is read back as UTC parts — independent of the
+ * server's own timezone. The formatted label is built from those parts (not by
+ * formatting a UTC-midnight Date through the event zone), so the same calendar
+ * day is shown regardless of the server's TZ.
  *
  * Date library: the repo already uses `date-fns` for naive `format()` and
  * `Intl.DateTimeFormat` for timezone-aware display (`src/lib/format-time.ts`).
@@ -51,7 +54,7 @@ export const REFUND_DEADLINE_TOKEN_NAME = 'REFUND_DEADLINE';
  * write this phrase in prose instead of the token.
  */
 export const REFUND_DEADLINE_GENERIC_LABEL =
-  'one month before the event start date';
+  'one week before the event start date';
 
 const MONTH_NAMES = [
   'January',
@@ -72,14 +75,6 @@ const TOKEN_PATTERN = /\{\{([A-Z][A-Z0-9_]*)\}\}/g;
 
 function asDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
-}
-
-/**
- * Last calendar day of `month` (1–12) in `year`.
- * Uses UTC day-0 of the next month so the result is independent of server TZ.
- */
-export function lastDayOfMonth(year: number, month: number): number {
-  return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
 /**
@@ -123,22 +118,22 @@ export function calendarDateInTimeZone(
   return { year, month, day };
 }
 
+/** Number of days in the refund/transfer window before the event start. */
+export const REFUND_DEADLINE_DAYS_BEFORE_EVENT = 7;
+
 /**
- * One calendar month earlier, clamping an overflow day to the last day of
- * the shorter month (see file-level month-arithmetic rule).
+ * One week (7 calendar days) earlier. Anchored to a UTC Date so month, year,
+ * and leap-day rollback are handled by the platform rather than by hand; the
+ * parts are read back as UTC, so the result never depends on the server's TZ.
  */
-export function subtractOneCalendarMonth(date: CalendarDate): CalendarDate {
-  let { year, month, day } = date;
-  month -= 1;
-  if (month < 1) {
-    month = 12;
-    year -= 1;
-  }
-  const last = lastDayOfMonth(year, month);
-  if (day > last) {
-    day = last;
-  }
-  return { year, month, day };
+export function subtractOneWeek(date: CalendarDate): CalendarDate {
+  const anchor = new Date(Date.UTC(date.year, date.month - 1, date.day));
+  anchor.setUTCDate(anchor.getUTCDate() - REFUND_DEADLINE_DAYS_BEFORE_EVENT);
+  return {
+    year: anchor.getUTCFullYear(),
+    month: anchor.getUTCMonth() + 1,
+    day: anchor.getUTCDate(),
+  };
 }
 
 export function formatCalendarDateLong(date: CalendarDate): string {
@@ -161,7 +156,7 @@ export function computeTicketRefundTransferDeadline(
 ): CalendarDate | null {
   const local = calendarDateInTimeZone(startDate, timeZone);
   if (!local) return null;
-  return subtractOneCalendarMonth(local);
+  return subtractOneWeek(local);
 }
 
 /** Long attendee-facing label, e.g. "February 15, 2026". */
@@ -208,7 +203,7 @@ export function unpublishedLegalTemplateTokenError(
   const listed = unresolved.map((name) => `{{${name}}}`).join(', ');
   return (
     `Unsubstituted template tokens cannot be published: ${listed}. ` +
-    `${REFUND_DEADLINE_TOKEN} resolves to one month before the featured ` +
+    `${REFUND_DEADLINE_TOKEN} resolves to one week before the featured ` +
     `event's start date in that event's timezone.`
   );
 }
