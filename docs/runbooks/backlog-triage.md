@@ -272,7 +272,7 @@ Point-in-time when #777 process docs landed (re-derive; do not treat as live):
 | Open issues | ~80 |
 | Older than 14 days | 0 (repo age ~10 days from 2026-07-17); **the 14-day rule becomes binding immediately as calendar rolls** |
 | `later` | 17 (already out of dispatch via preflight) |
-| `blocks-launch` | 5 (#644, #229, #108, #99, #92) — re-check #108 (IP/legal): keep only if it truly gates money launch |
+| `blocks-launch` | 5 (#1348, #229, #108, #99, #92) — re-check #108 (IP/legal): keep only if it truly gates money launch |
 | Live milestones | 1.0 (~13), 1.1 (~7), Enhancements (~59), unassigned (#673 status mirror) |
 | Dependabot | minor/patch group exists; majors get `owner-gate-major-bump` separately |
 

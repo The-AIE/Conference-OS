@@ -102,7 +102,7 @@ activity model is the failure mode here.
 
 | # | Item | Est | Who |
 |---|---|---:|---|
-| #644 | Live Clerk keys, remove test-key override | 0.5d | Mark + agent |
+| #1348 | Live Clerk keys, remove test-key override | 0.5d | Mark + agent |
 | #99 | Custom domain + email subdomain, off `.vercel.app` | 0.5d | Mark + agent |
 | #229 | Restrict legacy Neon resource + rotate credentials | 0.5d | Mark |
 | #97 | SPF/DKIM/DMARC + warm-up (PR #693 in flight) | 0.5d | agent |

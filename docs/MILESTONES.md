@@ -61,7 +61,7 @@ Workstreams (full detail and estimates in `docs/MVP-1.0.md`):
 - **Webinars** — #786, #787, #788: link out, import the registrant CSV back
 - **Activity database** — #789, #790: one write path, one filterable organizer feed
 - **Bugs** — #745, #734, #691
-- **Launch ops** — #644, #99, #97, #229, #101, #95, #638, #103
+- **Launch ops** — #1348, #99, #97, #229, #101, #95, #638, #103
 - **Help & docs** — #723, #724
 - **Media** — #791, #792, #793: application, comped registration, tokenized press kit
 - **Releases** — #795: recording/photo release at CFP submit, volunteer signup, event terms

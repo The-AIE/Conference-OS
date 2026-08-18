@@ -7,13 +7,13 @@ or paste real Clerk keys. **Do not** change Vercel Production environment
 variables from an agent session.
 
 **Status:** code guard is live; Production still runs test keys under a
-temporary escape hatch until launch cutover (issue #644). Evidence table
+temporary escape hatch until launch cutover (issue #1348). Evidence table
 below remains empty until live keys are installed.
 
 Related:
 
 - Issue: [#120](https://github.com/The-AIE/conference-os/issues/120)
-- Launch cutover / remove override: [#644](https://github.com/The-AIE/conference-os/issues/644)
+- Launch cutover / remove override: [#1348](https://github.com/The-AIE/conference-os/issues/1348)
 - Install doctor (prefix check): `npm run bootstrap -- --prod` (`scripts/bootstrap.ts`)
 - Build-time hard-assert: `scripts/build.mjs` → `scripts/clerk-production-keys.mjs`
 - Startup hard-assert: `src/lib/clerk-production-keys.ts` (imported from auth + middleware)
@@ -58,11 +58,11 @@ Shape matches the other break-glass guards:
 prefixes are detected in a production auth environment, every Production
 build (`scripts/build.mjs`) and every module load of the assert emits a loud,
 multi-line `console.warn` stating that production is running Clerk development
-keys, that auth is not production-grade, and that issue **#644** tracks
+keys, that auth is not production-grade, and that issue **#1348** tracks
 removing the override. Live keys under the override produce **no** warning
 (nothing to warn about). Non-production environments never emit this warning.
 
-**This is temporary.** Issue [#644](https://github.com/The-AIE/conference-os/issues/644)
+**This is temporary.** Issue [#1348](https://github.com/The-AIE/conference-os/issues/1348)
 tracks the launch step: install matched `pk_live_` / `sk_live_` keys in
 Vercel Production, remove `ALLOW_CLERK_TEST_KEYS` from Production (and
 Preview if set), redeploy, and confirm the assert passes without the hatch.
@@ -159,7 +159,7 @@ If the build fails with `Production refuses Clerk development keys (issue #120)`
 
 - Production env still has `pk_test_` / `sk_test_` and `ALLOW_CLERK_TEST_KEYS`
   is not `1` — either install live keys (preferred) or, only as the documented
-  pre-launch hatch, set `ALLOW_CLERK_TEST_KEYS=1` (see §0 and issue #644)
+  pre-launch hatch, set `ALLOW_CLERK_TEST_KEYS=1` (see §0 and issue #1348)
 - Do **not** bypass by unsetting keys to “green the build”; missing keys fail
   closed to `/setup-required` and leave Production without auth
 
@@ -221,7 +221,7 @@ If Production auth breaks after cutover:
 3. Re-deploy the last known-good SHA only after keys are corrected — rolling
    back code while leaving test keys will fail the build assert on current
    `main` **unless** `ALLOW_CLERK_TEST_KEYS=1` is still set (pre-launch only;
-   tracked by #644).
+   tracked by #1348).
 4. Restoring `pk_test_` to Production without the override is **not** a
    supported rollback on builds that include the #120 guard.
 
@@ -240,6 +240,6 @@ If Production auth breaks after cutover:
 | Browser no longer reports development keys | | | pass/fail |
 
 When the table is complete, close #120 with a short comment linking this
-runbook and the delivering PR for the code guard. Closing #644 requires
-removing `ALLOW_CLERK_TEST_KEYS` from Vercel and confirming a clean Production
-deploy on live keys only.
+runbook and the delivering PR for the code guard. Clearing the Clerk cutover
+item on the launch checklist (#1348) requires removing `ALLOW_CLERK_TEST_KEYS`
+from Vercel and confirming a clean Production deploy on live keys only.
