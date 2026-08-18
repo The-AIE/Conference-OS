@@ -114,7 +114,7 @@ Counts below are for **configuration** rows only (excludes pure ops rows).
 | Total capacity | settings/tickets | `updateEventTicketConfig` | `Event.totalCapacity` | wired | Empty → null |
 | Ticket sales open | settings/tickets | `updateEventTicketConfig` | `Event.ticketSaleOpen` | wired | |
 | Allow transfers | settings/tickets | `updateEventTicketConfig` | `Event.ticketTransfersEnabled` | wired | |
-| Transfer cutoff | settings/tickets | `updateEventTicketConfig` | `Event.ticketTransferCutoffAt` | wired | Required if transfers on |
+| Transfer cutoff | settings/tickets | `updateEventTicketConfig` | computed `refundTransferDeadlineInstant` | read-only | Stored `ticketTransferCutoffAt` is not written or enforced (#1399) |
 
 ### Settings → Tickets (ticket types)
 

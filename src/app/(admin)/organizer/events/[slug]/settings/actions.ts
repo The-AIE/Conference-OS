@@ -389,18 +389,14 @@ export async function updateEventTicketConfig(
     ticketSaleOpen: boolean;
     externalTicketUrl: string | null;
     ticketTransfersEnabled: boolean;
-    ticketTransferCutoffAt: Date | null;
+    /**
+     * #1399: accepted so a crafted POST cannot 400 on the old field, but
+     * never written. Enforcement uses refundTransferDeadlineInstant.
+     */
+    ticketTransferCutoffAt?: Date | null;
   }
 ) {
   await requireAdmin();
-
-  if (
-    data.ticketTransfersEnabled &&
-    (!data.ticketTransferCutoffAt ||
-      Number.isNaN(data.ticketTransferCutoffAt.getTime()))
-  ) {
-    throw new Error('Set a valid ticket transfer cutoff before enabling transfers');
-  }
 
   let externalTicketUrl: string | null;
   try {
@@ -411,6 +407,8 @@ export async function updateEventTicketConfig(
     );
   }
 
+  // #1399: ticketTransferCutoffAt is inert. Do not persist it even when
+  // present on the payload — the form is not a security boundary.
   const updated = await prisma.event.update({
     where: { id: eventId },
     data: {
@@ -418,7 +416,6 @@ export async function updateEventTicketConfig(
       ticketSaleOpen: data.ticketSaleOpen,
       externalTicketUrl,
       ticketTransfersEnabled: data.ticketTransfersEnabled,
-      ticketTransferCutoffAt: data.ticketTransferCutoffAt,
     },
   });
 

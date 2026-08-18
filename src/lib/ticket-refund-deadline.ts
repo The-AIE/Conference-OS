@@ -278,6 +278,27 @@ export function formatTicketRefundTransferDeadline(
   return deadline ? formatCalendarDateLong(deadline) : null;
 }
 
+/**
+ * Organizer-settings label for the computed transfer cutoff: event-local
+ * date, time, and short zone name (e.g. "September 8, 2026 at 11:59 PM PDT").
+ * Formats `refundTransferDeadlineInstant` — does not recompute the week.
+ */
+export function formatOrganizerTransferCutoffLabel(
+  instant: Date,
+  timeZone: string
+): string {
+  // Individual fields (not dateStyle/timeStyle) so timeZoneName is legal.
+  return new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone,
+    timeZoneName: 'short',
+  }).format(instant);
+}
+
 export function findLegalMustacheTokens(body: string): string[] {
   const names = new Set<string>();
   TOKEN_PATTERN.lastIndex = 0;

@@ -14,6 +14,7 @@ import {
   computeTicketRefundTransferDeadline,
   formatCalendarDateIso,
   formatCalendarDateLong,
+  formatOrganizerTransferCutoffLabel,
   formatTicketRefundTransferDeadline,
   substituteRefundDeadlineToken,
   endOfDayInTimeZone,
@@ -235,6 +236,17 @@ describe('deadline as an enforceable instant (#1129)', () => {
       endOfDayInTimeZone({ year: 2026, month: 3, day: 20 }, 'America/New_York')
         ?.toISOString()
     ).toBe('2026-03-21T03:59:59.999Z');
+  });
+
+  it('formats the organizer cutoff from refundTransferDeadlineInstant in a non-UTC zone', () => {
+    const start = new Date('2026-09-15T16:00:00.000Z');
+    const zone = 'America/Los_Angeles';
+    const enforced = refundTransferDeadlineInstant(start, zone);
+    expect(enforced).not.toBeNull();
+    const label = formatOrganizerTransferCutoffLabel(enforced!, zone);
+    expect(label).toContain('September 8, 2026');
+    expect(label).not.toContain('September 9, 2026');
+    expect(label).toMatch(/PDT|GMT-7|UTC-7/);
   });
 
   it('matches the date shown to attendees', () => {
