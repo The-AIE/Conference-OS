@@ -65,20 +65,29 @@ happen on launch weekend.
 
 ### 2. Declare the database binding on three Vercel projects — *owner only*
 
-Set `EXPECTED_DATABASE_HOST` on each project's **Production** environment.
-Verified 2026-08-17 via the Vercel API: it is set on **none** of the three.
-The guard added by PR **#1381** fails closed, and `assertBuildHardeningPass`
-throws on fail-severity findings — so merging #1381 before these exist aborts
-every production build.
+Set `EXPECTED_DATABASE_HOST` on each project's **Production** environment. Done 2026-08-17.
+It was unset on all three when PR **#1381** was reviewed; the guard fails closed
+and `assertBuildHardeningPass` throws on fail-severity findings, so merging
+before the declarations existed would have aborted every production build. The
+declarations are now in place, which unblocks that PR.
 
 | Project | Value | Basis |
 |---|---|---|
-| `conference-os-vercel` | `ep-little-sound-avxpucoh` | Owner decision on #1361 (2026-08-16) repointed production to nonprod |
-| `conference-os-ata` | `ep-noisy-wildflower-amb4t05z` | [`DEPLOYMENT.md`](./DEPLOYMENT.md) §"Production database"; `config/protected-database-hosts.json` |
-| `conference-os-demo` | **unconfirmed** | Candidate `ep-misty-poetry-awxezivj` — second entry in `config/protected-database-hosts.json`, not verified |
+| `conference-os-vercel` | `ep-little-sound-avxpucoh` | Neon `late-bird-18331789`; owner's #1361 repoint to nonprod |
+| `conference-os-ata` | `ep-misty-poetry-awxezivj` | Neon `flat-wind-42132327` per `config/install-database-map.json` |
+| `conference-os-demo` | `ep-divine-mud-aub01pjx` | Neon `spring-meadow-12232651` per the same map |
 
-A wrong value fails exactly like a missing one, so the third row needs owner
-confirmation rather than a best guess.
+**All three were set on 2026-08-17** and resolved from Neon directly, not
+inferred. This corrects the first revision, which had ATA as
+`ep-noisy-wildflower-amb4t05z` and floated `ep-misty-poetry-awxezivj` as a demo
+candidate — **both wrong**. `ep-noisy-wildflower-amb4t05z` is the *canonical*
+`conference-os-vercel` production endpoint (Neon `quiet-dust-32833531`), which
+[`DEPLOYMENT.md`](./DEPLOYMENT.md) line 21 states explicitly; it was never ATA's.
+
+The demo value is the map's **declared** target. If demo's actual
+`DATABASE_URL` points at the staging project (`ep-autumn-pine-aw2vw5gd`)
+instead, the check will fail on its next production build — which is the drift
+this guard exists to surface, not a misconfiguration of the guard.
 
 ### 3. Confirm the demo project's database host — *owner only*
 
@@ -88,13 +97,25 @@ One answer; unblocks row 2 and therefore PR #1381.
 
 ## Before the freeze — by 2026-09-05
 
-### 4. Cut over to Clerk production keys — *owner only*
+### 4. Clerk production keys — *done for ATA; owner only for the canonical install*
 
-Production authentication runs **development** Clerk keys under the
-`ALLOW_CLERK_TEST_KEYS=1` escape hatch; every production build prints the
-override warning. Development instances carry strict usage limits that will not
-survive sales volume. This is the **longest-lead item** — the production instance
-issues DNS records that must propagate.
+**Done for the launch surface, verified 2026-08-17.** This corrects the first
+revision, which called it the longest-lead item. `conference-os-ata` — the
+project serving events.allthingsai.org — already runs Clerk **production** keys:
+its publishable key decodes to `clerk.allthingsai.org`, its build log reports
+`✓ [clerk-production-keys] Clerk keys are not development prefixes in this
+production context`, and all five Clerk CNAMEs resolve on allthingsai.org
+(`clerk`, `accounts`, `clkmail`, `clk._domainkey`, `clk2._domainkey`).
+
+**What remains is `conference-os-vercel`, which is not the launch surface.** That
+project still runs `pk_test_`/`sk_test_` under `ALLOW_CLERK_TEST_KEYS=1` and
+prints the override warning on every build. It should be cut over before it is
+used for anything real, but it does not gate 2026-09-15.
+
+> **Read "production" carefully in this repo.** Most docs, including the Clerk
+> runbook, use it to mean `conference-os-vercel`. For the ATA launch the
+> production surface is `conference-os-ata`. Both of this file's first-revision
+> errors came from conflating them.
 
 - Runbook: [`runbooks/issue-120-clerk-production-keys.md`](./runbooks/issue-120-clerk-production-keys.md)
 - The runbook forbids agents from creating, rotating, copying, or pasting these
