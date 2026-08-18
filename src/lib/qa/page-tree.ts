@@ -450,6 +450,7 @@ export const QA_PAGE_TREE: readonly QaPageGroup[] = [
       { key: 'organizer.event.reports-print', label: 'Reports print', path: '/organizer/events/:slug/reports/print' },
       { key: 'organizer.event.recap', label: 'Recap', path: '/organizer/events/:slug/recap' },
       { key: 'organizer.event.pull-quotes', label: 'Pull quotes', path: '/organizer/events/:slug/pull-quotes' },
+      { key: 'organizer.event.speaker-cards', label: 'Speaker cards', path: '/organizer/events/:slug/speaker-cards' },
       { key: 'organizer.event.ce-readiness', label: 'CE readiness', path: '/organizer/events/:slug/ce-readiness' },
       { key: 'organizer.event.activity', label: 'Activity', path: '/organizer/events/:slug/activity' },
       { key: 'organizer.event.search', label: 'Event search', path: '/organizer/events/:slug/search' },
