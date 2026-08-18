@@ -18,7 +18,9 @@ import type {
   EventPolicy,
   FaqItem,
 } from '@prisma/client';
-import EventDetailsSection from './sections/event-details';
+import EventDetailsSection, {
+  type LegalGoLiveWarning,
+} from './sections/event-details';
 import VenueAndRoomsSection from './sections/venue-and-rooms';
 import TicketsSection from './sections/tickets';
 import CfpConfigSection from './sections/cfp-config';
@@ -68,6 +70,8 @@ interface SettingsPageClientProps {
   /** #1213: public landing section order + visibility rows. */
   pageSections?: EventPageSectionDto[];
   initialTab?: string;
+  /** #1131: warn on Published when required legal docs are not go-live ready. */
+  legalGoLive?: LegalGoLiveWarning;
 }
 
 type SectionTab =
@@ -127,6 +131,7 @@ export default function SettingsPageClient({
   attendeeOrganizations = [],
   pageSections = [],
   initialTab,
+  legalGoLive,
 }: SettingsPageClientProps) {
   const [activeTab, setActiveTab] = useState<SectionTab>(
     isSectionTab(initialTab) ? initialTab : 'event-details',
@@ -167,7 +172,7 @@ export default function SettingsPageClient({
         {/* Main Content */}
         <main className="min-h-screen min-w-0 flex-1">
           {activeTab === 'event-details' && (
-            <EventDetailsSection event={event} />
+            <EventDetailsSection event={event} legalGoLive={legalGoLive} />
           )}
           {activeTab === 'visibility' && (
             <VisibilitySection

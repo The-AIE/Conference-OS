@@ -5,6 +5,10 @@
  */
 
 import {
+  evaluateRequiredLegalDocumentsReadiness,
+  type LegalDocumentStateInput,
+} from '@/lib/legal-documents';
+import {
   finalizeChecklist,
   hasTimestamp,
   type SuccessChecklist,
@@ -28,6 +32,11 @@ export type OrganizerSuccessInput = {
   /** Registrations with checkInAt set (or CHECKED_IN status). */
   checkInCount: number;
   eventReviewCount: number;
+  /**
+   * Organization-scoped legal documents (#1131). Omitted or empty means the
+   * organizer has never published overrides — the item stays incomplete.
+   */
+  legalDocuments?: readonly LegalDocumentStateInput[];
 };
 
 /**
@@ -49,6 +58,19 @@ export function buildOrganizerSuccessChecklist(
     href: `${base}/tickets`,
     phase: 'before',
     done: input.ticketTypeCount >= 1,
+    optional: false,
+  });
+
+  const legal = evaluateRequiredLegalDocumentsReadiness(
+    input.legalDocuments ?? []
+  );
+  items.push({
+    id: 'legal_documents_ready',
+    title: 'Publish legal documents',
+    description: legal.description,
+    href: '/organizer/legal',
+    phase: 'before',
+    done: legal.done,
     optional: false,
   });
 

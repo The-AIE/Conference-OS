@@ -99,6 +99,16 @@ function sponsorBase(
   };
 }
 
+const cleanRequiredLegalDocuments = [
+  { docType: 'TERMS' as const, isPublished: true, body: 'All Things AI Terms of Service.' },
+  { docType: 'PRIVACY' as const, isPublished: true, body: 'All Things AI Privacy Policy.' },
+  {
+    docType: 'REFUNDS' as const,
+    isPublished: true,
+    body: 'Full refunds until 30 days before the event.',
+  },
+];
+
 function organizerBase(
   overrides: Partial<OrganizerSuccessInput> = {}
 ): OrganizerSuccessInput {
@@ -532,6 +542,7 @@ describe('buildOrganizerSuccessChecklist', () => {
     const empty = buildOrganizerSuccessChecklist(organizerBase());
     const m = byId(empty.items);
     expect(m.configure_tickets?.done).toBe(false);
+    expect(m.legal_documents_ready?.done).toBe(false);
     expect(m.publish_event?.done).toBe(false);
     expect(m.schedule_published?.done).toBe(false);
     expect(m.cfp_configured?.done).toBe(false);
@@ -554,6 +565,7 @@ describe('buildOrganizerSuccessChecklist', () => {
         broadcastCount: 1,
         checkInCount: 5,
         eventReviewCount: 3,
+        legalDocuments: cleanRequiredLegalDocuments,
       })
     );
     const d = byId(ready.items);
@@ -564,6 +576,7 @@ describe('buildOrganizerSuccessChecklist', () => {
     expect(d.has_broadcast?.done).toBe(true);
     expect(d.has_checkins?.done).toBe(true);
     expect(d.has_event_reviews?.done).toBe(true);
+    expect(d.legal_documents_ready?.done).toBe(true);
   });
 
   it('treats cfp_configured true when reviewers or submissions exist even if closed', () => {
@@ -602,6 +615,99 @@ describe('buildOrganizerSuccessChecklist', () => {
     expect(m.has_checkins?.href).toBe(
       '/organizer/events/all-things-ai-2026/checkin'
     );
+    expect(m.legal_documents_ready?.href).toBe('/organizer/legal');
+  });
+
+  it('treats legal_documents_ready as incomplete when no legal documents exist', () => {
+    const checklist = buildOrganizerSuccessChecklist(organizerBase());
+    const item = byId(checklist.items).legal_documents_ready;
+    expect(item).toBeDefined();
+    expect(item?.done).toBe(false);
+    expect(item?.optional).toBe(false);
+    expect(item?.description).toMatch(/placeholder legal pages/);
+  });
+
+  it('treats legal_documents_ready as incomplete when a required document is unpublished', () => {
+    const checklist = buildOrganizerSuccessChecklist(
+      organizerBase({
+        legalDocuments: [
+          { docType: 'TERMS', isPublished: true, body: 'ATA terms.' },
+          { docType: 'PRIVACY', isPublished: false, body: 'Draft privacy text.' },
+          { docType: 'REFUNDS', isPublished: true, body: 'Refunds until 30 days out.' },
+        ],
+      })
+    );
+    const item = byId(checklist.items).legal_documents_ready;
+    expect(item?.done).toBe(false);
+    expect(item?.description).toMatch(/Privacy Policy/);
+    expect(item?.description).toMatch(/draft or empty/i);
+  });
+
+  it('treats legal_documents_ready as incomplete when a required document is the unmodified fallback template', () => {
+    const checklist = buildOrganizerSuccessChecklist(
+      organizerBase({
+        legalDocuments: [
+          {
+            docType: 'TERMS',
+            isPublished: true,
+            body: 'These Terms are a template. Have counsel adapt this document.',
+          },
+          { docType: 'PRIVACY', isPublished: true, body: 'ATA privacy policy.' },
+          { docType: 'REFUNDS', isPublished: true, body: 'Refunds until 30 days out.' },
+        ],
+      })
+    );
+    const item = byId(checklist.items).legal_documents_ready;
+    expect(item?.done).toBe(false);
+    expect(item?.description).toMatch(/ConferenceOS template/);
+    expect(item?.description).toMatch(/Terms of Service/);
+  });
+
+  it('treats legal_documents_ready as incomplete when a required document contains an unreplaced [PLACEHOLDER]', () => {
+    const checklist = buildOrganizerSuccessChecklist(
+      organizerBase({
+        legalDocuments: [
+          { docType: 'TERMS', isPublished: true, body: 'ATA terms.' },
+          {
+            docType: 'PRIVACY',
+            isPublished: true,
+            body: 'This policy applies to [ORGANISATION NAME].',
+          },
+          { docType: 'REFUNDS', isPublished: true, body: 'Refunds until 30 days out.' },
+        ],
+      })
+    );
+    const item = byId(checklist.items).legal_documents_ready;
+    expect(item?.done).toBe(false);
+    expect(item?.description).toContain('[ORGANISATION NAME]');
+    expect(item?.description).toMatch(/Privacy Policy/);
+  });
+
+  it('treats legal_documents_ready as complete when required documents are published and clean', () => {
+    const checklist = buildOrganizerSuccessChecklist(
+      organizerBase({ legalDocuments: cleanRequiredLegalDocuments })
+    );
+    const item = byId(checklist.items).legal_documents_ready;
+    expect(item?.done).toBe(true);
+    expect(item?.description).toMatch(/without unreplaced placeholders/);
+  });
+
+  it('places legal_documents_ready in the before phase with existing go-live items', () => {
+    const checklist = buildOrganizerSuccessChecklist(organizerBase());
+    const beforeIds = checklist.items
+      .filter((i) => i.phase === 'before')
+      .map((i) => i.id);
+    expect(beforeIds).toEqual(
+      expect.arrayContaining([
+        'configure_tickets',
+        'legal_documents_ready',
+        'publish_event',
+        'cfp_configured',
+        'schedule_published',
+        'has_broadcast',
+      ])
+    );
+    expect(byId(checklist.items).legal_documents_ready?.phase).toBe('before');
   });
 });
 

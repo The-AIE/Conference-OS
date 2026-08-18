@@ -9,6 +9,8 @@ import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getEventPnl } from '@/lib/services/expenses';
 import { getRevenueDashboard } from '@/lib/services/revenue-dashboard';
+import { listLegalDocumentsForAdmin } from '@/lib/legal-documents-db';
+import { toLegalDocumentStateInputs } from '@/lib/legal-documents';
 import { buildOrganizerSuccessChecklist } from '@/lib/success-checklists';
 import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
 import { notFound } from 'next/navigation';
@@ -158,6 +160,7 @@ export default async function AnalyticsPage({ params }: AnalyticsPageProps) {
     broadcastCount,
     checkInCount,
     eventReviewCount,
+    legalDocumentRows,
   ] = await Promise.all([
     loadPnlSummary(event.id),
     loadAnalyticsData(event.id),
@@ -175,6 +178,7 @@ export default async function AnalyticsPage({ params }: AnalyticsPageProps) {
       },
     }),
     prisma.eventReview.count({ where: { eventId: event.id } }),
+    listLegalDocumentsForAdmin(),
   ]);
 
   const successChecklist = buildOrganizerSuccessChecklist({
@@ -191,6 +195,7 @@ export default async function AnalyticsPage({ params }: AnalyticsPageProps) {
     broadcastCount,
     checkInCount,
     eventReviewCount,
+    legalDocuments: toLegalDocumentStateInputs(legalDocumentRows),
   });
 
   return (
