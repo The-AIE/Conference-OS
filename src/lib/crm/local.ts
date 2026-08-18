@@ -33,6 +33,11 @@ import {
 } from "@/lib/crm/local-core";
 import { getSiteOrganizationId } from "@/lib/crm/contact-spine";
 import {
+  defaultSponsorStageDefId,
+  subjectKindWriteFields,
+  toPipelineStageKey,
+} from "@/lib/crm/registry";
+import {
   PRIMARY_CONTACTS_SELECT,
   primaryFromSponsor,
 } from "@/lib/org-partner-contacts";
@@ -1073,7 +1078,7 @@ export async function recordCrmActivity(input: {
   return prisma.crmActivity.create({
     data: {
       eventId: input.eventId,
-      subjectKind: input.subjectKind,
+      ...subjectKindWriteFields(input.subjectKind),
       subjectId: input.subjectId,
       kind: input.kind,
       summary: input.summary,
@@ -1081,6 +1086,20 @@ export async function recordCrmActivity(input: {
       payload: input.payload ?? undefined,
     },
   });
+}
+
+/** Resolve the seeded sponsor_deal stage row for dual-write, or null. */
+export async function resolveDefaultSponsorStageDefId(
+  stage: CrmPipelineStageValue,
+): Promise<string | null> {
+  const orgId = await getSiteOrganizationId();
+  if (!orgId) return null;
+  const id = defaultSponsorStageDefId(orgId, toPipelineStageKey(stage));
+  const row = await prisma.crmPipelineStageDef.findUnique({
+    where: { id },
+    select: { id: true },
+  });
+  return row?.id ?? null;
 }
 
 // ─── MCP / agent write path (F-25 dry-run) ───────────────────────────────
@@ -1146,7 +1165,7 @@ export async function addCrmNote(input: {
   const note = await prisma.crmNote.create({
     data: {
       eventId: input.eventId,
-      subjectKind: subject.kind,
+      ...subjectKindWriteFields(subject.kind),
       subjectId: input.subjectId,
       body,
       createdByClerkId: input.actorClerkId ?? null,
@@ -1234,7 +1253,7 @@ export async function addCrmTask(input: {
   const task = await prisma.crmTask.create({
     data: {
       eventId: input.eventId,
-      subjectKind: subject.kind,
+      ...subjectKindWriteFields(subject.kind),
       subjectId: input.subjectId,
       title,
       dueAt,
@@ -1327,7 +1346,7 @@ export async function assignCrmTag(input: {
     create: {
       tagId: tag.id,
       eventId: input.eventId,
-      subjectKind: subject.kind,
+      ...subjectKindWriteFields(subject.kind),
       subjectId: input.subjectId,
     },
     update: {},
@@ -1444,10 +1463,14 @@ export async function setCrmPipelineStage(input: {
     };
   }
 
+  const pipelineStageId = await resolveDefaultSponsorStageDefId(
+    side.pipelineStage,
+  );
   await prisma.eventSponsor.update({
     where: { id: deal.id },
     data: {
       pipelineStage: side.pipelineStage,
+      pipelineStageId,
       paid: side.paid,
       ...(amountCents !== undefined
         ? { pipelineAmountCents: amountCents }

@@ -20,7 +20,10 @@
  * not production rather than crashing on missing VERCEL_*.
  */
 
-import { validateNonProductionDatabaseIsolation } from "./database-env-guard.mjs";
+import {
+  extractDatabaseHostname,
+  validateNonProductionDatabaseIsolation,
+} from "./database-env-guard.mjs";
 import {
   isClerkTestKey,
   isClerkTestKeysOverrideEnabled,
@@ -33,6 +36,7 @@ import {
   isProductionSecretsEnvironment,
   validateSecretsEncryptionKey,
 } from "./secrets-encryption-key-guard.mjs";
+import { isCanonicalProductionDatabaseHost } from "./migrate-deploy-policy.mjs";
 
 /**
  * @typedef {"pass" | "warn" | "fail" | "skipped"} HardeningStatus
@@ -58,6 +62,110 @@ import {
  *   hasFailures: boolean,
  * }} HardeningReport
  */
+
+const PRODUCTION_DATABASE_BINDING_ID = "production-database-binding";
+const PRODUCTION_DATABASE_BINDING_TITLE = "Declared database binding";
+const PRODUCTION_DATABASE_BINDING_REMEDIATION =
+  "Set EXPECTED_DATABASE_HOST on the Vercel project environment variables for this environment to the host marker this deploy is supposed to use. See docs/DEPLOYMENT.md.";
+
+/**
+ * Production means VERCEL_ENV (case-insensitive) === "production".
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} env
+ * @returns {boolean}
+ */
+function isVercelProductionEnvironment(env) {
+  return String(env.VERCEL_ENV ?? "").trim().toLowerCase() === "production";
+}
+
+/**
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} env
+ * @returns {string}
+ */
+function declaredExpectedDatabaseHost(env) {
+  const raw = env.EXPECTED_DATABASE_HOST;
+  if (raw == null) return "";
+  return String(raw).trim();
+}
+
+/**
+ * Assert the resolved DATABASE_URL host matches the declared
+ * EXPECTED_DATABASE_HOST (issue #1374). Does not read the protected-host
+ * list — declaration is independent of database-env-isolation.
+ *
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} env
+ * @returns {HardeningCheckResult}
+ */
+function evaluateProductionDatabaseBinding(env) {
+  const id = PRODUCTION_DATABASE_BINDING_ID;
+  const title = PRODUCTION_DATABASE_BINDING_TITLE;
+  const expected = declaredExpectedDatabaseHost(env);
+  const isProduction = isVercelProductionEnvironment(env);
+  const host = extractDatabaseHostname(env.DATABASE_URL);
+  const hostLabel = host ?? "(unparseable)";
+
+  if (!isProduction && !expected) {
+    return {
+      id,
+      title,
+      status: "skipped",
+      severity: "fail",
+      selfFixable: false,
+      message:
+        "Non-production environment has no EXPECTED_DATABASE_HOST — covered by database-env-isolation.",
+    };
+  }
+
+  if (!expected) {
+    return {
+      id,
+      title,
+      status: "fail",
+      severity: "fail",
+      selfFixable: false,
+      message:
+        `Production must declare EXPECTED_DATABASE_HOST; resolved DATABASE_URL host is ${hostLabel}.`,
+      remediation: PRODUCTION_DATABASE_BINDING_REMEDIATION,
+    };
+  }
+
+  if (!host) {
+    return {
+      id,
+      title,
+      status: "fail",
+      severity: "fail",
+      selfFixable: false,
+      message:
+        `DATABASE_URL is missing or unparseable; cannot verify declared EXPECTED_DATABASE_HOST (${expected}).`,
+      remediation: PRODUCTION_DATABASE_BINDING_REMEDIATION,
+    };
+  }
+
+  // Fingerprint match: case-insensitive substring, same helper as
+  // migrate-deploy-policy.mjs. The marker is EXPECTED_DATABASE_HOST only.
+  if (!isCanonicalProductionDatabaseHost(host, expected)) {
+    return {
+      id,
+      title,
+      status: "fail",
+      severity: "fail",
+      selfFixable: false,
+      message:
+        `DATABASE_URL host (${host}) does not match declared EXPECTED_DATABASE_HOST (${expected}).`,
+      remediation: PRODUCTION_DATABASE_BINDING_REMEDIATION,
+    };
+  }
+
+  return {
+    id,
+    title,
+    status: "pass",
+    severity: "fail",
+    selfFixable: false,
+    message:
+      `DATABASE_URL host (${host}) matches declared EXPECTED_DATABASE_HOST (${expected}).`,
+  };
+}
 
 /**
  * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} env
@@ -115,6 +223,9 @@ export function evaluateBuildHardeningChecks(env = process.env) {
       });
     }
   }
+
+  // ── production-database-binding (issue #1374) ────────────────────────
+  checks.push(evaluateProductionDatabaseBinding(env));
 
   // ── secrets-encryption-key (issue #637) ──────────────────────────────
   {

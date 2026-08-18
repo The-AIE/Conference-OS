@@ -21,6 +21,7 @@ import { createLogger } from "@/lib/logger";
 import type { Organization } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { withSerializableRetry } from '@/lib/prisma-retry';
+import { ensureSponsorDealPipeline } from '@/lib/crm/ensure-sponsor-pipeline';
 
 const log = createLogger("lib-organization");
 
@@ -81,6 +82,8 @@ export async function getOrCreateOrganization(): Promise<Organization> {
   return withSerializableRetry(async (tx) => {
     const existing = await tx.organization.findFirst();
     if (existing) return existing;
-    return tx.organization.create({ data: { name: 'ConferenceOS' } });
+    const created = await tx.organization.create({ data: { name: 'ConferenceOS' } });
+    await ensureSponsorDealPipeline(tx, created.id);
+    return created;
   });
 }

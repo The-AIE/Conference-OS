@@ -36,6 +36,7 @@ import schedule from './schedule.nav';
 import scholarships from './scholarships.nav';
 import segments from './segments.nav';
 import settings from './settings.nav';
+import speaker_cards from './speaker-cards.nav';
 import sponsors from './sponsors.nav';
 import support from './support.nav';
 import tickets from './tickets.nav';
@@ -74,6 +75,7 @@ export const ORGANIZER_NAV_REGISTRATIONS: OrganizerNavRegistration[] = [
   scholarships,
   segments,
   settings,
+  speaker_cards,
   sponsors,
   support,
   tickets,

@@ -9,6 +9,10 @@
  * Free of Prisma so unit tests need no DB.
  */
 
+import { invokePipelineStageTransition } from "@/lib/crm/pipeline-hooks";
+import { toPipelineStageKey } from "@/lib/crm/registry";
+import type { CrmPipelineStage } from "@prisma/client";
+
 export const CRM_SUBJECT_KINDS = [
   "REGISTRATION",
   "SPEAKER",
@@ -102,9 +106,13 @@ export function resolvePipelineStage(input: {
 export function pipelineStageWriteSideEffects(
   stage: CrmPipelineStageValue,
 ): { pipelineStage: CrmPipelineStageValue; paid: boolean } {
+  const effects = invokePipelineStageTransition({
+    fromKey: null,
+    toKey: toPipelineStageKey(stage as CrmPipelineStage),
+  });
   return {
     pipelineStage: stage,
-    paid: stage === "PAID",
+    paid: effects.paid === true,
   };
 }
 

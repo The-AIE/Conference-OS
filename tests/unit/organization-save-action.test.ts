@@ -23,6 +23,10 @@ const mocks = vi.hoisted(() => ({
   txFindFirst: vi.fn(),
   txUpdate: vi.fn(),
   txCreate: vi.fn(),
+  txPipelineFindUnique: vi.fn(),
+  txPipelineCreate: vi.fn(),
+  txStageFindMany: vi.fn(),
+  txStageCreate: vi.fn(),
   transaction: vi.fn(),
   revalidatePath: vi.fn(),
   updateTag: vi.fn(),
@@ -66,12 +70,29 @@ describe('saveOrganization', () => {
     // the next test's default resolved value.
     vi.resetAllMocks();
     mocks.requireAdmin.mockResolvedValue('admin-1');
+    mocks.txPipelineFindUnique.mockResolvedValue(null);
+    mocks.txPipelineCreate.mockResolvedValue({ id: 'pipe-new' });
+    mocks.txStageFindMany.mockResolvedValue([]);
+    mocks.txStageCreate.mockImplementation(
+      async ({ data }: { data: { key: string } }) => ({
+        id: `stage-${data.key}`,
+        key: data.key,
+      })
+    );
     mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
       fn({
         organization: {
           findFirst: mocks.txFindFirst,
           update: mocks.txUpdate,
           create: mocks.txCreate,
+        },
+        crmPipeline: {
+          findUnique: mocks.txPipelineFindUnique,
+          create: mocks.txPipelineCreate,
+        },
+        crmPipelineStageDef: {
+          findMany: mocks.txStageFindMany,
+          create: mocks.txStageCreate,
         },
       })
     );
@@ -206,6 +227,61 @@ describe('saveOrganization', () => {
         }),
       })
     );
+  });
+
+  it('persists hosted sizzle video and poster URLs, never a data URI (#1212)', async () => {
+    mocks.txFindFirst.mockResolvedValue({ id: 'org-1' });
+    mocks.txUpdate.mockResolvedValue({ id: 'org-1' });
+
+    const sizzleVideoUrl = 'https://utfs.io/f/sizzle-ok';
+    const sizzlePosterUrl = 'https://utfs.io/f/poster-ok';
+    const result = await saveOrganization({
+      name: 'AI Space Jam',
+      sizzleVideoUrl,
+      sizzlePosterUrl,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(mocks.txUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'org-1' },
+        data: expect.objectContaining({ sizzleVideoUrl, sizzlePosterUrl }),
+      })
+    );
+    const written = mocks.txUpdate.mock.calls[0][0].data as {
+      sizzleVideoUrl: string;
+      sizzlePosterUrl: string;
+    };
+    expect(written.sizzleVideoUrl).not.toMatch(/^data:/i);
+    expect(written.sizzlePosterUrl).not.toMatch(/^data:/i);
+    expect(written.sizzleVideoUrl).not.toMatch(/base64/i);
+    expect(written.sizzlePosterUrl).not.toMatch(/base64/i);
+  });
+
+  it('rejects an inlined data: sizzle video without writing (#1212)', async () => {
+    const result = await saveOrganization({
+      name: 'AI Space Jam',
+      sizzleVideoUrl: 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQ==',
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.errors?.sizzleVideoUrl).toMatch(/inlined|data:/i);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.txFindFirst).not.toHaveBeenCalled();
+    expect(mocks.txCreate).not.toHaveBeenCalled();
+    expect(mocks.txUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects an inlined data: sizzle poster without writing (#1212)', async () => {
+    const result = await saveOrganization({
+      name: 'AI Space Jam',
+      sizzlePosterUrl: 'data:image/webp;base64,UklGRpzMAwBXRUJQVlA4IJDMAwCwq',
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.errors?.sizzlePosterUrl).toMatch(/inlined|data:/i);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.txUpdate).not.toHaveBeenCalled();
   });
 
   it('requires admin before writing anything', async () => {

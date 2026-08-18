@@ -21,8 +21,8 @@ import {
   retryTransientDatabaseOperation,
 } from "./retry-transient-database.mjs";
 import {
+  evaluateMigrateDeploy,
   productionPendingDriftMessage,
-  shouldRunMigrateDeploy,
   skipMigrateDeployMessage,
 } from "./migrate-deploy-policy.mjs";
 import { assertBuildHardeningPass } from "./hardening-pass.mjs";
@@ -244,13 +244,31 @@ async function main() {
   // Preview/dev still apply here when there is pending additive drift so
   // schema PRs prove their migration (#678 skips the advisory lock when the
   // schema already matches). Never reintroduce `db push` here.
-  if (
-    !shouldRunMigrateDeploy({
-      vercelEnvironment,
-      approvedDriftCount: inspection.approved.length,
-    })
-  ) {
-    console.log(skipMigrateDeployMessage(vercelEnvironment));
+  //
+  // A preview/branch build pointed at any install production host (the
+  // protected-host list, not only the canonical shared production database)
+  // fails closed (#1097). A silent skip is how that applied undetected.
+  const migrateDecision = evaluateMigrateDeploy({
+    vercelEnvironment,
+    approvedDriftCount: inspection.approved.length,
+    databaseUrl,
+  });
+  if (migrateDecision.reason === "refuse-protected-production-host") {
+    throw new Error(
+      migrateDecision.warning ??
+        skipMigrateDeployMessage(vercelEnvironment, {
+          databaseUrl,
+          reason: migrateDecision.reason,
+        }),
+    );
+  }
+  if (!migrateDecision.run) {
+    console.log(
+      skipMigrateDeployMessage(vercelEnvironment, {
+        databaseUrl,
+        reason: migrateDecision.reason,
+      }),
+    );
     if (
       vercelEnvironment === "production" &&
       inspection.approved.length > 0

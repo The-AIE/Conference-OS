@@ -88,3 +88,10 @@ branch have zero effect on an install until someone advances its pin branch.
 4. Push the pin branch at the chosen release ancestor; verify the Production
    deployment goes READY and the domain serves it.
 5. Add the install to the table above.
+6. Either disable feature-branch preview builds (Vercel Ignored Build Step:
+   "Only build production", as `conference-os-ata` does today) **or** give
+   Preview a throwaway database distinct from the install production
+   database. Add the install production host to
+   `config/protected-database-hosts.json` / `PROTECTED_DATABASE_HOSTS`.
+   Preview/branch builds refuse to apply migrations against any protected
+   host (#1097), but they should not be pointed at that host at all.

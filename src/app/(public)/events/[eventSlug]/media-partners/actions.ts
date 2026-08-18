@@ -33,6 +33,10 @@ import type { MediaPartnerApplication, Prisma } from '@prisma/client';
 import {
   sendMediaPartnerThankYouEmail,
 } from '@/lib/media-partner-thank-you';
+import {
+  defaultSponsorStageDefId,
+  toPipelineStageKey,
+} from '@/lib/crm/registry';
 
 const log = createLogger('media-partner-application');
 
@@ -354,6 +358,27 @@ async function decideMediaPartnerApplication(
         },
       });
 
+      let pipelineStageId: string | null = null;
+      try {
+        const org = await tx.organization.findFirst({
+          select: { id: true },
+          orderBy: { createdAt: 'asc' },
+        });
+        if (org) {
+          const stageId = defaultSponsorStageDefId(
+            org.id,
+            toPipelineStageKey('COMMITTED'),
+          );
+          const stageRow = await tx.crmPipelineStageDef.findUnique({
+            where: { id: stageId },
+            select: { id: true },
+          });
+          pipelineStageId = stageRow?.id ?? null;
+        }
+      } catch {
+        pipelineStageId = null;
+      }
+
       const eventSponsor = await tx.eventSponsor.create({
         data: {
           eventId: application.eventId,
@@ -362,6 +387,7 @@ async function decideMediaPartnerApplication(
           logoUrl: application.logoUrl,
           paid: true, // in-kind — no cash payment owed
           pipelineStage: 'COMMITTED',
+          pipelineStageId,
           ctaTitle: cta.ctaTitle,
           ctaDescription: cta.ctaDescription,
           ctaUrl: cta.ctaUrl,
