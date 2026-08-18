@@ -31,6 +31,13 @@ import {
   type EventImageKind,
 } from '@/lib/event-image-upload';
 import {
+  ORGANIZATION_SIZZLE_VIDEO_MAX_BYTES,
+  ORGANIZATION_SIZZLE_VIDEO_UPLOADTHING_ROUTES,
+  isAllowedSizzleVideoContentType,
+  isAllowedSizzleVideoSize,
+  validateOrganizationMediaUploadCandidate,
+} from '@/lib/organization-media-upload';
+import {
   BUG_REPORT_SCREENSHOT_MAX_BYTES,
   BUG_REPORT_SCREENSHOT_UPLOADTHING_ROUTES,
   isAllowedBugReportScreenshotContentType,
@@ -741,7 +748,9 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Organization logo + square favicon (#1114 / #1115).
+   * Organization logo + square favicon (#1114 / #1115) and sizzle poster
+   * (#1212). Poster is the same image allowlist and 4MB cap as logo — the
+   * sizzle reel itself uses the sibling `organizationVideo` route.
    *
    * Security boundary:
    * - Auth: site admin only — matches saveOrganization's requireAdmin() gate
@@ -753,14 +762,15 @@ export const ourFileRouter = {
    *   Manual URL/path entry still allows SVG at /brand/*.svg in public/.
    * - Cap: 4MB (logo-sized; reuses the event-image logo helpers).
    * - Persistence: onUploadComplete returns the hosted URL only; the client
-   *   writes it into logoUrl / faviconUrl controlled state and saves through
-   *   the existing saveOrganization action. Favicon squareness is enforced
-   *   client-side after the hosted URL is returned (Image natural dimensions).
+   *   writes it into logoUrl / faviconUrl / sizzlePosterUrl controlled state
+   *   and saves through the existing saveOrganization action. Favicon
+   *   squareness is enforced client-side after the hosted URL is returned
+   *   (Image natural dimensions). Never a data URI.
    */
   organizationImage: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
     .input(
       z.object({
-        kind: z.enum(['logo', 'favicon']),
+        kind: z.enum(['logo', 'favicon', 'poster']),
       })
     )
     .middleware(async ({ input, files }) => {
@@ -788,7 +798,7 @@ export const ourFileRouter = {
 
       return {
         userId: user.id,
-        kind: input.kind as 'logo' | 'favicon',
+        kind: input.kind as 'logo' | 'favicon' | 'poster',
       };
     })
     .onUploadComplete(async ({ metadata, file }) => {
@@ -827,6 +837,84 @@ export const ourFileRouter = {
         ok: true as const,
         url,
         kind: metadata.kind,
+        contentType,
+        sizeBytes: file.size,
+        userId: metadata.userId,
+      };
+    }),
+
+  /**
+   * Organization sizzle reel (#1212).
+   *
+   * Same auth and "return a hosted URL, never persist a blob" shape as
+   * `organizationImage`. Video MIME types cannot share that route (logo
+   * and favicon must stay image-only), so this is a sibling — not a second
+   * hosting mechanism.
+   *
+   * Security boundary:
+   * - Auth: site admin only — same gate as saveOrganization / organizationImage.
+   * - Types: exact MIME routes only (mp4 / webm / quicktime).
+   * - Cap: 32MB (seeded reel is ~12MB; re-checked in middleware + complete).
+   * - Persistence: onUploadComplete returns the hosted URL only; the client
+   *   writes it into sizzleVideoUrl and saves through saveOrganization.
+   *   isAllowedUploadThingUrl rejects data: / non-https / non-UT hosts.
+   */
+  organizationVideo: f(ORGANIZATION_SIZZLE_VIDEO_UPLOADTHING_ROUTES)
+    .middleware(async ({ files }) => {
+      if (!isClerkConfigured) {
+        throw new UploadThingError('Unauthorized');
+      }
+      const user = await getCurrentUser();
+      if (!user || user.role !== 'admin') {
+        throw new UploadThingError('Unauthorized');
+      }
+
+      const candidates = validateOrganizationMediaUploadCandidate(
+        files.map((file) => ({
+          name: file.name,
+          size: file.size,
+          type: file.type,
+        })),
+        'video'
+      );
+      if (!candidates.ok) {
+        throw new UploadThingError(candidates.error);
+      }
+
+      return { userId: user.id };
+    })
+    .onUploadComplete(async ({ metadata, file }) => {
+      const contentType = file.type || 'application/octet-stream';
+      if (!isAllowedSizzleVideoContentType(contentType)) {
+        log.error(
+          'Rejected organization-video content type after upload',
+          contentType
+        );
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'File type not allowed. Upload an MP4, WebM, or MOV.',
+        });
+      }
+      if (!isAllowedSizzleVideoSize(file.size)) {
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: `File must be between 1 byte and ${ORGANIZATION_SIZZLE_VIDEO_MAX_BYTES} bytes`,
+        });
+      }
+
+      const url = file.ufsUrl || file.url;
+      if (!url || !isAllowedUploadThingUrl(url)) {
+        log.error('Rejected non-UploadThing organization-video URL');
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'Invalid file URL',
+        });
+      }
+
+      return {
+        ok: true as const,
+        url,
+        kind: 'video' as const,
         contentType,
         sizeBytes: file.size,
         userId: metadata.userId,
