@@ -30,6 +30,9 @@ export default defineConfig({
   },
   test: {
     include: ['tests/unit/**/*.test.ts', 'tests/spec/**/*.spec.ts'],
+    // Default stays node so action/lib suites do not pick up a DOM. Component
+    // tests opt in per file with `/** @vitest-environment jsdom */` and import
+    // the RTL harness from tests/helpers/component-render.ts (#1157).
     environment: 'node',
     // Spec suites are executable documentation: test.todo entries are the
     // contract agents must implement. CI fails on .only, never on .todo.
