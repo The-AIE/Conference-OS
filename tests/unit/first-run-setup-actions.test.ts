@@ -23,6 +23,10 @@ const mocks = vi.hoisted(() => ({
   organizationFindFirst: vi.fn(),
   organizationUpdate: vi.fn(),
   organizationCreate: vi.fn(),
+  pipelineFindUnique: vi.fn(),
+  pipelineCreate: vi.fn(),
+  stageFindMany: vi.fn(),
+  stageCreate: vi.fn(),
   eventCount: vi.fn(),
   eventFindFirst: vi.fn(),
   eventFindUnique: vi.fn(),
@@ -91,6 +95,14 @@ vi.mock("@/lib/db", () => ({
           findFirst: mocks.organizationFindFirst,
           update: mocks.organizationUpdate,
           create: mocks.organizationCreate,
+        },
+        crmPipeline: {
+          findUnique: mocks.pipelineFindUnique,
+          create: mocks.pipelineCreate,
+        },
+        crmPipelineStageDef: {
+          findMany: mocks.stageFindMany,
+          create: mocks.stageCreate,
         },
       })
     ),
@@ -161,6 +173,19 @@ describe("saveFirstRunOrgIdentity", () => {
     mocks.auth.mockResolvedValue({ userId: "user_1" });
     mocks.hasAdminClaimMarker.mockResolvedValue(true);
     mocks.requireAdmin.mockResolvedValue(undefined);
+    mocks.organizationCreate.mockResolvedValue({
+      id: "org_new",
+      name: "Space Jam",
+    });
+    mocks.pipelineFindUnique.mockResolvedValue(null);
+    mocks.pipelineCreate.mockResolvedValue({ id: "pipe-new" });
+    mocks.stageFindMany.mockResolvedValue([]);
+    mocks.stageCreate.mockImplementation(
+      async ({ data }: { data: { key: string } }) => ({
+        id: `stage-${data.key}`,
+        key: data.key,
+      })
+    );
   });
 
   it("rejects a blank name with a field error, and never touches the database", async () => {

@@ -23,6 +23,10 @@ const mocks = vi.hoisted(() => ({
   txFindFirst: vi.fn(),
   txUpdate: vi.fn(),
   txCreate: vi.fn(),
+  txPipelineFindUnique: vi.fn(),
+  txPipelineCreate: vi.fn(),
+  txStageFindMany: vi.fn(),
+  txStageCreate: vi.fn(),
   transaction: vi.fn(),
   revalidatePath: vi.fn(),
   updateTag: vi.fn(),
@@ -66,12 +70,29 @@ describe('saveOrganization', () => {
     // the next test's default resolved value.
     vi.resetAllMocks();
     mocks.requireAdmin.mockResolvedValue('admin-1');
+    mocks.txPipelineFindUnique.mockResolvedValue(null);
+    mocks.txPipelineCreate.mockResolvedValue({ id: 'pipe-new' });
+    mocks.txStageFindMany.mockResolvedValue([]);
+    mocks.txStageCreate.mockImplementation(
+      async ({ data }: { data: { key: string } }) => ({
+        id: `stage-${data.key}`,
+        key: data.key,
+      })
+    );
     mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
       fn({
         organization: {
           findFirst: mocks.txFindFirst,
           update: mocks.txUpdate,
           create: mocks.txCreate,
+        },
+        crmPipeline: {
+          findUnique: mocks.txPipelineFindUnique,
+          create: mocks.txPipelineCreate,
+        },
+        crmPipelineStageDef: {
+          findMany: mocks.txStageFindMany,
+          create: mocks.txStageCreate,
         },
       })
     );
