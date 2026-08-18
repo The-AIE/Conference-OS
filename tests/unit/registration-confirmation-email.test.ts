@@ -33,6 +33,24 @@ describe('registration confirmation email (#20)', () => {
     expect(content.text).toContain('All Things AI');
   });
 
+  it('includes the computed refund/transfer deadline when the event timezone is provided', () => {
+    const content = buildRegistrationConfirmationEmailContent({
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      eventName: 'All Things AI',
+      eventStartDate: new Date('2026-03-27T13:00:00.000Z'),
+      eventTimezone: 'America/New_York',
+      ticketName: 'General Admission',
+      registrationId: 'reg_123',
+      refundsUrl: 'https://example.com/refunds',
+      confirmationUrl:
+        'https://example.com/events/all-things-ai/confirmation?token=abc.sig',
+    });
+
+    expect(content.html).toContain('through March 20, 2026');
+    expect(content.text).toContain('through March 20, 2026');
+  });
+
   it('sends via the injected transport with an idempotency key', async () => {
     const send = vi.fn().mockResolvedValue({ success: true as const, data: { id: 'email_1' } });
 
@@ -117,5 +135,27 @@ describe('registration confirmation email (#20)', () => {
         process.env.CLERK_SECRET_KEY = prev.CLERK_SECRET_KEY;
       }
     }
+  });
+
+  it('states the event date and the deadline in the same timezone across a UTC midnight (#1129)', () => {
+    // 2026-03-16T03:00Z is 15 March in New York and 16 March in UTC. With the
+    // event date rendered server-local and the deadline event-local, the pair
+    // read as an eight-day window; both must be event-local.
+    const content = buildRegistrationConfirmationEmailContent({
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      eventName: 'Cross Midnight Summit',
+      eventStartDate: new Date('2026-03-16T03:00:00.000Z'),
+      eventTimezone: 'America/New_York',
+      ticketName: 'General Admission',
+      registrationId: 'reg-tz-1',
+      refundsUrl: 'https://example.test/refunds',
+      confirmationUrl: 'https://example.test/confirm',
+    });
+
+    expect(content.html).toContain('March 15, 2026');
+    expect(content.text).toContain('March 15, 2026');
+    expect(content.html).toContain('through March 8, 2026');
+    expect(content.html).not.toContain('March 16, 2026');
   });
 });

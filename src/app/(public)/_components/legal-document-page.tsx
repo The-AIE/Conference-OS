@@ -5,12 +5,16 @@
  */
 
 import type { ReactNode } from 'react';
-import { getPublishedLegalDocument } from '@/lib/legal-documents-db';
+import {
+  getFeaturedEventRefundDeadlineLabel,
+  getPublishedLegalDocument,
+} from '@/lib/legal-documents-db';
 import {
   markdownToSafeLegalHtml,
   resolveLegalDocumentSource,
   type LegalDocTypeValue,
 } from '@/lib/legal-documents';
+import { substituteRefundDeadlineToken } from '@/lib/ticket-refund-deadline';
 import { LegalPageShell } from './legal-page-shell';
 
 // Pages that render this component read OrganizationLegalDocument at request
@@ -54,7 +58,12 @@ export async function LegalDocumentPage({
   const source = resolveLegalDocumentSource(row);
 
   if (source.kind === 'override') {
-    const safeHtml = markdownToSafeLegalHtml(source.body);
+    const deadlineLabel = await getFeaturedEventRefundDeadlineLabel();
+    const resolvedBody = substituteRefundDeadlineToken(
+      source.body,
+      deadlineLabel
+    );
+    const safeHtml = markdownToSafeLegalHtml(resolvedBody);
     return (
       <LegalPageShell
         title={source.title}

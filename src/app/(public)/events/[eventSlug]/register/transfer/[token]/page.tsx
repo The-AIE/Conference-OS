@@ -14,6 +14,7 @@ import {
   isTransferTokenShape,
   transferUnavailableReason,
 } from '@/lib/ticket-transfer';
+import { refundTransferDeadlineInstant } from '@/lib/ticket-refund-deadline';
 import { TokenFlowState } from '@/components/token-flow-state';
 import { buildSignInUrl } from '@/lib/auth-redirect';
 import TransferClient from './transfer-client';
@@ -62,7 +63,7 @@ export default async function TransferPage({ params }: TransferPageProps) {
           slug: true,
           timezone: true,
           ticketTransfersEnabled: true,
-          ticketTransferCutoffAt: true,
+          startDate: true,
         },
       },
       ticketType: { select: { name: true } },
@@ -137,19 +138,23 @@ export default async function TransferPage({ params }: TransferPageProps) {
   }
 
   const now = new Date();
+  const transferDeadline = refundTransferDeadlineInstant(
+    registration.event.startDate,
+    registration.event.timezone
+  );
   const unavailable =
     !registration.transferTokenExpiresAt ||
     registration.transferTokenExpiresAt.getTime() <= now.getTime()
       ? 'This transfer link has expired'
       : transferUnavailableReason({
           transfersEnabled: registration.event.ticketTransfersEnabled ?? false,
-          cutoffAt: registration.event.ticketTransferCutoffAt,
+          cutoffAt: transferDeadline,
           status: registration.status,
           checkInAt: registration.checkInAt,
           now,
         });
 
-  if (unavailable || !registration.event.ticketTransferCutoffAt) {
+  if (unavailable || !transferDeadline) {
     return (
       <main className="mx-auto min-h-screen max-w-2xl px-4 py-16">
         <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center shadow-sm">
@@ -171,7 +176,7 @@ export default async function TransferPage({ params }: TransferPageProps) {
     dateStyle: 'long',
     timeStyle: 'short',
     timeZone: registration.event.timezone,
-  }).format(registration.event.ticketTransferCutoffAt);
+  }).format(transferDeadline);
 
   return (
     <main className="mx-auto min-h-screen max-w-2xl px-4 py-12 sm:py-16">

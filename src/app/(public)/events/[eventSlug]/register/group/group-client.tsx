@@ -14,11 +14,14 @@ import {
   StripeTestCardHelp,
   StripeTestModeBanner,
 } from "@/components/stripe-test-mode";
+import { formatTicketRefundTransferDeadline } from "@/lib/ticket-refund-deadline";
 
 type EventData = {
   id: string;
   slug: string;
   name: string;
+  startDate: Date | string;
+  timezone: string;
   ticketSaleOpen: boolean;
   ticketTypes: Array<{
     id: string;
@@ -63,6 +66,10 @@ export default function GroupRegistrationClient({
   termsDocumentUpdatedAt?: string;
 }) {
   const router = useRouter();
+  const refundDeadlineLabel = formatTicketRefundTransferDeadline(
+    event.startDate,
+    event.timezone
+  );
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [requestKey] = useState(() => crypto.randomUUID());
@@ -94,6 +101,9 @@ export default function GroupRegistrationClient({
           <Link href="/refunds" className="underline hover:text-gray-800">
             refund policy
           </Link>
+          {refundDeadlineLabel
+            ? ` (refunds and transfers through ${refundDeadlineLabel})`
+            : ""}
           .
         </p>
         {groupOrder.ticketOrder?.invoice && (
@@ -344,6 +354,10 @@ export default function GroupRegistrationClient({
             <Link href="/refunds" className="underline hover:text-gray-800">
               Refund policy
             </Link>
+            {refundDeadlineLabel
+              ? ` — refunds and transfers through ${refundDeadlineLabel}`
+              : ""}
+            .
           </p>
         </label>
         <div className="grid gap-4 sm:grid-cols-2">

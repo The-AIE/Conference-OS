@@ -218,7 +218,13 @@ export default function LegalDocumentsClient({ items }: Props) {
           ) : (
             <p className="mt-1 text-xs text-gray-500">
               Supports headings (## / ###), lists, links, bold, italic, and inline code.
-              HTML is escaped and sanitized on render.
+              HTML is escaped and sanitized on render. Use{' '}
+              <code className="rounded bg-gray-800 px-1">{'{{REFUND_DEADLINE}}'}</code>{' '}
+              for the ticket refund/transfer deadline (one week before the
+              featured event&apos;s start date in that event&apos;s timezone).
+              Publishing fails if that token cannot resolve or any other{' '}
+              <code className="rounded bg-gray-800 px-1">{'{{TOKEN}}'}</code>{' '}
+              remains unsubstituted.
             </p>
           )}
         </div>

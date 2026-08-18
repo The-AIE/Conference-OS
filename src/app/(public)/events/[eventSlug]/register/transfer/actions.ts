@@ -24,6 +24,7 @@ import {
   validateTransferIdentity,
   type TransferIdentityInput,
 } from '@/lib/ticket-transfer';
+import { refundTransferDeadlineInstant } from '@/lib/ticket-refund-deadline';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 const log = createLogger("register-transfer-actions");
@@ -109,27 +110,35 @@ export async function requestTicketTransferLink(
             name: true,
             slug: true,
             ticketTransfersEnabled: true,
-            ticketTransferCutoffAt: true,
+            startDate: true,
+            timezone: true,
           },
         },
       },
     });
     if (!registration) return { data: { message: GENERIC_LINK_MESSAGE } };
 
+    // Eligibility runs off the same computed one-week deadline the attendee was
+    // shown, not an organizer-editable stored cutoff. Two sources of truth let
+    // the advertised and enforced dates disagree in both directions (#1129).
+    const transferDeadline = refundTransferDeadlineInstant(
+      registration.event.startDate,
+      registration.event.timezone
+    );
     const unavailable = transferUnavailableReason({
       transfersEnabled: registration.event.ticketTransfersEnabled ?? false,
-      cutoffAt: registration.event.ticketTransferCutoffAt,
+      cutoffAt: transferDeadline,
       status: registration.status,
       checkInAt: registration.checkInAt,
       now,
     });
-    if (unavailable || !registration.event.ticketTransferCutoffAt) {
+    if (unavailable || !transferDeadline) {
       return { data: { message: GENERIC_LINK_MESSAGE } };
     }
 
     const origin = await getRequestOrigin();
     if (!origin) return { error: 'Could not create a safe transfer link' };
-    const issued = issueTransferToken(registration.event.ticketTransferCutoffAt, now);
+    const issued = issueTransferToken(transferDeadline, now);
     const linked = await prisma.registration.updateMany({
       where: {
         id: registration.id,
@@ -209,7 +218,8 @@ async function performTransfer(input: TransferTicketInput) {
                   name: true,
                   slug: true,
                   ticketTransfersEnabled: true,
-                  ticketTransferCutoffAt: true,
+                  startDate: true,
+                  timezone: true,
                 },
               },
               ticketType: { select: { name: true } },
@@ -224,18 +234,22 @@ async function performTransfer(input: TransferTicketInput) {
           ) {
             throw new TransferError('This transfer link has expired');
           }
+          const acceptDeadline = refundTransferDeadlineInstant(
+            registration.event.startDate,
+            registration.event.timezone
+          );
           const unavailable = transferUnavailableReason({
             transfersEnabled: registration.event.ticketTransfersEnabled ?? false,
-            cutoffAt: registration.event.ticketTransferCutoffAt,
+            cutoffAt: acceptDeadline,
             status: registration.status,
             checkInAt: registration.checkInAt,
             now,
           });
-          if (unavailable || !registration.event.ticketTransferCutoffAt) {
+          if (unavailable || !acceptDeadline) {
             throw new TransferError(unavailable || 'This ticket cannot be transferred');
           }
 
-          const next = issueTransferToken(registration.event.ticketTransferCutoffAt, now);
+          const next = issueTransferToken(acceptDeadline, now);
           const nextQrCode = `transfer_${nanoid(32)}`;
           const updated = await tx.registration.updateMany({
             where: {
