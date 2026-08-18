@@ -222,8 +222,47 @@ jobs:
           npm run start > /tmp/server.log 2>&1 &
           echo $! > /tmp/server.pid
           npx wait-on http://localhost:3000
+      # Browser download is the one step here that reaches the public internet
+      # after npm ci, and it is the one that hangs: observed twice burning the
+      # full 30-minute job budget, which GitHub reports as `cancelled` and the
+      # aggregate reports as a plain failure — indistinguishable from a real
+      # E2E failure, so it gets retried instead of fixed (#1397).
+      #
+      # Cache keyed on the resolved Playwright version so the common path does
+      # no download at all; a version bump misses the cache and repopulates it.
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: |
+          echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright-version.outputs.version }}
+      # Per-attempt `timeout` bounds a hang to 4 minutes and retries once; the
+      # step-level cap is the backstop. A stuck download now costs at most ~8
+      # minutes and fails as this step, not as a mystery job cancellation.
+      # OS deps are apt-installed and never cached, so they run either way.
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 10
+        run: |
+          set -uo pipefail
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            install_cmd=(npx playwright install-deps chromium)
+            echo "Playwright browsers restored from cache; installing OS deps only."
+          else
+            install_cmd=(npx playwright install --with-deps chromium)
+          fi
+          for attempt in 1 2; do
+            if timeout 240 "${install_cmd[@]}"; then
+              exit 0
+            fi
+            echo "::warning::Playwright install attempt ${attempt} failed or timed out after 240s"
+            sleep 5
+          done
+          echo "::error::Playwright browser install failed twice; this is an install failure, not an E2E test failure"
+          exit 1
       - name: E2E + accessibility (axe)
         run: npx playwright test --shard=${{ matrix.shard }}/2
       - name: Upload responsive screenshots and Playwright report
