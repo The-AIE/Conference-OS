@@ -49,6 +49,20 @@ happen on launch weekend.
 - Agents: prepare the promotion PR and the dispatch checklist.
 - Tracking: **#1375**.
 
+> **The ATA half is a separate, currently impossible operation.** This rehearsal
+> covers the canonical install only. `production-migrate` cannot migrate the ATA
+> production database at all: the workflow hard-pins `ref: release` and
+> `scripts/apply-production-migrations.mjs` resolves Neon through a hardcoded
+> `installs["conference-os-vercel"]` lookup, while ATA is pinned to `ata/release`
+> against a different Neon project — with its own backlog of **20 migrations**.
+> ATA is the surface that has to be live on 2026-09-15.
+>
+> PR **#1380** attempts install targeting but is **withdrawn as unsound**: its
+> safety check imports the *pinned branch's* module and trusts that module to
+> declare its own write target, which a drifted or hostile payload defeats — and
+> importing it is already code execution. Two attestations on it were withdrawn.
+> Treat this as unsolved design work, not a review queue item.
+
 ### 2. Declare the database binding on three Vercel projects — *owner only*
 
 Set `EXPECTED_DATABASE_HOST` on each project's **Production** environment.
@@ -141,12 +155,23 @@ events in `src/lib/registration-payment-state.ts`
 (`CHECKOUT_STRIPE_EVENT_TYPES` + `PAYMENT_LIFECYCLE_EVENT_TYPES`) — read them
 from the code rather than copying a list that can rot.
 
-### 9. Enter the 2027 ticket ladder — *agents, once admin access works*
+### 9. Verify checkout end to end against the real ticket ladder — *agents, once row 8 lands*
 
-Checkout builds prices from `TicketType` records via `price_data`, not from
-Stripe products, so this is mode-agnostic and can be entered before live mode
-exists. It needs organizer admin access, which row 4 unblocks. Figures come from
-the owner's budget model, not from this file.
+**The ladder is already configured** — eleven ticket types across GA, executive,
+workshop and scholarship groups (**#1366**, 2026-08-16). Correction to this
+file's first revision, which wrongly listed the ladder as still to be entered.
+
+What is missing is the ability to *exercise* it: checkout builds prices from
+`TicketType` records via `price_data` rather than from Stripe products, so the
+ladder is mode-agnostic — but with no Stripe configuration on the ATA project,
+the single flow that must work on on-sale day has never been run end to end even
+once. Everything downstream assumes it works: six-tier
+`tierProgressionRule` unlock-on-sellout, the no-stacking discount rule,
+scholarship types, Executive Pass versus Executive Afternoon entitlements, and
+transfers.
+
+Acceptance lives on **#1366**; that issue is **P0 for the October on-sale, not
+for 2026-09-15**.
 
 ---
 
