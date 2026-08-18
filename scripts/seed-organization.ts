@@ -23,6 +23,7 @@
 
 import { config as loadEnv } from "dotenv";
 import { createPrismaClient } from "@/lib/prisma-factory";
+import { ensureSponsorDealPipeline } from "@/lib/crm/ensure-sponsor-pipeline";
 import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 
 /*
@@ -184,7 +185,8 @@ async function main() {
     await prisma.organization.update({ where: { id: existing.id }, data });
     console.log(`  Updated the existing organization ("${existing.name}").`);
   } else {
-    await prisma.organization.create({ data });
+    const created = await prisma.organization.create({ data });
+    await ensureSponsorDealPipeline(prisma, created.id);
     console.log("  Created the organization.");
   }
 

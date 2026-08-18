@@ -15,6 +15,7 @@ import {
   validateOrganizationInput,
 } from '@/lib/organization';
 import { withSerializableRetry } from '@/lib/prisma-retry';
+import { ensureSponsorDealPipeline } from '@/lib/crm/ensure-sponsor-pipeline';
 
 export interface SaveOrganizationResult {
   ok: boolean;
@@ -67,13 +68,14 @@ export async function saveOrganization(
         });
       } else {
         // Organization is a singleton; the first save creates it.
-        await tx.organization.create({
+        const created = await tx.organization.create({
           data: {
             ...data,
             name: data.name ?? 'ConferenceOS',
             featuredEventId,
           },
         });
+        await ensureSponsorDealPipeline(tx, created.id);
       }
     });
   } catch (error) {

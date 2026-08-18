@@ -13,6 +13,7 @@ import { requireAdmin } from "@/lib/auth";
 import { requireAuthorized } from "@/lib/authz";
 import { prisma } from "@/lib/db";
 import { withSerializableRetry } from "@/lib/prisma-retry";
+import { ensureSponsorDealPipeline } from "@/lib/crm/ensure-sponsor-pipeline";
 import { EULA_VERSION, isEulaAcceptanceSatisfied } from "@/lib/legal/eula";
 import {
   hasAcceptedEulaVersion,
@@ -249,9 +250,10 @@ export async function saveFirstRunOrgIdentity(
       if (existing) {
         await tx.organization.update({ where: { id: existing.id }, data });
       } else {
-        await tx.organization.create({
+        const created = await tx.organization.create({
           data: { ...data, name: data.name ?? "ConferenceOS" },
         });
+        await ensureSponsorDealPipeline(tx, created.id);
       }
     });
   } catch (error) {

@@ -22,6 +22,10 @@ import type {
   CrmSubjectKind,
 } from '@prisma/client';
 import { prisma } from '@/lib/db';
+import {
+  appliesToRoleWriteFields,
+  subjectKindWriteFields,
+} from '@/lib/crm/registry';
 
 export type DeliverableItemInput = {
   name: string;
@@ -169,7 +173,7 @@ export async function createDeliverable(input: {
   return prisma.crmDeliverable.create({
     data: {
       eventId: input.eventId,
-      subjectKind: input.subjectKind,
+      ...subjectKindWriteFields(input.subjectKind),
       subjectId: input.subjectId,
       name: input.name.trim().slice(0, 200),
       description: input.description?.trim() || null,
@@ -217,7 +221,7 @@ export async function createDeliverableTemplate(input: {
     data: {
       eventId: input.eventId,
       name: input.name.trim().slice(0, 120),
-      appliesToRole: input.appliesToRole ?? null,
+      ...appliesToRoleWriteFields(input.appliesToRole ?? null),
       sponsorBenefitId: input.sponsorBenefitId ?? null,
       itemsJson: input.items,
     },
@@ -312,7 +316,7 @@ export async function applyDeliverableTemplate(input: {
             await tx.crmDeliverable.create({
               data: {
                 eventId: input.eventId,
-                subjectKind: input.subjectKind,
+                ...subjectKindWriteFields(input.subjectKind),
                 subjectId: input.subjectId,
                 name: item.name.trim().slice(0, 200),
                 description: item.description?.trim() || null,

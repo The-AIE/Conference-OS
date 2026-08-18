@@ -16,6 +16,12 @@ import {
   partnerSelfLinkSubjectId,
   personDisplayName,
 } from "@/lib/crm/local-core";
+import {
+  incomingSubjectKindWriteFields,
+  resolveSubjectKindKey,
+  subjectKindWriteFields,
+  toLegacySubjectKind,
+} from "@/lib/crm/registry";
 import { enrichCrmContactSafe } from "@/lib/crm/enrichment";
 
 const log = createLogger("crm-contact-spine");
@@ -280,7 +286,7 @@ export async function recordCrmContactCollision(
       incomingJobTitle: input.incomingJobTitle ?? null,
       incomingTags: input.incomingTags ?? [],
       incomingRoleHints: input.incomingRoleHints ?? [],
-      incomingSubjectKind: input.incomingSubjectKind,
+      ...incomingSubjectKindWriteFields(input.incomingSubjectKind),
       incomingSubjectId: input.incomingSubjectId,
       incomingEventId: input.incomingEventId ?? null,
       existingFirstName: input.existingFirstName ?? null,
@@ -297,7 +303,7 @@ export async function recordCrmContactCollision(
       incomingJobTitle: input.incomingJobTitle ?? null,
       incomingTags: input.incomingTags ?? [],
       incomingRoleHints: input.incomingRoleHints ?? [],
-      incomingSubjectKind: input.incomingSubjectKind,
+      ...incomingSubjectKindWriteFields(input.incomingSubjectKind),
       incomingSubjectId: input.incomingSubjectId,
       incomingEventId: input.incomingEventId ?? null,
       existingFirstName: input.existingFirstName ?? null,
@@ -365,7 +371,7 @@ export async function ensureCrmContactLink(input: {
     create: {
       contactId: input.contactId,
       eventId: input.eventId ?? null,
-      subjectKind: input.subjectKind,
+      ...subjectKindWriteFields(input.subjectKind),
       subjectId: input.subjectId,
     },
     update: {},
@@ -546,6 +552,14 @@ export async function acceptCrmContactCollision(input: {
     return { ok: false, error: `Collision is already ${row.status}` };
   }
 
+  const incomingKey = resolveSubjectKindKey({
+    subjectKindKey: row.incomingSubjectKindKey,
+    subjectKind: row.incomingSubjectKind,
+  });
+  const incomingKind = incomingKey
+    ? toLegacySubjectKind(incomingKey)
+    : row.incomingSubjectKind;
+
   const ensured = await ensureCrmContact({
     organizationId: row.organizationId,
     email: row.incomingEmail,
@@ -557,7 +571,7 @@ export async function acceptCrmContactCollision(input: {
     tags: row.incomingTags,
     roleHints: row.incomingRoleHints,
     source: "collision_accept",
-    isProspect: row.incomingSubjectKind === "PARTNER",
+    isProspect: incomingKind === "PARTNER",
     ignoreCollision: true,
   });
   if (ensured.status === "invalid_email") {
@@ -565,14 +579,14 @@ export async function acceptCrmContactCollision(input: {
   }
 
   const subjectId =
-    row.incomingSubjectKind === "PARTNER" && row.incomingEventId
+    incomingKind === "PARTNER" && row.incomingEventId
       ? partnerSelfLinkSubjectId(ensured.contactId, row.incomingEventId)
       : row.incomingSubjectId;
 
   const linkStatus = await ensureCrmContactLink({
     contactId: ensured.contactId,
     eventId: row.incomingEventId,
-    subjectKind: row.incomingSubjectKind,
+    subjectKind: incomingKind,
     subjectId,
   });
 

@@ -171,6 +171,8 @@ Never “edit prod data” to finish a migration.
 
 Backfills are **not** a substitute for additive schema. They must tolerate retry and partial completion.
 
+CRM kernel P1 companion-column + `sponsor_deal` seed follows this row: expand (`20260817210000_crm_kernel_p1_subject_registry`, DDL only) then run the idempotent script after the expand is live. Operator steps, dry-run, receipt query, and the `CREATE INDEX CONCURRENTLY` finding: [crm-kernel-p1-backfill.md](../runbooks/crm-kernel-p1-backfill.md).
+
 ---
 
 ## Post-deploy verify
