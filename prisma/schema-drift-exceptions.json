@@ -22,5 +22,141 @@
     "approvedAt": "2026-08-15",
     "issue": "#1221",
     "reason": "OrgPartnerContact.updatedAt was created WITH DEFAULT CURRENT_TIMESTAMP in already-applied 20260815220000; Prisma @updatedAt requires no DB default. DROP DEFAULT is constraint-only (no row rewrite). Append-only follow-up so applied nonprod and fresh installs converge without rewriting applied history."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "5e59523e7c0dd8a79ef1609201ce8968a1ca66e959385967718723b7d2cbd5f2",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent companion-column backfill (WHERE IS NULL) from the frozen CrmSubjectKind enum. No enum/column drop or type change; null remains the pre-backfill state."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "fcd7f48bb7299a06d48915c133d21de7e8e966bbc4a8cf3d8fc03f9622c392f4",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent companion-column backfill (WHERE IS NULL) from the frozen CrmSubjectKind enum. No enum/column drop or type change; null remains the pre-backfill state."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "ef335155f1d1435142833ebf293a54c51954b92dded771f0804b35fc04a90ca0",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent companion-column backfill (WHERE IS NULL) from the frozen CrmSubjectKind enum. No enum/column drop or type change; null remains the pre-backfill state."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "50b705c832741b21a844e30a9edfbb349cb035c677068752a1ed01c5080c6ecf",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent companion-column backfill (WHERE IS NULL) from the frozen CrmSubjectKind enum. No enum/column drop or type change; null remains the pre-backfill state."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "a870b88b92537a4c861b01c90fb69d4041bd77ea5612c00c9d8c503e2b4bff7e",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent companion-column backfill (WHERE IS NULL) from the frozen CrmSubjectKind enum. No enum/column drop or type change; null remains the pre-backfill state."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "0d62d672bce457efc1c402a40437553d7ea89b5fe611cf7b7d20f0e5202f9e60",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent companion-column backfill (WHERE IS NULL) from the frozen CrmSubjectKind enum. No enum/column drop or type change; null remains the pre-backfill state."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "0249dc65260ed37e7f244c401bce973a47b99e4b15f736686dd236596c500e60",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent companion-column backfill (WHERE IS NULL AND enum IS NOT NULL) from the frozen CrmSubjectKind enum. No enum/column drop or type change."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "32f4a9e471fd7d232d64b2c77703e6db065ece4d5c58b3ad24a531561f4c2b42",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent companion-column backfill (WHERE IS NULL AND enum IS NOT NULL) from the frozen CrmSubjectKind enum. No enum/column drop or type change."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "3ceb9a11a7724f7b54568578a1c14578fc21ba267466d95ed9584a18395090e4",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent companion-column backfill (WHERE IS NULL) from the frozen CrmSubjectKind enum. No enum/column drop or type change; null remains the pre-backfill state."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "1e7856f09538217c638bb68a56e472936b491dd97cdca4860a7c073ad7a54392",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent seed of the net-new CrmPipeline sponsor_deal row per Organization (ON CONFLICT DO NOTHING). Inserts only; no existing row is rewritten."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "dcf820fe45f365ccba76a535e14ca4fa8b351b83c25d415e38cc2a2dfdb4cb0f",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent seed of net-new CrmPipelineStageDef rows from the frozen CrmPipelineStage enum (ON CONFLICT DO NOTHING). Inserts only."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "1492e1590fa007754eb4ce7e0a05558e1d565a9ddc09ff415fc8399c331f53e1",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent seed of net-new CrmPipelineStageDef rows from the frozen CrmPipelineStage enum (ON CONFLICT DO NOTHING). Inserts only."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "7ffdceee77f8ed09bca0d1cb6c68ef3e394cdfd130d664c7e1cc7ac2b040db82",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent seed of net-new CrmPipelineStageDef rows from the frozen CrmPipelineStage enum (ON CONFLICT DO NOTHING). Inserts only."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "df795bd7f947cf2d3954bfe9abcd04cfcce30195c4fde5b8e23609b3210ecf12",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent seed of net-new CrmPipelineStageDef rows from the frozen CrmPipelineStage enum (ON CONFLICT DO NOTHING). Inserts only."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "28c633af2ce160569c83498e665f6242a8bbb15a7199f325334ef59c65ac9980",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent seed of net-new CrmPipelineStageDef rows from the frozen CrmPipelineStage enum (ON CONFLICT DO NOTHING). Inserts only."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "0576ed2f83f09a3fa0e94d122f8d07b25fb18d13647396678143c7066656db8e",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent seed of net-new CrmPipelineStageDef rows from the frozen CrmPipelineStage enum (ON CONFLICT DO NOTHING). Inserts only."
+  },
+  {
+    "migration": "20260817210000_crm_kernel_p1_subject_registry",
+    "statementHash": "ef47e39ed2abdc7c045d7c850dd3e90fb3417eea0d25a08212ffa0f0546d0173",
+    "approvedBy": "CRM kernel P1 spec (chatterbuilt#488); owner-gate-schema PR",
+    "approvedAt": "2026-08-17",
+    "issue": "chatterbuilt#488",
+    "reason": "Idempotent seed of net-new CrmPipelineStageDef rows from the frozen CrmPipelineStage enum (ON CONFLICT DO NOTHING). Inserts only."
   }
 ]

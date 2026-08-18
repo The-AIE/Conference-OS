@@ -31,6 +31,7 @@ import { Resend } from 'resend';
 import { inngest } from '@/inngest/client';
 import { prisma } from '@/lib/db';
 import type { CrmSubjectKind } from '@prisma/client';
+import { optionalSubjectKindWriteFields } from '@/lib/crm/registry';
 import { SUPPORT_CASE_INBOUND } from '@/lib/support/events';
 import {
   listResendAttachmentDownloads,
@@ -152,7 +153,7 @@ async function createCaseWithNumberRetry(input: {
           subject: input.subject,
           fromEmail: input.fromEmail,
           fromName: input.fromName,
-          subjectKind: input.subjectKind,
+          ...optionalSubjectKindWriteFields(input.subjectKind),
           subjectId: input.subjectId,
           messages: {
             create: {

@@ -365,6 +365,8 @@ model Organization {
   crmContacts       CrmContact[]
   /// #1313 collision review queue (relation only; no Organization column)
   crmContactCollisions CrmContactCollision[]
+  /// CRM kernel P1: org-scoped pipeline rows (seeded sponsor_deal).
+  crmPipelines      CrmPipeline[]
   /// #1108 site-wide legal documents (terms, privacy, …) — not event-scoped.
   legalDocuments    OrganizationLegalDocument[]
   /// #1066: tenant-scoped karma activity rows (null organizationId = site-wide).
@@ -1433,6 +1435,9 @@ model EventSponsor {
   // run a deal board without a parallel CRM database. #876 generalizes stages
   // and adds amount + expected close for RevenueTarget forecasting.
   pipelineStage        CrmPipelineStage?
+  /// Kernel P1 companion: CrmPipelineStageDef row. Enum stays source of truth.
+  pipelineStageId      String?
+  pipelineStageDef     CrmPipelineStageDef?  @relation(fields: [pipelineStageId], references: [id], onDelete: SetNull)
   /// Expected deal value in cents (feeds sponsorship plan / RevenueTarget).
   pipelineAmountCents  Int?
   /// When the organizer expects the deal to close (forecast only).
@@ -1460,6 +1465,8 @@ model EventSponsor {
   mediaPartnerApplications    MediaPartnerApplication[]
   /// #1222 onboarding wizard invites for this event-sponsor row.
   onboardingInvites           PartnerOnboardingInvite[]
+
+  @@index([pipelineStageId])
 }
 
 // ─── ESP INTEGRATION ──────────────────────────────────────
@@ -2915,6 +2922,44 @@ enum CrmPipelineStage {
   LOST
 }
 
+/// CRM kernel P1: host-declared pipeline (org + key). Seeded `sponsor_deal`
+/// mirrors the frozen CrmPipelineStage enum. No host FKs into subject tables.
+model CrmPipeline {
+  id             String   @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// Stable host key, e.g. "sponsor_deal".
+  key            String
+  name           String
+  /// Subject-kind string key this pipeline runs on (e.g. "event_sponsor").
+  subjectKindKey String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  stages         CrmPipelineStageDef[]
+
+  @@unique([organizationId, key])
+}
+
+/// CRM kernel P1: one stage row inside a CrmPipeline. `legacyStage` keeps
+/// existing enum-driven side effects working during the transition.
+model CrmPipelineStageDef {
+  id          String            @id @default(cuid())
+  pipelineId  String
+  pipeline    CrmPipeline       @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  /// Stable key, e.g. "lead", "committed".
+  key         String
+  name        String
+  position    Int
+  /// Legacy enum counterpart, null for host-added stages.
+  legacyStage CrmPipelineStage?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  eventSponsors EventSponsor[]
+
+  @@unique([pipelineId, key])
+  @@index([pipelineId, position])
+}
+
 /// #876 Org-scoped CRM person identity. Email is the natural key within an
 /// Organization. One human across events; links attach roles/years.
 model CrmContact {
@@ -2987,6 +3032,8 @@ model CrmContactLink {
   eventId     String?
   event       Event?         @relation(fields: [eventId], references: [id], onDelete: Cascade)
   subjectKind CrmSubjectKind
+  /// Kernel P1 string companion. Null = not yet backfilled; fall back to enum.
+  subjectKindKey String?
   subjectId   String
   createdAt   DateTime       @default(now())
 
@@ -2994,6 +3041,9 @@ model CrmContactLink {
   @@index([subjectKind, subjectId])
   @@index([eventId, subjectKind])
   @@index([contactId])
+  @@index([contactId, subjectKindKey, subjectId])
+  @@index([subjectKindKey, subjectId])
+  @@index([eventId, subjectKindKey])
 }
 
 /// #1313 Full-payload collision review row. Writers upsert on
@@ -3020,6 +3070,8 @@ model CrmContactCollision {
   incomingTags        String[]       @default([])
   incomingRoleHints   String[]       @default([])
   incomingSubjectKind CrmSubjectKind
+  /// Kernel P1 string companion for incomingSubjectKind.
+  incomingSubjectKindKey String?
   incomingSubjectId   String
   incomingEventId     String?
 
@@ -3043,6 +3095,8 @@ model CrmNote {
   eventId          String
   event            Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
   subjectKind      CrmSubjectKind
+  /// Kernel P1 string companion. Null = not yet backfilled; fall back to enum.
+  subjectKindKey   String?
   subjectId        String
   body             String
   createdByClerkId String?
@@ -3051,6 +3105,7 @@ model CrmNote {
 
   @@index([eventId, subjectKind, subjectId])
   @@index([eventId, createdAt])
+  @@index([eventId, subjectKindKey, subjectId])
 }
 
 /// Follow-up task on any CRM subject.
@@ -3059,6 +3114,8 @@ model CrmTask {
   eventId          String
   event            Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
   subjectKind      CrmSubjectKind
+  /// Kernel P1 string companion. Null = not yet backfilled; fall back to enum.
+  subjectKindKey   String?
   subjectId        String
   title            String
   dueAt            DateTime?
@@ -3069,6 +3126,7 @@ model CrmTask {
 
   @@index([eventId, subjectKind, subjectId])
   @@index([eventId, completedAt, dueAt])
+  @@index([eventId, subjectKindKey, subjectId])
 }
 
 /// Event-scoped CRM tag definition.
@@ -3092,11 +3150,15 @@ model CrmTagAssignment {
   tag         CrmTag         @relation(fields: [tagId], references: [id], onDelete: Cascade)
   eventId     String
   subjectKind CrmSubjectKind
+  /// Kernel P1 string companion. Null = not yet backfilled; fall back to enum.
+  subjectKindKey String?
   subjectId   String
   createdAt   DateTime       @default(now())
 
   @@unique([tagId, subjectKind, subjectId])
   @@index([eventId, subjectKind, subjectId])
+  @@index([tagId, subjectKindKey, subjectId])
+  @@index([eventId, subjectKindKey, subjectId])
 }
 
 /// Explicit CRM activity (notes/tasks/stage changes). System events
@@ -3107,6 +3169,8 @@ model CrmActivity {
   eventId      String
   event        Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
   subjectKind  CrmSubjectKind
+  /// Kernel P1 string companion. Null = not yet backfilled; fall back to enum.
+  subjectKindKey String?
   subjectId    String
   kind         String // note_added | task_created | task_completed | stage_changed | tag_added | tag_removed | manual
   summary      String
@@ -3115,6 +3179,7 @@ model CrmActivity {
   createdAt    DateTime       @default(now())
 
   @@index([eventId, subjectKind, subjectId, createdAt])
+  @@index([eventId, subjectKindKey, subjectId, createdAt])
 }
 
 /// #74 B33: Web Push subscription for an attendee browser/device.
@@ -3834,6 +3899,8 @@ model SupportCase {
   fromName         String?
   /// Optional CRM subject attachment (fromEmail → CrmContact → link).
   subjectKind      CrmSubjectKind?
+  /// Kernel P1 string companion. Null = not yet backfilled; fall back to enum.
+  subjectKindKey   String?
   subjectId        String?
   /// When an organizer first sent an OUTBOUND reply (SLA clock stop).
   firstResponseAt  DateTime?
@@ -3861,6 +3928,7 @@ model SupportCase {
   @@index([queueId, status])
   @@index([fromEmail])
   @@index([eventId, subjectKind, subjectId])
+  @@index([eventId, subjectKindKey, subjectId])
   @@index([assigneeClerkId])
   @@index([eventId, snoozedUntil])
 }
@@ -4018,6 +4086,8 @@ model CrmDeliverableTemplate {
   name             String
   /// When set, template applies to subjects of this CRM role (speaker, sponsor, …).
   appliesToRole    CrmSubjectKind?
+  /// Kernel P1 string companion for appliesToRole.
+  appliesToRoleKey String?
   /// When set, template is keyed to a sponsorship benefit line.
   sponsorBenefitId String?
   sponsorBenefit   SponsorBenefit? @relation(fields: [sponsorBenefitId], references: [id], onDelete: SetNull)
@@ -4037,6 +4107,8 @@ model CrmDeliverable {
   eventId             String
   event               Event                   @relation(fields: [eventId], references: [id], onDelete: Cascade)
   subjectKind         CrmSubjectKind
+  /// Kernel P1 string companion. Null = not yet backfilled; fall back to enum.
+  subjectKindKey      String?
   subjectId           String
   name                String
   description         String?
@@ -4064,6 +4136,7 @@ model CrmDeliverable {
 
   @@index([eventId, status, dueAt])
   @@index([eventId, subjectKind, subjectId])
+  @@index([eventId, subjectKindKey, subjectId])
   @@index([caseId])
   @@index([eventSponsorId])
 }

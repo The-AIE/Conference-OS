@@ -21,7 +21,16 @@ import {
   normalizeCrmTaskTitle,
   pipelineStageWriteSideEffects,
 } from '@/lib/crm/local-core';
-import { recordCrmActivity, resolveCrmSubject } from '@/lib/crm/local';
+import {
+  recordCrmActivity,
+  resolveCrmSubject,
+  resolveDefaultSponsorStageDefId,
+} from '@/lib/crm/local';
+import {
+  resolveSubjectKindKey,
+  subjectKindWriteFields,
+  toLegacySubjectKind,
+} from '@/lib/crm/registry';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
 import {
@@ -104,7 +113,7 @@ export async function addCrmNoteAction(
     const note = await prisma.crmNote.create({
       data: {
         eventId: event.id,
-        subjectKind: subject.kind,
+        ...subjectKindWriteFields(subject.kind),
         subjectId,
         body: normalized,
         createdByClerkId: clerkUserId,
@@ -144,12 +153,25 @@ export async function deleteCrmNoteAction(
 
     const note = await prisma.crmNote.findFirst({
       where: { id: noteId, eventId: event.id },
-      select: { id: true, subjectKind: true, subjectId: true },
+      select: {
+        id: true,
+        subjectKind: true,
+        subjectKindKey: true,
+        subjectId: true,
+      },
     });
     if (!note) return { success: false, error: 'Note not found' };
 
     await prisma.crmNote.delete({ where: { id: note.id } });
-    refreshCrm(slug, note.subjectKind, note.subjectId);
+    const noteKindKey = resolveSubjectKindKey({
+      subjectKindKey: note.subjectKindKey,
+      subjectKind: note.subjectKind,
+    });
+    refreshCrm(
+      slug,
+      noteKindKey ? toLegacySubjectKind(noteKindKey) : note.subjectKind,
+      note.subjectId,
+    );
     return { success: true };
   } catch (error) {
     log.error('deleteCrmNoteAction failed:', error);
@@ -191,7 +213,7 @@ export async function addCrmTaskAction(
     const task = await prisma.crmTask.create({
       data: {
         eventId: event.id,
-        subjectKind: subject.kind,
+        ...subjectKindWriteFields(subject.kind),
         subjectId,
         title: normalized,
         dueAt,
@@ -233,9 +255,23 @@ export async function completeCrmTaskAction(
 
     const task = await prisma.crmTask.findFirst({
       where: { id: taskId, eventId: event.id },
-      select: { id: true, subjectKind: true, subjectId: true, title: true },
+      select: {
+        id: true,
+        subjectKind: true,
+        subjectKindKey: true,
+        subjectId: true,
+        title: true,
+      },
     });
     if (!task) return { success: false, error: 'Task not found' };
+
+    const taskKindKey = resolveSubjectKindKey({
+      subjectKindKey: task.subjectKindKey,
+      subjectKind: task.subjectKind,
+    });
+    const taskKind = taskKindKey
+      ? toLegacySubjectKind(taskKindKey)
+      : task.subjectKind;
 
     await prisma.crmTask.update({
       where: { id: task.id },
@@ -245,7 +281,7 @@ export async function completeCrmTaskAction(
     if (completed) {
       await recordCrmActivity({
         eventId: event.id,
-        subjectKind: task.subjectKind,
+        subjectKind: taskKind,
         subjectId: task.subjectId,
         kind: 'task_completed',
         summary: `Task completed: ${task.title}`,
@@ -254,7 +290,7 @@ export async function completeCrmTaskAction(
       });
     }
 
-    refreshCrm(slug, task.subjectKind, task.subjectId);
+    refreshCrm(slug, taskKind, task.subjectId);
     return { success: true };
   } catch (error) {
     log.error('completeCrmTaskAction failed:', error);
@@ -276,12 +312,25 @@ export async function deleteCrmTaskAction(
 
     const task = await prisma.crmTask.findFirst({
       where: { id: taskId, eventId: event.id },
-      select: { id: true, subjectKind: true, subjectId: true },
+      select: {
+        id: true,
+        subjectKind: true,
+        subjectKindKey: true,
+        subjectId: true,
+      },
     });
     if (!task) return { success: false, error: 'Task not found' };
 
     await prisma.crmTask.delete({ where: { id: task.id } });
-    refreshCrm(slug, task.subjectKind, task.subjectId);
+    const deletedTaskKey = resolveSubjectKindKey({
+      subjectKindKey: task.subjectKindKey,
+      subjectKind: task.subjectKind,
+    });
+    refreshCrm(
+      slug,
+      deletedTaskKey ? toLegacySubjectKind(deletedTaskKey) : task.subjectKind,
+      task.subjectId,
+    );
     return { success: true };
   } catch (error) {
     log.error('deleteCrmTaskAction failed:', error);
@@ -329,7 +378,7 @@ export async function assignCrmTagAction(
       create: {
         tagId: tag.id,
         eventId: event.id,
-        subjectKind: subject.kind,
+        ...subjectKindWriteFields(subject.kind),
         subjectId,
       },
       update: {},
@@ -370,6 +419,7 @@ export async function removeCrmTagAction(
       select: {
         id: true,
         subjectKind: true,
+        subjectKindKey: true,
         subjectId: true,
         tag: { select: { name: true, id: true } },
       },
@@ -378,9 +428,17 @@ export async function removeCrmTagAction(
 
     await prisma.crmTagAssignment.delete({ where: { id: assignment.id } });
 
+    const assignmentKey = resolveSubjectKindKey({
+      subjectKindKey: assignment.subjectKindKey,
+      subjectKind: assignment.subjectKind,
+    });
+    const assignmentKind = assignmentKey
+      ? toLegacySubjectKind(assignmentKey)
+      : assignment.subjectKind;
+
     await recordCrmActivity({
       eventId: event.id,
-      subjectKind: assignment.subjectKind,
+      subjectKind: assignmentKind,
       subjectId: assignment.subjectId,
       kind: 'tag_removed',
       summary: `Tag removed: ${assignment.tag.name}`,
@@ -388,7 +446,7 @@ export async function removeCrmTagAction(
       payload: { tagId: assignment.tag.id },
     });
 
-    refreshCrm(slug, assignment.subjectKind, assignment.subjectId);
+    refreshCrm(slug, assignmentKind, assignment.subjectId);
     return { success: true };
   } catch (error) {
     log.error('removeCrmTagAction failed:', error);
@@ -422,13 +480,18 @@ export async function setPipelineStageAction(
     if (!deal) return { success: false, error: 'Sponsor deal not found' };
 
     const side = pipelineStageWriteSideEffects(stage);
+    const pipelineStageId = await resolveDefaultSponsorStageDefId(
+      side.pipelineStage,
+    );
     const data: {
       pipelineStage: typeof side.pipelineStage;
+      pipelineStageId: string | null;
       paid: boolean;
       pipelineAmountCents?: number | null;
       expectedCloseAt?: Date | null;
     } = {
       pipelineStage: side.pipelineStage,
+      pipelineStageId,
       paid: side.paid,
     };
     if (amountCents !== undefined) {
