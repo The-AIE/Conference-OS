@@ -1,0 +1,172 @@
+# Launch checklist — All Things AI
+
+**Hard date: 2026-09-15.** Standing as of **2026-08-17**.
+
+This file is the checklist for **owner-gated launch work**: the things that only
+get done by a person in a dashboard — keys, DNS, env vars, workflow dispatches,
+and decisions. It is deliberately a file in the repo rather than a GitHub issue.
+
+## Why this is a file and not an issue
+
+Owner configuration tasks cannot be merged, they are blocked on the owner rather
+than on review capacity, and as issues they inflate the milestone so that "five
+open" reads like five build tasks when it is really two. Code work stays where it
+belongs — issues and PRs on the **ATA Launch** milestone. Configuration status
+lives here.
+
+**Runbooks are not duplicated here.** Procedures stay in
+[`runbooks/`](./runbooks/) and version with the code that references them; this
+file links to them and tracks only *whether the step is done*.
+
+Decision of record: Mark, 2026-08-17. Related epic: **#1348**.
+
+## How to read a row
+
+| Marker | Meaning |
+|---|---|
+| **Owner only** | An agent must not do this — credentials, money, or a production gate |
+| **Owner then agents** | Owner unblocks it, agents finish and verify |
+| **Agents** | No owner action needed; listed because launch depends on it |
+
+Per [`README.md`](./README.md)'s precedence rules, executable code beats this
+file. Every claim below cites what proves it; if a citation and this prose
+disagree, believe the citation and fix this file.
+
+---
+
+## This week — 2026-08-18 to 08-22
+
+### 1. Rehearse the never-run production migration — *owner then agents*
+
+`production-migrate.yml` is `workflow_dispatch`-only and **has zero runs, ever**.
+It applies from `release`, which is frozen at 2026-08-06; `release` carries 75
+migrations against 110 on `main`. The first real run of this path should not
+happen on launch weekend.
+
+- Owner: click **Run workflow** — the manual dispatch *is* the gate, since the
+  `production-migrate` environment's required-reviewer rule could not be enabled
+  (GitHub billing API rejects it; see the workflow's header comment).
+- Agents: prepare the promotion PR and the dispatch checklist.
+- Tracking: **#1375**.
+
+### 2. Declare the database binding on three Vercel projects — *owner only*
+
+Set `EXPECTED_DATABASE_HOST` on each project's **Production** environment.
+Verified 2026-08-17 via the Vercel API: it is set on **none** of the three.
+The guard added by PR **#1381** fails closed, and `assertBuildHardeningPass`
+throws on fail-severity findings — so merging #1381 before these exist aborts
+every production build.
+
+| Project | Value | Basis |
+|---|---|---|
+| `conference-os-vercel` | `ep-little-sound-avxpucoh` | Owner decision on #1361 (2026-08-16) repointed production to nonprod |
+| `conference-os-ata` | `ep-noisy-wildflower-amb4t05z` | [`DEPLOYMENT.md`](./DEPLOYMENT.md) §"Production database"; `config/protected-database-hosts.json` |
+| `conference-os-demo` | **unconfirmed** | Candidate `ep-misty-poetry-awxezivj` — second entry in `config/protected-database-hosts.json`, not verified |
+
+A wrong value fails exactly like a missing one, so the third row needs owner
+confirmation rather than a best guess.
+
+### 3. Confirm the demo project's database host — *owner only*
+
+One answer; unblocks row 2 and therefore PR #1381.
+
+---
+
+## Before the freeze — by 2026-09-05
+
+### 4. Cut over to Clerk production keys — *owner only*
+
+Production authentication runs **development** Clerk keys under the
+`ALLOW_CLERK_TEST_KEYS=1` escape hatch; every production build prints the
+override warning. Development instances carry strict usage limits that will not
+survive sales volume. This is the **longest-lead item** — the production instance
+issues DNS records that must propagate.
+
+- Runbook: [`runbooks/issue-120-clerk-production-keys.md`](./runbooks/issue-120-clerk-production-keys.md)
+- The runbook forbids agents from creating, rotating, copying, or pasting these
+  keys, and from changing Production env vars. Owner performs; agents verify from
+  deploy logs and the startup asserts.
+- Done when: `pk_live_`/`sk_live_` installed, `ALLOW_CLERK_TEST_KEYS` removed,
+  and a clean production deploy on live keys only.
+
+### 5. Decide what legal documents launch requires — *owner decides, agents draft*
+
+Only a Privacy Policy exists at allthingsai.org. The clickwrap acceptance flow
+ships and binds acceptance to a document snapshot, so it needs real content
+before anything is sold. Recommendation: Terms of Sale including the refund
+policy — it is also the chargeback defense.
+
+- Runbook: [`runbooks/legal-documents.md`](./runbooks/legal-documents.md)
+- Agents may draft from owner-supplied sources. **Agents must not invent legal
+  text.**
+
+### 6. Pick the transactional sending address — *owner only*
+
+The sending domain is already warm from the newsletter, so this is an address or
+subdomain choice, not a deliverability project. No weeks-long lead time.
+
+- Runbook: [`runbooks/domain-and-email.md`](./runbooks/domain-and-email.md)
+
+---
+
+## At T-2 — 2026-09-05 to 09-12
+
+### 7. Promote to production and rehearse end to end — *owner only (the gate)*
+
+Promote via the `release` branch, then run a full registration and payment
+rehearsal on production infrastructure in **Stripe TEST mode**. If row 1 has been
+done in August, this is no longer a first-time operation.
+
+- Runbook: [`RELEASING.md`](./RELEASING.md),
+  [`runbooks/release-manager-protocol.md`](./runbooks/release-manager-protocol.md)
+
+**2026-09-12 to 09-15 is buffer. Nothing lands but hotfixes.**
+
+---
+
+## October — ticket-sales cutover
+
+Deferred deliberately (owner, 2026-08-17): **tickets do not go on sale on
+2026-09-15**, so Stripe live mode is not launch-blocking.
+
+### 8. Stripe live mode, tax, and the real-card round trip — *owner only*
+
+Live keys, the live webhook plus signing secret, Stripe Tax with the North
+Carolina registration (checkout runs `automatic_tax: { enabled: true }`), and one
+real-card charge-and-refund. External refund and dispute handling merged in
+**#1293**, which is what makes selling under this safe.
+
+Webhook endpoint `POST /api/webhooks/stripe` must subscribe to exactly the nine
+events in `src/lib/registration-payment-state.ts`
+(`CHECKOUT_STRIPE_EVENT_TYPES` + `PAYMENT_LIFECYCLE_EVENT_TYPES`) — read them
+from the code rather than copying a list that can rot.
+
+### 9. Enter the 2027 ticket ladder — *agents, once admin access works*
+
+Checkout builds prices from `TicketType` records via `price_data`, not from
+Stripe products, so this is mode-agnostic and can be entered before live mode
+exists. It needs organizer admin access, which row 4 unblocks. Figures come from
+the owner's budget model, not from this file.
+
+---
+
+## Cleared
+
+| Item | Verified |
+|---|---|
+| Support inbound live — `support@allthingsai.org` → Google routing → Resend → `/api/inbound-email` → `SupportCase` | 2026-08-17, end to end incl. the forwarded-mail routing branch (**#1216**) |
+| ATA + demo deploy surfaces restored — dead Git links after the org move | 2026-08-16 (**#1357**) |
+| Production deploys off `main` restored | 2026-08-16 (**#1361**) |
+| All launch-critical build issues closed — refunds/disputes, partner onboarding, authz matrix, contact spine, sponsor contacts, logo upload, brand | 2026-08-16, ~12 days ahead of the epic's own T-4 target |
+
+**A green production deploy is not proof the production database is current.**
+A database that is merely *behind* emits only additive statements, which the
+schema guard approves. Row 1 is what actually closes that gap.
+
+## Open decisions
+
+| Question | Recommendation |
+|---|---|
+| ATA deploy health: required check or monitored signal? (**#1357**) | Monitored. ATA skips non-production builds by design via its Ignored Build Step, so as a required check it mostly emits noise; the daily sensor loop already fixes the silent-failure mode. |
+| Configure Inngest on the ATA install for support workflows/alerts (**#879**)? | Optional for launch. Cases are created either way; only alerts are lost, and the emit failure is non-fatal by design. |
+| Resolve the ~9 inbound test cases sitting in the general queue | Housekeeping, any time. |

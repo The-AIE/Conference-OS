@@ -61,6 +61,13 @@ generated. `docs/MILESTONES.md` is the phase view. Triage open issues by
 implementation: [`runbooks/backlog-triage.md`](./runbooks/backlog-triage.md)
 (#777).
 
+**Owner-gated launch configuration** — keys, DNS, env vars, workflow dispatches,
+and the decisions behind them — is tracked in
+[`LAUNCH-CHECKLIST.md`](./LAUNCH-CHECKLIST.md), not as issues (Mark, 2026-08-17).
+Those tasks cannot be merged and are blocked on the owner rather than on review
+capacity, so keeping them in the issue queue overstated the milestone. Code work
+stays on the **ATA Launch** milestone as issues and PRs.
+
 ## Facts that are settled, so nothing should contradict them
 
 These are the conflicts this corpus has actually produced. Each is resolved
