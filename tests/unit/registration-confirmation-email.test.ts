@@ -137,25 +137,30 @@ describe('registration confirmation email (#20)', () => {
     }
   });
 
-  it('states the event date and the deadline in the same timezone across a UTC midnight (#1129)', () => {
-    // 2026-03-16T03:00Z is 15 March in New York and 16 March in UTC. With the
-    // event date rendered server-local and the deadline event-local, the pair
-    // read as an eight-day window; both must be event-local.
+  it('renders event date and deadline in the EVENT timezone, on any host (#1129)', () => {
+    // 2026-03-15T22:00Z is 15 March in UTC, 15 March in America/New_York, and
+    // 16 March in Pacific/Auckland. Asserting 16 March therefore passes ONLY
+    // if the event timezone is used — the previous version of this test used
+    // New York and silently passed on a New-York host even with the bug back,
+    // because vitest.config.ts does not pin TZ.
     const content = buildRegistrationConfirmationEmailContent({
       firstName: 'Ada',
       lastName: 'Lovelace',
-      eventName: 'Cross Midnight Summit',
-      eventStartDate: new Date('2026-03-16T03:00:00.000Z'),
-      eventTimezone: 'America/New_York',
+      eventName: 'Antipodean Summit',
+      eventStartDate: new Date('2026-03-15T22:00:00.000Z'),
+      eventTimezone: 'Pacific/Auckland',
       ticketName: 'General Admission',
       registrationId: 'reg-tz-1',
       refundsUrl: 'https://example.test/refunds',
       confirmationUrl: 'https://example.test/confirm',
     });
 
-    expect(content.html).toContain('March 15, 2026');
-    expect(content.text).toContain('March 15, 2026');
-    expect(content.html).toContain('through March 8, 2026');
-    expect(content.html).not.toContain('March 16, 2026');
+    expect(content.html).toContain('March 16, 2026');
+    expect(content.text).toContain('March 16, 2026');
+    // The naive server-local rendering would say 15 March on both UTC and
+    // America/New_York hosts; it must appear nowhere.
+    expect(content.html).not.toContain('March 15, 2026');
+    // Deadline is one week before the event-local date: 9 March.
+    expect(content.html).toContain('through March 9, 2026');
   });
 });

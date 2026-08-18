@@ -88,3 +88,26 @@ describe('ticket transfer security rules', () => {
     );
   });
 });
+
+describe('cutoff boundary is inclusive (#1129 follow-up)', () => {
+  const base = {
+    transfersEnabled: true,
+    status: 'CONFIRMED',
+    checkInAt: null,
+  };
+
+  it('treats the cutoff instant itself as still inside the window', () => {
+    const cutoffAt = new Date('2026-03-21T03:59:59.999Z');
+    // "through" the advertised date means the final millisecond counts.
+    expect(
+      transferUnavailableReason({ ...base, cutoffAt, now: cutoffAt })
+    ).toBeNull();
+    expect(
+      transferUnavailableReason({
+        ...base,
+        cutoffAt,
+        now: new Date(cutoffAt.getTime() + 1),
+      })
+    ).toBe('The ticket transfer deadline has passed');
+  });
+});

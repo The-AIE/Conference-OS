@@ -71,7 +71,11 @@ export function transferUnavailableReason({
 }: TransferAvailabilityInput): string | null {
   if (!transfersEnabled) return 'Ticket transfers are not enabled for this event';
   if (!cutoffAt) return 'The organizer has not set a transfer deadline';
-  if (cutoffAt.getTime() <= now.getTime()) return 'The ticket transfer deadline has passed';
+  // Strictly greater-than: the cutoff instant is the last moment of the
+  // advertised day (23:59:59.999 event-local). Copy promises transfers
+  // "through" that date, so the cutoff millisecond itself is still inside
+  // the window, not past it (#1129).
+  if (now.getTime() > cutoffAt.getTime()) return 'The ticket transfer deadline has passed';
   if (checkInAt || status === 'CHECKED_IN') return 'Checked-in tickets cannot be transferred';
   if (status !== 'CONFIRMED') return 'Only confirmed tickets can be transferred';
   return null;

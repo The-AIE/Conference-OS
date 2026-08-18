@@ -282,3 +282,28 @@ describe('deadline as an enforceable instant (#1129)', () => {
     });
   });
 });
+
+describe('offset resolution that needs the second pass (#1129 follow-up)', () => {
+  it('resolves end-of-day across an onset that the first guess lands the wrong side of', () => {
+    // Egypt moves GMT+2 -> GMT+3 at 2026-04-23T22:00Z. The naive first guess
+    // (23:59:59.999 read as UTC) falls AFTER that onset and yields +3, which
+    // would return 20:59:59.999Z — still 22:59 local, an hour short. Only the
+    // second resolution pass produces the correct instant.
+    expect(
+      endOfDayInTimeZone({ year: 2026, month: 4, day: 23 }, 'Africa/Cairo')
+        ?.toISOString()
+    ).toBe('2026-04-23T21:59:59.999Z');
+  });
+
+  it('keeps the resolved instant on the requested local calendar day', () => {
+    const resolved = endOfDayInTimeZone(
+      { year: 2026, month: 4, day: 23 },
+      'Africa/Cairo'
+    );
+    expect(calendarDateInTimeZone(resolved!, 'Africa/Cairo')).toEqual({
+      year: 2026,
+      month: 4,
+      day: 23,
+    });
+  });
+});

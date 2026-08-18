@@ -24,6 +24,7 @@ import {
   TERMS_TEMPLATE_DOCUMENT_UPDATED_AT,
 } from '@/lib/terms-template-content';
 import {
+  REFUND_DEADLINE_TOKEN,
   formatTicketRefundTransferDeadline,
   substituteRefundDeadlineToken,
 } from '@/lib/ticket-refund-deadline';
@@ -175,7 +176,13 @@ async function loadTermsSnapshot(
           // so the version must bind that value too. Versioning on the
           // document's updatedAt alone let the event move underneath an
           // in-flight acceptance and store terms the buyer never saw (#1129).
-          versionToken: `${doc.updatedAt.toISOString()}|deadline=${deadlineLabel ?? 'none'}`,
+          // Bind the deadline ONLY when the body actually interpolates it.
+          // Appending it unconditionally made every published TERMS version
+          // move with the featured event, so a buyer could be rejected as
+          // stale while the text they read was byte-identical (#1129).
+          versionToken: doc.body.includes(REFUND_DEADLINE_TOKEN)
+            ? `${doc.updatedAt.toISOString()}|deadline=${deadlineLabel ?? 'none'}`
+            : doc.updatedAt.toISOString(),
         };
       }
     }
