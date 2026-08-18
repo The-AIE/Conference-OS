@@ -127,12 +127,15 @@ export type LegalDocumentReadiness = {
 };
 
 /**
- * Bracket tokens like `[ORGANISATION NAME]` / `[JURISDICTION]`.
- * Requires ALL-CAPS words so markdown links such as `[Privacy Policy](/privacy)`
- * are not treated as unresolved placeholders.
+ * Unreplaced legal tokens: `[ORGANISATION NAME]`, `[JURISDICTION]`, etc.
+ *
+ * Discriminator: a bracket token immediately followed by `(` is a markdown
+ * inline-link label (`[GDPR](/gdpr)`, `[FAQ](/faq)`), not a placeholder.
+ * The same negative lookahead also excludes the cheap reference-link forms
+ * `[GDPR][ref]` and link definitions `[GDPR]: https://...`.
  */
 const LEGAL_BRACKET_PLACEHOLDER_RE =
-  /\[([A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*)\]/g;
+  /\[([A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*)\](?!\(|\[|:)/g;
 
 /**
  * Distinctive phrases from the in-repo starter templates. A published body

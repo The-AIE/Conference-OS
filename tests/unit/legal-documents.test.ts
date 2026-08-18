@@ -199,6 +199,48 @@ describe('legal go-live readiness (#1131)', () => {
     expect(tokens).toEqual(['[ORGANISATION NAME]', '[JURISDICTION]']);
   });
 
+  it('does not treat an ALL-CAPS inline-link label as an unresolved placeholder (#1401)', () => {
+    expect(
+      findUnresolvedLegalPlaceholders('See our [FAQ](/faq) for details.')
+    ).toEqual([]);
+    expect(
+      findUnresolvedLegalPlaceholders(
+        'Rights under [CCPA](/ccpa) and [GDPR](/gdpr) apply.'
+      )
+    ).toEqual([]);
+  });
+
+  it('still flags genuine ALL-CAPS legal placeholders (#1401)', () => {
+    expect(findUnresolvedLegalPlaceholders('[ORGANISATION NAME]')).toEqual([
+      '[ORGANISATION NAME]',
+    ]);
+    expect(findUnresolvedLegalPlaceholders('[JURISDICTION]')).toEqual([
+      '[JURISDICTION]',
+    ]);
+    expect(
+      findUnresolvedLegalPlaceholders(
+        '[EVENT NAME] is operated by [ORGANISATION NAME]'
+      )
+    ).toEqual(['[EVENT NAME]', '[ORGANISATION NAME]']);
+  });
+
+  it('flags placeholders next to ALL-CAPS markdown links (#1401)', () => {
+    expect(
+      findUnresolvedLegalPlaceholders(
+        '[ORGANISATION NAME] complies with [GDPR](/gdpr).'
+      )
+    ).toEqual(['[ORGANISATION NAME]']);
+  });
+
+  it('does not treat reference-link labels or link definitions as placeholders (#1401)', () => {
+    expect(
+      findUnresolvedLegalPlaceholders('Rights under [GDPR][gdpr-ref] apply.')
+    ).toEqual([]);
+    expect(
+      findUnresolvedLegalPlaceholders('[GDPR]: https://gdpr.eu/')
+    ).toEqual([]);
+  });
+
   it('detects the unmodified ConferenceOS fallback template', () => {
     expect(
       isUnmodifiedLegalFallbackTemplate(
