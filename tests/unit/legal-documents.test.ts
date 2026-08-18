@@ -8,12 +8,18 @@ import { describe, expect, it } from 'vitest';
 import {
   LEGAL_DOC_META,
   LEGAL_DOC_TYPES,
+  REQUIRED_GO_LIVE_LEGAL_DOC_TYPES,
+  evaluateLegalDocumentReadiness,
+  evaluateRequiredLegalDocumentsReadiness,
+  findUnresolvedLegalPlaceholders,
   formatEffectiveDateIso,
   isLegalDocType,
   isPublishedLegalDocument,
+  isUnmodifiedLegalFallbackTemplate,
   markdownToSafeLegalHtml,
   parseIsoDateOnly,
   resolveLegalDocumentSource,
+  toLegalDocumentStateInputs,
   validateLegalDocumentInput,
 } from '@/lib/legal-documents';
 
@@ -174,6 +180,115 @@ describe('validateLegalDocumentInput', () => {
       isPublished: true,
     });
     expect(errors.effectiveDate).toBeDefined();
+  });
+});
+
+describe('legal go-live readiness (#1131)', () => {
+  it('requires Terms, Privacy, and Refunds — the documents that gate taking money', () => {
+    expect(REQUIRED_GO_LIVE_LEGAL_DOC_TYPES).toEqual([
+      'TERMS',
+      'PRIVACY',
+      'REFUNDS',
+    ]);
+  });
+
+  it('finds unreplaced [PLACEHOLDER] tokens and ignores mixed-case markdown links', () => {
+    const tokens = findUnresolvedLegalPlaceholders(
+      'Operated by [ORGANISATION NAME] in [JURISDICTION]. See [Privacy Policy](/privacy).'
+    );
+    expect(tokens).toEqual(['[ORGANISATION NAME]', '[JURISDICTION]']);
+  });
+
+  it('detects the unmodified ConferenceOS fallback template', () => {
+    expect(
+      isUnmodifiedLegalFallbackTemplate(
+        'These Terms are a template. Have counsel adapt this document for your install.'
+      )
+    ).toBe(true);
+    expect(
+      isUnmodifiedLegalFallbackTemplate(
+        'All Things AI Terms of Service for registered attendees.'
+      )
+    ).toBe(false);
+  });
+
+  it('classifies missing, unpublished, empty, fallback, placeholder, and ready', () => {
+    expect(evaluateLegalDocumentReadiness('TERMS', null).reason).toBe('missing');
+    expect(
+      evaluateLegalDocumentReadiness('PRIVACY', {
+        isPublished: false,
+        body: 'Draft privacy text.',
+      }).reason
+    ).toBe('unpublished');
+    expect(
+      evaluateLegalDocumentReadiness('REFUNDS', {
+        isPublished: true,
+        body: '   ',
+      }).reason
+    ).toBe('empty');
+    expect(
+      evaluateLegalDocumentReadiness('PRIVACY', {
+        isPublished: true,
+        body: 'Policy for [ORGANISATION NAME].',
+      })
+    ).toMatchObject({
+      ready: false,
+      reason: 'placeholder',
+      unresolvedPlaceholders: ['[ORGANISATION NAME]'],
+    });
+    expect(
+      evaluateLegalDocumentReadiness('TERMS', {
+        isPublished: true,
+        body: 'These Terms are a template. Have counsel adapt this document.',
+      }).reason
+    ).toBe('fallback');
+    expect(
+      evaluateLegalDocumentReadiness('TERMS', {
+        isPublished: true,
+        body: 'All Things AI Terms of Service.',
+      })
+    ).toMatchObject({ ready: true, reason: 'ready' });
+  });
+
+  it('aggregates required types: all missing, placeholder, and complete', () => {
+    const none = evaluateRequiredLegalDocumentsReadiness([]);
+    expect(none.done).toBe(false);
+    expect(none.description).toMatch(/Terms of Service/);
+    expect(none.description).toMatch(/Privacy Policy/);
+    expect(none.description).toMatch(/Refunds/);
+
+    const placeholder = evaluateRequiredLegalDocumentsReadiness([
+      { docType: 'TERMS', isPublished: true, body: 'ATA terms.' },
+      {
+        docType: 'PRIVACY',
+        isPublished: true,
+        body: 'Policy for [ORGANISATION NAME].',
+      },
+      { docType: 'REFUNDS', isPublished: true, body: 'Full refunds until 30 days out.' },
+    ]);
+    expect(placeholder.done).toBe(false);
+    expect(placeholder.description).toContain('[ORGANISATION NAME]');
+    expect(placeholder.description).toContain('Privacy Policy');
+
+    const ready = evaluateRequiredLegalDocumentsReadiness([
+      { docType: 'TERMS', isPublished: true, body: 'ATA terms.' },
+      { docType: 'PRIVACY', isPublished: true, body: 'ATA privacy policy.' },
+      { docType: 'REFUNDS', isPublished: true, body: 'Full refunds until 30 days out.' },
+    ]);
+    expect(ready.done).toBe(true);
+    expect(ready.description).toMatch(/without unreplaced placeholders/);
+  });
+
+  it('maps admin list rows to state inputs, dropping unset types', () => {
+    expect(
+      toLegalDocumentStateInputs([
+        {
+          docType: 'TERMS',
+          document: { isPublished: true, body: 'ATA terms.' },
+        },
+        { docType: 'PRIVACY', document: null },
+      ])
+    ).toEqual([{ docType: 'TERMS', isPublished: true, body: 'ATA terms.' }]);
   });
 });
 

@@ -11,6 +11,11 @@ import { notFound } from 'next/navigation';
 import { toSlackSettingsDto } from '@/lib/integrations/slack';
 import { toEmbedConfigDto } from '@/lib/embed-config';
 import { toDiscordSettingsDto } from '@/lib/integrations/discord';
+import { listLegalDocumentsForAdmin } from '@/lib/legal-documents-db';
+import {
+  evaluateRequiredLegalDocumentsReadiness,
+  toLegalDocumentStateInputs,
+} from '@/lib/legal-documents';
 import SettingsPageClient from './settings-client';
 
 interface SettingsPageProps {
@@ -91,8 +96,14 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
     hasAccessPassword,
   };
 
-  const [venues, slackIntegration, discordIntegration, testimonials, embedConfigs] =
-    await Promise.all([
+  const [
+    venues,
+    slackIntegration,
+    discordIntegration,
+    testimonials,
+    embedConfigs,
+    legalDocumentRows,
+  ] = await Promise.all([
       prisma.venue.findMany({
         include: {
           rooms: {
@@ -120,7 +131,12 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
         where: { eventId: event.id },
         orderBy: { createdAt: 'desc' },
       }),
+      listLegalDocumentsForAdmin(),
     ]);
+
+  const legalGoLive = evaluateRequiredLegalDocumentsReadiness(
+    toLegalDocumentStateInputs(legalDocumentRows)
+  );
 
   return (
     <SettingsPageClient
@@ -133,6 +149,10 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       attendeeOrganizations={attendeeOrganizations}
       pageSections={pageSections}
       initialTab={initialTab}
+      legalGoLive={{
+        ready: legalGoLive.done,
+        summary: legalGoLive.description,
+      }}
     />
   );
 }

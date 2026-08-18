@@ -128,7 +128,7 @@ const ROLE_BLURBS: Record<SuccessChecklist['role'], string> = {
   sponsor:
     'Profile, booth, virtual presence, and benefit fulfillment from your sponsorship record.',
   organizer:
-    'Tickets, publish state, CFP, schedule, messaging, check-in, and reviews from live event data.',
+    'Tickets, legal documents, publish state, CFP, schedule, messaging, check-in, and reviews from live event data.',
 };
 
 export function SuccessChecklistPanel({

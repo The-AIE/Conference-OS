@@ -28,8 +28,18 @@ import { EventImageUploadButton } from './event-image-upload';
 // schedule boundary is reuse, not a new pattern.
 import ConfirmDialog from '../../schedule/components/confirm-dialog';
 
+export type LegalGoLiveWarning = {
+  ready: boolean;
+  summary: string;
+};
+
 interface EventDetailsSectionProps {
   event: Event;
+  /**
+   * #1131: warn (do not block) when Status is Published but required legal
+   * documents are still the template or contain `[PLACEHOLDER]` tokens.
+   */
+  legalGoLive?: LegalGoLiveWarning;
 }
 
 const statusOptions: { value: EventStatus; label: string }[] = [
@@ -58,7 +68,10 @@ const TIMEZONE_SUGGESTIONS = [
   'UTC',
 ];
 
-export default function EventDetailsSection({ event }: EventDetailsSectionProps) {
+export default function EventDetailsSection({
+  event,
+  legalGoLive,
+}: EventDetailsSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<EventDetailsFieldErrors>({});
   const [scheduleConfirm, setScheduleConfirm] = useState<{
@@ -318,7 +331,16 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
               name="status"
               value={formData.status}
               onChange={handleChange}
-              aria-describedby={fieldHelpDescribedById('event-settings.status')}
+              aria-describedby={[
+                fieldHelpDescribedById('event-settings.status'),
+                legalGoLive &&
+                !legalGoLive.ready &&
+                formData.status === 'PUBLISHED'
+                  ? 'event-settings-legal-warning'
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' ')}
               className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
             >
               {statusOptions.map((option) => (
@@ -327,6 +349,24 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
                 </option>
               ))}
             </select>
+            {legalGoLive &&
+            !legalGoLive.ready &&
+            formData.status === 'PUBLISHED' ? (
+              <p
+                id="event-settings-legal-warning"
+                role="status"
+                className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100"
+              >
+                {legalGoLive.summary}{' '}
+                <a
+                  href="/organizer/legal"
+                  className="font-medium text-amber-50 underline underline-offset-2 hover:text-white"
+                >
+                  Edit legal documents
+                </a>
+                . Publishing is still allowed.
+              </p>
+            ) : null}
           </div>
           <div>
             <label
