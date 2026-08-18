@@ -62,11 +62,23 @@ function isApproximatelySquare(
   return ratio >= 1 - tolerance;
 }
 
-type OrganizationImageKind = 'logo' | 'favicon';
+type OrganizationImageKind = 'logo' | 'favicon' | 'poster';
+
+function imageUploadSuccessMessage(kind: OrganizationImageKind): string {
+  if (kind === 'logo') return 'Logo uploaded — save site settings to apply';
+  if (kind === 'favicon') return 'Favicon uploaded — save site settings to apply';
+  return 'Sizzle poster uploaded — save site settings to apply';
+}
+
+function imageAllowedContent(kind: OrganizationImageKind): string {
+  if (kind === 'favicon') return 'PNG, JPG, or WebP · square · max 4MB';
+  return 'PNG, JPG, or WebP · max 4MB';
+}
 
 /**
- * UploadThing button that writes a hosted URL into logoUrl / faviconUrl
- * controlled state (#1114). Manual URL/path entry keeps working unchanged.
+ * UploadThing button that writes a hosted URL into logoUrl / faviconUrl /
+ * sizzlePosterUrl controlled state (#1114 / #1212). Manual URL/path entry
+ * keeps working unchanged. Never inlines the file as a data URI.
  */
 function OrganizationImageUploadButton({
   kind,
@@ -132,11 +144,7 @@ function OrganizationImageUploadButton({
           }
 
           onUploaded(url);
-          toast.success(
-            kind === 'logo'
-              ? 'Logo uploaded — save site settings to apply'
-              : 'Favicon uploaded — save site settings to apply'
-          );
+          toast.success(imageUploadSuccessMessage(kind));
         }}
         onUploadError={(error) => {
           toast.error(error.message || 'Upload failed');
@@ -153,10 +161,80 @@ function OrganizationImageUploadButton({
             if (ready) return 'Upload';
             return 'Preparing…';
           },
-          allowedContent:
-            kind === 'favicon'
-              ? 'PNG, JPG, or WebP · square · max 4MB'
-              : 'PNG, JPG, or WebP · max 4MB',
+          allowedContent: imageAllowedContent(kind),
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Sibling of OrganizationImageUploadButton for the sizzle reel (#1212).
+ * Same interaction and styling; hits organizationVideo so MP4/WebM/MOV
+ * upload to UploadThing and only the hosted URL is written into the form.
+ */
+function OrganizationVideoUploadButton({
+  onUploaded,
+  disabled = false,
+}: {
+  onUploaded: (url: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div
+      className={
+        disabled
+          ? 'pointer-events-none opacity-50'
+          : 'shrink-0 [&_label]:cursor-pointer'
+      }
+      aria-disabled={disabled || undefined}
+    >
+      <UploadButton
+        endpoint="organizationVideo"
+        disabled={disabled}
+        onClientUploadComplete={async (res) => {
+          const rejectionMessage = extractUploadRejectionMessage(res);
+          if (rejectionMessage) {
+            toast.error(rejectionMessage);
+            return;
+          }
+          const first = res?.[0];
+          const serverData = first?.serverData as
+            | { ok?: boolean; url?: string }
+            | undefined;
+          const url =
+            (serverData?.ok !== false && serverData?.url) ||
+            first?.ufsUrl ||
+            first?.url;
+          if (!url || typeof url !== 'string') {
+            toast.error('Upload completed but no URL was returned');
+            return;
+          }
+          if (/^data:/i.test(url) || /;base64,/i.test(url)) {
+            toast.error(
+              'Upload returned an inlined file instead of a hosted URL. Try again, or paste an https:// link.'
+            );
+            return;
+          }
+          onUploaded(url);
+          toast.success('Sizzle reel uploaded — save site settings to apply');
+        }}
+        onUploadError={(error) => {
+          toast.error(error.message || 'Upload failed');
+        }}
+        appearance={{
+          button:
+            'ut-ready:bg-gray-800 ut-uploading:bg-gray-700 text-xs text-gray-200 rounded-md px-3 py-2 border border-gray-600 hover:bg-gray-700',
+          allowedContent: 'text-[10px] text-gray-500',
+          container: 'flex flex-col items-start gap-1',
+        }}
+        content={{
+          button({ ready, isUploading }) {
+            if (isUploading) return 'Uploading…';
+            if (ready) return 'Upload';
+            return 'Preparing…';
+          },
+          allowedContent: 'MP4, WebM, or MOV · max 32MB',
         }}
       />
     </div>
@@ -239,11 +317,17 @@ const SECTIONS: Array<{
     fields: [
       { key: 'heroHeadline', label: 'Hero headline', help: 'Overrides the event name in the hero.' },
       { key: 'heroSubhead', label: 'Hero subhead', multiline: true, help: 'Overrides the event description.' },
-      { key: 'sizzleVideoUrl', label: 'Sizzle reel URL', help: 'Leave blank and the reel section hides itself.' },
+      {
+        key: 'sizzleVideoUrl',
+        label: 'Sizzle reel URL',
+        help: 'Upload an MP4, WebM, or MOV (max 32MB), or paste a full URL / site path such as /events/ai-space-jam/sizzle.mp4. Leave blank and the reel section hides itself. Do not paste an inlined video (data:…).',
+        placeholder: '/events/ai-space-jam/sizzle.mp4',
+      },
       {
         key: 'sizzlePosterUrl',
         label: 'Sizzle poster image URL',
-        help: 'HTTPS URL or site path to a poster image. Inlined data: images are not supported.',
+        help: 'Upload a PNG/JPG/WebP, or paste a full URL (https://…) / site path such as /events/ai-space-jam/sizzle-poster.jpg. Inlined data: images are not supported.',
+        placeholder: '/events/ai-space-jam/sizzle-poster.jpg',
       },
     ],
   },
@@ -346,7 +430,10 @@ export default function OrganizationClient({ organization, events }: Props) {
                       aria-describedby={describedBy}
                       className="mt-1 w-full rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
                     />
-                  ) : f.key === 'logoUrl' || f.key === 'faviconUrl' ? (
+                  ) : f.key === 'logoUrl' ||
+                    f.key === 'faviconUrl' ||
+                    f.key === 'sizzlePosterUrl' ||
+                    f.key === 'sizzleVideoUrl' ? (
                     <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:items-start">
                       <input
                         id={f.key}
@@ -358,16 +445,34 @@ export default function OrganizationClient({ organization, events }: Props) {
                         aria-describedby={describedBy}
                         className="w-full min-w-0 flex-1 rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
                       />
-                      <OrganizationImageUploadButton
-                        kind={f.key === 'logoUrl' ? 'logo' : 'favicon'}
-                        disabled={saving}
-                        onUploaded={(url) => {
-                          set(f.key, url);
-                          if (errors[f.key]) {
-                            setErrors((e) => ({ ...e, [f.key]: undefined }));
+                      {f.key === 'sizzleVideoUrl' ? (
+                        <OrganizationVideoUploadButton
+                          disabled={saving}
+                          onUploaded={(url) => {
+                            set(f.key, url);
+                            if (errors[f.key]) {
+                              setErrors((e) => ({ ...e, [f.key]: undefined }));
+                            }
+                          }}
+                        />
+                      ) : (
+                        <OrganizationImageUploadButton
+                          kind={
+                            f.key === 'logoUrl'
+                              ? 'logo'
+                              : f.key === 'faviconUrl'
+                                ? 'favicon'
+                                : 'poster'
                           }
-                        }}
-                      />
+                          disabled={saving}
+                          onUploaded={(url) => {
+                            set(f.key, url);
+                            if (errors[f.key]) {
+                              setErrors((e) => ({ ...e, [f.key]: undefined }));
+                            }
+                          }}
+                        />
+                      )}
                     </div>
                   ) : (
                     <input
@@ -384,11 +489,12 @@ export default function OrganizationClient({ organization, events }: Props) {
                   {f.help && (
                     <p id={`${f.key}-help`} className="mt-1 text-xs text-gray-500">{f.help}</p>
                   )}
-                  {f.key === 'logoUrl' && form.logoUrl.trim() ? (
+                  {(f.key === 'logoUrl' || f.key === 'sizzlePosterUrl') &&
+                  form[f.key].trim() ? (
                     <div className="mt-2 flex h-10 max-w-xs items-center overflow-hidden rounded border border-gray-600 bg-gray-900 px-2">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={form.logoUrl.trim()}
+                        src={form[f.key].trim()}
                         alt=""
                         className="max-h-8 max-w-full object-contain"
                       />

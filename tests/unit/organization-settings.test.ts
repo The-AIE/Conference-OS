@@ -206,6 +206,25 @@ describe('validateOrganizationInput', () => {
       })
     ).toEqual({});
   });
+
+  it('rejects an inlined data: sizzle video with an actionable message (#1212)', () => {
+    const errors = validateOrganizationInput({
+      name: 'Valid',
+      sizzleVideoUrl: 'data:video/mp4;base64,AAAAIGZ0eXBpc29t',
+    });
+    expect(errors.sizzleVideoUrl).toBeDefined();
+    expect(errors.sizzleVideoUrl).toMatch(/inlined|data:/i);
+  });
+
+  it('accepts hosted https sizzle URLs so a correct upload can be saved (#1212)', () => {
+    expect(
+      validateOrganizationInput({
+        name: 'AI Space Jam',
+        sizzleVideoUrl: 'https://utfs.io/f/sizzle-ok',
+        sizzlePosterUrl: 'https://utfs.io/f/poster-ok',
+      })
+    ).toEqual({});
+  });
 });
 
 describe('normalizeOrganizationInput', () => {
