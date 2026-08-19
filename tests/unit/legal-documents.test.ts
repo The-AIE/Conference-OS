@@ -241,6 +241,31 @@ describe('legal go-live readiness (#1131)', () => {
     ).toEqual([]);
   });
 
+  it('flags known placeholders used as markdown link labels (#1401)', () => {
+    expect(
+      findUnresolvedLegalPlaceholders('[ORGANISATION NAME](/about)')
+    ).toEqual(['[ORGANISATION NAME]']);
+    expect(
+      findUnresolvedLegalPlaceholders('[JURISDICTION][law]')
+    ).toEqual(['[JURISDICTION]']);
+    expect(
+      findUnresolvedLegalPlaceholders('[TBD]: text')
+    ).toEqual(['[TBD]']);
+  });
+
+  it('does not treat unrelated ALL-CAPS acronym links as known placeholders (#1401)', () => {
+    expect(findUnresolvedLegalPlaceholders('[GDPR](/gdpr)')).toEqual([]);
+    expect(findUnresolvedLegalPlaceholders('[CCPA][ref]')).toEqual([]);
+  });
+
+  it('unions known linked tokens with generic placeholders in first-seen order (#1401)', () => {
+    expect(
+      findUnresolvedLegalPlaceholders(
+        '[CUSTOM FIELD] then [ORGANISATION NAME](/about) then [CUSTOM FIELD] and [TBD]: later'
+      )
+    ).toEqual(['[CUSTOM FIELD]', '[ORGANISATION NAME]', '[TBD]']);
+  });
+
   it('detects the unmodified ConferenceOS fallback template', () => {
     expect(
       isUnmodifiedLegalFallbackTemplate(
