@@ -364,7 +364,7 @@ describe("hardening registry (#667)", () => {
       expect(binding?.status).toBe("skipped");
     });
 
-    it("PROTECTED_DATABASE_HOSTS override fully replaces the isolation list (non-match passes)", () => {
+    it("PROTECTED_DATABASE_HOSTS override unions with the isolation list (built-ins never removed)", () => {
       const { isolation, binding } = withProtectedHosts(
         "ep-custom-override-host",
         () =>
@@ -373,7 +373,7 @@ describe("hardening registry (#667)", () => {
             DATABASE_URL: CANONICAL_PROD_URL,
           }),
       );
-      expect(isolation?.status).toBe("pass");
+      expect(isolation?.status).toBe("fail");
       expect(binding?.status).toBe("skipped");
     });
   });
