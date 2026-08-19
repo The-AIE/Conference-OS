@@ -90,8 +90,10 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Detect whether this run touches paths that can break build/e2e/Lighthouse.
-  # Cheap job; gates build-e2e so doc-only and workflow-only PRs skip the
-  # expensive matrix (issue #648). quality always runs (see comment above).
+  # Cheap job; gates build-e2e so doc-only and other-workflow-only PRs skip
+  # the expensive matrix (issue #648). A change to this workflow file itself
+  # is e2e-relevant so the job verifies itself (issue #1407). quality always
+  # runs (see comment above).
   # ---------------------------------------------------------------------------
   detect-e2e-paths:
     name: Detect e2e-relevant path changes
@@ -109,12 +111,6 @@ jobs:
         name: Detect e2e-relevant path changes
         run: |
           set -euo pipefail
-
-          # Paths that can break build, Playwright e2e, or Lighthouse.
-          # Err toward INCLUDE when uncertain — a false positive costs minutes;
-          # a false negative ships a broken main. Doc-only and workflow-only
-          # changes intentionally do NOT match.
-          PATTERN='^(src/|prisma/|tests/e2e/|public/|scripts/build\.mjs$|scripts/schema-diff-guard\.mjs$|scripts/database-env-guard\.mjs$|vercel\.json$|playwright\.config\.|lighthouserc\.json$|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|components\.json$)'
 
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE_SHA="${{ github.event.pull_request.base.sha }}"
@@ -145,36 +141,13 @@ jobs:
           echo "Changed files:"
           echo "$CHANGED"
 
-          if echo "$CHANGED" | grep -qE "$PATTERN"; then
-            echo "e2e=true" >> "$GITHUB_OUTPUT"
-            echo "e2e-relevant paths changed — build-e2e required."
-          else
-            echo "e2e=false" >> "$GITHUB_OUTPUT"
-            echo "No e2e-relevant path changes — build-e2e skipped (docs/workflow-only)."
-          fi
-
-          # Lighthouse audits exactly two routes: / and /events/all-things-ai-2026.
-          # Their markup, and therefore their performance, accessibility and SEO
-          # scores, are produced by src/ plus the build config. If none of those
-          # changed, those two pages render identically and Lighthouse can only
-          # re-measure the runner — which is what blocked PR #665, an SVG-and-
-          # generator change with zero runtime code.
-          #
-          # Deliberately NARROWER than $PATTERN: asset-only, script-only and
-          # test-only diffs skip the audit, while anything touching rendered
-          # output still runs it. Residual gap: replacing an asset the two
-          # audited pages already reference (e.g. public/hero-*.webp) would be
-          # skipped. Accept that knowingly — those files are rare, reviewed, and
-          # the perf assertion is a warn now, so the cost is a missed warning.
-          PERF_PATTERN='^(src/|prisma/|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|lighthouserc\.json$|public/hero-)'
-
-          if echo "$CHANGED" | grep -qE "$PERF_PATTERN"; then
-            echo "lighthouse=true" >> "$GITHUB_OUTPUT"
-            echo "Rendered-output paths changed — Lighthouse audit required."
-          else
-            echo "lighthouse=false" >> "$GITHUB_OUTPUT"
-            echo "No rendered-output changes — Lighthouse audit skipped (asset/script/test-only)."
-          fi
+          # Classify via scripts/detect-e2e-paths.mjs (single source of truth;
+          # tests call the same file). Err toward INCLUDE. Doc-only and
+          # other-workflow-only changes do NOT match; .github/workflows/ci.yml
+          # does, so a change to the e2e job is exercised by that job (#1407).
+          # Lighthouse stays narrower than e2e — a workflow edit cannot change
+          # the two audited pages.
+          echo "$CHANGED" | node scripts/detect-e2e-paths.mjs
 
   build-e2e:
     name: build-e2e (${{ matrix.shard }}/2)
@@ -184,8 +157,9 @@ jobs:
     timeout-minutes: 30
     # Independent of quality: both jobs run (when e2e paths change) so one red
     # check cannot hide the other (issue #586 — quality failures previously
-    # skipped e2e). Doc/workflow-only PRs skip this job via detect-e2e-paths
-    # (issue #648). Sharded across 2 runners via Playwright --shard. Check
+    # skipped e2e). Doc-only and other-workflow-only PRs skip this job via
+    # detect-e2e-paths (issue #648); edits to this file do not (#1407).
+    # Sharded across 2 runners via Playwright --shard. Check
     # names become "build-e2e (1/2)" … "build-e2e (2/2)". Branch protection
     # must require the stable build-e2e-required aggregate below, not the
     # individual matrix-expanded names.
@@ -222,8 +196,87 @@ jobs:
           npm run start > /tmp/server.log 2>&1 &
           echo $! > /tmp/server.pid
           npx wait-on http://localhost:3000
+      # Browser download is the one step here that reaches the public internet
+      # after npm ci, and it is the one that hangs: observed twice burning the
+      # full 30-minute job budget, which GitHub reports as `cancelled` and the
+      # aggregate reports as a plain failure — indistinguishable from a real
+      # E2E failure, so it gets retried instead of fixed (#1397).
+      #
+      # Cache keyed on the resolved Playwright version so the common path does
+      # no download at all; a version bump misses the cache and repopulates it.
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: |
+          echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright-version.outputs.version }}
+      # Browser download is kill-safe (SIGKILL leaves an incomplete cache
+      # entry). OS deps go through apt/dpkg, which is not: a SIGKILL mid-apt
+      # leaves dpkg half-configured, and a blind retry then fails immediately
+      # with apt exit 100. Always run both phases: on a valid cache the browser
+      # phase is a seconds-long validating no-op, and on a corrupt/partial cache
+      # it repairs it (closes the partial-cache-passes hole). Then always run
+      # the deps phase, which recovers dpkg/apt before retrying. Per-attempt
+      # `timeout` is 5 minutes with one retry. OS deps are apt-installed and
+      # never cached.
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
+        # Runners are ephemeral, so a cap-kill mid-apt cannot corrupt any later
+        # step or run — the cap is an honest bounded failure, not a corruption
+        # risk; arithmetic: worst case ~ (300+15)*2 browser + 300+15 + 240 +
+        # check + 300+15 deps ≈ 25 min is deliberately allowed to exceed the
+        # cap only when EVERYTHING is failing.
+        timeout-minutes: 20
+        run: |
+          set -uo pipefail
+          # --kill-after escalates to SIGKILL: plain `timeout` sends SIGTERM
+          # and then waits indefinitely if the installer or a child blocks it —
+          # which is exactly the wedged-process case this bound exists for.
+
+          install_browsers() {
+            for attempt in 1 2; do
+              if timeout --kill-after=15s 300s npx playwright install chromium; then
+                return 0
+              fi
+              echo "::warning::Playwright browser download attempt ${attempt} failed or timed out after 300s"
+              sleep 5
+            done
+            return 1
+          }
+
+          recover_apt() {
+            # Finish any transaction SIGKILL interrupted, then fix broken
+            # packages, before the retry. A blind apt retry on a dirty dpkg
+            # state is the failure mode that burned the first cold-cache run.
+            timeout 120s sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
+            timeout 120s sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y || true
+            sudo apt-get check; echo "apt-get check exited $?"
+          }
+
+          install_deps() {
+            if timeout --kill-after=15s 300s npx playwright install-deps chromium; then
+              return 0
+            fi
+            echo "::warning::Playwright OS deps attempt 1 failed or timed out after 300s"
+            recover_apt
+            if timeout --kill-after=15s 300s npx playwright install-deps chromium; then
+              return 0
+            fi
+            echo "::warning::Playwright OS deps attempt 2 failed or timed out after 300s"
+            return 1
+          }
+
+          if ! install_browsers; then
+            echo "::error::Playwright browser download failed; this is an install failure, not an E2E test failure"
+            exit 1
+          fi
+          if ! install_deps; then
+            echo "::error::Playwright OS dependencies failed; this is an install failure, not an E2E test failure"
+            exit 1
+          fi
       - name: E2E + accessibility (axe)
         run: npx playwright test --shard=${{ matrix.shard }}/2
       - name: Upload responsive screenshots and Playwright report
