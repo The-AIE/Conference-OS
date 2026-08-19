@@ -6,10 +6,14 @@
 
 import { describe, expect, it } from "vitest";
 
+import installDatabaseMap from "../../config/install-database-map.json";
+import protectedDatabaseHostsConfig from "../../config/protected-database-hosts.json";
 import {
   DEFAULT_PROTECTED_DATABASE_HOSTS,
+  PRODUCTION_DATABASE_HOST_MARKER,
   matchesProtectedDatabaseHost,
   resolveProtectedDatabaseHosts,
+  unionProtectedDatabaseHosts,
 } from "@/lib/protected-database-hosts";
 import { validateNonProductionDatabaseIsolation } from "@/lib/database-url";
 
@@ -48,6 +52,46 @@ describe("resolveProtectedDatabaseHosts", () => {
     expect(
       resolveProtectedDatabaseHosts({ PROTECTED_DATABASE_HOSTS: " , , " }),
     ).toEqual([...DEFAULT_PROTECTED_DATABASE_HOSTS]);
+  });
+
+  it("keeps the canonical production marker first (#1396)", () => {
+    expect(PRODUCTION_DATABASE_HOST_MARKER).toBe("ep-noisy-wildflower-amb4t05z");
+    expect(DEFAULT_PROTECTED_DATABASE_HOSTS[0]).toBe(
+      PRODUCTION_DATABASE_HOST_MARKER,
+    );
+  });
+
+  it("never drops a statically listed protected host (#1396)", () => {
+    const resolved = new Set(
+      DEFAULT_PROTECTED_DATABASE_HOSTS.map((host) => host.toLowerCase()),
+    );
+    for (const host of protectedDatabaseHostsConfig.hosts) {
+      expect(resolved.has(String(host).toLowerCase())).toBe(true);
+    }
+  });
+});
+
+describe("unionProtectedDatabaseHosts", () => {
+  it("appends a map marker that the static list does not already carry", () => {
+    expect(
+      unionProtectedDatabaseHosts(["ep-static"], {
+        installs: {
+          "new-install": {
+            neon: { production: { hostMarker: "ep-from-map" } },
+          },
+        },
+      }),
+    ).toEqual(["ep-static", "ep-from-map"]);
+  });
+
+  it("does not drop a static marker absent from the map", () => {
+    expect(
+      unionProtectedDatabaseHosts(["ep-legacy-static"], {
+        installs: {
+          only: { neon: { production: { hostMarker: "ep-other" } } },
+        },
+      }),
+    ).toEqual(["ep-legacy-static", "ep-other"]);
   });
 });
 
@@ -91,5 +135,75 @@ describe("database isolation honours an explicit marker", () => {
         productionHostMarker: "ep-second-install",
       }),
     ).toBeNull();
+  });
+});
+
+describe("install-map production host parity (#1396)", () => {
+  it("protects every install-map neon.production hostMarker", () => {
+    const resolved = new Set(
+      resolveProtectedDatabaseHosts({}).map((host) => host.toLowerCase()),
+    );
+    const missing: string[] = [];
+
+    for (const [installKey, install] of Object.entries(
+      installDatabaseMap.installs,
+    )) {
+      const production = install?.neon?.production;
+      if (!production) continue;
+      const marker =
+        typeof production.hostMarker === "string"
+          ? production.hostMarker.trim()
+          : "";
+      if (!marker) {
+        missing.push(`${installKey} (missing neon.production.hostMarker)`);
+        continue;
+      }
+      if (!resolved.has(marker.toLowerCase())) {
+        missing.push(`${installKey} (${marker})`);
+      }
+    }
+
+    expect(
+      missing,
+      `install production hosts absent from the effective protected set: ${missing.join(", ")}`,
+    ).toEqual([]);
+  });
+});
+
+describe("protected-host resolver lockstep (#1396)", () => {
+  it("TypeScript and Node resolvers produce the identical default set", async () => {
+    const nodeResolver = await import(
+      "../../scripts/protected-database-hosts.mjs"
+    );
+
+    expect([...nodeResolver.DEFAULT_PROTECTED_DATABASE_HOSTS]).toEqual([
+      ...DEFAULT_PROTECTED_DATABASE_HOSTS,
+    ]);
+    expect(nodeResolver.resolveProtectedDatabaseHosts({})).toEqual(
+      resolveProtectedDatabaseHosts({}),
+    );
+    expect(nodeResolver.PRODUCTION_DATABASE_HOST_MARKER).toBe(
+      PRODUCTION_DATABASE_HOST_MARKER,
+    );
+    expect(
+      nodeResolver.resolveProtectedDatabaseHosts({
+        PROTECTED_DATABASE_HOSTS: " ep-one , ep-two ",
+      }),
+    ).toEqual(
+      resolveProtectedDatabaseHosts({
+        PROTECTED_DATABASE_HOSTS: " ep-one , ep-two ",
+      }),
+    );
+
+    const fixtureStatic = ["ep-alpha", "ep-beta"];
+    const fixtureMap = {
+      installs: {
+        one: { neon: { production: { hostMarker: "ep-beta" } } },
+        two: { neon: { production: { hostMarker: "ep-gamma" } } },
+      },
+    };
+    expect(
+      nodeResolver.unionProtectedDatabaseHosts(fixtureStatic, fixtureMap),
+    ).toEqual(unionProtectedDatabaseHosts(fixtureStatic, fixtureMap));
   });
 });

@@ -8,20 +8,83 @@
  * Canonical resolver for protected database hosts (application/TypeScript side).
  *
  * A "protected" host is one that a NON-production environment must never point
- * at. The default list lives in config/protected-database-hosts.json — the
- * single place the literal is written — and each install may override it with
- * the PROTECTED_DATABASE_HOSTS env var (comma-separated).
+ * at. The effective default is the UNION of:
+ *   - config/protected-database-hosts.json (static baseline; never shrinks)
+ *   - every install's neon.production.hostMarker in
+ *     config/install-database-map.json
  *
- * Mirrors scripts/protected-database-hosts.mjs, which reads the same JSON for
- * the Node build/seed scripts. Keep the two behaviourally identical.
+ * Union only — a marker present in either source stays protected. Mirrors
+ * scripts/protected-database-hosts.mjs; both read the same JSON and must
+ * produce the identical default set.
+ *
+ * Each install may fully replace the resolved list with the
+ * PROTECTED_DATABASE_HOSTS env var (comma-separated). The guard is offline:
+ * it never resolves Neon project ids over the network.
  */
 
+import installDatabaseMap from "../../config/install-database-map.json";
 import protectedDatabaseHostsConfig from "../../config/protected-database-hosts.json";
 
-/** Default protected hosts, as checked into the repo. */
+type InstallProduction = {
+  hostMarker?: string;
+};
+
+type InstallEntry = {
+  neon?: {
+    production?: InstallProduction;
+  };
+};
+
+type InstallDatabaseMap = {
+  installs?: Record<string, InstallEntry>;
+};
+
+/**
+ * Union static protected hosts with every install-map production hostMarker.
+ * Static hosts come first so PRODUCTION_DATABASE_HOST_MARKER stays the first
+ * checked-in marker. Map markers are appended; case-insensitive duplicates
+ * are skipped. Never drops a static host.
+ */
+export function unionProtectedDatabaseHosts(
+  staticHosts: readonly string[],
+  map: InstallDatabaseMap,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (raw: unknown) => {
+    if (raw == null) return;
+    const marker = String(raw).trim();
+    if (!marker) return;
+    const key = marker.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(marker);
+  };
+  for (const host of staticHosts ?? []) add(host);
+  const installs = map?.installs;
+  if (installs && typeof installs === "object") {
+    for (const install of Object.values(installs)) {
+      add(install?.neon?.production?.hostMarker);
+    }
+  }
+  return out;
+}
+
+/** Default protected hosts: static baseline ∪ install-map production markers. */
 export const DEFAULT_PROTECTED_DATABASE_HOSTS: readonly string[] = Object.freeze(
-  [...protectedDatabaseHostsConfig.hosts],
+  unionProtectedDatabaseHosts(
+    protectedDatabaseHostsConfig.hosts,
+    installDatabaseMap,
+  ),
 );
+
+/**
+ * Primary protected host. Taken from the static config's first entry — not
+ * from the union — so appending a map marker cannot reorder the back-compat
+ * single-marker value.
+ */
+export const PRODUCTION_DATABASE_HOST_MARKER: string =
+  protectedDatabaseHostsConfig.hosts[0];
 
 /**
  * Resolve the protected host list for this environment.

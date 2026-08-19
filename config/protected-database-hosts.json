@@ -1,4 +1,4 @@
 {
-  "_comment": "Canonical list of database host markers that non-production environments must never point at. Each install overrides this with the PROTECTED_DATABASE_HOSTS env var (comma-separated). Keep docs/DEPLOYMENT.md in sync.",
+  "_comment": "Static baseline of database host markers that non-production environments must never point at. The effective default is the UNION of this list and every install neon.production.hostMarker in install-database-map.json — union only, never a shrink. Each install may fully replace the resolved list with the PROTECTED_DATABASE_HOSTS env var (comma-separated). Keep docs/DEPLOYMENT.md in sync.",
   "hosts": ["ep-noisy-wildflower-amb4t05z", "ep-misty-poetry-awxezivj"]
 }
