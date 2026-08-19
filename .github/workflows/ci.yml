@@ -214,30 +214,65 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ steps.playwright-version.outputs.version }}
-      # Per-attempt `timeout` bounds a hang to 4 minutes and retries once; the
-      # step-level cap is the backstop. A stuck download now costs at most ~8
-      # minutes and fails as this step, not as a mystery job cancellation.
+      # Browser download is kill-safe (SIGKILL leaves an incomplete cache
+      # entry). OS deps go through apt/dpkg, which is not: a SIGKILL mid-apt
+      # leaves dpkg half-configured, and a blind retry then fails immediately
+      # with apt exit 100. So the cold path is two phases — download, then
+      # deps — and install-deps recovers dpkg/apt before retrying. Per-attempt
+      # `timeout` is 5 minutes with one retry; the step-level cap is the
+      # backstop so a hang fails here, not as a mystery job cancellation.
       # OS deps are apt-installed and never cached, so they run either way.
       - name: Install Playwright browsers
-        timeout-minutes: 10
+        timeout-minutes: 12
         run: |
           set -uo pipefail
+          # --kill-after escalates to SIGKILL: plain `timeout` sends SIGTERM
+          # and then waits indefinitely if the installer or a child blocks it —
+          # which is exactly the wedged-process case this bound exists for.
+
+          install_browsers() {
+            for attempt in 1 2; do
+              if timeout --kill-after=15s 300s npx playwright install chromium; then
+                return 0
+              fi
+              echo "::warning::Playwright browser download attempt ${attempt} failed or timed out after 300s"
+              sleep 5
+            done
+            return 1
+          }
+
+          recover_apt() {
+            # Finish any transaction SIGKILL interrupted, then fix broken
+            # packages, before the retry. A blind apt retry on a dirty dpkg
+            # state is the failure mode that burned the first cold-cache run.
+            sudo dpkg --configure -a || true
+            sudo apt-get -f install -y || true
+          }
+
+          install_deps() {
+            if timeout --kill-after=15s 300s npx playwright install-deps chromium; then
+              return 0
+            fi
+            echo "::warning::Playwright OS deps attempt 1 failed or timed out after 300s"
+            recover_apt
+            sleep 5
+            if timeout --kill-after=15s 300s npx playwright install-deps chromium; then
+              return 0
+            fi
+            echo "::warning::Playwright OS deps attempt 2 failed or timed out after 300s"
+            return 1
+          }
+
           if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
-            install_cmd=(npx playwright install-deps chromium)
             echo "Playwright browsers restored from cache; installing OS deps only."
-          else
-            install_cmd=(npx playwright install --with-deps chromium)
-          fi
-          for attempt in 1 2; do
-            # --kill-after escalates to SIGKILL: plain `timeout` sends SIGTERM
-            # and then waits indefinitely if the installer or a child blocks it —
-            # which is exactly the wedged-process case this bound exists for.
-            if timeout --kill-after=15s 240s "${install_cmd[@]}"; then
+            if install_deps; then
               exit 0
             fi
-            echo "::warning::Playwright install attempt ${attempt} failed or timed out after 240s"
-            sleep 5
-          done
+          else
+            if install_browsers && install_deps; then
+              exit 0
+            fi
+          fi
           echo "::error::Playwright browser install failed twice; this is an install failure, not an E2E test failure"
           exit 1
       - name: E2E + accessibility (axe)
