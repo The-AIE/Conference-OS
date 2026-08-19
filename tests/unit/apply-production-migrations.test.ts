@@ -7,21 +7,32 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
 import {
   INSTALL_CHOICE_MISMATCH_MESSAGE,
   INSTALL_NOT_CHOICE_MESSAGE,
+  INSTALL_ENV_VAR,
+  MISSING_SHADOW_DATABASE_URL_MESSAGE,
   PINNED_PREFIX_DIVERGED_MESSAGE,
   PINNED_SQL_MISMATCH_MESSAGE,
   REHEARSAL_DATABASE_URL_REFUSED_MESSAGE,
   REHEARSAL_NOT_DISTINCT_MESSAGE,
+  SHADOW_DATABASE_ENV_VAR,
+  UNKNOWN_CLI_ARGUMENT_MESSAGE,
+  WORKFLOW_INSTALL_REQUIRED_MESSAGE,
   applyProductionMigrations,
+  assertInstallInWorkflowContext,
   assertPinnedMigrationsAreTrustedPrefix,
   assertProductionDatabaseUrl,
+  assertShadowDatabaseConfigured,
   assertWorkflowInstallChoicesMatchMap,
   assertCommittedWorkflowInstallChoices,
   assertInstallHasControlledApplyPath,
+  dispatchTrustedCli,
   loadCanonicalProductionNeonTarget,
   loadInstallProductionNeonTarget,
+  migrateDiffArgs,
+  resolveInstallName,
   resolveProductionDatabaseUrl,
   stagePinnedMigrationSql,
 } from "../../scripts/apply-production-migrations.mjs";
@@ -730,5 +741,220 @@ describe("rehearsal apply host exception (#1375)", () => {
       string,
     ];
     expect(firstCall[1]).toEqual(["migrate", "deploy"]);
+  });
+});
+
+describe("dispatchTrustedCli refuse-unknown and required install (#1375)", () => {
+  it("returns null only when argv has zero script arguments so main() can apply", () => {
+    expect(
+      dispatchTrustedCli(["node", "scripts/apply-production-migrations.mjs"])
+    ).toBeNull();
+  });
+
+  it("throws naming an unrecognized argument instead of falling through to apply", () => {
+    expect(() =>
+      dispatchTrustedCli([
+        "node",
+        "scripts/apply-production-migrations.mjs",
+        "--apply-now",
+      ])
+    ).toThrow(UNKNOWN_CLI_ARGUMENT_MESSAGE);
+    expect(() =>
+      dispatchTrustedCli([
+        "node",
+        "scripts/apply-production-migrations.mjs",
+        "--apply-now",
+      ])
+    ).toThrow(/"--apply-now"/);
+    expect(() =>
+      dispatchTrustedCli([
+        "node",
+        "scripts/apply-production-migrations.mjs",
+        "main",
+      ])
+    ).toThrow(/"main"/);
+  });
+
+  it("throws naming an extra token after a known command", () => {
+    expect(() =>
+      dispatchTrustedCli([
+        "node",
+        "scripts/apply-production-migrations.mjs",
+        "--assert-install-choices",
+        "--also-apply",
+      ])
+    ).toThrow(/"--also-apply"/);
+  });
+
+  it("throws when install is missing or blank in workflow context", () => {
+    const previousActions = process.env.GITHUB_ACTIONS;
+    const previousInstall = process.env[INSTALL_ENV_VAR];
+    process.env.GITHUB_ACTIONS = "true";
+    delete process.env[INSTALL_ENV_VAR];
+    try {
+      expect(() => assertInstallInWorkflowContext()).toThrow(
+        WORKFLOW_INSTALL_REQUIRED_MESSAGE
+      );
+      expect(() =>
+        dispatchTrustedCli([
+          "node",
+          "scripts/apply-production-migrations.mjs",
+          "--resolve-install",
+        ])
+      ).toThrow(WORKFLOW_INSTALL_REQUIRED_MESSAGE);
+
+      process.env[INSTALL_ENV_VAR] = "   ";
+      expect(() => assertInstallInWorkflowContext()).toThrow(
+        WORKFLOW_INSTALL_REQUIRED_MESSAGE
+      );
+      expect(() =>
+        dispatchTrustedCli([
+          "node",
+          "scripts/apply-production-migrations.mjs",
+          "--resolve-install",
+        ])
+      ).toThrow(WORKFLOW_INSTALL_REQUIRED_MESSAGE);
+    } finally {
+      if (previousActions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previousActions;
+      if (previousInstall === undefined) delete process.env[INSTALL_ENV_VAR];
+      else process.env[INSTALL_ENV_VAR] = previousInstall;
+    }
+  });
+
+  it("still defaults a missing install to canonical outside workflow context", () => {
+    const previousActions = process.env.GITHUB_ACTIONS;
+    const previousInstall = process.env[INSTALL_ENV_VAR];
+    delete process.env.GITHUB_ACTIONS;
+    delete process.env[INSTALL_ENV_VAR];
+    try {
+      expect(resolveInstallName({})).toBe("conference-os-vercel");
+      expect(() => assertInstallInWorkflowContext({})).not.toThrow();
+    } finally {
+      if (previousActions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previousActions;
+      if (previousInstall === undefined) delete process.env[INSTALL_ENV_VAR];
+      else process.env[INSTALL_ENV_VAR] = previousInstall;
+    }
+  });
+});
+
+describe("strict-prefix --to-migrations pre-apply check (#1375)", () => {
+  it("constructs prisma migrate diff --to-migrations args without invoking prisma", () => {
+    expect(migrateDiffArgs("migrations")).toEqual([
+      "migrate",
+      "diff",
+      "--from-config-datasource",
+      "--to-migrations",
+      "prisma/migrations",
+      "--script",
+    ]);
+    expect(migrateDiffArgs("schema")).toEqual([
+      "migrate",
+      "diff",
+      "--from-config-datasource",
+      "--to-schema",
+      "prisma/schema.prisma",
+      "--script",
+    ]);
+  });
+
+  it("refuses the --to-migrations pre-apply check when SHADOW_DATABASE_URL is absent (does not invoke prisma migrate diff)", async () => {
+    const runCommand = vi.fn();
+    const readDiff = vi.fn();
+    await expect(
+      applyProductionMigrations({
+        databaseUrl: PROD_URL,
+        runCommand,
+        readDiff,
+        driftTarget: "migrations",
+        env: {},
+      })
+    ).rejects.toThrow(MISSING_SHADOW_DATABASE_URL_MESSAGE);
+    expect(() => assertShadowDatabaseConfigured({})).toThrow(
+      SHADOW_DATABASE_ENV_VAR
+    );
+    expect(runCommand).not.toHaveBeenCalled();
+    expect(readDiff).not.toHaveBeenCalled();
+  });
+
+  it("uses injected runner --to-migrations args when SHADOW_DATABASE_URL is set (does not run a real prisma migrate diff)", async () => {
+    const runCommand = vi.fn(
+      async (_command: string, _args: string[], _databaseUrl: string) => ({
+        stdout: "",
+        stderr: "",
+        code: 0,
+      })
+    );
+
+    await applyProductionMigrations({
+      databaseUrl: PROD_URL,
+      runCommand,
+      driftTarget: "migrations",
+      env: { [SHADOW_DATABASE_ENV_VAR]: "postgresql://shadow.example/db" },
+    });
+
+    expect(runCommand).toHaveBeenCalledTimes(3);
+    expect(runCommand.mock.calls.map((call) => call[1])).toEqual([
+      migrateDiffArgs("migrations"),
+      ["migrate", "deploy"],
+      migrateDiffArgs("migrations"),
+    ]);
+  });
+
+  it("prisma migrate diff help lists --to-migrations (real CLI help, no database)", () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        join(process.cwd(), "node_modules", "prisma", "build", "index.js"),
+        "migrate",
+        "diff",
+        "-h",
+      ],
+      {
+        encoding: "utf8",
+        timeout: 30_000,
+      }
+    );
+    const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+    expect(result.status).toBe(0);
+    expect(output).toMatch(/--to-migrations/);
+  });
+
+  it("prisma.config.ts maps SHADOW_DATABASE_URL onto datasource.shadowDatabaseUrl", () => {
+    const source = readFileSync(
+      join(process.cwd(), "prisma.config.ts"),
+      "utf8"
+    );
+    expect(source).toContain("shadowDatabaseUrl");
+    expect(source).toContain("SHADOW_DATABASE_URL");
+  });
+});
+
+describe("production-migrate workflow pins the dispatched SHA (#1375)", () => {
+  const workflow = readFileSync(
+    join(process.cwd(), ".github", "workflows", "production-migrate.yml"),
+    "utf8"
+  );
+
+  it("requires github.ref_type == branch and github.ref == refs/heads/main before any other step", () => {
+    expect(workflow).toMatch(/github\.ref_type/);
+    expect(workflow).toMatch(/refs\/heads\/main/);
+    const requireIndex = workflow.indexOf(
+      "Require dispatch from refs/heads/main"
+    );
+    const checkoutIndex = workflow.indexOf("Check out the dispatched SHA");
+    expect(requireIndex).toBeGreaterThan(0);
+    expect(checkoutIndex).toBeGreaterThan(requireIndex);
+  });
+
+  it("checks out github.sha and asserts HEAD equals that SHA", () => {
+    expect(workflow).toMatch(/ref:\s*\$\{\{\s*github\.sha\s*\}\}/);
+    expect(workflow).toContain('git rev-parse HEAD');
+    expect(workflow).toContain("${{ github.sha }}");
+    expect(workflow).toContain("Assert checkout is the dispatched SHA");
+    expect(workflow).not.toMatch(
+      /Check out trusted default branch[\s\S]*ref:\s*\$\{\{\s*github\.event\.repository\.default_branch/
+    );
   });
 });

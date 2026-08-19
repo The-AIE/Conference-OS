@@ -18,12 +18,14 @@
  * production-migrate.yml workflow, pinned to `release`. The production Vercel
  * build keeps the read-only drift CHECK but must never apply.
  *
- * Other projects' own Production environments (e.g. `conference-os-demo`) also
- * set VERCEL_ENV=production, but they are not that shared production database.
- * They still apply at build time when additive drift is pending — the demo
- * refresh path depends on it (#1365). Identity is the DATABASE_URL hostname
- * fingerprint, not VERCEL_ENV alone. Ambiguous/missing identity fail-closes
- * to skip (never apply against a database we cannot identify).
+ * Other projects' own Production environments also set VERCEL_ENV=production.
+ * Unprotected demo databases still apply at build time when additive drift is
+ * pending — the demo refresh path depends on it (#1365). Protected install
+ * production hosts (canonical AND ATA, from the trusted protected-host map)
+ * never apply at build time, including when VERCEL_ENV=production. Identity
+ * is the DATABASE_URL hostname fingerprint, not VERCEL_ENV alone.
+ * Ambiguous/missing identity fail-closes to skip (never apply against a
+ * database we cannot identify).
  *
  * Preview/dev still take the lock only when the additive schema diff shows
  * pending drift — schema PRs prove their migration applies; presentational
@@ -120,9 +122,9 @@ export function refuseProtectedProductionHostMessage({
   return (
     `[schema] ${vercelEnvironment}: DATABASE_URL host ${resolvedHost} ` +
     `matches protected install production marker ${resolvedMarker}; ` +
-    "refusing build-time migrate deploy (#1097). Preview and other " +
-    "non-production builds must never apply schema to any install's " +
-    "production database. Fail-closed."
+    "refusing build-time migrate deploy (#1097 / #1375). Protected " +
+    "install production databases never receive a Vercel-build apply, " +
+    "including VERCEL_ENV=production. Fail-closed."
   );
 }
 
@@ -196,32 +198,13 @@ export function evaluateMigrateDeploy({
     };
   }
 
-  if (vercelEnvironment === "production") {
-    // Fail-closed: never apply when we cannot prove the target is *not*
-    // the shared production database (#1365).
-    if (!host) {
-      const warning = unidentifiedProductionDatabaseWarning();
-      warn(warning);
-      return {
-        run: false,
-        reason: "skip-unidentified-production-database",
-        warning,
-      };
-    }
-
-    // Other projects' Production env (demo, future installs): apply on drift.
-    if (drift > 0) {
-      return { run: true, reason: "run" };
-    }
-    return { run: false, reason: "skip-no-drift" };
-  }
-
-  // Preview/dev/branch: never apply against any install production host
-  // listed in config/protected-database-hosts.json or the
-  // PROTECTED_DATABASE_HOSTS override (#1097). Canonical shared production
-  // already returned above; this covers ATA and future installs. Isolation
-  // (database-env-guard) can be downgraded by ALLOW_PRODUCTION_DATABASE_URL=1,
-  // so this policy is the last apply-time line of defense.
+  // Protected install hosts (canonical already returned; this covers ATA
+  // and future installs) never apply at build time — including when
+  // VERCEL_ENV=production. This check MUST run before the non-canonical
+  // production exception below, or an ATA Production deploy would take a
+  // build-time apply (#1375). Isolation (database-env-guard) can be
+  // downgraded by ALLOW_PRODUCTION_DATABASE_URL=1, so this policy is the
+  // last apply-time line of defense.
   const matchedMarker = matchingProtectedHostMarker(
     host,
     resolveProtectedDatabaseHosts(env),
@@ -240,6 +223,26 @@ export function evaluateMigrateDeploy({
       host,
       protectedMarker: matchedMarker,
     };
+  }
+
+  if (vercelEnvironment === "production") {
+    // Fail-closed: never apply when we cannot prove the target is *not*
+    // the shared production database (#1365).
+    if (!host) {
+      const warning = unidentifiedProductionDatabaseWarning();
+      warn(warning);
+      return {
+        run: false,
+        reason: "skip-unidentified-production-database",
+        warning,
+      };
+    }
+
+    // Unprotected Production env (demo): apply on drift.
+    if (drift > 0) {
+      return { run: true, reason: "run" };
+    }
+    return { run: false, reason: "skip-no-drift" };
   }
 
   if (drift > 0) {
@@ -315,8 +318,22 @@ export function skipMigrateDeployMessage(vercelEnvironment, options = {}) {
       return unidentifiedProductionDatabaseWarning();
     }
 
-    // Non-canonical production (demo, future installs): no-drift skip only.
+    // Non-canonical production: unprotected demo may still apply at
+    // build time. Protected install hosts already returned above when
+    // the caller passed the refuse reason; if they did not, still do
+    // not claim build-time apply remains enabled.
     if (!isCanonicalProductionDatabaseHost(host)) {
+      const marker = matchingProtectedHostMarker(
+        host,
+        resolveProtectedDatabaseHosts(options.env ?? process.env),
+      );
+      if (marker) {
+        return refuseProtectedProductionHostMessage({
+          vercelEnvironment,
+          host,
+          marker,
+        });
+      }
       return (
         `[schema] production (${host}): database already matches ` +
         "prisma/schema.prisma; skipping migrate deploy (#678 / #1365). " +

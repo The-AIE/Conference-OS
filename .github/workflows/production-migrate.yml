@@ -7,9 +7,15 @@ name: production-migrate
 # the apply path.
 #
 # Trust split — endorsed on #1380; do not invert it:
-#   1. Checkout the default branch into the workspace. The apply script,
-#      the install map, and target resolution ALL come from that trusted
-#      tree. The pinned ref is never imported and never executed.
+#   1. Checkout the dispatched SHA (`github.sha`) into the workspace.
+#      Dispatch is required from `refs/heads/main` (fully qualified), so
+#      that SHA is default-branch code — but it is the approved commit,
+#      not the moving tip of `main`. After an environment-approval wait
+#      or a rerun, `main` can advance; checking out the branch name would
+#      execute different code under the original approval. The apply
+#      script, the install map, and target resolution ALL come from that
+#      pinned trusted tree. The install pin is never imported and never
+#      executed.
 #   2. Checkout the install's pin branch into `pinned-payload/` and copy
 #      only `*/migration.sql` into the workspace. `migration_lock.toml`
 #      stays the trusted copy.
@@ -98,33 +104,47 @@ jobs:
       contents: read
     # Do NOT put NEON_API_KEY in job-level env. Only the apply step receives it.
     steps:
-      - name: Require dispatch from the default branch
+      - name: Require dispatch from refs/heads/main
         run: |
           set -euo pipefail
-          DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
-          REF_NAME="${{ github.ref_name }}"
-          if [ "${REF_NAME}" != "${DEFAULT_BRANCH}" ]; then
-            echo "::error::production-migrate must be dispatched from ${DEFAULT_BRANCH} (running YAML ref is ${REF_NAME}). The pinned migration payload is selected by install, not by the workflow ref."
+          REF_TYPE="${{ github.ref_type }}"
+          REF="${{ github.ref }}"
+          if [ "${REF_TYPE}" != "branch" ]; then
+            echo "::error::production-migrate must be dispatched from a branch (github.ref_type=${REF_TYPE})."
+            exit 1
+          fi
+          if [ "${REF}" != "refs/heads/main" ]; then
+            echo "::error::production-migrate must be dispatched from refs/heads/main (running YAML ref is ${REF}). The pinned migration payload is selected by install, not by the workflow ref."
             exit 1
           fi
 
-      - name: Check out trusted default branch
+      - name: Check out the dispatched SHA
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Assert checkout is the dispatched SHA
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git rev-parse HEAD)"
+          EXPECTED_SHA="${{ github.sha }}"
+          if [ "${HEAD_SHA}" != "${EXPECTED_SHA}" ]; then
+            echo "::error::Checked-out HEAD ${HEAD_SHA} does not match dispatched github.sha ${EXPECTED_SHA}."
+            exit 1
+          fi
 
       - name: Record trusted SHA
         run: |
           set -euo pipefail
           TRUSTED_SHA="$(git rev-parse HEAD)"
-          echo "Trusted control plane: ${{ github.event.repository.default_branch }}@${TRUSTED_SHA}"
+          echo "Trusted control plane: main@${TRUSTED_SHA}"
           echo "TRUSTED_SHA=${TRUSTED_SHA}" >> "$GITHUB_ENV"
           {
             echo "### Trusted control plane"
             echo ""
-            echo "\`${{ github.event.repository.default_branch }}@${TRUSTED_SHA}\`"
+            echo "\`main@${TRUSTED_SHA}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-node@v7
@@ -258,6 +278,11 @@ jobs:
           PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
           PRODUCTION_MIGRATE_REHEARSAL_TARGET: ${{ inputs.rehearsal_target }}
           PRODUCTION_MIGRATE_DRIFT_TARGET: ${{ steps.prefix.outputs.drift_target }}
+          # Dedicated shadow database for `prisma migrate diff --to-migrations`.
+          # Required when the pin is a strict prefix of trusted; absent, the
+          # apply script refuses rather than letting Prisma create a shadow
+          # database with production-branch credentials.
+          SHADOW_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATE_SHADOW_DATABASE_URL }}
         run: |
           set -euo pipefail
           echo "Running trusted scripts/apply-production-migrations.mjs (#1375)..."

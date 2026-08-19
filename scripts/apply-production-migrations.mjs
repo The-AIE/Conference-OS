@@ -121,6 +121,13 @@ export const INSTALL_CHOICE_MISMATCH_MESSAGE =
   "production-migrate install choice list does not match config/install-database-map.json keys";
 export const INSTALL_NOT_CHOICE_MESSAGE =
   "production-migrate workflow install input must be type: choice";
+export const UNKNOWN_CLI_ARGUMENT_MESSAGE =
+  "Unknown apply-production-migrations argument";
+export const WORKFLOW_INSTALL_REQUIRED_MESSAGE =
+  "Missing or blank PRODUCTION_MIGRATE_INSTALL in workflow context; refusing to default to conference-os-vercel";
+export const SHADOW_DATABASE_ENV_VAR = "SHADOW_DATABASE_URL";
+export const MISSING_SHADOW_DATABASE_URL_MESSAGE =
+  "Refusing the --to-migrations pre-apply check: SHADOW_DATABASE_URL is missing. Prisma would create and drop a shadow database using the production branch credentials. Set SHADOW_DATABASE_URL to a dedicated shadow database URL.";
 
 async function fetchWithTimeout(fetchImpl, input, init = {}) {
   const controller = new AbortController();
@@ -194,6 +201,49 @@ export function resolveInstallName(env = process.env) {
   return raw != null && String(raw).trim()
     ? String(raw).trim()
     : DEFAULT_INSTALL;
+}
+
+/**
+ * True when this process is a GitHub Actions job. Used to refuse the
+ * historical canonical-install default: a missing workflow `install`
+ * input must not silently target conference-os-vercel.
+ *
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
+ * @returns {boolean}
+ */
+export function isWorkflowContext(env = process.env) {
+  return String(env.GITHUB_ACTIONS ?? "").trim().toLowerCase() === "true";
+}
+
+/**
+ * Workflow jobs must name the install. A missing/blank value used to
+ * fall through to DEFAULT_INSTALL and apply the canonical database.
+ *
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
+ */
+export function assertInstallInWorkflowContext(env = process.env) {
+  if (!isWorkflowContext(env)) return;
+  const raw = env[INSTALL_ENV_VAR];
+  if (raw == null || !String(raw).trim()) {
+    throw new Error(WORKFLOW_INSTALL_REQUIRED_MESSAGE);
+  }
+}
+
+/**
+ * `prisma migrate diff --to-migrations` applies committed SQL to a
+ * shadow database. Without an explicit shadow URL Prisma/Neon creates
+ * that shadow using the production-branch credentials. Refuse rather
+ * than run untested DDL inside the production branch.
+ *
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
+ * @returns {string}
+ */
+export function assertShadowDatabaseConfigured(env = process.env) {
+  const raw = env[SHADOW_DATABASE_ENV_VAR];
+  if (raw == null || !String(raw).trim()) {
+    throw new Error(MISSING_SHADOW_DATABASE_URL_MESSAGE);
+  }
+  return String(raw).trim();
 }
 
 /**
@@ -889,6 +939,7 @@ async function readSchemaDiff(
  *   install?: string,
  *   allowNonProductionHost?: boolean,
  *   driftTarget?: "schema" | "migrations",
+ *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
  * }} input
  */
 export async function applyProductionMigrations(input) {
@@ -899,6 +950,11 @@ export async function applyProductionMigrations(input) {
     throw new Error(
       `Unknown drift target "${driftTarget}". Expected "schema" or "migrations".`
     );
+  }
+  // --to-migrations applies SQL onto a shadow database. Require the
+  // dedicated URL before any runner (injected or real) is invoked.
+  if (driftTarget === "migrations") {
+    assertShadowDatabaseConfigured(input.env ?? process.env);
   }
   const readDiff =
     input.readDiff ??
@@ -997,6 +1053,7 @@ function writeGitHubOutput(pairs) {
 }
 
 export async function main() {
+  assertInstallInWorkflowContext();
   const install = resolveInstallName();
   // Fail before touching Neon if the install is unknown or has no
   // controlled apply path, so the error names the real problem.
@@ -1033,11 +1090,24 @@ export async function main() {
  */
 export function dispatchTrustedCli(argv) {
   const args = argv.slice(2);
+  // Only zero arguments may fall through to main() / apply. Any token
+  // we do not recognize must throw with the offending token named —
+  // returning null used to mean "call main()", so `--oops` applied.
+  if (args.length === 0) {
+    return null;
+  }
+
   const command = args[0];
+  const rest = args.slice(1);
 
   if (command === "--assert-prefix") {
-    const pinnedDir = args[1];
-    const trustedDir = args[2];
+    if (rest.length > 2) {
+      throw new Error(
+        `${UNKNOWN_CLI_ARGUMENT_MESSAGE}: ${JSON.stringify(rest[2])}`
+      );
+    }
+    const pinnedDir = rest[0];
+    const trustedDir = rest[1];
     if (!pinnedDir || !trustedDir) {
       throw new Error(
         "usage: apply-production-migrations.mjs --assert-prefix <pinnedDir> <trustedDir>"
@@ -1057,9 +1127,14 @@ export function dispatchTrustedCli(argv) {
   }
 
   if (command === "--stage-pinned-sql") {
-    const pinnedDir = args[1];
+    if (rest.length > 2) {
+      throw new Error(
+        `${UNKNOWN_CLI_ARGUMENT_MESSAGE}: ${JSON.stringify(rest[2])}`
+      );
+    }
+    const pinnedDir = rest[0];
     const workspaceDir =
-      args[2] ?? path.join(repositoryRoot, "prisma", "migrations");
+      rest[1] ?? path.join(repositoryRoot, "prisma", "migrations");
     if (!pinnedDir) {
       throw new Error(
         "usage: apply-production-migrations.mjs --stage-pinned-sql <pinnedDir> [workspaceDir]"
@@ -1072,6 +1147,12 @@ export function dispatchTrustedCli(argv) {
   }
 
   if (command === "--resolve-install") {
+    if (rest.length > 0) {
+      throw new Error(
+        `${UNKNOWN_CLI_ARGUMENT_MESSAGE}: ${JSON.stringify(rest[0])}`
+      );
+    }
+    assertInstallInWorkflowContext();
     const install = resolveInstallName();
     const target = assertInstallHasControlledApplyPath(
       loadInstallProductionNeonTarget(install)
@@ -1086,10 +1167,17 @@ export function dispatchTrustedCli(argv) {
   }
 
   if (command === "--assert-install-choices") {
+    if (rest.length > 0) {
+      throw new Error(
+        `${UNKNOWN_CLI_ARGUMENT_MESSAGE}: ${JSON.stringify(rest[0])}`
+      );
+    }
     return assertCommittedWorkflowInstallChoices();
   }
 
-  return null;
+  throw new Error(
+    `${UNKNOWN_CLI_ARGUMENT_MESSAGE}: ${JSON.stringify(command)}`
+  );
 }
 
 const isDirectRun =

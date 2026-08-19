@@ -425,6 +425,59 @@ describe("migrate deploy policy (#678 / #1290)", () => {
       expect(decision.reason).toBe("run");
     });
 
+    it("refuses ATA host under VERCEL_ENV=production with drift (protected check before non-canonical production apply)", () => {
+      const warn = vi.fn();
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: "production",
+        approvedDriftCount: 3,
+        databaseUrl: ATA_PROD_URL,
+        env: EMPTY_ENV,
+        warn,
+      });
+
+      expect(decision.run).toBe(false);
+      expect(decision.reason).toBe("refuse-protected-production-host");
+      expect(decision.protectedMarker).toBe(ATA_PROD_HOST);
+      expect(decision.warning).toContain(ATA_PROD_HOST);
+      expect(decision.warning).toMatch(/Fail-closed/i);
+      expect(warn).toHaveBeenCalledOnce();
+    });
+
+    it("still applies demo host under VERCEL_ENV=production with drift after the protected-host check", () => {
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: "production",
+        approvedDriftCount: 2,
+        databaseUrl: DEMO_PROD_URL,
+        env: EMPTY_ENV,
+      });
+
+      expect(decision.run).toBe(true);
+      expect(decision.reason).toBe("run");
+    });
+
+    it("still skips the canonical production host under VERCEL_ENV=production with drift", () => {
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: "production",
+        approvedDriftCount: 4,
+        databaseUrl: CANONICAL_PROD_URL,
+        env: EMPTY_ENV,
+      });
+
+      expect(decision.run).toBe(false);
+      expect(decision.reason).toBe("skip-canonical-production");
+    });
+
+    it("does not claim build-time apply remains enabled for the ATA production host", () => {
+      const msg = skipMigrateDeployMessage("production", {
+        databaseUrl: ATA_PROD_URL,
+        env: EMPTY_ENV,
+        reason: "refuse-protected-production-host",
+      });
+      expect(msg).toContain(ATA_PROD_HOST);
+      expect(msg).toMatch(/Fail-closed/i);
+      expect(msg).not.toMatch(/build-time apply remains enabled/i);
+    });
+
     it("honors PROTECTED_DATABASE_HOSTS as a full list replacement", () => {
       const overrideHost = "ep-brand-new-install";
       const overrideUrl =
