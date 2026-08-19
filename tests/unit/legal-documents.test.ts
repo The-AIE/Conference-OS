@@ -262,6 +262,35 @@ describe('legal go-live readiness (#1131)', () => {
     ).toEqual([]);
   });
 
+  it('flags a line-start [TOKEN]: with no destination as unresolved (#1419)', () => {
+    // Vacuity: [INVOICE PREFIX] is not in KNOWN_LEGAL_PLACEHOLDERS. Known
+    // tokens are caught by the first pass even when the colon lookahead is
+    // wrong; this token as a markdown link is clean, so a bare `[TOKEN]:`
+    // exercises LEGAL_BRACKET_PLACEHOLDER_RE only.
+    expect(findUnresolvedLegalPlaceholders('[INVOICE PREFIX](/x)')).toEqual([]);
+    expect(findUnresolvedLegalPlaceholders('[INVOICE PREFIX]:')).toEqual([
+      '[INVOICE PREFIX]',
+    ]);
+    expect(findUnresolvedLegalPlaceholders('[INVOICE PREFIX]:   ')).toEqual([
+      '[INVOICE PREFIX]',
+    ]);
+    expect(
+      findUnresolvedLegalPlaceholders('[INVOICE PREFIX]:\nSee the invoice.')
+    ).toEqual(['[INVOICE PREFIX]']);
+  });
+
+  it('still ignores a line-start [TOKEN]: that has a destination (#1419)', () => {
+    expect(
+      findUnresolvedLegalPlaceholders('[INVOICE PREFIX]: https://example.com')
+    ).toEqual([]);
+    expect(
+      findUnresolvedLegalPlaceholders('   [INVOICE PREFIX]: https://example.com')
+    ).toEqual([]);
+    expect(
+      findUnresolvedLegalPlaceholders('[INVOICE PREFIX]: <https://example.com>')
+    ).toEqual([]);
+  });
+
   it('flags known placeholders used as markdown link labels (#1401)', () => {
     expect(
       findUnresolvedLegalPlaceholders('[ORGANISATION NAME](/about)')
