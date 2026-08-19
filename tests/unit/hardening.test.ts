@@ -32,6 +32,7 @@ describe("hardening registry (#667)", () => {
         "database-url-canonical",
         "database-url-tls",
         "database-env-isolation",
+        "production-database-binding",
         "secrets-encryption-key",
         "clerk-production-keys",
         "security-headers",
@@ -84,6 +85,7 @@ describe("hardening registry (#667)", () => {
     const byId = Object.fromEntries(report.checks.map((c) => [c.id, c]));
     expect(byId["secrets-encryption-key"]?.status).toBe("skipped");
     expect(byId["clerk-production-keys"]?.status).toBe("skipped");
+    expect(byId["production-database-binding"]?.status).toBe("skipped");
     expect(byId["security-headers"]?.status).toBe("pass");
     expect(byId["database-url-tls"]?.status).toBe("pass");
   });
@@ -138,6 +140,7 @@ describe("hardening registry (#667)", () => {
       VERCEL_ENV: "production",
       DATABASE_URL:
         "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require",
+      EXPECTED_DATABASE_HOST: "ep-noisy-wildflower-amb4t05z",
       SECRETS_ENCRYPTION_KEY: validKeyB64(),
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_abc",
       CLERK_SECRET_KEY: "sk_test_abc",
@@ -375,6 +378,177 @@ describe("hardening registry (#667)", () => {
       );
       expect(isolation?.status).toBe("fail");
       expect(binding?.status).toBe("skipped");
+    });
+  });
+
+  describe("production-database-binding in-app registry (#1384)", () => {
+    const NONPROD_URL =
+      "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+    const NONPROD_HOST =
+      "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech";
+
+    async function inAppById(env: Record<string, string | undefined>) {
+      const report = await runHardeningPass({ env, now: FIXED_NOW });
+      return {
+        report,
+        binding: report.checks.find(
+          (c) => c.id === "production-database-binding",
+        ),
+      };
+    }
+
+    it("production + matching declared host passes", async () => {
+      const { binding, report } = await inAppById({
+        VERCEL_ENV: "production",
+        DATABASE_URL: NONPROD_URL,
+        EXPECTED_DATABASE_HOST: "ep-little-sound-avxpucoh",
+        SECRETS_ENCRYPTION_KEY: validKeyB64(),
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_ok",
+        CLERK_SECRET_KEY: "sk_live_ok",
+        NEXT_PUBLIC_APP_URL: "https://example.com",
+      });
+      expect(binding?.status).toBe("pass");
+      expect(binding?.message).toContain(NONPROD_HOST);
+      expect(binding?.message).toContain("ep-little-sound-avxpucoh");
+      expect(report.hasFailures).toBe(false);
+    });
+
+    it("production + mismatched declared host fails and names both hosts", async () => {
+      const { binding, report } = await inAppById({
+        VERCEL_ENV: "production",
+        DATABASE_URL: NONPROD_URL,
+        EXPECTED_DATABASE_HOST: "ep-noisy-wildflower-amb4t05z",
+        SECRETS_ENCRYPTION_KEY: validKeyB64(),
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_ok",
+        CLERK_SECRET_KEY: "sk_live_ok",
+        NEXT_PUBLIC_APP_URL: "https://example.com",
+      });
+      expect(binding?.status).toBe("fail");
+      expect(binding?.severity).toBe("fail");
+      expect(binding?.message).toContain(NONPROD_HOST);
+      expect(binding?.message).toContain("ep-noisy-wildflower-amb4t05z");
+      expect(binding?.remediation?.runbook).toMatch(/DEPLOYMENT\.md/);
+      expect(report.hasFailures).toBe(true);
+    });
+
+    it("production + no declaration fails closed and names the actual host", async () => {
+      const { binding } = await inAppById({
+        VERCEL_ENV: "PRODUCTION",
+        DATABASE_URL: NONPROD_URL,
+        SECRETS_ENCRYPTION_KEY: validKeyB64(),
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_ok",
+        CLERK_SECRET_KEY: "sk_live_ok",
+        NEXT_PUBLIC_APP_URL: "https://example.com",
+      });
+      expect(binding?.status).toBe("fail");
+      expect(binding?.message).toMatch(/must declare EXPECTED_DATABASE_HOST/i);
+      expect(binding?.message).toContain(NONPROD_HOST);
+    });
+
+    it("non-production + no declaration is skipped", async () => {
+      const { binding, report } = await inAppById({
+        VERCEL_ENV: "preview",
+        DATABASE_URL: NONPROD_URL,
+      });
+      expect(binding?.status).toBe("skipped");
+      expect(report.hasFailures).toBe(false);
+    });
+  });
+
+  describe("hardening registry parity (#1384)", () => {
+    /**
+     * Checks that exist only in the in-app registry on purpose. The build
+     * pass is the fail-closed deploy subset; these are doctor/dashboard
+     * checks that are not (and need not be) Vercel-build throw gates.
+     * Adding an id here is the documented way to keep a check one-sided —
+     * do not change the comparison to ignore unknown drift.
+     */
+    const IN_APP_ONLY_CHECK_IDS: readonly string[] = [
+      // Canonical key + TLS are runtime/setup doctor checks. The Vercel
+      // build already consumes DATABASE_URL via Prisma; a missing/legacy
+      // key fails there independently of this registry.
+      "database-url-canonical",
+      "database-url-tls",
+      // In-repo next.config / middleware posture, not an env-var deploy gate.
+      "security-headers",
+      // Warn-only production URL hygiene; the build pass is fail-closed env gates.
+      "app-url-https",
+    ];
+
+    /**
+     * Checks that exist only in the build pass on purpose. Empty: every
+     * build-pass check must appear on the admin dashboard (#1384).
+     */
+    const BUILD_ONLY_CHECK_IDS: readonly string[] = [];
+
+    function buildRegistryIds(): string[] {
+      // The build pass always emits every registered check. Snapshot from
+      // both a production and a non-production bag so a future conditional
+      // push still appears in the union.
+      const preview = evaluateBuildHardeningChecks({
+        VERCEL_ENV: "preview",
+        DATABASE_URL:
+          "postgresql://u:p@ep-other-host.example.com/db?sslmode=require",
+      });
+      const production = evaluateBuildHardeningChecks({
+        VERCEL_ENV: "production",
+        DATABASE_URL:
+          "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require",
+        EXPECTED_DATABASE_HOST: "ep-noisy-wildflower-amb4t05z",
+      });
+      return [
+        ...new Set(
+          [...preview, ...production].map((check) => check.id),
+        ),
+      ].sort();
+    }
+
+    it("fails when a check id exists in one registry and not the other", () => {
+      const inAppIds = new Set(HARDENING_CHECKS.map((c) => c.id));
+      const buildIds = new Set(buildRegistryIds());
+      const inAppOnlyAllow = new Set(IN_APP_ONLY_CHECK_IDS);
+      const buildOnlyAllow = new Set(BUILD_ONLY_CHECK_IDS);
+
+      for (const id of IN_APP_ONLY_CHECK_IDS) {
+        expect(
+          inAppIds.has(id),
+          `${id} is allowlisted as in-app-only but is not in HARDENING_CHECKS`,
+        ).toBe(true);
+        expect(
+          buildIds.has(id),
+          `${id} is allowlisted as in-app-only but now exists in the build pass — remove the allowlist entry`,
+        ).toBe(false);
+      }
+      for (const id of BUILD_ONLY_CHECK_IDS) {
+        expect(
+          buildIds.has(id),
+          `${id} is allowlisted as build-only but is not in the build pass`,
+        ).toBe(true);
+        expect(
+          inAppIds.has(id),
+          `${id} is allowlisted as build-only but now exists in the in-app registry — remove the allowlist entry`,
+        ).toBe(false);
+      }
+
+      const missingFromInApp = [...buildIds].filter(
+        (id) => !inAppIds.has(id) && !buildOnlyAllow.has(id),
+      );
+      const missingFromBuild = [...inAppIds].filter(
+        (id) => !buildIds.has(id) && !inAppOnlyAllow.has(id),
+      );
+
+      expect(
+        missingFromInApp,
+        missingFromInApp.length > 0
+          ? `check id(s) present in the build pass but missing from the in-app registry: ${missingFromInApp.join(", ")}`
+          : undefined,
+      ).toEqual([]);
+      expect(
+        missingFromBuild,
+        missingFromBuild.length > 0
+          ? `check id(s) present in the in-app registry but missing from the build pass: ${missingFromBuild.join(", ")}`
+          : undefined,
+      ).toEqual([]);
     });
   });
 });

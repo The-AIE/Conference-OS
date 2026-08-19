@@ -21,6 +21,7 @@ import {
   validateDatabaseUrlTls,
   validateNonProductionDatabaseIsolation,
 } from "@/lib/database-url";
+import { matchesProtectedDatabaseHost } from "@/lib/protected-database-hosts";
 import {
   isClerkTestKey,
   isClerkTestKeysOverrideEnabled,
@@ -334,6 +335,90 @@ function checkDatabaseIsolation(ctx: HardeningContext): HardeningCheckResult {
     );
   }
   return baseResult(meta, "fail", error);
+}
+
+/**
+ * Production means VERCEL_ENV (case-insensitive) === "production", or the
+ * in-app `--prod` / forceProduction doctor flag. Matches
+ * scripts/hardening-pass.mjs plus the existing in-app doctor overlay.
+ */
+function isProductionDatabaseBindingContext(ctx: HardeningContext): boolean {
+  if (ctx.forceProduction) return true;
+  return String(ctx.env.VERCEL_ENV ?? "").trim().toLowerCase() === "production";
+}
+
+/**
+ * Assert the resolved DATABASE_URL host matches the declared
+ * EXPECTED_DATABASE_HOST (issue #1374 / #1384). Does not read the
+ * protected-host list — declaration is independent of database-env-isolation.
+ * Semantics match scripts/hardening-pass.mjs evaluateProductionDatabaseBinding.
+ */
+function checkProductionDatabaseBinding(
+  ctx: HardeningContext,
+): HardeningCheckResult {
+  const meta = {
+    id: "production-database-binding",
+    title: "Declared database binding",
+    severity: "fail" as const,
+    selfFixable: false,
+    remediation: {
+      summary:
+        "Set EXPECTED_DATABASE_HOST to the host marker this deploy is supposed to use.",
+      steps: [
+        "Set EXPECTED_DATABASE_HOST on the Vercel project environment variables for this environment to the host marker this deploy is supposed to use.",
+        "Redeploy so the new value is live.",
+      ],
+      console: "Vercel → Project → Settings → Environment Variables",
+      permission: "Project Developer or higher",
+      runbook: "docs/DEPLOYMENT.md",
+    },
+  };
+
+  const expected = String(ctx.env.EXPECTED_DATABASE_HOST ?? "").trim();
+  const isProduction = isProductionDatabaseBindingContext(ctx);
+  const host = extractDatabaseHostname(ctx.env.DATABASE_URL);
+  const hostLabel = host ?? "(unparseable)";
+
+  if (!isProduction && !expected) {
+    return baseResult(
+      meta,
+      "skipped",
+      "Non-production environment has no EXPECTED_DATABASE_HOST — covered by database-env-isolation.",
+    );
+  }
+
+  if (!expected) {
+    return baseResult(
+      meta,
+      "fail",
+      `Production must declare EXPECTED_DATABASE_HOST; resolved DATABASE_URL host is ${hostLabel}.`,
+    );
+  }
+
+  if (!host) {
+    return baseResult(
+      meta,
+      "fail",
+      `DATABASE_URL is missing or unparseable; cannot verify declared EXPECTED_DATABASE_HOST (${expected}).`,
+    );
+  }
+
+  // Fingerprint match: case-insensitive substring, same helper as
+  // migrate-deploy-policy.mjs / matchesProtectedDatabaseHost. The marker
+  // is EXPECTED_DATABASE_HOST only.
+  if (!matchesProtectedDatabaseHost(host, [expected])) {
+    return baseResult(
+      meta,
+      "fail",
+      `DATABASE_URL host (${host}) does not match declared EXPECTED_DATABASE_HOST (${expected}).`,
+    );
+  }
+
+  return baseResult(
+    meta,
+    "pass",
+    `DATABASE_URL host (${host}) matches declared EXPECTED_DATABASE_HOST (${expected}).`,
+  );
 }
 
 function checkSecretsEncryptionKey(
@@ -659,6 +744,21 @@ export const HARDENING_CHECKS: readonly HardeningCheckDefinition[] = [
       runbook: "docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md",
     },
     run: checkDatabaseIsolation,
+  },
+  {
+    id: "production-database-binding",
+    title: "Declared database binding",
+    severity: "fail",
+    selfFixable: false,
+    remediation: {
+      summary:
+        "Set EXPECTED_DATABASE_HOST to the host marker this deploy is supposed to use.",
+      steps: [
+        "Set EXPECTED_DATABASE_HOST on this environment to the host marker this deploy is supposed to use.",
+      ],
+      runbook: "docs/DEPLOYMENT.md",
+    },
+    run: checkProductionDatabaseBinding,
   },
   {
     id: "secrets-encryption-key",
