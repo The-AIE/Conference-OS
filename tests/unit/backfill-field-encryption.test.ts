@@ -12,6 +12,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 
 const mocks = vi.hoisted(() => ({
@@ -79,6 +80,11 @@ describe('backfill-field-encryption (#638)', () => {
 
   it('uses the same production host marker as seed / slack backfill guards', () => {
     expect(PRODUCTION_HOST_MARKER).toBe('ep-noisy-wildflower-amb4t05z');
+  });
+
+  it('uses process.exit(await main()) as the CLI entrypoint', () => {
+    const source = readFileSync('scripts/backfill-field-encryption.ts', 'utf8');
+    expect(source).toMatch(/process\.exit\(await main\(/);
   });
 
   it('refuses production host without BACKFILL_FORCE', () => {

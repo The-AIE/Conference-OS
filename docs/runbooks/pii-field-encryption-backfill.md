@@ -37,11 +37,11 @@ cells **in place**, with:
 | `GoogleAdsConnection` | `accessToken` | `GOOGLE_ADS_ACCESS_TOKEN` |
 | `GoogleAdsConnection` | `refreshToken` | `GOOGLE_ADS_REFRESH_TOKEN` |
 | `EventSponsor` | `contractUrl` | `EVENT_SPONSOR_CONTRACT_URL` |
-| `Lead` | `firstName` | `LEAD_FIRST_NAME` bound to `Event.id` (`Lead.firstName:${eventId}`) |
-| `Lead` | `lastName` | `LEAD_LAST_NAME` + event id |
-| `Lead` | `email` | `LEAD_EMAIL` + event id |
-| `Lead` | `companyName` | `LEAD_COMPANY_NAME` + event id |
-| `Lead` | `jobTitle` | `LEAD_JOB_TITLE` + event id |
+| `Lead` | `firstName` | sponsor-bound `${FIELD_AAD.LEAD_FIRST_NAME}:${eventSponsorId}` |
+| `Lead` | `lastName` | sponsor-bound `${FIELD_AAD.LEAD_LAST_NAME}:${eventSponsorId}` |
+| `Lead` | `email` | sponsor-bound `${FIELD_AAD.LEAD_EMAIL}:${eventSponsorId}` |
+| `Lead` | `companyName` | sponsor-bound `${FIELD_AAD.LEAD_COMPANY_NAME}:${eventSponsorId}` |
+| `Lead` | `jobTitle` | sponsor-bound `${FIELD_AAD.LEAD_JOB_TITLE}:${eventSponsorId}` |
 
 **Not covered here** (use existing script): Slack/Discord webhooks →
 `scripts/backfill-slack-webhook-encryption.ts` (#502).

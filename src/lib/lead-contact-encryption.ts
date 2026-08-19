@@ -31,14 +31,16 @@ import {
   isSecretsEncryptionConfigured,
   openField,
 } from "@/lib/field-encryption";
+import { isProductionSecretsEnvironment } from "@/lib/secrets-encryption-key-guard";
 
 /** Submitted contact values matching this must be rejected at the API boundary. */
 export const UNTRUSTED_CIPHERTEXT_INPUT = /^enc:v1:/;
 
 /**
  * Explicit local/dev escape hatch for Lead PII writes when the key is
- * missing. Honored only when neither VERCEL_ENV nor NODE_ENV is
- * `production`. Do not reuse ALLOW_MISSING_SECRETS_ENCRYPTION_KEY
+ * missing. Honored only when neither VERCEL_ENV nor NEXT_PUBLIC_APP_ENV
+ * is `production` (`isProductionSecretsEnvironment`; NODE_ENV alone is
+ * not production). Do not reuse ALLOW_MISSING_SECRETS_ENCRYPTION_KEY
  * (that only bypasses the boot guard).
  */
 export const ALLOW_PLAINTEXT_PII_DEV = "ALLOW_PLAINTEXT_PII_DEV";
@@ -76,14 +78,8 @@ export function leadContactContainsCiphertextInput(
   );
 }
 
-function isProductionPiiEnvironment(
-  env: NodeJS.ProcessEnv = process.env,
-): boolean {
-  return env.VERCEL_ENV === "production" || env.NODE_ENV === "production";
-}
-
 function allowPlaintextPiiDev(): boolean {
-  if (isProductionPiiEnvironment()) return false;
+  if (isProductionSecretsEnvironment()) return false;
   return process.env[ALLOW_PLAINTEXT_PII_DEV] === "1";
 }
 

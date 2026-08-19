@@ -200,12 +200,14 @@ describe("lead contact field encryption (#1120)", () => {
   const original = process.env.SECRETS_ENCRYPTION_KEY;
   const originalPlaintextDev = process.env[ALLOW_PLAINTEXT_PII_DEV];
   const originalVercelEnv = process.env.VERCEL_ENV;
+  const originalNextPublicAppEnv = process.env.NEXT_PUBLIC_APP_ENV;
 
   beforeEach(() => {
     vi.clearAllMocks();
     delete process.env.SECRETS_ENCRYPTION_KEY;
     delete process.env[ALLOW_PLAINTEXT_PII_DEV];
     delete process.env.VERCEL_ENV;
+    delete process.env.NEXT_PUBLIC_APP_ENV;
   });
 
   afterEach(() => {
@@ -223,6 +225,11 @@ describe("lead contact field encryption (#1120)", () => {
       delete process.env.VERCEL_ENV;
     } else {
       process.env.VERCEL_ENV = originalVercelEnv;
+    }
+    if (originalNextPublicAppEnv === undefined) {
+      delete process.env.NEXT_PUBLIC_APP_ENV;
+    } else {
+      process.env.NEXT_PUBLIC_APP_ENV = originalNextPublicAppEnv;
     }
   });
 
@@ -310,6 +317,15 @@ describe("lead contact field encryption (#1120)", () => {
       delete process.env.SECRETS_ENCRYPTION_KEY;
       process.env[ALLOW_PLAINTEXT_PII_DEV] = "1";
       process.env.VERCEL_ENV = "production";
+      expect(() =>
+        sealLeadFirstName(CONTACT.firstName, SPONSOR_ID),
+      ).toThrow(/SECRETS_ENCRYPTION_KEY/);
+    });
+
+    it("ignores ALLOW_PLAINTEXT_PII_DEV when NEXT_PUBLIC_APP_ENV is production", () => {
+      delete process.env.SECRETS_ENCRYPTION_KEY;
+      process.env[ALLOW_PLAINTEXT_PII_DEV] = "1";
+      process.env.NEXT_PUBLIC_APP_ENV = "production";
       expect(() =>
         sealLeadFirstName(CONTACT.firstName, SPONSOR_ID),
       ).toThrow(/SECRETS_ENCRYPTION_KEY/);
