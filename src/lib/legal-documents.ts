@@ -135,10 +135,12 @@ export type LegalDocumentReadiness = {
  *    or definition (`[TBD]: …`).
  * 2. Generic ALL-CAPS bracket tokens, excluding markdown inline-link labels
  *    (`[GDPR](/gdpr)`, `[FAQ](/faq)`), reference links (`[GDPR][ref]`), and
- *    link definitions (`[GDPR]: https://...`).
+ *    CommonMark link definitions at line start with up to three leading
+ *    spaces (`[GDPR]: https://...`). Mid-sentence `[TOKEN]:` is still a
+ *    placeholder — CommonMark does not recognise a definition there (#1410).
  */
 const LEGAL_BRACKET_PLACEHOLDER_RE =
-  /\[([A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*)\](?!\(|\[|:)/g;
+  /\[([A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*)\](?!\(|\[|(?<=(?:^|\n) {0,3}\[[A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*\]):)/g;
 
 /**
  * Fill-ins from the in-repo legal starter templates
