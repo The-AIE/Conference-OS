@@ -1,0 +1,716 @@
+#!/usr/bin/env node
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Executed-rollback stage for the Neon schema rehearsal (#1417).
+ *
+ * The rehearsal job already proves a PR's migrations APPLY. This helper
+ * proves they can be UNDONE on the same throwaway COW branch:
+ *
+ *   capture  — snapshot the live schema BEFORE `prisma migrate deploy`
+ *   rollback — reverse-diff back to that snapshot, execute, fail if the
+ *              post-rollback catalog/SQL dump does not match
+ *
+ * Rollback mechanism: `prisma migrate diff --from-config-datasource
+ * --to-schema <captured pre-apply.prisma> --script`, then `prisma db
+ * execute`. No per-migration `down.sql`. Historical migrations without a
+ * down script are irrelevant because only the live-DB → pre-apply delta
+ * is reversed.
+ *
+ * `_prisma_migrations` is never dropped or rewritten by the generated
+ * SQL (those statements are stripped). The branch is deleted by the
+ * workflow's existing `if: always()` step regardless of this helper's
+ * exit code.
+ *
+ * Usage:
+ *   node scripts/neon-rehearsal-rollback.mjs capture --dir /tmp/rehearsal-rollback
+ *   node scripts/neon-rehearsal-rollback.mjs rollback --dir /tmp/rehearsal-rollback
+ */
+
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import pg from "pg";
+import {
+  redactDatabaseCredentials,
+  splitSqlStatements,
+} from "./schema-diff-guard.mjs";
+
+const repositoryRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  ".."
+);
+
+const DEFAULT_DIR = "/tmp/rehearsal-rollback";
+
+const PRISMA_BIN = path.join(
+  repositoryRoot,
+  "node_modules",
+  ".bin",
+  process.platform === "win32" ? "prisma.cmd" : "prisma"
+);
+
+export const EVIDENCE_BEGIN = "NEON_REHEARSAL_ROLLBACK_BEGIN";
+export const EVIDENCE_END = "NEON_REHEARSAL_ROLLBACK_END";
+
+export const CATALOG_COLUMNS_SQL = `
+SELECT
+  n.nspname AS schema_name,
+  c.relname AS table_name,
+  a.attname AS column_name,
+  a.attnum AS ordinal_position,
+  pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
+  a.attnotnull AS not_null,
+  pg_get_expr(ad.adbin, ad.adrelid) AS column_default
+FROM pg_attribute a
+JOIN pg_class c ON a.attrelid = c.oid
+JOIN pg_namespace n ON c.relnamespace = n.oid
+LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
+WHERE a.attnum > 0
+  AND NOT a.attisdropped
+  AND c.relkind IN ('r', 'p')
+  AND n.nspname = 'public'
+  AND c.relname <> '_prisma_migrations'
+ORDER BY n.nspname, c.relname, a.attname
+`.trim();
+
+export const CATALOG_INDEXES_SQL = `
+SELECT tablename, indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND tablename <> '_prisma_migrations'
+ORDER BY 1, 2
+`.trim();
+
+export const CATALOG_ENUMS_SQL = `
+SELECT t.typname AS name, e.enumlabel AS label, e.enumsortorder AS sort_order
+FROM pg_type t
+JOIN pg_enum e ON t.oid = e.enumtypid
+JOIN pg_namespace n ON t.typnamespace = n.oid
+WHERE n.nspname = 'public'
+ORDER BY 1, 3, 2
+`.trim();
+
+export const CATALOG_FUNCTIONS_SQL = `
+SELECT p.proname AS name, pg_get_functiondef(p.oid) AS def
+FROM pg_proc p
+JOIN pg_namespace n ON p.pronamespace = n.oid
+WHERE n.nspname = 'public'
+  AND p.prokind = 'f'
+ORDER BY 1, 2
+`.trim();
+
+/**
+ * @param {string[]} argv
+ * @returns {{ command: string, dir: string, help: boolean }}
+ */
+export function parseArgs(argv) {
+  const out = { command: "", dir: DEFAULT_DIR, help: false };
+  const args = [...argv];
+  if (args[0] && !args[0].startsWith("-")) {
+    out.command = args.shift() ?? "";
+  }
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--help" || a === "-h") out.help = true;
+    else if (a === "--dir") out.dir = String(args[++i] ?? "");
+    else if (a.startsWith("--dir=")) out.dir = a.slice("--dir=".length);
+    else {
+      throw new Error(`Unknown argument: ${a}`);
+    }
+  }
+  if (!out.dir) throw new Error("--dir must not be empty");
+  return out;
+}
+
+/**
+ * True when Prisma's reverse-diff is a comment-only / empty script.
+ * @param {string} sql
+ */
+export function isEmptyRollbackScript(sql) {
+  const stripped = String(sql ?? "")
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/^\s*--.*$/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return stripped.length === 0;
+}
+
+/**
+ * @param {string} sql
+ */
+export function normalizeSchemaSql(sql) {
+  const body = String(sql ?? "")
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .join("\n")
+    .trim();
+  return body.length === 0 ? "" : `${body}\n`;
+}
+
+/**
+ * Line-oriented compare used for evidence. Not a minimal unified diff —
+ * it names every mismatched line so a reviewer can quote the failure.
+ * @param {string} before
+ * @param {string} after
+ * @param {{ maxLines?: number }} [opts]
+ */
+export function diffSchemaSql(before, after, opts = {}) {
+  const maxLines = opts.maxLines ?? 80;
+  const a = normalizeSchemaSql(before).split("\n");
+  const b = normalizeSchemaSql(after).split("\n");
+  if (normalizeSchemaSql(before) === normalizeSchemaSql(after)) {
+    return { equal: true, changedLines: 0, unified: "" };
+  }
+  const lines = [];
+  const max = Math.max(a.length, b.length);
+  let changedLines = 0;
+  for (let i = 0; i < max; i++) {
+    if (a[i] === b[i]) continue;
+    changedLines += 1;
+    if (lines.length >= maxLines) continue;
+    if (a[i] !== undefined) lines.push(`- ${a[i]}`);
+    if (b[i] !== undefined) lines.push(`+ ${b[i]}`);
+  }
+  return { equal: false, changedLines, unified: lines.join("\n") };
+}
+
+/**
+ * @param {string} statusOutput
+ * @returns {string[]}
+ */
+export function parsePendingMigrations(statusOutput) {
+  const text = String(statusOutput ?? "");
+  const match = text.match(
+    /Following migrations? have not yet been applied:\s*([\s\S]*?)(?:\n\s*\n|To apply|$)/i
+  );
+  if (!match) return [];
+  return match[1]
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /^[0-9A-Za-z][0-9A-Za-z_-]*$/.test(line));
+}
+
+/**
+ * Strip any generated statement that touches Prisma's history table so a
+ * reverse-diff that introspects the live DB cannot drop it.
+ * @param {string} sql
+ * @returns {{ sql: string, stripped: string[] }}
+ */
+export function sanitizeRollbackSql(sql) {
+  const statements = splitSqlStatements(sql);
+  if (statements === null) {
+    throw new Error(
+      "unparseable rollback SQL (unterminated dollar-quote) — fail closed"
+    );
+  }
+  const kept = [];
+  const stripped = [];
+  for (const statement of statements) {
+    if (/_prisma_migrations/i.test(statement)) {
+      stripped.push(statement.trim());
+      continue;
+    }
+    if (statement.trim()) kept.push(statement.trim());
+  }
+  return {
+    sql: kept.length > 0 ? `${kept.join(";\n\n")};\n` : "",
+    stripped,
+  };
+}
+
+/**
+ * @param {{
+ *   migrations?: string[],
+ *   durationMs: number,
+ *   result: "PASS" | "FAIL" | "SKIP",
+ *   error?: string,
+ *   diffSummary?: string,
+ * }} input
+ */
+export function formatEvidence(input) {
+  const migrations = input.migrations ?? [];
+  const lines = [
+    EVIDENCE_BEGIN,
+    `NEON_REHEARSAL_ROLLBACK_MIGRATIONS=${migrations.join(",") || "(none)"}`,
+    `NEON_REHEARSAL_ROLLBACK_COUNT=${migrations.length}`,
+    `NEON_REHEARSAL_ROLLBACK_DURATION_MS=${input.durationMs}`,
+    `NEON_REHEARSAL_ROLLBACK_RESULT=${input.result}`,
+  ];
+  if (input.error) {
+    lines.push(`NEON_REHEARSAL_ROLLBACK_ERROR=${input.error}`);
+  }
+  if (input.diffSummary) {
+    lines.push("NEON_REHEARSAL_ROLLBACK_DIFF_BEGIN");
+    lines.push(input.diffSummary);
+    lines.push("NEON_REHEARSAL_ROLLBACK_DIFF_END");
+  }
+  lines.push(EVIDENCE_END);
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} [databaseUrl]
+ */
+export function safeErrorText(value, databaseUrl = "") {
+  let text = String(value ?? "");
+  if (databaseUrl) {
+    text = redactDatabaseCredentials(text, databaseUrl);
+  }
+  text = text.replace(
+    /(?:postgres(?:ql)?|neon):\/\/[^\s"'\\]+/gi,
+    "[redacted-connection-string]"
+  );
+  text = text.replace(
+    /(?:password|pwd)=([^\s&]+)/gi,
+    "password=[redacted]"
+  );
+  return text;
+}
+
+/**
+ * @param {string} databaseUrl
+ * @returns {false | { rejectUnauthorized: boolean }}
+ */
+export function sslForUrl(databaseUrl) {
+  try {
+    const parsed = new URL(databaseUrl);
+    const host = parsed.hostname;
+    if (host === "localhost" || host === "127.0.0.1") return false;
+    const sslMode = parsed.searchParams.get("sslmode");
+    if (sslMode === "disable") return false;
+    return { rejectUnauthorized: false };
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * @param {string} text
+ */
+export function assertPrismaSchema(text) {
+  if (!/^\s*(generator|datasource|model|enum)\b/m.test(String(text ?? ""))) {
+    throw new Error(
+      "prisma db pull --print did not emit a Prisma schema (stdout was empty or not a datamodel)"
+    );
+  }
+}
+
+/**
+ * @param {{ query: (sql: string) => Promise<{ rows: unknown[] }> }} client
+ */
+export async function captureCatalog(client) {
+  // Sequential on purpose: a single `pg` Client cannot pipeline queries
+  // (pg@9 removes the deprecated overlapping-query path).
+  const columns = await client.query(CATALOG_COLUMNS_SQL);
+  const indexes = await client.query(CATALOG_INDEXES_SQL);
+  const enums = await client.query(CATALOG_ENUMS_SQL);
+  const functions = await client.query(CATALOG_FUNCTIONS_SQL);
+  return {
+    columns: columns.rows,
+    indexes: indexes.rows,
+    enums: enums.rows,
+    functions: functions.rows,
+  };
+}
+
+/**
+ * @param {unknown} before
+ * @param {unknown} after
+ */
+export function diffCatalogs(before, after) {
+  const left = stableStringify(before);
+  const right = stableStringify(after);
+  if (left === right) return { equal: true, unified: "" };
+  const leftLines = left.split("\n");
+  const rightLines = right.split("\n");
+  const lines = [];
+  const max = Math.max(leftLines.length, rightLines.length);
+  for (let i = 0; i < max && lines.length < 80; i++) {
+    if (leftLines[i] === rightLines[i]) continue;
+    if (leftLines[i] !== undefined) lines.push(`- ${leftLines[i]}`);
+    if (rightLines[i] !== undefined) lines.push(`+ ${rightLines[i]}`);
+  }
+  return { equal: false, unified: lines.join("\n") };
+}
+
+/**
+ * @param {unknown} value
+ */
+export function stableStringify(value) {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+/**
+ * @typedef {{ stdout: string, stderr: string, status: number }} PrismaRunResult
+ * @typedef {(args: string[], opts?: { allowFailure?: boolean }) => PrismaRunResult} PrismaRunner
+ */
+
+/**
+ * @param {{
+ *   prismaBin?: string,
+ *   cwd?: string,
+ *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
+ *   spawnImpl?: typeof spawnSync,
+ * }} [opts]
+ * @returns {PrismaRunner}
+ */
+export function createPrismaRunner(opts = {}) {
+  const prismaBin = opts.prismaBin ?? PRISMA_BIN;
+  const cwd = opts.cwd ?? repositoryRoot;
+  const env = opts.env ?? process.env;
+  const spawnImpl = opts.spawnImpl ?? spawnSync;
+  return function runPrisma(args, { allowFailure = false } = {}) {
+    const result = spawnImpl(prismaBin, args, {
+      cwd,
+      encoding: "utf8",
+      env,
+      maxBuffer: 20 * 1024 * 1024,
+    });
+    const stdout = String(result.stdout ?? "");
+    const stderr = String(result.stderr ?? "");
+    if (result.status !== 0 && !allowFailure) {
+      throw new Error(
+        safeErrorText(
+          `prisma ${args.join(" ")} failed (exit ${result.status}): ${stderr || stdout}`,
+          env.DATABASE_URL ?? ""
+        )
+      );
+    }
+    return { stdout, stderr, status: result.status ?? 1 };
+  };
+}
+
+/**
+ * @param {string} databaseUrl
+ * @param {{ ClientImpl?: typeof pg.Client }} [opts]
+ */
+export function createPgClient(databaseUrl, opts = {}) {
+  const ClientImpl = opts.ClientImpl ?? pg.Client;
+  return new ClientImpl({
+    connectionString: databaseUrl,
+    ssl: sslForUrl(databaseUrl),
+  });
+}
+
+function requireDatabaseUrl(env) {
+  const databaseUrl = env.DATABASE_URL ?? "";
+  if (!databaseUrl) {
+    throw new Error(
+      "DATABASE_URL is required (the rehearsal job sets this from the Neon COW branch; the value is never logged)"
+    );
+  }
+  return databaseUrl;
+}
+
+function writeJson(fsModule, filePath, value) {
+  fsModule.writeFileSync(filePath, stableStringify(value), "utf8");
+}
+
+function readJson(fsModule, filePath) {
+  return JSON.parse(fsModule.readFileSync(filePath, "utf8"));
+}
+
+function ensureDir(fsModule, dir) {
+  fsModule.mkdirSync(dir, { recursive: true });
+}
+
+/**
+ * @param {{
+ *   dir: string,
+ *   runPrisma?: PrismaRunner,
+ *   query?: (sql: string) => Promise<{ rows: unknown[] }>,
+ *   fsModule?: typeof fs,
+ *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
+ *   log?: (msg: string) => void,
+ * }} input
+ */
+export async function runCapture(input) {
+  const env = input.env ?? process.env;
+  requireDatabaseUrl(env);
+  const fsModule = input.fsModule ?? fs;
+  const log = input.log ?? console.log;
+  const runPrisma = input.runPrisma ?? createPrismaRunner({ env });
+  const dir = input.dir;
+  ensureDir(fsModule, dir);
+
+  log("NEON_REHEARSAL_ROLLBACK_CAPTURE_BEGIN");
+
+  const pull = runPrisma(["db", "pull", "--print"]);
+  assertPrismaSchema(pull.stdout);
+  fsModule.writeFileSync(
+    path.join(dir, "pre-apply.prisma"),
+    pull.stdout,
+    "utf8"
+  );
+
+  const dump = runPrisma([
+    "migrate",
+    "diff",
+    "--from-empty",
+    "--to-config-datasource",
+    "--script",
+  ]);
+  fsModule.writeFileSync(
+    path.join(dir, "pre-apply-schema.sql"),
+    normalizeSchemaSql(dump.stdout),
+    "utf8"
+  );
+
+  const status = runPrisma(["migrate", "status"], { allowFailure: true });
+  let pending = parsePendingMigrations(`${status.stdout}\n${status.stderr}`);
+  // A throwaway DB with no Prisma history reports every committed
+  // migration as pending. Only trust that list when `_prisma_migrations`
+  // actually exists (the rehearsal baseline always has it).
+  if (input.query) {
+    try {
+      const exists = await input.query(
+        `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '_prisma_migrations' LIMIT 1`
+      );
+      if (!exists.rows.length) pending = [];
+    } catch {
+      pending = [];
+    }
+    const catalog = await captureCatalog({ query: input.query });
+    writeJson(fsModule, path.join(dir, "pre-apply-catalog.json"), catalog);
+  }
+  writeJson(fsModule, path.join(dir, "pending-migrations.json"), pending);
+
+  log(`NEON_REHEARSAL_ROLLBACK_CAPTURE_PENDING=${pending.join(",") || "(none)"}`);
+  log("NEON_REHEARSAL_ROLLBACK_CAPTURE_END");
+  return { dir, pending };
+}
+
+/**
+ * @param {{
+ *   dir: string,
+ *   runPrisma?: PrismaRunner,
+ *   query?: (sql: string) => Promise<{ rows: unknown[] }>,
+ *   fsModule?: typeof fs,
+ *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
+ *   log?: (msg: string) => void,
+ *   now?: () => number,
+ *   stepSummaryPath?: string,
+ * }} input
+ */
+export async function runRollback(input) {
+  const env = input.env ?? process.env;
+  requireDatabaseUrl(env);
+  const fsModule = input.fsModule ?? fs;
+  const log = input.log ?? console.log;
+  const runPrisma = input.runPrisma ?? createPrismaRunner({ env });
+  const now = input.now ?? Date.now;
+  const dir = input.dir;
+  const started = now();
+
+  const preApplyPrisma = path.join(dir, "pre-apply.prisma");
+  const preApplySqlPath = path.join(dir, "pre-apply-schema.sql");
+  const pendingPath = path.join(dir, "pending-migrations.json");
+  if (!fsModule.existsSync(preApplyPrisma) || !fsModule.existsSync(preApplySqlPath)) {
+    throw new Error(
+      `capture artifacts missing under ${dir} — the capture step must run before apply`
+    );
+  }
+
+  const pending = fsModule.existsSync(pendingPath)
+    ? readJson(fsModule, pendingPath)
+    : [];
+  if (!Array.isArray(pending)) {
+    throw new Error("pending-migrations.json is not an array");
+  }
+
+  const generated = runPrisma([
+    "migrate",
+    "diff",
+    "--from-config-datasource",
+    "--to-schema",
+    preApplyPrisma,
+    "--script",
+  ]);
+  const sanitized = sanitizeRollbackSql(generated.stdout);
+  fsModule.writeFileSync(path.join(dir, "rollback.sql"), sanitized.sql, "utf8");
+  if (sanitized.stripped.length > 0) {
+    writeJson(
+      fsModule,
+      path.join(dir, "rollback-stripped.json"),
+      sanitized.stripped
+    );
+    log(
+      `NEON_REHEARSAL_ROLLBACK_STRIPPED=${sanitized.stripped.length} statement(s) referencing _prisma_migrations`
+    );
+  }
+
+  if (!isEmptyRollbackScript(sanitized.sql)) {
+    runPrisma(["db", "execute", "--file", path.join(dir, "rollback.sql")]);
+  } else {
+    log("NEON_REHEARSAL_ROLLBACK_SQL_EMPTY — nothing to execute");
+  }
+
+  const postDump = runPrisma([
+    "migrate",
+    "diff",
+    "--from-empty",
+    "--to-config-datasource",
+    "--script",
+  ]);
+  fsModule.writeFileSync(
+    path.join(dir, "post-rollback-schema.sql"),
+    normalizeSchemaSql(postDump.stdout),
+    "utf8"
+  );
+
+  const preSql = fsModule.readFileSync(preApplySqlPath, "utf8");
+  const sqlDiff = diffSchemaSql(preSql, postDump.stdout);
+
+  let catalogDiff = { equal: true, unified: "" };
+  const preCatalogPath = path.join(dir, "pre-apply-catalog.json");
+  if (input.query && fsModule.existsSync(preCatalogPath)) {
+    const postCatalog = await captureCatalog({ query: input.query });
+    writeJson(fsModule, path.join(dir, "post-rollback-catalog.json"), postCatalog);
+    catalogDiff = diffCatalogs(readJson(fsModule, preCatalogPath), postCatalog);
+  }
+
+  const durationMs = now() - started;
+  const mismatches = [];
+  if (!sqlDiff.equal) mismatches.push("prisma-sql-dump");
+  if (!catalogDiff.equal) mismatches.push("pg-catalog");
+
+  const result = mismatches.length === 0 ? "PASS" : "FAIL";
+  const error =
+    result === "FAIL"
+      ? `post-rollback schema does not match pre-apply (${mismatches.join(", ")})`
+      : undefined;
+  const diffParts = [];
+  if (!sqlDiff.equal) {
+    diffParts.push("prisma-sql-dump:");
+    diffParts.push(sqlDiff.unified);
+  }
+  if (!catalogDiff.equal) {
+    diffParts.push("pg-catalog:");
+    diffParts.push(catalogDiff.unified);
+  }
+
+  const evidence = formatEvidence({
+    migrations: pending,
+    durationMs,
+    result,
+    error,
+    diffSummary: diffParts.join("\n") || undefined,
+  });
+  fsModule.writeFileSync(path.join(dir, "evidence.txt"), evidence, "utf8");
+  log(evidence.trimEnd());
+
+  const summaryPath = input.stepSummaryPath ?? env.GITHUB_STEP_SUMMARY;
+  if (summaryPath) {
+    fsModule.appendFileSync(
+      summaryPath,
+      `\n## Neon rehearsal rollback (#1417)\n\n\`\`\`\n${evidence}\`\`\`\n`,
+      "utf8"
+    );
+  }
+
+  if (result === "FAIL") {
+    const err = new Error(error ?? "rollback verification failed");
+    err.evidence = evidence;
+    throw err;
+  }
+  return { result, durationMs, migrations: pending, evidence };
+}
+
+function usage() {
+  return `Usage:
+  node scripts/neon-rehearsal-rollback.mjs capture --dir /tmp/rehearsal-rollback
+  node scripts/neon-rehearsal-rollback.mjs rollback --dir /tmp/rehearsal-rollback
+
+capture must run on the Neon COW branch BEFORE prisma migrate deploy.
+rollback must run AFTER unit tests and BEFORE the always() branch delete.
+`;
+}
+
+/**
+ * @param {string[]} argv
+ * @param {{
+ *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
+ *   fsModule?: typeof fs,
+ *   runPrisma?: PrismaRunner,
+ *   connect?: (url: string) => Promise<{ query: Function, end: () => Promise<void> }>,
+ *   log?: (msg: string) => void,
+ * }} [deps]
+ */
+export async function main(argv, deps = {}) {
+  const opts = parseArgs(argv);
+  if (opts.help) {
+    (deps.log ?? console.log)(usage());
+    return 0;
+  }
+  if (!opts.command) {
+    (deps.log ?? console.log)(usage());
+    return 1;
+  }
+  if (opts.command !== "capture" && opts.command !== "rollback") {
+    throw new Error(`Unknown command: ${opts.command}`);
+  }
+
+  const env = deps.env ?? process.env;
+  const databaseUrl = requireDatabaseUrl(env);
+  let query;
+  let end = async () => {};
+  if (deps.connect) {
+    const client = await deps.connect(databaseUrl);
+    query = (sql) => client.query(sql);
+    end = () => client.end();
+  } else {
+    const client = createPgClient(databaseUrl);
+    await client.connect();
+    query = (sql) => client.query(sql);
+    end = () => client.end();
+  }
+
+  try {
+    if (opts.command === "capture") {
+      await runCapture({
+        dir: opts.dir,
+        runPrisma: deps.runPrisma,
+        query,
+        fsModule: deps.fsModule,
+        env,
+        log: deps.log,
+      });
+      return 0;
+    }
+    await runRollback({
+      dir: opts.dir,
+      runPrisma: deps.runPrisma,
+      query,
+      fsModule: deps.fsModule,
+      env,
+      log: deps.log,
+    });
+    return 0;
+  } finally {
+    await end();
+  }
+}
+
+const invokedDirectly =
+  process.argv[1] &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+
+if (invokedDirectly) {
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exit(code);
+    },
+    (error) => {
+      console.error(safeErrorText(error?.stack || error, process.env.DATABASE_URL ?? ""));
+      process.exit(1);
+    }
+  );
+}
