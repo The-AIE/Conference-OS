@@ -236,6 +236,26 @@ jobs:
           # and then waits indefinitely if the installer or a child blocks it —
           # which is exactly the wedged-process case this bound exists for.
 
+          # #1415: runner boot-time apt (apt-daily / unattended-upgrades) can
+          # hold the dpkg frontend lock when this step starts. Observed twice
+          # on PR #1405: install-deps hung ~300s, then recovery hit
+          # "dpkg frontend lock was locked by another process" (different pid
+          # each time; shard-correlated). Make every apt invocation, including
+          # those inside `npx playwright install-deps`, wait up to 180s for
+          # the lock; also pre-wait so the first deps attempt is not the one
+          # that collides. Proceed after the loop either way — Lock::Timeout
+          # covers stragglers.
+          echo 'DPkg::Lock::Timeout "180";' | sudo tee /etc/apt/apt.conf.d/99-dpkg-lock-timeout
+          waited=0
+          while sudo fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; do
+            if [ "$waited" -ge 180 ]; then
+              break
+            fi
+            echo "Waiting for dpkg lock to clear (${waited}s/180s)"
+            sleep 5
+            waited=$((waited + 5))
+          done
+
           install_browsers() {
             for attempt in 1 2; do
               if timeout --kill-after=15s 300s npx playwright install chromium; then
