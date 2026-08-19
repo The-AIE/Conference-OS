@@ -241,6 +241,27 @@ describe('legal go-live readiness (#1131)', () => {
     ).toEqual([]);
   });
 
+  it('flags a mid-sentence generic [TOKEN]: as an unresolved placeholder (#1410)', () => {
+    // Vacuity: [WIDGET SKU] is not in KNOWN_LEGAL_PLACEHOLDERS. Known tokens
+    // used as markdown link labels are still flagged; this token as a link is
+    // clean, so the colon case exercises LEGAL_BRACKET_PLACEHOLDER_RE only.
+    expect(findUnresolvedLegalPlaceholders('[WIDGET SKU](/x)')).toEqual([]);
+    expect(
+      findUnresolvedLegalPlaceholders(
+        'The Service is operated by [WIDGET SKU]: the operator of record.'
+      )
+    ).toEqual(['[WIDGET SKU]']);
+  });
+
+  it('still ignores a CommonMark link definition at line start (#1410)', () => {
+    expect(
+      findUnresolvedLegalPlaceholders('[WIDGET SKU]: https://example.com')
+    ).toEqual([]);
+    expect(
+      findUnresolvedLegalPlaceholders('   [WIDGET SKU]: https://example.com')
+    ).toEqual([]);
+  });
+
   it('flags known placeholders used as markdown link labels (#1401)', () => {
     expect(
       findUnresolvedLegalPlaceholders('[ORGANISATION NAME](/about)')
