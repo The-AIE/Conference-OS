@@ -1,4 +1,5 @@
 import { createPrismaClient } from "@/lib/prisma-factory";
+import { makeSeedBatch } from "./seed-batch";
 /**
  * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
  * Unauthorized copying, modification, or distribution of this file,
@@ -600,6 +601,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
   eventId: string;
   slug: string;
 }> {
+  const seedBatch = makeSeedBatch("seed-demo");
   if (SEEDS_ADMINISTRATOR) {
     // Defensive: fixture constant must remain false.
     throw new Error(
@@ -635,6 +637,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
     );
     event = await prisma.event.create({
       data: {
+        seedBatch,
         name: DEMO_EVENT_NAME,
         slug: DEMO_EVENT_SLUG,
         description:
@@ -680,6 +683,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
     await prisma.event.update({
       where: { id: event.id },
       data: {
+        seedBatch,
         name: DEMO_EVENT_NAME,
         description:
           "ConferenceOS Demo Summit — self-contained dummy event covering all non-admin roles and all ticket tiers (free/paid/comped/vendor). All content is fictional @example.com data for dev/staging. Administrator is NOT seeded; use first-run setup (#28).",
@@ -720,6 +724,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
   const speaker = DEMO_PERSONAS.find((p) => p.role === "speaker")!;
   const session = await prisma.session.create({
     data: {
+      seedBatch,
       eventId,
       trackId: track.id,
       title: "Running Events with Bounded Autonomy",
@@ -740,6 +745,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
   });
   await prisma.sessionSpeaker.create({
     data: {
+      seedBatch,
       sessionId: session.id,
       name: `${speaker.firstName} ${speaker.lastName}`,
       title: speaker.jobTitle,
@@ -761,6 +767,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
   for (const t of DEMO_TICKET_TYPES) {
     const created = await prisma.ticketType.create({
       data: {
+        seedBatch,
         eventId,
         name: t.name,
         description: t.description,
@@ -904,6 +911,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
   if (!sponsor) {
     sponsor = await prisma.sponsor.create({
       data: {
+        seedBatch,
         companyName: sponsorPersona.organization,
         website: "https://example.com/acme-demo-sponsors",
         description: "Fictional demo sponsor company for ConferenceOS.",

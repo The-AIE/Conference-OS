@@ -181,7 +181,7 @@ export default function ScheduleBuilder({
   );
 
   // Handle session operations
-  const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder'>) => {
+  const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch'>) => {
     try {
       const newSession = await createSession(event.id, data);
       setSessions([
@@ -211,7 +211,7 @@ export default function ScheduleBuilder({
 
   const handleUpdateSession = async (
     sessionId: string,
-    data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt'>>
+    data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch'>>
   ) => {
     try {
       const updated = await updateSession(event.id, sessionId, data);

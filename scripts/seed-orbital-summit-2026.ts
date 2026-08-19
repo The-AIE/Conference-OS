@@ -45,6 +45,7 @@
 import type { PrismaClient, RoomType, SessionType } from "@prisma/client";
 import { createPrismaClient } from "@/lib/prisma-factory";
 import { isProductionDatabaseHost } from "./database-env-guard.mjs";
+import { makeSeedBatch } from "./seed-batch";
 
 // ─── Prod host guard (B-5 — same pattern as scripts/seed-rcc-booths.ts) ─
 // This script is destructive for its event's children. Refuse every host in
@@ -1370,6 +1371,7 @@ async function main() {
     console.log("🏟️  Resolving venue…");
     const venue = await resolveVenue(prisma);
 
+    const seedBatch = makeSeedBatch("seed-orbital-summit-2026");
     const eventData = {
       name: EVENT_NAME,
       description: EVENT_DESCRIPTION,
@@ -1409,6 +1411,7 @@ async function main() {
       );
       event = await prisma.event.create({
         data: {
+          seedBatch,
           slug: EVENT_SLUG,
           ...eventData,
         },
@@ -1435,7 +1438,7 @@ async function main() {
       await clearEventChildren(prisma, event.id);
       await prisma.event.update({
         where: { id: event.id },
-        data: eventData,
+        data: { seedBatch, ...eventData },
       });
       console.log("✏️  Updated event scalars (slug preserved).");
     }
@@ -1521,6 +1524,7 @@ async function main() {
 
       const session = await prisma.session.create({
         data: {
+          seedBatch,
           eventId,
           trackId,
           roomId: room.id,
@@ -1549,6 +1553,7 @@ async function main() {
 
       await prisma.sessionSpeaker.create({
         data: {
+          seedBatch,
           sessionId: session.id,
           name: primary.name,
           title: primary.title,
@@ -1568,6 +1573,7 @@ async function main() {
           speakerKeysUsed.add(key);
           await prisma.sessionSpeaker.create({
             data: {
+              seedBatch,
               sessionId: session.id,
               name: co.name,
               title: co.title,
@@ -1597,6 +1603,7 @@ async function main() {
       const sp = SPEAKERS[key];
       await prisma.sessionSpeaker.create({
         data: {
+          seedBatch,
           sessionId: anchorId,
           name: sp.name,
           title: sp.title,
@@ -1682,6 +1689,7 @@ async function main() {
     for (const t of TICKET_TYPES) {
       await prisma.ticketType.create({
         data: {
+          seedBatch,
           eventId,
           name: t.name,
           description: t.description,
@@ -1758,6 +1766,7 @@ async function main() {
       if (!sponsor) {
         sponsor = await prisma.sponsor.create({
           data: {
+            seedBatch,
             companyName: s.companyName,
             website: s.website,
             description: s.description,
