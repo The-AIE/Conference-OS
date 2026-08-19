@@ -127,12 +127,78 @@ export type LegalDocumentReadiness = {
 };
 
 /**
- * Bracket tokens like `[ORGANISATION NAME]` / `[JURISDICTION]`.
- * Requires ALL-CAPS words so markdown links such as `[Privacy Policy](/privacy)`
- * are not treated as unresolved placeholders.
+ * Unreplaced legal tokens: `[ORGANISATION NAME]`, `[JURISDICTION]`, etc.
+ *
+ * Two passes, unioned in first-appearance order:
+ * 1. Known starter-template tokens, matched even when used as a markdown
+ *    link label (`[ORGANISATION NAME](/about)`), reference (`[JURISDICTION][law]`),
+ *    or definition (`[TBD]: …`).
+ * 2. Generic ALL-CAPS bracket tokens, excluding markdown inline-link labels
+ *    (`[GDPR](/gdpr)`, `[FAQ](/faq)`), reference links (`[GDPR][ref]`), and
+ *    link definitions (`[GDPR]: https://...`).
  */
 const LEGAL_BRACKET_PLACEHOLDER_RE =
-  /\[([A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*)\]/g;
+  /\[([A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*)\](?!\(|\[|:)/g;
+
+/**
+ * Fill-ins from the in-repo legal starter templates
+ * (`terms-template-content.ts` and the public legal fallback pages), plus
+ * `[EVENT NAME]` and `[TBD]`. Scanned without the markdown-link exemption.
+ */
+const KNOWN_LEGAL_PLACEHOLDERS = [
+  '[ORGANISATION NAME]',
+  '[JURISDICTION]',
+  '[CONTACT EMAIL]',
+  '[LIABILITY CAP AMOUNT]',
+  '[ARBITRATION PROVIDER]',
+  '[ARBITRATION SEAT]',
+  '[POSTAL ADDRESS]',
+  '[DPO OR REPRESENTATIVE DETAILS]',
+  '[LIST OF KEY PROCESSORS]',
+  '[TRANSFER SAFEGUARDS SUMMARY]',
+  '[RETENTION \u2014 REGISTRATIONS]',
+  '[RETENTION \u2014 MARKETING]',
+  '[RETENTION \u2014 LOGS]',
+  '[RETENTION \u2014 MEDIA]',
+  '[SUPERVISORY AUTHORITY]',
+  '[MINIMUM AGE]',
+  '[ANALYTICS PROVIDER(S)]',
+  '[COOKIE PREFERENCE URL OR UI LOCATION]',
+  '[GPC / SIGNAL HANDLING]',
+  '[ANALYTICS COOKIE MAX AGE]',
+  '[LIST KEY VENDORS]',
+  '[CONDUCT REPORT EMAIL]',
+  '[LOCAL EMERGENCY NUMBER]',
+  '[APPEALS PROCESS SUMMARY]',
+  '[KNOWN ACCESSIBILITY LIMITATIONS]',
+  '[SUPPORTED BROWSERS / AT]',
+  '[VENUE ACCESSIBILITY SUMMARY]',
+  '[PARKING / DROPOFF INFO]',
+  '[ONSITE MOBILITY SUPPORT]',
+  '[LIVE CAPTIONING DEFAULT \u2014 YES/NO/PARTIAL]',
+  '[RECORDING / CAPTION TIMELINE]',
+  '[ACCOMMODATION REQUEST DEADLINE]',
+  '[RESPONSE TIMEFRAME]',
+  '[ESCALATION CONTACT]',
+  '[RELEVANT REGULATOR OR ADR]',
+  '[REFUND WINDOW]',
+  '[REFUND PROCESSING TIME]',
+  '[FEE REFUND RULES]',
+  '[NAME CHANGE DEADLINE]',
+  '[NAME CHANGE FEE]',
+  '[POSTPONEMENT OPT-OUT WINDOW]',
+  '[POSTPONEMENT THRESHOLD]',
+  '[EVENT NAME]',
+  '[TBD]',
+] as const;
+
+const KNOWN_LEGAL_PLACEHOLDER_RE = new RegExp(
+  [...KNOWN_LEGAL_PLACEHOLDERS]
+    .sort((a, b) => b.length - a.length)
+    .map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|'),
+  'g'
+);
 
 /**
  * Distinctive phrases from the in-repo starter templates. A published body
@@ -148,15 +214,24 @@ const UNMODIFIED_FALLBACK_MARKERS: readonly RegExp[] = [
 
 /** Unique `[PLACEHOLDER]` tokens still sitting in `text`, in first-seen order. */
 export function findUnresolvedLegalPlaceholders(text: string): string[] {
+  const hits: Array<{ index: number; token: string }> = [];
+  for (const pattern of [
+    KNOWN_LEGAL_PLACEHOLDER_RE,
+    LEGAL_BRACKET_PLACEHOLDER_RE,
+  ]) {
+    const re = new RegExp(pattern.source, 'g');
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(text)) !== null) {
+      hits.push({ index: match.index, token: match[0] });
+    }
+  }
+  hits.sort((a, b) => a.index - b.index);
   const seen = new Set<string>();
   const found: string[] = [];
-  const re = new RegExp(LEGAL_BRACKET_PLACEHOLDER_RE.source, 'g');
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(text)) !== null) {
-    const token = match[0];
-    if (!seen.has(token)) {
-      seen.add(token);
-      found.push(token);
+  for (const hit of hits) {
+    if (!seen.has(hit.token)) {
+      seen.add(hit.token);
+      found.push(hit.token);
     }
   }
   return found;
