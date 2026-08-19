@@ -27,7 +27,12 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
   endpoint (`ep-little-sound-avxpucoh`) so that `main` Integration Preview
   traffic and Production-env deploys land only in nonprod. The canonical
   production database is migrated solely by dispatching
-  `.github/workflows/production-migrate.yml` from the `release` branch.
+  `.github/workflows/production-migrate.yml` from the default branch. The
+  running workflow and apply script are trusted default-branch code; the
+  migration payload is `*/migration.sql` from the install's pin (`release`
+  for canonical). An optional `rehearsal_target` names a Neon branch in the
+  same project and is refused unless it resolves to a branch id distinct
+  from production.
 - The isolation guard (`database-env-isolation`) still refuses this protected
   host when `VERCEL_ENV` is not `production`. Do not copy the canonical
   production endpoint into Preview, Development, or a local `.env`.

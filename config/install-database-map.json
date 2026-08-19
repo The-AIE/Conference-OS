@@ -12,7 +12,8 @@
         "production": {
           "projectId": "quiet-dust-32833531",
           "projectName": "neon-aquamarine-mountain",
-          "branch": "main"
+          "branch": "main",
+          "endpointFingerprint": "ep-noisy-wildflower-amb4t05z"
         },
         "preview": {
           "projectId": "late-bird-18331789",
@@ -31,7 +32,8 @@
         "production": {
           "projectId": "flat-wind-42132327",
           "projectName": "conference-os-ata",
-          "branch": "main"
+          "branch": "main",
+          "endpointFingerprint": "ep-misty-poetry-awxezivj"
         },
         "preview": {
           "projectId": "flat-wind-42132327",
@@ -50,7 +52,8 @@
         "production": {
           "projectId": "spring-meadow-12232651",
           "projectName": "conference-os-demo",
-          "branch": "main"
+          "branch": "main",
+          "endpointFingerprint": "ep-divine-mud-aub01pjx"
         },
         "preview": {
           "projectId": "soft-sunset-92466014",

@@ -31,6 +31,14 @@ import { defineConfig } from "prisma/config";
  * connection (migrate, db push, studio) still fail with Prisma's own message.
  */
 const databaseUrl = process.env.DATABASE_URL;
+/**
+ * Dedicated shadow database for CLI diff (`prisma migrate diff
+ * --to-migrations`). Must NEVER be inferred from DATABASE_URL — without
+ * this, Prisma/Neon creates and drops a shadow database using the
+ * production-branch credentials. The production-migrate apply script
+ * refuses `--to-migrations` when this is absent.
+ */
+const shadowDatabaseUrl = process.env.SHADOW_DATABASE_URL;
 
 export default defineConfig({
   schema: "prisma/schema.prisma",
@@ -38,5 +46,12 @@ export default defineConfig({
     path: "prisma/migrations",
     seed: "tsx prisma/seed.ts",
   },
-  ...(databaseUrl ? { datasource: { url: databaseUrl } } : {}),
+  ...(databaseUrl
+    ? {
+        datasource: {
+          url: databaseUrl,
+          ...(shadowDatabaseUrl ? { shadowDatabaseUrl } : {}),
+        },
+      }
+    : {}),
 });

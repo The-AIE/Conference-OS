@@ -1,29 +1,104 @@
 name: production-migrate
 
-# Controlled production schema apply (#1290).
+# Controlled production schema apply (#1290), trust-separated (#1375).
 #
 # Production no longer runs `prisma migrate deploy` inside the Vercel build
 # (scripts/build.mjs keeps the read-only drift CHECK only). This workflow is
-# the apply path: it runs after code is on `release` (Vercel Production Branch)
-# and applies committed migrations against the canonical production Neon
-# project using the same additive/destructive gates as the historical build.
+# the apply path.
 #
-# Explicitly NOT the staged-promotion pipeline (#462) — single-branch deploy
-# with a decoupled apply step only (design option (b)).
+# Trust split — endorsed on #1380; do not invert it:
+#   1. Checkout the dispatched SHA (`github.sha`) into the workspace.
+#      Dispatch is required from `refs/heads/main` (fully qualified), so
+#      that SHA is default-branch code — but it is the approved commit,
+#      not the moving tip of `main`. After an environment-approval wait
+#      or a rerun, `main` can advance; checking out the branch name would
+#      execute different code under the original approval. The apply
+#      script, the install map, and target resolution ALL come from that
+#      pinned trusted tree. The install pin is never imported and never
+#      executed.
+#   2. Checkout the required `payload_sha` (full 40-hex object name) into
+#      `pinned-payload/` and copy only `*/migration.sql` into the workspace.
+#      `migration_lock.toml` stays the trusted copy. The pin branch name is
+#      recorded for the summary; it is not used as the checkout ref — a
+#      moving branch on rerun would execute a different payload than the
+#      one that was approved.
+#   3. Before any apply, assert the pinned migration directory list is an
+#      exact ordered prefix of the trusted branch, with byte-identical
+#      `migration.sql` for every shared migration. `prisma migrate deploy`
+#      checksums only rows already in `_prisma_migrations`; this prefix
+#      check is the only protection for the pending span.
 #
-# Trigger is workflow_dispatch-only, not automatic on push to `release`. This
-# repo's environment protection rules (required reviewers on the
-# `production-migrate` environment below) aren't active yet — GitHub's billing
-# API rejects the protection rule despite the org showing Team plan, likely
-# entitlement propagation lag after the repo's org transfer. Manual dispatch
-# is the real gate until that resolves; once required reviewers activates,
-# `environment: production-migrate` starts enforcing automatically and this
-# trigger can be revisited.
+# `prisma migrate deploy` reads schema.prisma only to locate the datasource
+# and does not diff models, so trusted-schema-over-pinned-migrations is
+# well defined.
+#
+# Installs. Each key in config/install-database-map.json is a distinct
+# production surface (canonical Neon vs ATA's flat-wind-42132327). The
+# `install` input is `type: choice` and a trusted-position check asserts
+# that choice list equals the map key set, so the two cannot drift.
+#
+# Environments. `environment` is derived from `install` so an approval to
+# migrate ATA is not an approval to migrate canonical production. This
+# change only makes per-install protection *expressible*. Required-reviewer
+# rules must be configured by the owner in repo settings, per environment.
+# They are not active yet — GitHub's billing API still rejects the
+# protection rule despite the org showing Team plan (entitlement lag after
+# the repo transfer). Manual dispatch remains the real gate until that
+# resolves.
+#
+# Rehearsal. `rehearsal_target` is an optional Neon branch name in the
+# SAME project as the install's configured production branch. The trusted
+# script refuses it unless Neon resolves a branch id distinct from
+# production. Absent, targeting is the historical production path.
+#
+# Dispatch this workflow from the default branch (so the running YAML is
+# the trusted one). `install` and `payload_sha` are both required: name
+# the install explicitly, and pin the migration payload to a full 40-hex
+# object name (not the moving tip of the pin branch). Do not dispatch the
+# copy that still lives on `release` until that pin is fast-forwarded
+# past #1375.
+#
+# Explicitly NOT the staged-promotion pipeline (#462) — single-branch
+# deploy with a decoupled apply step only (design option (b)).
 on:
   workflow_dispatch:
+    inputs:
+      install:
+        description: >-
+          Which install's production database to migrate. The option list
+          must stay identical to the key set of
+          config/install-database-map.json (enforced by unit test and by
+          a trusted-position step below).
+        type: choice
+        required: true
+        default: conference-os-vercel
+        options:
+          - conference-os-vercel
+          - conference-os-ata
+          - conference-os-demo
+      payload_sha:
+        description: >-
+          Full 40-character hex object name of the pinned migration
+          payload to apply. Required. The workflow fetches and checks
+          out exactly this SHA; it does not resolve the install's pin
+          branch tip, which can move between approval and rerun.
+        type: string
+        required: true
+      rehearsal_target:
+        description: >-
+          Optional Neon branch name in this install's production project.
+          When set, apply against that branch instead of production.
+          Refused unless it resolves to a branch id distinct from the
+          install's configured production branch. Leave empty for the
+          real production apply.
+        type: string
+        required: false
+        default: ""
 
 concurrency:
-  group: production-migrate
+  # Per-install: migrating ATA must not queue behind (or cancel) a
+  # canonical apply. They are separate databases with separate pins.
+  group: production-migrate-${{ inputs.install }}
   cancel-in-progress: false
 
 env:
@@ -34,59 +109,169 @@ jobs:
     name: Apply production migrations
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: production-migrate
+    # Per-install environment so required-reviewers, once configured by
+    # the owner, cannot treat an ATA approval as a canonical-production
+    # approval. This workflow only names the environments; it does not
+    # create the protection rules.
+    environment: production-migrate-${{ inputs.install }}
     permissions:
       contents: read
     # Do NOT put NEON_API_KEY in job-level env. Only the apply step receives it.
     steps:
-      - uses: actions/checkout@v7
+      - name: Require dispatch from refs/heads/main
+        run: |
+          set -euo pipefail
+          REF_TYPE="${{ github.ref_type }}"
+          REF="${{ github.ref }}"
+          if [ "${REF_TYPE}" != "branch" ]; then
+            echo "::error::production-migrate must be dispatched from a branch (github.ref_type=${REF_TYPE})."
+            exit 1
+          fi
+          if [ "${REF}" != "refs/heads/main" ]; then
+            echo "::error::production-migrate must be dispatched from refs/heads/main (running YAML ref is ${REF}). The pinned migration payload is selected by install, not by the workflow ref."
+            exit 1
+          fi
+
+      - name: Check out the dispatched SHA
+        uses: actions/checkout@v7
         with:
-          # workflow_dispatch lets an operator choose a workflow ref. The
-          # migration payload must still come only from the protected release
-          # branch, never from that selected ref.
-          ref: release
+          ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Record pinned release SHA
+      - name: Assert checkout is the dispatched SHA
         run: |
           set -euo pipefail
-          APPLY_SHA="$(git rev-parse HEAD)"
-          RELEASE_SHA="$(git rev-parse refs/remotes/origin/release)"
-          CHECKED_OUT_BRANCH="$(git branch --show-current)"
-          if [ "$CHECKED_OUT_BRANCH" != "release" ] || [ "$APPLY_SHA" != "$RELEASE_SHA" ]; then
-            echo "::error::production-migrate must apply the exact origin/release commit."
+          HEAD_SHA="$(git rev-parse HEAD)"
+          EXPECTED_SHA="${{ github.sha }}"
+          if [ "${HEAD_SHA}" != "${EXPECTED_SHA}" ]; then
+            echo "::error::Checked-out HEAD ${HEAD_SHA} does not match dispatched github.sha ${EXPECTED_SHA}."
             exit 1
           fi
-          echo "Production migration source: release@${APPLY_SHA}"
+
+      - name: Record trusted SHA
+        run: |
+          set -euo pipefail
+          TRUSTED_SHA="$(git rev-parse HEAD)"
+          echo "Trusted control plane: main@${TRUSTED_SHA}"
+          echo "TRUSTED_SHA=${TRUSTED_SHA}" >> "$GITHUB_ENV"
           {
-            echo "### Production migration source"
+            echo "### Trusted control plane"
             echo ""
-            echo "\`release@${APPLY_SHA}\`"
+            echo "\`main@${TRUSTED_SHA}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-node@v7
         with:
           node-version: 22
 
-      # Lifecycle scripts need not run for migrate deploy; prisma generate is explicit.
+      - name: Require trusted script to implement the #1375 CLI
+        run: |
+          set -euo pipefail
+          # Import the TRUSTED default-branch script, never a pinned copy.
+          # A pre-#1375 script ignores argv and would enter main() / apply.
+          node --input-type=module -e '
+            import("./scripts/apply-production-migrations.mjs").then((mod) => {
+              for (const sym of [
+                "dispatchTrustedCli",
+                "assertPinnedMigrationsAreTrustedPrefix",
+                "stagePinnedMigrationSql",
+                "assertCommittedWorkflowInstallChoices",
+              ]) {
+                if (typeof mod[sym] !== "function") {
+                  console.error(`::error::Trusted default-branch script is missing ${sym}. The default branch must contain #1375 before this workflow can run; a pre-redesign script would ignore CLI flags and apply.`);
+                  process.exit(1);
+                }
+              }
+              console.log("Trusted script exports the #1375 control-plane CLI.");
+            });
+          '
+
+      - name: Assert install choice list matches the trusted map
+        run: node scripts/apply-production-migrations.mjs --assert-install-choices
+
+      - name: Resolve the install's trusted pin
+        id: pin
+        env:
+          PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
+        run: node scripts/apply-production-migrations.mjs --resolve-install
+
+      - name: Require payload_sha (full 40-hex)
+        env:
+          PAYLOAD_SHA: ${{ inputs.payload_sha }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${PAYLOAD_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::payload_sha must be a full 40-character hex object name (got length ${#PAYLOAD_SHA})."
+            exit 1
+          fi
+
+      - name: Check out pinned migration payload
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.payload_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          path: pinned-payload
+
+      - name: Assert pinned payload HEAD equals payload_sha
+        env:
+          INSTALL: ${{ inputs.install }}
+          PAYLOAD_SHA: ${{ inputs.payload_sha }}
+          PIN_BRANCH: ${{ steps.pin.outputs.branch }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git -C pinned-payload rev-parse HEAD)"
+          if [ "${HEAD_SHA}" != "${PAYLOAD_SHA}" ]; then
+            echo "::error::Checked-out payload HEAD ${HEAD_SHA} does not match payload_sha ${PAYLOAD_SHA}."
+            exit 1
+          fi
+          echo "Pinned migration payload: ${PIN_BRANCH}@${HEAD_SHA} (install ${INSTALL})"
+          {
+            echo "### Pinned migration payload"
+            echo ""
+            echo "install \`${INSTALL}\` — \`${PIN_BRANCH}@${HEAD_SHA}\` (payload_sha)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Assert pinned migrations are a trusted prefix
+        id: prefix
+        run: |
+          set -euo pipefail
+          node scripts/apply-production-migrations.mjs --assert-prefix \
+            pinned-payload/prisma/migrations \
+            prisma/migrations
+
+      - name: Stage pinned migration.sql over the trusted lock file
+        run: |
+          set -euo pipefail
+          # migration_lock.toml is owned by the TRUSTED checkout (already in
+          # the workspace). Copy only */migration.sql from the pinned ref —
+          # never the pinned lock file, never pinned scripts, never the
+          # pinned install map. A naive
+          # `cp -R pinned-payload/prisma/migrations/. prisma/migrations/`
+          # would overwrite the trusted lock with the pinned one.
+          node scripts/apply-production-migrations.mjs --stage-pinned-sql \
+            pinned-payload/prisma/migrations \
+            prisma/migrations
+
+      # Lifecycle scripts need not run for migrate deploy. `prisma generate`
+      # is DB-less codegen (no connection, no shadow); it is not the apply
+      # path and does not need SHADOW_DATABASE_URL. The shadow/host guards
+      # run later, before prisma migrate diff / migrate deploy.
       - run: npm ci --ignore-scripts
       - run: npx prisma generate
 
-      - name: Require NEON_API_KEY (or pre-set DATABASE_URL)
+      - name: Require NEON_API_KEY
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          INSTALL: ${{ inputs.install }}
         run: |
           set -euo pipefail
-          if [ -n "${DATABASE_URL:-}" ]; then
-            echo "PRODUCTION_DATABASE_URL secret present (value never logged)."
-            exit 0
-          fi
           if [ -z "${NEON_API_KEY:-}" ]; then
-            echo "::error::production-migrate requires secrets.NEON_API_KEY (or secrets.PRODUCTION_DATABASE_URL)."
-            echo "NEON_API_KEY resolves the canonical production connection string via"
-            echo "config/install-database-map.json (conference-os-vercel production Neon project)."
+            echo "::error::production-migrate requires secrets.NEON_API_KEY."
+            echo "The apply URL is always resolved from the trusted"
+            echo "config/install-database-map.json for install ${INSTALL}."
+            echo "Ambient DATABASE_URL is ignored in this workflow."
             exit 1
           fi
           echo "NEON_API_KEY present (value never logged)."
@@ -94,11 +279,19 @@ jobs:
       - name: Apply production migrations
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-          # Optional override — when set, apply-production-migrations.mjs uses it
-          # directly and still refuses non-production hosts.
-          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          # Never inject PRODUCTION_DATABASE_URL. In this workflow the
+          # apply URL is always the trusted-map Neon URI for the named
+          # install; an ambient secret would outrank that map.
+          PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
+          PRODUCTION_MIGRATE_REHEARSAL_TARGET: ${{ inputs.rehearsal_target }}
+          PRODUCTION_MIGRATE_DRIFT_TARGET: ${{ steps.prefix.outputs.drift_target }}
+          # Dedicated shadow database for `prisma migrate diff --to-migrations`.
+          # Required when the pin is a strict prefix of trusted; absent, the
+          # apply script refuses rather than letting Prisma create a shadow
+          # database with production-branch credentials.
+          SHADOW_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATE_SHADOW_DATABASE_URL }}
         run: |
           set -euo pipefail
-          echo "Running scripts/apply-production-migrations.mjs (#1290)..."
+          echo "Running trusted scripts/apply-production-migrations.mjs (#1375)..."
           node scripts/apply-production-migrations.mjs
           echo "Production migrate apply finished."

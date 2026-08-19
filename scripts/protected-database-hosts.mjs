@@ -10,8 +10,10 @@
  *
  * A "protected" host is one that a NON-production environment must never
  * point at. The default list lives in config/protected-database-hosts.json —
- * the single place the literal is written — and each install may override it
- * with the PROTECTED_DATABASE_HOSTS env var (comma-separated).
+ * the single place the literal is written — and each install may ADD hosts
+ * with the PROTECTED_DATABASE_HOSTS env var (comma-separated). The env var
+ * never replaces the built-in canonical+ATA set; omitting ATA from the var
+ * must not unprotect it.
  *
  * This exists so standing up a second install (or renaming a Neon endpoint)
  * is an env-var change rather than an edit across six files. The TypeScript
@@ -47,24 +49,37 @@ export const PRODUCTION_DATABASE_HOST_MARKER =
 /**
  * Resolve the protected host list for this environment.
  *
- * PROTECTED_DATABASE_HOSTS, when set, fully replaces the default list so an
- * install can both add its own host and stop protecting one it no longer owns.
- * Blank entries are ignored; a value of only separators falls back to defaults
- * rather than silently protecting nothing.
+ * PROTECTED_DATABASE_HOSTS, when set, is UNIONed with the built-in
+ * canonical+ATA set. It may only add hosts — never replace — so omitting
+ * ATA from the var cannot unprotect it (#1405 round-3 residual A).
+ * Blank entries are ignored; a value of only separators falls back to
+ * defaults rather than silently protecting nothing.
  *
  * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
  * @returns {string[]}
  */
 export function resolveProtectedDatabaseHosts(env = process.env) {
+  const defaults = [...DEFAULT_PROTECTED_DATABASE_HOSTS];
   const raw = env.PROTECTED_DATABASE_HOSTS;
   if (raw == null || !String(raw).trim()) {
-    return [...DEFAULT_PROTECTED_DATABASE_HOSTS];
+    return defaults;
   }
   const parsed = String(raw)
     .split(",")
     .map((entry) => entry.trim())
     .filter(Boolean);
-  return parsed.length > 0 ? parsed : [...DEFAULT_PROTECTED_DATABASE_HOSTS];
+  if (parsed.length === 0) {
+    return defaults;
+  }
+  const seen = new Set(defaults.map((host) => String(host).toLowerCase()));
+  const union = [...defaults];
+  for (const host of parsed) {
+    const key = host.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    union.push(host);
+  }
+  return union;
 }
 
 /**
