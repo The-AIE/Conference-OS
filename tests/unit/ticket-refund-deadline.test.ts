@@ -14,6 +14,7 @@ import {
   computeTicketRefundTransferDeadline,
   formatCalendarDateIso,
   formatCalendarDateLong,
+  formatOrganizerTransferCutoffLabel,
   formatTicketRefundTransferDeadline,
   substituteRefundDeadlineToken,
   endOfDayInTimeZone,
@@ -237,6 +238,17 @@ describe('deadline as an enforceable instant (#1129)', () => {
     ).toBe('2026-03-21T03:59:59.999Z');
   });
 
+  it('formats the organizer cutoff from refundTransferDeadlineInstant in a non-UTC zone', () => {
+    const start = new Date('2026-09-15T16:00:00.000Z');
+    const zone = 'America/Los_Angeles';
+    const enforced = refundTransferDeadlineInstant(start, zone);
+    expect(enforced).not.toBeNull();
+    const label = formatOrganizerTransferCutoffLabel(enforced!, zone);
+    expect(label).toContain('September 8, 2026');
+    expect(label).not.toContain('September 9, 2026');
+    expect(label).toMatch(/PDT|GMT-7|UTC-7/);
+  });
+
   it('matches the date shown to attendees', () => {
     const start = new Date('2026-03-27T13:00:00.000Z');
     const zone = 'America/New_York';
@@ -268,5 +280,50 @@ describe('deadline as an enforceable instant (#1129)', () => {
       month: 1,
       day: 1,
     });
+  });
+});
+
+describe('offset resolution that needs the second pass (#1129 follow-up)', () => {
+  it('resolves end-of-day across an onset that the first guess lands the wrong side of', () => {
+    // Egypt moves GMT+2 -> GMT+3 at 2026-04-23T22:00Z. The naive first guess
+    // (23:59:59.999 read as UTC) falls AFTER that onset and yields +3, which
+    // would return 20:59:59.999Z — still 22:59 local, an hour short. Only the
+    // second resolution pass produces the correct instant.
+    //
+    // tzdata dependency: 21:59:59.999Z is the second-pass result only on
+    // tzdata that carries that 2026-04-23T22:00Z onset. On tzdata that treats
+    // Africa/Cairo as fixed +2, the one-pass guess already yields
+    // 21:59:59.999Z and this test no longer exercises the second pass.
+    expect(
+      endOfDayInTimeZone({ year: 2026, month: 4, day: 23 }, 'Africa/Cairo')
+        ?.toISOString()
+    ).toBe('2026-04-23T21:59:59.999Z');
+  });
+
+  it('keeps the resolved instant on the requested local calendar day', () => {
+    const resolved = endOfDayInTimeZone(
+      { year: 2026, month: 4, day: 23 },
+      'Africa/Cairo'
+    );
+    expect(calendarDateInTimeZone(resolved!, 'Africa/Cairo')).toEqual({
+      year: 2026,
+      month: 4,
+      day: 23,
+    });
+    // A calendar-day assertion alone is vacuous for the second pass: the
+    // first-guess instant 20:59:59.999Z is still 23 April in Cairo at +2
+    // and at +3. The local clock must be 23:59:59, which only the second
+    // pass produces (first pass lands at 22:59:59).
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Africa/Cairo',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(resolved!);
+    const clock = ['hour', 'minute', 'second']
+      .map((type) => parts.find((part) => part.type === type)?.value)
+      .join(':');
+    expect(clock).toBe('23:59:59');
   });
 });

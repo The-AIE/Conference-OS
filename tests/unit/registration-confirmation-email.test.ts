@@ -4,6 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildRegistrationConfirmationEmailContent,
@@ -157,5 +159,43 @@ describe('registration confirmation email (#20)', () => {
     expect(content.text).toContain('March 15, 2026');
     expect(content.html).toContain('through March 8, 2026');
     expect(content.html).not.toContain('March 16, 2026');
+  });
+
+  it('renders event date and deadline in the EVENT timezone under the pinned UTC suite TZ (#1129)', () => {
+    // Suite TZ is pinned to UTC in vitest.config.ts (#1406). Under that pin,
+    // 2026-03-15T22:00Z is 15 March server-local, so asserting 16 March for
+    // Pacific/Auckland only passes if the event timezone is used. This does
+    // not claim host-independence on its own — the pin does that for the
+    // whole suite.
+    const content = buildRegistrationConfirmationEmailContent({
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      eventName: 'Antipodean Summit',
+      eventStartDate: new Date('2026-03-15T22:00:00.000Z'),
+      eventTimezone: 'Pacific/Auckland',
+      ticketName: 'General Admission',
+      registrationId: 'reg-tz-auckland',
+      refundsUrl: 'https://example.test/refunds',
+      confirmationUrl: 'https://example.test/confirm',
+    });
+
+    expect(content.html).toContain('March 16, 2026');
+    expect(content.text).toContain('March 16, 2026');
+    // Naive server-local format() under the UTC pin would say 15 March.
+    expect(content.html).not.toContain('March 15, 2026');
+    // Deadline is one week before the event-local date: 9 March.
+    expect(content.html).toContain('through March 9, 2026');
+  });
+});
+
+describe('suite timezone pin (#1406)', () => {
+  it('pins TZ to UTC in vitest.config.ts so host zone cannot make date tests vacuous', () => {
+    const config = readFileSync(resolve('vitest.config.ts'), 'utf8');
+    // A UTC host would still have offset 0 if the pin were removed, so the
+    // config itself must name the pin. Runtime asserts catch a pin that is
+    // written but not applied to the worker.
+    expect(config).toMatch(/TZ:\s*['"]UTC['"]/);
+    expect(process.env.TZ).toBe('UTC');
+    expect(new Date('2026-03-15T22:00:00.000Z').getTimezoneOffset()).toBe(0);
   });
 });

@@ -24,19 +24,15 @@ import {
   normalizeTicketRoleKind,
   type TicketRoleKind,
 } from '@/lib/ticket-role';
+import {
+  formatOrganizerTransferCutoffLabel,
+  refundTransferDeadlineInstant,
+} from '@/lib/ticket-refund-deadline';
 
 interface TicketsSectionProps {
   event: Event & {
     ticketTypes: TicketType[];
   };
-}
-
-function toDateTimeLocal(value: Date | null): string {
-  if (!value) return '';
-  const date = new Date(value);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 16);
 }
 
 export default function TicketsSection({ event }: TicketsSectionProps) {
@@ -54,9 +50,14 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
   const [ticketTransfersEnabled, setTicketTransfersEnabled] = useState(
     event.ticketTransfersEnabled ?? false,
   );
-  const [ticketTransferCutoff, setTicketTransferCutoff] = useState(
-    toDateTimeLocal(event.ticketTransferCutoffAt),
+
+  const transferDeadline = refundTransferDeadlineInstant(
+    event.startDate,
+    event.timezone
   );
+  const transferDeadlineLabel = transferDeadline
+    ? formatOrganizerTransferCutoffLabel(transferDeadline, event.timezone)
+    : null;
 
   const [createForm, setCreateForm] = useState({
     name: '',
@@ -79,9 +80,6 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
         ticketSaleOpen,
         externalTicketUrl: externalTicketUrl.trim() || null,
         ticketTransfersEnabled,
-        ticketTransferCutoffAt: ticketTransferCutoff
-          ? new Date(ticketTransferCutoff)
-          : null,
       });
       toast.success('Ticket configuration updated');
     } catch (error) {
@@ -280,8 +278,8 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
             </div>
 
             <div>
-              <label
-                htmlFor="ticketTransferCutoff"
+              <div
+                id="ticketTransferCutoff"
                 className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
               >
                 Transfer cutoff
@@ -289,16 +287,28 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                   fieldKey="tickets.transferCutoff"
                   label="Transfer cutoff"
                 />
-              </label>
-              <input
-                id="ticketTransferCutoff"
-                type="datetime-local"
-                required={ticketTransfersEnabled}
-                value={ticketTransferCutoff}
-                onChange={(event) => setTicketTransferCutoff(event.target.value)}
+              </div>
+              <p
+                data-testid="ticket-transfer-cutoff"
                 aria-describedby={fieldHelpDescribedById('tickets.transferCutoff')}
-                className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
-              />
+                className="rounded-lg bg-gray-700/60 border border-gray-600 px-4 py-2 text-white"
+              >
+                {transferDeadlineLabel ? (
+                  <>
+                    {transferDeadlineLabel}
+                    <span className="ml-2 text-sm text-gray-400">
+                      ({event.timezone})
+                    </span>
+                  </>
+                ) : (
+                  'Unavailable — set a valid event start date and timezone.'
+                )}
+              </p>
+              <p className="mt-1.5 text-xs text-gray-400">
+                Derived from the event start date (one week before) in the
+                event timezone. It is not editable here and updates if the
+                start date or timezone changes.
+              </p>
             </div>
 
             <button
