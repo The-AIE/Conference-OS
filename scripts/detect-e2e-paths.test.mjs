@@ -91,6 +91,22 @@ test("a changed-file list of only docs/** emits e2e=false (#648)", () => {
   assert.match(cli.stdout, /build-e2e skipped/);
 });
 
+test("a changed-file list of only scripts/detect-e2e-paths.mjs emits e2e=true", () => {
+  const classified = classifyChangedFiles(["scripts/detect-e2e-paths.mjs"]);
+  assert.equal(classified.e2e, true);
+  assert.equal(classified.lighthouse, false);
+  assert.equal(
+    formatGithubOutput(classified),
+    "e2e=true\nlighthouse=false\n"
+  );
+
+  const cli = runDetector(["scripts/detect-e2e-paths.mjs"]);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.githubOutput, /^e2e=true$/m);
+  assert.match(cli.githubOutput, /^lighthouse=false$/m);
+  assert.match(cli.stdout, /build-e2e required/);
+});
+
 test("other workflow files stay e2e-irrelevant so the #648 skip survives", () => {
   assert.equal(
     classifyChangedFiles([".github/workflows/preview-deploy.yml"]).e2e,

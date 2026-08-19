@@ -13,9 +13,10 @@
  *
  * Err toward INCLUDE when uncertain — a false positive costs minutes; a
  * false negative ships a broken main. Doc-only and other-workflow-only
- * changes do not match. `.github/workflows/ci.yml` does match so a change
- * to the e2e job is exercised by that job (issue #1407). The #648 cost
- * control for docs/** is unchanged.
+ * changes do not match. `.github/workflows/ci.yml` and this detector
+ * itself do match so a change to the e2e job or its path gate is
+ * exercised by that job (issue #1407). The #648 cost control for
+ * docs/** is unchanged.
  *
  * Lighthouse is deliberately narrower than e2e: asset-only, script-only,
  * test-only, and workflow diffs skip the audit (issue #665).
@@ -35,7 +36,7 @@ import { fileURLToPath } from "node:url";
 // Same ERE shape the workflow used to grep -qE. Anchored at start of path;
 // `$` inside an alternative is an exact-file match, otherwise a prefix.
 export const E2E_PATH_PATTERN =
-  /^(src\/|prisma\/|tests\/e2e\/|public\/|scripts\/build\.mjs$|scripts\/schema-diff-guard\.mjs$|scripts\/database-env-guard\.mjs$|vercel\.json$|playwright\.config\.|lighthouserc\.json$|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|components\.json$|\.github\/workflows\/ci\.yml$)/;
+  /^(src\/|prisma\/|tests\/e2e\/|public\/|scripts\/build\.mjs$|scripts\/schema-diff-guard\.mjs$|scripts\/database-env-guard\.mjs$|scripts\/detect-e2e-paths\.mjs$|vercel\.json$|playwright\.config\.|lighthouserc\.json$|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|components\.json$|\.github\/workflows\/ci\.yml$)/;
 
 export const LIGHTHOUSE_PATH_PATTERN =
   /^(src\/|prisma\/|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|lighthouserc\.json$|public\/hero-)/;
