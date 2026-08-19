@@ -434,19 +434,21 @@ export async function getLeadEnrichmentForSponsor(input: {
     };
   }
 
+  // getLeadForEventSponsor already opened under the sponsor-bound AAD.
+  const opened = lead;
   const leadPublic: LeadPublicFields = {
-    id: lead.id,
-    eventSponsorId: lead.eventSponsorId,
-    source: lead.source,
-    capturedAt: lead.capturedAt,
-    firstName: lead.firstName,
-    lastName: lead.lastName,
-    email: lead.email,
-    companyName: lead.companyName,
-    jobTitle: lead.jobTitle,
+    id: opened.id,
+    eventSponsorId: opened.eventSponsorId,
+    source: opened.source,
+    capturedAt: opened.capturedAt,
+    firstName: opened.firstName ?? null,
+    lastName: opened.lastName ?? null,
+    email: opened.email ?? null,
+    companyName: opened.companyName ?? null,
+    jobTitle: opened.jobTitle ?? null,
   };
 
-  const normalizedEmail = normalizeCrmEmail(lead.email);
+  const normalizedEmail = normalizeCrmEmail(opened.email);
   if (!normalizedEmail) {
     return {
       ok: true,
@@ -455,7 +457,7 @@ export async function getLeadEnrichmentForSponsor(input: {
       entered: null,
       enrichment: null,
       sideBySide: buildSideBySideFields(
-        { companyName: lead.companyName, jobTitle: lead.jobTitle },
+        { companyName: opened.companyName, jobTitle: opened.jobTitle },
         null,
       ),
     };
@@ -473,7 +475,7 @@ export async function getLeadEnrichmentForSponsor(input: {
       entered: null,
       enrichment: null,
       sideBySide: buildSideBySideFields(
-        { companyName: lead.companyName, jobTitle: lead.jobTitle },
+        { companyName: opened.companyName, jobTitle: opened.jobTitle },
         null,
       ),
     };
@@ -517,7 +519,7 @@ export async function getLeadEnrichmentForSponsor(input: {
       entered: null,
       enrichment: null,
       sideBySide: buildSideBySideFields(
-        { companyName: lead.companyName, jobTitle: lead.jobTitle },
+        { companyName: opened.companyName, jobTitle: opened.jobTitle },
         null,
       ),
     };
@@ -663,6 +665,9 @@ export async function getLeadsEnrichmentForSponsor(input: {
 }): Promise<SponsorLeadEnrichmentBatchItem[]> {
   // Defense in depth: never trust a lead whose eventSponsorId does not match.
   // Foreign leads are dropped entirely — their emails must not enter the batch.
+  // listLeadsForEventSponsor already opened contact fields. Do not
+  // `.map(withOpenedLeadContactFields)` — a second argument would be
+  // the array index, not a tenant id.
   const scoped = input.leads.filter(
     (lead) => lead.eventSponsorId === input.eventSponsorId,
   );

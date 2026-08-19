@@ -12,7 +12,17 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+
+const mocks = vi.hoisted(() => ({
+  createPrismaClient: vi.fn(),
+}));
+
+vi.mock('@/lib/prisma-factory', () => ({
+  createPrismaClient: mocks.createPrismaClient,
+}));
+
 import {
   BACKFILL_TARGETS,
   DEFAULT_BATCH_SIZE,
@@ -20,8 +30,11 @@ import {
   applySealedCell,
   detectWrongAad,
   isForbiddenProductionHost,
+  isLeadBackfillTarget,
+  main,
   parseArgs,
   planCell,
+  resolveCellAad,
   resolveTargetAad,
   summarizePlan,
   summarizeVerify,
@@ -29,6 +42,7 @@ import {
 } from '../../scripts/backfill-field-encryption';
 import {
   FIELD_AAD,
+  bindLeadFieldAad,
   encryptField,
   isEncryptedSecret,
   openField,
@@ -44,9 +58,11 @@ function setTestKey(bytes = randomBytes(32)): string {
 
 describe('backfill-field-encryption (#638)', () => {
   const original = process.env.SECRETS_ENCRYPTION_KEY;
+  const originalDatabaseUrl = process.env.DATABASE_URL;
 
   beforeEach(() => {
     delete process.env.SECRETS_ENCRYPTION_KEY;
+    mocks.createPrismaClient.mockReset();
   });
 
   afterEach(() => {
@@ -55,10 +71,20 @@ describe('backfill-field-encryption (#638)', () => {
     } else {
       process.env.SECRETS_ENCRYPTION_KEY = original;
     }
+    if (originalDatabaseUrl === undefined) {
+      delete process.env.DATABASE_URL;
+    } else {
+      process.env.DATABASE_URL = originalDatabaseUrl;
+    }
   });
 
   it('uses the same production host marker as seed / slack backfill guards', () => {
     expect(PRODUCTION_HOST_MARKER).toBe('ep-noisy-wildflower-amb4t05z');
+  });
+
+  it('uses process.exit(await main()) as the CLI entrypoint', () => {
+    const source = readFileSync('scripts/backfill-field-encryption.ts', 'utf8');
+    expect(source).toMatch(/process\.exit\(await main\(/);
   });
 
   it('refuses production host without BACKFILL_FORCE', () => {
@@ -98,8 +124,13 @@ describe('backfill-field-encryption (#638)', () => {
       'GoogleAdsConnection.accessToken',
       'GoogleAdsConnection.refreshToken',
       'EventSponsor.contractUrl',
+      'Lead.firstName',
+      'Lead.lastName',
+      'Lead.email',
+      'Lead.companyName',
+      'Lead.jobTitle',
     ]);
-    expect(columns.join(' ')).not.toMatch(/CeParticipant|BoothStaff|RegistrationAnswer/);
+    expect(columns.join(' ')).not.toMatch(/CeParticipant|BoothStaff|RegistrationAnswer|CrmContact/);
   });
 
   it('plans seal for plaintext and round-trips under the correct AAD', () => {
@@ -169,15 +200,44 @@ describe('backfill-field-encryption (#638)', () => {
   });
 
   it('verify mode skips plaintext and null/empty without failing', () => {
+    // Finding 2: non-empty plaintext Lead cells are verification FAILURE,
+    // not skip-plaintext. --verify must exit nonzero if every Lead value
+    // is still plaintext. Null/empty still skip; non-Lead columns still
+    // skip leftover plaintext (legacy dual-read until operator backfill).
     setTestKey();
+    expect(
+      verifyCell(PLAIN_TOKEN, FIELD_AAD.LEAD_FIRST_NAME, {
+        plaintextIsFailure: true,
+      }),
+    ).toEqual({
+      action: 'verify-fail',
+      reason: 'plaintext Lead contact cell; expected enc:v1: ciphertext',
+    });
     expect(verifyCell(PLAIN_TOKEN, FIELD_AAD.META_ACCESS_TOKEN)).toEqual({
       action: 'skip-plaintext',
     });
-    expect(verifyCell(null, FIELD_AAD.META_ACCESS_TOKEN)).toEqual({
+    expect(verifyCell(null, FIELD_AAD.LEAD_FIRST_NAME, {
+      plaintextIsFailure: true,
+    })).toEqual({
       action: 'skip-null',
     });
-    expect(verifyCell('', FIELD_AAD.META_ACCESS_TOKEN)).toEqual({
+    expect(verifyCell('', FIELD_AAD.LEAD_FIRST_NAME, {
+      plaintextIsFailure: true,
+    })).toEqual({
       action: 'skip-empty',
+    });
+    expect(
+      summarizeVerify([
+        verifyCell(PLAIN_TOKEN, FIELD_AAD.LEAD_FIRST_NAME, {
+          plaintextIsFailure: true,
+        }),
+      ]),
+    ).toEqual({
+      verifyOk: 0,
+      verifyFail: 1,
+      skipPlaintext: 0,
+      skipEmpty: 0,
+      skipNull: 0,
     });
   });
 
@@ -282,16 +342,78 @@ describe('backfill-field-encryption (#638)', () => {
   it('plans all wired fields with their exact FIELD_AAD bindings', () => {
     setTestKey();
     for (const target of BACKFILL_TARGETS) {
-      const decision = planCell(`plain-${target.column}`, target.aad);
+      const aad = isLeadBackfillTarget(target)
+        ? resolveCellAad(target, 'sponsor_fixture')
+        : target.aad;
+      const decision = planCell(`plain-${target.column}`, aad);
       expect(decision.action).toBe('seal');
       if (decision.action === 'seal') {
-        expect(openField(decision.sealed, target.aad)).toBe(
+        expect(openField(decision.sealed, aad)).toBe(
           `plain-${target.column}`
         );
         // Cross-field AAD must fail
         const other = BACKFILL_TARGETS.find((t) => t.aad !== target.aad)!;
         expect(() => openField(decision.sealed, other.aad)).toThrow();
       }
+    }
+  });
+
+  it('binds Lead backfill AAD to eventSponsorId', () => {
+    const lead = BACKFILL_TARGETS.find((t) => t.aadKey === 'LEAD_EMAIL')!;
+    expect(isLeadBackfillTarget(lead)).toBe(true);
+    expect(resolveCellAad(lead, 'sponsor_fixture')).toBe(
+      bindLeadFieldAad(FIELD_AAD.LEAD_EMAIL, 'sponsor_fixture')
+    );
+    expect(() => resolveCellAad(lead, '')).toThrow(/eventSponsorId/);
+    const oauth = BACKFILL_TARGETS.find(
+      (t) => t.aadKey === 'META_ACCESS_TOKEN'
+    )!;
+    expect(isLeadBackfillTarget(oauth)).toBe(false);
+    expect(resolveCellAad(oauth)).toBe(FIELD_AAD.META_ACCESS_TOKEN);
+  });
+
+  it('--verify main() returns nonzero when a Lead cell is still plaintext', async () => {
+    setTestKey();
+    process.env.DATABASE_URL = 'postgresql://u:p@localhost:5432/cos_test';
+
+    const emptyFindMany = vi.fn(async () => []);
+    const leadFindMany = vi.fn(async () => [
+      {
+        id: 'lead_plaintext_1',
+        firstName: 'Ada',
+        eventSponsorId: 'sponsor_1',
+      },
+    ]);
+
+    mocks.createPrismaClient.mockReturnValue({
+      linkedInMarketingConnection: {
+        findMany: emptyFindMany,
+        update: vi.fn(),
+      },
+      metaMarketingConnection: { findMany: emptyFindMany, update: vi.fn() },
+      googleAdsConnection: { findMany: emptyFindMany, update: vi.fn() },
+      eventSponsor: { findMany: emptyFindMany, update: vi.fn() },
+      lead: { findMany: leadFindMany, update: vi.fn() },
+      $disconnect: vi.fn(async () => undefined),
+    });
+
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as never);
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const errorSpy = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+
+    try {
+      const code = await main(['--verify']);
+      expect(code).not.toBe(0);
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(leadFindMany).toHaveBeenCalled();
+    } finally {
+      exitSpy.mockRestore();
+      logSpy.mockRestore();
+      errorSpy.mockRestore();
     }
   });
 });

@@ -1,9 +1,10 @@
 # Field-level encryption at rest (#95 / I-14)
 
-> **Scope, as of 2026-08-09:** OAuth tokens, webhook URLs, dietary /
-> accessibility registration answers, EventSponsor.contractUrl, **and
-> SiteIntegrationSettings.webinarApiKey** are wired. CE license maps remain
-> catalogued-but-unwired (no write consumer yet).
+> **Scope, as of 2026-08-18:** OAuth tokens, webhook URLs, dietary /
+> accessibility registration answers, EventSponsor.contractUrl,
+> SiteIntegrationSettings.webinarApiKey, **and Lead contact fields**
+> (`firstName`, `lastName`, `email`, `companyName`, `jobTitle`) are wired.
+> CE license maps remain catalogued-but-unwired (no write consumer yet).
 > Booth staff scanning credentials (#1249 / F-39) use **one-way SHA-256**
 > (`BoothStaffToken.tokenHash`), not sealField — reversible storage would let a
 > leaked `SECRETS_ENCRYPTION_KEY` recover every live scanner secret. Issue #95 is
@@ -28,9 +29,15 @@ Generate (do not paste the output into git):
 openssl rand -base64 32
 ```
 
-Required in production via `scripts/bootstrap.ts`. Optional in local/dev:
-writers store plaintext when the key is unset so organizers can still use the
-app without configuring crypto.
+Required in production via `scripts/bootstrap.ts`. Optional in local/dev for
+OAuth tokens / webhooks / contract URLs: those writers store plaintext when
+the key is unset. **Lead contact PII writes fail closed** (throw) when the
+key is missing, unless the explicit local/dev flag
+`ALLOW_PLAINTEXT_PII_DEV=1` is set and neither `VERCEL_ENV` nor `NODE_ENV`
+is `production`. Do not reuse
+`ALLOW_MISSING_SECRETS_ENCRYPTION_KEY` for that (it only bypasses the boot
+guard). Never set `ALLOW_PLAINTEXT_PII_DEV` in any production config; the
+flag is ignored when a production predicate holds.
 
 Production builds and boot hard-assert the key via
 `scripts/secrets-encryption-key-guard.mjs` (and its TypeScript twin wired into
@@ -82,13 +89,26 @@ Empty string is intentionally never sealed so disconnect paths that clear
 | `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, ESP sync, and DSR export |
 | `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | `event-sponsor-contract-encryption.ts` + sponsorship service choke-points (`setEventSponsorContractUrl` / `getEventSponsorWithContractUrl`); public booth strips the field |
 | `SiteIntegrationSettings.webinarApiKey` | `FIELD_AAD.SITE_WEBINAR_API_KEY` | `site-integration-settings-encryption.ts` + `site-integration-settings.ts` choke-points; site-admin ESP form shows last-4 only |
+| `Lead.firstName` | `FIELD_AAD.LEAD_FIRST_NAME` bound as `` `${LEAD_FIRST_NAME}:${eventSponsorId}` `` | `lead-contact-encryption.ts` + `booth-lead-capture.ts` write choke-point (`encryptField` after normalize; never `sealSecret` re-encrypt). Capture API rejects submitted `enc:v1:` contact fields. Dual-read in `leadPublicFields`, `getLeadForEventSponsor`. |
+| `Lead.lastName` | `FIELD_AAD.LEAD_LAST_NAME` + eventSponsorId | same |
+| `Lead.email` | `FIELD_AAD.LEAD_EMAIL` + eventSponsorId | same — not a lookup key; `CrmContact.email` stays plaintext |
+| `Lead.companyName` | `FIELD_AAD.LEAD_COMPANY_NAME` + eventSponsorId | same |
+| `Lead.jobTitle` | `FIELD_AAD.LEAD_JOB_TITLE` + eventSponsorId | same |
 
 Schema comments on LinkedIn/Meta marketing connections already pointed at #95
 for these OAuth tokens. Existing plaintext rows dual-read; the next OAuth
 connect/refresh seals them. Dietary/accessibility answers seal when the
 question **label** matches the special-needs classifiers (t-shirt sizes stay
 plaintext — lower sensitivity). Contract URLs seal via the sponsorship service
-write path; legacy plaintext dual-reads until operator backfill.
+write path; legacy plaintext dual-reads until operator backfill. Lead contact
+fields seal at the booth capture write path after normalization (email
+lowercased first) with `encryptField` under AAD
+`${FIELD_AAD.LEAD_*}:${eventSponsorId}` so ciphertext cannot cross sponsors. Submitted
+contact values matching `/^enc:v1:/` are rejected at the capture route and
+lib. `CrmContact.email` is a separate lookup key and stays plaintext. Legacy
+Lead plaintext dual-reads until operator backfill. **No production rows were
+sealed under field-only AAD** — this feature's backfill has not run, so open
+does not fall back to the unbound catalog string.
 
 ### Catalogued, not yet wired (helpers ready)
 
@@ -119,6 +139,14 @@ import {
 } from '@/lib/event-sponsor-contract-encryption';
 const sealedUrl = sealEventSponsorContractUrl(plaintextUrl);
 const liveUrl = openEventSponsorContractUrl(row.contractUrl);
+
+// Lead contact PII (normalize first; prefer booth-lead-capture choke-points)
+import {
+  sealLeadContactFields,
+  withOpenedLeadContactFields,
+} from '@/lib/lead-contact-encryption';
+const sealedContact = sealLeadContactFields(normalizedContact, eventSponsorId);
+const liveLead = withOpenedLeadContactFields(row, eventSponsorId);
 
 // Json columns (dietary answers, license id maps)
 const sealedJson = sealJsonField(answerValue, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
@@ -154,9 +182,11 @@ Agents do not execute it.
 
 Dietary/accessibility answers seal on the next write; legacy plaintext rows
 are not bulk-backfilled here (operator procedure for answers, agents do not
-run it). `EventSponsor.contractUrl` is included in
-`scripts/backfill-field-encryption.ts` once the dual-read choke-points are
-deployed. CE license map backfill waits until that write path is wired.
+run it). `EventSponsor.contractUrl` and the five `Lead` contact columns are
+included in `scripts/backfill-field-encryption.ts` once the dual-read
+choke-points are deployed. Deploy readers first, then backfill — `openField`
+passes legacy plaintext through, so mixed rows stay readable. CE license map
+backfill waits until that write path is wired.
 
 ## Tests
 
@@ -166,6 +196,7 @@ npx vitest run tests/unit/secrets-encryption.test.ts
 npx vitest run tests/unit/registration-answer-encryption.test.ts
 npx vitest run tests/unit/event-sponsor-contract-encryption.test.ts
 npx vitest run tests/unit/site-integration-settings-encryption.test.ts
+npx vitest run tests/unit/lead-contact-encryption.test.ts
 ```
 
 Coverage includes round-trip encrypt/decrypt, random IV, AAD mismatch, tamper

@@ -433,6 +433,7 @@ describe("getLeadEnrichmentForSponsor (sponsor security + empty states)", () => 
     jobTitle: "Engineer",
     capturedByTokenId: "tok_1",
     idempotencyKey: "key-1",
+    eventSponsor: { eventId: "event_1" },
   };
 
   it("denies a sponsor requesting a lead belonging to a different eventSponsorId", async () => {
@@ -614,6 +615,7 @@ describe("listLeadsForEventSponsor (pagination)", () => {
       jobTitle: "Engineer",
       capturedByTokenId: "tok_1",
       idempotencyKey: `key-${i}`,
+      eventSponsor: { eventId: "event_1" },
     };
   }
 
