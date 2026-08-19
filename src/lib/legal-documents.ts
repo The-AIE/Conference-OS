@@ -136,11 +136,19 @@ export type LegalDocumentReadiness = {
  * 2. Generic ALL-CAPS bracket tokens, excluding markdown inline-link labels
  *    (`[GDPR](/gdpr)`, `[FAQ](/faq)`), reference links (`[GDPR][ref]`), and
  *    CommonMark link definitions at line start with up to three leading
- *    spaces (`[GDPR]: https://...`). Mid-sentence `[TOKEN]:` is still a
+ *    spaces *and a destination* (`[GDPR]: https://...`). A bare `[TOKEN]:`
+ *    with only whitespace after it on that line is not a definition and is
+ *    still a placeholder (#1419). Mid-sentence `[TOKEN]:` is still a
  *    placeholder — CommonMark does not recognise a definition there (#1410).
+ *
+ * Stricter than CommonMark, deliberately: a 4-space-indented definition
+ * (indented code), a definition inside a fenced code block, and a
+ * destination that starts on the next line are all reported. Flagging a
+ * placeholder that turns out to be code costs an operator one glance;
+ * missing a real one ships it.
  */
 const LEGAL_BRACKET_PLACEHOLDER_RE =
-  /\[([A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*)\](?!\(|\[|(?<=(?:^|\n) {0,3}\[[A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*\]):)/g;
+  /\[([A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*)\](?!\(|\[|(?<=(?:^|\n) {0,3}\[[A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*\]):(?=[ \t]*\S))/g;
 
 /**
  * Fill-ins from the in-repo legal starter templates
