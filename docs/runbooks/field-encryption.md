@@ -29,9 +29,13 @@ Generate (do not paste the output into git):
 openssl rand -base64 32
 ```
 
-Required in production via `scripts/bootstrap.ts`. Optional in local/dev:
-writers store plaintext when the key is unset so organizers can still use the
-app without configuring crypto.
+Required in production via `scripts/bootstrap.ts`. Optional in local/dev for
+OAuth tokens / webhooks / contract URLs: those writers store plaintext when
+the key is unset. **Lead contact PII writes fail closed** (throw) when the
+key is missing, unless the explicit local/dev flag
+`ALLOW_PLAINTEXT_PII_DEV=1` is set. Do not reuse
+`ALLOW_MISSING_SECRETS_ENCRYPTION_KEY` for that (it only bypasses the boot
+guard). Never set `ALLOW_PLAINTEXT_PII_DEV` in any production config.
 
 Production builds and boot hard-assert the key via
 `scripts/secrets-encryption-key-guard.mjs` (and its TypeScript twin wired into
@@ -83,11 +87,11 @@ Empty string is intentionally never sealed so disconnect paths that clear
 | `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, ESP sync, and DSR export |
 | `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | `event-sponsor-contract-encryption.ts` + sponsorship service choke-points (`setEventSponsorContractUrl` / `getEventSponsorWithContractUrl`); public booth strips the field |
 | `SiteIntegrationSettings.webinarApiKey` | `FIELD_AAD.SITE_WEBINAR_API_KEY` | `site-integration-settings-encryption.ts` + `site-integration-settings.ts` choke-points; site-admin ESP form shows last-4 only |
-| `Lead.firstName` | `FIELD_AAD.LEAD_FIRST_NAME` | `lead-contact-encryption.ts` + `booth-lead-capture.ts` write choke-point (`sealLeadContactFields` after normalize); dual-read in `leadPublicFields`, `getLeadForEventSponsor`, and `crm/enrichment.ts` |
-| `Lead.lastName` | `FIELD_AAD.LEAD_LAST_NAME` | same |
-| `Lead.email` | `FIELD_AAD.LEAD_EMAIL` | same — not a lookup key; `CrmContact.email` stays plaintext |
-| `Lead.companyName` | `FIELD_AAD.LEAD_COMPANY_NAME` | same |
-| `Lead.jobTitle` | `FIELD_AAD.LEAD_JOB_TITLE` | same |
+| `Lead.firstName` | `FIELD_AAD.LEAD_FIRST_NAME` bound as `` `${LEAD_FIRST_NAME}:${eventId}` `` | `lead-contact-encryption.ts` + `booth-lead-capture.ts` write choke-point (`encryptField` after normalize; never `sealSecret` re-encrypt). Capture API rejects submitted `enc:v1:` contact fields. Dual-read in `leadPublicFields`, `getLeadForEventSponsor`. |
+| `Lead.lastName` | `FIELD_AAD.LEAD_LAST_NAME` + event id | same |
+| `Lead.email` | `FIELD_AAD.LEAD_EMAIL` + event id | same — not a lookup key; `CrmContact.email` stays plaintext |
+| `Lead.companyName` | `FIELD_AAD.LEAD_COMPANY_NAME` + event id | same |
+| `Lead.jobTitle` | `FIELD_AAD.LEAD_JOB_TITLE` + event id | same |
 
 Schema comments on LinkedIn/Meta marketing connections already pointed at #95
 for these OAuth tokens. Existing plaintext rows dual-read; the next OAuth
@@ -96,8 +100,13 @@ question **label** matches the special-needs classifiers (t-shirt sizes stay
 plaintext — lower sensitivity). Contract URLs seal via the sponsorship service
 write path; legacy plaintext dual-reads until operator backfill. Lead contact
 fields seal at the booth capture write path after normalization (email
-lowercased first); `CrmContact.email` is a separate lookup key and stays
-plaintext. Legacy Lead plaintext dual-reads until operator backfill.
+lowercased first) with `encryptField` under AAD
+`${FIELD_AAD.LEAD_*}:${eventId}` so ciphertext cannot cross events. Submitted
+contact values matching `/^enc:v1:/` are rejected at the capture route and
+lib. `CrmContact.email` is a separate lookup key and stays plaintext. Legacy
+Lead plaintext dual-reads until operator backfill. **No production rows were
+sealed under field-only AAD** — this feature's backfill has not run, so open
+does not fall back to the unbound catalog string.
 
 ### Catalogued, not yet wired (helpers ready)
 
@@ -134,8 +143,8 @@ import {
   sealLeadContactFields,
   withOpenedLeadContactFields,
 } from '@/lib/lead-contact-encryption';
-const sealedContact = sealLeadContactFields(normalizedContact);
-const liveLead = withOpenedLeadContactFields(row);
+const sealedContact = sealLeadContactFields(normalizedContact, eventId);
+const liveLead = withOpenedLeadContactFields(row, eventId);
 
 // Json columns (dietary answers, license id maps)
 const sealedJson = sealJsonField(answerValue, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);

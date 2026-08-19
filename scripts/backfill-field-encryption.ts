@@ -44,6 +44,7 @@ import type { PrismaClient } from '@prisma/client';
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   FIELD_AAD,
+  bindLeadFieldAad,
   encryptField,
   isEncryptedSecret,
   isSecretsEncryptionConfigured,
@@ -228,6 +229,28 @@ export function resolveTargetAad(target: BackfillTarget): string {
   return fromCatalog;
 }
 
+export function isLeadBackfillTarget(target: BackfillTarget): boolean {
+  return target.table === 'Lead';
+}
+
+/**
+ * AAD used for one cell. Lead columns bind the field catalog string to
+ * Event.id (`bindLeadFieldAad`). Other targets use the static FIELD_AAD.
+ */
+export function resolveCellAad(
+  target: BackfillTarget,
+  tenantId?: string | null
+): string {
+  const base = resolveTargetAad(target);
+  if (!isLeadBackfillTarget(target)) return base;
+  if (!tenantId?.trim()) {
+    throw new Error(
+      `Lead backfill requires eventSponsor.eventId to bind AAD for ${target.table}.${target.column}`
+    );
+  }
+  return bindLeadFieldAad(base, tenantId);
+}
+
 /**
  * Pure planner for one cell. Does not touch the DB.
  *
@@ -288,14 +311,25 @@ export function planCell(
 /**
  * Pure verification for one already-stored cell.
  * Confirms sealed values open with the expected AAD.
+ *
+ * Finding 2: when `plaintextIsFailure` is set (Lead columns), a non-empty
+ * plaintext cell is a verification FAILURE, not skip-plaintext. Otherwise
+ * `--verify` exits 0 even if every Lead value is still plaintext.
  */
 export function verifyCell(
   value: string | null | undefined,
-  aad: string
+  aad: string,
+  options?: { plaintextIsFailure?: boolean }
 ): VerifyAction {
   if (value == null) return { action: 'skip-null' };
   if (value === '') return { action: 'skip-empty' };
   if (!isEncryptedSecret(value)) {
+    if (options?.plaintextIsFailure) {
+      return {
+        action: 'verify-fail',
+        reason: 'plaintext Lead contact cell; expected enc:v1: ciphertext',
+      };
+    }
     return { action: 'skip-plaintext' };
   }
 
@@ -420,7 +454,7 @@ export function parseArgs(argv: string[]): {
   return { apply, verify, batchSize };
 }
 
-type CellRow = { id: string; value: string | null };
+type CellRow = { id: string; value: string | null; tenantId?: string };
 
 type Delegate = {
   findMany: (args: {
@@ -428,7 +462,7 @@ type Delegate = {
     skip?: number;
     cursor?: { id: string };
     orderBy: { id: 'asc' };
-    select: Record<string, boolean>;
+    select: Record<string, boolean | { select: Record<string, boolean> }>;
   }) => Promise<Array<Record<string, unknown>>>;
   update: (args: {
     where: { id: string };
@@ -462,20 +496,42 @@ export async function* iterateColumnBatches(
   let cursor: string | undefined;
 
   for (;;) {
+    const select: Record<
+      string,
+      boolean | { select: Record<string, boolean> }
+    > = {
+      id: true,
+      [target.column]: true,
+    };
+    if (isLeadBackfillTarget(target)) {
+      select.eventSponsor = { select: { eventId: true } };
+    }
+
     const rows = await delegate.findMany({
       take: batchSize,
       ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
       orderBy: { id: 'asc' },
-      select: { id: true, [target.column]: true },
+      select,
     });
 
     if (rows.length === 0) break;
 
-    yield rows.map((row) => ({
-      id: String(row.id),
-      value:
-        row[target.column] == null ? null : String(row[target.column] as string),
-    }));
+    yield rows.map((row) => {
+      const eventSponsor = row.eventSponsor as
+        | { eventId?: string }
+        | null
+        | undefined;
+      return {
+        id: String(row.id),
+        value:
+          row[target.column] == null
+            ? null
+            : String(row[target.column] as string),
+        tenantId: isLeadBackfillTarget(target)
+          ? eventSponsor?.eventId
+          : undefined,
+      };
+    });
 
     cursor = String(rows[rows.length - 1]!.id);
     if (rows.length < batchSize) break;
@@ -524,7 +580,7 @@ async function processTargetPlan(
   target: BackfillTarget,
   opts: { apply: boolean; batchSize: number }
 ): Promise<PlanSummary> {
-  const aad = resolveTargetAad(target);
+  resolveTargetAad(target);
   const totals: PlanSummary = {
     seal: 0,
     skipAlreadySealed: 0,
@@ -543,6 +599,7 @@ async function processTargetPlan(
     const actions: PlanAction[] = [];
 
     for (const row of batch) {
+      const aad = resolveCellAad(target, row.tenantId);
       const decision = planCell(row.value, aad);
       actions.push(decision);
 
@@ -586,7 +643,7 @@ async function processTargetVerify(
   target: BackfillTarget,
   batchSize: number
 ): Promise<VerifySummary> {
-  const aad = resolveTargetAad(target);
+  resolveTargetAad(target);
   const totals: VerifySummary = {
     verifyOk: 0,
     verifyFail: 0,
@@ -602,7 +659,16 @@ async function processTargetVerify(
     const actions: VerifyAction[] = [];
 
     for (const row of batch) {
-      const decision = verifyCell(row.value, aad);
+      let decision: VerifyAction;
+      try {
+        const aad = resolveCellAad(target, row.tenantId);
+        decision = verifyCell(row.value, aad, {
+          plaintextIsFailure: isLeadBackfillTarget(target),
+        });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'unknown AAD error';
+        decision = { action: 'verify-fail', reason: msg };
+      }
       actions.push(decision);
       if (decision.action === 'verify-fail' && failSamples.length < 20) {
         failSamples.push(`${row.id}: ${decision.reason}`);
@@ -699,7 +765,8 @@ async function main(): Promise<void> {
       }
       if (totalFail > 0) {
         console.error(
-          `\nVerification FAILED: ${totalFail} sealed value(s) did not open under the expected AAD.\n` +
+          `\nVerification FAILED: ${totalFail} value(s) failed verification ` +
+            `(wrong AAD, decrypt error, or plaintext Lead cell).\n` +
             'Do not re-run --apply. Investigate key/AAD mismatch immediately.\n'
         );
         exitCode = 1;

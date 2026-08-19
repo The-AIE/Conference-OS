@@ -27,6 +27,7 @@ import {
   resolveBoothTokenTtlMs,
 } from "@/lib/booth-staff-tokens";
 import {
+  leadContactContainsCiphertextInput,
   sealLeadContactFields,
   withOpenedLeadContactFields,
 } from "@/lib/lead-contact-encryption";
@@ -299,8 +300,8 @@ export type LeadPublicFields = {
   jobTitle: string | null;
 };
 
-function leadPublicFields(lead: Lead): LeadPublicFields {
-  const opened = withOpenedLeadContactFields(lead);
+function leadPublicFields(lead: Lead, tenantId: string): LeadPublicFields {
+  const opened = withOpenedLeadContactFields(lead, tenantId);
   return {
     id: lead.id,
     eventSponsorId: lead.eventSponsorId,
@@ -328,8 +329,12 @@ export async function getLeadForEventSponsor(input: {
       id: input.leadId,
       eventSponsorId: input.eventSponsorId,
     },
+    include: { eventSponsor: { select: { eventId: true } } },
   });
-  return row ? withOpenedLeadContactFields(row) : null;
+  if (!row) return null;
+  const tenantId = row.eventSponsor.eventId;
+  const { eventSponsor: _eventSponsor, ...lead } = row;
+  return withOpenedLeadContactFields(lead, tenantId);
 }
 
 /**
@@ -379,12 +384,16 @@ export async function listLeadsForEventSponsor(
       orderBy: { capturedAt: "desc" },
       take,
       skip,
+      include: { eventSponsor: { select: { eventId: true } } },
     }),
     prisma.lead.count({ where }),
   ]);
 
   return {
-    leads: rows.map(leadPublicFields),
+    leads: rows.map((row) => {
+      const { eventSponsor, ...lead } = row;
+      return leadPublicFields(lead, eventSponsor.eventId);
+    }),
     total,
     take,
     skip,
@@ -410,6 +419,12 @@ export async function captureBoothLead(
     return { ok: false, status: 400, error: "Invalid idempotency key." };
   }
 
+  // Finding 1: untrusted capture input must never take the ciphertext path.
+  // Reject submitted contact fields that look like enc:v1: before any decrypt.
+  if (leadContactContainsCiphertextInput(input.contact)) {
+    return { ok: false, status: 400, error: "Invalid contact field." };
+  }
+
   const tokenHash = hashBoothStaffToken(input.rawToken);
   const token = await prisma.boothStaffToken.findUnique({
     where: { tokenHash },
@@ -419,6 +434,7 @@ export async function captureBoothLead(
       deviceFingerprint: true,
       expiresAt: true,
       revokedAt: true,
+      eventSponsor: { select: { eventId: true } },
     },
   });
 
@@ -466,9 +482,14 @@ export async function captureBoothLead(
     return { ok: false, status: 401, error: BOOTH_AUTH_FAILURE.error };
   }
 
+  const tenantId = token.eventSponsor?.eventId?.trim();
+  if (!tenantId) {
+    return { ok: false, status: 400, error: "Invalid contact field." };
+  }
+
   // Normalize BEFORE seal so decrypted values stay the CRM-matching form.
   const contact = normalizeLeadContact(input.contact);
-  const sealed = sealLeadContactFields(contact);
+  const sealed = sealLeadContactFields(contact, tenantId);
   const capturedAt =
     input.capturedAt instanceof Date && !Number.isNaN(input.capturedAt.getTime())
       ? input.capturedAt
@@ -489,7 +510,7 @@ export async function captureBoothLead(
 
   try {
     const lead = await prisma.lead.create({ data });
-    return { ok: true, lead: leadPublicFields(lead), created: true };
+    return { ok: true, lead: leadPublicFields(lead, tenantId), created: true };
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;
 
@@ -513,6 +534,6 @@ export async function captureBoothLead(
         error: "Lead replay conflict; retry the capture.",
       };
     }
-    return { ok: true, lead: leadPublicFields(existing), created: false };
+    return { ok: true, lead: leadPublicFields(existing, tenantId), created: false };
   }
 }

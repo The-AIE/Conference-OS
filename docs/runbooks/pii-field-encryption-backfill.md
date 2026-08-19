@@ -37,11 +37,11 @@ cells **in place**, with:
 | `GoogleAdsConnection` | `accessToken` | `GOOGLE_ADS_ACCESS_TOKEN` |
 | `GoogleAdsConnection` | `refreshToken` | `GOOGLE_ADS_REFRESH_TOKEN` |
 | `EventSponsor` | `contractUrl` | `EVENT_SPONSOR_CONTRACT_URL` |
-| `Lead` | `firstName` | `LEAD_FIRST_NAME` |
-| `Lead` | `lastName` | `LEAD_LAST_NAME` |
-| `Lead` | `email` | `LEAD_EMAIL` |
-| `Lead` | `companyName` | `LEAD_COMPANY_NAME` |
-| `Lead` | `jobTitle` | `LEAD_JOB_TITLE` |
+| `Lead` | `firstName` | `LEAD_FIRST_NAME` bound to `Event.id` (`Lead.firstName:${eventId}`) |
+| `Lead` | `lastName` | `LEAD_LAST_NAME` + event id |
+| `Lead` | `email` | `LEAD_EMAIL` + event id |
+| `Lead` | `companyName` | `LEAD_COMPANY_NAME` + event id |
+| `Lead` | `jobTitle` | `LEAD_JOB_TITLE` + event id |
 
 **Not covered here** (use existing script): Slack/Discord webhooks →
 `scripts/backfill-slack-webhook-encryption.ts` (#502).
@@ -140,6 +140,14 @@ npx tsx scripts/backfill-field-encryption.ts --verify
 Expect `verifyFail=0` and `ok` counts matching previously sealed + newly sealed
 cells. Remaining `plaintext` counts should be zero for columns that had
 `seal>0` on apply (re-run dry-run to confirm `seal=0`).
+
+**Lead contact columns:** a non-empty plaintext cell is a **verification
+failure** (not `skip-plaintext`). `--verify` exits non-zero if any Lead value
+is still plaintext. OAuth/contract columns still skip leftover plaintext.
+
+Lead AAD is event-bound (`${FIELD_AAD.LEAD_*}:${eventId}`). There are no
+production rows sealed under field-only AAD — this feature's backfill has
+not run, so the script does not attempt a field-only decrypt fallback.
 
 ### 6. Spot-check the app
 

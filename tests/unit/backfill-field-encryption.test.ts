@@ -20,8 +20,10 @@ import {
   applySealedCell,
   detectWrongAad,
   isForbiddenProductionHost,
+  isLeadBackfillTarget,
   parseArgs,
   planCell,
+  resolveCellAad,
   resolveTargetAad,
   summarizePlan,
   summarizeVerify,
@@ -29,6 +31,7 @@ import {
 } from '../../scripts/backfill-field-encryption';
 import {
   FIELD_AAD,
+  bindLeadFieldAad,
   encryptField,
   isEncryptedSecret,
   openField,
@@ -174,15 +177,44 @@ describe('backfill-field-encryption (#638)', () => {
   });
 
   it('verify mode skips plaintext and null/empty without failing', () => {
+    // Finding 2: non-empty plaintext Lead cells are verification FAILURE,
+    // not skip-plaintext. --verify must exit nonzero if every Lead value
+    // is still plaintext. Null/empty still skip; non-Lead columns still
+    // skip leftover plaintext (legacy dual-read until operator backfill).
     setTestKey();
+    expect(
+      verifyCell(PLAIN_TOKEN, FIELD_AAD.LEAD_FIRST_NAME, {
+        plaintextIsFailure: true,
+      }),
+    ).toEqual({
+      action: 'verify-fail',
+      reason: 'plaintext Lead contact cell; expected enc:v1: ciphertext',
+    });
     expect(verifyCell(PLAIN_TOKEN, FIELD_AAD.META_ACCESS_TOKEN)).toEqual({
       action: 'skip-plaintext',
     });
-    expect(verifyCell(null, FIELD_AAD.META_ACCESS_TOKEN)).toEqual({
+    expect(verifyCell(null, FIELD_AAD.LEAD_FIRST_NAME, {
+      plaintextIsFailure: true,
+    })).toEqual({
       action: 'skip-null',
     });
-    expect(verifyCell('', FIELD_AAD.META_ACCESS_TOKEN)).toEqual({
+    expect(verifyCell('', FIELD_AAD.LEAD_FIRST_NAME, {
+      plaintextIsFailure: true,
+    })).toEqual({
       action: 'skip-empty',
+    });
+    expect(
+      summarizeVerify([
+        verifyCell(PLAIN_TOKEN, FIELD_AAD.LEAD_FIRST_NAME, {
+          plaintextIsFailure: true,
+        }),
+      ]),
+    ).toEqual({
+      verifyOk: 0,
+      verifyFail: 1,
+      skipPlaintext: 0,
+      skipEmpty: 0,
+      skipNull: 0,
     });
   });
 
@@ -287,10 +319,13 @@ describe('backfill-field-encryption (#638)', () => {
   it('plans all wired fields with their exact FIELD_AAD bindings', () => {
     setTestKey();
     for (const target of BACKFILL_TARGETS) {
-      const decision = planCell(`plain-${target.column}`, target.aad);
+      const aad = isLeadBackfillTarget(target)
+        ? resolveCellAad(target, 'event_fixture')
+        : target.aad;
+      const decision = planCell(`plain-${target.column}`, aad);
       expect(decision.action).toBe('seal');
       if (decision.action === 'seal') {
-        expect(openField(decision.sealed, target.aad)).toBe(
+        expect(openField(decision.sealed, aad)).toBe(
           `plain-${target.column}`
         );
         // Cross-field AAD must fail
@@ -298,5 +333,19 @@ describe('backfill-field-encryption (#638)', () => {
         expect(() => openField(decision.sealed, other.aad)).toThrow();
       }
     }
+  });
+
+  it('binds Lead backfill AAD to the event tenant', () => {
+    const lead = BACKFILL_TARGETS.find((t) => t.aadKey === 'LEAD_EMAIL')!;
+    expect(isLeadBackfillTarget(lead)).toBe(true);
+    expect(resolveCellAad(lead, 'event_fixture')).toBe(
+      bindLeadFieldAad(FIELD_AAD.LEAD_EMAIL, 'event_fixture')
+    );
+    expect(() => resolveCellAad(lead, '')).toThrow(/eventSponsor.eventId/);
+    const oauth = BACKFILL_TARGETS.find(
+      (t) => t.aadKey === 'META_ACCESS_TOKEN'
+    )!;
+    expect(isLeadBackfillTarget(oauth)).toBe(false);
+    expect(resolveCellAad(oauth)).toBe(FIELD_AAD.META_ACCESS_TOKEN);
   });
 });

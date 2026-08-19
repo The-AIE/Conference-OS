@@ -75,10 +75,14 @@ vi.mock("@/lib/logger", () => ({
 import {
   SECRETS_ENCRYPTION_PREFIX,
   FIELD_AAD,
+  bindLeadFieldAad,
   isEncryptedSecret,
   openField,
 } from "@/lib/field-encryption";
 import {
+  ALLOW_PLAINTEXT_PII_DEV,
+  isUntrustedCiphertextInput,
+  leadContactContainsCiphertextInput,
   openLeadCompanyName,
   openLeadEmail,
   openLeadFirstName,
@@ -92,6 +96,7 @@ import {
   sealLeadLastName,
   withOpenedLeadContactFields,
 } from "@/lib/lead-contact-encryption";
+import * as secretsEncryption from "@/lib/secrets-encryption";
 import {
   captureBoothLead,
   getLeadForEventSponsor,
@@ -105,6 +110,7 @@ const FUTURE = new Date("2026-08-10T12:00:00.000Z");
 const RAW_TOKEN = "A".repeat(43);
 const DEVICE_A = "device-fingerprint-aaaa";
 const IDEMPOTENCY_KEY = "550e8400-e29b-41d4-a716-446655440000";
+const EVENT_TENANT = "event_1";
 
 const CONTACT = {
   firstName: "Ada",
@@ -126,6 +132,7 @@ type StoredLead = {
   jobTitle: string | null;
   capturedByTokenId: string;
   idempotencyKey: string;
+  eventSponsor: { eventId: string };
 };
 
 function setTestKey(bytes = randomBytes(32)): void {
@@ -139,6 +146,7 @@ function armCaptureAuth(): void {
     deviceFingerprint: null,
     expiresAt: FUTURE,
     revokedAt: null,
+    eventSponsor: { eventId: EVENT_TENANT },
   });
   mocks.boothStaffTokenUpdateMany.mockResolvedValue({ count: 1 });
 }
@@ -172,6 +180,7 @@ function bindStoredLeadEcho(): { stored: { current: StoredLead | null } } {
         jobTitle: args.data.jobTitle,
         capturedByTokenId: args.data.capturedByToken.connect.id,
         idempotencyKey: args.data.idempotencyKey,
+        eventSponsor: { eventId: EVENT_TENANT },
       };
       stored.current = row;
       return row;
@@ -187,10 +196,12 @@ function bindStoredLeadEcho(): { stored: { current: StoredLead | null } } {
 
 describe("lead contact field encryption (#1120)", () => {
   const original = process.env.SECRETS_ENCRYPTION_KEY;
+  const originalPlaintextDev = process.env[ALLOW_PLAINTEXT_PII_DEV];
 
   beforeEach(() => {
     vi.clearAllMocks();
     delete process.env.SECRETS_ENCRYPTION_KEY;
+    delete process.env[ALLOW_PLAINTEXT_PII_DEV];
   });
 
   afterEach(() => {
@@ -199,12 +210,17 @@ describe("lead contact field encryption (#1120)", () => {
     } else {
       process.env.SECRETS_ENCRYPTION_KEY = original;
     }
+    if (originalPlaintextDev === undefined) {
+      delete process.env[ALLOW_PLAINTEXT_PII_DEV];
+    } else {
+      process.env[ALLOW_PLAINTEXT_PII_DEV] = originalPlaintextDev;
+    }
   });
 
   describe("module (mirrors event-sponsor-contract-encryption)", () => {
     it("seals each field under its own AAD and dual-reads them open", () => {
       setTestKey();
-      const sealed = sealLeadContactFields({ ...CONTACT });
+      const sealed = sealLeadContactFields({ ...CONTACT }, EVENT_TENANT);
       expect(isEncryptedSecret(sealed.firstName!)).toBe(true);
       expect(isEncryptedSecret(sealed.lastName!)).toBe(true);
       expect(isEncryptedSecret(sealed.email!)).toBe(true);
@@ -213,39 +229,92 @@ describe("lead contact field encryption (#1120)", () => {
       expect(sealed.email).not.toContain("ada@example.com");
       expect(sealed.firstName).not.toContain("Ada");
 
-      const opened = withOpenedLeadContactFields(sealed);
+      const opened = withOpenedLeadContactFields(sealed, EVENT_TENANT);
       expect(opened).toEqual(CONTACT);
 
-      expect(openLeadFirstName(sealed.firstName)).toBe(CONTACT.firstName);
-      expect(openLeadLastName(sealed.lastName)).toBe(CONTACT.lastName);
-      expect(openLeadEmail(sealed.email)).toBe(CONTACT.email);
-      expect(openLeadCompanyName(sealed.companyName)).toBe(CONTACT.companyName);
-      expect(openLeadJobTitle(sealed.jobTitle)).toBe(CONTACT.jobTitle);
+      expect(openLeadFirstName(sealed.firstName, EVENT_TENANT)).toBe(
+        CONTACT.firstName,
+      );
+      expect(openLeadLastName(sealed.lastName, EVENT_TENANT)).toBe(
+        CONTACT.lastName,
+      );
+      expect(openLeadEmail(sealed.email, EVENT_TENANT)).toBe(CONTACT.email);
+      expect(openLeadCompanyName(sealed.companyName, EVENT_TENANT)).toBe(
+        CONTACT.companyName,
+      );
+      expect(openLeadJobTitle(sealed.jobTitle, EVENT_TENANT)).toBe(
+        CONTACT.jobTitle,
+      );
     });
 
     it("does not open a field under a sibling Lead AAD", () => {
       setTestKey();
-      const sealedEmail = sealLeadEmail(CONTACT.email);
+      const sealedEmail = sealLeadEmail(CONTACT.email, EVENT_TENANT);
       expect(() =>
-        openField(sealedEmail, FIELD_AAD.LEAD_FIRST_NAME),
+        openField(
+          sealedEmail,
+          bindLeadFieldAad(FIELD_AAD.LEAD_FIRST_NAME, EVENT_TENANT),
+        ),
       ).toThrow();
-      expect(openLeadEmail(sealedEmail)).toBe(CONTACT.email);
+      expect(openLeadEmail(sealedEmail, EVENT_TENANT)).toBe(CONTACT.email);
+    });
+
+    it("does not open a field sealed under a different event tenant", () => {
+      setTestKey();
+      const sealed = sealLeadFirstName(CONTACT.firstName, EVENT_TENANT);
+      expect(openLeadFirstName(sealed, EVENT_TENANT)).toBe(CONTACT.firstName);
+      expect(() => openLeadFirstName(sealed, "event_other")).toThrow();
     });
 
     it("stores plaintext when encryption key is unset (local/dev dual-write)", () => {
-      const stored = sealLeadFirstName(CONTACT.firstName);
+      // Finding 3: PII writes fail closed without a key; plaintext only
+      // under ALLOW_PLAINTEXT_PII_DEV=1 (never ALLOW_MISSING_SECRETS_ENCRYPTION_KEY).
+      expect(() =>
+        sealLeadFirstName(CONTACT.firstName, EVENT_TENANT),
+      ).toThrow(/SECRETS_ENCRYPTION_KEY/);
+
+      const previousMissingKey = process.env.ALLOW_MISSING_SECRETS_ENCRYPTION_KEY;
+      process.env.ALLOW_MISSING_SECRETS_ENCRYPTION_KEY = "1";
+      expect(() =>
+        sealLeadFirstName(CONTACT.firstName, EVENT_TENANT),
+      ).toThrow(/SECRETS_ENCRYPTION_KEY/);
+      if (previousMissingKey === undefined) {
+        delete process.env.ALLOW_MISSING_SECRETS_ENCRYPTION_KEY;
+      } else {
+        process.env.ALLOW_MISSING_SECRETS_ENCRYPTION_KEY = previousMissingKey;
+      }
+
+      process.env[ALLOW_PLAINTEXT_PII_DEV] = "1";
+      const stored = sealLeadFirstName(CONTACT.firstName, EVENT_TENANT);
       expect(stored).toBe(CONTACT.firstName);
       expect(isEncryptedSecret(stored!)).toBe(false);
-      expect(openLeadFirstName(stored)).toBe(CONTACT.firstName);
+      expect(openLeadFirstName(stored, EVENT_TENANT)).toBe(CONTACT.firstName);
     });
 
     it("never seals null or empty string", () => {
       setTestKey();
-      expect(sealLeadEmail(null)).toBeNull();
-      expect(sealLeadEmail(undefined)).toBeNull();
-      expect(sealLeadEmail("")).toBe("");
-      expect(openLeadEmail(null)).toBeNull();
-      expect(openLeadEmail("")).toBe("");
+      expect(sealLeadEmail(null, EVENT_TENANT)).toBeNull();
+      expect(sealLeadEmail(undefined, EVENT_TENANT)).toBeNull();
+      expect(sealLeadEmail("", EVENT_TENANT)).toBe("");
+      expect(openLeadEmail(null, EVENT_TENANT)).toBeNull();
+      expect(openLeadEmail("", EVENT_TENANT)).toBe("");
+    });
+
+    it("never takes the ciphertext re-encrypt path for untrusted input (finding 1)", () => {
+      setTestKey();
+      const victimPlain = "VictimSecretName";
+      const leaked = sealLeadFirstName(victimPlain, EVENT_TENANT)!;
+      expect(isEncryptedSecret(leaked)).toBe(true);
+
+      const decryptSpy = vi.spyOn(secretsEncryption, "decryptSecret");
+      const resealed = sealLeadFirstName(leaked, EVENT_TENANT)!;
+      expect(decryptSpy).not.toHaveBeenCalled();
+      decryptSpy.mockRestore();
+
+      // encryptField treats the leaked blob as the plaintext payload.
+      expect(openLeadFirstName(resealed, EVENT_TENANT)).toBe(leaked);
+      expect(openLeadFirstName(resealed, EVENT_TENANT)).not.toBe(victimPlain);
+      expect(resealed).not.toBe(leaked);
     });
   });
 
@@ -354,7 +423,7 @@ describe("lead contact field encryption (#1120)", () => {
       );
       expect(stored.current!.email).not.toContain("Mixed.Case");
       expect(stored.current!.email).not.toContain("mixed.case@example.com");
-      expect(openLeadEmail(stored.current!.email)).toBe(
+      expect(openLeadEmail(stored.current!.email, EVENT_TENANT)).toBe(
         "mixed.case@example.com",
       );
     });
@@ -439,16 +508,17 @@ describe("lead contact field encryption (#1120)", () => {
       ];
 
       for (const { aad, plain } of columns) {
-        const first = planCell(plain, aad);
+        const boundAad = bindLeadFieldAad(aad, EVENT_TENANT);
+        const first = planCell(plain, boundAad);
         expect(first.action).toBe("seal");
         if (first.action !== "seal") return;
         expect(first.sealed.startsWith(SECRETS_ENCRYPTION_PREFIX)).toBe(true);
         expect(first.sealed.split(SECRETS_ENCRYPTION_PREFIX)).toHaveLength(2);
-        expect(openField(first.sealed, aad)).toBe(plain);
+        expect(openField(first.sealed, boundAad)).toBe(plain);
 
-        const second = planCell(first.sealed, aad);
+        const second = planCell(first.sealed, boundAad);
         expect(second).toEqual({ action: "skip-already-sealed" });
-        expect(openField(first.sealed, aad)).toBe(plain);
+        expect(openField(first.sealed, boundAad)).toBe(plain);
       }
     });
   });
@@ -468,6 +538,7 @@ describe("lead contact field encryption (#1120)", () => {
         jobTitle: CONTACT.jobTitle,
         capturedByTokenId: "tok_1",
         idempotencyKey: IDEMPOTENCY_KEY,
+        eventSponsor: { eventId: EVENT_TENANT },
       };
       mocks.leadFindFirst.mockResolvedValueOnce(legacy);
       mocks.leadFindMany.mockResolvedValueOnce([legacy]);
@@ -481,6 +552,70 @@ describe("lead contact field encryption (#1120)", () => {
 
       const listed = await listLeadsForEventSponsor("sponsor_1");
       expect(listed.leads[0]).toMatchObject(CONTACT);
+    });
+  });
+
+  describe("finding 1 — capture rejects ciphertext contact input", () => {
+    it("rejects a valid enc:v1: firstName and never decrypts it", async () => {
+      setTestKey();
+      armCaptureAuth();
+      const { stored } = bindStoredLeadEcho();
+
+      const victimPlain = "VictimSecretName";
+      const leaked = sealLeadFirstName(victimPlain, EVENT_TENANT)!;
+      expect(isEncryptedSecret(leaked)).toBe(true);
+      expect(isUntrustedCiphertextInput(leaked)).toBe(true);
+      expect(
+        leadContactContainsCiphertextInput({ firstName: leaked }),
+      ).toBe(true);
+
+      const decryptSpy = vi.spyOn(secretsEncryption, "decryptSecret");
+      const result = await captureBoothLead({
+        rawToken: RAW_TOKEN,
+        deviceFingerprint: DEVICE_A,
+        idempotencyKey: IDEMPOTENCY_KEY,
+        contact: { firstName: leaked },
+        now: NOW,
+      });
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.status).toBe(400);
+      expect(result.error).toMatch(/invalid contact field/i);
+      expect(decryptSpy).not.toHaveBeenCalled();
+      decryptSpy.mockRestore();
+
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain(victimPlain);
+      expect(serialized).not.toContain(leaked);
+      expect(stored.current).toBeNull();
+      expect(mocks.leadCreate).not.toHaveBeenCalled();
+      expect(mocks.boothStaffTokenFindUnique).not.toHaveBeenCalled();
+    });
+
+    it("seals and opens a normal firstName through capture", async () => {
+      setTestKey();
+      armCaptureAuth();
+      const { stored } = bindStoredLeadEcho();
+
+      const captured = await captureBoothLead({
+        rawToken: RAW_TOKEN,
+        deviceFingerprint: DEVICE_A,
+        idempotencyKey: IDEMPOTENCY_KEY,
+        contact: { firstName: CONTACT.firstName },
+        now: NOW,
+      });
+
+      expect(captured.ok).toBe(true);
+      if (!captured.ok) return;
+      expect(captured.lead.firstName).toBe(CONTACT.firstName);
+      expect(stored.current!.firstName?.startsWith(SECRETS_ENCRYPTION_PREFIX)).toBe(
+        true,
+      );
+      expect(stored.current!.firstName).not.toContain(CONTACT.firstName);
+      expect(openLeadFirstName(stored.current!.firstName, EVENT_TENANT)).toBe(
+        CONTACT.firstName,
+      );
     });
   });
 });

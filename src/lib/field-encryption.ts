@@ -87,6 +87,11 @@ export const FIELD_AAD = {
   // Captured attendee contact fields. Not lookup keys: Lead is never queried
   // by these columns (dedup is capturedByTokenId+idempotencyKey; listing
   // orders by capturedAt). CrmContact.email stays plaintext and out of scope.
+  //
+  // Seal/open bind these to the event id via bindLeadFieldAad so a blob
+  // cannot be copied across events/tenants. Field-only AAD was never used
+  // in production — Lead encryption shipped on this branch and the
+  // operator backfill has not run. No decrypt fallback to field-only AAD.
   LEAD_FIRST_NAME: 'Lead.firstName',
   LEAD_LAST_NAME: 'Lead.lastName',
   LEAD_EMAIL: 'Lead.email',
@@ -99,6 +104,28 @@ export const FIELD_AAD = {
 } as const;
 
 export type FieldAad = (typeof FIELD_AAD)[keyof typeof FIELD_AAD];
+
+/**
+ * Bind a Lead field AAD to an event tenant so ciphertext cannot be opened
+ * under a different event. `tenantId` is Event.id (the isolation boundary
+ * for booth capture). Organization is a site singleton in this product.
+ *
+ * No production rows exist under field-only AAD (backfill has not run),
+ * so open paths do not fall back to the unbound catalog string.
+ */
+export function bindLeadFieldAad(fieldAad: string, tenantId: string): string {
+  const field = fieldAad.trim();
+  const tenant = tenantId.trim();
+  if (!field) {
+    throw new SecretsEncryptionError('Lead field AAD is required');
+  }
+  if (!tenant) {
+    throw new SecretsEncryptionError(
+      'Lead contact encryption requires an event tenant identifier in AAD'
+    );
+  }
+  return `${field}:${tenant}`;
+}
 
 /**
  * Seal a UTF-8 field for persistence.

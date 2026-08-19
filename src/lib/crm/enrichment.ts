@@ -18,7 +18,6 @@ import {
   getLeadForEventSponsor,
   type LeadPublicFields,
 } from "@/lib/booth-lead-capture";
-import { withOpenedLeadContactFields } from "@/lib/lead-contact-encryption";
 
 const log = createLogger("crm-enrichment");
 
@@ -435,7 +434,8 @@ export async function getLeadEnrichmentForSponsor(input: {
     };
   }
 
-  const opened = withOpenedLeadContactFields(lead);
+  // getLeadForEventSponsor already opened under the event-bound AAD.
+  const opened = lead;
   const leadPublic: LeadPublicFields = {
     id: opened.id,
     eventSponsorId: opened.eventSponsorId,
@@ -665,9 +665,12 @@ export async function getLeadsEnrichmentForSponsor(input: {
 }): Promise<SponsorLeadEnrichmentBatchItem[]> {
   // Defense in depth: never trust a lead whose eventSponsorId does not match.
   // Foreign leads are dropped entirely — their emails must not enter the batch.
-  const scoped = input.leads
-    .filter((lead) => lead.eventSponsorId === input.eventSponsorId)
-    .map(withOpenedLeadContactFields);
+  // listLeadsForEventSponsor already opened contact fields. Do not
+  // `.map(withOpenedLeadContactFields)` — a second argument would be
+  // the array index, not a tenant id.
+  const scoped = input.leads.filter(
+    (lead) => lead.eventSponsorId === input.eventSponsorId,
+  );
 
   if (scoped.length === 0) return [];
 
