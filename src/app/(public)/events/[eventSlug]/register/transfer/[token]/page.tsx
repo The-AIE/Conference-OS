@@ -12,6 +12,7 @@ import { prisma } from '@/lib/db';
 import {
   hashTransferToken,
   isTransferTokenShape,
+  isTransferTokenUnexpired,
   transferUnavailableReason,
 } from '@/lib/ticket-transfer';
 import { refundTransferDeadlineInstant } from '@/lib/ticket-refund-deadline';
@@ -143,8 +144,7 @@ export default async function TransferPage({ params }: TransferPageProps) {
     registration.event.timezone
   );
   const unavailable =
-    !registration.transferTokenExpiresAt ||
-    registration.transferTokenExpiresAt.getTime() <= now.getTime()
+    !isTransferTokenUnexpired(registration.transferTokenExpiresAt, now)
       ? 'This transfer link has expired'
       : transferUnavailableReason({
           transfersEnabled: registration.event.ticketTransfersEnabled ?? false,
