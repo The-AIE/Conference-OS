@@ -1,5 +1,5 @@
 {
-  "_comment": "Maps each Vercel install to its Neon project(s) for scripts/resolve-deployment-database-url.mjs (#1090). Neon project IDs are not secrets. neon.production.hostMarker is the offline endpoint fingerprint used by the protected-host union (#1396); do not omit it on a new install. Per-deployment Preview clones (when Neon Preview-branching is enabled) are named preview/<git-branch>.",
+  "_comment": "Maps each Vercel install to its Neon project(s) for scripts/resolve-deployment-database-url.mjs (#1090). Neon project IDs are not secrets. Per-deployment Preview clones (when Neon Preview-branching is enabled) are named preview/<git-branch>.",
   "neonOrgId": "org-purple-math-31407388",
   "defaultDatabaseName": "neondb",
   "installs": {
@@ -13,7 +13,7 @@
           "projectId": "quiet-dust-32833531",
           "projectName": "neon-aquamarine-mountain",
           "branch": "main",
-          "hostMarker": "ep-noisy-wildflower-amb4t05z"
+          "endpointFingerprint": "ep-noisy-wildflower-amb4t05z"
         },
         "preview": {
           "projectId": "late-bird-18331789",
@@ -33,7 +33,7 @@
           "projectId": "flat-wind-42132327",
           "projectName": "conference-os-ata",
           "branch": "main",
-          "hostMarker": "ep-misty-poetry-awxezivj"
+          "endpointFingerprint": "ep-misty-poetry-awxezivj"
         },
         "preview": {
           "projectId": "flat-wind-42132327",
@@ -53,7 +53,7 @@
           "projectId": "spring-meadow-12232651",
           "projectName": "conference-os-demo",
           "branch": "main",
-          "hostMarker": "ep-divine-mud-aub01pjx"
+          "endpointFingerprint": "ep-divine-mud-aub01pjx"
         },
         "preview": {
           "projectId": "soft-sunset-92466014",

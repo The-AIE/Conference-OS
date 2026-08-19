@@ -31,13 +31,15 @@ describe("resolveProtectedDatabaseHosts", () => {
   });
 
   it("replaces (not extends) the default list when the env var is set", () => {
-    // Replacement matters: after an install migration the old host must be
-    // droppable, otherwise the demo box can never be seeded.
-    expect(
-      resolveProtectedDatabaseHosts({
-        PROTECTED_DATABASE_HOSTS: "ep-brand-new-host",
-      }),
-    ).toEqual(["ep-brand-new-host"]);
+    // #1405 residual A: the env var may only ADD hosts. Name kept for
+    // test-integrity; assertion flipped from replace to union.
+    const resolved = resolveProtectedDatabaseHosts({
+      PROTECTED_DATABASE_HOSTS: "ep-brand-new-host",
+    });
+    expect(resolved).toEqual([
+      ...DEFAULT_PROTECTED_DATABASE_HOSTS,
+      "ep-brand-new-host",
+    ]);
   });
 
   it("parses a comma-separated list and trims whitespace", () => {
@@ -45,7 +47,12 @@ describe("resolveProtectedDatabaseHosts", () => {
       resolveProtectedDatabaseHosts({
         PROTECTED_DATABASE_HOSTS: " ep-one , ep-two ,, ep-three ",
       }),
-    ).toEqual(["ep-one", "ep-two", "ep-three"]);
+    ).toEqual([
+      ...DEFAULT_PROTECTED_DATABASE_HOSTS,
+      "ep-one",
+      "ep-two",
+      "ep-three",
+    ]);
   });
 
   it("falls back to defaults when the value is only separators", () => {
@@ -69,6 +76,16 @@ describe("resolveProtectedDatabaseHosts", () => {
       expect(resolved.has(String(host).toLowerCase())).toBe(true);
     }
   });
+
+  it("cannot unprotect ATA or demo when PROTECTED_DATABASE_HOSTS is an unrelated host (#1396/#1405)", () => {
+    const resolved = resolveProtectedDatabaseHosts({
+      PROTECTED_DATABASE_HOSTS: "ep-unrelated-other-host",
+    });
+    const lower = new Set(resolved.map((host) => host.toLowerCase()));
+    expect(lower.has("ep-misty-poetry-awxezivj")).toBe(true);
+    expect(lower.has("ep-divine-mud-aub01pjx")).toBe(true);
+    expect(lower.has("ep-unrelated-other-host")).toBe(true);
+  });
 });
 
 describe("unionProtectedDatabaseHosts", () => {
@@ -77,7 +94,7 @@ describe("unionProtectedDatabaseHosts", () => {
       unionProtectedDatabaseHosts(["ep-static"], {
         installs: {
           "new-install": {
-            neon: { production: { hostMarker: "ep-from-map" } },
+            neon: { production: { endpointFingerprint: "ep-from-map" } },
           },
         },
       }),
@@ -88,7 +105,7 @@ describe("unionProtectedDatabaseHosts", () => {
     expect(
       unionProtectedDatabaseHosts(["ep-legacy-static"], {
         installs: {
-          only: { neon: { production: { hostMarker: "ep-other" } } },
+          only: { neon: { production: { endpointFingerprint: "ep-other" } } },
         },
       }),
     ).toEqual(["ep-legacy-static", "ep-other"]);
@@ -139,7 +156,7 @@ describe("database isolation honours an explicit marker", () => {
 });
 
 describe("install-map production host parity (#1396)", () => {
-  it("protects every install-map neon.production hostMarker", () => {
+  it("protects every install-map neon.production endpointFingerprint", () => {
     const resolved = new Set(
       resolveProtectedDatabaseHosts({}).map((host) => host.toLowerCase()),
     );
@@ -151,11 +168,13 @@ describe("install-map production host parity (#1396)", () => {
       const production = install?.neon?.production;
       if (!production) continue;
       const marker =
-        typeof production.hostMarker === "string"
-          ? production.hostMarker.trim()
+        typeof production.endpointFingerprint === "string"
+          ? production.endpointFingerprint.trim()
           : "";
       if (!marker) {
-        missing.push(`${installKey} (missing neon.production.hostMarker)`);
+        missing.push(
+          `${installKey} (missing neon.production.endpointFingerprint)`,
+        );
         continue;
       }
       if (!resolved.has(marker.toLowerCase())) {
@@ -198,8 +217,8 @@ describe("protected-host resolver lockstep (#1396)", () => {
     const fixtureStatic = ["ep-alpha", "ep-beta"];
     const fixtureMap = {
       installs: {
-        one: { neon: { production: { hostMarker: "ep-beta" } } },
-        two: { neon: { production: { hostMarker: "ep-gamma" } } },
+        one: { neon: { production: { endpointFingerprint: "ep-beta" } } },
+        two: { neon: { production: { endpointFingerprint: "ep-gamma" } } },
       },
     };
     expect(

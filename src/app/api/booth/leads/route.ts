@@ -20,6 +20,7 @@ import {
   BOOTH_AUTH_FAILURE,
   captureBoothLead,
 } from "@/lib/booth-lead-capture";
+import { isUntrustedCiphertextInput } from "@/lib/lead-contact-encryption";
 import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
 import {
   BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD,
@@ -118,6 +119,19 @@ export async function POST(request: NextRequest) {
     });
     if (parsed instanceof Response) return parsed;
     const record = parsed;
+
+    // Finding 1: reject ciphertext-shaped contact fields at the HTTP
+    // boundary so they never reach seal/open (defense in depth).
+    if (
+      isUntrustedCiphertextInput(record.firstName) ||
+      isUntrustedCiphertextInput(record.lastName) ||
+      isUntrustedCiphertextInput(record.email) ||
+      isUntrustedCiphertextInput(record.companyName) ||
+      isUntrustedCiphertextInput(record.jobTitle)
+    ) {
+      return errorResponse("ERR_API_001", { message: "Invalid contact field." });
+    }
+
     const deviceFingerprint =
     (typeof record.deviceFingerprint === "string"
       ? record.deviceFingerprint

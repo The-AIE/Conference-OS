@@ -37,15 +37,20 @@ cells **in place**, with:
 | `GoogleAdsConnection` | `accessToken` | `GOOGLE_ADS_ACCESS_TOKEN` |
 | `GoogleAdsConnection` | `refreshToken` | `GOOGLE_ADS_REFRESH_TOKEN` |
 | `EventSponsor` | `contractUrl` | `EVENT_SPONSOR_CONTRACT_URL` |
+| `Lead` | `firstName` | sponsor-bound `${FIELD_AAD.LEAD_FIRST_NAME}:${eventSponsorId}` |
+| `Lead` | `lastName` | sponsor-bound `${FIELD_AAD.LEAD_LAST_NAME}:${eventSponsorId}` |
+| `Lead` | `email` | sponsor-bound `${FIELD_AAD.LEAD_EMAIL}:${eventSponsorId}` |
+| `Lead` | `companyName` | sponsor-bound `${FIELD_AAD.LEAD_COMPANY_NAME}:${eventSponsorId}` |
+| `Lead` | `jobTitle` | sponsor-bound `${FIELD_AAD.LEAD_JOB_TITLE}:${eventSponsorId}` |
 
 **Not covered here** (use existing script): Slack/Discord webhooks →
 `scripts/backfill-slack-webhook-encryption.ts` (#502).
 
 **Not covered by design** (catalogued, write path not fully dual-read yet):
 `CeParticipantProfile.licenseIdsJson`, sensitive `RegistrationAnswer.value`
-(seals on write; no bulk backfill here), booth/lead tokens (models not on
-schema). Do not seal those until consumers always open via `openField` /
-`openJsonField`.
+(seals on write; no bulk backfill here). Booth staff tokens are SHA-256
+hashes (`tokenHash`), not sealField. Do not seal those until consumers
+always open via `openField` / `openJsonField`.
 
 ## Prerequisites
 
@@ -135,6 +140,15 @@ npx tsx scripts/backfill-field-encryption.ts --verify
 Expect `verifyFail=0` and `ok` counts matching previously sealed + newly sealed
 cells. Remaining `plaintext` counts should be zero for columns that had
 `seal>0` on apply (re-run dry-run to confirm `seal=0`).
+
+**Lead contact columns:** a non-empty plaintext cell is a **verification
+failure** (not `skip-plaintext`). `--verify` exits non-zero if any Lead value
+is still plaintext. OAuth/contract columns still skip leftover plaintext.
+
+Lead AAD is sponsor-bound (`${FIELD_AAD.LEAD_*}:${eventSponsorId}`). There
+are no production rows sealed under field-only or event-id AAD — this
+feature's backfill has not run, so the script does not attempt a decrypt
+fallback.
 
 ### 6. Spot-check the app
 

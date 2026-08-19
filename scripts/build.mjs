@@ -253,7 +253,14 @@ async function main() {
     approvedDriftCount: inspection.approved.length,
     databaseUrl,
   });
-  if (migrateDecision.reason === "refuse-protected-production-host") {
+  if (
+    migrateDecision.reason === "refuse-protected-production-host" &&
+    vercelEnvironment !== "production"
+  ) {
+    // Preview/dev pointed at an install production host is a
+    // configuration error (#1097). Production + protected host is the
+    // expected ATA/canonical identity — refuse the apply, do not fail
+    // the deploy. Apply is the production-migrate workflow's job.
     throw new Error(
       migrateDecision.warning ??
         skipMigrateDeployMessage(vercelEnvironment, {

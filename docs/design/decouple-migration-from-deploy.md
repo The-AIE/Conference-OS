@@ -103,11 +103,12 @@ change — worth being explicit about that cost rather than presenting this as f
 ## Implemented decision
 
 Option (b) is implemented. Production builds perform the read-only drift check but do not
-apply migrations. An operator explicitly dispatches `.github/workflows/production-migrate.yml`,
-whose `production-migrate` environment binding and fail-closed
-`scripts/apply-production-migrations.mjs` apply the canonical Production migration set. The
-manual dispatch remains the effective approval gate until environment required-reviewer
-protection is available for this repository.
+apply migrations. An operator explicitly dispatches `.github/workflows/production-migrate.yml`
+from the default branch. The workflow binds `environment: production-migrate-<install>`
+(one GitHub environment per `config/install-database-map.json` key) and runs the trusted
+copy of `scripts/apply-production-migrations.mjs` against the pin's `*/migration.sql`.
+The manual dispatch remains the effective approval gate until the owner configures
+required-reviewer protection on each per-install environment.
 The larger staged-promotion architecture remains owned by #462.
 
 ## Readiness

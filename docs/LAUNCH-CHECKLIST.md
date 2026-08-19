@@ -39,29 +39,29 @@ disagree, believe the citation and fix this file.
 ### 1. Rehearse the never-run production migration — *owner then agents*
 
 `production-migrate.yml` is `workflow_dispatch`-only and **has zero runs, ever**.
-It applies from `release`, which is frozen at 2026-08-06; `release` carries 75
-migrations against 110 on `main`. The first real run of this path should not
-happen on launch weekend.
+The first real run of this path should not happen on launch weekend.
 
-- Owner: click **Run workflow** — the manual dispatch *is* the gate, since the
-  `production-migrate` environment's required-reviewer rule could not be enabled
-  (GitHub billing API rejects it; see the workflow's header comment).
+- Owner: click **Run workflow** from the default branch. Choose `install`
+  (`conference-os-vercel` or `conference-os-ata`). For rehearsal, set
+  `rehearsal_target` to a Neon branch cloned from that install's production
+  branch — the trusted script refuses a target that resolves to the
+  production branch id. An empty `rehearsal_target` is the live production
+  apply. Manual dispatch *is* the gate until per-install environment
+  required-reviewers are configured by the owner (GitHub billing API still
+  rejects the protection rule; see the workflow header).
 - Agents: prepare the promotion PR and the dispatch checklist.
-- Tracking: **#1375**.
+- Tracking: **#1375**. PR **#1380** is superseded (closed, DO NOT MERGE): it
+  ran the pinned branch's apply script. The redesign takes only
+  `*/migration.sql` from the pin and resolves the target from the trusted
+  default-branch map.
 
-> **The ATA half is a separate, currently impossible operation.** This rehearsal
-> covers the canonical install only. `production-migrate` cannot migrate the ATA
-> production database at all: the workflow hard-pins `ref: release` and
-> `scripts/apply-production-migrations.mjs` resolves Neon through a hardcoded
-> `installs["conference-os-vercel"]` lookup, while ATA is pinned to `ata/release`
-> against a different Neon project — with its own backlog of **20 migrations**.
-> ATA is the surface that has to be live on 2026-09-15.
->
-> PR **#1380** attempts install targeting but is **withdrawn as unsound**: its
-> safety check imports the *pinned branch's* module and trusts that module to
-> declare its own write target, which a drifted or hostile payload defeats — and
-> importing it is already code execution. Two attestations on it were withdrawn.
-> Treat this as unsolved design work, not a review queue item.
+> **ATA is now a selectable install**, not a hardcoded canonical lookup.
+> `conference-os-ata` is pinned to `ata/release` against Neon
+> `flat-wind-42132327` and has its own backlog of **20 migrations**. Dispatch
+> it as its own `install` (and its own `production-migrate-conference-os-ata`
+> environment). An approval to migrate ATA must not be reusable as an
+> approval to migrate canonical production — the owner still has to attach
+> required-reviewers to each environment in repo settings.
 
 ### 2. Declare the database binding on three Vercel projects — *owner only*
 

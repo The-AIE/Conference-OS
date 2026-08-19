@@ -19,15 +19,24 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
 ## Production database: Neon endpoint `ep-noisy-wildflower-amb4t05z` (db `neondb`)
 
 - This is the **canonical** shared production Neon endpoint (`neondb`). It is
-  the protected host that non-production environments must never point at
-  (`config/protected-database-hosts.json`, overridable per install by the
-  comma-separated `PROTECTED_DATABASE_HOSTS` env var).
+  one of the protected hosts that non-production environments must never
+  point at. The default protected set is the union of
+  `config/protected-database-hosts.json` and every install
+  `neon.production.endpointFingerprint` in `config/install-database-map.json`.
+  The comma-separated `PROTECTED_DATABASE_HOSTS` env var may only add hosts
+  to that set; it never replaces it, so omitting a fingerprint cannot
+  unprotect it.
 - **Current Production target is deliberate (#1361, 2026-08-16):**
   `conference-os-vercel`'s Production `DATABASE_URL` points at the nonprod
   endpoint (`ep-little-sound-avxpucoh`) so that `main` Integration Preview
   traffic and Production-env deploys land only in nonprod. The canonical
   production database is migrated solely by dispatching
-  `.github/workflows/production-migrate.yml` from the `release` branch.
+  `.github/workflows/production-migrate.yml` from the default branch. The
+  running workflow and apply script are trusted default-branch code; the
+  migration payload is `*/migration.sql` from the install's pin (`release`
+  for canonical). An optional `rehearsal_target` names a Neon branch in the
+  same project and is refused unless it resolves to a branch id distinct
+  from production.
 - The isolation guard (`database-env-isolation`) still refuses this protected
   host when `VERCEL_ENV` is not `production`. Do not copy the canonical
   production endpoint into Preview, Development, or a local `.env`.
@@ -75,9 +84,11 @@ matches the host this environment *declared* it would use.
   `PROTECTED_DATABASE_HOSTS`.
 - Changing `DATABASE_URL` without updating `EXPECTED_DATABASE_HOST` (or the
   reverse) is what fails. The protected-host list and this declaration are
-  independent: `PROTECTED_DATABASE_HOSTS` is the one-way "non-production must
-  not point at these hosts" list; `EXPECTED_DATABASE_HOST` is the declared
-  target for this environment.
+  independent: the protected set is the union of
+  `config/protected-database-hosts.json`, every install-map production
+  `endpointFingerprint`, and any extra hosts in `PROTECTED_DATABASE_HOSTS`
+  (union only — the env var can widen, never override); `EXPECTED_DATABASE_HOST`
+  is the declared target for this environment.
 
 ## Preview and Development database: `conference-os-nonprod`
 

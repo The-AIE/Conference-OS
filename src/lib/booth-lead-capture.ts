@@ -26,6 +26,11 @@ import {
   issueBoothStaffTokenMaterial,
   resolveBoothTokenTtlMs,
 } from "@/lib/booth-staff-tokens";
+import {
+  leadContactContainsCiphertextInput,
+  sealLeadContactFields,
+  withOpenedLeadContactFields,
+} from "@/lib/lead-contact-encryption";
 
 const log = createLogger("booth-lead-capture");
 
@@ -295,17 +300,18 @@ export type LeadPublicFields = {
   jobTitle: string | null;
 };
 
-function leadPublicFields(lead: Lead): LeadPublicFields {
+function leadPublicFields(lead: Lead, eventSponsorId: string): LeadPublicFields {
+  const opened = withOpenedLeadContactFields(lead, eventSponsorId);
   return {
     id: lead.id,
     eventSponsorId: lead.eventSponsorId,
     source: lead.source,
     capturedAt: lead.capturedAt,
-    firstName: lead.firstName,
-    lastName: lead.lastName,
-    email: lead.email,
-    companyName: lead.companyName,
-    jobTitle: lead.jobTitle,
+    firstName: opened.firstName ?? null,
+    lastName: opened.lastName ?? null,
+    email: opened.email ?? null,
+    companyName: opened.companyName ?? null,
+    jobTitle: opened.jobTitle ?? null,
   };
 }
 
@@ -318,12 +324,14 @@ export async function getLeadForEventSponsor(input: {
   leadId: string;
   eventSponsorId: string;
 }): Promise<Lead | null> {
-  return prisma.lead.findFirst({
+  const row = await prisma.lead.findFirst({
     where: {
       id: input.leadId,
       eventSponsorId: input.eventSponsorId,
     },
   });
+  if (!row) return null;
+  return withOpenedLeadContactFields(row, row.eventSponsorId);
 }
 
 /**
@@ -378,7 +386,7 @@ export async function listLeadsForEventSponsor(
   ]);
 
   return {
-    leads: rows.map(leadPublicFields),
+    leads: rows.map((row) => leadPublicFields(row, row.eventSponsorId)),
     total,
     take,
     skip,
@@ -402,6 +410,12 @@ export async function captureBoothLead(
   }
   if (!isIdempotencyKeyShape(input.idempotencyKey)) {
     return { ok: false, status: 400, error: "Invalid idempotency key." };
+  }
+
+  // Finding 1: untrusted capture input must never take the ciphertext path.
+  // Reject submitted contact fields that look like enc:v1: before any decrypt.
+  if (leadContactContainsCiphertextInput(input.contact)) {
+    return { ok: false, status: 400, error: "Invalid contact field." };
   }
 
   const tokenHash = hashBoothStaffToken(input.rawToken);
@@ -460,7 +474,14 @@ export async function captureBoothLead(
     return { ok: false, status: 401, error: BOOTH_AUTH_FAILURE.error };
   }
 
+  const eventSponsorId = token.eventSponsorId?.trim();
+  if (!eventSponsorId) {
+    return { ok: false, status: 400, error: "Invalid contact field." };
+  }
+
+  // Normalize BEFORE seal so decrypted values stay the CRM-matching form.
   const contact = normalizeLeadContact(input.contact);
+  const sealed = sealLeadContactFields(contact, eventSponsorId);
   const capturedAt =
     input.capturedAt instanceof Date && !Number.isNaN(input.capturedAt.getTime())
       ? input.capturedAt
@@ -471,17 +492,17 @@ export async function captureBoothLead(
     source: "BOOTH_SCAN",
     capturedByToken: { connect: { id: token.id } },
     idempotencyKey: input.idempotencyKey,
-    firstName: contact.firstName,
-    lastName: contact.lastName,
-    email: contact.email,
-    companyName: contact.companyName,
-    jobTitle: contact.jobTitle,
+    firstName: sealed.firstName,
+    lastName: sealed.lastName,
+    email: sealed.email,
+    companyName: sealed.companyName,
+    jobTitle: sealed.jobTitle,
     capturedAt,
   };
 
   try {
     const lead = await prisma.lead.create({ data });
-    return { ok: true, lead: leadPublicFields(lead), created: true };
+    return { ok: true, lead: leadPublicFields(lead, eventSponsorId), created: true };
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;
 
@@ -505,6 +526,6 @@ export async function captureBoothLead(
         error: "Lead replay conflict; retry the capture.",
       };
     }
-    return { ok: true, lead: leadPublicFields(existing), created: false };
+    return { ok: true, lead: leadPublicFields(existing, eventSponsorId), created: false };
   }
 }

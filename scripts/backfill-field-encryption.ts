@@ -44,6 +44,7 @@ import type { PrismaClient } from '@prisma/client';
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   FIELD_AAD,
+  bindLeadFieldAad,
   encryptField,
   isEncryptedSecret,
   isSecretsEncryptionConfigured,
@@ -63,10 +64,12 @@ export const DEFAULT_BATCH_SIZE = 50;
 
 /**
  * Wired string columns that seal/open via field-encryption. Catalogued-but-
- * unwired fields (CeParticipantProfile.licenseIdsJson, booth/lead tokens)
- * stay excluded — sealing them before openField is on every read path would
- * break the app. Dietary RegistrationAnswer rows seal on write (#1087) and
- * are not bulk-backfilled here.
+ * unwired fields (CeParticipantProfile.licenseIdsJson) stay excluded —
+ * sealing them before openField is on every read path would break the app.
+ * Booth staff tokens are SHA-256 hashes, not sealField. Dietary
+ * RegistrationAnswer rows seal on write (#1087) and are not bulk-backfilled
+ * here. Lead contact columns (#1120) are included once dual-read is on
+ * every reader.
  *
  * AAD strings MUST match FIELD_AAD exactly. Do not invent alternate strings.
  */
@@ -112,6 +115,41 @@ export const BACKFILL_TARGETS = [
     column: 'contractUrl',
     aad: FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL,
     aadKey: 'EVENT_SPONSOR_CONTRACT_URL' as const,
+  },
+  {
+    table: 'Lead',
+    model: 'lead' as const,
+    column: 'firstName',
+    aad: FIELD_AAD.LEAD_FIRST_NAME,
+    aadKey: 'LEAD_FIRST_NAME' as const,
+  },
+  {
+    table: 'Lead',
+    model: 'lead' as const,
+    column: 'lastName',
+    aad: FIELD_AAD.LEAD_LAST_NAME,
+    aadKey: 'LEAD_LAST_NAME' as const,
+  },
+  {
+    table: 'Lead',
+    model: 'lead' as const,
+    column: 'email',
+    aad: FIELD_AAD.LEAD_EMAIL,
+    aadKey: 'LEAD_EMAIL' as const,
+  },
+  {
+    table: 'Lead',
+    model: 'lead' as const,
+    column: 'companyName',
+    aad: FIELD_AAD.LEAD_COMPANY_NAME,
+    aadKey: 'LEAD_COMPANY_NAME' as const,
+  },
+  {
+    table: 'Lead',
+    model: 'lead' as const,
+    column: 'jobTitle',
+    aad: FIELD_AAD.LEAD_JOB_TITLE,
+    aadKey: 'LEAD_JOB_TITLE' as const,
   },
 ] as const;
 
@@ -191,6 +229,29 @@ export function resolveTargetAad(target: BackfillTarget): string {
   return fromCatalog;
 }
 
+export function isLeadBackfillTarget(target: BackfillTarget): boolean {
+  return target.table === 'Lead';
+}
+
+/**
+ * AAD used for one cell. Lead columns bind the field catalog string to
+ * Lead.eventSponsorId (`bindLeadFieldAad`). Other targets use the static
+ * FIELD_AAD.
+ */
+export function resolveCellAad(
+  target: BackfillTarget,
+  tenantId?: string | null
+): string {
+  const base = resolveTargetAad(target);
+  if (!isLeadBackfillTarget(target)) return base;
+  if (!tenantId?.trim()) {
+    throw new Error(
+      `Lead backfill requires eventSponsorId to bind AAD for ${target.table}.${target.column}`
+    );
+  }
+  return bindLeadFieldAad(base, tenantId);
+}
+
 /**
  * Pure planner for one cell. Does not touch the DB.
  *
@@ -251,14 +312,25 @@ export function planCell(
 /**
  * Pure verification for one already-stored cell.
  * Confirms sealed values open with the expected AAD.
+ *
+ * Finding 2: when `plaintextIsFailure` is set (Lead columns), a non-empty
+ * plaintext cell is a verification FAILURE, not skip-plaintext. Otherwise
+ * `--verify` exits 0 even if every Lead value is still plaintext.
  */
 export function verifyCell(
   value: string | null | undefined,
-  aad: string
+  aad: string,
+  options?: { plaintextIsFailure?: boolean }
 ): VerifyAction {
   if (value == null) return { action: 'skip-null' };
   if (value === '') return { action: 'skip-empty' };
   if (!isEncryptedSecret(value)) {
+    if (options?.plaintextIsFailure) {
+      return {
+        action: 'verify-fail',
+        reason: 'plaintext Lead contact cell; expected enc:v1: ciphertext',
+      };
+    }
     return { action: 'skip-plaintext' };
   }
 
@@ -383,7 +455,7 @@ export function parseArgs(argv: string[]): {
   return { apply, verify, batchSize };
 }
 
-type CellRow = { id: string; value: string | null };
+type CellRow = { id: string; value: string | null; tenantId?: string };
 
 type Delegate = {
   findMany: (args: {
@@ -391,7 +463,7 @@ type Delegate = {
     skip?: number;
     cursor?: { id: string };
     orderBy: { id: 'asc' };
-    select: Record<string, boolean>;
+    select: Record<string, boolean | { select: Record<string, boolean> }>;
   }) => Promise<Array<Record<string, unknown>>>;
   update: (args: {
     where: { id: string };
@@ -425,20 +497,38 @@ export async function* iterateColumnBatches(
   let cursor: string | undefined;
 
   for (;;) {
+    const select: Record<
+      string,
+      boolean | { select: Record<string, boolean> }
+    > = {
+      id: true,
+      [target.column]: true,
+    };
+    if (isLeadBackfillTarget(target)) {
+      select.eventSponsorId = true;
+    }
+
     const rows = await delegate.findMany({
       take: batchSize,
       ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
       orderBy: { id: 'asc' },
-      select: { id: true, [target.column]: true },
+      select,
     });
 
     if (rows.length === 0) break;
 
-    yield rows.map((row) => ({
-      id: String(row.id),
-      value:
-        row[target.column] == null ? null : String(row[target.column] as string),
-    }));
+    yield rows.map((row) => {
+      const eventSponsorId =
+        typeof row.eventSponsorId === 'string' ? row.eventSponsorId : undefined;
+      return {
+        id: String(row.id),
+        value:
+          row[target.column] == null
+            ? null
+            : String(row[target.column] as string),
+        tenantId: isLeadBackfillTarget(target) ? eventSponsorId : undefined,
+      };
+    });
 
     cursor = String(rows[rows.length - 1]!.id);
     if (rows.length < batchSize) break;
@@ -487,7 +577,7 @@ async function processTargetPlan(
   target: BackfillTarget,
   opts: { apply: boolean; batchSize: number }
 ): Promise<PlanSummary> {
-  const aad = resolveTargetAad(target);
+  resolveTargetAad(target);
   const totals: PlanSummary = {
     seal: 0,
     skipAlreadySealed: 0,
@@ -506,6 +596,7 @@ async function processTargetPlan(
     const actions: PlanAction[] = [];
 
     for (const row of batch) {
+      const aad = resolveCellAad(target, row.tenantId);
       const decision = planCell(row.value, aad);
       actions.push(decision);
 
@@ -549,7 +640,7 @@ async function processTargetVerify(
   target: BackfillTarget,
   batchSize: number
 ): Promise<VerifySummary> {
-  const aad = resolveTargetAad(target);
+  resolveTargetAad(target);
   const totals: VerifySummary = {
     verifyOk: 0,
     verifyFail: 0,
@@ -565,7 +656,16 @@ async function processTargetVerify(
     const actions: VerifyAction[] = [];
 
     for (const row of batch) {
-      const decision = verifyCell(row.value, aad);
+      let decision: VerifyAction;
+      try {
+        const aad = resolveCellAad(target, row.tenantId);
+        decision = verifyCell(row.value, aad, {
+          plaintextIsFailure: isLeadBackfillTarget(target),
+        });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'unknown AAD error';
+        decision = { action: 'verify-fail', reason: msg };
+      }
       actions.push(decision);
       if (decision.action === 'verify-fail' && failSamples.length < 20) {
         failSamples.push(`${row.id}: ${decision.reason}`);
@@ -596,15 +696,24 @@ async function processTargetVerify(
   return totals;
 }
 
-async function main(): Promise<void> {
-  const argv = process.argv.slice(2);
+export async function main(
+  argv: string[] = process.argv.slice(2)
+): Promise<number> {
   if (argv.includes('--help') || argv.includes('-h')) {
     printHelp();
-    return;
+    return 0;
   }
 
   const { apply, verify, batchSize } = parseArgs(argv);
-  assertNotProductionDatabase();
+  if (
+    isForbiddenProductionHost(
+      process.env.DATABASE_URL,
+      process.env.BACKFILL_FORCE
+    )
+  ) {
+    assertNotProductionDatabase();
+    return 1;
+  }
 
   if (!isSecretsEncryptionConfigured()) {
     console.error(
@@ -613,7 +722,7 @@ async function main(): Promise<void> {
         'and export the SAME key already used by the app before running.\n' +
         'Refusing to continue (would never write plaintext as "sealed").'
     );
-    process.exit(1);
+    return 1;
   }
 
   if (!process.env.DATABASE_URL?.trim()) {
@@ -622,20 +731,20 @@ async function main(): Promise<void> {
         'operator runs it deliberately. Unit tests cover pure plan/verify logic\n' +
         'without a live database.'
     );
-    process.exit(1);
+    return 1;
   }
 
   if (apply && verify) {
     console.error(
       'Pass either --apply or --verify, not both. Run --verify after --apply.'
     );
-    process.exit(1);
+    return 1;
   }
 
   const mode = apply ? 'APPLY' : verify ? 'VERIFY' : 'DRY-RUN';
   console.log(
     `\nbackfill-field-encryption [${mode}] batchSize=${batchSize}\n` +
-      `Targets: ${BACKFILL_TARGETS.length} columns (wired OAuth tokens only)\n`
+      `Targets: ${BACKFILL_TARGETS.length} columns (wired field-encryption columns)\n`
   );
 
   // Catalog integrity check before any I/O.
@@ -644,8 +753,6 @@ async function main(): Promise<void> {
   }
 
   const prisma = createPrismaClient();
-  let exitCode = 0;
-
   try {
     if (verify) {
       let totalFail = 0;
@@ -662,14 +769,14 @@ async function main(): Promise<void> {
       }
       if (totalFail > 0) {
         console.error(
-          `\nVerification FAILED: ${totalFail} sealed value(s) did not open under the expected AAD.\n` +
+          `\nVerification FAILED: ${totalFail} value(s) failed verification ` +
+            `(wrong AAD, decrypt error, or plaintext Lead cell).\n` +
             'Do not re-run --apply. Investigate key/AAD mismatch immediately.\n'
         );
-        exitCode = 1;
-      } else {
-        console.log('Verification passed: all sealed values open under expected AAD.');
+        return 1;
       }
-      return;
+      console.log('Verification passed: all sealed values open under expected AAD.');
+      return 0;
     }
 
     let totalSeal = 0;
@@ -700,11 +807,10 @@ async function main(): Promise<void> {
           'Next: npx tsx scripts/backfill-field-encryption.ts --verify'
       );
     }
+    return 0;
   } finally {
     await prisma.$disconnect();
   }
-
-  if (exitCode !== 0) process.exit(exitCode);
 }
 
 const isDirectRun =
@@ -713,8 +819,12 @@ const isDirectRun =
     process.argv[1].endsWith('backfill-field-encryption.js'));
 
 if (isDirectRun) {
-  main().catch((error) => {
-    console.error(error);
-    process.exit(1);
-  });
+  void (async () => {
+    try {
+      process.exit(await main());
+    } catch (error) {
+      console.error(error);
+      process.exit(1);
+    }
+  })();
 }

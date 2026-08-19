@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { evaluateE2ERequired } from "./ci-e2e-required.mjs";
+import { classifyChangedFiles } from "./detect-e2e-paths.mjs";
 
 const workflow = readFileSync(
   new URL("../.github/workflows/ci.yml", import.meta.url),
@@ -107,14 +108,16 @@ test("the workflow CLI fails closed and accepts only honest terminal states", ()
 });
 
 test("e2e path detection includes deployment build controls", () => {
+  assert.match(workflow, /node scripts\/detect-e2e-paths\.mjs/);
   for (const path of [
     "scripts/build.mjs",
     "scripts/schema-diff-guard.mjs",
     "scripts/database-env-guard.mjs",
     "vercel.json",
   ]) {
-    assert.ok(
-      workflow.includes(path.replaceAll(".", "\\.")),
+    assert.equal(
+      classifyChangedFiles([path]).e2e,
+      true,
       `${path} must trigger build-e2e`
     );
   }

@@ -13,7 +13,7 @@
  * that only exist as live Prisma calls, mocked here.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   eventSponsorFindFirst: vi.fn(),
@@ -78,12 +78,34 @@ function baseTokenRow(overrides: Partial<Record<string, unknown>> = {}) {
     deviceFingerprint: null,
     expiresAt: FUTURE,
     revokedAt: null,
+    eventSponsor: { eventId: "event_1" },
     ...overrides,
   };
 }
 
+const originalSecretsKey = process.env.SECRETS_ENCRYPTION_KEY;
+const originalPlaintextDev = process.env.ALLOW_PLAINTEXT_PII_DEV;
+
 beforeEach(() => {
   vi.clearAllMocks();
+  // Finding 3: PII writes throw without a key unless this explicit
+  // local/dev flag is set. These tests cover capture/auth, not encryption
+  // (that's lead-contact-encryption.test.ts).
+  delete process.env.SECRETS_ENCRYPTION_KEY;
+  process.env.ALLOW_PLAINTEXT_PII_DEV = "1";
+});
+
+afterEach(() => {
+  if (originalSecretsKey === undefined) {
+    delete process.env.SECRETS_ENCRYPTION_KEY;
+  } else {
+    process.env.SECRETS_ENCRYPTION_KEY = originalSecretsKey;
+  }
+  if (originalPlaintextDev === undefined) {
+    delete process.env.ALLOW_PLAINTEXT_PII_DEV;
+  } else {
+    process.env.ALLOW_PLAINTEXT_PII_DEV = originalPlaintextDev;
+  }
 });
 
 describe("issueBoothStaffToken", () => {
@@ -448,7 +470,12 @@ describe("captureBoothLead — idempotent offline replay", () => {
     expect(result).toEqual(
       expect.objectContaining({ ok: true, created: true })
     );
-    // Email normalized to lowercase before the create call.
+    // Email normalized to lowercase BEFORE persist. Finding 3: plaintext
+    // persist is allowed only under ALLOW_PLAINTEXT_PII_DEV=1, not because
+    // the key is missing. Sealed-at-rest coverage lives in
+    // lead-contact-encryption.test.ts (#1120).
+    expect(process.env.SECRETS_ENCRYPTION_KEY).toBeUndefined();
+    expect(process.env.ALLOW_PLAINTEXT_PII_DEV).toBe("1");
     expect(mocks.leadCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -553,6 +580,41 @@ describe("captureBoothLead — input validation", () => {
       status: 400,
       error: "Invalid idempotency key.",
     });
+    expect(mocks.boothStaffTokenFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("rejects a submitted enc:v1: firstName and never decrypts it (finding 1)", async () => {
+    const { randomBytes } = await import("node:crypto");
+    const { sealLeadFirstName } = await import(
+      "@/lib/lead-contact-encryption"
+    );
+    const secretsEncryption = await import("@/lib/secrets-encryption");
+
+    process.env.SECRETS_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+    delete process.env.ALLOW_PLAINTEXT_PII_DEV;
+
+    const victimPlain = "VictimSecretName";
+    const leaked = sealLeadFirstName(victimPlain, "event_1")!;
+    const decryptSpy = vi.spyOn(secretsEncryption, "decryptSecret");
+
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: { firstName: leaked },
+      now: NOW,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 400,
+      error: "Invalid contact field.",
+    });
+    expect(decryptSpy).not.toHaveBeenCalled();
+    decryptSpy.mockRestore();
+    expect(JSON.stringify(result)).not.toContain(victimPlain);
+    expect(JSON.stringify(result)).not.toContain(leaked);
+    expect(mocks.leadCreate).not.toHaveBeenCalled();
     expect(mocks.boothStaffTokenFindUnique).not.toHaveBeenCalled();
   });
 });
