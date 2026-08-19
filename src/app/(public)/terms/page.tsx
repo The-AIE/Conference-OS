@@ -6,6 +6,7 @@
 
 import type { Metadata } from 'next';
 import { getOrganization } from '@/lib/organization';
+import { TERMS_TEMPLATE_LAST_UPDATED } from '@/lib/terms-template-content';
 import { LegalDocumentPage } from '../_components/legal-document-page';
 import { TermsTemplateFallback } from './terms-template-fallback';
 
@@ -43,8 +44,9 @@ export default async function TermsOfServicePage() {
       legalEntityName={legalEntityName}
       // Force majeure, assumption-of-risk, and arbitration clauses added
       // 2026-08-10 — the template's revision date must reflect material
-      // changes, not inherit the shell's older default.
-      fallbackLastUpdated="2026-08-10"
+      // changes, not inherit the shell's older default. Same constant as
+      // TERMS_TEMPLATE_DOCUMENT_UPDATED_AT (#1408).
+      fallbackLastUpdated={TERMS_TEMPLATE_LAST_UPDATED}
       fallback={<TermsTemplateFallback legalEntityName={legalEntityName} />}
     />
   );

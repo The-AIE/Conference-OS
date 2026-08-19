@@ -19,6 +19,12 @@ if (process.env.RATE_LIMIT_DISABLED === undefined) {
   process.env.RATE_LIMIT_DISABLED = 'true';
 }
 
+// Pin the suite timezone so date assertions cannot silently become vacuous
+// on a host whose zone coincides with the event zone under test (#1406).
+// test.env applies it to workers; set it here too so the config process
+// and any imported modules see the same zone.
+process.env.TZ = 'UTC';
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -29,6 +35,9 @@ export default defineConfig({
     },
   },
   test: {
+    env: {
+      TZ: 'UTC',
+    },
     include: ['tests/unit/**/*.test.ts', 'tests/spec/**/*.spec.ts'],
     // Default stays node so action/lib suites do not pick up a DOM. Component
     // tests opt in per file with `/** @vitest-environment jsdom */` and import

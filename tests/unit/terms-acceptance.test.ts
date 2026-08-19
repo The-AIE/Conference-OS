@@ -79,18 +79,14 @@ describe('resolveTermsSnapshot', () => {
       },
     };
 
-    const snapshot = await resolveTermsSnapshot(
-      db,
-      `${updatedAt.toISOString()}|deadline=none`
-    );
+    const snapshot = await resolveTermsSnapshot(db, updatedAt.toISOString());
     expect(snapshot.docType).toBe('TERMS');
     expect(snapshot.contentSnapshot).toBe(
       '# Custom Terms\n\nOrganizer counsel review.'
     );
     expect(snapshot.documentUpdatedAt).toEqual(updatedAt);
-    expect(snapshot.versionToken).toBe(
-      `${updatedAt.toISOString()}|deadline=none`
-    );
+    // No {{REFUND_DEADLINE}} in this body, so nothing to bind.
+    expect(snapshot.versionToken).toBe(updatedAt.toISOString());
   });
 
   it('resolves {{REFUND_DEADLINE}} from the featured event when snapshotting TERMS', async () => {
@@ -367,10 +363,11 @@ describe('getTermsDocumentUpdatedAtForForm', () => {
         }),
       },
     };
-    // The form field carries the full version token, which now binds the
-    // resolved refund deadline as well as the document's updatedAt (#1129).
+    // The form field carries the version token. This body interpolates no
+    // deadline, so the token stays the plain updatedAt — binding it here
+    // would reject buyers over a value their terms never showed (#1129).
     await expect(getTermsDocumentUpdatedAtForForm(db)).resolves.toBe(
-      `${updatedAt.toISOString()}|deadline=none`
+      updatedAt.toISOString()
     );
   });
 });
@@ -726,7 +723,7 @@ describe('createRegistration termsAccepted gate (#20)', () => {
     const result = await createRegistration({
       ...BASE_INPUT,
       termsAccepted: true,
-      termsDocumentUpdatedAt: `${orgUpdatedAt.toISOString()}|deadline=none`,
+      termsDocumentUpdatedAt: orgUpdatedAt.toISOString(),
     });
 
     expect(result.error).toBeUndefined();

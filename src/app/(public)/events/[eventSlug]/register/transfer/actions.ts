@@ -19,6 +19,7 @@ import {
   hashTransferToken,
   isTransferTokenShape,
   issueTransferToken,
+  isTransferTokenUnexpired,
   TRANSFER_LINK_COOLDOWN_MS,
   transferUnavailableReason,
   validateTransferIdentity,
@@ -228,10 +229,7 @@ async function performTransfer(input: TransferTicketInput) {
           if (!registration || registration.event.slug !== input.eventSlug) {
             throw new TransferError('This transfer link is invalid or has already been used');
           }
-          if (
-            !registration.transferTokenExpiresAt ||
-            registration.transferTokenExpiresAt.getTime() <= now.getTime()
-          ) {
+          if (!isTransferTokenUnexpired(registration.transferTokenExpiresAt, now)) {
             throw new TransferError('This transfer link has expired');
           }
           const acceptDeadline = refundTransferDeadlineInstant(
@@ -255,7 +253,7 @@ async function performTransfer(input: TransferTicketInput) {
             where: {
               id: registration.id,
               transferTokenHash: tokenHash,
-              transferTokenExpiresAt: { gt: now },
+              transferTokenExpiresAt: { gte: now },
               status: 'CONFIRMED',
               checkInAt: null,
             },
