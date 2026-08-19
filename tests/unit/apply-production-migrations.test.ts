@@ -9,9 +9,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import {
+  DEFAULT_INSTALL,
   INSTALL_CHOICE_MISMATCH_MESSAGE,
+  INSTALL_HOST_MISMATCH_MESSAGE,
   INSTALL_NOT_CHOICE_MESSAGE,
   INSTALL_ENV_VAR,
+  MISSING_EXPECTED_HOST_MESSAGE,
   MISSING_SHADOW_DATABASE_URL_MESSAGE,
   PINNED_PREFIX_DIVERGED_MESSAGE,
   PINNED_SQL_MISMATCH_MESSAGE,
@@ -19,6 +22,8 @@ import {
   REHEARSAL_DATABASE_URL_REFUSED_MESSAGE,
   REHEARSAL_NOT_DISTINCT_MESSAGE,
   SHADOW_DATABASE_ENV_VAR,
+  SHADOW_DATABASE_PROTECTED_HOST_MESSAGE,
+  SHADOW_DATABASE_SAME_AS_TARGET_MESSAGE,
   UNKNOWN_CLI_ARGUMENT_MESSAGE,
   WORKFLOW_INSTALL_REQUIRED_MESSAGE,
   applyProductionMigrations,
@@ -44,6 +49,12 @@ import { PRODUCTION_DATABASE_HOST_MARKER } from "../../scripts/protected-databas
 const PROD_URL = `postgresql://u:p@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const NONPROD_URL =
   "postgresql://u:p@ep-example-nonprod.us-east-1.aws.neon.tech/neondb?sslmode=require";
+const ATA_PROD_HOST = "ep-misty-poetry-awxezivj";
+const ATA_PROD_URL =
+  `postgresql://u:p@${ATA_PROD_HOST}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
+const CANONICAL_INSTALL = DEFAULT_INSTALL;
+const CANONICAL_EXPECTED_HOST = PRODUCTION_DATABASE_HOST_MARKER;
+const SHADOW_OK_URL = "postgresql://shadow.example/db";
 
 describe("apply-production-migrations (#1290)", () => {
   it("loads the canonical production Neon target from an injected install map", () => {
@@ -70,19 +81,53 @@ describe("apply-production-migrations (#1290)", () => {
     expect(() => loadCanonicalProductionNeonTarget()).not.toThrow();
   });
 
-  it("accepts only protected production hosts", () => {
-    expect(assertProductionDatabaseUrl(PROD_URL)).toContain(
-      PRODUCTION_DATABASE_HOST_MARKER
+  it("accepts only the named install's mapped host, not any protected host", () => {
+    // Codex #1405 round-3 residual B: membership in the protected set
+    // accepted a canonical secret mispointed at ATA.
+    expect(
+      assertProductionDatabaseUrl(PROD_URL, {
+        expectedHost: CANONICAL_EXPECTED_HOST,
+      })
+    ).toContain(PRODUCTION_DATABASE_HOST_MARKER);
+    expect(() =>
+      assertProductionDatabaseUrl(ATA_PROD_URL, {
+        expectedHost: CANONICAL_EXPECTED_HOST,
+      })
+    ).toThrow(INSTALL_HOST_MISMATCH_MESSAGE);
+    expect(() =>
+      assertProductionDatabaseUrl(NONPROD_URL, {
+        expectedHost: CANONICAL_EXPECTED_HOST,
+      })
+    ).toThrow(INSTALL_HOST_MISMATCH_MESSAGE);
+    expect(() => assertProductionDatabaseUrl(PROD_URL, {})).toThrow(
+      MISSING_EXPECTED_HOST_MESSAGE
     );
-    expect(() => assertProductionDatabaseUrl(NONPROD_URL)).toThrow(
-      /non-production host/
-    );
-    expect(() => assertProductionDatabaseUrl("not-a-url")).toThrow(/valid URL/);
+    expect(() =>
+      assertProductionDatabaseUrl("not-a-url", {
+        expectedHost: CANONICAL_EXPECTED_HOST,
+      })
+    ).toThrow(/valid URL/);
+  });
+
+  it("refuses apply when the URL is a different install's protected host", async () => {
+    const runCommand = vi.fn();
+    await expect(
+      applyProductionMigrations({
+        databaseUrl: ATA_PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
+        install: CANONICAL_INSTALL,
+        runCommand,
+        readDiff: async () => ({ stdout: "", stderr: "", code: 0 }),
+      })
+    ).rejects.toThrow(INSTALL_HOST_MISMATCH_MESSAGE);
+    expect(runCommand).not.toHaveBeenCalled();
   });
 
   it("prefers DATABASE_URL when resolving the production connection", async () => {
     const previous = process.env.DATABASE_URL;
+    const previousActions = process.env.GITHUB_ACTIONS;
     process.env.DATABASE_URL = PROD_URL;
+    delete process.env.GITHUB_ACTIONS;
     try {
       const mappedUrl = `postgresql://mapped:mappedpass@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
       const fetchImpl = vi.fn(async (input: string | URL) => {
@@ -103,6 +148,7 @@ describe("apply-production-migrations (#1290)", () => {
       await expect(
         resolveProductionDatabaseUrl({
           apiKey: "test-key",
+          install: CANONICAL_INSTALL,
           fetchImpl: fetchImpl as unknown as typeof fetch,
         })
       ).resolves.toBe(PROD_URL);
@@ -110,6 +156,8 @@ describe("apply-production-migrations (#1290)", () => {
     } finally {
       if (previous === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previous;
+      if (previousActions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previousActions;
     }
   });
 
@@ -136,6 +184,7 @@ describe("apply-production-migrations (#1290)", () => {
       await expect(
         resolveProductionDatabaseUrl({
           apiKey: "test-key",
+          install: CANONICAL_INSTALL,
           fetchImpl: fetchImpl as unknown as typeof fetch,
         })
       ).resolves.toBe(PROD_URL);
@@ -151,10 +200,11 @@ describe("apply-production-migrations (#1290)", () => {
     await expect(
       applyProductionMigrations({
         databaseUrl: NONPROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff: async () => ({ stdout: "", stderr: "", code: 0 }),
       })
-    ).rejects.toThrow(/non-production host/);
+    ).rejects.toThrow(INSTALL_HOST_MISMATCH_MESSAGE);
     expect(runCommand).not.toHaveBeenCalled();
   });
 
@@ -173,6 +223,7 @@ describe("apply-production-migrations (#1290)", () => {
 
     await applyProductionMigrations({
       databaseUrl: PROD_URL,
+      expectedHost: CANONICAL_EXPECTED_HOST,
       runCommand,
       readDiff,
     });
@@ -198,6 +249,7 @@ describe("apply-production-migrations (#1290)", () => {
 
     await applyProductionMigrations({
       databaseUrl: PROD_URL,
+      expectedHost: CANONICAL_EXPECTED_HOST,
       runCommand,
     });
 
@@ -235,6 +287,7 @@ describe("apply-production-migrations (#1290)", () => {
     await expect(
       applyProductionMigrations({
         databaseUrl: PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff,
         fsModule: fsModule as never,
@@ -253,7 +306,12 @@ describe("apply-production-migrations (#1290)", () => {
     }));
 
     await expect(
-      applyProductionMigrations({ databaseUrl: PROD_URL, runCommand, readDiff })
+      applyProductionMigrations({
+        databaseUrl: PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
+        runCommand,
+        readDiff,
+      })
     ).rejects.toThrow(/Refusing non-additive or unknown schema drift/);
     expect(runCommand).not.toHaveBeenCalled();
   });
@@ -270,7 +328,12 @@ describe("apply-production-migrations (#1290)", () => {
       });
 
     await expect(
-      applyProductionMigrations({ databaseUrl: PROD_URL, runCommand, readDiff })
+      applyProductionMigrations({
+        databaseUrl: PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
+        runCommand,
+        readDiff,
+      })
     ).rejects.toThrow(/database still differs/);
     expect(runCommand).toHaveBeenCalledTimes(1);
     expect(readDiff).toHaveBeenCalledTimes(2);
@@ -530,12 +593,14 @@ describe("rehearsal target resolution (#1375)", () => {
 
       const absent = await resolveProductionDatabaseUrl({
         apiKey: "test-key",
+        install: CANONICAL_INSTALL,
         fetchImpl: fetchAbsent as unknown as typeof fetch,
         fsModule: fsModule as never,
         mapPath: "fixture-map.json",
       });
       const empty = await resolveProductionDatabaseUrl({
         apiKey: "test-key",
+        install: CANONICAL_INSTALL,
         fetchImpl: fetchEmpty as unknown as typeof fetch,
         fsModule: fsModule as never,
         mapPath: "fixture-map.json",
@@ -543,6 +608,7 @@ describe("rehearsal target resolution (#1375)", () => {
       });
       const omitted = await resolveProductionDatabaseUrl({
         apiKey: "test-key",
+        install: CANONICAL_INSTALL,
         fetchImpl: fetchOmitted as unknown as typeof fetch,
         fsModule: fsModule as never,
         mapPath: "fixture-map.json",
@@ -577,6 +643,7 @@ describe("rehearsal target resolution (#1375)", () => {
       await expect(
         resolveProductionDatabaseUrl({
           apiKey: "test-key",
+          install: CANONICAL_INSTALL,
           fetchImpl: fetchImpl as unknown as typeof fetch,
           fsModule: fsModule as never,
           mapPath: "fixture-map.json",
@@ -601,6 +668,7 @@ describe("rehearsal target resolution (#1375)", () => {
       await expect(
         resolveProductionDatabaseUrl({
           apiKey: "test-key",
+          install: CANONICAL_INSTALL,
           fetchImpl: fetchImpl as unknown as typeof fetch,
           fsModule: fsModule as never,
           mapPath: "fixture-map.json",
@@ -628,6 +696,7 @@ describe("rehearsal target resolution (#1375)", () => {
       await expect(
         resolveProductionDatabaseUrl({
           apiKey: "test-key",
+          install: CANONICAL_INSTALL,
           fetchImpl: fetchImpl as unknown as typeof fetch,
           fsModule: fsModule as never,
           mapPath: "fixture-map.json",
@@ -647,12 +716,15 @@ describe("rehearsal target resolution (#1375)", () => {
 
   it("refuses DATABASE_URL when a rehearsal target is set", async () => {
     const previous = process.env.DATABASE_URL;
+    const previousActions = process.env.GITHUB_ACTIONS;
     process.env.DATABASE_URL = PROD_URL;
+    delete process.env.GITHUB_ACTIONS;
     try {
       const fetchImpl = vi.fn();
       await expect(
         resolveProductionDatabaseUrl({
           apiKey: "test-key",
+          install: CANONICAL_INSTALL,
           fetchImpl: fetchImpl as unknown as typeof fetch,
           fsModule: fsModule as never,
           mapPath: "fixture-map.json",
@@ -663,12 +735,16 @@ describe("rehearsal target resolution (#1375)", () => {
     } finally {
       if (previous === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previous;
+      if (previousActions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previousActions;
     }
   });
 
   it("still prefers DATABASE_URL for the canonical install when rehearsal is absent", async () => {
     const previous = process.env.DATABASE_URL;
+    const previousActions = process.env.GITHUB_ACTIONS;
     process.env.DATABASE_URL = PROD_URL;
+    delete process.env.GITHUB_ACTIONS;
     try {
       const fetchImpl = branchFetch(
         [{ id: "br-prod", name: "prod" }],
@@ -677,6 +753,7 @@ describe("rehearsal target resolution (#1375)", () => {
       await expect(
         resolveProductionDatabaseUrl({
           apiKey: "test-key",
+          install: CANONICAL_INSTALL,
           fetchImpl: fetchImpl as unknown as typeof fetch,
           fsModule: fsModule as never,
           mapPath: "fixture-map.json",
@@ -687,14 +764,18 @@ describe("rehearsal target resolution (#1375)", () => {
     } finally {
       if (previous === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previous;
+      if (previousActions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previousActions;
     }
   });
 
   it("accepts DATABASE_URL when its host fingerprint matches the mapped Neon target", async () => {
     const previous = process.env.DATABASE_URL;
+    const previousActions = process.env.GITHUB_ACTIONS;
     const presetUrl = `postgresql://preset:s3cret@${PRODUCTION_DATABASE_HOST_MARKER}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
     const mappedUrl = `postgresql://mapped:otherpass@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
     process.env.DATABASE_URL = presetUrl;
+    delete process.env.GITHUB_ACTIONS;
     try {
       const fetchImpl = branchFetch(
         [{ id: "br-prod", name: "prod" }],
@@ -703,6 +784,7 @@ describe("rehearsal target resolution (#1375)", () => {
       await expect(
         resolveProductionDatabaseUrl({
           apiKey: "test-key",
+          install: CANONICAL_INSTALL,
           fetchImpl: fetchImpl as unknown as typeof fetch,
           fsModule: fsModule as never,
           mapPath: "fixture-map.json",
@@ -719,15 +801,19 @@ describe("rehearsal target resolution (#1375)", () => {
     } finally {
       if (previous === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previous;
+      if (previousActions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previousActions;
     }
   });
 
   it("refuses DATABASE_URL when its host fingerprint does not match the mapped Neon target", async () => {
     const previous = process.env.DATABASE_URL;
+    const previousActions = process.env.GITHUB_ACTIONS;
     const presetUrl =
       "postgresql://preset:s3cret@ep-stale-rotated.us-east-1.aws.neon.tech/neondb?sslmode=require";
     const mappedUrl = PROD_URL;
     process.env.DATABASE_URL = presetUrl;
+    delete process.env.GITHUB_ACTIONS;
     try {
       const fetchImpl = branchFetch(
         [{ id: "br-prod", name: "prod" }],
@@ -735,6 +821,7 @@ describe("rehearsal target resolution (#1375)", () => {
       );
       const options = {
         apiKey: "test-key",
+        install: CANONICAL_INSTALL,
         fetchImpl: fetchImpl as unknown as typeof fetch,
         fsModule: fsModule as never,
         mapPath: "fixture-map.json",
@@ -763,7 +850,35 @@ describe("rehearsal target resolution (#1375)", () => {
     } finally {
       if (previous === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previous;
+      if (previousActions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previousActions;
     }
+  });
+
+  it("ignores ambient DATABASE_URL in workflow context and uses the trusted-map URI", async () => {
+    // Codex #1405 round-3 residual B: a preset DATABASE_URL outranked the
+    // trusted map for the canonical install, so a canonical secret
+    // mispointed at ATA would apply to ATA.
+    const mappedUrl = `postgresql://mapped:mappedpass@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
+    const fetchImpl = branchFetch(
+      [{ id: "br-prod", name: "prod" }],
+      mappedUrl
+    );
+    await expect(
+      resolveProductionDatabaseUrl({
+        apiKey: "test-key",
+        install: CANONICAL_INSTALL,
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        fsModule: fsModule as never,
+        mapPath: "fixture-map.json",
+        rehearsalTarget: "",
+        env: {
+          GITHUB_ACTIONS: "true",
+          DATABASE_URL: ATA_PROD_URL,
+        },
+      })
+    ).resolves.toBe(mappedUrl);
+    expect(fetchImpl).toHaveBeenCalled();
   });
 });
 
@@ -826,10 +941,11 @@ describe("rehearsal apply host exception (#1375)", () => {
     await expect(
       applyProductionMigrations({
         databaseUrl: rehearsalUrl,
+        expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff,
       })
-    ).rejects.toThrow(/non-production host/);
+    ).rejects.toThrow(INSTALL_HOST_MISMATCH_MESSAGE);
     expect(runCommand).not.toHaveBeenCalled();
 
     await applyProductionMigrations({
@@ -926,14 +1042,22 @@ describe("dispatchTrustedCli refuse-unknown and required install (#1375)", () =>
     }
   });
 
-  it("still defaults a missing install to canonical outside workflow context", () => {
+  it("refuses a missing install in every context, including outside GitHub Actions", () => {
+    // Codex #1405 round-3 residual E: a no-argument run still defaulted to
+    // canonical outside Actions, and this test locked that in. Missing
+    // install always throws; the caller must name the install explicitly.
     const previousActions = process.env.GITHUB_ACTIONS;
     const previousInstall = process.env[INSTALL_ENV_VAR];
     delete process.env.GITHUB_ACTIONS;
     delete process.env[INSTALL_ENV_VAR];
     try {
-      expect(resolveInstallName({})).toBe("conference-os-vercel");
-      expect(() => assertInstallInWorkflowContext({})).not.toThrow();
+      expect(() => resolveInstallName({})).toThrow(
+        WORKFLOW_INSTALL_REQUIRED_MESSAGE
+      );
+      expect(() => assertInstallInWorkflowContext({})).toThrow(
+        WORKFLOW_INSTALL_REQUIRED_MESSAGE
+      );
+      expect(WORKFLOW_INSTALL_REQUIRED_MESSAGE).not.toMatch(/workflow context/i);
     } finally {
       if (previousActions === undefined) delete process.env.GITHUB_ACTIONS;
       else process.env.GITHUB_ACTIONS = previousActions;
@@ -969,6 +1093,7 @@ describe("strict-prefix --to-migrations pre-apply check (#1375)", () => {
     await expect(
       applyProductionMigrations({
         databaseUrl: PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff,
         driftTarget: "migrations",
@@ -978,6 +1103,56 @@ describe("strict-prefix --to-migrations pre-apply check (#1375)", () => {
     expect(() => assertShadowDatabaseConfigured({})).toThrow(
       SHADOW_DATABASE_ENV_VAR
     );
+    expect(runCommand).not.toHaveBeenCalled();
+    expect(readDiff).not.toHaveBeenCalled();
+  });
+
+  it("refuses a shadow URL whose host and database match the apply target", async () => {
+    // Codex #1405 round-3 residual C: presence-only let a same-as-target
+    // shadow through, so Prisma would run untested DDL on production.
+    const runCommand = vi.fn();
+    const readDiff = vi.fn();
+    await expect(
+      applyProductionMigrations({
+        databaseUrl: PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
+        runCommand,
+        readDiff,
+        driftTarget: "migrations",
+        env: { [SHADOW_DATABASE_ENV_VAR]: PROD_URL },
+      })
+    ).rejects.toThrow(SHADOW_DATABASE_SAME_AS_TARGET_MESSAGE);
+    expect(() =>
+      assertShadowDatabaseConfigured(
+        { [SHADOW_DATABASE_ENV_VAR]: PROD_URL },
+        PROD_URL
+      )
+    ).toThrow(SHADOW_DATABASE_SAME_AS_TARGET_MESSAGE);
+    expect(runCommand).not.toHaveBeenCalled();
+    expect(readDiff).not.toHaveBeenCalled();
+  });
+
+  it("refuses a shadow URL whose host is a protected production host", async () => {
+    // Codex #1405 round-3 residual C: a shadow on ATA while applying
+    // canonical is a distinct database name/host pair but still production.
+    const runCommand = vi.fn();
+    const readDiff = vi.fn();
+    await expect(
+      applyProductionMigrations({
+        databaseUrl: PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
+        runCommand,
+        readDiff,
+        driftTarget: "migrations",
+        env: { [SHADOW_DATABASE_ENV_VAR]: ATA_PROD_URL },
+      })
+    ).rejects.toThrow(SHADOW_DATABASE_PROTECTED_HOST_MESSAGE);
+    expect(() =>
+      assertShadowDatabaseConfigured(
+        { [SHADOW_DATABASE_ENV_VAR]: ATA_PROD_URL },
+        PROD_URL
+      )
+    ).toThrow(SHADOW_DATABASE_PROTECTED_HOST_MESSAGE);
     expect(runCommand).not.toHaveBeenCalled();
     expect(readDiff).not.toHaveBeenCalled();
   });
@@ -993,9 +1168,10 @@ describe("strict-prefix --to-migrations pre-apply check (#1375)", () => {
 
     await applyProductionMigrations({
       databaseUrl: PROD_URL,
+      expectedHost: CANONICAL_EXPECTED_HOST,
       runCommand,
       driftTarget: "migrations",
-      env: { [SHADOW_DATABASE_ENV_VAR]: "postgresql://shadow.example/db" },
+      env: { [SHADOW_DATABASE_ENV_VAR]: SHADOW_OK_URL },
     });
 
     expect(runCommand).toHaveBeenCalledTimes(3);
@@ -1060,5 +1236,31 @@ describe("production-migrate workflow pins the dispatched SHA (#1375)", () => {
     expect(workflow).not.toMatch(
       /Check out trusted default branch[\s\S]*ref:\s*\$\{\{\s*github\.event\.repository\.default_branch/
     );
+  });
+
+  it("requires payload_sha, checks out that SHA, and asserts HEAD equals the input", () => {
+    // Codex #1405 round-3 residual D: checking out the pin branch and
+    // asserting HEAD against the tracking ref the same fetch created was
+    // tautological; a rerun resolved a moving tip.
+    expect(workflow).toMatch(/payload_sha:/);
+    expect(workflow).toMatch(
+      /payload_sha:[\s\S]*?required:\s*true/
+    );
+    expect(workflow).toMatch(/ref:\s*\$\{\{\s*inputs\.payload_sha\s*\}\}/);
+    expect(workflow).toContain("git -C pinned-payload rev-parse HEAD");
+    expect(workflow).toContain("payload_sha must be a full 40-character hex");
+    expect(workflow).not.toMatch(
+      /ref:\s*\$\{\{\s*steps\.pin\.outputs\.branch\s*\}\}/
+    );
+    expect(workflow).not.toContain(
+      'ORIGIN_REF="refs/remotes/origin/${PIN_BRANCH}"'
+    );
+  });
+
+  it("does not inject PRODUCTION_DATABASE_URL into the apply step", () => {
+    expect(workflow).not.toMatch(
+      /DATABASE_URL:\s*\$\{\{\s*inputs\.rehearsal_target/
+    );
+    expect(workflow).toContain("Ambient DATABASE_URL is ignored");
   });
 });

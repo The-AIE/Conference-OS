@@ -54,7 +54,6 @@ import {
 } from "./retry-transient-database.mjs";
 import {
   matchesProtectedDatabaseHost,
-  PRODUCTION_DATABASE_HOST_MARKER,
   resolveProtectedDatabaseHosts,
 } from "./protected-database-hosts.mjs";
 
@@ -84,9 +83,9 @@ const NEON_API_TIMEOUT_MS = 15_000;
 const SAFE_TOKEN = /^[A-Za-z0-9._/-]{1,200}$/;
 
 /**
- * Install whose production database this script targets when nothing selects
- * another one. Historically the only choice (#1290); kept as the default so
- * an unparameterized call behaves exactly as before.
+ * Canonical install key in config/install-database-map.json. Callers must
+ * name the install explicitly — this is not a missing-input default
+ * (#1405 round-3 residual E).
  */
 export const DEFAULT_INSTALL = "conference-os-vercel";
 
@@ -126,10 +125,20 @@ export const INSTALL_NOT_CHOICE_MESSAGE =
 export const UNKNOWN_CLI_ARGUMENT_MESSAGE =
   "Unknown apply-production-migrations argument";
 export const WORKFLOW_INSTALL_REQUIRED_MESSAGE =
-  "Missing or blank PRODUCTION_MIGRATE_INSTALL in workflow context; refusing to default to conference-os-vercel";
+  "Missing or blank PRODUCTION_MIGRATE_INSTALL; refusing to default to conference-os-vercel";
+export const INSTALL_HOST_MISMATCH_MESSAGE =
+  "Refusing production migrate apply: resolved host is not the named install's mapped host";
+export const MISSING_EXPECTED_HOST_MESSAGE =
+  "Refusing production migrate apply without the named install's mapped host; membership in the protected set is not identity";
 export const SHADOW_DATABASE_ENV_VAR = "SHADOW_DATABASE_URL";
 export const MISSING_SHADOW_DATABASE_URL_MESSAGE =
   "Refusing the --to-migrations pre-apply check: SHADOW_DATABASE_URL is missing. Prisma would create and drop a shadow database using the production branch credentials. Set SHADOW_DATABASE_URL to a dedicated shadow database URL.";
+export const SHADOW_DATABASE_SAME_AS_TARGET_MESSAGE =
+  "Refusing SHADOW_DATABASE_URL: host and database match the apply target. The shadow must be a distinct database.";
+export const SHADOW_DATABASE_PROTECTED_HOST_MESSAGE =
+  "Refusing SHADOW_DATABASE_URL: host matches a protected production database. Prisma would run untested DDL against production.";
+export const SHADOW_DATABASE_TARGET_REQUIRED_MESSAGE =
+  "Refusing the --to-migrations pre-apply check: apply target DATABASE_URL is required to prove the shadow is distinct.";
 
 async function fetchWithTimeout(fetchImpl, input, init = {}) {
   const controller = new AbortController();
@@ -200,15 +209,15 @@ function describeTransientRetry(error) {
  */
 export function resolveInstallName(env = process.env) {
   const raw = env[INSTALL_ENV_VAR];
-  return raw != null && String(raw).trim()
-    ? String(raw).trim()
-    : DEFAULT_INSTALL;
+  if (raw == null || !String(raw).trim()) {
+    throw new Error(WORKFLOW_INSTALL_REQUIRED_MESSAGE);
+  }
+  return String(raw).trim();
 }
 
 /**
- * True when this process is a GitHub Actions job. Used to refuse the
- * historical canonical-install default: a missing workflow `install`
- * input must not silently target conference-os-vercel.
+ * True when this process is a GitHub Actions job. Used to ignore ambient
+ * DATABASE_URL and always resolve from the trusted map (#1405 residual B).
  *
  * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
  * @returns {boolean}
@@ -218,17 +227,39 @@ export function isWorkflowContext(env = process.env) {
 }
 
 /**
- * Workflow jobs must name the install. A missing/blank value used to
- * fall through to DEFAULT_INSTALL and apply the canonical database.
+ * The caller must name the install in every context. A missing/blank
+ * value used to fall through to DEFAULT_INSTALL and apply the canonical
+ * database, including outside GitHub Actions (#1405 round-3 residual E).
  *
  * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
  */
 export function assertInstallInWorkflowContext(env = process.env) {
-  if (!isWorkflowContext(env)) return;
-  const raw = env[INSTALL_ENV_VAR];
-  if (raw == null || !String(raw).trim()) {
-    throw new Error(WORKFLOW_INSTALL_REQUIRED_MESSAGE);
+  resolveInstallName(env);
+}
+
+/**
+ * Parse hostname and database name from a Postgres URL. Never returns
+ * userinfo or query. Database is the first path segment.
+ *
+ * @param {string} databaseUrl
+ * @param {string} label
+ * @returns {{ host: string, database: string }}
+ */
+function postgresUrlHostAndDatabase(databaseUrl, label) {
+  let parsed;
+  try {
+    parsed = new URL(String(databaseUrl));
+  } catch {
+    throw new Error(`${label} is not a valid URL.`);
   }
+  const host = parsed.hostname;
+  if (!host) {
+    throw new Error(`${label} is not a valid URL.`);
+  }
+  const database = decodeURIComponent(parsed.pathname.replace(/^\//, ""))
+    .split("/")[0]
+    .split("?")[0];
+  return { host, database };
 }
 
 /**
@@ -237,15 +268,51 @@ export function assertInstallInWorkflowContext(env = process.env) {
  * that shadow using the production-branch credentials. Refuse rather
  * than run untested DDL inside the production branch.
  *
+ * Presence is not enough (#1405 round-3 residual C): the shadow's
+ * host+database must differ from the apply target, and the shadow host
+ * must not be in the protected production set.
+ *
+ * This guard runs before `prisma migrate diff` / `migrate deploy`. It
+ * does not wrap `prisma generate`, which is DB-less codegen and does
+ * not open a database connection.
+ *
  * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
+ * @param {string} [targetDatabaseUrl]
  * @returns {string}
  */
-export function assertShadowDatabaseConfigured(env = process.env) {
+export function assertShadowDatabaseConfigured(
+  env = process.env,
+  targetDatabaseUrl
+) {
   const raw = env[SHADOW_DATABASE_ENV_VAR];
   if (raw == null || !String(raw).trim()) {
     throw new Error(MISSING_SHADOW_DATABASE_URL_MESSAGE);
   }
-  return String(raw).trim();
+  const shadowUrl = String(raw).trim();
+  if (targetDatabaseUrl == null || !String(targetDatabaseUrl).trim()) {
+    throw new Error(SHADOW_DATABASE_TARGET_REQUIRED_MESSAGE);
+  }
+
+  const shadow = postgresUrlHostAndDatabase(shadowUrl, SHADOW_DATABASE_ENV_VAR);
+  const target = postgresUrlHostAndDatabase(
+    String(targetDatabaseUrl),
+    "DATABASE_URL"
+  );
+  const shadowFingerprint = neonEndpointFingerprint(shadowUrl);
+  const targetFingerprint = neonEndpointFingerprint(String(targetDatabaseUrl));
+  if (
+    shadowFingerprint.toLowerCase() === targetFingerprint.toLowerCase() &&
+    shadow.database.toLowerCase() === target.database.toLowerCase()
+  ) {
+    throw new Error(SHADOW_DATABASE_SAME_AS_TARGET_MESSAGE);
+  }
+
+  const hosts = resolveProtectedDatabaseHosts(env);
+  if (matchesProtectedDatabaseHost(shadow.host, hosts)) {
+    throw new Error(SHADOW_DATABASE_PROTECTED_HOST_MESSAGE);
+  }
+
+  return shadowUrl;
 }
 
 /**
@@ -662,8 +729,32 @@ export function assertCommittedWorkflowInstallChoices(
 }
 
 /**
+ * Neon endpoint identity from a host, host fingerprint, or connection URL:
+ * the first DNS label with a trailing `-pooler` suffix stripped. Never
+ * returns userinfo, path, query, or anything after the hostname.
+ *
+ * @param {string} hostOrUrl
+ * @returns {string}
+ */
+export function neonEndpointFingerprint(hostOrUrl) {
+  const raw = String(hostOrUrl ?? "").trim();
+  if (!raw) {
+    throw new Error("DATABASE_URL is not a valid URL.");
+  }
+  if (/:\/\//.test(raw)) {
+    return databaseUrlHostFingerprint(raw);
+  }
+  const host = raw.split("/")[0] ?? raw;
+  if (!host) {
+    throw new Error("DATABASE_URL is not a valid URL.");
+  }
+  const head = host.split(".")[0] ?? host;
+  return head.replace(/-pooler$/i, "");
+}
+
+/**
  * @param {string} databaseUrl
- * @param {{ hosts?: string[] }} [options]
+ * @param {{ expectedHost?: string }} [options]
  */
 export function assertProductionDatabaseUrl(databaseUrl, options = {}) {
   if (!databaseUrl || typeof databaseUrl !== "string") {
@@ -675,11 +766,16 @@ export function assertProductionDatabaseUrl(databaseUrl, options = {}) {
   } catch {
     throw new Error("DATABASE_URL is not a valid URL.");
   }
-  const hosts = options.hosts ?? resolveProtectedDatabaseHosts();
-  if (!matchesProtectedDatabaseHost(host, hosts)) {
+  const expectedRaw = options.expectedHost;
+  if (expectedRaw == null || !String(expectedRaw).trim()) {
+    throw new Error(MISSING_EXPECTED_HOST_MESSAGE);
+  }
+  const expected = neonEndpointFingerprint(String(expectedRaw).trim());
+  const actual = neonEndpointFingerprint(databaseUrl);
+  if (expected.toLowerCase() !== actual.toLowerCase()) {
     throw new Error(
-      `Refusing production migrate apply against non-production host "${host}". ` +
-        `Expected a protected production marker (e.g. ${PRODUCTION_DATABASE_HOST_MARKER}).`
+      `${INSTALL_HOST_MISMATCH_MESSAGE}. ` +
+        `EXPECTED host ${expected} ACTUAL host ${actual}.`
     );
   }
   return host;
@@ -823,15 +919,17 @@ async function listNeonBranches(input) {
 
 /**
  * Fetch a direct (non-pooler) connection URI for the production Neon branch.
- * Prefer DATABASE_URL when already set (tests / operator override) — but
- * only for the canonical install with no rehearsal target, and only after
- * its host fingerprint matches the trusted-map Neon target for that install.
- * A secret name is not proof of database identity. That preference is
- * still load-bearing: a single PRODUCTION_DATABASE_URL secret names one
- * database, so leaving it in scope for ATA or a rehearsal would silently
- * outrank the trusted map.
  *
- * When rehearsalTarget is absent, the Neon fetch sequence for the default
+ * In GitHub Actions the URL is ALWAYS the trusted-map Neon URI for the
+ * named install. Ambient DATABASE_URL is ignored so a canonical secret
+ * mispointed at ATA cannot apply to ATA (#1405 round-3 residual B).
+ *
+ * Outside Actions, DATABASE_URL may still be used for the canonical
+ * install with no rehearsal target, and only after its host fingerprint
+ * matches the trusted-map Neon target for that install. A secret name is
+ * not proof of database identity.
+ *
+ * When rehearsalTarget is absent, the Neon fetch sequence for the named
  * install is the same as #1290: list branches, pick neon.production.branch,
  * request connection_uri for that branch id.
  *
@@ -842,17 +940,20 @@ async function listNeonBranches(input) {
  *   fsModule?: { readFileSync: Function },
  *   install?: string,
  *   rehearsalTarget?: string,
+ *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
  * }} [options]
  * @returns {Promise<string>}
  */
 export async function resolveProductionDatabaseUrl(options = {}) {
-  const install = options.install ?? resolveInstallName();
+  const env = options.env ?? process.env;
+  const install = options.install ?? resolveInstallName(env);
   const rehearsalTarget =
     options.rehearsalTarget === undefined
-      ? resolveRehearsalTarget()
+      ? resolveRehearsalTarget(env)
       : String(options.rehearsalTarget ?? "").trim();
 
-  const presetUrl = process.env.DATABASE_URL?.trim() || "";
+  const inWorkflow = isWorkflowContext(env);
+  const presetUrl = inWorkflow ? "" : env.DATABASE_URL?.trim() || "";
 
   if (rehearsalTarget) {
     assertSafeToken("rehearsal_target", rehearsalTarget);
@@ -873,7 +974,7 @@ export async function resolveProductionDatabaseUrl(options = {}) {
     // before it is used. Do not return the secret here.
   }
 
-  const apiKey = options.apiKey ?? process.env.NEON_API_KEY;
+  const apiKey = options.apiKey ?? env.NEON_API_KEY;
   if (!apiKey) {
     throw new Error(
       "Production migrate apply needs DATABASE_URL or NEON_API_KEY to resolve the canonical production connection string."
@@ -996,6 +1097,7 @@ async function readSchemaDiff(
  *   fsModule?: typeof fs,
  *   repositoryRoot?: string,
  *   install?: string,
+ *   expectedHost?: string,
  *   allowNonProductionHost?: boolean,
  *   driftTarget?: "schema" | "migrations",
  *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
@@ -1011,9 +1113,11 @@ export async function applyProductionMigrations(input) {
     );
   }
   // --to-migrations applies SQL onto a shadow database. Require the
-  // dedicated URL before any runner (injected or real) is invoked.
+  // dedicated URL (distinct from the target, not a protected host) before
+  // prisma migrate diff / migrate deploy. `prisma generate` is DB-less
+  // codegen and does not need this guard.
   if (driftTarget === "migrations") {
-    assertShadowDatabaseConfigured(input.env ?? process.env);
+    assertShadowDatabaseConfigured(input.env ?? process.env, databaseUrl);
   }
   const readDiff =
     input.readDiff ??
@@ -1023,8 +1127,13 @@ export async function applyProductionMigrations(input) {
 
   const host = input.allowNonProductionHost
     ? assertRehearsalDatabaseUrl(databaseUrl)
-    : assertProductionDatabaseUrl(databaseUrl);
-  const installLabel = input.install ?? resolveInstallName();
+    : assertProductionDatabaseUrl(databaseUrl, {
+        expectedHost: input.expectedHost,
+      });
+  const installLabel =
+    input.install != null && String(input.install).trim()
+      ? String(input.install).trim()
+      : "(unspecified)";
   console.log(
     `[schema] Production migrate apply for install "${installLabel}" ` +
       `targeting host ${host} (#1290).`
@@ -1135,6 +1244,7 @@ export async function main() {
   await applyProductionMigrations({
     databaseUrl,
     install,
+    expectedHost: neonEndpointFingerprint(databaseUrl),
     allowNonProductionHost: Boolean(rehearsalTarget),
     driftTarget: resolveDriftTarget(),
   });

@@ -16,9 +16,12 @@ name: production-migrate
 #      script, the install map, and target resolution ALL come from that
 #      pinned trusted tree. The install pin is never imported and never
 #      executed.
-#   2. Checkout the install's pin branch into `pinned-payload/` and copy
-#      only `*/migration.sql` into the workspace. `migration_lock.toml`
-#      stays the trusted copy.
+#   2. Checkout the required `payload_sha` (full 40-hex object name) into
+#      `pinned-payload/` and copy only `*/migration.sql` into the workspace.
+#      `migration_lock.toml` stays the trusted copy. The pin branch name is
+#      recorded for the summary; it is not used as the checkout ref — a
+#      moving branch on rerun would execute a different payload than the
+#      one that was approved.
 #   3. Before any apply, assert the pinned migration directory list is an
 #      exact ordered prefix of the trusted branch, with byte-identical
 #      `migration.sql` for every shared migration. `prisma migrate deploy`
@@ -49,8 +52,11 @@ name: production-migrate
 # production. Absent, targeting is the historical production path.
 #
 # Dispatch this workflow from the default branch (so the running YAML is
-# the trusted one). Do not dispatch the copy that still lives on `release`
-# until that pin is fast-forwarded past #1375.
+# the trusted one). `install` and `payload_sha` are both required: name
+# the install explicitly, and pin the migration payload to a full 40-hex
+# object name (not the moving tip of the pin branch). Do not dispatch the
+# copy that still lives on `release` until that pin is fast-forwarded
+# past #1375.
 #
 # Explicitly NOT the staged-promotion pipeline (#462) — single-branch
 # deploy with a decoupled apply step only (design option (b)).
@@ -70,6 +76,14 @@ on:
           - conference-os-vercel
           - conference-os-ata
           - conference-os-demo
+      payload_sha:
+        description: >-
+          Full 40-character hex object name of the pinned migration
+          payload to apply. Required. The workflow fetches and checks
+          out exactly this SHA; it does not resolve the install's pin
+          branch tip, which can move between approval and rerun.
+        type: string
+        required: true
       rehearsal_target:
         description: >-
           Optional Neon branch name in this install's production project.
@@ -182,36 +196,41 @@ jobs:
           PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
         run: node scripts/apply-production-migrations.mjs --resolve-install
 
+      - name: Require payload_sha (full 40-hex)
+        env:
+          PAYLOAD_SHA: ${{ inputs.payload_sha }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${PAYLOAD_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::payload_sha must be a full 40-character hex object name (got length ${#PAYLOAD_SHA})."
+            exit 1
+          fi
+
       - name: Check out pinned migration payload
         uses: actions/checkout@v7
         with:
-          ref: ${{ steps.pin.outputs.branch }}
+          ref: ${{ inputs.payload_sha }}
           fetch-depth: 1
           persist-credentials: false
           path: pinned-payload
 
-      - name: Record pinned payload SHA
+      - name: Assert pinned payload HEAD equals payload_sha
         env:
           INSTALL: ${{ inputs.install }}
+          PAYLOAD_SHA: ${{ inputs.payload_sha }}
           PIN_BRANCH: ${{ steps.pin.outputs.branch }}
         run: |
           set -euo pipefail
-          APPLY_SHA="$(git -C pinned-payload rev-parse HEAD)"
-          ORIGIN_REF="refs/remotes/origin/${PIN_BRANCH}"
-          if ! git -C pinned-payload rev-parse --verify "${ORIGIN_REF}" >/dev/null 2>&1; then
-            echo "::error::pinned checkout is missing ${ORIGIN_REF}"
+          HEAD_SHA="$(git -C pinned-payload rev-parse HEAD)"
+          if [ "${HEAD_SHA}" != "${PAYLOAD_SHA}" ]; then
+            echo "::error::Checked-out payload HEAD ${HEAD_SHA} does not match payload_sha ${PAYLOAD_SHA}."
             exit 1
           fi
-          PIN_SHA="$(git -C pinned-payload rev-parse "${ORIGIN_REF}")"
-          if [ "${APPLY_SHA}" != "${PIN_SHA}" ]; then
-            echo "::error::production-migrate must apply the exact origin/${PIN_BRANCH} commit."
-            exit 1
-          fi
-          echo "Pinned migration payload: ${PIN_BRANCH}@${APPLY_SHA} (install ${INSTALL})"
+          echo "Pinned migration payload: ${PIN_BRANCH}@${HEAD_SHA} (install ${INSTALL})"
           {
             echo "### Pinned migration payload"
             echo ""
-            echo "install \`${INSTALL}\` — \`${PIN_BRANCH}@${APPLY_SHA}\`"
+            echo "install \`${INSTALL}\` — \`${PIN_BRANCH}@${HEAD_SHA}\` (payload_sha)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Assert pinned migrations are a trusted prefix
@@ -235,34 +254,24 @@ jobs:
             pinned-payload/prisma/migrations \
             prisma/migrations
 
-      # Lifecycle scripts need not run for migrate deploy; prisma generate is explicit.
+      # Lifecycle scripts need not run for migrate deploy. `prisma generate`
+      # is DB-less codegen (no connection, no shadow); it is not the apply
+      # path and does not need SHADOW_DATABASE_URL. The shadow/host guards
+      # run later, before prisma migrate diff / migrate deploy.
       - run: npm ci --ignore-scripts
       - run: npx prisma generate
 
-      - name: Require NEON_API_KEY (or canonical PRODUCTION_DATABASE_URL)
+      - name: Require NEON_API_KEY
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-          DATABASE_URL: ${{ inputs.rehearsal_target == '' && inputs.install == 'conference-os-vercel' && secrets.PRODUCTION_DATABASE_URL || '' }}
-          REHEARSAL_TARGET: ${{ inputs.rehearsal_target }}
           INSTALL: ${{ inputs.install }}
         run: |
           set -euo pipefail
-          if [ -n "${REHEARSAL_TARGET}" ]; then
-            if [ -z "${NEON_API_KEY:-}" ]; then
-              echo "::error::rehearsal_target requires secrets.NEON_API_KEY so the trusted script can resolve a distinct Neon branch id."
-              exit 1
-            fi
-            echo "NEON_API_KEY present for rehearsal (value never logged)."
-            exit 0
-          fi
-          if [ -n "${DATABASE_URL:-}" ]; then
-            echo "PRODUCTION_DATABASE_URL secret present for canonical production (value never logged)."
-            exit 0
-          fi
           if [ -z "${NEON_API_KEY:-}" ]; then
-            echo "::error::production-migrate requires secrets.NEON_API_KEY (or secrets.PRODUCTION_DATABASE_URL for the canonical install with no rehearsal target)."
-            echo "NEON_API_KEY resolves the install's production connection string via"
-            echo "the trusted config/install-database-map.json (install ${INSTALL})."
+            echo "::error::production-migrate requires secrets.NEON_API_KEY."
+            echo "The apply URL is always resolved from the trusted"
+            echo "config/install-database-map.json for install ${INSTALL}."
+            echo "Ambient DATABASE_URL is ignored in this workflow."
             exit 1
           fi
           echo "NEON_API_KEY present (value never logged)."
@@ -270,11 +279,9 @@ jobs:
       - name: Apply production migrations
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-          # Only the canonical install, and only when not rehearsing, may
-          # see PRODUCTION_DATABASE_URL. That secret names one database;
-          # leaving it in scope for ATA or a rehearsal would silently
-          # outrank the trusted map.
-          DATABASE_URL: ${{ inputs.rehearsal_target == '' && inputs.install == 'conference-os-vercel' && secrets.PRODUCTION_DATABASE_URL || '' }}
+          # Never inject PRODUCTION_DATABASE_URL. In this workflow the
+          # apply URL is always the trusted-map Neon URI for the named
+          # install; an ambient secret would outrank that map.
           PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
           PRODUCTION_MIGRATE_REHEARSAL_TARGET: ${{ inputs.rehearsal_target }}
           PRODUCTION_MIGRATE_DRIFT_TARGET: ${{ steps.prefix.outputs.drift_target }}

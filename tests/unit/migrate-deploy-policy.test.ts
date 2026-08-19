@@ -478,7 +478,10 @@ describe("migrate deploy policy (#678 / #1290)", () => {
       expect(msg).not.toMatch(/build-time apply remains enabled/i);
     });
 
-    it("honors PROTECTED_DATABASE_HOSTS as a full list replacement", () => {
+    it("unions PROTECTED_DATABASE_HOSTS with the built-in canonical+ATA set (never replaces)", () => {
+      // Codex #1405 round-3 residual A: an env override that REPLACED the
+      // defaults left ATA unprotected when omitted from the var. The env
+      // var may only ADD hosts; always UNION with the built-in set.
       const overrideHost = "ep-brand-new-install";
       const overrideUrl =
         "postgresql://u:p@ep-brand-new-install-pooler.us-east-1.aws.neon.tech/neondb";
@@ -496,7 +499,6 @@ describe("migrate deploy policy (#678 / #1290)", () => {
       expect(againstOverride.protectedMarker).toBe(overrideHost);
       expect(againstOverride.warning).toContain(overrideHost);
 
-      // Replacement, not extension: the default ATA marker is no longer protected.
       const againstDefaultAta = evaluateMigrateDeploy({
         vercelEnvironment: "preview",
         approvedDriftCount: 1,
@@ -504,8 +506,9 @@ describe("migrate deploy policy (#678 / #1290)", () => {
         env: overrideEnv,
         warn: vi.fn(),
       });
-      expect(againstDefaultAta.run).toBe(true);
-      expect(againstDefaultAta.reason).toBe("run");
+      expect(againstDefaultAta.run).toBe(false);
+      expect(againstDefaultAta.reason).toBe("refuse-protected-production-host");
+      expect(againstDefaultAta.protectedMarker).toBe(ATA_PROD_HOST);
     });
 
     it("still fails closed when production database identity is unidentifiable", () => {
