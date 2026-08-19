@@ -117,6 +117,8 @@ export const REHEARSAL_DATABASE_URL_REFUSED_MESSAGE =
   "Refusing DATABASE_URL override while a rehearsal target is set";
 export const NONCANONICAL_DATABASE_URL_REFUSED_MESSAGE =
   "Refusing DATABASE_URL override for a non-canonical install";
+export const PRESET_DATABASE_URL_REFUSED_MESSAGE =
+  "Refusing DATABASE_URL override that does not match the mapped Neon target";
 export const INSTALL_CHOICE_MISMATCH_MESSAGE =
   "production-migrate install choice list does not match config/install-database-map.json keys";
 export const INSTALL_NOT_CHOICE_MESSAGE =
@@ -706,6 +708,51 @@ export function assertRehearsalDatabaseUrl(databaseUrl) {
 }
 
 /**
+ * Stable Neon endpoint identity from a connection URL: the first DNS label
+ * with a trailing `-pooler` suffix stripped. Never returns userinfo, path,
+ * query, or anything after the hostname.
+ *
+ * @param {string} databaseUrl
+ * @returns {string}
+ */
+export function databaseUrlHostFingerprint(databaseUrl) {
+  if (!databaseUrl || typeof databaseUrl !== "string") {
+    throw new Error("DATABASE_URL is not a valid URL.");
+  }
+  let host;
+  try {
+    host = new URL(databaseUrl).hostname;
+  } catch {
+    throw new Error("DATABASE_URL is not a valid URL.");
+  }
+  if (!host) {
+    throw new Error("DATABASE_URL is not a valid URL.");
+  }
+  const head = host.split(".")[0] ?? host;
+  return head.replace(/-pooler$/i, "");
+}
+
+/**
+ * A preset DATABASE_URL may be used only after it resolves to the same Neon
+ * endpoint as the trusted-map lookup. Compare host fingerprints, never the
+ * full URL string (credentials and query differ across pooler/direct URIs).
+ *
+ * @param {string} presetUrl
+ * @param {string} mappedUrl
+ */
+export function assertPresetDatabaseUrlMatchesMappedTarget(presetUrl, mappedUrl) {
+  const expected = databaseUrlHostFingerprint(mappedUrl);
+  const actual = databaseUrlHostFingerprint(presetUrl);
+  if (expected.toLowerCase() !== actual.toLowerCase()) {
+    throw new Error(
+      `${PRESET_DATABASE_URL_REFUSED_MESSAGE}. ` +
+        `EXPECTED host ${expected} ACTUAL host ${actual}.`
+    );
+  }
+  return { expected, actual };
+}
+
+/**
  * Fetch a direct (non-pooler) connection URI for a Neon branch.
  *
  * @param {{
@@ -777,8 +824,10 @@ async function listNeonBranches(input) {
 /**
  * Fetch a direct (non-pooler) connection URI for the production Neon branch.
  * Prefer DATABASE_URL when already set (tests / operator override) — but
- * only for the canonical install with no rehearsal target. That preference
- * is load-bearing: a single PRODUCTION_DATABASE_URL secret names one
+ * only for the canonical install with no rehearsal target, and only after
+ * its host fingerprint matches the trusted-map Neon target for that install.
+ * A secret name is not proof of database identity. That preference is
+ * still load-bearing: a single PRODUCTION_DATABASE_URL secret names one
  * database, so leaving it in scope for ATA or a rehearsal would silently
  * outrank the trusted map.
  *
@@ -803,22 +852,25 @@ export async function resolveProductionDatabaseUrl(options = {}) {
       ? resolveRehearsalTarget()
       : String(options.rehearsalTarget ?? "").trim();
 
+  const presetUrl = process.env.DATABASE_URL?.trim() || "";
+
   if (rehearsalTarget) {
     assertSafeToken("rehearsal_target", rehearsalTarget);
-    if (process.env.DATABASE_URL?.trim()) {
+    if (presetUrl) {
       throw new Error(
         `${REHEARSAL_DATABASE_URL_REFUSED_MESSAGE}. ` +
           "The rehearsal URI must come from the Neon API in the trusted position."
       );
     }
-  } else if (process.env.DATABASE_URL?.trim()) {
+  } else if (presetUrl) {
     if (install !== DEFAULT_INSTALL) {
       throw new Error(
         `${NONCANONICAL_DATABASE_URL_REFUSED_MESSAGE} "${install}". ` +
           "PRODUCTION_DATABASE_URL names the canonical database only."
       );
     }
-    return process.env.DATABASE_URL.trim();
+    // Canonical preset: fall through and prove it against the trusted map
+    // before it is used. Do not return the secret here.
   }
 
   const apiKey = options.apiKey ?? process.env.NEON_API_KEY;
@@ -876,13 +928,20 @@ export async function resolveProductionDatabaseUrl(options = {}) {
     branch = rehearsalBranch;
   }
 
-  return fetchNeonConnectionUri({
+  const mappedUri = await fetchNeonConnectionUri({
     apiKey,
     projectId: target.projectId,
     branchId: branch.id,
     databaseName: target.databaseName,
     fetchImpl,
   });
+
+  if (presetUrl && !rehearsalTarget) {
+    assertPresetDatabaseUrlMatchesMappedTarget(presetUrl, mappedUri);
+    return presetUrl;
+  }
+
+  return mappedUri;
 }
 
 /**

@@ -15,6 +15,7 @@ import {
   MISSING_SHADOW_DATABASE_URL_MESSAGE,
   PINNED_PREFIX_DIVERGED_MESSAGE,
   PINNED_SQL_MISMATCH_MESSAGE,
+  PRESET_DATABASE_URL_REFUSED_MESSAGE,
   REHEARSAL_DATABASE_URL_REFUSED_MESSAGE,
   REHEARSAL_NOT_DISTINCT_MESSAGE,
   SHADOW_DATABASE_ENV_VAR,
@@ -23,11 +24,13 @@ import {
   applyProductionMigrations,
   assertInstallInWorkflowContext,
   assertPinnedMigrationsAreTrustedPrefix,
+  assertPresetDatabaseUrlMatchesMappedTarget,
   assertProductionDatabaseUrl,
   assertShadowDatabaseConfigured,
   assertWorkflowInstallChoicesMatchMap,
   assertCommittedWorkflowInstallChoices,
   assertInstallHasControlledApplyPath,
+  databaseUrlHostFingerprint,
   dispatchTrustedCli,
   loadCanonicalProductionNeonTarget,
   loadInstallProductionNeonTarget,
@@ -81,7 +84,29 @@ describe("apply-production-migrations (#1290)", () => {
     const previous = process.env.DATABASE_URL;
     process.env.DATABASE_URL = PROD_URL;
     try {
-      await expect(resolveProductionDatabaseUrl()).resolves.toBe(PROD_URL);
+      const mappedUrl = `postgresql://mapped:mappedpass@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
+      const fetchImpl = vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("/branches") && !url.includes("connection_uri")) {
+          return {
+            ok: true,
+            json: async () => ({
+              branches: [{ id: "br-prod", name: "main" }],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({ uri: mappedUrl }),
+        };
+      });
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+        })
+      ).resolves.toBe(PROD_URL);
+      expect(fetchImpl).toHaveBeenCalled();
     } finally {
       if (previous === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previous;
@@ -645,7 +670,10 @@ describe("rehearsal target resolution (#1375)", () => {
     const previous = process.env.DATABASE_URL;
     process.env.DATABASE_URL = PROD_URL;
     try {
-      const fetchImpl = vi.fn();
+      const fetchImpl = branchFetch(
+        [{ id: "br-prod", name: "prod" }],
+        PROD_URL
+      );
       await expect(
         resolveProductionDatabaseUrl({
           apiKey: "test-key",
@@ -655,7 +683,83 @@ describe("rehearsal target resolution (#1375)", () => {
           rehearsalTarget: "",
         })
       ).resolves.toBe(PROD_URL);
-      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(fetchImpl).toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
+  });
+
+  it("accepts DATABASE_URL when its host fingerprint matches the mapped Neon target", async () => {
+    const previous = process.env.DATABASE_URL;
+    const presetUrl = `postgresql://preset:s3cret@${PRODUCTION_DATABASE_HOST_MARKER}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
+    const mappedUrl = `postgresql://mapped:otherpass@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
+    process.env.DATABASE_URL = presetUrl;
+    try {
+      const fetchImpl = branchFetch(
+        [{ id: "br-prod", name: "prod" }],
+        mappedUrl
+      );
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+          fsModule: fsModule as never,
+          mapPath: "fixture-map.json",
+          rehearsalTarget: "",
+        })
+      ).resolves.toBe(presetUrl);
+      expect(fetchImpl).toHaveBeenCalled();
+      expect(
+        assertPresetDatabaseUrlMatchesMappedTarget(presetUrl, mappedUrl)
+      ).toEqual({
+        expected: databaseUrlHostFingerprint(mappedUrl),
+        actual: databaseUrlHostFingerprint(presetUrl),
+      });
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
+  });
+
+  it("refuses DATABASE_URL when its host fingerprint does not match the mapped Neon target", async () => {
+    const previous = process.env.DATABASE_URL;
+    const presetUrl =
+      "postgresql://preset:s3cret@ep-stale-rotated.us-east-1.aws.neon.tech/neondb?sslmode=require";
+    const mappedUrl = PROD_URL;
+    process.env.DATABASE_URL = presetUrl;
+    try {
+      const fetchImpl = branchFetch(
+        [{ id: "br-prod", name: "prod" }],
+        mappedUrl
+      );
+      const options = {
+        apiKey: "test-key",
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        fsModule: fsModule as never,
+        mapPath: "fixture-map.json",
+        rehearsalTarget: "",
+      };
+      await expect(resolveProductionDatabaseUrl(options)).rejects.toThrow(
+        PRESET_DATABASE_URL_REFUSED_MESSAGE
+      );
+      await expect(resolveProductionDatabaseUrl(options)).rejects.toThrow(
+        `EXPECTED host ${databaseUrlHostFingerprint(mappedUrl)} ACTUAL host ${databaseUrlHostFingerprint(presetUrl)}.`
+      );
+      const rejection = await resolveProductionDatabaseUrl(options).then(
+        () => {
+          throw new Error("expected mapped-target refusal");
+        },
+        (error: unknown) => error
+      );
+      expect(rejection).toBeInstanceOf(Error);
+      const message = rejection instanceof Error ? rejection.message : String(rejection);
+      expect(message).not.toContain("s3cret");
+      expect(message).not.toContain("postgresql://");
+      expect(message).not.toContain("preset:");
+      expect(message).not.toContain(presetUrl);
+      expect(message).not.toContain(mappedUrl);
+      expect(fetchImpl).toHaveBeenCalled();
     } finally {
       if (previous === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previous;
