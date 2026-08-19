@@ -111,6 +111,8 @@ const RAW_TOKEN = "A".repeat(43);
 const DEVICE_A = "device-fingerprint-aaaa";
 const IDEMPOTENCY_KEY = "550e8400-e29b-41d4-a716-446655440000";
 const EVENT_TENANT = "event_1";
+const SPONSOR_ID = "sponsor_1";
+const OTHER_SPONSOR_ID = "sponsor_other";
 
 const CONTACT = {
   firstName: "Ada",
@@ -197,11 +199,13 @@ function bindStoredLeadEcho(): { stored: { current: StoredLead | null } } {
 describe("lead contact field encryption (#1120)", () => {
   const original = process.env.SECRETS_ENCRYPTION_KEY;
   const originalPlaintextDev = process.env[ALLOW_PLAINTEXT_PII_DEV];
+  const originalVercelEnv = process.env.VERCEL_ENV;
 
   beforeEach(() => {
     vi.clearAllMocks();
     delete process.env.SECRETS_ENCRYPTION_KEY;
     delete process.env[ALLOW_PLAINTEXT_PII_DEV];
+    delete process.env.VERCEL_ENV;
   });
 
   afterEach(() => {
@@ -215,12 +219,17 @@ describe("lead contact field encryption (#1120)", () => {
     } else {
       process.env[ALLOW_PLAINTEXT_PII_DEV] = originalPlaintextDev;
     }
+    if (originalVercelEnv === undefined) {
+      delete process.env.VERCEL_ENV;
+    } else {
+      process.env.VERCEL_ENV = originalVercelEnv;
+    }
   });
 
   describe("module (mirrors event-sponsor-contract-encryption)", () => {
     it("seals each field under its own AAD and dual-reads them open", () => {
       setTestKey();
-      const sealed = sealLeadContactFields({ ...CONTACT }, EVENT_TENANT);
+      const sealed = sealLeadContactFields({ ...CONTACT }, SPONSOR_ID);
       expect(isEncryptedSecret(sealed.firstName!)).toBe(true);
       expect(isEncryptedSecret(sealed.lastName!)).toBe(true);
       expect(isEncryptedSecret(sealed.email!)).toBe(true);
@@ -229,54 +238,60 @@ describe("lead contact field encryption (#1120)", () => {
       expect(sealed.email).not.toContain("ada@example.com");
       expect(sealed.firstName).not.toContain("Ada");
 
-      const opened = withOpenedLeadContactFields(sealed, EVENT_TENANT);
+      const opened = withOpenedLeadContactFields(sealed, SPONSOR_ID);
       expect(opened).toEqual(CONTACT);
 
-      expect(openLeadFirstName(sealed.firstName, EVENT_TENANT)).toBe(
+      expect(openLeadFirstName(sealed.firstName, SPONSOR_ID)).toBe(
         CONTACT.firstName,
       );
-      expect(openLeadLastName(sealed.lastName, EVENT_TENANT)).toBe(
+      expect(openLeadLastName(sealed.lastName, SPONSOR_ID)).toBe(
         CONTACT.lastName,
       );
-      expect(openLeadEmail(sealed.email, EVENT_TENANT)).toBe(CONTACT.email);
-      expect(openLeadCompanyName(sealed.companyName, EVENT_TENANT)).toBe(
+      expect(openLeadEmail(sealed.email, SPONSOR_ID)).toBe(CONTACT.email);
+      expect(openLeadCompanyName(sealed.companyName, SPONSOR_ID)).toBe(
         CONTACT.companyName,
       );
-      expect(openLeadJobTitle(sealed.jobTitle, EVENT_TENANT)).toBe(
+      expect(openLeadJobTitle(sealed.jobTitle, SPONSOR_ID)).toBe(
         CONTACT.jobTitle,
       );
     });
 
     it("does not open a field under a sibling Lead AAD", () => {
       setTestKey();
-      const sealedEmail = sealLeadEmail(CONTACT.email, EVENT_TENANT);
+      const sealedEmail = sealLeadEmail(CONTACT.email, SPONSOR_ID);
       expect(() =>
         openField(
           sealedEmail,
-          bindLeadFieldAad(FIELD_AAD.LEAD_FIRST_NAME, EVENT_TENANT),
+          bindLeadFieldAad(FIELD_AAD.LEAD_FIRST_NAME, SPONSOR_ID),
         ),
       ).toThrow();
-      expect(openLeadEmail(sealedEmail, EVENT_TENANT)).toBe(CONTACT.email);
+      expect(openLeadEmail(sealedEmail, SPONSOR_ID)).toBe(CONTACT.email);
     });
 
-    it("does not open a field sealed under a different event tenant", () => {
+    it("does not decrypt same field + same event under a different sponsor", () => {
       setTestKey();
-      const sealed = sealLeadFirstName(CONTACT.firstName, EVENT_TENANT);
-      expect(openLeadFirstName(sealed, EVENT_TENANT)).toBe(CONTACT.firstName);
-      expect(() => openLeadFirstName(sealed, "event_other")).toThrow();
+      const sealed = sealLeadFirstName(CONTACT.firstName, SPONSOR_ID);
+      expect(openLeadFirstName(sealed, SPONSOR_ID)).toBe(CONTACT.firstName);
+      expect(() => openLeadFirstName(sealed, OTHER_SPONSOR_ID)).toThrow();
+      expect(() =>
+        openField(
+          sealed,
+          bindLeadFieldAad(FIELD_AAD.LEAD_FIRST_NAME, OTHER_SPONSOR_ID),
+        ),
+      ).toThrow();
     });
 
     it("stores plaintext when encryption key is unset (local/dev dual-write)", () => {
       // Finding 3: PII writes fail closed without a key; plaintext only
       // under ALLOW_PLAINTEXT_PII_DEV=1 (never ALLOW_MISSING_SECRETS_ENCRYPTION_KEY).
       expect(() =>
-        sealLeadFirstName(CONTACT.firstName, EVENT_TENANT),
+        sealLeadFirstName(CONTACT.firstName, SPONSOR_ID),
       ).toThrow(/SECRETS_ENCRYPTION_KEY/);
 
       const previousMissingKey = process.env.ALLOW_MISSING_SECRETS_ENCRYPTION_KEY;
       process.env.ALLOW_MISSING_SECRETS_ENCRYPTION_KEY = "1";
       expect(() =>
-        sealLeadFirstName(CONTACT.firstName, EVENT_TENANT),
+        sealLeadFirstName(CONTACT.firstName, SPONSOR_ID),
       ).toThrow(/SECRETS_ENCRYPTION_KEY/);
       if (previousMissingKey === undefined) {
         delete process.env.ALLOW_MISSING_SECRETS_ENCRYPTION_KEY;
@@ -285,35 +300,44 @@ describe("lead contact field encryption (#1120)", () => {
       }
 
       process.env[ALLOW_PLAINTEXT_PII_DEV] = "1";
-      const stored = sealLeadFirstName(CONTACT.firstName, EVENT_TENANT);
+      const stored = sealLeadFirstName(CONTACT.firstName, SPONSOR_ID);
       expect(stored).toBe(CONTACT.firstName);
       expect(isEncryptedSecret(stored!)).toBe(false);
-      expect(openLeadFirstName(stored, EVENT_TENANT)).toBe(CONTACT.firstName);
+      expect(openLeadFirstName(stored, SPONSOR_ID)).toBe(CONTACT.firstName);
+    });
+
+    it("ignores ALLOW_PLAINTEXT_PII_DEV when VERCEL_ENV is production", () => {
+      delete process.env.SECRETS_ENCRYPTION_KEY;
+      process.env[ALLOW_PLAINTEXT_PII_DEV] = "1";
+      process.env.VERCEL_ENV = "production";
+      expect(() =>
+        sealLeadFirstName(CONTACT.firstName, SPONSOR_ID),
+      ).toThrow(/SECRETS_ENCRYPTION_KEY/);
     });
 
     it("never seals null or empty string", () => {
       setTestKey();
-      expect(sealLeadEmail(null, EVENT_TENANT)).toBeNull();
-      expect(sealLeadEmail(undefined, EVENT_TENANT)).toBeNull();
-      expect(sealLeadEmail("", EVENT_TENANT)).toBe("");
-      expect(openLeadEmail(null, EVENT_TENANT)).toBeNull();
-      expect(openLeadEmail("", EVENT_TENANT)).toBe("");
+      expect(sealLeadEmail(null, SPONSOR_ID)).toBeNull();
+      expect(sealLeadEmail(undefined, SPONSOR_ID)).toBeNull();
+      expect(sealLeadEmail("", SPONSOR_ID)).toBe("");
+      expect(openLeadEmail(null, SPONSOR_ID)).toBeNull();
+      expect(openLeadEmail("", SPONSOR_ID)).toBe("");
     });
 
     it("never takes the ciphertext re-encrypt path for untrusted input (finding 1)", () => {
       setTestKey();
       const victimPlain = "VictimSecretName";
-      const leaked = sealLeadFirstName(victimPlain, EVENT_TENANT)!;
+      const leaked = sealLeadFirstName(victimPlain, SPONSOR_ID)!;
       expect(isEncryptedSecret(leaked)).toBe(true);
 
       const decryptSpy = vi.spyOn(secretsEncryption, "decryptSecret");
-      const resealed = sealLeadFirstName(leaked, EVENT_TENANT)!;
+      const resealed = sealLeadFirstName(leaked, SPONSOR_ID)!;
       expect(decryptSpy).not.toHaveBeenCalled();
       decryptSpy.mockRestore();
 
       // encryptField treats the leaked blob as the plaintext payload.
-      expect(openLeadFirstName(resealed, EVENT_TENANT)).toBe(leaked);
-      expect(openLeadFirstName(resealed, EVENT_TENANT)).not.toBe(victimPlain);
+      expect(openLeadFirstName(resealed, SPONSOR_ID)).toBe(leaked);
+      expect(openLeadFirstName(resealed, SPONSOR_ID)).not.toBe(victimPlain);
       expect(resealed).not.toBe(leaked);
     });
   });
@@ -423,7 +447,7 @@ describe("lead contact field encryption (#1120)", () => {
       );
       expect(stored.current!.email).not.toContain("Mixed.Case");
       expect(stored.current!.email).not.toContain("mixed.case@example.com");
-      expect(openLeadEmail(stored.current!.email, EVENT_TENANT)).toBe(
+      expect(openLeadEmail(stored.current!.email, SPONSOR_ID)).toBe(
         "mixed.case@example.com",
       );
     });
@@ -508,7 +532,7 @@ describe("lead contact field encryption (#1120)", () => {
       ];
 
       for (const { aad, plain } of columns) {
-        const boundAad = bindLeadFieldAad(aad, EVENT_TENANT);
+        const boundAad = bindLeadFieldAad(aad, SPONSOR_ID);
         const first = planCell(plain, boundAad);
         expect(first.action).toBe("seal");
         if (first.action !== "seal") return;
@@ -562,7 +586,7 @@ describe("lead contact field encryption (#1120)", () => {
       const { stored } = bindStoredLeadEcho();
 
       const victimPlain = "VictimSecretName";
-      const leaked = sealLeadFirstName(victimPlain, EVENT_TENANT)!;
+      const leaked = sealLeadFirstName(victimPlain, SPONSOR_ID)!;
       expect(isEncryptedSecret(leaked)).toBe(true);
       expect(isUntrustedCiphertextInput(leaked)).toBe(true);
       expect(
@@ -613,7 +637,7 @@ describe("lead contact field encryption (#1120)", () => {
         true,
       );
       expect(stored.current!.firstName).not.toContain(CONTACT.firstName);
-      expect(openLeadFirstName(stored.current!.firstName, EVENT_TENANT)).toBe(
+      expect(openLeadFirstName(stored.current!.firstName, SPONSOR_ID)).toBe(
         CONTACT.firstName,
       );
     });

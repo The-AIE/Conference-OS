@@ -13,6 +13,15 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
+
+const mocks = vi.hoisted(() => ({
+  createPrismaClient: vi.fn(),
+}));
+
+vi.mock('@/lib/prisma-factory', () => ({
+  createPrismaClient: mocks.createPrismaClient,
+}));
+
 import {
   BACKFILL_TARGETS,
   DEFAULT_BATCH_SIZE,
@@ -21,6 +30,7 @@ import {
   detectWrongAad,
   isForbiddenProductionHost,
   isLeadBackfillTarget,
+  main,
   parseArgs,
   planCell,
   resolveCellAad,
@@ -47,9 +57,11 @@ function setTestKey(bytes = randomBytes(32)): string {
 
 describe('backfill-field-encryption (#638)', () => {
   const original = process.env.SECRETS_ENCRYPTION_KEY;
+  const originalDatabaseUrl = process.env.DATABASE_URL;
 
   beforeEach(() => {
     delete process.env.SECRETS_ENCRYPTION_KEY;
+    mocks.createPrismaClient.mockReset();
   });
 
   afterEach(() => {
@@ -57,6 +69,11 @@ describe('backfill-field-encryption (#638)', () => {
       delete process.env.SECRETS_ENCRYPTION_KEY;
     } else {
       process.env.SECRETS_ENCRYPTION_KEY = original;
+    }
+    if (originalDatabaseUrl === undefined) {
+      delete process.env.DATABASE_URL;
+    } else {
+      process.env.DATABASE_URL = originalDatabaseUrl;
     }
   });
 
@@ -320,7 +337,7 @@ describe('backfill-field-encryption (#638)', () => {
     setTestKey();
     for (const target of BACKFILL_TARGETS) {
       const aad = isLeadBackfillTarget(target)
-        ? resolveCellAad(target, 'event_fixture')
+        ? resolveCellAad(target, 'sponsor_fixture')
         : target.aad;
       const decision = planCell(`plain-${target.column}`, aad);
       expect(decision.action).toBe('seal');
@@ -335,17 +352,62 @@ describe('backfill-field-encryption (#638)', () => {
     }
   });
 
-  it('binds Lead backfill AAD to the event tenant', () => {
+  it('binds Lead backfill AAD to eventSponsorId', () => {
     const lead = BACKFILL_TARGETS.find((t) => t.aadKey === 'LEAD_EMAIL')!;
     expect(isLeadBackfillTarget(lead)).toBe(true);
-    expect(resolveCellAad(lead, 'event_fixture')).toBe(
-      bindLeadFieldAad(FIELD_AAD.LEAD_EMAIL, 'event_fixture')
+    expect(resolveCellAad(lead, 'sponsor_fixture')).toBe(
+      bindLeadFieldAad(FIELD_AAD.LEAD_EMAIL, 'sponsor_fixture')
     );
-    expect(() => resolveCellAad(lead, '')).toThrow(/eventSponsor.eventId/);
+    expect(() => resolveCellAad(lead, '')).toThrow(/eventSponsorId/);
     const oauth = BACKFILL_TARGETS.find(
       (t) => t.aadKey === 'META_ACCESS_TOKEN'
     )!;
     expect(isLeadBackfillTarget(oauth)).toBe(false);
     expect(resolveCellAad(oauth)).toBe(FIELD_AAD.META_ACCESS_TOKEN);
+  });
+
+  it('--verify main() returns nonzero when a Lead cell is still plaintext', async () => {
+    setTestKey();
+    process.env.DATABASE_URL = 'postgresql://u:p@localhost:5432/cos_test';
+
+    const emptyFindMany = vi.fn(async () => []);
+    const leadFindMany = vi.fn(async () => [
+      {
+        id: 'lead_plaintext_1',
+        firstName: 'Ada',
+        eventSponsorId: 'sponsor_1',
+      },
+    ]);
+
+    mocks.createPrismaClient.mockReturnValue({
+      linkedInMarketingConnection: {
+        findMany: emptyFindMany,
+        update: vi.fn(),
+      },
+      metaMarketingConnection: { findMany: emptyFindMany, update: vi.fn() },
+      googleAdsConnection: { findMany: emptyFindMany, update: vi.fn() },
+      eventSponsor: { findMany: emptyFindMany, update: vi.fn() },
+      lead: { findMany: leadFindMany, update: vi.fn() },
+      $disconnect: vi.fn(async () => undefined),
+    });
+
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as never);
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const errorSpy = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+
+    try {
+      const code = await main(['--verify']);
+      expect(code).not.toBe(0);
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(leadFindMany).toHaveBeenCalled();
+    } finally {
+      exitSpy.mockRestore();
+      logSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
   });
 });

@@ -145,9 +145,10 @@ cells. Remaining `plaintext` counts should be zero for columns that had
 failure** (not `skip-plaintext`). `--verify` exits non-zero if any Lead value
 is still plaintext. OAuth/contract columns still skip leftover plaintext.
 
-Lead AAD is event-bound (`${FIELD_AAD.LEAD_*}:${eventId}`). There are no
-production rows sealed under field-only AAD — this feature's backfill has
-not run, so the script does not attempt a field-only decrypt fallback.
+Lead AAD is sponsor-bound (`${FIELD_AAD.LEAD_*}:${eventSponsorId}`). There
+are no production rows sealed under field-only or event-id AAD — this
+feature's backfill has not run, so the script does not attempt a decrypt
+fallback.
 
 ### 6. Spot-check the app
 

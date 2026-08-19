@@ -235,7 +235,8 @@ export function isLeadBackfillTarget(target: BackfillTarget): boolean {
 
 /**
  * AAD used for one cell. Lead columns bind the field catalog string to
- * Event.id (`bindLeadFieldAad`). Other targets use the static FIELD_AAD.
+ * Lead.eventSponsorId (`bindLeadFieldAad`). Other targets use the static
+ * FIELD_AAD.
  */
 export function resolveCellAad(
   target: BackfillTarget,
@@ -245,7 +246,7 @@ export function resolveCellAad(
   if (!isLeadBackfillTarget(target)) return base;
   if (!tenantId?.trim()) {
     throw new Error(
-      `Lead backfill requires eventSponsor.eventId to bind AAD for ${target.table}.${target.column}`
+      `Lead backfill requires eventSponsorId to bind AAD for ${target.table}.${target.column}`
     );
   }
   return bindLeadFieldAad(base, tenantId);
@@ -504,7 +505,7 @@ export async function* iterateColumnBatches(
       [target.column]: true,
     };
     if (isLeadBackfillTarget(target)) {
-      select.eventSponsor = { select: { eventId: true } };
+      select.eventSponsorId = true;
     }
 
     const rows = await delegate.findMany({
@@ -517,19 +518,15 @@ export async function* iterateColumnBatches(
     if (rows.length === 0) break;
 
     yield rows.map((row) => {
-      const eventSponsor = row.eventSponsor as
-        | { eventId?: string }
-        | null
-        | undefined;
+      const eventSponsorId =
+        typeof row.eventSponsorId === 'string' ? row.eventSponsorId : undefined;
       return {
         id: String(row.id),
         value:
           row[target.column] == null
             ? null
             : String(row[target.column] as string),
-        tenantId: isLeadBackfillTarget(target)
-          ? eventSponsor?.eventId
-          : undefined,
+        tenantId: isLeadBackfillTarget(target) ? eventSponsorId : undefined,
       };
     });
 
@@ -699,15 +696,24 @@ async function processTargetVerify(
   return totals;
 }
 
-async function main(): Promise<void> {
-  const argv = process.argv.slice(2);
+export async function main(
+  argv: string[] = process.argv.slice(2)
+): Promise<number> {
   if (argv.includes('--help') || argv.includes('-h')) {
     printHelp();
-    return;
+    return 0;
   }
 
   const { apply, verify, batchSize } = parseArgs(argv);
-  assertNotProductionDatabase();
+  if (
+    isForbiddenProductionHost(
+      process.env.DATABASE_URL,
+      process.env.BACKFILL_FORCE
+    )
+  ) {
+    assertNotProductionDatabase();
+    return 1;
+  }
 
   if (!isSecretsEncryptionConfigured()) {
     console.error(
@@ -716,7 +722,7 @@ async function main(): Promise<void> {
         'and export the SAME key already used by the app before running.\n' +
         'Refusing to continue (would never write plaintext as "sealed").'
     );
-    process.exit(1);
+    return 1;
   }
 
   if (!process.env.DATABASE_URL?.trim()) {
@@ -725,14 +731,14 @@ async function main(): Promise<void> {
         'operator runs it deliberately. Unit tests cover pure plan/verify logic\n' +
         'without a live database.'
     );
-    process.exit(1);
+    return 1;
   }
 
   if (apply && verify) {
     console.error(
       'Pass either --apply or --verify, not both. Run --verify after --apply.'
     );
-    process.exit(1);
+    return 1;
   }
 
   const mode = apply ? 'APPLY' : verify ? 'VERIFY' : 'DRY-RUN';
@@ -747,8 +753,6 @@ async function main(): Promise<void> {
   }
 
   const prisma = createPrismaClient();
-  let exitCode = 0;
-
   try {
     if (verify) {
       let totalFail = 0;
@@ -769,11 +773,10 @@ async function main(): Promise<void> {
             `(wrong AAD, decrypt error, or plaintext Lead cell).\n` +
             'Do not re-run --apply. Investigate key/AAD mismatch immediately.\n'
         );
-        exitCode = 1;
-      } else {
-        console.log('Verification passed: all sealed values open under expected AAD.');
+        return 1;
       }
-      return;
+      console.log('Verification passed: all sealed values open under expected AAD.');
+      return 0;
     }
 
     let totalSeal = 0;
@@ -804,11 +807,10 @@ async function main(): Promise<void> {
           'Next: npx tsx scripts/backfill-field-encryption.ts --verify'
       );
     }
+    return 0;
   } finally {
     await prisma.$disconnect();
   }
-
-  if (exitCode !== 0) process.exit(exitCode);
 }
 
 const isDirectRun =
@@ -817,8 +819,12 @@ const isDirectRun =
     process.argv[1].endsWith('backfill-field-encryption.js'));
 
 if (isDirectRun) {
-  main().catch((error) => {
-    console.error(error);
-    process.exit(1);
-  });
+  void (async () => {
+    try {
+      process.exit(await main());
+    } catch (error) {
+      console.error(error);
+      process.exit(1);
+    }
+  })();
 }

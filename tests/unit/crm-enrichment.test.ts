@@ -457,7 +457,6 @@ describe("getLeadEnrichmentForSponsor (sponsor security + empty states)", () => 
     });
     expect(mocks.leadFindFirst).toHaveBeenCalledWith({
       where: { id: "lead_1", eventSponsorId: "sponsor_B" },
-      include: { eventSponsor: { select: { eventId: true } } },
     });
     // Must not look up contacts after a forbidden lead.
     expect(mocks.organizationFindFirst).not.toHaveBeenCalled();
@@ -640,7 +639,6 @@ describe("listLeadsForEventSponsor (pagination)", () => {
       orderBy: { capturedAt: "desc" },
       take: 2,
       skip: 4,
-      include: { eventSponsor: { select: { eventId: true } } },
     });
     expect(mocks.leadCount).toHaveBeenCalledWith({
       where: { eventSponsorId: "sponsor_A" },

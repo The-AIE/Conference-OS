@@ -434,7 +434,7 @@ export async function getLeadEnrichmentForSponsor(input: {
     };
   }
 
-  // getLeadForEventSponsor already opened under the event-bound AAD.
+  // getLeadForEventSponsor already opened under the sponsor-bound AAD.
   const opened = lead;
   const leadPublic: LeadPublicFields = {
     id: opened.id,

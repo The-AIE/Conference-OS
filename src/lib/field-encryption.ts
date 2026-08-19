@@ -88,10 +88,11 @@ export const FIELD_AAD = {
   // by these columns (dedup is capturedByTokenId+idempotencyKey; listing
   // orders by capturedAt). CrmContact.email stays plaintext and out of scope.
   //
-  // Seal/open bind these to the event id via bindLeadFieldAad so a blob
-  // cannot be copied across events/tenants. Field-only AAD was never used
-  // in production — Lead encryption shipped on this branch and the
-  // operator backfill has not run. No decrypt fallback to field-only AAD.
+  // Seal/open bind these to EventSponsor.id via bindLeadFieldAad so a
+  // blob cannot be copied across sponsors (authorization is
+  // eventSponsorId-scoped). Field-only AAD was never used in production —
+  // Lead encryption shipped on this branch and the operator backfill has
+  // not run. No decrypt fallback to field-only AAD.
   LEAD_FIRST_NAME: 'Lead.firstName',
   LEAD_LAST_NAME: 'Lead.lastName',
   LEAD_EMAIL: 'Lead.email',
@@ -106,12 +107,13 @@ export const FIELD_AAD = {
 export type FieldAad = (typeof FIELD_AAD)[keyof typeof FIELD_AAD];
 
 /**
- * Bind a Lead field AAD to an event tenant so ciphertext cannot be opened
- * under a different event. `tenantId` is Event.id (the isolation boundary
- * for booth capture). Organization is a site singleton in this product.
+ * Bind a Lead field AAD to an EventSponsor so ciphertext cannot be opened
+ * under a different sponsor. `tenantId` is EventSponsor.id — leads are
+ * always sponsor-scoped; same-event cross-sponsor transplant must fail.
+ * Organization is a site singleton in this product.
  *
- * No production rows exist under field-only AAD (backfill has not run),
- * so open paths do not fall back to the unbound catalog string.
+ * No production rows exist under field-only or event-id AAD (backfill
+ * has not run), so open paths do not fall back to those strings.
  */
 export function bindLeadFieldAad(fieldAad: string, tenantId: string): string {
   const field = fieldAad.trim();
@@ -121,7 +123,7 @@ export function bindLeadFieldAad(fieldAad: string, tenantId: string): string {
   }
   if (!tenant) {
     throw new SecretsEncryptionError(
-      'Lead contact encryption requires an event tenant identifier in AAD'
+      'Lead contact encryption requires an eventSponsorId in AAD'
     );
   }
   return `${field}:${tenant}`;

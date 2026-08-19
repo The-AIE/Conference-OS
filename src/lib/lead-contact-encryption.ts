@@ -14,9 +14,9 @@ import "server-only";
  * input). Never sealSecret / sealField — those treat `enc:v1:` as existing
  * ciphertext, decrypt, and re-encrypt (cross-tenant decryption oracle).
  *
- * AAD is `${FIELD_AAD.LEAD_*}:${eventId}` via bindLeadFieldAad. Field-only
- * AAD was never used in production (operator backfill has not run); open
- * does not fall back to the unbound catalog string.
+ * AAD is `${FIELD_AAD.LEAD_*}:${eventSponsorId}` via bindLeadFieldAad.
+ * Field-only / event-id AAD was never used in production (operator
+ * backfill has not run); open does not fall back to those strings.
  *
  * Callers must normalize (trim, email lowercase) BEFORE sealing so the
  * decrypted value is the normalized form CRM matching depends on.
@@ -37,8 +37,9 @@ export const UNTRUSTED_CIPHERTEXT_INPUT = /^enc:v1:/;
 
 /**
  * Explicit local/dev escape hatch for Lead PII writes when the key is
- * missing. Never set in production. Do not reuse
- * ALLOW_MISSING_SECRETS_ENCRYPTION_KEY (that only bypasses the boot guard).
+ * missing. Honored only when neither VERCEL_ENV nor NODE_ENV is
+ * `production`. Do not reuse ALLOW_MISSING_SECRETS_ENCRYPTION_KEY
+ * (that only bypasses the boot guard).
  */
 export const ALLOW_PLAINTEXT_PII_DEV = "ALLOW_PLAINTEXT_PII_DEV";
 
@@ -75,7 +76,14 @@ export function leadContactContainsCiphertextInput(
   );
 }
 
+function isProductionPiiEnvironment(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return env.VERCEL_ENV === "production" || env.NODE_ENV === "production";
+}
+
 function allowPlaintextPiiDev(): boolean {
+  if (isProductionPiiEnvironment()) return false;
   return process.env[ALLOW_PLAINTEXT_PII_DEV] === "1";
 }
 
@@ -84,7 +92,7 @@ function allowPlaintextPiiDev(): boolean {
  * (encryptField semantics) — never sealSecret's ciphertext re-encrypt path.
  *
  * PII writes fail closed when the key is missing unless
- * ALLOW_PLAINTEXT_PII_DEV=1 (local/dev only).
+ * ALLOW_PLAINTEXT_PII_DEV=1 and no production predicate holds.
  */
 function sealUntrustedLeadField(
   value: string | null | undefined,
@@ -115,120 +123,124 @@ function openLeadStoredField(
   }
   if (!tenantId?.trim()) {
     throw new SecretsEncryptionError(
-      "Opening a sealed Lead contact field requires the event tenant identifier",
+      "Opening a sealed Lead contact field requires the eventSponsorId",
     );
   }
   return openField(stored, bindLeadFieldAad(fieldAad, tenantId));
 }
 
-/** Seal a captured first name under the event-bound AAD. */
+/** Seal a captured first name under the sponsor-bound AAD. */
 export function sealLeadFirstName(
   value: string | null | undefined,
-  tenantId: string,
+  eventSponsorId: string,
 ): string | null {
   return sealUntrustedLeadField(
     value,
-    bindLeadFieldAad(FIELD_AAD.LEAD_FIRST_NAME, tenantId),
+    bindLeadFieldAad(FIELD_AAD.LEAD_FIRST_NAME, eventSponsorId),
   );
 }
 
-/** Seal a captured last name under the event-bound AAD. */
+/** Seal a captured last name under the sponsor-bound AAD. */
 export function sealLeadLastName(
   value: string | null | undefined,
-  tenantId: string,
+  eventSponsorId: string,
 ): string | null {
   return sealUntrustedLeadField(
     value,
-    bindLeadFieldAad(FIELD_AAD.LEAD_LAST_NAME, tenantId),
+    bindLeadFieldAad(FIELD_AAD.LEAD_LAST_NAME, eventSponsorId),
   );
 }
 
-/** Seal a captured email under the event-bound AAD. */
+/** Seal a captured email under the sponsor-bound AAD. */
 export function sealLeadEmail(
   value: string | null | undefined,
-  tenantId: string,
+  eventSponsorId: string,
 ): string | null {
   return sealUntrustedLeadField(
     value,
-    bindLeadFieldAad(FIELD_AAD.LEAD_EMAIL, tenantId),
+    bindLeadFieldAad(FIELD_AAD.LEAD_EMAIL, eventSponsorId),
   );
 }
 
-/** Seal a captured company name under the event-bound AAD. */
+/** Seal a captured company name under the sponsor-bound AAD. */
 export function sealLeadCompanyName(
   value: string | null | undefined,
-  tenantId: string,
+  eventSponsorId: string,
 ): string | null {
   return sealUntrustedLeadField(
     value,
-    bindLeadFieldAad(FIELD_AAD.LEAD_COMPANY_NAME, tenantId),
+    bindLeadFieldAad(FIELD_AAD.LEAD_COMPANY_NAME, eventSponsorId),
   );
 }
 
-/** Seal a captured job title under the event-bound AAD. */
+/** Seal a captured job title under the sponsor-bound AAD. */
 export function sealLeadJobTitle(
   value: string | null | undefined,
-  tenantId: string,
+  eventSponsorId: string,
 ): string | null {
   return sealUntrustedLeadField(
     value,
-    bindLeadFieldAad(FIELD_AAD.LEAD_JOB_TITLE, tenantId),
+    bindLeadFieldAad(FIELD_AAD.LEAD_JOB_TITLE, eventSponsorId),
   );
 }
 
 /**
  * Open a stored Lead.firstName. Dual-read: enc:v1: decrypts under the
- * event-bound AAD; legacy plaintext passes through.
+ * sponsor-bound AAD; legacy plaintext passes through.
  */
 export function openLeadFirstName(
   stored: string | null | undefined,
-  tenantId?: string,
+  eventSponsorId?: string,
 ): string | null {
-  return openLeadStoredField(stored, FIELD_AAD.LEAD_FIRST_NAME, tenantId);
+  return openLeadStoredField(stored, FIELD_AAD.LEAD_FIRST_NAME, eventSponsorId);
 }
 
 /**
  * Open a stored Lead.lastName. Dual-read: enc:v1: decrypts under the
- * event-bound AAD; legacy plaintext passes through.
+ * sponsor-bound AAD; legacy plaintext passes through.
  */
 export function openLeadLastName(
   stored: string | null | undefined,
-  tenantId?: string,
+  eventSponsorId?: string,
 ): string | null {
-  return openLeadStoredField(stored, FIELD_AAD.LEAD_LAST_NAME, tenantId);
+  return openLeadStoredField(stored, FIELD_AAD.LEAD_LAST_NAME, eventSponsorId);
 }
 
 /**
  * Open a stored Lead.email. Dual-read: enc:v1: decrypts under the
- * event-bound AAD; legacy plaintext passes through.
+ * sponsor-bound AAD; legacy plaintext passes through.
  */
 export function openLeadEmail(
   stored: string | null | undefined,
-  tenantId?: string,
+  eventSponsorId?: string,
 ): string | null {
-  return openLeadStoredField(stored, FIELD_AAD.LEAD_EMAIL, tenantId);
+  return openLeadStoredField(stored, FIELD_AAD.LEAD_EMAIL, eventSponsorId);
 }
 
 /**
  * Open a stored Lead.companyName. Dual-read: enc:v1: decrypts under the
- * event-bound AAD; legacy plaintext passes through.
+ * sponsor-bound AAD; legacy plaintext passes through.
  */
 export function openLeadCompanyName(
   stored: string | null | undefined,
-  tenantId?: string,
+  eventSponsorId?: string,
 ): string | null {
-  return openLeadStoredField(stored, FIELD_AAD.LEAD_COMPANY_NAME, tenantId);
+  return openLeadStoredField(
+    stored,
+    FIELD_AAD.LEAD_COMPANY_NAME,
+    eventSponsorId,
+  );
 }
 
 /**
  * Open a stored Lead.jobTitle. Dual-read: enc:v1: decrypts under the
- * event-bound AAD; legacy plaintext passes through.
+ * sponsor-bound AAD; legacy plaintext passes through.
  */
 export function openLeadJobTitle(
   stored: string | null | undefined,
-  tenantId?: string,
+  eventSponsorId?: string,
 ): string | null {
-  return openLeadStoredField(stored, FIELD_AAD.LEAD_JOB_TITLE, tenantId);
+  return openLeadStoredField(stored, FIELD_AAD.LEAD_JOB_TITLE, eventSponsorId);
 }
 
 /**
@@ -237,35 +249,35 @@ export function openLeadJobTitle(
  */
 export function sealLeadContactFields<T extends LeadContactFields>(
   contact: T,
-  tenantId: string,
+  eventSponsorId: string,
 ): T {
   return {
     ...contact,
-    firstName: sealLeadFirstName(contact.firstName, tenantId),
-    lastName: sealLeadLastName(contact.lastName, tenantId),
-    email: sealLeadEmail(contact.email, tenantId),
-    companyName: sealLeadCompanyName(contact.companyName, tenantId),
-    jobTitle: sealLeadJobTitle(contact.jobTitle, tenantId),
+    firstName: sealLeadFirstName(contact.firstName, eventSponsorId),
+    lastName: sealLeadLastName(contact.lastName, eventSponsorId),
+    email: sealLeadEmail(contact.email, eventSponsorId),
+    companyName: sealLeadCompanyName(contact.companyName, eventSponsorId),
+    jobTitle: sealLeadJobTitle(contact.jobTitle, eventSponsorId),
   };
 }
 
 /**
  * Open the five Lead contact columns on a stored row (and leave other
- * fields). Dual-read: enc:v1: blobs decrypt under the event-bound AAD;
- * legacy plaintext passes through unchanged. `tenantId` is required to
- * open sealed values (optional only so already-opened plaintext rows
+ * fields). Dual-read: enc:v1: blobs decrypt under the sponsor-bound AAD;
+ * legacy plaintext passes through unchanged. `eventSponsorId` is required
+ * to open sealed values (optional only so already-opened plaintext rows
  * can pass through).
  */
 export function withOpenedLeadContactFields<T extends LeadContactFields>(
   row: T,
-  tenantId?: string,
+  eventSponsorId?: string,
 ): T {
   return {
     ...row,
-    firstName: openLeadFirstName(row.firstName, tenantId),
-    lastName: openLeadLastName(row.lastName, tenantId),
-    email: openLeadEmail(row.email, tenantId),
-    companyName: openLeadCompanyName(row.companyName, tenantId),
-    jobTitle: openLeadJobTitle(row.jobTitle, tenantId),
+    firstName: openLeadFirstName(row.firstName, eventSponsorId),
+    lastName: openLeadLastName(row.lastName, eventSponsorId),
+    email: openLeadEmail(row.email, eventSponsorId),
+    companyName: openLeadCompanyName(row.companyName, eventSponsorId),
+    jobTitle: openLeadJobTitle(row.jobTitle, eventSponsorId),
   };
 }
