@@ -381,12 +381,19 @@ export function loadInstallProductionNeonTarget(
       `config/install-database-map.json missing ${install}.neon.production projectId/branch`
     );
   }
+  const endpointFingerprint = String(prod.endpointFingerprint ?? "").trim();
+  if (!endpointFingerprint) {
+    throw new Error(
+      `config/install-database-map.json missing ${install}.neon.production.endpointFingerprint`
+    );
+  }
   return {
     install,
     pinBranch: entry.pinBranch ? String(entry.pinBranch) : null,
     projectId: String(prod.projectId),
     branch: String(prod.branch),
     databaseName: String(parsed.defaultDatabaseName || "neondb"),
+    endpointFingerprint,
   };
 }
 
@@ -1098,6 +1105,8 @@ async function readSchemaDiff(
  *   repositoryRoot?: string,
  *   install?: string,
  *   expectedHost?: string,
+ *   mapPath?: string,
+ *   mapFs?: { readFileSync: Function },
  *   allowNonProductionHost?: boolean,
  *   driftTarget?: "schema" | "migrations",
  *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
@@ -1125,15 +1134,26 @@ export async function applyProductionMigrations(input) {
   const fsModule = input.fsModule ?? fs;
   const root = input.repositoryRoot ?? repositoryRoot;
 
+  const namedInstall =
+    input.install != null && String(input.install).trim()
+      ? String(input.install).trim()
+      : "";
+  // Named install: expected host is the map's recorded fingerprint, not a
+  // caller-supplied value and not the resolved URL's own host.
+  const expectedHost = namedInstall
+    ? loadInstallProductionNeonTarget(
+        namedInstall,
+        input.mapPath,
+        input.mapFs
+      ).endpointFingerprint
+    : input.expectedHost;
+
   const host = input.allowNonProductionHost
     ? assertRehearsalDatabaseUrl(databaseUrl)
     : assertProductionDatabaseUrl(databaseUrl, {
-        expectedHost: input.expectedHost,
+        expectedHost,
       });
-  const installLabel =
-    input.install != null && String(input.install).trim()
-      ? String(input.install).trim()
-      : "(unspecified)";
+  const installLabel = namedInstall || "(unspecified)";
   console.log(
     `[schema] Production migrate apply for install "${installLabel}" ` +
       `targeting host ${host} (#1290).`
@@ -1225,7 +1245,9 @@ export async function main() {
   const install = resolveInstallName();
   // Fail before touching Neon if the install is unknown or has no
   // controlled apply path, so the error names the real problem.
-  assertInstallHasControlledApplyPath(loadInstallProductionNeonTarget(install));
+  const target = assertInstallHasControlledApplyPath(
+    loadInstallProductionNeonTarget(install)
+  );
   const rehearsalTarget = resolveRehearsalTarget();
   const databaseUrl = await resolveProductionDatabaseUrl({
     install,
@@ -1244,7 +1266,7 @@ export async function main() {
   await applyProductionMigrations({
     databaseUrl,
     install,
-    expectedHost: neonEndpointFingerprint(databaseUrl),
+    expectedHost: target.endpointFingerprint,
     allowNonProductionHost: Boolean(rehearsalTarget),
     driftTarget: resolveDriftTarget(),
   });

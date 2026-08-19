@@ -64,7 +64,13 @@ describe("apply-production-migrations (#1290)", () => {
           defaultDatabaseName: "fixture-db",
           installs: {
             "conference-os-vercel": {
-              neon: { production: { projectId: "fixture-project", branch: "prod" } },
+              neon: {
+                production: {
+                  projectId: "fixture-project",
+                  branch: "prod",
+                  endpointFingerprint: "ep-fixture-canonical",
+                },
+              },
             },
           },
         }),
@@ -77,8 +83,34 @@ describe("apply-production-migrations (#1290)", () => {
     });
   });
 
+  it("refuses an install map entry with no production endpoint fingerprint", () => {
+    const fsModule = {
+      readFileSync: () =>
+        JSON.stringify({
+          defaultDatabaseName: "fixture-db",
+          installs: {
+            "conference-os-vercel": {
+              neon: { production: { projectId: "fixture-project", branch: "prod" } },
+            },
+          },
+        }),
+    };
+    expect(() =>
+      loadInstallProductionNeonTarget(
+        "conference-os-vercel",
+        "fixture-map.json",
+        fsModule
+      )
+    ).toThrow(/endpointFingerprint/);
+  });
+
   it("parses the committed install-database-map", () => {
     expect(() => loadCanonicalProductionNeonTarget()).not.toThrow();
+    const canonical = loadInstallProductionNeonTarget(CANONICAL_INSTALL);
+    const ata = loadInstallProductionNeonTarget("conference-os-ata");
+    expect(canonical.endpointFingerprint).toBe(PRODUCTION_DATABASE_HOST_MARKER);
+    expect(ata.endpointFingerprint).toBe(ATA_PROD_HOST);
+    expect(canonical.endpointFingerprint).not.toBe(ata.endpointFingerprint);
   });
 
   it("accepts only the named install's mapped host, not any protected host", () => {
@@ -110,16 +142,29 @@ describe("apply-production-migrations (#1290)", () => {
   });
 
   it("refuses apply when the URL is a different install's protected host", async () => {
+    // Codex #1405 round-4 residual B: expected host comes from the trusted
+    // map for the named install, not a hand-supplied value and not the
+    // resolved URL's own host (that comparison is a tautology).
+    const mapped = loadInstallProductionNeonTarget(CANONICAL_INSTALL);
+    expect(mapped.endpointFingerprint).toBe(PRODUCTION_DATABASE_HOST_MARKER);
+    expect(mapped.endpointFingerprint).not.toBe(ATA_PROD_HOST);
     const runCommand = vi.fn();
-    await expect(
-      applyProductionMigrations({
-        databaseUrl: ATA_PROD_URL,
-        expectedHost: CANONICAL_EXPECTED_HOST,
-        install: CANONICAL_INSTALL,
-        runCommand,
-        readDiff: async () => ({ stdout: "", stderr: "", code: 0 }),
-      })
-    ).rejects.toThrow(INSTALL_HOST_MISMATCH_MESSAGE);
+    const rejection = await applyProductionMigrations({
+      databaseUrl: ATA_PROD_URL,
+      install: CANONICAL_INSTALL,
+      runCommand,
+      readDiff: async () => ({ stdout: "", stderr: "", code: 0 }),
+    }).then(
+      () => {
+        throw new Error("expected mapped-host refusal");
+      },
+      (error: unknown) => error
+    );
+    expect(rejection).toBeInstanceOf(Error);
+    const message = rejection instanceof Error ? rejection.message : String(rejection);
+    expect(message).toContain(INSTALL_HOST_MISMATCH_MESSAGE);
+    expect(message).toContain(`EXPECTED host ${mapped.endpointFingerprint}`);
+    expect(message).toContain(`ACTUAL host ${ATA_PROD_HOST}`);
     expect(runCommand).not.toHaveBeenCalled();
   });
 
@@ -345,15 +390,33 @@ const FIXTURE_MAP = {
   installs: {
     "conference-os-vercel": {
       pinBranch: "release",
-      neon: { production: { projectId: "fixture-project", branch: "prod" } },
+      neon: {
+        production: {
+          projectId: "fixture-project",
+          branch: "prod",
+          endpointFingerprint: "ep-fixture-canonical",
+        },
+      },
     },
     "conference-os-ata": {
       pinBranch: "ata/release",
-      neon: { production: { projectId: "ata-project", branch: "main" } },
+      neon: {
+        production: {
+          projectId: "ata-project",
+          branch: "main",
+          endpointFingerprint: "ep-fixture-ata",
+        },
+      },
     },
     "conference-os-demo": {
       pinBranch: null,
-      neon: { production: { projectId: "demo-project", branch: "main" } },
+      neon: {
+        production: {
+          projectId: "demo-project",
+          branch: "main",
+          endpointFingerprint: "ep-fixture-demo",
+        },
+      },
     },
   },
 };
@@ -902,6 +965,9 @@ describe("trusted install targeting (#1375)", () => {
     expect(ata.pinBranch).toBe("ata/release");
     expect(ata.projectId).not.toBe(canonical.projectId);
     expect(ata.pinBranch).not.toBe(canonical.pinBranch);
+    expect(canonical.endpointFingerprint).toBe("ep-fixture-canonical");
+    expect(ata.endpointFingerprint).toBe("ep-fixture-ata");
+    expect(ata.endpointFingerprint).not.toBe(canonical.endpointFingerprint);
   });
 
   it("refuses an install with no pinBranch", () => {
