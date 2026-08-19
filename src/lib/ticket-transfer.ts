@@ -33,6 +33,28 @@ export function isTransferTokenShape(token: string): boolean {
   return TOKEN.test(token);
 }
 
+/**
+ * Inclusive deadline: `now === deadline` is still inside the window.
+ *
+ * The cutoff instant is the last millisecond of the advertised day
+ * (23:59:59.999 event-local). Copy promises transfers "through" that date,
+ * so that millisecond is inside the window, not past it (#1129). Availability,
+ * token issue lifetime, and token-expiry checks must share this predicate
+ * so a link issued at the cutoff is not already expired.
+ */
+export function isTransferDeadlineOpen(deadline: Date, now: Date): boolean {
+  return now.getTime() <= deadline.getTime();
+}
+
+/** Token is live at `now` when `expiresAt` is set and `now` is on or before it. */
+export function isTransferTokenUnexpired(
+  expiresAt: Date | null | undefined,
+  now: Date,
+): boolean {
+  if (!expiresAt) return false;
+  return isTransferDeadlineOpen(expiresAt, now);
+}
+
 export function issueTransferToken(cutoffAt: Date, now = new Date()) {
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(
@@ -71,7 +93,9 @@ export function transferUnavailableReason({
 }: TransferAvailabilityInput): string | null {
   if (!transfersEnabled) return 'Ticket transfers are not enabled for this event';
   if (!cutoffAt) return 'The organizer has not set a transfer deadline';
-  if (cutoffAt.getTime() <= now.getTime()) return 'The ticket transfer deadline has passed';
+  if (!isTransferDeadlineOpen(cutoffAt, now)) {
+    return 'The ticket transfer deadline has passed';
+  }
   if (checkInAt || status === 'CHECKED_IN') return 'Checked-in tickets cannot be transferred';
   if (status !== 'CONFIRMED') return 'Only confirmed tickets can be transferred';
   return null;

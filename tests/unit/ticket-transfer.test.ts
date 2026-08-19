@@ -3,12 +3,15 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   auditFingerprint,
   escapeEmailHtml,
   hashTransferToken,
+  isTransferDeadlineOpen,
   isTransferTokenShape,
+  isTransferTokenUnexpired,
   issueTransferToken,
   TRANSFER_LINK_LIFETIME_MS,
   transferUnavailableReason,
@@ -85,6 +88,71 @@ describe('ticket transfer security rules', () => {
     expect(auditFingerprint('person@example.com')).not.toContain('person');
     expect(escapeEmailHtml(`<script>'"&</script>`)).toBe(
       '&lt;script&gt;&#039;&quot;&amp;&lt;/script&gt;',
+    );
+  });
+});
+
+describe('cutoff boundary is inclusive (#1129 follow-up)', () => {
+  const base = {
+    transfersEnabled: true,
+    status: 'CONFIRMED',
+    checkInAt: null,
+  };
+
+  it('treats the cutoff instant itself as still inside the window', () => {
+    const cutoffAt = new Date('2026-03-21T03:59:59.999Z');
+    // "through" the advertised date means the final millisecond counts.
+    expect(
+      transferUnavailableReason({ ...base, cutoffAt, now: cutoffAt })
+    ).toBeNull();
+    expect(isTransferDeadlineOpen(cutoffAt, cutoffAt)).toBe(true);
+    expect(
+      transferUnavailableReason({
+        ...base,
+        cutoffAt,
+        now: new Date(cutoffAt.getTime() + 1),
+      })
+    ).toBe('The ticket transfer deadline has passed');
+  });
+
+  it('keeps a token issued at the cutoff live at that instant and dead one ms later', () => {
+    const cutoffAt = new Date('2026-03-21T03:59:59.999Z');
+    const issued = issueTransferToken(cutoffAt, cutoffAt);
+    // issueTransferToken caps expiresAt at the cutoff. Exclusive consumers
+    // (`expiresAt <= now`) then reject the link they just issued.
+    expect(issued.expiresAt).toEqual(cutoffAt);
+    expect(isTransferTokenUnexpired(issued.expiresAt, cutoffAt)).toBe(true);
+    expect(
+      isTransferTokenUnexpired(issued.expiresAt, new Date(cutoffAt.getTime() + 1)),
+    ).toBe(false);
+    expect(isTransferTokenUnexpired(null, cutoffAt)).toBe(false);
+  });
+
+  it('uses the shared inclusive predicate at every cutoff and token-expiry site', () => {
+    const confirmation = readFileSync(
+      'src/app/(public)/events/[eventSlug]/confirmation/page.tsx',
+      'utf8',
+    );
+    expect(confirmation).toContain('isTransferDeadlineOpen');
+    expect(confirmation).not.toMatch(/cutoff\.getTime\(\)\s*>\s*Date\.now\(\)/);
+
+    const actions = readFileSync(
+      'src/app/(public)/events/[eventSlug]/register/transfer/actions.ts',
+      'utf8',
+    );
+    expect(actions).toContain('isTransferTokenUnexpired');
+    expect(actions).toContain('transferTokenExpiresAt: { gte: now }');
+    expect(actions).not.toMatch(
+      /transferTokenExpiresAt\.getTime\(\)\s*<=\s*now\.getTime\(\)/,
+    );
+
+    const landing = readFileSync(
+      'src/app/(public)/events/[eventSlug]/register/transfer/[token]/page.tsx',
+      'utf8',
+    );
+    expect(landing).toContain('isTransferTokenUnexpired');
+    expect(landing).not.toMatch(
+      /transferTokenExpiresAt\.getTime\(\)\s*<=\s*now\.getTime\(\)/,
     );
   });
 });

@@ -189,7 +189,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-operations',
   },
   'tickets.transferCutoff': {
-    hint: 'Last time transfers are allowed (your local time). Required when transfers are on.',
+    hint: 'Computed from the event start date (one week before). Shown in the event timezone and cannot be edited here.',
     learnMoreKey: 'event-operations',
   },
 

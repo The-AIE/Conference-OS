@@ -21,6 +21,7 @@ import {
   formatTicketRefundTransferDeadline,
   refundTransferDeadlineInstant,
 } from '@/lib/ticket-refund-deadline';
+import { isTransferDeadlineOpen } from '@/lib/ticket-transfer';
 
 interface ConfirmationPageProps {
   params: Promise<{
@@ -39,8 +40,8 @@ interface ConfirmationPageProps {
   }>;
 }
 
-function transferWindowIsOpen(cutoff: Date): boolean {
-  return cutoff.getTime() > Date.now();
+function transferWindowIsOpen(cutoff: Date, now = new Date()): boolean {
+  return isTransferDeadlineOpen(cutoff, now);
 }
 
 function OrderNotFoundState({
