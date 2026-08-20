@@ -265,7 +265,14 @@ jobs:
           node scripts/migration-immutability-guard.mjs --base "$BASE_SHA"
 
   # ---------------------------------------------------------------------------
-  # Detect whether this PR touches prisma/**. Cheap job; gates the rehearsal.
+  # Detect whether this PR touches schema-relevant paths. Cheap job; gates the
+  # rehearsal. Trigger coverage is exact-file alternatives for gate-deciding
+  # and gate-executing machinery plus the prisma/ prefix — not the transitive
+  # closure of every file rehearsal might load (test entrypoints, src/**,
+  # package-lock.json). Broadening to that closure would make rehearsal run
+  # on every PR and defeat the #648 cost control. Do not broaden to a bare
+  # scripts/ prefix. Single source of truth: scripts/detect-schema-paths.mjs
+  # (#1428).
   # ---------------------------------------------------------------------------
   detect-prisma-paths:
     name: Detect prisma/** changes
@@ -278,18 +285,21 @@ jobs:
           fetch-depth: 0
 
       - id: detect
-        name: Detect prisma/** path changes
+        name: Detect schema-relevant path changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          BASE="origin/${{ github.base_ref }}"
+          BASE="origin/${BASE_REF}"
           MB=$(git merge-base "$BASE" HEAD)
-          if git diff --name-only "$MB" HEAD | grep -qE '^prisma/'; then
-            echo "schema=true" >> "$GITHUB_OUTPUT"
-            echo "prisma/** paths changed — Neon schema rehearsal required."
-          else
-            echo "schema=false" >> "$GITHUB_OUTPUT"
-            echo "No prisma/** changes — Neon schema rehearsal skipped."
-          fi
+          # Consume the complete changed-file list. Do not pipe into grep -q —
+          # under pipefail that SIGPIPEs on large diffs and fails the gate open.
+          CHANGED_FILE=$(mktemp)
+          trap 'rm -f "$CHANGED_FILE"' EXIT
+          git diff --name-only "$MB" HEAD > "$CHANGED_FILE"
+          echo "Changed files:"
+          cat "$CHANGED_FILE"
+          node scripts/detect-schema-paths.mjs < "$CHANGED_FILE"
 
   # ---------------------------------------------------------------------------
   # Rehearse migrations on a Neon COW branch before any human merges (#585).

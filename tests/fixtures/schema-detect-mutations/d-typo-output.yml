@@ -1,0 +1,20 @@
+name: mutation-d-typo-output
+# Mutation (d): misspell the job-output mapping so GitHub Actions never
+# receives the detect step's schema output (empty job output → rehearsal
+# skipped on every PR, including a real prisma/schema.prisma change).
+jobs:
+  detect-prisma-paths:
+    name: Detect prisma/** changes
+    outputs:
+      schema: ${{ steps.detect.outputs.schmea }}
+    steps:
+      - id: detect
+        name: Detect schema-relevant path changes
+        run: |
+          echo "schema=true" >> "$GITHUB_OUTPUT"
+  neon-schema-rehearsal:
+    name: Neon schema rehearsal
+    needs: detect-prisma-paths
+    if: needs.detect-prisma-paths.outputs.schema == 'true'
+    steps:
+      - run: echo rehearsal
