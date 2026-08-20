@@ -107,8 +107,11 @@ provenance (`event`-set vs `organization`-inherited vs product
 `fallback`). Values are computed live from the same resolver every
 ConferenceOS page renders from, so the contract can never drift from the
 product. Tokens whose source is `fallback` mean "no brand preference
-expressed" — only then does the product default apply. There is no write
-path: branding changes only through the organizer settings UI.
+expressed" — only then does the product default apply. A non-empty
+`degradedTokens` list means a stored branding value was invalid and the
+product default was substituted — fix the value in organizer settings.
+There is no write path: branding changes only through the organizer
+settings UI.
 
 ## Status
 

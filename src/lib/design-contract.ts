@@ -43,7 +43,7 @@ import { BUTTON_STYLES, THEME_FONTS, isValidHex } from './theme';
 export const DESIGN_CONTRACT_VERSION = '1.0';
 
 /** Fixed token order — part of the byte-stability guarantee. */
-const TOKEN_ORDER: readonly IdentityTokenKey[] = [
+export const TOKEN_ORDER: readonly IdentityTokenKey[] = [
   'primaryColor',
   'accentColor',
   'darkBg',
@@ -93,12 +93,14 @@ export function sanitizeIdentityForContract(
 
   for (const key of TOKEN_ORDER) {
     const value = out[key];
+    // Own-key checks only: `in` would accept inherited prototype names
+    // ("toString", "constructor") as valid font/button keys.
     const invalid = COLOR_TOKENS.has(key)
       ? !isValidHex(value)
       : key === 'font'
-        ? !(value in THEME_FONTS)
+        ? !Object.hasOwn(THEME_FONTS, value)
         : key === 'buttonStyle'
-          ? !(value in BUTTON_STYLES)
+          ? !Object.hasOwn(BUTTON_STYLES, value)
           : false;
     if (invalid) {
       out[key] = IDENTITY_FALLBACKS[key];
@@ -111,7 +113,15 @@ export function sanitizeIdentityForContract(
 }
 
 function yamlString(value: string): string {
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  const escaped = value
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+    .replace(/\t/g, '\\t')
+    // Remaining C0 controls have no literal form in double-quoted YAML.
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+  return `"${escaped}"`;
 }
 
 /**

@@ -25,9 +25,12 @@ import type { McpAuthContext, McpToolTier } from "./mcp-acl";
 import {
   identityInputFromRecord,
   resolveEventIdentity,
+  type IdentityTokenKey,
+  type ResolvedEventIdentity,
 } from "./event-identity";
 import {
   DESIGN_CONTRACT_VERSION,
+  TOKEN_ORDER,
   buildDesignContract,
   sanitizeIdentityForContract,
   type DesignContractScope,
@@ -148,14 +151,13 @@ function requiredEventIdParam(params: Record<string, unknown>): string {
   return v.trim();
 }
 
-function tokensPayload(identity: ReturnType<typeof resolveEventIdentity>) {
-  return {
-    primaryColor: { value: identity.primaryColor, source: identity.sources.primaryColor },
-    accentColor: { value: identity.accentColor, source: identity.sources.accentColor },
-    darkBg: { value: identity.darkBg, source: identity.sources.darkBg },
-    font: { value: identity.font, source: identity.sources.font },
-    buttonStyle: { value: identity.buttonStyle, source: identity.sources.buttonStyle },
-  };
+function tokensPayload(identity: ResolvedEventIdentity) {
+  return Object.fromEntries(
+    TOKEN_ORDER.map((key) => [
+      key,
+      { value: identity[key], source: identity.sources[key] },
+    ])
+  ) as Record<IdentityTokenKey, { value: string; source: string }>;
 }
 
 export const MCP_DESIGN_TOOLS: readonly McpDesignToolFragment[] = [

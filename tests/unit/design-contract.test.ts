@@ -66,6 +66,20 @@ describe('sanitizeIdentityForContract (#1152)', () => {
     expect(out.buttonStyle).toBe(IDENTITY_FALLBACKS.buttonStyle);
   });
 
+  it('degrades inherited Object.prototype names — `in` would have accepted them', () => {
+    const identity = resolveEventIdentity(
+      { ...ORG, font: 'constructor' },
+      { ...EVENT, buttonStyle: 'toString' }
+    );
+    const { identity: out, degradedTokens } =
+      sanitizeIdentityForContract(identity);
+    expect(degradedTokens).toEqual(['font', 'buttonStyle']);
+    expect(out.font).toBe(IDENTITY_FALLBACKS.font);
+    expect(out.buttonStyle).toBe(IDENTITY_FALLBACKS.buttonStyle);
+    expect(out.sources.font).toBe('fallback');
+    expect(out.sources.buttonStyle).toBe('fallback');
+  });
+
   it('never mutates its input', () => {
     const identity = resolveEventIdentity(ORG, {
       ...EVENT,
@@ -107,10 +121,8 @@ describe('buildDesignContract (#1152)', () => {
     // accentColor came from the org layer.
     expect(doc).toMatch(/accentColor:\n {4}value: "#445566"\n {4}source: organization/);
     // darkBg fell through to the product default.
-    expect(doc).toMatch(
-      new RegExp(
-        `darkBg:\\n {4}value: "${IDENTITY_FALLBACKS.darkBg}"\\n {4}source: fallback`
-      )
+    expect(doc).toContain(
+      `darkBg:\n    value: "${IDENTITY_FALLBACKS.darkBg}"\n    source: fallback`
     );
   });
 
