@@ -28,7 +28,12 @@ One token is required for live API access. `resolveEventbriteToken()`
 | `EVENTBRITE_PRIVATE_TOKEN` | Fallback. Same value class as `EVENTBRITE_API_TOKEN`; accepted for compatibility |
 
 All three carry the same bearer token shape; set exactly one, preferably
-`EVENTBRITE_API_TOKEN`. OAuth **client id/secret** pairs for a future
+`EVENTBRITE_API_TOKEN`. The chain falls through only when a variable is
+**unset**: `resolveEventbriteToken()` picks the first non-nullish value
+before trimming, so an empty-string value (e.g. an exported but blank
+`EVENTBRITE_API_TOKEN=`) short-circuits the chain and yields "no token"
+instead of falling back to `EVENTBRITE_OAUTH_TOKEN` — unset the variable,
+don't blank it. OAuth **client id/secret** pairs for a future
 multi-tenant OAuth app are not consumed by any current code path — do not add
 env vars for them until a consumer exists.
 
@@ -45,7 +50,13 @@ Other environment variables consumed by the CLI:
 
 - `DATABASE_URL` — required for database-backed planning in **both** dry-run
   and live modes (dry-run reads existing registrations to compute skips).
-- `CLERK_SECRET_KEY` — live mode only (ephemeral Clerk provisioning).
+- `CLERK_SECRET_KEY` — **required for live mode** (ephemeral Clerk
+  provisioning) and **needed for an accurate dry-run Clerk plan**: dry-run
+  reads Clerk (`getUserList`, read-only) to report `would-link` vs
+  `would-create` per attendee. Without the key, dry-run still completes but
+  reports every attendee as `clerk=would-create` — including emails that
+  already have Clerk accounts — so don't trust the create/link split of a
+  keyless dry-run.
 - `IMPORT_FORCE=1` / `SEED_FORCE=1` — live-mode protected-host override,
   see Safety.
 
@@ -57,8 +68,11 @@ list, event attendees (paginated, `expand=answers`), and single-order fetch.
 Facts confirmed against the live API on 2026-08-08 (running #1142's first
 real import) — trust these over EventBrite's marketing numbers:
 
-- **Pagination is fixed at 50/page.** Sending `page_size` returns
-  `400 ARGUMENTS_ERROR` ("Unknown parameter"); the client does not send it.
+- **Attendee pagination is fixed at 50/page.** On the **attendees**
+  endpoint, sending `page_size` returns `400 ARGUMENTS_ERROR` ("Unknown
+  parameter"), so the client does not send it there. The organization
+  **events-list** endpoint is different: it accepts `page_size`, and
+  `listOrganizationEventsPage` deliberately sends `page_size=50`.
 - **The real daily quota can be far below the documented 20k/day.** The
   observed `x-rate-limit` header showed a fully-exhausted `2000/2000`
   budget with `reset=1963s` (~33 minutes). Size import runs assuming a
@@ -126,8 +140,13 @@ Organizers.
 - **Attribution and audit.** Imported rows carry
   `registrationSource: EVENTBRITE`, `eventbriteOrderId`,
   `eventbriteBarcode`; the import prints a created/skipped/error summary.
-  Native check-in continues to use the CUID `qrCode`; the EventBrite
-  barcode is preserved for transition only.
+  When an attendee has an EventBrite barcode, the writer sets the
+  registration's `qrCode` to `eb:<barcode>` — a namespaced value that is
+  neither the schema's CUID default nor the raw barcode; only rows
+  without a barcode get the standard CUID `qrCode`. The raw barcode is
+  kept in `eventbriteBarcode`. Note the `eb:` prefix means a physical
+  EventBrite badge (which encodes the raw barcode) does not match
+  `qrCode` verbatim at native check-in.
 - **Ownership.** Each imported email is linked to an existing Clerk user or
   given an ephemeral account (`importedFrom: 'eventbrite'` metadata); when
   the real person later signs in with a matching verified email, their
