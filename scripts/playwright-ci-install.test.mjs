@@ -156,6 +156,28 @@ function pathSep() {
   return ":";
 }
 
+function copyInstallScript(dir) {
+  const scriptsDir = join(dir, "scripts");
+  mkdirSync(scriptsDir, { recursive: true });
+  const dest = join(scriptsDir, "playwright-ci-install.sh");
+  writeFileSync(dest, readFileSync(installScript, "utf8"));
+  chmodSync(dest, 0o755);
+  return dest;
+}
+
+function writePinnedPlaywright(dir, tracePath, exitCode = 0) {
+  const pwBin = join(dir, "node_modules", ".bin");
+  mkdirSync(pwBin, { recursive: true });
+  return writeStub(
+    pwBin,
+    "playwright",
+    `#!/usr/bin/env bash
+echo "pinned-playwright argv0=$0 args=$*" >> "${tracePath}"
+exit ${exitCode}
+`
+  );
+}
+
 function runLegacy(bin, stubPath) {
   const legacy = `
 set -uo pipefail
@@ -194,26 +216,36 @@ test("ci.yml calls the helper and keeps the bounded-failure properties", () => {
   // Step-level pin: prior jobs writing GITHUB_ENV cannot enable test overrides.
   assert.match(nextStep, /PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES:\s*"0"/);
   assert.doesNotMatch(nextStep, /PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES:\s*"1"/);
+  // Step-level empty BASH_ENV: prior jobs cannot inject functions/PATH via BASH_ENV.
+  assert.match(nextStep, /BASH_ENV:\s*""/);
 
   const script = readFileSync(installScript, "utf8");
   assert.match(script, /timeout --kill-after=/);
-  assert.match(script, /npx playwright install-deps chromium/);
+  assert.match(script, /node_modules\/\.bin\/playwright/);
+  assert.match(script, /PINNED_DEPS_CMD="\$\{PINNED_PLAYWRIGHT\} install-deps chromium"/);
+  assert.doesNotMatch(script, /PINNED_BROWSERS_CMD="npx playwright/);
+  assert.doesNotMatch(script, /PINNED_DEPS_CMD="npx playwright/);
   assert.doesNotMatch(script, /continue-on-error/);
   assert.match(
     script,
     /Playwright OS dependencies failed; this is an install failure, not an E2E test failure/
   );
+  // #1433: timeout runs as root and signals apt/dpkg directly.
   assert.match(
     script,
-    /timeout --kill-after="\$\{KILL_AFTER_SECS\}s" 120s sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a/
+    /sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after="\$\{KILL_AFTER_SECS\}s" 120s dpkg --configure -a/
   );
   assert.match(
     script,
-    /timeout --kill-after="\$\{KILL_AFTER_SECS\}s" 120s sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y/
+    /sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after="\$\{KILL_AFTER_SECS\}s" 120s apt-get -f install -y/
   );
   assert.match(
     script,
-    /timeout --kill-after="\$\{KILL_AFTER_SECS\}s" 120s sudo apt-get check/
+    /sudo timeout --kill-after="\$\{KILL_AFTER_SECS\}s" 120s apt-get check/
+  );
+  assert.doesNotMatch(
+    script,
+    /timeout --kill-after="\$\{KILL_AFTER_SECS\}s" 120s sudo /
   );
 });
 
@@ -496,7 +528,7 @@ exit 42
   assert.equal(result.status, 1, out);
   assert.match(
     traceOut,
-    /deps-attempt[\s\S]*sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a[\s\S]*sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y[\s\S]*sudo apt-get check[\s\S]*deps-attempt/
+    /deps-attempt[\s\S]*sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after=1s 120s dpkg --configure -a[\s\S]*sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after=1s 120s apt-get -f install -y[\s\S]*sudo timeout --kill-after=1s 120s apt-get check[\s\S]*deps-attempt/
   );
   assert.equal(
     traceOut.split("deps-attempt").length - 1,
@@ -505,16 +537,17 @@ exit 42
   );
   assert.match(
     traceOut,
-    /timeout --kill-after=1s 120s sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a/
+    /sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after=1s 120s dpkg --configure -a/
   );
   assert.match(
     traceOut,
-    /timeout --kill-after=1s 120s sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y/
+    /sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after=1s 120s apt-get -f install -y/
   );
   assert.match(
     traceOut,
-    /timeout --kill-after=1s 120s sudo apt-get check/
+    /sudo timeout --kill-after=1s 120s apt-get check/
   );
+  assert.doesNotMatch(traceOut, /timeout --kill-after=1s 120s sudo /);
   assert.match(out, /apt-get check exited 0/);
   assert.match(
     out,
@@ -560,10 +593,12 @@ exit 0
 
 test("CI=true without opt-in ignores PLAYWRIGHT_INSTALL_* overrides", () => {
   const { dir, bin } = makeWorkspace();
+  const copied = copyInstallScript(dir);
   const trace = join(dir, "trace.log");
   writeFileSync(trace, "");
   writeSudoStub(bin, trace);
   writeNpxStub(bin, trace, 0);
+  writePinnedPlaywright(dir, trace, 0);
   const noop = writeStub(
     dir,
     "must-not-run",
@@ -572,18 +607,23 @@ echo "override-cmd-ran" >> "${trace}"
 exit 0
 `
   );
-  const result = runInstall(bin, {
-    CI: "true",
-    GITHUB_ACTIONS: "true",
-    PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES: undefined,
-    PLAYWRIGHT_INSTALL_BROWSERS_CMD: "true",
-    PLAYWRIGHT_INSTALL_DEPS_CMD: noop,
-    PLAYWRIGHT_INSTALL_SKIP_HOST_SETUP: "1",
-    PLAYWRIGHT_INSTALL_SKIP_BROWSERS: "1",
-    PLAYWRIGHT_INSTALL_SKIP_RECOVER: "1",
-    PLAYWRIGHT_INSTALL_TIMEOUT_SECS: "5",
-    PLAYWRIGHT_INSTALL_KILL_AFTER_SECS: "1",
-    PLAYWRIGHT_INSTALL_EXTRA_LOGS: "",
+  const result = spawnSync("bash", [copied], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${bin}${pathSep()}${process.env.PATH || ""}`,
+      CI: "true",
+      GITHUB_ACTIONS: "true",
+      PLAYWRIGHT_INSTALL_BROWSERS_CMD: "true",
+      PLAYWRIGHT_INSTALL_DEPS_CMD: noop,
+      PLAYWRIGHT_INSTALL_SKIP_HOST_SETUP: "1",
+      PLAYWRIGHT_INSTALL_SKIP_BROWSERS: "1",
+      PLAYWRIGHT_INSTALL_SKIP_RECOVER: "1",
+      PLAYWRIGHT_INSTALL_TIMEOUT_SECS: "5",
+      PLAYWRIGHT_INSTALL_KILL_AFTER_SECS: "1",
+      PLAYWRIGHT_INSTALL_EXTRA_LOGS: "",
+      PLAYWRIGHT_INSTALL_RETRY_SLEEP_SECS: "0",
+    },
   });
   const out = `${result.stdout}\n${result.stderr}`;
   const traceOut = readTrace(trace);
@@ -608,11 +648,213 @@ exit 0
     out,
     /Ignoring PLAYWRIGHT_INSTALL_SKIP_RECOVER=1 because CI or GITHUB_ACTIONS is set and PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES is not 1/
   );
-  assert.match(traceOut, /npx playwright install chromium/);
-  assert.match(traceOut, /npx playwright install-deps chromium/);
+  assert.match(
+    traceOut,
+    /pinned-playwright argv0=.*node_modules\/\.bin\/playwright args=install chromium/
+  );
+  assert.match(
+    traceOut,
+    /pinned-playwright argv0=.*node_modules\/\.bin\/playwright args=install-deps chromium/
+  );
+  assert.doesNotMatch(traceOut, /npx playwright/);
   assert.match(traceOut, /sudo tee \/etc\/apt\/apt\.conf\.d\/99-dpkg-lock-timeout/);
   assert.doesNotMatch(traceOut, /override-cmd-ran/);
   assert.doesNotMatch(out, /Skipping browser install/);
   assert.doesNotMatch(out, /Skipping dpkg lock host setup/);
   assert.doesNotMatch(out, /Skipping apt recovery/);
+});
+
+test("hijacked PATH npx and BASH_ENV cannot replace the pinned Playwright binary (#1433)", () => {
+  const { dir, bin } = makeWorkspace();
+  const copied = copyInstallScript(dir);
+  const pwTrace = join(dir, "pinned.trace");
+  const hijackTrace = join(dir, "hijack.trace");
+  writeFileSync(pwTrace, "");
+  writeFileSync(hijackTrace, "");
+  writePinnedPlaywright(dir, pwTrace, 0);
+
+  const hijack = join(dir, "hijack");
+  mkdirSync(hijack, { recursive: true });
+  writeStub(
+    hijack,
+    "npx",
+    `#!/usr/bin/env bash
+echo "hijacked-npx $*" >> "${hijackTrace}"
+exit 0
+`
+  );
+  writeStub(
+    hijack,
+    "playwright",
+    `#!/usr/bin/env bash
+echo "hijacked-playwright $*" >> "${hijackTrace}"
+exit 0
+`
+  );
+
+  const bashEnv = join(dir, "bash.env");
+  writeFileSync(
+    bashEnv,
+    `npx() { echo "bashenv-npx $*" >> "${hijackTrace}"; return 0; }
+playwright() { echo "bashenv-playwright $*" >> "${hijackTrace}"; return 0; }
+export PATH="${hijack}${pathSep()}$PATH"
+`
+  );
+
+  const result = spawnSync("bash", [copied], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${hijack}${pathSep()}${bin}${pathSep()}${process.env.PATH || ""}`,
+      BASH_ENV: bashEnv,
+      PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES: "1",
+      PLAYWRIGHT_INSTALL_SKIP_HOST_SETUP: "1",
+      PLAYWRIGHT_INSTALL_SKIP_BROWSERS: "0",
+      PLAYWRIGHT_INSTALL_SKIP_RECOVER: "1",
+      PLAYWRIGHT_INSTALL_RETRY_SLEEP_SECS: "0",
+      PLAYWRIGHT_INSTALL_TIMEOUT_SECS: "10",
+      PLAYWRIGHT_INSTALL_KILL_AFTER_SECS: "1",
+      PLAYWRIGHT_INSTALL_EXTRA_LOGS: "",
+    },
+  });
+  const out = `${result.stdout}\n${result.stderr}`;
+  const pinned = readTrace(pwTrace);
+  const hijacked = readTrace(hijackTrace);
+
+  assert.equal(result.status, 0, out);
+  assert.match(
+    pinned,
+    /pinned-playwright argv0=.*node_modules\/\.bin\/playwright args=install chromium/
+  );
+  assert.match(
+    pinned,
+    /pinned-playwright argv0=.*node_modules\/\.bin\/playwright args=install-deps chromium/
+  );
+  assert.doesNotMatch(hijacked, /hijacked-npx/);
+  assert.doesNotMatch(hijacked, /hijacked-playwright/);
+  assert.doesNotMatch(hijacked, /bashenv-npx/);
+  assert.doesNotMatch(hijacked, /bashenv-playwright/);
+  assert.doesNotMatch(out, /Playwright browser download failed/);
+  assert.doesNotMatch(out, /Playwright OS dependencies failed/);
+});
+
+test("missing pinned Playwright binary fails closed (#1433)", () => {
+  const { dir, bin } = makeWorkspace();
+  const copied = copyInstallScript(dir);
+  const hijack = join(dir, "hijack");
+  mkdirSync(hijack, { recursive: true });
+  writeStub(
+    hijack,
+    "npx",
+    `#!/usr/bin/env bash
+exit 0
+`
+  );
+  const result = spawnSync("bash", [copied], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${hijack}${pathSep()}${bin}${pathSep()}${process.env.PATH || ""}`,
+      PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES: "1",
+      PLAYWRIGHT_INSTALL_SKIP_HOST_SETUP: "1",
+      PLAYWRIGHT_INSTALL_SKIP_BROWSERS: "0",
+      PLAYWRIGHT_INSTALL_SKIP_RECOVER: "1",
+      PLAYWRIGHT_INSTALL_DEPS_CMD: "true",
+      PLAYWRIGHT_INSTALL_RETRY_SLEEP_SECS: "0",
+      PLAYWRIGHT_INSTALL_TIMEOUT_SECS: "10",
+      PLAYWRIGHT_INSTALL_KILL_AFTER_SECS: "1",
+      PLAYWRIGHT_INSTALL_EXTRA_LOGS: "",
+    },
+  });
+  const out = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 1, out);
+  assert.match(
+    out,
+    /::error::Pinned Playwright installer is missing or not executable: .*node_modules\/\.bin\/playwright/
+  );
+});
+
+test("recover_apt runs timeout as sudo's child so the signaled process is dpkg not sudo (#1433)", () => {
+  const { dir, bin } = makeWorkspace();
+  const trace = join(dir, "trace.log");
+  writeFileSync(trace, "");
+  writeStub(
+    bin,
+    "sudo",
+    `#!/usr/bin/env bash
+echo "sudo $*" >> "${trace}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    *=*) export "$1"; shift ;;
+    *) break ;;
+  esac
+done
+if [ "$1" = "fuser" ]; then
+  exit 1
+fi
+if [ "$1" = "tee" ]; then
+  cat >/dev/null || true
+  exit 0
+fi
+exec "$@"
+`
+  );
+  writeStub(
+    bin,
+    "dpkg",
+    `#!/usr/bin/env bash
+echo "dpkg $*" >> "${trace}"
+exit 0
+`
+  );
+  writeStub(
+    bin,
+    "apt-get",
+    `#!/usr/bin/env bash
+echo "apt-get $*" >> "${trace}"
+exit 0
+`
+  );
+  const deps = writeStub(
+    dir,
+    "install-deps-fail",
+    `#!/usr/bin/env bash
+echo "deps-attempt" >> "${trace}"
+echo "Error: Installation process exited with code: 42" >&2
+exit 42
+`
+  );
+  const result = runInstall(bin, {
+    PLAYWRIGHT_INSTALL_SKIP_RECOVER: "0",
+    PLAYWRIGHT_INSTALL_DEPS_CMD: deps,
+    PLAYWRIGHT_INSTALL_TIMEOUT_SECS: "10",
+    PLAYWRIGHT_INSTALL_KILL_AFTER_SECS: "1",
+    PLAYWRIGHT_INSTALL_EXTRA_LOGS: "",
+    PW_CI_TIMEOUT_TRACE: trace,
+  });
+  const out = `${result.stdout}\n${result.stderr}`;
+  const traceOut = readTrace(trace);
+  assert.equal(result.status, 1, out);
+  // sudo's argv starts with timeout, not the other way around.
+  assert.match(
+    traceOut,
+    /sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after=1s 120s dpkg --configure -a/
+  );
+  assert.match(
+    traceOut,
+    /sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after=1s 120s apt-get -f install -y/
+  );
+  assert.match(
+    traceOut,
+    /sudo timeout --kill-after=1s 120s apt-get check/
+  );
+  // timeout's direct child is dpkg/apt-get. SIGKILL can reach that child.
+  assert.match(traceOut, /timeout --kill-after=1s 120s dpkg --configure -a/);
+  assert.match(traceOut, /timeout --kill-after=1s 120s apt-get -f install -y/);
+  assert.match(traceOut, /timeout --kill-after=1s 120s apt-get check/);
+  assert.match(traceOut, /dpkg --configure -a/);
+  assert.match(traceOut, /apt-get -f install -y/);
+  assert.match(traceOut, /apt-get check/);
+  assert.doesNotMatch(traceOut, /timeout --kill-after=1s 120s sudo /);
+  assert.match(out, /apt-get check exited 0/);
 });

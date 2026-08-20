@@ -2,17 +2,71 @@
 # Bounded Playwright browser + OS-deps install for GitHub Actions.
 # Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
 #
-# #1397 / #1415 / #1423: apt/dpkg is not kill-safe, so a wedged install must
-# still fail the job in bounded time. GNU `timeout --kill-after` escalates to
-# SIGKILL because plain `timeout` sends SIGTERM and then waits forever if the
-# child blocks that signal.
+# #1397 / #1415 / #1423 / #1433: apt/dpkg is not kill-safe, so a wedged
+# install must still fail the job in bounded time.
 #
-# #1423: `npx playwright install-deps` wraps apt and reports only
+# recover_apt runs GNU `timeout --kill-after` *as root*
+# (`sudo timeout … dpkg` / `apt-get`) so SIGKILL reaches the apt/dpkg child.
+# `timeout` wrapping `sudo` cannot: sudo forwards SIGTERM but cannot forward
+# SIGKILL, and the root-owned child keeps the dpkg lock. Do not revert that
+# nesting. Plain `timeout` (no --kill-after) waits forever if the child
+# blocks SIGTERM — keep --kill-after.
+#
+# `playwright install-deps` wraps `sudo apt-get` internally. This script
+# cannot invert that nesting, so SIGKILL from run_bounded's timeout does not
+# reach apt. The bound that holds for a wedged install-deps is this step's
+# `timeout-minutes: 20` (plus DPkg::Lock::Timeout 180s for lock waits).
+#
+# #1423: `playwright install-deps` wraps apt and reports only
 # "exited with code: 100". Capture the installer output (and apt's own logs
 # when present) and distinguish a real timeout from a fast non-zero exit.
 # Do not treat every failure as "timed out after 300s".
+#
+# #1433: resolve the installer from this script's own
+# ../node_modules/.bin/playwright. Do not look up `npx`/`playwright` on
+# PATH or via GITHUB_WORKSPACE: prior job steps run PR-authored code and
+# can prepend GITHUB_PATH or set BASH_ENV.
 
 set -uo pipefail
+
+# Drop functions/aliases BASH_ENV could have injected to shadow the bound
+# or the installer. Absolute-path playwright is still required because
+# PATH can be mutated without functions. ci.yml also pins BASH_ENV empty
+# at the step so this file is not sourced in production CI.
+unset -f timeout npx playwright sudo apt-get dpkg tee fuser 2>/dev/null || true
+unalias timeout npx playwright sudo apt-get dpkg tee fuser 2>/dev/null || true
+
+# Pin the installer to this repo's node_modules/.bin, derived from this
+# script's location. Not PATH, not GITHUB_WORKSPACE, not cwd-relative `npx`.
+_pw_src="${BASH_SOURCE[0]}"
+case "${_pw_src}" in
+  /*) ;;
+  *) _pw_src="${PWD%/}/${_pw_src}" ;;
+esac
+_pw_script_dir="${_pw_src%/*}"
+if [ -z "${_pw_script_dir}" ]; then
+  echo "::error::Cannot resolve playwright-ci-install.sh directory from BASH_SOURCE"
+  exit 1
+fi
+if ! _pw_script_dir="$(CDPATH= builtin cd -- "${_pw_script_dir}" && builtin pwd)"; then
+  echo "::error::Cannot canonicalize playwright-ci-install.sh directory"
+  exit 1
+fi
+PINNED_PLAYWRIGHT="${_pw_script_dir}/../node_modules/.bin/playwright"
+if [ ! -f "${PINNED_PLAYWRIGHT}" ] || [ ! -x "${PINNED_PLAYWRIGHT}" ]; then
+  echo "::error::Pinned Playwright installer is missing or not executable: ${PINNED_PLAYWRIGHT}"
+  exit 1
+fi
+if ! _pw_bin_dir="$(CDPATH= builtin cd -- "${_pw_script_dir}/../node_modules/.bin" && builtin pwd)"; then
+  echo "::error::Cannot canonicalize node_modules/.bin for the pinned Playwright installer"
+  exit 1
+fi
+PINNED_PLAYWRIGHT="${_pw_bin_dir}/playwright"
+if [ ! -f "${PINNED_PLAYWRIGHT}" ] || [ ! -x "${PINNED_PLAYWRIGHT}" ]; then
+  echo "::error::Pinned Playwright installer is missing or not executable: ${PINNED_PLAYWRIGHT}"
+  exit 1
+fi
+unset _pw_src _pw_script_dir _pw_bin_dir
 
 # Pinned production values. PLAYWRIGHT_INSTALL_* env overrides are test-only.
 # When CI=true or GITHUB_ACTIONS=true they are ignored unless
@@ -20,8 +74,8 @@ set -uo pipefail
 # the install step so a prior step cannot enable overrides via GITHUB_ENV.
 PINNED_TIMEOUT_SECS=300
 PINNED_KILL_AFTER_SECS=15
-PINNED_BROWSERS_CMD="npx playwright install chromium"
-PINNED_DEPS_CMD="npx playwright install-deps chromium"
+PINNED_BROWSERS_CMD="${PINNED_PLAYWRIGHT} install chromium"
+PINNED_DEPS_CMD="${PINNED_PLAYWRIGHT} install-deps chromium"
 PINNED_SKIP_HOST_SETUP=0
 PINNED_SKIP_BROWSERS=0
 PINNED_SKIP_RECOVER=0
@@ -149,7 +203,7 @@ setup_dpkg_lock_timeout() {
 
   # #1415: runner boot-time apt (apt-daily / unattended-upgrades) can hold
   # the dpkg frontend lock when this step starts. Make every apt invocation,
-  # including those inside `npx playwright install-deps`, wait up to 180s
+  # including those inside `playwright install-deps`, wait up to 180s
   # for the lock; also pre-wait so the first deps attempt is not the one
   # that collides. Proceed after the loop either way — Lock::Timeout covers
   # stragglers.
@@ -173,10 +227,12 @@ recover_apt() {
   # Finish any transaction SIGKILL interrupted, then fix broken packages,
   # before the retry. A blind apt retry on a dirty dpkg state is the
   # failure mode that burned the first cold-cache run.
-  # --kill-after: do not drop — plain timeout waits forever on a blocked child.
-  timeout --kill-after="${KILL_AFTER_SECS}s" 120s sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
-  timeout --kill-after="${KILL_AFTER_SECS}s" 120s sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y || true
-  timeout --kill-after="${KILL_AFTER_SECS}s" 120s sudo apt-get check; echo "apt-get check exited $?"
+  # timeout runs as root so --kill-after SIGKILL reaches apt/dpkg. Do not
+  # wrap `sudo` in `timeout`: sudo cannot forward SIGKILL, and a wedged
+  # root child keeps the dpkg lock (#1433).
+  sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after="${KILL_AFTER_SECS}s" 120s dpkg --configure -a || true
+  sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after="${KILL_AFTER_SECS}s" 120s apt-get -f install -y || true
+  sudo timeout --kill-after="${KILL_AFTER_SECS}s" 120s apt-get check; echo "apt-get check exited $?"
 }
 
 install_browsers() {

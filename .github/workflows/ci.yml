@@ -242,6 +242,10 @@ jobs:
           # build / boot, which run PR-authored code) cannot enable
           # PLAYWRIGHT_INSTALL_* overrides via GITHUB_ENV (#1423).
           PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES: "0"
+          # Empty BASH_ENV beats GITHUB_ENV. `bash script.sh` sources BASH_ENV
+          # before the script, which can define npx()/timeout() or prepend
+          # PATH. The helper also pins playwright by absolute path (#1433).
+          BASH_ENV: ""
         run: bash scripts/playwright-ci-install.sh
       - name: E2E + accessibility (axe)
         run: npx playwright test --shard=${{ matrix.shard }}/2
