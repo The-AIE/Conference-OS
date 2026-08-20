@@ -71,6 +71,10 @@ function resolveRepoRoot() {
   return fileURLToPath(new URL("..", import.meta.url));
 }
 
+const DETECT_SCHEMA_OUTPUT = "${{ steps.detect.outputs.schema }}";
+const REHEARSAL_IF =
+  "needs.detect-prisma-paths.outputs.schema == 'true'";
+
 /**
  * Walk the parsed workflow object to the detect-prisma-paths / detect step.
  * Comments are not in the object, so a decoy "# Reference for detect-prisma-paths:"
@@ -103,6 +107,60 @@ export function extractDetectRun(yamlText) {
   const step = extractDetectStep(load(yamlText));
   assert.equal(typeof step.run, "string", "detect step must have a run script");
   return { run: step.run, env: step.env ?? {} };
+}
+
+/**
+ * Pin the detect-prisma-paths → neon-schema-rehearsal decision chain (#1431).
+ * Parse the workflow object structurally; do not indexOf the YAML text.
+ * @param {unknown} doc
+ */
+export function assertDetectRehearsalWiring(doc) {
+  assert.equal(typeof doc, "object");
+  assert.ok(doc && !Array.isArray(doc));
+  const jobs = /** @type {{ jobs?: Record<string, unknown> }} */ (doc).jobs;
+  assert.equal(typeof jobs, "object", "workflow must have jobs");
+
+  const detectJob = jobs?.["detect-prisma-paths"];
+  assert.ok(
+    detectJob && typeof detectJob === "object",
+    "missing detect-prisma-paths job"
+  );
+  const outputs = /** @type {{ outputs?: Record<string, unknown> }} */ (
+    detectJob
+  ).outputs;
+  assert.equal(
+    outputs?.schema,
+    DETECT_SCHEMA_OUTPUT,
+    `detect-prisma-paths.outputs.schema must be ${DETECT_SCHEMA_OUTPUT}, got ${JSON.stringify(outputs?.schema)}`
+  );
+
+  const detectStep = extractDetectStep(doc);
+  assert.equal(
+    /** @type {{ id?: unknown }} */ (detectStep).id,
+    "detect",
+    "the step producing outputs.schema must carry id: detect"
+  );
+
+  const rehearsal = jobs?.["neon-schema-rehearsal"];
+  assert.ok(
+    rehearsal && typeof rehearsal === "object",
+    "missing neon-schema-rehearsal job"
+  );
+  const rehearsalJob = /** @type {{ if?: unknown, needs?: unknown }} */ (
+    rehearsal
+  );
+  assert.equal(
+    rehearsalJob.if,
+    REHEARSAL_IF,
+    `neon-schema-rehearsal.if must be ${REHEARSAL_IF}, got ${JSON.stringify(rehearsalJob.if)}`
+  );
+
+  const needs = rehearsalJob.needs;
+  const needsList = Array.isArray(needs) ? needs : [needs];
+  assert.ok(
+    needsList.includes("detect-prisma-paths"),
+    `neon-schema-rehearsal.needs must include detect-prisma-paths, got ${JSON.stringify(needs)}`
+  );
 }
 
 /**
@@ -372,4 +430,42 @@ test("real detect step is not the decoy or the inverted/invalid-ERE fixtures", (
   assert.doesNotMatch(realDetect.run, /if false/);
   assert.doesNotMatch(realDetect.run, /\(\?\!/);
   assert.match(realDetect.run, /node scripts\/detect-schema-paths\.mjs/);
+});
+
+test("detect-prisma-paths.outputs.schema maps the detect step and gates neon-schema-rehearsal (#1431)", () => {
+  const doc = load(realWorkflow);
+  assertDetectRehearsalWiring(doc);
+});
+
+test("mutation (d) typo'd job output mapping fails the detect→rehearsal wiring contract", () => {
+  const yaml = readFileSync(join(fixturesDir, "d-typo-output.yml"), "utf8");
+  const doc = load(yaml);
+  assert.throws(
+    () => assertDetectRehearsalWiring(doc),
+    /schmea/
+  );
+});
+
+test("mutation (e) disabled consumer (if: false) fails the detect→rehearsal wiring contract", () => {
+  const yaml = readFileSync(
+    join(fixturesDir, "e-disabled-consumer.yml"),
+    "utf8"
+  );
+  const doc = load(yaml);
+  assert.throws(
+    () => assertDetectRehearsalWiring(doc),
+    /got false/
+  );
+});
+
+test("mutation (f) inverted consumer (== 'false') fails the detect→rehearsal wiring contract", () => {
+  const yaml = readFileSync(
+    join(fixturesDir, "f-inverted-consumer.yml"),
+    "utf8"
+  );
+  const doc = load(yaml);
+  assert.throws(
+    () => assertDetectRehearsalWiring(doc),
+    /== 'false'/
+  );
 });
