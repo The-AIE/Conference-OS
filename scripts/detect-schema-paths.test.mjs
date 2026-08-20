@@ -125,6 +125,17 @@ export function assertDetectRehearsalWiring(doc) {
     detectJob && typeof detectJob === "object",
     "missing detect-prisma-paths job"
   );
+  // The producer must be unconditional. An `if` on detect-prisma-paths (or
+  // on the id: detect step) skips the job/step, leaves outputs.schema empty,
+  // and makes neon-schema-rehearsal's condition false — the gate is dead
+  // while the rest of the wiring still looks correct. A future legitimate
+  // producer condition is a deliberate decision that should break this test
+  // and be re-reviewed. Present-but-truthy (`if: true`) is still a failure:
+  // the contract is "no condition on the producer", not "no falsy condition".
+  assert.ok(
+    !Object.hasOwn(detectJob, "if"),
+    `detect-prisma-paths must have no if: (unconditional producer); got if: ${JSON.stringify(/** @type {{ if?: unknown }} */ (detectJob).if)}`
+  );
   const outputs = /** @type {{ outputs?: Record<string, unknown> }} */ (
     detectJob
   ).outputs;
@@ -139,6 +150,10 @@ export function assertDetectRehearsalWiring(doc) {
     /** @type {{ id?: unknown }} */ (detectStep).id,
     "detect",
     "the step producing outputs.schema must carry id: detect"
+  );
+  assert.ok(
+    !Object.hasOwn(detectStep, "if"),
+    `detect step (id: detect) must have no if: (unconditional producer); got if: ${JSON.stringify(/** @type {{ if?: unknown }} */ (detectStep).if)}`
   );
 
   const rehearsal = jobs?.["neon-schema-rehearsal"];
@@ -467,5 +482,29 @@ test("mutation (f) inverted consumer (== 'false') fails the detect→rehearsal w
   assert.throws(
     () => assertDetectRehearsalWiring(doc),
     /== 'false'/
+  );
+});
+
+test("mutation (g) disabled producer step (if: false) fails the detect→rehearsal wiring contract", () => {
+  const yaml = readFileSync(
+    join(fixturesDir, "g-disabled-producer-step.yml"),
+    "utf8"
+  );
+  const doc = load(yaml);
+  assert.throws(
+    () => assertDetectRehearsalWiring(doc),
+    /detect step \(id: detect\) must have no if/
+  );
+});
+
+test("mutation (h) disabled producer job (if: false) fails the detect→rehearsal wiring contract", () => {
+  const yaml = readFileSync(
+    join(fixturesDir, "h-disabled-producer-job.yml"),
+    "utf8"
+  );
+  const doc = load(yaml);
+  assert.throws(
+    () => assertDetectRehearsalWiring(doc),
+    /detect-prisma-paths must have no if/
   );
 });

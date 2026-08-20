@@ -29,6 +29,7 @@ type DetectStep = {
   id?: string;
   run?: string;
   env?: Record<string, string>;
+  if?: unknown;
 };
 
 type WorkflowJob = {
@@ -197,6 +198,22 @@ describe("workflow wiring contract (#1428 detect-prisma-paths)", () => {
     expect(() => assertDetectRehearsalWiring(inverted)).toThrow(/== 'false'/);
   });
 
+  it("rejects mutation fixtures (g)(h) that disable the detect producer", () => {
+    const disabledStep = load(
+      readFileSync(join(fixturesDir, "g-disabled-producer-step.yml"), "utf8"),
+    ) as WorkflowDoc;
+    expect(() => assertDetectRehearsalWiring(disabledStep)).toThrow(
+      /detect step \(id: detect\) must have no if/,
+    );
+
+    const disabledJob = load(
+      readFileSync(join(fixturesDir, "h-disabled-producer-job.yml"), "utf8"),
+    ) as WorkflowDoc;
+    expect(() => assertDetectRehearsalWiring(disabledJob)).toThrow(
+      /detect-prisma-paths must have no if/,
+    );
+  });
+
   it("checks the exported POSIX ERE with grep -E, not new RegExp", () => {
     const pattern = schemaPathPosixEre();
     expect(SCHEMA_PATH_EXACT_FILES).toContain("scripts/schema-diff-guard.mjs");
@@ -238,6 +255,17 @@ function extractDetectRun(yamlText: string): {
 function assertDetectRehearsalWiring(doc: WorkflowDoc) {
   const detectJob = doc.jobs?.["detect-prisma-paths"];
   expect(detectJob).toBeTruthy();
+  // The producer must be unconditional. An `if` on detect-prisma-paths (or
+  // on the id: detect step) skips the job/step, leaves outputs.schema empty,
+  // and makes neon-schema-rehearsal's condition false — the gate is dead
+  // while the rest of the wiring still looks correct. A future legitimate
+  // producer condition is a deliberate decision that should break this test
+  // and be re-reviewed. Present-but-truthy (`if: true`) is still a failure:
+  // the contract is "no condition on the producer", not "no falsy condition".
+  expect(
+    Object.hasOwn(detectJob ?? {}, "if"),
+    `detect-prisma-paths must have no if: (unconditional producer); got if: ${JSON.stringify(detectJob?.if)}`,
+  ).toBe(false);
   expect(
     detectJob?.outputs?.schema,
     `detect-prisma-paths.outputs.schema must be ${DETECT_SCHEMA_OUTPUT}, got ${JSON.stringify(detectJob?.outputs?.schema)}`,
@@ -246,6 +274,10 @@ function assertDetectRehearsalWiring(doc: WorkflowDoc) {
   const detectStep = detectJob?.steps?.find((entry) => entry.id === "detect");
   expect(detectStep, "the step producing outputs.schema must carry id: detect").toBeTruthy();
   expect(detectStep?.id).toBe("detect");
+  expect(
+    Object.hasOwn(detectStep ?? {}, "if"),
+    `detect step (id: detect) must have no if: (unconditional producer); got if: ${JSON.stringify(detectStep?.if)}`,
+  ).toBe(false);
 
   const rehearsal = doc.jobs?.["neon-schema-rehearsal"];
   expect(rehearsal, "missing neon-schema-rehearsal job").toBeTruthy();
