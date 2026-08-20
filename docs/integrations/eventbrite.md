@@ -29,13 +29,15 @@ One token is required for live API access. `resolveEventbriteToken()`
 
 All three carry the same bearer token shape; set exactly one, preferably
 `EVENTBRITE_API_TOKEN`. The chain falls through only when a variable is
-**unset**: `resolveEventbriteToken()` picks the first non-nullish value
-before trimming, so an empty-string value (e.g. an exported but blank
-`EVENTBRITE_API_TOKEN=`) short-circuits the chain and yields "no token"
-instead of falling back to `EVENTBRITE_OAUTH_TOKEN` — unset the variable,
-don't blank it. OAuth **client id/secret** pairs for a future
-multi-tenant OAuth app are not consumed by any current code path — do not add
-env vars for them until a consumer exists.
+**unset** (`null`/`undefined`): `resolveEventbriteToken()` selects with
+`??` **before** trimming, so a set-but-blank value (e.g.
+`EVENTBRITE_API_TOKEN=""` or `EVENTBRITE_API_TOKEN=` in the shell)
+short-circuits the chain and yields "no token" instead of falling back
+to a valid `EVENTBRITE_OAUTH_TOKEN` or `EVENTBRITE_PRIVATE_TOKEN`. Unset
+the unused variables; do not blank them. OAuth **client id/secret**
+pairs for a future multi-tenant OAuth app are not consumed by any
+current code path — do not add env vars for them until a consumer
+exists.
 
 Handling rules (standard repo posture):
 
@@ -66,13 +68,26 @@ Other environment variables consumed by the CLI:
 list, event attendees (paginated, `expand=answers`), and single-order fetch.
 
 Facts confirmed against the live API on 2026-08-08 (running #1142's first
-real import) — trust these over EventBrite's marketing numbers:
+real import) and against EventBrite's current platform docs — trust these
+over EventBrite's marketing numbers:
 
-- **Attendee pagination is fixed at 50/page.** On the **attendees**
-  endpoint, sending `page_size` returns `400 ARGUMENTS_ERROR` ("Unknown
-  parameter"), so the client does not send it there. The organization
-  **events-list** endpoint is different: it accepts `page_size`, and
-  `listOrganizationEventsPage` deliberately sends `page_size=50`.
+- **`page_size` is not a current official request parameter.** EventBrite
+  paginates list endpoints with a **fixed** page size (typically ~50);
+  `page_size` is a **response** field on the `pagination` object. The
+  request parameter you set is `page` (1-based). Sending `page_size` as
+  a query param is undefined and endpoint-dependent:
+  - **Attendees** (`GET /v3/events/{id}/attendees/`): live-confirmed
+    2026-08-08 — `400 ARGUMENTS_ERROR` ("Unknown parameter"). EventBrite
+    staff have stated the same (page_size is not settable on attendees).
+    `listEventAttendeesPage` therefore does **not** send it.
+  - **Organization events** (`GET /v3/organizations/{id}/events/`):
+    official examples use the path plus optional filters (`status`,
+    `time_filter`) and `page` — not `page_size`.
+    `listOrganizationEventsPage` currently **does** send `page_size=50`
+    anyway. That helper is **not** the working discovery path: there is
+    no live confirmation in this repo that the events-list endpoint
+    accepts the unofficial param, and attendees already 400s on it. Use
+    the raw GET below.
 - **The real daily quota can be far below the documented 20k/day.** The
   observed `x-rate-limit` header showed a fully-exhausted `2000/2000`
   budget with `reset=1963s` (~33 minutes). Size import runs assuming a
@@ -96,14 +111,17 @@ npx tsx scripts/import-eventbrite-attendees.ts \
   --event all-things-ai-2025 \
   --fixture prisma/seed-data/eventbrite-attendees.fixture.json
 
-# 2. Dry-run against live EventBrite (read-only API; still no DB writes)
-EVENTBRITE_API_TOKEN=… npx tsx scripts/import-eventbrite-attendees.ts \
+# 2. Dry-run against live EventBrite (read-only API; still no DB writes).
+#    CLERK_SECRET_KEY is required for an accurate would-link vs would-create
+#    plan — without it every attendee is reported as clerk=would-create.
+EVENTBRITE_API_TOKEN=… CLERK_SECRET_KEY=… npx tsx scripts/import-eventbrite-attendees.ts \
   --event all-things-ai-2025 \
   --eventbrite-event <ebEventId> \
   --dry-run
 
-# 3. Live write (nonproduction; protected hosts refused without force)
-EVENTBRITE_API_TOKEN=… npx tsx scripts/import-eventbrite-attendees.ts \
+# 3. Live write (nonproduction; protected hosts refused without force).
+#    CLERK_SECRET_KEY is required — live throws if it is missing.
+EVENTBRITE_API_TOKEN=… CLERK_SECRET_KEY=… npx tsx scripts/import-eventbrite-attendees.ts \
   --event all-things-ai-2025 \
   --eventbrite-event <ebEventId> \
   --live
@@ -113,15 +131,27 @@ Useful flags: `--fallback-ticket-type <id>` (when a `ticket_class_id` has no
 `TicketType.eventbriteTicketClassId` match), `--include-cancelled`,
 `--fetch-orders` (paid amounts from order details; live source only).
 
-To find the EventBrite event id, list the organization's events with the
-client (or the raw API): `GET /v3/organizations/{orgId}/events/` with the
-bearer token; the org id is shown at eventbrite.com → Settings → Event
-Organizers.
+To find the EventBrite event id, call the official list **without**
+`page_size` (org id: eventbrite.com → Settings → Event Organizers):
+
+```bash
+curl -sS -H "Authorization: Bearer $EVENTBRITE_API_TOKEN" \
+  "https://www.eventbriteapi.com/v3/organizations/{orgId}/events/?page=1"
+```
+
+Each event object's `id` is the `--eventbrite-event` value. Follow
+`pagination.has_more_items` with `?page=2`, `?page=3`, … as needed. Do
+**not** use `EventbriteClient.listOrganizationEvents` / `listOrganizationEventsPage`
+for this — those currently append `page_size=50`, which is not an
+official request param.
 
 ## Safety model (already enforced by the code)
 
-- **Dry-run is the default.** Only `--live` writes, and dry-run never calls
-  Clerk's write API.
+- **Dry-run is the default.** Only `--live` writes. Dry-run never calls
+  Clerk's write API (`createUser`); with `CLERK_SECRET_KEY` set it
+  **does** call `getUserList` (read-only) so the printed plan can say
+  `clerk=would-link` vs `clerk=would-create`. Without the key that split
+  is always `would-create` — see Credentials above.
 - **Protected hosts are refused.** Live mode checks the target
   `DATABASE_URL` against the protected production host markers
   (`src/lib/eventbrite/guard.ts`) and refuses unless `IMPORT_FORCE=1` or
