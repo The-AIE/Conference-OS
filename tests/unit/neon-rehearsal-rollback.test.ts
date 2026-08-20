@@ -18,11 +18,13 @@ import { describe, expect, it } from "vitest";
 import {
   appliedNamesFromRows,
   assertPrismaSchema,
+  captureCatalog,
   diffCatalogs,
   diffSchemaSql,
   formatEvidence,
   isEmptyRollbackScript,
   listFilesystemMigrationNames,
+  main,
   newlyAppliedMigrationNames,
   normalizeSchemaSql,
   parseArgs,
@@ -123,6 +125,16 @@ const EMPTY_CATALOG = {
   indexes: [] as unknown[],
   enums: [] as unknown[],
   functions: [] as unknown[],
+  checks: [] as unknown[],
+  triggers: [] as unknown[],
+  views: [] as unknown[],
+};
+
+const LEFT_BEHIND_CHECK = {
+  schema_name: "public",
+  table_name: "Event",
+  constraint_name: "Event_slug_nonzero_check",
+  definition: "CHECK ((length((slug)::text) > 0))",
 };
 
 /**
@@ -132,12 +144,12 @@ const EMPTY_CATALOG = {
 function rehearsalQuery(opts: {
   exists?: boolean;
   appliedRows?: Record<string, unknown>[];
-  catalog?: typeof EMPTY_CATALOG;
+  catalog?: Partial<typeof EMPTY_CATALOG>;
   throwOn?: "exists" | "applied";
 }) {
   const exists = opts.exists ?? true;
   const appliedRows = opts.appliedRows ?? [];
-  const catalog = opts.catalog ?? EMPTY_CATALOG;
+  const catalog = { ...EMPTY_CATALOG, ...opts.catalog };
   return async (sql: string) => {
     const text = String(sql);
     if (
@@ -166,6 +178,15 @@ function rehearsalQuery(opts: {
     if (/pg_enum/i.test(text)) return { rows: catalog.enums };
     if (/pg_proc/i.test(text) && /pg_get_functiondef/i.test(text)) {
       return { rows: catalog.functions };
+    }
+    if (/pg_constraint/i.test(text) && /contype/i.test(text)) {
+      return { rows: catalog.checks ?? [] };
+    }
+    if (/pg_trigger/i.test(text) && /pg_get_triggerdef/i.test(text)) {
+      return { rows: catalog.triggers ?? [] };
+    }
+    if (/pg_get_viewdef/i.test(text)) {
+      return { rows: catalog.views ?? [] };
     }
     throw new Error(`unexpected sql: ${text.slice(0, 160)}`);
   };
@@ -490,8 +511,12 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
       writeFileSync(join(dir, "applied-migrations.json"), JSON.stringify([]));
       writeFileSync(
+        join(dir, "pending-migrations.json"),
+        JSON.stringify(["20260819120000_add_keep_me"]),
+      );
+      writeFileSync(
         join(dir, "pre-apply-catalog.json"),
-        JSON.stringify({ columns: [], indexes: [], enums: [], functions: [] }),
+        JSON.stringify(EMPTY_CATALOG),
       );
 
       const executed: string[] = [];
@@ -542,6 +567,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
       writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
       writeFileSync(join(dir, "applied-migrations.json"), JSON.stringify([]));
+      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify([]));
 
       const runPrisma = (args: string[]) => {
         if (args[0] === "migrate" && args.includes("--to-schema")) {
@@ -594,9 +620,10 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         join(dir, "applied-migrations.json"),
         JSON.stringify(["20260717023105_baseline"]),
       );
+      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify([]));
       writeFileSync(
         join(dir, "pre-apply-catalog.json"),
-        JSON.stringify({ columns: [], indexes: [], enums: [], functions: [] }),
+        JSON.stringify(EMPTY_CATALOG),
       );
 
       const executed: string[] = [];
@@ -638,6 +665,10 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
       writeFileSync(join(dir, "applied-migrations.json"), JSON.stringify([]));
       writeFileSync(
+        join(dir, "pending-migrations.json"),
+        JSON.stringify(["20260819120000_drop_doomed"]),
+      );
+      writeFileSync(
         join(dir, "pre-apply-catalog.json"),
         JSON.stringify({
           columns: [
@@ -647,6 +678,9 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
           indexes: [],
           enums: [],
           functions: [],
+          checks: [],
+          triggers: [],
+          views: [],
         }),
       );
 
@@ -673,6 +707,9 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
               indexes: [],
               enums: [],
               functions: [],
+              checks: [],
+              triggers: [],
+              views: [],
             },
           }),
           env,
@@ -778,9 +815,10 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         join(dir, "applied-migrations.json"),
         JSON.stringify(["20260717023105_baseline"]),
       );
+      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify([]));
       writeFileSync(
         join(dir, "pre-apply-catalog.json"),
-        JSON.stringify({ columns: [], indexes: [], enums: [], functions: [] }),
+        JSON.stringify(EMPTY_CATALOG),
       );
 
       const runPrisma = (args: string[]) => {
@@ -812,6 +850,360 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=FAIL$/m);
       expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
       expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_COUNT=0$/m);
+    });
+
+    it("rollback FAILS (not SKIP) when captured pending is non-empty and nothing was executed", async () => {
+      // #1436: capture recorded N>0 pending, reverse-diff executed nothing.
+      // Renaming PASS → SKIP while still exiting 0 is the #1434 hole with a
+      // new label. main() must reject (CLI exit non-zero).
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(
+        join(dir, "applied-migrations.json"),
+        JSON.stringify(["20260717023105_baseline"]),
+      );
+      const pending = [
+        "20260819120000_add_foo",
+        "20260819120001_add_bar",
+      ];
+      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify(pending));
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify(EMPTY_CATALOG),
+      );
+
+      const executed: string[] = [];
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "migrate" && args.includes("--to-schema")) {
+          return { stdout: "-- This is an empty migration.\n", stderr: "", status: 0 };
+        }
+        if (args[0] === "db" && args[1] === "execute") {
+          executed.push(args[3]);
+          return { stdout: "", stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args.includes("--from-empty")) {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      await expect(
+        main(["rollback", "--dir", dir], {
+          env,
+          runPrisma,
+          connect: async () => ({
+            query: rehearsalQuery({
+              exists: true,
+              appliedRows: [prismaMigrationRow("20260717023105_baseline", 0)],
+            }),
+            end: async () => {},
+          }),
+          log: () => {},
+        }),
+      ).rejects.toThrow(/captured pending set is non-empty/);
+      expect(executed).toHaveLength(0);
+      const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=FAIL$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=SKIP$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
+    });
+
+    it("rollback FAILS when the observed _prisma_migrations delta only partially covers the captured pending set", async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(
+        join(dir, "applied-migrations.json"),
+        JSON.stringify(["20260717023105_baseline"]),
+      );
+      writeFileSync(
+        join(dir, "pending-migrations.json"),
+        JSON.stringify([
+          "20260819120000_add_foo",
+          "20260819120001_add_bar",
+        ]),
+      );
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify(EMPTY_CATALOG),
+      );
+
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "migrate" && args.includes("--to-schema")) {
+          return { stdout: EXECUTED_ROLLBACK_SQL, stderr: "", status: 0 };
+        }
+        if (args[0] === "db" && args[1] === "execute") {
+          return { stdout: "", stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args.includes("--from-empty")) {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      await expect(
+        runRollback({
+          dir,
+          runPrisma,
+          query: rehearsalQuery({
+            exists: true,
+            appliedRows: [
+              prismaMigrationRow("20260717023105_baseline", 0),
+              prismaMigrationRow("20260819120000_add_foo", 1),
+            ],
+          }),
+          env,
+          log: () => {},
+        }),
+      ).rejects.toThrow(/does not cover the captured pending set/);
+      const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=FAIL$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=SKIP$/m);
+      expect(evidence).toMatch(/20260819120001_add_bar/);
+    });
+
+    it("reports SKIP when captured pending is empty and nothing was executed", async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(
+        join(dir, "applied-migrations.json"),
+        JSON.stringify(["20260717023105_baseline"]),
+      );
+      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify([]));
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify(EMPTY_CATALOG),
+      );
+
+      const executed: string[] = [];
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "migrate" && args.includes("--to-schema")) {
+          return { stdout: "-- This is an empty migration.\n", stderr: "", status: 0 };
+        }
+        if (args[0] === "db" && args[1] === "execute") {
+          executed.push(args[3]);
+          return { stdout: "", stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args.includes("--from-empty")) {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+      const out = await runRollback({
+        dir,
+        runPrisma,
+        query: rehearsalQuery({
+          exists: true,
+          appliedRows: [prismaMigrationRow("20260717023105_baseline", 0)],
+        }),
+        env,
+        log: () => {},
+      });
+      expect(out.result).toBe("SKIP");
+      expect(executed).toHaveLength(0);
+      const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=SKIP$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
+    });
+
+    it("fails closed when pending-migrations.json is missing", async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(
+        join(dir, "applied-migrations.json"),
+        JSON.stringify(["20260717023105_baseline"]),
+      );
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify({ columns: [], indexes: [], enums: [], functions: [] }),
+      );
+
+      const runPrisma = (args: string[]) => {
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      await expect(
+        runRollback({
+          dir,
+          runPrisma,
+          query: rehearsalQuery({
+            exists: true,
+            appliedRows: [prismaMigrationRow("20260717023105_baseline", 0)],
+          }),
+          env,
+          log: () => {},
+        }),
+      ).rejects.toThrow(/pending-migrations\.json missing/);
+      expect(existsSync(join(dir, "evidence.txt"))).toBe(false);
+    });
+
+    it("fails closed when pending-migrations.json is malformed", async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(
+        join(dir, "applied-migrations.json"),
+        JSON.stringify(["20260717023105_baseline"]),
+      );
+      writeFileSync(join(dir, "pending-migrations.json"), "{not-json");
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify({ columns: [], indexes: [], enums: [], functions: [] }),
+      );
+
+      const runPrisma = (args: string[]) => {
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      await expect(
+        runRollback({
+          dir,
+          runPrisma,
+          query: rehearsalQuery({
+            exists: true,
+            appliedRows: [prismaMigrationRow("20260717023105_baseline", 0)],
+          }),
+          env,
+          log: () => {},
+        }),
+      ).rejects.toThrow(/pending-migrations\.json is malformed/);
+      expect(existsSync(join(dir, "evidence.txt"))).toBe(false);
+    });
+
+    it("fails closed when pending-migrations.json is not an array", async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(
+        join(dir, "applied-migrations.json"),
+        JSON.stringify(["20260717023105_baseline"]),
+      );
+      writeFileSync(
+        join(dir, "pending-migrations.json"),
+        JSON.stringify({ pending: ["20260819120000_add_foo"] }),
+      );
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify({ columns: [], indexes: [], enums: [], functions: [] }),
+      );
+
+      const runPrisma = (args: string[]) => {
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      await expect(
+        runRollback({
+          dir,
+          runPrisma,
+          query: rehearsalQuery({
+            exists: true,
+            appliedRows: [prismaMigrationRow("20260717023105_baseline", 0)],
+          }),
+          env,
+          log: () => {},
+        }),
+      ).rejects.toThrow(/pending-migrations\.json is not an array/);
+      expect(existsSync(join(dir, "evidence.txt"))).toBe(false);
+    });
+
+    it("rollback FAILS when a CHECK constraint is left behind after reverse-diff", async () => {
+      // Prisma migrate diff does not represent CHECK constraints. A migration
+      // that adds a CHECK plus an ordinary column can reverse the column, leave
+      // the constraint, and still report dump+old-catalog equal. The catalog
+      // must see the leftover CHECK.
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(join(dir, "applied-migrations.json"), JSON.stringify([]));
+      writeFileSync(
+        join(dir, "pending-migrations.json"),
+        JSON.stringify(["20260819120000_add_slug_check"]),
+      );
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify({
+          columns: [],
+          indexes: [],
+          enums: [],
+          functions: [],
+          checks: [],
+          triggers: [],
+          views: [],
+        }),
+      );
+
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "migrate" && args.includes("--to-schema")) {
+          return { stdout: EXECUTED_ROLLBACK_SQL, stderr: "", status: 0 };
+        }
+        if (args[0] === "db" && args[1] === "execute") {
+          return { stdout: "", stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args.includes("--from-empty")) {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      await expect(
+        runRollback({
+          dir,
+          runPrisma,
+          query: rehearsalQuery({
+            exists: true,
+            appliedRows: [prismaMigrationRow("20260819120000_add_slug_check", 0)],
+            catalog: {
+              columns: [],
+              indexes: [],
+              enums: [],
+              functions: [],
+              checks: [LEFT_BEHIND_CHECK],
+              triggers: [],
+              views: [],
+            },
+          }),
+          env,
+          log: () => {},
+        }),
+      ).rejects.toThrow(/does not match pre-apply/);
+      const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=FAIL$/m);
+      expect(evidence).toMatch(/Event_slug_nonzero_check/);
+      expect(evidence).toMatch(/pg-catalog/);
+    });
+
+    it("captureCatalog records CHECK constraints so a leftover CHECK is visible to diffCatalogs", async () => {
+      const catalog = await captureCatalog({
+        query: rehearsalQuery({
+          catalog: {
+            columns: [],
+            indexes: [],
+            enums: [],
+            functions: [],
+            checks: [LEFT_BEHIND_CHECK],
+            triggers: [],
+            views: [],
+          },
+        }),
+      });
+      expect(catalog.checks).toEqual([LEFT_BEHIND_CHECK]);
+      const before = {
+        columns: [],
+        indexes: [],
+        enums: [],
+        functions: [],
+        checks: [],
+        triggers: [],
+        views: [],
+      };
+      expect(diffCatalogs(before, catalog).equal).toBe(false);
+      expect(diffCatalogs(before, catalog).unified).toMatch(
+        /Event_slug_nonzero_check/,
+      );
     });
   });
 

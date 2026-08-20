@@ -44,11 +44,16 @@ must not see the management credential.
    `ci-rehearsal-pr-<n>-<run_id>-<attempt>`, captures, migrates, tests, rolls
    back, and deletes it.
 3. In the job log, grep `NEON_REHEARSAL_ROLLBACK_RESULT=`. `PASS` means a
-   rollback SQL script was executed and the post-rollback dump/catalog matched
+   rollback SQL script was executed, the observed `_prisma_migrations` delta
+   covers the captured pending set, and the post-rollback dump/catalog matched
    the pre-apply capture. `SKIP` means nothing was executed (empty reverse-diff)
-   — that is not a verified undo. `FAIL` means the round-trip did not restore
-   the capture. Confirm the `neon-rehearsal-rollback-*` artifact names the
-   migrations, duration, and that result.
+   **and** capture recorded an empty pending set — that is not a verified undo,
+   and CI must not accept it when pending migrations were captured. `FAIL` means
+   the round-trip did not restore the capture, SQL ran with COUNT=0, the
+   captured pending set was non-empty while nothing executed, or the observed
+   delta does not cover the captured pending set. Confirm the
+   `neon-rehearsal-rollback-*` artifact names the migrations, duration, and
+   that result.
 4. In the Neon Console, confirm no orphaned `ci-rehearsal-pr-*` branches remain
    (branches also set `expires_at` ~6 hours out as a safety net).
 
@@ -80,11 +85,16 @@ detect-prisma-paths ──prisma/** unchanged──► skip rehearsal (success)
                 ▼
         rollback: prisma migrate diff (live DB → captured pre-apply) --script
                   + prisma db execute + dump/catalog compare
-                  PASS  if SQL was executed, COUNT>0, and post-rollback = pre-apply
-                  SKIP  if nothing was executed (empty reverse-diff; dumps match)
+                  PASS  if SQL was executed, COUNT>0, captured pending is
+                        covered by the observed delta, and post-rollback =
+                        pre-apply (dump + catalog)
+                  SKIP  if nothing was executed AND captured pending was empty
                   FAIL  if post-rollback ≠ pre-apply, the pre-apply catalog
                         baseline is missing while a DB connection is available,
-                        the applied/pending set cannot be determined, or
+                        the applied/pending set cannot be determined,
+                        pending-migrations.json is missing or malformed,
+                        captured pending is non-empty while nothing executed,
+                        the observed delta does not cover captured pending, or
                         SQL ran with COUNT=0
                 │
                 ▼
@@ -102,15 +112,20 @@ described. The rehearsal does that on the same throwaway branch:
 1. **Capture** before apply — `prisma db pull --print` (rollback target),
    `prisma migrate diff --from-empty --to-config-datasource --script`
    (SQL dump), and a `pg` catalog fingerprint (columns including
-   `ordinal_position`, indexes, enums, functions). The applied/pending set
-   is read from `_prisma_migrations` plus the filesystem migration
-   directories — not from `prisma migrate status`. A missing table, a
-   query error, or a malformed result fails closed (it does **not** become
-   an empty pending list). `(none)` means none, never unknown. The catalog
-   file is written only when a DB connection is available; rollback later
-   treats that file as required whenever it can query. Rollback evidence
-   names the post-apply minus pre-apply `_prisma_migrations` delta. An
-   executed rollback with COUNT=0 is FAIL, not PASS.
+   `ordinal_position`, indexes, enums, ordinary functions, CHECK
+   constraints, triggers, and views including materialized views). The
+   applied/pending set is read from `_prisma_migrations` plus the
+   filesystem migration directories — not from `prisma migrate status`. A
+   missing table, a query error, or a malformed result fails closed (it
+   does **not** become an empty pending list). `(none)` means none, never
+   unknown. The catalog file is written only when a DB connection is
+   available; rollback later treats that file as required whenever it can
+   query. `pending-migrations.json` is required at rollback the same way:
+   missing or malformed is FAIL, not an empty pending list. Rollback
+   evidence names the post-apply minus pre-apply `_prisma_migrations`
+   delta. An executed rollback with COUNT=0 is FAIL, not PASS. A
+   non-empty captured pending set with nothing executed is FAIL, not SKIP.
+   An observed delta that does not cover the captured pending set is FAIL.
 2. **Apply** — unchanged `prisma migrate deploy` + zero-drift verify.
 3. **Rollback** — `prisma migrate diff --from-config-datasource
    --to-schema <captured pre-apply.prisma> --script`, sanitize away any
@@ -122,17 +137,28 @@ described. The rehearsal does that on the same throwaway branch:
    (empty reverse-diff, or a restored column that lands at a new
    `ordinal_position`) is a failure, not a skip. If a DB connection is
    available and `pre-apply-catalog.json` is missing, the stage fails closed
-   (it does not treat "no baseline" as "matches baseline").
+   (it does not treat "no baseline" as "matches baseline"). This is **not**
+   a byte-identical restore of the whole database. Prisma `migrate diff`
+   does not represent CHECK constraints, triggers, views, materialized
+   views, RLS policies, extensions, grants, comments, or non-`public`
+   objects. The supplemental catalog covers columns, indexes, enums,
+   ordinary functions, CHECK constraints, triggers, and views
+   (including materialized views). RLS policies, extensions, grants,
+   comments, and non-`public` objects are still outside the comparison
+   surface — a leftover object in those classes would not fail the round
+   trip.
 5. **Evidence** — greppable log lines
    `NEON_REHEARSAL_ROLLBACK_BEGIN` … `NEON_REHEARSAL_ROLLBACK_END` naming
    what was rolled back, how long it took, and `PASS` / `FAIL` / `SKIP`.
-   `PASS` is emitted only when rollback SQL was executed and the
-   dump/catalog matched. `SKIP` is emitted when nothing was executed
-   (empty reverse-diff and a matching dump) — grepping
-   `NEON_REHEARSAL_ROLLBACK_RESULT=PASS` must not match that run. Diff
-   body lines are indented so PR-controlled schema/catalog text cannot
-   forge an evidence key. The same text is the job summary and the
-   `neon-rehearsal-rollback-*` artifact (`evidence.txt`).
+   `PASS` is emitted only when rollback SQL was executed, the observed
+   delta covers the captured pending set, and the dump/catalog matched.
+   `SKIP` is emitted only when nothing was executed **and** the captured
+   pending set was empty (empty reverse-diff and a matching dump) —
+   grepping `NEON_REHEARSAL_ROLLBACK_RESULT=PASS` must not match that run,
+   and `SKIP` must not take the required check green when capture recorded
+   pending migrations. Diff body lines are indented so PR-controlled
+   schema/catalog text cannot forge an evidence key. The same text is the
+   job summary and the `neon-rehearsal-rollback-*` artifact (`evidence.txt`).
 
 Helper: `scripts/neon-rehearsal-rollback.mjs` (`capture` / `rollback`).
 

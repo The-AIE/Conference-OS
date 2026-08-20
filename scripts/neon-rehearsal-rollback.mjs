@@ -14,8 +14,10 @@
  *   capture  — snapshot the live schema BEFORE `prisma migrate deploy`
  *              and record the applied set from `_prisma_migrations`
  *   rollback — reverse-diff back to that snapshot, execute, fail if the
- *              post-rollback catalog/SQL dump does not match; evidence
- *              names the `_prisma_migrations` delta (post-apply − pre-apply)
+ *              post-rollback catalog/SQL dump does not match, if captured
+ *              pending is non-empty while nothing executed, or if the
+ *              observed `_prisma_migrations` delta does not cover captured
+ *              pending; evidence names that delta (post-apply − pre-apply)
  *
  * Rollback mechanism: `prisma migrate diff --from-config-datasource
  * --to-schema <captured pre-apply.prisma> --script`, then `prisma db
@@ -104,6 +106,49 @@ FROM pg_proc p
 JOIN pg_namespace n ON p.pronamespace = n.oid
 WHERE n.nspname = 'public'
   AND p.prokind = 'f'
+ORDER BY 1, 2
+`.trim();
+
+export const CATALOG_CHECKS_SQL = `
+SELECT
+  n.nspname AS schema_name,
+  c.relname AS table_name,
+  con.conname AS constraint_name,
+  pg_get_constraintdef(con.oid) AS definition
+FROM pg_constraint con
+JOIN pg_class c ON con.conrelid = c.oid
+JOIN pg_namespace n ON c.relnamespace = n.oid
+WHERE con.contype = 'c'
+  AND n.nspname = 'public'
+  AND c.relname <> '_prisma_migrations'
+ORDER BY 1, 2, 3
+`.trim();
+
+export const CATALOG_TRIGGERS_SQL = `
+SELECT
+  n.nspname AS schema_name,
+  c.relname AS table_name,
+  t.tgname AS trigger_name,
+  pg_get_triggerdef(t.oid) AS definition
+FROM pg_trigger t
+JOIN pg_class c ON t.tgrelid = c.oid
+JOIN pg_namespace n ON c.relnamespace = n.oid
+WHERE NOT t.tgisinternal
+  AND n.nspname = 'public'
+  AND c.relname <> '_prisma_migrations'
+ORDER BY 1, 2, 3
+`.trim();
+
+export const CATALOG_VIEWS_SQL = `
+SELECT
+  n.nspname AS schema_name,
+  c.relname AS view_name,
+  c.relkind AS kind,
+  pg_get_viewdef(c.oid, true) AS definition
+FROM pg_class c
+JOIN pg_namespace n ON c.relnamespace = n.oid
+WHERE c.relkind IN ('v', 'm')
+  AND n.nspname = 'public'
 ORDER BY 1, 2
 `.trim();
 
@@ -500,6 +545,11 @@ export function assertPrismaSchema(text) {
 }
 
 /**
+ * Supplemental pg catalog used because Prisma `migrate diff` does not
+ * represent CHECK constraints, triggers, or views. Still not a full-schema
+ * fingerprint: RLS policies, extensions, grants, comments, and non-public
+ * objects are out of scope.
+ *
  * @param {{ query: (sql: string) => Promise<{ rows: unknown[] }> }} client
  */
 export async function captureCatalog(client) {
@@ -509,11 +559,17 @@ export async function captureCatalog(client) {
   const indexes = await client.query(CATALOG_INDEXES_SQL);
   const enums = await client.query(CATALOG_ENUMS_SQL);
   const functions = await client.query(CATALOG_FUNCTIONS_SQL);
+  const checks = await client.query(CATALOG_CHECKS_SQL);
+  const triggers = await client.query(CATALOG_TRIGGERS_SQL);
+  const views = await client.query(CATALOG_VIEWS_SQL);
   return {
     columns: columns.rows,
     indexes: indexes.rows,
     enums: enums.rows,
     functions: functions.rows,
+    checks: checks.rows,
+    triggers: triggers.rows,
+    views: views.rows,
   };
 }
 
@@ -725,6 +781,25 @@ export async function runRollback(input) {
     "applied-migrations.json"
   );
 
+  const pendingPath = path.join(dir, "pending-migrations.json");
+  if (!fsModule.existsSync(pendingPath)) {
+    throw new Error(
+      `pending-migrations.json missing under ${dir} — capture must snapshot the pending set before apply (fail closed; (none) must mean none, never unknown)`
+    );
+  }
+  let capturedPendingRaw;
+  try {
+    capturedPendingRaw = readJson(fsModule, pendingPath);
+  } catch (error) {
+    throw new Error(
+      `pending-migrations.json is malformed under ${dir} — fail closed (not treating as empty pending): ${safeErrorText(error)}`
+    );
+  }
+  const capturedPending = requireNameArray(
+    capturedPendingRaw,
+    "pending-migrations.json"
+  );
+
   // Post-apply set: rollback SQL strips `_prisma_migrations` statements, so
   // the table still holds every migration `migrate deploy` recorded.
   const liveApplied = await readAppliedMigrationNames(
@@ -801,6 +876,13 @@ export async function runRollback(input) {
   // COUNT=0 is also forbidden on an executed rollback: that was the
   // production evidence lie (#1434) where a 24-migration round trip
   // certified as MIGRATIONS=(none) COUNT=0 RESULT=PASS.
+  // SKIP is only a verified no-op when capture recorded an empty pending
+  // set. A non-empty captured pending list with nothing executed is the
+  // #1434 hole relabeled SKIP (#1436) and is FAIL. The observed
+  // `_prisma_migrations` delta must also cover every captured pending name.
+  const uncoveredPending = capturedPending.filter(
+    (name) => !migrations.includes(name)
+  );
   let result;
   let error;
   if (mismatches.length > 0) {
@@ -810,6 +892,14 @@ export async function runRollback(input) {
     result = "FAIL";
     error =
       "executed rollback SQL but the _prisma_migrations delta is empty — COUNT=0 cannot coexist with an executed rollback ((none) must mean none, never unknown)";
+  } else if (!executed && capturedPending.length > 0) {
+    result = "FAIL";
+    error =
+      `captured pending set is non-empty (${capturedPending.length}) but rollback SQL was not executed — RESULT=SKIP is not a verified undo when pending migrations were recorded`;
+  } else if (uncoveredPending.length > 0) {
+    result = "FAIL";
+    error =
+      `observed _prisma_migrations delta does not cover the captured pending set (missing ${uncoveredPending.join(",")})`;
   } else if (!executed) {
     result = "SKIP";
   } else {
