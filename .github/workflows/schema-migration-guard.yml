@@ -262,7 +262,9 @@ jobs:
           node scripts/migration-immutability-guard.mjs --base "$BASE_SHA"
 
   # ---------------------------------------------------------------------------
-  # Detect whether this PR touches prisma/**. Cheap job; gates the rehearsal.
+  # Detect whether this PR touches schema-relevant paths. Cheap job; gates the
+  # rehearsal. Includes prisma/** plus the rehearsal's own machinery so a change
+  # to the gate or its executed helper cannot skip the gate (#1428).
   # ---------------------------------------------------------------------------
   detect-prisma-paths:
     name: Detect prisma/** changes
@@ -275,17 +277,24 @@ jobs:
           fetch-depth: 0
 
       - id: detect
-        name: Detect prisma/** path changes
+        name: Detect schema-relevant path changes
         run: |
           set -euo pipefail
           BASE="origin/${{ github.base_ref }}"
           MB=$(git merge-base "$BASE" HEAD)
-          if git diff --name-only "$MB" HEAD | grep -qE '^prisma/'; then
+          CHANGED=$(git diff --name-only "$MB" HEAD)
+          # Single anchored alternation: prisma/** or gate-critical rehearsal
+          # files. Do not broaden to a bare scripts/ prefix.
+          PATTERN='^(prisma/|\.github/workflows/schema-migration-guard\.yml$|scripts/neon-rehearsal-rollback\.mjs$)'
+          if echo "$CHANGED" | grep -qE "$PATTERN"; then
             echo "schema=true" >> "$GITHUB_OUTPUT"
-            echo "prisma/** paths changed — Neon schema rehearsal required."
+            echo "Schema-relevant paths changed — Neon schema rehearsal required."
+            echo "Matched trigger path(s):"
+            # Display-only; the decision above used the single grep -qE.
+            echo "$CHANGED" | grep -E "$PATTERN" || true
           else
             echo "schema=false" >> "$GITHUB_OUTPUT"
-            echo "No prisma/** changes — Neon schema rehearsal skipped."
+            echo "No schema-relevant path changes — Neon schema rehearsal skipped."
           fi
 
   # ---------------------------------------------------------------------------

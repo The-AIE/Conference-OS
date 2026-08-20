@@ -18,6 +18,13 @@
  * exercised by that job (issue #1407). The #648 cost control for
  * docs/** is unchanged.
  *
+ * General rule (#1428): a file that decides whether a gate runs, or that a
+ * gated job executes, must itself trigger that gate. Exact-file alternatives
+ * therefore also cover helpers the e2e job runs (for example
+ * `scripts/playwright-ci-install.sh`). Do not broaden to a bare `scripts/`
+ * prefix — that would re-trigger the #648 cost control this narrow list
+ * exists to preserve.
+ *
  * Lighthouse is deliberately narrower than e2e: asset-only, script-only,
  * test-only, and workflow diffs skip the audit (issue #665).
  *
@@ -36,7 +43,7 @@ import { fileURLToPath } from "node:url";
 // Same ERE shape the workflow used to grep -qE. Anchored at start of path;
 // `$` inside an alternative is an exact-file match, otherwise a prefix.
 export const E2E_PATH_PATTERN =
-  /^(src\/|prisma\/|tests\/e2e\/|public\/|scripts\/build\.mjs$|scripts\/schema-diff-guard\.mjs$|scripts\/database-env-guard\.mjs$|scripts\/detect-e2e-paths\.mjs$|vercel\.json$|playwright\.config\.|lighthouserc\.json$|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|components\.json$|\.github\/workflows\/ci\.yml$)/;
+  /^(src\/|prisma\/|tests\/e2e\/|public\/|scripts\/build\.mjs$|scripts\/schema-diff-guard\.mjs$|scripts\/database-env-guard\.mjs$|scripts\/detect-e2e-paths\.mjs$|scripts\/playwright-ci-install\.sh$|vercel\.json$|playwright\.config\.|lighthouserc\.json$|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|components\.json$|\.github\/workflows\/ci\.yml$)/;
 
 export const LIGHTHOUSE_PATH_PATTERN =
   /^(src\/|prisma\/|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|lighthouserc\.json$|public\/hero-)/;
