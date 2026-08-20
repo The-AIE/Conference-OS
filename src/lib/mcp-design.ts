@@ -17,7 +17,10 @@
  * the underlying generator is a pure projection of
  * `resolveEventIdentity()`. Event scoping is enforced by the MCP router
  * (`authorizeToolCall`) before the handler runs; event-scoped keys
- * inherit their event when `eventId` is omitted.
+ * inherit their event when `eventId` is omitted. The handler adds one
+ * more fail-closed rule the router cannot express: scope
+ * `"organization"` is refused for event-scoped keys (`ctx.eventId`
+ * set) — an event-scoped principal reads only its own event's contract.
  */
 
 import { prisma } from "./db";
@@ -73,15 +76,27 @@ function requestedScope(params: Record<string, unknown>): DesignContractScope {
 
 /**
  * Build the contract for the requested scope. Values come from the
- * resolver at call time — nothing is stored, so the contract can never
- * drift from what the product renders.
+ * resolver at call time — nothing is stored. The rendered document
+ * carries a fidelity note: the cascade expresses branding intent, and
+ * not every product renderer consumes the resolver yet (see
+ * design-contract.ts).
  */
 async function getDesignContract(
   params: Record<string, unknown>,
-  _ctx: McpAuthContext,
+  ctx: McpAuthContext,
   eventId: string | null
 ): Promise<unknown> {
   const scope = requestedScope(params);
+
+  // Fail closed before any read: an event-scoped key may only act on its
+  // own event, so the org-wide document is reserved for system-wide keys
+  // (ctx.eventId === null). Org-sourced values still surface — with
+  // provenance — inside the event contract such a key can already read.
+  if (scope === "organization" && ctx.eventId) {
+    throw new Error(
+      'scope "organization" requires a system-wide key; an event-scoped key reads its own event contract (scope "event")'
+    );
+  }
 
   // The Organization row is the install's site singleton (same convention
   // as CRM enrichment / karma): one org, many events.
@@ -176,7 +191,7 @@ export const MCP_DESIGN_TOOLS: readonly McpDesignToolFragment[] = [
         scope: {
           type: "string",
           description:
-            'Contract scope: "event" (default — the event\'s resolved identity) or "organization" (the org defaults only).',
+            'Contract scope: "event" (default — the event\'s resolved identity) or "organization" (the org defaults only; requires a system-wide key — event-scoped keys are refused).',
         },
       },
     },

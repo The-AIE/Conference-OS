@@ -15,7 +15,12 @@
  * Contract boundary (per the #1152 research packet):
  *   - Deterministic read-only PROJECTION of `resolveEventIdentity()` —
  *     never a second stored copy of branding truth. Values are computed at
- *     generation time from the same resolver every renderer uses.
+ *     generation time from the stored branding via the resolver's
+ *     documented cascade. The resolver is not yet consumed by every
+ *     product renderer (public event pages read event-level columns only,
+ *     and some visual templates substitute their own display font), so
+ *     the rendered document carries an explicit fidelity note instead of
+ *     claiming pixel equivalence.
  *   - Byte-stable: the same resolved identity always produces the exact
  *     same bytes (fixed key order, no timestamps, no random content), so
  *     agents can diff contracts reliably.
@@ -112,6 +117,23 @@ export function sanitizeIdentityForContract(
   return { identity: out, degradedTokens };
 }
 
+/**
+ * Sanitize tenant-supplied display text for inline Markdown insertion.
+ * Newlines and C0/line-separator controls collapse to single spaces so a
+ * stored organization/event name can never introduce new Markdown
+ * structure (a heading, list, or fenced block) — i.e. can never inject
+ * instruction-shaped prose into the contract an agent will follow.
+ * Length-capped as further containment; markdown punctuation within one
+ * line stays inert because it never starts a line.
+ */
+function mdInlineText(value: string): string {
+  return value
+    .replace(/[\u0000-\u001f\u2028\u2029]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
 function yamlString(value: string): string {
   const escaped = value
     .replace(/\\/g, '\\\\')
@@ -135,9 +157,11 @@ export function buildDesignContract(
   const { identity, degradedTokens } = sanitizeIdentityForContract(resolved);
 
   const subjectLabel =
-    subject.scope === 'event'
-      ? (subject.eventName?.trim() || subject.eventSlug?.trim() || 'event')
-      : (subject.organizationName?.trim() || 'organization');
+    mdInlineText(
+      subject.scope === 'event'
+        ? (subject.eventName?.trim() || subject.eventSlug?.trim() || '')
+        : (subject.organizationName?.trim() || '')
+    ) || (subject.scope === 'event' ? 'event' : 'organization');
 
   const font = THEME_FONTS[identity.font];
   const button = BUTTON_STYLES[identity.buttonStyle];
@@ -196,10 +220,19 @@ export function buildDesignContract(
 
 This document is a **read-only projection** of the ${
     subject.scope === 'event' ? "event's" : "organization's"
-  } resolved visual identity, generated from the same resolver every
-ConferenceOS surface renders from. Do not treat it as an editable source:
-values change only through the organizer branding settings, and a fresh
-contract must be fetched after any branding edit.
+  } resolved visual identity, computed live from the stored branding via
+the documented cascade (event → organization → product fallback). Do not
+treat it as an editable source: values change only through the organizer
+branding settings, and a fresh contract must be fetched after any
+branding edit.
+
+> **Fidelity note:** this contract expresses the tenant's declared
+> branding under the cascade above — it is not a pixel-accurate record
+> of any one page. Today's public event pages read event-level branding
+> only (organization defaults are not yet applied there), and some
+> visual templates substitute their own display font when the organizer
+> has not set one, so a token whose source is \`organization\` or
+> \`fallback\` may differ from what a given page currently renders.
 
 ## Tokens
 

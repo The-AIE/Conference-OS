@@ -110,6 +110,15 @@ describe("get_design_contract (#1152)", () => {
     expect(result.markdown).toContain("# Design contract — AI Space Jam 2027");
   });
 
+  it('refuses scope "organization" for an event-scoped key before any read (fail closed)', async () => {
+    const eventScopedCtx = { eventId: "evt1" } as unknown as McpAuthContext;
+    await expect(
+      tool.handler({ scope: "organization" }, eventScopedCtx, "evt1")
+    ).rejects.toThrow(/system-wide key/);
+    expect(mocks.organizationFindFirst).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  });
+
   it("serves the organization-scope contract without touching the event table", async () => {
     const result = (await tool.handler(
       { scope: "organization" },

@@ -104,9 +104,14 @@ ConferenceOS product brand. Call the read-only **`get_design_contract`**
 MCP tool: it returns the event's (or organization's) resolved identity as
 a DESIGN.md-format document plus structured tokens, with per-token
 provenance (`event`-set vs `organization`-inherited vs product
-`fallback`). Values are computed live from the same resolver every
-ConferenceOS page renders from, so the contract can never drift from the
-product. Tokens whose source is `fallback` mean "no brand preference
+`fallback`). Values are computed live from stored branding at call time
+via the identity cascade (event → organization → product fallback); the
+document's fidelity note explains where today's pages can differ (public
+event pages read event-level branding only, and some visual templates
+substitute a display font), so treat the contract as the tenant's
+declared brand rather than a screenshot of any one page. The
+`organization` scope requires a system-wide key — an event-scoped key
+reads its own event's contract. Tokens whose source is `fallback` mean "no brand preference
 expressed" — only then does the product default apply. A non-empty
 `degradedTokens` list means a stored branding value was invalid and the
 product default was substituted — fix the value in organizer settings.
