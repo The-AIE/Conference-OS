@@ -329,9 +329,10 @@ test("mutation (b) invalid-ERE fixture is rejected by grep -E and emits schema=f
   const assigned = run.match(/PATTERN='([^']+)'/);
   assert.ok(assigned, "fixture must assign PATTERN");
   const grep = grepE(assigned[1], "prisma/schema.prisma");
-  assert.equal(
+  // BSD grep exits 2 (invalid ERE); GNU grep exits 1 (no match). Both are non-zero.
+  assert.notEqual(
     grep.status,
-    2,
+    0,
     `expected grep -E to reject the lookahead ERE, got status=${grep.status} stderr=${grep.stderr}`
   );
 
