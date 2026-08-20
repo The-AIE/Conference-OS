@@ -60,6 +60,14 @@ export type ReanchorTaskChange = {
   title: string;
   currentDueDay: string | null;
   newDueDay: string;
+  /**
+   * Start-day movement, surfaced so the confirmation UI can show BOTH
+   * writes: apply updates `startAt` as well as `dueAt`, and a task whose
+   * due day is already aligned can still be here purely for a stale
+   * start day — hiding that from the organizer would conceal a write.
+   */
+  currentStartDay: string | null;
+  newStartDay: string;
   /** Full timestamps to write (UTC midnight, matching Playbook creation). */
   newDueAt: Date;
   newStartAt: Date;
@@ -90,6 +98,47 @@ function dayOf(value: Date | null): string | null {
   if (!value) return null;
   if (Number.isNaN(value.getTime())) return null;
   return toUtcDateOnly(value);
+}
+
+/**
+ * Deterministic fingerprint of a proposal's WRITE SET (which rows get
+ * which new timestamps), independent of iteration order. The preview
+ * hands this to the client; apply recomputes the proposal inside its
+ * transaction and refuses to write when the fingerprint no longer
+ * matches — the organizer then re-reviews instead of confirming rows
+ * they never saw (the stale-schedule class from #1193/#1217).
+ *
+ * Pure double-FNV-1a over a canonical sorted string: collision
+ * resistance here guards against accidental drift between preview and
+ * apply, not an adversary — the apply path re-derives everything
+ * server-side regardless, so a forged fingerprint can only cause a
+ * refusal, never an unreviewed write.
+ */
+export function reanchorProposalFingerprint(
+  proposal: ReanchorProposal
+): string {
+  const parts = [
+    ...proposal.taskChanges
+      .map(
+        (c) =>
+          `t:${c.id}:${c.newStartAt.toISOString()}:${c.newDueAt.toISOString()}`
+      )
+      .sort(),
+    ...proposal.milestoneChanges
+      .map((c) => `m:${c.id}:${c.newDueAt.toISOString()}`)
+      .sort(),
+  ];
+  const canonical = parts.join('|');
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01234567;
+  for (let i = 0; i < canonical.length; i++) {
+    const ch = canonical.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ch, 0x0100019d) >>> 0;
+  }
+  return `v1-${h1.toString(16).padStart(8, '0')}${h2
+    .toString(16)
+    .padStart(8, '0')}`;
 }
 
 /**
@@ -164,6 +213,8 @@ export function buildReanchorProposal(
       title: task.title,
       currentDueDay: dayOf(task.dueAt),
       newDueDay: expected.dueDay,
+      currentStartDay: dayOf(task.startAt),
+      newStartDay: expected.startDay,
       newDueAt: expected.dueAt,
       newStartAt: expected.startAt,
     });

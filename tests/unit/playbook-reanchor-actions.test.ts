@@ -6,7 +6,9 @@
 
 /**
  * #973 re-anchoring server actions: authz fails closed, apply recomputes
- * the proposal server-side (never trusting the client), DONE work is never
+ * the proposal INSIDE its serializable transaction (never trusting the
+ * client or a pre-transaction read), refuses a write set that no longer
+ * fingerprint-matches what the organizer reviewed, DONE work is never
  * moved, and a drift-free project applies as a no-op.
  */
 
@@ -24,9 +26,16 @@ const mocks = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
 }));
 
+// Apply recomputes the proposal INSIDE the transaction, so the tx client
+// carries the same read mocks as the root client.
 const mockTx = {
-  projectTask: { update: mocks.taskUpdate },
-  projectMilestone: { update: mocks.milestoneUpdate },
+  event: { findUnique: mocks.eventFindUnique },
+  project: { findFirst: mocks.projectFindFirst },
+  projectTask: { findMany: mocks.taskFindMany, update: mocks.taskUpdate },
+  projectMilestone: {
+    findMany: mocks.milestoneFindMany,
+    update: mocks.milestoneUpdate,
+  },
 };
 
 vi.mock('@/lib/db', () => ({
@@ -112,10 +121,23 @@ beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
 });
 
+async function reviewedFingerprint(): Promise<string> {
+  const preview = await previewPlaybookReanchorAction('ata-2027', 'evt1', 'proj1');
+  if (!preview.success || !preview.data) {
+    throw new Error('preview failed in test setup');
+  }
+  return preview.data.fingerprint;
+}
+
 describe('applyPlaybookReanchorAction', () => {
   it('fails closed without tasks:manage and writes nothing', async () => {
     mocks.requireEventMemberAction.mockResolvedValue(null);
-    const result = await applyPlaybookReanchorAction('ata-2027', 'evt1', 'proj1');
+    const result = await applyPlaybookReanchorAction(
+      'ata-2027',
+      'evt1',
+      'proj1',
+      'v1-anything'
+    );
     expect(result.success).toBe(false);
     expect(mocks.taskUpdate).not.toHaveBeenCalled();
     expect(mocks.milestoneUpdate).not.toHaveBeenCalled();
@@ -129,15 +151,42 @@ describe('applyPlaybookReanchorAction', () => {
       templateId: null,
       template: null,
     });
-    const result = await applyPlaybookReanchorAction('ata-2027', 'evt1', 'proj1');
+    const result = await applyPlaybookReanchorAction(
+      'ata-2027',
+      'evt1',
+      'proj1',
+      'v1-anything'
+    );
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/not generated from a Playbook/);
     expect(mocks.taskUpdate).not.toHaveBeenCalled();
   });
 
+  it('refuses a fingerprint that no longer matches the recomputed write set, writing nothing', async () => {
+    seedHappyPath();
+    const result = await applyPlaybookReanchorAction(
+      'ata-2027',
+      'evt1',
+      'proj1',
+      'v1-0000000000000000'
+    );
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/schedule changed since you reviewed/);
+    expect(mocks.taskUpdate).not.toHaveBeenCalled();
+    expect(mocks.milestoneUpdate).not.toHaveBeenCalled();
+    expect(mocks.recordActivity).not.toHaveBeenCalled();
+  });
+
   it('shifts only the drifted incomplete items, recomputed server-side', async () => {
     seedHappyPath();
-    const result = await applyPlaybookReanchorAction('ata-2027', 'evt1', 'proj1');
+    const fingerprint = await reviewedFingerprint();
+    mocks.requireEventMemberAction.mockClear();
+    const result = await applyPlaybookReanchorAction(
+      'ata-2027',
+      'evt1',
+      'proj1',
+      fingerprint
+    );
     expect(result).toEqual({
       success: true,
       data: { shiftedTasks: 1, shiftedMilestones: 1 },
@@ -186,7 +235,13 @@ describe('applyPlaybookReanchorAction', () => {
         dueAt: new Date('2026-12-16T00:00:00.000Z'),
       },
     ]);
-    const result = await applyPlaybookReanchorAction('ata-2027', 'evt1', 'proj1');
+    const fingerprint = await reviewedFingerprint();
+    const result = await applyPlaybookReanchorAction(
+      'ata-2027',
+      'evt1',
+      'proj1',
+      fingerprint
+    );
     expect(result).toEqual({
       success: true,
       data: { shiftedTasks: 0, shiftedMilestones: 0 },

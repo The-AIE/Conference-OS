@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildReanchorProposal,
+  reanchorProposalFingerprint,
   type ReanchorMilestoneInput,
   type ReanchorTaskInput,
 } from '../../src/lib/project-reanchor-core';
@@ -69,6 +70,10 @@ describe('buildReanchorProposal', () => {
       title: 'Close CFP',
       currentDueDay: '2026-12-02',
       newDueDay: '2026-12-16',
+      // Start movement is part of the change row so the confirmation UI
+      // can display BOTH writes (apply updates startAt and dueAt).
+      currentStartDay: '2026-12-02',
+      newStartDay: '2026-12-16',
     });
     expect(proposal!.taskChanges[0].newDueAt.toISOString()).toBe(
       '2026-12-16T00:00:00.000Z'
@@ -274,5 +279,57 @@ describe('buildReanchorProposal', () => {
       title: 'Recap email',
       newDueDay: '2027-04-18',
     });
+  });
+});
+
+describe('reanchorProposalFingerprint', () => {
+  const drifted = () =>
+    buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      [
+        task({ id: 't1', dueAt: utc('2026-12-02'), startAt: utc('2026-12-02') }),
+        task({
+          id: 't2',
+          title: 'Final AV order',
+          dueAt: utc('2027-03-02'),
+          startAt: utc('2027-03-02'),
+        }),
+      ],
+      [milestone({ id: 'm1', dueAt: utc('2026-12-02') })]
+    )!;
+
+  it('is stable across recomputation of the same write set', () => {
+    expect(reanchorProposalFingerprint(drifted())).toBe(
+      reanchorProposalFingerprint(drifted())
+    );
+  });
+
+  it('is independent of change-row ordering', () => {
+    const a = drifted();
+    const b = drifted();
+    b.taskChanges.reverse();
+    expect(reanchorProposalFingerprint(b)).toBe(reanchorProposalFingerprint(a));
+  });
+
+  it('changes when the write set changes (a row drops out)', () => {
+    const a = drifted();
+    const b = drifted();
+    b.taskChanges.pop();
+    expect(reanchorProposalFingerprint(b)).not.toBe(
+      reanchorProposalFingerprint(a)
+    );
+  });
+
+  it('changes when a target timestamp changes', () => {
+    const a = drifted();
+    const b = drifted();
+    b.taskChanges[0] = {
+      ...b.taskChanges[0],
+      newDueAt: new Date('2026-12-17T00:00:00.000Z'),
+    };
+    expect(reanchorProposalFingerprint(b)).not.toBe(
+      reanchorProposalFingerprint(a)
+    );
   });
 });

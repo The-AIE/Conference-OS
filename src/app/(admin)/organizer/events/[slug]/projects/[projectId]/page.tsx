@@ -9,7 +9,10 @@ import { notFound } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { listEventMembers, requireEventScopedPageAccess } from '@/lib/event-member';
-import { buildReanchorProposal } from '@/lib/project-reanchor-core';
+import {
+  buildReanchorProposal,
+  reanchorProposalFingerprint,
+} from '@/lib/project-reanchor-core';
 import { parseProjectTemplateItems } from '@/lib/project-template-core';
 import ProjectBoardManager from './project-board-manager';
 import ReanchorBanner from './reanchor-banner';
@@ -86,9 +89,13 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
 
   // #973 re-anchoring: for a Playbook-generated project, detect incomplete
   // items whose dates no longer match the template offsets under the event's
-  // current start date (i.e. the event date changed after generation). The
-  // banner offers an explicit shift-or-keep choice; nothing moves silently.
+  // current start date (usually because the event date changed after
+  // generation — there is no stored anchor, so drift is measured against
+  // the template schedule). The banner offers an explicit shift-or-keep
+  // choice; nothing moves silently. The proposal fingerprint keys the
+  // banner's keep-choice so a changed write set resurfaces it.
   let driftedCount = 0;
+  let driftFingerprint = '';
   if (!access.readOnly && project.templateId && project.template) {
     const parsedItems = parseProjectTemplateItems(project.template.itemsJson);
     if (parsedItems.ok) {
@@ -112,6 +119,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
       if (proposal?.drifted) {
         driftedCount =
           proposal.taskChanges.length + proposal.milestoneChanges.length;
+        driftFingerprint = reanchorProposalFingerprint(proposal);
       }
     }
   }
@@ -125,6 +133,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
           projectId={project.id}
           eventStartDay={event.startDate.toISOString().slice(0, 10)}
           driftedCount={driftedCount}
+          proposalFingerprint={driftFingerprint}
         />
       )}
       <ProjectBoardManager
