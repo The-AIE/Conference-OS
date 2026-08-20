@@ -226,77 +226,52 @@ jobs:
       - name: Install Playwright browsers
         # Runners are ephemeral, so a cap-kill mid-apt cannot corrupt any later
         # step or run — the cap is an honest bounded failure, not a corruption
-        # risk; arithmetic: worst case ~ (300+15)*2 browser + 300+15 + 240 +
-        # check + 300+15 deps ≈ 25 min is deliberately allowed to exceed the
-        # cap only when EVERYTHING is failing.
+        # risk. scripts/playwright-ci-install.sh owns the install: GNU
+        # `timeout --kill-after` (do not drop — plain `timeout` waits forever
+        # on a blocked child), the #1415 dpkg-lock pre-wait, and the #1423
+        # capture + timeout-vs-exit classification.
+        # arithmetic: worst case ~ 180 lock-wait + (300+15)*2 browser + 5 +
+        # 300+15 first deps + 240 recover + check + 300+15 retry deps
+        # ≈ 28 min of child budgets. timeout-minutes: 20 is the hard cap;
+        # the 28 min figure is deliberately allowed to exceed it only when
+        # EVERYTHING is failing. Dumping captured output + apt logs on
+        # failure adds seconds, not minutes.
         timeout-minutes: 20
+        env:
+          # Test-only opt-in. Pinned to 0 here so a prior step (npm ci / seed /
+          # build / boot, which run PR-authored code) cannot enable
+          # PLAYWRIGHT_INSTALL_* overrides via GITHUB_ENV (#1423).
+          PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES: "0"
+          # Empty BASH_ENV beats GITHUB_ENV. `bash script.sh` sources BASH_ENV
+          # before the script, which can define npx()/timeout() or prepend
+          # PATH. The helper also pins playwright by absolute path (#1433).
+          BASH_ENV: ""
         run: |
-          set -uo pipefail
-          # --kill-after escalates to SIGKILL: plain `timeout` sends SIGTERM
-          # and then waits indefinitely if the installer or a child blocks it —
-          # which is exactly the wedged-process case this bound exists for.
-
-          # #1415: runner boot-time apt (apt-daily / unattended-upgrades) can
-          # hold the dpkg frontend lock when this step starts. Observed twice
-          # on PR #1405: install-deps hung ~300s, then recovery hit
-          # "dpkg frontend lock was locked by another process" (different pid
-          # each time; shard-correlated). Make every apt invocation, including
-          # those inside `npx playwright install-deps`, wait up to 180s for
-          # the lock; also pre-wait so the first deps attempt is not the one
-          # that collides. Proceed after the loop either way — Lock::Timeout
-          # covers stragglers.
-          echo 'DPkg::Lock::Timeout "180";' | sudo tee /etc/apt/apt.conf.d/99-dpkg-lock-timeout
-          waited=0
-          while sudo fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; do
-            if [ "$waited" -ge 180 ]; then
-              break
-            fi
-            echo "Waiting for dpkg lock to clear (${waited}s/180s)"
-            sleep 5
-            waited=$((waited + 5))
-          done
-
-          install_browsers() {
-            for attempt in 1 2; do
-              if timeout --kill-after=15s 300s npx playwright install chromium; then
-                return 0
-              fi
-              echo "::warning::Playwright browser download attempt ${attempt} failed or timed out after 300s"
-              sleep 5
-            done
-            return 1
-          }
-
-          recover_apt() {
-            # Finish any transaction SIGKILL interrupted, then fix broken
-            # packages, before the retry. A blind apt retry on a dirty dpkg
-            # state is the failure mode that burned the first cold-cache run.
-            timeout 120s sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
-            timeout 120s sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y || true
-            sudo apt-get check; echo "apt-get check exited $?"
-          }
-
-          install_deps() {
-            if timeout --kill-after=15s 300s npx playwright install-deps chromium; then
-              return 0
-            fi
-            echo "::warning::Playwright OS deps attempt 1 failed or timed out after 300s"
-            recover_apt
-            if timeout --kill-after=15s 300s npx playwright install-deps chromium; then
-              return 0
-            fi
-            echo "::warning::Playwright OS deps attempt 2 failed or timed out after 300s"
-            return 1
-          }
-
-          if ! install_browsers; then
-            echo "::error::Playwright browser download failed; this is an install failure, not an E2E test failure"
+          set -euo pipefail
+          # #1435: this guard MUST stay inline in ci.yml. A run: block is
+          # delivered in the step plan; a file in the checkout is not.
+          # Earlier steps (npm ci / seed / build / boot) run PR-authored
+          # code and can truncate scripts/playwright-ci-install.sh. bash
+          # on an empty file exits 0, which would turn the required
+          # install into a silent no-op. A workspace helper cannot
+          # police itself.
+          if [ ! -s scripts/playwright-ci-install.sh ]; then
+            echo "::error::Playwright CI install helper is missing or empty: scripts/playwright-ci-install.sh"
             exit 1
           fi
-          if ! install_deps; then
-            echo "::error::Playwright OS dependencies failed; this is an install failure, not an E2E test failure"
+          if ! helper_status="$(git --no-pager status --porcelain -- scripts/playwright-ci-install.sh)"; then
+            echo "::error::Cannot git-status Playwright CI install helper; checkout must be a git repository"
             exit 1
           fi
+          if [ -n "$helper_status" ]; then
+            echo "::error::Playwright CI install helper is not clean in git (${helper_status})"
+            exit 1
+          fi
+          if ! git --no-pager diff --exit-code -- scripts/playwright-ci-install.sh; then
+            echo "::error::Playwright CI install helper differs from the git index"
+            exit 1
+          fi
+          bash scripts/playwright-ci-install.sh
       - name: E2E + accessibility (axe)
         run: npx playwright test --shard=${{ matrix.shard }}/2
       - name: Upload responsive screenshots and Playwright report
