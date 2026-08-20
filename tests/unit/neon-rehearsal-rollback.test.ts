@@ -3,17 +3,27 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 import {
+  appliedNamesFromRows,
   assertPrismaSchema,
   diffCatalogs,
   diffSchemaSql,
   formatEvidence,
   isEmptyRollbackScript,
+  listFilesystemMigrationNames,
+  newlyAppliedMigrationNames,
   normalizeSchemaSql,
   parseArgs,
   parsePendingMigrations,
@@ -84,6 +94,117 @@ model rehearsal_proof {
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "cos-1417-"));
 }
+
+/**
+ * Realistic `_prisma_migrations` row as `pg` returns it (Date objects, uuid
+ * id, sha256 checksum). The derivation must read `migration_name` out of
+ * these rows — not a pre-digested string list.
+ */
+function prismaMigrationRow(
+  name: string,
+  index: number,
+): Record<string, unknown> {
+  const started = new Date(Date.UTC(2026, 6, 17, 2, 31, 5 + index));
+  return {
+    id: `c0ffee00-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    checksum:
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    finished_at: new Date(started.getTime() + 50),
+    migration_name: name,
+    logs: null,
+    rolled_back_at: null,
+    started_at: started,
+    applied_steps_count: 1,
+  };
+}
+
+const EMPTY_CATALOG = {
+  columns: [] as unknown[],
+  indexes: [] as unknown[],
+  enums: [] as unknown[],
+  functions: [] as unknown[],
+};
+
+/**
+ * SQL-aware `_prisma_migrations` / catalog dispatcher. Matches on the
+ * statement text so a mock cannot trivially return the expected COUNT.
+ */
+function rehearsalQuery(opts: {
+  exists?: boolean;
+  appliedRows?: Record<string, unknown>[];
+  catalog?: typeof EMPTY_CATALOG;
+  throwOn?: "exists" | "applied";
+}) {
+  const exists = opts.exists ?? true;
+  const appliedRows = opts.appliedRows ?? [];
+  const catalog = opts.catalog ?? EMPTY_CATALOG;
+  return async (sql: string) => {
+    const text = String(sql);
+    if (
+      /information_schema\.tables/i.test(text) &&
+      /_prisma_migrations/i.test(text)
+    ) {
+      if (opts.throwOn === "exists") throw new Error("connection reset");
+      return { rows: exists ? [{ "?column?": 1 }] : [] };
+    }
+    if (
+      /FROM\s+"_prisma_migrations"/i.test(text) &&
+      /migration_name/i.test(text)
+    ) {
+      if (opts.throwOn === "applied") {
+        throw new Error("could not serialize access");
+      }
+      if (!exists) {
+        throw new Error('relation "_prisma_migrations" does not exist');
+      }
+      return { rows: appliedRows };
+    }
+    if (/pg_attribute/i.test(text) && /ordinal_position/i.test(text)) {
+      return { rows: catalog.columns };
+    }
+    if (/pg_indexes/i.test(text)) return { rows: catalog.indexes };
+    if (/pg_enum/i.test(text)) return { rows: catalog.enums };
+    if (/pg_proc/i.test(text) && /pg_get_functiondef/i.test(text)) {
+      return { rows: catalog.functions };
+    }
+    throw new Error(`unexpected sql: ${text.slice(0, 160)}`);
+  };
+}
+
+function realMigrationDirectoryNames(): string[] {
+  return readdirSync(resolve(process.cwd(), "prisma/migrations"), {
+    withFileTypes: true,
+  })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+}
+
+function writeMigrationFixture(root: string, names: string[]): string {
+  for (const name of names) {
+    mkdirSync(join(root, name), { recursive: true });
+    writeFileSync(
+      join(root, name, "migration.sql"),
+      `-- fixture ${name}\nSELECT 1;\n`,
+    );
+  }
+  return root;
+}
+
+/** Representative reverse-diff of the kind CI actually executed (run 32341321984). */
+const EXECUTED_ROLLBACK_SQL = `
+ALTER TABLE "Event" DROP CONSTRAINT "Event_organizationId_fkey";
+ALTER TABLE "Session" DROP CONSTRAINT "Session_eventId_fkey";
+DROP INDEX "Event_slug_idx";
+DROP INDEX "Session_eventId_idx";
+ALTER TABLE "Event" DROP COLUMN "seedBatch";
+ALTER TABLE "Session" DROP COLUMN "highlightVideoUrl";
+DROP TABLE "CrmContactCollision";
+DROP TABLE "OrgPartnerContact";
+DROP TABLE "IdempotencyKey";
+DROP TYPE "RegistrationStatus_new";
+DROP TYPE "BugReportSeverity";
+`.trimStart();
 
 describe("neon-rehearsal-rollback (#1417)", () => {
   describe("parseArgs", () => {
@@ -251,6 +372,9 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
 
     it("capture writes the pre-apply schema, catalog, and pending list", async () => {
       const dir = tempDir();
+      const migrationsDir = writeMigrationFixture(join(dir, "migrations"), [
+        "20260819120000_add_foo",
+      ]);
       const calls: string[][] = [];
       const runPrisma = (args: string[]) => {
         calls.push(args);
@@ -260,14 +384,6 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         if (args[0] === "migrate" && args[1] === "diff") {
           return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
         }
-        if (args[0] === "migrate" && args[1] === "status") {
-          return {
-            stdout:
-              "Following migration have not yet been applied:\n\n20260819120000_add_foo\n",
-            stderr: "",
-            status: 0,
-          };
-        }
         throw new Error(`unexpected prisma ${args.join(" ")}`);
       };
       const catalog = {
@@ -276,15 +392,14 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         enums: [],
         functions: [],
       };
-      // First query: `_prisma_migrations` existence. Next four: catalog.
-      let q = 0;
-      const querySeq = async () => {
-        q += 1;
-        if (q === 1) return { rows: [{ exists: 1 }] };
-        if (q === 2) return { rows: catalog.columns };
-        return { rows: [] };
-      };
-      await runCapture({ dir, runPrisma, query: querySeq, env, log: () => {} });
+      await runCapture({
+        dir,
+        runPrisma,
+        query: rehearsalQuery({ exists: true, appliedRows: [], catalog }),
+        env,
+        log: () => {},
+        migrationsDir,
+      });
       expect(readFileSync(join(dir, "pre-apply.prisma"), "utf8")).toBe(
         PRE_APPLY_PRISMA,
       );
@@ -294,11 +409,16 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       expect(JSON.parse(readFileSync(join(dir, "pending-migrations.json"), "utf8"))).toEqual(
         ["20260819120000_add_foo"],
       );
+      expect(
+        JSON.parse(readFileSync(join(dir, "applied-migrations.json"), "utf8")),
+      ).toEqual([]);
       expect(calls[0]).toEqual(["db", "pull", "--print"]);
-      expect(q).toBe(5);
+      expect(calls.some((args) => args[0] === "migrate" && args[1] === "status")).toBe(
+        false,
+      );
     });
 
-    it("records no pending migrations when _prisma_migrations is absent", async () => {
+    it("fails closed when _prisma_migrations is absent (does not record an empty pending list)", async () => {
       const dir = tempDir();
       const runPrisma = (args: string[]) => {
         if (args[0] === "db" && args[1] === "pull") {
@@ -307,21 +427,18 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         if (args[0] === "migrate" && args[1] === "diff") {
           return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
         }
-        if (args[0] === "migrate" && args[1] === "status") {
-          return {
-            stdout:
-              "Following migration have not yet been applied:\n\n20260819120000_add_foo\n",
-            stderr: "",
-            status: 0,
-          };
-        }
         throw new Error(`unexpected prisma ${args.join(" ")}`);
       };
-      const query = async () => ({ rows: [] });
-      await runCapture({ dir, runPrisma, query, env, log: () => {} });
-      expect(
-        JSON.parse(readFileSync(join(dir, "pending-migrations.json"), "utf8")),
-      ).toEqual([]);
+      await expect(
+        runCapture({
+          dir,
+          runPrisma,
+          query: rehearsalQuery({ exists: false }),
+          env,
+          log: () => {},
+        }),
+      ).rejects.toThrow(/_prisma_migrations table is missing/);
+      expect(existsSync(join(dir, "pending-migrations.json"))).toBe(false);
     });
 
     it("fails closed when the _prisma_migrations existence probe throws", async () => {
@@ -332,14 +449,6 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         }
         if (args[0] === "migrate" && args[1] === "diff") {
           return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
-        }
-        if (args[0] === "migrate" && args[1] === "status") {
-          return {
-            stdout:
-              "Following migration have not yet been applied:\n\n20260819120000_add_foo\n",
-            stderr: "",
-            status: 0,
-          };
         }
         throw new Error(`unexpected prisma ${args.join(" ")}`);
       };
@@ -352,14 +461,34 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       expect(existsSync(join(dir, "pending-migrations.json"))).toBe(false);
     });
 
+    it("fails closed when the _prisma_migrations applied-set query throws", async () => {
+      const dir = tempDir();
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "db" && args[1] === "pull") {
+          return { stdout: PRE_APPLY_PRISMA, stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args[1] === "diff") {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+      await expect(
+        runCapture({
+          dir,
+          runPrisma,
+          query: rehearsalQuery({ exists: true, throwOn: "applied" }),
+          env,
+          log: () => {},
+        }),
+      ).rejects.toThrow(/_prisma_migrations applied-set query failed/);
+      expect(existsSync(join(dir, "pending-migrations.json"))).toBe(false);
+    });
+
     it("rollback PASSES when the post-rollback dump matches pre-apply (additive round-trip)", async () => {
       const dir = tempDir();
       writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
       writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
-      writeFileSync(
-        join(dir, "pending-migrations.json"),
-        JSON.stringify(["20260819120000_add_keep_me"]),
-      );
+      writeFileSync(join(dir, "applied-migrations.json"), JSON.stringify([]));
       writeFileSync(
         join(dir, "pre-apply-catalog.json"),
         JSON.stringify({ columns: [], indexes: [], enums: [], functions: [] }),
@@ -383,11 +512,13 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         }
         throw new Error(`unexpected prisma ${args.join(" ")}`);
       };
-      const query = async () => ({ rows: [] });
       const out = await runRollback({
         dir,
         runPrisma,
-        query,
+        query: rehearsalQuery({
+          exists: true,
+          appliedRows: [prismaMigrationRow("20260819120000_add_keep_me", 0)],
+        }),
         env,
         log: () => {},
         now: (() => {
@@ -399,6 +530,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         })(),
       });
       expect(out.result).toBe("PASS");
+      expect(out.migrations).toEqual(["20260819120000_add_keep_me"]);
       expect(executed).toHaveLength(1);
       const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
       expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
@@ -409,7 +541,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       const dir = tempDir();
       writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
       writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
-      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify([]));
+      writeFileSync(join(dir, "applied-migrations.json"), JSON.stringify([]));
 
       const runPrisma = (args: string[]) => {
         if (args[0] === "migrate" && args.includes("--to-schema")) {
@@ -420,11 +552,37 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         }
         throw new Error(`unexpected prisma ${args.join(" ")}`);
       };
-      const query = async () => ({ rows: [] });
 
       await expect(
-        runRollback({ dir, runPrisma, query, env, log: () => {} }),
+        runRollback({
+          dir,
+          runPrisma,
+          query: rehearsalQuery({ exists: true, appliedRows: [] }),
+          env,
+          log: () => {},
+        }),
       ).rejects.toThrow(/pre-apply-catalog\.json missing/);
+      expect(existsSync(join(dir, "evidence.txt"))).toBe(false);
+    });
+
+    it("fails closed when applied-migrations.json is missing", async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+
+      const runPrisma = (args: string[]) => {
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      await expect(
+        runRollback({
+          dir,
+          runPrisma,
+          query: rehearsalQuery({ exists: true, appliedRows: [] }),
+          env,
+          log: () => {},
+        }),
+      ).rejects.toThrow(/applied-migrations\.json missing/);
       expect(existsSync(join(dir, "evidence.txt"))).toBe(false);
     });
 
@@ -432,7 +590,10 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       const dir = tempDir();
       writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
       writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
-      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify([]));
+      writeFileSync(
+        join(dir, "applied-migrations.json"),
+        JSON.stringify(["20260717023105_baseline"]),
+      );
       writeFileSync(
         join(dir, "pre-apply-catalog.json"),
         JSON.stringify({ columns: [], indexes: [], enums: [], functions: [] }),
@@ -452,11 +613,13 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         }
         throw new Error(`unexpected prisma ${args.join(" ")}`);
       };
-      const query = async () => ({ rows: [] });
       const out = await runRollback({
         dir,
         runPrisma,
-        query,
+        query: rehearsalQuery({
+          exists: true,
+          appliedRows: [prismaMigrationRow("20260717023105_baseline", 0)],
+        }),
         env,
         log: () => {},
       });
@@ -473,10 +636,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       const dir = tempDir();
       writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
       writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
-      writeFileSync(
-        join(dir, "pending-migrations.json"),
-        JSON.stringify(["20260819120000_drop_doomed"]),
-      );
+      writeFileSync(join(dir, "applied-migrations.json"), JSON.stringify([]));
       writeFileSync(
         join(dir, "pre-apply-catalog.json"),
         JSON.stringify({
@@ -500,16 +660,191 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         }
         throw new Error(`unexpected prisma ${args.join(" ")}`);
       };
-      const query = async () => ({
-        rows: [{ column_name: "keep_me", ordinal_position: 2 }],
-      });
 
       await expect(
-        runRollback({ dir, runPrisma, query, env, log: () => {} }),
+        runRollback({
+          dir,
+          runPrisma,
+          query: rehearsalQuery({
+            exists: true,
+            appliedRows: [prismaMigrationRow("20260819120000_drop_doomed", 0)],
+            catalog: {
+              columns: [{ column_name: "keep_me", ordinal_position: 2 }],
+              indexes: [],
+              enums: [],
+              functions: [],
+            },
+          }),
+          env,
+          log: () => {},
+        }),
       ).rejects.toThrow(/does not match pre-apply/);
       const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
       expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=FAIL$/m);
       expect(evidence).toMatch(/doomed/);
+    });
+
+    it("reports COUNT=N (N>0) for an executed rollback of N migrations even when migrate status reported none", async () => {
+      // Production run 32341321984 rolled back 24 migrations, then emitted
+      // MIGRATIONS=(none) COUNT=0 RESULT=PASS because capture trusted
+      // `prisma migrate status` (allowFailure) and wrote pending=[].
+      // This fixture is that shape: CLI says up to date, `_prisma_migrations`
+      // rows (pg Date objects, real directory names) show N new applied
+      // names, rollback SQL actually ran, dumps match. COUNT must equal N.
+      const dir = tempDir();
+      const migrationsDir = resolve(process.cwd(), "prisma/migrations");
+      const filesystem = realMigrationDirectoryNames();
+      const N = 24;
+      expect(filesystem.length).toBeGreaterThan(N);
+      const alreadyApplied = filesystem.slice(0, -N);
+      const newlyApplied = filesystem.slice(-N);
+      expect(newlyApplied).toHaveLength(N);
+
+      const beforeRows = alreadyApplied.map((name, i) =>
+        prismaMigrationRow(name, i),
+      );
+      const afterRows = filesystem.map((name, i) =>
+        prismaMigrationRow(name, i),
+      );
+
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "db" && args[1] === "pull") {
+          return { stdout: PRE_APPLY_PRISMA, stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args[1] === "status") {
+          return {
+            stdout: "Database schema is up to date!\n",
+            stderr: "",
+            status: 0,
+          };
+        }
+        if (args[0] === "migrate" && args.includes("--to-schema")) {
+          return { stdout: EXECUTED_ROLLBACK_SQL, stderr: "", status: 0 };
+        }
+        if (args[0] === "db" && args[1] === "execute") {
+          return { stdout: "", stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args.includes("--from-empty")) {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      await runCapture({
+        dir,
+        runPrisma,
+        query: rehearsalQuery({ exists: true, appliedRows: beforeRows }),
+        env,
+        log: () => {},
+        migrationsDir,
+      });
+      expect(
+        JSON.parse(
+          readFileSync(join(dir, "pending-migrations.json"), "utf8"),
+        ),
+      ).toEqual(newlyApplied);
+
+      const out = await runRollback({
+        dir,
+        runPrisma,
+        query: rehearsalQuery({ exists: true, appliedRows: afterRows }),
+        env,
+        log: () => {},
+      });
+      expect(out.result).toBe("PASS");
+      expect(out.migrations).toEqual(newlyApplied);
+      expect(out.migrations).toHaveLength(N);
+      const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
+      expect(evidence).toMatch(
+        new RegExp(`^NEON_REHEARSAL_ROLLBACK_COUNT=${N}$`, "m"),
+      );
+      expect(evidence).not.toMatch(
+        /^NEON_REHEARSAL_ROLLBACK_MIGRATIONS=\(none\)$/m,
+      );
+      expect(evidence).toMatch(
+        new RegExp(
+          `^NEON_REHEARSAL_ROLLBACK_MIGRATIONS=${newlyApplied.join(",")}$`,
+          "m",
+        ),
+      );
+    });
+
+    it("does not emit RESULT=PASS when rollback SQL ran but the applied delta is empty", async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(
+        join(dir, "applied-migrations.json"),
+        JSON.stringify(["20260717023105_baseline"]),
+      );
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify({ columns: [], indexes: [], enums: [], functions: [] }),
+      );
+
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "migrate" && args.includes("--to-schema")) {
+          return { stdout: EXECUTED_ROLLBACK_SQL, stderr: "", status: 0 };
+        }
+        if (args[0] === "db" && args[1] === "execute") {
+          return { stdout: "", stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args.includes("--from-empty")) {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      await expect(
+        runRollback({
+          dir,
+          runPrisma,
+          query: rehearsalQuery({
+            exists: true,
+            appliedRows: [prismaMigrationRow("20260717023105_baseline", 0)],
+          }),
+          env,
+          log: () => {},
+        }),
+      ).rejects.toThrow(/COUNT=0 cannot coexist with an executed rollback/);
+      const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=FAIL$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_COUNT=0$/m);
+    });
+  });
+
+  describe("appliedNamesFromRows / newlyAppliedMigrationNames", () => {
+    it("reads migration_name from pg-shaped rows and diffs the applied set", () => {
+      const before = appliedNamesFromRows([
+        prismaMigrationRow("20260717023105_baseline", 0),
+      ]);
+      const after = appliedNamesFromRows([
+        prismaMigrationRow("20260717023105_baseline", 0),
+        prismaMigrationRow("20260817210000_crm_kernel_p1_subject_registry", 1),
+      ]);
+      expect(before).toEqual(["20260717023105_baseline"]);
+      expect(newlyAppliedMigrationNames(before, after)).toEqual([
+        "20260817210000_crm_kernel_p1_subject_registry",
+      ]);
+    });
+
+    it("fails closed on a non-array or a row without migration_name", () => {
+      expect(() => appliedNamesFromRows(null)).toThrow(/non-array/);
+      expect(() => appliedNamesFromRows([{ id: "x" }])).toThrow(/malformed/);
+    });
+
+    it("lists filesystem migration directories that contain migration.sql", () => {
+      const root = writeMigrationFixture(join(tempDir(), "migrations"), [
+        "20260819120000_add_foo",
+        "20260819120001_add_bar",
+      ]);
+      writeFileSync(join(root, "migration_lock.toml"), 'provider = "postgresql"\n');
+      expect(listFilesystemMigrationNames(root)).toEqual([
+        "20260819120000_add_foo",
+        "20260819120001_add_bar",
+      ]);
     });
   });
 

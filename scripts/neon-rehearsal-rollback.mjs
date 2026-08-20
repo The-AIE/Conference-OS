@@ -12,8 +12,10 @@
  * proves they can be UNDONE on the same throwaway COW branch:
  *
  *   capture  — snapshot the live schema BEFORE `prisma migrate deploy`
+ *              and record the applied set from `_prisma_migrations`
  *   rollback — reverse-diff back to that snapshot, execute, fail if the
- *              post-rollback catalog/SQL dump does not match
+ *              post-rollback catalog/SQL dump does not match; evidence
+ *              names the `_prisma_migrations` delta (post-apply − pre-apply)
  *
  * Rollback mechanism: `prisma migrate diff --from-config-datasource
  * --to-schema <captured pre-apply.prisma> --script`, then `prisma db
@@ -105,6 +107,28 @@ WHERE n.nspname = 'public'
 ORDER BY 1, 2
 `.trim();
 
+export const PRISMA_MIGRATIONS_EXISTS_SQL = `
+SELECT 1
+FROM information_schema.tables
+WHERE table_schema = 'public'
+  AND table_name = '_prisma_migrations'
+LIMIT 1
+`.trim();
+
+export const APPLIED_MIGRATIONS_SQL = `
+SELECT migration_name, finished_at, rolled_back_at, started_at
+FROM "_prisma_migrations"
+WHERE finished_at IS NOT NULL
+  AND rolled_back_at IS NULL
+ORDER BY started_at ASC, migration_name ASC
+`.trim();
+
+const DEFAULT_MIGRATIONS_DIR = path.join(
+  repositoryRoot,
+  "prisma",
+  "migrations"
+);
+
 /**
  * @param {string[]} argv
  * @returns {{ command: string, dir: string, help: boolean }}
@@ -195,6 +219,171 @@ export function parsePendingMigrations(statusOutput) {
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => /^[0-9A-Za-z][0-9A-Za-z_-]*$/.test(line));
+}
+
+const MIGRATION_NAME_RE = /^[0-9A-Za-z][0-9A-Za-z_-]*$/;
+
+/**
+ * Extract applied migration names from `_prisma_migrations` rows (`pg`
+ * returns Date objects for timestamptz columns). Malformed rows fail
+ * closed — they are never silently dropped into an empty list.
+ * @param {unknown} rows
+ * @returns {string[]}
+ */
+export function appliedNamesFromRows(rows) {
+  if (!Array.isArray(rows)) {
+    throw new Error(
+      "_prisma_migrations applied-set query returned a non-array — fail closed (not treating as empty pending)"
+    );
+  }
+  const names = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") {
+      throw new Error(
+        "malformed _prisma_migrations row — fail closed (not treating as empty pending)"
+      );
+    }
+    const name = row.migration_name;
+    if (typeof name !== "string" || !MIGRATION_NAME_RE.test(name)) {
+      throw new Error(
+        `malformed _prisma_migrations.migration_name ${JSON.stringify(name)} — fail closed (not treating as empty pending)`
+      );
+    }
+    names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Names present in `after` that are not in `before`, preserving `after`
+ * order and de-duplicating. Used both for (filesystem − applied) at
+ * capture and for (post-apply − pre-apply) at rollback.
+ * @param {string[]} before
+ * @param {string[]} after
+ * @returns {string[]}
+ */
+export function newlyAppliedMigrationNames(before, after) {
+  if (!Array.isArray(before) || !Array.isArray(after)) {
+    throw new Error(
+      "applied-migration snapshots must be arrays — fail closed (not treating as empty pending)"
+    );
+  }
+  const seen = new Set(before);
+  const added = [];
+  for (const name of after) {
+    if (typeof name !== "string" || !name) {
+      throw new Error(
+        "applied-migration snapshot contains a non-string name — fail closed (not treating as empty pending)"
+      );
+    }
+    if (seen.has(name)) continue;
+    added.push(name);
+    seen.add(name);
+  }
+  return added;
+}
+
+/**
+ * Directory names under prisma/migrations that contain migration.sql.
+ * @param {string} migrationsDir
+ * @param {{ readdirSync: Function, readFileSync: Function }} [fsModule]
+ * @returns {string[]}
+ */
+export function listFilesystemMigrationNames(migrationsDir, fsModule = fs) {
+  let entries;
+  try {
+    entries = fsModule.readdirSync(migrationsDir, { withFileTypes: true });
+  } catch (error) {
+    throw new Error(
+      `cannot read migrations directory ${migrationsDir} — fail closed (not treating as empty pending): ${safeErrorText(error)}`
+    );
+  }
+  const names = [];
+  for (const entry of entries) {
+    const name = typeof entry === "string" ? entry : entry?.name;
+    if (!name || name === "migration_lock.toml") continue;
+    const isDirectory =
+      typeof entry === "string"
+        ? true
+        : typeof entry?.isDirectory === "function"
+          ? entry.isDirectory()
+          : false;
+    if (!isDirectory) continue;
+    if (!MIGRATION_NAME_RE.test(name)) continue;
+    try {
+      fsModule.readFileSync(path.join(migrationsDir, name, "migration.sql"));
+    } catch {
+      continue;
+    }
+    names.push(String(name));
+  }
+  names.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  return names;
+}
+
+/**
+ * @param {(sql: string) => Promise<{ rows: unknown[] }>} query
+ * @param {string} [databaseUrl]
+ * @returns {Promise<string[]>}
+ */
+export async function readAppliedMigrationNames(query, databaseUrl = "") {
+  if (typeof query !== "function") {
+    throw new Error(
+      "cannot determine applied/pending set without a database query — fail closed (not treating as empty pending)"
+    );
+  }
+  let exists;
+  try {
+    exists = await query(PRISMA_MIGRATIONS_EXISTS_SQL);
+  } catch (error) {
+    throw new Error(
+      `_prisma_migrations existence probe failed — fail closed (not treating as empty pending): ${safeErrorText(
+        error,
+        databaseUrl
+      )}`
+    );
+  }
+  if (!exists || !Array.isArray(exists.rows)) {
+    throw new Error(
+      "_prisma_migrations existence probe returned a malformed result — fail closed (not treating as empty pending)"
+    );
+  }
+  if (!exists.rows.length) {
+    throw new Error(
+      "_prisma_migrations table is missing — cannot determine applied/pending set (fail closed; (none) must mean none, never unknown)"
+    );
+  }
+  let applied;
+  try {
+    applied = await query(APPLIED_MIGRATIONS_SQL);
+  } catch (error) {
+    throw new Error(
+      `_prisma_migrations applied-set query failed — fail closed (not treating as empty pending): ${safeErrorText(
+        error,
+        databaseUrl
+      )}`
+    );
+  }
+  return appliedNamesFromRows(applied?.rows);
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} label
+ * @returns {string[]}
+ */
+function requireNameArray(value, label) {
+  if (!Array.isArray(value)) {
+    throw new Error(`${label} is not an array`);
+  }
+  for (const name of value) {
+    if (typeof name !== "string" || !name) {
+      throw new Error(
+        `${label} contains a non-string migration name — fail closed (not treating as empty pending)`
+      );
+    }
+  }
+  return value;
 }
 
 /**
@@ -437,6 +626,7 @@ function ensureDir(fsModule, dir) {
  *   fsModule?: typeof fs,
  *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
  *   log?: (msg: string) => void,
+ *   migrationsDir?: string,
  * }} input
  */
 export async function runCapture(input) {
@@ -471,33 +661,28 @@ export async function runCapture(input) {
     "utf8"
   );
 
-  const status = runPrisma(["migrate", "status"], { allowFailure: true });
-  let pending = parsePendingMigrations(`${status.stdout}\n${status.stderr}`);
-  // A throwaway DB with no Prisma history reports every committed
-  // migration as pending. Only trust that list when `_prisma_migrations`
-  // actually exists (the rehearsal baseline always has it).
-  if (input.query) {
-    try {
-      const exists = await input.query(
-        `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '_prisma_migrations' LIMIT 1`
-      );
-      if (!exists.rows.length) pending = [];
-    } catch (error) {
-      throw new Error(
-        `_prisma_migrations existence probe failed — fail closed (not treating as empty pending): ${safeErrorText(
-          error,
-          env.DATABASE_URL ?? ""
-        )}`
-      );
-    }
-    const catalog = await captureCatalog({ query: input.query });
-    writeJson(fsModule, path.join(dir, "pre-apply-catalog.json"), catalog);
-  }
+  // Applied/pending comes from `_prisma_migrations` + the filesystem,
+  // never from `prisma migrate status`. CLI scrape + allowFailure used
+  // to emit CAPTURE_PENDING=(none) for a 24-migration round trip (#1434).
+  const applied = await readAppliedMigrationNames(
+    input.query,
+    env.DATABASE_URL ?? ""
+  );
+  const filesystem = listFilesystemMigrationNames(
+    input.migrationsDir ?? DEFAULT_MIGRATIONS_DIR,
+    fsModule
+  );
+  const pending = newlyAppliedMigrationNames(applied, filesystem);
+  writeJson(fsModule, path.join(dir, "applied-migrations.json"), applied);
   writeJson(fsModule, path.join(dir, "pending-migrations.json"), pending);
 
+  const catalog = await captureCatalog({ query: input.query });
+  writeJson(fsModule, path.join(dir, "pre-apply-catalog.json"), catalog);
+
+  log(`NEON_REHEARSAL_ROLLBACK_CAPTURE_APPLIED=${applied.length}`);
   log(`NEON_REHEARSAL_ROLLBACK_CAPTURE_PENDING=${pending.join(",") || "(none)"}`);
   log("NEON_REHEARSAL_ROLLBACK_CAPTURE_END");
-  return { dir, pending };
+  return { dir, pending, applied };
 }
 
 /**
@@ -524,19 +709,29 @@ export async function runRollback(input) {
 
   const preApplyPrisma = path.join(dir, "pre-apply.prisma");
   const preApplySqlPath = path.join(dir, "pre-apply-schema.sql");
-  const pendingPath = path.join(dir, "pending-migrations.json");
+  const appliedPath = path.join(dir, "applied-migrations.json");
   if (!fsModule.existsSync(preApplyPrisma) || !fsModule.existsSync(preApplySqlPath)) {
     throw new Error(
       `capture artifacts missing under ${dir} — the capture step must run before apply`
     );
   }
-
-  const pending = fsModule.existsSync(pendingPath)
-    ? readJson(fsModule, pendingPath)
-    : [];
-  if (!Array.isArray(pending)) {
-    throw new Error("pending-migrations.json is not an array");
+  if (!fsModule.existsSync(appliedPath)) {
+    throw new Error(
+      `applied-migrations.json missing under ${dir} — capture must snapshot _prisma_migrations before apply (fail closed; (none) must mean none, never unknown)`
+    );
   }
+  const captureApplied = requireNameArray(
+    readJson(fsModule, appliedPath),
+    "applied-migrations.json"
+  );
+
+  // Post-apply set: rollback SQL strips `_prisma_migrations` statements, so
+  // the table still holds every migration `migrate deploy` recorded.
+  const liveApplied = await readAppliedMigrationNames(
+    input.query,
+    env.DATABASE_URL ?? ""
+  );
+  const migrations = newlyAppliedMigrationNames(captureApplied, liveApplied);
 
   const generated = runPrisma([
     "migrate",
@@ -603,18 +798,23 @@ export async function runRollback(input) {
   // PASS is reserved for a rollback that was actually executed and then
   // verified. An empty reverse-diff with a matching dump is SKIP, never
   // PASS — grepping RESULT=PASS must not match a run that undid nothing.
+  // COUNT=0 is also forbidden on an executed rollback: that was the
+  // production evidence lie (#1434) where a 24-migration round trip
+  // certified as MIGRATIONS=(none) COUNT=0 RESULT=PASS.
   let result;
+  let error;
   if (mismatches.length > 0) {
     result = "FAIL";
+    error = `post-rollback schema does not match pre-apply (${mismatches.join(", ")})`;
+  } else if (executed && migrations.length === 0) {
+    result = "FAIL";
+    error =
+      "executed rollback SQL but the _prisma_migrations delta is empty — COUNT=0 cannot coexist with an executed rollback ((none) must mean none, never unknown)";
   } else if (!executed) {
     result = "SKIP";
   } else {
     result = "PASS";
   }
-  const error =
-    result === "FAIL"
-      ? `post-rollback schema does not match pre-apply (${mismatches.join(", ")})`
-      : undefined;
   const diffParts = [];
   if (!sqlDiff.equal) {
     diffParts.push("prisma-sql-dump:");
@@ -626,7 +826,7 @@ export async function runRollback(input) {
   }
 
   const evidence = formatEvidence({
-    migrations: pending,
+    migrations,
     durationMs,
     result,
     error,
@@ -649,7 +849,7 @@ export async function runRollback(input) {
     err.evidence = evidence;
     throw err;
   }
-  return { result, durationMs, migrations: pending, evidence };
+  return { result, durationMs, migrations, evidence };
 }
 
 function usage() {

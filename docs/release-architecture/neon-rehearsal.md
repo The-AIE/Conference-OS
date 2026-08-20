@@ -80,10 +80,12 @@ detect-prisma-paths ──prisma/** unchanged──► skip rehearsal (success)
                 ▼
         rollback: prisma migrate diff (live DB → captured pre-apply) --script
                   + prisma db execute + dump/catalog compare
-                  PASS  if SQL was executed and post-rollback = pre-apply
+                  PASS  if SQL was executed, COUNT>0, and post-rollback = pre-apply
                   SKIP  if nothing was executed (empty reverse-diff; dumps match)
-                  FAIL  if post-rollback ≠ pre-apply, or the pre-apply catalog
-                        baseline is missing while a DB connection is available
+                  FAIL  if post-rollback ≠ pre-apply, the pre-apply catalog
+                        baseline is missing while a DB connection is available,
+                        the applied/pending set cannot be determined, or
+                        SQL ran with COUNT=0
                 │
                 ▼
         ALWAYS: upload rollback evidence artifact (if: always())
@@ -100,11 +102,15 @@ described. The rehearsal does that on the same throwaway branch:
 1. **Capture** before apply — `prisma db pull --print` (rollback target),
    `prisma migrate diff --from-empty --to-config-datasource --script`
    (SQL dump), and a `pg` catalog fingerprint (columns including
-   `ordinal_position`, indexes, enums, functions). Pending migration names
-   come from `prisma migrate status`. The `_prisma_migrations` existence
-   probe is fail-closed: a query error does **not** become an empty pending
-   list. The catalog file is written only when a DB connection is available;
-   rollback later treats that file as required whenever it can query.
+   `ordinal_position`, indexes, enums, functions). The applied/pending set
+   is read from `_prisma_migrations` plus the filesystem migration
+   directories — not from `prisma migrate status`. A missing table, a
+   query error, or a malformed result fails closed (it does **not** become
+   an empty pending list). `(none)` means none, never unknown. The catalog
+   file is written only when a DB connection is available; rollback later
+   treats that file as required whenever it can query. Rollback evidence
+   names the post-apply minus pre-apply `_prisma_migrations` delta. An
+   executed rollback with COUNT=0 is FAIL, not PASS.
 2. **Apply** — unchanged `prisma migrate deploy` + zero-drift verify.
 3. **Rollback** — `prisma migrate diff --from-config-datasource
    --to-schema <captured pre-apply.prisma> --script`, sanitize away any
