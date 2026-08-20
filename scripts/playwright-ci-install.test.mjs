@@ -5,7 +5,7 @@
  */
 
 /**
- * Tests for scripts/playwright-ci-install.sh (#1423).
+ * Tests for scripts/playwright-ci-install.sh (#1423 / #1435).
  * Run: node --test scripts/playwright-ci-install.test.mjs
  */
 
@@ -16,6 +16,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -156,6 +157,110 @@ function pathSep() {
   return ":";
 }
 
+function playwrightInstallStepYaml(source = workflow) {
+  const installStep = source.split("- name: Install Playwright browsers")[1];
+  assert.ok(installStep, "missing Install Playwright browsers step");
+  const nextStep = installStep.split("- name: E2E + accessibility")[0];
+  assert.ok(nextStep, "missing E2E + accessibility step after install");
+  return nextStep;
+}
+
+function extractInstallStepRun(source = workflow) {
+  const step = playwrightInstallStepYaml(source);
+  const lines = step.split("\n");
+  const runIdx = lines.findIndex((line) => /^[ \t]+run:/.test(line));
+  assert.ok(runIdx >= 0, "Install Playwright browsers step has no run:");
+  const runLine = lines[runIdx];
+  const runIndent = runLine.match(/^[ \t]*/)[0].length;
+  const afterKey = runLine.replace(/^[ \t]+run:[ \t]*/, "");
+  if (afterKey === "|" || afterKey === "|-" || afterKey === "|+") {
+    const body = [];
+    for (let i = runIdx + 1; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (line.trim() === "") {
+        body.push("");
+        continue;
+      }
+      const indent = line.match(/^[ \t]*/)[0].length;
+      if (indent <= runIndent) {
+        break;
+      }
+      body.push(line);
+    }
+    const nonEmpty = body.filter((line) => line.trim());
+    assert.ok(nonEmpty.length > 0, "Install Playwright browsers run: | block is empty");
+    const strip = Math.min(
+      ...nonEmpty.map((line) => line.match(/^[ \t]*/)[0].length)
+    );
+    return `${body.map((line) => (line.length ? line.slice(strip) : line)).join("\n").replace(/\n+$/, "")}\n`;
+  }
+  assert.ok(afterKey.trim(), "Install Playwright browsers run: is empty");
+  return `${afterKey.replace(/\s+$/, "")}\n`;
+}
+
+function activeRunLines(script) {
+  return script
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+}
+
+function gitIn(dir, args, extraEnv = {}) {
+  return spawnSync("git", args, {
+    cwd: dir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      ...extraEnv,
+    },
+  });
+}
+
+function initHelperRepo(contents) {
+  const dir = mkdtempSync(join(tmpdir(), "pw-ci-guard-"));
+  mkdirSync(join(dir, "scripts"), { recursive: true });
+  const helperPath = join(dir, "scripts", "playwright-ci-install.sh");
+  writeFileSync(helperPath, contents);
+  chmodSync(helperPath, 0o755);
+  const init = gitIn(dir, ["init"]);
+  assert.equal(init.status, 0, `${init.stdout}\n${init.stderr}`);
+  for (const [key, value] of [
+    ["user.email", "pw-ci-guard@example.test"],
+    ["user.name", "pw-ci-guard"],
+    ["commit.gpgsign", "false"],
+  ]) {
+    const cfg = gitIn(dir, ["config", key, value]);
+    assert.equal(cfg.status, 0, `${cfg.stdout}\n${cfg.stderr}`);
+  }
+  const add = gitIn(dir, ["add", "scripts/playwright-ci-install.sh"]);
+  assert.equal(add.status, 0, `${add.stdout}\n${add.stderr}`);
+  const commit = gitIn(dir, ["commit", "--no-verify", "-m", "helper"]);
+  assert.equal(commit.status, 0, `${commit.stdout}\n${commit.stderr}`);
+  return { dir, helperPath };
+}
+
+function runGuardedInstallStep(dir) {
+  const script = extractInstallStepRun();
+  return spawnSync("bash", ["-c", script], {
+    cwd: dir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      BASH_ENV: "",
+      PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES: "0",
+      GIT_TERMINAL_PROMPT: "0",
+    },
+  });
+}
+
+const STUB_HELPER = `#!/usr/bin/env bash
+echo HELPER_RAN
+exit 0
+`;
+
 function copyInstallScript(dir) {
   const scriptsDir = join(dir, "scripts");
   mkdirSync(scriptsDir, { recursive: true });
@@ -207,10 +312,9 @@ test("playwright-ci-install.sh parses (bash -n)", () => {
 });
 
 test("ci.yml calls the helper and keeps the bounded-failure properties", () => {
-  const installStep = workflow.split("- name: Install Playwright browsers")[1];
-  const nextStep = installStep.split("- name: E2E + accessibility")[0];
+  const nextStep = playwrightInstallStepYaml();
   assert.match(nextStep, /timeout-minutes: 20/);
-  assert.match(nextStep, /run: bash scripts\/playwright-ci-install\.sh/);
+  assert.match(nextStep, /bash scripts\/playwright-ci-install\.sh/);
   assert.doesNotMatch(nextStep, /continue-on-error/);
   assert.match(nextStep, /timeout --kill-after/);
   // Step-level pin: prior jobs writing GITHUB_ENV cannot enable test overrides.
@@ -857,4 +961,101 @@ exit 42
   assert.match(traceOut, /apt-get check/);
   assert.doesNotMatch(traceOut, /timeout --kill-after=1s 120s sudo /);
   assert.match(out, /apt-get check exited 0/);
+});
+
+test("ci.yml install step integrity-guards the helper before invoking it (#1435)", () => {
+  const nextStep = playwrightInstallStepYaml();
+  const runScript = extractInstallStepRun();
+  const parsed = spawnSync("bash", ["-n", "-c", runScript], { encoding: "utf8" });
+  assert.equal(parsed.status, 0, parsed.stderr);
+
+  // Guard must be inline in this step's run: block, not a workspace file.
+  assert.match(nextStep, /run:\s*\|/);
+  assert.doesNotMatch(
+    runScript,
+    /bash scripts\/(?!playwright-ci-install\.sh)/
+  );
+
+  const active = activeRunLines(runScript).join("\n");
+  const emptyCheck = /\[ ! -s scripts\/playwright-ci-install\.sh \]/;
+  const porcelainCheck = /git(?: --no-pager)? status --porcelain/;
+  const diffCheck =
+    /git(?: --no-pager)? diff --exit-code -- scripts\/playwright-ci-install\.sh/;
+  assert.match(active, emptyCheck);
+  assert.match(active, porcelainCheck);
+  assert.match(active, diffCheck);
+  assert.match(active, /::error::/);
+  assert.match(active, /bash scripts\/playwright-ci-install\.sh/);
+
+  const invoke = active.indexOf("bash scripts/playwright-ci-install.sh");
+  assert.ok(invoke > 0, "helper invocation missing from install step run: block");
+  assert.ok(
+    active.search(emptyCheck) < invoke,
+    "non-empty file check must run before bash scripts/playwright-ci-install.sh"
+  );
+  assert.ok(
+    active.search(porcelainCheck) < invoke,
+    "git status --porcelain must run before bash scripts/playwright-ci-install.sh"
+  );
+  assert.ok(
+    active.search(diffCheck) < invoke,
+    "git diff --exit-code must run before bash scripts/playwright-ci-install.sh"
+  );
+
+  const commands = activeRunLines(runScript);
+  assert.equal(
+    commands[commands.length - 1],
+    "bash scripts/playwright-ci-install.sh",
+    "helper must be the last command in the install step so the guard cannot run after it"
+  );
+});
+
+test("emptying the helper causes the guarded install step to fail (#1435)", () => {
+  const { dir, helperPath } = initHelperRepo(STUB_HELPER);
+  writeFileSync(helperPath, "");
+  const result = runGuardedInstallStep(dir);
+  const out = `${result.stdout}\n${result.stderr}`;
+  assert.notEqual(result.status, 0, out);
+  assert.equal(result.status, 1, out);
+  assert.match(out, /::error::Playwright CI install helper is missing or empty/);
+  assert.doesNotMatch(out, /HELPER_RAN/);
+});
+
+test("replacing the helper with a non-empty no-op causes the guarded install step to fail (#1435)", () => {
+  const { dir, helperPath } = initHelperRepo(STUB_HELPER);
+  writeFileSync(
+    helperPath,
+    `#!/usr/bin/env bash
+echo TAMPERED_NOOP
+exit 0
+`
+  );
+  chmodSync(helperPath, 0o755);
+  const result = runGuardedInstallStep(dir);
+  const out = `${result.stdout}\n${result.stderr}`;
+  assert.notEqual(result.status, 0, out);
+  assert.equal(result.status, 1, out);
+  assert.match(out, /::error::/);
+  assert.doesNotMatch(out, /TAMPERED_NOOP/);
+  assert.doesNotMatch(out, /HELPER_RAN/);
+});
+
+test("deleting the helper causes the guarded install step to fail (#1435)", () => {
+  const { dir, helperPath } = initHelperRepo(STUB_HELPER);
+  unlinkSync(helperPath);
+  const result = runGuardedInstallStep(dir);
+  const out = `${result.stdout}\n${result.stderr}`;
+  assert.notEqual(result.status, 0, out);
+  assert.equal(result.status, 1, out);
+  assert.match(out, /::error::/);
+  assert.doesNotMatch(out, /HELPER_RAN/);
+});
+
+test("an unmodified tracked helper is allowed through the guarded install step (#1435)", () => {
+  const { dir } = initHelperRepo(STUB_HELPER);
+  const result = runGuardedInstallStep(dir);
+  const out = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 0, out);
+  assert.match(out, /HELPER_RAN/);
+  assert.doesNotMatch(out, /::error::/);
 });

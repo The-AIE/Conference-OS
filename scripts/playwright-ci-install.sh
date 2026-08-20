@@ -22,22 +22,28 @@
 # when present) and distinguish a real timeout from a fast non-zero exit.
 # Do not treat every failure as "timed out after 300s".
 #
-# #1433: resolve the installer from this script's own
+# #1433: resolve the Playwright installer from this script's own
 # ../node_modules/.bin/playwright. Do not look up `npx`/`playwright` on
 # PATH or via GITHUB_WORKSPACE: prior job steps run PR-authored code and
 # can prepend GITHUB_PATH or set BASH_ENV.
+#
+# That pin is the Playwright binary only. timeout, sudo, tee, and fuser
+# are still PATH-resolved (`command -v timeout`, then bare names). Do not
+# read this header as claiming those host tools are pinned.
 
 set -uo pipefail
 
 # Drop functions/aliases BASH_ENV could have injected to shadow the bound
-# or the installer. Absolute-path playwright is still required because
-# PATH can be mutated without functions. ci.yml also pins BASH_ENV empty
-# at the step so this file is not sourced in production CI.
+# or the Playwright installer. Absolute-path resolution of that binary is
+# still required because PATH can be mutated without functions. ci.yml
+# also pins BASH_ENV empty at the step so this file is not sourced in
+# production CI. Host tools (timeout/sudo/tee/fuser) remain PATH lookups.
 unset -f timeout npx playwright sudo apt-get dpkg tee fuser 2>/dev/null || true
 unalias timeout npx playwright sudo apt-get dpkg tee fuser 2>/dev/null || true
 
-# Pin the installer to this repo's node_modules/.bin, derived from this
-# script's location. Not PATH, not GITHUB_WORKSPACE, not cwd-relative `npx`.
+# Pin the Playwright binary to this repo's node_modules/.bin, derived
+# from this script's location. Not PATH, not GITHUB_WORKSPACE, not
+# cwd-relative `npx`. timeout/sudo/tee/fuser are not pinned this way.
 _pw_src="${BASH_SOURCE[0]}"
 case "${_pw_src}" in
   /*) ;;
