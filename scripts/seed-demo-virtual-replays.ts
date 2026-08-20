@@ -30,6 +30,7 @@ import {
   DEFAULT_PROTECTED_DATABASE_HOSTS,
   matchesProtectedDatabaseHost,
 } from "../src/lib/protected-database-hosts";
+import { assertSeedSpeakerCompanyAllowed } from "../src/lib/seed-fixture-guards";
 
 // ─── Prod host guard (B-5 — same pattern as scripts/seed-demo.ts) ─────
 
@@ -312,6 +313,9 @@ export async function seedDemoVirtualReplays(prisma: PrismaClient): Promise<{
     const endM = endMinutes % 60;
     const endHhmm = `${String(endH).padStart(2, "0")}:${String(endM).padStart(2, "0")}`;
 
+    assertSeedSpeakerCompanyAllowed(fixture.speakerCompany, {
+      label: fixture.title,
+    });
     const session = await prisma.session.create({
       data: {
         eventId,

@@ -7,6 +7,10 @@ import type { PrismaClient } from '@prisma/client';
 import fs from 'fs';
 import { parseTimeRange } from '../src/lib/parse-time-range';
 import { matchesProtectedDatabaseHost } from '../src/lib/protected-database-hosts';
+import {
+  assertSeedSpeakerCompanyAllowed,
+  assertSeedTicketTypeAllowed,
+} from '../src/lib/seed-fixture-guards';
 import path from 'path';
 import { createPrismaClient } from "@/lib/prisma-factory";
 
@@ -203,7 +207,8 @@ async function main() {
       cfpOpen: true,
       cfpCloseDate: new Date('2027-01-31T23:59:59-05:00'),
       scholarshipOpen: true,
-      ticketSaleOpen: true,
+      // Non-demo real event: never open a live ticket sale from fixtures (#1425).
+      ticketSaleOpen: false,
       agentEnabled: true,
       agentName: 'Aiden',
       agentContext: 'All Things AI 2027 is held March 23-24 in Raleigh, NC at the Raleigh Convention Center (500 S Salisbury St, downtown Raleigh). It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. The event is organized by The AIE Network. Contact info@allthingsai.org for help.',
@@ -249,137 +254,258 @@ async function main() {
   });
 
   // ─── TICKET TYPES ──────────────────────────────────────
+  // Non-demo event: price 0 + closed past sale windows only (#1425).
+  // Row shapes (names, quantities, sold) still exercise catalog/UI paths.
+  const closedSaleStart = new Date('2025-01-01T00:00:00.000Z');
+  const closedSaleEnd = new Date('2025-01-02T00:00:00.000Z');
+  const eventDemoMode = false;
+
+  const earlyBirdTicket = {
+    name: 'Early Bird',
+    description: 'Limited early bird pricing — full conference access',
+    price: 0,
+    quantity: 100,
+    sold: 67,
+    saleStartsAt: closedSaleStart,
+    saleEndsAt: closedSaleEnd,
+  };
+  assertSeedTicketTypeAllowed({
+    ...earlyBirdTicket,
+    eventDemoMode,
+    label: earlyBirdTicket.name,
+  });
   const earlyBird = await prisma.ticketType.create({
-    data: {
-      eventId: event.id,
-      name: 'Early Bird',
-      description: 'Limited early bird pricing — full conference access',
-      price: 19900,
-      quantity: 100,
-      sold: 67,
-      saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2026-06-30'),
-    },
+    data: { eventId: event.id, ...earlyBirdTicket },
   });
 
+  const generalTicket = {
+    name: 'General Admission',
+    description: 'Full conference access — all sessions, expo, and meals',
+    price: 0,
+    quantity: 200,
+    sold: 42,
+    saleStartsAt: closedSaleStart,
+    saleEndsAt: closedSaleEnd,
+  };
+  assertSeedTicketTypeAllowed({
+    ...generalTicket,
+    eventDemoMode,
+    label: generalTicket.name,
+  });
   const general = await prisma.ticketType.create({
-    data: {
-      eventId: event.id,
-      name: 'General Admission',
-      description: 'Full conference access — all sessions, expo, and meals',
-      price: 29900,
-      quantity: 200,
-      sold: 42,
-      saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2027-03-22'),
-    },
+    data: { eventId: event.id, ...generalTicket },
   });
 
+  const vipTicket = {
+    name: 'VIP',
+    description: 'Front-row keynote seating, speaker dinner, VIP lounge',
+    price: 0,
+    quantity: 50,
+    sold: 12,
+    saleStartsAt: closedSaleStart,
+    saleEndsAt: closedSaleEnd,
+  };
+  assertSeedTicketTypeAllowed({
+    ...vipTicket,
+    eventDemoMode,
+    label: vipTicket.name,
+  });
   const vip = await prisma.ticketType.create({
-    data: {
-      eventId: event.id,
-      name: 'VIP',
-      description: 'Front-row keynote seating, speaker dinner, VIP lounge',
-      price: 49900,
-      quantity: 50,
-      sold: 12,
-      saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2027-03-22'),
-    },
+    data: { eventId: event.id, ...vipTicket },
   });
 
-  const virtual = await prisma.ticketType.create({
-    data: {
-      eventId: event.id,
-      name: 'Virtual Pass',
-      description: 'Livestream access to all Main Hall sessions + recordings',
-      price: 4900,
-      quantity: 500,
-      sold: 89,
-      isVirtual: true,
-      saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2027-03-24'),
-    },
+  const virtualTicket = {
+    name: 'Virtual Pass',
+    description: 'Livestream access to all Main Hall sessions + recordings',
+    price: 0,
+    quantity: 500,
+    sold: 89,
+    isVirtual: true as const,
+    saleStartsAt: closedSaleStart,
+    saleEndsAt: closedSaleEnd,
+  };
+  assertSeedTicketTypeAllowed({
+    price: virtualTicket.price,
+    saleStartsAt: virtualTicket.saleStartsAt,
+    saleEndsAt: virtualTicket.saleEndsAt,
+    eventDemoMode,
+    label: virtualTicket.name,
   });
+  const virtual = await prisma.ticketType.create({
+    data: { eventId: event.id, ...virtualTicket },
+  });
+  void virtual; // retained for row-shape parity; no registrations use it yet
 
   // ─── SESSIONS (Day 1 Mar 23 / Day 2 Mar 24, EDT) ───────
   const day1 = '2027-03-23';
   const day2 = '2027-03-24';
 
+  // Fictional companies only — never attribute fixture speakers to real orgs (#1425).
+  const seedSpeakers2027 = [
+    {
+      title: 'The Future of AI Agents',
+      description:
+        'How autonomous AI agents are reshaping software, business, and society — and what builders need to know.',
+      speakerName: 'Dr. Sarah Chen',
+      speakerTitle: 'VP of Research',
+      speakerCompany: 'Northstar Cognition Labs',
+      speakerBio:
+        'VP of Research at Northstar Cognition Labs. Previously led an independent agent-systems research group. Author of "Agentic AI" (fixture press, 2025).',
+      sessionType: 'KEYNOTE' as const,
+      trackId: trackEng.id,
+      roomId: mainHall.id,
+      startTime: new Date(`${day1}T09:00:00-04:00`),
+      endTime: new Date(`${day1}T10:00:00-04:00`),
+    },
+    {
+      title: 'Building Production RAG Systems',
+      description:
+        'Architecture patterns, chunking strategies, and retrieval optimization for enterprise RAG.',
+      speakerName: 'Marcus Rivera',
+      speakerTitle: 'Principal Engineer',
+      speakerCompany: 'Vectorgrove Systems',
+      speakerBio:
+        'Principal Engineer at Vectorgrove Systems. Built RAG systems processing 10B+ queries/month.',
+      sessionType: 'TALK' as const,
+      trackId: trackEng.id,
+      roomId: mainHall.id,
+      startTime: new Date(`${day1}T10:30:00-04:00`),
+      endTime: new Date(`${day1}T11:15:00-04:00`),
+    },
+    {
+      title: 'Fine-tuning LLMs on Enterprise Data',
+      description:
+        'Practical approaches to fine-tuning: when, why, and how to adapt foundation models to your domain.',
+      speakerName: 'Dr. Priya Patel',
+      speakerTitle: 'Head of ML',
+      speakerCompany: 'Lakebench Analytics',
+      speakerBio:
+        'Head of ML at Lakebench Analytics. Led development of an internal fine-tuning platform.',
+      sessionType: 'TALK' as const,
+      trackId: trackEng.id,
+      roomId: mainHall.id,
+      startTime: new Date(`${day1}T11:30:00-04:00`),
+      endTime: new Date(`${day1}T12:15:00-04:00`),
+    },
+    {
+      title: 'AI Strategy for the C-Suite',
+      description:
+        'Frameworks for building an AI strategy that aligns with business objectives and delivers measurable ROI.',
+      speakerName: 'James Morrison',
+      speakerTitle: 'Managing Director',
+      speakerCompany: 'Meridian Strategy Group',
+      speakerBio:
+        'Managing Director at Meridian Strategy Group. Advises enterprise leaders on AI transformation.',
+      sessionType: 'TALK' as const,
+      trackId: trackBiz.id,
+      roomId: breakoutA.id,
+      startTime: new Date(`${day1}T10:30:00-04:00`),
+      endTime: new Date(`${day1}T11:15:00-04:00`),
+    },
+    {
+      title: 'Measuring AI ROI',
+      description:
+        'Beyond hype: concrete metrics and measurement frameworks for proving AI value to stakeholders.',
+      speakerName: 'Amanda Brooks',
+      speakerTitle: 'CFO',
+      speakerCompany: 'Labelcraft AI',
+      speakerBio:
+        'CFO at Labelcraft AI. Previously led analytics at a fictional SaaS fixture company.',
+      sessionType: 'TALK' as const,
+      trackId: trackBiz.id,
+      roomId: breakoutA.id,
+      startTime: new Date(`${day1}T11:30:00-04:00`),
+      endTime: new Date(`${day1}T12:15:00-04:00`),
+    },
+    {
+      title: 'Hands-On: Building AI Agents with Tool Use',
+      description:
+        'Build a working AI agent from scratch using tool use and the agent loop pattern. Laptops required.',
+      speakerName: 'Elena Vasquez',
+      speakerTitle: 'Developer Advocate',
+      speakerCompany: 'Northstar Cognition Labs',
+      speakerBio:
+        'Developer Advocate at Northstar Cognition Labs. Previously a senior engineer at a payments fixture company.',
+      sessionType: 'WORKSHOP' as const,
+      trackId: trackWorkshop.id,
+      roomId: workshopLab.id,
+      capacityOverride: 40,
+      startTime: new Date(`${day1}T14:00:00-04:00`),
+      endTime: new Date(`${day1}T16:00:00-04:00`),
+    },
+    {
+      title: 'Responsible AI at Scale',
+      description:
+        'What it really takes to deploy AI responsibly in production — from safety testing to governance.',
+      speakerName: 'James Park',
+      speakerTitle: 'Chief AI Officer',
+      speakerCompany: 'Cascade Compute',
+      speakerBio:
+        'Chief AI Officer at Cascade Compute. Leads responsible AI practices across cloud and productivity products.',
+      sessionType: 'KEYNOTE' as const,
+      trackId: trackEng.id,
+      roomId: mainHall.id,
+      startTime: new Date(`${day2}T09:00:00-04:00`),
+      endTime: new Date(`${day2}T10:00:00-04:00`),
+    },
+    {
+      title: 'Vector Databases Deep Dive',
+      description:
+        'Benchmarks, architecture decisions, and lessons learned running vector search at scale.',
+      speakerName: 'Chris Wu',
+      speakerTitle: 'Co-founder & CTO',
+      speakerCompany: 'Embedtree Inc',
+      speakerBio:
+        'Co-founder & CTO of Embedtree Inc. Built vector infrastructure serving 50K+ deployments.',
+      sessionType: 'TALK' as const,
+      trackId: trackEng.id,
+      roomId: breakoutB.id,
+      startTime: new Date(`${day2}T10:30:00-04:00`),
+      endTime: new Date(`${day2}T11:15:00-04:00`),
+    },
+    {
+      title: 'AI-Powered Customer Experience',
+      description:
+        'Case studies from companies that transformed customer support, sales, and engagement with AI.',
+      speakerName: 'Rachel Torres',
+      speakerTitle: 'VP of CX',
+      speakerCompany: 'Helpwave CX',
+      speakerBio:
+        'VP of CX at Helpwave CX. Led their AI-first customer service transformation.',
+      sessionType: 'TALK' as const,
+      trackId: trackBiz.id,
+      roomId: breakoutA.id,
+      startTime: new Date(`${day2}T10:30:00-04:00`),
+      endTime: new Date(`${day2}T11:15:00-04:00`),
+    },
+  ];
+
+  for (const s of seedSpeakers2027) {
+    assertSeedSpeakerCompanyAllowed(s.speakerCompany, { label: s.title });
+  }
+
   const sessions = await Promise.all([
-    // Day 1 Keynote
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackEng.id, roomId: mainHall.id,
-        title: 'The Future of AI Agents',
-        description: 'How autonomous AI agents are reshaping software, business, and society — and what builders need to know.',
-        speakerName: 'Dr. Sarah Chen',
-        speakerTitle: 'VP of Research',
-        speakerCompany: 'Anthropic',
-        speakerBio: 'VP of Research at Anthropic. Previously led Google DeepMind\'s agent systems team. Author of "Agentic AI" (O\'Reilly, 2025).',
-        sessionType: 'KEYNOTE', isPublished: true,
-        startTime: new Date(`${day1}T09:00:00-04:00`),
-        endTime: new Date(`${day1}T10:00:00-04:00`),
-      },
-    }),
-    // Day 1 Engineering talks
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackEng.id, roomId: mainHall.id,
-        title: 'Building Production RAG Systems',
-        description: 'Architecture patterns, chunking strategies, and retrieval optimization for enterprise RAG.',
-        speakerName: 'Marcus Rivera',
-        speakerTitle: 'Principal Engineer',
-        speakerCompany: 'Pinecone',
-        speakerBio: 'Principal Engineer at Pinecone. Built RAG systems processing 10B+ queries/month.',
-        sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day1}T10:30:00-04:00`),
-        endTime: new Date(`${day1}T11:15:00-04:00`),
-      },
-    }),
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackEng.id, roomId: mainHall.id,
-        title: 'Fine-tuning LLMs on Enterprise Data',
-        description: 'Practical approaches to fine-tuning: when, why, and how to adapt foundation models to your domain.',
-        speakerName: 'Dr. Priya Patel',
-        speakerTitle: 'Head of ML',
-        speakerCompany: 'Databricks',
-        speakerBio: 'Head of ML at Databricks. Led development of Mosaic ML fine-tuning platform.',
-        sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day1}T11:30:00-04:00`),
-        endTime: new Date(`${day1}T12:15:00-04:00`),
-      },
-    }),
-    // Day 1 Business talks
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackBiz.id, roomId: breakoutA.id,
-        title: 'AI Strategy for the C-Suite',
-        description: 'Frameworks for building an AI strategy that aligns with business objectives and delivers measurable ROI.',
-        speakerName: 'James Morrison',
-        speakerTitle: 'Managing Director',
-        speakerCompany: 'McKinsey Digital',
-        speakerBio: 'Managing Director at McKinsey Digital. Advises Fortune 500 CEOs on AI transformation.',
-        sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day1}T10:30:00-04:00`),
-        endTime: new Date(`${day1}T11:15:00-04:00`),
-      },
-    }),
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackBiz.id, roomId: breakoutA.id,
-        title: 'Measuring AI ROI',
-        description: 'Beyond hype: concrete metrics and measurement frameworks for proving AI value to stakeholders.',
-        speakerName: 'Amanda Brooks',
-        speakerTitle: 'CFO',
-        speakerCompany: 'Scale AI',
-        speakerBio: 'CFO at Scale AI. Previously led analytics at Salesforce.',
-        sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day1}T11:30:00-04:00`),
-        endTime: new Date(`${day1}T12:15:00-04:00`),
-      },
-    }),
+    ...seedSpeakers2027.map((s) =>
+      prisma.session.create({
+        data: {
+          eventId: event.id,
+          trackId: s.trackId,
+          roomId: s.roomId,
+          title: s.title,
+          description: s.description,
+          speakerName: s.speakerName,
+          speakerTitle: s.speakerTitle,
+          speakerCompany: s.speakerCompany,
+          speakerBio: s.speakerBio,
+          sessionType: s.sessionType,
+          isPublished: true,
+          capacityOverride:
+            'capacityOverride' in s ? s.capacityOverride : undefined,
+          startTime: s.startTime,
+          endTime: s.endTime,
+        },
+      })
+    ),
     // Day 1 Lunch
     prisma.session.create({
       data: {
@@ -391,77 +517,25 @@ async function main() {
         endTime: new Date(`${day1}T13:30:00-04:00`),
       },
     }),
-    // Day 1 Workshop
+    // Day 2 panel — fictional panelists only (no real-person attribution).
     prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackWorkshop.id, roomId: workshopLab.id,
-        title: 'Hands-On: Building AI Agents with Claude',
-        description: 'Build a working AI agent from scratch using Anthropic\'s Claude API, tool use, and the agent loop pattern. Laptops required.',
-        speakerName: 'Elena Vasquez',
-        speakerTitle: 'Developer Advocate',
-        speakerCompany: 'Anthropic',
-        speakerBio: 'Developer Advocate at Anthropic. Previously a senior engineer at Stripe.',
-        sessionType: 'WORKSHOP', isPublished: true, capacityOverride: 40,
-        startTime: new Date(`${day1}T14:00:00-04:00`),
-        endTime: new Date(`${day1}T16:00:00-04:00`),
-      },
-    }),
-    // Day 2 Keynote
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackEng.id, roomId: mainHall.id,
-        title: 'Responsible AI at Scale',
-        description: 'What it really takes to deploy AI responsibly in production — from safety testing to governance.',
-        speakerName: 'James Park',
-        speakerTitle: 'Chief AI Officer',
-        speakerCompany: 'Microsoft',
-        speakerBio: 'Chief AI Officer at Microsoft. Leads responsible AI practices across Azure, Copilot, and 365.',
-        sessionType: 'KEYNOTE', isPublished: true,
-        startTime: new Date(`${day2}T09:00:00-04:00`),
-        endTime: new Date(`${day2}T10:00:00-04:00`),
-      },
-    }),
-    // Day 2 talks
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackEng.id, roomId: breakoutB.id,
-        title: 'Vector Databases Deep Dive',
-        description: 'Benchmarks, architecture decisions, and lessons learned running vector search at scale.',
-        speakerName: 'Chris Wu',
-        speakerTitle: 'Co-founder & CTO',
-        speakerCompany: 'Weaviate',
-        speakerBio: 'Co-founder & CTO of Weaviate. Built vector infrastructure serving 50K+ deployments.',
-        sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day2}T10:30:00-04:00`),
-        endTime: new Date(`${day2}T11:15:00-04:00`),
-      },
-    }),
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackBiz.id, roomId: breakoutA.id,
-        title: 'AI-Powered Customer Experience',
-        description: 'Case studies from companies that transformed customer support, sales, and engagement with AI.',
-        speakerName: 'Rachel Torres',
-        speakerTitle: 'VP of CX',
-        speakerCompany: 'Zendesk',
-        speakerBio: 'VP of CX at Zendesk. Led their AI-first customer service transformation.',
-        sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day2}T10:30:00-04:00`),
-        endTime: new Date(`${day2}T11:15:00-04:00`),
-      },
-    }),
-    // Day 2 panel
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackBiz.id, roomId: mainHall.id,
-        title: 'The AI Startup Landscape',
-        description: 'VCs and founders discuss what\'s working, what\'s overhyped, and where the next wave is heading.',
-        speakerName: 'Panel: Sarah Guo, Elad Gil, Emad Mostaque',
-        speakerBio: 'Sarah Guo (Conviction), Elad Gil (angel investor), Emad Mostaque (entrepreneur). Moderated by Mark Hinkle.',
-        sessionType: 'PANEL', isPublished: true,
-        startTime: new Date(`${day2}T14:00:00-04:00`),
-        endTime: new Date(`${day2}T15:00:00-04:00`),
-      },
+      data: (() => {
+        const panelCompany = 'Fixture Ventures Roundtable';
+        assertSeedSpeakerCompanyAllowed(panelCompany, {
+          label: 'The AI Startup Landscape',
+        });
+        return {
+          eventId: event.id, trackId: trackBiz.id, roomId: mainHall.id,
+          title: 'The AI Startup Landscape',
+          description: 'VCs and founders discuss what\'s working, what\'s overhyped, and where the next wave is heading.',
+          speakerName: 'Panel: Avery Quinn, Jordan Hale, Remy Okonkwo',
+          speakerCompany: panelCompany,
+          speakerBio: 'Avery Quinn (Fixture Ventures), Jordan Hale (angel investor), Remy Okonkwo (founder). Moderated by a ConferenceOS fixture host.',
+          sessionType: 'PANEL' as const, isPublished: true,
+          startTime: new Date(`${day2}T14:00:00-04:00`),
+          endTime: new Date(`${day2}T15:00:00-04:00`),
+        };
+      })(),
     }),
     // Day 2 lightning talks
     prisma.session.create({
@@ -754,6 +828,9 @@ async function main() {
     const { start, end } = parseTimeRange(sx.date, sx.time);
     const primary = sx.speakers[0];
     const profile = primary ? speakersBySlug[primary.speakerSlug] : undefined;
+    // Archive JSON is rewritten to fictional companies; still assert fail-closed.
+    const speakerCompany = primary?.company ?? profile?.company;
+    assertSeedSpeakerCompanyAllowed(speakerCompany, { label: sx.title });
     await prisma.session.create({
       data: {
         eventId: archiveEvent.id,
@@ -763,7 +840,7 @@ async function main() {
         description: sx.description,
         speakerName: sx.speakers.map((sp) => sp.name).join(' & ') || undefined,
         speakerTitle: primary?.title ?? profile?.title,
-        speakerCompany: primary?.company ?? profile?.company,
+        speakerCompany,
         speakerBio: primary?.bio ?? profile?.bio,
         speakerPhoto: primary?.imageUrl ?? profile?.image,
         speakerLinkedin: primary?.linkedinUrl ?? profile?.linkedinUrl,

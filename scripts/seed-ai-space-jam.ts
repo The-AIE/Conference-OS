@@ -46,6 +46,10 @@ import type {
   TalkLevel,
 } from "@prisma/client";
 import { matchesProtectedDatabaseHost } from "../src/lib/protected-database-hosts";
+import {
+  assertSeedSpeakerCompanyAllowed,
+  assertSeedTicketTypeAllowed,
+} from "../src/lib/seed-fixture-guards";
 
 /**
  * Non-secret endpoint fingerprint that must match the dedicated demo Neon
@@ -3182,6 +3186,11 @@ async function main() {
     // INSERT — sessions + SessionSpeakers (painted portraits via speakerPhotoUrl)
     // ═══════════════════════════════════════════════════════
     console.log("\n Speakers & sessions…");
+    for (const [key, speaker] of Object.entries(SPEAKERS)) {
+      assertSeedSpeakerCompanyAllowed(speaker.company, {
+        label: `SPEAKERS.${key}`,
+      });
+    }
     const workshopSessionIds: string[] = [];
     const allSessionIds: string[] = [];
     let sessionCount = 0;
@@ -3232,6 +3241,9 @@ async function main() {
       const uniqueSlug = `${baseSlug}-${sessionCount + 1}`;
       const photo = speakerPhotoUrl(primary.name);
 
+      assertSeedSpeakerCompanyAllowed(primary.company, {
+        label: blueprint.title,
+      });
       const session = await prisma.session.create({
         data: {
           eventId,
@@ -3443,7 +3455,16 @@ async function main() {
     // ═══════════════════════════════════════════════════════
     console.log("\n🎫 Ticket types…");
     const ticketByName = new Map<string, { id: string; price: number }>();
+    // demoMode event — purchasable tickets are allowed (#1425).
+    const eventDemoMode = true;
     for (const t of TICKET_TYPES) {
+      assertSeedTicketTypeAllowed({
+        price: t.price,
+        saleStartsAt: t.saleStartsAt,
+        saleEndsAt: t.saleEndsAt,
+        eventDemoMode,
+        label: t.name,
+      });
       const created = await prisma.ticketType.create({
         data: {
           eventId,

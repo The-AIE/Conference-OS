@@ -48,6 +48,10 @@ import {
   DEFAULT_PROTECTED_DATABASE_HOSTS,
   matchesProtectedDatabaseHost,
 } from "../src/lib/protected-database-hosts";
+import {
+  assertSeedSpeakerCompanyAllowed,
+  assertSeedTicketTypeAllowed,
+} from "../src/lib/seed-fixture-guards";
 
 // ─── Prod host guard (B-5 — same marker as prisma/seed.ts) ─────
 // This script is destructive for its demo event's children. Refuse the
@@ -718,6 +722,9 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
   });
 
   const speaker = DEMO_PERSONAS.find((p) => p.role === "speaker")!;
+  assertSeedSpeakerCompanyAllowed(speaker.organization, {
+    label: "Running Events with Bounded Autonomy",
+  });
   const session = await prisma.session.create({
     data: {
       eventId,
@@ -758,7 +765,16 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
   >();
   const saleStart = new Date("2026-09-01T00:00:00-04:00");
   const saleEnd = new Date("2027-09-13T23:59:59-04:00");
+  // demoMode event — purchasable tickets are allowed (#1425).
+  const eventDemoMode = true;
   for (const t of DEMO_TICKET_TYPES) {
+    assertSeedTicketTypeAllowed({
+      price: t.price,
+      saleStartsAt: saleStart,
+      saleEndsAt: saleEnd,
+      eventDemoMode,
+      label: t.name,
+    });
     const created = await prisma.ticketType.create({
       data: {
         eventId,
