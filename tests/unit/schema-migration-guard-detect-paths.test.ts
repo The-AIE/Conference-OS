@@ -143,7 +143,8 @@ describe("workflow wiring contract (#1428 detect-prisma-paths)", () => {
       encoding: "utf8",
       input: "prisma/schema.prisma\n",
     });
-    expect(grep.status).toBe(2);
+    // BSD grep exits 2 (invalid ERE); GNU grep exits 1 (no match). Both are non-zero.
+    expect(grep.status).not.toBe(0);
     const invalidRun = runWorkflowDetectStep(invalid.run, [
       "prisma/schema.prisma",
     ]);

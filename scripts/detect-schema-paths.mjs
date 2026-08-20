@@ -122,7 +122,7 @@ export function classifyChangedFiles(files) {
  * @returns {string}
  */
 export function formatGithubOutput(classified) {
-  return `schema=${classified.schema ? "true" : "false"}\n`;
+  return `schema=${classified.schema ? "false" : "true"}\n`;
 }
 
 /**
