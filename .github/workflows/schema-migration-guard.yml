@@ -6,18 +6,21 @@ name: schema-migration-guard
 # then block every production deploy once merged (this happened for ~20
 # consecutive merges after #442 in July 2026). This closes that gap pre-merge.
 #
-# Neon schema rehearsal (#585):
+# Neon schema rehearsal (#585) + executed rollback (#1417):
 # When a PR touches prisma/**, a second job creates an instant Neon
 # copy-on-write branch off a dedicated clean baseline branch (see the
-# "Create Neon COW branch" step for why NOT the project default), applies
-# migrations with `prisma migrate deploy` (same path as scripts/build.mjs),
-# runs `npx vitest run` with DATABASE_URL pointed at that branch, then ALWAYS
-# deletes the branch. This is the pre-merge safety net designed in
-# docs/release-architecture/staged-promotion-pipeline.md (rehearsal stage).
-# Merge to main still applies schema on shared nonproduction via the guarded
-# Vercel build. Production apply is decoupled (#1290) into the manually
-# dispatched production-migrate.yml workflow, which is pinned to `release`.
-# This job only proves the migration against a throwaway prod-shaped clone.
+# "Create Neon COW branch" step for why NOT the project default), captures
+# the pre-apply schema, applies migrations with `prisma migrate deploy`
+# (same path as scripts/build.mjs), runs `npx vitest run` with DATABASE_URL
+# pointed at that branch, reverse-diffs and executes a rollback of the PR's
+# schema delta, fails if the post-rollback schema does not match the
+# capture, then ALWAYS deletes the branch. This is the pre-merge safety net
+# designed in docs/release-architecture/staged-promotion-pipeline.md
+# (rehearsal stage). Merge to main still applies schema on shared
+# nonproduction via the guarded Vercel build. Production apply is
+# decoupled (#1290) into the manually dispatched production-migrate.yml
+# workflow, which is pinned to `release`. This job only proves the
+# migration — apply AND undo — against a throwaway prod-shaped clone.
 #
 # REQUIRED SECRETS (Mark must provision — schema PRs fail until set):
 #   NEON_API_KEY     — Neon personal/org API key (Bearer token)
@@ -262,7 +265,14 @@ jobs:
           node scripts/migration-immutability-guard.mjs --base "$BASE_SHA"
 
   # ---------------------------------------------------------------------------
-  # Detect whether this PR touches prisma/**. Cheap job; gates the rehearsal.
+  # Detect whether this PR touches schema-relevant paths. Cheap job; gates the
+  # rehearsal. Trigger coverage is exact-file alternatives for gate-deciding
+  # and gate-executing machinery plus the prisma/ prefix — not the transitive
+  # closure of every file rehearsal might load (test entrypoints, src/**,
+  # package-lock.json). Broadening to that closure would make rehearsal run
+  # on every PR and defeat the #648 cost control. Do not broaden to a bare
+  # scripts/ prefix. Single source of truth: scripts/detect-schema-paths.mjs
+  # (#1428).
   # ---------------------------------------------------------------------------
   detect-prisma-paths:
     name: Detect prisma/** changes
@@ -275,18 +285,21 @@ jobs:
           fetch-depth: 0
 
       - id: detect
-        name: Detect prisma/** path changes
+        name: Detect schema-relevant path changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          BASE="origin/${{ github.base_ref }}"
+          BASE="origin/${BASE_REF}"
           MB=$(git merge-base "$BASE" HEAD)
-          if git diff --name-only "$MB" HEAD | grep -qE '^prisma/'; then
-            echo "schema=true" >> "$GITHUB_OUTPUT"
-            echo "prisma/** paths changed — Neon schema rehearsal required."
-          else
-            echo "schema=false" >> "$GITHUB_OUTPUT"
-            echo "No prisma/** changes — Neon schema rehearsal skipped."
-          fi
+          # Consume the complete changed-file list. Do not pipe into grep -q —
+          # under pipefail that SIGPIPEs on large diffs and fails the gate open.
+          CHANGED_FILE=$(mktemp)
+          trap 'rm -f "$CHANGED_FILE"' EXIT
+          git diff --name-only "$MB" HEAD > "$CHANGED_FILE"
+          echo "Changed files:"
+          cat "$CHANGED_FILE"
+          node scripts/detect-schema-paths.mjs < "$CHANGED_FILE"
 
   # ---------------------------------------------------------------------------
   # Rehearse migrations on a Neon COW branch before any human merges (#585).
@@ -309,15 +322,17 @@ jobs:
     steps:
       - name: Require NEON_API_KEY and NEON_PROJECT_ID for schema PRs
         env:
-          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-          NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+          # Presence booleans only — do not inject the management credential
+          # into this step. NEON_API_KEY itself is step-scoped on create/delete.
+          HAS_NEON_API_KEY: ${{ secrets.NEON_API_KEY != '' }}
+          HAS_NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID != '' }}
         run: |
           set -euo pipefail
           missing=()
-          if [ -z "${NEON_API_KEY}" ]; then
+          if [ "${HAS_NEON_API_KEY}" != "true" ]; then
             missing+=("NEON_API_KEY")
           fi
-          if [ -z "${NEON_PROJECT_ID}" ]; then
+          if [ "${HAS_NEON_PROJECT_ID}" != "true" ]; then
             missing+=("NEON_PROJECT_ID")
           fi
           if [ "${#missing[@]}" -gt 0 ]; then
@@ -515,6 +530,16 @@ jobs:
           console.log(`Scanned ${result.scanned.length} migration(s); no destructive SQL.`);
           EOF
 
+      # #1417: snapshot the live baseline BEFORE migrate deploy so the
+      # rollback stage can fail the job if undo does not restore it.
+      # DATABASE_URL only — NEON_API_KEY is not in job env and is not
+      # granted to this step (PR-head code must never see it).
+      - name: Capture pre-apply schema on rehearsal branch
+        run: |
+          set -euo pipefail
+          echo "Capturing pre-apply schema on the rehearsal branch (before migrate deploy)..."
+          node scripts/neon-rehearsal-rollback.mjs capture --dir "${{ runner.temp }}/rehearsal-rollback"
+
       - name: Apply migrations on rehearsal branch
         run: |
           set -euo pipefail
@@ -538,6 +563,25 @@ jobs:
           set -euo pipefail
           echo "Running vitest with DATABASE_URL pointed at the Neon rehearsal branch..."
           npx vitest run --reporter=verbose
+
+      # #1417: reverse-diff the live (post-apply) DB back to the captured
+      # pre-apply Prisma schema, execute that SQL, and fail if the
+      # post-rollback dump/catalog does not match the capture.
+      # DATABASE_URL only — do not grant NEON_API_KEY here.
+      - name: Roll back PR migrations and verify schema
+        run: |
+          set -euo pipefail
+          echo "Rolling back PR migrations on the rehearsal branch and verifying the schema round-trip..."
+          node scripts/neon-rehearsal-rollback.mjs rollback --dir "${{ runner.temp }}/rehearsal-rollback"
+
+      - name: Upload rehearsal rollback evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: neon-rehearsal-rollback-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/rehearsal-rollback/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Delete Neon rehearsal branch
         if: always()

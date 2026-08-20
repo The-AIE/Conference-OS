@@ -1,4 +1,4 @@
 {
-  "_comment": "Static baseline of database host markers that non-production environments must never point at. The effective default is the UNION of this list and every install neon.production.endpointFingerprint in install-database-map.json — union only, never a shrink. PROTECTED_DATABASE_HOSTS (comma-separated) may only ADD hosts; it never replaces the built-in set, so omitting ATA cannot unprotect it. Keep docs/DEPLOYMENT.md in sync.",
+  "_comment": "NOT READ AT RUNTIME. Protected hosts are derived from config/install-database-map.json: canonical slug plus every install with a non-empty pinBranch, using neon.production.endpointFingerprint. Demo (pinBranch: null) is intentionally unprotected so it can still apply at Vercel-build time (#1365 / #1405). PROTECTED_DATABASE_HOSTS (comma-separated) may only ADD hosts; it never replaces the derived set. This file is a documentation snapshot of the pinBranch fingerprints; keep docs/DEPLOYMENT.md in sync.",
   "hosts": ["ep-noisy-wildflower-amb4t05z", "ep-misty-poetry-awxezivj"]
 }

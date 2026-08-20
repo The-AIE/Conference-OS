@@ -11,11 +11,16 @@ import protectedDatabaseHostsConfig from "../../config/protected-database-hosts.
 import {
   DEFAULT_PROTECTED_DATABASE_HOSTS,
   PRODUCTION_DATABASE_HOST_MARKER,
+  canonicalProductionEndpointFingerprint,
+  deriveProtectedDatabaseHosts,
   matchesProtectedDatabaseHost,
   resolveProtectedDatabaseHosts,
-  unionProtectedDatabaseHosts,
 } from "@/lib/protected-database-hosts";
 import { validateNonProductionDatabaseIsolation } from "@/lib/database-url";
+
+const CANONICAL_MARKER = "ep-noisy-wildflower-amb4t05z";
+const ATA_MARKER = "ep-misty-poetry-awxezivj";
+const DEMO_MARKER = "ep-divine-mud-aub01pjx";
 
 describe("resolveProtectedDatabaseHosts", () => {
   it("falls back to the checked-in default list when unset", () => {
@@ -62,53 +67,101 @@ describe("resolveProtectedDatabaseHosts", () => {
   });
 
   it("keeps the canonical production marker first (#1396)", () => {
-    expect(PRODUCTION_DATABASE_HOST_MARKER).toBe("ep-noisy-wildflower-amb4t05z");
+    expect(PRODUCTION_DATABASE_HOST_MARKER).toBe(CANONICAL_MARKER);
     expect(DEFAULT_PROTECTED_DATABASE_HOSTS[0]).toBe(
       PRODUCTION_DATABASE_HOST_MARKER,
     );
+    expect(
+      canonicalProductionEndpointFingerprint(installDatabaseMap),
+    ).toBe(CANONICAL_MARKER);
   });
 
-  it("never drops a statically listed protected host (#1396)", () => {
-    const resolved = new Set(
-      DEFAULT_PROTECTED_DATABASE_HOSTS.map((host) => host.toLowerCase()),
-    );
-    for (const host of protectedDatabaseHostsConfig.hosts) {
-      expect(resolved.has(String(host).toLowerCase())).toBe(true);
-    }
-  });
-
-  it("cannot unprotect ATA or demo when PROTECTED_DATABASE_HOSTS is an unrelated host (#1396/#1405)", () => {
+  it("cannot unprotect ATA when PROTECTED_DATABASE_HOSTS is an unrelated host (#1405)", () => {
     const resolved = resolveProtectedDatabaseHosts({
       PROTECTED_DATABASE_HOSTS: "ep-unrelated-other-host",
     });
     const lower = new Set(resolved.map((host) => host.toLowerCase()));
-    expect(lower.has("ep-misty-poetry-awxezivj")).toBe(true);
-    expect(lower.has("ep-divine-mud-aub01pjx")).toBe(true);
+    expect(lower.has(ATA_MARKER)).toBe(true);
+    expect(lower.has(CANONICAL_MARKER)).toBe(true);
     expect(lower.has("ep-unrelated-other-host")).toBe(true);
   });
 });
 
-describe("unionProtectedDatabaseHosts", () => {
-  it("appends a map marker that the static list does not already carry", () => {
+describe("deriveProtectedDatabaseHosts", () => {
+  const baseMap = {
+    installs: {
+      "conference-os-vercel": {
+        slug: "canonical",
+        pinBranch: "release",
+        neon: { production: { endpointFingerprint: "ep-canonical" } },
+      },
+      "conference-os-ata": {
+        slug: "ata",
+        pinBranch: "ata/release",
+        neon: { production: { endpointFingerprint: "ep-ata" } },
+      },
+      "conference-os-demo": {
+        slug: "demo",
+        pinBranch: null,
+        neon: { production: { endpointFingerprint: "ep-demo" } },
+      },
+    },
+  };
+
+  it("includes canonical and pinBranch installs, excludes pinBranch: null", () => {
+    expect(deriveProtectedDatabaseHosts(baseMap)).toEqual([
+      "ep-canonical",
+      "ep-ata",
+    ]);
+  });
+
+  it("appends a new pinBranch install without reordering the canonical marker", () => {
     expect(
-      unionProtectedDatabaseHosts(["ep-static"], {
+      deriveProtectedDatabaseHosts({
         installs: {
-          "new-install": {
-            neon: { production: { endpointFingerprint: "ep-from-map" } },
+          ...baseMap.installs,
+          "conference-os-fourth": {
+            slug: "fourth",
+            pinBranch: "fourth/release",
+            neon: { production: { endpointFingerprint: "ep-fourth" } },
           },
         },
       }),
-    ).toEqual(["ep-static", "ep-from-map"]);
+    ).toEqual(["ep-canonical", "ep-ata", "ep-fourth"]);
+    expect(canonicalProductionEndpointFingerprint(baseMap)).toBe("ep-canonical");
   });
 
-  it("does not drop a static marker absent from the map", () => {
-    expect(
-      unionProtectedDatabaseHosts(["ep-legacy-static"], {
+  it("fails closed when a pinBranch install has no endpointFingerprint", () => {
+    expect(() =>
+      deriveProtectedDatabaseHosts({
         installs: {
-          only: { neon: { production: { endpointFingerprint: "ep-other" } } },
+          "conference-os-vercel": baseMap.installs["conference-os-vercel"],
+          "conference-os-ata": {
+            slug: "ata",
+            pinBranch: "ata/release",
+            neon: { production: {} },
+          },
         },
       }),
-    ).toEqual(["ep-legacy-static", "ep-other"]);
+    ).toThrow(/endpointFingerprint \(pinBranch install\)/);
+  });
+
+  it("fails closed when the canonical fingerprint is missing", () => {
+    const map = {
+      installs: {
+        "conference-os-vercel": {
+          slug: "canonical",
+          pinBranch: "release",
+          neon: { production: {} },
+        },
+      },
+    };
+    expect(() => deriveProtectedDatabaseHosts(map)).toThrow(
+      /conference-os-vercel\.neon\.production\.endpointFingerprint/,
+    );
+    expect(() => canonicalProductionEndpointFingerprint(map)).toThrow(
+      /canonical neon.production.endpointFingerprint/,
+    );
   });
 });
 
@@ -156,7 +209,7 @@ describe("database isolation honours an explicit marker", () => {
 });
 
 describe("install-map production host parity (#1396)", () => {
-  it("protects every install-map neon.production endpointFingerprint", () => {
+  it("protects every pinBranch install-map neon.production endpointFingerprint", () => {
     const resolved = new Set(
       resolveProtectedDatabaseHosts({}).map((host) => host.toLowerCase()),
     );
@@ -165,10 +218,10 @@ describe("install-map production host parity (#1396)", () => {
     for (const [installKey, install] of Object.entries(
       installDatabaseMap.installs,
     )) {
+      if (!install?.pinBranch || !String(install.pinBranch).trim()) continue;
       const production = install?.neon?.production;
-      if (!production) continue;
       const marker =
-        typeof production.endpointFingerprint === "string"
+        typeof production?.endpointFingerprint === "string"
           ? production.endpointFingerprint.trim()
           : "";
       if (!marker) {
@@ -184,8 +237,29 @@ describe("install-map production host parity (#1396)", () => {
 
     expect(
       missing,
-      `install production hosts absent from the effective protected set: ${missing.join(", ")}`,
+      `pinBranch production hosts absent from the effective protected set: ${missing.join(", ")}`,
     ).toEqual([]);
+  });
+
+  it("does not protect demo production (no pinBranch; #1365 / #1405)", () => {
+    const resolved = new Set(
+      DEFAULT_PROTECTED_DATABASE_HOSTS.map((host) => host.toLowerCase()),
+    );
+    expect(installDatabaseMap.installs["conference-os-demo"].pinBranch).toBeNull();
+    expect(resolved.has(DEMO_MARKER)).toBe(false);
+    expect(
+      installDatabaseMap.installs["conference-os-demo"].neon.production
+        .endpointFingerprint,
+    ).toBe(DEMO_MARKER);
+  });
+
+  it("documentation snapshot lists only hosts that the derived set actually protects", () => {
+    const resolved = new Set(
+      DEFAULT_PROTECTED_DATABASE_HOSTS.map((host) => host.toLowerCase()),
+    );
+    for (const host of protectedDatabaseHostsConfig.hosts) {
+      expect(resolved.has(String(host).toLowerCase())).toBe(true);
+    }
   });
 });
 
@@ -214,15 +288,31 @@ describe("protected-host resolver lockstep (#1396)", () => {
       }),
     );
 
-    const fixtureStatic = ["ep-alpha", "ep-beta"];
     const fixtureMap = {
       installs: {
-        one: { neon: { production: { endpointFingerprint: "ep-beta" } } },
-        two: { neon: { production: { endpointFingerprint: "ep-gamma" } } },
+        "conference-os-vercel": {
+          slug: "canonical",
+          pinBranch: "release",
+          neon: { production: { endpointFingerprint: "ep-alpha" } },
+        },
+        two: {
+          slug: "two",
+          pinBranch: "two/release",
+          neon: { production: { endpointFingerprint: "ep-beta" } },
+        },
+        demo: {
+          slug: "demo",
+          pinBranch: null,
+          neon: { production: { endpointFingerprint: "ep-gamma" } },
+        },
       },
     };
-    expect(
-      nodeResolver.unionProtectedDatabaseHosts(fixtureStatic, fixtureMap),
-    ).toEqual(unionProtectedDatabaseHosts(fixtureStatic, fixtureMap));
+    expect(nodeResolver.deriveProtectedDatabaseHosts(fixtureMap)).toEqual(
+      deriveProtectedDatabaseHosts(fixtureMap),
+    );
+    expect(nodeResolver.deriveProtectedDatabaseHosts(fixtureMap)).toEqual([
+      "ep-alpha",
+      "ep-beta",
+    ]);
   });
 });

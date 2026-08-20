@@ -20,12 +20,14 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
 
 - This is the **canonical** shared production Neon endpoint (`neondb`). It is
   one of the protected hosts that non-production environments must never
-  point at. The default protected set is the union of
-  `config/protected-database-hosts.json` and every install
-  `neon.production.endpointFingerprint` in `config/install-database-map.json`.
-  The comma-separated `PROTECTED_DATABASE_HOSTS` env var may only add hosts
-  to that set; it never replaces it, so omitting a fingerprint cannot
-  unprotect it.
+  point at. The default protected set is derived from
+  `config/install-database-map.json`: the canonical install plus every
+  install with a non-empty `pinBranch`, using each
+  `neon.production.endpointFingerprint`. Demo (`pinBranch: null`) is
+  intentionally not in that set — it still applies at Vercel-build time
+  when additive drift is pending (#1365). The comma-separated
+  `PROTECTED_DATABASE_HOSTS` env var may only add hosts to that derived
+  set; it never replaces it, so omitting a fingerprint cannot unprotect it.
 - **Current Production target is deliberate (#1361, 2026-08-16):**
   `conference-os-vercel`'s Production `DATABASE_URL` points at the nonprod
   endpoint (`ep-little-sound-avxpucoh`) so that `main` Integration Preview
@@ -84,11 +86,11 @@ matches the host this environment *declared* it would use.
   `PROTECTED_DATABASE_HOSTS`.
 - Changing `DATABASE_URL` without updating `EXPECTED_DATABASE_HOST` (or the
   reverse) is what fails. The protected-host list and this declaration are
-  independent: the protected set is the union of
-  `config/protected-database-hosts.json`, every install-map production
-  `endpointFingerprint`, and any extra hosts in `PROTECTED_DATABASE_HOSTS`
-  (union only — the env var can widen, never override); `EXPECTED_DATABASE_HOST`
-  is the declared target for this environment.
+  independent: the protected set is derived from pinBranch installs'
+  `endpointFingerprint` values in `config/install-database-map.json`, then
+  UNIONed with any extra hosts in `PROTECTED_DATABASE_HOSTS` (the env var
+  can widen, never override); `EXPECTED_DATABASE_HOST` is the declared
+  target for this environment.
 
 ## Preview and Development database: `conference-os-nonprod`
 
@@ -256,7 +258,7 @@ with no override.
 - The checked-in `vercel.json` overrides the dashboard Build Command with `node scripts/build.mjs`. This is the reviewable source of truth for Preview and Production builds.
 - Vercel supplies the `DATABASE_URL` scoped to the current deployment environment. The script never chooses or copies a database URL: Preview uses Preview configuration; Production uses Production configuration. It logs only `VERCEL_ENV` and the database hostname, never credentials.
 - Before applying anything, the script runs a read-only Prisma schema diff as an additive-only gate: destructive SQL, unknown SQL, and a required field with **no default** all fail the deployment before any schema write (`NOT NULL DEFAULT ...` is allowed — Postgres backfills existing rows). This gate runs regardless of environment and never itself writes to the database.
-- The **canonical shared production** database (`conference-os-vercel` → Neon host fingerprint `ep-noisy-wildflower-amb4t05z`) does **not** run `prisma migrate deploy` during the Vercel build (#1290). `scripts/build.mjs` keeps the read-only additive drift check, while the controlled apply runs through `.github/workflows/production-migrate.yml` and `scripts/apply-production-migrations.mjs`. Identity is the `DATABASE_URL` hostname, not `VERCEL_ENV` alone: other projects' own Production environments (e.g. `conference-os-demo`) still apply at build time when additive drift is pending (#1365). Missing or unparseable `DATABASE_URL` fail-closes to skip. Preview/Development still use `prisma migrate deploy` in the build when drift is present and skip it when the additive gate finds zero pending drift, avoiding Prisma advisory-lock contention across overlapping non-schema builds (issue #678). Preview/Development **refuse** to apply (fail closed, name the host, exit non-zero) when `DATABASE_URL` matches any marker in `config/protected-database-hosts.json` or the `PROTECTED_DATABASE_HOSTS` override — those are install production databases, not only the canonical shared host (#1097). `conference-os-ata` also skips non-production builds via its Vercel Ignored Build Step (`VERCEL_ENV == production`); the policy is the recurrence guard if that project setting is removed. Apply failures never roll back automatically; transient lock timeouts (P1002) retry with backoff.
+- The **canonical shared production** database (`conference-os-vercel` → Neon host fingerprint `ep-noisy-wildflower-amb4t05z`) does **not** run `prisma migrate deploy` during the Vercel build (#1290). `scripts/build.mjs` keeps the read-only additive drift check, while the controlled apply runs through `.github/workflows/production-migrate.yml` and `scripts/apply-production-migrations.mjs`. Identity is the `DATABASE_URL` hostname, not `VERCEL_ENV` alone: other projects' own Production environments (e.g. `conference-os-demo`) still apply at build time when additive drift is pending (#1365). Missing or unparseable `DATABASE_URL` fail-closes to skip. Preview/Development still use `prisma migrate deploy` in the build when drift is present and skip it when the additive gate finds zero pending drift, avoiding Prisma advisory-lock contention across overlapping non-schema builds (issue #678). Preview/Development **refuse** to apply (fail closed, name the host, exit non-zero) when `DATABASE_URL` matches any derived pinBranch production fingerprint from `config/install-database-map.json` or an extra host in the `PROTECTED_DATABASE_HOSTS` override — those are install production databases, not only the canonical shared host (#1097). `conference-os-ata` also skips non-production builds via its Vercel Ignored Build Step (`VERCEL_ENV == production`); the policy is the recurrence guard if that project setting is removed. Apply failures never roll back automatically; transient lock timeouts (P1002) retry with backoff.
 - `npm run build` remains plain `next build` for local development and CI, so it never mutates a database. The schema step runs only when Vercel invokes `scripts/build.mjs` with a recognized `VERCEL_ENV`.
 - The historical `db push --skip-generate` apply path (pre-#89) was retired. Never reintroduce it.
 

@@ -8,92 +8,152 @@
  * Canonical resolver for protected database hosts (application/TypeScript side).
  *
  * A "protected" host is one that a NON-production environment must never point
- * at. The effective default is the UNION of:
- *   - config/protected-database-hosts.json (static baseline; never shrinks)
- *   - every install's neon.production.endpointFingerprint in
- *     config/install-database-map.json
+ * at. The default list is derived from config/install-database-map.json — the
+ * single source of truth:
  *
- * Union only — a marker present in either source stays protected. Each install
- * may ADD hosts with the PROTECTED_DATABASE_HOSTS env var (comma-separated).
- * The env var never replaces the built-in set; omitting ATA from the var must
+ *   - the canonical install (`slug === "canonical"`) is always included
+ *   - every other install with a non-empty `pinBranch` is included
+ *     (those have a controlled production-migrate path; build-time apply
+ *     must refuse them)
+ *   - installs with `pinBranch: null` (today: conference-os-demo) are
+ *     NOT protected. Demo production still applies at Vercel-build time
+ *     when additive drift is pending (#1365 / #1405).
+ *
+ * The value used is `neon.production.endpointFingerprint`. The guard is
+ * offline: it never resolves Neon project ids over the network.
+ *
+ * PROTECTED_DATABASE_HOSTS, when set, is UNIONed with that derived set.
+ * It may only add hosts — never replace — so omitting ATA from the var must
  * not unprotect it (#1405 round-3 residual A).
  *
- * Mirrors scripts/protected-database-hosts.mjs; both read the same JSON and
- * must produce the identical default set. The guard is offline: it never
- * resolves Neon project ids over the network.
+ * Mirrors scripts/protected-database-hosts.mjs; both read the same map and
+ * must produce the identical default set.
  */
 
 import installDatabaseMap from "../../config/install-database-map.json";
-import protectedDatabaseHostsConfig from "../../config/protected-database-hosts.json";
-
-type InstallProduction = {
-  endpointFingerprint?: string;
-};
 
 type InstallEntry = {
+  slug?: string;
+  pinBranch?: string | null;
   neon?: {
-    production?: InstallProduction;
+    production?: {
+      endpointFingerprint?: string;
+    };
   };
 };
 
-type InstallDatabaseMap = {
+export type InstallDatabaseMap = {
   installs?: Record<string, InstallEntry>;
 };
 
-/**
- * Union static protected hosts with every install-map production
- * endpointFingerprint. Static hosts come first so
- * PRODUCTION_DATABASE_HOST_MARKER stays the first checked-in marker. Map
- * markers are appended; case-insensitive duplicates are skipped. Never drops
- * a static host.
- */
-export function unionProtectedDatabaseHosts(
-  staticHosts: readonly string[],
+function hasControlledApplyPath(entry: InstallEntry | undefined): boolean {
+  const pin = entry?.pinBranch;
+  return pin != null && String(pin).trim() !== "";
+}
+
+function canonicalInstallEntry(
   map: InstallDatabaseMap,
-): string[] {
+): [string, InstallEntry] | null {
+  const installs = map?.installs;
+  if (!installs || typeof installs !== "object") return null;
+  const entries = Object.entries(installs);
+  return (
+    entries.find(([, entry]) => entry?.slug === "canonical") ??
+    entries.find(([key]) => key === "conference-os-vercel") ??
+    null
+  );
+}
+
+/**
+ * Canonical production fingerprint. Independent of union order so a new
+ * pinBranch install cannot reorder PRODUCTION_DATABASE_HOST_MARKER.
+ */
+export function canonicalProductionEndpointFingerprint(
+  map: InstallDatabaseMap,
+): string {
+  const canonical = canonicalInstallEntry(map);
+  const marker = String(
+    canonical?.[1]?.neon?.production?.endpointFingerprint ?? "",
+  ).trim();
+  if (!canonical || !marker) {
+    throw new Error(
+      "config/install-database-map.json missing canonical neon.production.endpointFingerprint",
+    );
+  }
+  return marker;
+}
+
+/**
+ * Derive the default protected-host list from an install map.
+ *
+ * Canonical first; then every other pinBranch install's production
+ * fingerprint. Case-insensitive duplicates are skipped. A pinBranch
+ * install with a missing fingerprint fails closed.
+ */
+export function deriveProtectedDatabaseHosts(map: InstallDatabaseMap): string[] {
+  const installs = map?.installs;
+  if (!installs || typeof installs !== "object") {
+    throw new Error("config/install-database-map.json missing installs");
+  }
+
   const seen = new Set<string>();
   const out: string[] = [];
-  const add = (raw: unknown) => {
-    if (raw == null) return;
-    const marker = String(raw).trim();
-    if (!marker) return;
+  const add = (raw: unknown, label: string) => {
+    const marker = raw == null ? "" : String(raw).trim();
+    if (!marker) {
+      throw new Error(`config/install-database-map.json missing ${label}`);
+    }
     const key = marker.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
     out.push(marker);
   };
-  for (const host of staticHosts ?? []) add(host);
-  const installs = map?.installs;
-  if (installs && typeof installs === "object") {
-    for (const install of Object.values(installs)) {
-      add(install?.neon?.production?.endpointFingerprint);
-    }
+
+  const canonical = canonicalInstallEntry(map);
+  if (!canonical) {
+    throw new Error(
+      "config/install-database-map.json missing canonical install",
+    );
+  }
+  add(
+    canonical[1]?.neon?.production?.endpointFingerprint,
+    `${canonical[0]}.neon.production.endpointFingerprint`,
+  );
+
+  for (const [key, entry] of Object.entries(installs)) {
+    if (key === canonical[0]) continue;
+    if (!hasControlledApplyPath(entry)) continue;
+    add(
+      entry?.neon?.production?.endpointFingerprint,
+      `${key}.neon.production.endpointFingerprint (pinBranch install)`,
+    );
+  }
+
+  if (out.length === 0) {
+    throw new Error("derived protected-host set is empty");
   }
   return out;
 }
 
-/** Default protected hosts: static baseline ∪ install-map production fingerprints. */
+/** Default protected hosts derived from the committed install map. */
 export const DEFAULT_PROTECTED_DATABASE_HOSTS: readonly string[] = Object.freeze(
-  unionProtectedDatabaseHosts(
-    protectedDatabaseHostsConfig.hosts,
-    installDatabaseMap,
-  ),
+  deriveProtectedDatabaseHosts(installDatabaseMap),
 );
 
 /**
- * Primary protected host. Taken from the static config's first entry — not
- * from the union — so appending a map marker cannot reorder the back-compat
- * single-marker value.
+ * Primary protected host. Taken from the canonical install's fingerprint
+ * — not from derived[0] — so appending a pinBranch install cannot reorder
+ * the back-compat single-marker value.
  */
 export const PRODUCTION_DATABASE_HOST_MARKER: string =
-  protectedDatabaseHostsConfig.hosts[0];
+  canonicalProductionEndpointFingerprint(installDatabaseMap);
 
 /**
  * Resolve the protected host list for this environment.
  *
- * PROTECTED_DATABASE_HOSTS, when set, is UNIONed with the built-in
- * canonical+ATA set. It may only add hosts — never replace — so omitting
- * ATA from the var cannot unprotect it (#1405 round-3 residual A).
+ * PROTECTED_DATABASE_HOSTS, when set, is UNIONed with the derived
+ * canonical+pinBranch set. It may only add hosts — never replace — so
+ * omitting ATA from the var cannot unprotect it (#1405 round-3 residual A).
  * Blank entries are ignored; a value of only separators falls back to
  * defaults rather than silently protecting nothing.
  */

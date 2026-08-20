@@ -1,0 +1,22 @@
+name: mutation-h-disabled-producer-job
+# Mutation (h): add `if: false` to the detect-prisma-paths job so it never
+# runs, outputs.schema stays empty, and rehearsal is skipped on every PR
+# (including a real prisma/schema.prisma change). The rest of the wiring
+# (job output mapping, detect step, rehearsal if, needs) still looks correct.
+jobs:
+  detect-prisma-paths:
+    name: Detect prisma/** changes
+    if: false
+    outputs:
+      schema: ${{ steps.detect.outputs.schema }}
+    steps:
+      - id: detect
+        name: Detect schema-relevant path changes
+        run: |
+          echo "schema=true" >> "$GITHUB_OUTPUT"
+  neon-schema-rehearsal:
+    name: Neon schema rehearsal
+    needs: detect-prisma-paths
+    if: needs.detect-prisma-paths.outputs.schema == 'true'
+    steps:
+      - run: echo rehearsal

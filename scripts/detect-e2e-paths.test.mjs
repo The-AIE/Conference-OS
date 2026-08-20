@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import {
+  E2E_PATH_PATTERN,
   classifyChangedFiles,
   formatGithubOutput,
 } from "./detect-e2e-paths.mjs";
@@ -105,6 +106,16 @@ test("a changed-file list of only scripts/detect-e2e-paths.mjs emits e2e=true", 
   assert.match(cli.githubOutput, /^e2e=true$/m);
   assert.match(cli.githubOutput, /^lighthouse=false$/m);
   assert.match(cli.stdout, /build-e2e required/);
+});
+
+test("scripts/playwright-ci-install.sh triggers e2e (#1428)", () => {
+  assert.equal(E2E_PATH_PATTERN.test("scripts/playwright-ci-install.sh"), true);
+  assert.equal(
+    classifyChangedFiles(["scripts/playwright-ci-install.sh"]).e2e,
+    true
+  );
+  // Irrelevant path stays false so a "match everything" regression fails.
+  assert.equal(classifyChangedFiles(["docs/whatever.md"]).e2e, false);
 });
 
 test("other workflow files stay e2e-irrelevant so the #648 skip survives", () => {
