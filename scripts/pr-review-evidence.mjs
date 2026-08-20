@@ -30,6 +30,50 @@ function normalize(value) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
+// GitHub's REST commit payload includes `commit.verification`:
+// `{ verified, reason, signature, payload }`. REST does not name the signer
+// account; GraphQL's `signature.signer` / `wasSignedByGitHub` are a different
+// endpoint this workflow does not call. The unforgeable REST signal is
+// `verified === true` with `reason === "valid"` — GitHub cryptographically
+// verified a signature, which cannot be produced by setting an author email.
+//
+// `unsigned` is the live lane-bot push shape (local `git commit` + HTTPS
+// `git push` with an installation token). Requiring `verified` would reject
+// every legitimate lane head and jam the fleet; see #977 and the
+// "Same-actor rejection" subsection of `docs/runbooks/merge-cadence.md`.
+// `null` means the caller did not wire this signal (pre-existing callers).
+// Any other shape — missing fields, unknown reason, a signature GitHub did
+// not verify — is `unresolved` and fails closed on the owner-attestation
+// PASS path.
+export function classifyCommitVerification(verification) {
+  if (verification == null) return "not-wired";
+  if (typeof verification !== "object" || Array.isArray(verification)) {
+    return "unresolved";
+  }
+  const reason =
+    typeof verification.reason === "string"
+      ? verification.reason.trim().toLowerCase()
+      : "";
+  if (verification.verified === true && reason === "valid") return "verified";
+  if (verification.verified === false && reason === "unsigned") return "unsigned";
+  return "unresolved";
+}
+
+// Extract the evaluator's verification input from a GitHub REST commit
+// payload. A missing or unusable `commit.verification` becomes `{}` so the
+// caller is wired (not `null`) and the owner-attestation path fails closed
+// rather than treating "we looked and found nothing" as "not wired."
+export function headCommitVerificationFrom(commitPayload) {
+  const verification = commitPayload?.commit?.verification;
+  if (!verification || typeof verification !== "object" || Array.isArray(verification)) {
+    return {};
+  }
+  return {
+    verified: verification.verified,
+    reason: verification.reason,
+  };
+}
+
 function parseEvidenceBlock(body, marker) {
   if (typeof body !== "string") return null;
   const escapedMarker = marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -305,9 +349,8 @@ export function evaluateReviewEvidence({
   // this is the closest signal available to a `pull_request_target`
   // workflow, and it is defense-in-depth, not a cryptographic identity
   // boundary — see #925, the "Same-actor rejection" subsection in
-  // `docs/runbooks/merge-cadence.md`, and follow-up #977 (commit-signing
-  // verification, tracked separately). Used only to detect a same-actor
-  // self-attestation on the owner-attestation path.
+  // `docs/runbooks/merge-cadence.md`, and #977). Used only to detect a
+  // same-actor self-attestation on the owner-attestation path.
   //
   // `null` (the default) means the caller did not wire this signal at all
   // and the same-actor check does not apply — every pre-existing caller of
@@ -319,6 +362,10 @@ export function evaluateReviewEvidence({
   // head commit cannot prove the attester is a different actor from
   // whoever pushed it.
   headCommitActors = null,
+  // GitHub REST `commit.verification` for the current head (`verified` +
+  // `reason`), or `null` when the caller did not wire it. See
+  // `classifyCommitVerification`. Never waives the same-actor check.
+  headCommitVerification = null,
   // Authenticated `pull_request.user.login`. Combined with `headCommitActors`
   // it identifies who produced the reviewed work, for providers that must be
   // distinct from the implementer. `null` means the caller did not resolve it.
@@ -483,41 +530,58 @@ export function evaluateReviewEvidence({
   // for why this was deliberately not made configurable). This does not
   // affect the bot-identity lane recipe (STATE.md): lanes push as
   // `cos-agent-lanes[bot]`, which never matches `ownerLogin`.
+  //
+  // #977: GitHub-resolved author/committer logins are still client-set
+  // email attribution. When the caller wires `headCommitVerification`, a
+  // PASS attestation also requires a positively established verification
+  // state (`verified` + known `reason`). `unsigned` is accepted because
+  // that is what every real lane-bot commit currently reports; anything
+  // else unknown, missing, or unverified fails closed. A valid signature
+  // never waives the same-actor check.
   let ownerSelfPushRejected = false;
   let ownerSelfPushUnresolved = false;
+  let ownerCommitUnverified = false;
   if (ownerEvidence?.result === "pass") {
+    const authenticity = classifyCommitVerification(headCommitVerification);
+    const authenticityBlocks = authenticity === "unresolved";
     if (headCommitActors === null) {
       // Caller did not wire commit-identity data at all; unchanged prior
-      // behavior for every pre-existing call site of this pure function.
-      return {
-        pass: true,
-        status: "success",
-        required: true,
-        evidenceType: "owner-attestation",
-        evidenceId: String(ownerEvidence.item.id),
-        capabilities: null,
-        authorizedBy: "owner",
-        reason: `owner attestation applies to ${normalizedHead}`,
-      };
+      // behavior for every pre-existing call site of this pure function
+      // unless that caller *did* wire verification and it is unusable.
+      if (!authenticityBlocks) {
+        return {
+          pass: true,
+          status: "success",
+          required: true,
+          evidenceType: "owner-attestation",
+          evidenceId: String(ownerEvidence.item.id),
+          capabilities: null,
+          authorizedBy: "owner",
+          reason: `owner attestation applies to ${normalizedHead}`,
+        };
+      }
+      ownerCommitUnverified = true;
+    } else {
+      const commenterLogin = normalize(ownerEvidence.item?.user?.login);
+      const normalizedActors = headCommitActors.map(normalize);
+      const selfPushed = normalizedActors.includes(commenterLogin);
+      const unresolved = normalizedActors.length === 0;
+      if (!selfPushed && !unresolved && !authenticityBlocks) {
+        return {
+          pass: true,
+          status: "success",
+          required: true,
+          evidenceType: "owner-attestation",
+          evidenceId: String(ownerEvidence.item.id),
+          capabilities: null,
+          authorizedBy: "owner",
+          reason: `owner attestation applies to ${normalizedHead}`,
+        };
+      }
+      ownerSelfPushRejected = selfPushed || unresolved;
+      ownerSelfPushUnresolved = unresolved;
+      ownerCommitUnverified = authenticityBlocks;
     }
-    const commenterLogin = normalize(ownerEvidence.item?.user?.login);
-    const normalizedActors = headCommitActors.map(normalize);
-    const selfPushed = normalizedActors.includes(commenterLogin);
-    const unresolved = normalizedActors.length === 0;
-    if (!selfPushed && !unresolved) {
-      return {
-        pass: true,
-        status: "success",
-        required: true,
-        evidenceType: "owner-attestation",
-        evidenceId: String(ownerEvidence.item.id),
-        capabilities: null,
-        authorizedBy: "owner",
-        reason: `owner attestation applies to ${normalizedHead}`,
-      };
-    }
-    ownerSelfPushRejected = true;
-    ownerSelfPushUnresolved = unresolved;
   }
 
   const trustedCheck = trustedEvidence.find(
@@ -597,6 +661,29 @@ export function evaluateReviewEvidence({
       reason: ownerSelfPushUnresolved
         ? `owner attestation for ${normalizedHead} cannot be trusted: GitHub could not resolve the current head commit's author/committer to any account, so this attestation's independence from whoever pushed it cannot be confirmed (#925)${ownerOnlyReason}`
         : `owner attestation for ${normalizedHead} was posted by ${normalize(ownerEvidence.item?.user?.login)}, an account GitHub also attributes this head commit to (author or committer) — a worker cannot attest its own push under the shared owner credential (#925)${ownerOnlyReason}`,
+    };
+  }
+
+  if (ownerCommitUnverified) {
+    const ownerOnlyReason = ownerRequired
+      ? ""
+      : "; a trusted-provider review for this exact head SHA still satisfies the gate";
+    const verified = headCommitVerification?.verified;
+    const reason =
+      typeof headCommitVerification?.reason === "string"
+        ? headCommitVerification.reason
+        : "";
+    const observed =
+      typeof verified === "boolean" && reason.length > 0
+        ? `verified=${verified} reason=${reason}`
+        : "missing or unusable";
+    return {
+      pass: false,
+      status: "failure",
+      required: true,
+      evidenceType: "owner-commit-unverified",
+      evidenceId: String(ownerEvidence.item.id),
+      reason: `owner attestation for ${normalizedHead} cannot be trusted: GitHub commit signature verification is ${observed}, so authenticity of the attributed author/committer cannot be established (#977)${ownerOnlyReason}`,
     };
   }
 
@@ -790,10 +877,15 @@ async function main(argv) {
   // GitHub itself attributes the commit to, not a literal push-event actor
   // (GitHub does not expose "who ran `git push`" per commit to this API) —
   // see #925 for why this is the signal used for the same-actor check.
+  // `commit.verification` is the #977 authenticity signal from the same
+  // payload: a missing object is wired as `{}` so the evaluator fails closed
+  // instead of treating a failed lookup as "not wired." A thrown `gh api`
+  // error fails this job before evaluation (no default-accept).
   const headCommitActors = [
     headCommit?.author?.login,
     headCommit?.committer?.login,
   ].filter((login) => typeof login === "string" && login.length > 0);
+  const headCommitVerification = headCommitVerificationFrom(headCommit);
   const classification = classifyPullRequestRisk(
     riskContext.files,
     riskContext
@@ -847,6 +939,7 @@ async function main(argv) {
     ownerLogin: args.owner,
     trustConfig,
     headCommitActors,
+    headCommitVerification,
     pullRequestAuthor: pullRequest?.user?.login ?? null,
     equivalentHeads,
     equivalentHeadActors,

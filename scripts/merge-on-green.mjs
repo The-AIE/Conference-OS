@@ -15,6 +15,7 @@ import {
 } from "./pr-review-carryover.mjs";
 import {
   evaluateReviewEvidence,
+  headCommitVerificationFrom,
   priorReviewedHeads,
 } from "./pr-review-evidence.mjs";
 import {
@@ -599,6 +600,7 @@ async function evaluatePullRequestEvidence({
       headCommit?.author?.login,
       headCommit?.committer?.login,
     ].filter((login) => typeof login === "string" && login.length > 0);
+    const headCommitVerification = headCommitVerificationFrom(headCommit);
     const candidateShas = priorReviewedHeads({
       comments,
       checks,
@@ -648,6 +650,7 @@ async function evaluatePullRequestEvidence({
       ownerLogin,
       trustConfig,
       headCommitActors,
+      headCommitVerification,
       pullRequestAuthor: pullRequest?.user?.login ?? null,
       equivalentHeads,
       equivalentHeadActors,
