@@ -1,0 +1,23 @@
+name: mutation-b-invalid-ere
+jobs:
+  detect-prisma-paths:
+    name: Detect prisma/** changes
+    steps:
+      - id: detect
+        name: Detect schema-relevant path changes
+        env:
+          BASE_REF: main
+        run: |
+          set -euo pipefail
+          BASE="origin/${BASE_REF}"
+          MB=$(git merge-base "$BASE" HEAD)
+          CHANGED=$(git diff --name-only "$MB" HEAD)
+          # Mutation (b): JS-only negative lookahead. grep -E rejects this
+          # ERE (exit 2, "repetition-operator operand invalid") and the
+          # if-statement falls through to schema=false on a real prisma/ change.
+          PATTERN='^(?!docs/)(prisma/|\.github/workflows/schema-migration-guard\.yml$|scripts/neon-rehearsal-rollback\.mjs$)'
+          if echo "$CHANGED" | grep -qE "$PATTERN"; then
+            echo "schema=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "schema=false" >> "$GITHUB_OUTPUT"
+          fi
