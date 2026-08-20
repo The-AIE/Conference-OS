@@ -236,7 +236,9 @@ function vercelProjectLink() {
       };
     }
   }
-  die("No .vercel/project.json found. Run `vercel link` first.");
+  die(
+    "No .vercel/project.json found. Run `vercel link --yes --project <existing-project> --scope the-aie` first. Never run unbound `vercel link --yes`: the CLI auto-creates a project named after the cwd (#1395).",
+  );
 }
 
 function envInventory(cwd) {

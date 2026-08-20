@@ -481,7 +481,14 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     );
     const deployOut = run(
       "vercel",
-      ["deploy", "--yes", "--scope", opts.scope],
+      [
+        "deploy",
+        "--yes",
+        "--project",
+        install.vercelProject,
+        "--scope",
+        opts.scope,
+      ],
       { cwd: tmp, timeout: Math.max(opts.waitMs, 120_000) },
     );
     // Last non-empty line that looks like a deployment URL.

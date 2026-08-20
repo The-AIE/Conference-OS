@@ -84,7 +84,7 @@ Do not deploy, migrate, or seed an ambiguous target.
 
    ```bash
    # From the claimed worktree, project linked to conference-os-demo
-   vercel deploy --prod --scope the-aie
+   vercel deploy --prod --project conference-os-demo --scope the-aie
    ```
 
 5. Inspect the build log. It must log only the demo database hostname (never a
