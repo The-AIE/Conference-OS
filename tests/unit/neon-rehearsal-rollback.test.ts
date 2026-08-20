@@ -1009,6 +1009,121 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
     });
 
+    it("rollback FAILS (not SKIP) when capture recorded empty pending but the _prisma_migrations delta is non-empty and nothing was executed", async () => {
+      // #1438: capturedPending=[], migrations=N>0, !executed. Comparison
+      // surface can miss this (RLS/grants/comments/non-public). SKIP would
+      // certify an applied-and-never-rolled-back run as a verified no-op.
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(
+        join(dir, "applied-migrations.json"),
+        JSON.stringify(["20260717023105_baseline"]),
+      );
+      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify([]));
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify(EMPTY_CATALOG),
+      );
+
+      const executed: string[] = [];
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "migrate" && args.includes("--to-schema")) {
+          return { stdout: "-- This is an empty migration.\n", stderr: "", status: 0 };
+        }
+        if (args[0] === "db" && args[1] === "execute") {
+          executed.push(args[3]);
+          return { stdout: "", stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args.includes("--from-empty")) {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      await expect(
+        main(["rollback", "--dir", dir], {
+          env,
+          runPrisma,
+          connect: async () => ({
+            query: rehearsalQuery({
+              exists: true,
+              appliedRows: [
+                prismaMigrationRow("20260717023105_baseline", 0),
+                prismaMigrationRow("20260819120000_applied_but_unlisted", 1),
+              ],
+            }),
+            end: async () => {},
+          }),
+          log: () => {},
+        }),
+      ).rejects.toThrow(/_prisma_migrations delta is non-empty \(1\)/);
+      expect(executed).toHaveLength(0);
+      const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=FAIL$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=SKIP$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_COUNT=1$/m);
+      expect(evidence).toMatch(
+        /^NEON_REHEARSAL_ROLLBACK_MIGRATIONS=20260819120000_applied_but_unlisted$/m,
+      );
+      expect(evidence).toMatch(
+        /RESULT=SKIP is not a verified undo when the _prisma_migrations delta is non-empty/,
+      );
+    });
+
+    it("main exits 0 with RESULT=SKIP when captured pending is empty, the delta is empty, and nothing was executed", async () => {
+      // Honest no-op (#1438): the new delta guard must not refuse this path.
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(
+        join(dir, "applied-migrations.json"),
+        JSON.stringify(["20260717023105_baseline"]),
+      );
+      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify([]));
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify(EMPTY_CATALOG),
+      );
+
+      const executed: string[] = [];
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "migrate" && args.includes("--to-schema")) {
+          return { stdout: "-- This is an empty migration.\n", stderr: "", status: 0 };
+        }
+        if (args[0] === "db" && args[1] === "execute") {
+          executed.push(args[3]);
+          return { stdout: "", stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args.includes("--from-empty")) {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      const code = await main(["rollback", "--dir", dir], {
+        env,
+        runPrisma,
+        connect: async () => ({
+          query: rehearsalQuery({
+            exists: true,
+            appliedRows: [prismaMigrationRow("20260717023105_baseline", 0)],
+          }),
+          end: async () => {},
+        }),
+        log: () => {},
+      });
+      expect(code).toBe(0);
+      expect(executed).toHaveLength(0);
+      const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=SKIP$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=FAIL$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_MIGRATIONS=\(none\)$/m);
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_COUNT=0$/m);
+    });
+
     it("fails closed when pending-migrations.json is missing", async () => {
       const dir = tempDir();
       writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
@@ -1237,6 +1352,34 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         "20260819120000_add_foo",
         "20260819120001_add_bar",
       ]);
+    });
+
+    it("does not treat a directory without migration.sql as pending", () => {
+      const root = writeMigrationFixture(join(tempDir(), "migrations"), [
+        "20260819120000_add_foo",
+      ]);
+      mkdirSync(join(root, "20260819120001_empty"), { recursive: true });
+      expect(listFilesystemMigrationNames(root)).toEqual([
+        "20260819120000_add_foo",
+      ]);
+    });
+
+    it("fails closed when an existing migration.sql cannot be read", () => {
+      const root = writeMigrationFixture(join(tempDir(), "migrations"), [
+        "20260819120000_add_foo",
+      ]);
+      const fsModule = {
+        readdirSync,
+        readFileSync: () => {
+          const err = Object.assign(new Error("EACCES: permission denied"), {
+            code: "EACCES",
+          });
+          throw err;
+        },
+      };
+      expect(() => listFilesystemMigrationNames(root, fsModule)).toThrow(
+        /cannot read .*migration\.sql/,
+      );
     });
   });
 
