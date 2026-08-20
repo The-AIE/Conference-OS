@@ -3,87 +3,254 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
+
+import {
+  SCHEMA_PATH_EXACT_FILES,
+  SCHEMA_PATH_PREFIXES,
+  classifyChangedFiles,
+  formatGithubOutput,
+  isSchemaRelevantPath,
+  schemaPathPosixEre,
+} from "../../scripts/detect-schema-paths.mjs";
+
+type DetectStep = {
+  id?: string;
+  run?: string;
+  env?: Record<string, string>;
+};
+
+type WorkflowDoc = {
+  jobs?: Record<
+    string,
+    {
+      steps?: DetectStep[];
+    }
+  >;
+};
+
+const repoRoot = process.cwd();
+const workflowPath = resolve(
+  repoRoot,
+  ".github/workflows/schema-migration-guard.yml",
+);
+const detectorScript = resolve(repoRoot, "scripts/detect-schema-paths.mjs");
+const fixturesDir = resolve(
+  repoRoot,
+  "tests/fixtures/schema-detect-mutations",
+);
+
+const REQUIRED_TRIGGER_PATHS = [
+  "prisma/schema.prisma",
+  "prisma/migrations/20260101000000_x/migration.sql",
+  ".github/workflows/schema-migration-guard.yml",
+  "scripts/neon-rehearsal-rollback.mjs",
+  "scripts/schema-diff-guard.mjs",
+  "scripts/detect-schema-paths.mjs",
+  "prisma.config.ts",
+  "vitest.config.ts",
+] as const;
 
 /**
  * Workflow wiring contract for detect-prisma-paths (#1428).
  *
- * The trigger lives as inline shell in YAML, so the honest sensor is to read
- * the workflow and assert the single grep -qE alternation covers every
- * gate-critical path — not only prisma/**.
+ * Parse the workflow structurally (js-yaml → jobs.detect-prisma-paths →
+ * step id=detect → run) and assert behaviour by executing the detector
+ * and the extracted shell under bash. Do not indexOf the YAML text and
+ * do not validate a POSIX ERE with `new RegExp`.
  */
 describe("workflow wiring contract (#1428 detect-prisma-paths)", () => {
-  const yml = readFileSync(
-    resolve(process.cwd(), ".github/workflows/schema-migration-guard.yml"),
-    "utf8",
-  );
+  const yml = readFileSync(workflowPath, "utf8");
+  const detect = extractDetectRun(yml);
 
-  function detectPrismaPathsStep(source: string): string {
-    const start = source.indexOf("detect-prisma-paths:");
-    expect(start).toBeGreaterThan(-1);
-    const rest = source.slice(start);
-    const nextJob = rest.search(/\n  [a-zA-Z0-9_-]+:/);
-    return nextJob === -1 ? rest : rest.slice(0, nextJob);
-  }
+  it("parses the detect step structurally and calls scripts/detect-schema-paths.mjs", () => {
+    expect(detect.run).toMatch(/node scripts\/detect-schema-paths\.mjs/);
+    expect(detect.run).not.toMatch(/\bPATTERN=/);
+    expect(detect.run).not.toMatch(/grep\s+-qE/);
+    expect(detect.env.BASE_REF).toBe("${{ github.base_ref }}");
+    expect(detect.run).toMatch(/origin\/\$\{BASE_REF\}/);
+    expect(detect.run).not.toMatch(/github\.base_ref/);
+    expect(SCHEMA_PATH_PREFIXES).not.toContain("scripts/");
+  });
 
-  function extractGrepPattern(step: string): string {
-    const match = step.match(/grep -qE\s+"\$PATTERN"|grep -qE\s+'([^']+)'/);
-    expect(match).not.toBeNull();
-    if (match![1]) {
-      return match![1];
+  it("emits schema=true for every gate-deciding and gate-executing path", () => {
+    for (const file of REQUIRED_TRIGGER_PATHS) {
+      expect(isSchemaRelevantPath(file), file).toBe(true);
+      expect(classifyChangedFiles([file]).schema, file).toBe(true);
+      const cli = runNodeDetector(detectorScript, [file]);
+      expect(cli.status, cli.stderr).toBe(0);
+      expect(cli.githubOutput).toMatch(/^schema=true$/m);
+      expect(cli.githubOutput).not.toMatch(/^schema=false$/m);
     }
-    const assigned = step.match(/PATTERN='([^']+)'/);
+
+    const viaWorkflow = runWorkflowDetectStep(detect.run, [
+      "prisma/schema.prisma",
+    ]);
+    expect(viaWorkflow.status, viaWorkflow.stderr).toBe(0);
+    expect(viaWorkflow.githubOutput).toMatch(/^schema=true$/m);
+    expect(viaWorkflow.stdout).toMatch(/Matched trigger path\(s\):/);
+  });
+
+  it("emits schema=false for unrelated paths and schema=true for a >64KB early match", () => {
+    const unrelated = [
+      "docs/whatever.md",
+      "scripts/detect-e2e-paths.mjs",
+      ".github/workflows/ci.yml",
+    ];
+    expect(classifyChangedFiles(unrelated).schema).toBe(false);
+    expect(formatGithubOutput(classifyChangedFiles(unrelated))).toBe(
+      "schema=false\n",
+    );
+    const docsOnly = runNodeDetector(detectorScript, unrelated);
+    expect(docsOnly.githubOutput).toMatch(/^schema=false$/m);
+
+    const files = ["prisma/schema.prisma"];
+    for (let i = 0; i < 5000; i += 1) {
+      files.push(`docs/unrelated/pad-${String(i).padStart(4, "0")}.md`);
+    }
+    expect(files.join("\n").length).toBeGreaterThan(64 * 1024);
+    const large = runNodeDetector(detectorScript, files);
+    expect(large.status, large.stderr).toBe(0);
+    expect(large.githubOutput).toMatch(/^schema=true$/m);
+  });
+
+  it("rejects mutation fixtures (a)(b)(c) that leave the gate inverted or disabled", () => {
+    const swapped = runNodeDetector(
+      join(fixturesDir, "a-swap-outputs.mjs"),
+      ["prisma/schema.prisma"],
+    );
+    expect(swapped.githubOutput).toMatch(/^schema=false$/m);
+
+    const invalidEreYaml = readFileSync(
+      join(fixturesDir, "b-invalid-ere.yml"),
+      "utf8",
+    );
+    const invalid = extractDetectRun(invalidEreYaml);
+    const assigned = invalid.run.match(/PATTERN='([^']+)'/);
     expect(assigned).not.toBeNull();
-    return assigned![1];
-  }
+    const grep = spawnSync("grep", ["-E", "-e", assigned![1]], {
+      encoding: "utf8",
+      input: "prisma/schema.prisma\n",
+    });
+    expect(grep.status).toBe(2);
+    const invalidRun = runWorkflowDetectStep(invalid.run, [
+      "prisma/schema.prisma",
+    ]);
+    expect(invalidRun.githubOutput).toMatch(/^schema=false$/m);
 
-  it("uses a single anchored grep alternation that includes gate-critical rehearsal files", () => {
-    const step = detectPrismaPathsStep(yml);
-    expect(step).toMatch(/set -euo pipefail/);
-    expect(step).toMatch(/grep -qE/);
-
-    const pattern = extractGrepPattern(step);
-    // Exact-file alternatives must be $-terminated, matching E2E_PATH_PATTERN style.
-    expect(pattern).toContain("^(");
-    expect(pattern).toContain("prisma/");
-    // PATTERN stores ERE escapes as literal backslash-dot sequences.
-    expect(pattern).toContain(
-      String.raw`\.github/workflows/schema-migration-guard\.yml$`,
+    const decoyYaml = readFileSync(
+      join(fixturesDir, "c-decoy-comment.yml"),
+      "utf8",
     );
-    expect(pattern).toContain(
-      String.raw`scripts/neon-rehearsal-rollback\.mjs$`,
-    );
+    const start = decoyYaml.indexOf("detect-prisma-paths:");
+    const rest = decoyYaml.slice(start);
+    const nextJob = rest.search(/\n  [a-zA-Z0-9_-]+:/);
+    const heuristic = nextJob === -1 ? rest : rest.slice(0, nextJob);
+    expect(heuristic).toMatch(/PATTERN=/);
+    expect(heuristic).not.toMatch(/if false/);
 
-    // Must not re-open the #648 cost-control hole with a bare scripts/ prefix
-    // (exact-file alternatives like scripts/foo.mjs$ remain allowed).
-    expect(pattern).not.toMatch(/(^|[|(])scripts\/(\||\))/);
+    const decoy = extractDetectRun(decoyYaml);
+    expect(decoy.run).toMatch(/if false/);
+    const decoyRun = runWorkflowDetectStep(decoy.run, [
+      "prisma/schema.prisma",
+    ]);
+    expect(decoyRun.githubOutput).toMatch(/^schema=false$/m);
   });
 
-  it("matches the rehearsal workflow and rollback helper under the ERE used in CI", () => {
-    const step = detectPrismaPathsStep(yml);
-    const pattern = extractGrepPattern(step);
-    // The YAML stores an ERE string; JS RegExp accepts the same escapes here.
-    const ere = new RegExp(pattern);
-
-    expect(ere.test("prisma/schema.prisma")).toBe(true);
-    expect(ere.test("prisma/migrations/20260101000000_x/migration.sql")).toBe(
-      true,
-    );
-    expect(ere.test(".github/workflows/schema-migration-guard.yml")).toBe(true);
-    expect(ere.test("scripts/neon-rehearsal-rollback.mjs")).toBe(true);
-
-    // Non-vacuity guards: unrelated paths must stay unmatched.
-    expect(ere.test("docs/whatever.md")).toBe(false);
-    expect(ere.test("scripts/detect-e2e-paths.mjs")).toBe(false);
-    expect(ere.test(".github/workflows/ci.yml")).toBe(false);
-  });
-
-  it("echoes which trigger path(s) matched when schema=true", () => {
-    const step = detectPrismaPathsStep(yml);
-    expect(step).toMatch(/Matched trigger path\(s\):/);
-    expect(step).toMatch(/schema=true/);
-    expect(step).toMatch(/schema=false/);
+  it("checks the exported POSIX ERE with grep -E, not new RegExp", () => {
+    const pattern = schemaPathPosixEre();
+    expect(SCHEMA_PATH_EXACT_FILES).toContain("scripts/schema-diff-guard.mjs");
+    expect(SCHEMA_PATH_EXACT_FILES).toContain("prisma.config.ts");
+    expect(SCHEMA_PATH_EXACT_FILES).toContain("vitest.config.ts");
+    for (const file of REQUIRED_TRIGGER_PATHS) {
+      const grep = spawnSync("grep", ["-E", "-e", pattern], {
+        encoding: "utf8",
+        input: `${file}\n`,
+      });
+      expect(grep.status, grep.stderr).not.toBe(2);
+      expect(grep.status, file).toBe(0);
+    }
+    const docs = spawnSync("grep", ["-E", "-e", pattern], {
+      encoding: "utf8",
+      input: "docs/whatever.md\n",
+    });
+    expect(docs.status).toBe(1);
   });
 });
+
+function extractDetectRun(yamlText: string): {
+  run: string;
+  env: Record<string, string>;
+} {
+  const doc = load(yamlText) as WorkflowDoc;
+  const job = doc.jobs?.["detect-prisma-paths"];
+  expect(job).toBeTruthy();
+  const step = job?.steps?.find((entry) => entry.id === "detect");
+  expect(step).toBeTruthy();
+  expect(typeof step?.run).toBe("string");
+  return { run: step!.run as string, env: step?.env ?? {} };
+}
+
+function runNodeDetector(scriptPath: string, files: string[]) {
+  const dir = mkdtempSync(join(tmpdir(), "detect-schema-paths-"));
+  const githubOutput = join(dir, "github-output");
+  writeFileSync(githubOutput, "");
+  const result = spawnSync(process.execPath, [scriptPath], {
+    encoding: "utf8",
+    input: files.join("\n") + (files.length ? "\n" : ""),
+    env: { ...process.env, GITHUB_OUTPUT: githubOutput },
+  });
+  const output = readFileSync(githubOutput, "utf8");
+  rmSync(dir, { recursive: true, force: true });
+  return { ...result, githubOutput: output };
+}
+
+function runWorkflowDetectStep(runScript: string, files: string[]) {
+  const dir = mkdtempSync(join(tmpdir(), "schema-detect-step-"));
+  const githubOutput = join(dir, "github-output");
+  const changedList = join(dir, "changed.txt");
+  writeFileSync(githubOutput, "");
+  writeFileSync(changedList, files.join("\n") + (files.length ? "\n" : ""));
+  const gitPath = join(dir, "git");
+  writeFileSync(
+    gitPath,
+    `#!/bin/bash
+set -euo pipefail
+if [ "\${1:-}" = "merge-base" ]; then
+  echo "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  exit 0
+fi
+if [ "\${1:-}" = "diff" ]; then
+  cat "$(dirname "$0")/changed.txt"
+  exit 0
+fi
+echo "unexpected git invocation: $*" >&2
+exit 1
+`,
+  );
+  chmodSync(gitPath, 0o755);
+  const result = spawnSync("bash", ["-c", runScript], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      GITHUB_OUTPUT: githubOutput,
+      BASE_REF: "main",
+    },
+  });
+  const output = readFileSync(githubOutput, "utf8");
+  rmSync(dir, { recursive: true, force: true });
+  return { ...result, githubOutput: output };
+}
