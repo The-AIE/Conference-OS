@@ -73,6 +73,10 @@ describe('buildReanchorProposal', () => {
     expect(proposal!.taskChanges[0].newDueAt.toISOString()).toBe(
       '2026-12-16T00:00:00.000Z'
     );
+    // Close CFP has no startOffsetDays, so the start re-anchors with the due.
+    expect(proposal!.taskChanges[0].newStartAt.toISOString()).toBe(
+      '2026-12-16T00:00:00.000Z'
+    );
   });
 
   it('reports no drift when matched incomplete tasks already sit on the expected day', () => {
@@ -170,6 +174,21 @@ describe('buildReanchorProposal', () => {
       newDueDay: '2026-12-16',
     });
     expect(proposal!.keptDoneCount).toBe(1);
+  });
+
+  it('refuses to guess when a milestone name is duplicated in the project (bounds the apply write set)', () => {
+    const proposal = buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      [],
+      [
+        milestone({ id: 'm1', name: 'Program', dueAt: utc('2026-12-02') }),
+        milestone({ id: 'm2', name: 'Program', dueAt: utc('2026-12-03') }),
+      ]
+    );
+    expect(proposal!.drifted).toBe(false);
+    expect(proposal!.milestoneChanges).toHaveLength(0);
+    expect(proposal!.keptUnmatchedCount).toBe(2);
   });
 
   it('keeps a milestone whose name is not in the template', () => {

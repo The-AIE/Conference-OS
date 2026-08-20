@@ -165,9 +165,24 @@ export function buildReanchorProposal(
   const expectedMilestoneByName = new Map(
     plan.milestones.map((m) => [m.name, m] as const)
   );
+  // Same both-sides-uniqueness rule as tasks: ProjectMilestone has no
+  // (projectId, name) unique constraint, so a duplicated name must never
+  // be guessed at — and matching every duplicate would also make the
+  // apply transaction's write count unbounded. With this guard the
+  // proposal is capped by the template item limit on both kinds.
+  const projectMilestoneNameCounts = new Map<string, number>();
+  for (const m of milestones) {
+    projectMilestoneNameCounts.set(
+      m.name,
+      (projectMilestoneNameCounts.get(m.name) ?? 0) + 1
+    );
+  }
   const milestoneChanges: ReanchorMilestoneChange[] = [];
   for (const milestone of milestones) {
-    const expected = expectedMilestoneByName.get(milestone.name);
+    const expected =
+      projectMilestoneNameCounts.get(milestone.name) === 1
+        ? expectedMilestoneByName.get(milestone.name)
+        : undefined;
     if (!expected) {
       keptUnmatchedCount += 1;
       continue;

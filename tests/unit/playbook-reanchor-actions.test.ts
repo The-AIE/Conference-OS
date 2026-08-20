@@ -143,6 +143,10 @@ describe('applyPlaybookReanchorAction', () => {
       data: { shiftedTasks: 1, shiftedMilestones: 1 },
     });
 
+    expect(mocks.requireEventMemberAction).toHaveBeenCalledWith(
+      'evt1',
+      'tasks:manage'
+    );
     expect(mocks.taskUpdate).toHaveBeenCalledTimes(1);
     const taskCall = mocks.taskUpdate.mock.calls[0][0];
     expect(taskCall.where).toEqual({ id: 't-drifted' });
@@ -202,6 +206,10 @@ describe('previewPlaybookReanchorAction', () => {
   it('returns the shift proposal with kept counts and never writes', async () => {
     seedHappyPath();
     const result = await previewPlaybookReanchorAction('ata-2027', 'evt1', 'proj1');
+    expect(mocks.requireEventMemberAction).toHaveBeenCalledWith(
+      'evt1',
+      'tasks:view'
+    );
     expect(result.success).toBe(true);
     expect(result.data).toMatchObject({
       eventStartDate: '2027-04-15',
