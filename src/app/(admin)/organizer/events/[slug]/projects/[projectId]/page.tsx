@@ -9,7 +9,10 @@ import { notFound } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { listEventMembers, requireEventScopedPageAccess } from '@/lib/event-member';
+import { buildReanchorProposal } from '@/lib/project-reanchor-core';
+import { parseProjectTemplateItems } from '@/lib/project-template-core';
 import ProjectBoardManager from './project-board-manager';
+import ReanchorBanner from './reanchor-banner';
 
 interface ProjectPageProps {
   params: Promise<{ slug: string; projectId: string }>;
@@ -40,7 +43,14 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
 
   const project = await prisma.project.findFirst({
     where: { id: projectId, eventId: event.id },
-    select: { id: true, name: true, description: true, status: true },
+    select: {
+      id: true,
+      name: true,
+      description: true,
+      status: true,
+      templateId: true,
+      template: { select: { itemsJson: true } },
+    },
   });
   if (!project) notFound();
 
@@ -74,8 +84,50 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
     getCurrentUser(),
   ]);
 
+  // #973 re-anchoring: for a Playbook-generated project, detect incomplete
+  // items whose dates no longer match the template offsets under the event's
+  // current start date (i.e. the event date changed after generation). The
+  // banner offers an explicit shift-or-keep choice; nothing moves silently.
+  let driftedCount = 0;
+  if (!access.readOnly && project.templateId && project.template) {
+    const parsedItems = parseProjectTemplateItems(project.template.itemsJson);
+    if (parsedItems.ok) {
+      const proposal = buildReanchorProposal(
+        parsedItems.items,
+        event.startDate,
+        tasks.map((t) => ({
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          startAt: t.startAt,
+          dueAt: t.dueAt,
+        })),
+        milestones.map((m) => ({
+          id: m.id,
+          name: m.name,
+          status: m.status,
+          dueAt: m.dueAt,
+        }))
+      );
+      if (proposal?.drifted) {
+        driftedCount =
+          proposal.taskChanges.length + proposal.milestoneChanges.length;
+      }
+    }
+  }
+
   return (
-    <ProjectBoardManager
+    <>
+      {driftedCount > 0 && (
+        <ReanchorBanner
+          slug={event.slug}
+          eventId={event.id}
+          projectId={project.id}
+          eventStartDay={event.startDate.toISOString().slice(0, 10)}
+          driftedCount={driftedCount}
+        />
+      )}
+      <ProjectBoardManager
       eventId={event.id}
       slug={event.slug}
       eventStartAt={event.startDate.toISOString()}
@@ -114,6 +166,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
       members={members
         .filter((m) => m.userId)
         .map((m) => ({ clerkUserId: m.userId as string, email: m.email, role: m.role }))}
-    />
+      />
+    </>
   );
 }
