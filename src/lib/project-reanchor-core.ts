@@ -119,7 +119,7 @@ export function buildReanchorProposal(
   }
   const expectedByTitle = new Map<
     string,
-    { dueAt: Date; startAt: Date; dueDay: string }
+    { dueAt: Date; startAt: Date; dueDay: string; startDay: string }
   >();
   for (const t of plan.tasks) {
     if (titleCounts.get(t.title) !== 1) continue;
@@ -127,6 +127,7 @@ export function buildReanchorProposal(
       dueAt: t.dueAt,
       startAt: t.startAt,
       dueDay: toUtcDateOnly(t.dueAt),
+      startDay: toUtcDateOnly(t.startAt),
     });
   }
 
@@ -148,7 +149,13 @@ export function buildReanchorProposal(
       keptDoneCount += 1;
       continue;
     }
-    if (dayOf(task.dueAt) === expected.dueDay) {
+    // Both anchored days must match: a template item whose startOffsetDays
+    // differs from dueOffsetDays can leave the start day stale even when
+    // the due day is already aligned.
+    if (
+      dayOf(task.dueAt) === expected.dueDay &&
+      dayOf(task.startAt) === expected.startDay
+    ) {
       unchangedCount += 1;
       continue;
     }

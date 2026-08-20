@@ -79,11 +79,11 @@ describe('buildReanchorProposal', () => {
     );
   });
 
-  it('reports no drift when matched incomplete tasks already sit on the expected day', () => {
+  it('reports no drift when matched incomplete tasks already sit on the expected days', () => {
     const proposal = buildReanchorProposal(
       ITEMS,
       EVENT_START,
-      [task({ id: 't1', dueAt: utc('2026-12-16') })],
+      [task({ id: 't1', dueAt: utc('2026-12-16'), startAt: utc('2026-12-16') })],
       []
     );
     expect(proposal!.drifted).toBe(false);
@@ -95,11 +95,58 @@ describe('buildReanchorProposal', () => {
     const proposal = buildReanchorProposal(
       ITEMS,
       EVENT_START,
-      [task({ id: 't1', dueAt: new Date('2026-12-16T17:30:00.000Z') })],
+      [
+        task({
+          id: 't1',
+          dueAt: new Date('2026-12-16T17:30:00.000Z'),
+          startAt: new Date('2026-12-16T09:00:00.000Z'),
+        }),
+      ],
       []
     );
     expect(proposal!.drifted).toBe(false);
     expect(proposal!.unchangedCount).toBe(1);
+  });
+
+  it('an aligned due day with a stale start day is still drift (distinct startOffsetDays)', () => {
+    // Kickoff runs T-30 → T-10: due 2027-03-16 wins the milestone date but
+    // the start day must re-anchor independently to 2027-03-16 minus 20 days.
+    const items: ProjectTemplateItem[] = [
+      { title: 'Kickoff window', dueOffsetDays: -10, startOffsetDays: -30 },
+    ];
+    const proposal = buildReanchorProposal(
+      items,
+      EVENT_START,
+      [
+        task({
+          id: 't1',
+          title: 'Kickoff window',
+          dueAt: utc('2027-04-05'), // T-10 already aligned
+          startAt: utc('2027-03-01'), // stale — expected T-30 = 2027-03-16
+        }),
+      ],
+      []
+    );
+    expect(proposal!.drifted).toBe(true);
+    expect(proposal!.taskChanges[0].newStartAt.toISOString()).toBe(
+      '2027-03-16T00:00:00.000Z'
+    );
+    expect(proposal!.taskChanges[0].newDueAt.toISOString()).toBe(
+      '2027-04-05T00:00:00.000Z'
+    );
+  });
+
+  it('an aligned due day with a null start is proposed back onto the template start', () => {
+    const proposal = buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      [task({ id: 't1', dueAt: utc('2026-12-16'), startAt: null })],
+      []
+    );
+    expect(proposal!.drifted).toBe(true);
+    expect(proposal!.taskChanges[0].newStartAt.toISOString()).toBe(
+      '2026-12-16T00:00:00.000Z'
+    );
   });
 
   it('never proposes moving a DONE task, even when it is off its expected day', () => {
