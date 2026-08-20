@@ -1,8 +1,8 @@
 # EventBrite integration — credentials, environment, and import runbook
 
-Closes the documentation gap for the EventBrite bulk-import pipeline (#1146
-epic: #1141 schema, #1143 ticket-class mapping, #1144 ephemeral Clerk users,
-#1142 loader). This page documents the integration **as implemented** — where
+Closes the documentation gap for the EventBrite bulk-import pipeline (epic
+#1146: schema #1141, ticket-class mapping #1143, ephemeral Clerk users #1144,
+loader #1142). This page documents the integration **as implemented** — where
 the issue-tracker sketches and the shipped code differ, the code is
 authoritative and this page follows the code.
 
@@ -41,9 +41,13 @@ Handling rules (standard repo posture):
   sync, webhook, or server runtime dependency on these vars — an unset
   token only blocks the `--eventbrite-event` live-source path.
 
-Other env consumed by the CLI (`--live` mode): `DATABASE_URL` (target
-database), `CLERK_SECRET_KEY` (ephemeral Clerk provisioning), and
-`IMPORT_FORCE=1` / `SEED_FORCE=1` (protected-host override, see Safety).
+Other environment variables consumed by the CLI:
+
+- `DATABASE_URL` — required for database-backed planning in **both** dry-run
+  and live modes (dry-run reads existing registrations to compute skips).
+- `CLERK_SECRET_KEY` — live mode only (ephemeral Clerk provisioning).
+- `IMPORT_FORCE=1` / `SEED_FORCE=1` — live-mode protected-host override,
+  see Safety.
 
 ## What the client does (and API facts learned live)
 
@@ -72,7 +76,8 @@ Full CLI reference: run the script with no args, or read the header of
 `scripts/import-eventbrite-attendees.ts`. The shape:
 
 ```bash
-# 1. Safe default — dry-run against a fixture (no network, no DB writes)
+# 1. Safe default — dry-run against a fixture (no EventBrite API calls, no
+#    DB writes; it may still READ the database when DATABASE_URL is set)
 npx tsx scripts/import-eventbrite-attendees.ts \
   --event all-things-ai-2025 \
   --fixture prisma/seed-data/eventbrite-attendees.fixture.json
@@ -109,8 +114,15 @@ Organizers.
   `SEED_FORCE=1` is set deliberately. A Production import is an
   owner/operator decision executed as a claimed, logged task — never an
   agent's call.
-- **Idempotent.** Re-runs skip by `Registration.eventbriteAttendeeId`
-  (unique) and by (email, event); a partial failure can simply be re-run.
+- **Idempotent, with one known limit.** Re-runs skip by
+  `Registration.eventbriteAttendeeId` (unique) and by (email, event), so a
+  re-run never duplicates. Per-attendee writes are **not** wrapped in one
+  transaction, though: a run interrupted between a registration insert and
+  its answer/ticket side effects leaves that attendee partially imported,
+  and a re-run skips (does not repair) the persisted registration. Making
+  the per-attendee write atomic is tracked as a follow-up (#1446); until it
+  lands, verify the printed summary and investigate any attendee whose run
+  errored mid-write.
 - **Attribution and audit.** Imported rows carry
   `registrationSource: EVENTBRITE`, `eventbriteOrderId`,
   `eventbriteBarcode`; the import prints a created/skipped/error summary.
