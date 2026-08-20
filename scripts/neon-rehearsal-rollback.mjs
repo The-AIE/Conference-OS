@@ -15,8 +15,9 @@
  *              and record the applied set from `_prisma_migrations`
  *   rollback — reverse-diff back to that snapshot, execute, fail if the
  *              post-rollback catalog/SQL dump does not match, if captured
- *              pending is non-empty while nothing executed, or if the
- *              observed `_prisma_migrations` delta does not cover captured
+ *              pending is non-empty while nothing executed, if the
+ *              observed `_prisma_migrations` delta is non-empty while
+ *              nothing executed, or if that delta does not cover captured
  *              pending; evidence names that delta (post-apply − pre-apply)
  *
  * Rollback mechanism: `prisma migrate diff --from-config-datasource
@@ -357,8 +358,18 @@ export function listFilesystemMigrationNames(migrationsDir, fsModule = fs) {
     if (!MIGRATION_NAME_RE.test(name)) continue;
     try {
       fsModule.readFileSync(path.join(migrationsDir, name, "migration.sql"));
-    } catch {
-      continue;
+    } catch (error) {
+      // ENOENT: this directory is not a Prisma migration (deploy will not
+      // apply it). Any other error means the file may exist and be
+      // applyable — "unknown" must not look like "not pending".
+      const code =
+        error && typeof error === "object" && "code" in error
+          ? error.code
+          : undefined;
+      if (code === "ENOENT") continue;
+      throw new Error(
+        `cannot read ${path.join(migrationsDir, name, "migration.sql")} — fail closed (not treating as empty pending): ${safeErrorText(error)}`
+      );
     }
     names.push(String(name));
   }
@@ -877,9 +888,11 @@ export async function runRollback(input) {
   // production evidence lie (#1434) where a 24-migration round trip
   // certified as MIGRATIONS=(none) COUNT=0 RESULT=PASS.
   // SKIP is only a verified no-op when capture recorded an empty pending
-  // set. A non-empty captured pending list with nothing executed is the
-  // #1434 hole relabeled SKIP (#1436) and is FAIL. The observed
-  // `_prisma_migrations` delta must also cover every captured pending name.
+  // set AND the observed `_prisma_migrations` delta is empty. A non-empty
+  // captured pending list with nothing executed is the #1434 hole
+  // relabeled SKIP (#1436) and is FAIL. A non-empty delta with nothing
+  // executed is the same hole when capture under-reported (#1438) and is
+  // FAIL. The observed delta must also cover every captured pending name.
   const uncoveredPending = capturedPending.filter(
     (name) => !migrations.includes(name)
   );
@@ -900,6 +913,10 @@ export async function runRollback(input) {
     result = "FAIL";
     error =
       `observed _prisma_migrations delta does not cover the captured pending set (missing ${uncoveredPending.join(",")})`;
+  } else if (!executed && migrations.length > 0) {
+    result = "FAIL";
+    error =
+      `observed _prisma_migrations delta is non-empty (${migrations.length}) but rollback SQL was not executed — RESULT=SKIP is not a verified undo when the _prisma_migrations delta is non-empty`;
   } else if (!executed) {
     result = "SKIP";
   } else {
