@@ -14,15 +14,59 @@
 
 set -uo pipefail
 
-TIMEOUT_SECS="${PLAYWRIGHT_INSTALL_TIMEOUT_SECS:-300}"
-KILL_AFTER_SECS="${PLAYWRIGHT_INSTALL_KILL_AFTER_SECS:-15}"
-BROWSERS_CMD="${PLAYWRIGHT_INSTALL_BROWSERS_CMD:-npx playwright install chromium}"
-DEPS_CMD="${PLAYWRIGHT_INSTALL_DEPS_CMD:-npx playwright install-deps chromium}"
-SKIP_HOST_SETUP="${PLAYWRIGHT_INSTALL_SKIP_HOST_SETUP:-0}"
-SKIP_BROWSERS="${PLAYWRIGHT_INSTALL_SKIP_BROWSERS:-0}"
-SKIP_RECOVER="${PLAYWRIGHT_INSTALL_SKIP_RECOVER:-0}"
-EXTRA_LOGS="${PLAYWRIGHT_INSTALL_EXTRA_LOGS:-/var/log/apt/term.log /var/log/apt/history.log /var/log/dpkg.log}"
-RETRY_SLEEP_SECS="${PLAYWRIGHT_INSTALL_RETRY_SLEEP_SECS:-5}"
+# Pinned production values. PLAYWRIGHT_INSTALL_* env overrides are test-only.
+# When CI=true or GITHUB_ACTIONS=true they are ignored unless
+# PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES=1. ci.yml pins that opt-in to 0 on
+# the install step so a prior step cannot enable overrides via GITHUB_ENV.
+PINNED_TIMEOUT_SECS=300
+PINNED_KILL_AFTER_SECS=15
+PINNED_BROWSERS_CMD="npx playwright install chromium"
+PINNED_DEPS_CMD="npx playwright install-deps chromium"
+PINNED_SKIP_HOST_SETUP=0
+PINNED_SKIP_BROWSERS=0
+PINNED_SKIP_RECOVER=0
+PINNED_EXTRA_LOGS="/var/log/apt/term.log /var/log/apt/history.log /var/log/dpkg.log"
+PINNED_RETRY_SLEEP_SECS=5
+
+ci_locked=0
+if { [ "${CI:-}" = "true" ] || [ "${GITHUB_ACTIONS:-}" = "true" ]; } \
+  && [ "${PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES:-}" != "1" ]; then
+  ci_locked=1
+fi
+
+RESOLVED=""
+pick_install_var() {
+  local env_name="$1"
+  local pinned="$2"
+  local env_val="${!env_name:-}"
+  if [ "$ci_locked" -eq 1 ]; then
+    if [ -n "$env_val" ] && [ "$env_val" != "$pinned" ]; then
+      echo "::warning::Ignoring ${env_name}=${env_val} because CI or GITHUB_ACTIONS is set and PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES is not 1 (the install step pins that opt-in so GITHUB_ENV cannot enable overrides). Using pinned production value: ${pinned}"
+    fi
+    RESOLVED="$pinned"
+  else
+    RESOLVED="${env_val:-$pinned}"
+  fi
+}
+
+pick_install_var PLAYWRIGHT_INSTALL_TIMEOUT_SECS "$PINNED_TIMEOUT_SECS"
+TIMEOUT_SECS="$RESOLVED"
+pick_install_var PLAYWRIGHT_INSTALL_KILL_AFTER_SECS "$PINNED_KILL_AFTER_SECS"
+KILL_AFTER_SECS="$RESOLVED"
+pick_install_var PLAYWRIGHT_INSTALL_BROWSERS_CMD "$PINNED_BROWSERS_CMD"
+BROWSERS_CMD="$RESOLVED"
+pick_install_var PLAYWRIGHT_INSTALL_DEPS_CMD "$PINNED_DEPS_CMD"
+DEPS_CMD="$RESOLVED"
+pick_install_var PLAYWRIGHT_INSTALL_SKIP_HOST_SETUP "$PINNED_SKIP_HOST_SETUP"
+SKIP_HOST_SETUP="$RESOLVED"
+pick_install_var PLAYWRIGHT_INSTALL_SKIP_BROWSERS "$PINNED_SKIP_BROWSERS"
+SKIP_BROWSERS="$RESOLVED"
+pick_install_var PLAYWRIGHT_INSTALL_SKIP_RECOVER "$PINNED_SKIP_RECOVER"
+SKIP_RECOVER="$RESOLVED"
+pick_install_var PLAYWRIGHT_INSTALL_EXTRA_LOGS "$PINNED_EXTRA_LOGS"
+EXTRA_LOGS="$RESOLVED"
+pick_install_var PLAYWRIGHT_INSTALL_RETRY_SLEEP_SECS "$PINNED_RETRY_SLEEP_SECS"
+RETRY_SLEEP_SECS="$RESOLVED"
 
 if ! command -v timeout >/dev/null 2>&1; then
   echo "::error::GNU timeout is required for bounded Playwright install"
@@ -129,9 +173,10 @@ recover_apt() {
   # Finish any transaction SIGKILL interrupted, then fix broken packages,
   # before the retry. A blind apt retry on a dirty dpkg state is the
   # failure mode that burned the first cold-cache run.
-  timeout 120s sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
-  timeout 120s sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y || true
-  sudo apt-get check; echo "apt-get check exited $?"
+  # --kill-after: do not drop — plain timeout waits forever on a blocked child.
+  timeout --kill-after="${KILL_AFTER_SECS}s" 120s sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
+  timeout --kill-after="${KILL_AFTER_SECS}s" 120s sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y || true
+  timeout --kill-after="${KILL_AFTER_SECS}s" 120s sudo apt-get check; echo "apt-get check exited $?"
 }
 
 install_browsers() {

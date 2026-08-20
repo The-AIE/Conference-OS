@@ -237,6 +237,11 @@ jobs:
         # EVERYTHING is failing. Dumping captured output + apt logs on
         # failure adds seconds, not minutes.
         timeout-minutes: 20
+        env:
+          # Test-only opt-in. Pinned to 0 here so a prior step (npm ci / seed /
+          # build / boot, which run PR-authored code) cannot enable
+          # PLAYWRIGHT_INSTALL_* overrides via GITHUB_ENV (#1423).
+          PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES: "0"
         run: bash scripts/playwright-ci-install.sh
       - name: E2E + accessibility (axe)
         run: npx playwright test --shard=${{ matrix.shard }}/2

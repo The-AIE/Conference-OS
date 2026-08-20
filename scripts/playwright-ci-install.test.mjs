@@ -33,7 +33,13 @@ const workflow = readFileSync(
 const TIMEOUT_SHIM = `#!/usr/bin/env python3
 import os, signal, subprocess, sys, time
 
-args = sys.argv[1:]
+raw_args = sys.argv[1:]
+trace = os.environ.get("PW_CI_TIMEOUT_TRACE")
+if trace:
+    with open(trace, "a") as f:
+        f.write("timeout " + " ".join(raw_args) + "\\n")
+
+args = list(raw_args)
 kill_after = 15
 if args and args[0].startswith("--kill-after="):
     spec = args.pop(0).split("=", 1)[1]
@@ -82,19 +88,68 @@ function writeStub(dir, name, body) {
   return path;
 }
 
-function runInstall(bin, extraEnv) {
+function runInstall(bin, extraEnv = {}) {
+  const env = {
+    ...process.env,
+    PATH: `${bin}${pathSep()}${process.env.PATH || ""}`,
+    // Opt-in required when CI=true / GITHUB_ACTIONS=true (GitHub runners and
+    // some local harnesses). Production ci.yml pins this to 0 at the step so
+    // GITHUB_ENV cannot enable PLAYWRIGHT_INSTALL_* overrides.
+    PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES: "1",
+    PLAYWRIGHT_INSTALL_SKIP_HOST_SETUP: "1",
+    PLAYWRIGHT_INSTALL_SKIP_BROWSERS: "1",
+    PLAYWRIGHT_INSTALL_SKIP_RECOVER: "1",
+    PLAYWRIGHT_INSTALL_RETRY_SLEEP_SECS: "0",
+    ...extraEnv,
+  };
+  for (const key of Object.keys(env)) {
+    if (env[key] === undefined) {
+      delete env[key];
+    }
+  }
   return spawnSync("bash", [installScript], {
     encoding: "utf8",
-    env: {
-      ...process.env,
-      PATH: `${bin}${pathSep()}${process.env.PATH || ""}`,
-      PLAYWRIGHT_INSTALL_SKIP_HOST_SETUP: "1",
-      PLAYWRIGHT_INSTALL_SKIP_BROWSERS: "1",
-      PLAYWRIGHT_INSTALL_SKIP_RECOVER: "1",
-      PLAYWRIGHT_INSTALL_RETRY_SLEEP_SECS: "0",
-      ...extraEnv,
-    },
+    env,
   });
+}
+
+function writeSudoStub(bin, tracePath) {
+  // fuser exit 1 = no process holds the dpkg lock, so the pre-wait does not
+  // spin. dpkg/apt-get succeed so recover_apt can be observed without a
+  // real package manager.
+  writeStub(
+    bin,
+    "sudo",
+    `#!/usr/bin/env bash
+echo "sudo $*" >> "${tracePath}"
+cat >/dev/null || true
+for arg in "$@"; do
+  if [ "$arg" = "fuser" ]; then
+    exit 1
+  fi
+done
+exit 0
+`
+  );
+}
+
+function writeNpxStub(bin, tracePath, exitCode = 0) {
+  writeStub(
+    bin,
+    "npx",
+    `#!/usr/bin/env bash
+echo "npx $*" >> "${tracePath}"
+exit ${exitCode}
+`
+  );
+}
+
+function readTrace(tracePath) {
+  try {
+    return readFileSync(tracePath, "utf8");
+  } catch {
+    return "";
+  }
 }
 
 function pathSep() {
@@ -136,6 +191,9 @@ test("ci.yml calls the helper and keeps the bounded-failure properties", () => {
   assert.match(nextStep, /run: bash scripts\/playwright-ci-install\.sh/);
   assert.doesNotMatch(nextStep, /continue-on-error/);
   assert.match(nextStep, /timeout --kill-after/);
+  // Step-level pin: prior jobs writing GITHUB_ENV cannot enable test overrides.
+  assert.match(nextStep, /PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES:\s*"0"/);
+  assert.doesNotMatch(nextStep, /PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES:\s*"1"/);
 
   const script = readFileSync(installScript, "utf8");
   assert.match(script, /timeout --kill-after=/);
@@ -144,6 +202,18 @@ test("ci.yml calls the helper and keeps the bounded-failure properties", () => {
   assert.match(
     script,
     /Playwright OS dependencies failed; this is an install failure, not an E2E test failure/
+  );
+  assert.match(
+    script,
+    /timeout --kill-after="\$\{KILL_AFTER_SECS\}s" 120s sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a/
+  );
+  assert.match(
+    script,
+    /timeout --kill-after="\$\{KILL_AFTER_SECS\}s" 120s sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y/
+  );
+  assert.match(
+    script,
+    /timeout --kill-after="\$\{KILL_AFTER_SECS\}s" 120s sudo apt-get check/
   );
 });
 
@@ -271,11 +341,11 @@ test("hanging install-deps is reported as timed out, not as exited N", () => {
   assert.equal(result.status, 1, out);
   assert.match(
     out,
-    /::warning::Playwright OS deps attempt 1 timed out after 1s \(timeout exit 12[47]; ran \d+s\)/
+    /::warning::Playwright OS deps attempt 1 timed out after 1s \(timeout exit 124; ran \d+s\)/
   );
   assert.match(
     out,
-    /::warning::Playwright OS deps attempt 2 timed out after 1s \(timeout exit 12[47]; ran \d+s\)/
+    /::warning::Playwright OS deps attempt 2 timed out after 1s \(timeout exit 124; ran \d+s\)/
   );
   assert.doesNotMatch(out, /exited \d+ after \d+s \(not a timeout/);
   assert.doesNotMatch(out, /failed or timed out after 300s/);
@@ -307,4 +377,242 @@ exit 0
   assert.match(out, /All system dependencies are installed/);
   assert.doesNotMatch(out, /::warning::Playwright OS deps/);
   assert.doesNotMatch(out, /Playwright OS dependencies failed/);
+});
+
+test("SIGTERM-immune install-deps is reported as timeout exit 137 after --kill-after", () => {
+  const { dir, bin } = makeWorkspace();
+  const stub = writeStub(
+    dir,
+    "hang-term-immune",
+    `#!/usr/bin/env python3
+import signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+while True:
+    time.sleep(0.05)
+`
+  );
+  const result = runInstall(bin, {
+    PLAYWRIGHT_INSTALL_DEPS_CMD: stub,
+    PLAYWRIGHT_INSTALL_TIMEOUT_SECS: "1",
+    PLAYWRIGHT_INSTALL_KILL_AFTER_SECS: "1",
+    PLAYWRIGHT_INSTALL_EXTRA_LOGS: "",
+  });
+  const out = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 1, out);
+  assert.match(
+    out,
+    /::warning::Playwright OS deps attempt 1 timed out after 1s \(timeout exit 137; ran \d+s\)/
+  );
+  assert.match(
+    out,
+    /::warning::Playwright OS deps attempt 2 timed out after 1s \(timeout exit 137; ran \d+s\)/
+  );
+  assert.doesNotMatch(out, /exited \d+ after \d+s \(not a timeout/);
+  assert.doesNotMatch(out, /failed or timed out after 300s/);
+  assert.match(
+    out,
+    /::error::Playwright OS dependencies failed; this is an install failure, not an E2E test failure/
+  );
+});
+
+test("install_browsers retries exactly twice then fails", () => {
+  const { dir, bin } = makeWorkspace();
+  const trace = join(dir, "trace.log");
+  writeFileSync(trace, "");
+  const browsers = writeStub(
+    dir,
+    "install-browsers-fail",
+    `#!/usr/bin/env bash
+echo "browser-attempt" >> "${trace}"
+echo "browser install failed" >&2
+exit 1
+`
+  );
+  const deps = writeStub(
+    dir,
+    "install-deps-must-not-run",
+    `#!/usr/bin/env bash
+echo "deps-must-not-run" >> "${trace}"
+exit 0
+`
+  );
+  const result = runInstall(bin, {
+    PLAYWRIGHT_INSTALL_SKIP_BROWSERS: "0",
+    PLAYWRIGHT_INSTALL_BROWSERS_CMD: browsers,
+    PLAYWRIGHT_INSTALL_DEPS_CMD: deps,
+    PLAYWRIGHT_INSTALL_TIMEOUT_SECS: "10",
+    PLAYWRIGHT_INSTALL_KILL_AFTER_SECS: "1",
+    PLAYWRIGHT_INSTALL_EXTRA_LOGS: "",
+  });
+  const out = `${result.stdout}\n${result.stderr}`;
+  const traceOut = readTrace(trace);
+  assert.equal(result.status, 1, out);
+  assert.equal(
+    traceOut.split("browser-attempt").length - 1,
+    2,
+    `expected exactly 2 browser attempts, trace:\n${traceOut}`
+  );
+  assert.doesNotMatch(traceOut, /deps-must-not-run/);
+  assert.match(
+    out,
+    /::warning::Playwright browser download attempt 1 exited 1 after \d+s \(not a timeout; budget was 10s\)/
+  );
+  assert.match(
+    out,
+    /::warning::Playwright browser download attempt 2 exited 1 after \d+s \(not a timeout; budget was 10s\)/
+  );
+  assert.doesNotMatch(out, /Playwright browser download attempt 3 /);
+  assert.match(
+    out,
+    /::error::Playwright browser download failed; this is an install failure, not an E2E test failure/
+  );
+});
+
+test("recover_apt runs between OS-deps attempt 1 and attempt 2", () => {
+  const { dir, bin } = makeWorkspace();
+  const trace = join(dir, "trace.log");
+  writeFileSync(trace, "");
+  writeSudoStub(bin, trace);
+  const deps = writeStub(
+    dir,
+    "install-deps-fail",
+    `#!/usr/bin/env bash
+echo "deps-attempt" >> "${trace}"
+echo "Error: Installation process exited with code: 42" >&2
+exit 42
+`
+  );
+  const result = runInstall(bin, {
+    PLAYWRIGHT_INSTALL_SKIP_RECOVER: "0",
+    PLAYWRIGHT_INSTALL_DEPS_CMD: deps,
+    PLAYWRIGHT_INSTALL_TIMEOUT_SECS: "10",
+    PLAYWRIGHT_INSTALL_KILL_AFTER_SECS: "1",
+    PLAYWRIGHT_INSTALL_EXTRA_LOGS: "",
+    PW_CI_TIMEOUT_TRACE: trace,
+  });
+  const out = `${result.stdout}\n${result.stderr}`;
+  const traceOut = readTrace(trace);
+  assert.equal(result.status, 1, out);
+  assert.match(
+    traceOut,
+    /deps-attempt[\s\S]*sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a[\s\S]*sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y[\s\S]*sudo apt-get check[\s\S]*deps-attempt/
+  );
+  assert.equal(
+    traceOut.split("deps-attempt").length - 1,
+    2,
+    `expected exactly 2 deps attempts, trace:\n${traceOut}`
+  );
+  assert.match(
+    traceOut,
+    /timeout --kill-after=1s 120s sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a/
+  );
+  assert.match(
+    traceOut,
+    /timeout --kill-after=1s 120s sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y/
+  );
+  assert.match(
+    traceOut,
+    /timeout --kill-after=1s 120s sudo apt-get check/
+  );
+  assert.match(out, /apt-get check exited 0/);
+  assert.match(
+    out,
+    /::warning::Playwright OS deps attempt 1 exited 42 after \d+s \(not a timeout; budget was 10s\)/
+  );
+  assert.match(
+    out,
+    /::warning::Playwright OS deps attempt 2 exited 42 after \d+s \(not a timeout; budget was 10s\)/
+  );
+});
+
+test("dpkg lock pre-wait runs sudo tee and fuser before deps", () => {
+  const { dir, bin } = makeWorkspace();
+  const trace = join(dir, "trace.log");
+  writeFileSync(trace, "");
+  writeSudoStub(bin, trace);
+  const deps = writeStub(
+    dir,
+    "install-deps-ok",
+    `#!/usr/bin/env bash
+echo "deps-ok" >> "${trace}"
+echo "All system dependencies are installed."
+exit 0
+`
+  );
+  const result = runInstall(bin, {
+    PLAYWRIGHT_INSTALL_SKIP_HOST_SETUP: "0",
+    PLAYWRIGHT_INSTALL_DEPS_CMD: deps,
+    PLAYWRIGHT_INSTALL_TIMEOUT_SECS: "10",
+    PLAYWRIGHT_INSTALL_KILL_AFTER_SECS: "1",
+    PLAYWRIGHT_INSTALL_EXTRA_LOGS: "",
+  });
+  const out = `${result.stdout}\n${result.stderr}`;
+  const traceOut = readTrace(trace);
+  assert.equal(result.status, 0, out);
+  assert.match(
+    traceOut,
+    /sudo tee \/etc\/apt\/apt\.conf\.d\/99-dpkg-lock-timeout[\s\S]*sudo fuser \/var\/lib\/dpkg\/lock-frontend \/var\/lib\/dpkg\/lock[\s\S]*deps-ok/
+  );
+  assert.doesNotMatch(out, /Waiting for dpkg lock to clear/);
+  assert.match(out, /All system dependencies are installed/);
+});
+
+test("CI=true without opt-in ignores PLAYWRIGHT_INSTALL_* overrides", () => {
+  const { dir, bin } = makeWorkspace();
+  const trace = join(dir, "trace.log");
+  writeFileSync(trace, "");
+  writeSudoStub(bin, trace);
+  writeNpxStub(bin, trace, 0);
+  const noop = writeStub(
+    dir,
+    "must-not-run",
+    `#!/usr/bin/env bash
+echo "override-cmd-ran" >> "${trace}"
+exit 0
+`
+  );
+  const result = runInstall(bin, {
+    CI: "true",
+    GITHUB_ACTIONS: "true",
+    PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES: undefined,
+    PLAYWRIGHT_INSTALL_BROWSERS_CMD: "true",
+    PLAYWRIGHT_INSTALL_DEPS_CMD: noop,
+    PLAYWRIGHT_INSTALL_SKIP_HOST_SETUP: "1",
+    PLAYWRIGHT_INSTALL_SKIP_BROWSERS: "1",
+    PLAYWRIGHT_INSTALL_SKIP_RECOVER: "1",
+    PLAYWRIGHT_INSTALL_TIMEOUT_SECS: "5",
+    PLAYWRIGHT_INSTALL_KILL_AFTER_SECS: "1",
+    PLAYWRIGHT_INSTALL_EXTRA_LOGS: "",
+  });
+  const out = `${result.stdout}\n${result.stderr}`;
+  const traceOut = readTrace(trace);
+  assert.equal(result.status, 0, out);
+  assert.match(
+    out,
+    /Ignoring PLAYWRIGHT_INSTALL_BROWSERS_CMD=true because CI or GITHUB_ACTIONS is set and PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES is not 1/
+  );
+  assert.match(
+    out,
+    /Ignoring PLAYWRIGHT_INSTALL_DEPS_CMD=.*must-not-run because CI or GITHUB_ACTIONS is set and PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES is not 1/
+  );
+  assert.match(
+    out,
+    /Ignoring PLAYWRIGHT_INSTALL_SKIP_HOST_SETUP=1 because CI or GITHUB_ACTIONS is set and PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES is not 1/
+  );
+  assert.match(
+    out,
+    /Ignoring PLAYWRIGHT_INSTALL_SKIP_BROWSERS=1 because CI or GITHUB_ACTIONS is set and PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES is not 1/
+  );
+  assert.match(
+    out,
+    /Ignoring PLAYWRIGHT_INSTALL_SKIP_RECOVER=1 because CI or GITHUB_ACTIONS is set and PLAYWRIGHT_INSTALL_ALLOW_TEST_OVERRIDES is not 1/
+  );
+  assert.match(traceOut, /npx playwright install chromium/);
+  assert.match(traceOut, /npx playwright install-deps chromium/);
+  assert.match(traceOut, /sudo tee \/etc\/apt\/apt\.conf\.d\/99-dpkg-lock-timeout/);
+  assert.doesNotMatch(traceOut, /override-cmd-ran/);
+  assert.doesNotMatch(out, /Skipping browser install/);
+  assert.doesNotMatch(out, /Skipping dpkg lock host setup/);
+  assert.doesNotMatch(out, /Skipping apt recovery/);
 });
