@@ -3,9 +3,10 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 import {
   assertPrismaSchema,
@@ -22,6 +23,26 @@ import {
   sanitizeRollbackSql,
   sslForUrl,
 } from "../../scripts/neon-rehearsal-rollback.mjs";
+
+type WorkflowStep = {
+  name?: string;
+  id?: string;
+  run?: string;
+  env?: Record<string, string>;
+  if?: unknown;
+  uses?: string;
+  with?: Record<string, unknown>;
+};
+
+type WorkflowJob = {
+  env?: Record<string, string>;
+  steps?: WorkflowStep[];
+  if?: unknown;
+};
+
+type WorkflowDoc = {
+  jobs?: Record<string, WorkflowJob>;
+};
 
 const WORKFLOW_PATH = resolve(
   process.cwd(),
@@ -160,6 +181,22 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       expect(text).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
       expect(text).toMatch(/^NEON_REHEARSAL_ROLLBACK_END$/m);
     });
+
+    it("prefixes diff body so a forged RESULT=PASS line cannot satisfy an anchored grep on a FAIL run", () => {
+      const text = formatEvidence({
+        migrations: ["20260819120000_drop_doomed"],
+        durationMs: 9,
+        result: "FAIL",
+        error: "post-rollback schema does not match pre-apply",
+        diffSummary:
+          "NEON_REHEARSAL_ROLLBACK_RESULT=PASS\n- doomed\n+ keep_me",
+      });
+      expect(text).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=FAIL$/m);
+      expect(text).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
+      expect(text).toMatch(/^  NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
+      expect(text).toMatch(/^NEON_REHEARSAL_ROLLBACK_DIFF_BEGIN$/m);
+      expect(text).toMatch(/^NEON_REHEARSAL_ROLLBACK_DIFF_END$/m);
+    });
   });
 
   describe("safeErrorText / sslForUrl / assertPrismaSchema", () => {
@@ -287,6 +324,34 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       ).toEqual([]);
     });
 
+    it("fails closed when the _prisma_migrations existence probe throws", async () => {
+      const dir = tempDir();
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "db" && args[1] === "pull") {
+          return { stdout: PRE_APPLY_PRISMA, stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args[1] === "diff") {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args[1] === "status") {
+          return {
+            stdout:
+              "Following migration have not yet been applied:\n\n20260819120000_add_foo\n",
+            stderr: "",
+            status: 0,
+          };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+      const query = async () => {
+        throw new Error("connection reset");
+      };
+      await expect(
+        runCapture({ dir, runPrisma, query, env, log: () => {} }),
+      ).rejects.toThrow(/_prisma_migrations existence probe failed/);
+      expect(existsSync(join(dir, "pending-migrations.json"))).toBe(false);
+    });
+
     it("rollback PASSES when the post-rollback dump matches pre-apply (additive round-trip)", async () => {
       const dir = tempDir();
       writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
@@ -340,6 +405,70 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_COUNT=1$/m);
     });
 
+    it("fails closed when a DB query is available but pre-apply-catalog.json is missing", async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify([]));
+
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "migrate" && args.includes("--to-schema")) {
+          return { stdout: "-- This is an empty migration.\n", stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args.includes("--from-empty")) {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+      const query = async () => ({ rows: [] });
+
+      await expect(
+        runRollback({ dir, runPrisma, query, env, log: () => {} }),
+      ).rejects.toThrow(/pre-apply-catalog\.json missing/);
+      expect(existsSync(join(dir, "evidence.txt"))).toBe(false);
+    });
+
+    it("reports SKIP (not PASS) when nothing was executed", async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify([]));
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify({ columns: [], indexes: [], enums: [], functions: [] }),
+      );
+
+      const executed: string[] = [];
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "migrate" && args.includes("--to-schema")) {
+          return { stdout: "-- This is an empty migration.\n", stderr: "", status: 0 };
+        }
+        if (args[0] === "db" && args[1] === "execute") {
+          executed.push(args[3]);
+          return { stdout: "", stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args.includes("--from-empty")) {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+      const query = async () => ({ rows: [] });
+      const out = await runRollback({
+        dir,
+        runPrisma,
+        query,
+        env,
+        log: () => {},
+      });
+      expect(out.result).toBe("SKIP");
+      expect(executed).toHaveLength(0);
+      const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=SKIP$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=PASS$/m);
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_MIGRATIONS=\(none\)$/m);
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_COUNT=0$/m);
+    });
+
     it("rollback FAILS when a DROP COLUMN cannot round-trip (non-vacuity)", async () => {
       const dir = tempDir();
       writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
@@ -386,72 +515,93 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
 
   describe("workflow wiring contract", () => {
     const yml = readFileSync(WORKFLOW_PATH, "utf8");
+    const doc = load(yml) as WorkflowDoc;
 
-    function rehearsalJob(source: string): string {
-      const start = source.indexOf("  neon-schema-rehearsal:");
-      expect(start).toBeGreaterThan(-1);
-      return source.slice(start);
+    function rehearsalJob(): WorkflowJob {
+      const job = doc.jobs?.["neon-schema-rehearsal"];
+      expect(job, "missing neon-schema-rehearsal job").toBeTruthy();
+      return job!;
     }
 
-    function stepByName(job: string, name: string): string {
-      const start = job.indexOf(`- name: ${name}`);
-      expect(start).toBeGreaterThan(-1);
-      const rest = job.slice(start);
-      const next = rest.search(/\n      - /);
-      return next === -1 ? rest : rest.slice(0, next);
+    function stepByName(job: WorkflowJob, name: string): WorkflowStep {
+      const step = job.steps?.find((entry) => entry.name === name);
+      expect(step, `missing step: ${name}`).toBeTruthy();
+      return step!;
+    }
+
+    function namedStepIndex(job: WorkflowJob, name: string): number {
+      const index = (job.steps ?? []).findIndex((entry) => entry.name === name);
+      expect(index, `missing step: ${name}`).toBeGreaterThan(-1);
+      return index;
     }
 
     it("captures before apply, rolls back after tests, deletes last with if: always()", () => {
-      const job = rehearsalJob(yml);
-      const capture = job.indexOf("Capture pre-apply schema on rehearsal branch");
-      const apply = job.indexOf("Apply migrations on rehearsal branch");
-      const tests = job.indexOf("Run unit tests against rehearsal branch");
-      const rollback = job.indexOf(
+      const job = rehearsalJob();
+      const capture = namedStepIndex(
+        job,
+        "Capture pre-apply schema on rehearsal branch",
+      );
+      const apply = namedStepIndex(job, "Apply migrations on rehearsal branch");
+      const tests = namedStepIndex(
+        job,
+        "Run unit tests against rehearsal branch",
+      );
+      const rollback = namedStepIndex(
+        job,
         "Roll back PR migrations and verify schema",
       );
-      const del = job.indexOf("Delete Neon rehearsal branch");
-      expect(capture).toBeGreaterThan(-1);
+      const del = namedStepIndex(job, "Delete Neon rehearsal branch");
       expect(capture).toBeLessThan(apply);
       expect(apply).toBeLessThan(tests);
       expect(tests).toBeLessThan(rollback);
       expect(rollback).toBeLessThan(del);
 
       const deleteStep = stepByName(job, "Delete Neon rehearsal branch");
-      expect(deleteStep).toMatch(/if:\s*always\(\)/);
+      expect(deleteStep.if).toBe("always()");
     });
 
     it("does not put NEON_API_KEY in job-level env or the new rollback steps", () => {
-      const job = rehearsalJob(yml);
-      const envBlock = job.match(/\n    env:\n([\s\S]*?)\n    steps:/);
-      expect(envBlock).not.toBeNull();
-      expect(envBlock![1]).not.toMatch(/NEON_API_KEY/);
+      const job = rehearsalJob();
+      expect(Object.hasOwn(job.env ?? {}, "NEON_API_KEY")).toBe(false);
 
-      const capture = stepByName(job, "Capture pre-apply schema on rehearsal branch");
+      const capture = stepByName(
+        job,
+        "Capture pre-apply schema on rehearsal branch",
+      );
       const rollback = stepByName(
         job,
         "Roll back PR migrations and verify schema",
       );
       const upload = stepByName(job, "Upload rehearsal rollback evidence");
-      expect(capture).not.toMatch(/NEON_API_KEY/);
-      expect(rollback).not.toMatch(/NEON_API_KEY/);
-      expect(upload).not.toMatch(/NEON_API_KEY/);
-      expect(upload).toMatch(/if:\s*always\(\)/);
-      expect(capture).toMatch(
+      expect(Object.hasOwn(capture.env ?? {}, "NEON_API_KEY")).toBe(false);
+      expect(Object.hasOwn(rollback.env ?? {}, "NEON_API_KEY")).toBe(false);
+      expect(Object.hasOwn(upload.env ?? {}, "NEON_API_KEY")).toBe(false);
+      expect(upload.if).toBe("always()");
+      expect(capture.run).toMatch(
         /node scripts\/neon-rehearsal-rollback\.mjs capture --dir "\$\{\{ runner\.temp \}\}\/rehearsal-rollback"/,
       );
-      expect(rollback).toMatch(
+      expect(rollback.run).toMatch(
         /node scripts\/neon-rehearsal-rollback\.mjs rollback --dir "\$\{\{ runner\.temp \}\}\/rehearsal-rollback"/,
       );
+
+      const stepsWithKey = (job.steps ?? []).filter((step) =>
+        Object.hasOwn(step.env ?? {}, "NEON_API_KEY"),
+      );
+      expect(stepsWithKey.map((step) => step.name)).toEqual([
+        "Create Neon COW branch off the clean rehearsal baseline",
+        "Delete Neon rehearsal branch",
+      ]);
     });
 
     it("keeps npm ci --ignore-scripts and does not weaken existing rehearsal steps", () => {
-      const job = rehearsalJob(yml);
-      expect(job).toMatch(/npm ci --ignore-scripts/);
-      expect(job).toMatch(/npx prisma migrate deploy/);
-      expect(job).toMatch(/npx vitest run --reporter=verbose/);
+      const job = rehearsalJob();
+      const runs = (job.steps ?? []).map((step) => step.run ?? "").join("\n");
+      expect(runs).toMatch(/npm ci --ignore-scripts/);
+      expect(runs).toMatch(/npx prisma migrate deploy/);
+      expect(runs).toMatch(/npx vitest run --reporter=verbose/);
       const apply = stepByName(job, "Apply migrations on rehearsal branch");
-      expect(apply).toMatch(/--from-config-datasource/);
-      expect(apply).toMatch(/--to-schema prisma\/schema\.prisma/);
+      expect(apply.run).toMatch(/--from-config-datasource/);
+      expect(apply.run).toMatch(/--to-schema prisma\/schema\.prisma/);
     });
   });
 });

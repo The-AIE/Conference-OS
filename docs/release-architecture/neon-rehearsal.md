@@ -43,8 +43,12 @@ must not see the management credential.
 2. Confirm the job creates a branch named
    `ci-rehearsal-pr-<n>-<run_id>-<attempt>`, captures, migrates, tests, rolls
    back, and deletes it.
-3. In the job log, grep `NEON_REHEARSAL_ROLLBACK_RESULT=PASS` and confirm the
-   `neon-rehearsal-rollback-*` artifact names the migrations and duration.
+3. In the job log, grep `NEON_REHEARSAL_ROLLBACK_RESULT=`. `PASS` means a
+   rollback SQL script was executed and the post-rollback dump/catalog matched
+   the pre-apply capture. `SKIP` means nothing was executed (empty reverse-diff)
+   — that is not a verified undo. `FAIL` means the round-trip did not restore
+   the capture. Confirm the `neon-rehearsal-rollback-*` artifact names the
+   migrations, duration, and that result.
 4. In the Neon Console, confirm no orphaned `ci-rehearsal-pr-*` branches remain
    (branches also set `expires_at` ~6 hours out as a safety net).
 
@@ -76,7 +80,10 @@ detect-prisma-paths ──prisma/** unchanged──► skip rehearsal (success)
                 ▼
         rollback: prisma migrate diff (live DB → captured pre-apply) --script
                   + prisma db execute + dump/catalog compare
-                  FAIL if post-rollback ≠ pre-apply
+                  PASS  if SQL was executed and post-rollback = pre-apply
+                  SKIP  if nothing was executed (empty reverse-diff; dumps match)
+                  FAIL  if post-rollback ≠ pre-apply, or the pre-apply catalog
+                        baseline is missing while a DB connection is available
                 │
                 ▼
         ALWAYS: upload rollback evidence artifact (if: always())
@@ -94,7 +101,10 @@ described. The rehearsal does that on the same throwaway branch:
    `prisma migrate diff --from-empty --to-config-datasource --script`
    (SQL dump), and a `pg` catalog fingerprint (columns including
    `ordinal_position`, indexes, enums, functions). Pending migration names
-   come from `prisma migrate status`.
+   come from `prisma migrate status`. The `_prisma_migrations` existence
+   probe is fail-closed: a query error does **not** become an empty pending
+   list. The catalog file is written only when a DB connection is available;
+   rollback later treats that file as required whenever it can query.
 2. **Apply** — unchanged `prisma migrate deploy` + zero-drift verify.
 3. **Rollback** — `prisma migrate diff --from-config-datasource
    --to-schema <captured pre-apply.prisma> --script`, sanitize away any
@@ -104,12 +114,19 @@ described. The rehearsal does that on the same throwaway branch:
 4. **Compare** — recapture the SQL dump and catalog; fail the job if either
    differs from the pre-apply snapshot. A `DROP COLUMN` with no restore path
    (empty reverse-diff, or a restored column that lands at a new
-   `ordinal_position`) is a failure, not a skip.
+   `ordinal_position`) is a failure, not a skip. If a DB connection is
+   available and `pre-apply-catalog.json` is missing, the stage fails closed
+   (it does not treat "no baseline" as "matches baseline").
 5. **Evidence** — greppable log lines
    `NEON_REHEARSAL_ROLLBACK_BEGIN` … `NEON_REHEARSAL_ROLLBACK_END` naming
-   what was rolled back, how long it took, and PASS/FAIL. The same text is
-   the job summary and the `neon-rehearsal-rollback-*` artifact
-   (`evidence.txt`).
+   what was rolled back, how long it took, and `PASS` / `FAIL` / `SKIP`.
+   `PASS` is emitted only when rollback SQL was executed and the
+   dump/catalog matched. `SKIP` is emitted when nothing was executed
+   (empty reverse-diff and a matching dump) — grepping
+   `NEON_REHEARSAL_ROLLBACK_RESULT=PASS` must not match that run. Diff
+   body lines are indented so PR-controlled schema/catalog text cannot
+   forge an evidence key. The same text is the job summary and the
+   `neon-rehearsal-rollback-*` artifact (`evidence.txt`).
 
 Helper: `scripts/neon-rehearsal-rollback.mjs` (`capture` / `rollback`).
 

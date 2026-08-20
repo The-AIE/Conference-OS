@@ -322,15 +322,17 @@ jobs:
     steps:
       - name: Require NEON_API_KEY and NEON_PROJECT_ID for schema PRs
         env:
-          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-          NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+          # Presence booleans only — do not inject the management credential
+          # into this step. NEON_API_KEY itself is step-scoped on create/delete.
+          HAS_NEON_API_KEY: ${{ secrets.NEON_API_KEY != '' }}
+          HAS_NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID != '' }}
         run: |
           set -euo pipefail
           missing=()
-          if [ -z "${NEON_API_KEY}" ]; then
+          if [ "${HAS_NEON_API_KEY}" != "true" ]; then
             missing+=("NEON_API_KEY")
           fi
-          if [ -z "${NEON_PROJECT_ID}" ]; then
+          if [ "${HAS_NEON_PROJECT_ID}" != "true" ]; then
             missing+=("NEON_PROJECT_ID")
           fi
           if [ "${#missing[@]}" -gt 0 ]; then

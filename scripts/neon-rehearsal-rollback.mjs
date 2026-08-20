@@ -248,7 +248,14 @@ export function formatEvidence(input) {
   }
   if (input.diffSummary) {
     lines.push("NEON_REHEARSAL_ROLLBACK_DIFF_BEGIN");
-    lines.push(input.diffSummary);
+    // Prefix every body line so PR-controlled schema/catalog text cannot
+    // forge an evidence key. Anchored greps on ^NEON_REHEARSAL_ROLLBACK_
+    // must only match helper-emitted keys, never a crafted diff line.
+    for (const line of String(input.diffSummary)
+      .replace(/\r\n/g, "\n")
+      .split("\n")) {
+      lines.push(`  ${line}`);
+    }
     lines.push("NEON_REHEARSAL_ROLLBACK_DIFF_END");
   }
   lines.push(EVIDENCE_END);
@@ -475,8 +482,13 @@ export async function runCapture(input) {
         `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '_prisma_migrations' LIMIT 1`
       );
       if (!exists.rows.length) pending = [];
-    } catch {
-      pending = [];
+    } catch (error) {
+      throw new Error(
+        `_prisma_migrations existence probe failed — fail closed (not treating as empty pending): ${safeErrorText(
+          error,
+          env.DATABASE_URL ?? ""
+        )}`
+      );
     }
     const catalog = await captureCatalog({ query: input.query });
     writeJson(fsModule, path.join(dir, "pre-apply-catalog.json"), catalog);
@@ -547,7 +559,8 @@ export async function runRollback(input) {
     );
   }
 
-  if (!isEmptyRollbackScript(sanitized.sql)) {
+  const executed = !isEmptyRollbackScript(sanitized.sql);
+  if (executed) {
     runPrisma(["db", "execute", "--file", path.join(dir, "rollback.sql")]);
   } else {
     log("NEON_REHEARSAL_ROLLBACK_SQL_EMPTY — nothing to execute");
@@ -571,7 +584,12 @@ export async function runRollback(input) {
 
   let catalogDiff = { equal: true, unified: "" };
   const preCatalogPath = path.join(dir, "pre-apply-catalog.json");
-  if (input.query && fsModule.existsSync(preCatalogPath)) {
+  if (input.query) {
+    if (!fsModule.existsSync(preCatalogPath)) {
+      throw new Error(
+        `pre-apply-catalog.json missing under ${dir} — catalog comparison cannot run without a capture-time baseline`
+      );
+    }
     const postCatalog = await captureCatalog({ query: input.query });
     writeJson(fsModule, path.join(dir, "post-rollback-catalog.json"), postCatalog);
     catalogDiff = diffCatalogs(readJson(fsModule, preCatalogPath), postCatalog);
@@ -582,7 +600,17 @@ export async function runRollback(input) {
   if (!sqlDiff.equal) mismatches.push("prisma-sql-dump");
   if (!catalogDiff.equal) mismatches.push("pg-catalog");
 
-  const result = mismatches.length === 0 ? "PASS" : "FAIL";
+  // PASS is reserved for a rollback that was actually executed and then
+  // verified. An empty reverse-diff with a matching dump is SKIP, never
+  // PASS — grepping RESULT=PASS must not match a run that undid nothing.
+  let result;
+  if (mismatches.length > 0) {
+    result = "FAIL";
+  } else if (!executed) {
+    result = "SKIP";
+  } else {
+    result = "PASS";
+  }
   const error =
     result === "FAIL"
       ? `post-rollback schema does not match pre-apply (${mismatches.join(", ")})`
