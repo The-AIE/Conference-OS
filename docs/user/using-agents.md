@@ -96,6 +96,20 @@ agent needs to change data — no `mcpRole` is the safe default.
 - The agent operates on event **data**; it cannot change platform code, schema,
   deploy, secrets, billing, or user roles via MCP (`MCP_TOOL_DENYLIST`).
 
+## Styling on-brand: the tenant design contract
+
+When an agent builds a branded surface (speaker card, email, landing page,
+social asset), it must style from the **tenant's** identity, not the
+ConferenceOS product brand. Call the read-only **`get_design_contract`**
+MCP tool: it returns the event's (or organization's) resolved identity as
+a DESIGN.md-format document plus structured tokens, with per-token
+provenance (`event`-set vs `organization`-inherited vs product
+`fallback`). Values are computed live from the same resolver every
+ConferenceOS page renders from, so the contract can never drift from the
+product. Tokens whose source is `fallback` mean "no brand preference
+expressed" — only then does the product default apply. There is no write
+path: branding changes only through the organizer settings UI.
+
 ## Status
 
 MCP exposes role-filtered content tools today (reads + the write tiers above).
