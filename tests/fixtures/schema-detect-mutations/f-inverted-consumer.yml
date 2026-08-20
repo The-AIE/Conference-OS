@@ -1,0 +1,19 @@
+name: mutation-f-inverted-consumer
+# Mutation (f): invert the consumer so rehearsal runs only when schema is
+# false (and is skipped on a real prisma/schema.prisma change).
+jobs:
+  detect-prisma-paths:
+    name: Detect prisma/** changes
+    outputs:
+      schema: ${{ steps.detect.outputs.schema }}
+    steps:
+      - id: detect
+        name: Detect schema-relevant path changes
+        run: |
+          echo "schema=true" >> "$GITHUB_OUTPUT"
+  neon-schema-rehearsal:
+    name: Neon schema rehearsal
+    needs: detect-prisma-paths
+    if: needs.detect-prisma-paths.outputs.schema == 'false'
+    steps:
+      - run: echo rehearsal

@@ -1,0 +1,20 @@
+name: mutation-e-disabled-consumer
+# Mutation (e): replace the consumer `if` with `false` so
+# neon-schema-rehearsal never runs, including on a real
+# prisma/schema.prisma change.
+jobs:
+  detect-prisma-paths:
+    name: Detect prisma/** changes
+    outputs:
+      schema: ${{ steps.detect.outputs.schema }}
+    steps:
+      - id: detect
+        name: Detect schema-relevant path changes
+        run: |
+          echo "schema=true" >> "$GITHUB_OUTPUT"
+  neon-schema-rehearsal:
+    name: Neon schema rehearsal
+    needs: detect-prisma-paths
+    if: false
+    steps:
+      - run: echo rehearsal

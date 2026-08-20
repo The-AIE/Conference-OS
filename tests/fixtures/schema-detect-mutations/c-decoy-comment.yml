@@ -1,0 +1,21 @@
+name: mutation-c-decoy-comment
+# Reference for detect-prisma-paths:
+#   set -euo pipefail
+#   PATTERN='^(prisma/|\.github/workflows/schema-migration-guard\.yml$|scripts/neon-rehearsal-rollback\.mjs$)'
+#   grep -qE "$PATTERN"
+#   echo "schema=true"
+#   echo "schema=false"
+#   echo "Matched trigger path(s):"
+#   node scripts/detect-schema-paths.mjs
+jobs:
+  detect-prisma-paths:
+    name: Detect prisma/** changes
+    steps:
+      - id: detect
+        name: Detect schema-relevant path changes
+        run: |
+          if false; then
+            echo "schema=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "schema=false" >> "$GITHUB_OUTPUT"
+          fi
