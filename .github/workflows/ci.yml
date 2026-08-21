@@ -78,23 +78,14 @@ jobs:
         # Named script + raised heap: full-repo tsc has OOM'd on default runner
         # memory during large schema/PR waves (see fleet notes / #889 CI).
         run: npm run typecheck:ci
-      # Owner-authorized CI-speed change (2026-08-21). The cache key includes
-      # github.sha so every run saves its updated .eslintcache under a fresh
-      # key; restore-keys falls back to the newest cache for the same
-      # lockfile + eslint config, so config or dependency changes start cold.
-      - name: Restore ESLint cache
-        uses: actions/cache@v6
-        with:
-          path: .eslintcache
-          key: ${{ runner.os }}-eslint-${{ hashFiles('package-lock.json', 'eslint.config.mjs') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-eslint-${{ hashFiles('package-lock.json', 'eslint.config.mjs') }}-
+      # ESLint results are deliberately NOT cached. --cache-strategy content
+      # validates each linted file's own bytes; it does not invalidate an
+      # unchanged consumer when a shared type, exported declaration, tsconfig,
+      # or import-resolved dependency changes. A warm restore can therefore
+      # PASS a type-aware lint that a cold run would FAIL — a false-pass on
+      # the required `quality` gate. Exact-key-only caching would never hit.
       - name: Lint
-        # --cache-strategy content, not the mtime default: every CI checkout
-        # is fresh, so file mtimes always change and an mtime-keyed cache
-        # would never hit. Content hashing re-lints only files whose bytes
-        # differ from the cached run.
-        run: npm run lint -- --cache --cache-location .eslintcache --cache-strategy content
+        run: npm run lint
       - name: Unit + spec tests
         run: npx vitest run --reporter=verbose
       - name: Repository script tests
@@ -213,12 +204,12 @@ jobs:
       - run: npm run seed
       # Owner-authorized CI-speed change (2026-08-21): persist Next.js's
       # incremental compiler cache between runs — warm builds skip recompiling
-      # unchanged modules. Keyed like the ESLint cache above: github.sha makes
-      # each run save; restore-keys serves the newest cache for the same
-      # lockfile. Both matrix shards restore; they race to save the same key
-      # and the loser logs a benign "cache already exists" warning — that is
-      # expected, not a failure. Next.js itself validates staleness, so a
-      # stale restore can only cost time, never correctness.
+      # unchanged modules. github.sha makes each run save; restore-keys
+      # serves the newest cache for the same lockfile. Both matrix shards
+      # restore; they race to save the same key and the loser logs a benign
+      # "cache already exists" warning — that is expected, not a failure.
+      # Next.js itself validates staleness, so a stale restore can only cost
+      # time, never correctness.
       - name: Restore Next.js build cache
         uses: actions/cache@v6
         with:

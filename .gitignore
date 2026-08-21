@@ -12,7 +12,6 @@
 
 # testing
 /coverage
-.eslintcache
 /test-results/
 /playwright-report/
 /playwright-report-preview/
