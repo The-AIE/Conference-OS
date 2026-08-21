@@ -39,12 +39,18 @@ A PR merges when, and only when:
    is **not the PR's implementer** — a trusted provider or a human,
    machine-verified. Any push invalidates prior review.
 
-The implementer never reviews, attests, or merges their own PR. There is no
-routine owner-attestation path — humans are required only for the Owner list
-below. Reviewer routing lives in `.github/review-evidence-trust.json`;
-changing it is a normal reviewed PR (control-plane, so the owner is in the
-loop). Full machine enforcement of rule 2 on every provider path is tracked
-in #1455 — until it lands, the same rule applies operationally.
+The implementer never reviews, attests, or merges their own PR; implementer,
+independent reviewer, and merge captain are **three different agents**
+(`docs/runbooks/three-role-pr-workflow.md`). There is no routine
+owner-attestation path — humans are required only for the Owner list below.
+Reviewer routing lives in `.github/review-evidence-trust.json`; it is a
+control-plane file (see the Owner list). Known gap: the
+`chatgpt-codex-connector` trusted-comment entry has no
+`requireDistinctImplementer` check and comments as `mrhinkle`, so reviewer
+independence on that path — which can supply `schema` and `tier-c-delegated`
+evidence — is enforced operationally only. Closing that gap and machine-
+enforcing rule 2 on every provider path is #1455; until it lands, the same
+rule applies operationally.
 
 ## Owner list (the only human gates)
 
@@ -60,6 +66,10 @@ in #1455 — until it lands, the same rule applies operationally.
   renaming an env var *name* is fine.
 - **Auth and consent boundaries** — Clerk configuration, authorization
   middleware, attendee PII and consent handling (`docs/MCP-RBAC.md`).
+- **Control-plane files** — the machinery that defines or enforces the merge
+  rules: the review-evidence and merge workflows,
+  `.github/review-evidence-trust.json`, `scripts/merge-on-green.mjs`, and the
+  gate scripts. Changes ride normal reviewed PRs with the owner in the loop.
 - **Outward-facing acts** — sending attendee email/SMS, publishing a public
   launch.
 - **Style commitments and major-version PRs** — subjective product, UX,
