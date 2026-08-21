@@ -10,17 +10,20 @@
  *
  * The Vercel CLI auto-creates a project named after the current working
  * directory when `vercel link` / `vercel deploy` / `vercel pull` / `vercel
- * build` (or a bare `vercel`) runs without an existing `.vercel` link and
- * without `--project`. A checkout whose path segment is a generic name like
- * `repo` produces exactly that project name, linked to this GitHub repo,
- * with an empty env set.
+ * build` (or a bare `vercel` / `vercel .`) runs without an existing `.vercel`
+ * link and without a project id. A checkout whose path segment is a generic
+ * name like `repo` produces exactly that project name.
  *
- * This guard does not claim to find the out-of-repo caller that created the
- * `repo` project. It fails the in-repo patterns that would do the same thing
- * from CI or from a committed script:
+ * Binding is not a flag on `vercel deploy`. Fleet Vercel CLI v50.x rejects
+ * `--project` on deploy (`unknown or unexpected option`); `-p` there is
+ * `--public`. The version-stable bind is:
+ *   1. `vercel link --yes --project <id>` (or `VERCEL_PROJECT_ID` in env)
+ *   2. `vercel deploy` in the same working directory (uses `.vercel/project.json`)
+ *
+ * This guard fails in-repo patterns that would auto-create:
  *   1. `actions/checkout` with a generic `path:` (`repo`, `tmp`, …)
- *   2. a Vercel CLI invocation that can create a project and is not bound
- *      with `--project` / `--project=`
+ *   2. a creating Vercel CLI invocation that is not bound to a known project
+ *      id via env or a prior `vercel link` in the same cwd
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -52,6 +55,7 @@ const BOOLEAN_FLAGS = new Set([
   "--prebuilt",
   "--archive",
   "--public",
+  "-p",
   "--no-wait",
   "--skip-domain",
   "--logs",
@@ -69,6 +73,8 @@ const SKIP_DIRS = new Set([
 
 const JS_CALL =
   /(?:spawnSync|execFileSync|execSync|run|tryRun)\(\s*["']vercel["']\s*,\s*/g;
+
+const ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
 
 /**
  * @param {string} yaml
@@ -124,17 +130,81 @@ export function vercelPositionals(argv) {
 }
 
 /**
- * @param {string[]} argv tokens after the `vercel` binary
- * @returns {{ bound: boolean, creating: boolean, subcommand: string }}
+ * @param {string} token
+ * @returns {boolean}
  */
-export function classifyVercelArgv(argv) {
-  const bound = argv.some(
+export function isPathToken(token) {
+  if (!token) return false;
+  if (token === "." || token === "..") return true;
+  if (token.startsWith("./") || token.startsWith("../") || token.startsWith("/")) {
+    return true;
+  }
+  return token.includes("/") || token.includes("\\");
+}
+
+function hasLongProjectFlag(argv) {
+  return argv.some(
     (token) => token === "--project" || String(token).startsWith("--project="),
   );
+}
+
+function hasShortProjectFlag(argv) {
+  return argv.some((token) => token === "-p" || String(token).startsWith("-p="));
+}
+
+function envHasProjectId(env) {
+  const value = env?.VERCEL_PROJECT_ID;
+  if (typeof value === "string") return value.trim() !== "";
+  return Boolean(value);
+}
+
+function flagValue(argv, name) {
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = String(argv[i]);
+    if (token === name) {
+      const next = argv[i + 1];
+      if (next != null && !String(next).startsWith("-")) return String(next);
+      return "";
+    }
+    if (token.startsWith(`${name}=`)) return token.slice(name.length + 1);
+  }
+  return null;
+}
+
+/**
+ * @param {string[]} argv tokens after the `vercel` binary
+ * @param {{ env?: Record<string, string>, linkedProject?: boolean }} [context]
+ * @returns {{ bound: boolean, creating: boolean, subcommand: string, pathDeploy: boolean }}
+ */
+export function classifyVercelArgv(argv, context = {}) {
+  const env = context.env ?? {};
+  const linkedProject = Boolean(context.linkedProject);
   const positionals = vercelPositionals(argv);
-  const subcommand = positionals[0] ?? "";
-  const creating = CREATING_SUBCOMMANDS.has(subcommand);
-  return { bound, creating, subcommand };
+  const first = positionals[0] ?? "";
+  const pathDeploy = first !== "" && !CREATING_SUBCOMMANDS.has(first) && isPathToken(first);
+  const subcommand = first;
+  const creating = CREATING_SUBCOMMANDS.has(first) || pathDeploy;
+  const isLink = first === "link";
+  let bound = false;
+  if (isLink) {
+    bound = hasLongProjectFlag(argv) || hasShortProjectFlag(argv) || envHasProjectId(env);
+  } else if (creating) {
+    // deploy / pull / build / bare / path: bound by env or a prior link, never
+    // by --project on this argv (that flag is not on CLI v50 deploy).
+    bound = envHasProjectId(env) || linkedProject;
+  }
+  return { bound, creating, subcommand, pathDeploy };
+}
+
+function unboundReason(classified) {
+  if (classified.subcommand === "link") return "vercel link without --project";
+  if (classified.pathDeploy) {
+    return `unbound vercel path deploy (${classified.subcommand || "."})`;
+  }
+  if (classified.subcommand) {
+    return `unbound vercel ${classified.subcommand} (no linked project)`;
+  }
+  return "unbound vercel invocation (no linked project)";
 }
 
 /**
@@ -159,23 +229,86 @@ export function tokenizeShellLine(line) {
   return commands;
 }
 
+function parseAssign(token) {
+  const match = ASSIGN.exec(token);
+  if (!match) return null;
+  return { key: match[1], value: match[2] };
+}
+
+/**
+ * Strip sudo / env / KEY=VAL / npx launchers and return vercel argv + env.
+ * @param {string[]} tokens
+ * @returns {{ env: Record<string, string>, argv: string[] } | null}
+ */
+export function parseVercelInvocation(tokens) {
+  const env = {};
+  let i = 0;
+  if (tokens[0] === "sudo") i += 1;
+
+  const takeAssigns = () => {
+    while (i < tokens.length) {
+      const parsed = parseAssign(tokens[i]);
+      if (!parsed) break;
+      env[parsed.key] = parsed.value;
+      i += 1;
+    }
+  };
+
+  takeAssigns();
+
+  if (tokens[i] === "env") {
+    i += 1;
+    while (i < tokens.length) {
+      const token = tokens[i];
+      if (token === "--") {
+        i += 1;
+        break;
+      }
+      if (token === "-u" || token === "--unset") {
+        i += 1;
+        if (tokens[i] && !String(tokens[i]).startsWith("-")) i += 1;
+        continue;
+      }
+      if (String(token).startsWith("-")) {
+        i += 1;
+        continue;
+      }
+      const parsed = parseAssign(token);
+      if (parsed) {
+        env[parsed.key] = parsed.value;
+        i += 1;
+        continue;
+      }
+      break;
+    }
+  }
+
+  takeAssigns();
+
+  if (
+    tokens[i] === "npx" ||
+    tokens[i] === "pnpm" ||
+    tokens[i] === "yarn" ||
+    tokens[i] === "bunx"
+  ) {
+    i += 1;
+    if (tokens[i] === "dlx") i += 1;
+    if (tokens[i] === "--yes" || tokens[i] === "-y") i += 1;
+  }
+
+  const bin = tokens[i];
+  if (!bin) return null;
+  const base = bin.split(/[/\\]/).pop();
+  if (base !== "vercel" && base !== "vc") return null;
+  return { env, argv: tokens.slice(i + 1) };
+}
+
 /**
  * @param {string[]} tokens
  * @returns {string[] | null} argv after the vercel binary, or null if not a vercel invocation
  */
 export function vercelArgvFromTokens(tokens) {
-  let i = 0;
-  if (tokens[0] === "sudo") i += 1;
-  if (tokens[i] === "npx" || tokens[i] === "pnpm" || tokens[i] === "yarn" || tokens[i] === "bunx") {
-    i += 1;
-    if (tokens[i] === "dlx") i += 1;
-    if (tokens[i] === "--yes" || tokens[i] === "-y") i += 1;
-  }
-  const bin = tokens[i];
-  if (!bin) return null;
-  const base = bin.split(/[/\\]/).pop();
-  if (base !== "vercel" && base !== "vc") return null;
-  return tokens.slice(i + 1);
+  return parseVercelInvocation(tokens)?.argv ?? null;
 }
 
 function finding(file, argv, reason) {
@@ -187,63 +320,133 @@ function finding(file, argv, reason) {
   };
 }
 
+function extractTopLevelCommandSubstitutions(text) {
+  const out = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "$" && text[i + 1] === "(") {
+      let depth = 0;
+      let j = i + 1;
+      for (; j < text.length; j += 1) {
+        if (text[j] === "(") depth += 1;
+        else if (text[j] === ")") {
+          depth -= 1;
+          if (depth === 0) {
+            out.push(text.slice(i + 2, j));
+            i = j + 1;
+            break;
+          }
+        }
+      }
+      if (j >= text.length) break;
+      continue;
+    }
+    i += 1;
+  }
+  return out;
+}
+
+function stripTopLevelCommandSubstitutions(text) {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "$" && text[i + 1] === "(") {
+      let depth = 0;
+      let j = i + 1;
+      for (; j < text.length; j += 1) {
+        if (text[j] === "(") depth += 1;
+        else if (text[j] === ")") {
+          depth -= 1;
+          if (depth === 0) {
+            j += 1;
+            break;
+          }
+        }
+      }
+      out += " ";
+      i = j;
+      continue;
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
+}
+
+function invocationCwdKey(argv, fallback = "") {
+  const fromFlag = flagValue(argv, "--cwd");
+  if (fromFlag != null) return fromFlag;
+  return fallback;
+}
+
+function recordBoundLink(linkedCwd, cwdKey, classified) {
+  if (classified.subcommand === "link" && classified.bound) {
+    linkedCwd.add(cwdKey);
+  }
+}
+
 /**
+ * Scan a shell snippet, tracking prior `vercel link` in the same cwd.
+ * Command substitutions run in a subshell and are scanned independently.
  * @param {string} source
- * @param {string} [file]
+ * @param {string} file
  * @returns {Array<{ file: string, argv: string[], reason: string, command: string }>}
  */
-export function findUnboundVercelInvocationsInJs(source, file = "script.mjs") {
+function scanShellScript(source, file) {
   const findings = [];
-  let match;
-  JS_CALL.lastIndex = 0;
-  while ((match = JS_CALL.exec(source))) {
-    const after = source.slice(match.index + match[0].length);
-    let argv;
-    if (after.trimStart().startsWith("[")) {
-      argv = parseArrayStringLiterals(after);
-    } else {
-      const identMatch = after.match(/^([A-Za-z_$][\w$]*)/);
-      const ident = identMatch?.[1];
-      argv = ident
-        ? parseArrayStringLiteralsFromLookback(source.slice(0, match.index), ident)
-        : [];
-    }
-    const classified = classifyVercelArgv(argv);
-    if (classified.creating && !classified.bound) {
-      findings.push(
-        finding(
-          file,
-          argv,
-          classified.subcommand
-            ? `vercel ${classified.subcommand} without --project`
-            : "bare vercel invocation without --project",
-        ),
-      );
+  for (const inner of extractTopLevelCommandSubstitutions(source)) {
+    findings.push(...scanShellScript(inner, file));
+  }
+
+  const surface = stripTopLevelCommandSubstitutions(source);
+  const linkedCwd = new Set();
+  const scriptEnv = {};
+
+  for (const line of surface.split(/\r?\n/)) {
+    for (const tokens of tokenizeShellLine(line)) {
+      if (tokens[0] === "cd") {
+        linkedCwd.delete("");
+        continue;
+      }
+      if (tokens[0] === "export") {
+        for (const token of tokens.slice(1)) {
+          const parsed = parseAssign(token);
+          if (parsed) scriptEnv[parsed.key] = parsed.value;
+        }
+        continue;
+      }
+
+      const parsed = parseVercelInvocation(tokens);
+      if (!parsed) continue;
+      const env = { ...scriptEnv, ...parsed.env };
+      const cwdKey = invocationCwdKey(parsed.argv, "");
+      const classified = classifyVercelArgv(parsed.argv, {
+        env,
+        linkedProject: linkedCwd.has(cwdKey),
+      });
+      recordBoundLink(linkedCwd, cwdKey, classified);
+      if (classified.creating && !classified.bound) {
+        findings.push(finding(file, parsed.argv, unboundReason(classified)));
+      }
     }
   }
   return findings;
 }
 
-/**
- * Parse string literals from a JS array starting at the first `[`.
- * Stops at the matching `]` at depth 1. Non-string elements are ignored.
- * @param {string} sourceFromBracket
- * @returns {string[]}
- */
-export function parseArrayStringLiterals(sourceFromBracket) {
+function parseArrayAt(sourceFromBracket) {
   const start = sourceFromBracket.indexOf("[");
-  if (start < 0) return [];
+  if (start < 0) return { literals: [], endIndex: -1 };
   const literals = [];
   let depth = 0;
   for (let i = start; i < sourceFromBracket.length; i += 1) {
     const ch = sourceFromBracket[i];
-    if (ch === "[" ) {
+    if (ch === "[") {
       depth += 1;
       continue;
     }
     if (ch === "]") {
       depth -= 1;
-      if (depth === 0) break;
+      if (depth === 0) return { literals, endIndex: i };
       continue;
     }
     if (ch === '"' || ch === "'" || ch === "`") {
@@ -264,22 +467,126 @@ export function parseArrayStringLiterals(sourceFromBracket) {
       literals.push(value);
     }
   }
-  return literals;
+  return { literals, endIndex: -1 };
+}
+
+/**
+ * Parse string literals from a JS array starting at the first `[`.
+ * Stops at the matching `]` at depth 1. Non-string elements are ignored.
+ * @param {string} sourceFromBracket
+ * @returns {string[]}
+ */
+export function parseArrayStringLiterals(sourceFromBracket) {
+  return parseArrayAt(sourceFromBracket).literals;
 }
 
 /**
  * @param {string} before
  * @param {string} ident
- * @returns {string[]}
+ * @returns {string[] | null} literals, or null when the ident is unresolved
  */
 function parseArrayStringLiteralsFromLookback(before, ident) {
-  const assign = new RegExp(
-    `(?:const|let|var)?\\s*${ident}\\s*=\\s*\\[`,
-  );
-  const matches = [...before.matchAll(new RegExp(assign.source, "g"))];
+  const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const assign = new RegExp(`(?:const|let|var)?\\s*${escaped}\\s*=\\s*\\[`, "g");
+  const matches = [...before.matchAll(assign)];
   const last = matches[matches.length - 1];
-  if (!last) return [];
-  return parseArrayStringLiterals(before.slice(last.index + last[0].length - 1));
+  if (!last) return null;
+  return parseArrayAt(before.slice(last.index + last[0].length - 1)).literals;
+}
+
+function parseTrailingObject(after) {
+  const comma = after.match(/^\s*,\s*/);
+  if (!comma) return "";
+  const rest = after.slice(comma[0].length);
+  if (!rest.startsWith("{")) return "";
+  let depth = 0;
+  for (let i = 0; i < rest.length; i += 1) {
+    const ch = rest[i];
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return rest.slice(0, i + 1);
+    }
+  }
+  return rest;
+}
+
+function cwdExprFromOptions(optionsSource) {
+  if (!optionsSource) return "";
+  const named = optionsSource.match(
+    /\bcwd\s*:\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)/,
+  );
+  if (named) return named[1];
+  const lit = optionsSource.match(/\bcwd\s*:\s*(["'])(.*?)\1/);
+  if (lit) return lit[2];
+  if (/(?:^|{|,)\s*cwd\s*(,|})/.test(optionsSource)) return "cwd";
+  return "";
+}
+
+function jsEnvFromOptions(optionsSource) {
+  if (!optionsSource || !/\bVERCEL_PROJECT_ID\b/.test(optionsSource)) return {};
+  return { VERCEL_PROJECT_ID: "set" };
+}
+
+function resolveJsArgv(after, sourceBefore) {
+  if (after.trimStart().startsWith("[")) {
+    const parsed = parseArrayAt(after);
+    return {
+      argv: parsed.literals,
+      optionsSource: parsed.endIndex >= 0 ? parseTrailingObject(after.slice(parsed.endIndex + 1)) : "",
+      unresolved: false,
+    };
+  }
+  const identMatch = after.match(/^([A-Za-z_$][\w$]*)/);
+  if (!identMatch) {
+    return { argv: [], optionsSource: "", unresolved: true };
+  }
+  const ident = identMatch[1];
+  const looked = parseArrayStringLiteralsFromLookback(sourceBefore, ident);
+  if (looked == null) {
+    return { argv: [], optionsSource: "", unresolved: true };
+  }
+  return {
+    argv: looked,
+    optionsSource: parseTrailingObject(after.slice(identMatch[0].length)),
+    unresolved: false,
+  };
+}
+
+/**
+ * @param {string} source
+ * @param {string} [file]
+ * @returns {Array<{ file: string, argv: string[], reason: string, command: string }>}
+ */
+export function findUnboundVercelInvocationsInJs(source, file = "script.mjs") {
+  const invocations = [];
+  JS_CALL.lastIndex = 0;
+  let match;
+  while ((match = JS_CALL.exec(source))) {
+    const after = source.slice(match.index + match[0].length);
+    const resolved = resolveJsArgv(after, source.slice(0, match.index));
+    if (resolved.unresolved) continue;
+    const jsCwd = cwdExprFromOptions(resolved.optionsSource);
+    invocations.push({
+      argv: resolved.argv,
+      cwdKey: invocationCwdKey(resolved.argv, jsCwd),
+      env: jsEnvFromOptions(resolved.optionsSource),
+    });
+  }
+
+  const findings = [];
+  const linkedCwd = new Set();
+  for (const inv of invocations) {
+    const classified = classifyVercelArgv(inv.argv, {
+      env: inv.env,
+      linkedProject: linkedCwd.has(inv.cwdKey),
+    });
+    recordBoundLink(linkedCwd, inv.cwdKey, classified);
+    if (classified.creating && !classified.bound) {
+      findings.push(finding(file, inv.argv, unboundReason(classified)));
+    }
+  }
+  return findings;
 }
 
 /**
@@ -290,25 +597,7 @@ function parseArrayStringLiteralsFromLookback(before, ident) {
 export function findUnboundVercelInvocationsInYaml(yaml, file = "workflow.yml") {
   const findings = [];
   for (const script of extractRunScripts(yaml)) {
-    if (/\bVERCEL_PROJECT_ID\b/.test(script)) continue;
-    for (const line of script.split(/\r?\n/)) {
-      for (const tokens of tokenizeShellLine(line)) {
-        const argv = vercelArgvFromTokens(tokens);
-        if (!argv) continue;
-        const classified = classifyVercelArgv(argv);
-        if (classified.creating && !classified.bound) {
-          findings.push(
-            finding(
-              file,
-              argv,
-              classified.subcommand
-                ? `vercel ${classified.subcommand} without --project`
-                : "bare vercel invocation without --project",
-            ),
-          );
-        }
-      }
-    }
+    findings.push(...scanShellScript(script, file));
   }
   return findings;
 }
@@ -321,7 +610,7 @@ export function extractRunScripts(yaml) {
   const scripts = [];
   const lines = yaml.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
-    const match = lines[i].match(/^([ \t]+)run:[ \t]*(.*)$/);
+    const match = lines[i].match(/^([ \t]+)(?:-[ \t]+)?run:[ \t]*(.*)$/);
     if (!match) continue;
     const indent = match[1];
     const rest = match[2];
@@ -355,26 +644,7 @@ export function extractRunScripts(yaml) {
  * @returns {Array<{ file: string, argv: string[], reason: string, command: string }>}
  */
 export function findUnboundVercelInvocationsInShell(source, file = "script.sh") {
-  const findings = [];
-  for (const line of source.split(/\r?\n/)) {
-    for (const tokens of tokenizeShellLine(line)) {
-      const argv = vercelArgvFromTokens(tokens);
-      if (!argv) continue;
-      const classified = classifyVercelArgv(argv);
-      if (classified.creating && !classified.bound) {
-        findings.push(
-          finding(
-            file,
-            argv,
-            classified.subcommand
-              ? `vercel ${classified.subcommand} without --project`
-              : "bare vercel invocation without --project",
-          ),
-        );
-      }
-    }
-  }
-  return findings;
+  return scanShellScript(source, file);
 }
 
 /**
@@ -392,22 +662,7 @@ export function findUnboundVercelInvocationsInPackageJson(jsonText, file = "pack
   const scripts = parsed?.scripts ?? {};
   for (const [name, command] of Object.entries(scripts)) {
     if (typeof command !== "string") continue;
-    for (const tokens of tokenizeShellLine(command)) {
-      const argv = vercelArgvFromTokens(tokens);
-      if (!argv) continue;
-      const classified = classifyVercelArgv(argv);
-      if (classified.creating && !classified.bound) {
-        findings.push(
-          finding(
-            `${file}#scripts.${name}`,
-            argv,
-            classified.subcommand
-              ? `vercel ${classified.subcommand} without --project`
-              : "bare vercel invocation without --project",
-          ),
-        );
-      }
-    }
+    findings.push(...scanShellScript(command, `${file}#scripts.${name}`));
   }
   return findings;
 }
