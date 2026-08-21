@@ -207,32 +207,46 @@ database.
 ### PR-branch builds are skipped — Ignored Build Step (#1391)
 
 `conference-os-demo` and `conference-os-ata` both carry a Vercel **Ignored
-Build Step** (Settings → Build and Deployment) that skips every
-preview/PR-branch build and builds Production only. The command configured
-on `conference-os-demo` (owner-set 2026-08-21):
+Build Step** (Settings → Build and Deployment). On demo the configured rule
+builds Production only and skips everything else; on ata the observed
+behavior (below) is that PR-branch and `ata/*` previews are skipped —
+whether ata Production still builds has not been separately verified. The
+command configured on `conference-os-demo` (owner-set 2026-08-21):
 
 ```sh
 if [ "$VERCEL_ENV" = "production" ]; then exit 1; else exit 0; fi
 ```
 
 (Written with POSIX `=`, not the bashism `==`, so the snippet is safe to
-paste into any shell — Vercel's own KB uses `==`, which works there but
-errors under `dash`, and a failing `[` test silently takes the skip branch.
-The live project settings may still carry the `==` form; behavior on Vercel
-is identical. Prerequisite for any `VERCEL_ENV`-based rule: the project must
-expose **system environment variables** to the ignore command — otherwise
-`VERCEL_ENV` is unset there and even Production silently takes the skip
-branch.)
+paste into any POSIX shell — Vercel's own KB uses `==`, which works there
+but errors under `dash` with `[: production: unexpected operator`, and the
+failed `[` test then takes the skip branch anyway. The failure is not
+silent — that diagnostic lands in the build log — but the exit status is
+still 0, so nothing looks wrong unless you read the log. The live project
+settings may still carry the `==` form; behavior on Vercel is identical.
+Prerequisite for any `VERCEL_ENV`-based rule: the project must expose
+**system environment variables** to the ignore command — otherwise
+`VERCEL_ENV` is unset there and even Production takes the skip branch while
+posting the same green canceled status.)
 
 Vercel's exit-code semantics are inverted from intuition: **exit 1 = build,
 exit 0 = skip.** `VERCEL_ENV` unset or empty also takes the skip branch —
-the default direction is *skip*, not *build*, which is the safe failure
-mode for a rule whose job is "build Production only." Read a
-`Canceled by Ignored Build Step` status as a **deliberate pass**, not a
-broken build — both projects post it as a green commit status on PRs.
+the default direction is *skip*, not *build*. That default is fail-closed
+against *unintended preview builds*, but it is not safe in general: if the
+system-env-vars prerequisite above breaks, a **Production** deployment also
+sees `VERCEL_ENV` unset and is silently canceled with the same green
+status. So read a `Canceled by Ignored Build Step` status on a **PR or
+preview deployment** as a deliberate pass, not a broken build — both
+projects post it as a green commit status on PRs — but the identical
+status on a **Production** deployment of these projects is a red flag:
+Production is supposed to build, and this is exactly what the
+misconfiguration looks like.
 
 **ATA's exact command text is unverified** (the Vercel API does not expose
-it) but its *behavior* was verified by live probe on 2026-08-21: a pushed
+it), so the claims here are scoped to what has been observed: PR-branch
+pushes post `Canceled by Ignored Build Step` for ata as a green commit
+status (visible on any open PR's checks), and one `ata/*` preview was
+probed directly on 2026-08-21: a pushed
 `ata/probe-ignore-step-20260821` branch carrying an empty-delta commit was
 **canceled by the Ignored Build Step** (`dpl_2bFgStf7D6H5k9NZ3BWRAQE6N9HM`).
 That contradicts the branch-based rule
