@@ -16,6 +16,14 @@ const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/i;
 // here can weaken every later gate, including the unattended merge authority
 // itself, so it never travels the routine lane.
 const TIER_C_CONTROL_FILES = new Set([
+  // The operating contract and its machine-readable gate twin are control
+  // plane themselves (#1455): AGENTS.md states the merge rules this
+  // classifier enforces, and .agents/gate.json is the green-gate definition
+  // agents execute. A PR editing either could rewrite the rules it is
+  // classified under, so both are named on the Owner list and never travel
+  // the routine lane.
+  "AGENTS.md",
+  ".agents/gate.json",
   ".github/review-evidence-trust.json",
   ".github/workflows/dependabot-risk-triage.yml",
   ".github/workflows/merge-on-green.yml",

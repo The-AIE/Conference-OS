@@ -18,6 +18,7 @@
  */
 
 import { createPrismaClient } from "./lib/prisma-client.mjs";
+import { assertSeedTicketTypeAllowed } from "./lib/seed-fixture-guards.mjs";
 import {
   assertUniqueTicketTypeNames,
   databaseIdentity,
@@ -89,6 +90,7 @@ async function main() {
         id: true,
         name: true,
         ticketSaleOpen: true,
+        demoMode: true,
         ticketTypes: { orderBy: { createdAt: 'asc' } },
       },
     }),
@@ -123,6 +125,14 @@ async function main() {
   for (const sourceTicketType of sourceEvent.ticketTypes) {
     const config = ticketTypeConfigFromSource(sourceTicketType);
     const targetTicketType = targetByName.get(sourceTicketType.name);
+
+    assertSeedTicketTypeAllowed({
+      price: config.price ?? sourceTicketType.price,
+      saleStartsAt: config.saleStartsAt,
+      saleEndsAt: config.saleEndsAt,
+      eventDemoMode: targetEvent.demoMode === true,
+      label: sourceTicketType.name,
+    });
 
     if (!targetTicketType) {
       creates += 1;

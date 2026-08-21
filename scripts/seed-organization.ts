@@ -25,6 +25,7 @@ import { config as loadEnv } from "dotenv";
 import { createPrismaClient } from "@/lib/prisma-factory";
 import { ensureSponsorDealPipeline } from "@/lib/crm/ensure-sponsor-pipeline";
 import { isProductionDatabaseHost } from "./database-env-guard.mjs";
+import { makeSeedBatch } from "./seed-batch";
 
 /*
  * `vercel env pull` writes .env.local by default, but only Next.js loads that
@@ -96,11 +97,15 @@ async function main() {
   const apply = process.argv.includes("--apply");
   const databaseUrl = process.env.DATABASE_URL;
 
+  const seedBatch = makeSeedBatch("seed-organization");
   console.log("");
   console.log("  Seed organization");
   console.log("  ─────────────────");
   console.log(`  target : ${describeTarget(databaseUrl)}`);
   console.log(`  mode   : ${apply ? "APPLY" : "dry run (no changes)"}`);
+  console.log(
+    `  seedBatch : ${seedBatch} (this script does not stamp Event/Session/SessionSpeaker/TicketType/Sponsor/FaqItem)`
+  );
   console.log("");
 
   if (!databaseUrl) {

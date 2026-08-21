@@ -370,6 +370,29 @@ describe('createGroupOrder termsAccepted gate (#20)', () => {
     expect(mocks.runInventoryTransaction).not.toHaveBeenCalled();
   });
 
+  it('refuses a demoMode paid group order before inventory or Stripe (#1425)', async () => {
+    mocks.assertNotDemoEvent.mockRejectedValueOnce(
+      new Error('Mutations are not permitted in Demo Mode.'),
+    );
+    mocks.ticketTypeFindFirst.mockResolvedValue({
+      price: 19900,
+      name: 'Demo GA',
+    });
+
+    await expect(
+      createGroupOrder({
+        ...GROUP_INPUT,
+        paymentMethod: 'STRIPE',
+        termsAccepted: true,
+        quantity: 5,
+      }),
+    ).rejects.toThrow('Demo Mode');
+
+    expect(mocks.assertNotDemoEvent).toHaveBeenCalledWith('evt-1');
+    expect(mocks.runInventoryTransaction).not.toHaveBeenCalled();
+    expect(mocks.groupOrderFindUnique).not.toHaveBeenCalled();
+  });
+
   it('happy path: one acceptance row per seat via a single createMany', async () => {
     const result = await createGroupOrder({
       ...GROUP_INPUT,
@@ -380,6 +403,7 @@ describe('createGroupOrder termsAccepted gate (#20)', () => {
     expect(result).toEqual({
       data: { accessToken: 'group-access-1', invoiceToken: undefined },
     });
+    expect(mocks.assertNotDemoEvent).toHaveBeenCalledWith('evt-1');
     expect(mocks.registrationCreate).toHaveBeenCalledTimes(3);
     expect(mocks.groupSeatCreate).toHaveBeenCalledTimes(3);
     expect(mocks.termsAcceptanceCreateMany).toHaveBeenCalledTimes(1);

@@ -105,7 +105,9 @@ appear within a minute or two), trigger it directly instead:
 git worktree add /tmp/cos-ata-preview ata/<descriptive-name>
 cd /tmp/cos-ata-preview
 vercel link --yes --project conference-os-ata --scope the-aie
-vercel deploy --yes
+# Same cwd: deploy uses .vercel/project.json. Do not pass --project
+# (CLI v50 rejects it; -p on deploy is --public).
+vercel deploy --yes --scope the-aie
 ```
 
 Check the build log for the `[database-env-isolation]` hardening check —
