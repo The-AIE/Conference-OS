@@ -43,6 +43,8 @@ The implementer never reviews, attests, or merges their own PR; implementer,
 independent reviewer, and merge captain are **three different agents**
 (`docs/runbooks/three-role-pr-workflow.md`). There is no routine
 owner-attestation path — humans are required only for the Owner list below.
+A PR that falls under the Owner list does not merge until the owner's
+approval is recorded for its current head.
 Reviewer routing lives in `.github/review-evidence-trust.json`; it is a
 control-plane file (see the Owner list). Known gap: the
 `chatgpt-codex-connector` trusted-comment entry has no
@@ -137,11 +139,15 @@ follow the normal path.
 
 Production is the **`conference-os-vercel`** Vercel project (team the-aie);
 its configured Production Branch is **`release`** — `main` produces the
-Integration Preview only. Production DB is Neon endpoint
-`ep-noisy-wildflower-amb4t05z` (`neondb`); Preview and Development use the
-separate `conference-os-nonprod` Neon resource. Never copy the Production URL
-into a nonproduction scope, and never assume a local URL is safe without
-verifying its environment.
+Integration Preview only. The **canonical Production DB** is Neon endpoint
+`ep-noisy-wildflower-amb4t05z` (`neondb`), migrated **only** by dispatching
+the `production-migrate` workflow — deliberately (#1361), the Vercel
+project's Production `DATABASE_URL` currently points at the nonprod endpoint
+(`ep-little-sound-avxpucoh`), so the Vercel binding is never the migration
+path. Preview and Development use the separate `conference-os-nonprod` Neon
+resource. Never copy the canonical Production URL into a nonproduction
+scope, and never assume a local URL is safe without verifying its
+environment.
 
 ## Pointers (detail lives there, not here)
 
