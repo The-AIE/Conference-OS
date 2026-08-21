@@ -50,6 +50,7 @@ import {
   assertSeedSpeakerCompanyAllowed,
   assertSeedTicketTypeAllowed,
 } from "../src/lib/seed-fixture-guards";
+import { makeSeedBatch } from "./seed-batch";
 
 /**
  * Non-secret endpoint fingerprint that must match the dedicated demo Neon
@@ -2983,6 +2984,8 @@ async function main() {
 
   try {
     // ── HARD SAFETY: only ever operate on slug ai-space-jam ──
+    const seedBatch = makeSeedBatch("seed-ai-space-jam");
+
     let event = await prisma.event.findUnique({
       where: { slug: EVENT_SLUG },
       select: {
@@ -3012,6 +3015,7 @@ async function main() {
       );
       event = await prisma.event.create({
         data: {
+          seedBatch,
           name: EVENT_NAME,
           slug: EVENT_SLUG,
           description:
@@ -3069,6 +3073,7 @@ async function main() {
       await prisma.event.update({
         where: { id: event.id },
         data: {
+          seedBatch,
           name: EVENT_NAME,
           description:
             "AI Space Jam — a playful two-day sample conference where autonomous agents run check-in, scheduling, logistics, and concierge, while humans keep the judgment calls. Fictional, copyright-safe demo content for ConferenceOS; not a real speaker lineup.",
@@ -3248,6 +3253,7 @@ async function main() {
       });
       const session = await prisma.session.create({
         data: {
+          seedBatch,
           eventId,
           trackId,
           roomId,
@@ -3282,6 +3288,7 @@ async function main() {
 
       await prisma.sessionSpeaker.create({
         data: {
+          seedBatch,
           sessionId: session.id,
           name: primary.name,
           title: primary.title,
@@ -3304,6 +3311,7 @@ async function main() {
           });
           await prisma.sessionSpeaker.create({
             data: {
+              seedBatch,
               sessionId: session.id,
               name: co.name,
               title: co.title,
@@ -3473,6 +3481,7 @@ async function main() {
       });
       const created = await prisma.ticketType.create({
         data: {
+          seedBatch,
           eventId,
           name: t.name,
           description: t.description,
@@ -3571,6 +3580,7 @@ async function main() {
       if (!sponsor) {
         sponsor = await prisma.sponsor.create({
           data: {
+            seedBatch,
             companyName: s.companyName,
             website: s.website,
             description: s.description,
@@ -3664,7 +3674,7 @@ async function main() {
       partner = partner
         ? await prisma.sponsor.update({ where: { id: partner.id }, data })
         : await prisma.sponsor.create({
-            data: { companyName: p.companyName, ...data },
+            data: { seedBatch, companyName: p.companyName, ...data },
           });
 
       await prisma.eventSponsor.create({
@@ -3789,6 +3799,7 @@ async function main() {
       const f = FAQ_ITEMS[i]!;
       await prisma.faqItem.create({
         data: {
+          seedBatch,
           eventId,
           question: f.question,
           answer: f.answer,

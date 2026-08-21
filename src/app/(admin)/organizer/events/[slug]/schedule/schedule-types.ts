@@ -28,7 +28,7 @@ export type WorkshopMaterialSummary = {
 
 export type ScheduleSession = Omit<
   Session,
-  'startTime' | 'endTime' | 'createdAt'
+  'startTime' | 'endTime' | 'createdAt' | 'seedBatch'
 > & {
   startTime: string | Date;
   endTime: string | Date;

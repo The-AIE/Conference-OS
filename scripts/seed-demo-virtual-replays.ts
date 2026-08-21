@@ -26,6 +26,7 @@
 
 import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "@/lib/prisma-factory";
+import { makeSeedBatch } from "./seed-batch";
 import {
   DEFAULT_PROTECTED_DATABASE_HOSTS,
   matchesProtectedDatabaseHost,
@@ -233,6 +234,7 @@ export async function seedDemoVirtualReplays(prisma: PrismaClient): Promise<{
     );
   }
 
+  const seedBatch = makeSeedBatch("seed-demo-virtual-replays");
   const eventData = {
     name: DEMO_VIRTUAL_REPLAYS_NAME,
     description:
@@ -269,6 +271,7 @@ export async function seedDemoVirtualReplays(prisma: PrismaClient): Promise<{
     );
     event = await prisma.event.create({
       data: {
+        seedBatch,
         slug: DEMO_VIRTUAL_REPLAYS_SLUG,
         ...eventData,
       },
@@ -282,7 +285,7 @@ export async function seedDemoVirtualReplays(prisma: PrismaClient): Promise<{
     await clearDemoVirtualReplaysChildren(prisma, event.id);
     await prisma.event.update({
       where: { id: event.id },
-      data: eventData,
+      data: { seedBatch, ...eventData },
     });
   }
 
@@ -319,6 +322,7 @@ export async function seedDemoVirtualReplays(prisma: PrismaClient): Promise<{
     });
     const session = await prisma.session.create({
       data: {
+        seedBatch,
         eventId,
         trackId: track.id,
         title: fixture.title,
@@ -341,6 +345,7 @@ export async function seedDemoVirtualReplays(prisma: PrismaClient): Promise<{
 
     await prisma.sessionSpeaker.create({
       data: {
+        seedBatch,
         sessionId: session.id,
         name: fixture.speakerName,
         title: fixture.speakerTitle,
