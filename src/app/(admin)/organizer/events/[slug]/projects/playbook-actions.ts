@@ -597,25 +597,35 @@ export async function applyPlaybookReanchorAction(
     }
 
     if (txResult.wrote) {
-      await recordActivity({
-        eventId: txResult.event.id,
-        name: ACTIVITY_EVENT_NAMES.projectReanchored,
-        summary: `Project "${txResult.projectName}" re-anchored to event start ${txResult.event.startDate
-          .toISOString()
-          .slice(0, 10)}`,
-        subject: { kind: 'project', id: projectId },
-        fields: {
-          projectId,
-          shiftedTasks: txResult.shiftedTasks,
-          shiftedMilestones: txResult.shiftedMilestones,
-          keptDoneCount: txResult.proposal.keptDoneCount,
-          keptUnmatchedCount: txResult.proposal.keptUnmatchedCount,
-          proposalHash: expectedHash,
-          appliedAnchorDay: txResult.proposal.eventStartDay,
-        },
-        actorType: 'HUMAN',
-        actorId,
-      });
+      try {
+        await recordActivity({
+          eventId: txResult.event.id,
+          name: ACTIVITY_EVENT_NAMES.projectReanchored,
+          summary: `Project "${txResult.projectName}" re-anchored to event start ${txResult.event.startDate
+            .toISOString()
+            .slice(0, 10)}`,
+          subject: { kind: 'project', id: projectId },
+          fields: {
+            projectId,
+            shiftedTasks: txResult.shiftedTasks,
+            shiftedMilestones: txResult.shiftedMilestones,
+            keptDoneCount: txResult.proposal.keptDoneCount,
+            keptUnmatchedCount: txResult.proposal.keptUnmatchedCount,
+            proposalHash: expectedHash,
+            appliedAnchorDay: txResult.proposal.eventStartDay,
+          },
+          actorType: 'HUMAN',
+          actorId,
+        });
+      } catch (activityError) {
+        // The date writes committed above. A failed feed write must not
+        // report the re-anchor itself as failed — the organizer would
+        // retry an operation that already happened.
+        log.error(
+          'applyPlaybookReanchorAction: activity record failed after commit:',
+          activityError
+        );
+      }
       revalidatePath(`/organizer/events/${slug}/projects`);
       revalidatePath(`/organizer/events/${slug}/projects/${projectId}`);
     }

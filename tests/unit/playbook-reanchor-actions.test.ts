@@ -214,6 +214,26 @@ describe('applyPlaybookReanchorAction', () => {
     );
   });
 
+  it('still reports success when the post-commit activity write fails', async () => {
+    seedHappyPath();
+    mocks.recordActivity.mockRejectedValue(new Error('feed down'));
+    const hash = await previewHash();
+    const result = await applyPlaybookReanchorAction(
+      'ata-2027',
+      'evt1',
+      'proj1',
+      hash
+    );
+    // The date writes committed inside the transaction; a failed feed
+    // write must not tell the organizer the re-anchor failed (they would
+    // retry an operation that already happened).
+    expect(result.success).toBe(true);
+    expect(mocks.taskUpdate).toHaveBeenCalled();
+    expect(mocks.revalidatePath).toHaveBeenCalledWith(
+      '/organizer/events/ata-2027/projects/proj1'
+    );
+  });
+
   it('preserves time-of-day on the timestamps apply writes', async () => {
     seedHappyPath();
     mocks.taskFindMany.mockResolvedValue([
