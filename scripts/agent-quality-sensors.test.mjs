@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  analyzeMutationProof,
   analyzeSpecTodoDelta,
   analyzeTestIntegrity,
   comparisonInputFromEvent,
@@ -464,5 +465,130 @@ test("sensor workflow executes trusted base code and treats the PR head as data"
     workflow,
     /node scripts\/agent-test-integrity\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/
   );
+  assert.match(
+    workflow,
+    /node scripts\/agent-mutation-proof\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/
+  );
   assert.doesNotMatch(workflow, /node\s+\.\.\/untrusted-head/);
+});
+
+const GUARD_FILE = "scripts/database-env-guard.mjs";
+const NAMED_TEST = "tests/unit/database-env-guard.test.ts";
+const mutationProof = (body, changedFiles) =>
+  analyzeMutationProof({
+    changedFiles,
+    metadata: metadata(body),
+  });
+
+test("mutation-proof blocks a guard change with no marker", () => {
+  const result = mutationProof("", [GUARD_FILE]);
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /database-env-guard\.mjs/);
+  assert.match(result.blockers.join("\n"), /Mutation-proof:/);
+});
+
+test("mutation-proof blocks when the named test is not in the diff", () => {
+  const result = mutationProof(
+    `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} #1485`,
+    [GUARD_FILE]
+  );
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /not in this PR's changed files/);
+  assert.match(result.blockers.join("\n"), /database-env-guard\.test\.ts/);
+  assert.doesNotMatch(result.blockers.join("\n"), /Add "- Mutation-proof:/);
+});
+
+test("mutation-proof accepts a named test that is also in the diff", () => {
+  const result = mutationProof(
+    `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} #1485`,
+    [GUARD_FILE, NAMED_TEST]
+  );
+  assert.equal(result.passed, true);
+  assert.equal(result.notices.length, 1);
+  assert.match(result.notices.join("\n"), /database-env-guard\.test\.ts/);
+  assert.match(result.notices.join("\n"), /#1485/);
+});
+
+test("mutation-proof blocks when the marker names the changed guard file itself", () => {
+  const guard = "src/lib/seed-fixture-guards.ts";
+  const result = mutationProof(
+    `- Mutation-proof: broke it -> ${guard} #1485`,
+    [guard]
+  );
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /must be a test file/);
+  assert.doesNotMatch(
+    result.blockers.join("\n"),
+    /not in this PR's changed files/
+  );
+});
+
+test("mutation-proof blocks when the marker names a non-test file present in the diff", () => {
+  const result = mutationProof(
+    "- Mutation-proof: broke it -> README.md #1485",
+    ["src/lib/seed-fixture-guards.ts", "README.md"]
+  );
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /must be a test file/);
+  assert.doesNotMatch(
+    result.blockers.join("\n"),
+    /not in this PR's changed files/
+  );
+});
+
+test("mutation-proof prefers the test-file message when the named path is neither a test nor in the diff", () => {
+  const result = mutationProof(
+    "- Mutation-proof: broke it -> docs/README.md #1485",
+    [GUARD_FILE]
+  );
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /must be a test file/);
+  assert.doesNotMatch(
+    result.blockers.join("\n"),
+    /not in this PR's changed files/
+  );
+});
+
+test("mutation-proof blocks two markers", () => {
+  const result = mutationProof(
+    `- Mutation-proof: first -> ${NAMED_TEST} #1485\n- Mutation-proof: second -> ${NAMED_TEST} #1485`,
+    [GUARD_FILE, NAMED_TEST]
+  );
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /at most one/);
+  assert.match(result.blockers.join("\n"), /database-env-guard\.mjs/);
+});
+
+test("mutation-proof blocks a marker with no issue link", () => {
+  const result = mutationProof(
+    `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST}`,
+    [GUARD_FILE, NAMED_TEST]
+  );
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /must link an issue/);
+});
+
+test("mutation-proof does not fire when no guard file changed", () => {
+  const result = mutationProof("", [
+    "src/lib/event-identity.ts",
+    "tests/unit/event-identity.test.ts",
+  ]);
+  assert.equal(result.passed, true);
+  assert.deepEqual(result.blockers, []);
+  assert.deepEqual(result.notices, []);
+  assert.deepEqual(result.guardFiles, []);
+});
+
+test("a test file whose name contains guard is not a guard file change", () => {
+  const result = mutationProof("", [
+    "tests/unit/seed-fixture-guards.test.ts",
+  ]);
+  assert.equal(result.passed, true);
+  assert.deepEqual(result.guardFiles, []);
+});
+
+test("scripts/*.test.mjs next to a guard is not itself a guard file change", () => {
+  const result = mutationProof("", ["scripts/database-env-guard.test.mjs"]);
+  assert.equal(result.passed, true);
+  assert.deepEqual(result.guardFiles, []);
 });

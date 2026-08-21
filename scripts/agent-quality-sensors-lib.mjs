@@ -13,7 +13,11 @@ const ISSUE_SHORTHAND = /(?:^|[\s(])#([1-9]\d*)\b/;
 const MARKER_LABELS = {
   newSpec: "New-spec",
   testIntegrity: "Test-integrity",
+  mutationProof: "Mutation-proof",
 };
+const GUARD_SENSOR_BASENAME = /(guard|guards|sensor|sensors)/i;
+const TEST_FILENAME = /\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/i;
+const MUTATION_PROOF_VALUE = /^(.+?)\s*->\s+(\S+)(?:\s+(.+))?$/;
 const WEAKENING_DIRECTIVES = [
   { label: "eslint-disable", pattern: /\beslint-disable\b/g },
   { label: "@ts-ignore", pattern: /@ts-ignore\b/g },
@@ -359,22 +363,63 @@ function exactIssueReference(value, repository) {
   return null;
 }
 
-function parseMarker(body, label, repository, { intentional = false } = {}) {
+function emptyMarker() {
+  return { present: false, valid: false, issue: null, testPath: null, value: "" };
+}
+
+function parseMarker(
+  body,
+  label,
+  repository,
+  { intentional = false, mutationProof = false } = {}
+) {
   const values = markerLines(body, label);
   if (values.length === 0) {
-    return { present: false, valid: false, issue: null, value: "" };
+    return emptyMarker();
   }
   if (values.length > 1) {
     return {
       present: true,
       valid: false,
       issue: null,
+      testPath: null,
       value: values.join(" | "),
       error: `PR body must contain at most one "- ${label}:" marker.`,
     };
   }
 
   const [value] = values;
+
+  if (mutationProof) {
+    const mutationProofMatch = value.match(MUTATION_PROOF_VALUE);
+    const testPath = mutationProofMatch?.[2] ?? null;
+    const issue = exactIssueReference(
+      mutationProofMatch?.[3]?.trim() ?? "",
+      repository
+    );
+    if (!mutationProofMatch) {
+      return {
+        present: true,
+        valid: false,
+        issue: null,
+        testPath: null,
+        value,
+        error: `"- ${label}:" must match "<what was broken> -> <test file path> #123" or "<what was broken> -> <test file path> <repository issue URL>".`,
+      };
+    }
+    if (!issue) {
+      return {
+        present: true,
+        valid: false,
+        issue: null,
+        testPath,
+        value,
+        error: `"- ${label}:" must link an issue as #123 or a repository issue URL.`,
+      };
+    }
+    return { present: true, valid: true, issue, testPath, value };
+  }
+
   const intentionalMatch = intentional
     ? value.match(/^intentional\s+(.+)$/i)
     : null;
@@ -386,6 +431,7 @@ function parseMarker(body, label, repository, { intentional = false } = {}) {
       present: true,
       valid: false,
       issue: null,
+      testPath: null,
       value,
       error: intentional
         ? `"- ${label}:" must exactly match "intentional #123" or "intentional <repository issue URL>".`
@@ -393,7 +439,7 @@ function parseMarker(body, label, repository, { intentional = false } = {}) {
     };
   }
 
-  return { present: true, valid: true, issue, value };
+  return { present: true, valid: true, issue, testPath: null, value };
 }
 
 export function parseQualityMetadata(body = "", repository = "") {
@@ -404,6 +450,12 @@ export function parseQualityMetadata(body = "", repository = "") {
       MARKER_LABELS.testIntegrity,
       repository,
       { intentional: true }
+    ),
+    mutationProof: parseMarker(
+      body,
+      MARKER_LABELS.mutationProof,
+      repository,
+      { mutationProof: true }
     ),
   };
 }
@@ -616,6 +668,118 @@ export function analyzeTestIntegrity({
   };
 }
 
+function normalizeRepoPath(path) {
+  return String(path).replaceAll("\\", "/").replace(/^\.\//, "");
+}
+
+function isTestFile(path) {
+  const normalized = normalizeRepoPath(path);
+  const base = normalized.split("/").pop() ?? "";
+  return (
+    normalized === "tests" ||
+    normalized.startsWith("tests/") ||
+    TEST_FILENAME.test(base)
+  );
+}
+
+function isUnderPrefix(path, prefix) {
+  return path === prefix || path.startsWith(`${prefix}/`);
+}
+
+// Matches only under scripts/ and src/lib/. All current guard/sensor
+// sources live there, so coverage is complete today; a file such as
+// src/server/auth-guard.ts will silently not fire. Do not widen — that
+// is a deliberate scope choice, not an oversight.
+export function isGuardSensorFile(path) {
+  const normalized = normalizeRepoPath(path);
+  if (!SOURCE_EXTENSION.test(normalized)) return false;
+  if (isTestFile(normalized)) return false;
+  if (
+    !isUnderPrefix(normalized, "scripts") &&
+    !isUnderPrefix(normalized, "src/lib")
+  ) {
+    return false;
+  }
+  const base = normalized.split("/").pop() ?? "";
+  return GUARD_SENSOR_BASENAME.test(base);
+}
+
+function isMutationProofTestFile(path) {
+  const base = normalizeRepoPath(path).split("/").pop() ?? "";
+  return TEST_FILENAME.test(base);
+}
+
+function formatGuardFiles(guardFiles) {
+  return guardFiles.join(", ");
+}
+
+/**
+ * @param {{
+ *   changedFiles?: string[],
+ *   metadata?: ReturnType<typeof parseQualityMetadata>,
+ * }} [input]
+ */
+export function analyzeMutationProof({
+  changedFiles = [],
+  metadata = parseQualityMetadata(),
+} = {}) {
+  const blockers = [];
+  const notices = [];
+  const guardFiles = [
+    ...new Set(
+      changedFiles.filter(isGuardSensorFile).map(normalizeRepoPath)
+    ),
+  ].sort();
+  const changedPaths = new Set(changedFiles.map(normalizeRepoPath));
+  const marker = metadata.mutationProof ?? emptyMarker();
+
+  if (guardFiles.length === 0) {
+    return {
+      passed: true,
+      blockers,
+      advisories: [],
+      notices,
+      guardFiles,
+      namedTestPath: marker.testPath,
+    };
+  }
+
+  if (!marker.present) {
+    blockers.push(
+      `Guard/sensor file(s) changed (${formatGuardFiles(guardFiles)}). Add "- Mutation-proof: <what was broken> -> <test file path> #<issue>" to the PR body.`
+    );
+  } else if (!marker.valid) {
+    blockers.push(
+      `Guard/sensor file(s) changed (${formatGuardFiles(guardFiles)}).`
+    );
+    if (marker.error) blockers.push(marker.error);
+  } else {
+    const namedTestPath = normalizeRepoPath(marker.testPath);
+    if (!isMutationProofTestFile(namedTestPath)) {
+      blockers.push(
+        `Mutation-proof marker names "${namedTestPath}", which is not a test file. The named path must be a test file.`
+      );
+    } else if (!changedPaths.has(namedTestPath)) {
+      blockers.push(
+        `Mutation-proof marker names "${namedTestPath}", which is not in this PR's changed files. The named test file must also be in the diff.`
+      );
+    } else {
+      notices.push(
+        `Accepted mutation-proof claim for ${namedTestPath} under issue ${marker.issue}.`
+      );
+    }
+  }
+
+  return {
+    passed: blockers.length === 0,
+    blockers,
+    advisories: [],
+    notices,
+    guardFiles,
+    namedTestPath: marker.testPath,
+  };
+}
+
 function parseArguments(argv) {
   const options = {};
   for (let index = 0; index < argv.length; index += 1) {
@@ -705,6 +869,17 @@ export function resolveComparisonCommits(
   return { eventBase, base, head };
 }
 
+function readChangedFiles(base, head) {
+  const names = execFileSync(
+    "git",
+    ["diff", "--name-only", "-z", "--end-of-options", base, head],
+    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
+  )
+    .split("\0")
+    .filter(Boolean);
+  return names;
+}
+
 function readRevisionFiles(revision, prefix) {
   const names = execFileSync(
     "git",
@@ -743,6 +918,7 @@ export function loadComparison(argv, env = process.env) {
     repository,
     baseTestFiles: readRevisionFiles(revisions.base, "tests"),
     headTestFiles: readRevisionFiles(revisions.head, "tests"),
+    changedFiles: readChangedFiles(revisions.base, revisions.head),
   };
 }
 
