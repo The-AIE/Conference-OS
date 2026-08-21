@@ -189,12 +189,17 @@ export function extractDatabaseHostname(databaseUrl) {
 /**
  * Deduped production fingerprints: every install production endpoint
  * (including pinBranch: null), the migrate-deploy protected set, plus
- * an optional extra marker.
+ * an optional extra marker. `resolveProtectedDatabaseHosts()` still
+ * contributes, so `PROTECTED_DATABASE_HOSTS` extras stay in the union.
+ *
+ * Exported so `isProtectedDatabaseUrl` can reuse this set as its
+ * default instead of the narrower migrate-deploy list, which omits
+ * demo production (`pinBranch: null`).
  *
  * @param {string} [marker]
  * @returns {string[]}
  */
-function productionFingerprintsForGuard(marker) {
+export function productionFingerprintsForGuard(marker) {
   const combined = [
     ...ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
     ...resolveProtectedDatabaseHosts(),

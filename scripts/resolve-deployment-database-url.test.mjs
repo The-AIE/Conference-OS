@@ -20,6 +20,10 @@ import {
   getInstallConfig,
   resolveDeploymentDatabaseUrl,
 } from "./resolve-deployment-database-url.mjs";
+import {
+  ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
+  resolveProtectedDatabaseHosts,
+} from "./protected-database-hosts.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAP = path.join(ROOT, "config", "install-database-map.json");
@@ -147,6 +151,67 @@ test("isProtectedDatabaseUrl refuses options=endpoint= production behind a safe 
     "ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech",
   );
   assert.equal(isProtectedDatabaseUrl(url), true);
+});
+
+test("isProtectedDatabaseUrl treats demo production as protected (#1470)", () => {
+  const demo =
+    "postgresql://u:p@ep-divine-mud-aub01pjx.us-east-1.aws.neon.tech/app";
+  const demoPooler =
+    "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-1.aws.neon.tech/app";
+  const demoHostParam =
+    "postgresql://u:p@safe.example/app?host=ep-divine-mud-aub01pjx.us-east-1.aws.neon.tech";
+  const demoEndpoint =
+    "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/app?options=endpoint%3Dep-divine-mud-aub01pjx";
+  assert.equal(isProtectedDatabaseUrl(demo), true);
+  assert.equal(isProtectedDatabaseUrl(demoPooler), true);
+  assert.equal(isProtectedDatabaseUrl(demoHostParam), true);
+  assert.equal(isProtectedDatabaseUrl(demoEndpoint), true);
+});
+
+test("isProtectedDatabaseUrl still matches both canonical production endpoints", () => {
+  assert.equal(
+    isProtectedDatabaseUrl(
+      "postgresql://u:p@ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech/app",
+    ),
+    true,
+  );
+  assert.equal(
+    isProtectedDatabaseUrl(
+      "postgresql://u:p@ep-misty-poetry-awxezivj.us-east-1.aws.neon.tech/app",
+    ),
+    true,
+  );
+});
+
+test("isProtectedDatabaseUrl default host set is a superset of resolveProtectedDatabaseHosts", () => {
+  const migrateDeploy = resolveProtectedDatabaseHosts();
+  assert.ok(migrateDeploy.length > 0, "migrate-deploy set must be non-empty");
+
+  for (const marker of migrateDeploy) {
+    const url = `postgresql://u:p@${marker}.us-east-1.aws.neon.tech/app`;
+    assert.equal(
+      isProtectedDatabaseUrl(url),
+      true,
+      `default set must still match migrate-deploy host ${marker}`,
+    );
+  }
+
+  const extra = ALL_PRODUCTION_ENDPOINT_FINGERPRINTS.filter((fp) => {
+    const key = String(fp).toLowerCase();
+    return !migrateDeploy.some((h) => String(h).toLowerCase() === key);
+  });
+  assert.ok(
+    extra.length > 0,
+    "ALL_PRODUCTION_ENDPOINT_FINGERPRINTS must contain fingerprints beyond the migrate-deploy set",
+  );
+  for (const marker of extra) {
+    const url = `postgresql://u:p@${marker}.us-east-1.aws.neon.tech/app`;
+    assert.equal(
+      isProtectedDatabaseUrl(url),
+      true,
+      `default set must include production fingerprint ${marker} omitted from migrate-deploy`,
+    );
+  }
 });
 
 test("resolveDeploymentDatabaseUrl uses neonctl strategy via deps", () => {

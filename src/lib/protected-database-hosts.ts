@@ -222,6 +222,15 @@ export function matchesProtectedDatabaseHost(
  * IPv6 brackets. Returns `null` when percent-decoding throws — callers
  * must treat that as "cannot prove equal / cannot prove safe" (fail
  * closed). Empty or missing input returns `""`.
+ *
+ * Stated limit (#1483 — not fixed here): this does not run IDNA /
+ * `domainToASCII`. A full-width homoglyph of a production endpoint
+ * therefore does not equal the ASCII fingerprint. Strict mode still
+ * refuses that name as an unknown host; build-isolation mode does
+ * not — `isProductionDatabaseHost(fullwidth, { requireProvenSafe: false })`
+ * is `false` where the ASCII form is `true`. That is not a live
+ * bypass: Node's `dns.lookup` does no IDNA, so the homoglyph fails
+ * `ENOTFOUND` rather than resolving to production.
  */
 export function normalizeDatabaseHost(
   host: string | null | undefined,
@@ -383,6 +392,17 @@ export const SAFE_DATABASE_HOST_FINGERPRINTS: readonly string[] = Object.freeze(
  * `ep-<id>.attacker.example.neon.tech` as proven-safe (#1470 round 3).
  * (`matchesProtectedDatabaseHost` keeps `includes` — there substring
  * matching is the fail-closed direction.)
+ *
+ * Stated limit (#1483 — not fixed here): the `needle === fingerprint`
+ * branch exists so Neon selector values (`options=endpoint=` /
+ * `options=project=`) are recognised as a bare endpoint or project id.
+ * Authority hostnames go through this same function, so a single-label
+ * DNS host equal to a safe fingerprint is also accepted:
+ * `isProvenSafeDatabaseHost("ep-little-sound-avxpucoh")` is `true`,
+ * and `postgresql://u:p@ep-little-sound-avxpucoh/app` is therefore not
+ * refused in strict mode. That name is not a Neon-controlled FQDN; it
+ * can resolve via `/etc/hosts` or a DNS search domain. #1483's fix is
+ * to make the bare-id branch opt-in for selector-sourced values only.
  */
 export function isProvenSafeDatabaseHost(
   host: string | null | undefined,

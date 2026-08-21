@@ -47,13 +47,11 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  matchesProtectedDatabaseHost,
-  resolveProtectedDatabaseHosts,
-} from "./protected-database-hosts.mjs";
+import { matchesProtectedDatabaseHost } from "./protected-database-hosts.mjs";
 import {
   extractDatabaseConnectionTargets,
   extractDatabaseHostname,
+  productionFingerprintsForGuard,
 } from "./database-env-guard.mjs";
 
 // extractDatabaseHostname is the single-hostname driver/authority view
@@ -275,10 +273,23 @@ export function redactDatabaseUrl(databaseUrl) {
 }
 
 /**
+ * True when any host-bearing field of `databaseUrl` matches a protected
+ * production fingerprint (substring, case-insensitive).
+ *
+ * Default `hosts` is `productionFingerprintsForGuard()` — every install
+ * production endpoint (including pinBranch: null demo production)
+ * unioned with the migrate-deploy set and `PROTECTED_DATABASE_HOSTS`.
+ * The migrate-deploy set alone omits demo production; using it here
+ * would print that install's full connection string instead of
+ * refusing. Callers may still inject an explicit `hosts` list.
+ *
  * @param {string} databaseUrl
  * @param {readonly string[]} [hosts]
  */
-export function isProtectedDatabaseUrl(databaseUrl, hosts = resolveProtectedDatabaseHosts()) {
+export function isProtectedDatabaseUrl(
+  databaseUrl,
+  hosts = productionFingerprintsForGuard(),
+) {
   const targets = extractDatabaseConnectionTargets(databaseUrl);
   if (!targets) return false;
   if (targets.parseError) return true;
