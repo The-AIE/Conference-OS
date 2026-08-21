@@ -115,14 +115,19 @@ describe("get_design_contract (#1152)", () => {
     await expect(
       tool.handler({ scope: "organization" }, eventScopedCtx, "evt1")
     ).rejects.toThrow(/system-wide key/);
+    // The key's bound eventId is enough even if the router passed null.
+    await expect(
+      tool.handler({ scope: "organization" }, eventScopedCtx, null)
+    ).rejects.toThrow(/system-wide key/);
     expect(mocks.organizationFindFirst).not.toHaveBeenCalled();
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
   });
 
-  it("serves the organization-scope contract without touching the event table", async () => {
+  it("serves the organization-scope contract to a system-wide key without touching the event table", async () => {
+    const orgCtx = { ...CTX, eventId: null };
     const result = (await tool.handler(
       { scope: "organization" },
-      CTX,
+      orgCtx,
       null
     )) as { scope: string; markdown: string; tokens: Record<string, { source: string }> };
     expect(result.scope).toBe("organization");

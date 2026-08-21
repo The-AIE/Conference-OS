@@ -119,16 +119,18 @@ export function sanitizeIdentityForContract(
 
 /**
  * Sanitize tenant-supplied display text for inline Markdown insertion.
- * Newlines and C0/line-separator controls collapse to single spaces so a
- * stored organization/event name can never introduce new Markdown
- * structure (a heading, list, or fenced block) — i.e. can never inject
- * instruction-shaped prose into the contract an agent will follow.
- * Length-capped as further containment; markdown punctuation within one
- * line stays inert because it never starts a line.
+ * Newlines and C0/C1/line-separator controls collapse to spaces, and ATX
+ * hashes, HTML brackets, and fence markers are stripped, so a stored
+ * organization/event name cannot introduce a new heading, list, HTML
+ * block, or fenced directive in the contract an agent will follow.
+ * Length-capped as further containment.
  */
 function mdInlineText(value: string): string {
   return value
-    .replace(/[\u0000-\u001f\u2028\u2029]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .replace(/#/g, '')
+    .replace(/[<>]/g, '')
+    .replace(/```/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 200);

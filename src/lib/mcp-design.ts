@@ -92,7 +92,7 @@ async function getDesignContract(
   // own event, so the org-wide document is reserved for system-wide keys
   // (ctx.eventId === null). Org-sourced values still surface — with
   // provenance — inside the event contract such a key can already read.
-  if (scope === "organization" && ctx.eventId) {
+  if (scope === "organization" && ctx.eventId != null) {
     throw new Error(
       'scope "organization" requires a system-wide key; an event-scoped key reads its own event contract (scope "event")'
     );
