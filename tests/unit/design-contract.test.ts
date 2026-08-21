@@ -231,6 +231,16 @@ describe('buildDesignContract (#1152)', () => {
     expect(doc).toContain('invalidLevels: [event, organization]');
     expect(doc).toContain('resolvedSource: fallback');
     expect(doc).toContain('both the event-level and organization values are invalid');
+    // The provenance row must not claim "nothing configured" for a token
+    // whose configured values were invalid; clean fall-throughs keep it.
+    expect(doc).toContain(
+      '| `primaryColor` | ' +
+        '`' + IDENTITY_FALLBACKS.primaryColor + '` | fallback — ConferenceOS product default (replaced an invalid configured value — see Degraded values) |'
+    );
+    expect(doc).toContain(
+      '| `darkBg` | ' +
+        '`' + IDENTITY_FALLBACKS.darkBg + '` | fallback — ConferenceOS product default (nothing configured) |'
+    );
   });
 
   it('neutralizes markdown-structure injection through tenant names', () => {

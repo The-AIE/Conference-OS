@@ -276,6 +276,15 @@ export function buildDesignContract(
   }
   frontmatterLines.push('---');
 
+  // A degraded-to-fallback token must not read "nothing configured" —
+  // something WAS configured, it was invalid. Only a clean fall-through
+  // means no brand preference was expressed.
+  const degradedFallback = new Set(
+    degradedTokens
+      .filter((d) => d.resolvedSource === 'fallback')
+      .map((d) => d.token)
+  );
+
   const provenanceRows = TOKEN_ORDER.map((key) => {
     const source = identity.sources[key];
     const label =
@@ -283,7 +292,9 @@ export function buildDesignContract(
         ? 'set on this event'
         : source === 'organization'
           ? 'inherited from the organization default'
-          : 'ConferenceOS product default (nothing configured)';
+          : degradedFallback.has(key)
+            ? 'ConferenceOS product default (replaced an invalid configured value — see Degraded values)'
+            : 'ConferenceOS product default (nothing configured)';
     return `| \`${key}\` | \`${identity[key]}\` | ${source} — ${label} |`;
   }).join('\n');
 
@@ -363,7 +374,10 @@ fallback. The \`source\` field above tells you which layer supplied each
 value, so you can distinguish what an organizer deliberately chose from
 what merely fell through. A token whose source is \`fallback\` is **not**
 tenant branding — it is the product's own Launchpad default, and a surface
-styled for this tenant should treat it as "no brand preference expressed".
+styled for this tenant should treat it as "no brand preference expressed"
+— unless the token appears under **Degraded values**: there a brand
+preference *was* expressed but every configured value is invalid, so fix
+the stored value rather than treating the tenant as unbranded.
 
 ## Rules for agents
 
