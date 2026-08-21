@@ -139,6 +139,16 @@ test("extractDatabaseHostname follows driver host= precedence (#1470)", () => {
   assert.equal(isProtectedDatabaseUrl(bypass), true);
 });
 
+test("isProtectedDatabaseUrl refuses options=endpoint= production behind a safe authority (#1470 round 3)", () => {
+  const url =
+    "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/db?options=endpoint%3Dep-noisy-wildflower-amb4t05z";
+  assert.equal(
+    extractDatabaseHostname(url),
+    "ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech",
+  );
+  assert.equal(isProtectedDatabaseUrl(url), true);
+});
+
 test("resolveDeploymentDatabaseUrl uses neonctl strategy via deps", () => {
   const map = loadInstallMap(MAP);
   const result = resolveDeploymentDatabaseUrl(

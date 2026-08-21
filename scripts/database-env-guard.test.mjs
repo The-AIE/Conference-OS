@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import {
   PRODUCTION_DATABASE_HOST_MARKER,
   assertBuildDatabaseIsolation,
+  extractDatabaseConnectionTargets,
   extractDatabaseHostname,
   isProductionDatabaseHost,
   validateNonProductionDatabaseIsolation,
@@ -148,6 +149,122 @@ describe("database-env-guard build-isolation mode (#1470 round 2)", () => {
     );
     assert.doesNotThrow(() =>
       assertBuildDatabaseIsolation(PREVIEW_BRANCH, "preview", {}),
+    );
+  });
+});
+
+const EMPTY_AUTHORITY_PROD_FINGERPRINTS = [
+  "ep-noisy-wildflower-amb4t05z",
+  "ep-misty-poetry-awxezivj",
+  "ep-divine-mud-aub01pjx",
+];
+const EMPTY_AUTHORITY_SAFE =
+  "postgresql://u:p@/db?host=ep-little-sound-avxpucoh.us-east-2.aws.neon.tech";
+const PERCENT_ENCODED_SAFE =
+  "postgresql://u:p@ep%2Dlittle%2Dsound%2Davxpucoh-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require";
+const TRAILING_DOT_SAFE =
+  "postgresql://u:p@ep-little-sound-avxpucoh.us-east-2.aws.neon.tech./db?host=ep-little-sound-avxpucoh.us-east-2.aws.neon.tech";
+const IPV6_LOOPBACK_QUERY = "postgresql://u:p@[::1]:5432/db?host=::1";
+const IPV6_LOOPBACK_AUTHORITY = "postgresql://u:p@[::1]:5432/db";
+const OPTIONS_PROJECT_BYPASS =
+  "postgresql:///neondb?host=ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech&options=project%3Dep-divine-mud-aub01pjx&sslmode=require";
+const HOSTADDR_OVERRIDE_SAFE_AUTHORITY =
+  "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/db?hostaddr=203.0.113.42&sslmode=disable";
+const PERCENT_ENCODED_DISAGREE =
+  "postgresql://u:p@ep%2Dlittle%2Dsound%2Davxpucoh-pooler.us-east-2.aws.neon.tech/db?host=ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+
+describe("database-env-guard fail-closed (#1470 round 3)", () => {
+  it("refuses empty-authority userinfo ?host= production (WHATWG/pg parse divergence) (#1470 round 3)", () => {
+    for (const fingerprint of EMPTY_AUTHORITY_PROD_FINGERPRINTS) {
+      const url = `postgresql://u:p@/db?host=${fingerprint}.us-east-1.aws.neon.tech`;
+      assert.equal(isProductionDatabaseHost(url), true);
+      assert.match(
+        validateNonProductionDatabaseIsolation(url, { vercelEnv: "preview" }) ??
+          "",
+        /Production Neon host/,
+      );
+    }
+  });
+
+  it("empty-authority ?host= at the documented proven-safe host is allowed (#1470 round 3)", () => {
+    assert.equal(isProductionDatabaseHost(EMPTY_AUTHORITY_SAFE), false);
+    assert.equal(
+      validateNonProductionDatabaseIsolation(EMPTY_AUTHORITY_SAFE, {
+        vercelEnv: "preview",
+      }),
+      null,
+    );
+  });
+
+  it("unparseable DATABASE_URL still returns null / false (historical contract) (#1470 round 3)", () => {
+    assert.equal(extractDatabaseConnectionTargets(""), null);
+    assert.equal(extractDatabaseConnectionTargets("not a url at all"), null);
+    assert.equal(extractDatabaseHostname(""), null);
+    assert.equal(extractDatabaseHostname("not a url at all"), null);
+    assert.equal(isProductionDatabaseHost(""), false);
+    assert.equal(isProductionDatabaseHost("not a url at all"), false);
+  });
+
+  it("allows percent-encoded equivalent of the proven-safe host (#1470 round 3)", () => {
+    assert.equal(isProductionDatabaseHost(PERCENT_ENCODED_SAFE), false);
+    assert.equal(
+      validateNonProductionDatabaseIsolation(PERCENT_ENCODED_SAFE, {
+        vercelEnv: "preview",
+      }),
+      null,
+    );
+  });
+
+  it("allows trailing-dot equivalent of the proven-safe host (#1470 round 3)", () => {
+    assert.equal(isProductionDatabaseHost(TRAILING_DOT_SAFE), false);
+  });
+
+  it("allows IPv6 loopback with or without brackets (#1470 round 3)", () => {
+    assert.equal(isProductionDatabaseHost(IPV6_LOOPBACK_QUERY), false);
+    assert.equal(isProductionDatabaseHost(IPV6_LOOPBACK_AUTHORITY), false);
+    assert.equal(isProductionDatabaseHost(LOCAL), false);
+  });
+
+  it("still refuses genuinely different authority and driver hosts (#1470 round 3)", () => {
+    assert.equal(isProductionDatabaseHost(DISAGREE_UNKNOWN), true);
+    assert.equal(isProductionDatabaseHost(PERCENT_ENCODED_DISAGREE), true);
+  });
+
+  it("refuses options=project= production selector (#1470 round 3)", () => {
+    assert.equal(isProductionDatabaseHost(OPTIONS_PROJECT_BYPASS), true);
+    const targets = extractDatabaseConnectionTargets(OPTIONS_PROJECT_BYPASS);
+    assert.deepEqual(targets?.neonEndpoints, ["ep-divine-mud-aub01pjx"]);
+  });
+
+  it("relaxed mode refuses an unknown hostaddr (#1470 round 3)", () => {
+    assert.equal(
+      isProductionDatabaseHost(HOSTADDR_OVERRIDE_SAFE_AUTHORITY),
+      true,
+    );
+    assert.equal(
+      isProductionDatabaseHost(HOSTADDR_OVERRIDE_SAFE_AUTHORITY, {
+        requireProvenSafe: false,
+      }),
+      true,
+    );
+    assert.match(
+      validateNonProductionDatabaseIsolation(HOSTADDR_OVERRIDE_SAFE_AUTHORITY, {
+        vercelEnv: "preview",
+      }) ?? "",
+      /Production Neon host/,
+    );
+  });
+
+  it("relaxed mode still allows an ephemeral preview endpoint with no hostaddr (#1470 round 3)", () => {
+    assert.equal(
+      isProductionDatabaseHost(PREVIEW_BRANCH, { requireProvenSafe: false }),
+      false,
+    );
+    assert.equal(
+      validateNonProductionDatabaseIsolation(PREVIEW_BRANCH, {
+        vercelEnv: "preview",
+      }),
+      null,
     );
   });
 });

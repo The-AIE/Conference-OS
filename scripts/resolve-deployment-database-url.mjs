@@ -51,11 +51,15 @@ import {
   matchesProtectedDatabaseHost,
   resolveProtectedDatabaseHosts,
 } from "./protected-database-hosts.mjs";
-import { extractDatabaseHostname } from "./database-env-guard.mjs";
+import {
+  extractDatabaseConnectionTargets,
+  extractDatabaseHostname,
+} from "./database-env-guard.mjs";
 
-// Re-export the hardened #1470 resolver so this module no longer
-// ships a same-named helper that only read URL-authority hostname
-// (ignoring `?host=` / `hostaddr=` / `options=endpoint=`).
+// extractDatabaseHostname is the single-hostname driver/authority view
+// (`host=` wins over the URL authority). It does not surface hostaddr
+// or options=endpoint=/project=. isProtectedDatabaseUrl inspects every
+// host-bearing field so those selectors cannot hide Production.
 export { extractDatabaseHostname };
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -275,8 +279,21 @@ export function redactDatabaseUrl(databaseUrl) {
  * @param {readonly string[]} [hosts]
  */
 export function isProtectedDatabaseUrl(databaseUrl, hosts = resolveProtectedDatabaseHosts()) {
-  const host = extractDatabaseHostname(databaseUrl);
-  return matchesProtectedDatabaseHost(host, hosts);
+  const targets = extractDatabaseConnectionTargets(databaseUrl);
+  if (!targets) return false;
+  if (targets.parseError) return true;
+  const candidates = [
+    targets.authorityHost,
+    targets.driverHost,
+    targets.hostaddr,
+    ...(targets.neonEndpoints ?? []),
+  ];
+  for (const candidate of candidates) {
+    if (matchesProtectedDatabaseHost(candidate, hosts)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /* --------------------------------------------------------------- CLI helpers */

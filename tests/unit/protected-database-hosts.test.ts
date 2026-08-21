@@ -432,4 +432,20 @@ describe("env-guard production fingerprints include pinBranch: null (#1470)", ()
     expect(nodeResolver.isProvenSafeDatabaseHost(spoofed)).toBe(false);
     expect(isProvenSafeDatabaseHost(spoofed)).toBe(false);
   });
+
+  it("proven-safe allowlist rejects a dot-delimited fingerprint spoof (#1470 round 3)", async () => {
+    const nodeResolver = await import(
+      "../../scripts/protected-database-hosts.mjs"
+    );
+    const dottedSpoof =
+      "ep-little-sound-avxpucoh.attacker.example.neon.tech";
+    expect(nodeResolver.isProvenSafeDatabaseHost(dottedSpoof)).toBe(false);
+    expect(isProvenSafeDatabaseHost(dottedSpoof)).toBe(false);
+    expect(isProvenSafeDatabaseHost("[::1]")).toBe(true);
+    expect(nodeResolver.isProvenSafeDatabaseHost("[::1]")).toBe(true);
+    const computePooler =
+      "ep-little-sound-avxpucoh-pooler.c-11.us-east-1.aws.neon.tech";
+    expect(isProvenSafeDatabaseHost(computePooler)).toBe(true);
+    expect(nodeResolver.isProvenSafeDatabaseHost(computePooler)).toBe(true);
+  });
 });

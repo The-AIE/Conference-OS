@@ -238,17 +238,46 @@ export function matchesProtectedDatabaseHost(
 }
 
 /**
+ * Normalize a connection-string host for equality and allowlist checks.
+ *
+ * Percent-decode, lowercase, strip one trailing dot, strip surrounding
+ * IPv6 brackets. Returns `null` when percent-decoding throws — callers
+ * must treat that as "cannot prove equal / cannot prove safe" (fail
+ * closed). Empty or missing input returns `""`.
+ *
+ * @param {string | null | undefined} host
+ * @returns {string | null}
+ */
+export function normalizeDatabaseHost(host) {
+  if (host == null) return "";
+  let value = String(host).trim();
+  if (!value) return "";
+  try {
+    value = decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+  value = value.toLowerCase();
+  if (value.endsWith(".")) {
+    value = value.slice(0, -1);
+  }
+  if (value.startsWith("[") && value.endsWith("]")) {
+    value = value.slice(1, -1);
+  }
+  return value;
+}
+
+/**
  * Loopback / local-only hosts that may be treated as proven non-production.
- * Mirrors src/lib/database-url.ts isLocalDatabaseHost.
+ * Mirrors src/lib/database-url.ts isLocalDatabaseHost. Recognises both
+ * `::1` and `[::1]` (WHATWG hostname form).
  *
  * @param {string | null | undefined} hostname
  * @returns {boolean}
  */
 export function isLocalDatabaseHost(hostname) {
-  const host = String(hostname ?? "")
-    .trim()
-    .toLowerCase();
-  if (!host) return false;
+  const host = normalizeDatabaseHost(hostname);
+  if (host === null || !host) return false;
   if (
     host === "localhost" ||
     host === "127.0.0.1" ||
@@ -377,13 +406,18 @@ export const SAFE_DATABASE_HOST_FINGERPRINTS = Object.freeze(
 
 /**
  * True when `host` is loopback or a documented preview/nonprod Neon
- * fingerprint. Bare endpoint ids (Neon `options=endpoint=`) must equal a
- * fingerprint. Hostnames must be `*.neon.tech` whose **leftmost DNS
- * label** is the fingerprint or `{fingerprint}-pooler`.
+ * fingerprint. Bare endpoint ids (Neon `options=endpoint=` /
+ * `options=project=`) must equal a fingerprint. Hostnames must be
+ * `{fingerprint}[-pooler].{c-N.}?{region}.{aws|azure|gcp}.neon.tech`
+ * — the fingerprint label sits directly beneath the Neon cloud zone
+ * (optional compute id `c-N`, then region + cloud), not at arbitrary
+ * depth under `*.neon.tech`.
  *
  * Substring matching is intentionally not used here: an allowlist that
  * merely `includes(fingerprint)` would treat
- * `ep-<id>-anything.us-east-1.aws.neon.tech` as proven-safe (#1470 4b).
+ * `ep-<id>-anything.us-east-1.aws.neon.tech` as proven-safe (#1470 4b),
+ * and a leftmost-label-only check would treat
+ * `ep-<id>.attacker.example.neon.tech` as proven-safe (#1470 round 3).
  * (`matchesProtectedDatabaseHost` keeps `includes` — there substring
  * matching is the fail-closed direction.)
  *
@@ -396,15 +430,23 @@ export function isProvenSafeDatabaseHost(
   safeFingerprints = SAFE_DATABASE_HOST_FINGERPRINTS,
 ) {
   if (!host) return false;
-  if (isLocalDatabaseHost(host)) return true;
-  const needle = String(host).toLowerCase();
+  const needle = normalizeDatabaseHost(host);
+  if (needle === null || !needle) return false;
+  if (isLocalDatabaseHost(needle)) return true;
   for (const marker of safeFingerprints) {
     if (!marker) continue;
     const fingerprint = String(marker).toLowerCase();
     if (needle === fingerprint) return true;
     if (!needle.endsWith(".neon.tech")) continue;
-    const firstLabel = needle.split(".")[0] ?? "";
-    if (firstLabel === fingerprint || firstLabel === `${fingerprint}-pooler`) {
+    const labels = needle.split(".");
+    const firstLabel = labels[0] ?? "";
+    if (firstLabel !== fingerprint && firstLabel !== `${fingerprint}-pooler`) {
+      continue;
+    }
+    const rest = labels.slice(1).join(".");
+    if (
+      /^(?:c-\d+\.)?[a-z0-9-]+\.(aws|azure|gcp)\.neon\.tech$/.test(rest)
+    ) {
       return true;
     }
   }
