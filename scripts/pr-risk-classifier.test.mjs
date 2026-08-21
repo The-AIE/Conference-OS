@@ -128,6 +128,17 @@ test("classifies review-gate control changes as Tier C", () => {
   assert.equal(result.tierCFiles.length, 3);
 });
 
+test("classifies the operating contract and gate twin as Tier C (#1455)", () => {
+  for (const file of ["AGENTS.md", ".agents/gate.json"]) {
+    const result = classifyPullRequestRisk([file]);
+
+    assert.equal(result.risk, "tier-c", `${file} must classify tier-c`);
+    assert.equal(result.tierC, true, `${file} must set tierC`);
+    assert.equal(result.ownerGated, true, `${file} must be owner-gated`);
+    assert.deepEqual(result.tierCFiles, [file]);
+  }
+});
+
 test("classifies review-evidence carryover script alone as Tier C", () => {
   const result = classifyPullRequestRisk(["scripts/pr-review-carryover.mjs"]);
 
