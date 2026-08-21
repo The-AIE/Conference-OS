@@ -350,7 +350,16 @@ jobs:
           retention-days: 14
 
       - name: Publish deployed-SHA final status
-        if: always() && steps.pending.outcome == 'success'
+        # `!cancelled()`, not `always()`: the concurrency group above keys on
+        # the deployed SHA with cancel-in-progress, so a second
+        # deployment_status event for the same SHA (e.g. another Vercel
+        # project's deployment finishing) cancels the in-flight run — and
+        # under always(), JOB_STATUS=cancelled fell into the `*` case and
+        # stamped a false "FAIL: deployed preview smoke did not complete"
+        # (same defect class as #1458; observed on this SHA a9d01869's own
+        # PR). A cancelled run must leave the status alone; a genuine
+        # Playwright failure still stamps FAIL (job.status=failure).
+        if: ${{ !cancelled() && steps.pending.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
