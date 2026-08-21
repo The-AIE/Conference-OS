@@ -359,6 +359,17 @@ jobs:
         # (same defect class as #1458; observed on this SHA a9d01869's own
         # PR). A cancelled run must leave the status alone; a genuine
         # Playwright failure still stamps FAIL (job.status=failure).
+        #
+        # ACCEPTED best-effort residual (review finding, PR #1468): the guard
+        # is evaluated when the step STARTS — cancellation arriving while the
+        # gh api POST below is already in flight cannot recall it, so a
+        # just-cancelled run's verdict can land seconds after the superseding
+        # run stamps `pending` and sit there until that run's own final
+        # publish overwrites it minutes later. That window existed under
+        # always() too (which stamped a wrong verdict on EVERY cancellation,
+        # not just an in-flight one); closing it fully needs stale-run
+        # protection or re-keying the concurrency group — the #1458 follow-up
+        # this minimal fix deliberately leaves open.
         if: ${{ !cancelled() && steps.pending.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
