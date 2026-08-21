@@ -41,10 +41,13 @@ A PR merges when, and only when:
 
 The implementer never reviews, attests, or merges their own PR; implementer,
 independent reviewer, and merge captain are **three different agents**
-(`docs/runbooks/three-role-pr-workflow.md`). There is no routine
-owner-attestation path — humans are required only for the Owner list below.
-A PR that falls under the Owner list does not merge until the owner's
-approval is recorded for its current head.
+(`docs/runbooks/three-role-pr-workflow.md`). Routine review evidence comes
+from trusted providers, not humans; owner attestation remains the accepted
+fallback while the provider path is intermittent — retiring it is #1455, and
+happens only after a trusted provider is demonstrably producing matching
+evidence on real PRs. Beyond that fallback, humans are required only for the
+Owner list below. A PR that falls under the Owner list does not merge until
+the owner's approval is recorded for its current head.
 Reviewer routing lives in `.github/review-evidence-trust.json`; it is a
 control-plane file (see the Owner list). Known gap: the
 `chatgpt-codex-connector` trusted-comment entry has no
