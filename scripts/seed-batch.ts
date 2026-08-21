@@ -11,15 +11,16 @@
  * TicketType, Sponsor, and FaqItem. Null means unmarked — provenance
  * unknown — NOT "real". A non-null value names the seed/fixture batch that
  * created the row, and is set only by seed scripts — never by a live
- * organizer/attendee write path. Only non-null rows are purge-eligible;
- * null rows are reported as unmarked and are never deleted by purge.
+ * organizer/attendee write path. Only non-null rows are listed as seeded.
+ * Event-level seed purge is follow-up #1454; this module mints and
+ * validates batch ids only.
  *
  * Batch-id format:
  *   <script-id>:<YYYYMMDDTHHMMSSZ>:<8-hex>
  *
  * Example: seed-demo:20260819T170532Z:a3f9c1d2
  *
- * - script-id is the seeder basename without .ts (stable prefix to list/purge by)
+ * - script-id is the seeder basename without .ts (stable prefix to list by)
  * - UTC timestamp tells two runs apart at human scale
  * - 8 hex entropy distinguishes two runs that share a second
  */
@@ -50,6 +51,10 @@ const ENTROPY_RE = /^[0-9a-f]{8}$/;
 export const SEED_BATCH_ID_RE =
   /^[a-z0-9][a-z0-9-]*:\d{8}T\d{6}Z:[0-9a-f]{8}$/;
 
+export function isSeedBatchId(value: string | null | undefined): boolean {
+  return typeof value === "string" && SEED_BATCH_ID_RE.test(value);
+}
+
 export function makeSeedBatch(
   scriptId: string,
   now: Date = new Date(),
@@ -63,11 +68,12 @@ export function makeSeedBatch(
     throw new Error(`invalid seed batch entropy: ${JSON.stringify(entropy)}`);
   }
   const ts = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
-  return `${id}:${ts}:${entropy}`;
-}
-
-export function isSeedBatchId(value: string | null | undefined): boolean {
-  return typeof value === "string" && SEED_BATCH_ID_RE.test(value);
+  const batchId = `${id}:${ts}:${entropy}`;
+  // Stamping path: only a canonical id may be written to seedBatch.
+  if (!isSeedBatchId(batchId)) {
+    throw new Error(`invalid seed batch id: ${JSON.stringify(batchId)}`);
+  }
+  return batchId;
 }
 
 /** True only when the caller passed `--apply`. Absence means dry-run. */
@@ -94,7 +100,7 @@ export function argvFlagValue(
  * A string equality never matches SQL NULL, so this cannot select an
  * unmarked (null) row. The extra `NOT: { seedBatch: null }` is
  * belt-and-braces against a future client that treated omitted/null
- * equality as "is null". Null is not "real" and is never purge-eligible.
+ * equality as "is null". Null is not "real" and is never listed as seeded.
  */
 export function seedBatchEqualsWhere(batchId: string): {
   seedBatch: string;
@@ -104,6 +110,9 @@ export function seedBatchEqualsWhere(batchId: string): {
     throw new Error(
       "seedBatch id is required — refusing a match that could include null"
     );
+  }
+  if (!isSeedBatchId(batchId)) {
+    throw new Error(`invalid seed batch id: ${JSON.stringify(batchId)}`);
   }
   return {
     seedBatch: batchId,

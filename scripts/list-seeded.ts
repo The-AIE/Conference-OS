@@ -283,7 +283,7 @@ export type UnmarkedCount = {
 
 /**
  * Count NULL seedBatch rows in one event. Null is unmarked — provenance
- * unknown — not "real", and these rows are never purge-eligible.
+ * unknown — not "real", and these rows are never listed as seeded.
  *
  * Only meaningful with an event scope: globally, every pre-column and
  * live-written row is unmarked, which is too large to list.
@@ -373,7 +373,7 @@ export function formatUnmarkedCounts(counts: UnmarkedCount[]): string[] {
     lines.push(`    - ${row.model}: ${row.count}`);
   }
   lines.push(
-    "  Unmarked rows are not treated as real and are not purge-eligible."
+    "  Unmarked rows are not treated as real and are not listed as seeded."
   );
   return lines;
 }
@@ -453,7 +453,7 @@ async function main() {
       `  Unmarked (NULL seedBatch) rows are ${UNMARKED_PROVENANCE}, not "real".`
     );
     console.log(
-      "  Pass --event to see unmarked counts for one event. They are never purged."
+      "  Pass --event to see unmarked counts for one event. They are not listed as seeded."
     );
     console.log("");
   }

@@ -803,9 +803,12 @@ async function main() {
     });
   }
 
+  // Real All Things AI 2026 archive (speakers/sessions from seed-data/*-2026.json).
+  // Not a fixture: leave seedBatch unmarked (null). Invented 2027 rows above
+  // use the script batch id.
   const archiveEvent = await prisma.event.create({
     data: {
-      seedBatch,
+      seedBatch: null,
       name: 'All Things AI 2026',
       slug: 'all-things-ai-2026',
       description: "The Southeast's largest AI-for-business conference — 80+ speakers, 60 sponsors, keynotes, workshops, and deep dives across AI engineering, governance, and enterprise adoption.",
@@ -850,7 +853,7 @@ async function main() {
     });
     await prisma.session.create({
       data: {
-        seedBatch,
+        seedBatch: null,
         eventId: archiveEvent.id,
         trackId: tracksByName[sx.track]?.id,
         roomId: sx.room ? roomsByName[sx.room]?.id : undefined,

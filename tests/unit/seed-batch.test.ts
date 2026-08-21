@@ -16,11 +16,18 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  collectSeededRows,
+  collectUnmarkedCounts,
+  parseListSeededArgs,
+  type ListSeededDb,
+} from "../../scripts/list-seeded";
+import {
   describeSeedBatch,
   isSeedBatchId,
   makeSeedBatch,
   SEED_BATCH_ID_RE,
   SEED_BATCH_MODELS,
+  seedBatchEqualsWhere,
   seedBatchListWhere,
   UNMARKED_PROVENANCE,
 } from "../../scripts/seed-batch";
@@ -90,6 +97,28 @@ describe("makeSeedBatch format", () => {
     expect(() => seedBatchListWhere("")).toThrow(/required/);
   });
 
+  it("seedBatchEqualsWhere refuses a non-canonical batch id", () => {
+    expect(() => seedBatchEqualsWhere("real-content")).toThrow(
+      /invalid seed batch id/
+    );
+    expect(() => seedBatchListWhere("not-a-batch")).toThrow(
+      /invalid seed batch id/
+    );
+  });
+
+  it("keys equality to the supplied batch id and asserts IS NOT NULL", () => {
+    const batch = "seed-demo:20260819T170532Z:a3f9c1d2";
+    const where = seedBatchEqualsWhere(batch);
+    expect(where.seedBatch).toBe(batch);
+    expect(where.NOT).toEqual({ seedBatch: null });
+  });
+
+  it("list-without-batch still excludes null (not: null), never equals null", () => {
+    const where = seedBatchListWhere(undefined);
+    expect(where).toEqual({ seedBatch: { not: null } });
+    expect(JSON.stringify(where)).not.toMatch(/"equals":null/);
+  });
+
   it("names the six models the column lives on", () => {
     expect([...SEED_BATCH_MODELS]).toEqual([
       "Event",
@@ -139,5 +168,180 @@ describe("seed script coverage", () => {
       }
     }
     expect(failures).toEqual([]);
+  });
+});
+
+describe("All Things AI 2026 archive is unmarked real data", () => {
+  it("does not stamp the archive event/sessions/speakers while invented fixtures are stamped", () => {
+    const src = readFileSync(path.join(ROOT, "prisma/seed.ts"), "utf8");
+    const marker = "2026 ARCHIVE EVENT";
+    const idx = src.indexOf(marker);
+    expect(idx).toBeGreaterThan(0);
+    const fixtures = src.slice(0, idx);
+    const archive = src.slice(idx);
+
+    const fixtureEvent = fixtures.slice(
+      fixtures.lastIndexOf("prisma.event.create"),
+      fixtures.indexOf("name: 'All Things AI 2027'")
+    );
+    expect(fixtureEvent).toMatch(/\bseedBatch\s*,/);
+    expect(fixtureEvent).not.toMatch(/\bseedBatch\s*:\s*null\b/);
+
+    const archiveEvent = archive.slice(
+      archive.indexOf("prisma.event.create"),
+      archive.indexOf("name: 'All Things AI 2026'")
+    );
+    expect(archiveEvent).toMatch(/\bseedBatch\s*:\s*null\b/);
+    expect(archiveEvent).not.toMatch(/\bseedBatch\s*,/);
+
+    expect(fixtures).toMatch(
+      /prisma\.session\.create\(\{[\s\S]{0,200}\bseedBatch\s*,/
+    );
+
+    const sessionStart = archive.indexOf("prisma.session.create");
+    expect(sessionStart).toBeGreaterThan(0);
+    const sessionWindow = archive.slice(sessionStart, sessionStart + 600);
+    expect(sessionWindow).toMatch(/\bseedBatch\s*:\s*null\b/);
+    expect(sessionWindow).not.toMatch(/\bseedBatch\s*,/);
+
+    // Speakers live on Session rows; the archive path must not create
+    // SessionSpeaker rows (those would also need to stay unmarked).
+    expect(archive).not.toMatch(
+      /(?:prisma|db)\.sessionSpeaker\.(create|createMany|upsert)\s*\(/
+    );
+    expect(sessionWindow).toMatch(/\bspeakerName\b/);
+  });
+});
+
+const LIST_BATCH = "seed-demo:20260819T170532Z:a3f9c1d2";
+
+function mockListDb(rows?: {
+  events?: Array<{
+    id: string;
+    slug: string;
+    name: string;
+    seedBatch: string | null;
+  }>;
+  sessions?: Array<{
+    id: string;
+    title: string;
+    seedBatch: string | null;
+    event: { slug: string };
+  }>;
+  speakers?: Array<{
+    id: string;
+    name: string;
+    seedBatch: string | null;
+    session: { event: { slug: string } };
+  }>;
+  tickets?: Array<{
+    id: string;
+    name: string;
+    seedBatch: string | null;
+    event: { slug: string };
+  }>;
+  sponsors?: Array<{
+    id: string;
+    companyName: string;
+    seedBatch: string | null;
+    events: Array<{ event: { slug: string } }>;
+  }>;
+  faqs?: Array<{
+    id: string;
+    question: string;
+    seedBatch: string | null;
+    event: { slug: string };
+  }>;
+}): ListSeededDb {
+  return {
+    event: {
+      findUnique: async () => ({ id: "evt_1", slug: "all-things-ai-2027" }),
+      findMany: async () => rows?.events ?? [],
+    },
+    session: { findMany: async () => rows?.sessions ?? [] },
+    sessionSpeaker: { findMany: async () => rows?.speakers ?? [] },
+    ticketType: { findMany: async () => rows?.tickets ?? [] },
+    sponsor: { findMany: async () => rows?.sponsors ?? [] },
+    faqItem: { findMany: async () => rows?.faqs ?? [] },
+  };
+}
+
+describe("collectSeededRows — skips a null seedBatch even if a query leaked one", () => {
+  it("drops rows whose seedBatch is null", async () => {
+    const db = mockListDb({
+      sessions: [
+        {
+          id: "ses_real",
+          title: "A real talk",
+          seedBatch: null,
+          event: { slug: "all-things-ai-2027" },
+        },
+        {
+          id: "ses_seed",
+          title: "A seeded talk",
+          seedBatch: LIST_BATCH,
+          event: { slug: "all-things-ai-2027" },
+        },
+      ],
+    });
+    const rows = await collectSeededRows(db, {
+      eventId: "evt_1",
+      eventSlug: "all-things-ai-2027",
+      batchId: LIST_BATCH,
+    });
+    expect(rows.map((r) => r.id)).toEqual(["ses_seed"]);
+  });
+});
+
+describe("list-seeded arg parsing", () => {
+  it("treats --event and --batch as optional filters", () => {
+    expect(parseListSeededArgs([])).toEqual({
+      eventSlug: undefined,
+      batchId: undefined,
+    });
+    expect(
+      parseListSeededArgs(["--event", "x", "--batch", LIST_BATCH])
+    ).toEqual({
+      eventSlug: "x",
+      batchId: LIST_BATCH,
+    });
+  });
+});
+
+describe("collectUnmarkedCounts — NULL is unmarked, not real", () => {
+  it("counts null seedBatch rows as unmarked provenance", async () => {
+    const db = mockListDb({
+      sessions: [
+        {
+          id: "ses_real",
+          title: "A real talk",
+          seedBatch: null,
+          event: { slug: "all-things-ai-2027" },
+        },
+        {
+          id: "ses_seed",
+          title: "A seeded talk",
+          seedBatch: LIST_BATCH,
+          event: { slug: "all-things-ai-2027" },
+        },
+      ],
+      tickets: [
+        {
+          id: "tt_unmarked",
+          name: "General Admission",
+          seedBatch: null,
+          event: { slug: "all-things-ai-2027" },
+        },
+      ],
+    });
+    const counts = await collectUnmarkedCounts(db, {
+      eventId: "evt_1",
+      eventSlug: "all-things-ai-2027",
+    });
+    expect(counts.find((c) => c.model === "Session")?.count).toBe(1);
+    expect(counts.find((c) => c.model === "TicketType")?.count).toBe(1);
+    expect(counts.find((c) => c.model === "FaqItem")?.count).toBe(0);
+    expect(describeSeedBatch(null)).toBe(UNMARKED_PROVENANCE);
+    expect(describeSeedBatch(LIST_BATCH)).not.toBe(UNMARKED_PROVENANCE);
   });
 });
