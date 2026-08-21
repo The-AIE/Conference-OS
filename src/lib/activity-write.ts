@@ -64,6 +64,8 @@ export const ACTIVITY_EVENT_NAMES = {
   projectTaskAttachmentRemoved: 'project.task.attachment_removed',
   projectTeamMemberAdded: 'project.team_member.added',
   projectTeamMemberRemoved: 'project.team_member.removed',
+  /** #973 explicit Playbook re-anchor after an event date change. */
+  projectReanchored: 'project.reanchored',
 } as const;
 
 export type ActivityEventName =

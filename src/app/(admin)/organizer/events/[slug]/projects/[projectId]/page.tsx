@@ -9,7 +9,13 @@ import { notFound } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { listEventMembers, requireEventScopedPageAccess } from '@/lib/event-member';
+import {
+  buildReanchorProposal,
+  hashReanchorProposal,
+} from '@/lib/project-reanchor-core';
+import { parseProjectTemplateItems } from '@/lib/project-template-core';
 import ProjectBoardManager from './project-board-manager';
+import ReanchorBanner from './reanchor-banner';
 
 interface ProjectPageProps {
   params: Promise<{ slug: string; projectId: string }>;
@@ -40,7 +46,15 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
 
   const project = await prisma.project.findFirst({
     where: { id: projectId, eventId: event.id },
-    select: { id: true, name: true, description: true, status: true },
+    select: {
+      id: true,
+      name: true,
+      description: true,
+      status: true,
+      templateId: true,
+      playbookAppliedAnchorAt: true,
+      template: { select: { itemsJson: true } },
+    },
   });
   if (!project) notFound();
 
@@ -63,19 +77,77 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         sortOrder: true,
         tags: true,
         createdAt: true,
+        playbookGenerated: true,
       },
     }),
     prisma.projectMilestone.findMany({
       where: { projectId },
       orderBy: [{ sortOrder: 'asc' }, { dueAt: 'asc' }],
-      select: { id: true, name: true, dueAt: true, status: true, sortOrder: true },
+      select: {
+        id: true,
+        name: true,
+        dueAt: true,
+        status: true,
+        sortOrder: true,
+        playbookGenerated: true,
+      },
     }),
     listEventMembers(event.id),
     getCurrentUser(),
   ]);
 
+  // #973 re-anchoring: for a Playbook-generated project, detect incomplete
+  // provenance-tagged items whose dates no longer match the template offsets
+  // under the event's current start date (i.e. the event date changed after
+  // generation / last shift). The banner offers an explicit shift-or-keep
+  // choice; nothing moves silently. Drift is derived from the stored
+  // applied-anchor, not from localStorage.
+  let driftedCount = 0;
+  let proposalHash = '';
+  if (!access.readOnly && project.templateId && project.template) {
+    const parsedItems = parseProjectTemplateItems(project.template.itemsJson);
+    if (parsedItems.ok) {
+      const proposal = buildReanchorProposal(
+        parsedItems.items,
+        event.startDate,
+        tasks.map((t) => ({
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          startAt: t.startAt,
+          dueAt: t.dueAt,
+          playbookGenerated: t.playbookGenerated,
+        })),
+        milestones.map((m) => ({
+          id: m.id,
+          name: m.name,
+          status: m.status,
+          dueAt: m.dueAt,
+          playbookGenerated: m.playbookGenerated,
+        })),
+        project.playbookAppliedAnchorAt
+      );
+      if (proposal?.drifted) {
+        driftedCount =
+          proposal.taskChanges.length + proposal.milestoneChanges.length;
+        proposalHash = hashReanchorProposal(proposal);
+      }
+    }
+  }
+
   return (
-    <ProjectBoardManager
+    <>
+      {driftedCount > 0 && event.startDate && (
+        <ReanchorBanner
+          slug={event.slug}
+          eventId={event.id}
+          projectId={project.id}
+          eventStartDay={event.startDate.toISOString().slice(0, 10)}
+          proposalHash={proposalHash}
+          driftedCount={driftedCount}
+        />
+      )}
+      <ProjectBoardManager
       eventId={event.id}
       slug={event.slug}
       eventStartAt={event.startDate.toISOString()}
@@ -114,6 +186,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
       members={members
         .filter((m) => m.userId)
         .map((m) => ({ clerkUserId: m.userId as string, email: m.email, role: m.role }))}
-    />
+      />
+    </>
   );
 }

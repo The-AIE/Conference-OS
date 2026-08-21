@@ -21,6 +21,15 @@ import {
   buildAnchoredPlaybookPlan,
   parseProjectTemplateItems,
 } from '@/lib/project-template-core';
+import type { Prisma } from '@prisma/client';
+import {
+  STALE_REANCHOR_PLAN_ERROR,
+  UNPROVENANCED_REANCHOR_ERROR,
+  buildReanchorProposal,
+  hashReanchorProposal,
+  type ReanchorProposal,
+} from '@/lib/project-reanchor-core';
+import { toUtcDateOnly } from '@/lib/project-template-core';
 
 const log = createLogger("slug-projects-playbook-actions");
 
@@ -113,6 +122,7 @@ export async function createProjectFromPlaybookAction(
           description: projectDescription,
           color,
           templateId: template.id,
+          playbookAppliedAnchorAt: event.startDate,
           createdByClerkId: actorId,
         },
         select: { id: true },
@@ -127,6 +137,7 @@ export async function createProjectFromPlaybookAction(
             dueAt: m.dueAt,
             status: 'OPEN',
             sortOrder: m.sortOrder,
+            playbookGenerated: true,
           },
           select: { id: true, name: true },
         });
@@ -152,6 +163,7 @@ export async function createProjectFromPlaybookAction(
             createdByClerkId: actorId,
             sortOrder,
             tags: [],
+            playbookGenerated: true,
           },
         });
         sortOrder += 1;
@@ -303,5 +315,392 @@ export async function previewPlaybookAction(
       success: false,
       error: 'Preview failed',
     };
+  }
+}
+
+// ─── Re-anchoring (#973 AC: explicit user choice, no silent moves) ─────────
+
+export type ReanchorPreviewData = {
+  eventStartDate: string;
+  appliedAnchorDay: string | null;
+  /** True when the project has no stored applied-anchor. Never silent. */
+  needsBaseline: boolean;
+  baselineTaskIds: string[];
+  baselineMilestoneIds: string[];
+  /** SHA-256 of the anchors + baseline ids + reviewed current timestamps + write set; apply refuses if this no longer matches. */
+  proposalHash: string;
+  taskChanges: Array<{
+    id: string;
+    title: string;
+    currentStartDay: string | null;
+    newStartDay: string;
+    currentDueDay: string | null;
+    newDueDay: string;
+  }>;
+  milestoneChanges: Array<{
+    id: string;
+    name: string;
+    currentDueDay: string | null;
+    newDueDay: string;
+  }>;
+  keptDoneCount: number;
+  keptUnmatchedCount: number;
+  unchangedCount: number;
+};
+
+type ReanchorStore = Pick<
+  Prisma.TransactionClient,
+  'event' | 'project' | 'projectTask' | 'projectMilestone'
+>;
+
+function toPreviewData(proposal: ReanchorProposal): ReanchorPreviewData {
+  return {
+    eventStartDate: proposal.eventStartDay,
+    appliedAnchorDay: proposal.appliedAnchorDay,
+    needsBaseline: proposal.needsBaseline,
+    baselineTaskIds: [...proposal.baselineTaskIds],
+    baselineMilestoneIds: [...proposal.baselineMilestoneIds],
+    proposalHash: hashReanchorProposal(proposal),
+    taskChanges: proposal.taskChanges.map((c) => ({
+      id: c.id,
+      title: c.title,
+      currentStartDay: c.currentStartDay,
+      newStartDay: c.newStartDay,
+      currentDueDay: c.currentDueDay,
+      newDueDay: c.newDueDay,
+    })),
+    milestoneChanges: proposal.milestoneChanges.map((c) => ({
+      id: c.id,
+      name: c.name,
+      currentDueDay: c.currentDueDay,
+      newDueDay: c.newDueDay,
+    })),
+    keptDoneCount: proposal.keptDoneCount,
+    keptUnmatchedCount: proposal.keptUnmatchedCount,
+    unchangedCount: proposal.unchangedCount,
+  };
+}
+
+function utcDayOf(value: Date | string | null | undefined): string | null {
+  if (value == null || value === '') return null;
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return toUtcDateOnly(d);
+}
+
+/**
+ * Pin the event start date for the rest of the SERIALIZABLE transaction.
+ * A plain findUnique does not hold a row lock; a concurrent date change
+ * could otherwise slip between proposal and project writes.
+ */
+async function lockEventStartDate(
+  tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  eventId: string,
+  slug: string
+): Promise<{ id: string; slug: string; startDate: Date } | null> {
+  const rows = await tx.$queryRaw<
+    Array<{ id: string; slug: string; startDate: Date }>
+  >`
+    SELECT id, slug, "startDate"
+    FROM "Event"
+    WHERE id = ${eventId} AND slug = ${slug}
+    FOR UPDATE
+  `;
+  return rows[0] ?? null;
+}
+
+/**
+ * Recompute the re-anchor proposal from `db`. Preview reads through prisma;
+ * apply reads through the SERIALIZABLE transaction client so an event-date
+ * change between proposal and commit cannot write dates for a stale anchor.
+ */
+async function computeReanchorProposal(
+  db: ReanchorStore,
+  slug: string,
+  eventId: string,
+  projectId: string
+): Promise<
+  | {
+      ok: true;
+      proposal: ReanchorProposal;
+      event: { id: string; slug: string; startDate: Date };
+      projectName: string;
+      projectId: string;
+      hasPlaybookProvenance: boolean;
+    }
+  | { ok: false; error: string }
+> {
+  const event = await db.event.findUnique({
+    where: { slug },
+    select: { id: true, slug: true, startDate: true },
+  });
+  if (!event || event.id !== eventId) {
+    return { ok: false, error: 'Event not found' };
+  }
+  if (!event.startDate) {
+    return {
+      ok: false,
+      error: 'This event has no start date, so Playbook dates cannot be re-anchored.',
+    };
+  }
+
+  const project = await db.project.findFirst({
+    where: { id: projectId, eventId: event.id },
+    select: {
+      id: true,
+      name: true,
+      templateId: true,
+      playbookAppliedAnchorAt: true,
+      template: { select: { itemsJson: true } },
+    },
+  });
+  if (!project) {
+    return { ok: false, error: 'Project not found' };
+  }
+  if (!project.templateId || !project.template) {
+    return {
+      ok: false,
+      error: 'This project was not generated from a Playbook template.',
+    };
+  }
+
+  const parsed = parseProjectTemplateItems(project.template.itemsJson);
+  if (!parsed.ok) {
+    return { ok: false, error: parsed.error };
+  }
+
+  const [tasks, milestones] = await Promise.all([
+    db.projectTask.findMany({
+      where: { projectId: project.id },
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        startAt: true,
+        dueAt: true,
+        playbookGenerated: true,
+      },
+    }),
+    db.projectMilestone.findMany({
+      where: { projectId: project.id },
+      select: {
+        id: true,
+        name: true,
+        status: true,
+        dueAt: true,
+        playbookGenerated: true,
+      },
+    }),
+  ]);
+
+  const proposal = buildReanchorProposal(
+    parsed.items,
+    event.startDate,
+    tasks,
+    milestones,
+    project.playbookAppliedAnchorAt
+  );
+  if (!proposal) {
+    return { ok: false, error: 'Could not compute re-anchored dates.' };
+  }
+
+  const hasPlaybookProvenance =
+    tasks.some((t) => t.playbookGenerated === true) ||
+    milestones.some((m) => m.playbookGenerated === true);
+
+  return {
+    ok: true,
+    proposal,
+    event: { id: event.id, slug: event.slug, startDate: event.startDate },
+    projectName: project.name,
+    projectId: project.id,
+    hasPlaybookProvenance,
+  };
+}
+
+/**
+ * Preview the explicit re-anchor: which incomplete Playbook items would move
+ * to match the event's current start date, and what stays put (DONE,
+ * retitled, or already correct). Read tier — proposes, never writes.
+ */
+export async function previewPlaybookReanchorAction(
+  slug: string,
+  eventId: string,
+  projectId: string
+): Promise<ActionResult<ReanchorPreviewData>> {
+  try {
+    const access = await requireEventMemberAction(eventId, 'tasks:view');
+    if (!access) {
+      return { success: false, error: 'Not authorized for this event' };
+    }
+
+    const computed = await computeReanchorProposal(
+      prisma,
+      slug,
+      eventId,
+      projectId
+    );
+    if (!computed.ok) {
+      return { success: false, error: computed.error };
+    }
+
+    return {
+      success: true,
+      data: toPreviewData(computed.proposal),
+    };
+  } catch (error) {
+    log.error('previewPlaybookReanchorAction failed:', error);
+    return { success: false, error: 'Re-anchor preview failed' };
+  }
+}
+
+/**
+ * Apply the explicit re-anchor the organizer confirmed. Recomputes the
+ * proposal inside the SERIALIZABLE transaction (event row locked) and
+ * refuses if the hash from preview no longer matches. A legacy project
+ * with no stored anchor and no Playbook-generated rows is refused, not
+ * title-matched into provenance. Completed and retitled items are never
+ * moved. The activity write is in the same transaction as the mutation;
+ * a failed audit rolls the dates back.
+ */
+export async function applyPlaybookReanchorAction(
+  slug: string,
+  eventId: string,
+  projectId: string,
+  proposalHash: string
+): Promise<ActionResult<{ shiftedTasks: number; shiftedMilestones: number }>> {
+  try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) {
+      return { success: false, error: 'Not authorized for this event' };
+    }
+    const actorId = access.clerkUserId;
+
+    const expectedHash = typeof proposalHash === 'string' ? proposalHash.trim() : '';
+    if (!expectedHash) {
+      return { success: false, error: STALE_REANCHOR_PLAN_ERROR };
+    }
+
+    const txResult = await withSerializableRetry(async (tx) => {
+      const locked = await lockEventStartDate(tx, eventId, slug);
+      if (!locked) {
+        return { kind: 'error' as const, error: 'Event not found' };
+      }
+      if (!locked.startDate) {
+        return {
+          kind: 'error' as const,
+          error:
+            'This event has no start date, so Playbook dates cannot be re-anchored.',
+        };
+      }
+
+      const computed = await computeReanchorProposal(
+        tx,
+        slug,
+        eventId,
+        projectId
+      );
+      if (!computed.ok) {
+        return { kind: 'error' as const, error: computed.error };
+      }
+      const { proposal, event, projectName, hasPlaybookProvenance } = computed;
+      const lockedDay = utcDayOf(locked.startDate);
+      if (lockedDay !== proposal.eventStartDay) {
+        return { kind: 'error' as const, error: STALE_REANCHOR_PLAN_ERROR };
+      }
+      const currentHash = hashReanchorProposal(proposal);
+      if (currentHash !== expectedHash) {
+        return { kind: 'error' as const, error: STALE_REANCHOR_PLAN_ERROR };
+      }
+      if (proposal.needsBaseline && !hasPlaybookProvenance) {
+        return {
+          kind: 'error' as const,
+          error: UNPROVENANCED_REANCHOR_ERROR,
+        };
+      }
+      if (!proposal.drifted) {
+        // Never write provenance (applied-anchor or playbookGenerated)
+        // on a path that reports zero shifts.
+        return {
+          kind: 'ok' as const,
+          shiftedTasks: 0,
+          shiftedMilestones: 0,
+          wroteDates: false,
+        };
+      }
+
+      for (const change of proposal.taskChanges) {
+        await tx.projectTask.update({
+          where: { id: change.id },
+          data: { dueAt: change.newDueAt, startAt: change.newStartAt },
+        });
+      }
+      for (const change of proposal.milestoneChanges) {
+        await tx.projectMilestone.update({
+          where: { id: change.id },
+          data: { dueAt: change.newDueAt },
+        });
+      }
+      await tx.project.update({
+        where: { id: projectId },
+        data: { playbookAppliedAnchorAt: event.startDate },
+      });
+
+      const recorded = await recordActivity(
+        {
+          eventId: event.id,
+          name: ACTIVITY_EVENT_NAMES.projectReanchored,
+          summary: `Project "${projectName}" re-anchored to event start ${event.startDate
+            .toISOString()
+            .slice(0, 10)}`,
+          subject: { kind: 'project', id: projectId },
+          fields: {
+            projectId,
+            shiftedTasks: proposal.taskChanges.length,
+            shiftedMilestones: proposal.milestoneChanges.length,
+            keptDoneCount: proposal.keptDoneCount,
+            keptUnmatchedCount: proposal.keptUnmatchedCount,
+            proposalHash: expectedHash,
+            appliedAnchorDay: proposal.eventStartDay,
+            needsBaseline: proposal.needsBaseline,
+            baselineTaskIds: proposal.baselineTaskIds,
+            baselineMilestoneIds: proposal.baselineMilestoneIds,
+          },
+          actorType: 'HUMAN',
+          actorId,
+        },
+        tx
+      );
+      if (!recorded.ok) {
+        throw new Error(recorded.error);
+      }
+
+      return {
+        kind: 'ok' as const,
+        shiftedTasks: proposal.taskChanges.length,
+        shiftedMilestones: proposal.milestoneChanges.length,
+        wroteDates: true,
+      };
+    });
+
+    if (txResult.kind === 'error') {
+      return { success: false, error: txResult.error };
+    }
+
+    if (txResult.wroteDates) {
+      revalidatePath(`/organizer/events/${slug}/projects`);
+      revalidatePath(`/organizer/events/${slug}/projects/${projectId}`);
+    }
+
+    return {
+      success: true,
+      data: {
+        shiftedTasks: txResult.shiftedTasks,
+        shiftedMilestones: txResult.shiftedMilestones,
+      },
+    };
+  } catch (error) {
+    log.error('applyPlaybookReanchorAction failed:', error);
+    return { success: false, error: 'Failed to re-anchor Playbook dates' };
   }
 }
