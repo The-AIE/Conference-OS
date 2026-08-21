@@ -48,19 +48,19 @@ import {
   EventbriteClient,
   applyImport,
   assertLiveImportAllowed,
+  createPrismaWriter,
   formatImportSummary,
   planImport,
   resolveDryRunMode,
   resolveEventbriteToken,
   type EventbriteAttendee,
   type EventbriteOrder,
-  type RegistrationWriteInput,
 } from "@/lib/eventbrite";
 import {
   IMPORTED_FROM_EVENTBRITE,
   createOrLinkClerkUser,
 } from "@/lib/ephemeral-clerk-user";
-import type { PrismaClient, RegistrationStatus } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 
 function usage(exitCode = 1): never {
   console.error(`
@@ -134,82 +134,6 @@ async function resolveEvent(
   throw new Error(
     `Event not found for --event ${slugOrId}. Create the ConferenceOS event first.`,
   );
-}
-
-function statusFor(attendee: {
-  cancelled: boolean;
-  refunded: boolean;
-  checkedIn: boolean;
-}): RegistrationStatus {
-  if (attendee.cancelled || attendee.refunded) return "CANCELLED";
-  if (attendee.checkedIn) return "CHECKED_IN";
-  return "CONFIRMED";
-}
-
-function createPrismaWriter(prisma: PrismaClient) {
-  return {
-    async createRegistration(input: RegistrationWriteInput) {
-      const { attendee, eventId, ticketTypeId, clerkUserId, questionIdsByLabel } =
-        input;
-
-      const registration = await prisma.registration.create({
-        data: {
-          eventId,
-          ticketTypeId,
-          clerkUserId,
-          firstName: attendee.firstName,
-          lastName: attendee.lastName,
-          email: attendee.email,
-          organization: attendee.organization,
-          jobTitle: attendee.jobTitle,
-          phone: attendee.phone,
-          eventbriteAttendeeId: attendee.eventbriteAttendeeId,
-          eventbriteOrderId: attendee.eventbriteOrderId,
-          eventbriteBarcode: attendee.eventbriteBarcode,
-          registrationSource: "EVENTBRITE",
-          paidAmountCents: attendee.paidAmountCents,
-          checkInAt: attendee.checkInAt,
-          status: statusFor(attendee),
-          // Prefer EventBrite barcode as QR when present and unique-enough.
-          ...(attendee.eventbriteBarcode
-            ? { qrCode: `eb:${attendee.eventbriteBarcode}` }
-            : {}),
-        },
-        select: { id: true },
-      });
-
-      for (const answer of attendee.answers) {
-        const questionId =
-          questionIdsByLabel.get(answer.questionLabel.trim().toLowerCase()) ??
-          null;
-        if (!questionId) continue;
-        await prisma.registrationAnswer.upsert({
-          where: {
-            registrationId_questionId: {
-              registrationId: registration.id,
-              questionId,
-            },
-          },
-          create: {
-            registrationId: registration.id,
-            questionId,
-            value: answer.value as object,
-          },
-          update: {
-            value: answer.value as object,
-          },
-        });
-      }
-
-      // Bump sold count when mapping to a real ticket type (best-effort).
-      await prisma.ticketType.update({
-        where: { id: ticketTypeId },
-        data: { sold: { increment: 1 } },
-      });
-
-      return registration;
-    },
-  };
 }
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {

@@ -100,6 +100,25 @@ describe("EventbriteClient", () => {
     expect(
       resolveEventbriteToken({ EVENTBRITE_OAUTH_TOKEN: "xyz" }),
     ).toBe("xyz");
+    expect(
+      resolveEventbriteToken({ EVENTBRITE_PRIVATE_TOKEN: "pvt" }),
+    ).toBe("pvt");
+  });
+
+  it("resolveEventbriteToken applies the documented precedence order", () => {
+    expect(
+      resolveEventbriteToken({
+        EVENTBRITE_API_TOKEN: "api",
+        EVENTBRITE_OAUTH_TOKEN: "oauth",
+        EVENTBRITE_PRIVATE_TOKEN: "pvt",
+      }),
+    ).toBe("api");
+    expect(
+      resolveEventbriteToken({
+        EVENTBRITE_OAUTH_TOKEN: "oauth",
+        EVENTBRITE_PRIVATE_TOKEN: "pvt",
+      }),
+    ).toBe("oauth");
   });
 
   it("retries a transient 429 and succeeds without exhausting the budget", async () => {

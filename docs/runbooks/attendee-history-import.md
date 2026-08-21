@@ -15,8 +15,9 @@ before writing `Registration`:
   that id).
 - No Clerk user → create an ephemeral account with
   `publicMetadata: { importedFrom: 'eventbrite', importedAt: <ISO> }`.
-- Dry-run never calls Clerk `createUser` (may read `getUserList` to report
-  create vs link).
+- Dry-run never calls Clerk `createUser`. It reads `getUserList` to report
+  create vs link **when `CLERK_SECRET_KEY` is set**; without the key every
+  attendee is reported as `would-create`, including existing users.
 
 This keeps `Registration.clerkUserId` non-null (required on Production).
 
@@ -62,8 +63,11 @@ emails; changing import scripts so they set `clerkUserId` at import time.
 ## Operator checklist
 
 1. Run the historical import (dry-run first for EventBrite — see
-   `scripts/import-eventbrite-attendees.ts`). Dry-run reports `clerk=would-create`
-   / `clerk=would-link` without writing Clerk users.
+   `docs/integrations/eventbrite.md`). Dry-run never writes Clerk users.
+   The printed `clerk=would-create` / `clerk=would-link` split is accurate
+   **only when `CLERK_SECRET_KEY` is set** (dry-run calls `getUserList`);
+   without the key every attendee is reported as `would-create`, including
+   emails that already have Clerk accounts.
 2. Live import requires `CLERK_SECRET_KEY`. Confirm sample imported rows have a
    non-null `clerkUserId` and the expected emails; ephemeral users carry
    `publicMetadata.importedFrom = 'eventbrite'`.

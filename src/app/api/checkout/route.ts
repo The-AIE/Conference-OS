@@ -74,6 +74,23 @@ export async function GET(request: NextRequest) {
       return fail('ERR_REG_001', 'Registration does not match this event.');
     }
 
+    // #1457: demoMode events must never open a Stripe Checkout Session.
+    // Read the persisted Event.demoMode flag (already loaded with the
+    // registration), not a client-supplied parameter. Already-confirmed
+    // registrations still land on the confirmation page; pending demo
+    // tickets are refused here.
+    if (registration.event.demoMode === true) {
+      if (registration.status === 'CONFIRMED') {
+        return NextResponse.redirect(
+          buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl })
+        );
+      }
+      return fail(
+        'ERR_REG_002',
+        'Mutations are not permitted in Demo Mode.'
+      );
+    }
+
     // #784: refuse native Stripe checkout when third-party ticketing is on.
     if (hasExternalTicketConfigured(registration.event.externalTicketUrl)) {
       const external = readExternalTicketUrl(registration.event.externalTicketUrl);

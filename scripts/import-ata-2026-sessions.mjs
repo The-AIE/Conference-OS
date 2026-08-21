@@ -95,6 +95,10 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { createPrismaClient } from "./lib/prisma-client.mjs";
 import {
+  assertSeedSpeakerCompanyAllowed,
+  assertSeedSpeakerRecordsAllowed,
+} from "./lib/seed-fixture-guards.mjs";
+import {
   mapSessionType,
   normalizeTrack,
   parseSessionTime,
@@ -290,6 +294,14 @@ async function main() {
           displayOrder: i,
         };
       });
+
+      // #1425: dominate every speaker write (session row + createMany) with
+      // the shared allowlist guard, including bios.
+      assertSeedSpeakerCompanyAllowed(desired.speakerCompany, {
+        label: sx.title,
+        bio: desired.speakerBio,
+      });
+      assertSeedSpeakerRecordsAllowed(desiredSpeakers, { label: sx.title });
 
       if (!existing) {
         created++;

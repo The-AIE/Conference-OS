@@ -68,6 +68,12 @@ jobs:
         run: node scripts/check-bootstrap-docs.mjs
       - name: Clerk imports stay behind identity boundaries
         run: npm run auth:boundary:check
+      # #1395: the Vercel CLI names an auto-created project after cwd. A
+      # checkout path of `repo` (or an unbound `vercel deploy`) is how the
+      # stray `repo` project class is born. Fail the pattern in this repo
+      # even though the recreating caller is fleet/cloud-side.
+      - name: Vercel CLI stays project-bound
+        run: node scripts/vercel-auto-create-guard.mjs
       - name: Typecheck
         # Named script + raised heap: full-repo tsc has OOM'd on default runner
         # memory during large schema/PR waves (see fleet notes / #889 CI).

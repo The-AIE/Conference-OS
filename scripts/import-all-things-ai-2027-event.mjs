@@ -66,6 +66,7 @@
  */
 
 import { createPrismaClient } from "./lib/prisma-client.mjs";
+import { assertSeedSpeakerCompanyAllowed } from "./lib/seed-fixture-guards.mjs";
 
 const isDryRun = process.argv.includes('--dry-run');
 const EVENT_SLUG = 'all-things-ai-2027';
@@ -225,6 +226,10 @@ async function main() {
 
   for (const s of sourceSessions) {
     const targetTrackId = s.trackId ? sourceTrackIdToTargetId.get(s.trackId) ?? null : null;
+    assertSeedSpeakerCompanyAllowed(s.speakerCompany, {
+      label: s.title,
+      bio: s.speakerBio,
+    });
     const data = {
       eventId: targetEventId,
       trackId: targetTrackId,

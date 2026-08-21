@@ -466,7 +466,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   let deploymentUrl = null;
   try {
     run("git", ["worktree", "add", "--detach", tmp, sha], { timeout: 120_000 });
-    // Link the temp worktree to the install project without interactive prompts.
+    // Bind via link --project in this cwd, then deploy. Do not pass --project
+    // to deploy: Vercel CLI v50.x (fleet unpinned) rejects it as unknown;
+    // -p on deploy is --public, not a project id.
     run(
       "vercel",
       [

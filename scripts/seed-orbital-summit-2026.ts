@@ -44,6 +44,10 @@
 // requires a driver adapter, so `new PrismaClient()` throws).
 import type { PrismaClient, RoomType, SessionType } from "@prisma/client";
 import { createPrismaClient } from "@/lib/prisma-factory";
+import {
+  assertSeedSpeakerCompanyAllowed,
+  assertSeedTicketTypeAllowed,
+} from "../src/lib/seed-fixture-guards";
 import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 import { makeSeedBatch } from "./seed-batch";
 
@@ -1498,6 +1502,12 @@ async function main() {
     // INSERT — sessions + SessionSpeakers
     // ═══════════════════════════════════════════════════════
     console.log("\n Speakers & sessions…");
+    for (const [key, speaker] of Object.entries(SPEAKERS)) {
+      assertSeedSpeakerCompanyAllowed(speaker.company, {
+        label: `SPEAKERS.${key}`,
+        bio: speaker.bio,
+      });
+    }
     let sessionCount = 0;
     let speakerRowCount = 0;
     const allSessionIds: string[] = [];
@@ -1522,6 +1532,10 @@ async function main() {
       const uniqueSlug = `${baseSlug}-${sessionCount + 1}`;
       const photo = speakerPhotoUrl(primary.name);
 
+      assertSeedSpeakerCompanyAllowed(primary.company, {
+        label: blueprint.title,
+        bio: primary.bio,
+      });
       const session = await prisma.session.create({
         data: {
           seedBatch,
@@ -1571,6 +1585,10 @@ async function main() {
         for (const key of blueprint.coSpeakers) {
           const co = SPEAKERS[key];
           speakerKeysUsed.add(key);
+          assertSeedSpeakerCompanyAllowed(co.company, {
+            label: `${blueprint.title} co-speaker`,
+            bio: co.bio,
+          });
           await prisma.sessionSpeaker.create({
             data: {
               seedBatch,
@@ -1601,6 +1619,10 @@ async function main() {
       const anchorId = allSessionIds[0];
       if (!anchorId) break;
       const sp = SPEAKERS[key];
+      assertSeedSpeakerCompanyAllowed(sp.company, {
+        label: `orphan speaker ${sp.name}`,
+        bio: sp.bio,
+      });
       await prisma.sessionSpeaker.create({
         data: {
           seedBatch,
@@ -1686,7 +1708,16 @@ async function main() {
     // ═══════════════════════════════════════════════════════
     console.log("\n🎫 Ticket types…");
     let soldTotal = 0;
+    // demoMode event — purchasable tickets are allowed (#1425).
+    const eventDemoMode = true;
     for (const t of TICKET_TYPES) {
+      assertSeedTicketTypeAllowed({
+        price: t.price,
+        saleStartsAt: t.saleStartsAt,
+        saleEndsAt: t.saleEndsAt,
+        eventDemoMode,
+        label: t.name,
+      });
       await prisma.ticketType.create({
         data: {
           seedBatch,
