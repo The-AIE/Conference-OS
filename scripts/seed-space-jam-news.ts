@@ -27,6 +27,7 @@
  */
 
 import { createPrismaClient } from "@/lib/prisma-factory";
+import { makeSeedBatch } from "./seed-batch";
 
 const prisma = createPrismaClient();
 
@@ -149,7 +150,11 @@ async function main() {
   const now = Date.now();
   const day = 24 * 60 * 60 * 1000;
 
+  const seedBatch = makeSeedBatch("seed-space-jam-news");
   console.log("\n📰 Space Jam newsroom…");
+  console.log(
+    `   seedBatch: ${seedBatch} (this script does not stamp Event/Session/SessionSpeaker/TicketType/Sponsor/FaqItem)`
+  );
 
   for (const post of NEWS) {
     const publishedAt = new Date(now - post.daysAgo * day);

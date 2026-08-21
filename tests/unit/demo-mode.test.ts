@@ -122,6 +122,7 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     webinarApiKey: null,
     earlyAccessEmails: [],
     demoMode: false,
+    seedBatch: null,
     showProspectusAvailability: false,
     // #726: event-wide session sign-up product default (off).
     sessionSignupsEnabled: false,

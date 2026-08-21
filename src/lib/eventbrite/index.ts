@@ -10,3 +10,4 @@ export * from "./normalize";
 export * from "./dedupe";
 export * from "./load";
 export * from "./guard";
+export * from "./write";

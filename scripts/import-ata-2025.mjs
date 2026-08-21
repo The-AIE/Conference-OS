@@ -53,6 +53,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOMS_2025, tierMeta } from './ata-2025-mapping.mjs';
 import { createPrismaClient } from "./lib/prisma-client.mjs";
+import {
+  assertSeedSpeakerCompanyAllowed,
+  assertSeedSpeakerRecordsAllowed,
+} from "./lib/seed-fixture-guards.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CACHE_PATH = path.join(__dirname, '..', 'prisma', 'seed-data', 'ata-2025-import.json');
@@ -193,6 +197,11 @@ async function importProgram(source) {
       speakerPhoto: primary?.image || null,
       speakerLinkedin: primary?.linkedinUrl || null,
     };
+    assertSeedSpeakerCompanyAllowed(desired.speakerCompany, {
+      label: s.title,
+      bio: desired.speakerBio,
+    });
+    assertSeedSpeakerRecordsAllowed(s.speakers, { label: s.title });
     const existing = await prisma.session.findUnique({ where: { slug: s.slug } });
     if (existing && existing.eventId !== event.id) {
       throw new Error(`Slug collision outside target event: ${s.slug}`);

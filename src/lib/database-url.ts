@@ -24,10 +24,12 @@
  */
 
 import {
-  DEFAULT_PROTECTED_DATABASE_HOSTS,
   matchesProtectedDatabaseHost,
   resolveProtectedDatabaseHosts,
 } from "./protected-database-hosts";
+
+/** Re-exported so existing callers expecting a single marker keep working. */
+export { PRODUCTION_DATABASE_HOST_MARKER } from "./protected-database-hosts";
 
 /** libpq / Prisma sslmode values that require an encrypted connection. */
 const TLS_REQUIRED_SSLMODES = new Set([
@@ -43,18 +45,6 @@ const LOCAL_DATABASE_HOSTS = new Set([
   "::1",
   "0.0.0.0",
 ]);
-
-/**
- * Primary protected database host fragment (docs/DEPLOYMENT.md).
- * Host identity only — not a credential.
- *
- * The value is no longer written here: it comes from
- * config/protected-database-hosts.json via `src/lib/protected-database-hosts`,
- * and each install may override the whole list with PROTECTED_DATABASE_HOSTS.
- * Re-exported so existing callers expecting a single marker keep working.
- */
-export const PRODUCTION_DATABASE_HOST_MARKER: string =
-  DEFAULT_PROTECTED_DATABASE_HOSTS[0];
 
 /**
  * Env keys that Marketplace / older docs may set but that the application

@@ -38,6 +38,7 @@ import { generateAccessToken } from "@/lib/access-token";
 import { assertNotBot } from "@/lib/bot-protection";
 import { assertPublicActionRateLimit } from "@/lib/rate-limit";
 import { nativePaidCheckoutBlockedReason } from "@/lib/external-ticket";
+import { assertNotDemoEvent } from "@/lib/demo-mode-guard";
 import { headers } from "next/headers";
 import { resolveConsentSourceIp } from "@/lib/sponsor-consent-server";
 import {
@@ -108,6 +109,12 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
   // #951: additive bot classification, checked before any DB write.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
+
+  // Demo Mode: reject group purchases against demo-enabled events before
+  // any inventory write or Stripe Checkout Session. Reads the server-side
+  // `demoMode` flag — not a client-supplied parameter. Placed before the
+  // try/catch so DemoModeMutationError propagates directly (#1425).
+  await assertNotDemoEvent(input.eventId);
 
   try {
     const firstName = input.purchaserFirstName.trim();
