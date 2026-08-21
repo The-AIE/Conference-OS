@@ -108,15 +108,56 @@ function objectLiteralProp(
   return undefined;
 }
 
+function isNestedFunctionScope(node: ts.Node): boolean {
+  return (
+    ts.isArrowFunction(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isFunctionDeclaration(node) ||
+    ts.isMethodDeclaration(node)
+  );
+}
+
+function iifeReturnsAllHaveSeedBatch(
+  fn: ts.ArrowFunction | ts.FunctionExpression
+): boolean {
+  if (!ts.isBlock(fn.body)) {
+    return expressionHasSeedBatchInData(fn.body);
+  }
+  const returns: ts.ReturnStatement[] = [];
+  const visit = (node: ts.Node) => {
+    // Nested functions are a different scope — only this IIFE's returns count.
+    if (isNestedFunctionScope(node)) return;
+    if (ts.isReturnStatement(node)) {
+      returns.push(node);
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(fn.body);
+  if (returns.length === 0) return false;
+  return returns.every(
+    (ret) =>
+      ret.expression !== undefined &&
+      expressionHasSeedBatchInData(ret.expression)
+  );
+}
+
 function expressionHasSeedBatchInData(expr: ts.Expression): boolean {
   const unwrapped = unwrapTsExpr(expr);
   if (ts.isObjectLiteralExpression(unwrapped)) {
     return objectLiteralHasSeedBatch(unwrapped);
   }
   if (ts.isArrayLiteralExpression(unwrapped)) {
-    const elements = unwrapped.elements.filter((el) => !ts.isSpreadElement(el));
-    if (elements.length === 0) return false;
-    return elements.every((el) => expressionHasSeedBatchInData(el));
+    if (unwrapped.elements.length === 0) return false;
+    // Do not drop spreads before `every`: an unanalyzed spread (identifier,
+    // call, etc.) may hide unstamped rows. Recurse into the spread source
+    // when it is itself an analyzable expression.
+    return unwrapped.elements.every((el) => {
+      if (ts.isSpreadElement(el)) {
+        return expressionHasSeedBatchInData(el.expression);
+      }
+      return expressionHasSeedBatchInData(el);
+    });
   }
   if (ts.isCallExpression(unwrapped) && unwrapped.arguments.length === 0) {
     let callee = unwrapTsExpr(unwrapped.expression);
@@ -124,18 +165,7 @@ function expressionHasSeedBatchInData(expr: ts.Expression): boolean {
       callee = unwrapTsExpr(callee.expression);
     }
     if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) {
-      if (!ts.isBlock(callee.body)) {
-        return expressionHasSeedBatchInData(callee.body);
-      }
-      let found = false;
-      const visit = (node: ts.Node) => {
-        if (ts.isReturnStatement(node) && node.expression) {
-          if (expressionHasSeedBatchInData(node.expression)) found = true;
-        }
-        ts.forEachChild(node, visit);
-      };
-      visit(callee.body);
-      return found;
+      return iifeReturnsAllHaveSeedBatch(callee);
     }
   }
   return false;
@@ -328,6 +358,62 @@ describe("seed script coverage", () => {
   });
 });
 
+function formatSeedWriteMisses(
+  filePath: string,
+  misses: Array<{ line: number; model: string; method: string }>
+): string[] {
+  return misses.map((m) => `${filePath}:${m.line} ${m.model}.${m.method}`);
+}
+
+describe("AST write-coverage analyzer mutations", () => {
+  it("fails a createMany data array that stamps one row and spreads unstamped rows", () => {
+    const source = [
+      "const unstampedRows = [{ slug: \"ghost\" }];",
+      "prisma.event.createMany({ data: [{ seedBatch: \"b\" }, ...unstampedRows] });",
+    ].join("\n");
+    const filePath = "synthetic-spread.ts";
+    const misses = seedBatchWritesMissingField(source, filePath);
+    expect(formatSeedWriteMisses(filePath, misses)).toEqual([
+      "synthetic-spread.ts:2 event.createMany",
+    ]);
+  });
+
+  it("fails an IIFE data object when any return of that IIFE is unstamped", () => {
+    const source = [
+      "const flag = true;",
+      "prisma.session.create({",
+      "  data: (() => {",
+      "    if (flag) return { seedBatch: \"b\", title: \"stamped\" };",
+      "    return { title: \"unstamped\" };",
+      "  })(),",
+      "});",
+    ].join("\n");
+    const filePath = "synthetic-iife.ts";
+    const misses = seedBatchWritesMissingField(source, filePath);
+    expect(formatSeedWriteMisses(filePath, misses)).toEqual([
+      "synthetic-iife.ts:2 session.create",
+    ]);
+  });
+
+  it("passes stamped object-literal rows and an IIFE whose every return stamps seedBatch", () => {
+    const source = [
+      "const flag = true;",
+      "prisma.event.createMany({",
+      "  data: [{ seedBatch: \"b\", slug: \"a\" }, { seedBatch: \"b\", slug: \"c\" }],",
+      "});",
+      "prisma.session.create({",
+      "  data: (() => {",
+      "    const inner = () => ({ title: \"nested-unstamped\" });",
+      "    void inner;",
+      "    if (flag) return { seedBatch: \"b\", title: \"a\" };",
+      "    return { seedBatch: \"b\", title: \"c\" };",
+      "  })(),",
+      "});",
+    ].join("\n");
+    expect(seedBatchWritesMissingField(source, "synthetic-ok.ts")).toEqual([]);
+  });
+});
+
 function recordingSeedClient(): {
   writes: Array<{ model: string; data: Record<string, unknown> }>;
   client: SeedBatchWriteClient;
@@ -481,6 +567,30 @@ function applySeedBatchWhere<T extends { seedBatch: string | null }>(
   return records;
 }
 
+function sponsorEventSlugFromSomeFilter(
+  where: Record<string, unknown> | undefined
+): string | undefined {
+  if (!where) return undefined;
+  const events = where.events as
+    | { some?: { event?: { slug?: unknown } } }
+    | undefined;
+  const slug = events?.some?.event?.slug;
+  return typeof slug === "string" ? slug : undefined;
+}
+
+function applySponsorEventSlugWhere<T>(
+  records: T[],
+  where: Record<string, unknown> | undefined
+): T[] {
+  const slug = sponsorEventSlugFromSomeFilter(where);
+  if (!slug) return records;
+  return records.filter((row) => {
+    const events = (row as { events?: Array<{ event: { slug: string } }> })
+      .events;
+    return (events ?? []).some((assoc) => assoc.event.slug === slug);
+  });
+}
+
 function seedListWhereIsMarkedGuard(where: Record<string, unknown> | undefined): boolean {
   if (!where) return false;
   if (JSON.stringify(where).includes('"equals":null')) return false;
@@ -544,7 +654,10 @@ function mockListDb(rows?: {
     async (args: unknown) => {
       const typed = (args ?? {}) as FindManyArgs;
       findManyCalls.push({ model, args: typed });
-      return applySeedBatchWhere(records, typed.where);
+      return applySponsorEventSlugWhere(
+        applySeedBatchWhere(records, typed.where),
+        typed.where
+      );
     };
   return {
     findManyCalls,
@@ -708,5 +821,37 @@ describe("collectUnmarkedCounts — NULL is unmarked, not real", () => {
     expect(counts.find((c) => c.model === "FaqItem")?.count).toBe(0);
     expect(describeSeedBatch(null)).toBe(UNMARKED_PROVENANCE);
     expect(describeSeedBatch(LIST_BATCH)).not.toBe(UNMARKED_PROVENANCE);
+  });
+
+  it("counts an unmarked sponsor linked to two events only for the requested slug", async () => {
+    const db = mockListDb({
+      sponsors: [
+        {
+          id: "sp_multi",
+          companyName: "Acme Demo Sponsors",
+          seedBatch: null,
+          events: [
+            { event: { slug: "other-event" } },
+            { event: { slug: "all-things-ai-2027" } },
+          ],
+        },
+        {
+          id: "sp_other",
+          companyName: "Other Event Only",
+          seedBatch: null,
+          events: [{ event: { slug: "other-event" } }],
+        },
+      ],
+    });
+    const counts = await collectUnmarkedCounts(db, {
+      eventId: "evt_1",
+      eventSlug: "all-things-ai-2027",
+    });
+    expect(counts.find((c) => c.model === "Sponsor")?.count).toBe(1);
+    const sponsorCall = db.findManyCalls.find((c) => c.model === "sponsor");
+    expect(sponsorCall?.args.where).toMatchObject({
+      seedBatch: null,
+      events: { some: { event: { slug: "all-things-ai-2027" } } },
+    });
   });
 });
