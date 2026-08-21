@@ -82,7 +82,10 @@ npm run build
 
 Zero **new** failures versus your branch point (`npx prisma generate &&
 npm run typecheck:ci` is the minimum before any commit; `npm run build`
-before anything reaches `main`). Machine-readable twin: **`.agents/gate.json`**.
+before anything reaches `main`). The command list's machine-readable twin is
+**`.agents/gate.json`** (the commands plus the memory-only exception — the
+merge requirements themselves live in branch protection and the
+review-evidence workflow, not in that file).
 
 **Exception — memory-only commits skip everything above.** A commit touching
 only `MEMORY.md` and/or `docs/fleet-memory.md` (nothing under `src/`,
@@ -113,8 +116,8 @@ follow the normal path.
 - **Generated barrels** (organizer nav tabs `*.nav.ts`, reports
   `definitions/*.report.ts` + `*.runner.ts`) are auto-discovered: run
   `npm run gen:nav` / `npm run gen:reports`, never hand-edit them.
-- Acceptance criteria are verified by a sensor or test, never by assertion;
-  report failures verbatim.
+- Acceptance criteria are verified by a sensor or test, never by an
+  unverified claim; report failures verbatim.
 - Cloud Cowork sessions: never run git through the FUSE-mounted folder —
   use the native filesystem path for all git and verification
   (`docs/concurrent-agents.md`).
