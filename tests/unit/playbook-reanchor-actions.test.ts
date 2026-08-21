@@ -243,23 +243,39 @@ function sqlWithPlaceholders(call: unknown[]): string {
   );
 }
 
+function eventLockWhereClause(sql: string): string | null {
+  const match = /\bWHERE\b\s+([\s\S]*?)\s+FOR UPDATE\b/i.exec(sql);
+  return match ? match[1].trim() : null;
+}
+
+/** WHERE id/`"id"` = $n (optional AND-conjuncts). Rejects OR / TRUE / 1=1. */
+const SOLE_ID_WHERE =
+  /^(?:"id"|\bid\b)\s*=\s*(?:\$(\d+)|\?)(?:\s+AND\b[\s\S]*)?$/i;
+const WHERE_DISJUNCT_OR_TAUTOLOGY =
+  /\bOR\b|\bTRUE\b|(?:^|[^\w.])1\s*=\s*1(?:[^\w.]|$)/i;
+
 /**
  * The Event row lock is scoped only when WHERE compares id/`"id"` to a bound
- * placeholder whose value is THIS event's id. Carrying the id elsewhere in
- * the parameter list (or locking the whole table) does not count.
+ * placeholder whose value is THIS event's id, as the sole predicate (no OR,
+ * TRUE/1=1 tautology, or extra disjunct). Carrying the id elsewhere in the
+ * parameter list (or locking the whole table) does not count.
  */
 function eventLockIdBinding(call: unknown[]): { boundValue: unknown } | null {
   const sql = sqlWithPlaceholders(call);
   const params = queryRawParams(call);
-  const match = /\bWHERE\b[\s\S]*?(?:"id"|\bid\b)\s*=\s*(?:\$(\d+)|\?)/i.exec(
-    sql
-  );
+  const where = eventLockWhereClause(sql);
+  if (!where || WHERE_DISJUNCT_OR_TAUTOLOGY.test(where)) return null;
+  const match = SOLE_ID_WHERE.exec(where);
   if (!match) return null;
   let paramIndex: number;
   if (match[1]) {
     paramIndex = Number(match[1]) - 1;
   } else {
-    const absIndex = (match.index ?? 0) + match[0].lastIndexOf('?');
+    const whereKw = /\bWHERE\b/i.exec(sql);
+    if (!whereKw) return null;
+    const pred = /(?:"id"|\bid\b)\s*=\s*\?/i.exec(sql.slice(whereKw.index));
+    if (!pred) return null;
+    const absIndex = whereKw.index + pred.index + pred[0].lastIndexOf('?');
     paramIndex = sql.slice(0, absIndex).split('?').length - 1;
   }
   if (paramIndex < 0 || paramIndex >= params.length) return null;
@@ -279,8 +295,15 @@ function scopedEventLock(
     if (!params.includes(row.id)) {
       return [];
     }
-    const idBinding = eventLockIdBinding(args);
-    if (!idBinding || idBinding.boundValue !== row.id) {
+    // Surface the locked row when Event is FOR UPDATE and the id is bound
+    // as an id predicate *somewhere*. Whether WHERE is the sole predicate
+    // (no OR / tautology) is asserted on the SQL text separately — otherwise
+    // an unscoped `WHERE TRUE OR id = $1` would fail closed as "not found"
+    // and never reach that assertion.
+    const reconstructed = sqlWithPlaceholders(args);
+    if (
+      !/\bWHERE\b[\s\S]*(?:"id"|\bid\b)\s*=\s*(?:\$\d+|\?)/i.test(reconstructed)
+    ) {
       return [];
     }
     return [{ id: row.id, slug: row.slug, startDate: row.startDate }];
@@ -812,9 +835,14 @@ describe('applyPlaybookReanchorAction', () => {
     expect(rawSql(lockCall)).toMatch(/FROM\s+"Event"/i);
     expect(rawSql(lockCall)).toMatch(/FOR UPDATE/i);
     expect(queryRawParams(lockCall)).toContain(EVENT.id);
-    expect(sqlWithPlaceholders(lockCall)).toMatch(
-      /\bWHERE\b[\s\S]*(?:"id"|\bid\b)\s*=\s*(?:\$\d+|\?)/i
-    );
+    const lockWhere = eventLockWhereClause(sqlWithPlaceholders(lockCall));
+    // This test asserts the SQL *text* is scoped; a string assertion cannot
+    // prove the statement's *semantics*, so a sufficiently creative unscoped
+    // query could still satisfy it. The real guarantee for that class is the
+    // code review of the query itself, which is why the query lives in one
+    // place.
+    expect(lockWhere).toMatch(SOLE_ID_WHERE);
+    expect(lockWhere ?? '').not.toMatch(WHERE_DISJUNCT_OR_TAUTOLOGY);
     expect(eventLockIdBinding(lockCall)?.boundValue).toBe(EVENT.id);
     expect(mocks.tx.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.tx.eventFindUnique.mock.invocationCallOrder[0]
