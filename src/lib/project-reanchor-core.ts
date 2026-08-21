@@ -12,11 +12,14 @@
  *
  * ## How drift is detected
  *
- * Real drift is an event-date change against the stored applied anchor
- * (`playbookAppliedAnchorAt` on Project), on rows tagged
- * `playbookGenerated`. A template revision cannot manufacture a banner
- * while the stored anchor still equals the current event start, and a
- * manually-added same-titled row is never matched once provenance exists.
+ * Drift is a schedule mismatch against the current event start, gated by
+ * the stored applied anchor (`playbookAppliedAnchorAt` on Project) on
+ * rows tagged `playbookGenerated` — the anchor differing from the current
+ * start is the usual sign the event date changed, but the detector
+ * proves the mismatch, not its historical cause. A template revision
+ * cannot manufacture a banner while the stored anchor still equals the
+ * current event start, and a manually-added same-titled row is never
+ * matched once provenance exists.
  *
  * Legacy Playbook projects (null applied-anchor, no tagged rows) fall back
  * to rematerializing template T-offsets against the current event start

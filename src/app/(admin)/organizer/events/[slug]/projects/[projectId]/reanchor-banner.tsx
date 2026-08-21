@@ -84,15 +84,20 @@ export default function ReanchorBanner({
 
   const readKept = useCallback(() => {
     try {
-      return (
-        window.localStorage.getItem(
-          reanchorDismissalKey(projectId, proposalHash)
-        ) !== null
-      );
+      // Check every proposal identity the organizer may have kept under:
+      // the server-computed page-load hash AND the (possibly fresher)
+      // preview hash. Without the second check, a keep recorded against a
+      // proposal that changed between page render and preview would not
+      // hide the banner.
+      const keys = [reanchorDismissalKey(projectId, proposalHash)];
+      if (preview?.proposalHash && preview.proposalHash !== proposalHash) {
+        keys.push(reanchorDismissalKey(projectId, preview.proposalHash));
+      }
+      return keys.some((key) => window.localStorage.getItem(key) !== null);
     } catch {
       return false;
     }
-  }, [projectId, proposalHash]);
+  }, [projectId, proposalHash, preview]);
 
   // SSR snapshot says "kept" so the server renders nothing; the client
   // snapshot then reveals the banner unless the choice was stored.
