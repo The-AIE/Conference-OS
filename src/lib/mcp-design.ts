@@ -108,7 +108,7 @@ async function getDesignContract(
   if (scope === "organization") {
     const identity = resolveEventIdentity(orgInput, null);
     const { identity: sanitized, degradedTokens } =
-      sanitizeIdentityForContract(identity);
+      sanitizeIdentityForContract(identity, orgInput);
     return {
       contractVersion: DESIGN_CONTRACT_VERSION,
       scope,
@@ -117,7 +117,8 @@ async function getDesignContract(
       degradedTokens,
       markdown: buildDesignContract(
         { scope, organizationName: organization?.name ?? null },
-        identity
+        identity,
+        orgInput
       ),
     };
   }
@@ -136,7 +137,7 @@ async function getDesignContract(
     identityInputFromRecord(event)
   );
   const { identity: sanitized, degradedTokens } =
-    sanitizeIdentityForContract(identity);
+    sanitizeIdentityForContract(identity, orgInput);
   return {
     contractVersion: DESIGN_CONTRACT_VERSION,
     scope,
@@ -151,7 +152,8 @@ async function getDesignContract(
         eventName: event.name,
         eventSlug: event.slug,
       },
-      identity
+      identity,
+      orgInput
     ),
   };
 }
@@ -196,7 +198,7 @@ export const MCP_DESIGN_TOOLS: readonly McpDesignToolFragment[] = [
       },
     },
     behaviorSummary:
-      "Returns { contractVersion, scope, tokens (value + source per token), degradedTokens, markdown }. Deterministic read-only projection of the identity cascade — same identity, same bytes. Read tier.",
+      "Returns { contractVersion, scope, tokens (value + source per token), degradedTokens (token + invalid level(s) + replacement source), markdown }. Deterministic read-only projection of the identity cascade — same identity, same bytes. Read tier.",
     tier: "read",
     write: false,
     handler: getDesignContract,
