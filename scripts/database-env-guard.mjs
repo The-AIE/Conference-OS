@@ -13,7 +13,26 @@
  * Host resolution (#1470) follows `pg-connection-string` — the same library
  * the postgres driver uses — so query `host=` / `hostaddr=` /
  * `options=endpoint=` cannot hide a Production target behind a safe URL
- * authority. Unknown hosts fail closed.
+ * authority.
+ *
+ * Two questions share this module and need different *unknown-host*
+ * defaults (PR #1478 round 2). They are not the same control:
+ *
+ *   - Destructive tooling ("am I about to destroy production data?") —
+ *     `isProductionDatabaseHost` defaults to strict / requireProvenSafe.
+ *     Unknown hosts refuse.
+ *   - Preview/build isolation ("is this deploy pointed at production?") —
+ *     `validateNonProductionDatabaseIsolation` / `assertBuildDatabaseIsolation`
+ *     opt out of the unknown-host refusal. Neon mints a unique `ep-…`
+ *     endpoint per `preview/<git-branch>` clone; those can never appear in
+ *     a static allowlist, so treating them as production red-lights every
+ *     real preview build.
+ *
+ * This is not a gate weakening versus pre-#1478. Every path still refuses
+ * a production fingerprint on any candidate field, authority≠driver
+ * disagreement, and parse errors — all of which pre-#1478 missed. Build
+ * isolation only declines to refuse *unrecognised-but-non-production*
+ * hosts. Strict mode remains strictly more refusing than pre-#1478.
  *
  * The protected host list is no longer written here. It lives in
  * config/protected-database-hosts.json and is overridable per install via the
@@ -161,23 +180,60 @@ function productionFingerprintsForGuard(marker) {
 }
 
 /**
+ * @typedef {{
+ *   productionHostMarker?: string,
+ *   requireProvenSafe?: boolean,
+ * }} ProductionHostGuardOptions
+ */
+
+/**
+ * Normalize the historical `marker` string second arg and the options
+ * object added in #1470 round 2.
+ *
+ * @param {string | ProductionHostGuardOptions | undefined} markerOrOptions
+ * @returns {ProductionHostGuardOptions}
+ */
+function normalizeProductionHostGuardOptions(markerOrOptions) {
+  if (markerOrOptions == null) return {};
+  if (typeof markerOrOptions === "string") {
+    return { productionHostMarker: markerOrOptions };
+  }
+  return markerOrOptions;
+}
+
+/**
  * Match a DATABASE_URL the way the driver connects, then fail closed.
  *
  * Refuse when:
  * - the URL-authority host and the driver-resolved host disagree
  * - any host-bearing field (`host`, `hostaddr`, `options=endpoint=`)
  *   matches a production fingerprint, including pinBranch: null demo
- * - the host cannot be proven non-production (unknown / CNAME / IP)
+ * - parse error after a URL-shaped string
+ * - (strict mode, the default) the host cannot be proven non-production
+ *
+ * `requireProvenSafe: false` is build-isolation mode: skip only the
+ * unknown-host refusal. Production-fingerprint matching, disagreement
+ * refusal, and parse-error refusal stay in force. Neon preview-branch
+ * endpoints are unknowable by construction, so the build path must not
+ * treat "not on the two-entry documented-safe list" as "this is
+ * production". That narrowing is the single sanctioned exception in
+ * #1470 round 2 and is still strictly more refusing than pre-#1478
+ * (which did not inspect `host=` / `hostaddr=` / `options=endpoint=`
+ * and failed open on unknown hosts).
  *
  * Missing or malformed non-URL strings still return false so Prisma
- * can surface them. An explicit `marker` only *adds* a fingerprint; it
- * does not re-open the unknown-host default.
+ * can surface them. An explicit `marker` / `productionHostMarker` only
+ * *adds* a fingerprint; it does not re-open the unknown-host default.
  *
  * @param {string | undefined} databaseUrl
- * @param {string} [marker]
+ * @param {string | ProductionHostGuardOptions} [markerOrOptions]
  * @returns {boolean}
  */
-export function isProductionDatabaseHost(databaseUrl, marker) {
+export function isProductionDatabaseHost(databaseUrl, markerOrOptions) {
+  const options = normalizeProductionHostGuardOptions(markerOrOptions);
+  const marker = options.productionHostMarker;
+  const requireProvenSafe = options.requireProvenSafe !== false;
+
   const targets = extractDatabaseConnectionTargets(databaseUrl);
   if (!targets) return false;
   if (targets.parseError) return true;
@@ -209,9 +265,11 @@ export function isProductionDatabaseHost(databaseUrl, marker) {
     }
   }
 
-  for (const candidate of candidates) {
-    if (!isProvenSafeDatabaseHost(candidate)) {
-      return true;
+  if (requireProvenSafe) {
+    for (const candidate of candidates) {
+      if (!isProvenSafeDatabaseHost(candidate)) {
+        return true;
+      }
     }
   }
   return false;
@@ -244,7 +302,16 @@ export function validateNonProductionDatabaseIsolation(
     return null;
   }
 
-  if (!isProductionDatabaseHost(databaseUrl, options.productionHostMarker)) {
+  if (
+    !isProductionDatabaseHost(databaseUrl, {
+      productionHostMarker: options.productionHostMarker,
+      // Preview/build isolation, not destructive tooling. Unknown
+      // non-production hosts (ephemeral Neon preview-branch endpoints)
+      // must not red-light the deploy. Production fingerprints,
+      // disagreement, and parse errors still refuse.
+      requireProvenSafe: false,
+    })
+  ) {
     return null;
   }
 

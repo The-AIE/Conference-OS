@@ -9,10 +9,13 @@ import { describe, expect, it } from "vitest";
 import installDatabaseMap from "../../config/install-database-map.json";
 import protectedDatabaseHostsConfig from "../../config/protected-database-hosts.json";
 import {
+  ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
   DEFAULT_PROTECTED_DATABASE_HOSTS,
   PRODUCTION_DATABASE_HOST_MARKER,
   canonicalProductionEndpointFingerprint,
+  deriveAllProductionEndpointFingerprints,
   deriveProtectedDatabaseHosts,
+  isProvenSafeDatabaseHost,
   matchesProtectedDatabaseHost,
   resolveProtectedDatabaseHosts,
 } from "@/lib/protected-database-hosts";
@@ -315,6 +318,52 @@ describe("protected-host resolver lockstep (#1396)", () => {
       "ep-beta",
     ]);
   });
+
+  it("TypeScript and Node share production-fingerprint and proven-safe matching", async () => {
+    const nodeResolver = await import(
+      "../../scripts/protected-database-hosts.mjs"
+    );
+
+    expect([...nodeResolver.ALL_PRODUCTION_ENDPOINT_FINGERPRINTS]).toEqual([
+      ...ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
+    ]);
+
+    const fixtureMap = {
+      installs: {
+        "conference-os-vercel": {
+          slug: "canonical",
+          pinBranch: "release",
+          neon: { production: { endpointFingerprint: "ep-alpha" } },
+        },
+        two: {
+          slug: "two",
+          pinBranch: "two/release",
+          neon: { production: { endpointFingerprint: "ep-beta" } },
+        },
+        demo: {
+          slug: "demo",
+          pinBranch: null,
+          neon: { production: { endpointFingerprint: "ep-gamma" } },
+        },
+      },
+    };
+    expect(
+      nodeResolver.deriveAllProductionEndpointFingerprints(fixtureMap),
+    ).toEqual(deriveAllProductionEndpointFingerprints(fixtureMap));
+
+    const pooler =
+      "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech";
+    const spoofed =
+      "ep-little-sound-avxpucoh-anything.us-east-1.aws.neon.tech";
+    expect(nodeResolver.isProvenSafeDatabaseHost(pooler)).toBe(
+      isProvenSafeDatabaseHost(pooler),
+    );
+    expect(nodeResolver.isProvenSafeDatabaseHost(spoofed)).toBe(
+      isProvenSafeDatabaseHost(spoofed),
+    );
+    expect(isProvenSafeDatabaseHost(pooler)).toBe(true);
+    expect(isProvenSafeDatabaseHost(spoofed)).toBe(false);
+  });
 });
 
 describe("env-guard production fingerprints include pinBranch: null (#1470)", () => {
@@ -368,5 +417,19 @@ describe("env-guard production fingerprints include pinBranch: null (#1470)", ()
       "ep-alpha",
       "ep-beta",
     ]);
+  });
+
+  it("proven-safe allowlist is exact or fingerprint-pooler prefix, not a substring", async () => {
+    const nodeResolver = await import(
+      "../../scripts/protected-database-hosts.mjs"
+    );
+    const pooler =
+      "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech";
+    const spoofed =
+      "ep-little-sound-avxpucoh-anything.us-east-1.aws.neon.tech";
+    expect(nodeResolver.isProvenSafeDatabaseHost(pooler)).toBe(true);
+    expect(isProvenSafeDatabaseHost(pooler)).toBe(true);
+    expect(nodeResolver.isProvenSafeDatabaseHost(spoofed)).toBe(false);
+    expect(isProvenSafeDatabaseHost(spoofed)).toBe(false);
   });
 });

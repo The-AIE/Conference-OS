@@ -133,3 +133,48 @@ describe("database-env-guard fail-closed (#1470)", () => {
     ).not.toThrow();
   });
 });
+
+const PREVIEW_BRANCH =
+  "postgresql://u:p@ep-pr-fix-1470-ephemeral.us-east-1.aws.neon.tech/neondb?sslmode=require";
+
+describe("database-env-guard build-isolation mode (#1470 round 2)", () => {
+  it("isProductionDatabaseHost is true in strict mode for a preview/<branch>-style endpoint that is not ep-little-sound-avxpucoh", () => {
+    expect(PREVIEW_BRANCH.includes("ep-little-sound-avxpucoh")).toBe(false);
+    expect(isProductionDatabaseHost(PREVIEW_BRANCH)).toBe(true);
+    expect(
+      isProductionDatabaseHost(PREVIEW_BRANCH, { requireProvenSafe: true }),
+    ).toBe(true);
+  });
+
+  it("isProductionDatabaseHost is false in build-isolation mode for that same preview-branch endpoint", () => {
+    expect(
+      isProductionDatabaseHost(PREVIEW_BRANCH, { requireProvenSafe: false }),
+    ).toBe(false);
+  });
+
+  it("build isolation still refuses production fingerprints, host= disagreement, and demo production", () => {
+    expect(
+      isProductionDatabaseHost(PROD, { requireProvenSafe: false }),
+    ).toBe(true);
+    expect(
+      isProductionDatabaseHost(ISSUE_BYPASS, { requireProvenSafe: false }),
+    ).toBe(true);
+    expect(
+      isProductionDatabaseHost(DEMO_PROD, { requireProvenSafe: false }),
+    ).toBe(true);
+    expect(
+      isProductionDatabaseHost(DISAGREE_UNKNOWN, { requireProvenSafe: false }),
+    ).toBe(true);
+  });
+
+  it("allows a legitimate Neon preview-branch endpoint on the build-isolation path", () => {
+    expect(
+      validateNonProductionDatabaseIsolation(PREVIEW_BRANCH, {
+        vercelEnv: "preview",
+      }),
+    ).toBeNull();
+    expect(() =>
+      assertBuildDatabaseIsolation(PREVIEW_BRANCH, "preview", {}),
+    ).not.toThrow();
+  });
+});

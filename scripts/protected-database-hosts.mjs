@@ -378,7 +378,14 @@ export const SAFE_DATABASE_HOST_FINGERPRINTS = Object.freeze(
 /**
  * True when `host` is loopback or a documented preview/nonprod Neon
  * fingerprint. Bare endpoint ids (Neon `options=endpoint=`) must equal a
- * fingerprint; hostnames must be `*.neon.tech` and contain one.
+ * fingerprint. Hostnames must be `*.neon.tech` whose **leftmost DNS
+ * label** is the fingerprint or `{fingerprint}-pooler`.
+ *
+ * Substring matching is intentionally not used here: an allowlist that
+ * merely `includes(fingerprint)` would treat
+ * `ep-<id>-anything.us-east-1.aws.neon.tech` as proven-safe (#1470 4b).
+ * (`matchesProtectedDatabaseHost` keeps `includes` — there substring
+ * matching is the fail-closed direction.)
  *
  * @param {string | null | undefined} host
  * @param {readonly string[]} [safeFingerprints]
@@ -395,7 +402,9 @@ export function isProvenSafeDatabaseHost(
     if (!marker) continue;
     const fingerprint = String(marker).toLowerCase();
     if (needle === fingerprint) return true;
-    if (needle.endsWith(".neon.tech") && needle.includes(fingerprint)) {
+    if (!needle.endsWith(".neon.tech")) continue;
+    const firstLabel = needle.split(".")[0] ?? "";
+    if (firstLabel === fingerprint || firstLabel === `${fingerprint}-pooler`) {
       return true;
     }
   }

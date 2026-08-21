@@ -15,6 +15,7 @@ import {
   assertDatabaseUrlTls,
   assertNonProductionDatabaseIsolation,
   databaseAuthFailureHint,
+  extractDatabaseConnectionTargets,
   extractDatabaseHostname,
   getCanonicalDatabaseUrl,
   hasDatabaseTlsEnforcement,
@@ -202,6 +203,81 @@ describe("PRODUCTION_DATABASE_HOST_MARKER / isProductionDatabaseHost", () => {
       `${PRODUCTION_DATABASE_HOST_MARKER}-pooler.us-east-1.aws.neon.tech`,
     );
     expect(extractDatabaseHostname("not-a-url")).toBeNull();
+  });
+});
+
+const ISSUE_BYPASS =
+  "postgresql://u:p@safe.example/db?host=ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech";
+const HOSTADDR_BYPASS = "postgresql://u:p@safe.example/db?hostaddr=203.0.113.10";
+const OPTIONS_ENDPOINT_BYPASS =
+  "postgresql://u:p@safe.example/db?options=endpoint%3Dep-noisy-wildflower-amb4t05z";
+const DISAGREE_UNKNOWN = "postgresql://u:p@safe.example/db?host=other.example";
+const PREVIEW_BRANCH =
+  "postgresql://u:p@ep-pr-fix-1470-ephemeral.us-east-1.aws.neon.tech/neondb?sslmode=require";
+const DEMO_PROD =
+  "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-1.aws.neon.tech/db?sslmode=require";
+
+describe("database-url driver host resolution (#1470)", () => {
+  it("extractDatabaseHostname follows pg-connection-string host= precedence", () => {
+    expect(extractDatabaseHostname(ISSUE_BYPASS)).toBe(
+      "ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech",
+    );
+  });
+
+  it("collects hostaddr and options=endpoint= as connection targets", () => {
+    const hostaddr = extractDatabaseConnectionTargets(HOSTADDR_BYPASS);
+    expect(hostaddr?.authorityHost).toBe("safe.example");
+    expect(hostaddr?.hostaddr).toBe("203.0.113.10");
+
+    const options = extractDatabaseConnectionTargets(OPTIONS_ENDPOINT_BYPASS);
+    expect(options?.neonEndpoints).toEqual(["ep-noisy-wildflower-amb4t05z"]);
+  });
+
+  it("refuses the issue ?host= production bypass", () => {
+    expect(isProductionDatabaseHost(ISSUE_BYPASS)).toBe(true);
+  });
+
+  it("refuses hostaddr= pointing at a non-loopback IP", () => {
+    expect(isProductionDatabaseHost(HOSTADDR_BYPASS)).toBe(true);
+  });
+
+  it("refuses options=endpoint= production selector", () => {
+    expect(isProductionDatabaseHost(OPTIONS_ENDPOINT_BYPASS)).toBe(true);
+  });
+
+  it("refuses when URL-authority host and driver host disagree", () => {
+    expect(isProductionDatabaseHost(DISAGREE_UNKNOWN)).toBe(true);
+  });
+
+  it("refuses demo production even though pinBranch is null", () => {
+    expect(isProductionDatabaseHost(DEMO_PROD)).toBe(true);
+  });
+
+  it("isProductionDatabaseHost is true in strict mode for a preview/<branch>-style endpoint that is not ep-little-sound-avxpucoh", () => {
+    expect(PREVIEW_BRANCH.includes("ep-little-sound-avxpucoh")).toBe(false);
+    expect(isProductionDatabaseHost(PREVIEW_BRANCH)).toBe(true);
+  });
+
+  it("isProductionDatabaseHost is false in build-isolation mode for that same preview-branch endpoint", () => {
+    expect(
+      isProductionDatabaseHost(PREVIEW_BRANCH, { requireProvenSafe: false }),
+    ).toBe(false);
+  });
+
+  it("preview isolation allows a legitimate Neon preview-branch endpoint", () => {
+    expect(
+      validateNonProductionDatabaseIsolation(PREVIEW_BRANCH, {
+        vercelEnv: "preview",
+      }),
+    ).toBeNull();
+  });
+
+  it("preview isolation still refuses the ?host= bypass", () => {
+    expect(
+      validateNonProductionDatabaseIsolation(ISSUE_BYPASS, {
+        vercelEnv: "preview",
+      }),
+    ).toMatch(/Production Neon host/);
   });
 });
 

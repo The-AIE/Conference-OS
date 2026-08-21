@@ -118,3 +118,36 @@ describe("database-env-guard fail-closed (#1470)", () => {
     assert.match(err ?? "", /Production Neon host/);
   });
 });
+
+const PREVIEW_BRANCH =
+  "postgresql://u:p@ep-pr-fix-1470-ephemeral.us-east-1.aws.neon.tech/neondb?sslmode=require";
+
+describe("database-env-guard build-isolation mode (#1470 round 2)", () => {
+  it("isProductionDatabaseHost is true in strict mode for a preview/<branch>-style endpoint that is not ep-little-sound-avxpucoh", () => {
+    assert.equal(PREVIEW_BRANCH.includes("ep-little-sound-avxpucoh"), false);
+    assert.equal(isProductionDatabaseHost(PREVIEW_BRANCH), true);
+    assert.equal(
+      isProductionDatabaseHost(PREVIEW_BRANCH, { requireProvenSafe: true }),
+      true,
+    );
+  });
+
+  it("isProductionDatabaseHost is false in build-isolation mode for that same preview-branch endpoint", () => {
+    assert.equal(
+      isProductionDatabaseHost(PREVIEW_BRANCH, { requireProvenSafe: false }),
+      false,
+    );
+  });
+
+  it("allows a legitimate Neon preview-branch endpoint on the build-isolation path", () => {
+    assert.equal(
+      validateNonProductionDatabaseIsolation(PREVIEW_BRANCH, {
+        vercelEnv: "preview",
+      }),
+      null,
+    );
+    assert.doesNotThrow(() =>
+      assertBuildDatabaseIsolation(PREVIEW_BRANCH, "preview", {}),
+    );
+  });
+});

@@ -51,6 +51,12 @@ import {
   matchesProtectedDatabaseHost,
   resolveProtectedDatabaseHosts,
 } from "./protected-database-hosts.mjs";
+import { extractDatabaseHostname } from "./database-env-guard.mjs";
+
+// Re-export the hardened #1470 resolver so this module no longer
+// ships a same-named helper that only read URL-authority hostname
+// (ignoring `?host=` / `hostaddr=` / `options=endpoint=`).
+export { extractDatabaseHostname };
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_MAP_PATH = path.join(REPO_ROOT, "config", "install-database-map.json");
@@ -248,19 +254,6 @@ export function selectNeonTarget(install, opts) {
     strategy: target === "production" ? "neon-production-branch" : "neon-preview-default",
     target,
   };
-}
-
-/**
- * @param {string} databaseUrl
- * @returns {string | null}
- */
-export function extractDatabaseHostname(databaseUrl) {
-  if (!databaseUrl || !String(databaseUrl).trim()) return null;
-  try {
-    return new URL(databaseUrl).hostname;
-  } catch {
-    return null;
-  }
 }
 
 /**
