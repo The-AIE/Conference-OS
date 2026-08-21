@@ -218,6 +218,54 @@ function queryRawParams(call: unknown[]): unknown[] {
   return call.slice(1);
 }
 
+function templateStrings(head: unknown): string[] | null {
+  if (Array.isArray(head) && head.every((part) => typeof part === 'string')) {
+    return head as string[];
+  }
+  if (head && typeof head === 'object' && head !== null && 'strings' in head) {
+    const strings = (head as { strings: unknown }).strings;
+    if (Array.isArray(strings) && strings.every((part) => typeof part === 'string')) {
+      return strings as string[];
+    }
+  }
+  return null;
+}
+
+/** Reconstruct `$1`/`$2` (or keep `?`) so a WHERE id predicate can be bound to a parameter. */
+function sqlWithPlaceholders(call: unknown[]): string {
+  const head = call[0];
+  if (typeof head === 'string') return head;
+  const strings = templateStrings(head);
+  if (!strings) return String(head);
+  return strings.reduce(
+    (sql, part, i) => (i === 0 ? part : `${sql}$${i}${part}`),
+    ''
+  );
+}
+
+/**
+ * The Event row lock is scoped only when WHERE compares id/`"id"` to a bound
+ * placeholder whose value is THIS event's id. Carrying the id elsewhere in
+ * the parameter list (or locking the whole table) does not count.
+ */
+function eventLockIdBinding(call: unknown[]): { boundValue: unknown } | null {
+  const sql = sqlWithPlaceholders(call);
+  const params = queryRawParams(call);
+  const match = /\bWHERE\b[\s\S]*?(?:"id"|\bid\b)\s*=\s*(?:\$(\d+)|\?)/i.exec(
+    sql
+  );
+  if (!match) return null;
+  let paramIndex: number;
+  if (match[1]) {
+    paramIndex = Number(match[1]) - 1;
+  } else {
+    const absIndex = (match.index ?? 0) + match[0].lastIndexOf('?');
+    paramIndex = sql.slice(0, absIndex).split('?').length - 1;
+  }
+  if (paramIndex < 0 || paramIndex >= params.length) return null;
+  return { boundValue: params[paramIndex] };
+}
+
 function scopedEventLock(
   store: typeof mocks.prisma,
   row: { id: string; slug: string; startDate: Date }
@@ -229,6 +277,10 @@ function scopedEventLock(
     }
     const params = queryRawParams(args);
     if (!params.includes(row.id)) {
+      return [];
+    }
+    const idBinding = eventLockIdBinding(args);
+    if (!idBinding || idBinding.boundValue !== row.id) {
       return [];
     }
     return [{ id: row.id, slug: row.slug, startDate: row.startDate }];
@@ -760,6 +812,10 @@ describe('applyPlaybookReanchorAction', () => {
     expect(rawSql(lockCall)).toMatch(/FROM\s+"Event"/i);
     expect(rawSql(lockCall)).toMatch(/FOR UPDATE/i);
     expect(queryRawParams(lockCall)).toContain(EVENT.id);
+    expect(sqlWithPlaceholders(lockCall)).toMatch(
+      /\bWHERE\b[\s\S]*(?:"id"|\bid\b)\s*=\s*(?:\$\d+|\?)/i
+    );
+    expect(eventLockIdBinding(lockCall)?.boundValue).toBe(EVENT.id);
     expect(mocks.tx.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.tx.eventFindUnique.mock.invocationCallOrder[0]
     );
