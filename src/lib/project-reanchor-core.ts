@@ -143,6 +143,14 @@ export function stampTimeOntoUtcDay(
 }
 
 /**
+ * Client-facing stale-plan message. Lives here (not in playbook-actions.ts)
+ * because a `'use server'` module may only export async functions — a
+ * `export const` there fails the Turbopack build outright.
+ */
+export const STALE_REANCHOR_PLAN_ERROR =
+  'This re-anchor plan is stale. The event date or task dates changed since preview. Review again.';
+
+/**
  * Stable SHA-256 of the event/applied anchors plus the exact timestamps
  * apply will write. Preview and apply must agree; a changed event start
  * (or a changed write set) produces a different hash.

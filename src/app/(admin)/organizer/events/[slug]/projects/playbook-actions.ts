@@ -23,6 +23,7 @@ import {
 } from '@/lib/project-template-core';
 import type { Prisma } from '@prisma/client';
 import {
+  STALE_REANCHOR_PLAN_ERROR,
   buildReanchorProposal,
   hashReanchorProposal,
   type ReanchorProposal,
@@ -316,9 +317,6 @@ export async function previewPlaybookAction(
 }
 
 // ─── Re-anchoring (#973 AC: explicit user choice, no silent moves) ─────────
-
-export const STALE_REANCHOR_PLAN_ERROR =
-  'This re-anchor plan is stale. The event date or task dates changed since preview. Review again.';
 
 export type ReanchorPreviewData = {
   eventStartDate: string;

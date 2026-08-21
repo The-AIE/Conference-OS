@@ -61,8 +61,8 @@ vi.mock('next/cache', () => ({
 import {
   applyPlaybookReanchorAction,
   previewPlaybookReanchorAction,
-  STALE_REANCHOR_PLAN_ERROR,
 } from '../../src/app/(admin)/organizer/events/[slug]/projects/playbook-actions';
+import { STALE_REANCHOR_PLAN_ERROR } from '../../src/lib/project-reanchor-core';
 
 const EVENT = {
   id: 'evt1',
