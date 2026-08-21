@@ -8,9 +8,11 @@
  * Row-level seed provenance (#1364).
  *
  * `seedBatch` is a nullable String on Event, Session, SessionSpeaker,
- * TicketType, Sponsor, and FaqItem. Null means the row is real. A non-null
- * value names the seed/fixture batch that created it, and is set only by
- * seed scripts — never by a live organizer/attendee write path.
+ * TicketType, Sponsor, and FaqItem. Null means unmarked — provenance
+ * unknown — NOT "real". A non-null value names the seed/fixture batch that
+ * created the row, and is set only by seed scripts — never by a live
+ * organizer/attendee write path. Only non-null rows are purge-eligible;
+ * null rows are reported as unmarked and are never deleted by purge.
  *
  * Batch-id format:
  *   <script-id>:<YYYYMMDDTHHMMSSZ>:<8-hex>
@@ -32,6 +34,16 @@ export const SEED_BATCH_MODELS = [
   "Sponsor",
   "FaqItem",
 ] as const;
+
+/** Printed whenever a null/empty seedBatch is described to an operator. */
+export const UNMARKED_PROVENANCE = "unmarked — provenance unknown";
+
+export function describeSeedBatch(
+  value: string | null | undefined
+): string {
+  if (typeof value === "string" && value.trim() !== "") return value;
+  return UNMARKED_PROVENANCE;
+}
 
 const SCRIPT_ID_RE = /^[a-z0-9][a-z0-9-]*$/;
 const ENTROPY_RE = /^[0-9a-f]{8}$/;
@@ -79,9 +91,10 @@ export function argvFlagValue(
 /**
  * Prisma where-clause that selects rows of exactly one seed batch.
  *
- * A string equality never matches SQL NULL, so this cannot select a real
- * (unmarked) row. The extra `NOT: { seedBatch: null }` is belt-and-braces
- * against a future client that treated omitted/null equality as "is null".
+ * A string equality never matches SQL NULL, so this cannot select an
+ * unmarked (null) row. The extra `NOT: { seedBatch: null }` is
+ * belt-and-braces against a future client that treated omitted/null
+ * equality as "is null". Null is not "real" and is never purge-eligible.
  */
 export function seedBatchEqualsWhere(batchId: string): {
   seedBatch: string;
@@ -102,6 +115,6 @@ export function seedBatchEqualsWhere(batchId: string): {
 export function seedBatchListWhere(batchId: string | undefined):
   | { seedBatch: string; NOT: { seedBatch: null } }
   | { seedBatch: { not: null } } {
-  if (batchId) return seedBatchEqualsWhere(batchId);
+  if (batchId !== undefined) return seedBatchEqualsWhere(batchId);
   return { seedBatch: { not: null } };
 }

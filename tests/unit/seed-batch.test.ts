@@ -16,10 +16,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  describeSeedBatch,
   isSeedBatchId,
   makeSeedBatch,
   SEED_BATCH_ID_RE,
   SEED_BATCH_MODELS,
+  seedBatchListWhere,
+  UNMARKED_PROVENANCE,
 } from "../../scripts/seed-batch";
 
 const ROOT = path.resolve(__dirname, "../..");
@@ -72,6 +75,19 @@ describe("makeSeedBatch format", () => {
     expect(isSeedBatchId(undefined)).toBe(false);
     expect(isSeedBatchId("")).toBe(false);
     expect(isSeedBatchId("real-content")).toBe(false);
+  });
+
+  it(`describeSeedBatch names null as ${UNMARKED_PROVENANCE}, not real`, () => {
+    expect(describeSeedBatch(null)).toBe(UNMARKED_PROVENANCE);
+    expect(describeSeedBatch(undefined)).toBe(UNMARKED_PROVENANCE);
+    expect(describeSeedBatch("")).toBe(UNMARKED_PROVENANCE);
+    expect(describeSeedBatch("seed-demo:20260819T170532Z:a3f9c1d2")).toBe(
+      "seed-demo:20260819T170532Z:a3f9c1d2"
+    );
+  });
+
+  it("seedBatchListWhere throws on an empty string instead of selecting all marked rows", () => {
+    expect(() => seedBatchListWhere("")).toThrow(/required/);
   });
 
   it("names the six models the column lives on", () => {

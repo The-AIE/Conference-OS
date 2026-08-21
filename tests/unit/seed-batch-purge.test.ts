@@ -21,6 +21,7 @@ import {
   seedBatchListWhere,
 } from "../../scripts/seed-batch";
 import {
+  formatPurgeReport,
   isForbiddenProductionHost,
   parsePurgeSeededArgs,
   purgeSeededWhere,
@@ -28,7 +29,12 @@ import {
   validatePurgeSeededArgs,
   type PurgeSeededDb,
 } from "../../scripts/purge-seeded";
-import { collectSeededRows, parseListSeededArgs } from "../../scripts/list-seeded";
+import {
+  collectSeededRows,
+  collectUnmarkedCounts,
+  parseListSeededArgs,
+} from "../../scripts/list-seeded";
+import { UNMARKED_PROVENANCE } from "../../scripts/seed-batch";
 
 const MARKER_NOISY = "ep-noisy-wildflower-amb4t05z";
 const MARKER_ATA = "ep-misty-poetry-awxezivj";
@@ -95,12 +101,32 @@ function mockPurgeDb(options?: {
       event: { slug: string };
     }>;
   };
+  inventory?: {
+    registrations?: Array<{ id: string; eventId?: string; ticketTypeId?: string }>;
+    eventPolicies?: Array<{ id: string; eventId?: string; title?: string }>;
+    ticketOrders?: Array<{ id: string; eventId?: string; ticketTypeId?: string }>;
+    sessionSignups?: Array<{ id: string; sessionId?: string; eventId?: string }>;
+    sessionAttendanceEvidence?: Array<{
+      id: string;
+      sessionId?: string;
+      eventId?: string;
+    }>;
+    eventSponsors?: Array<{
+      id: string;
+      eventId: string;
+      sponsorId: string;
+      event: { slug: string };
+    }>;
+    offsiteEvents?: Array<{ id: string; sponsorId: string | null; title?: string }>;
+  };
 }) {
   const event = options?.event === undefined
     ? { id: "evt_1", slug: "all-things-ai-2027" }
     : options.event;
   const rows = options?.rows ?? {};
+  const inventory = options?.inventory ?? {};
   const db = {
+    $transaction: vi.fn(),
     event: {
       findUnique: vi.fn().mockResolvedValue(event),
       findMany: vi.fn().mockResolvedValue(rows.events ?? []),
@@ -108,25 +134,63 @@ function mockPurgeDb(options?: {
     },
     session: {
       findMany: vi.fn().mockResolvedValue(rows.sessions ?? []),
-      deleteMany: vi.fn().mockResolvedValue({ count: rows.sessions?.length ?? 0 }),
+      deleteMany: vi.fn().mockResolvedValue({
+        count: (rows.sessions ?? []).filter((s) => s.seedBatch != null).length,
+      }),
     },
     sessionSpeaker: {
       findMany: vi.fn().mockResolvedValue(rows.speakers ?? []),
-      deleteMany: vi.fn().mockResolvedValue({ count: rows.speakers?.length ?? 0 }),
+      deleteMany: vi.fn().mockResolvedValue({
+        count: (rows.speakers ?? []).filter((s) => s.seedBatch != null).length,
+      }),
     },
     ticketType: {
       findMany: vi.fn().mockResolvedValue(rows.tickets ?? []),
-      deleteMany: vi.fn().mockResolvedValue({ count: rows.tickets?.length ?? 0 }),
+      deleteMany: vi.fn().mockResolvedValue({
+        count: (rows.tickets ?? []).filter((t) => t.seedBatch != null).length,
+      }),
     },
     sponsor: {
       findMany: vi.fn().mockResolvedValue(rows.sponsors ?? []),
-      deleteMany: vi.fn().mockResolvedValue({ count: rows.sponsors?.length ?? 0 }),
+      deleteMany: vi.fn().mockResolvedValue({
+        count: (rows.sponsors ?? []).filter((s) => s.seedBatch != null).length,
+      }),
     },
     faqItem: {
       findMany: vi.fn().mockResolvedValue(rows.faqs ?? []),
-      deleteMany: vi.fn().mockResolvedValue({ count: rows.faqs?.length ?? 0 }),
+      deleteMany: vi.fn().mockResolvedValue({
+        count: (rows.faqs ?? []).filter((f) => f.seedBatch != null).length,
+      }),
+    },
+    eventSponsor: {
+      findMany: vi.fn().mockResolvedValue(inventory.eventSponsors ?? []),
+      deleteMany: vi.fn().mockResolvedValue({
+        count: (inventory.eventSponsors ?? []).filter((j) => j.eventId === event?.id)
+          .length,
+      }),
+    },
+    registration: {
+      findMany: vi.fn().mockResolvedValue(inventory.registrations ?? []),
+    },
+    eventPolicy: {
+      findMany: vi.fn().mockResolvedValue(inventory.eventPolicies ?? []),
+    },
+    ticketOrder: {
+      findMany: vi.fn().mockResolvedValue(inventory.ticketOrders ?? []),
+    },
+    sessionSignup: {
+      findMany: vi.fn().mockResolvedValue(inventory.sessionSignups ?? []),
+    },
+    sessionAttendanceEvidence: {
+      findMany: vi.fn().mockResolvedValue(inventory.sessionAttendanceEvidence ?? []),
+    },
+    offsiteEvent: {
+      findMany: vi.fn().mockResolvedValue(inventory.offsiteEvents ?? []),
     },
   };
+  db.$transaction.mockImplementation(async (fn: (tx: typeof db) => Promise<unknown>) =>
+    fn(db)
+  );
   return db as unknown as PurgeSeededDb & typeof db;
 }
 
@@ -169,6 +233,10 @@ describe("seedBatchEqualsWhere — never matches null", () => {
     const where = seedBatchListWhere(undefined);
     expect(where).toEqual({ seedBatch: { not: null } });
     expect(JSON.stringify(where)).not.toMatch(/"equals":null/);
+  });
+
+  it("empty-string batch id throws rather than listing every marked row", () => {
+    expect(() => seedBatchListWhere("")).toThrow(/required/);
   });
 
   it("purgeSeededWhere is the same never-null equality", () => {
@@ -310,9 +378,11 @@ describe("runPurgeSeeded — deletion selection (mock Prisma)", () => {
     });
     expect(result.applied).toBe(true);
     expect(result.exitCode).toBe(0);
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
     expect(db.session.deleteMany).toHaveBeenCalled();
     expect(db.ticketType.deleteMany).toHaveBeenCalled();
     expect(db.faqItem.deleteMany).toHaveBeenCalled();
+    expect(db.event.deleteMany).not.toHaveBeenCalled();
 
     for (const fn of [db.session.deleteMany, db.ticketType.deleteMany, db.faqItem.deleteMany]) {
       const arg = fn.mock.calls[0][0] as { where: Record<string, unknown> };
@@ -382,5 +452,302 @@ describe("list-seeded arg parsing", () => {
       eventSlug: "x",
       batchId: BATCH,
     });
+  });
+});
+
+describe("collectUnmarkedCounts — NULL is unmarked, not real", () => {
+  it(`counts null seedBatch rows as ${UNMARKED_PROVENANCE}`, async () => {
+    const db = mockPurgeDb({
+      rows: {
+        sessions: [
+          {
+            id: "ses_real",
+            title: "A real talk",
+            seedBatch: null,
+            event: { slug: "all-things-ai-2027" },
+          },
+          {
+            id: "ses_seed",
+            title: "A seeded talk",
+            seedBatch: BATCH,
+            event: { slug: "all-things-ai-2027" },
+          },
+        ],
+        tickets: [
+          {
+            id: "tt_unmarked",
+            name: "General Admission",
+            seedBatch: null,
+            event: { slug: "all-things-ai-2027" },
+          },
+        ],
+      },
+    });
+    const counts = await collectUnmarkedCounts(db, {
+      eventId: "evt_1",
+      eventSlug: "all-things-ai-2027",
+    });
+    expect(counts.find((c) => c.model === "Session")?.count).toBe(1);
+    expect(counts.find((c) => c.model === "TicketType")?.count).toBe(1);
+    expect(counts.find((c) => c.model === "FaqItem")?.count).toBe(0);
+  });
+});
+
+describe("runPurgeSeeded — Event cascade safety", () => {
+  it("dry run surfaces a blocked event with unmarked descendants and deletes nothing", async () => {
+    const db = mockPurgeDb({
+      rows: {
+        events: [
+          {
+            id: "evt_1",
+            slug: "all-things-ai-2027",
+            name: "ATA 2027",
+            seedBatch: BATCH,
+          },
+        ],
+        sessions: [
+          {
+            id: "ses_unmarked",
+            title: "Organizer-added talk",
+            seedBatch: null,
+            event: { slug: "all-things-ai-2027" },
+          },
+        ],
+      },
+    });
+    const result = await runPurgeSeeded({
+      apply: false,
+      eventSlug: "all-things-ai-2027",
+      batchId: BATCH,
+      databaseUrl: NONPROD_URL,
+      db,
+    });
+    expect(result.applied).toBe(false);
+    expect(result.exitCode).toBe(0);
+    expect(result.blockedEvents).toHaveLength(1);
+    expect(result.blockedEvents[0].unmarkedDescendants.some((d) => d.model === "Session")).toBe(
+      true
+    );
+    expect(result.message).toMatch(/APPLY would be refused/i);
+    const report = formatPurgeReport(result).join("\n");
+    expect(report).toMatch(/Blocked events/);
+    expect(report).toMatch(UNMARKED_PROVENANCE);
+    expect(report).toMatch(/Rows to delete by table/);
+    expect(db.event.deleteMany).not.toHaveBeenCalled();
+    expect(db.session.deleteMany).not.toHaveBeenCalled();
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("APPLY refuses when a seeded event has unmarked descendants", async () => {
+    const db = mockPurgeDb({
+      rows: {
+        events: [
+          {
+            id: "evt_1",
+            slug: "all-things-ai-2027",
+            name: "ATA 2027",
+            seedBatch: BATCH,
+          },
+        ],
+        faqs: [
+          {
+            id: "faq_1",
+            question: "Is parking available?",
+            seedBatch: BATCH,
+            event: { slug: "all-things-ai-2027" },
+          },
+        ],
+      },
+      inventory: {
+        registrations: [{ id: "reg_1", eventId: "evt_1" }],
+      },
+    });
+    const result = await runPurgeSeeded({
+      apply: true,
+      eventSlug: "all-things-ai-2027",
+      batchId: BATCH,
+      databaseUrl: NONPROD_URL,
+      db,
+    });
+    expect(result.applied).toBe(false);
+    expect(result.exitCode).toBe(1);
+    expect(result.message).toMatch(/APPLY refused/);
+    expect(result.blockedEvents[0].unmarkedDescendants.some((d) => d.model === "Registration")).toBe(
+      true
+    );
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.event.deleteMany).not.toHaveBeenCalled();
+    expect(db.faqItem.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("never Event.deleteMany even when the event is marked and descendants are clean", async () => {
+    const db = mockPurgeDb({
+      rows: {
+        events: [
+          {
+            id: "evt_1",
+            slug: "demo-event",
+            name: "Demo",
+            seedBatch: BATCH,
+          },
+        ],
+        faqs: [
+          {
+            id: "faq_1",
+            question: "Is parking available?",
+            seedBatch: BATCH,
+            event: { slug: "demo-event" },
+          },
+        ],
+      },
+    });
+    const result = await runPurgeSeeded({
+      apply: true,
+      eventSlug: "all-things-ai-2027",
+      batchId: BATCH,
+      databaseUrl: NONPROD_URL,
+      db,
+    });
+    expect(result.applied).toBe(true);
+    expect(result.exitCode).toBe(0);
+    expect(result.deleted.Event).toBe(0);
+    expect(result.deleted.FaqItem).toBe(1);
+    expect(db.event.deleteMany).not.toHaveBeenCalled();
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("runPurgeSeeded — session unmarked descendants", () => {
+  it("refuses APPLY when a seeded session has an unmarked speaker", async () => {
+    const db = mockPurgeDb({
+      rows: {
+        sessions: [
+          {
+            id: "ses_1",
+            title: "The Future of AI Agents",
+            seedBatch: BATCH,
+            event: { slug: "all-things-ai-2027" },
+          },
+        ],
+        speakers: [
+          {
+            id: "spk_unmarked",
+            name: "Later-added speaker",
+            seedBatch: null,
+            session: { event: { slug: "all-things-ai-2027" } },
+          },
+        ],
+      },
+    });
+    const result = await runPurgeSeeded({
+      apply: true,
+      eventSlug: "all-things-ai-2027",
+      batchId: BATCH,
+      databaseUrl: NONPROD_URL,
+      db,
+    });
+    expect(result.applied).toBe(false);
+    expect(result.exitCode).toBe(1);
+    expect(result.blockedSessions).toHaveLength(1);
+    expect(db.session.deleteMany).not.toHaveBeenCalled();
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("runPurgeSeeded — Sponsor RESTRICT and transaction", () => {
+  it("deletes this event's EventSponsor join and skips a globally-referenced Sponsor", async () => {
+    const db = mockPurgeDb({
+      rows: {
+        sponsors: [
+          {
+            id: "sp_1",
+            companyName: "Acme",
+            seedBatch: BATCH,
+            events: [
+              { event: { slug: "all-things-ai-2027" } },
+              { event: { slug: "other-event" } },
+            ],
+          },
+        ],
+        faqs: [
+          {
+            id: "faq_1",
+            question: "Is parking available?",
+            seedBatch: BATCH,
+            event: { slug: "all-things-ai-2027" },
+          },
+        ],
+      },
+      inventory: {
+        eventSponsors: [
+          {
+            id: "es_this",
+            eventId: "evt_1",
+            sponsorId: "sp_1",
+            event: { slug: "all-things-ai-2027" },
+          },
+          {
+            id: "es_other",
+            eventId: "evt_other",
+            sponsorId: "sp_1",
+            event: { slug: "other-event" },
+          },
+        ],
+      },
+    });
+    const result = await runPurgeSeeded({
+      apply: true,
+      eventSlug: "all-things-ai-2027",
+      batchId: BATCH,
+      databaseUrl: NONPROD_URL,
+      db,
+    });
+    expect(result.applied).toBe(true);
+    expect(result.restrictConstrained.some((r) => r.model === "Sponsor")).toBe(true);
+    expect(db.sponsor.deleteMany).not.toHaveBeenCalled();
+    expect(db.eventSponsor.deleteMany).toHaveBeenCalled();
+    const joinArg = db.eventSponsor.deleteMany.mock.calls[0][0] as {
+      where: { id: { in: string[] } };
+    };
+    expect(joinArg.where.id.in).toEqual(["es_this"]);
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+    expect(db.event.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("skips a TicketType referenced by a Registration (RESTRICT)", async () => {
+    const db = mockPurgeDb({
+      rows: {
+        tickets: [
+          {
+            id: "tt_1",
+            name: "Early Bird",
+            seedBatch: BATCH,
+            event: { slug: "all-things-ai-2027" },
+          },
+        ],
+        faqs: [
+          {
+            id: "faq_1",
+            question: "Is parking available?",
+            seedBatch: BATCH,
+            event: { slug: "all-things-ai-2027" },
+          },
+        ],
+      },
+      inventory: {
+        registrations: [{ id: "reg_1", ticketTypeId: "tt_1" }],
+      },
+    });
+    const result = await runPurgeSeeded({
+      apply: true,
+      eventSlug: "all-things-ai-2027",
+      batchId: BATCH,
+      databaseUrl: NONPROD_URL,
+      db,
+    });
+    expect(result.applied).toBe(true);
+    expect(result.restrictConstrained.some((r) => r.model === "TicketType")).toBe(true);
+    expect(db.ticketType.deleteMany).not.toHaveBeenCalled();
+    expect(db.faqItem.deleteMany).toHaveBeenCalled();
   });
 });

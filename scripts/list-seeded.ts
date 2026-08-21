@@ -11,6 +11,10 @@
  * event-wide and already has purge-demo-data.ts; this lists the seeded
  * *rows* that can live inside a real event.
  *
+ * Null `seedBatch` is unmarked — provenance unknown — not "real". Those
+ * rows are never listed as seeded. When `--event` is set, their counts
+ * are reported separately as unmarked so they are not silently kept.
+ *
  * Read-only. A dry-run is the only mode — there is nothing to apply.
  * Production hosts are allowed: inspecting "what here is fake?" is
  * exactly when this tool is most useful.
@@ -22,7 +26,11 @@
  */
 
 import { createPrismaClient } from "@/lib/prisma-factory";
-import { argvFlagValue, seedBatchListWhere } from "./seed-batch";
+import {
+  argvFlagValue,
+  seedBatchListWhere,
+  UNMARKED_PROVENANCE,
+} from "./seed-batch";
 
 let _prisma: ReturnType<typeof createPrismaClient> | undefined;
 const db = () => (_prisma ??= createPrismaClient());
@@ -268,6 +276,108 @@ export async function collectSeededRows(
   return rows;
 }
 
+export type UnmarkedCount = {
+  model: SeededRow["model"];
+  count: number;
+};
+
+/**
+ * Count NULL seedBatch rows in one event. Null is unmarked — provenance
+ * unknown — not "real", and these rows are never purge-eligible.
+ *
+ * Only meaningful with an event scope: globally, every pre-column and
+ * live-written row is unmarked, which is too large to list.
+ */
+export async function collectUnmarkedCounts(
+  client: ListSeededDb,
+  options: { eventId: string; eventSlug: string }
+): Promise<UnmarkedCount[]> {
+  const { eventId, eventSlug } = options;
+  const unmarkedWhere = { seedBatch: null as null };
+
+  const [events, sessions, speakers, tickets, sponsors, faqs] = await Promise.all([
+    client.event.findMany({
+      where: { ...unmarkedWhere, slug: eventSlug },
+      select: { id: true, slug: true, name: true, seedBatch: true },
+    }),
+    client.session.findMany({
+      where: { ...unmarkedWhere, eventId },
+      select: {
+        id: true,
+        title: true,
+        seedBatch: true,
+        event: { select: { slug: true } },
+      },
+    }),
+    client.sessionSpeaker.findMany({
+      where: { ...unmarkedWhere, session: { eventId } },
+      select: {
+        id: true,
+        name: true,
+        seedBatch: true,
+        session: { select: { event: { select: { slug: true } } } },
+      },
+    }),
+    client.ticketType.findMany({
+      where: { ...unmarkedWhere, eventId },
+      select: {
+        id: true,
+        name: true,
+        seedBatch: true,
+        event: { select: { slug: true } },
+      },
+    }),
+    client.sponsor.findMany({
+      where: {
+        ...unmarkedWhere,
+        events: { some: { event: { slug: eventSlug } } },
+      },
+      select: {
+        id: true,
+        companyName: true,
+        seedBatch: true,
+        events: { select: { event: { select: { slug: true } } } },
+      },
+    }),
+    client.faqItem.findMany({
+      where: { ...unmarkedWhere, eventId },
+      select: {
+        id: true,
+        question: true,
+        seedBatch: true,
+        event: { select: { slug: true } },
+      },
+    }),
+  ]);
+
+  const countIfNull = (rows: Array<{ seedBatch: string | null }>) =>
+    rows.filter((r) => r.seedBatch == null).length;
+
+  return [
+    { model: "Event", count: countIfNull(events) },
+    { model: "Session", count: countIfNull(sessions) },
+    { model: "SessionSpeaker", count: countIfNull(speakers) },
+    { model: "TicketType", count: countIfNull(tickets) },
+    { model: "Sponsor", count: countIfNull(sponsors) },
+    { model: "FaqItem", count: countIfNull(faqs) },
+  ];
+}
+
+export function formatUnmarkedCounts(counts: UnmarkedCount[]): string[] {
+  const lines: string[] = [];
+  const total = counts.reduce((sum, c) => sum + c.count, 0);
+  lines.push(
+    `  Unmarked — ${UNMARKED_PROVENANCE} (NULL seedBatch, ${total} row${total === 1 ? "" : "s"}):`
+  );
+  for (const row of counts) {
+    lines.push(`    - ${row.model}: ${row.count}`);
+  }
+  lines.push(
+    "  Unmarked rows are not treated as real and are not purge-eligible."
+  );
+  return lines;
+}
+
 export function formatSeededListing(rows: SeededRow[]): string[] {
   const lines: string[] = [];
   const byBatch = new Map<string, SeededRow[]>();
@@ -319,7 +429,8 @@ async function main() {
     eventId = event.id;
   }
 
-  const rows = await collectSeededRows(db() as unknown as ListSeededDb, {
+  const client = db() as unknown as ListSeededDb;
+  const rows = await collectSeededRows(client, {
     eventId,
     eventSlug: args.eventSlug,
     batchId: args.batchId,
@@ -328,6 +439,24 @@ async function main() {
     console.log(line);
   }
   console.log("");
+  if (eventId && args.eventSlug) {
+    const unmarked = await collectUnmarkedCounts(client, {
+      eventId,
+      eventSlug: args.eventSlug,
+    });
+    for (const line of formatUnmarkedCounts(unmarked)) {
+      console.log(line);
+    }
+    console.log("");
+  } else {
+    console.log(
+      `  Unmarked (NULL seedBatch) rows are ${UNMARKED_PROVENANCE}, not "real".`
+    );
+    console.log(
+      "  Pass --event to see unmarked counts for one event. They are never purged."
+    );
+    console.log("");
+  }
 }
 
 const invoked = process.argv[1] ?? "";

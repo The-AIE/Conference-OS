@@ -147,8 +147,9 @@ model Event {
   // (scripts/schema-diff-guard.mjs rejects NOT NULL columns on existing
   // tables). `demoMode = true` is the only "on" state; null/false = off.
   demoMode                         Boolean?         @default(false)
-  /// #1364: row-level seed provenance. Null = real content. Non-null names the
-  /// seed/fixture batch that created this row. Never set by live write paths.
+  /// #1364: row-level seed provenance. Null = unmarked (provenance unknown),
+  /// not "real". Non-null names the seed/fixture batch that created this row.
+  /// Never set by live write paths. Only non-null rows are purge-eligible.
   seedBatch                        String?
   // Public prospectus availability labels (issue #241). Default OFF so
   // "X of Y available" / Sold out is hidden until an organizer enables it.
@@ -502,7 +503,7 @@ model TicketType {
   tierProgressionRule     TierProgressionRule?
   /// #1143: Map to EventBrite ticket_class_id for bulk import
   eventbriteTicketClassId String?                  @unique
-  /// #1364: row-level seed provenance. Null = real. See Event.seedBatch.
+  /// #1364: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
   seedBatch               String?
   createdAt               DateTime                 @default(now())
   registrations           Registration[]
@@ -1156,7 +1157,7 @@ model Session {
   workshopMaterials WorkshopMaterial[]
   pullQuotes        SessionPullQuote[] // #167
   attendanceEvidence SessionAttendanceEvidence[] // #520
-  /// #1364: row-level seed provenance. Null = real. See Event.seedBatch.
+  /// #1364: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
   seedBatch         String?
   createdAt         DateTime           @default(now())
 
@@ -1181,7 +1182,7 @@ model SessionSpeaker {
   linkedinUrl  String?
   bio          String?
   displayOrder Int     @default(0)
-  /// #1364: row-level seed provenance. Null = real. See Event.seedBatch.
+  /// #1364: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
   seedBatch    String?
 
   @@index([sessionId])
@@ -1419,7 +1420,7 @@ model Sponsor {
   offsiteEvents OffsiteEvent[]
   /// #1222 partner onboarding invites bound to this existing sponsor.
   onboardingInvites PartnerOnboardingInvite[]
-  /// #1364: row-level seed provenance. Null = real. See Event.seedBatch.
+  /// #1364: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
   seedBatch     String?
   createdAt     DateTime       @default(now())
 }
@@ -1567,7 +1568,7 @@ model FaqItem {
   category     String?
   isPublished  Boolean  @default(true)
   displayOrder Int      @default(0)
-  /// #1364: row-level seed provenance. Null = real. See Event.seedBatch.
+  /// #1364: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
   seedBatch    String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @default(now()) @updatedAt
