@@ -14,10 +14,18 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import {
+  seedAllThingsAi2026Archive,
+  seedAllThingsAi2027Event,
+  seedAllThingsAi2027Sessions,
+  type SeedBatchWriteClient,
+} from "../../prisma/seed";
 import {
   collectSeededRows,
   collectUnmarkedCounts,
+  formatSeededListing,
   parseListSeededArgs,
   type ListSeededDb,
 } from "../../scripts/list-seeded";
@@ -43,6 +51,155 @@ function listSeedEntrypoints(): string[] {
     files.push(path.join(ROOT, "scripts", name));
   }
   return files.sort();
+}
+
+const SEED_WRITE_MODELS = new Set([
+  "event",
+  "session",
+  "sessionSpeaker",
+  "ticketType",
+  "sponsor",
+  "faqItem",
+]);
+const SEED_WRITE_METHODS = new Set(["create", "createMany", "upsert"]);
+const SEED_CLIENT_ROOTS = new Set(["prisma", "db"]);
+
+function unwrapTsExpr(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  while (
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isParenthesizedExpression(current) ||
+    ts.isNonNullExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function tsPropertyName(name: ts.PropertyName): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) {
+    return name.text;
+  }
+  return null;
+}
+
+function objectLiteralHasSeedBatch(obj: ts.ObjectLiteralExpression): boolean {
+  return obj.properties.some((prop) => {
+    if (ts.isShorthandPropertyAssignment(prop)) {
+      return prop.name.text === "seedBatch";
+    }
+    if (ts.isPropertyAssignment(prop)) {
+      return tsPropertyName(prop.name) === "seedBatch";
+    }
+    return false;
+  });
+}
+
+function objectLiteralProp(
+  obj: ts.ObjectLiteralExpression,
+  name: string
+): ts.Expression | undefined {
+  for (const prop of obj.properties) {
+    if (ts.isPropertyAssignment(prop) && tsPropertyName(prop.name) === name) {
+      return prop.initializer;
+    }
+  }
+  return undefined;
+}
+
+function expressionHasSeedBatchInData(expr: ts.Expression): boolean {
+  const unwrapped = unwrapTsExpr(expr);
+  if (ts.isObjectLiteralExpression(unwrapped)) {
+    return objectLiteralHasSeedBatch(unwrapped);
+  }
+  if (ts.isArrayLiteralExpression(unwrapped)) {
+    const elements = unwrapped.elements.filter((el) => !ts.isSpreadElement(el));
+    if (elements.length === 0) return false;
+    return elements.every((el) => expressionHasSeedBatchInData(el));
+  }
+  if (ts.isCallExpression(unwrapped) && unwrapped.arguments.length === 0) {
+    let callee = unwrapTsExpr(unwrapped.expression);
+    if (ts.isParenthesizedExpression(callee)) {
+      callee = unwrapTsExpr(callee.expression);
+    }
+    if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) {
+      if (!ts.isBlock(callee.body)) {
+        return expressionHasSeedBatchInData(callee.body);
+      }
+      let found = false;
+      const visit = (node: ts.Node) => {
+        if (ts.isReturnStatement(node) && node.expression) {
+          if (expressionHasSeedBatchInData(node.expression)) found = true;
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(callee.body);
+      return found;
+    }
+  }
+  return false;
+}
+
+function classifySeedWrite(
+  call: ts.CallExpression
+): { model: string; method: string } | null {
+  if (!ts.isPropertyAccessExpression(call.expression)) return null;
+  const method = call.expression.name.text;
+  if (!SEED_WRITE_METHODS.has(method)) return null;
+  if (!ts.isPropertyAccessExpression(call.expression.expression)) return null;
+  const model = call.expression.expression.name.text;
+  if (!SEED_WRITE_MODELS.has(model)) return null;
+  const root = call.expression.expression.expression;
+  if (!ts.isIdentifier(root) || !SEED_CLIENT_ROOTS.has(root.text)) return null;
+  return { model, method };
+}
+
+function seedWriteDataExpression(
+  call: ts.CallExpression,
+  method: string
+): ts.Expression | undefined {
+  const arg0 = call.arguments[0];
+  if (!arg0) return undefined;
+  const obj = unwrapTsExpr(arg0);
+  if (!ts.isObjectLiteralExpression(obj)) return undefined;
+  if (method === "upsert") return objectLiteralProp(obj, "create");
+  return objectLiteralProp(obj, "data");
+}
+
+function seedBatchWritesMissingField(
+  source: string,
+  filePath: string
+): Array<{ line: number; model: string; method: string }> {
+  const sourceFile = ts.createSourceFile(
+    filePath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const missing: Array<{ line: number; model: string; method: string }> = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node)) {
+      const classified = classifySeedWrite(node);
+      if (classified) {
+        const dataExpr = seedWriteDataExpression(node, classified.method);
+        if (!dataExpr || !expressionHasSeedBatchInData(dataExpr)) {
+          const { line } = sourceFile.getLineAndCharacterOfPosition(
+            node.getStart(sourceFile)
+          );
+          missing.push({
+            line: line + 1,
+            model: classified.model,
+            method: classified.method,
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return missing;
 }
 
 describe("makeSeedBatch format", () => {
@@ -82,6 +239,13 @@ describe("makeSeedBatch format", () => {
     expect(isSeedBatchId(undefined)).toBe(false);
     expect(isSeedBatchId("")).toBe(false);
     expect(isSeedBatchId("real-content")).toBe(false);
+  });
+
+  it("isSeedBatchId refuses a lexical match whose timestamp is not a real calendar date", () => {
+    expect(isSeedBatchId("seed:20269999T999999Z:deadbeef")).toBe(false);
+    const minted = makeSeedBatch("seed-demo");
+    expect(SEED_BATCH_ID_RE.test(minted)).toBe(true);
+    expect(isSeedBatchId(minted)).toBe(true);
   });
 
   it("describeSeedBatch names null as unmarked provenance, not real", () => {
@@ -152,68 +316,189 @@ describe("seed script coverage", () => {
   });
 
   it("every create/createMany/upsert of a seedBatch model assigns seedBatch", () => {
-    const callRe =
-      /\b(?:prisma|db)\.(event|session|sessionSpeaker|ticketType|sponsor|faqItem)\.(create|createMany|upsert)\s*\(/g;
     const failures: string[] = [];
     for (const file of listSeedEntrypoints()) {
       const src = readFileSync(file, "utf8");
       const rel = path.relative(ROOT, file);
-      let match: RegExpExecArray | null;
-      const re = new RegExp(callRe);
-      while ((match = re.exec(src))) {
-        const window = src.slice(match.index, match.index + 400);
-        if (!/\bseedBatch\b/.test(window)) {
-          failures.push(`${rel} ${match[1]}.${match[2]}`);
-        }
+      for (const miss of seedBatchWritesMissingField(src, file)) {
+        failures.push(`${rel}:${miss.line} ${miss.model}.${miss.method}`);
       }
     }
     expect(failures).toEqual([]);
   });
 });
 
+function recordingSeedClient(): {
+  writes: Array<{ model: string; data: Record<string, unknown> }>;
+  client: SeedBatchWriteClient;
+} {
+  const writes: Array<{ model: string; data: Record<string, unknown> }> = [];
+  let seq = 0;
+  const create =
+    (model: string) =>
+    async (args: { data: object }) => {
+      writes.push({ model, data: args.data as Record<string, unknown> });
+      seq += 1;
+      return { id: `${model}_${seq}` };
+    };
+  return {
+    writes,
+    client: {
+      venue: { create: create("venue") },
+      room: { create: create("room") },
+      event: { create: create("event") },
+      track: { create: create("track") },
+      session: { create: create("session") },
+    },
+  };
+}
+
 describe("All Things AI 2026 archive is unmarked real data", () => {
-  it("does not stamp the archive event/sessions/speakers while invented fixtures are stamped", () => {
-    const src = readFileSync(path.join(ROOT, "prisma/seed.ts"), "utf8");
-    const marker = "2026 ARCHIVE EVENT";
-    const idx = src.indexOf(marker);
-    expect(idx).toBeGreaterThan(0);
-    const fixtures = src.slice(0, idx);
-    const archive = src.slice(idx);
-
-    const fixtureEvent = fixtures.slice(
-      fixtures.lastIndexOf("prisma.event.create"),
-      fixtures.indexOf("name: 'All Things AI 2027'")
+  it("does not stamp the archive event/sessions/speakers while invented fixtures are stamped", async () => {
+    const batch = makeSeedBatch(
+      "seed",
+      new Date("2026-08-19T17:05:32.000Z"),
+      "a3f9c1d2"
     );
-    expect(fixtureEvent).toMatch(/\bseedBatch\s*,/);
-    expect(fixtureEvent).not.toMatch(/\bseedBatch\s*:\s*null\b/);
+    const { writes, client } = recordingSeedClient();
 
-    const archiveEvent = archive.slice(
-      archive.indexOf("prisma.event.create"),
-      archive.indexOf("name: 'All Things AI 2026'")
+    const invented = await seedAllThingsAi2027Event(client, {
+      seedBatch: batch,
+      venueId: "venue_rcc",
+    });
+    await seedAllThingsAi2027Sessions(client, {
+      seedBatch: batch,
+      eventId: invented.id,
+      trackEngId: "tr_eng",
+      trackBizId: "tr_biz",
+      trackWorkshopId: "tr_ws",
+      mainHallId: "room_main",
+      breakoutAId: "room_a",
+      breakoutBId: "room_b",
+      expoHallId: "room_expo",
+      workshopLabId: "room_lab",
+    });
+    const archive = await seedAllThingsAi2026Archive(client, {
+      speakers: [
+        {
+          slug: "ada-lovelace",
+          name: "Ada Lovelace",
+          title: "Analyst",
+          company: "Seed Speaker Co (ada-lovelace)",
+          bio: "Fixture archive speaker bio.",
+          image: "/speakers/ada.png",
+        },
+      ],
+      sessions: [
+        {
+          slug: "opening",
+          title: "Opening Keynote",
+          speakers: [
+            {
+              name: "Ada Lovelace",
+              title: "Analyst",
+              company: "Seed Speaker Co (ada-lovelace)",
+              speakerSlug: "ada-lovelace",
+              bio: "Fixture archive speaker bio.",
+            },
+          ],
+          day: "monday",
+          date: "March 18, 2026",
+          time: "12:00 PM – 1:00 PM EDT",
+          duration: "1 hour",
+          track: "Workshop",
+          room: "Grand Ballroom 1",
+          type: "keynote",
+          description: "Archive talk.",
+          tags: ["archive"],
+          slideCount: 0,
+        },
+      ],
+    });
+
+    const inventedEvent = writes.find(
+      (w) => w.model === "event" && w.data.name === "All Things AI 2027"
     );
-    expect(archiveEvent).toMatch(/\bseedBatch\s*:\s*null\b/);
-    expect(archiveEvent).not.toMatch(/\bseedBatch\s*,/);
-
-    expect(fixtures).toMatch(
-      /prisma\.session\.create\(\{[\s\S]{0,200}\bseedBatch\s*,/
+    const archiveEventWrite = writes.find(
+      (w) => w.model === "event" && w.data.name === "All Things AI 2026"
     );
+    expect(inventedEvent?.data.seedBatch).toBe(batch);
+    expect(archiveEventWrite?.data.seedBatch).toBeNull();
 
-    const sessionStart = archive.indexOf("prisma.session.create");
-    expect(sessionStart).toBeGreaterThan(0);
-    const sessionWindow = archive.slice(sessionStart, sessionStart + 600);
-    expect(sessionWindow).toMatch(/\bseedBatch\s*:\s*null\b/);
-    expect(sessionWindow).not.toMatch(/\bseedBatch\s*,/);
-
-    // Speakers live on Session rows; the archive path must not create
-    // SessionSpeaker rows (those would also need to stay unmarked).
-    expect(archive).not.toMatch(
-      /(?:prisma|db)\.sessionSpeaker\.(create|createMany|upsert)\s*\(/
+    const inventedSessions = writes.filter(
+      (w) => w.model === "session" && w.data.eventId === invented.id
     );
-    expect(sessionWindow).toMatch(/\bspeakerName\b/);
+    expect(inventedSessions.length).toBeGreaterThan(0);
+    expect(inventedSessions.every((w) => w.data.seedBatch === batch)).toBe(true);
+
+    const archiveSessions = writes.filter(
+      (w) => w.model === "session" && w.data.eventId === archive.archiveEvent.id
+    );
+    expect(archiveSessions.length).toBeGreaterThan(0);
+    expect(archiveSessions.every((w) => w.data.seedBatch === null)).toBe(true);
+    expect(
+      archiveSessions.every(
+        (w) =>
+          typeof w.data.speakerName === "string" && w.data.speakerName.length > 0
+      )
+    ).toBe(true);
+
+    expect(writes.some((w) => w.model === "sessionSpeaker")).toBe(false);
   });
 });
 
 const LIST_BATCH = "seed-demo:20260819T170532Z:a3f9c1d2";
+
+type FindManyArgs = {
+  where?: Record<string, unknown>;
+  select?: Record<string, unknown>;
+};
+
+type MockListDb = ListSeededDb & {
+  findManyCalls: Array<{ model: string; args: FindManyArgs }>;
+};
+
+function applySeedBatchWhere<T extends { seedBatch: string | null }>(
+  records: T[],
+  where: Record<string, unknown> | undefined
+): T[] {
+  if (!where) return records;
+  const seedBatch = where.seedBatch;
+  if (seedBatch === null) {
+    return records.filter((row) => row.seedBatch == null);
+  }
+  if (typeof seedBatch === "string") {
+    return records.filter((row) => row.seedBatch === seedBatch);
+  }
+  if (
+    seedBatch &&
+    typeof seedBatch === "object" &&
+    "not" in seedBatch &&
+    (seedBatch as { not: unknown }).not === null
+  ) {
+    return records.filter((row) => row.seedBatch != null);
+  }
+  return records;
+}
+
+function seedListWhereIsMarkedGuard(where: Record<string, unknown> | undefined): boolean {
+  if (!where) return false;
+  if (JSON.stringify(where).includes('"equals":null')) return false;
+  const seedBatch = where.seedBatch;
+  if (
+    seedBatch &&
+    typeof seedBatch === "object" &&
+    "not" in seedBatch &&
+    (seedBatch as { not: unknown }).not === null
+  ) {
+    return true;
+  }
+  if (typeof seedBatch === "string") {
+    const not = where.NOT as { seedBatch?: unknown } | undefined;
+    return not?.seedBatch === null;
+  }
+  return false;
+}
 
 function mockListDb(rows?: {
   events?: Array<{
@@ -252,17 +537,26 @@ function mockListDb(rows?: {
     seedBatch: string | null;
     event: { slug: string };
   }>;
-}): ListSeededDb {
+}): MockListDb {
+  const findManyCalls: MockListDb["findManyCalls"] = [];
+  const capture =
+    <T extends { seedBatch: string | null }>(model: string, records: T[]) =>
+    async (args: unknown) => {
+      const typed = (args ?? {}) as FindManyArgs;
+      findManyCalls.push({ model, args: typed });
+      return applySeedBatchWhere(records, typed.where);
+    };
   return {
+    findManyCalls,
     event: {
       findUnique: async () => ({ id: "evt_1", slug: "all-things-ai-2027" }),
-      findMany: async () => rows?.events ?? [],
+      findMany: capture("event", rows?.events ?? []),
     },
-    session: { findMany: async () => rows?.sessions ?? [] },
-    sessionSpeaker: { findMany: async () => rows?.speakers ?? [] },
-    ticketType: { findMany: async () => rows?.tickets ?? [] },
-    sponsor: { findMany: async () => rows?.sponsors ?? [] },
-    faqItem: { findMany: async () => rows?.faqs ?? [] },
+    session: { findMany: capture("session", rows?.sessions ?? []) },
+    sessionSpeaker: { findMany: capture("sessionSpeaker", rows?.speakers ?? []) },
+    ticketType: { findMany: capture("ticketType", rows?.tickets ?? []) },
+    sponsor: { findMany: capture("sponsor", rows?.sponsors ?? []) },
+    faqItem: { findMany: capture("faqItem", rows?.faqs ?? []) },
   };
 }
 
@@ -290,6 +584,77 @@ describe("collectSeededRows — skips a null seedBatch even if a query leaked on
       batchId: LIST_BATCH,
     });
     expect(rows.map((r) => r.id)).toEqual(["ses_seed"]);
+    expect(db.findManyCalls.length).toBeGreaterThan(0);
+    for (const call of db.findManyCalls) {
+      expect(seedListWhereIsMarkedGuard(call.args.where)).toBe(true);
+      expect(call.args.where?.seedBatch).toBe(LIST_BATCH);
+      expect(call.args.where?.NOT).toEqual({ seedBatch: null });
+      expect(JSON.stringify(call.args.where)).not.toMatch(/"equals":null/);
+    }
+  });
+
+  it("list-without-batch findMany where is seedBatch not-null, never equals null", async () => {
+    const db = mockListDb({
+      sessions: [
+        {
+          id: "ses_real",
+          title: "A real talk",
+          seedBatch: null,
+          event: { slug: "all-things-ai-2027" },
+        },
+        {
+          id: "ses_seed",
+          title: "A seeded talk",
+          seedBatch: LIST_BATCH,
+          event: { slug: "all-things-ai-2027" },
+        },
+      ],
+    });
+    const rows = await collectSeededRows(db, {
+      eventId: "evt_1",
+      eventSlug: "all-things-ai-2027",
+    });
+    expect(rows.map((r) => r.id)).toEqual(["ses_seed"]);
+    expect(db.findManyCalls.length).toBeGreaterThan(0);
+    for (const call of db.findManyCalls) {
+      expect(call.args.where?.seedBatch).toEqual({ not: null });
+      expect(seedListWhereIsMarkedGuard(call.args.where)).toBe(true);
+      expect(JSON.stringify(call.args.where)).not.toMatch(/"equals":null/);
+    }
+  });
+
+  it("labels a multi-event sponsor under the requested event slug", async () => {
+    const db = mockListDb({
+      sponsors: [
+        {
+          id: "sp_multi",
+          companyName: "Acme Demo Sponsors",
+          seedBatch: LIST_BATCH,
+          events: [
+            { event: { slug: "other-event" } },
+            { event: { slug: "all-things-ai-2027" } },
+          ],
+        },
+      ],
+    });
+    const rows = await collectSeededRows(db, {
+      eventId: "evt_1",
+      eventSlug: "all-things-ai-2027",
+      batchId: LIST_BATCH,
+    });
+    const sponsor = rows.find((r) => r.model === "Sponsor");
+    expect(sponsor?.label).toBe("Acme Demo Sponsors");
+    expect(sponsor?.eventSlug).toBe("all-things-ai-2027");
+    const listing = formatSeededListing(rows).join("\n");
+    expect(listing).toContain("Acme Demo Sponsors @ all-things-ai-2027");
+    expect(listing).not.toContain("other-event");
+    const sponsorCall = db.findManyCalls.find((c) => c.model === "sponsor");
+    expect(sponsorCall?.args.where).toMatchObject({
+      events: { some: { event: { slug: "all-things-ai-2027" } } },
+    });
+    expect(sponsorCall?.args.select).toMatchObject({
+      events: { where: { event: { slug: "all-things-ai-2027" } } },
+    });
   });
 });
 

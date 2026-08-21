@@ -128,6 +128,26 @@ function eventScope(eventId: string | undefined) {
   return eventId ? { eventId } : {};
 }
 
+/** Nested EventSponsor select: when listing one event, only that association. */
+function sponsorEventsSelect(eventSlug: string | undefined) {
+  const select = { event: { select: { slug: true } } } as const;
+  if (!eventSlug) return { select };
+  return { where: { event: { slug: eventSlug } }, select };
+}
+
+function sponsorEventSlug(
+  events: Array<{ event: { slug: string } }>,
+  requestedSlug: string | undefined
+): string | null {
+  if (requestedSlug) {
+    return (
+      events.find((assoc) => assoc.event.slug === requestedSlug)?.event.slug ??
+      null
+    );
+  }
+  return events[0]?.event.slug ?? null;
+}
+
 export async function collectSeededRows(
   client: ListSeededDb,
   options: { eventId?: string; eventSlug?: string; batchId?: string }
@@ -193,7 +213,7 @@ export async function collectSeededRows(
         id: true,
         companyName: true,
         seedBatch: true,
-        events: { select: { event: { select: { slug: true } } } },
+        events: sponsorEventsSelect(slug),
       },
       orderBy: { companyName: "asc" },
     }),
@@ -260,7 +280,7 @@ export async function collectSeededRows(
       id: s.id,
       seedBatch: s.seedBatch,
       label: s.companyName,
-      eventSlug: s.events[0]?.event.slug ?? null,
+      eventSlug: sponsorEventSlug(s.events, slug),
     });
   }
   for (const f of faqs) {
@@ -336,7 +356,7 @@ export async function collectUnmarkedCounts(
         id: true,
         companyName: true,
         seedBatch: true,
-        events: { select: { event: { select: { slug: true } } } },
+        events: sponsorEventsSelect(eventSlug),
       },
     }),
     client.faqItem.findMany({
