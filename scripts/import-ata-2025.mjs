@@ -54,8 +54,8 @@ import { fileURLToPath } from 'node:url';
 import { ROOMS_2025, tierMeta } from './ata-2025-mapping.mjs';
 import { createPrismaClient } from "./lib/prisma-client.mjs";
 import {
-  assertSeedSpeakerCompanyAllowed,
-  assertSeedSpeakerRecordsAllowed,
+  assertRealArchiveCompanyAllowed,
+  assertRealArchiveTextAllowed,
 } from "./lib/seed-fixture-guards.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -181,9 +181,15 @@ async function importProgram(source) {
   let updated = 0;
   for (const s of source.sessions) {
     const primary = s.speakers[0] || null;
+    // Persist the assert *return*, not the local. Local seeding only: the
+    // ordinary after-read / before-write race is accepted.
     const desired = {
       title: s.title,
-      description: s.description || null,
+      description: assertRealArchiveTextAllowed(s.description || null, {
+        sourcePath: "prisma/seed-data/ata-2025-import.json",
+        label: s.title,
+        kind: "description",
+      }),
       trackId: s.track ? trackIds[s.track] : null,
       roomId: s.room ? roomIds[s.room] : null,
       startTime: new Date(s.startTime),
@@ -192,16 +198,18 @@ async function importProgram(source) {
       isPublished: true,
       speakerName: primary?.name || null,
       speakerTitle: primary?.title || null,
-      speakerCompany: primary?.company || null,
-      speakerBio: primary?.bio || null,
+      speakerCompany: assertRealArchiveCompanyAllowed(primary?.company || null, {
+        sourcePath: "prisma/seed-data/ata-2025-import.json",
+        label: s.title,
+      }),
+      speakerBio: assertRealArchiveTextAllowed(primary?.bio || null, {
+        sourcePath: "prisma/seed-data/ata-2025-import.json",
+        label: s.title,
+        kind: "bio",
+      }),
       speakerPhoto: primary?.image || null,
       speakerLinkedin: primary?.linkedinUrl || null,
     };
-    assertSeedSpeakerCompanyAllowed(desired.speakerCompany, {
-      label: s.title,
-      bio: desired.speakerBio,
-    });
-    assertSeedSpeakerRecordsAllowed(s.speakers, { label: s.title });
     const existing = await prisma.session.findUnique({ where: { slug: s.slug } });
     if (existing && existing.eventId !== event.id) {
       throw new Error(`Slug collision outside target event: ${s.slug}`);
@@ -230,10 +238,17 @@ async function importProgram(source) {
           sessionId,
           name: sp.name,
           title: sp.title || null,
-          company: sp.company || null,
+          company: assertRealArchiveCompanyAllowed(sp.company || null, {
+            sourcePath: "prisma/seed-data/ata-2025-import.json",
+            label: s.title,
+          }),
           imageUrl: sp.image || null,
           linkedinUrl: sp.linkedinUrl || null,
-          bio: sp.bio || null,
+          bio: assertRealArchiveTextAllowed(sp.bio || null, {
+            sourcePath: "prisma/seed-data/ata-2025-import.json",
+            label: s.title,
+            kind: "bio",
+          }),
           displayOrder: i,
         })),
       });

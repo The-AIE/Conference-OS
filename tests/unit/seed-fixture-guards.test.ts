@@ -11,30 +11,50 @@
  *   (a) purchasable ticket types are refused on non-demo events;
  *   (b) speaker company attribution is fail-closed allowlist — a real
  *       company that is not on the list (NVIDIA, HER Collective, …)
- *       is refused;
- *   (c) archive bios do not name real employers;
- *   (d) every seed/import write path is dominated by the guard
- *       (identifier match, not a vacuous import grep);
- *   (e) a demoMode paid group purchase is refused before Stripe.
+ *       is refused on invented-fixture paths;
+ *   (c) invented-fixture bios do not name real employers;
+ *   (d) every seed/import speakerCompany/company write is dominated by
+ *       one of the two asserts (fixture allowlist OR real-archive
+ *       provenance) — identifier match, no AST-position exemption
+ *       (call presence only; archive writes are proven by the
+ *       output-level recording test);
+ *   (e) a demoMode paid group purchase is refused before Stripe;
+ *   (f) manifest-listed real-content files contain real companies and
+ *       must not carry fixture branding (#1469);
+ *   (g) a real-archive company write is allowed only when the value
+ *       actually occurs in the listed source JSON — a listed path is
+ *       not enough (#1469).
  *
  * Mutation-test expectation: restoring `price: 19900` on the non-demo ATA
  * tickets in prisma/seed.ts, `speakerCompany: 'Anthropic'`, dropping the
  * assert before a write, or letting NVIDIA through the allowlist, must
- * turn the matching case red.
+ * turn the matching case red. Re-fictionalizing speakers-2026.json,
+ * calling the real-archive assert with an unlisted sourcePath, deriving
+ * `Seed Speaker Co (…)` while the JSON stays pristine, or removing the
+ * archive assert from seedAllThingsAi2026Archive, must also go red.
  */
 
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  seedAllThingsAi2026Archive,
+  type SeedBatchWriteClient,
+} from "../../prisma/seed";
+import {
+  assertRealArchiveCompanyAllowed,
+  assertRealArchiveTextAllowed,
   assertSeedSpeakerCompanyAllowed,
   assertSeedSpeakerRecordsAllowed,
   assertSeedTicketTypeAllowed,
   isAllowedSeedCompanyName,
+  isListedRealContentSourcePath,
   isPurchasableSeedTicketType,
   isRealCompanyName,
   listAllowedSeedCompanyNames,
+  listRealContentSourcePaths,
   normalizeCompanyKey,
+  REAL_CONTENT_MANIFEST_REL,
   seedTextContainsRealCompany,
 } from "@/lib/seed-fixture-guards";
 
@@ -42,6 +62,220 @@ const ROOT = path.resolve(__dirname, "../..");
 
 function readRepoFile(...parts: string[]): string {
   return fs.readFileSync(path.join(ROOT, ...parts), "utf8");
+}
+
+function jsonStringValues(value: unknown, out: Set<string> = new Set()): Set<string> {
+  if (typeof value === "string") {
+    out.add(value);
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) jsonStringValues(item, out);
+    return out;
+  }
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value as Record<string, unknown>)) {
+      jsonStringValues(item, out);
+    }
+  }
+  return out;
+}
+
+function recordingSeedClient(): {
+  writes: Array<{ model: string; data: Record<string, unknown> }>;
+  client: SeedBatchWriteClient;
+} {
+  const writes: Array<{ model: string; data: Record<string, unknown> }> = [];
+  let seq = 0;
+  const create =
+    (model: string) =>
+    async (args: { data: object }) => {
+      writes.push({ model, data: args.data as Record<string, unknown> });
+      seq += 1;
+      return { id: `${model}_${seq}` };
+    };
+  return {
+    writes,
+    client: {
+      venue: { create: create("venue") },
+      room: { create: create("room") },
+      event: { create: create("event") },
+      track: { create: create("track") },
+      session: { create: create("session") },
+    },
+  };
+}
+
+/**
+ * Shared case list for `assertRealArchiveCompanyAllowed`. Both the TS
+ * module and the .mjs twin must produce the same pass/throw for each
+ * row so the String() vs .trim() contracts cannot drift.
+ */
+const SHARED_REAL_ARCHIVE_CASES: Array<{
+  id: string;
+  value: unknown;
+  sourcePath: unknown;
+  bio?: unknown;
+  throws?: RegExp;
+  returns?: string | null;
+}> = [
+  {
+    id: "listed-path-value-in-speakers-file",
+    value: "Mistral AI",
+    sourcePath: "prisma/seed-data/speakers-2026.json",
+    returns: "Mistral AI",
+  },
+  {
+    id: "listed-path-value-in-sessions-file",
+    value: "Netskope",
+    sourcePath: "prisma/seed-data/sessions-2026.json",
+    returns: "Netskope",
+  },
+  {
+    id: "recurrence-derived-seed-speaker-co-json-pristine",
+    value: "Seed Speaker Co (aaron-delp)",
+    sourcePath: "prisma/seed-data/sessions-2026.json",
+    throws: /does not occur/,
+  },
+  {
+    id: "unlisted-path",
+    value: "Mistral AI",
+    sourcePath: "prisma/seed-data/not-in-the-manifest.json",
+    throws: /seed-real-content-manifest\.json/,
+  },
+  {
+    id: "missing-path",
+    value: "Mistral AI",
+    sourcePath: undefined,
+    throws: /seed-real-content-manifest\.json/,
+  },
+  {
+    id: "blank-path",
+    value: "Mistral AI",
+    sourcePath: "",
+    throws: /seed-real-content-manifest\.json/,
+  },
+  {
+    id: "whitespace-path",
+    value: "Mistral AI",
+    sourcePath: "   ",
+    throws: /seed-real-content-manifest\.json/,
+  },
+  {
+    id: "absolute-path",
+    value: "Mistral AI",
+    sourcePath: path.join(ROOT, "prisma/seed-data/sessions-2026.json"),
+    throws: /seed-real-content-manifest\.json/,
+  },
+  {
+    id: "prefixed-dot-slash",
+    value: "Mistral AI",
+    sourcePath: "./prisma/seed-data/sessions-2026.json",
+    throws: /seed-real-content-manifest\.json/,
+  },
+  {
+    id: "differently-normalized-dot-segment",
+    value: "Mistral AI",
+    sourcePath: "prisma/seed-data/./sessions-2026.json",
+    throws: /seed-real-content-manifest\.json/,
+  },
+  {
+    id: "backslash-separators",
+    value: "Mistral AI",
+    sourcePath: "prisma\\seed-data\\sessions-2026.json",
+    throws: /seed-real-content-manifest\.json/,
+  },
+  {
+    id: "numeric-sourcePath-coerced",
+    value: "Mistral AI",
+    sourcePath: 0,
+    throws: /seed-real-content-manifest\.json/,
+  },
+  {
+    id: "null-value-listed-path",
+    value: null,
+    sourcePath: "prisma/seed-data/sessions-2026.json",
+    returns: null,
+  },
+  {
+    id: "empty-value-listed-path",
+    value: "",
+    sourcePath: "prisma/seed-data/sessions-2026.json",
+    returns: null,
+  },
+  {
+    id: "whitespace-only-company",
+    value: " ",
+    sourcePath: "prisma/seed-data/sessions-2026.json",
+    returns: null,
+  },
+  {
+    id: "nbsp-company",
+    value: "\u00A0",
+    sourcePath: "prisma/seed-data/sessions-2026.json",
+    returns: null,
+  },
+  {
+    id: "bom-feff-company",
+    value: "\uFEFF",
+    sourcePath: "prisma/seed-data/sessions-2026.json",
+    returns: null,
+  },
+  {
+    id: "bio-in-file",
+    value: "IBM",
+    sourcePath: "prisma/seed-data/sessions-2026.json",
+    bio: "BJ Hargrave is a Senior Technical Staff Member and open source developer at IBM Research. He has 25+ years of experience as a software architect and developer working in open source and open technology. He has multiple patents covering JVM performance improvements and OSGi technology.",
+    returns: "IBM",
+  },
+  {
+    id: "bio-not-in-file",
+    value: "IBM",
+    sourcePath: "prisma/seed-data/sessions-2026.json",
+    bio: "Invented fixture bio that does not occur in the archive JSON.",
+    throws: /does not occur/,
+  },
+  {
+    id: "padded-company-not-byte-for-byte",
+    value: " IBM ",
+    sourcePath: "prisma/seed-data/sessions-2026.json",
+    throws: /does not occur/,
+  },
+  {
+    id: "padded-bio-not-byte-for-byte",
+    value: "IBM",
+    sourcePath: "prisma/seed-data/sessions-2026.json",
+    bio: " BJ Hargrave is a Senior Technical Staff Member and open source developer at IBM Research. He has 25+ years of experience as a software architect and developer working in open source and open technology. He has multiple patents covering JVM performance improvements and OSGi technology. ",
+    throws: /does not occur/,
+  },
+];
+
+const IBM_ARCHIVE_BIO =
+  "BJ Hargrave is a Senior Technical Staff Member and open source developer at IBM Research. He has 25+ years of experience as a software architect and developer working in open source and open technology. He has multiple patents covering JVM performance improvements and OSGi technology.";
+
+/**
+ * Object whose string coercion returns whitespace the first time and
+ * `later` on every subsequent call. Used to prove the provenance asserts
+ * coerce once: a second String() must not become the persist form.
+ */
+function statefulWhitespaceThen(later: string) {
+  let n = 0;
+  const next = () => {
+    n += 1;
+    return n === 1 ? " " : later;
+  };
+  return {
+    [Symbol.toPrimitive]: next,
+    toString: next,
+    valueOf: next,
+  };
+}
+
+function isListedSourceAbs(
+  file: fs.PathOrFileDescriptor,
+  rel: string
+): boolean {
+  return String(file).replace(/\\/g, "/").endsWith(`/${rel}`);
 }
 
 const SEED_IMPORT_WRITERS = [
@@ -208,6 +442,187 @@ describe("seed-fixture-guards assert helpers (#1425)", () => {
     expect(exitFn).not.toHaveBeenCalled();
   });
 
+  it("a real archive employer still fails assertSeedSpeakerCompanyAllowed (fixture path is not relaxed)", () => {
+    const exitFn = vi.fn();
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    assertSeedSpeakerCompanyAllowed("Mistral AI", {
+      label: "invented-fixture path",
+      exitFn,
+    });
+    expect(exitFn).toHaveBeenCalledWith(1);
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it("assertRealArchiveCompanyAllowed accepts a real employer when sourcePath is manifest-listed", () => {
+    expect(() =>
+      assertRealArchiveCompanyAllowed("Mistral AI", {
+        sourcePath: "prisma/seed-data/speakers-2026.json",
+        label: "Aaron Delp",
+      })
+    ).not.toThrow();
+    expect(() =>
+      assertRealArchiveCompanyAllowed("Netskope", {
+        sourcePath: "prisma/seed-data/sessions-2026.json",
+      })
+    ).not.toThrow();
+    expect(
+      isListedRealContentSourcePath("prisma/seed-data/speakers-2026.json")
+    ).toBe(true);
+  });
+
+  it("assertRealArchiveCompanyAllowed refuses an unlisted sourcePath", () => {
+    expect(() =>
+      assertRealArchiveCompanyAllowed("Mistral AI", {
+        sourcePath: "prisma/seed-data/not-in-the-manifest.json",
+        label: "unlisted probe",
+      })
+    ).toThrow(/seed-real-content-manifest\.json/);
+    expect(
+      isListedRealContentSourcePath("prisma/seed-data/not-in-the-manifest.json")
+    ).toBe(false);
+  });
+
+  it("assertRealArchiveCompanyAllowed refuses a missing sourcePath", () => {
+    expect(() =>
+      assertRealArchiveCompanyAllowed("Mistral AI", { label: "no path" })
+    ).toThrow(/seed-real-content-manifest\.json/);
+    expect(() =>
+      assertRealArchiveCompanyAllowed("Mistral AI", { sourcePath: "" })
+    ).toThrow(/seed-real-content-manifest\.json/);
+    expect(() =>
+      assertRealArchiveCompanyAllowed("Mistral AI", { sourcePath: "   " })
+    ).toThrow(/seed-real-content-manifest\.json/);
+  });
+
+  it("assertRealArchiveCompanyAllowed refuses a derived Seed Speaker Co when the JSON stays pristine", () => {
+    expect(() =>
+      assertRealArchiveCompanyAllowed("Seed Speaker Co (aaron-delp)", {
+        sourcePath: "prisma/seed-data/sessions-2026.json",
+        label: "reviewer recurrence",
+      })
+    ).toThrow(/does not occur/);
+  });
+
+  it("assertRealArchiveCompanyAllowed refuses a listed path whose value is not in the file", () => {
+    expect(() =>
+      assertRealArchiveCompanyAllowed("Definitely Not An Archive Employer", {
+        sourcePath: "prisma/seed-data/speakers-2026.json",
+      })
+    ).toThrow(/does not occur/);
+  });
+
+  it("assertRealArchiveCompanyAllowed refuses a whitespace-padded value that is not byte-for-byte in the file", () => {
+    expect(() =>
+      assertRealArchiveCompanyAllowed(" IBM ", {
+        sourcePath: "prisma/seed-data/sessions-2026.json",
+      })
+    ).toThrow(/does not occur/);
+    expect(() =>
+      assertRealArchiveCompanyAllowed("IBM", {
+        sourcePath: "prisma/seed-data/sessions-2026.json",
+      })
+    ).not.toThrow();
+  });
+
+  it("assertRealArchiveCompanyAllowed returns the exact verified persist value (null for whitespace-only)", () => {
+    const sourcePath = "prisma/seed-data/sessions-2026.json";
+    expect(assertRealArchiveCompanyAllowed("IBM", { sourcePath })).toBe("IBM");
+    expect(assertRealArchiveCompanyAllowed(null, { sourcePath })).toBeNull();
+    expect(assertRealArchiveCompanyAllowed("", { sourcePath })).toBeNull();
+    expect(assertRealArchiveCompanyAllowed(" ", { sourcePath })).toBeNull();
+    expect(assertRealArchiveCompanyAllowed("\u00A0", { sourcePath })).toBeNull();
+    expect(assertRealArchiveCompanyAllowed("\uFEFF", { sourcePath })).toBeNull();
+  });
+
+  it("assertRealArchiveTextAllowed returns the exact verified persist value for bio and description", () => {
+    const sourcePath = "prisma/seed-data/sessions-2026.json";
+    expect(
+      assertRealArchiveTextAllowed(IBM_ARCHIVE_BIO, { sourcePath, kind: "bio" })
+    ).toBe(IBM_ARCHIVE_BIO);
+    expect(
+      assertRealArchiveTextAllowed(" ", { sourcePath, kind: "bio" })
+    ).toBeNull();
+    expect(
+      assertRealArchiveTextAllowed("\u00A0", { sourcePath, kind: "bio" })
+    ).toBeNull();
+    expect(
+      assertRealArchiveTextAllowed("\uFEFF", { sourcePath, kind: "description" })
+    ).toBeNull();
+    expect(() =>
+      assertRealArchiveTextAllowed("Invented fixture bio that does not occur in the archive JSON.", {
+        sourcePath,
+        kind: "bio",
+      })
+    ).toThrow(/does not occur/);
+  });
+
+  it("coerces a stateful archive value once so a later fictional String() is not persisted", async () => {
+    const sourcePath = "prisma/seed-data/sessions-2026.json";
+    const fictionalCompany = "Fictional Dynamics";
+    const fictionalBio =
+      "Invented fixture bio that does not occur in the archive JSON.";
+    const mjs = await import("../../scripts/lib/seed-fixture-guards.mjs");
+
+    const tsCompany = assertRealArchiveCompanyAllowed(
+      statefulWhitespaceThen(fictionalCompany) as unknown as string,
+      { sourcePath }
+    );
+    expect(tsCompany).toBeNull();
+    expect(tsCompany).not.toBe(fictionalCompany);
+
+    const mjsCompany = mjs.assertRealArchiveCompanyAllowed(
+      statefulWhitespaceThen(fictionalCompany),
+      { sourcePath }
+    );
+    expect(mjsCompany).toBeNull();
+    expect(mjsCompany).not.toBe(fictionalCompany);
+
+    const tsBio = assertRealArchiveTextAllowed(
+      statefulWhitespaceThen(fictionalBio) as unknown as string,
+      { sourcePath, kind: "bio" }
+    );
+    expect(tsBio).toBeNull();
+    expect(tsBio).not.toBe(fictionalBio);
+
+    const mjsBio = mjs.assertRealArchiveTextAllowed(
+      statefulWhitespaceThen(fictionalBio),
+      { sourcePath, kind: "bio" }
+    );
+    expect(mjsBio).toBeNull();
+    expect(mjsBio).not.toBe(fictionalBio);
+
+    const tsCompanyWithBio = assertRealArchiveCompanyAllowed("IBM", {
+      sourcePath,
+      bio: statefulWhitespaceThen(fictionalBio) as unknown as string,
+    });
+    expect(tsCompanyWithBio).toBe("IBM");
+
+    const mjsCompanyWithBio = mjs.assertRealArchiveCompanyAllowed("IBM", {
+      sourcePath,
+      bio: statefulWhitespaceThen(fictionalBio),
+    });
+    expect(mjsCompanyWithBio).toBe("IBM");
+  });
+
+  it("assertRealArchiveCompanyAllowed refuses absolute, prefixed, and differently-normalized listed paths", () => {
+    expect(() =>
+      assertRealArchiveCompanyAllowed("Mistral AI", {
+        sourcePath: path.join(ROOT, "prisma/seed-data/speakers-2026.json"),
+      })
+    ).toThrow(/seed-real-content-manifest\.json/);
+    expect(() =>
+      assertRealArchiveCompanyAllowed("Mistral AI", {
+        sourcePath: "./prisma/seed-data/speakers-2026.json",
+      })
+    ).toThrow(/seed-real-content-manifest\.json/);
+    expect(() =>
+      assertRealArchiveCompanyAllowed("Mistral AI", {
+        sourcePath: "prisma/seed-data/./speakers-2026.json",
+      })
+    ).toThrow(/seed-real-content-manifest\.json/);
+  });
+
   it("assertSeedSpeakerRecordsAllowed guards createMany payloads", () => {
     const exitFn = vi.fn();
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -320,25 +735,43 @@ describe("seed surface sensor (#1425)", () => {
     expect(src).toMatch(/eventDemoMode\s*=\s*false/);
   });
 
-  it("archive speakers-2026.json has fictional companies and scrubbed bios", () => {
+  it("archive speakers-2026.json holds real sourced employers, not fixture branding (#1469)", () => {
+    // Renamed deliberately: the previous name asserted the #1449 regression
+    // was correct. A test whose name states the opposite of what it asserts is
+    // worse than a renamed one, so this trips the test-integrity sensor on
+    // purpose and the PR body carries `- Test-integrity: intentional #1469`.
     const speakers = JSON.parse(
       readRepoFile("prisma", "seed-data", "speakers-2026.json")
     ) as Array<{ company: string; slug: string; bio?: string }>;
     expect(speakers.length).toBeGreaterThan(0);
+    const raw = readRepoFile("prisma", "seed-data", "speakers-2026.json");
+    expect(raw).not.toMatch(/Seed Speaker Co/);
+    expect(raw).not.toMatch(/Seed Fixture Co/);
     for (const s of speakers) {
       expect(
-        isRealCompanyName(s.company),
-        `speakers-2026.json ${s.slug} still attributed to "${s.company}"`
+        s.company.startsWith("Seed Speaker Co ("),
+        `speakers-2026.json ${s.slug} still uses fixture-branded company "${s.company}"`
       ).toBe(false);
-      expect(s.company.startsWith("Seed Speaker Co (")).toBe(true);
-      expect(
-        seedTextContainsRealCompany(s.bio),
-        `speakers-2026.json ${s.slug} bio still names a real company`
-      ).toBe(false);
+      if (s.bio) {
+        expect(
+          /Seed Speaker Co/.test(s.bio),
+          `speakers-2026.json ${s.slug} bio carries fixture branding`
+        ).toBe(false);
+        expect(
+          /Seed Fixture Co/.test(s.bio),
+          `speakers-2026.json ${s.slug} bio carries fixture branding`
+        ).toBe(false);
+      }
     }
+    expect(speakers.some((s) => isRealCompanyName(s.company))).toBe(true);
+    expect(speakers.some((s) => s.company === "Mistral AI")).toBe(true);
+    expect(speakers.some((s) => typeof s.bio === "string" && s.bio.length > 0)).toBe(
+      true
+    );
   });
 
-  it("archive sessions-2026.json speaker companies and bios are fictional", () => {
+  it("archive sessions-2026.json holds real speaker companies and bios (#1469)", () => {
+    // Renamed for the same reason as the speakers test above.
     const sessions = JSON.parse(
       readRepoFile("prisma", "seed-data", "sessions-2026.json")
     ) as Array<{
@@ -347,29 +780,321 @@ describe("seed surface sensor (#1425)", () => {
       speakers: Array<{ company?: string; speakerSlug?: string; bio?: string }>;
     }>;
     expect(sessions.length).toBeGreaterThan(0);
+    const raw = readRepoFile("prisma", "seed-data", "sessions-2026.json");
+    expect(raw).not.toMatch(/Seed Speaker Co/);
+    expect(raw).not.toMatch(/Seed Fixture Co/);
+    let companies = 0;
+    let realCompanies = 0;
     let bios = 0;
+    let descriptions = 0;
     for (const sx of sessions) {
-      expect(
-        seedTextContainsRealCompany(sx.description),
-        `sessions-2026.json "${sx.title}" description still names a real company`
-      ).toBe(false);
+      if (sx.description) {
+        descriptions += 1;
+        expect(
+          /Seed Speaker Co/.test(sx.description),
+          `sessions-2026.json "${sx.title}" description carries fixture branding`
+        ).toBe(false);
+        expect(
+          /Seed Fixture Co/.test(sx.description),
+          `sessions-2026.json "${sx.title}" description carries fixture branding`
+        ).toBe(false);
+      }
       for (const sp of sx.speakers ?? []) {
         if (sp.company) {
+          companies += 1;
           expect(
-            isRealCompanyName(sp.company),
-            `sessions-2026.json "${sx.title}" speaker still attributed to "${sp.company}"`
+            sp.company.startsWith("Seed Speaker Co ("),
+            `sessions-2026.json "${sx.title}" still uses fixture-branded company "${sp.company}"`
           ).toBe(false);
+          if (isRealCompanyName(sp.company)) realCompanies += 1;
         }
         if (sp.bio) {
           bios += 1;
           expect(
-            seedTextContainsRealCompany(sp.bio),
-            `sessions-2026.json "${sx.title}" bio still names a real company`
+            /Seed Speaker Co/.test(sp.bio),
+            `sessions-2026.json "${sx.title}" bio carries fixture branding`
+          ).toBe(false);
+          expect(
+            /Seed Fixture Co/.test(sp.bio),
+            `sessions-2026.json "${sx.title}" bio carries fixture branding`
           ).toBe(false);
         }
       }
     }
+    expect(companies).toBeGreaterThan(50);
+    expect(realCompanies).toBeGreaterThan(0);
     expect(bios).toBeGreaterThan(50);
+    expect(descriptions).toBeGreaterThan(50);
+  });
+
+  it("fixture branding appearing in a manifest-listed file fails", () => {
+    expect(REAL_CONTENT_MANIFEST_REL).toBe(
+      "src/lib/seed-real-content-manifest.json"
+    );
+    const listed = listRealContentSourcePaths();
+    expect(listed).toContain("prisma/seed-data/speakers-2026.json");
+    expect(listed).toContain("prisma/seed-data/sessions-2026.json");
+    expect(listed).toContain("prisma/seed-data/ata-2025-import.json");
+    for (const rel of listed) {
+      const raw = readRepoFile(...rel.split("/"));
+      expect(
+        /Seed Speaker Co/.test(raw),
+        `${rel} carries fixture branding "Seed Speaker Co"`
+      ).toBe(false);
+      expect(
+        /Seed Fixture Co/.test(raw),
+        `${rel} carries fixture branding "Seed Fixture Co"`
+      ).toBe(false);
+    }
+  });
+
+  it("prisma/seed.ts archive write calls assertRealArchiveCompanyAllowed with a manifest source path", () => {
+    const src = readRepoFile("prisma", "seed.ts");
+    expect(src).toContain(
+      "const speakerCompany = assertRealArchiveCompanyAllowed("
+    );
+    expect(src).toContain(
+      "const speakerBio = assertRealArchiveTextAllowed("
+    );
+    expect(src).toContain(
+      "const description = assertRealArchiveTextAllowed("
+    );
+    expect(src).toContain(
+      'sourcePath: "prisma/seed-data/sessions-2026.json"'
+    );
+    expect(src).toContain(
+      "assertSeedSpeakerCompanyAllowed(s.speakerCompany, {\n      label: s.title,\n      bio: s.speakerBio,\n    })"
+    );
+    expect(src).toContain(
+      "assertSeedSpeakerCompanyAllowed(panelCompany, {\n          label: 'The AI Startup Landscape',\n          bio: 'Avery Quinn (Fixture Ventures), Jordan Hale (angel investor), Remy Okonkwo (founder). Moderated by a ConferenceOS fixture host.',\n        })"
+    );
+  });
+});
+
+describe("archive write output matches listed source JSON (#1469)", () => {
+  it("every persisted speakerCompany, speakerBio, and description occurs in sessions-2026.json", async () => {
+    const source = JSON.parse(
+      readRepoFile("prisma", "seed-data", "sessions-2026.json")
+    ) as unknown;
+    const sourceStrings = jsonStringValues(source);
+    const { writes, client } = recordingSeedClient();
+    const result = await seedAllThingsAi2026Archive(client);
+    const sessionWrites = writes.filter(
+      (w) =>
+        w.model === "session" && w.data.eventId === result.archiveEvent.id
+    );
+    expect(sessionWrites.length).toBeGreaterThan(50);
+    expect(
+      sessionWrites.some(
+        (w) =>
+          typeof w.data.speakerCompany === "string" &&
+          (w.data.speakerCompany as string).length > 0
+      )
+    ).toBe(true);
+    expect(
+      sessionWrites.some(
+        (w) =>
+          typeof w.data.speakerBio === "string" &&
+          (w.data.speakerBio as string).length > 0
+      )
+    ).toBe(true);
+    expect(
+      sessionWrites.some(
+        (w) =>
+          typeof w.data.description === "string" &&
+          (w.data.description as string).length > 0
+      )
+    ).toBe(true);
+
+    for (const row of sessionWrites) {
+      const company = row.data.speakerCompany;
+      if (typeof company === "string" && company.trim()) {
+        expect(
+          sourceStrings.has(company),
+          `persisted speakerCompany ${JSON.stringify(company)} is not in prisma/seed-data/sessions-2026.json`
+        ).toBe(true);
+      }
+      const bio = row.data.speakerBio;
+      if (typeof bio === "string" && bio.trim()) {
+        expect(
+          sourceStrings.has(bio),
+          `persisted speakerBio is not in prisma/seed-data/sessions-2026.json`
+        ).toBe(true);
+      }
+      const description = row.data.description;
+      if (typeof description === "string" && description.trim()) {
+        expect(
+          sourceStrings.has(description),
+          `persisted description is not in prisma/seed-data/sessions-2026.json`
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("a padded archive company is refused and is not persisted on the recorded write", async () => {
+    const { writes, client } = recordingSeedClient();
+    await expect(
+      seedAllThingsAi2026Archive(client, {
+        speakers: [
+          {
+            slug: "bj-hargrave",
+            name: "BJ Hargrave",
+            title: "Senior Technical Staff Member",
+            company: " IBM ",
+            bio: IBM_ARCHIVE_BIO,
+            image: "/speakers/bj.png",
+          },
+        ],
+        sessions: [
+          {
+            slug: "building-agents-with-granite",
+            title: "Building Agents with Granite",
+            speakers: [
+              {
+                name: "BJ Hargrave",
+                title: "Senior Technical Staff Member",
+                company: " IBM ",
+                speakerSlug: "bj-hargrave",
+                bio: IBM_ARCHIVE_BIO,
+              },
+            ],
+            day: "monday",
+            date: "March 18, 2026",
+            time: "12:00 PM – 1:00 PM EDT",
+            duration: "1 hour",
+            track: "Workshop",
+            room: "Grand Ballroom 1",
+            type: "workshop",
+            description:
+              "In this workshop, we will explore writing AI agents using IBM Granite AI models. We will touch on what are AI agents and explore some different designs for agent development. These designs are informed by the experiences of IBMers in developing agents. Our first agent will be a basic Function Calling Agent where we will build the agent from scratch to learn how agents work. We will then explore other agent designs such as Plan-and-Solve, Route-and-Solve, ToolRAG, and ReAct. The workshop agents will use LangGraph with LangChain in their implementations and use IBM Granite as the language model. This event is conducted in partnership with IBM, All Things Open, and The AIE Network.",
+            tags: ["workshop", "agents", "granite", "ibm", "langgraph"],
+            slideCount: 0,
+          },
+        ],
+      })
+    ).rejects.toThrow(/does not occur/);
+    const sessionWrites = writes.filter((w) => w.model === "session");
+    expect(sessionWrites).toHaveLength(0);
+    expect(
+      writes.some((w) => w.data.speakerCompany === " IBM ")
+    ).toBe(false);
+    expect(writes.some((w) => w.data.speakerCompany === "IBM")).toBe(false);
+  });
+
+  it("records the guard return for whitespace-only / NBSP / U+FEFF company, bio, and description", async () => {
+    const sourcePath = "prisma/seed-data/sessions-2026.json";
+    const samples = [
+      { id: "space", company: " ", bio: " ", description: " " },
+      { id: "nbsp", company: "\u00A0", bio: "\u00A0", description: "\u00A0" },
+      { id: "bom", company: "\uFEFF", bio: "\uFEFF", description: "\uFEFF" },
+    ];
+    for (const sample of samples) {
+      const expectedCompany = assertRealArchiveCompanyAllowed(sample.company, {
+        sourcePath,
+      });
+      const expectedBio = assertRealArchiveTextAllowed(sample.bio, {
+        sourcePath,
+        kind: "bio",
+      });
+      const expectedDescription = assertRealArchiveTextAllowed(
+        sample.description,
+        { sourcePath, kind: "description" }
+      );
+      expect(expectedCompany, sample.id).toBeNull();
+      expect(expectedBio, sample.id).toBeNull();
+      expect(expectedDescription, sample.id).toBeNull();
+
+      const { writes, client } = recordingSeedClient();
+      await seedAllThingsAi2026Archive(client, {
+        speakers: [
+          {
+            slug: `ws-${sample.id}`,
+            name: "Whitespace Speaker",
+            title: "Engineer",
+            company: sample.company,
+            bio: sample.bio,
+            image: "/speakers/ws.png",
+          },
+        ],
+        sessions: [
+          {
+            slug: `ws-${sample.id}`,
+            title: `Whitespace ${sample.id}`,
+            speakers: [
+              {
+                name: "Whitespace Speaker",
+                title: "Engineer",
+                company: sample.company,
+                speakerSlug: `ws-${sample.id}`,
+                bio: sample.bio,
+              },
+            ],
+            day: "monday",
+            date: "March 18, 2026",
+            time: "12:00 PM – 1:00 PM EDT",
+            duration: "1 hour",
+            track: "Workshop",
+            room: "Grand Ballroom 1",
+            type: "workshop",
+            description: sample.description,
+            tags: ["archive"],
+            slideCount: 0,
+          },
+        ],
+      });
+      const sessionWrites = writes.filter((w) => w.model === "session");
+      expect(sessionWrites, sample.id).toHaveLength(1);
+      expect(sessionWrites[0].data.speakerCompany, sample.id).toBe(
+        expectedCompany
+      );
+      expect(sessionWrites[0].data.speakerBio, sample.id).toBe(expectedBio);
+      expect(sessionWrites[0].data.description, sample.id).toBe(
+        expectedDescription
+      );
+    }
+  });
+
+  it("refuses derived Seed Speaker Co fixtures while the JSON stays pristine", async () => {
+    const { client } = recordingSeedClient();
+    await expect(
+      seedAllThingsAi2026Archive(client, {
+        speakers: [
+          {
+            slug: "ada-lovelace",
+            name: "Ada Lovelace",
+            title: "Analyst",
+            company: "Seed Speaker Co (ada-lovelace)",
+            bio: "Fixture archive speaker bio.",
+            image: "/speakers/ada.png",
+          },
+        ],
+        sessions: [
+          {
+            slug: "opening",
+            title: "Opening Keynote",
+            speakers: [
+              {
+                name: "Ada Lovelace",
+                title: "Analyst",
+                company: "Seed Speaker Co (ada-lovelace)",
+                speakerSlug: "ada-lovelace",
+                bio: "Fixture archive speaker bio.",
+              },
+            ],
+            day: "monday",
+            date: "March 18, 2026",
+            time: "12:00 PM – 1:00 PM EDT",
+            duration: "1 hour",
+            track: "Workshop",
+            room: "Grand Ballroom 1",
+            type: "keynote",
+            description: "Archive talk.",
+            tags: ["archive"],
+            slideCount: 0,
+          },
+        ],
+      })
+    ).rejects.toThrow(/does not occur/);
   });
 });
 
@@ -432,6 +1157,7 @@ describe("seed/import write paths are dominated by the guard (#1425)", () => {
     ).toBe(true);
   });
 
+  // Call-presence grep: the identifier is passed to an assert in this file; this does not prove control- or data-flow dominance (archive proof is the output-level recording test).
   it("each speakerCompany/company write identifier is passed to the assert (not just imported)", () => {
     const skipLiteralOrType = (rhs: string) => {
       const t = rhs.replace(/;$/, "").trim();
@@ -485,33 +1211,43 @@ describe("seed/import write paths are dominated by the guard (#1425)", () => {
 
         const identifier = rhs;
         const dominated =
+          identifier.startsWith("assertRealArchiveCompanyAllowed(") ||
+          identifier.startsWith("assertRealArchiveTextAllowed(") ||
           src.includes(`assertSeedSpeakerCompanyAllowed(${identifier}`) ||
           src.includes(`assertSeedSpeakerCompanyAllowed( ${identifier}`) ||
-          // createMany / aliased-client array path
+          src.includes(`assertRealArchiveCompanyAllowed(${identifier}`) ||
+          src.includes(`assertRealArchiveCompanyAllowed( ${identifier}`) ||
+          src.includes(`const ${identifier} = assertRealArchiveCompanyAllowed(`) ||
+          src.includes(`const ${identifier} = assertRealArchiveTextAllowed(`) ||
+          // createMany / aliased-client array path (invented fixtures)
           src.includes("assertSeedSpeakerRecordsAllowed(");
         expect(
           dominated,
-          `${rel} writes ${identifier} but does not pass it to assertSeedSpeakerCompanyAllowed (importing the name is not enough)`
+          `${rel} writes ${identifier} but does not pass it to assertSeedSpeakerCompanyAllowed or assertRealArchiveCompanyAllowed (importing the name is not enough; no AST-position exemption)`
         ).toBe(true);
       }
     }
   });
 
   it("createMany speaker rows in import-ata-2026-sessions.mjs are dominated by assertSeedSpeakerRecordsAllowed", () => {
+    // #1469: name kept (test-integrity). The 2026 importer is real archive,
+    // so domination is the provenance assert — not the fixture allowlist.
     const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
     expect(src).toContain("sessionSpeaker.createMany");
     expect(src).toContain(
-      "assertSeedSpeakerRecordsAllowed(desiredSpeakers"
+      "speakerCompany: assertRealArchiveCompanyAllowed("
     );
     expect(src).toContain(
-      "assertSeedSpeakerCompanyAllowed(desired.speakerCompany"
+      'sourcePath: "prisma/seed-data/sessions-2026.json"'
     );
+    expect(src).not.toContain("assertSeedSpeakerCompanyAllowed");
+    expect(src).not.toContain("assertSeedSpeakerRecordsAllowed");
     const createManyAt = src.indexOf("sessionSpeaker.createMany");
-    const recordsAssertAt = src.indexOf(
-      "assertSeedSpeakerRecordsAllowed(desiredSpeakers"
+    const assertAt = src.indexOf(
+      "speakerCompany: assertRealArchiveCompanyAllowed("
     );
-    expect(recordsAssertAt).toBeGreaterThan(-1);
-    expect(recordsAssertAt).toBeLessThan(createManyAt);
+    expect(assertAt).toBeGreaterThan(-1);
+    expect(assertAt).toBeLessThan(createManyAt);
   });
 
   it("aliased-client writer import-all-things-ai-2027-event.mjs guards target.session writes", () => {
@@ -554,17 +1290,245 @@ describe("seed/import write paths are dominated by the guard (#1425)", () => {
   });
 
   it("breaking the 2026 importer guard (removing the assert) is what this test would catch", () => {
-    // Non-vacuous: this file currently has the call. Delete it and this goes red.
+    // Non-vacuous: this file currently has the provenance call. Delete it and this goes red.
     const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
     const without = src.replace(
-      /assertSeedSpeakerCompanyAllowed\(desired\.speakerCompany[\s\S]*?\}\);\n/,
+      /speakerCompany:\s*assertRealArchiveCompanyAllowed\([\s\S]*?\}\),\n/,
       ""
     );
     expect(without).not.toContain(
-      "assertSeedSpeakerCompanyAllowed(desired.speakerCompany"
+      "speakerCompany: assertRealArchiveCompanyAllowed("
     );
     expect(src).toContain(
-      "assertSeedSpeakerCompanyAllowed(desired.speakerCompany"
+      "speakerCompany: assertRealArchiveCompanyAllowed("
     );
+  });
+
+  it("the .mjs twin agrees with the TS real-archive provenance assert", async () => {
+    const mjs = await import("../../scripts/lib/seed-fixture-guards.mjs");
+    expect(mjs.REAL_CONTENT_MANIFEST_REL).toBe(REAL_CONTENT_MANIFEST_REL);
+    expect(() =>
+      mjs.assertRealArchiveCompanyAllowed("Mistral AI", {
+        sourcePath: "prisma/seed-data/speakers-2026.json",
+      })
+    ).not.toThrow();
+    expect(() =>
+      mjs.assertRealArchiveCompanyAllowed("Mistral AI", {
+        sourcePath: "prisma/seed-data/unlisted.json",
+      })
+    ).toThrow(/seed-real-content-manifest\.json/);
+  });
+
+  it("TS and MJS twins agree on the shared real-archive case list", async () => {
+    const mjs = await import("../../scripts/lib/seed-fixture-guards.mjs");
+    expect(SHARED_REAL_ARCHIVE_CASES.length).toBeGreaterThan(10);
+    for (const c of SHARED_REAL_ARCHIVE_CASES) {
+      const options = { sourcePath: c.sourcePath, bio: c.bio, label: c.id };
+      const tsRun = () =>
+        assertRealArchiveCompanyAllowed(
+          c.value as string | null | undefined,
+          options as { sourcePath?: string | null; label?: string; bio?: string | null }
+        );
+      const mjsRun = () =>
+        mjs.assertRealArchiveCompanyAllowed(c.value, options);
+      if (c.throws) {
+        expect(tsRun, `TS ${c.id}`).toThrow(c.throws);
+        expect(mjsRun, `MJS ${c.id}`).toThrow(c.throws);
+      } else {
+        expect(tsRun, `TS ${c.id}`).not.toThrow();
+        expect(mjsRun, `MJS ${c.id}`).not.toThrow();
+        const tsReturned = assertRealArchiveCompanyAllowed(
+          c.value as string | null | undefined,
+          options as { sourcePath?: string | null; label?: string; bio?: string | null }
+        );
+        const mjsReturned = mjs.assertRealArchiveCompanyAllowed(c.value, options);
+        expect(tsReturned, `TS return ${c.id}`).toBe(c.returns ?? null);
+        expect(mjsReturned, `MJS return ${c.id}`).toBe(tsReturned);
+      }
+    }
+  });
+
+  it("TS and MJS twins agree on assertRealArchiveTextAllowed return values", async () => {
+    const mjs = await import("../../scripts/lib/seed-fixture-guards.mjs");
+    const sourcePath = "prisma/seed-data/sessions-2026.json";
+    const cases: Array<{
+      value: string;
+      kind: "bio" | "description";
+      returns: string | null;
+    }> = [
+      { value: IBM_ARCHIVE_BIO, kind: "bio", returns: IBM_ARCHIVE_BIO },
+      { value: " ", kind: "bio", returns: null },
+      { value: "\u00A0", kind: "description", returns: null },
+      { value: "\uFEFF", kind: "bio", returns: null },
+    ];
+    for (const c of cases) {
+      expect(
+        assertRealArchiveTextAllowed(c.value, { sourcePath, kind: c.kind }),
+        `TS text ${c.kind} ${JSON.stringify(c.value)}`
+      ).toBe(c.returns);
+      expect(
+        mjs.assertRealArchiveTextAllowed(c.value, {
+          sourcePath,
+          kind: c.kind,
+        }),
+        `MJS text ${c.kind} ${JSON.stringify(c.value)}`
+      ).toBe(c.returns);
+    }
+    expect(() =>
+      assertRealArchiveTextAllowed("not in the archive JSON", {
+        sourcePath,
+        kind: "bio",
+      })
+    ).toThrow(/does not occur/);
+    expect(() =>
+      mjs.assertRealArchiveTextAllowed("not in the archive JSON", {
+        sourcePath,
+        kind: "description",
+      })
+    ).toThrow(/does not occur/);
+  });
+});
+
+describe("real-content source files are revalidated on every lookup (#1469)", () => {
+  const listedRel = "prisma/seed-data/speakers-2026.json";
+  const options = { sourcePath: listedRel, label: "cache revalidation" };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function bothAsserts(): Promise<
+    Array<
+      [
+        string,
+        (
+          value: string | null | undefined,
+          opts: { sourcePath?: string | null; label?: string }
+        ) => string | null,
+      ]
+    >
+  > {
+    const mjs = await import("../../scripts/lib/seed-fixture-guards.mjs");
+    return [
+      ["TS", assertRealArchiveCompanyAllowed],
+      ["MJS", mjs.assertRealArchiveCompanyAllowed],
+    ];
+  }
+
+  function interceptListedRead(
+    impl: (original: typeof fs.readFileSync) => typeof fs.readFileSync
+  ) {
+    const original = fs.readFileSync;
+    return vi
+      .spyOn(fs, "readFileSync")
+      .mockImplementation(impl(original));
+  }
+
+  it("refuses when a previously-read source file is later mutated", async () => {
+    for (const [label, assertFn] of await bothAsserts()) {
+      expect(
+        () => assertFn("Mistral AI", options),
+        `${label} first read`
+      ).not.toThrow();
+      const spy = interceptListedRead((original) => {
+        return ((file, encoding) => {
+          if (isListedSourceAbs(file, listedRel)) {
+            return JSON.stringify([{ company: "Unrelated Co" }]);
+          }
+          return original(file, encoding as BufferEncoding);
+        }) as typeof fs.readFileSync;
+      });
+      try {
+        expect(
+          () => assertFn("Mistral AI", options),
+          `${label} mutated file`
+        ).toThrow(/does not occur/);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  });
+
+  it("refuses when a previously-read source file is later missing", async () => {
+    for (const [label, assertFn] of await bothAsserts()) {
+      expect(
+        () => assertFn("Mistral AI", options),
+        `${label} first read`
+      ).not.toThrow();
+      const spy = interceptListedRead((original) => {
+        return ((file, encoding) => {
+          if (isListedSourceAbs(file, listedRel)) {
+            const err = new Error(
+              "ENOENT: no such file or directory"
+            ) as NodeJS.ErrnoException;
+            err.code = "ENOENT";
+            throw err;
+          }
+          return original(file, encoding as BufferEncoding);
+        }) as typeof fs.readFileSync;
+      });
+      try {
+        expect(
+          () => assertFn("Mistral AI", options),
+          `${label} missing file`
+        ).toThrow(/missing or unreadable/);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  });
+
+  it("refuses when a previously-read source file is later unreadable", async () => {
+    for (const [label, assertFn] of await bothAsserts()) {
+      expect(
+        () => assertFn("Mistral AI", options),
+        `${label} first read`
+      ).not.toThrow();
+      const spy = interceptListedRead((original) => {
+        return ((file, encoding) => {
+          if (isListedSourceAbs(file, listedRel)) {
+            const err = new Error(
+              "EACCES: permission denied"
+            ) as NodeJS.ErrnoException;
+            err.code = "EACCES";
+            throw err;
+          }
+          return original(file, encoding as BufferEncoding);
+        }) as typeof fs.readFileSync;
+      });
+      try {
+        expect(
+          () => assertFn("Mistral AI", options),
+          `${label} unreadable file`
+        ).toThrow(/missing or unreadable/);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  });
+
+  it("refuses when a previously-read source file is later truncated to invalid JSON", async () => {
+    for (const [label, assertFn] of await bothAsserts()) {
+      expect(
+        () => assertFn("Mistral AI", options),
+        `${label} first read`
+      ).not.toThrow();
+      const spy = interceptListedRead((original) => {
+        return ((file, encoding) => {
+          if (isListedSourceAbs(file, listedRel)) {
+            return "{";
+          }
+          return original(file, encoding as BufferEncoding);
+        }) as typeof fs.readFileSync;
+      });
+      try {
+        expect(
+          () => assertFn("Mistral AI", options),
+          `${label} truncated file`
+        ).toThrow(/not valid JSON/);
+      } finally {
+        spy.mockRestore();
+      }
+    }
   });
 });

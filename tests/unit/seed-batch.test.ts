@@ -464,43 +464,7 @@ describe("All Things AI 2026 archive is unmarked real data", () => {
       expoHallId: "room_expo",
       workshopLabId: "room_lab",
     });
-    const archive = await seedAllThingsAi2026Archive(client, {
-      speakers: [
-        {
-          slug: "ada-lovelace",
-          name: "Ada Lovelace",
-          title: "Analyst",
-          company: "Seed Speaker Co (ada-lovelace)",
-          bio: "Fixture archive speaker bio.",
-          image: "/speakers/ada.png",
-        },
-      ],
-      sessions: [
-        {
-          slug: "opening",
-          title: "Opening Keynote",
-          speakers: [
-            {
-              name: "Ada Lovelace",
-              title: "Analyst",
-              company: "Seed Speaker Co (ada-lovelace)",
-              speakerSlug: "ada-lovelace",
-              bio: "Fixture archive speaker bio.",
-            },
-          ],
-          day: "monday",
-          date: "March 18, 2026",
-          time: "12:00 PM – 1:00 PM EDT",
-          duration: "1 hour",
-          track: "Workshop",
-          room: "Grand Ballroom 1",
-          type: "keynote",
-          description: "Archive talk.",
-          tags: ["archive"],
-          slideCount: 0,
-        },
-      ],
-    });
+    const archive = await seedAllThingsAi2026Archive(client);
 
     const inventedEvent = writes.find(
       (w) => w.model === "event" && w.data.name === "All Things AI 2027"

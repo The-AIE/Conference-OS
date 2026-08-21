@@ -8,6 +8,8 @@ import fs from 'fs';
 import { parseTimeRange } from '../src/lib/parse-time-range';
 import { matchesProtectedDatabaseHost } from '../src/lib/protected-database-hosts';
 import {
+  assertRealArchiveCompanyAllowed,
+  assertRealArchiveTextAllowed,
   assertSeedSpeakerCompanyAllowed,
   assertSeedTicketTypeAllowed,
 } from '../src/lib/seed-fixture-guards';
@@ -472,11 +474,30 @@ export async function seedAllThingsAi2026Archive(
     const { start, end } = parseTimeRange(sx.date, sx.time);
     const primary = sx.speakers[0];
     const profile = primary ? speakersBySlug[primary.speakerSlug] : undefined;
-    const speakerCompany = primary?.company ?? profile?.company;
-    const speakerBio = primary?.bio ?? profile?.bio;
-    assertSeedSpeakerCompanyAllowed(speakerCompany, {
+    // Persist the assert *return*, not the local: whitespace-only / NBSP /
+    // U+FEFF company, bio, and description become null by construction.
+    // Local seeding only: the ordinary after-read / before-write race is
+    // accepted — the source file is not locked between these lookups and
+    // the session.create below.
+    const speakerCompany = assertRealArchiveCompanyAllowed(
+      primary?.company ?? profile?.company,
+      {
+        sourcePath: "prisma/seed-data/sessions-2026.json",
+        label: sx.title,
+      }
+    );
+    const speakerBio = assertRealArchiveTextAllowed(
+      primary?.bio ?? profile?.bio,
+      {
+        sourcePath: "prisma/seed-data/sessions-2026.json",
+        label: sx.title,
+        kind: "bio",
+      }
+    );
+    const description = assertRealArchiveTextAllowed(sx.description, {
+      sourcePath: "prisma/seed-data/sessions-2026.json",
       label: sx.title,
-      bio: speakerBio,
+      kind: "description",
     });
     await db.session.create({
       data: {
@@ -485,7 +506,7 @@ export async function seedAllThingsAi2026Archive(
         trackId: tracksByName[sx.track]?.id,
         roomId: sx.room ? roomsByName[sx.room]?.id : undefined,
         title: sx.title,
-        description: sx.description,
+        description,
         speakerName: sx.speakers.map((sp) => sp.name).join(' & ') || undefined,
         speakerTitle: primary?.title ?? profile?.title,
         speakerCompany,
