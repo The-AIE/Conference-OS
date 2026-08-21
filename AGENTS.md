@@ -66,10 +66,11 @@ rule applies operationally.
   renaming an env var *name* is fine.
 - **Auth and consent boundaries** — Clerk configuration, authorization
   middleware, attendee PII and consent handling (`docs/MCP-RBAC.md`).
-- **Control-plane files** — the machinery that defines or enforces the merge
-  rules: the review-evidence and merge workflows,
-  `.github/review-evidence-trust.json`, `scripts/merge-on-green.mjs`, and the
-  gate scripts. Changes ride normal reviewed PRs with the owner in the loop.
+- **Control-plane files** — anything that defines or enforces the merge
+  rules: this file (`AGENTS.md`) and `.agents/gate.json`, the review-evidence
+  and merge workflows, `.github/review-evidence-trust.json`,
+  `scripts/merge-on-green.mjs`, and the gate scripts. Changes ride normal
+  reviewed PRs with the owner in the loop.
 - **Outward-facing acts** — sending attendee email/SMS, publishing a public
   launch.
 - **Style commitments and major-version PRs** — subjective product, UX,
