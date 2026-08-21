@@ -77,7 +77,7 @@ describe("makeSeedBatch format", () => {
     expect(isSeedBatchId("real-content")).toBe(false);
   });
 
-  it(`describeSeedBatch names null as ${UNMARKED_PROVENANCE}, not real`, () => {
+  it("describeSeedBatch names null as unmarked provenance, not real", () => {
     expect(describeSeedBatch(null)).toBe(UNMARKED_PROVENANCE);
     expect(describeSeedBatch(undefined)).toBe(UNMARKED_PROVENANCE);
     expect(describeSeedBatch("")).toBe(UNMARKED_PROVENANCE);

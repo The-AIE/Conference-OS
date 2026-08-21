@@ -16,9 +16,11 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  describeSeedBatch,
   isApplyRequested,
   seedBatchEqualsWhere,
   seedBatchListWhere,
+  UNMARKED_PROVENANCE,
 } from "../../scripts/seed-batch";
 import {
   formatPurgeReport,
@@ -34,7 +36,6 @@ import {
   collectUnmarkedCounts,
   parseListSeededArgs,
 } from "../../scripts/list-seeded";
-import { UNMARKED_PROVENANCE } from "../../scripts/seed-batch";
 
 const MARKER_NOISY = "ep-noisy-wildflower-amb4t05z";
 const MARKER_ATA = "ep-misty-poetry-awxezivj";
@@ -456,7 +457,7 @@ describe("list-seeded arg parsing", () => {
 });
 
 describe("collectUnmarkedCounts — NULL is unmarked, not real", () => {
-  it(`counts null seedBatch rows as ${UNMARKED_PROVENANCE}`, async () => {
+  it("counts null seedBatch rows as unmarked provenance", async () => {
     const db = mockPurgeDb({
       rows: {
         sessions: [
@@ -490,6 +491,8 @@ describe("collectUnmarkedCounts — NULL is unmarked, not real", () => {
     expect(counts.find((c) => c.model === "Session")?.count).toBe(1);
     expect(counts.find((c) => c.model === "TicketType")?.count).toBe(1);
     expect(counts.find((c) => c.model === "FaqItem")?.count).toBe(0);
+    expect(describeSeedBatch(null)).toBe(UNMARKED_PROVENANCE);
+    expect(describeSeedBatch(BATCH)).not.toBe(UNMARKED_PROVENANCE);
   });
 });
 
