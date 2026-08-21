@@ -103,7 +103,6 @@ describe("database-env-guard fail-closed (#1470)", () => {
     expect(isProductionDatabaseHost(LOOPBACK)).toBe(false);
     expect(isProductionDatabaseHost(NONPROD)).toBe(false);
     expect(isProductionDatabaseHost(undefined)).toBe(false);
-    expect(isProductionDatabaseHost("not-a-url")).toBe(false);
   });
 
   it("preview isolation refuses the ?host= bypass", () => {
@@ -224,8 +223,31 @@ describe("database-env-guard fail-closed (#1470 round 3)", () => {
     expect(extractDatabaseConnectionTargets("not a url at all")).toBeNull();
     expect(extractDatabaseHostname("")).toBeNull();
     expect(extractDatabaseHostname("not a url at all")).toBeNull();
+    // Absent stays not-production. Present-but-unparseable is refused
+    // (#1484) — parser-null is not "safe".
     expect(isProductionDatabaseHost("")).toBe(false);
-    expect(isProductionDatabaseHost("not a url at all")).toBe(false);
+    expect(isProductionDatabaseHost("not a url at all")).toBe(true);
+  });
+
+  it("refuses a present-but-unparseable DATABASE_URL (fail closed, #1484)", () => {
+    expect(isProductionDatabaseHost("not a url at all")).toBe(true);
+    expect(isProductionDatabaseHost("not-a-url")).toBe(true);
+    expect(isProductionDatabaseHost(undefined)).toBe(false);
+    expect(isProductionDatabaseHost("")).toBe(false);
+    expect(isProductionDatabaseHost("   ")).toBe(false);
+    expect(
+      validateNonProductionDatabaseIsolation("not a url at all", {
+        vercelEnv: "preview",
+      }),
+    ).toMatch(/Production Neon host/);
+    expect(
+      validateNonProductionDatabaseIsolation("", { vercelEnv: "preview" }),
+    ).toBeNull();
+    expect(
+      validateNonProductionDatabaseIsolation(undefined, {
+        vercelEnv: "preview",
+      }),
+    ).toBeNull();
   });
 
   it("allows percent-encoded equivalent of the proven-safe host (#1470 round 3)", () => {

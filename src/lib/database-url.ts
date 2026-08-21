@@ -242,6 +242,10 @@ function normalizeProductionHostGuardOptions(
  * production?" — see ProductionHostGuardOptions. Relaxed mode still
  * refuses an unknown `hostaddr` (numeric TCP override, never an
  * ephemeral Neon preview endpoint).
+ *
+ * Absent DATABASE_URL (unset / empty / whitespace) returns false so
+ * callers with no database configured stay unblocked.
+ * Present-but-unparseable values return true (fail closed, #1484).
  */
 export function isProductionDatabaseHost(
   databaseUrl: string | undefined,
@@ -252,7 +256,11 @@ export function isProductionDatabaseHost(
   const requireProvenSafe = options.requireProvenSafe !== false;
 
   const targets = extractDatabaseConnectionTargets(databaseUrl);
-  if (!targets) return false;
+  if (!targets) {
+    // Parser returns null for both "no URL" and "garbage text".
+    // Only the former is safe to treat as not-production (#1484).
+    return Boolean(databaseUrl && String(databaseUrl).trim());
+  }
   if (targets.parseError) return true;
 
   const authorityNorm = normalizeDatabaseHost(targets.authorityHost);

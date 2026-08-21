@@ -267,9 +267,12 @@ function normalizeProductionHostGuardOptions(markerOrOptions) {
  * `host=` / `hostaddr=` / `options=endpoint=` and failed open on
  * unknown hosts).
  *
- * Missing or malformed non-URL strings still return false so Prisma
- * can surface them. An explicit `marker` / `productionHostMarker` only
- * *adds* a fingerprint; it does not re-open the unknown-host default.
+ * Absent DATABASE_URL (unset / empty / whitespace) still returns
+ * false so callers with no database configured stay unblocked.
+ * Present-but-unparseable values cannot be proven safe and return
+ * true (fail closed, #1484). An explicit `marker` /
+ * `productionHostMarker` only *adds* a fingerprint; it does not
+ * re-open the unknown-host default.
  *
  * @param {string | undefined} databaseUrl
  * @param {string | ProductionHostGuardOptions} [markerOrOptions]
@@ -281,7 +284,11 @@ export function isProductionDatabaseHost(databaseUrl, markerOrOptions) {
   const requireProvenSafe = options.requireProvenSafe !== false;
 
   const targets = extractDatabaseConnectionTargets(databaseUrl);
-  if (!targets) return false;
+  if (!targets) {
+    // Parser returns null for both "no URL" and "garbage text".
+    // Only the former is safe to treat as not-production (#1484).
+    return Boolean(databaseUrl && String(databaseUrl).trim());
+  }
   if (targets.parseError) return true;
 
   const authorityNorm = normalizeDatabaseHost(targets.authorityHost);

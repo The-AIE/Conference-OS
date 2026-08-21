@@ -166,7 +166,8 @@ describe("isForbiddenProductionHost — missing / malformed URL", () => {
     ];
     for (const url of malformed) {
       expect(() => isForbiddenProductionHost(url, undefined)).not.toThrow();
-      expect(isForbiddenProductionHost(url, undefined)).toBe(false);
+      // Present-but-unparseable cannot be proven safe — refuse (#1484).
+      expect(isForbiddenProductionHost(url, undefined)).toBe(true);
     }
     // `postgresql://` parses as a URL with an empty host. #1470 fail-closed:
     // a host that cannot be proven non-production is refused.
