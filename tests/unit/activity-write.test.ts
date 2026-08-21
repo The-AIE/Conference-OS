@@ -176,6 +176,28 @@ describe('activity write path (#789 / C1)', () => {
     expect(mocks.create).toHaveBeenCalledTimes(2);
   });
 
+  it('writes through the supplied store, not global prisma', async () => {
+    const txCreate = vi.fn().mockResolvedValue({ id: 'act_tx' });
+    mocks.create.mockResolvedValue({ id: 'act_global' });
+
+    const result = await recordActivity(
+      {
+        eventId: 'evt_1',
+        name: ACTIVITY_EVENT_NAMES.projectReanchored,
+        summary: 'Project re-anchored',
+        actorType: 'HUMAN',
+        actorId: 'user1',
+      },
+      { domainEvent: { create: txCreate } }
+    );
+
+    expect(result).toEqual({ ok: true, id: 'act_tx', created: true });
+    expect(txCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(txCreate.mock.calls[0][0].data.eventId).toBe('evt_1');
+    expect(txCreate.mock.calls[0][0].data.actorId).toBe('user1');
+  });
+
   it('never throws when the database fails — originating op continues', async () => {
     mocks.create.mockRejectedValueOnce(new Error('connection refused'));
 

@@ -181,9 +181,11 @@ function seedStore(
   store.milestoneFindMany.mockResolvedValue(
     overrides.milestones ?? DRIFTED_MILESTONES
   );
-  store.queryRaw.mockResolvedValue([
-    { id: event.id, slug: event.slug, startDate: event.startDate },
-  ]);
+  scopedEventLock(store, {
+    id: event.id,
+    slug: event.slug,
+    startDate: event.startDate,
+  });
 }
 
 function seedHappyPath() {
@@ -200,6 +202,37 @@ function rawSql(call: unknown[]): string {
     return (head as { strings: string[] }).strings.join(' ');
   }
   return String(head);
+}
+
+function queryRawParams(call: unknown[]): unknown[] {
+  const head = call[0];
+  // Tagged-template calls pass a TemplateStringsArray first — that is an
+  // Array, so `'values' in head` is true via Array.prototype.values.
+  if (Array.isArray(head)) {
+    return call.slice(1);
+  }
+  if (head && typeof head === 'object' && head !== null && 'values' in head) {
+    const values = (head as { values: unknown }).values;
+    if (Array.isArray(values)) return values;
+  }
+  return call.slice(1);
+}
+
+function scopedEventLock(
+  store: typeof mocks.prisma,
+  row: { id: string; slug: string; startDate: Date }
+) {
+  store.queryRaw.mockImplementation(async (...args: unknown[]) => {
+    const sql = rawSql(args);
+    if (!/"Event"/.test(sql) || !/FOR UPDATE/i.test(sql)) {
+      return [];
+    }
+    const params = queryRawParams(args);
+    if (!params.includes(row.id)) {
+      return [];
+    }
+    return [{ id: row.id, slug: row.slug, startDate: row.startDate }];
+  });
 }
 
 async function previewHash(): Promise<string> {
@@ -407,9 +440,7 @@ describe('applyPlaybookReanchorAction', () => {
       startDate: new Date('2027-05-01T00:00:00.000Z'),
     };
     mocks.tx.eventFindUnique.mockResolvedValue(movedEvent);
-    mocks.tx.queryRaw.mockResolvedValue([
-      { id: movedEvent.id, slug: movedEvent.slug, startDate: movedEvent.startDate },
-    ]);
+    scopedEventLock(mocks.tx, movedEvent);
     const result = await applyPlaybookReanchorAction(
       'ata-2027',
       'evt1',
@@ -568,6 +599,72 @@ describe('applyPlaybookReanchorAction', () => {
       data: { shiftedTasks: 0, shiftedMilestones: 0 },
     });
     expect(mocks.tx.taskUpdate).not.toHaveBeenCalled();
+    expect(mocks.tx.milestoneUpdate).not.toHaveBeenCalled();
+    expect(mocks.tx.projectUpdate).not.toHaveBeenCalled();
+    expect(mocks.recordActivity).not.toHaveBeenCalled();
+  });
+
+  it('is a no-op with no provenance or date write when the applied anchor is null and provenanced rows already match', async () => {
+    seedHappyPath();
+    const unanchored = {
+      ...TEMPLATE_PROJECT,
+      playbookAppliedAnchorAt: null,
+    };
+    const alignedTasks = [
+      {
+        id: 't-ok',
+        title: 'Close CFP',
+        status: 'TODO',
+        startAt: new Date('2026-12-16T00:00:00.000Z'),
+        dueAt: new Date('2026-12-16T00:00:00.000Z'),
+        playbookGenerated: true,
+      },
+    ];
+    const alignedMilestones = [
+      {
+        id: 'm-ok',
+        name: 'Program',
+        status: 'OPEN',
+        dueAt: new Date('2026-12-16T00:00:00.000Z'),
+        playbookGenerated: true,
+      },
+    ];
+    seedStore(mocks.prisma, {
+      project: unanchored,
+      tasks: alignedTasks,
+      milestones: alignedMilestones,
+    });
+    seedStore(mocks.tx, {
+      project: unanchored,
+      tasks: alignedTasks,
+      milestones: alignedMilestones,
+    });
+    const preview = await previewPlaybookReanchorAction(
+      'ata-2027',
+      'evt1',
+      'proj1'
+    );
+    expect(preview.success).toBe(true);
+    expect(preview.data?.taskChanges).toEqual([]);
+    expect(preview.data?.milestoneChanges).toEqual([]);
+    expect(preview.data?.appliedAnchorDay).toBeNull();
+    expect(preview.data?.needsBaseline).toBe(true);
+
+    const result = await applyPlaybookReanchorAction(
+      'ata-2027',
+      'evt1',
+      'proj1',
+      preview.data!.proposalHash
+    );
+    expect(result).toEqual({
+      success: true,
+      data: { shiftedTasks: 0, shiftedMilestones: 0 },
+    });
+    expect(mocks.tx.projectUpdate).not.toHaveBeenCalled();
+    expect(mocks.tx.taskUpdate).not.toHaveBeenCalled();
+    expect(mocks.tx.milestoneUpdate).not.toHaveBeenCalled();
+    expect(mocks.tx.taskUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.tx.milestoneUpdateMany).not.toHaveBeenCalled();
     expect(mocks.recordActivity).not.toHaveBeenCalled();
   });
 
@@ -640,15 +737,16 @@ describe('applyPlaybookReanchorAction', () => {
     seedHappyPath();
     const hash = await previewHash();
     // Unlocked read still returns the previewed date; the FOR UPDATE row
-    // shows a concurrent organizer already moved the event start.
+    // shows a concurrent organizer already moved the event start. The
+    // mock only returns that moved row when the lock query is a FOR
+    // UPDATE against Event bound to THIS event's id.
+    const lockedEvent = {
+      id: EVENT.id,
+      slug: EVENT.slug,
+      startDate: new Date('2027-05-01T00:00:00.000Z'),
+    };
     mocks.tx.eventFindUnique.mockResolvedValue(EVENT);
-    mocks.tx.queryRaw.mockResolvedValue([
-      {
-        id: EVENT.id,
-        slug: EVENT.slug,
-        startDate: new Date('2027-05-01T00:00:00.000Z'),
-      },
-    ]);
+    scopedEventLock(mocks.tx, lockedEvent);
     const result = await applyPlaybookReanchorAction(
       'ata-2027',
       'evt1',
@@ -658,7 +756,13 @@ describe('applyPlaybookReanchorAction', () => {
     expect(result.success).toBe(false);
     expect(result.error).toBe(STALE_REANCHOR_PLAN_ERROR);
     expect(mocks.tx.queryRaw).toHaveBeenCalled();
-    expect(rawSql(mocks.tx.queryRaw.mock.calls[0])).toMatch(/FOR UPDATE/i);
+    const lockCall = mocks.tx.queryRaw.mock.calls[0];
+    expect(rawSql(lockCall)).toMatch(/FROM\s+"Event"/i);
+    expect(rawSql(lockCall)).toMatch(/FOR UPDATE/i);
+    expect(queryRawParams(lockCall)).toContain(EVENT.id);
+    expect(mocks.tx.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.tx.eventFindUnique.mock.invocationCallOrder[0]
+    );
     expect(mocks.tx.taskUpdate).not.toHaveBeenCalled();
     expect(mocks.tx.projectUpdate).not.toHaveBeenCalled();
     expect(txState.committed).toBe(true);
