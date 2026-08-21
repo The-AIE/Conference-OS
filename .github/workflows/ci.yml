@@ -78,8 +78,23 @@ jobs:
         # Named script + raised heap: full-repo tsc has OOM'd on default runner
         # memory during large schema/PR waves (see fleet notes / #889 CI).
         run: npm run typecheck:ci
+      # Owner-authorized CI-speed change (2026-08-21). The cache key includes
+      # github.sha so every run saves its updated .eslintcache under a fresh
+      # key; restore-keys falls back to the newest cache for the same
+      # lockfile + eslint config, so config or dependency changes start cold.
+      - name: Restore ESLint cache
+        uses: actions/cache@v6
+        with:
+          path: .eslintcache
+          key: ${{ runner.os }}-eslint-${{ hashFiles('package-lock.json', 'eslint.config.mjs') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-eslint-${{ hashFiles('package-lock.json', 'eslint.config.mjs') }}-
       - name: Lint
-        run: npm run lint
+        # --cache-strategy content, not the mtime default: every CI checkout
+        # is fresh, so file mtimes always change and an mtime-keyed cache
+        # would never hit. Content hashing re-lints only files whose bytes
+        # differ from the cached run.
+        run: npm run lint -- --cache --cache-location .eslintcache --cache-strategy content
       - name: Unit + spec tests
         run: npx vitest run --reporter=verbose
       - name: Repository script tests
@@ -196,6 +211,21 @@ jobs:
       - name: Verify migration replay matches Prisma schema
         run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
       - run: npm run seed
+      # Owner-authorized CI-speed change (2026-08-21): persist Next.js's
+      # incremental compiler cache between runs — warm builds skip recompiling
+      # unchanged modules. Keyed like the ESLint cache above: github.sha makes
+      # each run save; restore-keys serves the newest cache for the same
+      # lockfile. Both matrix shards restore; they race to save the same key
+      # and the loser logs a benign "cache already exists" warning — that is
+      # expected, not a failure. Next.js itself validates staleness, so a
+      # stale restore can only cost time, never correctness.
+      - name: Restore Next.js build cache
+        uses: actions/cache@v6
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
       - run: npm run build
       - name: Boot app
         run: |
