@@ -207,22 +207,31 @@ database.
 ### PR-branch builds are skipped — Ignored Build Step (#1391)
 
 `conference-os-demo` and `conference-os-ata` both carry a Vercel **Ignored
-Build Step** (Project Settings → Git):
+Build Step** (Settings → Build and Deployment):
 
 ```sh
-if [ "$VERCEL_ENV" == "production" ]; then exit 1; else exit 0; fi
+if [ "$VERCEL_ENV" = "production" ]; then exit 1; else exit 0; fi
 ```
+
+(Written with POSIX `=`, not the bashism `==`, so the snippet is safe to
+paste into any shell — Vercel's own KB uses `==`, which works there but
+errors under `dash`, and a failing `[` test silently takes the skip branch.
+The live project settings may still carry the `==` form; behavior on Vercel
+is identical.)
 
 Vercel's exit-code semantics are inverted from intuition: **exit 1 = build,
 exit 0 = skip.** So this builds Production deployments only and skips every
-preview/PR-branch build. Read a `Canceled by Ignored Build Step` status as a
-**deliberate pass**, not a broken build — both projects post it as a green
-commit status on PRs.
+preview/PR-branch build. `VERCEL_ENV` unset or empty also takes the skip
+branch — the default direction is *skip*, not *build*, which is the safe
+failure mode for a rule whose job is "build Production only." Read a
+`Canceled by Ignored Build Step` status as a **deliberate pass**, not a
+broken build — both projects post it as a green commit status on PRs.
 
 Why: before this (set 2026-08-21 for demo; earlier for ata under #1357), the
 demo project built every PR branch against state the branch never owned, so
 every PR carried a guaranteed-red `Vercel – conference-os-demo` check and each
-failed build billed minutes for nothing — #1391 has the per-PR evidence table.
+failed build consumed build time for nothing — #1391 has the per-PR evidence
+table.
 The demo's documented refresh path is a deliberate deploy per
 [`docs/runbooks/demo-refresh.md`](./runbooks/demo-refresh.md), never a per-PR
 build.
