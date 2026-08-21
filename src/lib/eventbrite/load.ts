@@ -277,6 +277,8 @@ export async function applyImport(options: {
           `Clerk create-or-link returned no user id for ${action.attendee.email}`,
         );
       }
+      // Clerk (and EventBrite HTTP earlier in the CLI) is network I/O —
+      // it stays outside the per-attendee DB transaction the writer opens.
       await writer.createRegistration({
         eventId,
         ticketTypeId: action.ticketTypeId!,

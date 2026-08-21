@@ -158,15 +158,14 @@ official request param.
   `SEED_FORCE=1` is set deliberately. A Production import is an
   owner/operator decision executed as a claimed, logged task — never an
   agent's call.
-- **Idempotent, with one known limit.** Re-runs skip by
-  `Registration.eventbriteAttendeeId` (unique) and by (email, event), so a
-  re-run never duplicates. Per-attendee writes are **not** wrapped in one
-  transaction, though: a run interrupted between a registration insert and
-  its answer/ticket side effects leaves that attendee partially imported,
-  and a re-run skips (does not repair) the persisted registration. Making
-  the per-attendee write atomic is tracked as a follow-up (#1446); until it
-  lands, verify the printed summary and investigate any attendee whose run
-  errored mid-write.
+- **Idempotent.** Re-runs skip by `Registration.eventbriteAttendeeId`
+  (unique) and by (email, event), so a re-run never duplicates
+  registrations, answers, or ticket sold counts. Each attendee's
+  registration create, answer upserts, and ticket sold increment run in
+  one `prisma.$transaction` (#1446): a mid-attendee failure rolls back
+  that attendee only, and a re-run retries the whole attendee instead of
+  skipping a partial row. The transaction is per-attendee — it does not
+  wrap the whole import batch or any EventBrite/Clerk network calls.
 - **Attribution and audit.** Imported rows carry
   `registrationSource: EVENTBRITE`, `eventbriteOrderId`,
   `eventbriteBarcode`; the import prints a created/skipped/error summary.
