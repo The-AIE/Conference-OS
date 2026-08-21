@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import {
   PRODUCTION_DATABASE_HOST_MARKER,
   assertBuildDatabaseIsolation,
+  extractDatabaseHostname,
   isProductionDatabaseHost,
   validateNonProductionDatabaseIsolation,
 } from "./database-env-guard.mjs";
@@ -53,5 +54,67 @@ describe("database-env-guard (#229)", () => {
     assert.doesNotThrow(() =>
       assertBuildDatabaseIsolation(NONPROD, "preview", {}),
     );
+  });
+});
+
+const ISSUE_BYPASS =
+  "postgresql://u:p@safe.example/db?host=ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech";
+const LOCALHOST_HOST_BYPASS = `postgresql://u:p@localhost/db?host=${PRODUCTION_DATABASE_HOST_MARKER}-pooler.us-east-1.aws.neon.tech`;
+const HOSTADDR_BYPASS = "postgresql://u:p@safe.example/db?hostaddr=203.0.113.10";
+const OPTIONS_ENDPOINT_BYPASS =
+  "postgresql://u:p@safe.example/db?options=endpoint%3Dep-noisy-wildflower-amb4t05z";
+const UNKNOWN_HOST =
+  "postgresql://u:p@ep-brand-new-unlisted-zzzzzzzz.us-east-1.aws.neon.tech/db?sslmode=require";
+const DEMO_PROD =
+  "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-1.aws.neon.tech/db?sslmode=require";
+const DISAGREE_UNKNOWN =
+  "postgresql://u:p@safe.example/db?host=other.example";
+const LOCAL = "postgresql://u:p@localhost:5432/conference_os";
+const LOOPBACK = "postgresql://u:p@127.0.0.1:5432/conference_os";
+
+describe("database-env-guard fail-closed (#1470)", () => {
+  it("refuses the issue ?host= production bypass", () => {
+    assert.equal(isProductionDatabaseHost(ISSUE_BYPASS), true);
+    assert.equal(
+      extractDatabaseHostname(ISSUE_BYPASS),
+      "ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech",
+    );
+  });
+
+  it("refuses localhost authority with ?host= production", () => {
+    assert.equal(isProductionDatabaseHost(LOCALHOST_HOST_BYPASS), true);
+  });
+
+  it("refuses hostaddr= pointing at a non-loopback IP", () => {
+    assert.equal(isProductionDatabaseHost(HOSTADDR_BYPASS), true);
+  });
+
+  it("refuses options=endpoint= production selector", () => {
+    assert.equal(isProductionDatabaseHost(OPTIONS_ENDPOINT_BYPASS), true);
+  });
+
+  it("refuses when URL-authority host and driver host disagree", () => {
+    assert.equal(isProductionDatabaseHost(DISAGREE_UNKNOWN), true);
+  });
+
+  it("refuses an unrecognized Neon host (fail closed)", () => {
+    assert.equal(isProductionDatabaseHost(UNKNOWN_HOST), true);
+  });
+
+  it("refuses demo production even though pinBranch is null", () => {
+    assert.equal(isProductionDatabaseHost(DEMO_PROD), true);
+  });
+
+  it("still allows loopback and documented nonprod", () => {
+    assert.equal(isProductionDatabaseHost(LOCAL), false);
+    assert.equal(isProductionDatabaseHost(LOOPBACK), false);
+    assert.equal(isProductionDatabaseHost(NONPROD), false);
+  });
+
+  it("preview isolation refuses the ?host= bypass", () => {
+    const err = validateNonProductionDatabaseIsolation(ISSUE_BYPASS, {
+      vercelEnv: "preview",
+    });
+    assert.match(err ?? "", /Production Neon host/);
   });
 });

@@ -316,3 +316,57 @@ describe("protected-host resolver lockstep (#1396)", () => {
     ]);
   });
 });
+
+describe("env-guard production fingerprints include pinBranch: null (#1470)", () => {
+  it("includes demo production even though deriveProtectedDatabaseHosts omits it", async () => {
+    const nodeResolver = await import(
+      "../../scripts/protected-database-hosts.mjs"
+    );
+
+    expect(nodeResolver.ALL_PRODUCTION_ENDPOINT_FINGERPRINTS).toEqual(
+      expect.arrayContaining([CANONICAL_MARKER, ATA_MARKER, DEMO_MARKER]),
+    );
+    expect(nodeResolver.DEFAULT_PROTECTED_DATABASE_HOSTS).not.toContain(
+      DEMO_MARKER,
+    );
+    expect(
+      nodeResolver.isProvenSafeDatabaseHost(
+        "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech",
+      ),
+    ).toBe(true);
+    expect(nodeResolver.isProvenSafeDatabaseHost("localhost")).toBe(true);
+    expect(
+      nodeResolver.isProvenSafeDatabaseHost(
+        "ep-divine-mud-aub01pjx-pooler.us-east-1.aws.neon.tech",
+      ),
+    ).toBe(false);
+    expect(nodeResolver.isProvenSafeDatabaseHost("safe.example")).toBe(false);
+
+    const fixtureMap = {
+      installs: {
+        "conference-os-vercel": {
+          slug: "canonical",
+          pinBranch: "release",
+          neon: { production: { endpointFingerprint: "ep-alpha" } },
+        },
+        two: {
+          slug: "two",
+          pinBranch: "two/release",
+          neon: { production: { endpointFingerprint: "ep-beta" } },
+        },
+        demo: {
+          slug: "demo",
+          pinBranch: null,
+          neon: { production: { endpointFingerprint: "ep-gamma" } },
+        },
+      },
+    };
+    expect(
+      nodeResolver.deriveAllProductionEndpointFingerprints(fixtureMap),
+    ).toEqual(["ep-alpha", "ep-beta", "ep-gamma"]);
+    expect(nodeResolver.deriveProtectedDatabaseHosts(fixtureMap)).toEqual([
+      "ep-alpha",
+      "ep-beta",
+    ]);
+  });
+});

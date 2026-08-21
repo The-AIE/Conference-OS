@@ -16,9 +16,15 @@
  *   - every other install with a non-empty `pinBranch` is included
  *     (those have a controlled production-migrate path; build-time apply
  *     must refuse them)
- *   - installs with `pinBranch: null` (today: conference-os-demo) are
- *     NOT protected. Demo production still applies at Vercel-build time
- *     when additive drift is pending (#1365 / #1405).
+ *   - installs with `pinBranch: null` (today: conference-os-demo) stay
+ *     out of this migrate-deploy set so demo production can still apply
+ *     at Vercel-build time when additive drift is pending (#1365 / #1405).
+ *
+ * The DATABASE_URL env guard (scripts/database-env-guard.mjs, #1470) does
+ * not use this migrate-deploy set as its default. It treats EVERY install's
+ * `neon.production.endpointFingerprint` as production — including
+ * `pinBranch: null` — and fails closed on any host that cannot be proven
+ * non-production (loopback or a documented preview/nonprod fingerprint).
  *
  * The value used is `neon.production.endpointFingerprint`. The guard is
  * offline: it never resolves Neon project ids over the network.
@@ -45,7 +51,10 @@ const installMap = JSON.parse(
  * @typedef {{
  *   slug?: string,
  *   pinBranch?: string | null,
- *   neon?: { production?: { endpointFingerprint?: string } },
+ *   neon?: {
+ *     production?: { endpointFingerprint?: string },
+ *     preview?: { endpointFingerprint?: string },
+ *   },
  * }} InstallEntry
  *
  * @typedef {{ installs?: Record<string, InstallEntry> }} InstallDatabaseMap
@@ -226,4 +235,169 @@ export function matchesProtectedDatabaseHost(
   return hosts.some(
     (marker) => marker && needle.includes(String(marker).toLowerCase()),
   );
+}
+
+/**
+ * Loopback / local-only hosts that may be treated as proven non-production.
+ * Mirrors src/lib/database-url.ts isLocalDatabaseHost.
+ *
+ * @param {string | null | undefined} hostname
+ * @returns {boolean}
+ */
+export function isLocalDatabaseHost(hostname) {
+  const host = String(hostname ?? "")
+    .trim()
+    .toLowerCase();
+  if (!host) return false;
+  if (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host === "0.0.0.0"
+  ) {
+    return true;
+  }
+  return host.endsWith(".localhost");
+}
+
+/**
+ * Documented preview / nonprod Neon fingerprints that the env guard may
+ * treat as proven-safe (#1470 fail-closed allowlist).
+ *
+ * Source: docs/DEPLOYMENT.md (conference-os-nonprod and
+ * conference-os-demo-staging). Not an allowlist of production hosts.
+ *
+ * @type {readonly string[]}
+ */
+const DOCUMENTED_SAFE_NEON_FINGERPRINTS = Object.freeze([
+  "ep-little-sound-avxpucoh",
+  "ep-autumn-pine-aw2vw5gd",
+]);
+
+/**
+ * Every install's production endpoint fingerprint, including
+ * `pinBranch: null` demo production (#1470). Distinct from
+ * {@link deriveProtectedDatabaseHosts}, which still omits demo so
+ * migrate-deploy can apply there (#1365).
+ *
+ * @param {InstallDatabaseMap} map
+ * @returns {string[]}
+ */
+export function deriveAllProductionEndpointFingerprints(map) {
+  const installs = map?.installs;
+  if (!installs || typeof installs !== "object") {
+    throw new Error("config/install-database-map.json missing installs");
+  }
+
+  const seen = new Set();
+  const out = [];
+  const add = (raw, label) => {
+    const marker = raw == null ? "" : String(raw).trim();
+    if (!marker) {
+      throw new Error(`config/install-database-map.json missing ${label}`);
+    }
+    const key = marker.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(marker);
+  };
+
+  const canonical = canonicalInstallEntry(map);
+  if (!canonical) {
+    throw new Error(
+      "config/install-database-map.json missing canonical install",
+    );
+  }
+  add(
+    canonical[1]?.neon?.production?.endpointFingerprint,
+    `${canonical[0]}.neon.production.endpointFingerprint`,
+  );
+
+  for (const [key, entry] of Object.entries(installs)) {
+    if (key === canonical[0]) continue;
+    add(
+      entry?.neon?.production?.endpointFingerprint,
+      `${key}.neon.production.endpointFingerprint`,
+    );
+  }
+
+  if (out.length === 0) {
+    throw new Error("derived production-fingerprint set is empty");
+  }
+  return out;
+}
+
+/**
+ * Proven-safe Neon fingerprints: documented preview/nonprod hosts, unioned
+ * with any `neon.preview.endpointFingerprint` present in the install map.
+ *
+ * @param {InstallDatabaseMap} map
+ * @returns {string[]}
+ */
+export function deriveSafeDatabaseHostFingerprints(map) {
+  const seen = new Set();
+  const out = [];
+  const add = (raw) => {
+    const marker = raw == null ? "" : String(raw).trim();
+    if (!marker) return;
+    const key = marker.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(marker);
+  };
+
+  for (const fingerprint of DOCUMENTED_SAFE_NEON_FINGERPRINTS) {
+    add(fingerprint);
+  }
+
+  const installs = map?.installs;
+  if (installs && typeof installs === "object") {
+    for (const entry of Object.values(installs)) {
+      add(entry?.neon?.preview?.endpointFingerprint);
+    }
+  }
+  return out;
+}
+
+/**
+ * Production fingerprints for the env guard, including pinBranch: null.
+ * @type {readonly string[]}
+ */
+export const ALL_PRODUCTION_ENDPOINT_FINGERPRINTS = Object.freeze(
+  deriveAllProductionEndpointFingerprints(installMap),
+);
+
+/**
+ * Narrow allowlist of proven-non-production Neon fingerprints.
+ * @type {readonly string[]}
+ */
+export const SAFE_DATABASE_HOST_FINGERPRINTS = Object.freeze(
+  deriveSafeDatabaseHostFingerprints(installMap),
+);
+
+/**
+ * True when `host` is loopback or a documented preview/nonprod Neon
+ * fingerprint. Bare endpoint ids (Neon `options=endpoint=`) must equal a
+ * fingerprint; hostnames must be `*.neon.tech` and contain one.
+ *
+ * @param {string | null | undefined} host
+ * @param {readonly string[]} [safeFingerprints]
+ * @returns {boolean}
+ */
+export function isProvenSafeDatabaseHost(
+  host,
+  safeFingerprints = SAFE_DATABASE_HOST_FINGERPRINTS,
+) {
+  if (!host) return false;
+  if (isLocalDatabaseHost(host)) return true;
+  const needle = String(host).toLowerCase();
+  for (const marker of safeFingerprints) {
+    if (!marker) continue;
+    const fingerprint = String(marker).toLowerCase();
+    if (needle === fingerprint) return true;
+    if (needle.endsWith(".neon.tech") && needle.includes(fingerprint)) {
+      return true;
+    }
+  }
+  return false;
 }

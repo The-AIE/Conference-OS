@@ -89,9 +89,11 @@ describe("isForbiddenProductionHost — production markers", () => {
 
   it("does not treat the retired quiet-dust project id as a host match", () => {
     // quiet-dust-32833531 is a Neon project id, not an endpoint hostname.
-    // Matching it was misleading protection that never fired on a real URL.
+    // Matching it as a production *fingerprint* was misleading (#1268).
+    // #1470 fail-closed still REFUSES this URL because the host is not on
+    // the proven-safe allowlist — unknown Neon hosts are production.
     expect(isForbiddenProductionHost(QUIET_PROJECT_ID_URL, undefined)).toBe(
-      false
+      true
     );
   });
 
@@ -158,7 +160,6 @@ describe("isForbiddenProductionHost — missing / malformed URL", () => {
     const malformed = [
       "not-a-url",
       "://missing-protocol-host",
-      "postgresql://",
       "%%%",
       "http://[invalid",
       "just some text with ep-noisy-wildflower-amb4t05z but no scheme",
@@ -167,6 +168,12 @@ describe("isForbiddenProductionHost — missing / malformed URL", () => {
       expect(() => isForbiddenProductionHost(url, undefined)).not.toThrow();
       expect(isForbiddenProductionHost(url, undefined)).toBe(false);
     }
+    // `postgresql://` parses as a URL with an empty host. #1470 fail-closed:
+    // a host that cannot be proven non-production is refused.
+    expect(() =>
+      isForbiddenProductionHost("postgresql://", undefined),
+    ).not.toThrow();
+    expect(isForbiddenProductionHost("postgresql://", undefined)).toBe(true);
   });
 });
 
