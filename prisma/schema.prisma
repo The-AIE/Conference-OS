@@ -4185,6 +4185,9 @@ model Project {
   /// Template this project was generated from (Playbook), if any.
   templateId       String?
   template         ProjectTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  /// Event start this Playbook project was last generated or shifted against (#973).
+  /// Null on hand-built projects and on Playbook rows created before this column.
+  playbookAppliedAnchorAt DateTime?
   createdByClerkId String?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
@@ -4202,6 +4205,8 @@ model ProjectMilestone {
   project   Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
   name      String
   dueAt     DateTime?
+  /// True when this row was created by Playbook generation (#973 provenance).
+  playbookGenerated Boolean            @default(false)
   status    ProjectMilestoneStatus @default(OPEN)
   sortOrder Int                    @default(0)
   createdAt DateTime               @default(now())
@@ -4231,6 +4236,8 @@ model ProjectTask {
   /// Optional bar start for the timeline view; dueAt is the bar end.
   startAt          DateTime?
   dueAt            DateTime?
+  /// True when this row was created by Playbook generation (#973 provenance).
+  playbookGenerated Boolean            @default(false)
   /// Set when status transitions to DONE; cleared if reopened.
   completedAt      DateTime?
   /// Short reason surfaced on the board card while status is BLOCKED.

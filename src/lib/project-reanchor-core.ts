@@ -10,29 +10,35 @@
  * ProjectTemplate. No Prisma / zod — safe for server components, actions,
  * and unit tests.
  *
- * ## How drift is detected without a stored anchor
+ * ## How drift is detected
  *
- * The Project row does not persist the event start date it was generated
- * against, so the old anchor is not directly known. Instead of guessing a
- * delta, we re-materialize the template's T-offsets against the event's
- * CURRENT start date ({@link buildAnchoredPlaybookPlan}) and compare the
- * expected calendar day with each matched task's actual due day:
+ * Real drift is an event-date change against the stored applied anchor
+ * (`playbookAppliedAnchorAt` on Project), on rows tagged
+ * `playbookGenerated`. A template revision cannot manufacture a banner
+ * while the stored anchor still equals the current event start, and a
+ * manually-added same-titled row is never matched once provenance exists.
  *
- * - Tasks are matched to template items by exact title, but only titles
- *   that appear exactly once in the template AND exactly once in the
- *   project are eligible — an ambiguous title is never guessed at.
- * - Milestones are matched by name (unique per plan by construction).
- * - `DONE` tasks and milestones are never proposed for a move.
- * - Unmatched or retitled tasks are never proposed for a move.
- * - Comparison is by UTC calendar day, so an organizer's deliberate
- *   time-of-day tweak on the right day does not read as drift.
+ * Legacy Playbook projects (null applied-anchor, no tagged rows) fall back
+ * to rematerializing template T-offsets against the current event start
+ * and title-matching — the pre-provenance detector — so already-generated
+ * projects keep working until the next generate or shift stamps provenance.
+ *
+ * Matching rules (when proposing a shift):
+ * - Provenance-tagged tasks/milestones only, once any tagged row exists.
+ * - Titles/names must be unique on both the template and the eligible set.
+ * - `DONE` items are never proposed for a move.
+ * - Comparison is by UTC calendar day. Time-of-day is preserved on write
+ *   via {@link stampTimeOntoUtcDay} (same policy as
+ *   {@link reanchorPlanByDeltaDays}).
  *
  * The output is a proposal only. Nothing shifts until the organizer
  * explicitly applies it (see the policy note in project-template-core.ts:
  * default is keep_dates; shifting is an explicit opt-in).
  */
 
+import { createHash } from 'node:crypto';
 import {
+  anchorUtcMidnight,
   buildAnchoredPlaybookPlan,
   toUtcDateOnly,
   type ProjectTemplateItem,
@@ -45,6 +51,8 @@ export type ReanchorTaskInput = {
   status: string;
   startAt: Date | null;
   dueAt: Date | null;
+  /** Playbook-generated provenance. Untagged rows are unmatched once any tagged row exists. */
+  playbookGenerated?: boolean;
 };
 
 export type ReanchorMilestoneInput = {
@@ -53,22 +61,18 @@ export type ReanchorMilestoneInput = {
   /** ProjectMilestoneStatus value; 'DONE' is never moved. */
   status: string;
   dueAt: Date | null;
+  /** Playbook-generated provenance. Untagged rows are unmatched once any tagged row exists. */
+  playbookGenerated?: boolean;
 };
 
 export type ReanchorTaskChange = {
   id: string;
   title: string;
-  currentDueDay: string | null;
-  newDueDay: string;
-  /**
-   * Start-day movement, surfaced so the confirmation UI can show BOTH
-   * writes: apply updates `startAt` as well as `dueAt`, and a task whose
-   * due day is already aligned can still be here purely for a stale
-   * start day — hiding that from the organizer would conceal a write.
-   */
   currentStartDay: string | null;
   newStartDay: string;
-  /** Full timestamps to write (UTC midnight, matching Playbook creation). */
+  currentDueDay: string | null;
+  newDueDay: string;
+  /** Full timestamps to write — expected calendar day with existing time-of-day preserved. */
   newDueAt: Date;
   newStartAt: Date;
 };
@@ -82,6 +86,10 @@ export type ReanchorMilestoneChange = {
 };
 
 export type ReanchorProposal = {
+  /** UTC calendar day of the event start this proposal is computed against. */
+  eventStartDay: string;
+  /** Stored applied-anchor day, or null on legacy Playbook projects. */
+  appliedAnchorDay: string | null;
   /** True when at least one incomplete matched item is off its expected day. */
   drifted: boolean;
   taskChanges: ReanchorTaskChange[];
@@ -100,45 +108,69 @@ function dayOf(value: Date | null): string | null {
   return toUtcDateOnly(value);
 }
 
-/**
- * Deterministic fingerprint of a proposal's WRITE SET (which rows get
- * which new timestamps), independent of iteration order. The preview
- * hands this to the client; apply recomputes the proposal inside its
- * transaction and refuses to write when the fingerprint no longer
- * matches — the organizer then re-reviews instead of confirming rows
- * they never saw (the stale-schedule class from #1193/#1217).
- *
- * Pure double-FNV-1a over a canonical sorted string: collision
- * resistance here guards against accidental drift between preview and
- * apply, not an adversary — the apply path re-derives everything
- * server-side regardless, so a forged fingerprint can only cause a
- * refusal, never an unreviewed write.
- */
-export function reanchorProposalFingerprint(
-  proposal: ReanchorProposal
-): string {
-  const parts = [
-    ...proposal.taskChanges
-      .map(
-        (c) =>
-          `t:${c.id}:${c.newStartAt.toISOString()}:${c.newDueAt.toISOString()}`
-      )
-      .sort(),
-    ...proposal.milestoneChanges
-      .map((c) => `m:${c.id}:${c.newDueAt.toISOString()}`)
-      .sort(),
-  ];
-  const canonical = parts.join('|');
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01234567;
-  for (let i = 0; i < canonical.length; i++) {
-    const ch = canonical.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
-    h2 = Math.imul(h2 ^ ch, 0x0100019d) >>> 0;
+function appliedAnchorDayOf(
+  value: string | Date | null | undefined
+): string | null {
+  if (value == null || value === '') return null;
+  if (typeof value === 'string') {
+    const day = value.length >= 10 ? value.slice(0, 10) : value;
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : dayOf(new Date(value));
   }
-  return `v1-${h1.toString(16).padStart(8, '0')}${h2
-    .toString(16)
-    .padStart(8, '0')}`;
+  return dayOf(value);
+}
+
+/**
+ * Place `source`'s UTC time-of-day onto `dayMidnight`'s UTC calendar day.
+ * Null / invalid source falls back to the midnight instant (Playbook create).
+ * Uses setUTCHours so a non-midnight due/start is not reset to 00:00:00.000Z
+ * — the same preserve-time policy as {@link reanchorPlanByDeltaDays}.
+ */
+export function stampTimeOntoUtcDay(
+  source: Date | null | undefined,
+  dayMidnight: Date
+): Date {
+  if (!source || Number.isNaN(source.getTime())) {
+    return new Date(dayMidnight.getTime());
+  }
+  const out = new Date(dayMidnight.getTime());
+  out.setUTCHours(
+    source.getUTCHours(),
+    source.getUTCMinutes(),
+    source.getUTCSeconds(),
+    source.getUTCMilliseconds()
+  );
+  return out;
+}
+
+/**
+ * Stable SHA-256 of the event/applied anchors plus the exact timestamps
+ * apply will write. Preview and apply must agree; a changed event start
+ * (or a changed write set) produces a different hash.
+ */
+export function hashReanchorProposal(
+  proposal: Pick<
+    ReanchorProposal,
+    'eventStartDay' | 'appliedAnchorDay' | 'taskChanges' | 'milestoneChanges'
+  >
+): string {
+  const payload = {
+    eventStartDay: proposal.eventStartDay,
+    appliedAnchorDay: proposal.appliedAnchorDay,
+    tasks: [...proposal.taskChanges]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((c) => ({
+        id: c.id,
+        newStartAt: c.newStartAt.toISOString(),
+        newDueAt: c.newDueAt.toISOString(),
+      })),
+    milestones: [...proposal.milestoneChanges]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((c) => ({
+        id: c.id,
+        newDueAt: c.newDueAt.toISOString(),
+      })),
+  };
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
 /**
@@ -151,19 +183,43 @@ export function buildReanchorProposal(
   items: readonly ProjectTemplateItem[],
   eventStartAt: string | Date | null | undefined,
   tasks: readonly ReanchorTaskInput[],
-  milestones: readonly ReanchorMilestoneInput[]
+  milestones: readonly ReanchorMilestoneInput[],
+  appliedAnchorAt?: string | Date | null
 ): ReanchorProposal | null {
   const plan = buildAnchoredPlaybookPlan(items, eventStartAt);
   if (!plan) return null;
+  if (eventStartAt == null || eventStartAt === '') return null;
+  const eventAnchor = anchorUtcMidnight(eventStartAt);
+  if (!eventAnchor) return null;
+  const eventDay = toUtcDateOnly(eventAnchor);
+
+  const appliedAnchorDay = appliedAnchorDayOf(appliedAnchorAt);
+  // Stored applied-anchor equal to the current event start means the event
+  // date has not changed since generate/shift. Template revision must not
+  // manufacture drift. Legacy (null) skips this gate.
+  const eventDateChanged =
+    appliedAnchorDay === null || appliedAnchorDay !== eventDay;
+
+  const usingTaskProvenance = tasks.some((t) => t.playbookGenerated === true);
+  const usingMilestoneProvenance = milestones.some(
+    (m) => m.playbookGenerated === true
+  );
+
+  const eligibleTasks = usingTaskProvenance
+    ? tasks.filter((t) => t.playbookGenerated === true)
+    : tasks;
+  const eligibleMilestones = usingMilestoneProvenance
+    ? milestones.filter((m) => m.playbookGenerated === true)
+    : milestones;
 
   // Titles usable for matching: exactly once in the template…
   const titleCounts = new Map<string, number>();
   for (const t of plan.tasks) {
     titleCounts.set(t.title, (titleCounts.get(t.title) ?? 0) + 1);
   }
-  // …and exactly once among the project's tasks.
+  // …and exactly once among the eligible (provenance-gated) project tasks.
   const projectTitleCounts = new Map<string, number>();
-  for (const t of tasks) {
+  for (const t of eligibleTasks) {
     projectTitleCounts.set(t.title, (projectTitleCounts.get(t.title) ?? 0) + 1);
   }
   const expectedByTitle = new Map<
@@ -186,6 +242,10 @@ export function buildReanchorProposal(
   let unchangedCount = 0;
 
   for (const task of tasks) {
+    if (usingTaskProvenance && task.playbookGenerated !== true) {
+      keptUnmatchedCount += 1;
+      continue;
+    }
     const expected =
       projectTitleCounts.get(task.title) === 1
         ? expectedByTitle.get(task.title)
@@ -201,22 +261,29 @@ export function buildReanchorProposal(
     // Both anchored days must match: a template item whose startOffsetDays
     // differs from dueOffsetDays can leave the start day stale even when
     // the due day is already aligned.
-    if (
-      dayOf(task.dueAt) === expected.dueDay &&
-      dayOf(task.startAt) === expected.startDay
-    ) {
+    const startAligned = dayOf(task.startAt) === expected.startDay;
+    const dueAligned = dayOf(task.dueAt) === expected.dueDay;
+    if (startAligned && dueAligned) {
       unchangedCount += 1;
       continue;
     }
+    if (!eventDateChanged) {
+      // Event date has not moved since the last generate/shift. Count as
+      // unchanged for the banner — do not propose a write.
+      unchangedCount += 1;
+      continue;
+    }
+    const newStartAt = stampTimeOntoUtcDay(task.startAt, expected.startAt);
+    const newDueAt = stampTimeOntoUtcDay(task.dueAt, expected.dueAt);
     taskChanges.push({
       id: task.id,
       title: task.title,
-      currentDueDay: dayOf(task.dueAt),
-      newDueDay: expected.dueDay,
       currentStartDay: dayOf(task.startAt),
       newStartDay: expected.startDay,
-      newDueAt: expected.dueAt,
-      newStartAt: expected.startAt,
+      currentDueDay: dayOf(task.dueAt),
+      newDueDay: expected.dueDay,
+      newDueAt,
+      newStartAt,
     });
   }
 
@@ -229,7 +296,7 @@ export function buildReanchorProposal(
   // apply transaction's write count unbounded. With this guard the
   // proposal is capped by the template item limit on both kinds.
   const projectMilestoneNameCounts = new Map<string, number>();
-  for (const m of milestones) {
+  for (const m of eligibleMilestones) {
     projectMilestoneNameCounts.set(
       m.name,
       (projectMilestoneNameCounts.get(m.name) ?? 0) + 1
@@ -237,6 +304,10 @@ export function buildReanchorProposal(
   }
   const milestoneChanges: ReanchorMilestoneChange[] = [];
   for (const milestone of milestones) {
+    if (usingMilestoneProvenance && milestone.playbookGenerated !== true) {
+      keptUnmatchedCount += 1;
+      continue;
+    }
     const expected =
       projectMilestoneNameCounts.get(milestone.name) === 1
         ? expectedMilestoneByName.get(milestone.name)
@@ -254,16 +325,22 @@ export function buildReanchorProposal(
       unchangedCount += 1;
       continue;
     }
+    if (!eventDateChanged) {
+      unchangedCount += 1;
+      continue;
+    }
     milestoneChanges.push({
       id: milestone.id,
       name: milestone.name,
       currentDueDay: dayOf(milestone.dueAt),
       newDueDay: expectedDay,
-      newDueAt: expected.dueAt,
+      newDueAt: stampTimeOntoUtcDay(milestone.dueAt, expected.dueAt),
     });
   }
 
   return {
+    eventStartDay: eventDay,
+    appliedAnchorDay,
     drifted: taskChanges.length > 0 || milestoneChanges.length > 0,
     taskChanges,
     milestoneChanges,

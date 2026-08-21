@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildReanchorProposal,
-  reanchorProposalFingerprint,
+  hashReanchorProposal,
+  stampTimeOntoUtcDay,
   type ReanchorMilestoneInput,
   type ReanchorTaskInput,
 } from '../../src/lib/project-reanchor-core';
@@ -68,12 +69,10 @@ describe('buildReanchorProposal', () => {
     expect(proposal!.taskChanges[0]).toMatchObject({
       id: 't1',
       title: 'Close CFP',
-      currentDueDay: '2026-12-02',
-      newDueDay: '2026-12-16',
-      // Start movement is part of the change row so the confirmation UI
-      // can display BOTH writes (apply updates startAt and dueAt).
       currentStartDay: '2026-12-02',
       newStartDay: '2026-12-16',
+      currentDueDay: '2026-12-02',
+      newDueDay: '2026-12-16',
     });
     expect(proposal!.taskChanges[0].newDueAt.toISOString()).toBe(
       '2026-12-16T00:00:00.000Z'
@@ -139,6 +138,12 @@ describe('buildReanchorProposal', () => {
     expect(proposal!.taskChanges[0].newDueAt.toISOString()).toBe(
       '2027-04-05T00:00:00.000Z'
     );
+    expect(proposal!.taskChanges[0]).toMatchObject({
+      currentStartDay: '2027-03-01',
+      newStartDay: '2027-03-16',
+      currentDueDay: '2027-04-05',
+      newDueDay: '2027-04-05',
+    });
   });
 
   it('an aligned due day with a null start is proposed back onto the template start', () => {
@@ -280,56 +285,145 @@ describe('buildReanchorProposal', () => {
       newDueDay: '2027-04-18',
     });
   });
-});
 
-describe('reanchorProposalFingerprint', () => {
-  const drifted = () =>
-    buildReanchorProposal(
+  it('preserves a non-midnight time-of-day instead of resetting to UTC midnight', () => {
+    const proposal = buildReanchorProposal(
       ITEMS,
       EVENT_START,
       [
-        task({ id: 't1', dueAt: utc('2026-12-02'), startAt: utc('2026-12-02') }),
         task({
-          id: 't2',
-          title: 'Final AV order',
-          dueAt: utc('2027-03-02'),
-          startAt: utc('2027-03-02'),
+          id: 't1',
+          dueAt: new Date('2026-12-02T17:30:00.000Z'),
+          startAt: new Date('2026-12-02T09:15:30.500Z'),
         }),
       ],
-      [milestone({ id: 'm1', dueAt: utc('2026-12-02') })]
-    )!;
-
-  it('is stable across recomputation of the same write set', () => {
-    expect(reanchorProposalFingerprint(drifted())).toBe(
-      reanchorProposalFingerprint(drifted())
+      []
+    );
+    expect(proposal!.taskChanges[0].newDueAt.toISOString()).toBe(
+      '2026-12-16T17:30:00.000Z'
+    );
+    expect(proposal!.taskChanges[0].newStartAt.toISOString()).toBe(
+      '2026-12-16T09:15:30.500Z'
     );
   });
 
-  it('is independent of change-row ordering', () => {
-    const a = drifted();
-    const b = drifted();
-    b.taskChanges.reverse();
-    expect(reanchorProposalFingerprint(b)).toBe(reanchorProposalFingerprint(a));
+  it('does not treat template-revision mismatch as drift when the stored anchor still equals the event start', () => {
+    // Offsets in ITEMS say Close CFP is T-120 = 2026-12-16 under EVENT_START,
+    // but the row sits on a different day (as if the template was revised).
+    const proposal = buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      [
+        task({
+          id: 't1',
+          playbookGenerated: true,
+          dueAt: utc('2026-11-01'),
+          startAt: utc('2026-11-01'),
+        }),
+      ],
+      [],
+      EVENT_START
+    );
+    expect(proposal!.drifted).toBe(false);
+    expect(proposal!.taskChanges).toHaveLength(0);
+    expect(proposal!.unchangedCount).toBe(1);
   });
 
-  it('changes when the write set changes (a row drops out)', () => {
-    const a = drifted();
-    const b = drifted();
-    b.taskChanges.pop();
-    expect(reanchorProposalFingerprint(b)).not.toBe(
-      reanchorProposalFingerprint(a)
+  it('proposes a shift when the stored applied-anchor differs from the current event start', () => {
+    const proposal = buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      [
+        task({
+          id: 't1',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-02'),
+          startAt: utc('2026-12-02'),
+        }),
+      ],
+      [],
+      '2027-04-01'
     );
+    expect(proposal!.drifted).toBe(true);
+    expect(proposal!.appliedAnchorDay).toBe('2027-04-01');
+    expect(proposal!.eventStartDay).toBe(EVENT_START);
+    expect(proposal!.taskChanges).toHaveLength(1);
   });
 
-  it('changes when a target timestamp changes', () => {
-    const a = drifted();
-    const b = drifted();
-    b.taskChanges[0] = {
-      ...b.taskChanges[0],
-      newDueAt: new Date('2026-12-17T00:00:00.000Z'),
-    };
-    expect(reanchorProposalFingerprint(b)).not.toBe(
-      reanchorProposalFingerprint(a)
+  it('never matches a manually-added same-titled row once Playbook provenance exists', () => {
+    const proposal = buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      [
+        task({
+          id: 't-generated',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-02'),
+          startAt: utc('2026-12-02'),
+        }),
+        task({
+          id: 't-manual',
+          playbookGenerated: false,
+          dueAt: utc('2026-01-01'),
+          startAt: utc('2026-01-01'),
+        }),
+      ],
+      [],
+      '2027-04-01'
     );
+    expect(proposal!.taskChanges.map((c) => c.id)).toEqual(['t-generated']);
+    expect(proposal!.keptUnmatchedCount).toBe(1);
+  });
+
+  it('refuses to guess when a provenance-tagged title is duplicated', () => {
+    const proposal = buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      [
+        task({
+          id: 't1',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-02'),
+        }),
+        task({
+          id: 't2',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-03'),
+        }),
+      ],
+      [],
+      '2027-04-01'
+    );
+    expect(proposal!.drifted).toBe(false);
+    expect(proposal!.keptUnmatchedCount).toBe(2);
+  });
+});
+
+describe('stampTimeOntoUtcDay', () => {
+  it('copies hours/minutes/seconds onto the target day', () => {
+    const stamped = stampTimeOntoUtcDay(
+      new Date('2026-03-01T14:45:01.250Z'),
+      utc('2026-03-16')
+    );
+    expect(stamped.toISOString()).toBe('2026-03-16T14:45:01.250Z');
+  });
+
+  it('falls back to midnight when the source is null', () => {
+    expect(stampTimeOntoUtcDay(null, utc('2026-03-16')).toISOString()).toBe(
+      '2026-03-16T00:00:00.000Z'
+    );
+  });
+});
+
+describe('hashReanchorProposal', () => {
+  it('is stable for the same write set and changes when the event start moves', () => {
+    const tasks = [
+      task({ id: 't1', dueAt: utc('2026-12-02'), startAt: utc('2026-12-02') }),
+    ];
+    const a = buildReanchorProposal(ITEMS, EVENT_START, tasks, [])!;
+    const b = buildReanchorProposal(ITEMS, EVENT_START, tasks, [])!;
+    expect(hashReanchorProposal(a)).toBe(hashReanchorProposal(b));
+    const moved = buildReanchorProposal(ITEMS, '2027-05-01', tasks, [])!;
+    expect(hashReanchorProposal(moved)).not.toBe(hashReanchorProposal(a));
   });
 });

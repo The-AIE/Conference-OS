@@ -7,21 +7,15 @@
 
 /**
  * Playbook re-anchor banner (#973): shown when a template-generated
- * project's incomplete items no longer sit on the days the template
- * expects under the event's CURRENT start date. There is no stored
- * anchor, so this is drift relative to the template schedule — usually
- * because the event date changed after generation, and the copy says
- * "may have changed" rather than asserting it.
+ * project's incomplete Playbook-generated task dates no longer match the
+ * event's current start date (i.e. the event date changed after generation).
  *
  * Policy: no silent moves. The organizer explicitly chooses between
  * "shift incomplete items onto the new date" and "keep current dates".
- * The preview shows BOTH writes per task (start and due days). Apply
- * carries the reviewed proposal's fingerprint; the server recomputes
- * inside its transaction and refuses a changed write set, in which case
- * the preview is refreshed for a new confirmation. Keeping is remembered
- * per project + proposal fingerprint in localStorage, so the banner
- * returns whenever the proposed write set changes — not only when the
- * event date moves again.
+ * Keeping is remembered per project + proposal identity in localStorage
+ * (the hash of applied-anchor + event start + write set), so a later
+ * A→B keep / B→C shift / C→B cycle cannot re-hide real drift. Drift
+ * itself is computed server-side from the stored applied-anchor.
  */
 
 import { useCallback, useState, useSyncExternalStore, useTransition } from 'react';
@@ -33,8 +27,15 @@ import {
   type ReanchorPreviewData,
 } from '../playbook-actions';
 
-function dismissalKey(projectId: string, fingerprint: string): string {
-  return `cos-playbook-reanchor-kept:${projectId}:${fingerprint}`;
+export function reanchorDismissalKey(
+  projectId: string,
+  proposalHash: string
+): string {
+  return `cos-playbook-reanchor-kept:${projectId}:${proposalHash}`;
+}
+
+function formatDayShift(current: string | null, next: string): string {
+  return `${current ?? 'no date'} → ${next}`;
 }
 
 // The keep-choice lives in localStorage (client-only). Read it through
@@ -60,22 +61,18 @@ export default function ReanchorBanner({
   eventId,
   projectId,
   eventStartDay,
+  proposalHash,
   driftedCount,
-  proposalFingerprint,
 }: {
   slug: string;
   eventId: string;
   projectId: string;
   /** YYYY-MM-DD current event start (display only). */
   eventStartDay: string;
+  /** Server-computed proposal identity; keep-dismissal is keyed to this. */
+  proposalHash: string;
   /** Server-computed count of incomplete items off their expected day. */
   driftedCount: number;
-  /**
-   * Server-computed fingerprint of the page-load proposal. Keys the
-   * keep-choice, so a changed write set resurfaces the banner even when
-   * the event start day is unchanged.
-   */
-  proposalFingerprint: string;
 }) {
   const router = useRouter();
   const [reviewing, setReviewing] = useState(false);
@@ -89,19 +86,19 @@ export default function ReanchorBanner({
     try {
       return (
         window.localStorage.getItem(
-          dismissalKey(projectId, proposalFingerprint)
+          reanchorDismissalKey(projectId, proposalHash)
         ) !== null
       );
     } catch {
       return false;
     }
-  }, [projectId, proposalFingerprint]);
+  }, [projectId, proposalHash]);
 
   // SSR snapshot says "kept" so the server renders nothing; the client
   // snapshot then reveals the banner unless the choice was stored.
   const kept = useSyncExternalStore(subscribeKept, readKept, () => true);
 
-  if (kept || applied || driftedCount === 0) return null;
+  if (kept || applied || driftedCount === 0 || !proposalHash) return null;
 
   const loadPreview = () => {
     setError(null);
@@ -125,10 +122,10 @@ export default function ReanchorBanner({
 
   const keepDates = () => {
     try {
-      // Key by the freshest fingerprint in hand so "keep" covers exactly
+      // Key by the freshest identity in hand so "keep" covers exactly
       // the proposal the organizer looked at.
       window.localStorage.setItem(
-        dismissalKey(projectId, preview?.fingerprint ?? proposalFingerprint),
+        reanchorDismissalKey(projectId, preview?.proposalHash ?? proposalHash),
         '1'
       );
     } catch {
@@ -139,14 +136,17 @@ export default function ReanchorBanner({
   };
 
   const applyShift = () => {
-    if (!preview) return;
+    if (!preview?.proposalHash) {
+      setError('Review the dates before shifting — the plan has not been loaded.');
+      return;
+    }
     setError(null);
     startTransition(async () => {
       const result = await applyPlaybookReanchorAction(
         slug,
         eventId,
         projectId,
-        preview.fingerprint
+        preview.proposalHash
       );
       if (result.success) {
         setApplied(true);
@@ -154,9 +154,9 @@ export default function ReanchorBanner({
         router.refresh();
       } else {
         setError(result.error ?? 'Failed to re-anchor Playbook dates');
-        // The server refused a write set that no longer matches what was
+        // Server refused a write set that no longer matches what was
         // reviewed — refresh the rows so the next confirm is informed.
-        if (result.error?.includes('schedule changed since you reviewed')) {
+        if (result.error?.includes('stale')) {
           loadPreview();
         }
       }
@@ -173,11 +173,9 @@ export default function ReanchorBanner({
           <CalendarClock className="h-4 w-4 shrink-0" aria-hidden={true} />
           <span>
             {driftedCount} incomplete Playbook{' '}
-            {driftedCount === 1 ? 'item is' : 'items are'} not on the{' '}
-            {driftedCount === 1 ? 'day' : 'days'} the template expects for the
-            current event start ({eventStartDay}) — usually because the event
-            date changed after this project was generated. Dates are never
-            moved without your say-so.
+            {driftedCount === 1 ? 'item is' : 'items are'} no longer aligned with
+            the event start date ({eventStartDay}) — the event date may have
+            changed. Dates are never moved without your say-so.
           </span>
         </p>
         <div className="flex shrink-0 items-center gap-2">
@@ -242,7 +240,7 @@ export default function ReanchorBanner({
                       >
                         <span className="text-gray-200">{m.name}</span>
                         <span className="shrink-0 text-xs text-gray-400">
-                          {m.currentDueDay ?? 'no date'} → {m.newDueDay}
+                          due {formatDayShift(m.currentDueDay, m.newDueDay)}
                         </span>
                       </li>
                     ))}
@@ -259,14 +257,13 @@ export default function ReanchorBanner({
                     {preview.taskChanges.map((t) => (
                       <li
                         key={t.id}
-                        className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm"
+                        className="flex flex-col gap-0.5 px-3 py-1.5 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                       >
                         <span className="text-gray-200">{t.title}</span>
                         <span className="shrink-0 text-right text-xs text-gray-400">
-                          start {t.currentStartDay ?? 'no date'} →{' '}
-                          {t.newStartDay}
+                          start {formatDayShift(t.currentStartDay, t.newStartDay)}
                           <br />
-                          due {t.currentDueDay ?? 'no date'} → {t.newDueDay}
+                          due {formatDayShift(t.currentDueDay, t.newDueDay)}
                         </span>
                       </li>
                     ))}

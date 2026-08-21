@@ -1,3 +1,31 @@
+# SCHEMA-NOTES — #973 Playbook re-anchor provenance
+
+Additive columns so re-anchor drift is an event-date change on
+Playbook-generated rows, not a template revision or a same-titled manual
+row.
+
+## `Project.playbookAppliedAnchorAt` (`DateTime?`)
+
+Event start the Playbook project was last **generated** or **shifted**
+against. Null on hand-built projects and on Playbook rows created before
+this column (legacy detector: rematerialize + title match). Keep does
+**not** write this column — dates did not move.
+
+## `ProjectTask.playbookGenerated` / `ProjectMilestone.playbookGenerated`
+
+`Boolean @default(false)`. Set `true` only on rows created by
+`createProjectFromPlaybookAction`. Manual tasks stay false. Once any
+tagged row exists, re-anchor matching considers only tagged rows.
+
+## Migration
+
+`prisma/migrations/20260820190000_playbook_reanchor_provenance_973/migration.sql`
+
+`ADD COLUMN IF NOT EXISTS`; booleans `NOT NULL DEFAULT false`. No backfill
+(legacy path in `buildReanchorProposal` covers untagged rows).
+
+---
+
 # SCHEMA-NOTES — #791 MediaRegistration
 
 Additive-only schema changes for Workstream G media credential applications.

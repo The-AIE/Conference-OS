@@ -21,12 +21,12 @@ import {
   buildAnchoredPlaybookPlan,
   parseProjectTemplateItems,
 } from '@/lib/project-template-core';
+import type { Prisma } from '@prisma/client';
 import {
   buildReanchorProposal,
-  reanchorProposalFingerprint,
+  hashReanchorProposal,
   type ReanchorProposal,
 } from '@/lib/project-reanchor-core';
-import type { Prisma } from '@prisma/client';
 
 const log = createLogger("slug-projects-playbook-actions");
 
@@ -119,6 +119,7 @@ export async function createProjectFromPlaybookAction(
           description: projectDescription,
           color,
           templateId: template.id,
+          playbookAppliedAnchorAt: event.startDate,
           createdByClerkId: actorId,
         },
         select: { id: true },
@@ -133,6 +134,7 @@ export async function createProjectFromPlaybookAction(
             dueAt: m.dueAt,
             status: 'OPEN',
             sortOrder: m.sortOrder,
+            playbookGenerated: true,
           },
           select: { id: true, name: true },
         });
@@ -158,6 +160,7 @@ export async function createProjectFromPlaybookAction(
             createdByClerkId: actorId,
             sortOrder,
             tags: [],
+            playbookGenerated: true,
           },
         });
         sortOrder += 1;
@@ -314,21 +317,21 @@ export async function previewPlaybookAction(
 
 // ─── Re-anchoring (#973 AC: explicit user choice, no silent moves) ─────────
 
+export const STALE_REANCHOR_PLAN_ERROR =
+  'This re-anchor plan is stale. The event date or task dates changed since preview. Review again.';
+
 export type ReanchorPreviewData = {
   eventStartDate: string;
-  /**
-   * Write-set fingerprint of exactly this proposal. Apply requires it and
-   * refuses when the recomputed proposal no longer matches, so the
-   * organizer never confirms rows they did not see.
-   */
-  fingerprint: string;
+  appliedAnchorDay: string | null;
+  /** SHA-256 of the anchors + write set; apply refuses if this no longer matches. */
+  proposalHash: string;
   taskChanges: Array<{
     id: string;
     title: string;
-    currentDueDay: string | null;
-    newDueDay: string;
     currentStartDay: string | null;
     newStartDay: string;
+    currentDueDay: string | null;
+    newDueDay: string;
   }>;
   milestoneChanges: Array<{
     id: string;
@@ -341,29 +344,43 @@ export type ReanchorPreviewData = {
   unchangedCount: number;
 };
 
-/** Stable marker the banner uses to detect a stale-proposal refusal. */
-const STALE_REANCHOR_ERROR =
-  'The schedule changed since you reviewed it, so nothing was moved. Review the updated proposal and confirm again.';
-
-/**
- * The subset of the Prisma client the proposal computation reads through.
- * Structural, so it accepts both the root client (preview) and the
- * serializable transaction client (apply) — apply's reads MUST happen
- * inside its own transaction or the writes are derived from a snapshot
- * the transaction never validated (stale-schedule class, #1193/#1217).
- */
-type ReanchorDb = Pick<
+type ReanchorStore = Pick<
   Prisma.TransactionClient,
   'event' | 'project' | 'projectTask' | 'projectMilestone'
 >;
 
+function toPreviewData(proposal: ReanchorProposal): ReanchorPreviewData {
+  return {
+    eventStartDate: proposal.eventStartDay,
+    appliedAnchorDay: proposal.appliedAnchorDay,
+    proposalHash: hashReanchorProposal(proposal),
+    taskChanges: proposal.taskChanges.map((c) => ({
+      id: c.id,
+      title: c.title,
+      currentStartDay: c.currentStartDay,
+      newStartDay: c.newStartDay,
+      currentDueDay: c.currentDueDay,
+      newDueDay: c.newDueDay,
+    })),
+    milestoneChanges: proposal.milestoneChanges.map((c) => ({
+      id: c.id,
+      name: c.name,
+      currentDueDay: c.currentDueDay,
+      newDueDay: c.newDueDay,
+    })),
+    keptDoneCount: proposal.keptDoneCount,
+    keptUnmatchedCount: proposal.keptUnmatchedCount,
+    unchangedCount: proposal.unchangedCount,
+  };
+}
+
 /**
- * Recompute the re-anchor proposal server-side for one template-generated
- * project. Shared by preview and apply so what the organizer confirms is
- * exactly what apply re-derives — apply never trusts client-sent rows.
+ * Recompute the re-anchor proposal from `db`. Preview reads through prisma;
+ * apply reads through the SERIALIZABLE transaction client so an event-date
+ * change between proposal and commit cannot write dates for a stale anchor.
  */
 async function computeReanchorProposal(
-  db: ReanchorDb,
+  db: ReanchorStore,
   slug: string,
   eventId: string,
   projectId: string
@@ -373,6 +390,7 @@ async function computeReanchorProposal(
       proposal: ReanchorProposal;
       event: { id: string; slug: string; startDate: Date };
       projectName: string;
+      projectId: string;
     }
   | { ok: false; error: string }
 > {
@@ -396,6 +414,7 @@ async function computeReanchorProposal(
       id: true,
       name: true,
       templateId: true,
+      playbookAppliedAnchorAt: true,
       template: { select: { itemsJson: true } },
     },
   });
@@ -417,11 +436,24 @@ async function computeReanchorProposal(
   const [tasks, milestones] = await Promise.all([
     db.projectTask.findMany({
       where: { projectId: project.id },
-      select: { id: true, title: true, status: true, startAt: true, dueAt: true },
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        startAt: true,
+        dueAt: true,
+        playbookGenerated: true,
+      },
     }),
     db.projectMilestone.findMany({
       where: { projectId: project.id },
-      select: { id: true, name: true, status: true, dueAt: true },
+      select: {
+        id: true,
+        name: true,
+        status: true,
+        dueAt: true,
+        playbookGenerated: true,
+      },
     }),
   ]);
 
@@ -429,7 +461,8 @@ async function computeReanchorProposal(
     parsed.items,
     event.startDate,
     tasks,
-    milestones
+    milestones,
+    project.playbookAppliedAnchorAt
   );
   if (!proposal) {
     return { ok: false, error: 'Could not compute re-anchored dates.' };
@@ -440,6 +473,7 @@ async function computeReanchorProposal(
     proposal,
     event: { id: event.id, slug: event.slug, startDate: event.startDate },
     projectName: project.name,
+    projectId: project.id,
   };
 }
 
@@ -469,30 +503,9 @@ export async function previewPlaybookReanchorAction(
       return { success: false, error: computed.error };
     }
 
-    const { proposal, event } = computed;
     return {
       success: true,
-      data: {
-        eventStartDate: event.startDate.toISOString().slice(0, 10),
-        fingerprint: reanchorProposalFingerprint(proposal),
-        taskChanges: proposal.taskChanges.map((c) => ({
-          id: c.id,
-          title: c.title,
-          currentDueDay: c.currentDueDay,
-          newDueDay: c.newDueDay,
-          currentStartDay: c.currentStartDay,
-          newStartDay: c.newStartDay,
-        })),
-        milestoneChanges: proposal.milestoneChanges.map((c) => ({
-          id: c.id,
-          name: c.name,
-          currentDueDay: c.currentDueDay,
-          newDueDay: c.newDueDay,
-        })),
-        keptDoneCount: proposal.keptDoneCount,
-        keptUnmatchedCount: proposal.keptUnmatchedCount,
-        unchangedCount: proposal.unchangedCount,
-      },
+      data: toPreviewData(computed.proposal),
     };
   } catch (error) {
     log.error('previewPlaybookReanchorAction failed:', error);
@@ -501,22 +514,16 @@ export async function previewPlaybookReanchorAction(
 }
 
 /**
- * Apply the explicit re-anchor the organizer confirmed. The proposal is
- * recomputed INSIDE the serializable transaction (reads and writes in one
- * consistent snapshot — never from a pre-transaction read), and the writes
- * happen only when the recomputed write set still fingerprint-matches what
- * the organizer reviewed; otherwise nothing moves and the client is told
- * to re-review. Shifts only incomplete, unambiguously matched items onto
- * the template offsets under the current event start date. Completed and
- * retitled items are never moved (policy: no silent moves, and no moves
- * of finished work at all).
+ * Apply the explicit re-anchor the organizer confirmed. Recomputes the
+ * proposal inside the SERIALIZABLE transaction and refuses if the hash
+ * from preview no longer matches (event date or write set changed).
+ * Completed and retitled items are never moved.
  */
 export async function applyPlaybookReanchorAction(
   slug: string,
   eventId: string,
   projectId: string,
-  /** Fingerprint from the preview the organizer actually reviewed. */
-  expectedFingerprint: string
+  proposalHash: string
 ): Promise<ActionResult<{ shiftedTasks: number; shiftedMilestones: number }>> {
   try {
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
@@ -524,11 +531,13 @@ export async function applyPlaybookReanchorAction(
       return { success: false, error: 'Not authorized for this event' };
     }
     const actorId = access.clerkUserId;
-    if (typeof expectedFingerprint !== 'string' || !expectedFingerprint) {
-      return { success: false, error: 'Missing review confirmation' };
+
+    const expectedHash = typeof proposalHash === 'string' ? proposalHash.trim() : '';
+    if (!expectedHash) {
+      return { success: false, error: STALE_REANCHOR_PLAN_ERROR };
     }
 
-    const outcome = await withSerializableRetry(async (tx) => {
+    const txResult = await withSerializableRetry(async (tx) => {
       const computed = await computeReanchorProposal(
         tx,
         slug,
@@ -539,20 +548,20 @@ export async function applyPlaybookReanchorAction(
         return { kind: 'error' as const, error: computed.error };
       }
       const { proposal, event, projectName } = computed;
-
-      if (!proposal.drifted) {
-        // Nothing to move any more. If the organizer just reviewed a
-        // non-empty proposal, that is a stale confirmation, not a no-op.
-        const fingerprint = reanchorProposalFingerprint(proposal);
-        if (fingerprint !== expectedFingerprint) {
-          return { kind: 'stale' as const };
-        }
-        return { kind: 'noop' as const };
+      const currentHash = hashReanchorProposal(proposal);
+      if (currentHash !== expectedHash) {
+        return { kind: 'error' as const, error: STALE_REANCHOR_PLAN_ERROR };
       }
-
-      const fingerprint = reanchorProposalFingerprint(proposal);
-      if (fingerprint !== expectedFingerprint) {
-        return { kind: 'stale' as const };
+      if (!proposal.drifted) {
+        return {
+          kind: 'ok' as const,
+          shiftedTasks: 0,
+          shiftedMilestones: 0,
+          event,
+          projectName,
+          proposal,
+          wrote: false,
+        };
       }
 
       for (const change of proposal.taskChanges) {
@@ -567,45 +576,55 @@ export async function applyPlaybookReanchorAction(
           data: { dueAt: change.newDueAt },
         });
       }
-      return { kind: 'applied' as const, proposal, event, projectName };
-    });
+      await tx.project.update({
+        where: { id: projectId },
+        data: { playbookAppliedAnchorAt: event.startDate },
+      });
 
-    if (outcome.kind === 'error') {
-      return { success: false, error: outcome.error };
-    }
-    if (outcome.kind === 'stale') {
-      return { success: false, error: STALE_REANCHOR_ERROR };
-    }
-    if (outcome.kind === 'noop') {
-      return { success: true, data: { shiftedTasks: 0, shiftedMilestones: 0 } };
-    }
-    const { proposal, event, projectName } = outcome;
-
-    await recordActivity({
-      eventId: event.id,
-      name: ACTIVITY_EVENT_NAMES.projectReanchored,
-      summary: `Project "${projectName}" re-anchored to event start ${event.startDate
-        .toISOString()
-        .slice(0, 10)}`,
-      subject: { kind: 'project', id: projectId },
-      fields: {
-        projectId,
+      return {
+        kind: 'ok' as const,
         shiftedTasks: proposal.taskChanges.length,
         shiftedMilestones: proposal.milestoneChanges.length,
-        keptDoneCount: proposal.keptDoneCount,
-        keptUnmatchedCount: proposal.keptUnmatchedCount,
-      },
-      actorType: 'HUMAN',
-      actorId,
+        event,
+        projectName,
+        proposal,
+        wrote: true,
+      };
     });
 
-    revalidatePath(`/organizer/events/${slug}/projects`);
-    revalidatePath(`/organizer/events/${slug}/projects/${projectId}`);
+    if (txResult.kind === 'error') {
+      return { success: false, error: txResult.error };
+    }
+
+    if (txResult.wrote) {
+      await recordActivity({
+        eventId: txResult.event.id,
+        name: ACTIVITY_EVENT_NAMES.projectReanchored,
+        summary: `Project "${txResult.projectName}" re-anchored to event start ${txResult.event.startDate
+          .toISOString()
+          .slice(0, 10)}`,
+        subject: { kind: 'project', id: projectId },
+        fields: {
+          projectId,
+          shiftedTasks: txResult.shiftedTasks,
+          shiftedMilestones: txResult.shiftedMilestones,
+          keptDoneCount: txResult.proposal.keptDoneCount,
+          keptUnmatchedCount: txResult.proposal.keptUnmatchedCount,
+          proposalHash: expectedHash,
+          appliedAnchorDay: txResult.proposal.eventStartDay,
+        },
+        actorType: 'HUMAN',
+        actorId,
+      });
+      revalidatePath(`/organizer/events/${slug}/projects`);
+      revalidatePath(`/organizer/events/${slug}/projects/${projectId}`);
+    }
+
     return {
       success: true,
       data: {
-        shiftedTasks: proposal.taskChanges.length,
-        shiftedMilestones: proposal.milestoneChanges.length,
+        shiftedTasks: txResult.shiftedTasks,
+        shiftedMilestones: txResult.shiftedMilestones,
       },
     };
   } catch (error) {

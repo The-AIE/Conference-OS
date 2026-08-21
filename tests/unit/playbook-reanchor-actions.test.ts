@@ -6,45 +6,40 @@
 
 /**
  * #973 re-anchoring server actions: authz fails closed, apply recomputes
- * the proposal INSIDE its serializable transaction (never trusting the
- * client or a pre-transaction read), refuses a write set that no longer
- * fingerprint-matches what the organizer reviewed, DONE work is never
- * moved, and a drift-free project applies as a no-op.
+ * the proposal inside the SERIALIZABLE transaction and refuses a stale
+ * preview hash, DONE work is never moved, and a drift-free project
+ * applies as a no-op.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({
-  requireEventMemberAction: vi.fn(),
-  eventFindUnique: vi.fn(),
-  projectFindFirst: vi.fn(),
-  taskFindMany: vi.fn(),
-  milestoneFindMany: vi.fn(),
-  taskUpdate: vi.fn(),
-  milestoneUpdate: vi.fn(),
-  recordActivity: vi.fn(),
-  revalidatePath: vi.fn(),
-}));
-
-// Apply recomputes the proposal INSIDE the transaction, so the tx client
-// carries the same read mocks as the root client.
-const mockTx = {
-  event: { findUnique: mocks.eventFindUnique },
-  project: { findFirst: mocks.projectFindFirst },
-  projectTask: { findMany: mocks.taskFindMany, update: mocks.taskUpdate },
-  projectMilestone: {
-    findMany: mocks.milestoneFindMany,
-    update: mocks.milestoneUpdate,
-  },
-};
+const { mocks, mockDb } = vi.hoisted(() => {
+  const mocks = {
+    requireEventMemberAction: vi.fn(),
+    eventFindUnique: vi.fn(),
+    projectFindFirst: vi.fn(),
+    projectUpdate: vi.fn(),
+    taskFindMany: vi.fn(),
+    milestoneFindMany: vi.fn(),
+    taskUpdate: vi.fn(),
+    milestoneUpdate: vi.fn(),
+    recordActivity: vi.fn(),
+    revalidatePath: vi.fn(),
+  };
+  const mockDb = {
+    event: { findUnique: mocks.eventFindUnique },
+    project: { findFirst: mocks.projectFindFirst, update: mocks.projectUpdate },
+    projectTask: { findMany: mocks.taskFindMany, update: mocks.taskUpdate },
+    projectMilestone: {
+      findMany: mocks.milestoneFindMany,
+      update: mocks.milestoneUpdate,
+    },
+  };
+  return { mocks, mockDb };
+});
 
 vi.mock('@/lib/db', () => ({
-  prisma: {
-    event: { findUnique: mocks.eventFindUnique },
-    project: { findFirst: mocks.projectFindFirst },
-    projectTask: { findMany: mocks.taskFindMany },
-    projectMilestone: { findMany: mocks.milestoneFindMany },
-  },
+  prisma: mockDb,
 }));
 
 vi.mock('@/lib/event-member', () => ({
@@ -52,7 +47,7 @@ vi.mock('@/lib/event-member', () => ({
 }));
 
 vi.mock('@/lib/prisma-retry', () => ({
-  withSerializableRetry: (fn: (tx: unknown) => unknown) => fn(mockTx),
+  withSerializableRetry: (fn: (tx: unknown) => unknown) => fn(mockDb),
 }));
 
 vi.mock('@/lib/activity-write-server', () => ({
@@ -66,6 +61,7 @@ vi.mock('next/cache', () => ({
 import {
   applyPlaybookReanchorAction,
   previewPlaybookReanchorAction,
+  STALE_REANCHOR_PLAN_ERROR,
 } from '../../src/app/(admin)/organizer/events/[slug]/projects/playbook-actions';
 
 const EVENT = {
@@ -79,6 +75,7 @@ const TEMPLATE_PROJECT = {
   id: 'proj1',
   name: 'Conference production',
   templateId: 'tpl1',
+  playbookAppliedAnchorAt: new Date('2027-04-01T00:00:00.000Z'),
   template: {
     itemsJson: [
       { title: 'Close CFP', dueOffsetDays: -120, milestone: 'Program' },
@@ -98,6 +95,7 @@ function seedHappyPath() {
       status: 'TODO',
       startAt: new Date('2026-12-02T00:00:00.000Z'),
       dueAt: new Date('2026-12-02T00:00:00.000Z'),
+      playbookGenerated: true,
     },
     {
       id: 't-done',
@@ -105,6 +103,7 @@ function seedHappyPath() {
       status: 'DONE',
       startAt: new Date('2027-03-02T00:00:00.000Z'),
       dueAt: new Date('2027-03-02T00:00:00.000Z'),
+      playbookGenerated: true,
     },
   ]);
   mocks.milestoneFindMany.mockResolvedValue([
@@ -113,21 +112,21 @@ function seedHappyPath() {
       name: 'Program',
       status: 'OPEN',
       dueAt: new Date('2026-12-02T00:00:00.000Z'),
+      playbookGenerated: true,
     },
   ]);
+}
+
+async function previewHash(): Promise<string> {
+  const preview = await previewPlaybookReanchorAction('ata-2027', 'evt1', 'proj1');
+  expect(preview.success).toBe(true);
+  expect(preview.data?.proposalHash).toBeTruthy();
+  return preview.data!.proposalHash;
 }
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
 });
-
-async function reviewedFingerprint(): Promise<string> {
-  const preview = await previewPlaybookReanchorAction('ata-2027', 'evt1', 'proj1');
-  if (!preview.success || !preview.data) {
-    throw new Error('preview failed in test setup');
-  }
-  return preview.data.fingerprint;
-}
 
 describe('applyPlaybookReanchorAction', () => {
   it('fails closed without tasks:manage and writes nothing', async () => {
@@ -136,7 +135,7 @@ describe('applyPlaybookReanchorAction', () => {
       'ata-2027',
       'evt1',
       'proj1',
-      'v1-anything'
+      'deadbeef'
     );
     expect(result.success).toBe(false);
     expect(mocks.taskUpdate).not.toHaveBeenCalled();
@@ -149,43 +148,36 @@ describe('applyPlaybookReanchorAction', () => {
       id: 'proj1',
       name: 'Hand-built project',
       templateId: null,
+      playbookAppliedAnchorAt: null,
       template: null,
     });
     const result = await applyPlaybookReanchorAction(
       'ata-2027',
       'evt1',
       'proj1',
-      'v1-anything'
+      'deadbeef'
     );
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/not generated from a Playbook/);
     expect(mocks.taskUpdate).not.toHaveBeenCalled();
   });
 
-  it('refuses a fingerprint that no longer matches the recomputed write set, writing nothing', async () => {
+  it('refuses apply without a preview hash (no silent recompute)', async () => {
     seedHappyPath();
-    const result = await applyPlaybookReanchorAction(
-      'ata-2027',
-      'evt1',
-      'proj1',
-      'v1-0000000000000000'
-    );
+    const result = await applyPlaybookReanchorAction('ata-2027', 'evt1', 'proj1', '');
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/schedule changed since you reviewed/);
+    expect(result.error).toBe(STALE_REANCHOR_PLAN_ERROR);
     expect(mocks.taskUpdate).not.toHaveBeenCalled();
-    expect(mocks.milestoneUpdate).not.toHaveBeenCalled();
-    expect(mocks.recordActivity).not.toHaveBeenCalled();
   });
 
-  it('shifts only the drifted incomplete items, recomputed server-side', async () => {
+  it('shifts only the drifted incomplete items, recomputed inside the transaction', async () => {
     seedHappyPath();
-    const fingerprint = await reviewedFingerprint();
-    mocks.requireEventMemberAction.mockClear();
+    const hash = await previewHash();
     const result = await applyPlaybookReanchorAction(
       'ata-2027',
       'evt1',
       'proj1',
-      fingerprint
+      hash
     );
     expect(result).toEqual({
       success: true,
@@ -200,10 +192,16 @@ describe('applyPlaybookReanchorAction', () => {
     const taskCall = mocks.taskUpdate.mock.calls[0][0];
     expect(taskCall.where).toEqual({ id: 't-drifted' });
     expect(taskCall.data.dueAt.toISOString()).toBe('2026-12-16T00:00:00.000Z');
+    expect(taskCall.data.startAt.toISOString()).toBe('2026-12-16T00:00:00.000Z');
 
     expect(mocks.milestoneUpdate).toHaveBeenCalledTimes(1);
     expect(mocks.milestoneUpdate.mock.calls[0][0].where).toEqual({
       id: 'm-drifted',
+    });
+
+    expect(mocks.projectUpdate).toHaveBeenCalledWith({
+      where: { id: 'proj1' },
+      data: { playbookAppliedAnchorAt: EVENT.startDate },
     });
 
     expect(mocks.recordActivity).toHaveBeenCalledTimes(1);
@@ -216,6 +214,86 @@ describe('applyPlaybookReanchorAction', () => {
     );
   });
 
+  it('preserves time-of-day on the timestamps apply writes', async () => {
+    seedHappyPath();
+    mocks.taskFindMany.mockResolvedValue([
+      {
+        id: 't-drifted',
+        title: 'Close CFP',
+        status: 'TODO',
+        startAt: new Date('2026-12-02T09:15:00.000Z'),
+        dueAt: new Date('2026-12-02T17:30:00.000Z'),
+        playbookGenerated: true,
+      },
+    ]);
+    mocks.milestoneFindMany.mockResolvedValue([]);
+    const hash = await previewHash();
+    const result = await applyPlaybookReanchorAction(
+      'ata-2027',
+      'evt1',
+      'proj1',
+      hash
+    );
+    expect(result.success).toBe(true);
+    const taskCall = mocks.taskUpdate.mock.calls[0][0];
+    expect(taskCall.data.startAt.toISOString()).toBe('2026-12-16T09:15:00.000Z');
+    expect(taskCall.data.dueAt.toISOString()).toBe('2026-12-16T17:30:00.000Z');
+  });
+
+  it('refuses apply when the event anchor changed since preview', async () => {
+    seedHappyPath();
+    const hash = await previewHash();
+    mocks.eventFindUnique.mockResolvedValue({
+      ...EVENT,
+      startDate: new Date('2027-05-01T00:00:00.000Z'),
+    });
+    const result = await applyPlaybookReanchorAction(
+      'ata-2027',
+      'evt1',
+      'proj1',
+      hash
+    );
+    expect(result.success).toBe(false);
+    expect(result.error).toBe(STALE_REANCHOR_PLAN_ERROR);
+    expect(mocks.taskUpdate).not.toHaveBeenCalled();
+    expect(mocks.projectUpdate).not.toHaveBeenCalled();
+    expect(mocks.recordActivity).not.toHaveBeenCalled();
+  });
+
+  it('does not shift an untagged same-titled manual row when provenance exists', async () => {
+    seedHappyPath();
+    mocks.taskFindMany.mockResolvedValue([
+      {
+        id: 't-generated',
+        title: 'Close CFP',
+        status: 'TODO',
+        startAt: new Date('2026-12-02T00:00:00.000Z'),
+        dueAt: new Date('2026-12-02T00:00:00.000Z'),
+        playbookGenerated: true,
+      },
+      {
+        id: 't-manual',
+        title: 'Close CFP',
+        status: 'TODO',
+        startAt: new Date('2026-01-01T00:00:00.000Z'),
+        dueAt: new Date('2026-01-01T00:00:00.000Z'),
+        playbookGenerated: false,
+      },
+    ]);
+    mocks.milestoneFindMany.mockResolvedValue([]);
+    const hash = await previewHash();
+    const result = await applyPlaybookReanchorAction(
+      'ata-2027',
+      'evt1',
+      'proj1',
+      hash
+    );
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual({ shiftedTasks: 1, shiftedMilestones: 0 });
+    expect(mocks.taskUpdate).toHaveBeenCalledTimes(1);
+    expect(mocks.taskUpdate.mock.calls[0][0].where).toEqual({ id: 't-generated' });
+  });
+
   it('is a no-op success when nothing has drifted', async () => {
     seedHappyPath();
     mocks.taskFindMany.mockResolvedValue([
@@ -225,6 +303,7 @@ describe('applyPlaybookReanchorAction', () => {
         status: 'TODO',
         startAt: new Date('2026-12-16T00:00:00.000Z'),
         dueAt: new Date('2026-12-16T00:00:00.000Z'),
+        playbookGenerated: true,
       },
     ]);
     mocks.milestoneFindMany.mockResolvedValue([
@@ -233,14 +312,15 @@ describe('applyPlaybookReanchorAction', () => {
         name: 'Program',
         status: 'OPEN',
         dueAt: new Date('2026-12-16T00:00:00.000Z'),
+        playbookGenerated: true,
       },
     ]);
-    const fingerprint = await reviewedFingerprint();
+    const hash = await previewHash();
     const result = await applyPlaybookReanchorAction(
       'ata-2027',
       'evt1',
       'proj1',
-      fingerprint
+      hash
     );
     expect(result).toEqual({
       success: true,
@@ -258,7 +338,7 @@ describe('previewPlaybookReanchorAction', () => {
     expect(result.success).toBe(false);
   });
 
-  it('returns the shift proposal with kept counts and never writes', async () => {
+  it('returns the shift proposal with both start and due before/after and never writes', async () => {
     seedHappyPath();
     const result = await previewPlaybookReanchorAction('ata-2027', 'evt1', 'proj1');
     expect(mocks.requireEventMemberAction).toHaveBeenCalledWith(
@@ -268,11 +348,14 @@ describe('previewPlaybookReanchorAction', () => {
     expect(result.success).toBe(true);
     expect(result.data).toMatchObject({
       eventStartDate: '2027-04-15',
+      appliedAnchorDay: '2027-04-01',
       keptDoneCount: 1,
       taskChanges: [
         {
           id: 't-drifted',
           title: 'Close CFP',
+          currentStartDay: '2026-12-02',
+          newStartDay: '2026-12-16',
           currentDueDay: '2026-12-02',
           newDueDay: '2026-12-16',
         },
@@ -281,6 +364,7 @@ describe('previewPlaybookReanchorAction', () => {
         { id: 'm-drifted', name: 'Program', newDueDay: '2026-12-16' },
       ],
     });
+    expect(result.data?.proposalHash).toMatch(/^[a-f0-9]{64}$/);
     expect(mocks.taskUpdate).not.toHaveBeenCalled();
     expect(mocks.milestoneUpdate).not.toHaveBeenCalled();
   });
