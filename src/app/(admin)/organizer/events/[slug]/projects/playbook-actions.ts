@@ -22,6 +22,7 @@ import {
   parseProjectTemplateItems,
 } from '@/lib/project-template-core';
 import type { Prisma } from '@prisma/client';
+import { stampLegacyPlaybookBaseline } from '@/lib/playbook-reanchor-persist';
 import {
   STALE_REANCHOR_PLAN_ERROR,
   buildReanchorProposal,
@@ -321,7 +322,7 @@ export async function previewPlaybookAction(
 export type ReanchorPreviewData = {
   eventStartDate: string;
   appliedAnchorDay: string | null;
-  /** SHA-256 of the anchors + write set; apply refuses if this no longer matches. */
+  /** SHA-256 of the anchors + reviewed current timestamps + write set; apply refuses if this no longer matches. */
   proposalHash: string;
   taskChanges: Array<{
     id: string;
@@ -514,7 +515,9 @@ export async function previewPlaybookReanchorAction(
 /**
  * Apply the explicit re-anchor the organizer confirmed. Recomputes the
  * proposal inside the SERIALIZABLE transaction and refuses if the hash
- * from preview no longer matches (event date or write set changed).
+ * from preview no longer matches (event date, reviewed current dates, or
+ * write set changed). A legacy project with a null stored anchor is
+ * baselined (anchor + provenance tags) without reporting false drift.
  * Completed and retitled items are never moved.
  */
 export async function applyPlaybookReanchorAction(
@@ -550,6 +553,14 @@ export async function applyPlaybookReanchorAction(
       if (currentHash !== expectedHash) {
         return { kind: 'error' as const, error: STALE_REANCHOR_PLAN_ERROR };
       }
+      if (proposal.needsBaseline) {
+        await stampLegacyPlaybookBaseline(tx, {
+          projectId,
+          eventStartDate: event.startDate,
+          taskIds: proposal.baselineTaskIds,
+          milestoneIds: proposal.baselineMilestoneIds,
+        });
+      }
       if (!proposal.drifted) {
         return {
           kind: 'ok' as const,
@@ -558,7 +569,8 @@ export async function applyPlaybookReanchorAction(
           event,
           projectName,
           proposal,
-          wrote: false,
+          wroteDates: false,
+          stampedBaseline: proposal.needsBaseline,
         };
       }
 
@@ -586,7 +598,8 @@ export async function applyPlaybookReanchorAction(
         event,
         projectName,
         proposal,
-        wrote: true,
+        wroteDates: true,
+        stampedBaseline: proposal.needsBaseline,
       };
     });
 
@@ -594,7 +607,7 @@ export async function applyPlaybookReanchorAction(
       return { success: false, error: txResult.error };
     }
 
-    if (txResult.wrote) {
+    if (txResult.wroteDates) {
       try {
         await recordActivity({
           eventId: txResult.event.id,
@@ -624,6 +637,9 @@ export async function applyPlaybookReanchorAction(
           activityError
         );
       }
+      revalidatePath(`/organizer/events/${slug}/projects`);
+      revalidatePath(`/organizer/events/${slug}/projects/${projectId}`);
+    } else if (txResult.stampedBaseline) {
       revalidatePath(`/organizer/events/${slug}/projects`);
       revalidatePath(`/organizer/events/${slug}/projects/${projectId}`);
     }

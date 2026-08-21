@@ -48,6 +48,8 @@ function milestone(
 // Event start 2027-04-15 → Close CFP T-120 = 2026-12-16,
 // Final AV order T-30 = 2027-03-16, Recap email T+3 = 2027-04-18.
 const EVENT_START = '2027-04-15';
+/** Stored applied-anchor from before the move to EVENT_START. */
+const APPLIED_ANCHOR = '2027-04-01';
 
 describe('buildReanchorProposal', () => {
   it('returns null when the event has no usable start date (no proposal, never shift)', () => {
@@ -60,8 +62,16 @@ describe('buildReanchorProposal', () => {
     const proposal = buildReanchorProposal(
       ITEMS,
       EVENT_START,
-      [task({ id: 't1', dueAt: utc('2026-12-02'), startAt: utc('2026-12-02') })],
-      []
+      [
+        task({
+          id: 't1',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-02'),
+          startAt: utc('2026-12-02'),
+        }),
+      ],
+      [],
+      APPLIED_ANCHOR
     );
     expect(proposal).not.toBeNull();
     expect(proposal!.drifted).toBe(true);
@@ -125,11 +135,13 @@ describe('buildReanchorProposal', () => {
         task({
           id: 't1',
           title: 'Kickoff window',
+          playbookGenerated: true,
           dueAt: utc('2027-04-05'), // T-10 already aligned
           startAt: utc('2027-03-01'), // stale — expected T-30 = 2027-03-16
         }),
       ],
-      []
+      [],
+      APPLIED_ANCHOR
     );
     expect(proposal!.drifted).toBe(true);
     expect(proposal!.taskChanges[0].newStartAt.toISOString()).toBe(
@@ -150,8 +162,16 @@ describe('buildReanchorProposal', () => {
     const proposal = buildReanchorProposal(
       ITEMS,
       EVENT_START,
-      [task({ id: 't1', dueAt: utc('2026-12-16'), startAt: null })],
-      []
+      [
+        task({
+          id: 't1',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-16'),
+          startAt: null,
+        }),
+      ],
+      [],
+      APPLIED_ANCHOR
     );
     expect(proposal!.drifted).toBe(true);
     expect(proposal!.taskChanges[0].newStartAt.toISOString()).toBe(
@@ -218,9 +238,21 @@ describe('buildReanchorProposal', () => {
       EVENT_START,
       [],
       [
-        milestone({ id: 'm1', name: 'Program', dueAt: utc('2026-12-02') }),
-        milestone({ id: 'm2', name: 'Production', status: 'DONE', dueAt: utc('2027-03-02') }),
-      ]
+        milestone({
+          id: 'm1',
+          name: 'Program',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-02'),
+        }),
+        milestone({
+          id: 'm2',
+          name: 'Production',
+          playbookGenerated: true,
+          status: 'DONE',
+          dueAt: utc('2027-03-02'),
+        }),
+      ],
+      APPLIED_ANCHOR
     );
     expect(proposal!.drifted).toBe(true);
     expect(proposal!.milestoneChanges).toHaveLength(1);
@@ -263,8 +295,9 @@ describe('buildReanchorProposal', () => {
     const proposal = buildReanchorProposal(
       ITEMS,
       EVENT_START,
-      [task({ id: 't1', dueAt: null })],
-      []
+      [task({ id: 't1', playbookGenerated: true, dueAt: null })],
+      [],
+      APPLIED_ANCHOR
     );
     expect(proposal!.drifted).toBe(true);
     expect(proposal!.taskChanges[0]).toMatchObject({
@@ -277,8 +310,16 @@ describe('buildReanchorProposal', () => {
     const proposal = buildReanchorProposal(
       ITEMS,
       EVENT_START,
-      [task({ id: 't1', title: 'Recap email', dueAt: utc('2027-04-04') })],
-      []
+      [
+        task({
+          id: 't1',
+          title: 'Recap email',
+          playbookGenerated: true,
+          dueAt: utc('2027-04-04'),
+        }),
+      ],
+      [],
+      APPLIED_ANCHOR
     );
     expect(proposal!.taskChanges[0]).toMatchObject({
       title: 'Recap email',
@@ -293,11 +334,13 @@ describe('buildReanchorProposal', () => {
       [
         task({
           id: 't1',
+          playbookGenerated: true,
           dueAt: new Date('2026-12-02T17:30:00.000Z'),
           startAt: new Date('2026-12-02T09:15:30.500Z'),
         }),
       ],
-      []
+      [],
+      APPLIED_ANCHOR
     );
     expect(proposal!.taskChanges[0].newDueAt.toISOString()).toBe(
       '2026-12-16T17:30:00.000Z'
@@ -392,10 +435,60 @@ describe('buildReanchorProposal', () => {
         }),
       ],
       [],
-      '2027-04-01'
+      APPLIED_ANCHOR
     );
     expect(proposal!.drifted).toBe(false);
     expect(proposal!.keptUnmatchedCount).toBe(2);
+  });
+
+  it('treats a null stored anchor as an unknown baseline, not as event-date drift', () => {
+    const proposal = buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      [
+        task({
+          id: 't-playbook',
+          dueAt: utc('2026-12-02'),
+          startAt: utc('2026-12-02'),
+        }),
+        task({
+          id: 't-manual',
+          title: 'Custom reminder',
+          dueAt: utc('2026-01-01'),
+          startAt: utc('2026-01-01'),
+        }),
+      ],
+      [milestone({ id: 'm1', name: 'Program', dueAt: utc('2026-12-02') })],
+      null
+    );
+    expect(proposal!.needsBaseline).toBe(true);
+    expect(proposal!.drifted).toBe(false);
+    expect(proposal!.taskChanges).toHaveLength(0);
+    expect(proposal!.milestoneChanges).toHaveLength(0);
+    expect(proposal!.baselineTaskIds).toEqual(['t-playbook']);
+    expect(proposal!.baselineMilestoneIds).toEqual(['m1']);
+    expect(proposal!.keptUnmatchedCount).toBe(1);
+  });
+
+  it('does not title-match once a stored anchor exists, even if rows are untagged', () => {
+    const proposal = buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      [
+        task({
+          id: 't1',
+          playbookGenerated: false,
+          dueAt: utc('2026-12-02'),
+          startAt: utc('2026-12-02'),
+        }),
+      ],
+      [],
+      APPLIED_ANCHOR
+    );
+    expect(proposal!.needsBaseline).toBe(false);
+    expect(proposal!.drifted).toBe(false);
+    expect(proposal!.taskChanges).toHaveLength(0);
+    expect(proposal!.keptUnmatchedCount).toBe(1);
   });
 });
 
@@ -418,12 +511,57 @@ describe('stampTimeOntoUtcDay', () => {
 describe('hashReanchorProposal', () => {
   it('is stable for the same write set and changes when the event start moves', () => {
     const tasks = [
-      task({ id: 't1', dueAt: utc('2026-12-02'), startAt: utc('2026-12-02') }),
+      task({
+        id: 't1',
+        playbookGenerated: true,
+        dueAt: utc('2026-12-02'),
+        startAt: utc('2026-12-02'),
+      }),
     ];
-    const a = buildReanchorProposal(ITEMS, EVENT_START, tasks, [])!;
-    const b = buildReanchorProposal(ITEMS, EVENT_START, tasks, [])!;
+    const a = buildReanchorProposal(ITEMS, EVENT_START, tasks, [], APPLIED_ANCHOR)!;
+    const b = buildReanchorProposal(ITEMS, EVENT_START, tasks, [], APPLIED_ANCHOR)!;
     expect(hashReanchorProposal(a)).toBe(hashReanchorProposal(b));
-    const moved = buildReanchorProposal(ITEMS, '2027-05-01', tasks, [])!;
+    const moved = buildReanchorProposal(ITEMS, '2027-05-01', tasks, [], APPLIED_ANCHOR)!;
     expect(hashReanchorProposal(moved)).not.toBe(hashReanchorProposal(a));
+  });
+
+  it('changes when a current timestamp changes even if the target timestamps stay the same', () => {
+    const dec2 = [
+      task({
+        id: 't1',
+        playbookGenerated: true,
+        dueAt: utc('2026-12-02'),
+        startAt: utc('2026-12-02'),
+      }),
+    ];
+    const dec3 = [
+      task({
+        id: 't1',
+        playbookGenerated: true,
+        dueAt: utc('2026-12-03'),
+        startAt: utc('2026-12-03'),
+      }),
+    ];
+    const fromDec2 = buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      dec2,
+      [],
+      APPLIED_ANCHOR
+    )!;
+    const fromDec3 = buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      dec3,
+      [],
+      APPLIED_ANCHOR
+    )!;
+    expect(fromDec2.taskChanges[0].newDueAt.toISOString()).toBe(
+      fromDec3.taskChanges[0].newDueAt.toISOString()
+    );
+    expect(fromDec2.taskChanges[0].newStartAt.toISOString()).toBe(
+      fromDec3.taskChanges[0].newStartAt.toISOString()
+    );
+    expect(hashReanchorProposal(fromDec2)).not.toBe(hashReanchorProposal(fromDec3));
   });
 });

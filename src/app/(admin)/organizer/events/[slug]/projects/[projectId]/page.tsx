@@ -9,6 +9,7 @@ import { notFound } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { listEventMembers, requireEventScopedPageAccess } from '@/lib/event-member';
+import { stampLegacyPlaybookBaseline } from '@/lib/playbook-reanchor-persist';
 import {
   buildReanchorProposal,
   hashReanchorProposal,
@@ -127,6 +128,14 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         })),
         project.playbookAppliedAnchorAt
       );
+      if (proposal?.needsBaseline && event.startDate) {
+        await stampLegacyPlaybookBaseline(prisma, {
+          projectId: project.id,
+          eventStartDate: event.startDate,
+          taskIds: proposal.baselineTaskIds,
+          milestoneIds: proposal.baselineMilestoneIds,
+        });
+      }
       if (proposal?.drifted) {
         driftedCount =
           proposal.taskChanges.length + proposal.milestoneChanges.length;

@@ -21,13 +21,15 @@
  * current event start, and a manually-added same-titled row is never
  * matched once provenance exists.
  *
- * Legacy Playbook projects (null applied-anchor, no tagged rows) fall back
- * to rematerializing template T-offsets against the current event start
- * and title-matching — the pre-provenance detector — so already-generated
- * projects keep working until the next generate or shift stamps provenance.
+ * A null stored anchor is an unknown baseline, not "the event date
+ * changed". First evaluation (and apply) stamps the current event start
+ * and tags uniquely title-matched rows with provenance so later
+ * evaluations use tagged rows, not title-matching. Until that stamp,
+ * no shift is proposed.
  *
  * Matching rules (when proposing a shift):
- * - Provenance-tagged tasks/milestones only, once any tagged row exists.
+ * - Provenance-tagged tasks/milestones only, once a stored anchor exists
+ *   or any tagged row exists.
  * - Titles/names must be unique on both the template and the eligible set.
  * - `DONE` items are never proposed for a move.
  * - Comparison is by UTC calendar day. Time-of-day is preserved on write
@@ -54,7 +56,7 @@ export type ReanchorTaskInput = {
   status: string;
   startAt: Date | null;
   dueAt: Date | null;
-  /** Playbook-generated provenance. Untagged rows are unmatched once any tagged row exists. */
+  /** Playbook-generated provenance. Untagged rows are unmatched once a stored anchor or tagged row exists. */
   playbookGenerated?: boolean;
 };
 
@@ -64,7 +66,7 @@ export type ReanchorMilestoneInput = {
   /** ProjectMilestoneStatus value; 'DONE' is never moved. */
   status: string;
   dueAt: Date | null;
-  /** Playbook-generated provenance. Untagged rows are unmatched once any tagged row exists. */
+  /** Playbook-generated provenance. Untagged rows are unmatched once a stored anchor or tagged row exists. */
   playbookGenerated?: boolean;
 };
 
@@ -75,6 +77,9 @@ export type ReanchorTaskChange = {
   newStartDay: string;
   currentDueDay: string | null;
   newDueDay: string;
+  /** Current timestamps the organizer reviewed (hashed so a same-target edit refuses). */
+  currentStartAt: Date | null;
+  currentDueAt: Date | null;
   /** Full timestamps to write — expected calendar day with existing time-of-day preserved. */
   newDueAt: Date;
   newStartAt: Date;
@@ -85,6 +90,7 @@ export type ReanchorMilestoneChange = {
   name: string;
   currentDueDay: string | null;
   newDueDay: string;
+  currentDueAt: Date | null;
   newDueAt: Date;
 };
 
@@ -93,6 +99,14 @@ export type ReanchorProposal = {
   eventStartDay: string;
   /** Stored applied-anchor day, or null on legacy Playbook projects. */
   appliedAnchorDay: string | null;
+  /**
+   * True when the stored applied-anchor is null: stamp the current event
+   * start and tag uniquely-matched rows; do not report drift.
+   */
+  needsBaseline: boolean;
+  /** Unique title/name matches to tag when {@link needsBaseline} is true. */
+  baselineTaskIds: string[];
+  baselineMilestoneIds: string[];
   /** True when at least one incomplete matched item is off its expected day. */
   drifted: boolean;
   taskChanges: ReanchorTaskChange[];
@@ -145,6 +159,11 @@ export function stampTimeOntoUtcDay(
   return out;
 }
 
+function isoOrNull(value: Date | null | undefined): string | null {
+  if (!value || Number.isNaN(value.getTime())) return null;
+  return value.toISOString();
+}
+
 /**
  * Client-facing stale-plan message. Lives here (not in playbook-actions.ts)
  * because a `'use server'` module may only export async functions — a
@@ -154,9 +173,10 @@ export const STALE_REANCHOR_PLAN_ERROR =
   'This re-anchor plan is stale. The event date or task dates changed since preview. Review again.';
 
 /**
- * Stable SHA-256 of the event/applied anchors plus the exact timestamps
- * apply will write. Preview and apply must agree; a changed event start
- * (or a changed write set) produces a different hash.
+ * Stable SHA-256 of the event/applied anchors, the current timestamps the
+ * organizer reviewed, and the exact timestamps apply will write. Preview
+ * and apply must agree; a changed event start, a changed current date, or
+ * a changed write set produces a different hash.
  */
 export function hashReanchorProposal(
   proposal: Pick<
@@ -171,6 +191,8 @@ export function hashReanchorProposal(
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((c) => ({
         id: c.id,
+        currentStartAt: isoOrNull(c.currentStartAt),
+        currentDueAt: isoOrNull(c.currentDueAt),
         newStartAt: c.newStartAt.toISOString(),
         newDueAt: c.newDueAt.toISOString(),
       })),
@@ -178,6 +200,7 @@ export function hashReanchorProposal(
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((c) => ({
         id: c.id,
+        currentDueAt: isoOrNull(c.currentDueAt),
         newDueAt: c.newDueAt.toISOString(),
       })),
   };
@@ -205,16 +228,23 @@ export function buildReanchorProposal(
   const eventDay = toUtcDateOnly(eventAnchor);
 
   const appliedAnchorDay = appliedAnchorDayOf(appliedAnchorAt);
-  // Stored applied-anchor equal to the current event start means the event
-  // date has not changed since generate/shift. Template revision must not
-  // manufacture drift. Legacy (null) skips this gate.
+  // Null stored anchor is unknown, not "date changed": first evaluation
+  // establishes the baseline without proposing a shift. A stored anchor
+  // equal to the current event start means the event date has not moved
+  // since generate/shift/baseline — template revision must not
+  // manufacture drift.
+  const needsBaseline = appliedAnchorDay === null;
   const eventDateChanged =
-    appliedAnchorDay === null || appliedAnchorDay !== eventDay;
+    appliedAnchorDay !== null && appliedAnchorDay !== eventDay;
 
-  const usingTaskProvenance = tasks.some((t) => t.playbookGenerated === true);
-  const usingMilestoneProvenance = milestones.some(
-    (m) => m.playbookGenerated === true
-  );
+  // Once a stored anchor exists, never title-match: untagged rows are
+  // manual (or not yet tagged, which the baseline stamp handles). Until
+  // then, title-match only to find rows to tag.
+  const usingTaskProvenance =
+    appliedAnchorDay !== null || tasks.some((t) => t.playbookGenerated === true);
+  const usingMilestoneProvenance =
+    appliedAnchorDay !== null ||
+    milestones.some((m) => m.playbookGenerated === true);
 
   const eligibleTasks = usingTaskProvenance
     ? tasks.filter((t) => t.playbookGenerated === true)
@@ -248,6 +278,7 @@ export function buildReanchorProposal(
   }
 
   const taskChanges: ReanchorTaskChange[] = [];
+  const baselineTaskIds: string[] = [];
   let keptDoneCount = 0;
   let keptUnmatchedCount = 0;
   let unchangedCount = 0;
@@ -264,6 +295,9 @@ export function buildReanchorProposal(
     if (!expected) {
       keptUnmatchedCount += 1;
       continue;
+    }
+    if (needsBaseline) {
+      baselineTaskIds.push(task.id);
     }
     if (task.status === 'DONE') {
       keptDoneCount += 1;
@@ -293,6 +327,8 @@ export function buildReanchorProposal(
       newStartDay: expected.startDay,
       currentDueDay: dayOf(task.dueAt),
       newDueDay: expected.dueDay,
+      currentStartAt: task.startAt,
+      currentDueAt: task.dueAt,
       newDueAt,
       newStartAt,
     });
@@ -314,6 +350,7 @@ export function buildReanchorProposal(
     );
   }
   const milestoneChanges: ReanchorMilestoneChange[] = [];
+  const baselineMilestoneIds: string[] = [];
   for (const milestone of milestones) {
     if (usingMilestoneProvenance && milestone.playbookGenerated !== true) {
       keptUnmatchedCount += 1;
@@ -326,6 +363,9 @@ export function buildReanchorProposal(
     if (!expected) {
       keptUnmatchedCount += 1;
       continue;
+    }
+    if (needsBaseline) {
+      baselineMilestoneIds.push(milestone.id);
     }
     if (milestone.status === 'DONE') {
       keptDoneCount += 1;
@@ -345,6 +385,7 @@ export function buildReanchorProposal(
       name: milestone.name,
       currentDueDay: dayOf(milestone.dueAt),
       newDueDay: expectedDay,
+      currentDueAt: milestone.dueAt,
       newDueAt: stampTimeOntoUtcDay(milestone.dueAt, expected.dueAt),
     });
   }
@@ -352,6 +393,9 @@ export function buildReanchorProposal(
   return {
     eventStartDay: eventDay,
     appliedAnchorDay,
+    needsBaseline,
+    baselineTaskIds,
+    baselineMilestoneIds,
     drifted: taskChanges.length > 0 || milestoneChanges.length > 0,
     taskChanges,
     milestoneChanges,
