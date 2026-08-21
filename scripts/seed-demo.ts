@@ -724,6 +724,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
   const speaker = DEMO_PERSONAS.find((p) => p.role === "speaker")!;
   assertSeedSpeakerCompanyAllowed(speaker.organization, {
     label: "Running Events with Bounded Autonomy",
+    bio: "Demo speaker bio — original fictional content for ConferenceOS seed data.",
   });
   const session = await prisma.session.create({
     data: {

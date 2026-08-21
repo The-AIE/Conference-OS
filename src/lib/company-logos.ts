@@ -74,15 +74,6 @@ const DOMAIN_BY_COMPANY: Record<string, string> = {
   'Stripe': 'stripe.com',
 };
 
-/**
- * Real company names known to this codebase (logo map keys).
- * Seed/fixture guards (#1425) reuse this list so invented speakers cannot
- * be attributed to real companies without inventing a parallel blocklist.
- */
-export const REAL_COMPANY_NAMES: readonly string[] = Object.freeze(
-  Object.keys(DOMAIN_BY_COMPANY)
-);
-
 /** Disabled — see file header. Always returns null so callers fall back
  * to plain text; kept as a function (not deleted) so re-enabling behind
  * a working logo provider is a one-line change. */

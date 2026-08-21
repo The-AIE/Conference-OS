@@ -84,7 +84,7 @@ function pendingGroupOrder(
     quantity: 3,
     unitPriceCents: 10000,
     currency: "usd",
-    event: { slug: "my-event" },
+    event: { slug: "my-event", demoMode: false },
     ticketType: { name: "Team Pass" },
     seats: [
       {
@@ -191,5 +191,22 @@ describe("Group Stripe checkout", () => {
       }),
       { idempotencyKey: "conference-os-group-group-order-1" },
     );
+  });
+
+  it("refuses a demoMode paid group order before creating a Stripe Checkout Session (#1425)", async () => {
+    mocks.groupOrderFindUnique.mockResolvedValue({
+      ...pendingGroupOrder(),
+      amountCents: 30000,
+      unitPriceCents: 10000,
+      event: { slug: "my-event", demoMode: true },
+    });
+
+    const response = await GET(checkoutRequest());
+
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+    expect(mocks.sessionRetrieve).not.toHaveBeenCalled();
+    const location = response.headers.get("location") ?? "";
+    expect(location).toContain("/events/my-event/register/group");
+    expect(decodeURIComponent(location)).toMatch(/Demo Mode/i);
   });
 });

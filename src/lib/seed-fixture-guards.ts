@@ -11,14 +11,20 @@
  *   (a) a purchasable ticket type on an event that is not explicitly
  *       `demoMode: true` — purchasable means non-zero price OR an open
  *       (or scheduled) sale window;
- *   (b) a speaker attributed to a real company, in any seed fixture.
+ *   (b) a speaker attributed to a company that is not on the explicit
+ *       fictional-name allowlist, in any seed fixture;
+ *   (c) speaker bio/text that still names a real employer.
+ *
+ * Company attribution is allowlist / fail-closed: an unknown name is
+ * refused, including real companies the denylist never listed
+ * (NVIDIA, HER Collective, The AIE Network, Strangeworks, …).
  *
  * Pattern mirrors `assertNotProductionDatabase()` in prisma/seed.ts:
  * explain why, then exit non-zero. Pure predicates are exported for unit
  * sensors; assert* helpers are what seed scripts call at write time.
  */
 
-import { REAL_COMPANY_NAMES } from "@/lib/company-logos";
+import allowlist from "@/lib/seed-fictional-company-allowlist.json";
 
 export type SeedTicketTypeFields = {
   price: number;
@@ -33,35 +39,60 @@ export type SeedTicketTypeGuardInput = SeedTicketTypeFields & {
   label?: string;
 };
 
-const REAL_COMPANY_LOOKUP = new Map(
-  REAL_COMPANY_NAMES.map((name) => [normalizeCompanyKey(name), name])
+export type SeedSpeakerRecord = {
+  company?: string | null;
+  bio?: string | null;
+};
+
+const ALLOWED_EXACT = new Set(
+  allowlist.allowedExact.map((name) => normalizeCompanyKey(name))
 );
 
-/** Extra well-known brands that appear in seed archives but are not logo-map keys. */
-const EXTRA_REAL_COMPANY_NAMES = [
-  "Ernst & Young U.S. LLP",
-  "Pendo",
-  "Snap Finance",
-  "Pryon",
-  "Make.com",
-  "All Things Open",
-  "Open Invention Network",
-  "Salesforce",
-  "Conviction",
-] as const;
+const ALLOWED_PREFIX = normalizeCompanyKey(allowlist.allowedPrefix);
 
-for (const name of EXTRA_REAL_COMPANY_NAMES) {
-  REAL_COMPANY_LOOKUP.set(normalizeCompanyKey(name), name);
-}
+/** `Seed Speaker Co (aaron-delp)` — fixture-branded archive attribution. */
+const SEED_SPEAKER_CO_RE = /^seed speaker co \([a-z0-9][a-z0-9-]*\)$/;
+
+const BIO_BLOCKED_NAMES = [...new Set(allowlist.bioBlockedNames)].sort(
+  (a, b) => b.length - a.length
+);
+
+const BIO_BLOCKED_PATTERNS = BIO_BLOCKED_NAMES.map((name) => ({
+  name,
+  pattern: companyNamePattern(name),
+}));
 
 /** Normalized lookup key for company-name comparisons. */
 export function normalizeCompanyKey(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
+function companyNamePattern(name: string): RegExp {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "i");
+}
+
 /**
- * True when `name` matches a known real company (case-insensitive, trimmed).
- * Empty / null / undefined is not an attribution — returns false.
+ * True when `name` is empty (no attribution) or on the fictional allowlist.
+ * Unknown names fail closed — they are not proven fictional.
+ */
+export function isAllowedSeedCompanyName(
+  name: string | null | undefined
+): boolean {
+  if (name == null) return true;
+  const key = normalizeCompanyKey(name);
+  if (!key) return true;
+  if (ALLOWED_EXACT.has(key)) return true;
+  if (key.startsWith(ALLOWED_PREFIX) && SEED_SPEAKER_CO_RE.test(key)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * True when `name` is a non-empty attribution that is not on the fictional
+ * allowlist. Fail-closed: NVIDIA, HER Collective, and any other unlisted
+ * real company return true.
  */
 export function isRealCompanyName(
   name: string | null | undefined
@@ -69,7 +100,21 @@ export function isRealCompanyName(
   if (name == null) return false;
   const key = normalizeCompanyKey(name);
   if (!key) return false;
-  return REAL_COMPANY_LOOKUP.has(key);
+  return !isAllowedSeedCompanyName(name);
+}
+
+/**
+ * True when free text (bio, description) names a known real employer.
+ * Complements the company-field allowlist — archive bios still leaked
+ * "at IBM Research" after the company column was rewritten.
+ */
+export function seedTextContainsRealCompany(
+  text: string | null | undefined
+): boolean {
+  if (text == null) return false;
+  const sample = text.trim();
+  if (!sample) return false;
+  return BIO_BLOCKED_PATTERNS.some(({ pattern }) => pattern.test(sample));
 }
 
 /**
@@ -106,30 +151,74 @@ function defaultExit(code: number): void {
   process.exit(code);
 }
 
+function refuse(message: string, exitFn: SeedGuardExitFn): void {
+  // Mirror prisma/seed.ts assertNotProductionDatabase — explain, then exit.
+  // eslint-disable-next-line no-console -- fail-closed seed operator message
+  console.error(message);
+  exitFn(1);
+}
+
 /**
- * Refuse a speaker-company attribution that names a real company.
- * Null/empty is allowed (no attribution).
+ * Refuse a speaker-company attribution that is not on the fictional
+ * allowlist. Null/empty is allowed (no attribution). When `bio` is
+ * provided, refuse real-employer mentions in the text as well.
  */
 export function assertSeedSpeakerCompanyAllowed(
   company: string | null | undefined,
   options?: {
     label?: string;
+    bio?: string | null;
     exitFn?: SeedGuardExitFn;
   }
 ): void {
   const exitFn = options?.exitFn ?? defaultExit;
-  if (!isRealCompanyName(company)) return;
-
   const where = options?.label ? ` (${options.label})` : "";
-  // Mirror prisma/seed.ts assertNotProductionDatabase — explain, then exit.
-  // eslint-disable-next-line no-console -- fail-closed seed operator message
-  console.error(
-    `\n🛑 Refusing to seed speaker company${where}: "${company}" is a real ` +
-      `company name.\n` +
-      `   Seed fixtures must not attribute speakers to real companies (#1425).\n` +
-      `   Use a clearly fictional company name instead.\n`
-  );
-  exitFn(1);
+
+  if (isRealCompanyName(company)) {
+    refuse(
+      `\n🛑 Refusing to seed speaker company${where}: "${company}" is not on ` +
+        `the fictional-company allowlist.\n` +
+        `   Seed fixtures may only attribute speakers to proven-fictional ` +
+        `names (#1425).\n` +
+        `   Add a clearly fictional name to the allowlist, or use ` +
+        `"Seed Speaker Co (<slug>)".\n`,
+      exitFn
+    );
+    return;
+  }
+
+  if (seedTextContainsRealCompany(options?.bio)) {
+    refuse(
+      `\n🛑 Refusing to seed speaker bio${where}: text names a real company.\n` +
+        `   Seed fixtures must not mention real employers in speakerBio ` +
+        `(#1425).\n`,
+      exitFn
+    );
+  }
+}
+
+/**
+ * Guard every record that will be written via create/createMany (company
+ * plus bio). Call immediately before the write so the write is dominated
+ * by the guard.
+ */
+export function assertSeedSpeakerRecordsAllowed(
+  records: readonly SeedSpeakerRecord[],
+  options?: {
+    label?: string;
+    exitFn?: SeedGuardExitFn;
+  }
+): void {
+  for (const [index, record] of records.entries()) {
+    const label = options?.label
+      ? `${options.label} [${index}]`
+      : `record[${index}]`;
+    assertSeedSpeakerCompanyAllowed(record.company, {
+      label,
+      bio: record.bio,
+      exitFn: options?.exitFn,
+    });
+  }
 }
 
 /**
@@ -152,24 +241,25 @@ export function assertSeedTicketTypeAllowed(
   const where = input.label ? ` "${input.label}"` : "";
   const pricePart =
     input.price > 0 ? `non-zero price (${input.price}¢)` : "open sale window";
-  // Mirror prisma/seed.ts assertNotProductionDatabase — explain, then exit.
-  // eslint-disable-next-line no-console -- fail-closed seed operator message
-  console.error(
+  refuse(
     `\n🛑 Refusing to seed purchasable ticket type${where}: ${pricePart} on a ` +
       `non-demo event.\n` +
       `   Seed fixtures may only create purchasable tickets when the event has\n` +
       `   demoMode: true (#1425). Set price to 0 and close the sale window, or\n` +
-      `   mark the event as demoMode.\n`
+      `   mark the event as demoMode.\n`,
+    exitFn
   );
-  exitFn(1);
 }
 
 /**
- * Snapshot of the real-company blocklist for sensors / diagnostics.
+ * Snapshot of the fictional-company allowlist for sensors / diagnostics.
  * Order is not significant.
  */
+export function listAllowedSeedCompanyNames(): string[] {
+  return [...allowlist.allowedExact].sort((a, b) => a.localeCompare(b));
+}
+
+/** @deprecated Use listAllowedSeedCompanyNames — seed path is allowlist. */
 export function listRealCompanyNamesForSeedGuards(): string[] {
-  return [...REAL_COMPANY_LOOKUP.values()].sort((a, b) =>
-    a.localeCompare(b)
-  );
+  return listAllowedSeedCompanyNames();
 }

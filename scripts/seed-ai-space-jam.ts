@@ -3189,6 +3189,7 @@ async function main() {
     for (const [key, speaker] of Object.entries(SPEAKERS)) {
       assertSeedSpeakerCompanyAllowed(speaker.company, {
         label: `SPEAKERS.${key}`,
+        bio: speaker.bio,
       });
     }
     const workshopSessionIds: string[] = [];
@@ -3243,6 +3244,7 @@ async function main() {
 
       assertSeedSpeakerCompanyAllowed(primary.company, {
         label: blueprint.title,
+        bio: primary.bio,
       });
       const session = await prisma.session.create({
         data: {
@@ -3296,6 +3298,10 @@ async function main() {
         let order = 1;
         for (const key of blueprint.coSpeakers) {
           const co = SPEAKERS[key];
+          assertSeedSpeakerCompanyAllowed(co.company, {
+            label: `${blueprint.title} co-speaker`,
+            bio: co.bio,
+          });
           await prisma.sessionSpeaker.create({
             data: {
               sessionId: session.id,

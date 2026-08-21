@@ -481,7 +481,10 @@ async function main() {
   ];
 
   for (const s of seedSpeakers2027) {
-    assertSeedSpeakerCompanyAllowed(s.speakerCompany, { label: s.title });
+    assertSeedSpeakerCompanyAllowed(s.speakerCompany, {
+      label: s.title,
+      bio: s.speakerBio,
+    });
   }
 
   const sessions = await Promise.all([
@@ -523,6 +526,7 @@ async function main() {
         const panelCompany = 'Fixture Ventures Roundtable';
         assertSeedSpeakerCompanyAllowed(panelCompany, {
           label: 'The AI Startup Landscape',
+          bio: 'Avery Quinn (Fixture Ventures), Jordan Hale (angel investor), Remy Okonkwo (founder). Moderated by a ConferenceOS fixture host.',
         });
         return {
           eventId: event.id, trackId: trackBiz.id, roomId: mainHall.id,
@@ -830,7 +834,11 @@ async function main() {
     const profile = primary ? speakersBySlug[primary.speakerSlug] : undefined;
     // Archive JSON is rewritten to fictional companies; still assert fail-closed.
     const speakerCompany = primary?.company ?? profile?.company;
-    assertSeedSpeakerCompanyAllowed(speakerCompany, { label: sx.title });
+    const speakerBio = primary?.bio ?? profile?.bio;
+    assertSeedSpeakerCompanyAllowed(speakerCompany, {
+      label: sx.title,
+      bio: speakerBio,
+    });
     await prisma.session.create({
       data: {
         eventId: archiveEvent.id,
@@ -841,7 +849,7 @@ async function main() {
         speakerName: sx.speakers.map((sp) => sp.name).join(' & ') || undefined,
         speakerTitle: primary?.title ?? profile?.title,
         speakerCompany,
-        speakerBio: primary?.bio ?? profile?.bio,
+        speakerBio,
         speakerPhoto: primary?.imageUrl ?? profile?.image,
         speakerLinkedin: primary?.linkedinUrl ?? profile?.linkedinUrl,
         startTime: start,

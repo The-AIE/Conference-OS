@@ -315,6 +315,7 @@ export async function seedDemoVirtualReplays(prisma: PrismaClient): Promise<{
 
     assertSeedSpeakerCompanyAllowed(fixture.speakerCompany, {
       label: fixture.title,
+      bio: `Demo speaker bio for ${fixture.speakerName} — fictional ConferenceOS seed content.`,
     });
     const session = await prisma.session.create({
       data: {
