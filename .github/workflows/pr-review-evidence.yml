@@ -135,8 +135,12 @@ jobs:
             --expected-head "${{ steps.pull.outputs.head_sha }}" \
             --github-output "$GITHUB_OUTPUT"
 
+      # `success() || failure()` is GitHub's "not cancelled". `always()` also
+      # matches concurrency cancellation and stamped a spurious fail-closed
+      # red status on the way out (#1458). Real crashes still reach this step
+      # — including Evaluate with continue-on-error, which looks like success.
       - name: Publish exact-head status
-        if: always() && (steps.evidence.outputs.head_sha != '' || steps.pull.outputs.head_sha != '')
+        if: (success() || failure()) && (steps.evidence.outputs.head_sha != '' || steps.pull.outputs.head_sha != '')
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ steps.evidence.outputs.head_sha || steps.pull.outputs.head_sha }}
