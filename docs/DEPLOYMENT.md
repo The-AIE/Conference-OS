@@ -207,7 +207,9 @@ database.
 ### PR-branch builds are skipped — Ignored Build Step (#1391)
 
 `conference-os-demo` and `conference-os-ata` both carry a Vercel **Ignored
-Build Step** (Settings → Build and Deployment):
+Build Step** (Settings → Build and Deployment) that skips every
+preview/PR-branch build and builds Production only. The command configured
+on `conference-os-demo` (owner-set 2026-08-21):
 
 ```sh
 if [ "$VERCEL_ENV" = "production" ]; then exit 1; else exit 0; fi
@@ -217,15 +219,31 @@ if [ "$VERCEL_ENV" = "production" ]; then exit 1; else exit 0; fi
 paste into any shell — Vercel's own KB uses `==`, which works there but
 errors under `dash`, and a failing `[` test silently takes the skip branch.
 The live project settings may still carry the `==` form; behavior on Vercel
-is identical.)
+is identical. Prerequisite for any `VERCEL_ENV`-based rule: the project must
+expose **system environment variables** to the ignore command — otherwise
+`VERCEL_ENV` is unset there and even Production silently takes the skip
+branch.)
 
 Vercel's exit-code semantics are inverted from intuition: **exit 1 = build,
-exit 0 = skip.** So this builds Production deployments only and skips every
-preview/PR-branch build. `VERCEL_ENV` unset or empty also takes the skip
-branch — the default direction is *skip*, not *build*, which is the safe
-failure mode for a rule whose job is "build Production only." Read a
+exit 0 = skip.** `VERCEL_ENV` unset or empty also takes the skip branch —
+the default direction is *skip*, not *build*, which is the safe failure
+mode for a rule whose job is "build Production only." Read a
 `Canceled by Ignored Build Step` status as a **deliberate pass**, not a
 broken build — both projects post it as a green commit status on PRs.
+
+**ATA's exact command text is unverified** (the Vercel API does not expose
+it) but its *behavior* was verified by live probe on 2026-08-21: a pushed
+`ata/probe-ignore-step-20260821` branch carrying an empty-delta commit was
+**canceled by the Ignored Build Step** (`dpl_2bFgStf7D6H5k9NZ3BWRAQE6N9HM`).
+That contradicts the branch-based rule
+(`[[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]] && exit 1 || exit 0`) still
+documented in [`docs/runbooks/ata-upgrade.md`](./runbooks/ata-upgrade.md) §1
+and depended on by `scripts/rehearse-install-upgrade.mjs` — meaning the
+documented ATA upgrade-rehearsal preview path currently cannot build.
+**Issue #1477** tracks the owner decision (restore the branch rule vs.
+rework the rehearsal path) and the reconciliation of all three sources;
+this file records the verified live behavior and does not settle that
+choice.
 
 Why: before this (set 2026-08-21 for demo; earlier for ata under #1357), the
 demo project built every PR branch against state the branch never owned, so
