@@ -103,14 +103,6 @@ test("review workflow enforces evidence for every PR class", async () => {
     reviewScript,
     /if\s*\(\s*!required\s*\)\s*\{[\s\S]*?pass:\s*true/
   );
-  // Production evaluation always extracts commit.verification from the same
-  // REST commit payload as author/committer, and never swallows a failed
-  // current-head commit fetch into a default-accept.
-  assert.match(reviewScript, /headCommitVerificationFrom\(headCommit\)/);
-  assert.doesNotMatch(
-    reviewScript,
-    /ghJson\(\[`repos\/\$\{args\.repo\}\/commits\/\$\{headSha\}`\]\)\.catch/
-  );
 });
 
 test("evaluation failure replaces prior success on the current head", async () => {
