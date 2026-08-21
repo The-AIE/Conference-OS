@@ -40,8 +40,14 @@ function isUniqueViolation(error: unknown): boolean {
  * CrmActivity remains the per-subject CRM timeline (notes/tasks) and is
  * intentionally separate.
  */
+/** Store that can write a DomainEvent row (global prisma or a tx client). */
+export type ActivityWriteStore = {
+  domainEvent: Pick<Prisma.TransactionClient['domainEvent'], 'create'>;
+};
+
 export async function recordActivity(
-  input: RecordActivityInput
+  input: RecordActivityInput,
+  db: ActivityWriteStore = prisma
 ): Promise<RecordActivityResult> {
   const normalized = normalizeActivityWrite(input);
   if (!normalized.ok) {
@@ -70,7 +76,7 @@ export async function recordActivity(
   try {
     if (rowId) {
       try {
-        const row = await prisma.domainEvent.create({
+        const row = await db.domainEvent.create({
           data: {
             id: rowId,
             eventId,
@@ -92,7 +98,7 @@ export async function recordActivity(
       }
     }
 
-    const row = await prisma.domainEvent.create({
+    const row = await db.domainEvent.create({
       data: {
         eventId,
         name,

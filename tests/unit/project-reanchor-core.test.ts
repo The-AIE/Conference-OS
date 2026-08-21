@@ -9,7 +9,9 @@ import {
   buildReanchorProposal,
   hashReanchorProposal,
   stampTimeOntoUtcDay,
+  uniqueByKey,
   type ReanchorMilestoneInput,
+  type ReanchorProposal,
   type ReanchorTaskInput,
 } from '../../src/lib/project-reanchor-core';
 import type { ProjectTemplateItem } from '../../src/lib/project-template-core';
@@ -97,7 +99,14 @@ describe('buildReanchorProposal', () => {
     const proposal = buildReanchorProposal(
       ITEMS,
       EVENT_START,
-      [task({ id: 't1', dueAt: utc('2026-12-16'), startAt: utc('2026-12-16') })],
+      [
+        task({
+          id: 't1',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-16'),
+          startAt: utc('2026-12-16'),
+        }),
+      ],
       []
     );
     expect(proposal!.drifted).toBe(false);
@@ -112,6 +121,7 @@ describe('buildReanchorProposal', () => {
       [
         task({
           id: 't1',
+          playbookGenerated: true,
           dueAt: new Date('2026-12-16T17:30:00.000Z'),
           startAt: new Date('2026-12-16T09:00:00.000Z'),
         }),
@@ -183,7 +193,14 @@ describe('buildReanchorProposal', () => {
     const proposal = buildReanchorProposal(
       ITEMS,
       EVENT_START,
-      [task({ id: 't1', status: 'DONE', dueAt: utc('2026-12-02') })],
+      [
+        task({
+          id: 't1',
+          playbookGenerated: true,
+          status: 'DONE',
+          dueAt: utc('2026-12-02'),
+        }),
+      ],
       []
     );
     expect(proposal!.drifted).toBe(false);
@@ -210,7 +227,14 @@ describe('buildReanchorProposal', () => {
     const proposal = buildReanchorProposal(
       dupItems,
       EVENT_START,
-      [task({ id: 't1', title: 'Send update', dueAt: utc('2026-01-01') })],
+      [
+        task({
+          id: 't1',
+          title: 'Send update',
+          playbookGenerated: true,
+          dueAt: utc('2026-01-01'),
+        }),
+      ],
       []
     );
     expect(proposal!.drifted).toBe(false);
@@ -222,8 +246,16 @@ describe('buildReanchorProposal', () => {
       ITEMS,
       EVENT_START,
       [
-        task({ id: 't1', dueAt: utc('2026-12-02') }),
-        task({ id: 't2', dueAt: utc('2026-12-03') }),
+        task({
+          id: 't1',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-02'),
+        }),
+        task({
+          id: 't2',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-03'),
+        }),
       ],
       []
     );
@@ -271,8 +303,18 @@ describe('buildReanchorProposal', () => {
       EVENT_START,
       [],
       [
-        milestone({ id: 'm1', name: 'Program', dueAt: utc('2026-12-02') }),
-        milestone({ id: 'm2', name: 'Program', dueAt: utc('2026-12-03') }),
+        milestone({
+          id: 'm1',
+          name: 'Program',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-02'),
+        }),
+        milestone({
+          id: 'm2',
+          name: 'Program',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-03'),
+        }),
       ]
     );
     expect(proposal!.drifted).toBe(false);
@@ -465,9 +507,54 @@ describe('buildReanchorProposal', () => {
     expect(proposal!.drifted).toBe(false);
     expect(proposal!.taskChanges).toHaveLength(0);
     expect(proposal!.milestoneChanges).toHaveLength(0);
-    expect(proposal!.baselineTaskIds).toEqual(['t-playbook']);
-    expect(proposal!.baselineMilestoneIds).toEqual(['m1']);
+    // Title match is not a provenance signal — neither row is tagged.
+    expect(proposal!.baselineTaskIds).toEqual([]);
+    expect(proposal!.baselineMilestoneIds).toEqual([]);
+    expect(proposal!.keptUnmatchedCount).toBe(3);
+  });
+
+  it('never classifies an untagged title-matched row as Playbook-generated', () => {
+    const proposal = buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      [
+        task({
+          id: 't-hand-built',
+          title: 'Close CFP',
+          playbookGenerated: false,
+          dueAt: utc('2026-12-02'),
+          startAt: utc('2026-12-02'),
+        }),
+      ],
+      [],
+      null
+    );
+    expect(proposal!.needsBaseline).toBe(true);
+    expect(proposal!.baselineTaskIds).not.toContain('t-hand-built');
+    expect(proposal!.taskChanges.map((c) => c.id)).not.toContain('t-hand-built');
     expect(proposal!.keptUnmatchedCount).toBe(1);
+  });
+
+  it('reports real drift on tagged rows even when the stored applied-anchor is null', () => {
+    const proposal = buildReanchorProposal(
+      ITEMS,
+      EVENT_START,
+      [
+        task({
+          id: 't-tagged',
+          playbookGenerated: true,
+          dueAt: utc('2026-12-02'),
+          startAt: utc('2026-12-02'),
+        }),
+      ],
+      [],
+      null
+    );
+    expect(proposal!.needsBaseline).toBe(true);
+    expect(proposal!.appliedAnchorDay).toBeNull();
+    expect(proposal!.drifted).toBe(true);
+    expect(proposal!.taskChanges.map((c) => c.id)).toEqual(['t-tagged']);
+    expect(proposal!.baselineTaskIds).toEqual(['t-tagged']);
   });
 
   it('does not title-match once a stored anchor exists, even if rows are untagged', () => {
@@ -508,7 +595,42 @@ describe('stampTimeOntoUtcDay', () => {
   });
 });
 
+describe('uniqueByKey', () => {
+  it('refuses a duplicate template milestone name instead of last-wins', () => {
+    const first = {
+      name: 'Program',
+      dueAt: utc('2026-12-16'),
+    };
+    const last = {
+      name: 'Program',
+      dueAt: utc('2027-03-16'),
+    };
+    const indexed = uniqueByKey([first, last], (m) => m.name);
+    expect(indexed.size).toBe(0);
+    expect(indexed.get('Program')).toBeUndefined();
+  });
+});
+
 describe('hashReanchorProposal', () => {
+  function proposalForHash(
+    overrides: Partial<ReanchorProposal> = {}
+  ): ReanchorProposal {
+    return {
+      eventStartDay: EVENT_START,
+      appliedAnchorDay: APPLIED_ANCHOR,
+      needsBaseline: false,
+      baselineTaskIds: [],
+      baselineMilestoneIds: [],
+      drifted: false,
+      taskChanges: [],
+      milestoneChanges: [],
+      keptDoneCount: 0,
+      keptUnmatchedCount: 0,
+      unchangedCount: 0,
+      ...overrides,
+    };
+  }
+
   it('is stable for the same write set and changes when the event start moves', () => {
     const tasks = [
       task({
@@ -563,5 +685,39 @@ describe('hashReanchorProposal', () => {
       fromDec3.taskChanges[0].newStartAt.toISOString()
     );
     expect(hashReanchorProposal(fromDec2)).not.toBe(hashReanchorProposal(fromDec3));
+  });
+
+  it('changes when only the applied anchor (playbookAppliedAnchorAt) changes, is cleared, or is newly introduced', () => {
+    const base = proposalForHash({ appliedAnchorDay: '2027-04-01' });
+    const changed = proposalForHash({ appliedAnchorDay: '2027-04-02' });
+    const cleared = proposalForHash({ appliedAnchorDay: null });
+    const introduced = proposalForHash({ appliedAnchorDay: '2027-04-15' });
+    expect(hashReanchorProposal(changed)).not.toBe(hashReanchorProposal(base));
+    expect(hashReanchorProposal(cleared)).not.toBe(hashReanchorProposal(base));
+    expect(hashReanchorProposal(introduced)).not.toBe(
+      hashReanchorProposal(proposalForHash({ appliedAnchorDay: null }))
+    );
+  });
+
+  it('changes when only a baseline id set changes', () => {
+    const none = proposalForHash({
+      needsBaseline: true,
+      baselineTaskIds: ['t-a'],
+      baselineMilestoneIds: ['m-a'],
+    });
+    const tasksOnly = proposalForHash({
+      needsBaseline: true,
+      baselineTaskIds: ['t-b'],
+      baselineMilestoneIds: ['m-a'],
+    });
+    const milestonesOnly = proposalForHash({
+      needsBaseline: true,
+      baselineTaskIds: ['t-a'],
+      baselineMilestoneIds: ['m-b'],
+    });
+    expect(hashReanchorProposal(tasksOnly)).not.toBe(hashReanchorProposal(none));
+    expect(hashReanchorProposal(milestonesOnly)).not.toBe(
+      hashReanchorProposal(none)
+    );
   });
 });

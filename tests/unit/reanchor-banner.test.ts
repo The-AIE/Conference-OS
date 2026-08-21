@@ -38,6 +38,7 @@ vi.mock(
 import ReanchorBanner, {
   reanchorDismissalKey,
 } from '../../src/app/(admin)/organizer/events/[slug]/projects/[projectId]/reanchor-banner';
+import { STALE_REANCHOR_PLAN_ERROR } from '../../src/lib/project-reanchor-core';
 
 const PREVIEW = {
   eventStartDate: '2027-04-15',
@@ -93,10 +94,17 @@ describe('ReanchorBanner', () => {
     actionMocks.apply.mockReset();
     actionMocks.refresh.mockReset();
     actionMocks.preview.mockResolvedValue({ success: true, data: PREVIEW });
-    actionMocks.apply.mockResolvedValue({
-      success: true,
-      data: { shiftedTasks: 1, shiftedMilestones: 1 },
-    });
+    actionMocks.apply.mockImplementation(
+      async (_slug: string, _eventId: string, _projectId: string, hash: string) => {
+        if (hash !== PREVIEW.proposalHash) {
+          return { success: false, error: STALE_REANCHOR_PLAN_ERROR };
+        }
+        return {
+          success: true,
+          data: { shiftedTasks: 1, shiftedMilestones: 1 },
+        };
+      }
+    );
   });
 
   afterEach(() => {
@@ -150,6 +158,40 @@ describe('ReanchorBanner', () => {
       'proj1',
       PREVIEW.proposalHash
     );
+  });
+
+  it('surfaces stale-hash rejection from apply instead of treating it as success', async () => {
+    actionMocks.apply.mockImplementation(async () => ({
+      success: false,
+      error: STALE_REANCHOR_PLAN_ERROR,
+    }));
+    renderBanner();
+    const review = Array.from(container.querySelectorAll('button')).find((b) =>
+      (b.textContent ?? '').includes('Review')
+    );
+    await act(async () => {
+      review!.click();
+    });
+    const shift = Array.from(container.querySelectorAll('button')).find((b) =>
+      (b.textContent ?? '').includes('Shift these dates')
+    );
+    await act(async () => {
+      shift!.click();
+    });
+    expect(actionMocks.apply).toHaveBeenCalledWith(
+      'ata-2027',
+      'evt1',
+      'proj1',
+      PREVIEW.proposalHash
+    );
+    expect(actionMocks.refresh).not.toHaveBeenCalled();
+    // Failed apply must not mark the banner applied/hidden.
+    expect(container.textContent).toContain('no longer aligned');
+    expect(
+      Array.from(container.querySelectorAll('button')).some((b) =>
+        (b.textContent ?? '').includes('Shift these dates')
+      )
+    ).toBe(true);
   });
 
   it('keys keep-dismissal to the proposal identity so a later cycle re-shows the banner', () => {

@@ -5,9 +5,11 @@
  */
 
 /**
- * Persist the Playbook re-anchor baseline on a legacy project: stamp
- * `playbookAppliedAnchorAt` from the current event start and tag uniquely
- * matched rows as Playbook-generated. Dates are not moved.
+ * Persist the Playbook applied-anchor on a project. Dates are not moved
+ * and rows are never tagged `playbookGenerated` here — title-matching a
+ * hand-built task into Playbook provenance is forbidden. Callers must
+ * only invoke this as an explicit, hashed baseline (never on a path that
+ * reports zero shifts).
  */
 
 import type { Prisma } from '@prisma/client';
@@ -19,7 +21,10 @@ export type PlaybookBaselineStore = Pick<
 
 export async function stampLegacyPlaybookBaseline(
   db: PlaybookBaselineStore,
-  args: {
+  {
+    projectId,
+    eventStartDate,
+  }: {
     projectId: string;
     eventStartDate: Date;
     taskIds: readonly string[];
@@ -27,19 +32,7 @@ export async function stampLegacyPlaybookBaseline(
   }
 ): Promise<void> {
   await db.project.update({
-    where: { id: args.projectId },
-    data: { playbookAppliedAnchorAt: args.eventStartDate },
+    where: { id: projectId },
+    data: { playbookAppliedAnchorAt: eventStartDate },
   });
-  if (args.taskIds.length > 0) {
-    await db.projectTask.updateMany({
-      where: { id: { in: [...args.taskIds] }, projectId: args.projectId },
-      data: { playbookGenerated: true },
-    });
-  }
-  if (args.milestoneIds.length > 0) {
-    await db.projectMilestone.updateMany({
-      where: { id: { in: [...args.milestoneIds] }, projectId: args.projectId },
-      data: { playbookGenerated: true },
-    });
-  }
 }
