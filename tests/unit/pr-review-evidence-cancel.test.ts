@@ -80,6 +80,13 @@ function stepByName(doc: WorkflowDoc, name: string): WorkflowStep {
   return step!;
 }
 
+// The publish step's cancellation predicate, pinned whole. `cancelled()` is an
+// `if:`-only status-check function and is not valid in `env:` (#1462/#1501), so
+// the only correct form here is a `job.status` comparison — and only the
+// un-negated, un-extended one.
+const CANCELLED_EXPRESSION =
+  /^\$\{\{\s*job\.status\s*==\s*(['"])cancelled\1\s*\}\}$/;
+
 describe("pr-review-evidence status publish (#1458)", () => {
   const doc = loadWorkflow();
   const publish = stepByName(doc, "Publish exact-head status");
@@ -166,10 +173,13 @@ describe("pr-review-evidence status publish (#1458)", () => {
     // fix land against a red suite. Pin the valid form, and negative-assert the
     // invalid one so a revert to `cancelled()` reddens instead of loading a
     // broken workflow.
-    const cancelledExpression = String(publish.env?.CANCELLED);
-    expect(cancelledExpression).toMatch(
-      /job\.status\s*==\s*['"]cancelled['"]/,
-    );
+    // Fully anchored on purpose. An unanchored pin admits an INVERTED or
+    // extended predicate — `${{ !(job.status == 'cancelled') }}` contains the
+    // substring but resolves false on cancellation, which drops the publish
+    // script into its default `state=failure` branch and re-creates the exact
+    // spurious red #1458 removed. Pin the whole expression, not a fragment.
+    const cancelledExpression = String(publish.env?.CANCELLED).trim();
+    expect(cancelledExpression).toMatch(CANCELLED_EXPRESSION);
     expect(cancelledExpression).not.toMatch(/cancelled\(\)/);
     expect(run).toMatch(/true:\*\)/);
     expect(publishedCommitState(run, { status: "", cancelled: "true" })).toBe(
