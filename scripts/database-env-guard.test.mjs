@@ -296,12 +296,14 @@ describe("database-env-guard fail-closed (#1470 round 3)", () => {
 });
 
 const BARE_SAFE_ID = "ep-little-sound-avxpucoh";
+const FULLWIDTH_BARE_SAFE_ID = "ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ";
 const BARE_SAFE_AUTHORITY = `postgresql://u:p@${BARE_SAFE_ID}/app`;
 const UNKNOWN_BARE_AUTHORITY =
   "postgresql://u:p@ep-totally-unknown-xx0000/app";
 const SELECTOR_SAFE_ON_NONPROD_FQDN = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=endpoint%3D${BARE_SAFE_ID}`;
 const SELECTOR_SAFE_ON_LOCALHOST = `postgresql://u:p@localhost/db?options=endpoint%3D${BARE_SAFE_ID}`;
 const SELECTOR_SAFE_ON_PROJECT = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=project%3D${BARE_SAFE_ID}`;
+const SELECTOR_HOMOGLYPH_ON_NONPROD_FQDN = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=endpoint%3D${FULLWIDTH_BARE_SAFE_ID}`;
 const ASCII_PROD_HOST =
   "ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
 const FULLWIDTH_PROD_HOST =
@@ -310,6 +312,9 @@ const ASCII_PROD_URL = `postgresql://u:p@${ASCII_PROD_HOST}/db`;
 const FULLWIDTH_PROD_URL = `postgresql://u:p@${FULLWIDTH_PROD_HOST}/db`;
 const FULLWIDTH_NONPROD_URL =
   "postgresql://u:p@ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ-pooler.us-east-1.aws.neon.tech/db?sslmode=require";
+const FULLWIDTH_DOT_SAFE_HOST =
+  "ep-little-sound-avxpucoh-pooler．us-east-1．aws．neon．tech";
+const FULLWIDTH_DOT_SAFE_URL = `postgresql://u:p@${FULLWIDTH_DOT_SAFE_HOST}/db`;
 
 describe("database-env-guard selector provenance and IDNA (#1483)", () => {
   it("refuses a bare single-label DNS authority equal to a safe fingerprint", () => {
@@ -325,6 +330,14 @@ describe("database-env-guard selector provenance and IDNA (#1483)", () => {
       SELECTOR_SAFE_ON_NONPROD_FQDN,
     );
     assert.deepEqual(targets?.neonEndpoints, [BARE_SAFE_ID]);
+    const homoglyphTargets = extractDatabaseConnectionTargets(
+      SELECTOR_HOMOGLYPH_ON_NONPROD_FQDN,
+    );
+    assert.deepEqual(homoglyphTargets?.neonEndpoints, [FULLWIDTH_BARE_SAFE_ID]);
+    assert.equal(
+      isProductionDatabaseHost(SELECTOR_HOMOGLYPH_ON_NONPROD_FQDN),
+      true,
+    );
   });
 
   it("treats a full-width production homoglyph as production in both modes", () => {
@@ -351,9 +364,20 @@ describe("database-env-guard selector provenance and IDNA (#1483)", () => {
     assert.equal(isProductionDatabaseHost(LOCAL), false);
     assert.equal(isProductionDatabaseHost(LOOPBACK), false);
     assert.equal(isProductionDatabaseHost(NONPROD), false);
-    assert.equal(isProductionDatabaseHost(FULLWIDTH_NONPROD_URL), false);
+    assert.equal(isProductionDatabaseHost(FULLWIDTH_NONPROD_URL), true);
     assert.equal(
       isProductionDatabaseHost(FULLWIDTH_NONPROD_URL, {
+        requireProvenSafe: false,
+      }),
+      false,
+    );
+  });
+
+  it("refuses a full-width-dot form of a documented-safe FQDN in strict mode (#1483)", () => {
+    assert.equal(FULLWIDTH_DOT_SAFE_HOST.includes("."), false);
+    assert.equal(isProductionDatabaseHost(FULLWIDTH_DOT_SAFE_URL), true);
+    assert.equal(
+      isProductionDatabaseHost(FULLWIDTH_DOT_SAFE_URL, {
         requireProvenSafe: false,
       }),
       false,

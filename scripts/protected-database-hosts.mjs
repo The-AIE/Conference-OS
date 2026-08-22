@@ -239,22 +239,13 @@ export function matchesProtectedDatabaseHost(
 }
 
 /**
- * Normalize a connection-string host for equality and allowlist checks.
- *
- * Percent-decode, lowercase, strip one trailing dot, strip surrounding
- * IPv6 brackets, then apply IDNA (`domainToASCII`) so a homoglyph of a
- * production endpoint compares equal to the ASCII fingerprint (#1483).
- * Returns `null` when percent-decoding throws or IDNA yields empty —
- * callers must treat that as "cannot prove equal / cannot prove safe"
- * (fail closed). Empty or missing input returns `""`.
- *
- * IPv6 literals (a `:` after bracket stripping) skip IDNA:
- * `domainToASCII("::1")` is empty, and loopback must remain allowed.
+ * Percent-decode, lowercase, strip one trailing dot, strip IPv6 brackets.
+ * No IDNA — the proven-safe allowlist must see this pre-IDNA form (#1483).
  *
  * @param {string | null | undefined} host
  * @returns {string | null}
  */
-export function normalizeDatabaseHost(host) {
+function shapeDatabaseHost(host) {
   if (host == null) return "";
   let value = String(host).trim();
   if (!value) return "";
@@ -270,6 +261,33 @@ export function normalizeDatabaseHost(host) {
   if (value.startsWith("[") && value.endsWith("]")) {
     value = value.slice(1, -1);
   }
+  return value;
+}
+
+/**
+ * Normalize a connection-string host for equality and denylist checks.
+ *
+ * Percent-decode, lowercase, strip one trailing dot, strip surrounding
+ * IPv6 brackets, then apply IDNA (`domainToASCII`) so a homoglyph of a
+ * production endpoint compares equal to the ASCII fingerprint (#1483).
+ * Returns `null` when percent-decoding throws or IDNA yields empty —
+ * callers must treat that as "cannot prove equal / cannot prove safe"
+ * (fail closed). Empty or missing input returns `""`.
+ *
+ * IPv6 literals (a `:` after bracket stripping) skip IDNA:
+ * `domainToASCII("::1")` is empty, and loopback must remain allowed.
+ *
+ * IDNA belongs only on the denylist / equality path, where it makes the
+ * guard stricter. {@link isProvenSafeDatabaseHost} must not treat an
+ * IDNA-derived form as proven-safe.
+ *
+ * @param {string | null | undefined} host
+ * @returns {string | null}
+ */
+export function normalizeDatabaseHost(host) {
+  const value = shapeDatabaseHost(host);
+  if (value === null) return null;
+  if (!value) return "";
   // IPv6 literals: domainToASCII("::1") is empty.
   if (value.includes(":")) {
     return value;
@@ -431,6 +449,11 @@ export const SAFE_DATABASE_HOST_FINGERPRINTS = Object.freeze(
  * driver hosts must not set it. A single-label DNS name equal to a
  * fingerprint is not a Neon-controlled FQDN (#1483).
  *
+ * IDNA must not manufacture an allowlist match: if the pre-IDNA
+ * shaped host is not already its ASCII form, the host is not
+ * proven-safe. IPv6 literals skip that check (`domainToASCII("::1")`
+ * is empty; loopback must remain allowed).
+ *
  * Substring matching is intentionally not used here: an allowlist that
  * merely `includes(fingerprint)` would treat
  * `ep-<id>-anything.us-east-1.aws.neon.tech` as proven-safe (#1470 4b),
@@ -452,8 +475,14 @@ export function isProvenSafeDatabaseHost(
   const allowBareEndpointId = options?.allowBareEndpointId === true;
 
   if (!host) return false;
-  const needle = normalizeDatabaseHost(host);
+  const needle = shapeDatabaseHost(host);
   if (needle === null || !needle) return false;
+  // IDNA belongs on the denylist path only. If it would change the
+  // host, this is not a genuinely-ASCII allowlist hit (fail closed).
+  if (!needle.includes(":")) {
+    const ascii = domainToASCII(needle);
+    if (!ascii || ascii !== needle) return false;
+  }
   if (isLocalDatabaseHost(needle)) return true;
   for (const marker of safeFingerprints) {
     if (!marker) continue;

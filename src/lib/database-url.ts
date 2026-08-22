@@ -278,19 +278,34 @@ export function isProductionDatabaseHost(
   }
 
   const fingerprints = productionFingerprintsForGuard(marker);
-  const candidates: { value: string; allowBareEndpointId: boolean }[] = [];
-  const seen = new Set<string>();
+  const denylistValues: string[] = [];
+  const allowlistCandidates: {
+    raw: string;
+    allowBareEndpointId: boolean;
+  }[] = [];
+  const seenDenylist = new Set<string>();
+  const seenAllowlist = new Set<string>();
   const pushCandidate = (
     raw: string | undefined | null,
     allowBareEndpointId: boolean,
   ) => {
     if (raw == null || !String(raw).trim()) return;
-    const normalized = normalizeDatabaseHost(raw);
+    const trimmed = String(raw).trim();
+    const normalized = normalizeDatabaseHost(trimmed);
     const value =
-      normalized === null ? String(raw).trim().toLowerCase() : normalized;
-    if (!value || seen.has(value)) return;
-    seen.add(value);
-    candidates.push({ value, allowBareEndpointId });
+      normalized === null ? trimmed.toLowerCase() : normalized;
+    if (!value) return;
+    // Denylist uses the IDNA form so a production homoglyph is caught.
+    if (!seenDenylist.has(value)) {
+      seenDenylist.add(value);
+      denylistValues.push(value);
+    }
+    // Allowlist uses the raw (pre-IDNA) value so IDNA cannot manufacture
+    // a proven-safe match. Do not collapse distinct raws that IDNA-equal.
+    const allowKey = `${allowBareEndpointId ? "1" : "0"}\0${trimmed}`;
+    if (seenAllowlist.has(allowKey)) return;
+    seenAllowlist.add(allowKey);
+    allowlistCandidates.push({ raw: trimmed, allowBareEndpointId });
   };
   // Hostnames first so a bare DNS authority that also appears as a
   // selector keeps hostname provenance (no bare-id equality).
@@ -301,18 +316,18 @@ export function isProductionDatabaseHost(
     pushCandidate(endpoint, true);
   }
 
-  if (candidates.length === 0) return true;
+  if (allowlistCandidates.length === 0) return true;
 
-  for (const candidate of candidates) {
-    if (matchesProtectedDatabaseHost(candidate.value, fingerprints)) {
+  for (const value of denylistValues) {
+    if (matchesProtectedDatabaseHost(value, fingerprints)) {
       return true;
     }
   }
 
   if (requireProvenSafe) {
-    for (const candidate of candidates) {
+    for (const candidate of allowlistCandidates) {
       if (
-        !isProvenSafeDatabaseHost(candidate.value, undefined, {
+        !isProvenSafeDatabaseHost(candidate.raw, undefined, {
           allowBareEndpointId: candidate.allowBareEndpointId,
         })
       ) {
@@ -323,7 +338,7 @@ export function isProductionDatabaseHost(
     const rawHostaddr = String(targets.hostaddr ?? "").trim();
     if (rawHostaddr) {
       const hostaddrNorm = normalizeDatabaseHost(rawHostaddr);
-      if (hostaddrNorm === null || !isProvenSafeDatabaseHost(hostaddrNorm)) {
+      if (hostaddrNorm === null || !isProvenSafeDatabaseHost(rawHostaddr)) {
         return true;
       }
     }
