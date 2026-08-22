@@ -21,6 +21,7 @@ vi.mock("@/lib/prisma-factory", () => ({
 }));
 
 import {
+  assertNotProductionDatabase,
   isForbiddenProductionHost,
   PRODUCTION_HOST_MARKER,
 } from "../../scripts/backfill-site-integration-settings";
@@ -57,5 +58,15 @@ describe("backfill-site-integration-settings prod-host guard (#1481)", () => {
   it("refuses present-but-unparseable DATABASE_URL without BACKFILL_FORCE", () => {
     expect(isForbiddenProductionHost("not-a-url", undefined)).toBe(true);
     expect(isForbiddenProductionHost(undefined, undefined)).toBe(false);
+  });
+
+  it("assertNotProductionDatabase exits(1) on whitespace-only DATABASE_URL (#1492)", () => {
+    const exitFn = vi.fn();
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const ok = assertNotProductionDatabase("   ", undefined, exitFn);
+    expect(ok).toBe(false);
+    expect(exitFn).toHaveBeenCalledWith(1);
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
   });
 });

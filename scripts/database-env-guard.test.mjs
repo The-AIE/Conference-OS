@@ -212,7 +212,10 @@ describe("database-env-guard fail-closed (#1470 round 3)", () => {
     assert.equal(isProductionDatabaseHost("not-a-url"), true);
     assert.equal(isProductionDatabaseHost(undefined), false);
     assert.equal(isProductionDatabaseHost(""), false);
-    assert.equal(isProductionDatabaseHost("   "), false);
+    // Whitespace-only is present-but-unparseable: fail closed (#1492).
+    assert.equal(isProductionDatabaseHost("   "), true);
+    assert.equal(isProductionDatabaseHost("\t"), true);
+    assert.equal(isProductionDatabaseHost("\n"), true);
     assert.match(
       validateNonProductionDatabaseIsolation("not a url at all", {
         vercelEnv: "preview",
@@ -227,6 +230,12 @@ describe("database-env-guard fail-closed (#1470 round 3)", () => {
       validateNonProductionDatabaseIsolation(undefined, {
         vercelEnv: "preview",
       }),
+      null,
+    );
+    // Isolation keeps its own trim early-return so whitespace does not
+    // red-light preview/dev builds (#1492).
+    assert.equal(
+      validateNonProductionDatabaseIsolation("   ", { vercelEnv: "preview" }),
       null,
     );
   });

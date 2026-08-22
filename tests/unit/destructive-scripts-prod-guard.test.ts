@@ -107,6 +107,10 @@ function assertSharedGuardContract(script: GuardedScript) {
     expect(script.isForbidden("not-a-url", undefined)).toBe(true);
     expect(script.isForbidden(undefined, undefined)).toBe(false);
     expect(script.isForbidden("", undefined)).toBe(false);
+    // Whitespace-only is present-but-unparseable: fail closed (#1492).
+    expect(script.isForbidden("   ", undefined)).toBe(true);
+    expect(script.isForbidden("\t", undefined)).toBe(true);
+    expect(script.isForbidden("\n", undefined)).toBe(true);
   });
 
   it("allows the proven-safe nonprod host", () => {

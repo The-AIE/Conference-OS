@@ -243,9 +243,11 @@ function normalizeProductionHostGuardOptions(
  * refuses an unknown `hostaddr` (numeric TCP override, never an
  * ephemeral Neon preview endpoint).
  *
- * Absent DATABASE_URL (unset / empty / whitespace) returns false so
- * callers with no database configured stay unblocked.
- * Present-but-unparseable values return true (fail closed, #1484).
+ * Absent DATABASE_URL (unset / empty) returns false so callers
+ * with no database configured stay unblocked. Whitespace-only
+ * values are present-but-unparseable and return true (fail closed,
+ * #1492). Other present-but-unparseable values return true
+ * (fail closed, #1484).
  */
 export function isProductionDatabaseHost(
   databaseUrl: string | undefined,
@@ -258,8 +260,10 @@ export function isProductionDatabaseHost(
   const targets = extractDatabaseConnectionTargets(databaseUrl);
   if (!targets) {
     // Parser returns null for both "no URL" and "garbage text".
-    // Only the former is safe to treat as not-production (#1484).
-    return Boolean(databaseUrl && String(databaseUrl).trim());
+    // Only truly absent (unset / empty) is safe to treat as
+    // not-production (#1484). Whitespace-only is present-but-
+    // unparseable and fails closed (#1492).
+    return Boolean(databaseUrl);
   }
   if (targets.parseError) return true;
 
