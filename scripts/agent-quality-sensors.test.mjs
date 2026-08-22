@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { load } from "js-yaml";
 
 import {
   analyzeMutationProof,
@@ -15,6 +16,7 @@ import {
   comparisonInputFromEvent,
   parseQualityMetadata,
   parseTestSource,
+  pathsFromDiffNameStatus,
   resolveComparisonCommits,
 } from "./agent-quality-sensors-lib.mjs";
 
@@ -432,11 +434,70 @@ test("revision resolution compares head with merge-base, not a moving event base
   assert.deepEqual(calls[2], ["merge-base", eventBase, head]);
 });
 
-test("sensor workflow executes trusted base code and treats the PR head as data", () => {
-  const workflow = readFileSync(
-    new URL("../.github/workflows/agent-quality-sensors.yml", import.meta.url),
-    "utf8"
+const SENSOR_WORKFLOW_PATH = new URL(
+  "../.github/workflows/agent-quality-sensors.yml",
+  import.meta.url
+);
+
+function readSensorWorkflowYaml() {
+  return readFileSync(SENSOR_WORKFLOW_PATH, "utf8");
+}
+
+function findMutationProofWorkflowStep(workflowDoc) {
+  const jobs = workflowDoc?.jobs ?? {};
+  for (const job of Object.values(jobs)) {
+    for (const step of job?.steps ?? []) {
+      if (
+        typeof step?.run === "string" &&
+        step.run.includes("agent-mutation-proof.mjs")
+      ) {
+        return { job, step };
+      }
+    }
+  }
+  return null;
+}
+
+function continueOnErrorEnabled(value) {
+  return value !== undefined && value !== false && value !== "false";
+}
+
+function assertMutationProofStepBlocking(workflowDoc) {
+  const found = findMutationProofWorkflowStep(workflowDoc);
+  assert.ok(
+    found,
+    "workflow must contain a step that runs scripts/agent-mutation-proof.mjs"
   );
+  const { job, step } = found;
+  assert.equal(
+    continueOnErrorEnabled(step["continue-on-error"]),
+    false,
+    `mutation-proof step must not set continue-on-error to a truthy value; got ${JSON.stringify(step["continue-on-error"])}`
+  );
+  assert.equal(
+    continueOnErrorEnabled(job["continue-on-error"]),
+    false,
+    `mutation-proof job must not set continue-on-error to a truthy value; got ${JSON.stringify(job["continue-on-error"])}`
+  );
+  const run = String(step.run);
+  assert.match(
+    run,
+    /node scripts\/agent-mutation-proof\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/
+  );
+  assert.doesNotMatch(
+    run,
+    /\|\|\s*true\b/,
+    "mutation-proof run must not swallow a non-zero exit with || true"
+  );
+  assert.doesNotMatch(
+    run,
+    /\bset \+e\b/,
+    "mutation-proof run must not disable errexit"
+  );
+}
+
+test("sensor workflow executes trusted base code and treats the PR head as data", () => {
+  const workflow = readSensorWorkflowYaml();
 
   assert.match(workflow, /^\s{2}pull_request_target:\s*$/m);
   assert.doesNotMatch(workflow, /^\s{2}pull_request:\s*$/m);
@@ -470,6 +531,28 @@ test("sensor workflow executes trusted base code and treats the PR head as data"
     /node scripts\/agent-mutation-proof\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/
   );
   assert.doesNotMatch(workflow, /node\s+\.\.\/untrusted-head/);
+  assertMutationProofStepBlocking(load(workflow));
+});
+
+test("mutation-proof workflow step made non-blocking fails the blocking assertion", () => {
+  const workflowDoc = load(readSensorWorkflowYaml());
+  assertMutationProofStepBlocking(workflowDoc);
+
+  const withContinueOnError = structuredClone(workflowDoc);
+  const continueOnErrorStep = findMutationProofWorkflowStep(withContinueOnError);
+  continueOnErrorStep.step["continue-on-error"] = true;
+  assert.throws(
+    () => assertMutationProofStepBlocking(withContinueOnError),
+    /continue-on-error/
+  );
+
+  const withSwallowedExit = structuredClone(workflowDoc);
+  const swallowedStep = findMutationProofWorkflowStep(withSwallowedExit);
+  swallowedStep.step.run = `${swallowedStep.step.run} || true`;
+  assert.throws(
+    () => assertMutationProofStepBlocking(withSwallowedExit),
+    /\|\| true|swallow/
+  );
 });
 
 const GUARD_FILE = "scripts/database-env-guard.mjs";
@@ -591,4 +674,91 @@ test("scripts/*.test.mjs next to a guard is not itself a guard file change", () 
   const result = mutationProof("", ["scripts/database-env-guard.test.mjs"]);
   assert.equal(result.passed, true);
   assert.deepEqual(result.guardFiles, []);
+});
+
+const ENFORCEMENT_CHAIN_PATHS = [
+  "scripts/agent-mutation-proof.mjs",
+  "scripts/agent-quality-sensors-lib.mjs",
+  ".github/workflows/agent-quality-sensors.yml",
+];
+
+for (const path of ENFORCEMENT_CHAIN_PATHS) {
+  test(`mutation-proof fires for enforcement-chain path ${path}`, () => {
+    const result = mutationProof("", [path]);
+    assert.equal(result.passed, false);
+    assert.deepEqual(result.guardFiles, [path]);
+    assert.match(
+      result.blockers.join("\n"),
+      /stated, reviewable claim that a mutation proof exists/
+    );
+  });
+}
+
+test("a sensors.yml outside the explicit enforcement list does not fire", () => {
+  const result = mutationProof("", [
+    ".github/workflows/other-quality-sensors.yml",
+  ]);
+  assert.equal(result.passed, true);
+  assert.deepEqual(result.guardFiles, []);
+});
+
+test("pathsFromDiffNameStatus includes rename source and destination", () => {
+  const output = [
+    "R100",
+    "scripts/database-env-guard.mjs",
+    "scripts/database-env-check.mjs",
+    "",
+  ].join("\0");
+  assert.deepEqual(pathsFromDiffNameStatus(output), [
+    "scripts/database-env-guard.mjs",
+    "scripts/database-env-check.mjs",
+  ]);
+});
+
+test("mutation-proof fires when a rename source was a guard file", () => {
+  const destOnly = mutationProof("", ["scripts/database-env-check.mjs"]);
+  assert.equal(destOnly.passed, true);
+  assert.deepEqual(destOnly.guardFiles, []);
+
+  const changedFiles = pathsFromDiffNameStatus(
+    [
+      "R096",
+      "scripts/database-env-guard.mjs",
+      "scripts/database-env-check.mjs",
+      "",
+    ].join("\0")
+  );
+  const result = mutationProof("", changedFiles);
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.guardFiles, ["scripts/database-env-guard.mjs"]);
+});
+
+test("pathsFromDiffNameStatus still reports ordinary modifications", () => {
+  const output = ["M", "src/lib/event-identity.ts", "A", "README.md", ""].join(
+    "\0"
+  );
+  assert.deepEqual(pathsFromDiffNameStatus(output), [
+    "src/lib/event-identity.ts",
+    "README.md",
+  ]);
+});
+
+test("mutation-proof missing-marker message is a stated claim not a proof", () => {
+  const result = mutationProof("", [GUARD_FILE]);
+  assert.match(
+    result.blockers.join("\n"),
+    /stated, reviewable claim that a mutation proof exists, not a mutation proof \(#1487\)/
+  );
+});
+
+test("mutation-proof accepted notice is a stated claim not a proof", () => {
+  const result = mutationProof(
+    `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} #1485`,
+    [GUARD_FILE, NAMED_TEST]
+  );
+  assert.match(
+    result.notices.join("\n"),
+    /stated, reviewable claim that a mutation proof exists/
+  );
+  assert.match(result.notices.join("\n"), /not a mutation proof \(#1487\)/);
 });

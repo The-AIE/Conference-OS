@@ -8,6 +8,7 @@ import {
   analyzeMutationProof,
   isGuardSensorFile,
   parseQualityMetadata,
+  pathsFromDiffNameStatus,
 } from "../../scripts/agent-quality-sensors-lib.mjs";
 
 const REPOSITORY = "mrhinkle/conference-os";
@@ -149,6 +150,51 @@ describe("mutation-proof sensor (#1485)", () => {
     expect(result.passed).toBe(true);
     expect(result.guardFiles).toEqual([]);
   });
+
+  it.each([
+    "scripts/agent-mutation-proof.mjs",
+    "scripts/agent-quality-sensors-lib.mjs",
+    ".github/workflows/agent-quality-sensors.yml",
+  ])("fires for enforcement-chain path %s", (path) => {
+    const result = analyze("", [path]);
+    expect(result.passed).toBe(false);
+    expect(result.guardFiles).toEqual([path]);
+    expect(result.blockers.join("\n")).toMatch(
+      /stated, reviewable claim that a mutation proof exists/
+    );
+  });
+
+  it("fires when a rename source was a guard file", () => {
+    expect(analyze("", ["scripts/database-env-check.mjs"]).passed).toBe(true);
+
+    const changedFiles = pathsFromDiffNameStatus(
+      [
+        "R100",
+        "scripts/database-env-guard.mjs",
+        "scripts/database-env-check.mjs",
+        "",
+      ].join("\0")
+    );
+    const result = analyze("", changedFiles);
+    expect(result.passed).toBe(false);
+    expect(result.guardFiles).toEqual(["scripts/database-env-guard.mjs"]);
+  });
+
+  it("describes the marker as a stated claim, not a mutation proof", () => {
+    const missing = analyze("", [GUARD_FILE]);
+    expect(missing.blockers.join("\n")).toMatch(
+      /stated, reviewable claim that a mutation proof exists, not a mutation proof \(#1487\)/
+    );
+
+    const accepted = analyze(
+      `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} #1485`,
+      [GUARD_FILE, NAMED_TEST]
+    );
+    expect(accepted.notices.join("\n")).toMatch(
+      /stated, reviewable claim that a mutation proof exists/
+    );
+    expect(accepted.notices.join("\n")).toMatch(/not a mutation proof \(#1487\)/);
+  });
 });
 
 describe("isGuardSensorFile", () => {
@@ -161,6 +207,16 @@ describe("isGuardSensorFile", () => {
     expect(isGuardSensorFile("src/lib/demo-mode-guard.ts")).toBe(true);
   });
 
+  it("matches the explicit enforcement-chain paths", () => {
+    expect(isGuardSensorFile("scripts/agent-mutation-proof.mjs")).toBe(true);
+    expect(isGuardSensorFile("scripts/agent-quality-sensors-lib.mjs")).toBe(
+      true
+    );
+    expect(
+      isGuardSensorFile(".github/workflows/agent-quality-sensors.yml")
+    ).toBe(true);
+  });
+
   it("rejects test files, non-source files, and paths outside the prefixes", () => {
     expect(isGuardSensorFile("tests/unit/seed-fixture-guards.test.ts")).toBe(
       false
@@ -168,5 +224,9 @@ describe("isGuardSensorFile", () => {
     expect(isGuardSensorFile("scripts/database-env-guard.test.mjs")).toBe(false);
     expect(isGuardSensorFile("scripts/database-env-guard.md")).toBe(false);
     expect(isGuardSensorFile("src/components/demo-mode-guard.ts")).toBe(false);
+    expect(
+      isGuardSensorFile(".github/workflows/other-quality-sensors.yml")
+    ).toBe(false);
+    expect(isGuardSensorFile("scripts/other-mutation-proof.mjs")).toBe(false);
   });
 });

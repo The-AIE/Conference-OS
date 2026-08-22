@@ -13,9 +13,17 @@ const ISSUE_SHORTHAND = /(?:^|[\s(])#([1-9]\d*)\b/;
 const MARKER_LABELS = {
   newSpec: "New-spec",
   testIntegrity: "Test-integrity",
+  // Label is "Mutation-proof" (used in PR bodies and #1485). The marker is a
+  // stated, reviewable claim that a mutation proof exists; it is not itself a
+  // mutation proof. Issue #1487 tracks making the claim enforceable.
   mutationProof: "Mutation-proof",
 };
 const GUARD_SENSOR_BASENAME = /(guard|guards|sensor|sensors)/i;
+const MUTATION_PROOF_ENFORCEMENT_PATHS = new Set([
+  "scripts/agent-mutation-proof.mjs",
+  "scripts/agent-quality-sensors-lib.mjs",
+  ".github/workflows/agent-quality-sensors.yml",
+]);
 const TEST_FILENAME = /\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/i;
 const MUTATION_PROOF_VALUE = /^(.+?)\s*->\s+(\S+)(?:\s+(.+))?$/;
 const WEAKENING_DIRECTIVES = [
@@ -686,12 +694,15 @@ function isUnderPrefix(path, prefix) {
   return path === prefix || path.startsWith(`${prefix}/`);
 }
 
-// Matches only under scripts/ and src/lib/. All current guard/sensor
-// sources live there, so coverage is complete today; a file such as
-// src/server/auth-guard.ts will silently not fire. Do not widen — that
-// is a deliberate scope choice, not an oversight.
+// Fires for (1) the explicit enforcement-chain paths in
+// MUTATION_PROOF_ENFORCEMENT_PATHS and (2) source files under scripts/
+// and src/lib/ whose basename matches GUARD_SENSOR_BASENAME. Logic moved
+// into a file matching neither is invisible to this check. Example:
+// src/server/auth-guard.ts will silently not fire. Do not widen the
+// directories or the basename regex — that is a deliberate scope choice.
 export function isGuardSensorFile(path) {
   const normalized = normalizeRepoPath(path);
+  if (MUTATION_PROOF_ENFORCEMENT_PATHS.has(normalized)) return true;
   if (!SOURCE_EXTENSION.test(normalized)) return false;
   if (isTestFile(normalized)) return false;
   if (
@@ -714,6 +725,13 @@ function formatGuardFiles(guardFiles) {
 }
 
 /**
+ * Require a Mutation-proof marker when a guard/sensor file changes.
+ *
+ * The marker is a stated, reviewable claim that a mutation proof exists
+ * for the change. It does not execute the named test inverted; only a
+ * mutation run can prove the guard. Issue #1487 tracks making that
+ * enforceable.
+ *
  * @param {{
  *   changedFiles?: string[],
  *   metadata?: ReturnType<typeof parseQualityMetadata>,
@@ -746,26 +764,26 @@ export function analyzeMutationProof({
 
   if (!marker.present) {
     blockers.push(
-      `Guard/sensor file(s) changed (${formatGuardFiles(guardFiles)}). Add "- Mutation-proof: <what was broken> -> <test file path> #<issue>" to the PR body.`
+      `Guard/sensor file(s) changed (${formatGuardFiles(guardFiles)}). Add "- Mutation-proof: <what was broken> -> <test file path> #<issue>" to the PR body. The marker is a stated, reviewable claim that a mutation proof exists, not a mutation proof (#1487).`
     );
   } else if (!marker.valid) {
     blockers.push(
-      `Guard/sensor file(s) changed (${formatGuardFiles(guardFiles)}).`
+      `Guard/sensor file(s) changed (${formatGuardFiles(guardFiles)}). The Mutation-proof marker is a stated, reviewable claim that a mutation proof exists, not a mutation proof (#1487).`
     );
     if (marker.error) blockers.push(marker.error);
   } else {
     const namedTestPath = normalizeRepoPath(marker.testPath);
     if (!isMutationProofTestFile(namedTestPath)) {
       blockers.push(
-        `Mutation-proof marker names "${namedTestPath}", which is not a test file. The named path must be a test file.`
+        `Mutation-proof marker names "${namedTestPath}", which is not a test file. The named path must be a test file so the stated claim is reviewable.`
       );
     } else if (!changedPaths.has(namedTestPath)) {
       blockers.push(
-        `Mutation-proof marker names "${namedTestPath}", which is not in this PR's changed files. The named test file must also be in the diff.`
+        `Mutation-proof marker names "${namedTestPath}", which is not in this PR's changed files. The named test file must also be in the diff so the stated claim is reviewable.`
       );
     } else {
       notices.push(
-        `Accepted mutation-proof claim for ${namedTestPath} under issue ${marker.issue}.`
+        `Accepted stated, reviewable claim that a mutation proof exists for ${namedTestPath} under issue ${marker.issue}. The marker is not a mutation proof (#1487).`
       );
     }
   }
@@ -869,15 +887,48 @@ export function resolveComparisonCommits(
   return { eventBase, base, head };
 }
 
+/**
+ * Parse `git diff --name-status -M -z` output into changed paths.
+ * Rename (`R*`) and copy (`C*`) records contribute BOTH the source and
+ * the destination so a guard file renamed away from the basename signal
+ * still fires the check.
+ *
+ * @param {string} output
+ * @returns {string[]}
+ */
+export function pathsFromDiffNameStatus(output) {
+  const tokens = String(output).split("\0");
+  const paths = [];
+  let index = 0;
+  while (index < tokens.length) {
+    const status = tokens[index];
+    if (!status) {
+      index += 1;
+      continue;
+    }
+    const code = status[0];
+    if (code === "R" || code === "C") {
+      const source = tokens[index + 1];
+      const destination = tokens[index + 2];
+      if (source) paths.push(source);
+      if (destination) paths.push(destination);
+      index += 3;
+      continue;
+    }
+    const path = tokens[index + 1];
+    if (path) paths.push(path);
+    index += 2;
+  }
+  return paths;
+}
+
 function readChangedFiles(base, head) {
-  const names = execFileSync(
+  const output = execFileSync(
     "git",
-    ["diff", "--name-only", "-z", "--end-of-options", base, head],
+    ["diff", "--name-status", "-M", "-z", "--end-of-options", base, head],
     { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
-  )
-    .split("\0")
-    .filter(Boolean);
-  return names;
+  );
+  return pathsFromDiffNameStatus(output);
 }
 
 function readRevisionFiles(revision, prefix) {

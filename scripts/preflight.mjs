@@ -59,7 +59,9 @@ allOk = run("Unit + spec tests (vitest run)", "npx", ["vitest", "run"]) && allOk
 
 // 5. Test-integrity sensor parity — the same disappeared-test scan CI runs.
 //    A rename/removal needs "- Test-integrity: intentional #<issue>" in the
-//    PR body; find out HERE, not from a red check.
+//    PR body; find out HERE, not from a red check. A guard/sensor change
+//    needs "- Mutation-proof: ..." — a stated, reviewable claim that a
+//    mutation proof exists, not a mutation proof (#1487).
 const base = baseSha();
 if (base) {
   allOk =
@@ -71,7 +73,7 @@ if (base) {
       "HEAD",
     ]) && allOk;
   allOk =
-    run("Mutation-proof sensor (vs merge-base)", "node", [
+    run("Mutation-proof claim sensor (vs merge-base)", "node", [
       "scripts/agent-mutation-proof.mjs",
       "--base",
       base,
@@ -80,7 +82,7 @@ if (base) {
     ]) && allOk;
 } else {
   results.push({ name: "Test-integrity sensor", ok: true, skipped: true });
-  results.push({ name: "Mutation-proof sensor", ok: true, skipped: true });
+  results.push({ name: "Mutation-proof claim sensor", ok: true, skipped: true });
   console.warn("! skipped test-integrity: no origin/main merge-base");
 }
 
