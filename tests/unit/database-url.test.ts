@@ -338,7 +338,10 @@ describe("database-url fail-closed (#1470 round 3)", () => {
     expect(isProductionDatabaseHost("not-a-url")).toBe(true);
     expect(isProductionDatabaseHost(undefined)).toBe(false);
     expect(isProductionDatabaseHost("")).toBe(false);
-    expect(isProductionDatabaseHost("   ")).toBe(false);
+    // Whitespace-only is present-but-unparseable: fail closed (#1492).
+    expect(isProductionDatabaseHost("   ")).toBe(true);
+    expect(isProductionDatabaseHost("\t")).toBe(true);
+    expect(isProductionDatabaseHost("\n")).toBe(true);
     expect(
       validateNonProductionDatabaseIsolation("not a url at all", {
         vercelEnv: "preview",
@@ -351,6 +354,11 @@ describe("database-url fail-closed (#1470 round 3)", () => {
       validateNonProductionDatabaseIsolation(undefined, {
         vercelEnv: "preview",
       }),
+    ).toBeNull();
+    // Isolation keeps its own trim early-return so whitespace does not
+    // red-light preview/dev builds (#1492).
+    expect(
+      validateNonProductionDatabaseIsolation("   ", { vercelEnv: "preview" }),
     ).toBeNull();
   });
 

@@ -267,10 +267,11 @@ function normalizeProductionHostGuardOptions(markerOrOptions) {
  * `host=` / `hostaddr=` / `options=endpoint=` and failed open on
  * unknown hosts).
  *
- * Absent DATABASE_URL (unset / empty / whitespace) still returns
- * false so callers with no database configured stay unblocked.
- * Present-but-unparseable values cannot be proven safe and return
- * true (fail closed, #1484). An explicit `marker` /
+ * Absent DATABASE_URL (unset / empty) still returns false so
+ * callers with no database configured stay unblocked. Whitespace-only
+ * values are present-but-unparseable and return true (fail closed,
+ * #1492). Other present-but-unparseable values cannot be proven
+ * safe and return true (fail closed, #1484). An explicit `marker` /
  * `productionHostMarker` only *adds* a fingerprint; it does not
  * re-open the unknown-host default.
  *
@@ -286,8 +287,10 @@ export function isProductionDatabaseHost(databaseUrl, markerOrOptions) {
   const targets = extractDatabaseConnectionTargets(databaseUrl);
   if (!targets) {
     // Parser returns null for both "no URL" and "garbage text".
-    // Only the former is safe to treat as not-production (#1484).
-    return Boolean(databaseUrl && String(databaseUrl).trim());
+    // Only truly absent (unset / empty) is safe to treat as
+    // not-production (#1484). Whitespace-only is present-but-
+    // unparseable and fails closed (#1492).
+    return Boolean(databaseUrl);
   }
   if (targets.parseError) return true;
 
