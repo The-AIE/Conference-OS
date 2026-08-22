@@ -125,3 +125,16 @@ test('flags the closed VERCEL_ENV-unset ignore-command concern', () => {
   assert.equal(v.length, 1);
   assert.equal(v[0].ruleId, 'vercel-env-ignore-unexposed');
 });
+
+test('does not flag true ignore-command statements about a different subject', () => {
+  assert.equal(
+    scanText('The ignore command log does not expose VERCEL_TOKEN.').length,
+    0,
+  );
+  assert.equal(
+    scanText(
+      'Without system environment variables, another Vercel project does not define VERCEL_ENV.',
+    ).length,
+    0,
+  );
+});

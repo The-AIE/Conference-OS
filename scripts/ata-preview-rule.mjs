@@ -11,12 +11,15 @@
  *
  * The rehearsal path (`previewBranchName()`) depends on a live Vercel
  * project setting (`commandForIgnoringBuildStep`). The three in-repo
- * sources must state the same rule, and the prefix `previewBranchName()`
- * produces must match the `ata/*` glob in that rule.
+ * sources must state the same rule, and that rule is judged by evaluating
+ * its semantics against a required BUILD/SKIP matrix — not by substring
+ * checks. An unsupported command form fails closed ("cannot evaluate" is
+ * never a pass). The optional `--live` path uses the same oracle.
  *
  * Default (no flags): read the repo files. No network.
- * `--live`: also GET /v9/projects/{id} and compare. Needs VERCEL_TOKEN.
- *           Never call this from a unit test.
+ * `--live`: also GET /v9/projects/{id} and evaluate with the same
+ *           semantic oracle. Needs VERCEL_TOKEN. Never call this from a
+ *           unit test.
  *
  * Usage:
  *   node scripts/ata-preview-rule.mjs
@@ -97,6 +100,249 @@ export function prefixFromGlob(glob) {
   return String(glob).slice(0, -1);
 }
 
+/** Vercel Ignored Build Step: exit 1 proceeds with the build; exit 0 skips. */
+export const BUILD = "BUILD";
+export const SKIP = "SKIP";
+
+/**
+ * Required outcomes for each project. Production is `VERCEL_ENV=production`.
+ * Preview rows use `VERCEL_ENV=preview` plus the named git ref.
+ *
+ * conference-os-ata: production BUILD; `ata/*` preview BUILD; ordinary SKIP.
+ * conference-os-demo: production BUILD; any preview SKIP.
+ *
+ * @typedef {{ env: string, ref: string, expect: typeof BUILD | typeof SKIP }} MatrixCase
+ * @type {{ ata: MatrixCase[], demo: MatrixCase[] }}
+ */
+export const SEMANTIC_MATRIX = {
+  ata: [
+    { env: "production", ref: "main", expect: BUILD },
+    { env: "production", ref: "ata/probe", expect: BUILD },
+    { env: "preview", ref: "ata/anything", expect: BUILD },
+    { env: "preview", ref: "ata/probe", expect: BUILD },
+    { env: "preview", ref: "main", expect: SKIP },
+    { env: "preview", ref: "feat/x", expect: SKIP },
+    { env: "preview", ref: "release", expect: SKIP },
+    { env: "preview", ref: "atatest/x", expect: SKIP },
+    { env: "preview", ref: "feature/ata/x", expect: SKIP },
+    { env: "preview", ref: "ATA/x", expect: SKIP },
+    { env: "preview", ref: "ata", expect: SKIP },
+  ],
+  demo: [
+    { env: "production", ref: "main", expect: BUILD },
+    { env: "production", ref: "ata/probe", expect: BUILD },
+    { env: "preview", ref: "ata/anything", expect: SKIP },
+    { env: "preview", ref: "ata/probe", expect: SKIP },
+    { env: "preview", ref: "main", expect: SKIP },
+    { env: "preview", ref: "feat/x", expect: SKIP },
+    { env: "preview", ref: "atatest/x", expect: SKIP },
+  ],
+};
+
+/**
+ * @param {string} glob
+ * @returns {RegExp}
+ */
+function globToRegExp(glob) {
+  let re = "^";
+  for (const ch of glob) {
+    re += ch === "*" ? ".*" : escapeRe(ch);
+  }
+  re += "$";
+  return new RegExp(re);
+}
+
+/**
+ * Parse the exact ignore-command shapes this repo uses. Anything else is
+ * unsupported — the caller must fail closed, not treat it as correct.
+ *
+ * @param {string | null | undefined} command
+ * @returns {{
+ *   ok: true,
+ *   thenExit: 0 | 1,
+ *   elseExit: 0 | 1,
+ *   terms: Array<{ type: "env", value: string } | { type: "ref", glob: string }>,
+ * } | { ok: false, unsupported: true, reason: string }}
+ */
+export function parseIgnoreCommand(command) {
+  const src = String(command ?? "").trim().replace(/\s+/g, " ");
+  if (!src) {
+    return { ok: false, unsupported: true, reason: "empty ignore command" };
+  }
+  const match = src.match(/^if (.+?); then exit (0|1); else exit (0|1); fi$/);
+  if (!match) {
+    return {
+      ok: false,
+      unsupported: true,
+      reason:
+        'unsupported ignore-command form (expected `if COND; then exit N; else exit M; fi` with N,M in {0,1})',
+    };
+  }
+  const condition = match[1].trim();
+  if (/\s&&\s|&&/.test(condition)) {
+    return {
+      ok: false,
+      unsupported: true,
+      reason: "&& is not a supported ignore-command form",
+    };
+  }
+  if (/`|\$\(|\$\{/.test(condition)) {
+    return {
+      ok: false,
+      unsupported: true,
+      reason: "command substitution is not a supported ignore-command form",
+    };
+  }
+
+  const terms = [];
+  const parts = condition.split(/\s*\|\|\s*/);
+  for (const part of parts) {
+    const term = parseConditionTerm(part.trim());
+    if (!term.ok) return term;
+    terms.push(term.term);
+  }
+  if (terms.length === 0) {
+    return { ok: false, unsupported: true, reason: "empty condition" };
+  }
+
+  return {
+    ok: true,
+    thenExit: /** @type {0 | 1} */ (Number(match[2])),
+    elseExit: /** @type {0 | 1} */ (Number(match[3])),
+    terms,
+  };
+}
+
+/**
+ * @param {string} raw
+ * @returns {{
+ *   ok: true,
+ *   term: { type: "env", value: string } | { type: "ref", glob: string },
+ * } | { ok: false, unsupported: true, reason: string }}
+ */
+function parseConditionTerm(raw) {
+  const env = raw.match(/^\[\s*"\$VERCEL_ENV"\s*(?:==|=)\s*"([^"]*)"\s*\]$/)
+    || raw.match(/^\[\[\s*"\$VERCEL_ENV"\s*(?:==|=)\s*"([^"]*)"\s*\]\]$/);
+  if (env) {
+    return { ok: true, term: { type: "env", value: env[1] } };
+  }
+  const ref = raw.match(
+    /^\[\[\s*"\$VERCEL_GIT_COMMIT_REF"\s*(?:==|=)\s*(?:"([^"]+)"|([A-Za-z0-9._*/-]+))\s*\]\]$/,
+  );
+  if (ref) {
+    const glob = ref[1] ?? ref[2];
+    if (!glob || /[^A-Za-z0-9._*/-]/.test(glob)) {
+      return {
+        ok: false,
+        unsupported: true,
+        reason: `unsupported commit-ref glob ${JSON.stringify(glob)}`,
+      };
+    }
+    return { ok: true, term: { type: "ref", glob } };
+  }
+  return {
+    ok: false,
+    unsupported: true,
+    reason: `unsupported condition term: ${raw || "(empty)"}`,
+  };
+}
+
+/**
+ * Evaluate one ignore command against one Vercel env/ref pair.
+ * Unsupported forms return `{ ok: false, unsupported: true }` — never BUILD/SKIP.
+ *
+ * @param {string | null | undefined} command
+ * @param {{ env: string, ref: string }} input
+ * @returns {{
+ *   ok: true,
+ *   outcome: typeof BUILD | typeof SKIP,
+ *   exitCode: 0 | 1,
+ * } | { ok: false, unsupported: true, reason: string }}
+ */
+export function evaluateIgnoreCommand(command, input) {
+  const parsed = parseIgnoreCommand(command);
+  if (!parsed.ok) return parsed;
+  const env = String(input?.env ?? "");
+  const ref = String(input?.ref ?? "");
+  let hit = false;
+  for (const term of parsed.terms) {
+    if (term.type === "env" && env === term.value) {
+      hit = true;
+      break;
+    }
+    if (term.type === "ref" && globToRegExp(term.glob).test(ref)) {
+      hit = true;
+      break;
+    }
+  }
+  const exitCode = hit ? parsed.thenExit : parsed.elseExit;
+  return {
+    ok: true,
+    outcome: exitCode === 1 ? BUILD : SKIP,
+    exitCode,
+  };
+}
+
+/**
+ * @param {string} project
+ * @returns {MatrixCase[]}
+ */
+export function matrixForProject(project) {
+  if (project === ATA_PROJECT) return SEMANTIC_MATRIX.ata;
+  if (project === DEMO_PROJECT) return SEMANTIC_MATRIX.demo;
+  return [];
+}
+
+/**
+ * Compare a command's evaluated outcomes to the canonical matrix.
+ * "Cannot evaluate" is always a failure, never a pass.
+ *
+ * @param {string | null | undefined} command
+ * @param {string} project
+ * @param {string} [label]
+ */
+export function evaluateCommandMatrix(command, project, label = project) {
+  const matrix = matrixForProject(project);
+  if (matrix.length === 0) {
+    return {
+      ok: false,
+      unsupported: false,
+      errors: [`${label}: no semantic matrix defined`],
+      rows: [],
+    };
+  }
+  const parsed = parseIgnoreCommand(command);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      unsupported: true,
+      errors: [`${label}: cannot evaluate ignore command: ${parsed.reason}`],
+      rows: [],
+    };
+  }
+  /** @type {Array<MatrixCase & { actual: typeof BUILD | typeof SKIP }>} */
+  const rows = [];
+  const errors = [];
+  for (const row of matrix) {
+    const result = evaluateIgnoreCommand(command, row);
+    if (!result.ok) {
+      return {
+        ok: false,
+        unsupported: true,
+        errors: [`${label}: cannot evaluate ignore command: ${result.reason}`],
+        rows,
+      };
+    }
+    rows.push({ ...row, actual: result.outcome });
+    if (result.outcome !== row.expect) {
+      errors.push(
+        `${label}: VERCEL_ENV=${row.env} VERCEL_GIT_COMMIT_REF=${row.ref} -> ${result.outcome}; expected ${row.expect}`,
+      );
+    }
+  }
+  return { ok: errors.length === 0, unsupported: false, errors, rows };
+}
+
 /**
  * @param {{
  *   deploymentText: string,
@@ -137,30 +383,9 @@ export function checkDocumentedSources(input) {
     );
   }
 
-  if (deploymentDemo && /ata\//.test(deploymentDemo)) {
-    errors.push(
-      `${DEPLOYMENT_DOC} ${DEMO_PROJECT} command must stay production-only (no ata/* exception)`,
-    );
-  }
-  if (deploymentDemo && !/\$VERCEL_ENV/.test(deploymentDemo)) {
-    errors.push(`${DEPLOYMENT_DOC} ${DEMO_PROJECT} command is missing VERCEL_ENV`);
-  }
-
-  const glob = deploymentAta ? extractCommitRefGlob(deploymentAta) : null;
-  const globPrefix = prefixFromGlob(glob);
   const ataPrefix = input.ataPrefix ?? "";
-  if (deploymentAta && glob !== "ata/*") {
-    errors.push(
-      `${DEPLOYMENT_DOC} ${ATA_PROJECT} command glob is ${glob ?? "(missing)"}; expected ata/*`,
-    );
-  }
   if (ataPrefix !== "ata/") {
     errors.push(`install map branchPrefix for ATA is ${JSON.stringify(ataPrefix)}; expected "ata/"`);
-  }
-  if (globPrefix && ataPrefix && globPrefix !== ataPrefix) {
-    errors.push(
-      `ignore-command glob prefix ${JSON.stringify(globPrefix)} does not match install map branchPrefix ${JSON.stringify(ataPrefix)}`,
-    );
   }
   if (!String(input.previewBranch ?? "").startsWith("ata/")) {
     errors.push(
@@ -168,10 +393,35 @@ export function checkDocumentedSources(input) {
     );
   }
 
+  const ataEval = deploymentAta
+    ? evaluateCommandMatrix(deploymentAta, ATA_PROJECT, `${DEPLOYMENT_DOC} ${ATA_PROJECT}`)
+    : { ok: false, unsupported: false, errors: [], rows: [] };
+  const demoEval = deploymentDemo
+    ? evaluateCommandMatrix(deploymentDemo, DEMO_PROJECT, `${DEPLOYMENT_DOC} ${DEMO_PROJECT}`)
+    : { ok: false, unsupported: false, errors: [], rows: [] };
+  errors.push(...ataEval.errors, ...demoEval.errors);
+
+  if (deploymentAta && String(input.previewBranch ?? "").startsWith("ata/")) {
+    const rehearsal = evaluateIgnoreCommand(deploymentAta, {
+      env: "preview",
+      ref: String(input.previewBranch),
+    });
+    if (!rehearsal.ok) {
+      errors.push(
+        `${DEPLOYMENT_DOC} ${ATA_PROJECT}: cannot evaluate previewBranchName() ${JSON.stringify(input.previewBranch)}: ${rehearsal.reason}`,
+      );
+    } else if (rehearsal.outcome !== BUILD) {
+      errors.push(
+        `${DEPLOYMENT_DOC} ${ATA_PROJECT}: previewBranchName() ${JSON.stringify(input.previewBranch)} -> ${rehearsal.outcome}; expected ${BUILD} so the live ignore command builds the rehearsal`,
+      );
+    }
+  }
+
   return {
     ok: errors.length === 0,
     errors,
     commands: { ata: deploymentAta, demo: deploymentDemo },
+    matrix: { ata: ataEval.rows, demo: demoEval.rows },
   };
 }
 
@@ -224,7 +474,6 @@ export async function fetchVercelProject(project, token, fetchImpl = globalThis.
  *
  * @param {{
  *   token?: string,
- *   commands: { ata: string | null, demo: string | null },
  *   fetchProject?: typeof fetchVercelProject,
  * }} opts
  */
@@ -232,10 +481,7 @@ export async function checkLiveProjects(opts) {
   const token = opts.token ?? "";
   const errors = [];
   const fetchProject = opts.fetchProject ?? fetchVercelProject;
-  const expected = {
-    [ATA_PROJECT]: opts.commands.ata,
-    [DEMO_PROJECT]: opts.commands.demo,
-  };
+  const matrix = { ata: [], demo: [] };
 
   for (const project of [ATA_PROJECT, DEMO_PROJECT]) {
     let body;
@@ -248,18 +494,16 @@ export async function checkLiveProjects(opts) {
     const live = typeof body?.commandForIgnoringBuildStep === "string"
       ? body.commandForIgnoringBuildStep.trim()
       : null;
-    const want = expected[project];
-    if (!want) {
-      errors.push(`${project}: documented command is missing; cannot compare to live`);
+    if (!live) {
+      errors.push(
+        `${project}: live commandForIgnoringBuildStep is missing; cannot evaluate`,
+      );
       continue;
     }
-    if (live !== want) {
-      errors.push(
-        `${project} live commandForIgnoringBuildStep does not match ${DEPLOYMENT_DOC}\n` +
-          `  live: ${live ?? "(unset)"}\n` +
-          `  docs: ${want}`,
-      );
-    }
+    const evaled = evaluateCommandMatrix(live, project, `${project} live`);
+    if (project === ATA_PROJECT) matrix.ata = evaled.rows;
+    else matrix.demo = evaled.rows;
+    errors.push(...evaled.errors);
     if (body?.autoExposeSystemEnvs !== true) {
       errors.push(
         `${project} autoExposeSystemEnvs is ${JSON.stringify(body?.autoExposeSystemEnvs)}; documented as true (#1477)`,
@@ -267,7 +511,7 @@ export async function checkLiveProjects(opts) {
     }
   }
 
-  return { ok: errors.length === 0, errors };
+  return { ok: errors.length === 0, errors, matrix };
 }
 
 function parseArgs(argv) {
@@ -308,7 +552,7 @@ export async function main(argv = process.argv.slice(2)) {
     console.error("ata-preview-rule --live: set VERCEL_TOKEN (do not hard-code it)");
     return 1;
   }
-  const live = await checkLiveProjects({ token, commands: local.commands });
+  const live = await checkLiveProjects({ token });
   if (!live.ok) {
     console.error("ata-preview-rule: live Vercel setting does not match docs:\n");
     for (const error of live.errors) console.error(`  - ${error}`);

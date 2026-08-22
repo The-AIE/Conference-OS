@@ -9,13 +9,19 @@ import test from "node:test";
 
 import {
   ATA_PROJECT,
+  BUILD,
   DEMO_PROJECT,
+  SEMANTIC_MATRIX,
+  SKIP,
   checkDocumentedSources,
   checkLiveProjects,
   checkRepo,
+  evaluateCommandMatrix,
+  evaluateIgnoreCommand,
   extractCommitRefGlob,
   extractMarkedCommand,
   main,
+  parseIgnoreCommand,
   prefixFromGlob,
 } from "./ata-preview-rule.mjs";
 
@@ -25,30 +31,35 @@ const DEMO_CMD =
   'if [ "$VERCEL_ENV" == "production" ]; then exit 1; else exit 0; fi';
 
 function sources(overrides = {}) {
+  const ataCmd = overrides.ataCmd ?? ATA_CMD;
+  const demoCmd = overrides.demoCmd ?? DEMO_CMD;
+  const rest = { ...overrides };
+  delete rest.ataCmd;
+  delete rest.demoCmd;
   return {
     deploymentText: `
 <!-- ata-preview-rule:conference-os-ata -->
 \`\`\`sh
-${ATA_CMD}
+${ataCmd}
 \`\`\`
 <!-- ata-preview-rule:conference-os-demo -->
 \`\`\`sh
-${DEMO_CMD}
+${demoCmd}
 \`\`\`
 `,
     runbookText: `
 <!-- ata-preview-rule:conference-os-ata -->
 \`\`\`sh
-${ATA_CMD}
+${ataCmd}
 \`\`\`
 `,
     rehearsalText: `
     // ata-preview-rule:conference-os-ata
-    // ${ATA_CMD}
+    // ${ataCmd}
 `,
     previewBranch: "ata/upgrade-test",
     ataPrefix: "ata/",
-    ...overrides,
+    ...rest,
   };
 }
 
@@ -113,25 +124,112 @@ test("checkDocumentedSources fails when previewBranchName() drops ata/", () => {
 });
 
 test("checkDocumentedSources fails when the demo command grows an ata/* exception", () => {
-  const result = checkDocumentedSources(
-    sources({
-      deploymentText: `
-<!-- ata-preview-rule:conference-os-ata -->
-\`\`\`sh
-${ATA_CMD}
-\`\`\`
-<!-- ata-preview-rule:conference-os-demo -->
-\`\`\`sh
-${ATA_CMD}
-\`\`\`
-`,
-    }),
-  );
+  const result = checkDocumentedSources(sources({ demoCmd: ATA_CMD }));
   assert.equal(result.ok, false);
   assert.ok(
-    result.errors.some((e) => e.includes("production-only")),
+    result.errors.some((e) =>
+      e.includes(DEMO_PROJECT) && e.includes("ata/probe") && e.includes(BUILD),
+    ),
     result.errors.join("\n"),
   );
+});
+
+test("canonical ATA and demo commands match the required semantic matrix", () => {
+  const ata = evaluateCommandMatrix(ATA_CMD, ATA_PROJECT);
+  assert.equal(ata.ok, true, ata.errors.join("\n"));
+  assert.deepEqual(
+    ata.rows.map((row) => [row.env, row.ref, row.actual]),
+    SEMANTIC_MATRIX.ata.map((row) => [row.env, row.ref, row.expect]),
+  );
+
+  const demo = evaluateCommandMatrix(DEMO_CMD, DEMO_PROJECT);
+  assert.equal(demo.ok, true, demo.errors.join("\n"));
+  assert.deepEqual(
+    demo.rows.map((row) => [row.env, row.ref, row.actual]),
+    SEMANTIC_MATRIX.demo.map((row) => [row.env, row.ref, row.expect]),
+  );
+});
+
+test("old branch-only ATA rule is rejected (production would SKIP)", () => {
+  const oldAta =
+    'if [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]]; then exit 1; else exit 0; fi';
+  const result = checkDocumentedSources(sources({ ataCmd: oldAta }));
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.errors.some((e) =>
+      e.includes("VERCEL_ENV=production") && e.includes(`-> ${SKIP}`),
+    ),
+    result.errors.join("\n"),
+  );
+});
+
+test("adding feat/* to the ATA rule is rejected (ordinary PR branches would BUILD)", () => {
+  const featAta =
+    'if [ "$VERCEL_ENV" == "production" ] || [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]] || [[ "$VERCEL_GIT_COMMIT_REF" == feat/* ]]; then exit 1; else exit 0; fi';
+  const result = checkDocumentedSources(sources({ ataCmd: featAta }));
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.errors.some((e) =>
+      e.includes("VERCEL_GIT_COMMIT_REF=feat/x") && e.includes(`-> ${BUILD}`),
+    ),
+    result.errors.join("\n"),
+  );
+});
+
+test("inverted demo exit codes are rejected (production SKIP, preview BUILD)", () => {
+  const inverted =
+    'if [ "$VERCEL_ENV" == "production" ]; then exit 0; else exit 1; fi';
+  const result = checkDocumentedSources(sources({ demoCmd: inverted }));
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.errors.some((e) =>
+      e.includes(DEMO_PROJECT) &&
+      e.includes("VERCEL_ENV=production") &&
+      e.includes(`-> ${SKIP}`),
+    ),
+    result.errors.join("\n"),
+  );
+  assert.ok(
+    result.errors.some((e) =>
+      e.includes(DEMO_PROJECT) &&
+      e.includes("VERCEL_ENV=preview") &&
+      e.includes(`-> ${BUILD}`),
+    ),
+    result.errors.join("\n"),
+  );
+});
+
+test("unsupported ignore-command form fails closed (cannot evaluate is not a pass)", () => {
+  const weird = 'if [ "$VERCEL_ENV" != "preview" ]; then exit 1; else exit 0; fi';
+  const parsed = parseIgnoreCommand(weird);
+  assert.equal(parsed.ok, false);
+  assert.equal(parsed.unsupported, true);
+
+  const evaled = evaluateCommandMatrix(weird, ATA_PROJECT);
+  assert.equal(evaled.ok, false);
+  assert.equal(evaled.unsupported, true);
+  assert.ok(
+    evaled.errors.some((e) => /cannot evaluate/i.test(e)),
+    evaled.errors.join("\n"),
+  );
+
+  const result = checkDocumentedSources(sources({ ataCmd: weird }));
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.errors.some((e) => /cannot evaluate/i.test(e)),
+    result.errors.join("\n"),
+  );
+});
+
+test("evaluateIgnoreCommand classifies ata/ vs near-miss refs", () => {
+  assert.equal(
+    evaluateIgnoreCommand(ATA_CMD, { env: "preview", ref: "ata/probe" }).outcome,
+    BUILD,
+  );
+  for (const ref of ["atatest/x", "feature/ata/x", "ATA/x", "ata"]) {
+    const result = evaluateIgnoreCommand(ATA_CMD, { env: "preview", ref });
+    assert.equal(result.outcome, SKIP, ref);
+  }
 });
 
 test("checkRepo passes against the files in this worktree", () => {
@@ -158,7 +256,7 @@ test("main --live without VERCEL_TOKEN fails closed before any fetch", async () 
   }
 });
 
-test("checkLiveProjects compares the API field without touching the network", async () => {
+test("checkLiveProjects evaluates live commands with the same semantic oracle", async () => {
   const fetchProject = async (project, token) => {
     assert.equal(token, "unit-test");
     if (project === ATA_PROJECT) {
@@ -171,14 +269,25 @@ test("checkLiveProjects compares the API field without touching the network", as
   };
   const ok = await checkLiveProjects({
     token: "unit-test",
-    commands: { ata: ATA_CMD, demo: DEMO_CMD },
     fetchProject,
   });
   assert.equal(ok.ok, true, ok.errors.join("\n"));
+  assert.equal(ok.matrix.ata.length, SEMANTIC_MATRIX.ata.length);
+  assert.equal(ok.matrix.demo.length, SEMANTIC_MATRIX.demo.length);
+
+  const equivalentDemo =
+    'if [ "$VERCEL_ENV" = "production" ]; then exit 1; else exit 0; fi';
+  const equivalent = await checkLiveProjects({
+    token: "unit-test",
+    fetchProject: async (project) => ({
+      commandForIgnoringBuildStep: project === ATA_PROJECT ? ATA_CMD : equivalentDemo,
+      autoExposeSystemEnvs: true,
+    }),
+  });
+  assert.equal(equivalent.ok, true, equivalent.errors.join("\n"));
 
   const drifted = await checkLiveProjects({
     token: "unit-test",
-    commands: { ata: ATA_CMD, demo: DEMO_CMD },
     fetchProject: async (project) => ({
       commandForIgnoringBuildStep:
         project === ATA_PROJECT ? DEMO_CMD : DEMO_CMD,
@@ -187,7 +296,22 @@ test("checkLiveProjects compares the API field without touching the network", as
   });
   assert.equal(drifted.ok, false);
   assert.ok(
-    drifted.errors.some((e) => e.includes("commandForIgnoringBuildStep")),
+    drifted.errors.some((e) =>
+      e.includes("ata/probe") && e.includes(`-> ${SKIP}`),
+    ),
     drifted.errors.join("\n"),
+  );
+
+  const unsupported = await checkLiveProjects({
+    token: "unit-test",
+    fetchProject: async () => ({
+      commandForIgnoringBuildStep: "exit 0",
+      autoExposeSystemEnvs: true,
+    }),
+  });
+  assert.equal(unsupported.ok, false);
+  assert.ok(
+    unsupported.errors.some((e) => /cannot evaluate/i.test(e)),
+    unsupported.errors.join("\n"),
   );
 });
