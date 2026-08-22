@@ -108,3 +108,33 @@ test('truncates very long offending lines', () => {
   assert.equal(v.length, 1);
   assert.ok(v[0].text.length <= 120);
 });
+
+test('flags the claim that the ignore command is unverifiable', () => {
+  const unverified = scanText('Live command text is unverified.');
+  assert.equal(unverified.length, 1);
+  assert.equal(unverified[0].ruleId, 'ignore-command-unverifiable');
+  const api = scanText('The Vercel API does not expose the ignore command.');
+  assert.equal(api.length, 1);
+  assert.equal(api[0].ruleId, 'ignore-command-unverifiable');
+});
+
+test('flags the closed VERCEL_ENV-unset ignore-command concern', () => {
+  const v = scanText(
+    'without system environment variables exposure, VERCEL_ENV is unset and the rule silently skips Production'
+  );
+  assert.equal(v.length, 1);
+  assert.equal(v[0].ruleId, 'vercel-env-ignore-unexposed');
+});
+
+test('does not flag true ignore-command statements about a different subject', () => {
+  assert.equal(
+    scanText('The ignore command log does not expose VERCEL_TOKEN.').length,
+    0,
+  );
+  assert.equal(
+    scanText(
+      'Without system environment variables, another Vercel project does not define VERCEL_ENV.',
+    ).length,
+    0,
+  );
+});

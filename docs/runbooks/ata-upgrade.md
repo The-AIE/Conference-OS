@@ -49,23 +49,34 @@ similar in the Vercel dashboard but must not be treated the same way.
 
 ## 1. The Ignored Build Step gotcha
 
-`conference-os-ata`'s Vercel project has an **Ignored Build Step** configured:
+`conference-os-ata`'s Vercel project has an **Ignored Build Step**
+(`commandForIgnoringBuildStep` on `GET /v9/projects/{id}`). Live command
+(patched 2026-08-22, #1477; **exit 1 = BUILD, exit 0 = SKIP**):
 
-```bash
-bash -c '[[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]] && exit 1 || exit 0'
+<!-- ata-preview-rule:conference-os-ata -->
+```sh
+if [ "$VERCEL_ENV" == "production" ] || [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]]; then exit 1; else exit 0; fi
 ```
 
-This means **only branches whose name starts with `ata/` will build here** —
-every other branch (`main`, `release`, `feat/*`, `docs/*`, etc.) is silently
-skipped. This project is connected to the same GitHub repo as every other
-ConferenceOS Vercel project, so without this filter it would rebuild on
-every unrelated PR push across the whole repo.
+Net effect: Production builds, `ata/*` previews build, every other branch
+(`main`, `release`, `feat/*`, `docs/*`, etc.) is silently skipped. This
+project is connected to the same GitHub repo as every other ConferenceOS
+Vercel project, so without this filter it would rebuild on every unrelated
+PR push across the whole repo.
+
+`autoExposeSystemEnvs` is `true` on this project, so `VERCEL_ENV` is set
+for the ignore command. `conference-os-demo` is a different project and
+remains production-only — do not apply this `ata/*` exception there.
 
 The previous tracking branch, `ata/release`, was deleted at some point
 after its last deploy (2026-07-25), which is why Production sat stale for
 ~2 weeks with nothing able to build. **Any branch used to test or upgrade
 ATA must be named `ata/<something>`**, or the build silently cancels with
-no useful error beyond the build log.
+no useful error beyond the build log. That prefix is a live Vercel project
+setting, not something this repo enforces: `scripts/rehearse-install-upgrade.mjs`
+keeps rehearsal names under `ata/` because of it, and the rehearsal path
+skips silently if the setting changes. Re-read with
+`node scripts/ata-preview-rule.mjs --live` (needs `VERCEL_TOKEN`).
 
 ## 2. Safe upgrade testing (Preview-branch database cloning)
 
