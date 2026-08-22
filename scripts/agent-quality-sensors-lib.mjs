@@ -19,15 +19,23 @@ const MARKER_LABELS = {
   mutationProof: "Mutation-proof",
 };
 const GUARD_SENSOR_BASENAME = /(guard|guards|sensor|sensors)/i;
-// Changing a path in this set fires the mutation-proof gate. That is
-// not the same as being a valid named proof: isTestFile() still excludes
-// ordinary tests from the guard scan, and isMutationProofTestFile() still
-// accepts a listed test file as the named proof. Head-side tampering of
-// these files is not the threat model — the workflow executes the analyzer
-// from TRUSTED BASE (pull_request_target + base.sha), so a PR cannot run
-// its own copy of the sensor. Listing the tests that police the gate here
-// means a change to those tests still fires the gate and a human reviews
-// it (#1487).
+// Changing a path in this set fires the mutation-proof gate: the gate
+// requires a reviewable mutation-proof claim. That is not the same as
+// being a valid named proof: isTestFile() still excludes ordinary tests
+// from the guard scan, and isMutationProofTestFile() still accepts a
+// listed test file as the named proof. Head-side tampering of these
+// files is not the threat model — the workflow executes the analyzer
+// from TRUSTED BASE (pull_request_target + base.sha), so a PR cannot
+// run its own copy of the sensor. Listing the tests that police the
+// gate here means a change to those tests — including incidental or
+// formatting-only edits — still requires a reviewable mutation-proof
+// claim. That conservative fire is intentional; the no-false-positive
+// claim is only for unrelated paths. Independent review, and the
+// enforcement tracked in issue #1487, are external dependencies; this
+// code does not cause them.
+// Not a transitive closure: an unlisted local helper already imported
+// by a listed file, or a mutable external `uses:` pin, can change
+// without firing. That limitation is not addressed here.
 export const MUTATION_PROOF_ENFORCEMENT_PATHS = new Set([
   "scripts/agent-mutation-proof.mjs",
   "scripts/agent-quality-sensors-lib.mjs",

@@ -114,7 +114,7 @@ describe("mutation-proof sensor (#1485)", () => {
     expect(result.blockers.join("\n")).toMatch(/must link an issue/);
   });
 
-  it("does not fire when no guard file changed", () => {
+  it("does not fire for unrelated paths", () => {
     const result = analyze("", [
       "src/lib/event-identity.ts",
       "tests/unit/event-identity.test.ts",

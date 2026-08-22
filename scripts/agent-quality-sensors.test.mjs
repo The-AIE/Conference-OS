@@ -470,11 +470,12 @@ function continueOnErrorEnabled(value) {
 // job). Do not grow this into a YAML-pattern catalog of evasions — the
 // space is open-ended.
 //
-// Real protection: `.github/workflows/agent-quality-sensors.yml` is in
+// `.github/workflows/agent-quality-sensors.yml` is in
 // MUTATION_PROOF_ENFORCEMENT_PATHS, so any change to it fires the
-// mutation-proof gate and a human reviews the change. That path was
-// verified by executing a mutation of the workflow file. Issue #1487
-// is the mechanism that makes that enforcement real.
+// mutation-proof gate: the gate requires a reviewable mutation-proof
+// claim. That path was verified by executing a mutation of the workflow
+// file. Independent review, and the enforcement tracked in issue #1487,
+// are external dependencies; this code does not cause them.
 function assertMutationProofStepDoesNotSetContinueOnError(workflowDoc) {
   const found = findMutationProofWorkflowStep(workflowDoc);
   assert.ok(
@@ -641,7 +642,7 @@ test("mutation-proof blocks a marker with no issue link", () => {
   assert.match(result.blockers.join("\n"), /must link an issue/);
 });
 
-test("mutation-proof does not fire when no guard file changed", () => {
+test("mutation-proof does not fire for unrelated paths", () => {
   const result = mutationProof("", [
     "src/lib/event-identity.ts",
     "tests/unit/event-identity.test.ts",
