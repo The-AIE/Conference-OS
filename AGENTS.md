@@ -59,29 +59,45 @@ rule applies operationally.
 
 ## Owner list (the only human gates)
 
-- **Money** — Stripe/billing code paths, anything that could charge a card,
-  pricing commitments.
+*Pre-1.0 delegations:* the owner approved the delegations marked below on
+2026-08-21 for the run-up to the 1.0 launch (2026-09-15); they expire at 1.0
+unless renewed. "Delegated Tier-C review" means the trusted-provider path
+with two independent adversarial reviews — the owner sees the diff at merge
+but is not a pre-merge gate.
+
+- **Money** — live-mode Stripe configuration and keys, pricing commitments,
+  anything that could charge a real card. *Delegated until 1.0:* test-mode
+  billing code changes ride delegated Tier-C review.
 - **Legal** — licensing, EULA, trademarks, contracts.
-- **Production promotion** — advancing `release`, cutting a Production tag,
-  dispatching `production-migrate` (`docs/RELEASING.md`). Never force-push
-  `release`.
+- **Production promotion** — the per-release go/no-go decision. *Delegated
+  until 1.0:* once the owner records "ship it" for a named release, agents
+  execute the full `docs/RELEASING.md` sequence, including the
+  `production-migrate` dispatch. Never force-push `release`.
 - **Destructive or irreversible Production data/schema operations**, and any
   ad-hoc Production data mutation outside a claimed, logged task.
 - **Secret values** — never read, print, create, or rotate one. Adding or
   renaming an env var *name* is fine.
-- **Auth and consent boundaries** — Clerk configuration, authorization
-  middleware, attendee PII and consent handling (`docs/MCP-RBAC.md`).
+- **Auth and consent boundaries** — any change to consent *policy*: what we
+  collect, what we tell people, and what they agree to. *Delegated until 1.0:*
+  Clerk **dashboard configuration**, plus authorization-middleware and
+  PII-handling **code** changes, ride delegated Tier-C review
+  (`docs/MCP-RBAC.md`). Owner correction 2026-08-22: dashboard configuration is
+  delegated; consent policy is not.
 - **Control-plane files** — anything that defines or enforces the merge
   rules: this file (`AGENTS.md`) and `.agents/gate.json`, the review-evidence
   and merge workflows, `.github/review-evidence-trust.json`,
   `scripts/merge-on-green.mjs`, and the gate scripts. Changes ride normal
-  reviewed PRs with the owner in the loop.
+  reviewed PRs with the owner in the loop. *Delegated until 1.0:* the
+  enforcement fixes filed as #1455, #1458, and #1463 are pre-authorized as
+  filed — implement behind delegated Tier-C review.
 - **Outward-facing acts** — sending attendee email/SMS, publishing a public
   launch.
-- **Style commitments and major-version PRs** — subjective product, UX,
-  copy, naming, or taste decisions, plus major dependency bumps. When a
-  technically sound change might also carry a style commitment, flag it for
-  the owner rather than self-approving.
+- **Style commitments and major-version PRs** — naming, pricing-page copy,
+  and brand-level taste decisions. *Delegated until 1.0:* small-bore UI/UX
+  and copy changes ride the normal review gate, and major dependency bumps
+  merge on green CI plus an adversarial review of the changelog and breaking
+  changes. When unsure whether a change is brand-level, flag it for the
+  owner rather than self-approving.
 
 Everything else — failing tests, flaky CI, merge conflicts, unclear docs —
 you resolve yourself and keep moving.
