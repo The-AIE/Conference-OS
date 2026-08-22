@@ -168,7 +168,12 @@ export function previewBranchName(install, name) {
   if (!safe) throw new Error("rehearsal name is empty after sanitizing");
   const prefix = install.branchPrefix;
   if (prefix) {
-    // ATA: only ata/* builds (Ignored Build Step). Keep name under the prefix.
+    // ATA rehearsal names stay under branchPrefix (ata/) so they match the
+    // live Ignored Build Step (#1477). That command is a Vercel project
+    // setting (`commandForIgnoringBuildStep`), not in this repo: if it
+    // changes, this path skips silently with "Canceled by Ignored Build Step".
+    // ata-preview-rule:conference-os-ata
+    // if [ "$VERCEL_ENV" == "production" ] || [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]]; then exit 1; else exit 0; fi
     if (safe.startsWith(prefix)) return safe;
     return `${prefix}${safe.replace(/^\/+/, "")}`;
   }
