@@ -226,11 +226,25 @@ function parseConditionTerm(raw) {
   if (env) {
     return { ok: true, term: { type: "env", value: env[1] } };
   }
+  // Inside [[ ]], a quoted RHS is a literal string comparison, not a glob.
+  // Fail closed: glob-matching the quoted form would report BUILD for ata/*
+  // previews that bash would actually SKIP.
+  const quotedRef = raw.match(
+    /^\[\[\s*"\$VERCEL_GIT_COMMIT_REF"\s*(?:==|=)\s*"([^"]+)"\s*\]\]$/,
+  );
+  if (quotedRef) {
+    return {
+      ok: false,
+      unsupported: true,
+      reason:
+        "quoted commit-ref RHS is a bash literal comparison, not a glob",
+    };
+  }
   const ref = raw.match(
-    /^\[\[\s*"\$VERCEL_GIT_COMMIT_REF"\s*(?:==|=)\s*(?:"([^"]+)"|([A-Za-z0-9._*/-]+))\s*\]\]$/,
+    /^\[\[\s*"\$VERCEL_GIT_COMMIT_REF"\s*(?:==|=)\s*([A-Za-z0-9._*/-]+)\s*\]\]$/,
   );
   if (ref) {
-    const glob = ref[1] ?? ref[2];
+    const glob = ref[1];
     if (!glob || /[^A-Za-z0-9._*/-]/.test(glob)) {
       return {
         ok: false,

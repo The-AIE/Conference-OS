@@ -232,6 +232,59 @@ test("evaluateIgnoreCommand classifies ata/ vs near-miss refs", () => {
   }
 });
 
+test("quoted commit-ref RHS is unsupported (bash literal, not a glob)", () => {
+  const quotedAta =
+    'if [ "$VERCEL_ENV" == "production" ] || [[ "$VERCEL_GIT_COMMIT_REF" == "ata/*" ]]; then exit 1; else exit 0; fi';
+
+  const parsed = parseIgnoreCommand(quotedAta);
+  assert.equal(parsed.ok, false);
+  assert.equal(parsed.unsupported, true);
+  assert.match(parsed.reason ?? "", /quoted commit-ref RHS/i);
+
+  const quotedEval = evaluateIgnoreCommand(quotedAta, {
+    env: "preview",
+    ref: "ata/probe",
+  });
+  assert.equal(quotedEval.ok, false);
+  assert.equal(quotedEval.unsupported, true);
+
+  const evaled = evaluateCommandMatrix(quotedAta, ATA_PROJECT);
+  assert.equal(evaled.ok, false);
+  assert.equal(evaled.unsupported, true);
+  assert.ok(
+    evaled.errors.some((e) => /cannot evaluate/i.test(e)),
+    evaled.errors.join("\n"),
+  );
+
+  const documented = checkDocumentedSources(sources({ ataCmd: quotedAta }));
+  assert.equal(documented.ok, false);
+  assert.ok(
+    documented.errors.some((e) => /cannot evaluate/i.test(e)),
+    documented.errors.join("\n"),
+  );
+
+  // Unquoted committed form still BUILD for ata/probe.
+  assert.equal(parseIgnoreCommand(ATA_CMD).ok, true);
+  assert.equal(
+    evaluateIgnoreCommand(ATA_CMD, { env: "preview", ref: "ata/probe" }).outcome,
+    BUILD,
+  );
+
+  // Env term with a quoted RHS still works — do not over-apply the fix.
+  assert.equal(parseIgnoreCommand(DEMO_CMD).ok, true);
+  assert.equal(
+    evaluateIgnoreCommand(DEMO_CMD, { env: "production", ref: "feat/x" }).outcome,
+    BUILD,
+  );
+  const envDouble =
+    'if [[ "$VERCEL_ENV" == "production" ]]; then exit 1; else exit 0; fi';
+  assert.equal(parseIgnoreCommand(envDouble).ok, true);
+  assert.equal(
+    evaluateIgnoreCommand(envDouble, { env: "production", ref: "feat/x" }).outcome,
+    BUILD,
+  );
+});
+
 test("checkRepo passes against the files in this worktree", () => {
   const result = checkRepo();
   assert.equal(result.ok, true, result.errors.join("\n"));
