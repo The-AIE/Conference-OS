@@ -47,10 +47,18 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { matchesProtectedDatabaseHost } from "./protected-database-hosts.mjs";
 import {
-  matchesProtectedDatabaseHost,
-  resolveProtectedDatabaseHosts,
-} from "./protected-database-hosts.mjs";
+  extractDatabaseConnectionTargets,
+  extractDatabaseHostname,
+  productionFingerprintsForGuard,
+} from "./database-env-guard.mjs";
+
+// extractDatabaseHostname is the single-hostname driver/authority view
+// (`host=` wins over the URL authority). It does not surface hostaddr
+// or options=endpoint=/project=. isProtectedDatabaseUrl inspects every
+// host-bearing field so those selectors cannot hide Production.
+export { extractDatabaseHostname };
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_MAP_PATH = path.join(REPO_ROOT, "config", "install-database-map.json");
@@ -251,19 +259,6 @@ export function selectNeonTarget(install, opts) {
 }
 
 /**
- * @param {string} databaseUrl
- * @returns {string | null}
- */
-export function extractDatabaseHostname(databaseUrl) {
-  if (!databaseUrl || !String(databaseUrl).trim()) return null;
-  try {
-    return new URL(databaseUrl).hostname;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Redact password from a postgres URL for logs.
  * @param {string} databaseUrl
  */
@@ -278,12 +273,38 @@ export function redactDatabaseUrl(databaseUrl) {
 }
 
 /**
+ * True when any host-bearing field of `databaseUrl` matches a protected
+ * production fingerprint (substring, case-insensitive).
+ *
+ * Default `hosts` is `productionFingerprintsForGuard()` — every install
+ * production endpoint (including pinBranch: null demo production)
+ * unioned with the migrate-deploy set and `PROTECTED_DATABASE_HOSTS`.
+ * The migrate-deploy set alone omits demo production; using it here
+ * would print that install's full connection string instead of
+ * refusing. Callers may still inject an explicit `hosts` list.
+ *
  * @param {string} databaseUrl
  * @param {readonly string[]} [hosts]
  */
-export function isProtectedDatabaseUrl(databaseUrl, hosts = resolveProtectedDatabaseHosts()) {
-  const host = extractDatabaseHostname(databaseUrl);
-  return matchesProtectedDatabaseHost(host, hosts);
+export function isProtectedDatabaseUrl(
+  databaseUrl,
+  hosts = productionFingerprintsForGuard(),
+) {
+  const targets = extractDatabaseConnectionTargets(databaseUrl);
+  if (!targets) return false;
+  if (targets.parseError) return true;
+  const candidates = [
+    targets.authorityHost,
+    targets.driverHost,
+    targets.hostaddr,
+    ...(targets.neonEndpoints ?? []),
+  ];
+  for (const candidate of candidates) {
+    if (matchesProtectedDatabaseHost(candidate, hosts)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /* --------------------------------------------------------------- CLI helpers */

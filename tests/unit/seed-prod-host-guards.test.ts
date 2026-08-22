@@ -154,9 +154,10 @@ function assertGuardMatrix(
   expect(isForbidden(NONPROD_URL, undefined)).toBe(false);
   expect(isForbidden(NONPROD_URL, "1")).toBe(false);
 
-  // Missing / malformed: never refuse (Prisma surfaces later).
+  // Missing / empty: never refuse (no database configured).
   expect(isForbidden(undefined, undefined)).toBe(false);
-  expect(isForbidden("not-a-url", undefined)).toBe(false);
+  // Present-but-unparseable cannot be proven safe — refuse (#1484).
+  expect(isForbidden("not-a-url", undefined)).toBe(true);
 }
 
 describe("seed-organization isForbiddenProductionHost (#1268)", () => {

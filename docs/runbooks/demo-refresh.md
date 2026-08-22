@@ -24,6 +24,17 @@ its own Neon database. It must never use Production Neon or the shared
 - Use a **separate git worktree** for every mutating session; treat the shared
   checkout as read-only. Do not run destructive or irreversible Production-scope
   demo data operations outside a **claimed, logged task**.
+- **`npm run purge:demo -- --apply` now refuses demo production unless
+  `SEED_FORCE=1`.** `scripts/purge-demo-data.ts` resolves against every
+  install production fingerprint, including demo production
+  `ep-divine-mud-aub01pjx` (previously omitted because `pinBranch` is
+  `null`). Dry-run (`npm run purge:demo` with no `--apply`) is unchanged.
+  Purging a production-scoped database must be deliberate (#1470). To
+  apply against the dedicated demo database:
+
+  ```bash
+  SEED_FORCE=1 npm run purge:demo -- --apply
+  ```
 
 ## One-time owner provisioning (completed 2026-08-05)
 
