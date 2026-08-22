@@ -85,8 +85,14 @@ export function extractMarkedCommand(text, project) {
  * @returns {string | null}
  */
 export function extractCommitRefGlob(command) {
-  const match = String(command ?? "").match(
-    /\$VERCEL_GIT_COMMIT_REF"\s*==\s*"?([A-Za-z0-9._-]+\/\*)"?/,
+  const src = String(command ?? "");
+  // Inside [[ ]], a quoted RHS is a literal string comparison, not a glob.
+  // Fail closed: matching the quoted form would model "ata/*" as a glob.
+  if (/\$VERCEL_GIT_COMMIT_REF"\s*==\s*["']/.test(src)) {
+    return null;
+  }
+  const match = src.match(
+    /\$VERCEL_GIT_COMMIT_REF"\s*==\s*([A-Za-z0-9._-]+\/\*)/,
   );
   return match ? match[1] : null;
 }

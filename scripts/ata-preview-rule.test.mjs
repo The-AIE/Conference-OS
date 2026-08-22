@@ -85,6 +85,38 @@ test("extractCommitRefGlob and prefixFromGlob", () => {
   assert.equal(extractCommitRefGlob(ATA_CMD), "ata/*");
   assert.equal(prefixFromGlob("ata/*"), "ata/");
   assert.equal(extractCommitRefGlob(DEMO_CMD), null);
+
+  // Unquoted RHS is a glob; quoted or escaped-star RHS is a bash literal.
+  assert.equal(
+    extractCommitRefGlob('[[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]]'),
+    "ata/*",
+  );
+  assert.equal(
+    extractCommitRefGlob('[[ "$VERCEL_GIT_COMMIT_REF" == "ata/*" ]]'),
+    null,
+  );
+  assert.equal(
+    extractCommitRefGlob(`[[ "$VERCEL_GIT_COMMIT_REF" == 'ata/*' ]]`),
+    null,
+  );
+  assert.equal(
+    extractCommitRefGlob(`[[ "$VERCEL_GIT_COMMIT_REF" == ata/\\* ]]`),
+    null,
+  );
+});
+
+test("extractCommitRefGlob agrees with parseIgnoreCommand on quoted commit-ref RHS", () => {
+  const wrap = (term) =>
+    `if [ "$VERCEL_ENV" == "production" ] || ${term}; then exit 1; else exit 0; fi`;
+
+  const quotedDouble = wrap('[[ "$VERCEL_GIT_COMMIT_REF" == "ata/*" ]]');
+  const quotedSingle = wrap(`[[ "$VERCEL_GIT_COMMIT_REF" == 'ata/*' ]]`);
+  const escapedStar = wrap(`[[ "$VERCEL_GIT_COMMIT_REF" == ata/\\* ]]`);
+
+  for (const fullCmd of [quotedDouble, quotedSingle, escapedStar]) {
+    assert.equal(extractCommitRefGlob(fullCmd), null);
+    assert.equal(parseIgnoreCommand(fullCmd).unsupported, true);
+  }
 });
 
 test("checkDocumentedSources passes when the three sources agree", () => {
