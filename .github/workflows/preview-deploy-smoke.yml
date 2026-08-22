@@ -57,13 +57,6 @@ name: Preview deploy smoke
 on:
   deployment_status:
 
-concurrency:
-  # One smoke run per deployed commit. deployment_status.environment is a
-  # constant ("Preview") across every branch, so keying on it would cancel
-  # unrelated branches' runs against each other.
-  group: preview-smoke-${{ github.event.deployment.sha || github.run_id }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
   pull-requests: read
@@ -81,6 +74,50 @@ jobs:
     name: preview-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Concurrency is on this JOB, not the workflow. GitHub emits
+    # pending / in_progress / failure / error / success for the same
+    # SHA+environment. Workflow-scope grouping cancelled an in-flight
+    # smoke when a later non-success status arrived; that event skips
+    # this job (success-only `if` below) so it never published, and
+    # `!cancelled()` suppressed the genuine FAIL — preview-smoke
+    # parked on pending. Job-scope means only events that actually
+    # run this job contend. Giving non-success events a unique group
+    # would also isolate them, but would duplicate the success filter
+    # in the group expression; the job `if` already is that filter.
+    #
+    # Group is one smoke per deployed commit per Vercel project.
+    # Live payloads set environment to values like
+    # "Preview – conference-os-vercel" (spaces + EN DASH U+2013).
+    # Keying on that field keeps a sibling project
+    # (conference-os-demo, clerk-authz-ci) from cancelling the
+    # canonical project's in-flight smoke. GitHub compares
+    # concurrency group names case-insensitively.
+    #
+    # cancel-in-progress stays: a same-project, same-SHA re-deploy
+    # that joins this group can supersede a running smoke. That is
+    # the accepted trade of cancel-in-progress: true — the superseded
+    # deployment instance's already-observed Playwright failure is
+    # not published; it is lost. A run already cancelled when the
+    # publish step is evaluated does not start publication; a run
+    # that survives later cancellations publishes its own result.
+    # Cancellation after publication starts may still race. GitHub
+    # does not guarantee scheduling order, so which same-group run
+    # survives is not guaranteed to be the later-scheduled one.
+    #
+    # Fallback chain: the trigger guarantees the status OBJECT, not
+    # every property. A missing environment evaluates to '' and would
+    # collapse the key to `preview-smoke-<sha>-` (shared by every
+    # project). Prefer status.environment, then deployment.environment,
+    # then run_id so a missing discriminator isolates the run instead
+    # of colliding. Isolating on run_id intentionally disables
+    # supersession when both environment discriminators are missing:
+    # two such runs get different groups and cannot cancel each
+    # other, which avoids unsafe cross-project cancellation. The
+    # cost is concurrent duplicate smokes and a possible final-status
+    # ordering race on the shared commit status.
+    concurrency:
+      group: preview-smoke-${{ github.event.deployment.sha || github.run_id }}-${{ github.event.deployment_status.environment || github.event.deployment.environment || github.run_id }}
+      cancel-in-progress: true
     # Only succeed-state previews of the canonical project.
     # Environment name is usually "Preview" or "Preview – conference-os-vercel".
     # target_url for this project always embeds `conference-os-vercel` in the
@@ -350,7 +387,42 @@ jobs:
           retention-days: 14
 
       - name: Publish deployed-SHA final status
-        if: always() && steps.pending.outcome == 'success'
+        # `!cancelled()`, not `always()`: a cancelled job must not stamp
+        # FAIL (JOB_STATUS=cancelled used to fall into the `*` case —
+        # same defect class as #1458). If this job is not cancelled and
+        # job.status=failure, this step stamps FAIL. When a
+        # same-project, same-SHA success supersedes a running smoke,
+        # the cancelled run's already-observed Playwright failure is
+        # not published. It is lost. That is the accepted trade of
+        # cancel-in-progress: true.
+        #
+        # A run already cancelled when the step is evaluated does not
+        # start publication; a run that survives later cancellations
+        # publishes its own result. Cancellation after publication
+        # starts may still race.
+        #
+        # After job-scope concurrency (this job only), a cancel caused
+        # by this concurrency rule happens when another success-eligible
+        # preview-smoke for the same SHA and Vercel environment starts —
+        # a same-project re-deploy. Jobs can still be cancelled by other
+        # mechanisms. Non-success statuses skip this job and never join
+        # the group, so they cannot cancel an in-flight smoke via this
+        # rule and leave pending parked. GitHub does not guarantee
+        # scheduling order, so which same-group run survives is not
+        # guaranteed to be the later-scheduled one.
+        #
+        # Residual: `!cancelled()` is evaluated when this step starts.
+        # Cancellation after the `gh api` POST is already in flight
+        # cannot recall it, so a just-cancelled run's verdict can land
+        # seconds after another same-group run stamps pending. Repo
+        # tests check the group-string composition and this YAML
+        # structure; they do not exercise GitHub's scheduler.
+        #
+        # Possible follow-ups (out of scope here): preserve superseded
+        # failures in deployment-scoped logs keyed by deployment ID;
+        # a latest-deployment freshness check if the status must
+        # represent the chronologically latest deployment.
+        if: ${{ !cancelled() && steps.pending.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
