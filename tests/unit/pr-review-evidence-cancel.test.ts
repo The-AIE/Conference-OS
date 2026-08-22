@@ -161,7 +161,16 @@ describe("pr-review-evidence status publish (#1458)", () => {
       githubIfRuns(publish.if, "cancelled", HEAD_RESOLVED),
       "cancelled runs must still reach publish; skipping writes nothing",
     ).toBe(true);
-    expect(publish.env?.CANCELLED).toMatch(/cancelled\(\)/);
+    // `cancelled()` is a status-check FUNCTION and is only valid in an `if:`
+    // conditional — never in `env:`. Pinning it here is what let #1501's real
+    // fix land against a red suite. Pin the valid form, and negative-assert the
+    // invalid one so a revert to `cancelled()` reddens instead of loading a
+    // broken workflow.
+    const cancelledExpression = String(publish.env?.CANCELLED);
+    expect(cancelledExpression).toMatch(
+      /job\.status\s*==\s*['"]cancelled['"]/,
+    );
+    expect(cancelledExpression).not.toMatch(/cancelled\(\)/);
     expect(run).toMatch(/true:\*\)/);
     expect(publishedCommitState(run, { status: "", cancelled: "true" })).toBe(
       "pending",

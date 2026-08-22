@@ -236,7 +236,11 @@ test("concurrency cancellation does not stamp a review-evidence failure status (
   // cannot catch a re-narrow that writes nothing on cancel.
   assert.equal(githubIfRuns(skipOnCancel, "cancelled"), false);
   assert.equal(githubIfRuns("!success()", "cancelled"), true);
-  assert.match(publish.env.CANCELLED, /cancelled\(\)/);
+  // `cancelled()` is an `if:`-only status-check function; in `env:` it is not a
+  // valid expression and made the whole workflow fail to load (#1458/#1501).
+  // Pin the valid form and forbid the invalid one.
+  assert.match(publish.env.CANCELLED, /job\.status\s*==\s*['"]cancelled['"]/);
+  assert.doesNotMatch(publish.env.CANCELLED, /cancelled\(\)/);
   assert.equal(
     publishedCommitState(publish.run, { status: "", cancelled: "true" }),
     "pending",
