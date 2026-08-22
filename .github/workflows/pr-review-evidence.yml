@@ -148,7 +148,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ steps.evidence.outputs.head_sha || steps.pull.outputs.head_sha }}
           STATUS: ${{ steps.evidence.outputs.status }}
-          CANCELLED: ${{ cancelled() }}
+          # `cancelled()` is a status-check FUNCTION and is only valid in an `if:`
+          # condition — not in `env:`. Using it here made GitHub fail to load the
+          # whole workflow, so review-evidence stopped posting on every PR and the
+          # required context never appeared (fail-closed: nothing merged, but nothing
+          # could). Python's yaml.safe_load accepts it; GitHub's parser does not, so
+          # a local YAML check cannot catch this class. `job.status` carries the same
+          # signal and IS available in a step `env:`.
+          CANCELLED: ${{ job.status == 'cancelled' }}
           REASON: ${{ steps.evidence.outputs.reason || 'review evidence evaluation failed closed' }}
           TARGET_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
