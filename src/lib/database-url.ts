@@ -278,35 +278,44 @@ export function isProductionDatabaseHost(
   }
 
   const fingerprints = productionFingerprintsForGuard(marker);
-  const candidates: string[] = [];
+  const candidates: { value: string; allowBareEndpointId: boolean }[] = [];
   const seen = new Set<string>();
-  const pushCandidate = (raw: string | undefined | null) => {
+  const pushCandidate = (
+    raw: string | undefined | null,
+    allowBareEndpointId: boolean,
+  ) => {
     if (raw == null || !String(raw).trim()) return;
     const normalized = normalizeDatabaseHost(raw);
     const value =
       normalized === null ? String(raw).trim().toLowerCase() : normalized;
     if (!value || seen.has(value)) return;
     seen.add(value);
-    candidates.push(value);
+    candidates.push({ value, allowBareEndpointId });
   };
-  pushCandidate(targets.authorityHost);
-  pushCandidate(targets.driverHost);
-  pushCandidate(targets.hostaddr);
+  // Hostnames first so a bare DNS authority that also appears as a
+  // selector keeps hostname provenance (no bare-id equality).
+  pushCandidate(targets.authorityHost, false);
+  pushCandidate(targets.driverHost, false);
+  pushCandidate(targets.hostaddr, false);
   for (const endpoint of targets.neonEndpoints) {
-    pushCandidate(endpoint);
+    pushCandidate(endpoint, true);
   }
 
   if (candidates.length === 0) return true;
 
   for (const candidate of candidates) {
-    if (matchesProtectedDatabaseHost(candidate, fingerprints)) {
+    if (matchesProtectedDatabaseHost(candidate.value, fingerprints)) {
       return true;
     }
   }
 
   if (requireProvenSafe) {
     for (const candidate of candidates) {
-      if (!isProvenSafeDatabaseHost(candidate)) {
+      if (
+        !isProvenSafeDatabaseHost(candidate.value, undefined, {
+          allowBareEndpointId: candidate.allowBareEndpointId,
+        })
+      ) {
         return true;
       }
     }

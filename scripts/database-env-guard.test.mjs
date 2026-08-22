@@ -294,3 +294,69 @@ describe("database-env-guard fail-closed (#1470 round 3)", () => {
     );
   });
 });
+
+const BARE_SAFE_ID = "ep-little-sound-avxpucoh";
+const BARE_SAFE_AUTHORITY = `postgresql://u:p@${BARE_SAFE_ID}/app`;
+const UNKNOWN_BARE_AUTHORITY =
+  "postgresql://u:p@ep-totally-unknown-xx0000/app";
+const SELECTOR_SAFE_ON_NONPROD_FQDN = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=endpoint%3D${BARE_SAFE_ID}`;
+const SELECTOR_SAFE_ON_LOCALHOST = `postgresql://u:p@localhost/db?options=endpoint%3D${BARE_SAFE_ID}`;
+const SELECTOR_SAFE_ON_PROJECT = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=project%3D${BARE_SAFE_ID}`;
+const ASCII_PROD_HOST =
+  "ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+const FULLWIDTH_PROD_HOST =
+  "ｅｐ－ｎｏｉｓｙ－ｗｉｌｄｆｌｏｗｅｒ－ａｍｂ４ｔ０５ｚ.us-east-1.aws.neon.tech";
+const ASCII_PROD_URL = `postgresql://u:p@${ASCII_PROD_HOST}/db`;
+const FULLWIDTH_PROD_URL = `postgresql://u:p@${FULLWIDTH_PROD_HOST}/db`;
+const FULLWIDTH_NONPROD_URL =
+  "postgresql://u:p@ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ-pooler.us-east-1.aws.neon.tech/db?sslmode=require";
+
+describe("database-env-guard selector provenance and IDNA (#1483)", () => {
+  it("refuses a bare single-label DNS authority equal to a safe fingerprint", () => {
+    assert.equal(isProductionDatabaseHost(BARE_SAFE_AUTHORITY), true);
+    assert.equal(isProductionDatabaseHost(UNKNOWN_BARE_AUTHORITY), true);
+  });
+
+  it("still recognises a Neon selector value as proven-safe", () => {
+    assert.equal(isProductionDatabaseHost(SELECTOR_SAFE_ON_NONPROD_FQDN), false);
+    assert.equal(isProductionDatabaseHost(SELECTOR_SAFE_ON_LOCALHOST), false);
+    assert.equal(isProductionDatabaseHost(SELECTOR_SAFE_ON_PROJECT), false);
+    const targets = extractDatabaseConnectionTargets(
+      SELECTOR_SAFE_ON_NONPROD_FQDN,
+    );
+    assert.deepEqual(targets?.neonEndpoints, [BARE_SAFE_ID]);
+  });
+
+  it("treats a full-width production homoglyph as production in both modes", () => {
+    assert.notEqual(FULLWIDTH_PROD_HOST, ASCII_PROD_HOST);
+    assert.equal(isProductionDatabaseHost(ASCII_PROD_URL), true);
+    assert.equal(
+      isProductionDatabaseHost(ASCII_PROD_URL, { requireProvenSafe: false }),
+      true,
+    );
+    assert.equal(isProductionDatabaseHost(FULLWIDTH_PROD_URL), true);
+    assert.equal(
+      isProductionDatabaseHost(FULLWIDTH_PROD_URL, { requireProvenSafe: false }),
+      true,
+    );
+    assert.match(
+      validateNonProductionDatabaseIsolation(FULLWIDTH_PROD_URL, {
+        vercelEnv: "preview",
+      }) ?? "",
+      /Production Neon host/,
+    );
+  });
+
+  it("still allows documented neon.tech nonprod FQDNs, loopback, and IDNA nonprod", () => {
+    assert.equal(isProductionDatabaseHost(LOCAL), false);
+    assert.equal(isProductionDatabaseHost(LOOPBACK), false);
+    assert.equal(isProductionDatabaseHost(NONPROD), false);
+    assert.equal(isProductionDatabaseHost(FULLWIDTH_NONPROD_URL), false);
+    assert.equal(
+      isProductionDatabaseHost(FULLWIDTH_NONPROD_URL, {
+        requireProvenSafe: false,
+      }),
+      false,
+    );
+  });
+});

@@ -133,6 +133,23 @@ test("isProtectedDatabaseUrl matches config markers", () => {
   assert.equal(isProtectedDatabaseUrl(nonprod), false);
 });
 
+test("isProtectedDatabaseUrl still leaves documented nonprod and loopback unprotected (#1483)", () => {
+  assert.equal(
+    isProtectedDatabaseUrl(
+      "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/db",
+    ),
+    false,
+  );
+  assert.equal(
+    isProtectedDatabaseUrl("postgresql://u:p@localhost:5432/conference_os"),
+    false,
+  );
+  assert.equal(
+    isProtectedDatabaseUrl("postgresql://u:p@127.0.0.1:5432/conference_os"),
+    false,
+  );
+});
+
 test("extractDatabaseHostname follows driver host= precedence (#1470)", () => {
   const bypass =
     "postgresql://u:p@safe.example/db?host=ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech";
