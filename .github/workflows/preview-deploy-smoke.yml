@@ -446,3 +446,29 @@ jobs:
             -f context="preview-smoke" \
             -f description="$description" \
             -f target_url="$TARGET_URL" >/dev/null
+
+      - name: Publish deployed-SHA cancelled status
+        # Best-effort only: cancelled() steps get a limited grace window
+        # and can themselves be killed. This closes the common case (this
+        # run owns a pending it must clear) and does not claim to close
+        # every case. If a successor later publishes a real verdict, that
+        # status supersedes this error; that ordering is fine. State is
+        # `error` meaning "no verdict established", not a smoke-test
+        # result. Must not stamp success or failure: that would re-create
+        # the #1468 false FAIL. Placement is after Playwright so the step
+        # is still reached when cancel-in-progress kills the job mid-run;
+        # a step placed just after pending is skipped while the job is
+        # healthy and never revisited.
+        if: ${{ cancelled() && steps.pending.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEPLOYED_SHA: ${{ steps.source.outputs.deployed_sha }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GH_REPO/statuses/$DEPLOYED_SHA" \
+            -f state="error" \
+            -f context="preview-smoke" \
+            -f description="cancelled before a verdict was established (superseded or interrupted run)" \
+            -f target_url="$TARGET_URL" >/dev/null

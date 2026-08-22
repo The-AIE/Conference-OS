@@ -95,7 +95,7 @@ test('preview smoke binds a named status to the deployed SHA', async () => {
   const workflow = await readFile(WORKFLOW, 'utf8');
   assert.match(workflow, /^\s*statuses: write$/m);
   assert.match(workflow, /statuses\/\$DEPLOYED_SHA/);
-  assert.equal((workflow.match(/context="preview-smoke"/g) ?? []).length, 2);
+  assert.equal((workflow.match(/context="preview-smoke"/g) ?? []).length, 3);
   assert.match(workflow, /Publish deployed-SHA pending status/);
   assert.match(workflow, /Publish deployed-SHA final status/);
 });
@@ -482,10 +482,12 @@ test('preview-smoke comment lines contain the cancel-in-progress and run_id trad
 });
 
 test('preview-smoke publish step uses !cancelled() so an already-cancelled job skips the step', async () => {
-  // Proves only that the step condition includes !cancelled() and
-  // excludes always(). A job already cancelled when the condition is
-  // evaluated skips the step. This does not eliminate the race where
-  // cancellation arrives after the POST has begun.
+  // #1468 regression guard, not a #1495 detector: this passes on
+  // unfixed YAML. It proves only that the final-status step still
+  // uses !cancelled() and excludes always(). A job already cancelled
+  // when the condition is evaluated skips the step. This does not
+  // eliminate the race where cancellation arrives after the POST has
+  // begun.
   const workflow = await loadPreviewSmokeWorkflow();
   const publish = workflow.jobs['preview-smoke'].steps.find(
     (step) => step.name === 'Publish deployed-SHA final status',
@@ -493,6 +495,49 @@ test('preview-smoke publish step uses !cancelled() so an already-cancelled job s
   assert.ok(publish, 'missing Publish deployed-SHA final status step');
   assert.match(String(publish.if ?? ''), /!cancelled\(\)/);
   assert.doesNotMatch(String(publish.if ?? ''), /\balways\(\)/);
+});
+
+test('preview-smoke cancelled-status step terminalizes pending without a smoke verdict', async () => {
+  const workflow = await loadPreviewSmokeWorkflow();
+  const steps = workflow.jobs['preview-smoke'].steps;
+  const cancelled = steps.find(
+    (step) => step.name === 'Publish deployed-SHA cancelled status',
+  );
+  const playwrightIndex = steps.findIndex(
+    (step) => step.name === 'Preview-deploy Playwright smoke',
+  );
+  const cancelledIndex = steps.findIndex(
+    (step) => step.name === 'Publish deployed-SHA cancelled status',
+  );
+
+  assert.ok(cancelled, 'missing Publish deployed-SHA cancelled status step');
+  assert.equal(
+    String(cancelled.if ?? ''),
+    "${{ cancelled() && steps.pending.outcome == 'success' }}",
+  );
+  assert.match(String(cancelled.if ?? ''), /\bcancelled\(\)/);
+  assert.doesNotMatch(String(cancelled.if ?? ''), /!cancelled\(\)/);
+  assert.match(
+    String(cancelled.if ?? ''),
+    /steps\.pending\.outcome == 'success'/,
+  );
+  assert.match(String(cancelled.run ?? ''), /-f state="error"/);
+  assert.match(String(cancelled.run ?? ''), /-f context="preview-smoke"/);
+
+  const descriptionArg = String(cancelled.run ?? '').match(
+    /-f description=("[^"]*"|'[^']*'|[^\s\\]+)/,
+  );
+  assert.ok(descriptionArg, 'missing -f description= argument');
+  assert.doesNotMatch(descriptionArg[1], /fail|failed/i);
+
+  assert.ok(
+    playwrightIndex >= 0,
+    'missing Preview-deploy Playwright smoke step',
+  );
+  assert.ok(
+    cancelledIndex > playwrightIndex,
+    'cancelled-status step must be after Playwright so it is reached under cancellation',
+  );
 });
 
 test('preview-smoke concurrency group strings compose the intended grouping', () => {
