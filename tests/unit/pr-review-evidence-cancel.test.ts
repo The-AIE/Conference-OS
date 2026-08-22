@@ -11,6 +11,14 @@ import {
   githubIfRuns,
   publishedCommitState,
 } from "../../scripts/github-if-runs.mjs";
+import {
+  DIFFERENTLY_NAMED_COPY_FIXTURE,
+  GITHUB_IF_RUNS_EVASION_FIXTURES,
+  GITHUB_IF_RUNS_POSITIVE_FIXTURES,
+  formatGithubIfRunsViolations,
+  inspectSharedGithubIfRunsUsage,
+  legacyRegexWouldReject,
+} from "../../scripts/github-if-runs-source-check.mjs";
 
 type WorkflowStep = {
   name?: string;
@@ -195,12 +203,59 @@ describe("pr-review-evidence status publish (#1458)", () => {
       ["scripts/pr-review-workflows.test.mjs", nodeSuite],
       ["tests/unit/pr-review-evidence-cancel.test.ts", vitestSuite],
     ] as const) {
-      expect(source).not.toMatch(/(?:^|\n)(?:export\s+)?function githubIfRuns\s*\(/);
-      expect(source).not.toMatch(/(?:^|\n)(?:const|let|var)\s+githubIfRuns\s*=/);
-      expect(source).not.toMatch(/(?:^|\n)function evalBooleanExpr\s*\(/);
-      expect(source, `${label} must import the shared module`).toMatch(
-        /from ["'][^"']*github-if-runs\.mjs["']/,
-      );
+      const result = inspectSharedGithubIfRunsUsage(source, label);
+      expect(
+        result.ok,
+        `${label} must import and use shared githubIfRuns without a local copy\n${formatGithubIfRunsViolations(result)}`,
+      ).toBe(true);
     }
   });
+
+  for (const fixture of GITHUB_IF_RUNS_POSITIVE_FIXTURES) {
+    it(`AST check accepts ${fixture.id}`, () => {
+      const result = inspectSharedGithubIfRunsUsage(fixture.source, fixture.path);
+      expect(result.ok, formatGithubIfRunsViolations(result)).toBe(true);
+    });
+  }
+
+  it(`AST check does not claim ${DIFFERENTLY_NAMED_COPY_FIXTURE.id}`, () => {
+    const result = inspectSharedGithubIfRunsUsage(
+      DIFFERENTLY_NAMED_COPY_FIXTURE.source,
+      DIFFERENTLY_NAMED_COPY_FIXTURE.path,
+    );
+    expect(
+      result.ok,
+      "a rewritten helper under a different identifier is outside the claimed guarantee\n" +
+        formatGithubIfRunsViolations(result),
+    ).toBe(true);
+  });
+
+  for (const fixture of GITHUB_IF_RUNS_EVASION_FIXTURES) {
+    it(`AST check rejects ${fixture.id}`, () => {
+      const full = inspectSharedGithubIfRunsUsage(fixture.source, fixture.path);
+      expect(
+        full.ok,
+        `${fixture.id} must be rejected\n${formatGithubIfRunsViolations(full)}`,
+      ).toBe(false);
+      expect(
+        full.violations.some((violation) => violation.kind === fixture.branch),
+        `${fixture.id} expected kind ${fixture.branch}, got:\n${formatGithubIfRunsViolations(full)}`,
+      ).toBe(true);
+
+      const ablated = inspectSharedGithubIfRunsUsage(fixture.source, fixture.path, {
+        [fixture.branch]: false,
+      });
+      expect(
+        ablated.ok,
+        `${fixture.id} must pass when ${fixture.branch} is disabled\n${formatGithubIfRunsViolations(ablated)}`,
+      ).toBe(true);
+
+      if (fixture.legacyMisses) {
+        expect(
+          legacyRegexWouldReject(fixture.source),
+          `${fixture.id} must be a form the legacy regex misses`,
+        ).toBe(false);
+      }
+    });
+  }
 });
