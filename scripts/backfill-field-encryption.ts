@@ -52,13 +52,12 @@ import {
   SecretsEncryptionError,
 } from '../src/lib/field-encryption';
 import {
-  DEFAULT_PROTECTED_DATABASE_HOSTS,
-  matchesProtectedDatabaseHost,
-} from '../src/lib/protected-database-hosts';
+  isProductionDatabaseHost,
+  PRODUCTION_DATABASE_HOST_MARKER,
+} from './database-env-guard.mjs';
 
 /** Production Neon endpoint hostname fragment (same as seed / slack backfill). */
-export const PRODUCTION_HOST_MARKER: string =
-  DEFAULT_PROTECTED_DATABASE_HOSTS[0];
+export const PRODUCTION_HOST_MARKER: string = PRODUCTION_DATABASE_HOST_MARKER;
 
 export const DEFAULT_BATCH_SIZE = 50;
 
@@ -187,14 +186,7 @@ export function isForbiddenProductionHost(
   databaseUrl: string | undefined,
   force: string | undefined
 ): boolean {
-  if (!databaseUrl) return false;
-  let host = '';
-  try {
-    host = new URL(databaseUrl).hostname;
-  } catch {
-    return false;
-  }
-  return matchesProtectedDatabaseHost(host) && force !== '1';
+  return isProductionDatabaseHost(databaseUrl) && force !== '1';
 }
 
 export function assertNotProductionDatabase(

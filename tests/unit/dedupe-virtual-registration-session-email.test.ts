@@ -54,10 +54,45 @@ describe("isForbiddenProductionHost", () => {
   it("allows non-prod hosts", () => {
     expect(
       isForbiddenProductionHost(
-        "postgresql://u:p@ep-other-branch.us-east-2.aws.neon.tech/neondb",
+        "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/neondb",
         undefined,
       ),
     ).toBe(false);
+  });
+
+  it("refuses demo production without DEDUP_FORCE (#1481)", () => {
+    expect(
+      isForbiddenProductionHost(
+        "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db",
+        undefined,
+      ),
+    ).toBe(true);
+    expect(
+      isForbiddenProductionHost(
+        "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db",
+        "1",
+      ),
+    ).toBe(false);
+  });
+
+  it("refuses the ?host= production redirect without DEDUP_FORCE (#1481)", () => {
+    expect(
+      isForbiddenProductionHost(
+        "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech",
+        undefined,
+      ),
+    ).toBe(true);
+    expect(
+      isForbiddenProductionHost(
+        "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech",
+        "1",
+      ),
+    ).toBe(false);
+  });
+
+  it("refuses present-but-unparseable DATABASE_URL without DEDUP_FORCE (#1481)", () => {
+    expect(isForbiddenProductionHost("not-a-url", undefined)).toBe(true);
+    expect(isForbiddenProductionHost(undefined, undefined)).toBe(false);
   });
 });
 
