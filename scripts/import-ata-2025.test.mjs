@@ -7,10 +7,23 @@
 /**
  * Unit tests for scripts/ata-2025-mapping.mjs — the pure helpers behind
  * import-ata-2025.mjs. No DB. Run: node --test scripts/import-ata-2025.test.mjs
+ *
+ * The #1475 guard-contract cases pin the provenance-guard CONTRACT (the
+ * helpers refuse invented identity strings and accept every real archive
+ * identity value). They do not import the importer (it constructs Prisma
+ * and calls main() at module load). Call-site coupling lives in
+ * tests/unit/seed-fixture-guards.test.ts.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  assertRealArchiveCompanyAllowed,
+  assertRealArchiveTextAllowed,
+} from './lib/seed-fixture-guards.mjs';
 import {
   parseWpDay,
   to24Hour,
@@ -143,4 +156,78 @@ test('tierMeta orders every known tier and rejects unknowns', () => {
   assert.equal(tierMeta('Gold').logoSize, 'medium');
   assert.equal(tierMeta('Community Partner').logoSize, 'small');
   assert.throws(() => tierMeta('Diamond'));
+});
+
+// #1475 — these pin the guard CONTRACT, not the importer call sites.
+const ARCHIVE_2025 = 'prisma/seed-data/ata-2025-import.json';
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const text2025 = (value) =>
+  assertRealArchiveTextAllowed(value, { sourcePath: ARCHIVE_2025 });
+const company2025 = (value) =>
+  assertRealArchiveCompanyAllowed(value, { sourcePath: ARCHIVE_2025 });
+
+test('#1475 guard contract: fabricated speaker name is refused', () => {
+  assert.throws(() => text2025('Invented Person'), /does not occur/);
+});
+
+test('#1475 guard contract: fabricated session title is refused', () => {
+  assert.throws(() => text2025('Invented Talk Title'), /does not occur/);
+});
+
+test('#1475 guard contract: fabricated speakerTitle is refused', () => {
+  assert.throws(() => text2025('Chief Fabrication Officer'), /does not occur/);
+});
+
+test('#1475 guard contract: fabricated sponsor companyName is refused', () => {
+  assert.throws(() => company2025('Invented Sponsor LLC'), /does not occur/);
+});
+
+test('#1475 guard contract: null/absent/whitespace-only identity fields return null', () => {
+  assert.equal(text2025(null), null);
+  assert.equal(text2025(undefined), null);
+  assert.equal(text2025(''), null);
+  assert.equal(text2025('   '), null);
+  assert.equal(company2025(null), null);
+  assert.equal(company2025(undefined), null);
+  assert.equal(company2025(''), null);
+  assert.equal(company2025('   '), null);
+});
+
+test('#1475 exhaustive walk: every real 2025 identity value is accepted (default path)', () => {
+  // Walking a JSON file's strings against itself is tautological for
+  // provenance; this proves the default path does not break. Nested
+  // session.speakers are walked; sponsor keys are sponsors2025/sponsors2026.
+  const source = JSON.parse(
+    fs.readFileSync(path.join(ROOT, ARCHIVE_2025), 'utf8')
+  );
+  const titles = source.sessions.map((s) => s.title);
+  const speakerRows = source.sessions.flatMap((s) => s.speakers ?? []);
+  const names = speakerRows.map((sp) => sp.name);
+  const speakerTitles = speakerRows.map((sp) => sp.title || null);
+  const primaryNames = source.sessions.map((s) => s.speakers[0]?.name || null);
+  const primaryTitles = source.sessions.map(
+    (s) => s.speakers[0]?.title || null
+  );
+  const emptySpeakerSessions = source.sessions.filter(
+    (s) => (s.speakers ?? []).length === 0
+  ).length;
+  const sponsors2025 = source.sponsors2025.map((sp) => sp.name);
+  const sponsors2026 = source.sponsors2026.map((sp) => sp.name);
+
+  assert.equal(titles.length, 64);
+  assert.equal(names.length, 52);
+  assert.equal(speakerTitles.length, 52);
+  assert.equal(primaryNames.length, 64);
+  assert.equal(primaryTitles.length, 64);
+  assert.equal(emptySpeakerSessions, 20);
+  assert.equal(sponsors2025.length, 34);
+  assert.equal(sponsors2026.length, 60);
+
+  for (const title of titles) assert.equal(text2025(title), title);
+  for (const name of names) assert.equal(text2025(name), name);
+  for (const title of speakerTitles) assert.equal(text2025(title), title);
+  for (const name of primaryNames) assert.equal(text2025(name), name);
+  for (const title of primaryTitles) assert.equal(text2025(title), title);
+  for (const name of sponsors2025) assert.equal(company2025(name), name);
+  for (const name of sponsors2026) assert.equal(company2025(name), name);
 });

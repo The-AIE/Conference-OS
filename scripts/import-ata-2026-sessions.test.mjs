@@ -10,11 +10,19 @@
  *
  *   node --test scripts/import-ata-2026-sessions.test.mjs
  *
- * Deliberately uses node:test / node:assert only — no Prisma, no
- * database, no filesystem — so this proves the mapping logic in
- * isolation from the import side-effects.
+ * Mapping cases use node:test / node:assert only — no Prisma, no
+ * database — so they prove the mapping logic in isolation from the
+ * import side-effects. The #1475 guard-contract cases below pin the
+ * provenance-guard CONTRACT (the helpers refuse invented identity
+ * strings and accept every real archive identity value). They do not
+ * import the importer (it constructs Prisma and calls main() at
+ * module load). Call-site coupling lives in
+ * tests/unit/seed-fixture-guards.test.ts.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -24,6 +32,10 @@ import {
   normalizeTrack,
   parseSessionTime,
 } from './ata-2026-mapping.mjs';
+import { assertRealArchiveTextAllowed } from './lib/seed-fixture-guards.mjs';
+
+const ARCHIVE_2026 = 'prisma/seed-data/sessions-2026.json';
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('mapDayToEventDate anchors monday/tuesday to the real event dates', () => {
   assert.equal(mapDayToEventDate('monday'), '2026-03-23');
@@ -121,4 +133,50 @@ test('parseSessionTime rejects malformed time tokens and empty strings', () => {
   assert.throws(() => parseSessionTime('monday', ''), /Empty time string/);
   assert.throws(() => parseSessionTime('monday', '25:00 PM'), /Bad time token/);
   assert.throws(() => parseSessionTime('monday', 'noon'), /Bad time token/);
+});
+
+// #1475 — these pin the guard CONTRACT, not the importer call sites.
+const text2026 = (value) =>
+  assertRealArchiveTextAllowed(value, { sourcePath: ARCHIVE_2026 });
+
+test('#1475 guard contract: fabricated speaker name is refused', () => {
+  assert.throws(() => text2026('Invented Person'), /does not occur/);
+});
+
+test('#1475 guard contract: fabricated session title is refused', () => {
+  assert.throws(() => text2026('Invented Talk Title'), /does not occur/);
+});
+
+test('#1475 guard contract: fabricated speakerTitle is refused', () => {
+  assert.throws(() => text2026('Chief Fabrication Officer'), /does not occur/);
+});
+
+test('#1475 guard contract: null/absent/whitespace-only identity fields return null', () => {
+  assert.equal(text2026(null), null);
+  assert.equal(text2026(undefined), null);
+  assert.equal(text2026(''), null);
+  assert.equal(text2026('   '), null);
+});
+
+test('#1475 exhaustive walk: every real 2026 identity value is accepted (default path)', () => {
+  // Walking a JSON file's strings against itself is tautological for
+  // provenance; this proves the default path does not break.
+  const sessions = JSON.parse(
+    fs.readFileSync(path.join(ROOT, ARCHIVE_2026), 'utf8')
+  );
+  const titles = sessions.map((s) => s.title);
+  const speakerRows = sessions.flatMap((s) => s.speakers ?? []);
+  const names = speakerRows.map((sp) => sp.name);
+  const speakerTitles = speakerRows.map((sp) => sp.title ?? null);
+  const primaryTitles = sessions.map((s) => s.speakers?.[0]?.title ?? null);
+
+  assert.equal(titles.length, 64);
+  assert.equal(names.length, 70);
+  assert.equal(speakerTitles.length, 70);
+  assert.equal(primaryTitles.length, 64);
+
+  for (const title of titles) assert.equal(text2026(title), title);
+  for (const name of names) assert.equal(text2026(name), name);
+  for (const title of speakerTitles) assert.equal(text2026(title), title);
+  for (const title of primaryTitles) assert.equal(text2026(title), title);
 });

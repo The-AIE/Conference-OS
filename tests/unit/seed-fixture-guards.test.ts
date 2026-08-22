@@ -1389,6 +1389,114 @@ describe("seed/import write paths are dominated by the guard (#1425)", () => {
   });
 });
 
+describe("ATA live-source identity fields are provenance-dominated (#1475)", () => {
+  // Coupled to importer SOURCE TEXT, not the guard library. Deleting a
+  // wrapper from the importer makes these red; calling the guard from a
+  // rebuilt desired shape in a test would not.
+
+  it("2026 per-speaker name is assigned from assertRealArchiveTextAllowed before createMany (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    expect(src).not.toContain("assertSeedSpeakerCompanyAllowed");
+    expect(src).not.toContain("assertSeedSpeakerRecordsAllowed");
+    const nameAssertAt = src.indexOf("name: assertRealArchiveTextAllowed(");
+    const createManyAt = src.indexOf("sessionSpeaker.createMany");
+    expect(nameAssertAt).toBeGreaterThan(-1);
+    expect(createManyAt).toBeGreaterThan(-1);
+    expect(nameAssertAt).toBeLessThan(createManyAt);
+  });
+
+  it("2026 session title, speakerTitle, and per-speaker title are provenance-dominated before createMany (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    const createManyAt = src.indexOf("sessionSpeaker.createMany");
+    expect(createManyAt).toBeGreaterThan(-1);
+
+    const sessionTitleAt = src.indexOf(
+      "title: assertRealArchiveTextAllowed(sx.title"
+    );
+    expect(sessionTitleAt).toBeGreaterThan(-1);
+    expect(sessionTitleAt).toBeLessThan(createManyAt);
+
+    const speakerTitleAt = src.indexOf(
+      "speakerTitle: assertRealArchiveTextAllowed("
+    );
+    expect(speakerTitleAt).toBeGreaterThan(-1);
+    expect(speakerTitleAt).toBeLessThan(createManyAt);
+
+    const speakerRowTitleAt = src.indexOf(
+      "title: assertRealArchiveTextAllowed(sp.title"
+    );
+    expect(speakerRowTitleAt).toBeGreaterThan(-1);
+    expect(speakerRowTitleAt).toBeLessThan(createManyAt);
+  });
+
+  it("2026 speakerName join is built from guarded per-speaker names, never passed to a guard (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    expect(src).toContain(
+      "guardedSpeakers.map((sp) => sp.name).join(' & ')"
+    );
+    expect(src).not.toContain(
+      "speakers.map((sp) => sp.name).join(' & ')"
+    );
+    expect(src).not.toContain(
+      "assertRealArchiveTextAllowed(speakerNameJoined"
+    );
+    expect(src).toContain("speakerName: speakerNameJoined");
+  });
+
+  it("2025 desired title/speakerName/speakerTitle are provenance-dominated before session.update (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const updateAt = src.indexOf("prisma.session.update");
+    expect(updateAt).toBeGreaterThan(-1);
+
+    const titleAt = src.indexOf("title: assertRealArchiveTextAllowed(s.title");
+    expect(titleAt).toBeGreaterThan(-1);
+    expect(titleAt).toBeLessThan(updateAt);
+
+    const speakerNameAt = src.indexOf(
+      "speakerName: assertRealArchiveTextAllowed(primary?.name"
+    );
+    expect(speakerNameAt).toBeGreaterThan(-1);
+    expect(speakerNameAt).toBeLessThan(updateAt);
+
+    const speakerTitleAt = src.indexOf(
+      "speakerTitle: assertRealArchiveTextAllowed(primary?.title"
+    );
+    expect(speakerTitleAt).toBeGreaterThan(-1);
+    expect(speakerTitleAt).toBeLessThan(updateAt);
+
+    // Primary-only speakerName — a join would change published identity
+    // on the five multi-speaker 2025 sessions.
+    expect(src).not.toContain("speakerNameJoined");
+  });
+
+  it("2025 per-speaker name and title are provenance-dominated before createMany (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const createManyAt = src.indexOf("sessionSpeaker.createMany");
+    expect(createManyAt).toBeGreaterThan(-1);
+
+    const nameAt = src.indexOf("name: assertRealArchiveTextAllowed(sp.name");
+    expect(nameAt).toBeGreaterThan(-1);
+    expect(nameAt).toBeLessThan(createManyAt);
+
+    const titleAt = src.indexOf("title: assertRealArchiveTextAllowed(sp.title");
+    expect(titleAt).toBeGreaterThan(-1);
+    expect(titleAt).toBeLessThan(createManyAt);
+  });
+
+  it("2025 sponsor companyName is provenance-asserted before findFirst (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const sponsorAssertAt = src.indexOf(
+      "const companyName = assertRealArchiveCompanyAllowed("
+    );
+    const findFirstAt = src.indexOf("prisma.sponsor.findFirst");
+    expect(sponsorAssertAt).toBeGreaterThan(-1);
+    expect(findFirstAt).toBeGreaterThan(-1);
+    expect(sponsorAssertAt).toBeLessThan(findFirstAt);
+    expect(src).toContain("where: { companyName }");
+    expect(src).not.toContain("where: { companyName: sp.name }");
+  });
+});
+
 describe("real-content source files are revalidated on every lookup (#1469)", () => {
   const listedRel = "prisma/seed-data/speakers-2026.json";
   const options = { sourcePath: listedRel, label: "cache revalidation" };
