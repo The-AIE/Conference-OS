@@ -12,6 +12,15 @@
  * helper verify the key's composition and (via YAML assertions) the
  * workflow's structure. They do not exercise GitHub Actions' actual
  * cancellation behaviour.
+ *
+ * The last-fallback `run_id` on both interpolations is intentional:
+ * when sha or both environment discriminators are missing, the run
+ * is isolated instead of sharing `preview-smoke-<sha>-` with every
+ * project. That disables supersession for those payloads (different
+ * run ids → different groups), which avoids unsafe cross-project
+ * cancellation. The cost is concurrent duplicate smokes and a
+ * possible final-status ordering race on the shared commit status.
+ * Do not "fix" that by dropping the run_id fallback.
  */
 
 /**
@@ -68,9 +77,9 @@ export function previewSmokeConcurrencyGroup(event) {
 /**
  * Job-scope concurrency is acquired only when the job runs. The
  * preview-smoke `if` requires `deployment_status.state == success`, so
- * pending / in_progress / failure / error events skip the job and do
- * not enter the group even when they would compute the same group
- * string.
+ * pending / in_progress / queued / failure / error events skip the job
+ * and do not enter the group even when they would compute the same
+ * group string.
  *
  * @param {PreviewSmokeConcurrencyEvent} event
  * @returns {boolean}
@@ -83,6 +92,10 @@ export function previewSmokeJobRuns(event) {
  * Two events contend (same cancel-in-progress group) only when both
  * would run the job and they evaluate to the same group string.
  *
+ * GitHub compares concurrency group names case-insensitively, so this
+ * helper case-folds before comparing. Composed group strings keep
+ * their original case; only contention is folded.
+ *
  * @param {PreviewSmokeConcurrencyEvent} a
  * @param {PreviewSmokeConcurrencyEvent} b
  * @returns {boolean}
@@ -91,6 +104,7 @@ export function previewSmokeJobsContend(a, b) {
   return (
     previewSmokeJobRuns(a) &&
     previewSmokeJobRuns(b) &&
-    previewSmokeConcurrencyGroup(a) === previewSmokeConcurrencyGroup(b)
+    previewSmokeConcurrencyGroup(a).toLowerCase() ===
+      previewSmokeConcurrencyGroup(b).toLowerCase()
   );
 }

@@ -90,17 +90,32 @@ jobs:
     # "Preview – conference-os-vercel" (spaces + EN DASH U+2013).
     # Keying on that field keeps a sibling project
     # (conference-os-demo, clerk-authz-ci) from cancelling the
-    # canonical project's in-flight smoke. cancel-in-progress stays:
-    # a re-deploy of the same SHA on the same project is a genuine
-    # supersession, and that successor is itself a success-eligible
-    # smoke that publishes.
+    # canonical project's in-flight smoke. GitHub compares
+    # concurrency group names case-insensitively.
+    #
+    # cancel-in-progress stays: a same-project, same-SHA re-deploy
+    # supersedes the running smoke. That is the accepted trade of
+    # cancel-in-progress: true — the superseded deployment instance's
+    # result is discarded in favour of the newer instance. The
+    # cancelled run does not publish. The cancelled run's
+    # already-observed Playwright failure is not published; it is
+    # lost. The successor publishes its own deployment instance's
+    # result (a different deployment of the same commit), not the
+    # cancelled one's. GitHub does not guarantee scheduling order,
+    # so which same-group run survives is not guaranteed to be the
+    # later-scheduled one.
     #
     # Fallback chain: the trigger guarantees the status OBJECT, not
     # every property. A missing environment evaluates to '' and would
     # collapse the key to `preview-smoke-<sha>-` (shared by every
     # project). Prefer status.environment, then deployment.environment,
     # then run_id so a missing discriminator isolates the run instead
-    # of colliding.
+    # of colliding. Isolating on run_id intentionally disables
+    # supersession when both environment discriminators are missing:
+    # two such runs get different groups and cannot cancel each
+    # other, which avoids unsafe cross-project cancellation. The
+    # cost is concurrent duplicate smokes and a possible final-status
+    # ordering race on the shared commit status.
     concurrency:
       group: preview-smoke-${{ github.event.deployment.sha || github.run_id }}-${{ github.event.deployment_status.environment || github.event.deployment.environment || github.run_id }}
       cancel-in-progress: true
@@ -375,18 +390,26 @@ jobs:
       - name: Publish deployed-SHA final status
         # `!cancelled()`, not `always()`: a cancelled job must not stamp
         # FAIL (JOB_STATUS=cancelled used to fall into the `*` case —
-        # same defect class as #1458). A genuine Playwright failure
-        # still stamps FAIL (job.status=failure).
+        # same defect class as #1458). If this job is not cancelled and
+        # job.status=failure, this step stamps FAIL. When a
+        # same-project, same-SHA success supersedes a running smoke,
+        # the cancelled run's already-observed Playwright failure is
+        # not published. It is lost. That is the accepted trade of
+        # cancel-in-progress: true — a superseded deployment
+        # instance's result is discarded in favour of the newer
+        # instance.
         #
         # After job-scope concurrency (this job only), a cancel happens
         # only when another success-eligible preview-smoke for the same
         # SHA and Vercel environment starts — a same-project re-deploy.
         # Non-success statuses skip this job and never join the group,
-        # so they cannot cancel a failing smoke and leave pending
-        # parked. The cancelling successor is itself a smoke: it posts
-        # pending, runs Playwright, and publishes. A still-later
-        # same-group success can cancel that successor in turn; the
-        # latest run publishes.
+        # so they cannot cancel an in-flight smoke and leave pending
+        # parked. The successor publishes its own deployment instance's
+        # result (a different deployment of the same commit), not the
+        # cancelled one's. A still-later same-group success can cancel
+        # that successor in turn. GitHub does not guarantee scheduling
+        # order, so which same-group run survives is not guaranteed
+        # to be the later-scheduled one.
         #
         # Residual: `!cancelled()` is evaluated when this step starts.
         # Cancellation after the `gh api` POST is already in flight
