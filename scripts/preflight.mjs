@@ -59,7 +59,9 @@ allOk = run("Unit + spec tests (vitest run)", "npx", ["vitest", "run"]) && allOk
 
 // 5. Test-integrity sensor parity — the same disappeared-test scan CI runs.
 //    A rename/removal needs "- Test-integrity: intentional #<issue>" in the
-//    PR body; find out HERE, not from a red check.
+//    PR body; find out HERE, not from a red check. A guard/sensor change
+//    needs "- Mutation-proof: ..." — a stated, reviewable claim that a
+//    mutation proof exists, not a mutation proof (#1487).
 const base = baseSha();
 if (base) {
   allOk =
@@ -70,8 +72,17 @@ if (base) {
       "--head",
       "HEAD",
     ]) && allOk;
+  allOk =
+    run("Mutation-proof claim sensor (vs merge-base)", "node", [
+      "scripts/agent-mutation-proof.mjs",
+      "--base",
+      base,
+      "--head",
+      "HEAD",
+    ]) && allOk;
 } else {
   results.push({ name: "Test-integrity sensor", ok: true, skipped: true });
+  results.push({ name: "Mutation-proof claim sensor", ok: true, skipped: true });
   console.warn("! skipped test-integrity: no origin/main merge-base");
 }
 
@@ -89,7 +100,7 @@ for (const r of results) {
 }
 console.log(`
 Reminders CI will also enforce (not checkable here):
-- PR body gate fields, exact strings: Active-work claim / "Isolation: dedicated worktree" (or "isolated hosted checkout") / Test-integrity
+- PR body gate fields, exact strings: Active-work claim / "Isolation: dedicated worktree" (or "isolated hosted checkout") / Test-integrity / Mutation-proof
 - DCO: commit author email must match the Signed-off-by trailer (use git commit -s)
 - Changed runtime behavior? grep tests/e2e/ for assertions on the OLD behavior
 - Schema files are additive-only and never edit an already-applied migration
