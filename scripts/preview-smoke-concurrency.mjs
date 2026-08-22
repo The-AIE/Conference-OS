@@ -92,9 +92,14 @@ export function previewSmokeJobRuns(event) {
  * Two events contend (same cancel-in-progress group) only when both
  * would run the job and they evaluate to the same group string.
  *
- * GitHub compares concurrency group names case-insensitively, so this
- * helper case-folds before comparing. Composed group strings keep
- * their original case; only contention is folded.
+ * GitHub documents that concurrency groups are case-insensitive,
+ * with an ASCII example; it specifies neither Unicode folding,
+ * normalization, nor locale rules. This helper uses JavaScript
+ * `toLowerCase()` (locale-insensitive Unicode Default Case
+ * Conversion), which is not an exact model of GitHub's comparator.
+ * For this domain the cased characters are all ASCII and the EN
+ * DASH is uncased, so the comparison is sound here. Composed group
+ * strings keep their original case; only contention is folded.
  *
  * @param {PreviewSmokeConcurrencyEvent} a
  * @param {PreviewSmokeConcurrencyEvent} b

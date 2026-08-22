@@ -382,7 +382,7 @@ function previewSmokeGroupingFixtures() {
       contend: false,
     },
     {
-      name: 'groups differing only by case contend (GitHub is case-insensitive)',
+      name: 'ASCII-case variants contend (sound for this domain; not an exact GitHub model)',
       a: canonicalSuccess,
       b: caseFoldedCanonical,
       aKey: `preview-smoke-${sha}-${canonical}`,
@@ -463,20 +463,29 @@ test('preview-smoke helper computed groups match evaluating the YAML expression'
   }
 });
 
-test('preview-smoke comments state the cancel-in-progress and run_id trades', async () => {
-  const collapsed = (await readFile(WORKFLOW, 'utf8'))
-    .replace(/^[ \t]*#[ \t]?/gm, '')
+test('preview-smoke comment lines contain the cancel-in-progress and run_id trade phrases', async () => {
+  // Phrase presence in comments only — not a proof that the comments
+  // are correct, and not a search of executable YAML.
+  const collapsedComments = (await readFile(WORKFLOW, 'utf8'))
+    .split('\n')
+    .filter((line) => /^[ \t]*#/.test(line))
+    .map((line) => line.replace(/^[ \t]*#[ \t]?/, ''))
+    .join(' ')
     .replace(/\s+/g, ' ');
-  assert.doesNotMatch(collapsed, /A genuine Playwright failure still stamps FAIL/);
-  assert.doesNotMatch(collapsed, /The cancelling successor is itself a smoke/);
-  assert.doesNotMatch(collapsed, /the latest run publishes/);
-  assert.match(collapsed, /already-observed Playwright failure is not published/);
-  assert.match(collapsed, /does not guarantee scheduling order/);
-  assert.match(collapsed, /disables supersession/);
-  assert.match(collapsed, /concurrent duplicate smokes/);
+  assert.doesNotMatch(collapsedComments, /A genuine Playwright failure still stamps FAIL/);
+  assert.doesNotMatch(collapsedComments, /The cancelling successor is itself a smoke/);
+  assert.doesNotMatch(collapsedComments, /the latest run publishes/);
+  assert.match(collapsedComments, /already-observed Playwright failure is not published/);
+  assert.match(collapsedComments, /does not guarantee scheduling order/);
+  assert.match(collapsedComments, /disables supersession/);
+  assert.match(collapsedComments, /concurrent duplicate smokes/);
 });
 
-test('preview-smoke publish step uses !cancelled() so a supersession does not stamp FAIL', async () => {
+test('preview-smoke publish step uses !cancelled() so an already-cancelled job skips the step', async () => {
+  // Proves only that the step condition includes !cancelled() and
+  // excludes always(). A job already cancelled when the condition is
+  // evaluated skips the step. This does not eliminate the race where
+  // cancellation arrives after the POST has begun.
   const workflow = await loadPreviewSmokeWorkflow();
   const publish = workflow.jobs['preview-smoke'].steps.find(
     (step) => step.name === 'Publish deployed-SHA final status',
