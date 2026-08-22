@@ -444,6 +444,16 @@ function readSensorWorkflowYaml() {
   return readFileSync(SENSOR_WORKFLOW_PATH, "utf8");
 }
 
+function workflowSteps(workflowDoc) {
+  const steps = [];
+  for (const job of Object.values(workflowDoc?.jobs ?? {})) {
+    for (const step of job?.steps ?? []) {
+      steps.push(step);
+    }
+  }
+  return steps;
+}
+
 function findMutationProofWorkflowStep(workflowDoc) {
   const jobs = workflowDoc?.jobs ?? {};
   for (const job of Object.values(jobs)) {
@@ -457,6 +467,105 @@ function findMutationProofWorkflowStep(workflowDoc) {
     }
   }
   return null;
+}
+
+const ANALYZER_SCRIPTS = [
+  "agent-spec-todo-delta.mjs",
+  "agent-test-integrity.mjs",
+  "agent-mutation-proof.mjs",
+];
+const WORKFLOW_SOURCE_REF = "${{ github.sha }}";
+const PR_EVENT_BASE_SHA = "${{ github.event.pull_request.base.sha }}";
+const PR_EVENT_HEAD_SHA = "${{ github.event.pull_request.head.sha }}";
+const GITHUB_SHA_HEAD_ASSERTION =
+  'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"';
+
+function trustedBaseCheckoutSteps(workflowDoc) {
+  return workflowSteps(workflowDoc).filter(
+    (step) => step?.with?.path === "trusted-base"
+  );
+}
+
+function assertTrustedBaseCheckoutUsesWorkflowSourceCommit(workflowDoc) {
+  const steps = trustedBaseCheckoutSteps(workflowDoc);
+  assert.ok(
+    steps.length > 0,
+    "workflow must check out path: trusted-base"
+  );
+  for (const step of steps) {
+    const ref = step.with?.ref;
+    assert.equal(
+      ref,
+      WORKFLOW_SOURCE_REF,
+      `trusted-base checkout ref must be the workflow-source commit (github.sha); got ${JSON.stringify(ref)}`
+    );
+    const refText = String(ref ?? "");
+    assert.equal(
+      refText.includes("pull_request.base.sha") || refText.includes("base.ref"),
+      false,
+      `trusted-base checkout ref must not reference pull_request.base.sha or base.ref; got ${JSON.stringify(ref)}`
+    );
+  }
+}
+
+function analyzerWorkflowSteps(workflowDoc) {
+  return ANALYZER_SCRIPTS.map((script) => ({
+    script,
+    step: workflowSteps(workflowDoc).find(
+      (candidate) =>
+        typeof candidate?.run === "string" && candidate.run.includes(script)
+    ),
+  }));
+}
+
+function assertAnalyzersPassPrEventShas(workflowDoc) {
+  for (const { script, step } of analyzerWorkflowSteps(workflowDoc)) {
+    assert.ok(step, `workflow must contain a step that runs ${script}`);
+    assert.equal(
+      step.env?.BASE_SHA,
+      PR_EVENT_BASE_SHA,
+      `${script} env.BASE_SHA must be the PR event base sha; got ${JSON.stringify(step.env?.BASE_SHA)}`
+    );
+    assert.equal(
+      step.env?.HEAD_SHA,
+      PR_EVENT_HEAD_SHA,
+      `${script} env.HEAD_SHA must be the PR event head sha; got ${JSON.stringify(step.env?.HEAD_SHA)}`
+    );
+    assert.match(
+      step.run,
+      /--base "\$BASE_SHA" --head "\$HEAD_SHA"/,
+      `${script} must pass --base "$BASE_SHA" --head "$HEAD_SHA"`
+    );
+  }
+}
+
+function integrityWorkflowStep(workflowDoc) {
+  return (
+    workflowSteps(workflowDoc).find(
+      (step) =>
+        typeof step?.run === "string" &&
+        step.run.includes(GITHUB_SHA_HEAD_ASSERTION)
+    ) ?? null
+  );
+}
+
+function assertIntegrityStepKeepsWorkflowSourceCheckout(workflowDoc) {
+  const step = integrityWorkflowStep(workflowDoc);
+  assert.ok(step, "integrity step must assert HEAD equals GITHUB_SHA");
+  const run = step.run;
+  const index = run.indexOf(GITHUB_SHA_HEAD_ASSERTION);
+  assert.ok(index >= 0, "integrity step must assert HEAD equals GITHUB_SHA");
+  const after = run.slice(index + GITHUB_SHA_HEAD_ASSERTION.length);
+  assert.equal(
+    /(?:^|\n)\s*git\s+(checkout|switch|reset)\b/.test(after),
+    false,
+    "integrity step must not git checkout/switch/reset after the GITHUB_SHA assertion"
+  );
+  assert.match(
+    run,
+    /git cat-file -e "\$\{BASE_SHA\}\^\{commit\}"/,
+    "integrity step must verify BASE_SHA with git cat-file -e"
+  );
 }
 
 function continueOnErrorEnabled(value) {
@@ -497,13 +606,11 @@ function assertMutationProofStepDoesNotSetContinueOnError(workflowDoc) {
 
 test("sensor workflow executes trusted base code and treats the PR head as data", () => {
   const workflow = readSensorWorkflowYaml();
+  const workflowDoc = load(workflow);
 
   assert.match(workflow, /^\s{2}pull_request_target:\s*$/m);
   assert.doesNotMatch(workflow, /^\s{2}pull_request:\s*$/m);
-  assert.match(
-    workflow,
-    /ref: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\s*\n\s+path: trusted-base/
-  );
+  assertTrustedBaseCheckoutUsesWorkflowSourceCommit(workflowDoc);
   assert.match(workflow, /path: untrusted-head/);
   assert.match(workflow, /working-directory: trusted-base/g);
   assert.doesNotMatch(workflow, /working-directory: untrusted-head/);
@@ -511,7 +618,7 @@ test("sensor workflow executes trusted base code and treats the PR head as data"
   assert.doesNotMatch(workflow, /npm ci(?! --ignore-scripts)/);
   assert.match(
     workflow,
-    /test "\$\(git rev-parse HEAD\)" = "\$BASE_SHA"/
+    /test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/
   );
   assert.match(
     workflow,
@@ -530,7 +637,9 @@ test("sensor workflow executes trusted base code and treats the PR head as data"
     /node scripts\/agent-mutation-proof\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/
   );
   assert.doesNotMatch(workflow, /node\s+\.\.\/untrusted-head/);
-  assertMutationProofStepDoesNotSetContinueOnError(load(workflow));
+  assertAnalyzersPassPrEventShas(workflowDoc);
+  assertIntegrityStepKeepsWorkflowSourceCheckout(workflowDoc);
+  assertMutationProofStepDoesNotSetContinueOnError(workflowDoc);
 });
 
 test("mutation-proof workflow step that sets continue-on-error fails the continue-on-error assertion", () => {
@@ -543,6 +652,43 @@ test("mutation-proof workflow step that sets continue-on-error fails the continu
   assert.throws(
     () => assertMutationProofStepDoesNotSetContinueOnError(withContinueOnError),
     /does not set continue-on-error/
+  );
+});
+
+test("trusted-base checkout of the frozen PR base.sha fails the workflow-source assertion", () => {
+  const workflowDoc = load(readSensorWorkflowYaml());
+  assertTrustedBaseCheckoutUsesWorkflowSourceCommit(workflowDoc);
+
+  const reverted = structuredClone(workflowDoc);
+  const [trustedBase] = trustedBaseCheckoutSteps(reverted);
+  trustedBase.with.ref = PR_EVENT_BASE_SHA;
+  assert.throws(
+    () => assertTrustedBaseCheckoutUsesWorkflowSourceCommit(reverted),
+    /trusted-base checkout ref must be the workflow-source commit/
+  );
+});
+
+test("analyzer steps that drop PR event SHAs fail the comparison-data assertion", () => {
+  const workflowDoc = load(readSensorWorkflowYaml());
+  assertAnalyzersPassPrEventShas(workflowDoc);
+
+  const mutatedEnv = structuredClone(workflowDoc);
+  const [firstAnalyzer] = analyzerWorkflowSteps(mutatedEnv);
+  firstAnalyzer.step.env.BASE_SHA = WORKFLOW_SOURCE_REF;
+  assert.throws(
+    () => assertAnalyzersPassPrEventShas(mutatedEnv),
+    /env\.BASE_SHA must be the PR event base sha/
+  );
+
+  const mutatedRun = structuredClone(workflowDoc);
+  const [firstRun] = analyzerWorkflowSteps(mutatedRun);
+  firstRun.step.run = firstRun.step.run.replace(
+    '--base "$BASE_SHA" --head "$HEAD_SHA"',
+    '--base "$GITHUB_SHA" --head "$HEAD_SHA"'
+  );
+  assert.throws(
+    () => assertAnalyzersPassPrEventShas(mutatedRun),
+    /must pass --base "\$BASE_SHA" --head "\$HEAD_SHA"/
   );
 });
 
