@@ -33,7 +33,7 @@ export const GITHUB_IF_RUNS_SOURCE_CHECKS = [
  */
 export const GITHUB_IF_RUNS_SOURCE_CHECK_GUARANTEE = `\
 This check (single-file TypeScript AST; no type checker; no cross-file analysis) establishes:
-(1) a real named or namespace import of githubIfRuns from github-if-runs.mjs (an alias is allowed) whose local binding is referenced in value position — "referenced" is satisfied by \`void run\` or a bare \`run;\`; it establishes the binding is used, not that the helper is called;
+(1) a real named or namespace import of githubIfRuns from github-if-runs.mjs (an alias is allowed) together with a matching syntax-level identifier or property reference in value position — "referenced" is satisfied by \`void run\` or a bare \`run;\`; this is a syntax-level name match, not a resolved reference to the imported binding, and it does not establish that the helper is called;
 (2) no local declaration or binding of githubIfRuns or evalBooleanExpr in the enumerated forms: function / async function / named function-expression; const / let / var / export const / typed / arrow assignment; destructured bindings; parameters; class methods and properties; object-literal methods and properties, including string-named properties (intended conservatism: { "githubIfRuns": "documentation" } is a finding even with no implementation); obj.X = / exports.X = assignments; re-export shims of those helper names (export { githubIfRuns }, export { x as githubIfRuns }, export * from "./github-if-runs.mjs", export default githubIfRuns); a named import of either helper from a module other than github-if-runs.mjs; dynamic import()/require() that binds or property-accesses a helper in the enumerated shapes (including import("./x").then((m) => m.githubIfRuns)). A side-effect-only import of the shared module does not satisfy (1).
 It does not establish, and a pass is not proof against: cross-file copies; re-export chains (export * from "./third-party-copy.mjs", import { githubIfRuns as run } from "..."; export default run); dynamic-import destructuring that aliases away the helper name (import("./copy.mjs").then(({ githubIfRuns: run }) => run())); property-assignment forms other than plain = (Object.defineProperty(obj, "githubIfRuns", ...), obj.githubIfRuns ||= implementation); runtime code generation (eval / new Function / string- or JSON-built implementations); shadowed bindings that are then used (name match is not binding resolution); a rewritten helper under a different identifier; computed property names that are not static strings; .githubIfRuns after a dynamic-import namespace is copied through an intermediate binding.`;
 
@@ -52,9 +52,9 @@ function scriptKindForPath(path) {
 }
 
 /**
- * Parse with the same ScriptKind selection as the check. Used to assert
- * fixtures are legal modules (`parseDiagnostics` empty). createSourceFile
- * does not report semantic diagnostics, so this is syntax only.
+ * Parse with the same ScriptKind selection as the check. Syntax only —
+ * `parseDiagnostics` does not report duplicate bindings or unbound
+ * exports. Use `validateGithubIfRunsModule` for binder/semantic checks.
  */
 export function parseGithubIfRunsSource(source, filePath = "<fixture>.ts") {
   return ts.createSourceFile(
@@ -78,6 +78,239 @@ export function formatSyntacticDiagnostics(sourceFile) {
     })
     .join("\n");
 }
+
+const VIRTUAL_FIXTURE_ROOT = "/github-if-runs-fixtures";
+const SHARED_STUB_PATH = `${VIRTUAL_FIXTURE_ROOT}/github-if-runs.mjs`;
+const THIRD_PARTY_STUB_PATH = `${VIRTUAL_FIXTURE_ROOT}/third-party-copy.mjs`;
+
+const SHARED_STUB_SOURCE = `\
+export function githubIfRuns(expr, status, outputs) {
+  void expr;
+  void status;
+  void outputs;
+  return true;
+}
+export function evalBooleanExpr(expr) {
+  void expr;
+  return true;
+}
+export function publishedCommitState(script, outputs) {
+  void script;
+  void outputs;
+  return {};
+}
+`;
+
+const THIRD_PARTY_STUB_SOURCE = `\
+export function githubIfRuns(expr, status, outputs) {
+  void expr;
+  void status;
+  void outputs;
+  return true;
+}
+export function evalBooleanExpr(expr) {
+  void expr;
+  return true;
+}
+`;
+
+function normalizeVirtualPath(fileName) {
+  return fileName.replace(/\\/g, "/");
+}
+
+function virtualFixturePath(filePath) {
+  const base = normalizeVirtualPath(filePath).split("/").pop() || "fixture.ts";
+  return `${VIRTUAL_FIXTURE_ROOT}/cases/${base}`;
+}
+
+function resolveVirtualModule(specifier) {
+  if (isSharedGithubIfRunsModule(specifier) || specifier === "./github-if-runs.mjs") {
+    return SHARED_STUB_PATH;
+  }
+  if (/(^|\/)third-party-copy\.mjs$/.test(specifier) || specifier === "./third-party-copy.mjs") {
+    return THIRD_PARTY_STUB_PATH;
+  }
+  return null;
+}
+
+function missingSourceDiagnostic(fixturePath) {
+  return {
+    category: ts.DiagnosticCategory.Error,
+    code: 0,
+    file: undefined,
+    start: undefined,
+    length: undefined,
+    messageText: `validateGithubIfRunsModule: source file not in program: ${fixturePath}`,
+  };
+}
+
+function isRelevantModuleDiagnostic(diagnostic, fixturePath) {
+  if (!diagnostic.file) return true;
+  const name = normalizeVirtualPath(diagnostic.file.fileName);
+  return (
+    name === fixturePath ||
+    name === SHARED_STUB_PATH ||
+    name === THIRD_PARTY_STUB_PATH
+  );
+}
+
+/**
+ * Compile sources as modules against in-memory stubs of
+ * `./github-if-runs.mjs` (exports `githubIfRuns`, `evalBooleanExpr`,
+ * `publishedCommitState`) and `./third-party-copy.mjs`. Returns
+ * syntactic and semantic/binder errors per entry. This is what proves
+ * a fixture is a legal module — `parseDiagnostics` is not sufficient.
+ *
+ * @param {{ source: string, path?: string }[]} entries
+ */
+export function validateGithubIfRunsModules(entries) {
+  const virtualFiles = new Map([
+    [SHARED_STUB_PATH, SHARED_STUB_SOURCE],
+    [THIRD_PARTY_STUB_PATH, THIRD_PARTY_STUB_SOURCE],
+  ]);
+  const fixturePaths = entries.map((entry, index) => {
+    const fixturePath = virtualFixturePath(entry.path ?? `fixture-${index}.ts`);
+    if (virtualFiles.has(fixturePath)) {
+      throw new Error(`duplicate virtual fixture path: ${fixturePath}`);
+    }
+    virtualFiles.set(fixturePath, entry.source);
+    return fixturePath;
+  });
+
+  const compilerOptions = {
+    noEmit: true,
+    allowJs: true,
+    checkJs: false,
+    target: ts.ScriptTarget.ESNext,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    moduleDetection: ts.ModuleDetectionKind.Force,
+    skipLibCheck: true,
+    // TS 5.8+ otherwise tries to resolve `lib: "esnext"` as a path.
+    libReplacement: false,
+    types: [],
+    noUnusedLocals: false,
+    noUnusedParameters: false,
+    strict: false,
+  };
+
+  const host = ts.createCompilerHost(compilerOptions, true);
+  const originalGetSourceFile = host.getSourceFile.bind(host);
+  const originalFileExists = host.fileExists.bind(host);
+  const originalReadFile = host.readFile.bind(host);
+  const originalResolveModuleNameLiterals = host.resolveModuleNameLiterals?.bind(host);
+
+  host.fileExists = (fileName) =>
+    virtualFiles.has(normalizeVirtualPath(fileName)) || originalFileExists(fileName);
+  host.readFile = (fileName) => {
+    const normalized = normalizeVirtualPath(fileName);
+    if (virtualFiles.has(normalized)) return virtualFiles.get(normalized);
+    return originalReadFile(fileName);
+  };
+  host.getSourceFile = (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
+    const normalized = normalizeVirtualPath(fileName);
+    const contents = virtualFiles.get(normalized);
+    if (contents !== undefined) {
+      return ts.createSourceFile(
+        normalized,
+        contents,
+        languageVersionOrOptions,
+        true,
+        scriptKindForPath(normalized),
+      );
+    }
+    return originalGetSourceFile(
+      fileName,
+      languageVersionOrOptions,
+      onError,
+      shouldCreateNewSourceFile,
+    );
+  };
+  host.resolveModuleNameLiterals = (
+    moduleLiterals,
+    containingFile,
+    redirectedReference,
+    options,
+    containingSourceFile,
+    reusedNames,
+  ) =>
+    moduleLiterals.map((literal) => {
+      const resolvedFileName = resolveVirtualModule(literal.text);
+      if (resolvedFileName) {
+        return {
+          resolvedModule: {
+            resolvedFileName,
+            extension: ts.Extension.Mjs,
+            isExternalLibraryImport: false,
+          },
+        };
+      }
+      if (originalResolveModuleNameLiterals) {
+        return originalResolveModuleNameLiterals(
+          [literal],
+          containingFile,
+          redirectedReference,
+          options,
+          containingSourceFile,
+          reusedNames,
+        )[0];
+      }
+      return { resolvedModule: undefined };
+    });
+
+  const program = ts.createProgram({
+    rootNames: fixturePaths,
+    options: compilerOptions,
+    host,
+  });
+  const allDiagnostics = ts
+    .getPreEmitDiagnostics(program)
+    .filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error);
+
+  return fixturePaths.map((fixturePath) => {
+    const sourceFile = program.getSourceFile(fixturePath);
+    if (!sourceFile) {
+      return { diagnostics: [missingSourceDiagnostic(fixturePath)], sourceFile: undefined };
+    }
+    return {
+      diagnostics: allDiagnostics.filter((diagnostic) =>
+        isRelevantModuleDiagnostic(diagnostic, fixturePath),
+      ),
+      sourceFile,
+    };
+  });
+}
+
+/**
+ * @param {string} source
+ * @param {string} [filePath]
+ */
+export function validateGithubIfRunsModule(source, filePath = "<fixture>.ts") {
+  return validateGithubIfRunsModules([{ source, path: filePath }])[0];
+}
+
+export function formatModuleDiagnostics(diagnostics) {
+  if (!diagnostics.length) return "";
+  return ts.formatDiagnostics(diagnostics, {
+    getCanonicalFileName: (fileName) => fileName,
+    getCurrentDirectory: () => "",
+    getNewLine: () => "\n",
+  }).trimEnd();
+}
+
+/**
+ * Duplicate identifier `githubIfRuns` (named import + function
+ * declaration). `parseDiagnostics` is empty; binder/semantic diagnostics
+ * are not. Proves `validateGithubIfRunsModule` is not a parse-only check.
+ */
+export const DUPLICATE_BINDING_PROOF_FIXTURE = {
+  id: "duplicate-binding-proof",
+  path: "duplicate-binding-proof.ts",
+  source: `import { githubIfRuns } from "./github-if-runs.mjs";
+githubIfRuns("true", "success");
+function githubIfRuns() {}
+`,
+};
 
 function isCheckEnabled(options, key) {
   return options?.[key] !== false;
@@ -234,10 +467,11 @@ function isValueReference(id) {
  *
  * What this establishes:
  * - A real named or namespace import of `githubIfRuns` from
- *   `github-if-runs.mjs` (an alias is allowed) whose local binding is
- *   referenced in value position. "Referenced" is satisfied by `void run`
- *   or a bare `run;` — it establishes the binding is used, not that the
- *   helper is called.
+ *   `github-if-runs.mjs` (an alias is allowed) together with a matching
+ *   syntax-level identifier or property reference in value position.
+ *   "Referenced" is satisfied by `void run` or a bare `run;` — this is a
+ *   syntax-level name match, not a resolved reference to the imported
+ *   binding, and it does not establish that the helper is called.
  * - No local declaration or binding of `githubIfRuns` or `evalBooleanExpr`
  *   in the enumerated forms: function / async function / named
  *   function-expression; const / let / var / export const / typed / arrow
@@ -751,7 +985,7 @@ export const GITHUB_IF_RUNS_EVASION_FIXTURES = [
   fixture(
     "assigned-property-githubIfRuns",
     "objectProperty",
-    "const helpers = {};\nhelpers.githubIfRuns = () => true;\nvoid helpers;\n",
+    "const helpers: Record<string, unknown> = {};\nhelpers.githubIfRuns = () => true;\nvoid helpers;\n",
   ),
   fixture(
     "third-party-import-githubIfRuns",
@@ -771,7 +1005,11 @@ export const GITHUB_IF_RUNS_EVASION_FIXTURES = [
   fixture(
     "reexport-local-binding",
     "reexport",
-    "export { githubIfRuns };\n",
+    `import { githubIfRuns } from "./github-if-runs.mjs";
+githubIfRuns("true", "success");
+export { githubIfRuns };
+`,
+    { raw: true },
   ),
   fixture(
     "reexport-star-shared",

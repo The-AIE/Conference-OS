@@ -11,13 +11,17 @@ import { load } from "js-yaml";
 import { githubIfRuns, publishedCommitState } from "./github-if-runs.mjs";
 import {
   DIFFERENTLY_NAMED_COPY_FIXTURE,
+  DUPLICATE_BINDING_PROOF_FIXTURE,
   GITHUB_IF_RUNS_EVASION_FIXTURES,
   GITHUB_IF_RUNS_POSITIVE_FIXTURES,
   formatGithubIfRunsViolations,
+  formatModuleDiagnostics,
   formatSyntacticDiagnostics,
   inspectSharedGithubIfRunsUsage,
   legacyRegexWouldReject,
   parseGithubIfRunsSource,
+  validateGithubIfRunsModule,
+  validateGithubIfRunsModules,
 } from "./github-if-runs-source-check.mjs";
 
 const RISK_TRIAGE_PATH = new URL(
@@ -312,20 +316,43 @@ test("neither review-evidence test suite defines its own githubIfRuns", async ()
   }
 });
 
-test("every githubIfRuns fixture parses with no syntactic diagnostics", () => {
-  for (const fixture of [
+test("every githubIfRuns fixture is a valid module", () => {
+  const fixtures = [
     ...GITHUB_IF_RUNS_EVASION_FIXTURES,
     ...GITHUB_IF_RUNS_POSITIVE_FIXTURES,
     DIFFERENTLY_NAMED_COPY_FIXTURE,
-  ]) {
-    const sourceFile = parseGithubIfRunsSource(fixture.source, fixture.path);
-    const formatted = formatSyntacticDiagnostics(sourceFile);
+  ];
+  const results = validateGithubIfRunsModules(fixtures);
+  for (const [index, fixture] of fixtures.entries()) {
+    const formatted = formatModuleDiagnostics(results[index].diagnostics);
     assert.equal(
       formatted,
       "",
-      `${fixture.id} must be a legal module (no syntactic diagnostics)\n${formatted}`,
+      `${fixture.id} must be a legal module (no syntactic or semantic diagnostics)\n${formatted}`,
     );
   }
+});
+
+test("module validation rejects a duplicate githubIfRuns binding that parseDiagnostics miss", () => {
+  const { source, path } = DUPLICATE_BINDING_PROOF_FIXTURE;
+  const parseOnly = formatSyntacticDiagnostics(parseGithubIfRunsSource(source, path));
+  assert.equal(
+    parseOnly,
+    "",
+    "parseDiagnostics must stay empty so this proves binder validation is doing the work",
+  );
+  const { diagnostics } = validateGithubIfRunsModule(source, path);
+  const formatted = formatModuleDiagnostics(diagnostics);
+  assert.notEqual(
+    diagnostics.length,
+    0,
+    "duplicate binding must be rejected by binder/semantic diagnostics",
+  );
+  assert.match(
+    formatted,
+    /Duplicate identifier|Cannot redeclare|conflicts with local declaration/i,
+    formatted,
+  );
 });
 
 for (const fixture of GITHUB_IF_RUNS_POSITIVE_FIXTURES) {

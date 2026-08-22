@@ -13,13 +13,17 @@ import {
 } from "../../scripts/github-if-runs.mjs";
 import {
   DIFFERENTLY_NAMED_COPY_FIXTURE,
+  DUPLICATE_BINDING_PROOF_FIXTURE,
   GITHUB_IF_RUNS_EVASION_FIXTURES,
   GITHUB_IF_RUNS_POSITIVE_FIXTURES,
   formatGithubIfRunsViolations,
+  formatModuleDiagnostics,
   formatSyntacticDiagnostics,
   inspectSharedGithubIfRunsUsage,
   legacyRegexWouldReject,
   parseGithubIfRunsSource,
+  validateGithubIfRunsModule,
+  validateGithubIfRunsModules,
 } from "../../scripts/github-if-runs-source-check.mjs";
 
 type WorkflowStep = {
@@ -213,19 +217,32 @@ describe("pr-review-evidence status publish (#1458)", () => {
     }
   });
 
-  it("every githubIfRuns fixture parses with no syntactic diagnostics", () => {
-    for (const fixture of [
+  it("every githubIfRuns fixture is a valid module", () => {
+    const fixtures = [
       ...GITHUB_IF_RUNS_EVASION_FIXTURES,
       ...GITHUB_IF_RUNS_POSITIVE_FIXTURES,
       DIFFERENTLY_NAMED_COPY_FIXTURE,
-    ]) {
-      const sourceFile = parseGithubIfRunsSource(fixture.source, fixture.path);
-      const formatted = formatSyntacticDiagnostics(sourceFile);
+    ];
+    const results = validateGithubIfRunsModules(fixtures);
+    for (const [index, fixture] of fixtures.entries()) {
+      const formatted = formatModuleDiagnostics(results[index].diagnostics);
       expect(
         formatted,
-        `${fixture.id} must be a legal module (no syntactic diagnostics)\n${formatted}`,
+        `${fixture.id} must be a legal module (no syntactic or semantic diagnostics)\n${formatted}`,
       ).toBe("");
     }
+  });
+
+  it("module validation rejects a duplicate githubIfRuns binding that parseDiagnostics miss", () => {
+    const { source, path } = DUPLICATE_BINDING_PROOF_FIXTURE;
+    const parseOnly = formatSyntacticDiagnostics(parseGithubIfRunsSource(source, path));
+    expect(parseOnly).toBe("");
+    const { diagnostics } = validateGithubIfRunsModule(source, path);
+    const formatted = formatModuleDiagnostics(diagnostics);
+    expect(diagnostics.length).toBeGreaterThan(0);
+    expect(formatted).toMatch(
+      /Duplicate identifier|Cannot redeclare|conflicts with local declaration/i,
+    );
   });
 
   for (const fixture of GITHUB_IF_RUNS_POSITIVE_FIXTURES) {
