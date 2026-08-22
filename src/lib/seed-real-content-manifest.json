@@ -1,0 +1,19 @@
+{
+  "description": "Seed-data paths that hold real, sourced conference content — not invented fixtures. Fictional-company allowlist rules apply only to Space Jam, Orbital Summit, demo shop-window, and the invented 2027 seed speakers. The inverted sensor fails if any listed file carries fixture branding (#1465 / #1469).",
+  "provenanceNotes": [
+    "speakers-2026.json / sessions-2026.json: All Things AI 2026 archive. Real named speakers, real employers (Mistral AI, Netskope, Intuit, AWS, Microsoft, …), real bios, real headshots at https://allthingsai.org/2026/speakers/*.jpg. Labelled in prisma/seed.ts as 'real All Things AI 2026 content — showcase/recap mode'. Restored byte-for-byte from d53edfa1^1 after PR #1449 fictionalized them.",
+    "ata-2025-import.json: generatedFrom allthingsai-org 2025 archive modules + https://2025.allthingsai.org/schedule embedded JSON and /talk/<slug>/ speaker cards (cached 2026-07-22). Sample employers are real (Peripety Labs, Elastic, Amazon Web Services, Walmart, Twilio).",
+    "talk-speakers-2025.json: speaker cards with photos at https://2025.allthingsai.org/wp-content/uploads/… — WordPress 2025 site, not a fixture.",
+    "wp-schedule-2025.json: WordPress timetable scrape of the 2025 program (real talk titles and speaker names).",
+    "past-events.json: real past events with explicit source URLs (2025.allthingsai.org/about, Meetup). Included because it is sourced history, not a demo fixture.",
+    "NOT listed (invented / named fixtures): eventbrite-attendees.fixture.json (filename says fixture); rcc-booth-inventory.csv (booth layout helper, not speaker/employer archive)."
+  ],
+  "paths": [
+    "prisma/seed-data/speakers-2026.json",
+    "prisma/seed-data/sessions-2026.json",
+    "prisma/seed-data/ata-2025-import.json",
+    "prisma/seed-data/talk-speakers-2025.json",
+    "prisma/seed-data/wp-schedule-2025.json",
+    "prisma/seed-data/past-events.json"
+  ]
+}

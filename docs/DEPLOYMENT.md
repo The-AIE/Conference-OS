@@ -204,6 +204,104 @@ database.
   on this project. Stripe/payment setup is tracked separately in #1072 and is
   not an issue-#1061 completion gate.
 
+### PR-branch builds are skipped — Ignored Build Step (#1391)
+
+`conference-os-demo` and `conference-os-ata` both carry a Vercel **Ignored
+Build Step** (Settings → Build and Deployment). Observed on ordinary PR
+branches: both projects skip the preview and post a green `Canceled by
+Ignored Build Step` commit status. That is the intended #1391 outcome for
+demo, and the intended outcome for ordinary ATA PR-branch noise. It is
+**not** the intended outcome for an `ata/*` rehearsal — see the rule
+below. Whether ata Production still builds has not been separately
+verified.
+
+**Live command text is unverified.** Neither project's ignore-step command
+(nor its exact condition) has been read from the live Vercel project
+setting for this document, so this file does not assert either as fact.
+Issue **#1476** records that the step is documented three ways (this file,
+[`docs/runbooks/ata-upgrade.md`](./runbooks/ata-upgrade.md) §1, and
+`scripts/rehearse-install-upgrade.mjs`'s `ata/*` prefix assumption). Issue
+**#1477** records that the live setting and the runbook may disagree. Do
+not treat the runbook's branch-based snippet, the rehearsal script's
+assumption, or the example below as the live dashboard value.
+
+A *production-only* ignore rule is shaped like the following POSIX
+example (**exit 1 = build, exit 0 = skip**). It is an illustration of that
+shape, not a verbatim project setting:
+
+```sh
+if [ "$VERCEL_ENV" = "production" ]; then exit 1; else exit 0; fi
+```
+
+(The example uses POSIX `=`, not the bashism `==`, so it is safe to paste
+into any POSIX shell — Vercel's own KB uses `==`, which works there but
+errors under `dash` with `[: production: unexpected operator`, and the
+failed `[` test then takes the skip branch anyway. The failure is not
+silent — that diagnostic lands in the build log — but the exit status is
+still 0, so nothing looks wrong unless you read the log. If a live command
+uses `==`, Vercel behavior is the same; this file does not claim which
+form is configured. Prerequisite for any `VERCEL_ENV`-based rule: the
+project must expose **system environment variables** to the ignore
+command — otherwise `VERCEL_ENV` is unset there and even Production takes
+the skip branch while posting the same green canceled status.)
+
+Vercel's exit-code semantics are inverted from intuition: **exit 1 = build,
+exit 0 = skip.** `VERCEL_ENV` unset or empty also takes the skip branch —
+the default direction is *skip*, not *build*. That default is fail-closed
+against *unintended preview builds*, but it is not safe in general: if the
+system-env-vars prerequisite above breaks, a **Production** deployment also
+sees `VERCEL_ENV` unset and is silently canceled with the same green
+status.
+
+**One rule, one exception, for reading a `Canceled by Ignored Build Step`
+status:**
+
+- **Ordinary PR-branch / non-`ata/*` non-production preview** on
+  `conference-os-demo` or `conference-os-ata`: expected. The ignore-step
+  suppressed a branch that should not deploy on those projects. This is
+  not a failed build. (`conference-os-vercel` is not covered by this rule
+  and should still build.)
+- **`ata/*` branch** on `conference-os-ata`: **not benign.** That prefix
+  is the documented upgrade-rehearsal path
+  ([`docs/runbooks/ata-upgrade.md`](./runbooks/ata-upgrade.md),
+  `scripts/rehearse-install-upgrade.mjs`). A cancellation there means the
+  rehearsal did **not** build. Do not treat it as a deliberate pass. Do
+  **not** promote an ATA release, skip a rehearsal deployment, or assume a
+  preview-clone migration check ran. Investigate the live Ignored Build
+  Step (issue **#1477**) and obtain a READY rehearsal preview — or an
+  explicit owner decision that the rehearsal path has been reworked —
+  before any ATA release promotion.
+- **Production** deployment of either project with the same green
+  canceled status: red flag. Production is supposed to build; this is
+  exactly what the system-env-vars misconfiguration looks like.
+
+**Observed ATA evidence (behavior, not command text):** PR-branch pushes
+post `Canceled by Ignored Build Step` for ata as a green commit status
+(visible on any open PR's checks). One `ata/*` preview was probed
+directly on 2026-08-21: a pushed `ata/probe-ignore-step-20260821` branch
+carrying an empty-delta commit was **canceled by the Ignored Build Step**
+(`dpl_2bFgStf7D6H5k9NZ3BWRAQE6N9HM`). That is the exception above, not a
+pass. The runbook still teaches a branch-based rule under which that
+probe would have built; this file does not treat that runbook text as
+live. **Issue #1477** tracks the owner decision (restore a branch rule
+that builds `ata/*` vs. rework the rehearsal path) and the reconciliation
+of all three sources; this file records the observed cancellation and
+does not settle that choice.
+
+Why: before this (set 2026-08-21 for demo; earlier for ata under #1357), the
+demo project built every PR branch against state the branch never owned, so
+every PR carried a guaranteed-red `Vercel – conference-os-demo` check and each
+failed build consumed build time for nothing — #1391 has the per-PR evidence
+table.
+The demo's documented refresh path is a deliberate deploy per
+[`docs/runbooks/demo-refresh.md`](./runbooks/demo-refresh.md), never a per-PR
+build.
+
+Caveat (#1391/#1357, decision still open): with previews off, a genuinely
+broken demo/ata Production deploy no longer surfaces on PRs. Whether demo/ata
+deploy health should become a monitored signal (e.g. in sensor-health) is an
+owner decision recorded in those issues, not settled by this rule.
+
 ### Topology (verified #1061)
 
 | Vercel scope | Marketplace resource | Neon project | Pooled endpoint fingerprint |
@@ -258,7 +356,7 @@ with no override.
 - The checked-in `vercel.json` overrides the dashboard Build Command with `node scripts/build.mjs`. This is the reviewable source of truth for Preview and Production builds.
 - Vercel supplies the `DATABASE_URL` scoped to the current deployment environment. The script never chooses or copies a database URL: Preview uses Preview configuration; Production uses Production configuration. It logs only `VERCEL_ENV` and the database hostname, never credentials.
 - Before applying anything, the script runs a read-only Prisma schema diff as an additive-only gate: destructive SQL, unknown SQL, and a required field with **no default** all fail the deployment before any schema write (`NOT NULL DEFAULT ...` is allowed — Postgres backfills existing rows). This gate runs regardless of environment and never itself writes to the database.
-- The **canonical shared production** database (`conference-os-vercel` → Neon host fingerprint `ep-noisy-wildflower-amb4t05z`) does **not** run `prisma migrate deploy` during the Vercel build (#1290). `scripts/build.mjs` keeps the read-only additive drift check, while the controlled apply runs through `.github/workflows/production-migrate.yml` and `scripts/apply-production-migrations.mjs`. Identity is the `DATABASE_URL` hostname, not `VERCEL_ENV` alone: other projects' own Production environments (e.g. `conference-os-demo`) still apply at build time when additive drift is pending (#1365). Missing or unparseable `DATABASE_URL` fail-closes to skip. Preview/Development still use `prisma migrate deploy` in the build when drift is present and skip it when the additive gate finds zero pending drift, avoiding Prisma advisory-lock contention across overlapping non-schema builds (issue #678). Preview/Development **refuse** to apply (fail closed, name the host, exit non-zero) when `DATABASE_URL` matches any derived pinBranch production fingerprint from `config/install-database-map.json` or an extra host in the `PROTECTED_DATABASE_HOSTS` override — those are install production databases, not only the canonical shared host (#1097). `conference-os-ata` also skips non-production builds via its Vercel Ignored Build Step (`VERCEL_ENV == production`); the policy is the recurrence guard if that project setting is removed. Apply failures never roll back automatically; transient lock timeouts (P1002) retry with backoff.
+- The **canonical shared production** database (`conference-os-vercel` → Neon host fingerprint `ep-noisy-wildflower-amb4t05z`) does **not** run `prisma migrate deploy` during the Vercel build (#1290). `scripts/build.mjs` keeps the read-only additive drift check, while the controlled apply runs through `.github/workflows/production-migrate.yml` and `scripts/apply-production-migrations.mjs`. Identity is the `DATABASE_URL` hostname, not `VERCEL_ENV` alone: other projects' own Production environments (e.g. `conference-os-demo`) still apply at build time when additive drift is pending (#1365). Missing or unparseable `DATABASE_URL` fail-closes to skip. Preview/Development still use `prisma migrate deploy` in the build when drift is present and skip it when the additive gate finds zero pending drift, avoiding Prisma advisory-lock contention across overlapping non-schema builds (issue #678). Preview/Development **refuse** to apply (fail closed, name the host, exit non-zero) when `DATABASE_URL` matches any derived pinBranch production fingerprint from `config/install-database-map.json` or an extra host in the `PROTECTED_DATABASE_HOSTS` override — those are install production databases, not only the canonical shared host (#1097). `conference-os-ata` has also been observed to skip PR-branch and `ata/*` preview builds via its Vercel Ignored Build Step (exact command text unverified — see "PR-branch builds are skipped" above and issues #1476/#1477). An ordinary PR-branch cancel on that project is expected; an `ata/*` cancel is the broken rehearsal path, not a pass, and must be investigated before any ATA release promotion. The policy is the recurrence guard if that project setting is removed. Apply failures never roll back automatically; transient lock timeouts (P1002) retry with backoff.
 - `npm run build` remains plain `next build` for local development and CI, so it never mutates a database. The schema step runs only when Vercel invokes `scripts/build.mjs` with a recognized `VERCEL_ENV`.
 - The historical `db push --skip-generate` apply path (pre-#89) was retired. Never reintroduce it.
 

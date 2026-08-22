@@ -21,6 +21,7 @@
  */
 
 import { createPrismaClient } from "@/lib/prisma-factory";
+import { makeSeedBatch } from "./seed-batch";
 
 const prisma = createPrismaClient()
 const SLUG = 'ai-space-jam'
@@ -127,6 +128,10 @@ const MATERIALS: Record<string, Mat[]> = {
 }
 
 async function main() {
+  const seedBatch = makeSeedBatch("seed-ai-space-jam-workshop-materials")
+  console.log(
+    `seedBatch: ${seedBatch} (this script does not stamp Event/Session/SessionSpeaker/TicketType/Sponsor/FaqItem)`,
+  )
   const event = await prisma.event.findUnique({ where: { slug: SLUG } })
   if (!event) throw new Error(`Event "${SLUG}" not found.`)
 

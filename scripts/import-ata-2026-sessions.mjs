@@ -95,6 +95,10 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { createPrismaClient } from "./lib/prisma-client.mjs";
 import {
+  assertRealArchiveCompanyAllowed,
+  assertRealArchiveTextAllowed,
+} from "./lib/seed-fixture-guards.mjs";
+import {
   mapSessionType,
   normalizeTrack,
   parseSessionTime,
@@ -256,14 +260,29 @@ async function main() {
         include: { speakers: { orderBy: { displayOrder: 'asc' } } },
       });
 
+      // Persist the assert *return*, not the local. Local seeding only: the
+      // ordinary after-read / before-write race is accepted.
+      // Real ATA 2026 archive — company writes are allowed by provenance
+      // (manifest-listed source path), not the fictional-company allowlist (#1469).
       const desired = {
         title: sx.title,
-        description: sx.description ?? null,
+        description: assertRealArchiveTextAllowed(sx.description ?? null, {
+          sourcePath: "prisma/seed-data/sessions-2026.json",
+          label: sx.title,
+          kind: "description",
+        }),
         trackId,
         speakerName: speakerNameJoined,
         speakerTitle: primary?.title ?? null,
-        speakerCompany: primary?.company ?? null,
-        speakerBio: primary?.bio ?? null,
+        speakerCompany: assertRealArchiveCompanyAllowed(primary?.company ?? null, {
+          sourcePath: "prisma/seed-data/sessions-2026.json",
+          label: sx.title,
+        }),
+        speakerBio: assertRealArchiveTextAllowed(primary?.bio ?? null, {
+          sourcePath: "prisma/seed-data/sessions-2026.json",
+          label: sx.title,
+          kind: "bio",
+        }),
         // fall back to whatever is already there — see the
         // "JUDGMENT CALL" note above the field-mapping docs
         speakerPhoto: primary?.imageUrl ?? existing?.speakerPhoto ?? null,
@@ -283,10 +302,17 @@ async function main() {
         return {
           name: sp.name,
           title: sp.title ?? null,
-          company: sp.company ?? null,
+          company: assertRealArchiveCompanyAllowed(sp.company ?? null, {
+            sourcePath: "prisma/seed-data/sessions-2026.json",
+            label: sx.title,
+          }),
           imageUrl: sp.imageUrl ?? existingRow?.imageUrl ?? null,
           linkedinUrl: sp.linkedinUrl ?? existingRow?.linkedinUrl ?? null,
-          bio: sp.bio ?? null,
+          bio: assertRealArchiveTextAllowed(sp.bio ?? null, {
+            sourcePath: "prisma/seed-data/sessions-2026.json",
+            label: sx.title,
+            kind: "bio",
+          }),
           displayOrder: i,
         };
       });

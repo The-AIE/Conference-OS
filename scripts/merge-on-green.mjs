@@ -50,6 +50,30 @@ export const OWNER_GATE_LABEL_PREFIX = "owner-gate";
 
 export const MANIFEST_PATH = "package.json";
 
+// The attester is a person, not the GitHub repository owner. After the
+// 2026-08-11 transfer to The-AIE, `repo.split("/")[0]` is the org login and
+// would silently lock out every genuine owner attestation from `mrhinkle`.
+// The required-check workflow already encodes that attester as OWNER_LOGIN;
+// merge-on-green reads the same value instead of re-deriving it from the
+// repo name. Keep the regex tight: a missing or unparseable assignment must
+// fail closed, not fall back to the org login.
+export const REQUIRED_CHECK_WORKFLOW_PATH = new URL(
+  "../.github/workflows/pr-review-evidence.yml",
+  import.meta.url
+);
+
+export function ownerLoginFromRequiredCheckWorkflow(workflowText) {
+  const match = /^\s*OWNER_LOGIN:\s*([A-Za-z0-9-]+)\s*$/m.exec(
+    String(workflowText ?? "")
+  );
+  if (!match) {
+    throw new Error(
+      "required-check workflow is missing OWNER_LOGIN; owner attestation cannot be evaluated"
+    );
+  }
+  return match[1];
+}
+
 // A major dependency bump is owner-gated, but the shared classifier can only
 // infer one from the `owner-gate-major-bump` label, which a triage actor can
 // remove. The captain derives it from the manifests at the two pinned SHAs
@@ -584,16 +608,21 @@ async function evaluatePullRequestEvidence({
   classification,
   checkRuns,
 }) {
-  const ownerLogin = repo.split("/")[0];
   const trustConfigPath = fileURLToPath(
     new URL("../.github/review-evidence-trust.json", import.meta.url)
   );
+  const requiredCheckWorkflowPath = fileURLToPath(REQUIRED_CHECK_WORKFLOW_PATH);
   try {
-    const [trustConfig, comments, headCommit] = await Promise.all([
-      readFile(trustConfigPath, "utf8").then(JSON.parse),
-      ghPaginated(`repos/${repo}/issues/${pullNumber}/comments?per_page=100`),
-      ghJson(`repos/${repo}/commits/${headSha}`),
-    ]);
+    const [trustConfig, comments, headCommit, requiredCheckWorkflow] =
+      await Promise.all([
+        readFile(trustConfigPath, "utf8").then(JSON.parse),
+        ghPaginated(`repos/${repo}/issues/${pullNumber}/comments?per_page=100`),
+        ghJson(`repos/${repo}/commits/${headSha}`),
+        readFile(requiredCheckWorkflowPath, "utf8"),
+      ]);
+    const ownerLogin = ownerLoginFromRequiredCheckWorkflow(
+      requiredCheckWorkflow
+    );
     const checks = Array.isArray(checkRuns) ? checkRuns : [];
     const headCommitActors = [
       headCommit?.author?.login,

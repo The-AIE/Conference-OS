@@ -11,11 +11,14 @@
  *    (or stricter). Localhost / loopback may omit TLS for local dev.
  *    Escape hatch: `ALLOW_INSECURE_DATABASE_URL=1`.
  *
- * 2. Canonical source + Production isolation (issue #229) — the app reads
- *    only unprefixed `DATABASE_URL`. Legacy Marketplace aliases
+ * 2. Canonical source + Production isolation (issue #229 / #1470) — the
+ *    app reads only unprefixed `DATABASE_URL`. Legacy Marketplace aliases
  *    (`conferenceos_*`, unprefixed `POSTGRES_URL` / `POSTGRES_PRISMA_URL`)
  *    are never consulted. Non-Production Vercel environments must not
- *    point at the Production Neon host marker.
+ *    point at a Production Neon host. Host resolution follows
+ *    `pg-connection-string` so query `host=` / `hostaddr=` /
+ *    `options=endpoint=` / `options=project=` cannot hide Production
+ *    behind a safe authority.
  *
  *    Escape hatch for deliberate Production doctor/bootstrap from a laptop:
  *    `ALLOW_PRODUCTION_DATABASE_URL=1` (never set on Vercel Preview/Dev).
@@ -23,27 +26,24 @@
  * See docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md.
  */
 
+import { parse as parsePgConnectionString } from "pg-connection-string";
 import {
+  ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
+  isLocalDatabaseHost,
+  isProvenSafeDatabaseHost,
   matchesProtectedDatabaseHost,
+  normalizeDatabaseHost,
+  PRODUCTION_DATABASE_HOST_MARKER,
   resolveProtectedDatabaseHosts,
 } from "./protected-database-hosts";
 
-/** Re-exported so existing callers expecting a single marker keep working. */
-export { PRODUCTION_DATABASE_HOST_MARKER } from "./protected-database-hosts";
+export { isLocalDatabaseHost, PRODUCTION_DATABASE_HOST_MARKER };
 
 /** libpq / Prisma sslmode values that require an encrypted connection. */
 const TLS_REQUIRED_SSLMODES = new Set([
   "require",
   "verify-ca",
   "verify-full",
-]);
-
-/** Hosts that may legitimately run Postgres without TLS (local dev). */
-const LOCAL_DATABASE_HOSTS = new Set([
-  "localhost",
-  "127.0.0.1",
-  "::1",
-  "0.0.0.0",
 ]);
 
 /**
@@ -62,47 +62,264 @@ const LEGACY_DATABASE_URL_ENV_KEYS = [
 ] as const;
 
 /**
- * True when the hostname is loopback / local-only and TLS may be omitted.
- * Pure — no side effects; unit-tested.
+ * Neon `options=endpoint=<id>` / `options=project=<id>` selectors. The
+ * pooler authority host can disagree with the compute this actually
+ * routes to (#1470). `project=` is extracted defensively: adding a
+ * candidate can only make the guard refuse more.
  */
-export function isLocalDatabaseHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase();
-  if (!host) return false;
-  if (LOCAL_DATABASE_HOSTS.has(host)) return true;
-  // RFC 6761 special-use: *.localhost resolves to loopback.
-  if (host.endsWith(".localhost")) return true;
-  return false;
+function extractNeonEndpointSelectors(options: unknown): string[] {
+  if (options == null || !String(options).trim()) return [];
+  const out: string[] = [];
+  const re = /(?:endpoint|project)=([^\s,]+)/gi;
+  let match = re.exec(String(options));
+  while (match) {
+    const value = String(match[1] ?? "").trim();
+    if (value) out.push(value);
+    match = re.exec(String(options));
+  }
+  return out;
+}
+
+export type DatabaseConnectionTargets = {
+  authorityHost: string;
+  driverHost: string;
+  hostaddr: string;
+  neonEndpoints: string[];
+  parseError?: boolean;
+};
+
+/**
+ * Connection-string targets the way the postgres driver resolves them.
+ *
+ * Host resolution follows `pg-connection-string` 2.14.0 (the library
+ * `pg` uses): query-string `host` takes precedence over the URL
+ * authority. See node-postgres
+ * packages/pg-connection-string/index.js:40-56.
+ *
+ * Returns null for missing or non-URL strings (historical contract:
+ * Prisma surfaces those). `new URL()` failure is NOT authoritative —
+ * WHATWG rejects `postgresql://user:pass@/db?host=…` (userinfo + empty
+ * host) while `pg-connection-string` accepts it and the driver
+ * connects. A URL the driver parser rejects is a parseError so the
+ * env guard can fail closed.
+ */
+export function extractDatabaseConnectionTargets(
+  databaseUrl: string | undefined,
+): DatabaseConnectionTargets | null {
+  if (!databaseUrl || !String(databaseUrl).trim()) return null;
+  const raw = String(databaseUrl);
+
+  let authorityHost = "";
+  let whatwgParsed = false;
+  try {
+    authorityHost = new URL(raw).hostname || "";
+    whatwgParsed = true;
+  } catch {
+    authorityHost = "";
+  }
+
+  let parsed: ReturnType<typeof parsePgConnectionString>;
+  try {
+    parsed = parsePgConnectionString(raw);
+  } catch {
+    if (!whatwgParsed) return null;
+    return {
+      authorityHost,
+      driverHost: "",
+      hostaddr: "",
+      neonEndpoints: [],
+      parseError: true,
+    };
+  }
+
+  let driverHost = parsed?.host != null ? String(parsed.host).trim() : "";
+  const hostaddr =
+    parsed?.hostaddr != null ? String(parsed.hostaddr).trim() : "";
+  const neonEndpoints = extractNeonEndpointSelectors(parsed?.options);
+
+  // pg-connection-string uses `new URL(str, 'postgres://base')` and
+  // reports host "base" for arbitrary non-URI text. That is not a
+  // connection string; keep the historical null contract.
+  const looksLikePostgresUri = /^(postgres(ql)?):/i.test(raw.trim());
+  if (!whatwgParsed && !looksLikePostgresUri && driverHost === "base") {
+    driverHost = "";
+  }
+
+  if (!authorityHost && !driverHost && !hostaddr && neonEndpoints.length === 0) {
+    if (!whatwgParsed && !looksLikePostgresUri) {
+      return null;
+    }
+    // URL-shaped postgres string with no host-bearing field: return
+    // empty targets so isProductionDatabaseHost fail-closes
+    // (`candidates.length === 0`). Distinct from garbage text.
+  }
+
+  return {
+    authorityHost,
+    driverHost,
+    hostaddr,
+    neonEndpoints,
+  };
 }
 
 /**
- * Extract hostname from a Postgres URL. Returns null when the string is
- * not a valid URL (other validators own that failure).
- * Pure — no side effects; unit-tested.
+ * Driver-resolved hostname (`host=` query param wins over the URL
+ * authority, matching `pg-connection-string`). Single-hostname view:
+ * it does not surface `hostaddr=` or `options=endpoint=` /
+ * `options=project=`. Production decisions must go through
+ * `isProductionDatabaseHost` (and `isProtectedDatabaseUrl` inspects
+ * every host-bearing field).
  */
 export function extractDatabaseHostname(
   databaseUrl: string | undefined,
 ): string | null {
-  if (!databaseUrl || !databaseUrl.trim()) return null;
-  try {
-    return new URL(databaseUrl).hostname;
-  } catch {
-    return null;
-  }
+  const targets = extractDatabaseConnectionTargets(databaseUrl);
+  if (!targets || targets.parseError) return null;
+  const driver = String(targets.driverHost ?? "").trim();
+  if (driver) return driver;
+  const authority = String(targets.authorityHost ?? "").trim();
+  return authority || null;
 }
 
 /**
- * True when the URL host is the documented Production Neon endpoint.
- * Pure — no side effects; unit-tested.
+ * Deduped production fingerprints: every install production endpoint
+ * (including pinBranch: null), the migrate-deploy protected set, plus
+ * an optional extra marker.
+ */
+function productionFingerprintsForGuard(marker?: string): string[] {
+  const combined = [
+    ...ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
+    ...resolveProtectedDatabaseHosts(),
+  ];
+  if (marker !== undefined) combined.push(marker);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const fingerprint of combined) {
+    const key = String(fingerprint ?? "")
+      .trim()
+      .toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(fingerprint);
+  }
+  return out;
+}
+
+export type ProductionHostGuardOptions = {
+  /** Extra fingerprint to refuse; never replaces the derived set. */
+  productionHostMarker?: string;
+  /**
+   * When true (default), unknown hosts are treated as production.
+   * Set false for preview/build isolation: refuse only production
+   * fingerprints, authority/driver disagreement, and parse errors.
+   * Unrecognised-but-non-production hosts are allowed there because
+   * Neon preview branches mint ephemeral `ep-…` endpoints that cannot
+   * appear in a static allowlist. This is NOT a gate weakening versus
+   * pre-#1478: every production fingerprint, disagreement, and parse
+   * error is still refused. See #1470 / PR #1478 round 2.
+   */
+  requireProvenSafe?: boolean;
+};
+
+function normalizeProductionHostGuardOptions(
+  markerOrOptions?: string | ProductionHostGuardOptions,
+): ProductionHostGuardOptions {
+  if (markerOrOptions == null) return {};
+  if (typeof markerOrOptions === "string") {
+    return { productionHostMarker: markerOrOptions };
+  }
+  return markerOrOptions;
+}
+
+/**
+ * True when the URL is (or cannot be proven not to be) a Production
+ * Neon target. Driver-accurate: query `host=` / `hostaddr=` /
+ * `options=endpoint=` / `options=project=` cannot hide Production
+ * behind a safe authority.
+ *
+ * Strict mode (default) is for destructive tooling. Build-isolation
+ * (`requireProvenSafe: false`) is for "is this preview pointed at
+ * production?" — see ProductionHostGuardOptions. Relaxed mode still
+ * refuses an unknown `hostaddr` (numeric TCP override, never an
+ * ephemeral Neon preview endpoint).
+ *
+ * Absent DATABASE_URL (unset / empty / whitespace) returns false so
+ * callers with no database configured stay unblocked.
+ * Present-but-unparseable values return true (fail closed, #1484).
  */
 export function isProductionDatabaseHost(
   databaseUrl: string | undefined,
-  marker?: string,
+  markerOrOptions?: string | ProductionHostGuardOptions,
 ): boolean {
-  const host = extractDatabaseHostname(databaseUrl);
-  if (!host) return false;
-  const hosts =
-    marker === undefined ? resolveProtectedDatabaseHosts() : [marker];
-  return matchesProtectedDatabaseHost(host, hosts);
+  const options = normalizeProductionHostGuardOptions(markerOrOptions);
+  const marker = options.productionHostMarker;
+  const requireProvenSafe = options.requireProvenSafe !== false;
+
+  const targets = extractDatabaseConnectionTargets(databaseUrl);
+  if (!targets) {
+    // Parser returns null for both "no URL" and "garbage text".
+    // Only the former is safe to treat as not-production (#1484).
+    return Boolean(databaseUrl && String(databaseUrl).trim());
+  }
+  if (targets.parseError) return true;
+
+  const authorityNorm = normalizeDatabaseHost(targets.authorityHost);
+  const driverNorm = normalizeDatabaseHost(targets.driverHost);
+  // Malformed percent-encoding cannot prove the two sides name the
+  // same host — fail closed.
+  if (
+    (String(targets.authorityHost ?? "").trim() && authorityNorm === null) ||
+    (String(targets.driverHost ?? "").trim() && driverNorm === null)
+  ) {
+    return true;
+  }
+  if (authorityNorm && driverNorm && authorityNorm !== driverNorm) {
+    return true;
+  }
+
+  const fingerprints = productionFingerprintsForGuard(marker);
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  const pushCandidate = (raw: string | undefined | null) => {
+    if (raw == null || !String(raw).trim()) return;
+    const normalized = normalizeDatabaseHost(raw);
+    const value =
+      normalized === null ? String(raw).trim().toLowerCase() : normalized;
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    candidates.push(value);
+  };
+  pushCandidate(targets.authorityHost);
+  pushCandidate(targets.driverHost);
+  pushCandidate(targets.hostaddr);
+  for (const endpoint of targets.neonEndpoints) {
+    pushCandidate(endpoint);
+  }
+
+  if (candidates.length === 0) return true;
+
+  for (const candidate of candidates) {
+    if (matchesProtectedDatabaseHost(candidate, fingerprints)) {
+      return true;
+    }
+  }
+
+  if (requireProvenSafe) {
+    for (const candidate of candidates) {
+      if (!isProvenSafeDatabaseHost(candidate)) {
+        return true;
+      }
+    }
+  } else {
+    const rawHostaddr = String(targets.hostaddr ?? "").trim();
+    if (rawHostaddr) {
+      const hostaddrNorm = normalizeDatabaseHost(rawHostaddr);
+      if (hostaddrNorm === null || !isProvenSafeDatabaseHost(hostaddrNorm)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -203,10 +420,8 @@ export function validateDatabaseUrlTls(
     return null;
   }
 
-  let hostname: string;
-  try {
-    hostname = new URL(databaseUrl).hostname;
-  } catch {
+  const hostname = extractDatabaseHostname(databaseUrl);
+  if (!hostname) {
     // Malformed URL — other validators (bootstrap "postgres://" check,
     // Prisma) surface that; do not double-report here.
     return null;
@@ -267,7 +482,17 @@ export function validateNonProductionDatabaseIsolation(
     return null;
   }
 
-  if (!isProductionDatabaseHost(databaseUrl, options.productionHostMarker)) {
+  if (
+    !isProductionDatabaseHost(databaseUrl, {
+      productionHostMarker: options.productionHostMarker,
+      // Preview/build isolation, not destructive tooling. Unknown
+      // non-production hosts (ephemeral Neon preview-branch endpoints)
+      // must not red-light the deploy. Production fingerprints,
+      // disagreement, and parse errors still refuse. Not a gate
+      // weakening versus pre-#1478 — see isProductionDatabaseHost.
+      requireProvenSafe: false,
+    })
+  ) {
     return null;
   }
 

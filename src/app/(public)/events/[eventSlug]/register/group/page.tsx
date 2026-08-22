@@ -63,6 +63,7 @@ export default async function GroupRegistrationPage({
       timezone: true,
       ticketSaleOpen: true,
       externalTicketUrl: true,
+      demoMode: true,
       totalCapacity: true,
       ticketTypes: {
         where: publicCatalogTicketTypeWhere(),
@@ -85,6 +86,20 @@ export default async function GroupRegistrationPage({
     },
   });
   if (!event) notFound();
+
+  // #1425: demoMode events do not sell tickets. Hide the group-purchase form
+  // for new orders; existing accessToken views remain so an in-flight order
+  // is not orphaned. Purchase enforcement is the server action + checkout
+  // route — this is the matching page-level gate.
+  if (!accessToken && event.demoMode === true) {
+    return (
+      <RegistrationUnavailable
+        eventName={event.name}
+        eventSlug={event.slug}
+        availability="sales-closed"
+      />
+    );
+  }
 
   // #784: block new native group checkout when third-party ticketing is on.
   // Existing orders (accessToken) remain manageable so in-flight purchases

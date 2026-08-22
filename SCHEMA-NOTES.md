@@ -1,3 +1,39 @@
+# SCHEMA-NOTES — #973 Playbook re-anchor provenance
+
+Additive columns so re-anchor drift is an event-date change on
+Playbook-generated rows, not a template revision or a same-titled manual
+row.
+
+## `Project.playbookAppliedAnchorAt` (`DateTime?`)
+
+Event start the Playbook project was last **generated**, **shifted**, or
+**baselined** against. Null on hand-built projects and on Playbook rows
+created before this column. A null stored anchor is an unknown baseline,
+not "the event date changed": first re-anchor evaluation (and apply)
+stamps the current event start and tags uniquely-matched rows so later
+evaluations use provenance, not title-matching. Keep does **not** write
+this column — dates did not move. The baseline stamp writes it without
+moving dates.
+
+## `ProjectTask.playbookGenerated` / `ProjectMilestone.playbookGenerated`
+
+`Boolean @default(false)`. Set `true` on rows created by
+`createProjectFromPlaybookAction` and on uniquely-matched rows tagged by
+the legacy baseline stamp. Manual tasks stay false. Once a stored anchor
+exists (or any tagged row exists), re-anchor matching considers only
+tagged rows.
+
+## Migration
+
+`prisma/migrations/20260820190000_playbook_reanchor_provenance_973/migration.sql`
+
+`ADD COLUMN IF NOT EXISTS`; booleans `NOT NULL DEFAULT false`. No SQL
+backfill — runtime baseline stamp on first evaluation closes the legacy
+hole (false drift from a template revision; title-matching a same-titled
+manual row).
+
+---
+
 # SCHEMA-NOTES — #791 MediaRegistration
 
 Additive-only schema changes for Workstream G media credential applications.

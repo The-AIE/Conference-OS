@@ -11,10 +11,13 @@ import test from "node:test";
 import {
   decideMerge,
   manifestMajorBumps,
+  ownerLoginFromRequiredCheckWorkflow,
   REQUIRED_CHECK_NAMES,
+  REQUIRED_CHECK_WORKFLOW_PATH,
   REVIEW_EVIDENCE_CONTEXT,
   workflowMajorBumps,
 } from "./merge-on-green.mjs";
+import { evaluateReviewEvidence } from "./pr-review-evidence.mjs";
 import { classifyPullRequestRisk } from "./pr-risk-classifier.mjs";
 
 const HEAD_SHA = "a".repeat(40);
@@ -252,6 +255,82 @@ test("owner evidence may authorize delegated risk", () => {
     evidence: { pass: true, authorizedBy: "owner", capabilities: null },
   });
 
+  assert.equal(decision.merge, true);
+});
+
+function ownerAttestationComment({
+  actor = "mrhinkle",
+  association = "MEMBER",
+  headSha = HEAD_SHA,
+  result = "pass",
+} = {}) {
+  return {
+    id: 200,
+    user: { login: actor },
+    author_association: association,
+    performed_via_github_app: null,
+    body: `<!-- owner-review-attestation:v1\nhead-sha: ${headSha}\nresult: ${result}\n-->`,
+  };
+}
+
+test("owner-gated auto-merge recognizes a mrhinkle attestation on The-AIE/conference-os", async () => {
+  // The required-check workflow hardcodes OWNER_LOGIN: mrhinkle because the
+  // repository owner login is now The-AIE (the org), not the attester. The
+  // captain used to derive ownerLogin as repo.split("/")[0], which is
+  // "The-AIE" here, so a genuine mrhinkle attestation never counted and
+  // owner-gated auto-merge silently locked out the owner.
+  const repo = "The-AIE/conference-os";
+  const orgLogin = repo.split("/")[0];
+  const workflow = await readFile(REQUIRED_CHECK_WORKFLOW_PATH, "utf8");
+  const ownerLogin = ownerLoginFromRequiredCheckWorkflow(workflow);
+
+  assert.equal(orgLogin, "The-AIE");
+  assert.equal(ownerLogin, "mrhinkle");
+  assert.notEqual(ownerLogin, orgLogin);
+  assert.throws(
+    () => ownerLoginFromRequiredCheckWorkflow("name: Merge routine PRs on green\n"),
+    /missing OWNER_LOGIN/
+  );
+
+  const classification = routineClassification({
+    risk: "schema",
+    schema: true,
+    ownerGated: true,
+    delegated: true,
+  });
+  const comments = [ownerAttestationComment()];
+  const headCommitActors = ["cos-agent-lanes[bot]"];
+
+  const lockedOut = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification,
+    comments,
+    ownerLogin: orgLogin,
+    trustConfig: {},
+    headCommitActors,
+  });
+  assert.equal(lockedOut.pass, false);
+  assert.notEqual(lockedOut.evidenceType, "owner-attestation");
+
+  const recognized = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification,
+    comments,
+    ownerLogin,
+    trustConfig: {},
+    headCommitActors,
+  });
+  assert.equal(recognized.pass, true);
+  assert.equal(recognized.evidenceType, "owner-attestation");
+  assert.equal(recognized.authorizedBy, "owner");
+
+  const decision = decide({
+    classification,
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-schema" }],
+    }),
+    evidence: recognized,
+  });
   assert.equal(decision.merge, true);
 });
 
@@ -739,6 +818,15 @@ test("checks and statuses belonging to another head are ignored", () => {
   });
 
   assert.equal(decision.merge, true);
+});
+
+test("merge-on-green derives ownerLogin from the required-check OWNER_LOGIN, not the repo org", async () => {
+  const script = await readFile(SCRIPT_PATH, "utf8");
+  const workflow = await readFile(REQUIRED_CHECK_WORKFLOW_PATH, "utf8");
+
+  assert.match(workflow, /^\s*OWNER_LOGIN:\s*mrhinkle\s*$/m);
+  assert.match(script, /ownerLoginFromRequiredCheckWorkflow\(/);
+  assert.doesNotMatch(script, /const ownerLogin = repo\.split\("\/"\)\[0\]/);
 });
 
 test("the workflow merges from trusted default-branch code, serialized, and never uses GitHub auto-merge", async () => {

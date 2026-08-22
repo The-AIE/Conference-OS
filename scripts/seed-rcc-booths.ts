@@ -76,6 +76,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPrismaClient } from '@/lib/prisma-factory';
 import { isProductionDatabaseHost } from './database-env-guard.mjs';
+import { makeSeedBatch } from './seed-batch';
 import {
   activeRccBoothRows,
   groupRccBoothsByFloor,
@@ -117,10 +118,14 @@ async function main() {
   } catch {
     // let Prisma surface the connection error below
   }
+  const seedBatch = makeSeedBatch('seed-rcc-booths');
   console.log(`Target DB host: ${host || '(unknown — check DATABASE_URL)'}`);
   console.log(`Target event:   ${eventSlug}`);
   console.log(`Target venue:   ${venueName}`);
   console.log(apply ? 'Mode: APPLY (writes enabled)' : 'Mode: DRY RUN (no writes — pass --apply to write)');
+  console.log(
+    `seedBatch: ${seedBatch} (this script does not stamp Event/Session/SessionSpeaker/TicketType/Sponsor/FaqItem)`
+  );
   console.log('');
 
   if (apply && isProductionDatabaseHost(process.env.DATABASE_URL) && !iKnowThisIsProduction) {

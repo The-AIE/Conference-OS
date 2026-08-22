@@ -7,8 +7,15 @@ import type { PrismaClient } from '@prisma/client';
 import fs from 'fs';
 import { parseTimeRange } from '../src/lib/parse-time-range';
 import { matchesProtectedDatabaseHost } from '../src/lib/protected-database-hosts';
+import {
+  assertRealArchiveCompanyAllowed,
+  assertRealArchiveTextAllowed,
+  assertSeedSpeakerCompanyAllowed,
+  assertSeedTicketTypeAllowed,
+} from '../src/lib/seed-fixture-guards';
 import path from 'path';
 import { createPrismaClient } from "@/lib/prisma-factory";
+import { makeSeedBatch } from '../scripts/seed-batch';
 
 // ─── SEED GUARD (BACKLOG B-5, NEXT.md 1.3) ─────────────────────
 // This script is destructive (see the deleteMany() calls in main() below —
@@ -42,11 +49,490 @@ function assertNotProductionDatabase() {
   }
 }
 
-assertNotProductionDatabase();
+/**
+ * Minimal Prisma surface the extracted seeders write through. Tests pass a
+ * recording mock; `main()` passes the real client.
+ */
+export type SeedBatchWriteClient = {
+  venue: { create: (args: { data: object }) => Promise<{ id: string }> };
+  room: { create: (args: { data: object }) => Promise<{ id: string }> };
+  event: { create: (args: { data: object }) => Promise<{ id: string }> };
+  track: { create: (args: { data: object }) => Promise<{ id: string }> };
+  session: { create: (args: { data: object }) => Promise<{ id: string }> };
+};
 
-const prisma = createPrismaClient();
+export type ArchiveSpeakerFixture = {
+  slug: string;
+  name: string;
+  title: string;
+  company: string;
+  bio: string;
+  image: string;
+  linkedinUrl?: string;
+  twitterUrl?: string;
+  website?: string;
+};
 
-async function main() {
+export type ArchiveSessionFixture = {
+  slug: string;
+  title: string;
+  speakers: Array<{
+    name: string;
+    title: string;
+    company: string;
+    speakerSlug: string;
+    imageUrl?: string;
+    linkedinUrl?: string;
+    bio?: string;
+  }>;
+  day: string;
+  date: string;
+  time: string;
+  duration: string;
+  track: string;
+  room: string;
+  type: string;
+  description?: string;
+  tags: string[];
+  slideCount: number;
+  slidesBaseUrl?: string;
+  downloadUrl?: string;
+  recordingUrl?: string;
+};
+
+/** Invented 2027 fixture event — stamped with the script batch id. */
+export async function seedAllThingsAi2027Event(
+  db: SeedBatchWriteClient,
+  params: { seedBatch: string; venueId: string }
+): Promise<{ id: string }> {
+  return db.event.create({
+    data: {
+      seedBatch: params.seedBatch,
+      name: 'All Things AI 2027',
+      slug: 'all-things-ai-2027',
+      description: 'The premier conference for AI practitioners, business leaders, and builders. Two days of keynotes, deep-dive sessions, hands-on workshops, and community.',
+      // Match production configure script (Mar 23–24 2027, America/New_York).
+      startDate: new Date('2027-03-23T12:00:00.000Z'),
+      endDate: new Date('2027-03-24T22:00:00.000Z'),
+      venueId: params.venueId,
+      status: 'PUBLISHED',
+      scheduleStatus: 'PUBLISHED',
+      schedulePublishedAt: new Date('2026-07-19T00:00:00Z'),
+      totalCapacity: 500,
+      hashtag: '#AllThingsAI2027',
+      websiteUrl: 'https://allthingsai.org',
+      xHandle: '@AllThingsAI_',
+      linkedinUrl: 'https://linkedin.com/company/allthingsai',
+      cfpOpen: true,
+      cfpCloseDate: new Date('2027-01-31T23:59:59-05:00'),
+      scholarshipOpen: true,
+      // Non-demo real event: never open a live ticket sale from fixtures (#1425).
+      ticketSaleOpen: false,
+      agentEnabled: true,
+      agentName: 'Aiden',
+      agentContext: 'All Things AI 2027 is held March 23-24 in Raleigh, NC at the Raleigh Convention Center (500 S Salisbury St, downtown Raleigh). It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. The event is organized by The AIE Network. Contact info@allthingsai.org for help.',
+      eventFormat: 'IN_PERSON',
+      codeOfConduct: 'We are dedicated to providing a harassment-free conference experience for everyone. We do not tolerate harassment of conference participants in any form.',
+      refundPolicy: 'Full refund up to 30 days before the event. 50% refund 15-30 days before. No refunds within 14 days.',
+      privacyPolicy: 'Your personal data is used solely for event management and communication. We do not sell your information.',
+      espProvider: 'BEEHIIV',
+      espEnabled: true,
+      espListId: 'pub_allthingsai',
+    },
+  });
+}
+
+export type SeedAllThingsAi2027SessionIds = {
+  seedBatch: string;
+  eventId: string;
+  trackEngId: string;
+  trackBizId: string;
+  trackWorkshopId: string;
+  mainHallId: string;
+  breakoutAId: string;
+  breakoutBId: string;
+  expoHallId: string;
+  workshopLabId: string;
+};
+
+/** Invented 2027 sessions — stamped with the script batch id. */
+export async function seedAllThingsAi2027Sessions(
+  db: SeedBatchWriteClient,
+  ids: SeedAllThingsAi2027SessionIds
+): Promise<Array<{ id: string }>> {
+  const { seedBatch, eventId } = ids;
+  const day1 = '2027-03-23';
+  const day2 = '2027-03-24';
+
+  // Fictional companies only — never attribute fixture speakers to real orgs (#1425).
+  const seedSpeakers2027 = [
+    {
+      title: 'The Future of AI Agents',
+      description:
+        'How autonomous AI agents are reshaping software, business, and society — and what builders need to know.',
+      speakerName: 'Dr. Sarah Chen',
+      speakerTitle: 'VP of Research',
+      speakerCompany: 'Northstar Cognition Labs',
+      speakerBio:
+        'VP of Research at Northstar Cognition Labs. Previously led an independent agent-systems research group. Author of "Agentic AI" (fixture press, 2025).',
+      sessionType: 'KEYNOTE' as const,
+      trackId: ids.trackEngId,
+      roomId: ids.mainHallId,
+      startTime: new Date(`${day1}T09:00:00-04:00`),
+      endTime: new Date(`${day1}T10:00:00-04:00`),
+    },
+    {
+      title: 'Building Production RAG Systems',
+      description:
+        'Architecture patterns, chunking strategies, and retrieval optimization for enterprise RAG.',
+      speakerName: 'Marcus Rivera',
+      speakerTitle: 'Principal Engineer',
+      speakerCompany: 'Vectorgrove Systems',
+      speakerBio:
+        'Principal Engineer at Vectorgrove Systems. Built RAG systems processing 10B+ queries/month.',
+      sessionType: 'TALK' as const,
+      trackId: ids.trackEngId,
+      roomId: ids.mainHallId,
+      startTime: new Date(`${day1}T10:30:00-04:00`),
+      endTime: new Date(`${day1}T11:15:00-04:00`),
+    },
+    {
+      title: 'Fine-tuning LLMs on Enterprise Data',
+      description:
+        'Practical approaches to fine-tuning: when, why, and how to adapt foundation models to your domain.',
+      speakerName: 'Dr. Priya Patel',
+      speakerTitle: 'Head of ML',
+      speakerCompany: 'Lakebench Analytics',
+      speakerBio:
+        'Head of ML at Lakebench Analytics. Led development of an internal fine-tuning platform.',
+      sessionType: 'TALK' as const,
+      trackId: ids.trackEngId,
+      roomId: ids.mainHallId,
+      startTime: new Date(`${day1}T11:30:00-04:00`),
+      endTime: new Date(`${day1}T12:15:00-04:00`),
+    },
+    {
+      title: 'AI Strategy for the C-Suite',
+      description:
+        'Frameworks for building an AI strategy that aligns with business objectives and delivers measurable ROI.',
+      speakerName: 'James Morrison',
+      speakerTitle: 'Managing Director',
+      speakerCompany: 'Meridian Strategy Group',
+      speakerBio:
+        'Managing Director at Meridian Strategy Group. Advises enterprise leaders on AI transformation.',
+      sessionType: 'TALK' as const,
+      trackId: ids.trackBizId,
+      roomId: ids.breakoutAId,
+      startTime: new Date(`${day1}T10:30:00-04:00`),
+      endTime: new Date(`${day1}T11:15:00-04:00`),
+    },
+    {
+      title: 'Measuring AI ROI',
+      description:
+        'Beyond hype: concrete metrics and measurement frameworks for proving AI value to stakeholders.',
+      speakerName: 'Amanda Brooks',
+      speakerTitle: 'CFO',
+      speakerCompany: 'Labelcraft AI',
+      speakerBio:
+        'CFO at Labelcraft AI. Previously led analytics at a fictional SaaS fixture company.',
+      sessionType: 'TALK' as const,
+      trackId: ids.trackBizId,
+      roomId: ids.breakoutAId,
+      startTime: new Date(`${day1}T11:30:00-04:00`),
+      endTime: new Date(`${day1}T12:15:00-04:00`),
+    },
+    {
+      title: 'Hands-On: Building AI Agents with Tool Use',
+      description:
+        'Build a working AI agent from scratch using tool use and the agent loop pattern. Laptops required.',
+      speakerName: 'Elena Vasquez',
+      speakerTitle: 'Developer Advocate',
+      speakerCompany: 'Northstar Cognition Labs',
+      speakerBio:
+        'Developer Advocate at Northstar Cognition Labs. Previously a senior engineer at a payments fixture company.',
+      sessionType: 'WORKSHOP' as const,
+      trackId: ids.trackWorkshopId,
+      roomId: ids.workshopLabId,
+      capacityOverride: 40,
+      startTime: new Date(`${day1}T14:00:00-04:00`),
+      endTime: new Date(`${day1}T16:00:00-04:00`),
+    },
+    {
+      title: 'Responsible AI at Scale',
+      description:
+        'What it really takes to deploy AI responsibly in production — from safety testing to governance.',
+      speakerName: 'James Park',
+      speakerTitle: 'Chief AI Officer',
+      speakerCompany: 'Cascade Compute',
+      speakerBio:
+        'Chief AI Officer at Cascade Compute. Leads responsible AI practices across cloud and productivity products.',
+      sessionType: 'KEYNOTE' as const,
+      trackId: ids.trackEngId,
+      roomId: ids.mainHallId,
+      startTime: new Date(`${day2}T09:00:00-04:00`),
+      endTime: new Date(`${day2}T10:00:00-04:00`),
+    },
+    {
+      title: 'Vector Databases Deep Dive',
+      description:
+        'Benchmarks, architecture decisions, and lessons learned running vector search at scale.',
+      speakerName: 'Chris Wu',
+      speakerTitle: 'Co-founder & CTO',
+      speakerCompany: 'Embedtree Inc',
+      speakerBio:
+        'Co-founder & CTO of Embedtree Inc. Built vector infrastructure serving 50K+ deployments.',
+      sessionType: 'TALK' as const,
+      trackId: ids.trackEngId,
+      roomId: ids.breakoutBId,
+      startTime: new Date(`${day2}T10:30:00-04:00`),
+      endTime: new Date(`${day2}T11:15:00-04:00`),
+    },
+    {
+      title: 'AI-Powered Customer Experience',
+      description:
+        'Case studies from companies that transformed customer support, sales, and engagement with AI.',
+      speakerName: 'Rachel Torres',
+      speakerTitle: 'VP of CX',
+      speakerCompany: 'Helpwave CX',
+      speakerBio:
+        'VP of CX at Helpwave CX. Led their AI-first customer service transformation.',
+      sessionType: 'TALK' as const,
+      trackId: ids.trackBizId,
+      roomId: ids.breakoutAId,
+      startTime: new Date(`${day2}T10:30:00-04:00`),
+      endTime: new Date(`${day2}T11:15:00-04:00`),
+    },
+  ];
+
+  for (const s of seedSpeakers2027) {
+    assertSeedSpeakerCompanyAllowed(s.speakerCompany, {
+      label: s.title,
+      bio: s.speakerBio,
+    });
+  }
+
+  return Promise.all([
+    ...seedSpeakers2027.map((s) =>
+      db.session.create({
+        data: {
+          seedBatch,
+          eventId,
+          trackId: s.trackId,
+          roomId: s.roomId,
+          title: s.title,
+          description: s.description,
+          speakerName: s.speakerName,
+          speakerTitle: s.speakerTitle,
+          speakerCompany: s.speakerCompany,
+          speakerBio: s.speakerBio,
+          sessionType: s.sessionType,
+          isPublished: true,
+          capacityOverride:
+            'capacityOverride' in s ? s.capacityOverride : undefined,
+          startTime: s.startTime,
+          endTime: s.endTime,
+        },
+      })
+    ),
+    db.session.create({
+      data: {
+        seedBatch, eventId, roomId: ids.expoHallId,
+        title: 'Lunch & Expo Hall',
+        description: 'Catered lunch in the Expo Hall. Visit sponsor booths and demos.',
+        sessionType: 'LUNCH', isPublished: true,
+        startTime: new Date(`${day1}T12:15:00-04:00`),
+        endTime: new Date(`${day1}T13:30:00-04:00`),
+      },
+    }),
+    db.session.create({
+      data: (() => {
+        const panelCompany = 'Fixture Ventures Roundtable';
+        assertSeedSpeakerCompanyAllowed(panelCompany, {
+          label: 'The AI Startup Landscape',
+          bio: 'Avery Quinn (Fixture Ventures), Jordan Hale (angel investor), Remy Okonkwo (founder). Moderated by a ConferenceOS fixture host.',
+        });
+        return {
+          seedBatch,
+          eventId, trackId: ids.trackBizId, roomId: ids.mainHallId,
+          title: 'The AI Startup Landscape',
+          description: 'VCs and founders discuss what\'s working, what\'s overhyped, and where the next wave is heading.',
+          speakerName: 'Panel: Avery Quinn, Jordan Hale, Remy Okonkwo',
+          speakerCompany: panelCompany,
+          speakerBio: 'Avery Quinn (Fixture Ventures), Jordan Hale (angel investor), Remy Okonkwo (founder). Moderated by a ConferenceOS fixture host.',
+          sessionType: 'PANEL' as const, isPublished: true,
+          startTime: new Date(`${day2}T14:00:00-04:00`),
+          endTime: new Date(`${day2}T15:00:00-04:00`),
+        };
+      })(),
+    }),
+    db.session.create({
+      data: {
+        seedBatch, eventId, roomId: ids.mainHallId,
+        title: 'Lightning Talks',
+        description: '10 speakers, 5 minutes each. The most exciting ideas in AI, rapid-fire.',
+        sessionType: 'LIGHTNING', isPublished: true,
+        startTime: new Date(`${day2}T15:30:00-04:00`),
+        endTime: new Date(`${day2}T16:30:00-04:00`),
+      },
+    }),
+  ]);
+}
+
+/**
+ * Real All Things AI 2026 archive (speakers/sessions from seed-data/*-2026.json).
+ * Not a fixture: leave seedBatch unmarked (null). Speakers live on Session
+ * rows (`speakerName`); this path does not create SessionSpeaker rows.
+ */
+export async function seedAllThingsAi2026Archive(
+  db: SeedBatchWriteClient,
+  fixtures?: {
+    speakers: ArchiveSpeakerFixture[];
+    sessions: ArchiveSessionFixture[];
+  }
+): Promise<{
+  archiveEvent: { id: string };
+  speakerCount: number;
+  archiveCount: number;
+}> {
+  const speakers2026 = (fixtures?.speakers ??
+    JSON.parse(
+      fs.readFileSync(path.join(__dirname, 'seed-data', 'speakers-2026.json'), 'utf8')
+    )) as ArchiveSpeakerFixture[];
+  const sessions2026 = (fixtures?.sessions ??
+    JSON.parse(
+      fs.readFileSync(path.join(__dirname, 'seed-data', 'sessions-2026.json'), 'utf8')
+    )) as ArchiveSessionFixture[];
+
+  const dcc = await db.venue.create({
+    data: {
+      name: 'Durham Convention Center',
+      address: '301 W Morgan St',
+      city: 'Durham',
+      state: 'NC',
+      zip: '27701',
+      country: 'US',
+      website: 'https://durhamconventioncenter.com',
+      mapUrl: 'https://maps.google.com/?q=Durham+Convention+Center',
+      parkingInfo: 'Morgan-Rigsbee and Durham Centre garages adjacent; metered street parking nearby.',
+      accessibilityInfo: 'Fully wheelchair accessible. Elevators to all levels. ASL interpreters available on request.',
+      emergencyContact: 'DCC Security: (919) 956-9404',
+    },
+  });
+
+  const roomSpecs: Record<string, { capacity: number; roomType: 'MAIN_STAGE' | 'KEYNOTE' | 'BREAKOUT' | 'WORKSHOP' }> = {
+    'Grand Ballrooms 1, 2 & 3': { capacity: 1700, roomType: 'MAIN_STAGE' },
+    'Grand Ballroom 1': { capacity: 450, roomType: 'BREAKOUT' },
+    'Grand Ballroom 2': { capacity: 215, roomType: 'BREAKOUT' },
+    'Grand Ballroom 3': { capacity: 530, roomType: 'BREAKOUT' },
+    'Junior Ballrooms B & C': { capacity: 540, roomType: 'WORKSHOP' },
+    'Junior Ballroom A': { capacity: 180, roomType: 'BREAKOUT' },
+    'Junior Ballroom D': { capacity: 180, roomType: 'BREAKOUT' },
+    'Fletcher Hall': { capacity: 1000, roomType: 'KEYNOTE' },
+  };
+  const roomsByName: Record<string, { id: string }> = {};
+  for (const [name, spec] of Object.entries(roomSpecs)) {
+    roomsByName[name] = await db.room.create({
+      data: { venueId: dcc.id, name, capacity: spec.capacity, roomType: spec.roomType, building: 'Durham Convention Center', accessibleEntrance: true },
+    });
+  }
+
+  const archiveEvent = await db.event.create({
+    data: {
+      seedBatch: null,
+      name: 'All Things AI 2026',
+      slug: 'all-things-ai-2026',
+      description: "The Southeast's largest AI-for-business conference — 80+ speakers, 60 sponsors, keynotes, workshops, and deep dives across AI engineering, governance, and enterprise adoption.",
+      startDate: new Date('2026-03-23T08:00:00-04:00'),
+      endDate: new Date('2026-03-24T18:00:00-04:00'),
+      venueId: dcc.id,
+      status: 'COMPLETED',
+      scheduleStatus: 'PUBLISHED',
+      schedulePublishedAt: new Date('2026-03-01T12:00:00-05:00'),
+      totalCapacity: 2000,
+      hashtag: '#AllThingsAI2026',
+      websiteUrl: 'https://allthingsai.org',
+      xHandle: '@AllThingsAI_',
+      linkedinUrl: 'https://linkedin.com/company/allthingsai',
+      eventFormat: 'IN_PERSON',
+      agentEnabled: false,
+    },
+  });
+
+  const trackNames = [...new Set(sessions2026.map((x) => x.track))];
+  const tracksByName: Record<string, { id: string }> = {};
+  for (const name of trackNames) {
+    tracksByName[name] = await db.track.create({ data: { eventId: archiveEvent.id, name } });
+  }
+
+  const typeMap: Record<string, 'WORKSHOP' | 'KEYNOTE' | 'TALK' | 'LIGHTNING' | 'NETWORKING'> = {
+    workshop: 'WORKSHOP', keynote: 'KEYNOTE', session: 'TALK', 'deep-thoughts': 'TALK', demo: 'TALK', lightning: 'LIGHTNING', social: 'NETWORKING',
+  };
+  const speakersBySlug = Object.fromEntries(speakers2026.map((x) => [x.slug, x]));
+
+  let archiveCount = 0;
+  for (const sx of sessions2026) {
+    const { start, end } = parseTimeRange(sx.date, sx.time);
+    const primary = sx.speakers[0];
+    const profile = primary ? speakersBySlug[primary.speakerSlug] : undefined;
+    // Persist the assert *return*, not the local: whitespace-only / NBSP /
+    // U+FEFF company, bio, and description become null by construction.
+    // Local seeding only: the ordinary after-read / before-write race is
+    // accepted — the source file is not locked between these lookups and
+    // the session.create below.
+    const speakerCompany = assertRealArchiveCompanyAllowed(
+      primary?.company ?? profile?.company,
+      {
+        sourcePath: "prisma/seed-data/sessions-2026.json",
+        label: sx.title,
+      }
+    );
+    const speakerBio = assertRealArchiveTextAllowed(
+      primary?.bio ?? profile?.bio,
+      {
+        sourcePath: "prisma/seed-data/sessions-2026.json",
+        label: sx.title,
+        kind: "bio",
+      }
+    );
+    const description = assertRealArchiveTextAllowed(sx.description, {
+      sourcePath: "prisma/seed-data/sessions-2026.json",
+      label: sx.title,
+      kind: "description",
+    });
+    await db.session.create({
+      data: {
+        seedBatch: null,
+        eventId: archiveEvent.id,
+        trackId: tracksByName[sx.track]?.id,
+        roomId: sx.room ? roomsByName[sx.room]?.id : undefined,
+        title: sx.title,
+        description,
+        speakerName: sx.speakers.map((sp) => sp.name).join(' & ') || undefined,
+        speakerTitle: primary?.title ?? profile?.title,
+        speakerCompany,
+        speakerBio,
+        speakerPhoto: primary?.imageUrl ?? profile?.image,
+        speakerLinkedin: primary?.linkedinUrl ?? profile?.linkedinUrl,
+        startTime: start,
+        endTime: end,
+        sessionType: typeMap[sx.type] ?? 'TALK',
+        slidesUrl: sx.downloadUrl ?? sx.slidesBaseUrl,
+        recordingUrl: sx.recordingUrl,
+        isPublished: true,
+      },
+    });
+    archiveCount++;
+  }
+
+  return {
+    archiveEvent,
+    speakerCount: speakers2026.length,
+    archiveCount,
+  };
+}
+
+async function seedDatabase(prisma: PrismaClient) {
+  const seedBatch = makeSeedBatch('seed');
   console.log('🌱 Seeding All Things AI sample data (2026 archive + 2027 upcoming)...');
 
   // Clean up in reverse dependency order
@@ -183,38 +669,10 @@ async function main() {
   });
 
   // ─── EVENT ──────────────────────────────────────────────
-  const event = await prisma.event.create({
-    data: {
-      name: 'All Things AI 2027',
-      slug: 'all-things-ai-2027',
-      description: 'The premier conference for AI practitioners, business leaders, and builders. Two days of keynotes, deep-dive sessions, hands-on workshops, and community.',
-      // Match production configure script (Mar 23–24 2027, America/New_York).
-      startDate: new Date('2027-03-23T12:00:00.000Z'),
-      endDate: new Date('2027-03-24T22:00:00.000Z'),
-      venueId: venue.id,
-      status: 'PUBLISHED',
-      scheduleStatus: 'PUBLISHED',
-      schedulePublishedAt: new Date('2026-07-19T00:00:00Z'),
-      totalCapacity: 500,
-      hashtag: '#AllThingsAI2027',
-      websiteUrl: 'https://allthingsai.org',
-      xHandle: '@AllThingsAI_',
-      linkedinUrl: 'https://linkedin.com/company/allthingsai',
-      cfpOpen: true,
-      cfpCloseDate: new Date('2027-01-31T23:59:59-05:00'),
-      scholarshipOpen: true,
-      ticketSaleOpen: true,
-      agentEnabled: true,
-      agentName: 'Aiden',
-      agentContext: 'All Things AI 2027 is held March 23-24 in Raleigh, NC at the Raleigh Convention Center (500 S Salisbury St, downtown Raleigh). It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. The event is organized by The AIE Network. Contact info@allthingsai.org for help.',
-      eventFormat: 'IN_PERSON',
-      codeOfConduct: 'We are dedicated to providing a harassment-free conference experience for everyone. We do not tolerate harassment of conference participants in any form.',
-      refundPolicy: 'Full refund up to 30 days before the event. 50% refund 15-30 days before. No refunds within 14 days.',
-      privacyPolicy: 'Your personal data is used solely for event management and communication. We do not sell your information.',
-      espProvider: 'BEEHIIV',
-      espEnabled: true,
-      espListId: 'pub_allthingsai',
-    },
+  const writes = prisma as unknown as SeedBatchWriteClient;
+  const event = await seedAllThingsAi2027Event(writes, {
+    seedBatch,
+    venueId: venue.id,
   });
 
   // ─── TRACKS ─────────────────────────────────────────────
@@ -249,232 +707,103 @@ async function main() {
   });
 
   // ─── TICKET TYPES ──────────────────────────────────────
+  // Non-demo event: price 0 + closed past sale windows only (#1425).
+  // Row shapes (names, quantities, sold) still exercise catalog/UI paths.
+  const closedSaleStart = new Date('2025-01-01T00:00:00.000Z');
+  const closedSaleEnd = new Date('2025-01-02T00:00:00.000Z');
+  const eventDemoMode = false;
+
+  const earlyBirdTicket = {
+    name: 'Early Bird',
+    description: 'Limited early bird pricing — full conference access',
+    price: 0,
+    quantity: 100,
+    sold: 67,
+    saleStartsAt: closedSaleStart,
+    saleEndsAt: closedSaleEnd,
+  };
+  assertSeedTicketTypeAllowed({
+    ...earlyBirdTicket,
+    eventDemoMode,
+    label: earlyBirdTicket.name,
+  });
   const earlyBird = await prisma.ticketType.create({
-    data: {
-      eventId: event.id,
-      name: 'Early Bird',
-      description: 'Limited early bird pricing — full conference access',
-      price: 19900,
-      quantity: 100,
-      sold: 67,
-      saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2026-06-30'),
-    },
+    data: { seedBatch, eventId: event.id, ...earlyBirdTicket },
   });
 
+  const generalTicket = {
+    name: 'General Admission',
+    description: 'Full conference access — all sessions, expo, and meals',
+    price: 0,
+    quantity: 200,
+    sold: 42,
+    saleStartsAt: closedSaleStart,
+    saleEndsAt: closedSaleEnd,
+  };
+  assertSeedTicketTypeAllowed({
+    ...generalTicket,
+    eventDemoMode,
+    label: generalTicket.name,
+  });
   const general = await prisma.ticketType.create({
-    data: {
-      eventId: event.id,
-      name: 'General Admission',
-      description: 'Full conference access — all sessions, expo, and meals',
-      price: 29900,
-      quantity: 200,
-      sold: 42,
-      saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2027-03-22'),
-    },
+    data: { seedBatch, eventId: event.id, ...generalTicket },
   });
 
+  const vipTicket = {
+    name: 'VIP',
+    description: 'Front-row keynote seating, speaker dinner, VIP lounge',
+    price: 0,
+    quantity: 50,
+    sold: 12,
+    saleStartsAt: closedSaleStart,
+    saleEndsAt: closedSaleEnd,
+  };
+  assertSeedTicketTypeAllowed({
+    ...vipTicket,
+    eventDemoMode,
+    label: vipTicket.name,
+  });
   const vip = await prisma.ticketType.create({
-    data: {
-      eventId: event.id,
-      name: 'VIP',
-      description: 'Front-row keynote seating, speaker dinner, VIP lounge',
-      price: 49900,
-      quantity: 50,
-      sold: 12,
-      saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2027-03-22'),
-    },
+    data: { seedBatch, eventId: event.id, ...vipTicket },
   });
 
-  const virtual = await prisma.ticketType.create({
-    data: {
-      eventId: event.id,
-      name: 'Virtual Pass',
-      description: 'Livestream access to all Main Hall sessions + recordings',
-      price: 4900,
-      quantity: 500,
-      sold: 89,
-      isVirtual: true,
-      saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2027-03-24'),
-    },
+  const virtualTicket = {
+    name: 'Virtual Pass',
+    description: 'Livestream access to all Main Hall sessions + recordings',
+    price: 0,
+    quantity: 500,
+    sold: 89,
+    isVirtual: true as const,
+    saleStartsAt: closedSaleStart,
+    saleEndsAt: closedSaleEnd,
+  };
+  assertSeedTicketTypeAllowed({
+    price: virtualTicket.price,
+    saleStartsAt: virtualTicket.saleStartsAt,
+    saleEndsAt: virtualTicket.saleEndsAt,
+    eventDemoMode,
+    label: virtualTicket.name,
   });
+  const virtual = await prisma.ticketType.create({
+    data: { seedBatch, eventId: event.id, ...virtualTicket },
+  });
+  void virtual; // retained for row-shape parity; no registrations use it yet
 
   // ─── SESSIONS (Day 1 Mar 23 / Day 2 Mar 24, EDT) ───────
-  const day1 = '2027-03-23';
-  const day2 = '2027-03-24';
+  const sessions = await seedAllThingsAi2027Sessions(writes, {
+    seedBatch,
+    eventId: event.id,
+    trackEngId: trackEng.id,
+    trackBizId: trackBiz.id,
+    trackWorkshopId: trackWorkshop.id,
+    mainHallId: mainHall.id,
+    breakoutAId: breakoutA.id,
+    breakoutBId: breakoutB.id,
+    expoHallId: expoHall.id,
+    workshopLabId: workshopLab.id,
+  });
+  void sessions;
 
-  const sessions = await Promise.all([
-    // Day 1 Keynote
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackEng.id, roomId: mainHall.id,
-        title: 'The Future of AI Agents',
-        description: 'How autonomous AI agents are reshaping software, business, and society — and what builders need to know.',
-        speakerName: 'Dr. Sarah Chen',
-        speakerTitle: 'VP of Research',
-        speakerCompany: 'Anthropic',
-        speakerBio: 'VP of Research at Anthropic. Previously led Google DeepMind\'s agent systems team. Author of "Agentic AI" (O\'Reilly, 2025).',
-        sessionType: 'KEYNOTE', isPublished: true,
-        startTime: new Date(`${day1}T09:00:00-04:00`),
-        endTime: new Date(`${day1}T10:00:00-04:00`),
-      },
-    }),
-    // Day 1 Engineering talks
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackEng.id, roomId: mainHall.id,
-        title: 'Building Production RAG Systems',
-        description: 'Architecture patterns, chunking strategies, and retrieval optimization for enterprise RAG.',
-        speakerName: 'Marcus Rivera',
-        speakerTitle: 'Principal Engineer',
-        speakerCompany: 'Pinecone',
-        speakerBio: 'Principal Engineer at Pinecone. Built RAG systems processing 10B+ queries/month.',
-        sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day1}T10:30:00-04:00`),
-        endTime: new Date(`${day1}T11:15:00-04:00`),
-      },
-    }),
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackEng.id, roomId: mainHall.id,
-        title: 'Fine-tuning LLMs on Enterprise Data',
-        description: 'Practical approaches to fine-tuning: when, why, and how to adapt foundation models to your domain.',
-        speakerName: 'Dr. Priya Patel',
-        speakerTitle: 'Head of ML',
-        speakerCompany: 'Databricks',
-        speakerBio: 'Head of ML at Databricks. Led development of Mosaic ML fine-tuning platform.',
-        sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day1}T11:30:00-04:00`),
-        endTime: new Date(`${day1}T12:15:00-04:00`),
-      },
-    }),
-    // Day 1 Business talks
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackBiz.id, roomId: breakoutA.id,
-        title: 'AI Strategy for the C-Suite',
-        description: 'Frameworks for building an AI strategy that aligns with business objectives and delivers measurable ROI.',
-        speakerName: 'James Morrison',
-        speakerTitle: 'Managing Director',
-        speakerCompany: 'McKinsey Digital',
-        speakerBio: 'Managing Director at McKinsey Digital. Advises Fortune 500 CEOs on AI transformation.',
-        sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day1}T10:30:00-04:00`),
-        endTime: new Date(`${day1}T11:15:00-04:00`),
-      },
-    }),
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackBiz.id, roomId: breakoutA.id,
-        title: 'Measuring AI ROI',
-        description: 'Beyond hype: concrete metrics and measurement frameworks for proving AI value to stakeholders.',
-        speakerName: 'Amanda Brooks',
-        speakerTitle: 'CFO',
-        speakerCompany: 'Scale AI',
-        speakerBio: 'CFO at Scale AI. Previously led analytics at Salesforce.',
-        sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day1}T11:30:00-04:00`),
-        endTime: new Date(`${day1}T12:15:00-04:00`),
-      },
-    }),
-    // Day 1 Lunch
-    prisma.session.create({
-      data: {
-        eventId: event.id, roomId: expoHall.id,
-        title: 'Lunch & Expo Hall',
-        description: 'Catered lunch in the Expo Hall. Visit sponsor booths and demos.',
-        sessionType: 'LUNCH', isPublished: true,
-        startTime: new Date(`${day1}T12:15:00-04:00`),
-        endTime: new Date(`${day1}T13:30:00-04:00`),
-      },
-    }),
-    // Day 1 Workshop
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackWorkshop.id, roomId: workshopLab.id,
-        title: 'Hands-On: Building AI Agents with Claude',
-        description: 'Build a working AI agent from scratch using Anthropic\'s Claude API, tool use, and the agent loop pattern. Laptops required.',
-        speakerName: 'Elena Vasquez',
-        speakerTitle: 'Developer Advocate',
-        speakerCompany: 'Anthropic',
-        speakerBio: 'Developer Advocate at Anthropic. Previously a senior engineer at Stripe.',
-        sessionType: 'WORKSHOP', isPublished: true, capacityOverride: 40,
-        startTime: new Date(`${day1}T14:00:00-04:00`),
-        endTime: new Date(`${day1}T16:00:00-04:00`),
-      },
-    }),
-    // Day 2 Keynote
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackEng.id, roomId: mainHall.id,
-        title: 'Responsible AI at Scale',
-        description: 'What it really takes to deploy AI responsibly in production — from safety testing to governance.',
-        speakerName: 'James Park',
-        speakerTitle: 'Chief AI Officer',
-        speakerCompany: 'Microsoft',
-        speakerBio: 'Chief AI Officer at Microsoft. Leads responsible AI practices across Azure, Copilot, and 365.',
-        sessionType: 'KEYNOTE', isPublished: true,
-        startTime: new Date(`${day2}T09:00:00-04:00`),
-        endTime: new Date(`${day2}T10:00:00-04:00`),
-      },
-    }),
-    // Day 2 talks
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackEng.id, roomId: breakoutB.id,
-        title: 'Vector Databases Deep Dive',
-        description: 'Benchmarks, architecture decisions, and lessons learned running vector search at scale.',
-        speakerName: 'Chris Wu',
-        speakerTitle: 'Co-founder & CTO',
-        speakerCompany: 'Weaviate',
-        speakerBio: 'Co-founder & CTO of Weaviate. Built vector infrastructure serving 50K+ deployments.',
-        sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day2}T10:30:00-04:00`),
-        endTime: new Date(`${day2}T11:15:00-04:00`),
-      },
-    }),
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackBiz.id, roomId: breakoutA.id,
-        title: 'AI-Powered Customer Experience',
-        description: 'Case studies from companies that transformed customer support, sales, and engagement with AI.',
-        speakerName: 'Rachel Torres',
-        speakerTitle: 'VP of CX',
-        speakerCompany: 'Zendesk',
-        speakerBio: 'VP of CX at Zendesk. Led their AI-first customer service transformation.',
-        sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day2}T10:30:00-04:00`),
-        endTime: new Date(`${day2}T11:15:00-04:00`),
-      },
-    }),
-    // Day 2 panel
-    prisma.session.create({
-      data: {
-        eventId: event.id, trackId: trackBiz.id, roomId: mainHall.id,
-        title: 'The AI Startup Landscape',
-        description: 'VCs and founders discuss what\'s working, what\'s overhyped, and where the next wave is heading.',
-        speakerName: 'Panel: Sarah Guo, Elad Gil, Emad Mostaque',
-        speakerBio: 'Sarah Guo (Conviction), Elad Gil (angel investor), Emad Mostaque (entrepreneur). Moderated by Mark Hinkle.',
-        sessionType: 'PANEL', isPublished: true,
-        startTime: new Date(`${day2}T14:00:00-04:00`),
-        endTime: new Date(`${day2}T15:00:00-04:00`),
-      },
-    }),
-    // Day 2 lightning talks
-    prisma.session.create({
-      data: {
-        eventId: event.id, roomId: mainHall.id,
-        title: 'Lightning Talks',
-        description: '10 speakers, 5 minutes each. The most exciting ideas in AI, rapid-fire.',
-        sessionType: 'LIGHTNING', isPublished: true,
-        startTime: new Date(`${day2}T15:30:00-04:00`),
-        endTime: new Date(`${day2}T16:30:00-04:00`),
-      },
-    }),
-  ]);
 
   // ─── SPONSOR TIERS ─────────────────────────────────────
   const platinum = await prisma.sponsorTier.create({
@@ -504,6 +833,7 @@ async function main() {
   // ─── SPONSORS ──────────────────────────────────────────
   const openai = await prisma.sponsor.create({
     data: {
+      seedBatch,
       companyName: 'OpenAI', website: 'https://openai.com',
       logoUrl: '/sponsors/seed/openai.svg',
       description: 'AI research and deployment company',
@@ -513,6 +843,7 @@ async function main() {
 
   const anthropic = await prisma.sponsor.create({
     data: {
+      seedBatch,
       companyName: 'Anthropic', website: 'https://anthropic.com',
       logoUrl: '/sponsors/seed/anthropic.svg',
       description: 'AI safety company building reliable AI systems',
@@ -522,6 +853,7 @@ async function main() {
 
   const databricks = await prisma.sponsor.create({
     data: {
+      seedBatch,
       companyName: 'Databricks', website: 'https://databricks.com',
       logoUrl: '/sponsors/seed/databricks.svg',
       description: 'Data and AI platform',
@@ -614,6 +946,7 @@ async function main() {
   });
 
   // ─── REGISTRATIONS ─────────────────────────────────────
+  const day1 = '2027-03-23';
   const attendees = [
     { first: 'John', last: 'Smith', email: 'john.smith@bigcorp.com', org: 'BigCorp', job: 'VP Engineering', ticket: general, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:30:00-04:00`) },
     { first: 'Rachel', last: 'Green', email: 'rachel.g@techco.com', org: 'TechCo', job: 'CTO', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:15:00-04:00`) },
@@ -647,12 +980,12 @@ async function main() {
   // ─── FAQ ITEMS ─────────────────────────────────────────
   await prisma.faqItem.createMany({
     data: [
-      { eventId: event.id, question: 'Is parking available?', answer: 'Yes — city parking decks sit adjacent to the Raleigh Convention Center on Salisbury and Lenoir St, with many more decks within a short walk. EV charging is available in city decks. Ride-share drop-off is on Salisbury St.', category: 'Venue', displayOrder: 1 },
-      { eventId: event.id, question: 'What is the WiFi password?', answer: 'Network: AllThingsAI-2027, Password: AI@Raleigh2027! — available throughout the venue.', category: 'Venue', displayOrder: 2 },
-      { eventId: event.id, question: 'Are meals included?', answer: 'Yes. Continental breakfast and catered lunch are included both days for all in-person ticket holders. VIP ticket holders also receive access to the speaker dinner on Sept 15.', category: 'Food', displayOrder: 3 },
-      { eventId: event.id, question: 'What is the dress code?', answer: 'Smart casual. Raleigh in March is mild (50-70°F); bring a light jacket. The venue is climate controlled.', category: 'General', displayOrder: 4 },
-      { eventId: event.id, question: 'Will sessions be recorded?', answer: 'Yes. All Main Hall sessions (keynotes, panels, lightning talks) will be recorded and available to all registered attendees within one week. Breakout sessions are not recorded.', category: 'Sessions', displayOrder: 5 },
-      { eventId: event.id, question: 'What accessibility services are available?', answer: 'The venue is fully wheelchair accessible with elevators on every floor. ASL interpreters are available on request — please note this during registration. Service animals are welcome.', category: 'Accessibility', displayOrder: 6 },
+      { seedBatch, eventId: event.id, question: 'Is parking available?', answer: 'Yes — city parking decks sit adjacent to the Raleigh Convention Center on Salisbury and Lenoir St, with many more decks within a short walk. EV charging is available in city decks. Ride-share drop-off is on Salisbury St.', category: 'Venue', displayOrder: 1 },
+      { seedBatch, eventId: event.id, question: 'What is the WiFi password?', answer: 'Network: AllThingsAI-2027, Password: AI@Raleigh2027! — available throughout the venue.', category: 'Venue', displayOrder: 2 },
+      { seedBatch, eventId: event.id, question: 'Are meals included?', answer: 'Yes. Continental breakfast and catered lunch are included both days for all in-person ticket holders. VIP ticket holders also receive access to the speaker dinner on Sept 15.', category: 'Food', displayOrder: 3 },
+      { seedBatch, eventId: event.id, question: 'What is the dress code?', answer: 'Smart casual. Raleigh in March is mild (50-70°F); bring a light jacket. The venue is climate controlled.', category: 'General', displayOrder: 4 },
+      { seedBatch, eventId: event.id, question: 'Will sessions be recorded?', answer: 'Yes. All Main Hall sessions (keynotes, panels, lightning talks) will be recorded and available to all registered attendees within one week. Breakout sessions are not recorded.', category: 'Sessions', displayOrder: 5 },
+      { seedBatch, eventId: event.id, question: 'What accessibility services are available?', answer: 'The venue is fully wheelchair accessible with elevators on every floor. ASL interpreters are available on request — please note this during registration. Service animals are welcome.', category: 'Accessibility', displayOrder: 6 },
     ],
   });
 
@@ -676,107 +1009,8 @@ async function main() {
 
   // ─── 2026 ARCHIVE EVENT (real All Things AI 2026 content — showcase/recap mode) ───
   // Speakers & sessions sourced from allthingsai.org 2026 site data (prisma/seed-data/*.json)
-  const speakers2026 = JSON.parse(
-    fs.readFileSync(path.join(__dirname, 'seed-data', 'speakers-2026.json'), 'utf8')
-  ) as Array<{ slug: string; name: string; title: string; company: string; bio: string; image: string; linkedinUrl?: string; twitterUrl?: string; website?: string }>;
-  const sessions2026 = JSON.parse(
-    fs.readFileSync(path.join(__dirname, 'seed-data', 'sessions-2026.json'), 'utf8')
-  ) as Array<{ slug: string; title: string; speakers: Array<{ name: string; title: string; company: string; speakerSlug: string; imageUrl?: string; linkedinUrl?: string; bio?: string }>; day: string; date: string; time: string; duration: string; track: string; room: string; type: string; description?: string; tags: string[]; slideCount: number; slidesBaseUrl?: string; downloadUrl?: string; recordingUrl?: string }>;
-
-  const dcc = await prisma.venue.create({
-    data: {
-      name: 'Durham Convention Center',
-      address: '301 W Morgan St',
-      city: 'Durham',
-      state: 'NC',
-      zip: '27701',
-      country: 'US',
-      website: 'https://durhamconventioncenter.com',
-      mapUrl: 'https://maps.google.com/?q=Durham+Convention+Center',
-      parkingInfo: 'Morgan-Rigsbee and Durham Centre garages adjacent; metered street parking nearby.',
-      accessibilityInfo: 'Fully wheelchair accessible. Elevators to all levels. ASL interpreters available on request.',
-      emergencyContact: 'DCC Security: (919) 956-9404',
-    },
-  });
-
-  // Rooms as displayed on the 2026 schedule (capacities from DCC floor plans; Fletcher Hall is in the adjacent Carolina Theatre)
-  const roomSpecs: Record<string, { capacity: number; roomType: 'MAIN_STAGE' | 'KEYNOTE' | 'BREAKOUT' | 'WORKSHOP' }> = {
-    'Grand Ballrooms 1, 2 & 3': { capacity: 1700, roomType: 'MAIN_STAGE' },
-    'Grand Ballroom 1': { capacity: 450, roomType: 'BREAKOUT' },
-    'Grand Ballroom 2': { capacity: 215, roomType: 'BREAKOUT' },
-    'Grand Ballroom 3': { capacity: 530, roomType: 'BREAKOUT' },
-    'Junior Ballrooms B & C': { capacity: 540, roomType: 'WORKSHOP' },
-    'Junior Ballroom A': { capacity: 180, roomType: 'BREAKOUT' },
-    'Junior Ballroom D': { capacity: 180, roomType: 'BREAKOUT' },
-    'Fletcher Hall': { capacity: 1000, roomType: 'KEYNOTE' },
-  };
-  const roomsByName: Record<string, { id: string }> = {};
-  for (const [name, spec] of Object.entries(roomSpecs)) {
-    roomsByName[name] = await prisma.room.create({
-      data: { venueId: dcc.id, name, capacity: spec.capacity, roomType: spec.roomType, building: 'Durham Convention Center', accessibleEntrance: true },
-    });
-  }
-
-  const archiveEvent = await prisma.event.create({
-    data: {
-      name: 'All Things AI 2026',
-      slug: 'all-things-ai-2026',
-      description: "The Southeast's largest AI-for-business conference — 80+ speakers, 60 sponsors, keynotes, workshops, and deep dives across AI engineering, governance, and enterprise adoption.",
-      startDate: new Date('2026-03-23T08:00:00-04:00'),
-      endDate: new Date('2026-03-24T18:00:00-04:00'),
-      venueId: dcc.id,
-      status: 'COMPLETED',
-      scheduleStatus: 'PUBLISHED',
-      schedulePublishedAt: new Date('2026-03-01T12:00:00-05:00'),
-      totalCapacity: 2000,
-      hashtag: '#AllThingsAI2026',
-      websiteUrl: 'https://allthingsai.org',
-      xHandle: '@AllThingsAI_',
-      linkedinUrl: 'https://linkedin.com/company/allthingsai',
-      eventFormat: 'IN_PERSON',
-      agentEnabled: false,
-    },
-  });
-
-  const trackNames = [...new Set(sessions2026.map((x) => x.track))];
-  const tracksByName: Record<string, { id: string }> = {};
-  for (const name of trackNames) {
-    tracksByName[name] = await prisma.track.create({ data: { eventId: archiveEvent.id, name } });
-  }
-
-  const typeMap: Record<string, 'WORKSHOP' | 'KEYNOTE' | 'TALK' | 'LIGHTNING' | 'NETWORKING'> = {
-    workshop: 'WORKSHOP', keynote: 'KEYNOTE', session: 'TALK', 'deep-thoughts': 'TALK', demo: 'TALK', lightning: 'LIGHTNING', social: 'NETWORKING',
-  };
-  const speakersBySlug = Object.fromEntries(speakers2026.map((x) => [x.slug, x]));
-
-  let archiveCount = 0;
-  for (const sx of sessions2026) {
-    const { start, end } = parseTimeRange(sx.date, sx.time);
-    const primary = sx.speakers[0];
-    const profile = primary ? speakersBySlug[primary.speakerSlug] : undefined;
-    await prisma.session.create({
-      data: {
-        eventId: archiveEvent.id,
-        trackId: tracksByName[sx.track]?.id,
-        roomId: sx.room ? roomsByName[sx.room]?.id : undefined,
-        title: sx.title,
-        description: sx.description,
-        speakerName: sx.speakers.map((sp) => sp.name).join(' & ') || undefined,
-        speakerTitle: primary?.title ?? profile?.title,
-        speakerCompany: primary?.company ?? profile?.company,
-        speakerBio: primary?.bio ?? profile?.bio,
-        speakerPhoto: primary?.imageUrl ?? profile?.image,
-        speakerLinkedin: primary?.linkedinUrl ?? profile?.linkedinUrl,
-        startTime: start,
-        endTime: end,
-        sessionType: typeMap[sx.type] ?? 'TALK',
-        slidesUrl: sx.downloadUrl ?? sx.slidesBaseUrl,
-        recordingUrl: sx.recordingUrl,
-        isPublished: true,
-      },
-    });
-    archiveCount++;
-  }
+  const { archiveEvent, speakerCount, archiveCount } = await seedAllThingsAi2026Archive(writes);
+  void archiveEvent;
 
   // ─── KARMA + BADGES (idempotent catalog upserts; #54 / #244 / #245 / #1134 / #1066) ──
   // Mirror of DEFAULT_KARMA_ACTIVITIES in src/lib/karma.ts (keep in sync).
@@ -1045,7 +1279,7 @@ async function main() {
   }
 
   console.log('✅ Seed complete!');
-  console.log(`   Archive: All Things AI 2026 (slug: all-things-ai-2026) — ${speakers2026.length} speakers, ${archiveCount} sessions, 8 rooms at Durham Convention Center`);
+  console.log(`   Archive: All Things AI 2026 (slug: all-things-ai-2026) — ${speakerCount} speakers, ${archiveCount} sessions, 8 rooms at Durham Convention Center`);
   console.log('   Event: All Things AI 2027 (slug: all-things-ai-2027)');
   console.log('   Venue: Raleigh Convention Center (5 rooms + Ballroom/Main booth layouts)');
   console.log('   3 tracks, 4 ticket types, 12 sessions (2027 placeholder schedule)');
@@ -1057,6 +1291,16 @@ async function main() {
   console.log(
     '   NOTE: RCC booth geometry is a representative grid — real coordinates need importing.'
   );
+}
+
+async function main() {
+  assertNotProductionDatabase();
+  const prisma = createPrismaClient();
+  try {
+    await seedDatabase(prisma);
+  } finally {
+    await prisma.$disconnect();
+  }
 }
 
 /**
@@ -1169,9 +1413,15 @@ async function seedRccBoothLayouts(
   }
 }
 
-main()
-  .catch((e) => {
+// Only run when executed as a script (not when imported by unit tests).
+// `seed-demo.ts`.endsWith('seed.ts') is true, so match the prisma/ path.
+const isDirectRun =
+  typeof process.argv[1] === 'string' &&
+  /(?:^|[\\/])prisma[\\/]seed\.(ts|js)$/.test(process.argv[1]);
+
+if (isDirectRun) {
+  main().catch((e) => {
     console.error('Seed failed:', e);
     process.exit(1);
-  })
-  .finally(() => prisma.$disconnect());
+  });
+}

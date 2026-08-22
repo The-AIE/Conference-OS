@@ -29,8 +29,8 @@ interface SessionModalProps {
   tracks: Track[];
   rooms: Room[];
   onClose: () => void;
-  onCreate: (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder'>) => Promise<void>;
-  onUpdate: (sessionId: string, data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt'>>) => Promise<void>;
+  onCreate: (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch'>) => Promise<void>;
+  onUpdate: (sessionId: string, data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch'>>) => Promise<void>;
   /** Only offered in edit mode — opens the parent's confirm dialog. */
   onDelete?: (session: SessionWithRelations) => void;
   onWorkshopMaterialsChange?: (
