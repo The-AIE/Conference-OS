@@ -77,10 +77,12 @@ but is not a pre-merge gate.
   ad-hoc Production data mutation outside a claimed, logged task.
 - **Secret values** — never read, print, create, or rotate one. Adding or
   renaming an env var *name* is fine.
-- **Auth and consent boundaries** — Clerk configuration (dashboard) and any
-  change to consent *policy*. *Delegated until 1.0:*
-  authorization-middleware and PII-handling **code** changes ride delegated
-  Tier-C review (`docs/MCP-RBAC.md`).
+- **Auth and consent boundaries** — any change to consent *policy*: what we
+  collect, what we tell people, and what they agree to. *Delegated until 1.0:*
+  Clerk **dashboard configuration**, plus authorization-middleware and
+  PII-handling **code** changes, ride delegated Tier-C review
+  (`docs/MCP-RBAC.md`). Owner correction 2026-08-22: dashboard configuration is
+  delegated; consent policy is not.
 - **Control-plane files** — anything that defines or enforces the merge
   rules: this file (`AGENTS.md`) and `.agents/gate.json`, the review-evidence
   and merge workflows, `.github/review-evidence-trust.json`,
