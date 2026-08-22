@@ -16,8 +16,10 @@ import {
   GITHUB_IF_RUNS_EVASION_FIXTURES,
   GITHUB_IF_RUNS_POSITIVE_FIXTURES,
   formatGithubIfRunsViolations,
+  formatSyntacticDiagnostics,
   inspectSharedGithubIfRunsUsage,
   legacyRegexWouldReject,
+  parseGithubIfRunsSource,
 } from "../../scripts/github-if-runs-source-check.mjs";
 
 type WorkflowStep = {
@@ -208,6 +210,21 @@ describe("pr-review-evidence status publish (#1458)", () => {
         result.ok,
         `${label} must import and use shared githubIfRuns without a local copy\n${formatGithubIfRunsViolations(result)}`,
       ).toBe(true);
+    }
+  });
+
+  it("every githubIfRuns fixture parses with no syntactic diagnostics", () => {
+    for (const fixture of [
+      ...GITHUB_IF_RUNS_EVASION_FIXTURES,
+      ...GITHUB_IF_RUNS_POSITIVE_FIXTURES,
+      DIFFERENTLY_NAMED_COPY_FIXTURE,
+    ]) {
+      const sourceFile = parseGithubIfRunsSource(fixture.source, fixture.path);
+      const formatted = formatSyntacticDiagnostics(sourceFile);
+      expect(
+        formatted,
+        `${fixture.id} must be a legal module (no syntactic diagnostics)\n${formatted}`,
+      ).toBe("");
     }
   });
 

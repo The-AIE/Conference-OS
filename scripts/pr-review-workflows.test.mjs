@@ -14,8 +14,10 @@ import {
   GITHUB_IF_RUNS_EVASION_FIXTURES,
   GITHUB_IF_RUNS_POSITIVE_FIXTURES,
   formatGithubIfRunsViolations,
+  formatSyntacticDiagnostics,
   inspectSharedGithubIfRunsUsage,
   legacyRegexWouldReject,
+  parseGithubIfRunsSource,
 } from "./github-if-runs-source-check.mjs";
 
 const RISK_TRIAGE_PATH = new URL(
@@ -306,6 +308,22 @@ test("neither review-evidence test suite defines its own githubIfRuns", async ()
       result.ok,
       true,
       `${label} must import and use shared githubIfRuns without a local copy\n${formatGithubIfRunsViolations(result)}`,
+    );
+  }
+});
+
+test("every githubIfRuns fixture parses with no syntactic diagnostics", () => {
+  for (const fixture of [
+    ...GITHUB_IF_RUNS_EVASION_FIXTURES,
+    ...GITHUB_IF_RUNS_POSITIVE_FIXTURES,
+    DIFFERENTLY_NAMED_COPY_FIXTURE,
+  ]) {
+    const sourceFile = parseGithubIfRunsSource(fixture.source, fixture.path);
+    const formatted = formatSyntacticDiagnostics(sourceFile);
+    assert.equal(
+      formatted,
+      "",
+      `${fixture.id} must be a legal module (no syntactic diagnostics)\n${formatted}`,
     );
   }
 });

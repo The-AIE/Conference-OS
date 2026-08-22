@@ -7,41 +7,11 @@
 import ts from "typescript";
 
 /**
- * Structural check used by the review-evidence suites: a file must import
- * `githubIfRuns` from `github-if-runs.mjs` (an alias is allowed) and actually
- * reference that binding, and it must not bind `githubIfRuns` or
- * `evalBooleanExpr` locally.
- *
- * Detected via the TypeScript AST (not regex):
- * - named import of `githubIfRuns` from `github-if-runs.mjs`, including
- *   aliases, with a value-position reference of the local binding
- * - namespace import of the shared module plus `.githubIfRuns` access
- * - local `function` / `async function` / named function-expression of either
- *   helper, regardless of indent or spacing
- * - `const` / `let` / `var` / `export const` / typed / arrow assignment
- * - destructured bindings (object or array)
- * - class methods and property declarations
- * - object-literal methods, property assignments, and `exports.X =` /
- *   `obj.X =` assignments
- * - re-export shims (`export { githubIfRuns }`, `export { x as githubIfRuns }`,
- *   `export * from "./github-if-runs.mjs"`, `export default githubIfRuns`)
- * - a named import of either helper from a module other than
- *   `github-if-runs.mjs`
- * - dynamic `import()` / `require()` that binds or property-accesses a helper,
- *   including `import("./x").then((m) => m.githubIfRuns)`
- * - a side-effect-only `import "./github-if-runs.mjs"` does not satisfy the
- *   named-import requirement
- *
- * Not covered (name-based AST cannot see these; an honest narrow claim):
- * - A rewritten helper under a different identifier (e.g. `function
- *   evaluateIf()` copying the body) with no import or binding of the
- *   canonical names.
- * - Computed property names that are not static strings.
- * - `.githubIfRuns` after the dynamic-import namespace is copied through an
- *   intermediate binding (`const m = await import(x); const n = m; n.githubIfRuns()`).
- *   Direct `const m = await import(x); m.githubIfRuns` is covered.
+ * Single-file TypeScript AST check used by the review-evidence suites.
+ * No type checker and no cross-file analysis. The verbatim guarantee is
+ * `GITHUB_IF_RUNS_SOURCE_CHECK_GUARANTEE` (also appended to every failure
+ * message from `formatGithubIfRunsViolations`).
  */
-
 export const HELPER_NAMES = new Set(["githubIfRuns", "evalBooleanExpr"]);
 
 export const GITHUB_IF_RUNS_SOURCE_CHECKS = [
@@ -56,8 +26,22 @@ export const GITHUB_IF_RUNS_SOURCE_CHECKS = [
   "dynamicOrSideEffectImport",
 ];
 
-const SHARED_PREAMBLE = `import { githubIfRuns } from "./github-if-runs.mjs";
-githubIfRuns("true", "success");
+/**
+ * Verbatim guarantee of `inspectSharedGithubIfRunsUsage`. Copied into
+ * failure messages so a red assertion cannot be read as a stronger claim
+ * than the check actually makes.
+ */
+export const GITHUB_IF_RUNS_SOURCE_CHECK_GUARANTEE = `\
+This check (single-file TypeScript AST; no type checker; no cross-file analysis) establishes:
+(1) a real named or namespace import of githubIfRuns from github-if-runs.mjs (an alias is allowed) whose local binding is referenced in value position — "referenced" is satisfied by \`void run\` or a bare \`run;\`; it establishes the binding is used, not that the helper is called;
+(2) no local declaration or binding of githubIfRuns or evalBooleanExpr in the enumerated forms: function / async function / named function-expression; const / let / var / export const / typed / arrow assignment; destructured bindings; parameters; class methods and properties; object-literal methods and properties, including string-named properties (intended conservatism: { "githubIfRuns": "documentation" } is a finding even with no implementation); obj.X = / exports.X = assignments; re-export shims of those helper names (export { githubIfRuns }, export { x as githubIfRuns }, export * from "./github-if-runs.mjs", export default githubIfRuns); a named import of either helper from a module other than github-if-runs.mjs; dynamic import()/require() that binds or property-accesses a helper in the enumerated shapes (including import("./x").then((m) => m.githubIfRuns)). A side-effect-only import of the shared module does not satisfy (1).
+It does not establish, and a pass is not proof against: cross-file copies; re-export chains (export * from "./third-party-copy.mjs", import { githubIfRuns as run } from "..."; export default run); dynamic-import destructuring that aliases away the helper name (import("./copy.mjs").then(({ githubIfRuns: run }) => run())); property-assignment forms other than plain = (Object.defineProperty(obj, "githubIfRuns", ...), obj.githubIfRuns ||= implementation); runtime code generation (eval / new Function / string- or JSON-built implementations); shadowed bindings that are then used (name match is not binding resolution); a rewritten helper under a different identifier; computed property names that are not static strings; .githubIfRuns after a dynamic-import namespace is copied through an intermediate binding.`;
+
+// Aliased so evasion fixtures may declare a top-level `githubIfRuns` /
+// `evalBooleanExpr` without a duplicate binding. The unaliased named-import
+// happy path lives in GITHUB_IF_RUNS_POSITIVE_FIXTURES and the real suites.
+const SHARED_PREAMBLE = `import { githubIfRuns as sharedGithubIfRuns } from "./github-if-runs.mjs";
+sharedGithubIfRuns("true", "success");
 `;
 
 function scriptKindForPath(path) {
@@ -65,6 +49,34 @@ function scriptKindForPath(path) {
   if (/\.jsx$/i.test(path)) return ts.ScriptKind.JSX;
   if (/\.[cm]?js$/i.test(path)) return ts.ScriptKind.JS;
   return ts.ScriptKind.TS;
+}
+
+/**
+ * Parse with the same ScriptKind selection as the check. Used to assert
+ * fixtures are legal modules (`parseDiagnostics` empty). createSourceFile
+ * does not report semantic diagnostics, so this is syntax only.
+ */
+export function parseGithubIfRunsSource(source, filePath = "<fixture>.ts") {
+  return ts.createSourceFile(
+    filePath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKindForPath(filePath),
+  );
+}
+
+export function formatSyntacticDiagnostics(sourceFile) {
+  const diagnostics = sourceFile.parseDiagnostics ?? [];
+  if (diagnostics.length === 0) return "";
+  return diagnostics
+    .map((diagnostic) => {
+      const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+      const start = diagnostic.start ?? 0;
+      const { line, character } = sourceFile.getLineAndCharacterOfPosition(start);
+      return `${sourceFile.fileName}:${line + 1}:${character + 1}: ${message}`;
+    })
+    .join("\n");
 }
 
 function isCheckEnabled(options, key) {
@@ -218,6 +230,48 @@ function isValueReference(id) {
 }
 
 /**
+ * Single-file TypeScript AST check (no type checker, no cross-file analysis).
+ *
+ * What this establishes:
+ * - A real named or namespace import of `githubIfRuns` from
+ *   `github-if-runs.mjs` (an alias is allowed) whose local binding is
+ *   referenced in value position. "Referenced" is satisfied by `void run`
+ *   or a bare `run;` — it establishes the binding is used, not that the
+ *   helper is called.
+ * - No local declaration or binding of `githubIfRuns` or `evalBooleanExpr`
+ *   in the enumerated forms: function / async function / named
+ *   function-expression; const / let / var / export const / typed / arrow
+ *   assignment; destructured bindings; parameters; class methods and
+ *   properties; object-literal methods and properties, including
+ *   string-named properties (intended conservatism: `{ "githubIfRuns":
+ *   "documentation" }` is a finding even with no implementation); `obj.X =`
+ *   / `exports.X =` assignments; re-export shims of those helper names
+ *   (`export { githubIfRuns }`, `export { x as githubIfRuns }`,
+ *   `export * from "./github-if-runs.mjs"`, `export default githubIfRuns`);
+ *   a named import of either helper from a module other than
+ *   `github-if-runs.mjs`; dynamic `import()` / `require()` that binds or
+ *   property-accesses a helper in the enumerated shapes (including
+ *   `import("./x").then((m) => m.githubIfRuns)`). A side-effect-only
+ *   `import "./github-if-runs.mjs"` does not satisfy the import clause.
+ *
+ * What this does not establish (a pass is not proof against these):
+ * - cross-file copies
+ * - re-export chains (`export * from "./third-party-copy.mjs"`,
+ *   `import { githubIfRuns as run } from "..."; export default run`)
+ * - dynamic-import destructuring that aliases away the helper name
+ *   (`import("./copy.mjs").then(({ githubIfRuns: run }) => run())`)
+ * - property-assignment forms other than plain `=`
+ *   (`Object.defineProperty(obj, "githubIfRuns", ...)`,
+ *   `obj.githubIfRuns ||= implementation`)
+ * - runtime code generation (`eval` / `new Function` / string- or
+ *   JSON-built implementations)
+ * - shadowed bindings that are then used (name match is not binding
+ *   resolution)
+ * - a rewritten helper under a different identifier
+ * - computed property names that are not static strings
+ * - `.githubIfRuns` after a dynamic-import namespace is copied through an
+ *   intermediate binding
+ *
  * @param {string} source
  * @param {string} [filePath]
  * @param {Record<string, boolean>} [options]
@@ -227,13 +281,7 @@ export function inspectSharedGithubIfRunsUsage(
   filePath = "<fixture>.ts",
   options = {},
 ) {
-  const sourceFile = ts.createSourceFile(
-    filePath,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    scriptKindForPath(filePath),
-  );
+  const sourceFile = parseGithubIfRunsSource(source, filePath);
 
   /** @type {{ kind: string, message: string, path: string, line: number }[]} */
   const violations = [];
@@ -490,6 +538,9 @@ export function inspectSharedGithubIfRunsUsage(
     } else if (ts.isPropertyAssignment(node)) {
       const name = staticMemberName(node.name);
       if (name && HELPER_NAMES.has(name)) {
+        // Intended conservatism: a string-named property such as
+        // `{ "githubIfRuns": "documentation" }` is a finding even when
+        // the value is not an implementation. The check is name-based.
         report("objectProperty", node, `object property ${name}`);
       }
     } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
@@ -580,9 +631,10 @@ export function inspectSharedGithubIfRunsUsage(
 
 export function formatGithubIfRunsViolations(result) {
   if (result.ok) return "ok";
-  return result.violations
+  const details = result.violations
     .map((v) => `${v.path}:${v.line}: [${v.kind}] ${v.message}`)
     .join("\n");
+  return `${GITHUB_IF_RUNS_SOURCE_CHECK_GUARANTEE}\n${details}`;
 }
 
 /**
@@ -624,7 +676,8 @@ function fixture(id, branch, body, extra = {}) {
  * One fixture per claimed detection. Each must fail the full check, pass
  * when `branch` is disabled, and (when `legacyMisses`) slip past the old
  * regex. Isolation is the point: the preamble already imports and uses the
- * shared helper, so only `branch` should fire.
+ * shared helper under an alias, so a fixture that declares the bare helper
+ * name is still a legal module, and only `branch` should fire.
  */
 export const GITHUB_IF_RUNS_EVASION_FIXTURES = [
   fixture("indented-function-githubIfRuns", "functionDeclaration", "  function githubIfRuns() {}\n"),
@@ -840,7 +893,9 @@ export const ok = true;
 export const GITHUB_IF_RUNS_POSITIVE_FIXTURES = [
   {
     id: "named-import-and-call",
-    source: SHARED_PREAMBLE,
+    source: `import { githubIfRuns } from "./github-if-runs.mjs";
+githubIfRuns("true", "success");
+`,
     path: "named-import-and-call.ts",
   },
   {
