@@ -181,4 +181,26 @@ describe("pr-review-evidence status publish (#1458)", () => {
       /Cannot evaluate GitHub if remainder/,
     );
   });
+
+  it("neither review-evidence test suite defines its own githubIfRuns", () => {
+    const nodeSuite = readFileSync(
+      resolve("scripts/pr-review-workflows.test.mjs"),
+      "utf8",
+    );
+    const vitestSuite = readFileSync(
+      resolve("tests/unit/pr-review-evidence-cancel.test.ts"),
+      "utf8",
+    );
+    for (const [label, source] of [
+      ["scripts/pr-review-workflows.test.mjs", nodeSuite],
+      ["tests/unit/pr-review-evidence-cancel.test.ts", vitestSuite],
+    ] as const) {
+      expect(source).not.toMatch(/(?:^|\n)(?:export\s+)?function githubIfRuns\s*\(/);
+      expect(source).not.toMatch(/(?:^|\n)(?:const|let|var)\s+githubIfRuns\s*=/);
+      expect(source).not.toMatch(/(?:^|\n)function evalBooleanExpr\s*\(/);
+      expect(source, `${label} must import the shared module`).toMatch(
+        /from ["'][^"']*github-if-runs\.mjs["']/,
+      );
+    }
+  });
 });

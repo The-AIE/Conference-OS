@@ -280,3 +280,38 @@ test("githubIfRuns models implicit success() and throws on unknown remainder", (
     /Cannot evaluate GitHub if remainder/,
   );
 });
+
+test("neither review-evidence test suite defines its own githubIfRuns", async () => {
+  const [nodeSuite, vitestSuite] = await Promise.all([
+    readFile(new URL("./pr-review-workflows.test.mjs", import.meta.url), "utf8"),
+    readFile(
+      new URL("../tests/unit/pr-review-evidence-cancel.test.ts", import.meta.url),
+      "utf8",
+    ),
+  ]);
+  for (const [label, source] of [
+    ["scripts/pr-review-workflows.test.mjs", nodeSuite],
+    ["tests/unit/pr-review-evidence-cancel.test.ts", vitestSuite],
+  ]) {
+    assert.doesNotMatch(
+      source,
+      /(?:^|\n)(?:export\s+)?function githubIfRuns\s*\(/,
+      `${label} must not define githubIfRuns`,
+    );
+    assert.doesNotMatch(
+      source,
+      /(?:^|\n)(?:const|let|var)\s+githubIfRuns\s*=/,
+      `${label} must not assign githubIfRuns`,
+    );
+    assert.doesNotMatch(
+      source,
+      /(?:^|\n)function evalBooleanExpr\s*\(/,
+      `${label} must not define evalBooleanExpr`,
+    );
+    assert.match(
+      source,
+      /from ["'][^"']*github-if-runs\.mjs["']/,
+      `${label} must import githubIfRuns from the shared module`,
+    );
+  }
+});
