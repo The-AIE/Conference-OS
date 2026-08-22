@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { load } from 'js-yaml';
 
 const WORKFLOW = new URL(
   '../.github/workflows/preview-deploy-smoke.yml',
@@ -23,6 +24,10 @@ const CHECKOUT = new URL(
   import.meta.url,
 );
 const HELPERS = new URL('../tests/preview-deploy/helpers.ts', import.meta.url);
+
+async function loadPreviewSmokeWorkflow() {
+  return load(await readFile(WORKFLOW, 'utf8'));
+}
 
 test('preview smoke authorizes the deployed source before secret use', async () => {
   const workflow = await readFile(WORKFLOW, 'utf8');
@@ -180,4 +185,37 @@ test('lane stays scoped to the canonical conference-os-vercel Preview', async ()
     /\^conference-os-vercel-\[a-z0-9-\]\+-the-aie\\\.vercel\\\.app\$/,
   );
   assert.match(workflow, /secrets\.VERCEL_AUTOMATION_BYPASS_SECRET/);
+});
+
+test('preview-smoke concurrency group includes an environment discriminator', async () => {
+  const workflow = await loadPreviewSmokeWorkflow();
+  const group = String(workflow.concurrency?.group ?? '');
+  // Must be an expression, not a constant group name such as "preview-smoke".
+  assert.match(group, /\$\{\{/);
+  // Sibling Vercel projects (conference-os-demo, clerk-authz-ci) share SHA
+  // but not environment. Without this field the group is effectively
+  // constant across projects and a demo deploy cancels canonical smoke.
+  assert.match(
+    group,
+    /github\.event\.deployment_status\.environment/,
+  );
+  assert.doesNotMatch(
+    group,
+    /^preview-smoke-\$\{\{\s*github\.event\.deployment\.sha\s*\|\|\s*github\.run_id\s*\}\}$/,
+  );
+});
+
+test('preview-smoke concurrency still cancels in-progress runs of the same group', async () => {
+  const workflow = await loadPreviewSmokeWorkflow();
+  assert.equal(workflow.concurrency['cancel-in-progress'], true);
+});
+
+test('preview-smoke publish step uses !cancelled() so a supersession does not stamp FAIL', async () => {
+  const workflow = await loadPreviewSmokeWorkflow();
+  const publish = workflow.jobs['preview-smoke'].steps.find(
+    (step) => step.name === 'Publish deployed-SHA final status',
+  );
+  assert.ok(publish, 'missing Publish deployed-SHA final status step');
+  assert.match(String(publish.if ?? ''), /!cancelled\(\)/);
+  assert.doesNotMatch(String(publish.if ?? ''), /\balways\(\)/);
 });

@@ -58,10 +58,22 @@ on:
   deployment_status:
 
 concurrency:
-  # One smoke run per deployed commit. deployment_status.environment is a
-  # constant ("Preview") across every branch, so keying on it would cancel
-  # unrelated branches' runs against each other.
-  group: preview-smoke-${{ github.event.deployment.sha || github.run_id }}
+  # One smoke run per deployed commit per Vercel project. Live
+  # deployment_status payloads set environment to values like
+  # "Preview – conference-os-vercel" (spaces + EN DASH U+2013, not a
+  # hyphen) — it is NOT a constant "Preview". Keying on that field keeps
+  # a sibling project (conference-os-demo, clerk-authz-ci) from cancelling
+  # the canonical project's in-flight smoke. Keep cancel-in-progress: a
+  # re-deploy of the same SHA on the same project is a genuine
+  # supersession.
+  #
+  # Discriminator is github.event.deployment_status.environment because
+  # this workflow is on: deployment_status, so that event type always
+  # populates the status object that triggered the run. Both
+  # deployment.environment and deployment_status.environment carry the
+  # project suffix on real payloads; the status field is the one this
+  # trigger guarantees.
+  group: preview-smoke-${{ github.event.deployment.sha || github.run_id }}-${{ github.event.deployment_status.environment }}
   cancel-in-progress: true
 
 permissions:
@@ -351,25 +363,25 @@ jobs:
 
       - name: Publish deployed-SHA final status
         # `!cancelled()`, not `always()`: the concurrency group above keys on
-        # the deployed SHA with cancel-in-progress, so a second
-        # deployment_status event for the same SHA (e.g. another Vercel
-        # project's deployment finishing) cancels the in-flight run — and
-        # under always(), JOB_STATUS=cancelled fell into the `*` case and
-        # stamped a false "FAIL: deployed preview smoke did not complete"
-        # (same defect class as #1458; observed on this SHA a9d01869's own
-        # PR). A cancelled run must leave the status alone; a genuine
-        # Playwright failure still stamps FAIL (job.status=failure).
+        # the deployed SHA plus the Vercel project environment, with
+        # cancel-in-progress, so a re-deploy of the same SHA on the same
+        # project cancels the in-flight run. Under always(),
+        # JOB_STATUS=cancelled fell into the `*` case and stamped a false
+        # "FAIL: deployed preview smoke did not complete" (same defect class
+        # as #1458; observed on SHA a9d01869's own PR). A cancelled run must
+        # leave the status alone; a genuine Playwright failure still stamps
+        # FAIL (job.status=failure). Remaining cancellations are legitimate
+        # supersessions whose successor run publishes the verdict.
         #
-        # ACCEPTED best-effort residual (review finding, PR #1468): the guard
-        # is evaluated when the step STARTS — cancellation arriving while the
-        # gh api POST below is already in flight cannot recall it, so a
-        # just-cancelled run's verdict can land seconds after the superseding
-        # run stamps `pending` and sit there until that run's own final
-        # publish overwrites it minutes later. That window existed under
-        # always() too (which stamped a wrong verdict on EVERY cancellation,
-        # not just an in-flight one); closing it fully needs stale-run
-        # protection or re-keying the concurrency group — the #1458 follow-up
-        # this minimal fix deliberately leaves open.
+        # ACCEPTED best-effort residual: `!cancelled()` is evaluated when
+        # this step starts. Cancellation that arrives after the `gh api`
+        # POST is already in flight cannot recall it, so a just-cancelled
+        # run's verdict can land seconds after the superseding run stamps
+        # `pending` and sit there until that run's own final publish
+        # overwrites it. That in-flight-POST race is the only remaining
+        # window; with the concurrency key scoped per project, every
+        # cancelled run is a genuine supersession whose successor does
+        # publish.
         if: ${{ !cancelled() && steps.pending.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
