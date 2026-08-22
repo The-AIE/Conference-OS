@@ -17,9 +17,13 @@ import {
   deriveProtectedDatabaseHosts,
   isProvenSafeDatabaseHost,
   matchesProtectedDatabaseHost,
+  normalizeDatabaseHost,
   resolveProtectedDatabaseHosts,
 } from "@/lib/protected-database-hosts";
-import { validateNonProductionDatabaseIsolation } from "@/lib/database-url";
+import {
+  isProductionDatabaseHost,
+  validateNonProductionDatabaseIsolation,
+} from "@/lib/database-url";
 
 const CANONICAL_MARKER = "ep-noisy-wildflower-amb4t05z";
 const ATA_MARKER = "ep-misty-poetry-awxezivj";
@@ -363,6 +367,48 @@ describe("protected-host resolver lockstep (#1396)", () => {
     );
     expect(isProvenSafeDatabaseHost(pooler)).toBe(true);
     expect(isProvenSafeDatabaseHost(spoofed)).toBe(false);
+
+    const bareSafeId = "ep-little-sound-avxpucoh";
+    expect(nodeResolver.isProvenSafeDatabaseHost(bareSafeId)).toBe(
+      isProvenSafeDatabaseHost(bareSafeId),
+    );
+    expect(isProvenSafeDatabaseHost(bareSafeId)).toBe(false);
+    expect(
+      nodeResolver.isProvenSafeDatabaseHost(bareSafeId, undefined, {
+        allowBareEndpointId: true,
+      }),
+    ).toBe(
+      isProvenSafeDatabaseHost(bareSafeId, undefined, {
+        allowBareEndpointId: true,
+      }),
+    );
+    expect(
+      isProvenSafeDatabaseHost(bareSafeId, undefined, {
+        allowBareEndpointId: true,
+      }),
+    ).toBe(true);
+    expect(
+      isProvenSafeDatabaseHost("ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ", undefined, {
+        allowBareEndpointId: true,
+      }),
+    ).toBe(false);
+    expect(
+      nodeResolver.isProvenSafeDatabaseHost(
+        "ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ",
+        undefined,
+        { allowBareEndpointId: true },
+      ),
+    ).toBe(false);
+
+    const asciiProd =
+      "ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+    const fullwidthProd =
+      "ｅｐ－ｎｏｉｓｙ－ｗｉｌｄｆｌｏｗｅｒ－ａｍｂ４ｔ０５ｚ.us-east-1.aws.neon.tech";
+    expect(nodeResolver.normalizeDatabaseHost(fullwidthProd)).toBe(
+      normalizeDatabaseHost(fullwidthProd),
+    );
+    expect(normalizeDatabaseHost(fullwidthProd)).toBe(asciiProd);
+    expect(normalizeDatabaseHost(asciiProd)).toBe(asciiProd);
   });
 });
 
@@ -447,5 +493,139 @@ describe("env-guard production fingerprints include pinBranch: null (#1470)", ()
       "ep-little-sound-avxpucoh-pooler.c-11.us-east-1.aws.neon.tech";
     expect(isProvenSafeDatabaseHost(computePooler)).toBe(true);
     expect(nodeResolver.isProvenSafeDatabaseHost(computePooler)).toBe(true);
+  });
+});
+
+const BARE_SAFE_ID = "ep-little-sound-avxpucoh";
+const FULLWIDTH_BARE_SAFE_ID = "ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ";
+const ASCII_PROD_HOST =
+  "ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+const FULLWIDTH_PROD_HOST =
+  "ｅｐ－ｎｏｉｓｙ－ｗｉｌｄｆｌｏｗｅｒ－ａｍｂ４ｔ０５ｚ.us-east-1.aws.neon.tech";
+const BARE_SAFE_AUTHORITY = `postgresql://u:p@${BARE_SAFE_ID}/app`;
+const UNKNOWN_BARE_AUTHORITY =
+  "postgresql://u:p@ep-totally-unknown-xx0000/app";
+const SELECTOR_SAFE_ON_NONPROD_FQDN = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=endpoint%3D${BARE_SAFE_ID}`;
+const SELECTOR_SAFE_ON_LOCALHOST = `postgresql://u:p@localhost/db?options=endpoint%3D${BARE_SAFE_ID}`;
+const SELECTOR_HOMOGLYPH_ON_NONPROD_FQDN = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=endpoint%3D${FULLWIDTH_BARE_SAFE_ID}`;
+const ASCII_PROD_URL = `postgresql://u:p@${ASCII_PROD_HOST}/db`;
+const FULLWIDTH_PROD_URL = `postgresql://u:p@${FULLWIDTH_PROD_HOST}/db`;
+const FULLWIDTH_NONPROD_HOST =
+  "ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ-pooler.us-east-1.aws.neon.tech";
+const FULLWIDTH_NONPROD_URL = `postgresql://u:p@${FULLWIDTH_NONPROD_HOST}/db?sslmode=require`;
+const FULLWIDTH_DOT_SAFE_HOST =
+  "ep-little-sound-avxpucoh-pooler．us-east-1．aws．neon．tech";
+const FULLWIDTH_DOT_SAFE_URL = `postgresql://u:p@${FULLWIDTH_DOT_SAFE_HOST}/db`;
+
+describe("proven-safe provenance and IDNA (#1483)", () => {
+  it("bare single-label DNS authority is not proven-safe without selector provenance", async () => {
+    const nodeResolver = await import(
+      "../../scripts/protected-database-hosts.mjs"
+    );
+    expect(isProvenSafeDatabaseHost(BARE_SAFE_ID)).toBe(false);
+    expect(nodeResolver.isProvenSafeDatabaseHost(BARE_SAFE_ID)).toBe(false);
+    expect(isProductionDatabaseHost(BARE_SAFE_AUTHORITY)).toBe(true);
+    expect(isProductionDatabaseHost(UNKNOWN_BARE_AUTHORITY)).toBe(true);
+  });
+
+  it("bare endpoint id is proven-safe when allowBareEndpointId is set", async () => {
+    const nodeResolver = await import(
+      "../../scripts/protected-database-hosts.mjs"
+    );
+    expect(
+      isProvenSafeDatabaseHost(BARE_SAFE_ID, undefined, {
+        allowBareEndpointId: true,
+      }),
+    ).toBe(true);
+    expect(
+      nodeResolver.isProvenSafeDatabaseHost(BARE_SAFE_ID, undefined, {
+        allowBareEndpointId: true,
+      }),
+    ).toBe(true);
+    // The flag is not a license for IDNA to manufacture a match. A
+    // homoglyph of the same id must stay unproven even with the option
+    // set — the old unconditional equality could not see this, and
+    // IDNA-on-allowlist incorrectly accepted it.
+    expect(
+      isProvenSafeDatabaseHost(FULLWIDTH_BARE_SAFE_ID, undefined, {
+        allowBareEndpointId: true,
+      }),
+    ).toBe(false);
+    expect(
+      nodeResolver.isProvenSafeDatabaseHost(FULLWIDTH_BARE_SAFE_ID, undefined, {
+        allowBareEndpointId: true,
+      }),
+    ).toBe(false);
+    expect(isProductionDatabaseHost(SELECTOR_SAFE_ON_NONPROD_FQDN)).toBe(
+      false,
+    );
+    expect(isProductionDatabaseHost(SELECTOR_SAFE_ON_LOCALHOST)).toBe(false);
+    expect(isProductionDatabaseHost(SELECTOR_HOMOGLYPH_ON_NONPROD_FQDN)).toBe(
+      true,
+    );
+  });
+
+  it("full-width homoglyph of a production host is production in both modes", async () => {
+    const nodeResolver = await import(
+      "../../scripts/protected-database-hosts.mjs"
+    );
+    expect(FULLWIDTH_PROD_HOST).not.toBe(ASCII_PROD_HOST);
+    expect(normalizeDatabaseHost(FULLWIDTH_PROD_HOST)).toBe(ASCII_PROD_HOST);
+    expect(nodeResolver.normalizeDatabaseHost(FULLWIDTH_PROD_HOST)).toBe(
+      ASCII_PROD_HOST,
+    );
+    expect(isProductionDatabaseHost(ASCII_PROD_URL)).toBe(true);
+    expect(
+      isProductionDatabaseHost(ASCII_PROD_URL, { requireProvenSafe: false }),
+    ).toBe(true);
+    expect(isProductionDatabaseHost(FULLWIDTH_PROD_URL)).toBe(true);
+    expect(
+      isProductionDatabaseHost(FULLWIDTH_PROD_URL, {
+        requireProvenSafe: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("still allows documented neon.tech nonprod FQDNs, loopback, and IDNA nonprod", () => {
+    expect(
+      isProvenSafeDatabaseHost(
+        "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech",
+      ),
+    ).toBe(true);
+    expect(isProvenSafeDatabaseHost("localhost")).toBe(true);
+    expect(isProvenSafeDatabaseHost("127.0.0.1")).toBe(true);
+    expect(isProvenSafeDatabaseHost("[::1]")).toBe(true);
+    // Strict mode must not treat an IDNA-derived nonprod homoglyph as
+    // proven-safe. Build-isolation still allows it: it is not a
+    // production fingerprint.
+    expect(isProductionDatabaseHost(FULLWIDTH_NONPROD_URL)).toBe(true);
+    expect(
+      isProductionDatabaseHost(FULLWIDTH_NONPROD_URL, {
+        requireProvenSafe: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("refuses a full-width-dot form of a documented-safe FQDN in strict mode (#1483)", async () => {
+    const nodeResolver = await import(
+      "../../scripts/protected-database-hosts.mjs"
+    );
+    expect(FULLWIDTH_DOT_SAFE_HOST.includes(".")).toBe(false);
+    expect(normalizeDatabaseHost(FULLWIDTH_DOT_SAFE_HOST)).toBe(
+      "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech",
+    );
+    expect(nodeResolver.normalizeDatabaseHost(FULLWIDTH_DOT_SAFE_HOST)).toBe(
+      "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech",
+    );
+    expect(isProvenSafeDatabaseHost(FULLWIDTH_DOT_SAFE_HOST)).toBe(false);
+    expect(nodeResolver.isProvenSafeDatabaseHost(FULLWIDTH_DOT_SAFE_HOST)).toBe(
+      false,
+    );
+    expect(isProductionDatabaseHost(FULLWIDTH_DOT_SAFE_URL)).toBe(true);
+    expect(
+      isProductionDatabaseHost(FULLWIDTH_DOT_SAFE_URL, {
+        requireProvenSafe: false,
+      }),
+    ).toBe(false);
   });
 });

@@ -307,3 +307,96 @@ describe("database-env-guard fail-closed (#1470 round 3)", () => {
     ).toBeNull();
   });
 });
+
+const BARE_SAFE_ID = "ep-little-sound-avxpucoh";
+const FULLWIDTH_BARE_SAFE_ID = "ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ";
+const BARE_SAFE_AUTHORITY = `postgresql://u:p@${BARE_SAFE_ID}/app`;
+const UNKNOWN_BARE_AUTHORITY =
+  "postgresql://u:p@ep-totally-unknown-xx0000/app";
+const SELECTOR_SAFE_ON_NONPROD_FQDN = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=endpoint%3D${BARE_SAFE_ID}`;
+const SELECTOR_SAFE_ON_LOCALHOST = `postgresql://u:p@localhost/db?options=endpoint%3D${BARE_SAFE_ID}`;
+const SELECTOR_SAFE_ON_PROJECT = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=project%3D${BARE_SAFE_ID}`;
+const SELECTOR_HOMOGLYPH_ON_NONPROD_FQDN = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=endpoint%3D${FULLWIDTH_BARE_SAFE_ID}`;
+const ASCII_PROD_HOST =
+  "ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+const FULLWIDTH_PROD_HOST =
+  "ｅｐ－ｎｏｉｓｙ－ｗｉｌｄｆｌｏｗｅｒ－ａｍｂ４ｔ０５ｚ.us-east-1.aws.neon.tech";
+const ASCII_PROD_URL = `postgresql://u:p@${ASCII_PROD_HOST}/db`;
+const FULLWIDTH_PROD_URL = `postgresql://u:p@${FULLWIDTH_PROD_HOST}/db`;
+const FULLWIDTH_NONPROD_URL =
+  "postgresql://u:p@ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ-pooler.us-east-1.aws.neon.tech/db?sslmode=require";
+const FULLWIDTH_DOT_SAFE_HOST =
+  "ep-little-sound-avxpucoh-pooler．us-east-1．aws．neon．tech";
+const FULLWIDTH_DOT_SAFE_URL = `postgresql://u:p@${FULLWIDTH_DOT_SAFE_HOST}/db`;
+
+describe("database-env-guard selector provenance and IDNA (#1483)", () => {
+  it("refuses a bare single-label DNS authority equal to a safe fingerprint", () => {
+    expect(isProductionDatabaseHost(BARE_SAFE_AUTHORITY)).toBe(true);
+    expect(isProductionDatabaseHost(UNKNOWN_BARE_AUTHORITY)).toBe(true);
+  });
+
+  it("still recognises a Neon selector value as proven-safe", () => {
+    expect(isProductionDatabaseHost(SELECTOR_SAFE_ON_NONPROD_FQDN)).toBe(
+      false,
+    );
+    expect(isProductionDatabaseHost(SELECTOR_SAFE_ON_LOCALHOST)).toBe(false);
+    expect(isProductionDatabaseHost(SELECTOR_SAFE_ON_PROJECT)).toBe(false);
+    const targets = extractDatabaseConnectionTargets(
+      SELECTOR_SAFE_ON_NONPROD_FQDN,
+    );
+    expect(targets?.neonEndpoints).toEqual([BARE_SAFE_ID]);
+    const homoglyphTargets = extractDatabaseConnectionTargets(
+      SELECTOR_HOMOGLYPH_ON_NONPROD_FQDN,
+    );
+    expect(homoglyphTargets?.neonEndpoints).toEqual([FULLWIDTH_BARE_SAFE_ID]);
+    expect(isProductionDatabaseHost(SELECTOR_HOMOGLYPH_ON_NONPROD_FQDN)).toBe(
+      true,
+    );
+  });
+
+  it("treats a full-width production homoglyph as production in both modes", () => {
+    expect(FULLWIDTH_PROD_HOST).not.toBe(ASCII_PROD_HOST);
+    expect(isProductionDatabaseHost(ASCII_PROD_URL)).toBe(true);
+    expect(
+      isProductionDatabaseHost(ASCII_PROD_URL, { requireProvenSafe: false }),
+    ).toBe(true);
+    expect(isProductionDatabaseHost(FULLWIDTH_PROD_URL)).toBe(true);
+    expect(
+      isProductionDatabaseHost(FULLWIDTH_PROD_URL, {
+        requireProvenSafe: false,
+      }),
+    ).toBe(true);
+    expect(
+      validateNonProductionDatabaseIsolation(FULLWIDTH_PROD_URL, {
+        vercelEnv: "preview",
+      }),
+    ).toMatch(/Production Neon host/);
+  });
+
+  it("still allows documented neon.tech nonprod FQDNs, loopback, and IDNA nonprod", () => {
+    expect(isProductionDatabaseHost(LOCAL)).toBe(false);
+    expect(isProductionDatabaseHost(LOOPBACK)).toBe(false);
+    expect(isProductionDatabaseHost(NONPROD)).toBe(false);
+    expect(isProductionDatabaseHost(FULLWIDTH_NONPROD_URL)).toBe(true);
+    expect(
+      isProductionDatabaseHost(FULLWIDTH_NONPROD_URL, {
+        requireProvenSafe: false,
+      }),
+    ).toBe(false);
+    expect(
+      validateNonProductionDatabaseIsolation(NONPROD, {
+        vercelEnv: "preview",
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses a full-width-dot form of a documented-safe FQDN in strict mode (#1483)", () => {
+    expect(FULLWIDTH_DOT_SAFE_HOST.includes(".")).toBe(false);
+    expect(isProductionDatabaseHost(FULLWIDTH_DOT_SAFE_URL)).toBe(true);
+    expect(
+      isProductionDatabaseHost(FULLWIDTH_DOT_SAFE_URL, {
+        requireProvenSafe: false,
+      }),
+    ).toBe(false);
+  });
+});

@@ -306,35 +306,53 @@ export function isProductionDatabaseHost(databaseUrl, markerOrOptions) {
   }
 
   const fingerprints = productionFingerprintsForGuard(marker);
-  const candidates = [];
-  const seen = new Set();
-  const pushCandidate = (raw) => {
+  const denylistValues = [];
+  const allowlistCandidates = [];
+  const seenDenylist = new Set();
+  const seenAllowlist = new Set();
+  const pushCandidate = (raw, allowBareEndpointId) => {
     if (raw == null || !String(raw).trim()) return;
-    const normalized = normalizeDatabaseHost(raw);
+    const trimmed = String(raw).trim();
+    const normalized = normalizeDatabaseHost(trimmed);
     const value =
-      normalized === null ? String(raw).trim().toLowerCase() : normalized;
-    if (!value || seen.has(value)) return;
-    seen.add(value);
-    candidates.push(value);
+      normalized === null ? trimmed.toLowerCase() : normalized;
+    if (!value) return;
+    // Denylist uses the IDNA form so a production homoglyph is caught.
+    if (!seenDenylist.has(value)) {
+      seenDenylist.add(value);
+      denylistValues.push(value);
+    }
+    // Allowlist uses the raw (pre-IDNA) value so IDNA cannot manufacture
+    // a proven-safe match. Do not collapse distinct raws that IDNA-equal.
+    const allowKey = `${allowBareEndpointId ? "1" : "0"}\0${trimmed}`;
+    if (seenAllowlist.has(allowKey)) return;
+    seenAllowlist.add(allowKey);
+    allowlistCandidates.push({ raw: trimmed, allowBareEndpointId });
   };
-  pushCandidate(targets.authorityHost);
-  pushCandidate(targets.driverHost);
-  pushCandidate(targets.hostaddr);
+  // Hostnames first so a bare DNS authority that also appears as a
+  // selector keeps hostname provenance (no bare-id equality).
+  pushCandidate(targets.authorityHost, false);
+  pushCandidate(targets.driverHost, false);
+  pushCandidate(targets.hostaddr, false);
   for (const endpoint of targets.neonEndpoints) {
-    pushCandidate(endpoint);
+    pushCandidate(endpoint, true);
   }
 
-  if (candidates.length === 0) return true;
+  if (allowlistCandidates.length === 0) return true;
 
-  for (const candidate of candidates) {
-    if (matchesProtectedDatabaseHost(candidate, fingerprints)) {
+  for (const value of denylistValues) {
+    if (matchesProtectedDatabaseHost(value, fingerprints)) {
       return true;
     }
   }
 
   if (requireProvenSafe) {
-    for (const candidate of candidates) {
-      if (!isProvenSafeDatabaseHost(candidate)) {
+    for (const candidate of allowlistCandidates) {
+      if (
+        !isProvenSafeDatabaseHost(candidate.raw, undefined, {
+          allowBareEndpointId: candidate.allowBareEndpointId,
+        })
+      ) {
         return true;
       }
     }
@@ -342,7 +360,7 @@ export function isProductionDatabaseHost(databaseUrl, markerOrOptions) {
     const rawHostaddr = String(targets.hostaddr ?? "").trim();
     if (rawHostaddr) {
       const hostaddrNorm = normalizeDatabaseHost(rawHostaddr);
-      if (hostaddrNorm === null || !isProvenSafeDatabaseHost(hostaddrNorm)) {
+      if (hostaddrNorm === null || !isProvenSafeDatabaseHost(rawHostaddr)) {
         return true;
       }
     }

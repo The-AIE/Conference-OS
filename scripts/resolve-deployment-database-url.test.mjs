@@ -24,6 +24,7 @@ import {
   ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
   resolveProtectedDatabaseHosts,
 } from "./protected-database-hosts.mjs";
+import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAP = path.join(ROOT, "config", "install-database-map.json");
@@ -131,6 +132,31 @@ test("isProtectedDatabaseUrl matches config markers", () => {
     "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/db";
   assert.equal(isProtectedDatabaseUrl(prod), true);
   assert.equal(isProtectedDatabaseUrl(nonprod), false);
+});
+
+test("isProtectedDatabaseUrl still leaves documented nonprod and loopback unprotected (#1483)", () => {
+  assert.equal(
+    isProtectedDatabaseUrl(
+      "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/db",
+    ),
+    false,
+  );
+  assert.equal(
+    isProtectedDatabaseUrl("postgresql://u:p@localhost:5432/conference_os"),
+    false,
+  );
+  assert.equal(
+    isProtectedDatabaseUrl("postgresql://u:p@127.0.0.1:5432/conference_os"),
+    false,
+  );
+  // A full-width-dot homoglyph of the documented nonprod host is not a
+  // production fingerprint (denylist stays quiet) but is also not
+  // proven-safe: strict mode must refuse it. IDNA-on-allowlist accepted
+  // this; the pre-IDNA allowlist does not.
+  const fullWidthDotSafe =
+    "postgresql://u:p@ep-little-sound-avxpucoh-pooler．us-east-1．aws．neon．tech/db";
+  assert.equal(isProtectedDatabaseUrl(fullWidthDotSafe), false);
+  assert.equal(isProductionDatabaseHost(fullWidthDotSafe), true);
 });
 
 test("extractDatabaseHostname follows driver host= precedence (#1470)", () => {

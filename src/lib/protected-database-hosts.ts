@@ -37,6 +37,8 @@
  * must produce the identical default set.
  */
 
+import { domainToASCII } from "node:url";
+
 import installDatabaseMap from "../../config/install-database-map.json";
 
 type InstallEntry = {
@@ -216,23 +218,10 @@ export function matchesProtectedDatabaseHost(
 }
 
 /**
- * Normalize a connection-string host for equality and allowlist checks.
- *
- * Percent-decode, lowercase, strip one trailing dot, strip surrounding
- * IPv6 brackets. Returns `null` when percent-decoding throws — callers
- * must treat that as "cannot prove equal / cannot prove safe" (fail
- * closed). Empty or missing input returns `""`.
- *
- * Stated limit (#1483 — not fixed here): this does not run IDNA /
- * `domainToASCII`. A full-width homoglyph of a production endpoint
- * therefore does not equal the ASCII fingerprint. Strict mode still
- * refuses that name as an unknown host; build-isolation mode does
- * not — `isProductionDatabaseHost(fullwidth, { requireProvenSafe: false })`
- * is `false` where the ASCII form is `true`. That is not a live
- * bypass: Node's `dns.lookup` does no IDNA, so the homoglyph fails
- * `ENOTFOUND` rather than resolving to production.
+ * Percent-decode, lowercase, strip one trailing dot, strip IPv6 brackets.
+ * No IDNA — the proven-safe allowlist must see this pre-IDNA form (#1483).
  */
-export function normalizeDatabaseHost(
+function shapeDatabaseHost(
   host: string | null | undefined,
 ): string | null {
   if (host == null) return "";
@@ -251,6 +240,38 @@ export function normalizeDatabaseHost(
     value = value.slice(1, -1);
   }
   return value;
+}
+
+/**
+ * Normalize a connection-string host for equality and denylist checks.
+ *
+ * Percent-decode, lowercase, strip one trailing dot, strip surrounding
+ * IPv6 brackets, then apply IDNA (`domainToASCII`) so a homoglyph of a
+ * production endpoint compares equal to the ASCII fingerprint (#1483).
+ * Returns `null` when percent-decoding throws or IDNA yields empty —
+ * callers must treat that as "cannot prove equal / cannot prove safe"
+ * (fail closed). Empty or missing input returns `""`.
+ *
+ * IPv6 literals (a `:` after bracket stripping) skip IDNA:
+ * `domainToASCII("::1")` is empty, and loopback must remain allowed.
+ *
+ * IDNA belongs only on the denylist / equality path, where it makes the
+ * guard stricter. {@link isProvenSafeDatabaseHost} must not treat an
+ * IDNA-derived form as proven-safe.
+ */
+export function normalizeDatabaseHost(
+  host: string | null | undefined,
+): string | null {
+  const value = shapeDatabaseHost(host);
+  if (value === null) return null;
+  if (!value) return "";
+  // IPv6 literals: domainToASCII("::1") is empty.
+  if (value.includes(":")) {
+    return value;
+  }
+  const ascii = domainToASCII(value);
+  if (!ascii) return null;
+  return ascii;
 }
 
 /**
@@ -376,14 +397,36 @@ export const SAFE_DATABASE_HOST_FINGERPRINTS: readonly string[] = Object.freeze(
   deriveSafeDatabaseHostFingerprints(installDatabaseMap),
 );
 
+export type ProvenSafeDatabaseHostOptions = {
+  /**
+   * When true, a needle that equals a safe fingerprint is proven-safe.
+   * Only for values that arrived from a Neon selector field
+   * (`options=endpoint=` / `options=project=`). Authority and driver
+   * hosts must not set this — a single-label DNS name equal to a
+   * fingerprint is not a Neon-controlled FQDN (#1483).
+   */
+  allowBareEndpointId?: boolean;
+};
+
 /**
  * True when `host` is loopback or a documented preview/nonprod Neon
- * fingerprint. Bare endpoint ids (Neon `options=endpoint=` /
- * `options=project=`) must equal a fingerprint. Hostnames must be
+ * fingerprint. Hostnames must be
  * `{fingerprint}[-pooler].{c-N.}?{region}.{aws|azure|gcp}.neon.tech`
  * — the fingerprint label sits directly beneath the Neon cloud zone
  * (optional compute id `c-N`, then region + cloud), not at arbitrary
  * depth under `*.neon.tech`.
+ *
+ * The `needle === fingerprint` equality branch is opt-in via
+ * `allowBareEndpointId` and is only for values that arrived from a
+ * Neon selector field (`options=endpoint=` / `options=project=`).
+ * Callers must thread that provenance; authority hostnames and
+ * driver hosts must not set it. A single-label DNS name equal to a
+ * fingerprint is not a Neon-controlled FQDN (#1483).
+ *
+ * IDNA must not manufacture an allowlist match: if the pre-IDNA
+ * shaped host is not already its ASCII form, the host is not
+ * proven-safe. IPv6 literals skip that check (`domainToASCII("::1")`
+ * is empty; loopback must remain allowed).
  *
  * Substring matching is intentionally not used here: an allowlist that
  * merely `includes(fingerprint)` would treat
@@ -392,30 +435,28 @@ export const SAFE_DATABASE_HOST_FINGERPRINTS: readonly string[] = Object.freeze(
  * `ep-<id>.attacker.example.neon.tech` as proven-safe (#1470 round 3).
  * (`matchesProtectedDatabaseHost` keeps `includes` — there substring
  * matching is the fail-closed direction.)
- *
- * Stated limit (#1483 — not fixed here): the `needle === fingerprint`
- * branch exists so Neon selector values (`options=endpoint=` /
- * `options=project=`) are recognised as a bare endpoint or project id.
- * Authority hostnames go through this same function, so a single-label
- * DNS host equal to a safe fingerprint is also accepted:
- * `isProvenSafeDatabaseHost("ep-little-sound-avxpucoh")` is `true`,
- * and `postgresql://u:p@ep-little-sound-avxpucoh/app` is therefore not
- * refused in strict mode. That name is not a Neon-controlled FQDN; it
- * can resolve via `/etc/hosts` or a DNS search domain. #1483's fix is
- * to make the bare-id branch opt-in for selector-sourced values only.
  */
 export function isProvenSafeDatabaseHost(
   host: string | null | undefined,
   safeFingerprints: readonly string[] = SAFE_DATABASE_HOST_FINGERPRINTS,
+  options: ProvenSafeDatabaseHostOptions = {},
 ): boolean {
+  const allowBareEndpointId = options?.allowBareEndpointId === true;
+
   if (!host) return false;
-  const needle = normalizeDatabaseHost(host);
+  const needle = shapeDatabaseHost(host);
   if (needle === null || !needle) return false;
+  // IDNA belongs on the denylist path only. If it would change the
+  // host, this is not a genuinely-ASCII allowlist hit (fail closed).
+  if (!needle.includes(":")) {
+    const ascii = domainToASCII(needle);
+    if (!ascii || ascii !== needle) return false;
+  }
   if (isLocalDatabaseHost(needle)) return true;
   for (const marker of safeFingerprints) {
     if (!marker) continue;
     const fingerprint = String(marker).toLowerCase();
-    if (needle === fingerprint) return true;
+    if (allowBareEndpointId && needle === fingerprint) return true;
     if (!needle.endsWith(".neon.tech")) continue;
     const labels = needle.split(".");
     const firstLabel = labels[0] ?? "";
