@@ -1,0 +1,96 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Pure composition of the preview-smoke job concurrency group.
+ *
+ * Mirrors the GitHub Actions expression on jobs.preview-smoke.concurrency
+ * in `.github/workflows/preview-deploy-smoke.yml`. Tests that import this
+ * helper verify the key's composition and (via YAML assertions) the
+ * workflow's structure. They do not exercise GitHub Actions' actual
+ * cancellation behaviour.
+ */
+
+/**
+ * The workflow's concurrency.group expression, including GitHub's
+ * `${{ }}` wrappers. Used to assert YAML structure matches this helper.
+ */
+export const PREVIEW_SMOKE_CONCURRENCY_GROUP_EXPR =
+  'preview-smoke-${{ github.event.deployment.sha || github.run_id }}-${{ github.event.deployment_status.environment || github.event.deployment.environment || github.run_id }}';
+
+/**
+ * GitHub Actions `||`: first truthy operand. Empty string, null,
+ * undefined, false, and 0 are falsy — matching how a missing
+ * `deployment_status.environment` evaluates to `''` rather than
+ * remaining unset.
+ *
+ * @param {...unknown} values
+ * @returns {string}
+ */
+export function githubExprOr(...values) {
+  for (const value of values) {
+    if (value !== null && value !== undefined && value !== '' && value !== false && value !== 0) {
+      return String(value);
+    }
+  }
+  return '';
+}
+
+/**
+ * @typedef {object} PreviewSmokeConcurrencyEvent
+ * @property {string | null | undefined} [sha] github.event.deployment.sha
+ * @property {string | null | undefined} [statusEnvironment] github.event.deployment_status.environment
+ * @property {string | null | undefined} [deploymentEnvironment] github.event.deployment.environment
+ * @property {string | number | null | undefined} [runId] github.run_id
+ * @property {string | null | undefined} [state] github.event.deployment_status.state
+ */
+
+/**
+ * Concurrency group string the workflow would evaluate for a simulated
+ * `deployment_status` payload.
+ *
+ * @param {PreviewSmokeConcurrencyEvent} event
+ * @returns {string}
+ */
+export function previewSmokeConcurrencyGroup(event) {
+  const shaPart = githubExprOr(event.sha, event.runId);
+  const envPart = githubExprOr(
+    event.statusEnvironment,
+    event.deploymentEnvironment,
+    event.runId,
+  );
+  return `preview-smoke-${shaPart}-${envPart}`;
+}
+
+/**
+ * Job-scope concurrency is acquired only when the job runs. The
+ * preview-smoke `if` requires `deployment_status.state == success`, so
+ * pending / in_progress / failure / error events skip the job and do
+ * not enter the group even when they would compute the same group
+ * string.
+ *
+ * @param {PreviewSmokeConcurrencyEvent} event
+ * @returns {boolean}
+ */
+export function previewSmokeJobRuns(event) {
+  return event.state === 'success';
+}
+
+/**
+ * Two events contend (same cancel-in-progress group) only when both
+ * would run the job and they evaluate to the same group string.
+ *
+ * @param {PreviewSmokeConcurrencyEvent} a
+ * @param {PreviewSmokeConcurrencyEvent} b
+ * @returns {boolean}
+ */
+export function previewSmokeJobsContend(a, b) {
+  return (
+    previewSmokeJobRuns(a) &&
+    previewSmokeJobRuns(b) &&
+    previewSmokeConcurrencyGroup(a) === previewSmokeConcurrencyGroup(b)
+  );
+}

@@ -7,6 +7,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { load } from 'js-yaml';
+import {
+  PREVIEW_SMOKE_CONCURRENCY_GROUP_EXPR,
+  previewSmokeConcurrencyGroup,
+  previewSmokeJobRuns,
+  previewSmokeJobsContend,
+} from './preview-smoke-concurrency.mjs';
 
 const WORKFLOW = new URL(
   '../.github/workflows/preview-deploy-smoke.yml',
@@ -187,27 +193,29 @@ test('lane stays scoped to the canonical conference-os-vercel Preview', async ()
   assert.match(workflow, /secrets\.VERCEL_AUTOMATION_BYPASS_SECRET/);
 });
 
-test('preview-smoke concurrency group includes an environment discriminator', async () => {
+test('preview-smoke concurrency is on the job, not the workflow', async () => {
+  // These assertions check YAML structure and the group expression's
+  // composition. GitHub's actual cancellation behaviour is not exercised.
+  const source = await readFile(WORKFLOW, 'utf8');
   const workflow = await loadPreviewSmokeWorkflow();
-  const group = String(workflow.concurrency?.group ?? '');
-  // Must be an expression, not a constant group name such as "preview-smoke".
+  const job = workflow.jobs['preview-smoke'];
+
+  assert.equal(workflow.concurrency, undefined);
+  assert.doesNotMatch(source, /^concurrency:/m);
+  assert.ok(job.concurrency, 'missing jobs.preview-smoke.concurrency');
+
+  const group = String(job.concurrency.group ?? '');
+  assert.equal(group.replace(/\s+/g, ' ').trim(), PREVIEW_SMOKE_CONCURRENCY_GROUP_EXPR);
   assert.match(group, /\$\{\{/);
-  // Sibling Vercel projects (conference-os-demo, clerk-authz-ci) share SHA
-  // but not environment. Without this field the group is effectively
-  // constant across projects and a demo deploy cancels canonical smoke.
   assert.match(
     group,
-    /github\.event\.deployment_status\.environment/,
+    /github\.event\.deployment_status\.environment\s*\|\|\s*github\.event\.deployment\.environment\s*\|\|\s*github\.run_id/,
   );
   assert.doesNotMatch(
     group,
     /^preview-smoke-\$\{\{\s*github\.event\.deployment\.sha\s*\|\|\s*github\.run_id\s*\}\}$/,
   );
-});
-
-test('preview-smoke concurrency still cancels in-progress runs of the same group', async () => {
-  const workflow = await loadPreviewSmokeWorkflow();
-  assert.equal(workflow.concurrency['cancel-in-progress'], true);
+  assert.equal(job.concurrency['cancel-in-progress'], true);
 });
 
 test('preview-smoke publish step uses !cancelled() so a supersession does not stamp FAIL', async () => {
@@ -218,4 +226,107 @@ test('preview-smoke publish step uses !cancelled() so a supersession does not st
   assert.ok(publish, 'missing Publish deployed-SHA final status step');
   assert.match(String(publish.if ?? ''), /!cancelled\(\)/);
   assert.doesNotMatch(String(publish.if ?? ''), /\balways\(\)/);
+});
+
+test('preview-smoke concurrency group strings compose the intended grouping', () => {
+  // Verifies key composition from a simulated event payload. Does not
+  // exercise GitHub Actions' scheduler or cancel-in-progress behaviour.
+  const sha = 'a'.repeat(40);
+  const canonical = 'Preview – conference-os-vercel';
+  const sibling = 'Preview – conference-os-demo';
+  const runA = '111';
+  const runB = '222';
+
+  const canonicalSuccess = {
+    sha,
+    statusEnvironment: canonical,
+    state: 'success',
+    runId: runA,
+  };
+  const siblingSuccess = {
+    sha,
+    statusEnvironment: sibling,
+    state: 'success',
+    runId: runB,
+  };
+  const sameProjectRedeploy = {
+    sha,
+    statusEnvironment: canonical,
+    state: 'success',
+    runId: runB,
+  };
+  const sameProjectFailure = {
+    sha,
+    statusEnvironment: canonical,
+    state: 'failure',
+    runId: runB,
+  };
+  const missingStatusEnv = {
+    sha,
+    statusEnvironment: '',
+    deploymentEnvironment: canonical,
+    state: 'success',
+    runId: runA,
+  };
+  const missingBothEnvs = {
+    sha,
+    statusEnvironment: '',
+    deploymentEnvironment: '',
+    state: 'success',
+    runId: runA,
+  };
+
+  const cases = [
+    {
+      name: 'same-SHA/different-project',
+      a: canonicalSuccess,
+      b: siblingSuccess,
+      aKey: `preview-smoke-${sha}-${canonical}`,
+      bKey: `preview-smoke-${sha}-${sibling}`,
+      contend: false,
+    },
+    {
+      name: 'same-project successor-success',
+      a: canonicalSuccess,
+      b: sameProjectRedeploy,
+      aKey: `preview-smoke-${sha}-${canonical}`,
+      bKey: `preview-smoke-${sha}-${canonical}`,
+      contend: true,
+    },
+    {
+      name: 'same-project successor-failure',
+      a: canonicalSuccess,
+      b: sameProjectFailure,
+      aKey: `preview-smoke-${sha}-${canonical}`,
+      bKey: `preview-smoke-${sha}-${canonical}`,
+      contend: false,
+    },
+    {
+      name: 'missing-environment falls back rather than empty suffix',
+      a: missingStatusEnv,
+      b: missingBothEnvs,
+      aKey: `preview-smoke-${sha}-${canonical}`,
+      bKey: `preview-smoke-${sha}-${runA}`,
+      contend: false,
+    },
+  ];
+
+  for (const row of cases) {
+    const aKey = previewSmokeConcurrencyGroup(row.a);
+    const bKey = previewSmokeConcurrencyGroup(row.b);
+    assert.equal(aKey, row.aKey, `${row.name}: a key`);
+    assert.equal(bKey, row.bKey, `${row.name}: b key`);
+    assert.equal(
+      previewSmokeJobsContend(row.a, row.b),
+      row.contend,
+      `${row.name}: contend`,
+    );
+    assert.doesNotMatch(aKey, /preview-smoke-[0-9a-f]{40}-$/);
+    assert.doesNotMatch(bKey, /preview-smoke-[0-9a-f]{40}-$/);
+  }
+
+  assert.equal(previewSmokeJobRuns(canonicalSuccess), true);
+  assert.equal(previewSmokeJobRuns(sameProjectFailure), false);
+  assert.equal(previewSmokeJobRuns({ ...canonicalSuccess, state: 'error' }), false);
+  assert.equal(previewSmokeJobRuns({ ...canonicalSuccess, state: 'pending' }), false);
 });
