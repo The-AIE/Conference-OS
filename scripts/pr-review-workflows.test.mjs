@@ -224,10 +224,13 @@ test("comment edits and deletes always re-evaluate prior evidence", async () => 
   );
 });
 
-// The publish step's cancellation predicate, pinned whole — un-negated and
-// un-extended. See tests/unit/pr-review-evidence-cancel.test.ts for the twin.
-const CANCELLED_EXPRESSION =
-  /^\$\{\{\s*job\.status\s*==\s*(['"])cancelled\1\s*\}\}$/;
+// The publish step's cancellation predicate, pinned as an EXACT string — not a
+// pattern, and not trimmed. The value is consumed by an exact shell `case`
+// match at pr-review-evidence.yml:174, so anything looser lets a runtime-broken
+// workflow keep this suite green. See the twin in
+// tests/unit/pr-review-evidence-cancel.test.ts for the three false-greens that
+// motivated it.
+const CANCELLED_EXPRESSION = "${{ job.status == 'cancelled' }}";
 
 test("concurrency cancellation does not stamp a review-evidence failure status (#1458)", async () => {
   const reviewWorkflow = await readFile(REVIEW_WORKFLOW_PATH, "utf8");
@@ -243,10 +246,9 @@ test("concurrency cancellation does not stamp a review-evidence failure status (
   assert.equal(githubIfRuns("!success()", "cancelled"), true);
   // `cancelled()` is an `if:`-only status-check function; in `env:` it is not a
   // valid expression and made the whole workflow fail to load (#1458/#1501).
-  // Anchored whole-expression pin: an unanchored one admits
-  // `${{ !(job.status == 'cancelled') }}`, which resolves false on cancellation
-  // and falls through to `state=failure` — the spurious red #1458 removed.
-  assert.match(publish.env.CANCELLED.trim(), CANCELLED_EXPRESSION);
+  assert.equal(publish.env.CANCELLED, CANCELLED_EXPRESSION);
+  // Redundant under exact equality, kept as an explicit epitaph for the #1462
+  // form so the specific regression is named at the assertion site.
   assert.doesNotMatch(publish.env.CANCELLED, /cancelled\(\)/);
   assert.equal(
     publishedCommitState(publish.run, { status: "", cancelled: "true" }),
