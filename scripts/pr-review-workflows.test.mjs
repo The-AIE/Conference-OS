@@ -7,6 +7,22 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { load } from "js-yaml";
+import { githubIfRuns, publishedCommitState } from "./github-if-runs.mjs";
+import {
+  DIFFERENTLY_NAMED_COPY_FIXTURE,
+  DUPLICATE_BINDING_PROOF_FIXTURE,
+  GITHUB_IF_RUNS_EVASION_FIXTURES,
+  GITHUB_IF_RUNS_POSITIVE_FIXTURES,
+  formatGithubIfRunsViolations,
+  formatModuleDiagnostics,
+  formatSyntacticDiagnostics,
+  inspectSharedGithubIfRunsUsage,
+  legacyRegexWouldReject,
+  parseGithubIfRunsSource,
+  validateGithubIfRunsModule,
+  validateGithubIfRunsModules,
+} from "./github-if-runs-source-check.mjs";
 
 const RISK_TRIAGE_PATH = new URL(
   "../.github/workflows/pr-risk-triage.yml",
@@ -21,6 +37,15 @@ const REVIEW_WORKFLOW_PATH = new URL(
   import.meta.url
 );
 const REVIEW_SCRIPT_PATH = new URL("./pr-review-evidence.mjs", import.meta.url);
+
+function publishStepFromYaml(reviewWorkflow) {
+  const doc = load(reviewWorkflow);
+  const steps = doc?.jobs?.["review-evidence"]?.steps;
+  assert.ok(Array.isArray(steps) && steps.length > 0, "missing review-evidence steps");
+  const publish = steps.find((step) => step.name === "Publish exact-head status");
+  assert.ok(publish, "missing Publish exact-head status step");
+  return publish;
+}
 
 test("both PR lifecycle workflows use trusted default-branch code and one classifier", async () => {
   const [riskTriage, reviewWorkflow, reviewScript] = await Promise.all([
@@ -124,12 +149,25 @@ test("evaluation failure replaces prior success on the current head", async () =
     reviewWorkflow.slice(invalidateIndex, evaluateIndex),
     /-f state="pending"[\s\S]*?-f context="review-evidence"/
   );
-  assert.match(
-    reviewWorkflow.slice(publishIndex),
-    /if: always\(\)[\s\S]*?\*\) state=failure ;;/
+  const publish = publishStepFromYaml(reviewWorkflow);
+  assert.match(publish.run, /^\s*\*\) state=failure ;;/m);
+  assert.equal(
+    githubIfRuns(publish.if, "cancelled"),
+    true,
+    "cancelled runs must still reach status publish so a prior success cannot survive (#1458)"
   );
-  // The evaluator's `status` output is the only thing that decides the published
-  // state: a legacy pass/fail output must not be able to override a crash.
+  assert.equal(
+    githubIfRuns(publish.if, "failure"),
+    true,
+    "a genuine job failure must still reach fail-closed publish"
+  );
+  assert.equal(
+    githubIfRuns(publish.if, "success"),
+    true,
+    "success (including continue-on-error evaluate crash) must still publish"
+  );
+  // STATUS decides the published state except on cancellation, which stamps
+  // pending. A legacy pass/fail output must not be able to override a crash.
   assert.doesNotMatch(reviewWorkflow, /\$RESULT/);
 });
 
@@ -185,3 +223,186 @@ test("comment edits and deletes always re-evaluate prior evidence", async () => 
     /--expected-head "\$\{\{ steps\.pull\.outputs\.head_sha \}\}"/
   );
 });
+
+test("concurrency cancellation does not stamp a review-evidence failure status (#1458)", async () => {
+  const reviewWorkflow = await readFile(REVIEW_WORKFLOW_PATH, "utf8");
+  const publish = publishStepFromYaml(reviewWorkflow);
+  const live = publish.if;
+  const skipOnCancel =
+    "(success() || failure()) && (steps.evidence.outputs.head_sha != '' || steps.pull.outputs.head_sha != '')";
+
+  assert.equal(githubIfRuns(live, "cancelled"), true, String(live));
+  // Non-vacuity: skip-on-cancel MUST evaluate false, otherwise this suite
+  // cannot catch a re-narrow that writes nothing on cancel.
+  assert.equal(githubIfRuns(skipOnCancel, "cancelled"), false);
+  assert.equal(githubIfRuns("!success()", "cancelled"), true);
+  assert.match(publish.env.CANCELLED, /cancelled\(\)/);
+  assert.equal(
+    publishedCommitState(publish.run, { status: "", cancelled: "true" }),
+    "pending",
+    "cancelled branch must yield pending, not failure and not nothing",
+  );
+  assert.equal(
+    publishedCommitState(publish.run, { status: "success", cancelled: "true" }),
+    "pending",
+  );
+});
+
+test("a genuine evaluation crash still fail-closes the review-evidence status (#1458)", async () => {
+  const reviewWorkflow = await readFile(REVIEW_WORKFLOW_PATH, "utf8");
+  const doc = load(reviewWorkflow);
+  const steps = doc.jobs["review-evidence"].steps;
+  const evaluate = steps.find(
+    (step) => step.name === "Evaluate current-head review evidence"
+  );
+  const publish = publishStepFromYaml(reviewWorkflow);
+
+  assert.equal(evaluate["continue-on-error"], true);
+  assert.equal(githubIfRuns(publish.if, "failure"), true, String(publish.if));
+  assert.equal(githubIfRuns(publish.if, "success"), true, String(publish.if));
+  assert.equal(githubIfRuns(false, "failure"), false);
+  assert.equal(githubIfRuns("false", "failure"), false);
+  assert.match(publish.run, /case "\$\{CANCELLED\}:\$\{STATUS\}" in/);
+  assert.match(publish.run, /^\s*\*\) state=failure ;;/m);
+  assert.match(publish.run, /-f state="\$state"/);
+  assert.match(publish.run, /-f context="review-evidence"/);
+  assert.match(
+    publish.env.REASON,
+    /review evidence evaluation failed closed/
+  );
+  assert.equal(
+    publishedCommitState(publish.run, { status: "", cancelled: "false" }),
+    "failure",
+  );
+});
+
+test("githubIfRuns models implicit success() and throws on unknown remainder", () => {
+  assert.equal(githubIfRuns("true", "cancelled"), false);
+  assert.equal(githubIfRuns("true", "success"), true);
+  assert.equal(githubIfRuns(true, "cancelled"), false);
+  assert.equal(githubIfRuns("always()", "cancelled"), true);
+  assert.throws(
+    () => githubIfRuns("always() && steps.evidence.outputs.status != ''", "cancelled"),
+    /Unknown step output/,
+  );
+  assert.throws(
+    () => githubIfRuns("steps.nope.outputs.nope != ''", "success"),
+    /Unknown step output/,
+  );
+  assert.throws(
+    () => githubIfRuns("github.event_name == 'x'", "success"),
+    /Cannot evaluate GitHub if remainder/,
+  );
+});
+
+test("neither review-evidence test suite defines its own githubIfRuns", async () => {
+  const [nodeSuite, vitestSuite] = await Promise.all([
+    readFile(new URL("./pr-review-workflows.test.mjs", import.meta.url), "utf8"),
+    readFile(
+      new URL("../tests/unit/pr-review-evidence-cancel.test.ts", import.meta.url),
+      "utf8",
+    ),
+  ]);
+  for (const [label, source] of [
+    ["scripts/pr-review-workflows.test.mjs", nodeSuite],
+    ["tests/unit/pr-review-evidence-cancel.test.ts", vitestSuite],
+  ]) {
+    const result = inspectSharedGithubIfRunsUsage(source, label);
+    assert.equal(
+      result.ok,
+      true,
+      `${label} must import and use shared githubIfRuns without a local copy\n${formatGithubIfRunsViolations(result)}`,
+    );
+  }
+});
+
+test("every githubIfRuns fixture is a valid module", () => {
+  const fixtures = [
+    ...GITHUB_IF_RUNS_EVASION_FIXTURES,
+    ...GITHUB_IF_RUNS_POSITIVE_FIXTURES,
+    DIFFERENTLY_NAMED_COPY_FIXTURE,
+  ];
+  const results = validateGithubIfRunsModules(fixtures);
+  for (const [index, fixture] of fixtures.entries()) {
+    const formatted = formatModuleDiagnostics(results[index].diagnostics);
+    assert.equal(
+      formatted,
+      "",
+      `${fixture.id} must be a legal module (no syntactic or semantic diagnostics)\n${formatted}`,
+    );
+  }
+});
+
+test("module validation rejects a duplicate githubIfRuns binding that parseDiagnostics miss", () => {
+  const { source, path } = DUPLICATE_BINDING_PROOF_FIXTURE;
+  const parseOnly = formatSyntacticDiagnostics(parseGithubIfRunsSource(source, path));
+  assert.equal(
+    parseOnly,
+    "",
+    "parseDiagnostics must stay empty so this proves binder validation is doing the work",
+  );
+  const { diagnostics } = validateGithubIfRunsModule(source, path);
+  const formatted = formatModuleDiagnostics(diagnostics);
+  assert.notEqual(
+    diagnostics.length,
+    0,
+    "duplicate binding must be rejected by binder/semantic diagnostics",
+  );
+  assert.match(
+    formatted,
+    /Duplicate identifier|Cannot redeclare|conflicts with local declaration/i,
+    formatted,
+  );
+});
+
+for (const fixture of GITHUB_IF_RUNS_POSITIVE_FIXTURES) {
+  test(`AST check accepts ${fixture.id}`, () => {
+    const result = inspectSharedGithubIfRunsUsage(fixture.source, fixture.path);
+    assert.equal(result.ok, true, formatGithubIfRunsViolations(result));
+  });
+}
+
+test(`AST check does not claim ${DIFFERENTLY_NAMED_COPY_FIXTURE.id}`, () => {
+  const result = inspectSharedGithubIfRunsUsage(
+    DIFFERENTLY_NAMED_COPY_FIXTURE.source,
+    DIFFERENTLY_NAMED_COPY_FIXTURE.path,
+  );
+  assert.equal(
+    result.ok,
+    true,
+    "a rewritten helper under a different identifier is outside the claimed guarantee\n" +
+      formatGithubIfRunsViolations(result),
+  );
+});
+
+for (const fixture of GITHUB_IF_RUNS_EVASION_FIXTURES) {
+  test(`AST check rejects ${fixture.id}`, () => {
+    const full = inspectSharedGithubIfRunsUsage(fixture.source, fixture.path);
+    assert.equal(
+      full.ok,
+      false,
+      `${fixture.id} must be rejected\n${formatGithubIfRunsViolations(full)}`,
+    );
+    assert.ok(
+      full.violations.some((violation) => violation.kind === fixture.branch),
+      `${fixture.id} expected kind ${fixture.branch}, got:\n${formatGithubIfRunsViolations(full)}`,
+    );
+
+    const ablated = inspectSharedGithubIfRunsUsage(fixture.source, fixture.path, {
+      [fixture.branch]: false,
+    });
+    assert.equal(
+      ablated.ok,
+      true,
+      `${fixture.id} must pass when ${fixture.branch} is disabled\n${formatGithubIfRunsViolations(ablated)}`,
+    );
+
+    if (fixture.legacyMisses) {
+      assert.equal(
+        legacyRegexWouldReject(fixture.source),
+        false,
+        `${fixture.id} must be a form the legacy regex misses`,
+      );
+    }
+  });
+}
