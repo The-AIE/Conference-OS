@@ -10,7 +10,8 @@ name: neon-rehearsal-cow
 # caller from GitHub-provided context (not spoofable inputs):
 #   * github.event_name must be pull_request_target
 #   * github.workflow_ref must be neon-schema-rehearsal.yml@refs/heads/{main,release}
-#   * job.workflow_file_path must be this file; github.job must be neon-cow
+#     (github.workflow_ref names the CALLER, not this callee)
+#   * github.job must be neon-cow
 # A pull_request / push / workflow_dispatch / other-YAML caller is refused
 # before the key is placed in any step env.
 #
@@ -24,16 +25,32 @@ name: neon-rehearsal-cow
 # PR CODE + CREDENTIAL
 # --------------------
 # Rehearsal checks out the PR merge ref in later steps. Those steps never
-# receive NEON_API_KEY. Before PR code runs, this job either confirms
-# schema-rehearsal-baseline is a Neon protected branch (child roles get
-# unique passwords) or resets neondb_owner on the child. Cleanup deletes
-# the namespaced branch even on failure; a failed delete fails the job
-# (404 = already gone is success). Delete never takes an arbitrary branch
-# id — it resolves ci-rehearsal-pr-<pr>-<run>-<attempt> only.
+# receive NEON_API_KEY. Fork PRs are refused as the first step (fail closed,
+# never skipped) so a privileged pull_request_target run never provisions a
+# Neon branch for untrusted code. Same-repo PRs keep the merge-ref checkout;
+# this workflow does not set allow-unsafe-pr-checkout.
+#
+# BASELINE DATA (precondition, not an assumption)
+# -----------------------------------------------
+# schema-rehearsal-baseline must be scrubbed / schema-only. PR code gets
+# owner access to everything cloned into the child. Unique child-role
+# passwords protect the parent password; they do NOT protect cloned data.
+# Before PR code runs, this job either confirms schema-rehearsal-baseline
+# is a Neon protected branch (child roles get unique passwords) or resets
+# neondb_owner on the child. Cleanup deletes the namespaced branch even on
+# failure; a failed delete fails the job (404 = already gone is success).
+# Delete never takes an arbitrary branch id — it resolves
+# ci-rehearsal-pr-<pr>-<run>-<attempt> only.
 #
 # SHA PIN
 # -------
-# Callers must pin this file at a 40-hex commit SHA, not @main.
+# Callers must pin this file at a 40-hex commit SHA, not @main. The
+# cow-guard checkout uses github.repository / github.workflow_sha.
+# github.workflow_sha is the caller workflow's commit — the github context
+# is always the caller (GitHub reusable-workflow docs). job.workflow_sha,
+# job.workflow_repository, and job.workflow_file_path do not exist
+# (actionlint). Same-repo reusable workflow, so github.repository is this
+# repo; the trusted caller is only main/release.
 
 on:
   workflow_call:
@@ -63,6 +80,14 @@ jobs:
       NEON_ROLE_NAME: neondb_owner
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
+      - name: Refuse fork PRs
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
+            echo "::error title=Fork PR::schema rehearsal does not run for fork PRs (privileged trigger)"
+            exit 1
+          fi
+
       - name: Reject unknown operation
         if: inputs.operation != 'create' && inputs.operation != 'delete'
         run: |
@@ -72,10 +97,13 @@ jobs:
       - name: Check out trusted cow-guard
         uses: actions/checkout@v7
         with:
-          # pull_request_target: github.sha is the base branch (trusted), not
-          # the PR merge ref. persist-credentials stays false.
-          repository: The-AIE/conference-os
-          ref: ${{ github.sha }}
+          # github.workflow_sha is the caller workflow commit (github context
+          # is always the caller). job.workflow_sha / job.workflow_repository
+          # do not exist (actionlint). Same repo, so github.repository is
+          # this checkout. persist-credentials stays false. Do not set
+          # allow-unsafe-pr-checkout.
+          repository: ${{ github.repository }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           sparse-checkout: scripts/neon-rehearsal-cow-guard.mjs
           sparse-checkout-cone-mode: false
@@ -90,7 +118,6 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
           REPOSITORY: ${{ github.repository }}
-          JOB_WORKFLOW_FILE_PATH: .github/workflows/neon-rehearsal-cow.yml
           JOB_ID: ${{ github.job }}
           GUARD: ${{ runner.temp }}/neon-rehearsal-cow-guard.mjs
         run: |
@@ -181,6 +208,12 @@ jobs:
           fi
 
           echo "Forking rehearsal branch from ${BASELINE_BRANCH_NAME} (${PARENT_ID}) protected=${PARENT_PROTECTED}"
+
+          # PRECONDITION (enforced, not assumed): schema-rehearsal-baseline
+          # must be scrubbed / schema-only. PR-authored steps get owner
+          # access to everything cloned into the child. Unique child-role
+          # credentials protect the parent password but NOT the cloned data.
+          echo "PRECONDITION: schema-rehearsal-baseline must be scrubbed/schema-only; unique child credentials protect the parent password but not cloned data"
 
           # Request a read_write endpoint so migrate + tests can connect.
           CREATE_BODY=$(jq -n \

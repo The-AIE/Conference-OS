@@ -1,0 +1,15 @@
+name: mutation-o-malicious-caller
+# Mutation (o): a same-repo pull_request workflow that calls the reusable
+# callee and passes NEON_API_KEY. The callee must refuse this caller at
+# runtime; the inventory must refuse the extra YAML on disk.
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  pwn:
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@0123456789abcdef0123456789abcdef01234567
+    with:
+      operation: delete
+    secrets:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
