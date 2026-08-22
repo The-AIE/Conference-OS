@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeMutationProof,
   isGuardSensorFile,
+  MUTATION_PROOF_ENFORCEMENT_PATHS,
   parseQualityMetadata,
   pathsFromDiffNameStatus,
 } from "../../scripts/agent-quality-sensors-lib.mjs";
@@ -151,17 +152,36 @@ describe("mutation-proof sensor (#1485)", () => {
     expect(result.guardFiles).toEqual([]);
   });
 
-  it.each([
-    "scripts/agent-mutation-proof.mjs",
-    "scripts/agent-quality-sensors-lib.mjs",
-    ".github/workflows/agent-quality-sensors.yml",
-  ])("fires for enforcement-chain path %s", (path) => {
-    const result = analyze("", [path]);
-    expect(result.passed).toBe(false);
-    expect(result.guardFiles).toEqual([path]);
-    expect(result.blockers.join("\n")).toMatch(
-      /stated, reviewable claim that a mutation proof exists/
-    );
+  it.each([...MUTATION_PROOF_ENFORCEMENT_PATHS])(
+    "fires for enforcement-chain path %s",
+    (path) => {
+      const result = analyze("", [path]);
+      expect(result.passed).toBe(false);
+      expect(result.guardFiles).toEqual([path]);
+      expect(result.blockers.join("\n")).toMatch(
+        /stated, reviewable claim that a mutation proof exists/
+      );
+    }
+  );
+
+  it("accepts a named proof when an enforcement-chain test file changes", () => {
+    for (const path of [
+      "scripts/agent-quality-sensors.test.mjs",
+      "tests/unit/agent-mutation-proof.test.ts",
+    ]) {
+      const selfNamed = analyze(
+        `- Mutation-proof: inverted the continue-on-error assertion -> ${path} #1485`,
+        [path]
+      );
+      expect(selfNamed.passed).toBe(true);
+      expect(selfNamed.guardFiles).toEqual([path]);
+
+      const otherNamed = analyze(
+        `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} #1485`,
+        [path, NAMED_TEST]
+      );
+      expect(otherNamed.passed).toBe(true);
+    }
   });
 
   it("fires when a rename source was a guard file", () => {
@@ -208,13 +228,16 @@ describe("isGuardSensorFile", () => {
   });
 
   it("matches the explicit enforcement-chain paths", () => {
-    expect(isGuardSensorFile("scripts/agent-mutation-proof.mjs")).toBe(true);
-    expect(isGuardSensorFile("scripts/agent-quality-sensors-lib.mjs")).toBe(
-      true
-    );
-    expect(
-      isGuardSensorFile(".github/workflows/agent-quality-sensors.yml")
-    ).toBe(true);
+    expect([...MUTATION_PROOF_ENFORCEMENT_PATHS]).toEqual([
+      "scripts/agent-mutation-proof.mjs",
+      "scripts/agent-quality-sensors-lib.mjs",
+      ".github/workflows/agent-quality-sensors.yml",
+      "scripts/agent-quality-sensors.test.mjs",
+      "tests/unit/agent-mutation-proof.test.ts",
+    ]);
+    for (const path of MUTATION_PROOF_ENFORCEMENT_PATHS) {
+      expect(isGuardSensorFile(path)).toBe(true);
+    }
   });
 
   it("rejects test files, non-source files, and paths outside the prefixes", () => {

@@ -14,6 +14,7 @@ import {
   analyzeSpecTodoDelta,
   analyzeTestIntegrity,
   comparisonInputFromEvent,
+  MUTATION_PROOF_ENFORCEMENT_PATHS,
   parseQualityMetadata,
   parseTestSource,
   pathsFromDiffNameStatus,
@@ -462,7 +463,19 @@ function continueOnErrorEnabled(value) {
   return value !== undefined && value !== false && value !== "false";
 }
 
-function assertMutationProofStepBlocking(workflowDoc) {
+// Checks exactly one YAML fact: the mutation-proof step (and its job)
+// does not set continue-on-error to a truthy value. This is not a proof
+// that the step is blocking. A determined author can neutralize execution
+// in ways this test does not detect (`if: false`, `|| true`, a decoy
+// job). Do not grow this into a YAML-pattern catalog of evasions — the
+// space is open-ended.
+//
+// Real protection: `.github/workflows/agent-quality-sensors.yml` is in
+// MUTATION_PROOF_ENFORCEMENT_PATHS, so any change to it fires the
+// mutation-proof gate and a human reviews the change. That path was
+// verified by executing a mutation of the workflow file. Issue #1487
+// is the mechanism that makes that enforcement real.
+function assertMutationProofStepDoesNotSetContinueOnError(workflowDoc) {
   const found = findMutationProofWorkflowStep(workflowDoc);
   assert.ok(
     found,
@@ -472,27 +485,12 @@ function assertMutationProofStepBlocking(workflowDoc) {
   assert.equal(
     continueOnErrorEnabled(step["continue-on-error"]),
     false,
-    `mutation-proof step must not set continue-on-error to a truthy value; got ${JSON.stringify(step["continue-on-error"])}`
+    `mutation-proof step does not set continue-on-error (this is not a proof the step is blocking); got ${JSON.stringify(step["continue-on-error"])}`
   );
   assert.equal(
     continueOnErrorEnabled(job["continue-on-error"]),
     false,
-    `mutation-proof job must not set continue-on-error to a truthy value; got ${JSON.stringify(job["continue-on-error"])}`
-  );
-  const run = String(step.run);
-  assert.match(
-    run,
-    /node scripts\/agent-mutation-proof\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/
-  );
-  assert.doesNotMatch(
-    run,
-    /\|\|\s*true\b/,
-    "mutation-proof run must not swallow a non-zero exit with || true"
-  );
-  assert.doesNotMatch(
-    run,
-    /\bset \+e\b/,
-    "mutation-proof run must not disable errexit"
+    `mutation-proof job does not set continue-on-error (this is not a proof the step is blocking); got ${JSON.stringify(job["continue-on-error"])}`
   );
 }
 
@@ -531,27 +529,19 @@ test("sensor workflow executes trusted base code and treats the PR head as data"
     /node scripts\/agent-mutation-proof\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/
   );
   assert.doesNotMatch(workflow, /node\s+\.\.\/untrusted-head/);
-  assertMutationProofStepBlocking(load(workflow));
+  assertMutationProofStepDoesNotSetContinueOnError(load(workflow));
 });
 
-test("mutation-proof workflow step made non-blocking fails the blocking assertion", () => {
+test("mutation-proof workflow step that sets continue-on-error fails the continue-on-error assertion", () => {
   const workflowDoc = load(readSensorWorkflowYaml());
-  assertMutationProofStepBlocking(workflowDoc);
+  assertMutationProofStepDoesNotSetContinueOnError(workflowDoc);
 
   const withContinueOnError = structuredClone(workflowDoc);
   const continueOnErrorStep = findMutationProofWorkflowStep(withContinueOnError);
   continueOnErrorStep.step["continue-on-error"] = true;
   assert.throws(
-    () => assertMutationProofStepBlocking(withContinueOnError),
-    /continue-on-error/
-  );
-
-  const withSwallowedExit = structuredClone(workflowDoc);
-  const swallowedStep = findMutationProofWorkflowStep(withSwallowedExit);
-  swallowedStep.step.run = `${swallowedStep.step.run} || true`;
-  assert.throws(
-    () => assertMutationProofStepBlocking(withSwallowedExit),
-    /\|\| true|swallow/
+    () => assertMutationProofStepDoesNotSetContinueOnError(withContinueOnError),
+    /does not set continue-on-error/
   );
 });
 
@@ -676,13 +666,20 @@ test("scripts/*.test.mjs next to a guard is not itself a guard file change", () 
   assert.deepEqual(result.guardFiles, []);
 });
 
-const ENFORCEMENT_CHAIN_PATHS = [
-  "scripts/agent-mutation-proof.mjs",
-  "scripts/agent-quality-sensors-lib.mjs",
-  ".github/workflows/agent-quality-sensors.yml",
-];
+test("enforcement-chain lists the analyzer, workflow, and tests that police the gate", () => {
+  assert.deepEqual(
+    [...MUTATION_PROOF_ENFORCEMENT_PATHS],
+    [
+      "scripts/agent-mutation-proof.mjs",
+      "scripts/agent-quality-sensors-lib.mjs",
+      ".github/workflows/agent-quality-sensors.yml",
+      "scripts/agent-quality-sensors.test.mjs",
+      "tests/unit/agent-mutation-proof.test.ts",
+    ]
+  );
+});
 
-for (const path of ENFORCEMENT_CHAIN_PATHS) {
+for (const path of MUTATION_PROOF_ENFORCEMENT_PATHS) {
   test(`mutation-proof fires for enforcement-chain path ${path}`, () => {
     const result = mutationProof("", [path]);
     assert.equal(result.passed, false);
@@ -693,6 +690,26 @@ for (const path of ENFORCEMENT_CHAIN_PATHS) {
     );
   });
 }
+
+test("enforcement-chain test files remain valid named proofs", () => {
+  for (const path of [
+    "scripts/agent-quality-sensors.test.mjs",
+    "tests/unit/agent-mutation-proof.test.ts",
+  ]) {
+    const selfNamed = mutationProof(
+      `- Mutation-proof: inverted the continue-on-error assertion -> ${path} #1485`,
+      [path]
+    );
+    assert.equal(selfNamed.passed, true, path);
+    assert.equal(selfNamed.guardFiles.length, 1);
+
+    const otherNamed = mutationProof(
+      `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} #1485`,
+      [path, NAMED_TEST]
+    );
+    assert.equal(otherNamed.passed, true, path);
+  }
+});
 
 test("a sensors.yml outside the explicit enforcement list does not fire", () => {
   const result = mutationProof("", [

@@ -19,10 +19,21 @@ const MARKER_LABELS = {
   mutationProof: "Mutation-proof",
 };
 const GUARD_SENSOR_BASENAME = /(guard|guards|sensor|sensors)/i;
-const MUTATION_PROOF_ENFORCEMENT_PATHS = new Set([
+// Changing a path in this set fires the mutation-proof gate. That is
+// not the same as being a valid named proof: isTestFile() still excludes
+// ordinary tests from the guard scan, and isMutationProofTestFile() still
+// accepts a listed test file as the named proof. Head-side tampering of
+// these files is not the threat model — the workflow executes the analyzer
+// from TRUSTED BASE (pull_request_target + base.sha), so a PR cannot run
+// its own copy of the sensor. Listing the tests that police the gate here
+// means a change to those tests still fires the gate and a human reviews
+// it (#1487).
+export const MUTATION_PROOF_ENFORCEMENT_PATHS = new Set([
   "scripts/agent-mutation-proof.mjs",
   "scripts/agent-quality-sensors-lib.mjs",
   ".github/workflows/agent-quality-sensors.yml",
+  "scripts/agent-quality-sensors.test.mjs",
+  "tests/unit/agent-mutation-proof.test.ts",
 ]);
 const TEST_FILENAME = /\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/i;
 const MUTATION_PROOF_VALUE = /^(.+?)\s*->\s+(\S+)(?:\s+(.+))?$/;
@@ -695,11 +706,15 @@ function isUnderPrefix(path, prefix) {
 }
 
 // Fires for (1) the explicit enforcement-chain paths in
-// MUTATION_PROOF_ENFORCEMENT_PATHS and (2) source files under scripts/
-// and src/lib/ whose basename matches GUARD_SENSOR_BASENAME. Logic moved
-// into a file matching neither is invisible to this check. Example:
-// src/server/auth-guard.ts will silently not fire. Do not widen the
-// directories or the basename regex — that is a deliberate scope choice.
+// MUTATION_PROOF_ENFORCEMENT_PATHS (checked first, so listed test files
+// still fire) and (2) source files under scripts/ and src/lib/ whose
+// basename matches GUARD_SENSOR_BASENAME. isTestFile() then excludes
+// ordinary tests from (2); that exclusion is correct and must stay —
+// being in the enforcement list is not the same as being a named proof.
+// Logic moved into a file matching neither is invisible to this check.
+// Example: src/server/auth-guard.ts will silently not fire. Do not widen
+// the directories or the basename regex — that is a deliberate scope
+// choice.
 export function isGuardSensorFile(path) {
   const normalized = normalizeRepoPath(path);
   if (MUTATION_PROOF_ENFORCEMENT_PATHS.has(normalized)) return true;
@@ -889,9 +904,15 @@ export function resolveComparisonCommits(
 
 /**
  * Parse `git diff --name-status -M -z` output into changed paths.
- * Rename (`R*`) and copy (`C*`) records contribute BOTH the source and
- * the destination so a guard file renamed away from the basename signal
- * still fires the check.
+ * Rename (`R*`) records contribute BOTH the source and the destination
+ * so a guard file renamed away from the basename signal still fires
+ * the check.
+ *
+ * Copy (`C*`) records share git's two-path layout with renames, so the
+ * parser consumes them the same way if they appear. Production invokes
+ * git with `-M` only (not `-C` / `--find-copies-harder`), so copy
+ * records are never emitted. That branch is untested and not reachable
+ * in production; do not treat it as coverage.
  *
  * @param {string} output
  * @returns {string[]}
@@ -907,6 +928,9 @@ export function pathsFromDiffNameStatus(output) {
       continue;
     }
     const code = status[0];
+    // `C` is untested and not reachable in production (git is invoked
+    // with `-M`, not `-C`). Kept only so a stray two-path record would
+    // not desynchronize the parser.
     if (code === "R" || code === "C") {
       const source = tokens[index + 1];
       const destination = tokens[index + 2];
