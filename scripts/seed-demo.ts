@@ -21,9 +21,8 @@ import { makeSeedBatch } from "./seed-batch";
  *
  * HARD SAFETY
  * ───────────
- * - Reuses the same production-host seed guard as prisma/seed.ts (B-5):
- *   refuses any host in config/protected-database-hosts.json (override
- *   with PROTECTED_DATABASE_HOSTS) unless
+ * - Reuses the same production-host seed guard as prisma/seed.ts (B-5 /
+ *   #1481): isProductionDatabaseHost in default (strict) mode, unless
  *   SEED_FORCE=1.
  * - Only ever creates/populates the event with slug `conferenceos-demo`.
  * - Every deleteMany / create for event children is filtered to THAT
@@ -46,44 +45,34 @@ import type {
   ScholarshipStatus,
 } from "@prisma/client";
 import {
-  DEFAULT_PROTECTED_DATABASE_HOSTS,
-  matchesProtectedDatabaseHost,
-} from "../src/lib/protected-database-hosts";
+  isProductionDatabaseHost,
+  PRODUCTION_DATABASE_HOST_MARKER,
+} from "./database-env-guard.mjs";
 import {
   assertSeedSpeakerCompanyAllowed,
   assertSeedTicketTypeAllowed,
 } from "../src/lib/seed-fixture-guards";
 
-// ─── Prod host guard (B-5 — same marker as prisma/seed.ts) ─────
-// This script is destructive for its demo event's children. Refuse the
-// production Neon host unless the operator explicitly opts in with
-// SEED_FORCE=1. Keep this in lockstep with prisma/seed.ts.
+// ─── Prod host guard (B-5 / #1481 — same as prisma/seed.ts) ────
+// This script is destructive for its demo event's children. Refuse every
+// production fingerprint via the shared hardened guard unless the operator
+// explicitly opts in with SEED_FORCE=1.
 
 /**
  * Primary protected host fragment (B-5 / docs/DEPLOYMENT.md).
- * Sourced from config/protected-database-hosts.json; override the whole list
- * per install with PROTECTED_DATABASE_HOSTS.
+ * Re-exported from the shared guard for back-compat with unit tests.
  */
-export const PRODUCTION_HOST_MARKER: string =
-  DEFAULT_PROTECTED_DATABASE_HOSTS[0];
+export const PRODUCTION_HOST_MARKER: string = PRODUCTION_DATABASE_HOST_MARKER;
 
 /**
- * True when DATABASE_URL points at the production host and SEED_FORCE is
+ * True when DATABASE_URL points at a production host and SEED_FORCE is
  * not exactly `"1"`. Pure — no side effects; unit-tested.
  */
 export function isForbiddenProductionHost(
   databaseUrl: string | undefined,
   seedForce: string | undefined
 ): boolean {
-  if (!databaseUrl) return false;
-  let host = "";
-  try {
-    host = new URL(databaseUrl).hostname;
-  } catch {
-    // Malformed URL — let Prisma surface the connection error later.
-    return false;
-  }
-  return matchesProtectedDatabaseHost(host) && seedForce !== "1";
+  return isProductionDatabaseHost(databaseUrl) && seedForce !== "1";
 }
 
 /**

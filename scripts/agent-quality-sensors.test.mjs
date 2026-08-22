@@ -7,13 +7,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { load } from "js-yaml";
 
 import {
+  analyzeMutationProof,
   analyzeSpecTodoDelta,
   analyzeTestIntegrity,
   comparisonInputFromEvent,
+  MUTATION_PROOF_ENFORCEMENT_PATHS,
   parseQualityMetadata,
   parseTestSource,
+  pathsFromDiffNameStatus,
   resolveComparisonCommits,
 } from "./agent-quality-sensors-lib.mjs";
 
@@ -431,18 +435,182 @@ test("revision resolution compares head with merge-base, not a moving event base
   assert.deepEqual(calls[2], ["merge-base", eventBase, head]);
 });
 
-test("sensor workflow executes trusted base code and treats the PR head as data", () => {
-  const workflow = readFileSync(
-    new URL("../.github/workflows/agent-quality-sensors.yml", import.meta.url),
-    "utf8"
+const SENSOR_WORKFLOW_PATH = new URL(
+  "../.github/workflows/agent-quality-sensors.yml",
+  import.meta.url
+);
+
+function readSensorWorkflowYaml() {
+  return readFileSync(SENSOR_WORKFLOW_PATH, "utf8");
+}
+
+function workflowSteps(workflowDoc) {
+  const steps = [];
+  for (const job of Object.values(workflowDoc?.jobs ?? {})) {
+    for (const step of job?.steps ?? []) {
+      steps.push(step);
+    }
+  }
+  return steps;
+}
+
+function findMutationProofWorkflowStep(workflowDoc) {
+  const jobs = workflowDoc?.jobs ?? {};
+  for (const job of Object.values(jobs)) {
+    for (const step of job?.steps ?? []) {
+      if (
+        typeof step?.run === "string" &&
+        step.run.includes("agent-mutation-proof.mjs")
+      ) {
+        return { job, step };
+      }
+    }
+  }
+  return null;
+}
+
+const ANALYZER_SCRIPTS = [
+  "agent-spec-todo-delta.mjs",
+  "agent-test-integrity.mjs",
+  "agent-mutation-proof.mjs",
+];
+const WORKFLOW_SOURCE_REF = "${{ github.sha }}";
+const PR_EVENT_BASE_SHA = "${{ github.event.pull_request.base.sha }}";
+const PR_EVENT_HEAD_SHA = "${{ github.event.pull_request.head.sha }}";
+const GITHUB_SHA_HEAD_ASSERTION =
+  'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"';
+
+function trustedBaseCheckoutSteps(workflowDoc) {
+  return workflowSteps(workflowDoc).filter(
+    (step) => step?.with?.path === "trusted-base"
   );
+}
+
+function assertTrustedBaseCheckoutUsesWorkflowSourceCommit(workflowDoc) {
+  const steps = trustedBaseCheckoutSteps(workflowDoc);
+  assert.ok(
+    steps.length > 0,
+    "workflow must check out path: trusted-base"
+  );
+  for (const step of steps) {
+    const ref = step.with?.ref;
+    assert.equal(
+      ref,
+      WORKFLOW_SOURCE_REF,
+      `trusted-base checkout ref must be the workflow-source commit (github.sha); got ${JSON.stringify(ref)}`
+    );
+    const refText = String(ref ?? "");
+    assert.equal(
+      refText.includes("pull_request.base.sha") || refText.includes("base.ref"),
+      false,
+      `trusted-base checkout ref must not reference pull_request.base.sha or base.ref; got ${JSON.stringify(ref)}`
+    );
+  }
+}
+
+function analyzerWorkflowSteps(workflowDoc) {
+  return ANALYZER_SCRIPTS.map((script) => ({
+    script,
+    step: workflowSteps(workflowDoc).find(
+      (candidate) =>
+        typeof candidate?.run === "string" && candidate.run.includes(script)
+    ),
+  }));
+}
+
+function assertAnalyzersPassPrEventShas(workflowDoc) {
+  for (const { script, step } of analyzerWorkflowSteps(workflowDoc)) {
+    assert.ok(step, `workflow must contain a step that runs ${script}`);
+    assert.equal(
+      step.env?.BASE_SHA,
+      PR_EVENT_BASE_SHA,
+      `${script} env.BASE_SHA must be the PR event base sha; got ${JSON.stringify(step.env?.BASE_SHA)}`
+    );
+    assert.equal(
+      step.env?.HEAD_SHA,
+      PR_EVENT_HEAD_SHA,
+      `${script} env.HEAD_SHA must be the PR event head sha; got ${JSON.stringify(step.env?.HEAD_SHA)}`
+    );
+    assert.match(
+      step.run,
+      /--base "\$BASE_SHA" --head "\$HEAD_SHA"/,
+      `${script} must pass --base "$BASE_SHA" --head "$HEAD_SHA"`
+    );
+  }
+}
+
+function integrityWorkflowStep(workflowDoc) {
+  return (
+    workflowSteps(workflowDoc).find(
+      (step) =>
+        typeof step?.run === "string" &&
+        step.run.includes(GITHUB_SHA_HEAD_ASSERTION)
+    ) ?? null
+  );
+}
+
+function assertIntegrityStepKeepsWorkflowSourceCheckout(workflowDoc) {
+  const step = integrityWorkflowStep(workflowDoc);
+  assert.ok(step, "integrity step must assert HEAD equals GITHUB_SHA");
+  const run = step.run;
+  const index = run.indexOf(GITHUB_SHA_HEAD_ASSERTION);
+  assert.ok(index >= 0, "integrity step must assert HEAD equals GITHUB_SHA");
+  const after = run.slice(index + GITHUB_SHA_HEAD_ASSERTION.length);
+  assert.equal(
+    /(?:^|\n)\s*git\s+(checkout|switch|reset)\b/.test(after),
+    false,
+    "integrity step must not git checkout/switch/reset after the GITHUB_SHA assertion"
+  );
+  assert.match(
+    run,
+    /git cat-file -e "\$\{BASE_SHA\}\^\{commit\}"/,
+    "integrity step must verify BASE_SHA with git cat-file -e"
+  );
+}
+
+function continueOnErrorEnabled(value) {
+  return value !== undefined && value !== false && value !== "false";
+}
+
+// Checks exactly one YAML fact: the mutation-proof step (and its job)
+// does not set continue-on-error to a truthy value. This is not a proof
+// that the step is blocking. A determined author can neutralize execution
+// in ways this test does not detect (`if: false`, `|| true`, a decoy
+// job). Do not grow this into a YAML-pattern catalog of evasions — the
+// space is open-ended.
+//
+// `.github/workflows/agent-quality-sensors.yml` is in
+// MUTATION_PROOF_ENFORCEMENT_PATHS, so any change to it fires the
+// mutation-proof gate: the gate requires a reviewable mutation-proof
+// claim. That path was verified by executing a mutation of the workflow
+// file. Independent review, and the enforcement tracked in issue #1487,
+// are external dependencies; this code does not cause them.
+function assertMutationProofStepDoesNotSetContinueOnError(workflowDoc) {
+  const found = findMutationProofWorkflowStep(workflowDoc);
+  assert.ok(
+    found,
+    "workflow must contain a step that runs scripts/agent-mutation-proof.mjs"
+  );
+  const { job, step } = found;
+  assert.equal(
+    continueOnErrorEnabled(step["continue-on-error"]),
+    false,
+    `mutation-proof step does not set continue-on-error (this is not a proof the step is blocking); got ${JSON.stringify(step["continue-on-error"])}`
+  );
+  assert.equal(
+    continueOnErrorEnabled(job["continue-on-error"]),
+    false,
+    `mutation-proof job does not set continue-on-error (this is not a proof the step is blocking); got ${JSON.stringify(job["continue-on-error"])}`
+  );
+}
+
+test("sensor workflow executes trusted base code and treats the PR head as data", () => {
+  const workflow = readSensorWorkflowYaml();
+  const workflowDoc = load(workflow);
 
   assert.match(workflow, /^\s{2}pull_request_target:\s*$/m);
   assert.doesNotMatch(workflow, /^\s{2}pull_request:\s*$/m);
-  assert.match(
-    workflow,
-    /ref: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\s*\n\s+path: trusted-base/
-  );
+  assertTrustedBaseCheckoutUsesWorkflowSourceCommit(workflowDoc);
   assert.match(workflow, /path: untrusted-head/);
   assert.match(workflow, /working-directory: trusted-base/g);
   assert.doesNotMatch(workflow, /working-directory: untrusted-head/);
@@ -450,7 +618,7 @@ test("sensor workflow executes trusted base code and treats the PR head as data"
   assert.doesNotMatch(workflow, /npm ci(?! --ignore-scripts)/);
   assert.match(
     workflow,
-    /test "\$\(git rev-parse HEAD\)" = "\$BASE_SHA"/
+    /test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/
   );
   assert.match(
     workflow,
@@ -464,5 +632,297 @@ test("sensor workflow executes trusted base code and treats the PR head as data"
     workflow,
     /node scripts\/agent-test-integrity\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/
   );
+  assert.match(
+    workflow,
+    /node scripts\/agent-mutation-proof\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/
+  );
   assert.doesNotMatch(workflow, /node\s+\.\.\/untrusted-head/);
+  assertAnalyzersPassPrEventShas(workflowDoc);
+  assertIntegrityStepKeepsWorkflowSourceCheckout(workflowDoc);
+  assertMutationProofStepDoesNotSetContinueOnError(workflowDoc);
+});
+
+test("mutation-proof workflow step that sets continue-on-error fails the continue-on-error assertion", () => {
+  const workflowDoc = load(readSensorWorkflowYaml());
+  assertMutationProofStepDoesNotSetContinueOnError(workflowDoc);
+
+  const withContinueOnError = structuredClone(workflowDoc);
+  const continueOnErrorStep = findMutationProofWorkflowStep(withContinueOnError);
+  continueOnErrorStep.step["continue-on-error"] = true;
+  assert.throws(
+    () => assertMutationProofStepDoesNotSetContinueOnError(withContinueOnError),
+    /does not set continue-on-error/
+  );
+});
+
+test("trusted-base checkout of the frozen PR base.sha fails the workflow-source assertion", () => {
+  const workflowDoc = load(readSensorWorkflowYaml());
+  assertTrustedBaseCheckoutUsesWorkflowSourceCommit(workflowDoc);
+
+  const reverted = structuredClone(workflowDoc);
+  const [trustedBase] = trustedBaseCheckoutSteps(reverted);
+  trustedBase.with.ref = PR_EVENT_BASE_SHA;
+  assert.throws(
+    () => assertTrustedBaseCheckoutUsesWorkflowSourceCommit(reverted),
+    /trusted-base checkout ref must be the workflow-source commit/
+  );
+});
+
+test("analyzer steps that drop PR event SHAs fail the comparison-data assertion", () => {
+  const workflowDoc = load(readSensorWorkflowYaml());
+  assertAnalyzersPassPrEventShas(workflowDoc);
+
+  const mutatedEnv = structuredClone(workflowDoc);
+  const [firstAnalyzer] = analyzerWorkflowSteps(mutatedEnv);
+  firstAnalyzer.step.env.BASE_SHA = WORKFLOW_SOURCE_REF;
+  assert.throws(
+    () => assertAnalyzersPassPrEventShas(mutatedEnv),
+    /env\.BASE_SHA must be the PR event base sha/
+  );
+
+  const mutatedRun = structuredClone(workflowDoc);
+  const [firstRun] = analyzerWorkflowSteps(mutatedRun);
+  firstRun.step.run = firstRun.step.run.replace(
+    '--base "$BASE_SHA" --head "$HEAD_SHA"',
+    '--base "$GITHUB_SHA" --head "$HEAD_SHA"'
+  );
+  assert.throws(
+    () => assertAnalyzersPassPrEventShas(mutatedRun),
+    /must pass --base "\$BASE_SHA" --head "\$HEAD_SHA"/
+  );
+});
+
+const GUARD_FILE = "scripts/database-env-guard.mjs";
+const NAMED_TEST = "tests/unit/database-env-guard.test.ts";
+const mutationProof = (body, changedFiles) =>
+  analyzeMutationProof({
+    changedFiles,
+    metadata: metadata(body),
+  });
+
+test("mutation-proof blocks a guard change with no marker", () => {
+  const result = mutationProof("", [GUARD_FILE]);
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /database-env-guard\.mjs/);
+  assert.match(result.blockers.join("\n"), /Mutation-proof:/);
+});
+
+test("mutation-proof blocks when the named test is not in the diff", () => {
+  const result = mutationProof(
+    `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} #1485`,
+    [GUARD_FILE]
+  );
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /not in this PR's changed files/);
+  assert.match(result.blockers.join("\n"), /database-env-guard\.test\.ts/);
+  assert.doesNotMatch(result.blockers.join("\n"), /Add "- Mutation-proof:/);
+});
+
+test("mutation-proof accepts a named test that is also in the diff", () => {
+  const result = mutationProof(
+    `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} #1485`,
+    [GUARD_FILE, NAMED_TEST]
+  );
+  assert.equal(result.passed, true);
+  assert.equal(result.notices.length, 1);
+  assert.match(result.notices.join("\n"), /database-env-guard\.test\.ts/);
+  assert.match(result.notices.join("\n"), /#1485/);
+});
+
+test("mutation-proof blocks when the marker names the changed guard file itself", () => {
+  const guard = "src/lib/seed-fixture-guards.ts";
+  const result = mutationProof(
+    `- Mutation-proof: broke it -> ${guard} #1485`,
+    [guard]
+  );
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /must be a test file/);
+  assert.doesNotMatch(
+    result.blockers.join("\n"),
+    /not in this PR's changed files/
+  );
+});
+
+test("mutation-proof blocks when the marker names a non-test file present in the diff", () => {
+  const result = mutationProof(
+    "- Mutation-proof: broke it -> README.md #1485",
+    ["src/lib/seed-fixture-guards.ts", "README.md"]
+  );
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /must be a test file/);
+  assert.doesNotMatch(
+    result.blockers.join("\n"),
+    /not in this PR's changed files/
+  );
+});
+
+test("mutation-proof prefers the test-file message when the named path is neither a test nor in the diff", () => {
+  const result = mutationProof(
+    "- Mutation-proof: broke it -> docs/README.md #1485",
+    [GUARD_FILE]
+  );
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /must be a test file/);
+  assert.doesNotMatch(
+    result.blockers.join("\n"),
+    /not in this PR's changed files/
+  );
+});
+
+test("mutation-proof blocks two markers", () => {
+  const result = mutationProof(
+    `- Mutation-proof: first -> ${NAMED_TEST} #1485\n- Mutation-proof: second -> ${NAMED_TEST} #1485`,
+    [GUARD_FILE, NAMED_TEST]
+  );
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /at most one/);
+  assert.match(result.blockers.join("\n"), /database-env-guard\.mjs/);
+});
+
+test("mutation-proof blocks a marker with no issue link", () => {
+  const result = mutationProof(
+    `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST}`,
+    [GUARD_FILE, NAMED_TEST]
+  );
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /must link an issue/);
+});
+
+test("mutation-proof does not fire for unrelated paths", () => {
+  const result = mutationProof("", [
+    "src/lib/event-identity.ts",
+    "tests/unit/event-identity.test.ts",
+  ]);
+  assert.equal(result.passed, true);
+  assert.deepEqual(result.blockers, []);
+  assert.deepEqual(result.notices, []);
+  assert.deepEqual(result.guardFiles, []);
+});
+
+test("a test file whose name contains guard is not a guard file change", () => {
+  const result = mutationProof("", [
+    "tests/unit/seed-fixture-guards.test.ts",
+  ]);
+  assert.equal(result.passed, true);
+  assert.deepEqual(result.guardFiles, []);
+});
+
+test("scripts/*.test.mjs next to a guard is not itself a guard file change", () => {
+  const result = mutationProof("", ["scripts/database-env-guard.test.mjs"]);
+  assert.equal(result.passed, true);
+  assert.deepEqual(result.guardFiles, []);
+});
+
+test("enforcement-chain lists the analyzer, workflow, and tests that police the gate", () => {
+  assert.deepEqual(
+    [...MUTATION_PROOF_ENFORCEMENT_PATHS],
+    [
+      "scripts/agent-mutation-proof.mjs",
+      "scripts/agent-quality-sensors-lib.mjs",
+      ".github/workflows/agent-quality-sensors.yml",
+      "scripts/agent-quality-sensors.test.mjs",
+      "tests/unit/agent-mutation-proof.test.ts",
+    ]
+  );
+});
+
+for (const path of MUTATION_PROOF_ENFORCEMENT_PATHS) {
+  test(`mutation-proof fires for enforcement-chain path ${path}`, () => {
+    const result = mutationProof("", [path]);
+    assert.equal(result.passed, false);
+    assert.deepEqual(result.guardFiles, [path]);
+    assert.match(
+      result.blockers.join("\n"),
+      /stated, reviewable claim that a mutation proof exists/
+    );
+  });
+}
+
+test("enforcement-chain test files remain valid named proofs", () => {
+  for (const path of [
+    "scripts/agent-quality-sensors.test.mjs",
+    "tests/unit/agent-mutation-proof.test.ts",
+  ]) {
+    const selfNamed = mutationProof(
+      `- Mutation-proof: inverted the continue-on-error assertion -> ${path} #1485`,
+      [path]
+    );
+    assert.equal(selfNamed.passed, true, path);
+    assert.equal(selfNamed.guardFiles.length, 1);
+
+    const otherNamed = mutationProof(
+      `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} #1485`,
+      [path, NAMED_TEST]
+    );
+    assert.equal(otherNamed.passed, true, path);
+  }
+});
+
+test("a sensors.yml outside the explicit enforcement list does not fire", () => {
+  const result = mutationProof("", [
+    ".github/workflows/other-quality-sensors.yml",
+  ]);
+  assert.equal(result.passed, true);
+  assert.deepEqual(result.guardFiles, []);
+});
+
+test("pathsFromDiffNameStatus includes rename source and destination", () => {
+  const output = [
+    "R100",
+    "scripts/database-env-guard.mjs",
+    "scripts/database-env-check.mjs",
+    "",
+  ].join("\0");
+  assert.deepEqual(pathsFromDiffNameStatus(output), [
+    "scripts/database-env-guard.mjs",
+    "scripts/database-env-check.mjs",
+  ]);
+});
+
+test("mutation-proof fires when a rename source was a guard file", () => {
+  const destOnly = mutationProof("", ["scripts/database-env-check.mjs"]);
+  assert.equal(destOnly.passed, true);
+  assert.deepEqual(destOnly.guardFiles, []);
+
+  const changedFiles = pathsFromDiffNameStatus(
+    [
+      "R096",
+      "scripts/database-env-guard.mjs",
+      "scripts/database-env-check.mjs",
+      "",
+    ].join("\0")
+  );
+  const result = mutationProof("", changedFiles);
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.guardFiles, ["scripts/database-env-guard.mjs"]);
+});
+
+test("pathsFromDiffNameStatus still reports ordinary modifications", () => {
+  const output = ["M", "src/lib/event-identity.ts", "A", "README.md", ""].join(
+    "\0"
+  );
+  assert.deepEqual(pathsFromDiffNameStatus(output), [
+    "src/lib/event-identity.ts",
+    "README.md",
+  ]);
+});
+
+test("mutation-proof missing-marker message is a stated claim not a proof", () => {
+  const result = mutationProof("", [GUARD_FILE]);
+  assert.match(
+    result.blockers.join("\n"),
+    /stated, reviewable claim that a mutation proof exists, not a mutation proof \(#1487\)/
+  );
+});
+
+test("mutation-proof accepted notice is a stated claim not a proof", () => {
+  const result = mutationProof(
+    `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} #1485`,
+    [GUARD_FILE, NAMED_TEST]
+  );
+  assert.match(
+    result.notices.join("\n"),
+    /stated, reviewable claim that a mutation proof exists/
+  );
+  assert.match(result.notices.join("\n"), /not a mutation proof \(#1487\)/);
 });

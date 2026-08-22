@@ -34,7 +34,11 @@ import {
 // Same host fragment prisma/seed.ts refuses (B-5).
 const PROD_URL = `postgresql://user:pass@${PRODUCTION_HOST_MARKER}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const DEV_URL =
-  "postgresql://user:pass@ep-dev-branch-xxxxx.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  "postgresql://user:pass@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+const DEMO_PROD_URL =
+  "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db";
+const HOST_REDIRECT_URL =
+  "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech";
 
 describe("seed-demo prod-host guard (B-5)", () => {
   it("uses the same production host marker as prisma/seed.ts", () => {
@@ -57,8 +61,20 @@ describe("seed-demo prod-host guard (B-5)", () => {
   });
 
   it("isForbiddenProductionHost tolerates missing/malformed URLs", () => {
+    // Absent DATABASE_URL stays unblocked so Prisma can surface the
+    // connection error. Present-but-unparseable cannot be proven safe.
     expect(isForbiddenProductionHost(undefined, undefined)).toBe(false);
-    expect(isForbiddenProductionHost("not-a-url", undefined)).toBe(false);
+    expect(isForbiddenProductionHost("not-a-url", undefined)).toBe(true);
+  });
+
+  it("isForbiddenProductionHost refuses demo production without SEED_FORCE (#1481)", () => {
+    expect(isForbiddenProductionHost(DEMO_PROD_URL, undefined)).toBe(true);
+    expect(isForbiddenProductionHost(DEMO_PROD_URL, "1")).toBe(false);
+  });
+
+  it("isForbiddenProductionHost refuses the ?host= production redirect (#1481)", () => {
+    expect(isForbiddenProductionHost(HOST_REDIRECT_URL, undefined)).toBe(true);
+    expect(isForbiddenProductionHost(HOST_REDIRECT_URL, "1")).toBe(false);
   });
 
   it("assertNotProductionDatabase exits(1) on prod host", () => {

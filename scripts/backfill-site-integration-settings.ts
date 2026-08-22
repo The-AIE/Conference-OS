@@ -27,9 +27,9 @@
 
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
-  DEFAULT_PROTECTED_DATABASE_HOSTS,
-  matchesProtectedDatabaseHost,
-} from "../src/lib/protected-database-hosts";
+  isProductionDatabaseHost,
+  PRODUCTION_DATABASE_HOST_MARKER,
+} from "./database-env-guard.mjs";
 import {
   espConfigFingerprintKey,
   groupDistinctEventEspConfigs,
@@ -41,25 +41,13 @@ import {
   sealField,
 } from "../src/lib/field-encryption";
 
-export const PRODUCTION_HOST_MARKER: string =
-  DEFAULT_PROTECTED_DATABASE_HOSTS[0];
+export const PRODUCTION_HOST_MARKER: string = PRODUCTION_DATABASE_HOST_MARKER;
 
 export function isForbiddenProductionHost(
   databaseUrl: string | undefined,
   force: string | undefined,
 ): boolean {
-  if (!databaseUrl) return false;
-  if (force === "1") return false;
-  let host = "";
-  try {
-    host = new URL(databaseUrl).hostname;
-  } catch {
-    // A connection string Prisma accepts but URL cannot parse must not
-    // bypass the protected-host check -- fail closed rather than assume
-    // non-production.
-    return true;
-  }
-  return matchesProtectedDatabaseHost(host);
+  return isProductionDatabaseHost(databaseUrl) && force !== "1";
 }
 
 /**

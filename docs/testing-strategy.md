@@ -132,6 +132,18 @@ that declaration exactly; negated or qualified forms do not count. A full
 repository issue URL is accepted in place of `#<issue>`; HTML-commented markers
 are ignored.
 
+When a guard or sensor file changes, the workflow also requires a
+`- Mutation-proof: <what was broken> -> <test file path> #<issue>` marker.
+That marker is a stated, reviewable claim that a mutation proof exists; it
+does not run the named test inverted and is not itself a mutation proof.
+Issue #1487 tracks making the claim enforceable. The label remains
+`Mutation-proof` (used in PR bodies and #1485). Scope is the explicit
+enforcement-chain paths (`scripts/agent-mutation-proof.mjs`,
+`scripts/agent-quality-sensors-lib.mjs`,
+`.github/workflows/agent-quality-sensors.yml`) plus basename
+`(guard|guards|sensor|sensors)` sources under `scripts/` and `src/lib/`.
+Logic moved into a file matching neither is invisible to this check.
+
 The TypeScript-AST inventory recognizes these exact, statically titled shapes:
 
 - bare `test`, `it`, and `describe`;

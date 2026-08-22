@@ -6,7 +6,7 @@
 import type { PrismaClient } from '@prisma/client';
 import fs from 'fs';
 import { parseTimeRange } from '../src/lib/parse-time-range';
-import { matchesProtectedDatabaseHost } from '../src/lib/protected-database-hosts';
+import { isProductionDatabaseHost } from '../scripts/database-env-guard.mjs';
 import {
   assertRealArchiveCompanyAllowed,
   assertRealArchiveTextAllowed,
@@ -17,27 +17,40 @@ import path from 'path';
 import { createPrismaClient } from "@/lib/prisma-factory";
 import { makeSeedBatch } from '../scripts/seed-batch';
 
-// ─── SEED GUARD (BACKLOG B-5, NEXT.md 1.3) ─────────────────────
+// ─── SEED GUARD (BACKLOG B-5, NEXT.md 1.3, #1481) ──────────────
 // This script is destructive (see the deleteMany() calls in main() below —
-// it wipes every table it touches). Refuse to run against the production
-// Neon host unless the operator explicitly opts in with SEED_FORCE=1.
-//
-// The protected host list comes from config/protected-database-hosts.json and
-// is overridable per install via PROTECTED_DATABASE_HOSTS — it is deliberately
-// not written here, so standing up a second install is an env change.
+// it wipes every table it touches). Refuse every production fingerprint
+// via the shared hardened guard (pg-connection-string host precedence,
+// fail-closed on unknown/malformed hosts, demo production included)
+// unless the operator explicitly opts in with SEED_FORCE=1.
 
-function assertNotProductionDatabase() {
-  const url = process.env.DATABASE_URL || '';
-  let host = '';
-  try {
-    host = new URL(url).hostname;
-  } catch {
-    // Malformed/missing URL — let Prisma's own connection error surface it
-    // rather than masking it here.
-    return;
-  }
+/**
+ * True when DATABASE_URL points at a production host and SEED_FORCE is
+ * not exactly `"1"`. Pure — no side effects; unit-tested.
+ */
+export function isForbiddenProductionHost(
+  databaseUrl: string | undefined,
+  seedForce: string | undefined
+): boolean {
+  return isProductionDatabaseHost(databaseUrl) && seedForce !== '1';
+}
 
-  if (matchesProtectedDatabaseHost(host) && process.env.SEED_FORCE !== '1') {
+/**
+ * Refuse to seed against a production Neon host. Injectable args for
+ * unit tests; defaults read process.env / process.exit.
+ */
+export function assertNotProductionDatabase(
+  databaseUrl: string | undefined = process.env.DATABASE_URL,
+  seedForce: string | undefined = process.env.SEED_FORCE,
+  exitFn: (code: number) => void = (code) => process.exit(code)
+): void {
+  if (isForbiddenProductionHost(databaseUrl, seedForce)) {
+    let host = '';
+    try {
+      host = new URL(databaseUrl || '').hostname;
+    } catch {
+      host = '(unparseable)';
+    }
     console.error(
       '\n🛑 Refusing to seed: DATABASE_URL points at the production Neon host ' +
         `(${host}).\n` +
@@ -45,7 +58,7 @@ function assertNotProductionDatabase() {
         '   DATABASE_URL at a dev/staging branch instead, or set SEED_FORCE=1\n' +
         '   to override (only ever do this deliberately, never as a habit).\n'
     );
-    process.exit(1);
+    exitFn(1);
   }
 }
 

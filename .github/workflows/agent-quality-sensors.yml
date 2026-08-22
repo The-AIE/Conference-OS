@@ -23,11 +23,19 @@ jobs:
       - name: Check out trusted base analyzer
         uses: actions/checkout@v7
         with:
-          # Execute only the analyzer version already present in the PR's
-          # immutable base commit.
+          # Analyzer executes from the workflow-source commit (the default-branch
+          # tip). For pull_request_target, GitHub sets github.sha to the last
+          # commit on the repository default branch (main) — the same commit
+          # this workflow file was loaded from — so the analyzer beside it is
+          # present and current. persist-credentials stays false.
+          # base.sha and head.sha are comparison data only (passed as --base /
+          # --head below); they are not the execution root.
+          # Consequence: a PR targeting release runs main's analyzer against a
+          # release comparison range. That is intended: the newest sensor
+          # judges every PR.
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
           path: trusted-base
 
       - name: Check out untrusted PR head as data only
@@ -54,10 +62,18 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C ../untrusted-head rev-parse HEAD)" = "$HEAD_SHA"
           git fetch --no-tags ../untrusted-head "$HEAD_SHA"
           test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          # Resolve BASE_SHA without credentials (persist-credentials is false;
+          # an origin fetch would fail on this private repository). Try the
+          # local object store first; if absent, fetch that SHA from the
+          # untrusted-head checkout. Objects are content-addressed, so the SHA
+          # pins the content; the cat-file below re-verifies and fails closed.
+          if ! git cat-file -e "${BASE_SHA}^{commit}"; then
+            git fetch --no-tags ../untrusted-head "$BASE_SHA"
+          fi
           git cat-file -e "${BASE_SHA}^{commit}"
           git cat-file -e "${HEAD_SHA}^{commit}"
 
@@ -78,3 +94,10 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/agent-test-integrity.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"
+
+      - name: Mutation-proof claim
+        working-directory: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-mutation-proof.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"
