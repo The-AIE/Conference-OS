@@ -195,22 +195,44 @@ function bashEreMatch(pattern, value) {
   );
 }
 
+const CANONICAL_VERCEL_HOSTS_ACCEPTED = Object.freeze([
+  'conference-os-vercel-git-fix-1522-the-aie.vercel.app',
+  'conference-os-vercel-abc123def-the-aie.vercel.app',
+]);
+const CANONICAL_VERCEL_HOSTS_REJECTED = Object.freeze([
+  'conference-os-vercel.attacker.example',
+  'conference-os-vercel-git-x-the-aie.vercel.app.evil.com',
+  'evil.conference-os-vercel-git-x-the-aie.vercel.app',
+  'xconference-os-vercel-git-x-the-aie.vercel.app',
+  'conference-os-demo-git-x-the-aie.vercel.app',
+]);
+
 function assertCanonicalVercelHost(doc) {
   const job = previewSmokeJob(doc);
   const resolve = stepByName(job, 'Resolve preview base URL');
   assertStepHasNoIf(resolve, 'Resolve preview base URL');
   const pattern = hostAllowlistPattern(resolve.run);
   assert.doesNotMatch(pattern, /\(\?[!<=:]/);
-  const allowed = bashEreMatch(
-    pattern,
-    'conference-os-vercel-git-fix-1522-the-aie.vercel.app',
+  assert.ok(
+    pattern.startsWith('^') && pattern.endsWith('$'),
+    `host allowlist ERE must be anchored with ^...$; got ${JSON.stringify(pattern)}`,
   );
-  assert.equal(allowed.status, 0, allowed.stderr);
-  const sibling = bashEreMatch(
-    pattern,
-    'conference-os-demo-git-fix-1522-the-aie.vercel.app',
-  );
-  assert.notEqual(sibling.status, 0);
+  for (const host of CANONICAL_VERCEL_HOSTS_ACCEPTED) {
+    const allowed = bashEreMatch(pattern, host);
+    assert.equal(
+      allowed.status,
+      0,
+      `canonical host ${host} must match; stderr=${allowed.stderr}`,
+    );
+  }
+  for (const host of CANONICAL_VERCEL_HOSTS_REJECTED) {
+    const denied = bashEreMatch(pattern, host);
+    assert.notEqual(
+      denied.status,
+      0,
+      `host ${host} must be rejected by the preview allowlist`,
+    );
+  }
 }
 
 test('preview smoke authorizes the deployed source before secret use', async () => {
@@ -1112,4 +1134,24 @@ test('rejects #1522 fixtures that fool YAML-as-text locators or the wrong regex 
   );
   assert.notEqual(grepInvalid.status, 0);
   assert.throws(() => assertCanonicalVercelHost(invalidHost));
+});
+
+test('rejects a #1522 fixture whose host allowlist ERE is an unanchored substring', () => {
+  const fixture = loadFixtureYaml('pd8-unanchored-host-ere.yml');
+  const doc = load(fixture);
+  const pattern = hostAllowlistPattern(previewSmokeJob(doc).steps[0].run);
+  assert.equal(pattern, 'conference-os-vercel');
+  assert.match(
+    fixture,
+    /\^conference-os-vercel-\[a-z0-9-\]\+-the-aie\\\.vercel\\\.app\$/,
+  );
+  const attacker = bashEreMatch(
+    pattern,
+    'conference-os-vercel.attacker.example',
+  );
+  assert.equal(attacker.status, 0, attacker.stderr);
+  assert.throws(
+    () => assertCanonicalVercelHost(doc),
+    /host allowlist ERE must be anchored/,
+  );
 });

@@ -894,18 +894,49 @@ function bashCaseClassify(glob, value) {
   );
 }
 
+const PULL_NUMBER_ACCEPTED = Object.freeze(["0", "1", "1234"]);
+const PULL_NUMBER_REJECTED = Object.freeze([
+  "",
+  "12b",
+  "1 2",
+  "-5",
+  "+3",
+  "1.0",
+  "1_2",
+  "12;id",
+  "١٢",
+  " 12",
+]);
+
 function assertPullNumberDigitsGlob(run) {
   const glob = pullNumberCaseGlob(run);
   assert.doesNotMatch(glob, /\(\?[!<=:]/);
-  const digits = bashCaseClassify(glob, "1234");
-  assert.equal(digits.status, 0, digits.stderr);
-  assert.match(digits.stdout, /accept/);
-  const mixed = bashCaseClassify(glob, "12a");
-  assert.equal(mixed.status, 0, mixed.stderr);
-  assert.match(mixed.stdout, /reject/);
-  const empty = bashCaseClassify(glob, "");
-  assert.equal(empty.status, 0, empty.stderr);
-  assert.match(empty.stdout, /reject/);
+  for (const value of PULL_NUMBER_ACCEPTED) {
+    const classified = bashCaseClassify(glob, value);
+    assert.equal(
+      classified.status,
+      0,
+      `bash error classifying pull_number=${JSON.stringify(value)}: ${classified.stderr}`,
+    );
+    assert.match(
+      classified.stdout,
+      /accept/,
+      `pull_number=${JSON.stringify(value)} must be accepted as digits-only`,
+    );
+  }
+  for (const value of PULL_NUMBER_REJECTED) {
+    const classified = bashCaseClassify(glob, value);
+    assert.equal(
+      classified.status,
+      0,
+      `bash error classifying pull_number=${JSON.stringify(value)}: ${classified.stderr}`,
+    );
+    assert.match(
+      classified.stdout,
+      /reject/,
+      `pull_number=${JSON.stringify(value)} must be rejected as non-digits`,
+    );
+  }
 }
 
 test("the workflow merges from trusted default-branch code, serialized, and never uses GitHub auto-merge", async () => {
@@ -955,6 +986,24 @@ test("rejects a #1522 fixture whose pull_number case glob is JS-only lookahead",
   const classified = bashCaseClassify(glob, "1234");
   assert.notEqual(classified.status, 0);
   assert.throws(() => assertPullNumberDigitsGlob(run));
+});
+
+test("rejects a #1522 fixture whose pull_number case glob is a letter-only decoy", () => {
+  const fixture = readFileSync(
+    new URL("mg1-weakened-digits-glob.yml", CONTRACT_FIXTURES),
+    "utf8",
+  );
+  const run = mergeEligibleRun(load(fixture));
+  const glob = pullNumberCaseGlob(run);
+  assert.equal(glob, "*[a]*");
+  assert.match(fixture, /\*\[!0-9\]\*\)/);
+  const classified = bashCaseClassify(glob, "12b");
+  assert.equal(classified.status, 0, classified.stderr);
+  assert.match(classified.stdout, /accept/);
+  assert.throws(
+    () => assertPullNumberDigitsGlob(run),
+    /pull_number="12b" must be rejected as non-digits/,
+  );
 });
 
 test("reads use the scoped Actions token while only the merge uses the captain identity", async () => {
