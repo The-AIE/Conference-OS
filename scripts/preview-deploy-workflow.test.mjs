@@ -378,6 +378,12 @@ function tokenizePreviewSmokeIfExpr(source) {
  * Does not call previewSmokeJobRuns. Throws on any unmapped context
  * path or unsupported token — never returns a default.
  *
+ * Models GitHub's documented case-insensitive string equality for
+ * `==` / `!=` (locale-independent `toLowerCase()`; operands here are
+ * ASCII). Throws rather than guessing on operand types it does not
+ * model: anything that is not a string-to-string comparison, including
+ * GitHub's number-coercion path for mixed types.
+ *
  * @param {unknown} expr
  * @param {object} event
  * @returns {boolean}
@@ -438,7 +444,14 @@ function evaluatePreviewSmokeIfExpr(expr, event) {
     while (peek() === '==' || peek() === '!=') {
       const op = eat();
       const right = parseUnary();
-      const equal = String(left) === String(right);
+      if (typeof left !== 'string' || typeof right !== 'string') {
+        const leftType = left === null ? 'null' : typeof left;
+        const rightType = right === null ? 'null' : typeof right;
+        throw new Error(
+          `preview-smoke if expression ${op} does not model ${leftType}/${rightType} operands; both sides must be strings`,
+        );
+      }
+      const equal = left.toLowerCase() === right.toLowerCase();
       left = op === '==' ? equal : !equal;
     }
     return left;
@@ -761,6 +774,25 @@ function assertPreviewSmokeJobIf(doc) {
 
 test('preview-smoke job if is evaluated fail-closed on a run/skip matrix', async () => {
   assertPreviewSmokeJobIf(await loadPreviewSmokeWorkflow());
+});
+
+test("preview-smoke if interpreter models GitHub case-insensitive string == and throws on unmodeled operand types", () => {
+  assert.equal(
+    evaluatePreviewSmokeIfExpr("'failure' == 'FAILURE'", {}),
+    true,
+  );
+  assert.equal(
+    evaluatePreviewSmokeIfExpr("'failure' != 'FAILURE'", {}),
+    false,
+  );
+  assert.throws(
+    () => evaluatePreviewSmokeIfExpr("true == 'true'", {}),
+    /preview-smoke if expression == does not model boolean\/string operands; both sides must be strings/,
+  );
+  assert.throws(
+    () => evaluatePreviewSmokeIfExpr("false != 'false'", {}),
+    /preview-smoke if expression != does not model boolean\/string operands; both sides must be strings/,
+  );
 });
 
 test('preview-smoke concurrency is on the job, not the workflow', async () => {

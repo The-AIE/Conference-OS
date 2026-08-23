@@ -846,6 +846,33 @@ function mergeEligibleRun(doc) {
   return step.run;
 }
 
+/**
+ * Direct `${{ inputs.* }}` interpolation into any shell `run` is script
+ * injection on a crafted dispatch input. Scan every step in every job —
+ * not only the current last step — so a later-added run body cannot
+ * weaken this gate.
+ */
+function assertNoDirectInputsInterpolationInAnyRun(doc) {
+  const jobs = doc?.jobs;
+  assert.ok(
+    jobs && typeof jobs === "object" && !Array.isArray(jobs),
+    "missing jobs",
+  );
+  for (const [jobId, job] of Object.entries(jobs)) {
+    const steps = job?.steps;
+    if (!Array.isArray(steps)) continue;
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i];
+      if (typeof step?.run !== "string") continue;
+      assert.doesNotMatch(
+        step.run,
+        /\$\{\{\s*inputs\./,
+        `jobs.${jobId}.steps[${i}] (${step.name ?? "unnamed"}) interpolates \${{ inputs. }} into run`,
+      );
+    }
+  }
+}
+
 function pullNumberCaseGlob(run) {
   const match = String(run ?? "").match(
     /case "\$PULL_NUMBER" in\s+''\|(.+)\)\s*$/m,
@@ -900,6 +927,7 @@ test("the workflow merges from trusted default-branch code, serialized, and neve
   assert.match(workflow, /args\+=\(--pr "\$PULL_NUMBER"\)/);
   assert.doesNotMatch(workflow, /format\('--pr \{0\}'/);
   assert.doesNotMatch(run, /\$\{\{\s*inputs\./);
+  assertNoDirectInputsInterpolationInAnyRun(doc);
   assert.doesNotMatch(workflow, /^\s*pull_request(_target)?:/m);
   assert.doesNotMatch(workflow, /\bautoMergeRequest\b/);
   assert.doesNotMatch(workflow, /--auto\b/);
