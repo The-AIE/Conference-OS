@@ -1,0 +1,25 @@
+name: pd1-decoy-comment
+# Locator strings the indexOf contract used to search for. A text slice
+# starting at these comments "passes" authorize-before-secret while the
+# real job below has the steps inverted.
+# Authorize deployed source before secret use
+# Require protection-bypass secret
+# uses: actions/checkout@v7
+#   ref: ${{ github.event.repository.default_branch }}
+# Install dependencies
+jobs:
+  preview-smoke:
+    steps:
+      - name: Require protection-bypass secret
+        run: echo secret
+      - name: Authorize deployed source before secret use
+        env:
+          DEPLOYMENT_REPOSITORY_URL: ${{ github.event.deployment.repository_url }}
+          DEPLOYMENT_CREATOR: ${{ github.event.deployment.creator.login }}
+        run: |
+          jq -r '.[] | select(.head.repo.full_name != $repo)'
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Install dependencies
+        run: npm ci

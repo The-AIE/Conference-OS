@@ -487,12 +487,14 @@ function trustedBaseCheckoutSteps(workflowDoc) {
 }
 
 function assertTrustedBaseCheckoutUsesWorkflowSourceCommit(workflowDoc) {
+  assertHasNoIf(integrityJob(workflowDoc), "spec-and-test-integrity");
   const steps = trustedBaseCheckoutSteps(workflowDoc);
   assert.ok(
     steps.length > 0,
     "workflow must check out path: trusted-base"
   );
   for (const step of steps) {
+    assertHasNoIf(step, "trusted-base checkout");
     const ref = step.with?.ref;
     assert.equal(
       ref,
@@ -521,6 +523,7 @@ function analyzerWorkflowSteps(workflowDoc) {
 function assertAnalyzersPassPrEventShas(workflowDoc) {
   for (const { script, step } of analyzerWorkflowSteps(workflowDoc)) {
     assert.ok(step, `workflow must contain a step that runs ${script}`);
+    assertHasNoIf(step, script);
     assert.equal(
       step.env?.BASE_SHA,
       PR_EVENT_BASE_SHA,
@@ -552,6 +555,7 @@ function integrityWorkflowStep(workflowDoc) {
 function assertIntegrityStepKeepsWorkflowSourceCheckout(workflowDoc) {
   const step = integrityWorkflowStep(workflowDoc);
   assert.ok(step, "integrity step must assert HEAD equals GITHUB_SHA");
+  assertHasNoIf(step, "integrity step");
   const run = step.run;
   const index = run.indexOf(GITHUB_SHA_HEAD_ASSERTION);
   assert.ok(index >= 0, "integrity step must assert HEAD equals GITHUB_SHA");
@@ -572,12 +576,25 @@ function continueOnErrorEnabled(value) {
   return value !== undefined && value !== false && value !== "false";
 }
 
-// Checks exactly one YAML fact: the mutation-proof step (and its job)
-// does not set continue-on-error to a truthy value. This is not a proof
-// that the step is blocking. A determined author can neutralize execution
-// in ways this test does not detect (`if: false`, `|| true`, a decoy
-// job). Do not grow this into a YAML-pattern catalog of evasions — the
-// space is open-ended.
+function assertHasNoIf(node, label) {
+  assert.equal(
+    Object.hasOwn(node ?? {}, "if"),
+    false,
+    `${label} must have no if: (unconditional producer); got if: ${JSON.stringify(node?.if)}`,
+  );
+}
+
+function integrityJob(workflowDoc) {
+  const job = workflowDoc?.jobs?.["spec-and-test-integrity"];
+  assert.ok(job, "missing spec-and-test-integrity job");
+  return job;
+}
+
+// Checks YAML facts the structural parse can pin: the mutation-proof
+// step (and its job) do not set continue-on-error to a truthy value,
+// and they carry no `if:` (so `if: false` cannot skip the producer).
+// `|| true` and a decoy extra job remain out of scope — do not grow
+// this into a YAML-pattern catalog of evasions.
 //
 // `.github/workflows/agent-quality-sensors.yml` is in
 // MUTATION_PROOF_ENFORCEMENT_PATHS, so any change to it fires the
@@ -592,6 +609,8 @@ function assertMutationProofStepDoesNotSetContinueOnError(workflowDoc) {
     "workflow must contain a step that runs scripts/agent-mutation-proof.mjs"
   );
   const { job, step } = found;
+  assertHasNoIf(job, "mutation-proof job");
+  assertHasNoIf(step, "mutation-proof step");
   assert.equal(
     continueOnErrorEnabled(step["continue-on-error"]),
     false,
@@ -653,6 +672,26 @@ test("mutation-proof workflow step that sets continue-on-error fails the continu
   assert.throws(
     () => assertMutationProofStepDoesNotSetContinueOnError(withContinueOnError),
     /does not set continue-on-error/
+  );
+});
+
+test("mutation-proof workflow step that sets if: false fails the no-if assertion", () => {
+  const workflowDoc = load(readSensorWorkflowYaml());
+  assertMutationProofStepDoesNotSetContinueOnError(workflowDoc);
+
+  const disabled = structuredClone(workflowDoc);
+  const found = findMutationProofWorkflowStep(disabled);
+  found.step.if = false;
+  assert.throws(
+    () => assertMutationProofStepDoesNotSetContinueOnError(disabled),
+    /must have no if/,
+  );
+
+  const disabledJob = structuredClone(workflowDoc);
+  integrityJob(disabledJob).if = false;
+  assert.throws(
+    () => assertMutationProofStepDoesNotSetContinueOnError(disabledJob),
+    /must have no if/,
   );
 });
 

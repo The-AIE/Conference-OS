@@ -5,8 +5,11 @@
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { load } from "js-yaml";
 
 import {
   decideMerge,
@@ -829,8 +832,59 @@ test("merge-on-green derives ownerLogin from the required-check OWNER_LOGIN, not
   assert.doesNotMatch(script, /const ownerLogin = repo\.split\("\/"\)\[0\]/);
 });
 
+const CONTRACT_FIXTURES = new URL(
+  "../tests/fixtures/workflow-contract-1522/",
+  import.meta.url,
+);
+
+function mergeEligibleRun(doc) {
+  const steps = doc?.jobs?.merge?.steps;
+  assert.ok(Array.isArray(steps) && steps.length > 0, "missing jobs.merge.steps");
+  const step = steps.find((entry) => entry.name === "Merge eligible PRs");
+  assert.ok(step, "missing Merge eligible PRs step");
+  assert.equal(typeof step.run, "string");
+  return step.run;
+}
+
+function pullNumberCaseGlob(run) {
+  const match = String(run ?? "").match(
+    /case "\$PULL_NUMBER" in\s+''\|(.+)\)\s*$/m,
+  );
+  assert.ok(match, 'merge run must contain case "$PULL_NUMBER" in');
+  return match[1];
+}
+
+function bashCaseClassify(glob, value) {
+  return spawnSync(
+    "bash",
+    [
+      "-c",
+      `case "$1" in ''|${glob}) echo reject;; *) echo accept;; esac`,
+      "bash",
+      value,
+    ],
+    { encoding: "utf8" },
+  );
+}
+
+function assertPullNumberDigitsGlob(run) {
+  const glob = pullNumberCaseGlob(run);
+  assert.doesNotMatch(glob, /\(\?[!<=:]/);
+  const digits = bashCaseClassify(glob, "1234");
+  assert.equal(digits.status, 0, digits.stderr);
+  assert.match(digits.stdout, /accept/);
+  const mixed = bashCaseClassify(glob, "12a");
+  assert.equal(mixed.status, 0, mixed.stderr);
+  assert.match(mixed.stdout, /reject/);
+  const empty = bashCaseClassify(glob, "");
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.match(empty.stdout, /reject/);
+}
+
 test("the workflow merges from trusted default-branch code, serialized, and never uses GitHub auto-merge", async () => {
   const workflow = await readFile(WORKFLOW_PATH, "utf8");
+  const doc = load(workflow);
+  const run = mergeEligibleRun(doc);
 
   assert.match(workflow, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
   assert.match(workflow, /persist-credentials: false/);
@@ -845,13 +899,24 @@ test("the workflow merges from trusted default-branch code, serialized, and neve
   assert.match(workflow, /\*\[!0-9\]\*\)/);
   assert.match(workflow, /args\+=\(--pr "\$PULL_NUMBER"\)/);
   assert.doesNotMatch(workflow, /format\('--pr \{0\}'/);
-  assert.doesNotMatch(
-    workflow.slice(workflow.indexOf("run: |")),
-    /\$\{\{\s*inputs\./
-  );
+  assert.doesNotMatch(run, /\$\{\{\s*inputs\./);
   assert.doesNotMatch(workflow, /^\s*pull_request(_target)?:/m);
   assert.doesNotMatch(workflow, /\bautoMergeRequest\b/);
   assert.doesNotMatch(workflow, /--auto\b/);
+  assertPullNumberDigitsGlob(run);
+});
+
+test("rejects a #1522 fixture whose pull_number case glob is JS-only lookahead", () => {
+  const fixture = readFileSync(
+    new URL("mg1-invalid-case-glob.yml", CONTRACT_FIXTURES),
+    "utf8",
+  );
+  const run = mergeEligibleRun(load(fixture));
+  const glob = pullNumberCaseGlob(run);
+  assert.match(glob, /\(\?!x\)/);
+  const classified = bashCaseClassify(glob, "1234");
+  assert.notEqual(classified.status, 0);
+  assert.throws(() => assertPullNumberDigitsGlob(run));
 });
 
 test("reads use the scoped Actions token while only the merge uses the captain identity", async () => {

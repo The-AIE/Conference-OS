@@ -4,7 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 import {
   evaluateMigrationImmutability,
@@ -495,35 +496,80 @@ describe("migration-immutability-guard (#1354)", () => {
   });
 
   describe("workflow wiring contract (#1354)", () => {
-    const yml = readFileSync(
-      resolve(
-        process.cwd(),
-        ".github/workflows/schema-migration-guard.yml",
-      ),
-      "utf8",
+    const workflowPath = resolve(
+      process.cwd(),
+      ".github/workflows/schema-migration-guard.yml",
+    );
+    const yml = readFileSync(workflowPath, "utf8");
+    const fixturesDir = resolve(
+      process.cwd(),
+      "tests/fixtures/workflow-contract-1522",
     );
 
-    function immutabilityStep(source: string): string {
-      const start = source.indexOf(
-        "Advisory — migration file immutability within PR history",
+    type GuardStep = { name?: string; run?: string; if?: unknown };
+    type GuardJob = { steps?: GuardStep[] };
+    type GuardDoc = { jobs?: Record<string, GuardJob> };
+
+    function immutabilityStep(doc: GuardDoc): GuardStep {
+      const job = doc.jobs?.["schema-migration-guard"];
+      expect(job, "missing schema-migration-guard job").toBeTruthy();
+      const step = job?.steps?.find(
+        (entry) =>
+          entry.name ===
+          "Advisory — migration file immutability within PR history",
       );
-      expect(start).toBeGreaterThan(-1);
-      const rest = source.slice(start);
-      const nextJob = rest.search(/\n  [a-zA-Z0-9_-]+:/);
-      return nextJob === -1 ? rest : rest.slice(0, nextJob);
+      expect(step, "missing immutability step").toBeTruthy();
+      return step as GuardStep;
+    }
+
+    function assertImmutabilityWiring(doc: GuardDoc) {
+      const step = immutabilityStep(doc);
+      expect(
+        Object.hasOwn(step, "if"),
+        `immutability step must have no if: (unconditional); got if: ${JSON.stringify(step.if)}`,
+      ).toBe(false);
+      const run = String(step.run ?? "");
+      // The skip that defeated the guard was `if git diff --quiet`. A
+      // comment that names the anti-pattern is fine; the command is not.
+      expect(run).not.toMatch(/if\s+git diff --quiet/);
+      expect(run).not.toMatch(
+        /migration-immutability-guard\.mjs[^\n]*--advisory/,
+      );
+      expect(run).toMatch(
+        /node scripts\/migration-immutability-guard\.mjs --base/,
+      );
     }
 
     it("always invokes the guard (no end-state git-diff skip) and omits --advisory", () => {
-      const step = immutabilityStep(yml);
-      // The skip that defeated the guard was `if git diff --quiet`. A
-      // comment that names the anti-pattern is fine; the command is not.
-      expect(step).not.toMatch(/if\s+git diff --quiet/);
-      expect(step).not.toMatch(
-        /migration-immutability-guard\.mjs[^\n]*--advisory/,
+      assertImmutabilityWiring(load(yml) as GuardDoc);
+    });
+
+    it("rejects #1522 fixtures that decoy-select or hard-disable the immutability step", () => {
+      const decoyYaml = readFileSync(
+        join(fixturesDir, "mi1-decoy-comment.yml"),
+        "utf8",
       );
-      expect(step).toMatch(
+      const start = decoyYaml.indexOf(
+        "Advisory — migration file immutability within PR history",
+      );
+      expect(start).toBeGreaterThan(-1);
+      const rest = decoyYaml.slice(start);
+      const nextJob = rest.search(/\n  [a-zA-Z0-9_-]+:/);
+      const heuristic = nextJob === -1 ? rest : rest.slice(0, nextJob);
+      expect(heuristic).toMatch(
         /node scripts\/migration-immutability-guard\.mjs --base/,
       );
+      expect(heuristic).not.toMatch(/if: false/);
+
+      expect(() =>
+        assertImmutabilityWiring(load(decoyYaml) as GuardDoc),
+      ).toThrow(/must have no if/);
+
+      expect(() =>
+        assertImmutabilityWiring(
+          load(readFileSync(join(fixturesDir, "mi1-hard-disable.yml"), "utf8")) as GuardDoc,
+        ),
+      ).toThrow(/must have no if/);
     });
 
     it("re-runs on pull_request edited so annotation changes retrigger the sensor", () => {

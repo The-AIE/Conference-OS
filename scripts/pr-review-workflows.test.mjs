@@ -5,6 +5,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { load } from "js-yaml";
@@ -38,13 +39,63 @@ const REVIEW_WORKFLOW_PATH = new URL(
 );
 const REVIEW_SCRIPT_PATH = new URL("./pr-review-evidence.mjs", import.meta.url);
 
-function publishStepFromYaml(reviewWorkflow) {
-  const doc = load(reviewWorkflow);
+const CONTRACT_FIXTURES = new URL(
+  "../tests/fixtures/workflow-contract-1522/",
+  import.meta.url,
+);
+
+function reviewEvidenceSteps(doc) {
   const steps = doc?.jobs?.["review-evidence"]?.steps;
   assert.ok(Array.isArray(steps) && steps.length > 0, "missing review-evidence steps");
+  return steps;
+}
+
+function stepIndexByName(steps, name) {
+  const index = steps.findIndex((step) => step.name === name);
+  assert.ok(index >= 0, `missing step ${name}`);
+  return index;
+}
+
+function publishStepFromYaml(reviewWorkflow) {
+  const doc = load(reviewWorkflow);
+  const steps = reviewEvidenceSteps(doc);
   const publish = steps.find((step) => step.name === "Publish exact-head status");
   assert.ok(publish, "missing Publish exact-head status step");
   return publish;
+}
+
+function assertEvaluationFailureReplacesPriorSuccess(doc) {
+  const steps = reviewEvidenceSteps(doc);
+  const invalidateIndex = stepIndexByName(steps, "Invalidate prior exact-head status");
+  const evaluateIndex = stepIndexByName(steps, "Evaluate current-head review evidence");
+  const checkoutIndex = stepIndexByName(steps, "Checkout trusted gate");
+  const publishIndex = stepIndexByName(steps, "Publish exact-head status");
+
+  assert.ok(invalidateIndex >= 0);
+  assert.ok(checkoutIndex > invalidateIndex, "checkout must follow invalidate");
+  assert.ok(evaluateIndex > invalidateIndex, "evaluate must follow invalidate");
+  assert.ok(publishIndex > evaluateIndex, "publish must follow evaluate");
+  assert.match(
+    String(steps[invalidateIndex].run ?? ""),
+    /-f state="pending"[\s\S]*?-f context="review-evidence"/,
+  );
+  const publish = steps[publishIndex];
+  assert.match(publish.run, /^\s*\*\) state=failure ;;/m);
+  assert.equal(
+    githubIfRuns(publish.if, "cancelled"),
+    true,
+    "cancelled runs must still reach status publish so a prior success cannot survive (#1458)",
+  );
+  assert.equal(
+    githubIfRuns(publish.if, "failure"),
+    true,
+    "a genuine job failure must still reach fail-closed publish",
+  );
+  assert.equal(
+    githubIfRuns(publish.if, "success"),
+    true,
+    "success (including continue-on-error evaluate crash) must still publish",
+  );
 }
 
 test("both PR lifecycle workflows use trusted default-branch code and one classifier", async () => {
@@ -132,43 +183,26 @@ test("review workflow enforces evidence for every PR class", async () => {
 
 test("evaluation failure replaces prior success on the current head", async () => {
   const reviewWorkflow = await readFile(REVIEW_WORKFLOW_PATH, "utf8");
-  const invalidateIndex = reviewWorkflow.indexOf(
-    "Invalidate prior exact-head status"
-  );
-  const evaluateIndex = reviewWorkflow.indexOf(
-    "Evaluate current-head review evidence"
-  );
-  const checkoutIndex = reviewWorkflow.indexOf("Checkout trusted gate");
-  const publishIndex = reviewWorkflow.indexOf("Publish exact-head status");
-
-  assert.ok(invalidateIndex > 0);
-  assert.ok(checkoutIndex > invalidateIndex);
-  assert.ok(evaluateIndex > invalidateIndex);
-  assert.ok(publishIndex > evaluateIndex);
-  assert.match(
-    reviewWorkflow.slice(invalidateIndex, evaluateIndex),
-    /-f state="pending"[\s\S]*?-f context="review-evidence"/
-  );
-  const publish = publishStepFromYaml(reviewWorkflow);
-  assert.match(publish.run, /^\s*\*\) state=failure ;;/m);
-  assert.equal(
-    githubIfRuns(publish.if, "cancelled"),
-    true,
-    "cancelled runs must still reach status publish so a prior success cannot survive (#1458)"
-  );
-  assert.equal(
-    githubIfRuns(publish.if, "failure"),
-    true,
-    "a genuine job failure must still reach fail-closed publish"
-  );
-  assert.equal(
-    githubIfRuns(publish.if, "success"),
-    true,
-    "success (including continue-on-error evaluate crash) must still publish"
-  );
+  assertEvaluationFailureReplacesPriorSuccess(load(reviewWorkflow));
   // STATUS decides the published state except on cancellation, which stamps
   // pending. A legacy pass/fail output must not be able to override a crash.
   assert.doesNotMatch(reviewWorkflow, /\$RESULT/);
+});
+
+test("rejects a #1522 decoy-comment fixture that inverts review-evidence step order", () => {
+  const decoy = readFileSync(new URL("pr4-decoy-comment.yml", CONTRACT_FIXTURES), "utf8");
+  const invalidate = decoy.indexOf("Invalidate prior exact-head status");
+  const evaluate = decoy.indexOf("Evaluate current-head review evidence");
+  const checkout = decoy.indexOf("Checkout trusted gate");
+  const publish = decoy.indexOf("Publish exact-head status");
+  assert.ok(invalidate > 0);
+  assert.ok(evaluate > invalidate);
+  assert.ok(checkout > invalidate);
+  assert.ok(publish > evaluate);
+  assert.throws(
+    () => assertEvaluationFailureReplacesPriorSuccess(load(decoy)),
+    /evaluate must follow invalidate/,
+  );
 });
 
 test("an unreviewed head is distinguishable from an evaluation still running", async () => {
@@ -182,11 +216,10 @@ test("an unreviewed head is distinguishable from an evaluation still running", a
     /-f description="IN PROGRESS: re-evaluating authenticated review evidence/
   );
   assert.match(reviewWorkflow, /REASON="UNREVIEWED: \$\{REASON:0:128\}"/);
-  assert.match(
-    reviewWorkflow.slice(reviewWorkflow.indexOf("Publish exact-head status")),
-    /GITHUB_STEP_SUMMARY[\s\S]*/
-  );
+  const publish = publishStepFromYaml(reviewWorkflow);
+  assert.match(publish.run, /GITHUB_STEP_SUMMARY[\s\S]*/);
   assert.match(reviewWorkflow, /This head may not be merged\./);
+  assert.match(publish.run, /This head may not be merged\./);
 });
 
 test("trusted-base job name cannot be confused with PR-head status context", async () => {

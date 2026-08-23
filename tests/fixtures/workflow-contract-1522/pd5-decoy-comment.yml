@@ -1,0 +1,12 @@
+name: pd5-decoy-comment
+# Wait for preview to answer
+#   curl -sS --max-time 15
+# Preview-deploy Playwright smoke
+jobs:
+  preview-smoke:
+    steps:
+      - name: Wait for preview to answer (cold start)
+        run: |
+          curl -sSL --max-time 15 "$BASE_URL/"
+      - name: Preview-deploy Playwright smoke
+        run: npx playwright test -c playwright.preview.config.ts

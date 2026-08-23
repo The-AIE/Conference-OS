@@ -4,6 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { load } from 'js-yaml';
@@ -31,19 +33,140 @@ const CHECKOUT = new URL(
 );
 const HELPERS = new URL('../tests/preview-deploy/helpers.ts', import.meta.url);
 
+const FIXTURES = new URL(
+  '../tests/fixtures/workflow-contract-1522/',
+  import.meta.url,
+);
+
 async function loadPreviewSmokeWorkflow() {
   return load(await readFile(WORKFLOW, 'utf8'));
 }
 
+function loadFixtureYaml(name) {
+  return readFileSync(new URL(name, FIXTURES), 'utf8');
+}
+
+function previewSmokeJob(doc) {
+  const job = doc?.jobs?.['preview-smoke'];
+  assert.ok(job, 'missing jobs.preview-smoke');
+  assert.ok(Array.isArray(job.steps) && job.steps.length > 0, 'missing preview-smoke steps');
+  return job;
+}
+
+function stepByName(job, name) {
+  const step = job.steps.find((entry) => entry.name === name);
+  assert.ok(step, `missing step ${name}`);
+  return step;
+}
+
+function checkoutStep(job) {
+  const step = job.steps.find((entry) => entry.uses === 'actions/checkout@v7');
+  assert.ok(step, 'missing actions/checkout@v7');
+  return step;
+}
+
+function assertStepHasNoIf(step, label) {
+  assert.equal(
+    Object.hasOwn(step ?? {}, 'if'),
+    false,
+    `${label} must have no if: (unconditional step); got if: ${JSON.stringify(step?.if)}`,
+  );
+}
+
+function assertAuthorizeBeforeSecret(doc) {
+  const job = previewSmokeJob(doc);
+  const names = job.steps.map((entry) => entry.name);
+  const uses = job.steps.map((entry) => entry.uses);
+  const authorize = names.indexOf('Authorize deployed source before secret use');
+  const requireSecret = names.indexOf('Require protection-bypass secret');
+  const checkout = uses.indexOf('actions/checkout@v7');
+  assert.ok(authorize >= 0, 'missing Authorize deployed source before secret use');
+  assert.ok(requireSecret > authorize, 'require-secret must follow authorize');
+  assert.ok(checkout > authorize, 'checkout must follow authorize');
+  const auth = job.steps[authorize];
+  assertStepHasNoIf(auth, 'Authorize deployed source before secret use');
+  assert.ok(auth.env?.DEPLOYMENT_REPOSITORY_URL, 'DEPLOYMENT_REPOSITORY_URL');
+  assert.match(String(auth.env?.DEPLOYMENT_CREATOR ?? ''), /deployment\.creator\.login/);
+  assert.match(auth.run ?? '', /vercel\[bot\]/);
+  assert.match(auth.run ?? '', /\.head\.repo\.full_name != \$repo/);
+  assert.doesNotMatch(
+    String(job.steps[checkout].with?.ref ?? ''),
+    /github\.event\.deployment\.sha/,
+  );
+}
+
+function assertSecretCheckoutDefaultBranch(doc) {
+  const job = previewSmokeJob(doc);
+  const checkout = checkoutStep(job);
+  const install = job.steps.findIndex((entry) => entry.name === 'Install dependencies');
+  assert.ok(install > job.steps.indexOf(checkout), 'Install dependencies must follow checkout');
+  assertStepHasNoIf(checkout, 'secret-bearing actions/checkout@v7');
+  const ref = String(checkout.with?.ref ?? '');
+  assert.match(
+    ref,
+    /github\.event\.repository\.default_branch/,
+  );
+  assert.doesNotMatch(
+    ref,
+    /github\.event_name == 'workflow_dispatch' && github\.sha/,
+  );
+  assert.doesNotMatch(ref, /github\.sha/);
+  assert.doesNotMatch(ref, /github\.event\.inputs/);
+  assert.doesNotMatch(ref, /github\.event\.deployment\.sha/);
+}
+
+function assertReadinessNoFollowRedirect(doc) {
+  const job = previewSmokeJob(doc);
+  const readiness = job.steps.find((entry) =>
+    String(entry.name ?? '').startsWith('Wait for preview to answer'),
+  );
+  assert.ok(readiness, 'missing readiness-step marker');
+  const smoke = stepByName(job, 'Preview-deploy Playwright smoke');
+  assert.ok(
+    job.steps.indexOf(smoke) > job.steps.indexOf(readiness),
+    'readiness markers missing or out of order',
+  );
+  assertStepHasNoIf(readiness, 'Wait for preview to answer');
+  assert.doesNotMatch(readiness.run ?? '', /--location(?:-trusted)?\b/);
+  assert.doesNotMatch(readiness.run ?? '', /(?:^|[\s"'=])-[A-Za-z]*L[A-Za-z]*/m);
+}
+
+function hostAllowlistPattern(run) {
+  const match = String(run ?? '').match(/\[\[\s*"\$HOST"\s*=~\s*(\S+)\s*\]\]/);
+  assert.ok(match, 'Resolve preview base URL must contain [[ "$HOST" =~ PATTERN ]]');
+  return match[1];
+}
+
+function bashEreMatch(pattern, value) {
+  return spawnSync(
+    'bash',
+    ['-c', '[[ "$1" =~ $2 ]]; exit $?', 'bash', value, pattern],
+    { encoding: 'utf8' },
+  );
+}
+
+function assertCanonicalVercelHost(doc) {
+  const job = previewSmokeJob(doc);
+  const resolve = stepByName(job, 'Resolve preview base URL');
+  assertStepHasNoIf(resolve, 'Resolve preview base URL');
+  const pattern = hostAllowlistPattern(resolve.run);
+  assert.doesNotMatch(pattern, /\(\?[!<=:]/);
+  const allowed = bashEreMatch(
+    pattern,
+    'conference-os-vercel-git-fix-1522-the-aie.vercel.app',
+  );
+  assert.equal(allowed.status, 0, allowed.stderr);
+  const sibling = bashEreMatch(
+    pattern,
+    'conference-os-demo-git-fix-1522-the-aie.vercel.app',
+  );
+  assert.notEqual(sibling.status, 0);
+}
+
 test('preview smoke authorizes the deployed source before secret use', async () => {
   const workflow = await readFile(WORKFLOW, 'utf8');
-  const authorize = workflow.indexOf('Authorize deployed source before secret use');
-  const requireSecret = workflow.indexOf('Require protection-bypass secret');
-  const checkout = workflow.indexOf('uses: actions/checkout@v7');
-
-  assert.ok(authorize > 0);
-  assert.ok(requireSecret > authorize);
-  assert.ok(checkout > authorize);
+  const doc = load(workflow);
+  assertAuthorizeBeforeSecret(doc);
   assert.match(workflow, /DEPLOYMENT_REPOSITORY_URL/);
   assert.match(workflow, /DEPLOYMENT_CREATOR.*\n[\s\S]*vercel\[bot\]/);
   assert.match(workflow, /\.head\.repo\.full_name != \$repo/);
@@ -51,31 +174,10 @@ test('preview smoke authorizes the deployed source before secret use', async () 
     workflow,
     /github\.event\.repository\.default_branch/,
   );
-  assert.doesNotMatch(
-    workflow.slice(checkout, workflow.indexOf('Install dependencies')),
-    /ref: \$\{\{ github\.event\.deployment\.sha/,
-  );
 });
 
 test('secret-bearing checkout is always default-branch code', async () => {
-  const workflow = await readFile(WORKFLOW, 'utf8');
-  const checkout = workflow.indexOf('uses: actions/checkout@v7');
-  const install = workflow.indexOf('Install dependencies');
-  assert.ok(checkout > 0);
-  assert.ok(install > checkout);
-  const checkoutBlock = workflow.slice(checkout, install);
-
-  assert.match(
-    checkoutBlock,
-    /ref:\s*\$\{\{\s*github\.event\.repository\.default_branch\s*\}\}/,
-  );
-  assert.doesNotMatch(
-    checkoutBlock,
-    /github\.event_name == 'workflow_dispatch' && github\.sha/,
-  );
-  assert.doesNotMatch(checkoutBlock, /github\.sha/);
-  assert.doesNotMatch(checkoutBlock, /github\.event\.inputs/);
-  assert.doesNotMatch(checkoutBlock, /github\.event\.deployment\.sha/);
+  assertSecretCheckoutDefaultBranch(await loadPreviewSmokeWorkflow());
 });
 
 test('workflow_dispatch is absent so branch-authored YAML never runs with secrets', async () => {
@@ -107,20 +209,10 @@ test('bypass secret is exchanged once and never follows Stripe off-origin', asyn
     readFile(SETUP, 'utf8'),
   ]);
 
-  const readinessStart = workflow.indexOf('Wait for preview to answer');
-  const readinessEnd = workflow.indexOf('Preview-deploy Playwright smoke');
-  assert.ok(readinessStart >= 0, 'missing readiness-step marker');
-  assert.ok(
-    readinessEnd > readinessStart,
-    'readiness markers missing or out of order',
-  );
-
-  const readiness = workflow.slice(readinessStart, readinessEnd);
   // Reject every curl redirect form, including --location, -L, and
   // combined short options such as -fsSL / -LfsS. Scan the whole step
   // (not one line) so a continued `curl \` / `-L` split still fails.
-  assert.doesNotMatch(readiness, /--location(?:-trusted)?\b/);
-  assert.doesNotMatch(readiness, /(?:^|[\s"'=])-[A-Za-z]*L[A-Za-z]*/m);
+  assertReadinessNoFollowRedirect(load(workflow));
   assert.match(config, /globalSetup/);
   assert.match(config, /storageState: previewStorageStatePath\(\)/);
   assert.doesNotMatch(config, /^\s*extraHTTPHeaders\s*:/m);
@@ -181,6 +273,12 @@ test('sensor coverage is not weakened: public routes plus Stripe test checkout',
   );
   assert.doesNotMatch(workflow, /^\s*continue-on-error\s*:/m);
   assert.match(workflow, /npx playwright test -c playwright\.preview\.config\.ts/);
+  const playwright = stepByName(
+    previewSmokeJob(load(workflow)),
+    'Preview-deploy Playwright smoke',
+  );
+  assertStepHasNoIf(playwright, 'Preview-deploy Playwright smoke');
+  assert.equal(playwright['continue-on-error'], undefined);
 });
 
 test('lane stays scoped to the canonical conference-os-vercel Preview', async () => {
@@ -191,6 +289,7 @@ test('lane stays scoped to the canonical conference-os-vercel Preview', async ()
     /\^conference-os-vercel-\[a-z0-9-\]\+-the-aie\\\.vercel\\\.app\$/,
   );
   assert.match(workflow, /secrets\.VERCEL_AUTOMATION_BYPASS_SECRET/);
+  assertCanonicalVercelHost(load(workflow));
 });
 
 /**
@@ -526,4 +625,63 @@ test('preview-smoke concurrency group strings compose the intended grouping', ()
   assert.equal(previewSmokeJobRuns({ ...canonicalSuccess, state: 'pending' }), false);
   assert.equal(previewSmokeJobRuns(sameProjectInProgress), false);
   assert.equal(previewSmokeJobRuns(sameProjectQueued), false);
+});
+
+test('rejects #1522 fixtures that fool YAML-as-text locators or the wrong regex engine', () => {
+  const decoyAuthorize = loadFixtureYaml('pd1-decoy-comment.yml');
+  const authorizeComment = decoyAuthorize.indexOf(
+    'Authorize deployed source before secret use',
+  );
+  const requireComment = decoyAuthorize.indexOf(
+    'Require protection-bypass secret',
+  );
+  assert.ok(authorizeComment > 0);
+  assert.ok(requireComment > authorizeComment);
+  assert.throws(
+    () => assertAuthorizeBeforeSecret(load(decoyAuthorize)),
+    /require-secret must follow authorize/,
+  );
+
+  assert.throws(
+    () => assertAuthorizeBeforeSecret(load(loadFixtureYaml('pd1-hard-disable.yml'))),
+    /must have no if/,
+  );
+
+  assert.throws(
+    () =>
+      assertSecretCheckoutDefaultBranch(
+        load(loadFixtureYaml('pd2-hard-disable-checkout.yml')),
+      ),
+    /must have no if/,
+  );
+
+  const decoyReadiness = loadFixtureYaml('pd5-decoy-comment.yml');
+  const readinessComment = decoyReadiness.indexOf('Wait for preview to answer');
+  const smokeComment = decoyReadiness.indexOf('Preview-deploy Playwright smoke');
+  assert.ok(readinessComment > 0);
+  assert.ok(smokeComment > readinessComment);
+  assert.doesNotMatch(
+    decoyReadiness.slice(readinessComment, smokeComment),
+    /--location(?:-trusted)?\b/,
+  );
+  assert.throws(
+    () => assertReadinessNoFollowRedirect(load(decoyReadiness)),
+    /-[A-Za-z]*L[A-Za-z]*/,
+  );
+
+  assert.throws(
+    () => assertReadinessNoFollowRedirect(load(loadFixtureYaml('pd5-hard-disable.yml'))),
+    /must have no if/,
+  );
+
+  const invalidHost = load(loadFixtureYaml('pd8-invalid-bash-ere.yml'));
+  const pattern = hostAllowlistPattern(
+    previewSmokeJob(invalidHost).steps[0].run,
+  );
+  const grepInvalid = bashEreMatch(
+    pattern,
+    'conference-os-vercel-git-fix-1522-the-aie.vercel.app',
+  );
+  assert.notEqual(grepInvalid.status, 0);
+  assert.throws(() => assertCanonicalVercelHost(invalidHost));
 });
