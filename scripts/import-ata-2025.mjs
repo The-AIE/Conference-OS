@@ -301,6 +301,22 @@ async function importSponsors(eventSlug, roster, { replaceDemo = false } = {}) {
   const event = await getTargetEvent(eventSlug);
   console.log(`\n═══ Sponsors → "${event.name}" (${roster.length} in source)`);
 
+  // Whole-roster provenance validation BEFORE any mutation, including the
+  // demo unlink below: a refusal must not leave demo links deleted (#1475).
+  const guardedRoster = roster.map((sp) => {
+    const tierName = sp.tier || 'Community Partner';
+    const companyName = assertRealArchiveCompanyAllowed(sp.name, {
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: tierName,
+    });
+    assertRequiredArchiveValue(companyName, {
+      field: "Sponsor.companyName",
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: tierName,
+    });
+    return { sp, tierName, companyName };
+  });
+
   if (replaceDemo) {
     const demoLinks = await prisma.eventSponsor.findMany({
       where: {
@@ -320,18 +336,8 @@ async function importSponsors(eventSlug, roster, { replaceDemo = false } = {}) {
   }
 
   let linked = 0;
-  for (const sp of roster) {
-    const tierName = sp.tier || 'Community Partner';
+  for (const { sp, tierName, companyName } of guardedRoster) {
     const tier = await ensureTier(event.id, tierName);
-    const companyName = assertRealArchiveCompanyAllowed(sp.name, {
-      sourcePath: "prisma/seed-data/ata-2025-import.json",
-      label: tierName,
-    });
-    assertRequiredArchiveValue(companyName, {
-      field: "Sponsor.companyName",
-      sourcePath: "prisma/seed-data/ata-2025-import.json",
-      label: tierName,
-    });
     let sponsor = await prisma.sponsor.findFirst({ where: { companyName } });
     if (!sponsor) {
       if (isDryRun) {

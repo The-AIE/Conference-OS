@@ -1547,6 +1547,33 @@ describe("ATA live-source identity fields are provenance-dominated (#1475)", () 
     expect(src).not.toContain("where: { companyName: sp.name }");
   });
 
+  it("2025 sponsor roster is provenance-asserted before the demo-unlink deletion (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const deleteAt = src.indexOf("prisma.eventSponsor.delete");
+    const companyAt = src.indexOf(
+      "const companyName = assertRealArchiveCompanyAllowed("
+    );
+    const requiredAt = src.indexOf("assertRequiredArchiveValue(companyName");
+
+    expect(deleteAt).toBeGreaterThan(-1);
+    expect(companyAt).toBeGreaterThan(-1);
+    expect(requiredAt).toBeGreaterThan(-1);
+    expect(src.indexOf("prisma.eventSponsor.delete")).toBe(
+      src.lastIndexOf("prisma.eventSponsor.delete")
+    );
+    expect(
+      src.indexOf("const companyName = assertRealArchiveCompanyAllowed(")
+    ).toBe(
+      src.lastIndexOf("const companyName = assertRealArchiveCompanyAllowed(")
+    );
+    expect(src.indexOf("assertRequiredArchiveValue(companyName")).toBe(
+      src.lastIndexOf("assertRequiredArchiveValue(companyName")
+    );
+
+    expect(companyAt).toBeLessThan(deleteAt);
+    expect(requiredAt).toBeLessThan(deleteAt);
+  });
+
   it("2025 required-column helper runs on the common path before the session and sponsor writes (#1475)", () => {
     // Pins validation ahead of the session/sponsor writes and the dry-run exit.
     // NOT "before any write": ensureTier/ensureTrack can create a lookup row
