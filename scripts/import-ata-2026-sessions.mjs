@@ -87,6 +87,13 @@
  *
  * Optional: ATA_SOURCE_PATH=/custom/path/to/sessions-data.ts to
  * override the default sibling-repo source location.
+ *
+ * Refreshing with genuinely NEW archive content (a speaker or talk
+ * that is not already in the committed cache) requires updating
+ * prisma/seed-data/sessions-2026.json FIRST, then importing. Every
+ * published identity value must be reviewable in the repo (#1475).
+ * Per-session try/catch records a provenance refusal and continues
+ * other rows; it does not abort the rest of the import.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -97,6 +104,7 @@ import { createPrismaClient } from "./lib/prisma-client.mjs";
 import {
   assertRealArchiveCompanyAllowed,
   assertRealArchiveTextAllowed,
+  assertRequiredArchiveValue,
 } from "./lib/seed-fixture-guards.mjs";
 import {
   mapSessionType,
@@ -253,7 +261,29 @@ async function main() {
       const trackId = trackIdByName[trackName] ?? null;
       const speakers = sx.speakers ?? [];
       const primary = speakers[0];
-      const speakerNameJoined = speakers.map((sp) => sp.name).join(' & ') || null;
+      // Guard each live-source identity value before any write. Joined
+      // speakerName strings do not occur in sessions-2026.json, so build
+      // the join from the guarded per-speaker names — never pass the
+      // join to a provenance assert (#1475).
+      const guardedSpeakers = speakers.map((sp) => ({
+        name: assertRealArchiveTextAllowed(sp.name, {
+          sourcePath: "prisma/seed-data/sessions-2026.json",
+          label: sx.title,
+        }),
+        title: assertRealArchiveTextAllowed(sp.title ?? null, {
+          sourcePath: "prisma/seed-data/sessions-2026.json",
+          label: sx.title,
+        }),
+      }));
+      for (const row of guardedSpeakers) {
+        assertRequiredArchiveValue(row.name, {
+          field: "SessionSpeaker.name",
+          sourcePath: "prisma/seed-data/sessions-2026.json",
+          label: sx.title,
+        });
+      }
+      const speakerNameJoined =
+        guardedSpeakers.map((sp) => sp.name).join(' & ') || null;
 
       const existing = await prisma.session.findUnique({
         where: { slug: sx.slug },
@@ -265,7 +295,10 @@ async function main() {
       // Real ATA 2026 archive — company writes are allowed by provenance
       // (manifest-listed source path), not the fictional-company allowlist (#1469).
       const desired = {
-        title: sx.title,
+        title: assertRealArchiveTextAllowed(sx.title, {
+          sourcePath: "prisma/seed-data/sessions-2026.json",
+          label: sx.title,
+        }),
         description: assertRealArchiveTextAllowed(sx.description ?? null, {
           sourcePath: "prisma/seed-data/sessions-2026.json",
           label: sx.title,
@@ -273,7 +306,10 @@ async function main() {
         }),
         trackId,
         speakerName: speakerNameJoined,
-        speakerTitle: primary?.title ?? null,
+        speakerTitle: assertRealArchiveTextAllowed(primary?.title ?? null, {
+          sourcePath: "prisma/seed-data/sessions-2026.json",
+          label: sx.title,
+        }),
         speakerCompany: assertRealArchiveCompanyAllowed(primary?.company ?? null, {
           sourcePath: "prisma/seed-data/sessions-2026.json",
           label: sx.title,
@@ -297,11 +333,16 @@ async function main() {
         recordingUrl: sx.recordingUrl ?? null,
         isPublished: true,
       };
+      assertRequiredArchiveValue(desired.title, {
+        field: "Session.title",
+        sourcePath: "prisma/seed-data/sessions-2026.json",
+        label: sx.title,
+      });
       const desiredSpeakers = speakers.map((sp, i) => {
         const existingRow = existing?.speakers?.[i];
         return {
-          name: sp.name,
-          title: sp.title ?? null,
+          name: guardedSpeakers[i].name,
+          title: guardedSpeakers[i].title,
           company: assertRealArchiveCompanyAllowed(sp.company ?? null, {
             sourcePath: "prisma/seed-data/sessions-2026.json",
             label: sx.title,

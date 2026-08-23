@@ -1389,6 +1389,282 @@ describe("seed/import write paths are dominated by the guard (#1425)", () => {
   });
 });
 
+describe("ATA live-source identity fields are provenance-dominated (#1475)", () => {
+  // Coupled to importer SOURCE TEXT, not the guard library. Deleting a
+  // wrapper from the importer makes these red; calling the guard from a
+  // rebuilt desired shape in a test would not.
+
+  it("2026 per-speaker name is assigned from assertRealArchiveTextAllowed before createMany (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    expect(src).not.toContain("assertSeedSpeakerCompanyAllowed");
+    expect(src).not.toContain("assertSeedSpeakerRecordsAllowed");
+    const nameAssertAt = src.indexOf("name: assertRealArchiveTextAllowed(");
+    const createManyAt = src.indexOf("sessionSpeaker.createMany");
+    expect(nameAssertAt).toBeGreaterThan(-1);
+    expect(createManyAt).toBeGreaterThan(-1);
+    expect(nameAssertAt).toBeLessThan(createManyAt);
+  });
+
+  it("2026 session title, speakerTitle, and per-speaker title are provenance-dominated before createMany (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    const createManyAt = src.indexOf("sessionSpeaker.createMany");
+    expect(createManyAt).toBeGreaterThan(-1);
+
+    const sessionTitleAt = src.indexOf(
+      "title: assertRealArchiveTextAllowed(sx.title"
+    );
+    expect(sessionTitleAt).toBeGreaterThan(-1);
+    expect(sessionTitleAt).toBeLessThan(createManyAt);
+
+    const speakerTitleAt = src.indexOf(
+      "speakerTitle: assertRealArchiveTextAllowed("
+    );
+    expect(speakerTitleAt).toBeGreaterThan(-1);
+    expect(speakerTitleAt).toBeLessThan(createManyAt);
+
+    const speakerRowTitleAt = src.indexOf(
+      "title: assertRealArchiveTextAllowed(sp.title"
+    );
+    expect(speakerRowTitleAt).toBeGreaterThan(-1);
+    expect(speakerRowTitleAt).toBeLessThan(createManyAt);
+  });
+
+  it("2026 speakerName join is built from guarded per-speaker names, never passed to a guard (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    expect(src).toContain(
+      "guardedSpeakers.map((sp) => sp.name).join(' & ')"
+    );
+    expect(src).not.toContain(
+      "speakers.map((sp) => sp.name).join(' & ')"
+    );
+    expect(src).not.toContain(
+      "assertRealArchiveTextAllowed(speakerNameJoined"
+    );
+    expect(src).toContain("speakerName: speakerNameJoined");
+  });
+
+  it("2025 desired title/speakerName/speakerTitle are provenance-dominated before session.update (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const updateAt = src.indexOf("prisma.session.update");
+    expect(updateAt).toBeGreaterThan(-1);
+
+    const titleAt = src.indexOf("title: assertRealArchiveTextAllowed(s.title");
+    expect(titleAt).toBeGreaterThan(-1);
+    expect(titleAt).toBeLessThan(updateAt);
+
+    const speakerNameAt = src.indexOf(
+      "speakerName: assertRealArchiveTextAllowed(primary?.name"
+    );
+    expect(speakerNameAt).toBeGreaterThan(-1);
+    expect(speakerNameAt).toBeLessThan(updateAt);
+
+    const speakerTitleAt = src.indexOf(
+      "speakerTitle: assertRealArchiveTextAllowed(primary?.title"
+    );
+    expect(speakerTitleAt).toBeGreaterThan(-1);
+    expect(speakerTitleAt).toBeLessThan(updateAt);
+
+    // Primary-only speakerName — a join would change published identity
+    // on the five multi-speaker 2025 sessions.
+    expect(src).not.toContain("speakerNameJoined");
+  });
+
+  it("2025 per-speaker name and title are provenance-dominated before createMany (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const createManyAt = src.indexOf("sessionSpeaker.createMany");
+    expect(createManyAt).toBeGreaterThan(-1);
+
+    const nameAt = src.indexOf("name: assertRealArchiveTextAllowed(sp.name");
+    expect(nameAt).toBeGreaterThan(-1);
+    expect(nameAt).toBeLessThan(createManyAt);
+
+    const titleAt = src.indexOf("title: assertRealArchiveTextAllowed(sp.title");
+    expect(titleAt).toBeGreaterThan(-1);
+    expect(titleAt).toBeLessThan(createManyAt);
+  });
+
+  it("2025 per-speaker asserts run before dry-run continue and deleteMany (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const needles = [
+      "name: assertRealArchiveTextAllowed(sp.name",
+      "title: assertRealArchiveTextAllowed(sp.title",
+      "company: assertRealArchiveCompanyAllowed(sp.company",
+      "bio: assertRealArchiveTextAllowed(sp.bio",
+    ];
+    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany(");
+    const dryRunAt = src.indexOf(
+      "[dry-run] would ${existing ? 'update' : 'create'}"
+    );
+    const updateAt = src.indexOf("prisma.session.update");
+    const createAt = src.indexOf("prisma.session.create");
+    expect(deleteManyAt).toBeGreaterThan(-1);
+    expect(dryRunAt).toBeGreaterThan(-1);
+    expect(updateAt).toBeGreaterThan(-1);
+    expect(createAt).toBeGreaterThan(-1);
+    // Program-loop remainder only: importSponsors below uses
+    // assertRealArchiveCompanyAllowed(sp.name, which must not
+    // make this negative assertion vacuously red.
+    const afterDeleteMany = src.slice(
+      deleteManyAt,
+      src.indexOf("async function importSponsors")
+    );
+
+    for (const n of needles) {
+      const needleIndex = src.indexOf(n);
+      expect(needleIndex).toBeGreaterThan(-1);
+      expect(src.indexOf(n)).toBe(src.lastIndexOf(n));
+      expect(needleIndex).toBeLessThan(deleteManyAt);
+      expect(needleIndex).toBeLessThan(dryRunAt);
+      expect(needleIndex).toBeLessThan(updateAt);
+      expect(needleIndex).toBeLessThan(createAt);
+    }
+
+    expect(afterDeleteMany).not.toContain("assertRealArchiveTextAllowed(sp.");
+    expect(afterDeleteMany).not.toContain(
+      "assertRealArchiveCompanyAllowed(sp."
+    );
+
+    for (const raw of [
+      "name: sp.name",
+      "title: sp.title",
+      "company: sp.company",
+      "bio: sp.bio",
+    ]) {
+      expect(src).not.toContain(raw);
+    }
+  });
+
+  it("2025 sponsor companyName is provenance-asserted before findFirst (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const sponsorAssertAt = src.indexOf(
+      "const companyName = assertRealArchiveCompanyAllowed("
+    );
+    const findFirstAt = src.indexOf("prisma.sponsor.findFirst");
+    expect(sponsorAssertAt).toBeGreaterThan(-1);
+    expect(findFirstAt).toBeGreaterThan(-1);
+    expect(sponsorAssertAt).toBeLessThan(findFirstAt);
+    expect(src).toContain("where: { companyName }");
+    expect(src).not.toContain("where: { companyName: sp.name }");
+  });
+
+  it("2025 sponsor roster is provenance-asserted before the demo-unlink deletion (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const deleteAt = src.indexOf("prisma.eventSponsor.delete");
+    const companyAt = src.indexOf(
+      "const companyName = assertRealArchiveCompanyAllowed("
+    );
+    const requiredAt = src.indexOf("assertRequiredArchiveValue(companyName");
+
+    expect(deleteAt).toBeGreaterThan(-1);
+    expect(companyAt).toBeGreaterThan(-1);
+    expect(requiredAt).toBeGreaterThan(-1);
+    expect(src.indexOf("prisma.eventSponsor.delete")).toBe(
+      src.lastIndexOf("prisma.eventSponsor.delete")
+    );
+    expect(
+      src.indexOf("const companyName = assertRealArchiveCompanyAllowed(")
+    ).toBe(
+      src.lastIndexOf("const companyName = assertRealArchiveCompanyAllowed(")
+    );
+    expect(src.indexOf("assertRequiredArchiveValue(companyName")).toBe(
+      src.lastIndexOf("assertRequiredArchiveValue(companyName")
+    );
+
+    expect(companyAt).toBeLessThan(deleteAt);
+    expect(requiredAt).toBeLessThan(deleteAt);
+  });
+
+  it("2025 required-column helper runs on the common path before the session and sponsor writes (#1475)", () => {
+    // Pins validation ahead of the session/sponsor writes and the dry-run exit.
+    // NOT "before any write": ensureTier/ensureTrack can create a lookup row
+    // before per-record validation runs, so a refusal can leave an orphan
+    // tier/track behind. Recorded as a stated limit in #1509.
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const nameNeedle = "assertRequiredArchiveValue(row.name";
+    const titleNeedle = "assertRequiredArchiveValue(desired.title";
+    const companyNeedle = "assertRequiredArchiveValue(companyName";
+    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany(");
+    const dryRunAt = src.indexOf(
+      "[dry-run] would ${existing ? 'update' : 'create'}"
+    );
+    const updateAt = src.indexOf("prisma.session.update");
+    const createAt = src.indexOf("prisma.session.create");
+    const findFirstAt = src.indexOf("prisma.sponsor.findFirst");
+    const sponsorDryRunAt = src.indexOf(
+      '[dry-run] would create sponsor "${companyName}"'
+    );
+
+    expect(deleteManyAt).toBeGreaterThan(-1);
+    expect(dryRunAt).toBeGreaterThan(-1);
+    expect(updateAt).toBeGreaterThan(-1);
+    expect(createAt).toBeGreaterThan(-1);
+    expect(findFirstAt).toBeGreaterThan(-1);
+    expect(sponsorDryRunAt).toBeGreaterThan(-1);
+
+    const nameAt = src.indexOf(nameNeedle);
+    const titleAt = src.indexOf(titleNeedle);
+    const companyAt = src.indexOf(companyNeedle);
+    expect(nameAt).toBeGreaterThan(-1);
+    expect(titleAt).toBeGreaterThan(-1);
+    expect(companyAt).toBeGreaterThan(-1);
+    expect(src.indexOf(nameNeedle)).toBe(src.lastIndexOf(nameNeedle));
+    expect(src.indexOf(titleNeedle)).toBe(src.lastIndexOf(titleNeedle));
+    expect(src.indexOf(companyNeedle)).toBe(src.lastIndexOf(companyNeedle));
+
+    expect(nameAt).toBeLessThan(deleteManyAt);
+    expect(nameAt).toBeLessThan(dryRunAt);
+    expect(nameAt).toBeLessThan(updateAt);
+    expect(nameAt).toBeLessThan(createAt);
+
+    expect(titleAt).toBeLessThan(deleteManyAt);
+    expect(titleAt).toBeLessThan(dryRunAt);
+    expect(titleAt).toBeLessThan(updateAt);
+    expect(titleAt).toBeLessThan(createAt);
+
+    expect(companyAt).toBeLessThan(findFirstAt);
+    expect(companyAt).toBeLessThan(sponsorDryRunAt);
+  });
+
+  it("2026 required-column helper runs on the common path before the session write (#1475)", () => {
+    // Pins validation ahead of the session/sponsor writes and the dry-run exit.
+    // NOT "before any write": ensureTier/ensureTrack can create a lookup row
+    // before per-record validation runs, so a refusal can leave an orphan
+    // tier/track behind. Recorded as a stated limit in #1509.
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    const nameNeedle = "assertRequiredArchiveValue(row.name";
+    const titleNeedle = "assertRequiredArchiveValue(desired.title";
+    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany(");
+    const createBranchAt = src.indexOf("if (!existing)");
+    const updateAt = src.indexOf("prisma.session.update");
+    const createAt = src.indexOf("prisma.session.create");
+
+    expect(deleteManyAt).toBeGreaterThan(-1);
+    expect(createBranchAt).toBeGreaterThan(-1);
+    expect(updateAt).toBeGreaterThan(-1);
+    expect(createAt).toBeGreaterThan(-1);
+
+    const nameAt = src.indexOf(nameNeedle);
+    const titleAt = src.indexOf(titleNeedle);
+    expect(nameAt).toBeGreaterThan(-1);
+    expect(titleAt).toBeGreaterThan(-1);
+    expect(src.indexOf(nameNeedle)).toBe(src.lastIndexOf(nameNeedle));
+    expect(src.indexOf(titleNeedle)).toBe(src.lastIndexOf(titleNeedle));
+    expect(src.indexOf("if (!existing)")).toBe(
+      src.lastIndexOf("if (!existing)")
+    );
+
+    expect(nameAt).toBeLessThan(deleteManyAt);
+    expect(nameAt).toBeLessThan(createBranchAt);
+    expect(nameAt).toBeLessThan(updateAt);
+    expect(nameAt).toBeLessThan(createAt);
+
+    expect(titleAt).toBeLessThan(deleteManyAt);
+    expect(titleAt).toBeLessThan(createBranchAt);
+    expect(titleAt).toBeLessThan(updateAt);
+    expect(titleAt).toBeLessThan(createAt);
+  });
+});
+
 describe("real-content source files are revalidated on every lookup (#1469)", () => {
   const listedRel = "prisma/seed-data/speakers-2026.json";
   const options = { sourcePath: listedRel, label: "cache revalidation" };
