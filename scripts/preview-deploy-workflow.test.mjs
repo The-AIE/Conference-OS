@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { load } from 'js-yaml';
+import { dump, load } from 'js-yaml';
 import {
   PREVIEW_SMOKE_CONCURRENCY_GROUP_EXPR,
   previewSmokeConcurrencyGroup,
@@ -73,6 +73,50 @@ function assertStepHasNoIf(step, label) {
   );
 }
 
+function dumpStep(step) {
+  return dump(step ?? {}, { lineWidth: -1, noRefs: true });
+}
+
+const CHECKOUT_REGION_FORBIDDEN = Object.freeze([
+  /github\.event_name == 'workflow_dispatch' && github\.sha/,
+  /github\.sha/,
+  /github\.event\.inputs/,
+  /github\.event\.deployment\.sha/,
+]);
+
+function assertCheckoutInstallRegion(steps, start, endExclusive) {
+  assert.ok(start >= 0, 'missing actions/checkout@v7');
+  assert.ok(endExclusive > start, 'Install dependencies must follow checkout');
+  for (let i = start; i < endExclusive; i += 1) {
+    const step = steps[i];
+    const surface = dumpStep(step);
+    const label = `preview-smoke steps[${i}] (${step?.name ?? step?.uses ?? 'unnamed'}) in checkout→install region`;
+    for (const pattern of CHECKOUT_REGION_FORBIDDEN) {
+      assert.doesNotMatch(surface, pattern, `${label} matches ${pattern}`);
+    }
+  }
+}
+
+function assertReadinessPlaywrightRegion(steps, start, endExclusive) {
+  assert.ok(start >= 0, 'missing readiness-step marker');
+  assert.ok(endExclusive > start, 'readiness markers missing or out of order');
+  for (let i = start; i < endExclusive; i += 1) {
+    const step = steps[i];
+    const surface = dumpStep(step);
+    const label = `preview-smoke steps[${i}] (${step?.name ?? 'unnamed'}) in readiness→Playwright region`;
+    assert.doesNotMatch(
+      surface,
+      /--location(?:-trusted)?\b/,
+      `${label} uses curl --location`,
+    );
+    assert.doesNotMatch(
+      surface,
+      /(?:^|[\s"'=])-[A-Za-z]*L[A-Za-z]*/m,
+      `${label} uses curl -L / combined short options`,
+    );
+  }
+}
+
 function assertAuthorizeBeforeSecret(doc) {
   const job = previewSmokeJob(doc);
   const names = job.steps.map((entry) => entry.name);
@@ -99,8 +143,9 @@ function assertAuthorizeBeforeSecret(doc) {
 function assertSecretCheckoutDefaultBranch(doc) {
   const job = previewSmokeJob(doc);
   const checkout = checkoutStep(job);
+  const checkoutIndex = job.steps.indexOf(checkout);
   const install = job.steps.findIndex((entry) => entry.name === 'Install dependencies');
-  assert.ok(install > job.steps.indexOf(checkout), 'Install dependencies must follow checkout');
+  assert.ok(install > checkoutIndex, 'Install dependencies must follow checkout');
   assertStepHasNoIf(checkout, 'secret-bearing actions/checkout@v7');
   const ref = String(checkout.with?.ref ?? '');
   assert.match(
@@ -114,6 +159,7 @@ function assertSecretCheckoutDefaultBranch(doc) {
   assert.doesNotMatch(ref, /github\.sha/);
   assert.doesNotMatch(ref, /github\.event\.inputs/);
   assert.doesNotMatch(ref, /github\.event\.deployment\.sha/);
+  assertCheckoutInstallRegion(job.steps, checkoutIndex, install);
 }
 
 function assertReadinessNoFollowRedirect(doc) {
@@ -123,13 +169,16 @@ function assertReadinessNoFollowRedirect(doc) {
   );
   assert.ok(readiness, 'missing readiness-step marker');
   const smoke = stepByName(job, 'Preview-deploy Playwright smoke');
+  const readinessIndex = job.steps.indexOf(readiness);
+  const smokeIndex = job.steps.indexOf(smoke);
   assert.ok(
-    job.steps.indexOf(smoke) > job.steps.indexOf(readiness),
+    smokeIndex > readinessIndex,
     'readiness markers missing or out of order',
   );
   assertStepHasNoIf(readiness, 'Wait for preview to answer');
   assert.doesNotMatch(readiness.run ?? '', /--location(?:-trusted)?\b/);
   assert.doesNotMatch(readiness.run ?? '', /(?:^|[\s"'=])-[A-Za-z]*L[A-Za-z]*/m);
+  assertReadinessPlaywrightRegion(job.steps, readinessIndex, smokeIndex);
 }
 
 function hostAllowlistPattern(run) {
@@ -178,7 +227,24 @@ test('preview smoke authorizes the deployed source before secret use', async () 
 });
 
 test('secret-bearing checkout is always default-branch code', async () => {
-  assertSecretCheckoutDefaultBranch(await loadPreviewSmokeWorkflow());
+  const workflow = await readFile(WORKFLOW, 'utf8');
+  assertSecretCheckoutDefaultBranch(load(workflow));
+  const checkout = workflow.indexOf('uses: actions/checkout@v7');
+  const install = workflow.indexOf('Install dependencies');
+  assert.ok(checkout > 0);
+  assert.ok(install > checkout);
+  const checkoutBlock = workflow.slice(checkout, install);
+  assert.match(
+    checkoutBlock,
+    /ref:\s*\$\{\{\s*github\.event\.repository\.default_branch\s*\}\}/,
+  );
+  assert.doesNotMatch(
+    checkoutBlock,
+    /github\.event_name == 'workflow_dispatch' && github\.sha/,
+  );
+  assert.doesNotMatch(checkoutBlock, /github\.sha/);
+  assert.doesNotMatch(checkoutBlock, /github\.event\.inputs/);
+  assert.doesNotMatch(checkoutBlock, /github\.event\.deployment\.sha/);
 });
 
 test('workflow_dispatch is absent so branch-authored YAML never runs with secrets', async () => {
@@ -214,6 +280,16 @@ test('bypass secret is exchanged once and never follows Stripe off-origin', asyn
   // combined short options such as -fsSL / -LfsS. Scan the whole step
   // (not one line) so a continued `curl \` / `-L` split still fails.
   assertReadinessNoFollowRedirect(load(workflow));
+  const readinessStart = workflow.indexOf('Wait for preview to answer');
+  const readinessEnd = workflow.indexOf('Preview-deploy Playwright smoke');
+  assert.ok(readinessStart >= 0, 'missing readiness-step marker');
+  assert.ok(
+    readinessEnd > readinessStart,
+    'readiness markers missing or out of order',
+  );
+  const readinessRegion = workflow.slice(readinessStart, readinessEnd);
+  assert.doesNotMatch(readinessRegion, /--location(?:-trusted)?\b/);
+  assert.doesNotMatch(readinessRegion, /(?:^|[\s"'=])-[A-Za-z]*L[A-Za-z]*/m);
   assert.match(config, /globalSetup/);
   assert.match(config, /storageState: previewStorageStatePath\(\)/);
   assert.doesNotMatch(config, /^\s*extraHTTPHeaders\s*:/m);
@@ -379,7 +455,8 @@ function tokenizePreviewSmokeIfExpr(source) {
  * path or unsupported token — never returns a default.
  *
  * Models GitHub's documented case-insensitive string equality for
- * `==` / `!=` (locale-independent `toLowerCase()`; operands here are
+ * `==` / `!=` and the documented case-insensitive `contains` /
+ * `startsWith` (locale-independent `toLowerCase()`; operands here are
  * ASCII). Throws rather than guessing on operand types it does not
  * model: anything that is not a string-to-string comparison, including
  * GitHub's number-coercion path for mixed types.
@@ -503,10 +580,12 @@ function evaluatePreviewSmokeIfExpr(expr, event) {
       eat(',');
       const item = parseOr();
       eat(')');
+      const haystack = String(search).toLowerCase();
+      const needle = String(item).toLowerCase();
       if (token === 'contains') {
-        return String(search).includes(String(item));
+        return haystack.includes(needle);
       }
-      return String(search).startsWith(String(item));
+      return haystack.startsWith(needle);
     }
     return resolvePreviewSmokeIfContext(token, event);
   };
@@ -756,6 +835,23 @@ function assertPreviewSmokeJobIf(doc) {
       event: siblingSuccess,
       runs: false,
     },
+    {
+      name: 'status environment PREVIEW with conference-os-vercel target_url',
+      event: {
+        ...canonicalSuccess,
+        statusEnvironment: 'PREVIEW',
+        targetUrl: 'https://conference-os-vercel-git-x-the-aie.vercel.app',
+      },
+      runs: true,
+    },
+    {
+      name: 'status environment Preview – Conference-OS-Vercel',
+      event: {
+        ...canonicalSuccess,
+        statusEnvironment: 'Preview – Conference-OS-Vercel',
+      },
+      runs: true,
+    },
   ];
 
   for (const row of rows) {
@@ -784,6 +880,18 @@ test("preview-smoke if interpreter models GitHub case-insensitive string == and 
   assert.equal(
     evaluatePreviewSmokeIfExpr("'failure' != 'FAILURE'", {}),
     false,
+  );
+  assert.equal(
+    evaluatePreviewSmokeIfExpr("contains('PREVIEW', 'preview')", {}),
+    true,
+  );
+  assert.equal(
+    evaluatePreviewSmokeIfExpr("startsWith('PREVIEW-foo', 'preview')", {}),
+    true,
+  );
+  assert.equal(
+    evaluatePreviewSmokeIfExpr("contains('Conference-OS-Vercel', 'conference-os-vercel')", {}),
+    true,
   );
   assert.throws(
     () => evaluatePreviewSmokeIfExpr("true == 'true'", {}),

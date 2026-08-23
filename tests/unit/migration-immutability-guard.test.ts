@@ -5,7 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { load } from "js-yaml";
+import { dump, load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 import {
   evaluateMigrationImmutability,
@@ -522,6 +522,37 @@ describe("migration-immutability-guard (#1354)", () => {
       return step as GuardStep;
     }
 
+    function dumpStep(step: GuardStep): string {
+      return dump(step ?? {}, { lineWidth: -1, noRefs: true });
+    }
+
+    function assertImmutabilityRegion(job: GuardJob) {
+      const steps = job.steps ?? [];
+      const start = steps.findIndex(
+        (entry) =>
+          entry.name ===
+          "Advisory — migration file immutability within PR history",
+      );
+      expect(start).toBeGreaterThanOrEqual(0);
+      const region = dump(steps.slice(start), { lineWidth: -1, noRefs: true });
+      // Remaining steps in this job through the next job: env/shell/with/run,
+      // not only the named step's `run`.
+      expect(region).not.toMatch(/if\s+git diff --quiet/);
+      expect(region).not.toMatch(
+        /migration-immutability-guard\.mjs[^\n]*--advisory/,
+      );
+      expect(region).toMatch(
+        /node scripts\/migration-immutability-guard\.mjs --base/,
+      );
+      for (let i = start; i < steps.length; i += 1) {
+        const surface = dumpStep(steps[i] as GuardStep);
+        expect(surface).not.toMatch(/if\s+git diff --quiet/);
+        expect(surface).not.toMatch(
+          /migration-immutability-guard\.mjs[^\n]*--advisory/,
+        );
+      }
+    }
+
     function assertImmutabilityWiring(doc: GuardDoc) {
       const job = doc.jobs?.["schema-migration-guard"];
       expect(job, "missing schema-migration-guard job").toBeTruthy();
@@ -544,10 +575,25 @@ describe("migration-immutability-guard (#1354)", () => {
       expect(run).toMatch(
         /node scripts\/migration-immutability-guard\.mjs --base/,
       );
+      assertImmutabilityRegion(job as GuardJob);
     }
 
     it("always invokes the guard (no end-state git-diff skip) and omits --advisory", () => {
       assertImmutabilityWiring(load(yml) as GuardDoc);
+      const start = yml.indexOf(
+        "Advisory — migration file immutability within PR history",
+      );
+      expect(start).toBeGreaterThan(-1);
+      const rest = yml.slice(start);
+      const nextJob = rest.search(/\n  [a-zA-Z0-9_-]+:/);
+      const region = nextJob === -1 ? rest : rest.slice(0, nextJob);
+      expect(region).not.toMatch(/if\s+git diff --quiet/);
+      expect(region).not.toMatch(
+        /migration-immutability-guard\.mjs[^\n]*--advisory/,
+      );
+      expect(region).toMatch(
+        /node scripts\/migration-immutability-guard\.mjs --base/,
+      );
     });
 
     it("rejects #1522 fixtures that decoy-select or hard-disable the immutability step", () => {

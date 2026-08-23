@@ -928,6 +928,16 @@ test("the workflow merges from trusted default-branch code, serialized, and neve
   assert.doesNotMatch(workflow, /format\('--pr \{0\}'/);
   assert.doesNotMatch(run, /\$\{\{\s*inputs\./);
   assertNoDirectInputsInterpolationInAnyRun(doc);
+  // First `run: |` → EOF. Covers later steps' shell:/env:/with:, not just
+  // `run`. Do not scan the whole document: PULL_NUMBER/DRY_RUN sit in
+  // step env *before* the first `run: |` and legitimately interpolate inputs.
+  const firstRunBlock = workflow.indexOf("run: |");
+  assert.ok(firstRunBlock >= 0, 'merge-on-green.yml must contain a `run: |` block');
+  assert.doesNotMatch(
+    workflow.slice(firstRunBlock),
+    /\$\{\{\s*inputs\./,
+    "from first run: | to EOF must not interpolate ${{ inputs. }} (covers later steps' shell:/env:/with:)",
+  );
   assert.doesNotMatch(workflow, /^\s*pull_request(_target)?:/m);
   assert.doesNotMatch(workflow, /\bautoMergeRequest\b/);
   assert.doesNotMatch(workflow, /--auto\b/);

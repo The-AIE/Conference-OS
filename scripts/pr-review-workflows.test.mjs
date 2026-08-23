@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { load } from "js-yaml";
+import { dump, load } from "js-yaml";
 import { githubIfRuns, publishedCommitState } from "./github-if-runs.mjs";
 import {
   DIFFERENTLY_NAMED_COPY_FIXTURE,
@@ -50,6 +50,10 @@ function reviewEvidenceSteps(doc) {
   return steps;
 }
 
+function dumpSteps(steps) {
+  return dump(steps ?? [], { lineWidth: -1, noRefs: true });
+}
+
 function stepIndexByName(steps, name) {
   const index = steps.findIndex((step) => step.name === name);
   assert.ok(index >= 0, `missing step ${name}`);
@@ -78,6 +82,11 @@ function assertEvaluationFailureReplacesPriorSuccess(doc) {
   assert.match(
     String(steps[invalidateIndex].run ?? ""),
     /-f state="pending"[\s\S]*?-f context="review-evidence"/,
+  );
+  assert.match(
+    dumpSteps(steps.slice(invalidateIndex, evaluateIndex)),
+    /-f state="pending"[\s\S]*?-f context="review-evidence"/,
+    "invalidate→evaluate region must stamp pending review-evidence",
   );
   const publish = steps[publishIndex];
   assert.match(publish.run, /^\s*\*\) state=failure ;;/m);
@@ -184,6 +193,18 @@ test("review workflow enforces evidence for every PR class", async () => {
 test("evaluation failure replaces prior success on the current head", async () => {
   const reviewWorkflow = await readFile(REVIEW_WORKFLOW_PATH, "utf8");
   assertEvaluationFailureReplacesPriorSuccess(load(reviewWorkflow));
+  const invalidateIndex = reviewWorkflow.indexOf(
+    "Invalidate prior exact-head status",
+  );
+  const evaluateIndex = reviewWorkflow.indexOf(
+    "Evaluate current-head review evidence",
+  );
+  assert.ok(invalidateIndex > 0);
+  assert.ok(evaluateIndex > invalidateIndex);
+  assert.match(
+    reviewWorkflow.slice(invalidateIndex, evaluateIndex),
+    /-f state="pending"[\s\S]*?-f context="review-evidence"/,
+  );
   // STATUS decides the published state except on cancellation, which stamps
   // pending. A legacy pass/fail output must not be able to override a crash.
   assert.doesNotMatch(reviewWorkflow, /\$RESULT/);
@@ -218,6 +239,17 @@ test("an unreviewed head is distinguishable from an evaluation still running", a
   assert.match(reviewWorkflow, /REASON="UNREVIEWED: \$\{REASON:0:128\}"/);
   const publish = publishStepFromYaml(reviewWorkflow);
   assert.match(publish.run, /GITHUB_STEP_SUMMARY[\s\S]*/);
+  const steps = reviewEvidenceSteps(load(reviewWorkflow));
+  const publishIndex = stepIndexByName(steps, "Publish exact-head status");
+  assert.match(
+    dumpSteps(steps.slice(publishIndex)),
+    /GITHUB_STEP_SUMMARY[\s\S]*/,
+    "Publish exact-head status region must write GITHUB_STEP_SUMMARY",
+  );
+  assert.match(
+    reviewWorkflow.slice(reviewWorkflow.indexOf("Publish exact-head status")),
+    /GITHUB_STEP_SUMMARY[\s\S]*/,
+  );
   assert.match(reviewWorkflow, /This head may not be merged\./);
   assert.match(publish.run, /This head may not be merged\./);
 });
