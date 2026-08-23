@@ -226,6 +226,30 @@ async function importProgram(source) {
       speakerPhoto: primary?.image || null,
       speakerLinkedin: primary?.linkedinUrl || null,
     };
+    // Per-speaker asserts run before dry-run continue and deleteMany.
+    // sessionId is the only field that waits for the upsert.
+    const speakerRows = s.speakers.map((sp, i) => ({
+      name: assertRealArchiveTextAllowed(sp.name, {
+        sourcePath: "prisma/seed-data/ata-2025-import.json",
+        label: s.title,
+      }),
+      title: assertRealArchiveTextAllowed(sp.title || null, {
+        sourcePath: "prisma/seed-data/ata-2025-import.json",
+        label: s.title,
+      }),
+      company: assertRealArchiveCompanyAllowed(sp.company || null, {
+        sourcePath: "prisma/seed-data/ata-2025-import.json",
+        label: s.title,
+      }),
+      imageUrl: sp.image || null,
+      linkedinUrl: sp.linkedinUrl || null,
+      bio: assertRealArchiveTextAllowed(sp.bio || null, {
+        sourcePath: "prisma/seed-data/ata-2025-import.json",
+        label: s.title,
+        kind: "bio",
+      }),
+      displayOrder: i,
+    }));
     const existing = await prisma.session.findUnique({ where: { slug: s.slug } });
     if (existing && existing.eventId !== event.id) {
       throw new Error(`Slug collision outside target event: ${s.slug}`);
@@ -249,31 +273,8 @@ async function importProgram(source) {
     // Refresh import-owned multi-speaker rows from source.
     await prisma.sessionSpeaker.deleteMany({ where: { sessionId } });
     if (s.speakers.length) {
-      const speakerRows = s.speakers.map((sp, i) => ({
-        sessionId,
-        name: assertRealArchiveTextAllowed(sp.name, {
-          sourcePath: "prisma/seed-data/ata-2025-import.json",
-          label: s.title,
-        }),
-        title: assertRealArchiveTextAllowed(sp.title || null, {
-          sourcePath: "prisma/seed-data/ata-2025-import.json",
-          label: s.title,
-        }),
-        company: assertRealArchiveCompanyAllowed(sp.company || null, {
-          sourcePath: "prisma/seed-data/ata-2025-import.json",
-          label: s.title,
-        }),
-        imageUrl: sp.image || null,
-        linkedinUrl: sp.linkedinUrl || null,
-        bio: assertRealArchiveTextAllowed(sp.bio || null, {
-          sourcePath: "prisma/seed-data/ata-2025-import.json",
-          label: s.title,
-          kind: "bio",
-        }),
-        displayOrder: i,
-      }));
       await prisma.sessionSpeaker.createMany({
-        data: speakerRows,
+        data: speakerRows.map((r) => ({ ...r, sessionId })),
       });
     }
   }

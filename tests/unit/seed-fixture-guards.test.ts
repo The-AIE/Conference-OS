@@ -1483,6 +1483,43 @@ describe("ATA live-source identity fields are provenance-dominated (#1475)", () 
     expect(titleAt).toBeLessThan(createManyAt);
   });
 
+  it("2025 per-speaker asserts run before dry-run continue and deleteMany (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const needles = [
+      "name: assertRealArchiveTextAllowed(sp.name",
+      "title: assertRealArchiveTextAllowed(sp.title",
+      "company: assertRealArchiveCompanyAllowed(sp.company",
+      "bio: assertRealArchiveTextAllowed(sp.bio",
+    ];
+    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany");
+    const dryRunAt = src.indexOf(
+      "[dry-run] would ${existing ? 'update' : 'create'}"
+    );
+    const updateAt = src.indexOf("prisma.session.update");
+    const createAt = src.indexOf("prisma.session.create");
+    // Program-loop remainder only: importSponsors below uses
+    // assertRealArchiveCompanyAllowed(sp.name, which must not
+    // make this negative assertion vacuously red.
+    const afterDeleteMany = src.slice(
+      deleteManyAt,
+      src.indexOf("async function importSponsors")
+    );
+
+    for (const n of needles) {
+      const needleIndex = src.indexOf(n);
+      expect(src.indexOf(n)).toBe(src.lastIndexOf(n));
+      expect(needleIndex).toBeLessThan(deleteManyAt);
+      expect(needleIndex).toBeLessThan(dryRunAt);
+      expect(needleIndex).toBeLessThan(updateAt);
+      expect(needleIndex).toBeLessThan(createAt);
+    }
+
+    expect(afterDeleteMany).not.toContain("assertRealArchiveTextAllowed(sp.");
+    expect(afterDeleteMany).not.toContain(
+      "assertRealArchiveCompanyAllowed(sp."
+    );
+  });
+
   it("2025 sponsor companyName is provenance-asserted before findFirst (#1475)", () => {
     const src = readRepoFile("scripts", "import-ata-2025.mjs");
     const sponsorAssertAt = src.indexOf(
