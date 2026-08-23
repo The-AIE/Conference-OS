@@ -1491,12 +1491,16 @@ describe("ATA live-source identity fields are provenance-dominated (#1475)", () 
       "company: assertRealArchiveCompanyAllowed(sp.company",
       "bio: assertRealArchiveTextAllowed(sp.bio",
     ];
-    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany");
+    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany(");
     const dryRunAt = src.indexOf(
       "[dry-run] would ${existing ? 'update' : 'create'}"
     );
     const updateAt = src.indexOf("prisma.session.update");
     const createAt = src.indexOf("prisma.session.create");
+    expect(deleteManyAt).toBeGreaterThan(-1);
+    expect(dryRunAt).toBeGreaterThan(-1);
+    expect(updateAt).toBeGreaterThan(-1);
+    expect(createAt).toBeGreaterThan(-1);
     // Program-loop remainder only: importSponsors below uses
     // assertRealArchiveCompanyAllowed(sp.name, which must not
     // make this negative assertion vacuously red.
@@ -1507,6 +1511,7 @@ describe("ATA live-source identity fields are provenance-dominated (#1475)", () 
 
     for (const n of needles) {
       const needleIndex = src.indexOf(n);
+      expect(needleIndex).toBeGreaterThan(-1);
       expect(src.indexOf(n)).toBe(src.lastIndexOf(n));
       expect(needleIndex).toBeLessThan(deleteManyAt);
       expect(needleIndex).toBeLessThan(dryRunAt);
@@ -1518,6 +1523,15 @@ describe("ATA live-source identity fields are provenance-dominated (#1475)", () 
     expect(afterDeleteMany).not.toContain(
       "assertRealArchiveCompanyAllowed(sp."
     );
+
+    for (const raw of [
+      "name: sp.name",
+      "title: sp.title",
+      "company: sp.company",
+      "bio: sp.bio",
+    ]) {
+      expect(src).not.toContain(raw);
+    }
   });
 
   it("2025 sponsor companyName is provenance-asserted before findFirst (#1475)", () => {
