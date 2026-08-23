@@ -1,0 +1,59 @@
+name: Mutation-proof execute (advisory)
+
+# Option 3 of #1487: execute the named mutation-proof test from the PR head
+# on an unprivileged pull_request rail. Advisory only — never required.
+#
+# This is a dedicated workflow on purpose. It must not be a step of the
+# required `quality` job (fetch-depth: 1 cannot see merge-base hunks, and
+# quality is a required check). It must not live in
+# agent-quality-sensors.yml: that workflow is pull_request_target and its
+# documented invariant is that it never executes files from the PR checkout.
+# Running the PR's guard and test code there would recreate the class of
+# defect #1510 / PR #1511 are blocked on.
+#
+# Blocking mode is Mark's decision, using the measured false-block rate.
+# A head-side runner can report a neutered result (corrupting that rate)
+# and stays neutered for the next PR. Blocking needs a trusted-base runner
+# or an artifact-plus-re-derive step.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-proof-execute-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  mutation-proof-execute:
+    name: Mutation-proof execute (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out PR head
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Ensure PR base is available for merge-base hunks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git cat-file -e "${BASE_SHA}^{commit}" || git fetch --no-tags origin "$BASE_SHA"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npx prisma generate
+
+      - name: Execute mutation-proof (advisory)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-mutation-proof-execute.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"
