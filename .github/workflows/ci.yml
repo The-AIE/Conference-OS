@@ -74,6 +74,13 @@ jobs:
       # even though the recreating caller is fleet/cloud-side.
       - name: Vercel CLI stays project-bound
         run: node scripts/vercel-auto-create-guard.mjs
+      # Workflow validity (#1502): YAML parsers only prove YAML. actionlint
+      # proves GitHub will load the workflow — the #1462 cancelled()-in-env
+      # class that blanked required review-evidence for ~49 minutes. Shared
+      # runner (scripts/lint-workflows.mjs) is what CI and the tests both
+      # invoke; do not inline a divergent argv here.
+      - name: Lint GitHub Actions workflows
+        run: node scripts/lint-workflows.mjs
       - name: Typecheck
         # Named script + raised heap: full-repo tsc has OOM'd on default runner
         # memory during large schema/PR waves (see fleet notes / #889 CI).
