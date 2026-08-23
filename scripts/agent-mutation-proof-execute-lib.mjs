@@ -496,34 +496,50 @@ function tapYamlTopFields(yaml) {
   return fields;
 }
 
+/**
+ * Assertion identity is taken from the structured TAP YAML `code` and `name`
+ * fields only. Genuine `assert.*` failures carry `code: 'ERR_ASSERTION'` and
+ * `name: 'AssertionError'`. `error` is deliberately excluded: it is free-text
+ * from the thrown value, so `throw new Error("ERR_ASSERTION")` would otherwise
+ * be credited as an assertion kill (a false gate signal).
+ */
 function yamlHasAssertionIdentity(yaml) {
   const fields = tapYamlTopFields(yaml);
   return isAssertionFailureMessage(
-    `${fields.code ?? ""}\n${fields.name ?? ""}\n${fields.error ?? ""}`
+    `${fields.code ?? ""}\n${fields.name ?? ""}`
   );
 }
 
 /**
- * TAP test points at column 0. Comment lines (`#`) are skipped and never
- * contribute assertion identity. YAML diagnostics belong to the preceding
- * `ok` / `not ok` point.
+ * TAP test points at any indentation. Node's TAP reporter indents subtests,
+ * and assertion identity lives on the indented child, not the column-zero
+ * parent (`failureType: 'subtestsFailed'`). Comment lines (`#`, including
+ * indented `# Subtest:`) are skipped and never contribute assertion identity.
+ * YAML diagnostics belong to the preceding `ok` / `not ok` point; the
+ * `---` / `...` fence is indented relative to that point. Nested YAML
+ * (`stack:`) is not scanned for identity — only top-level fields later.
  */
 function parseTapPoints(output) {
   const lines = String(output).split(/\r?\n/);
   const points = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (line.startsWith("#")) continue;
-    const point = /^(not )?ok\s+\d+\b/.exec(line);
+    if (/^\s*#/.test(line)) continue;
+    const indent = line.match(/^(\s*)/)[1].length;
+    const point = /^(not )?ok\s+\d+\b/.exec(line.slice(indent));
     if (!point) continue;
     const failed = Boolean(point[1]);
     let yaml = "";
     let j = i + 1;
     while (j < lines.length && lines[j] === "") j += 1;
-    if (j < lines.length && /^\s+---\s*$/.test(lines[j])) {
+    const open = j < lines.length ? lines[j].match(/^(\s+)---\s*$/) : null;
+    if (open && open[1].length > indent) {
+      const fenceIndent = open[1].length;
       j += 1;
       const yamlLines = [];
-      while (j < lines.length && !/^\s+\.\.\.\s*$/.test(lines[j])) {
+      while (j < lines.length) {
+        const close = lines[j].match(/^(\s+)\.\.\.\s*$/);
+        if (close && close[1].length === fenceIndent) break;
         yamlLines.push(lines[j]);
         j += 1;
       }

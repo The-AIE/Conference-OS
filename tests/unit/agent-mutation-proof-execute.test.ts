@@ -718,4 +718,91 @@ test("throws a plain error", () => {
       ).kind
     ).not.toBe("crash");
   });
+
+  it("D1 decoy: throw new Error(\"ERR_ASSERTION\") is not an assertion kill", () => {
+    const tap = nodeTap(`import test from "node:test";
+test("plain failure", () => { throw new Error("ERR_ASSERTION"); });
+`);
+    expect(tap).toMatch(/error: 'ERR_ASSERTION'/);
+    expect(tap).toMatch(/code: 'ERR_TEST_FAILURE'/);
+    expect(tap).not.toMatch(/name: 'AssertionError'/);
+    const parsed = parseNodeTestTap(tap);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.failed).toBe(1);
+    expect(parsed!.assertionFailures).toBe(0);
+    expect(
+      classifySpawnedTestRun(
+        { stdout: tap, stderr: "", status: 1 },
+        "node-test"
+      )
+    ).toEqual({ kind: "non-assertion-failure" });
+    expect(
+      classifySpawnedTestRun(
+        { stdout: tap, stderr: "", status: 1 },
+        "node-test"
+      ).kind
+    ).not.toBe("assertion-failure");
+  });
+
+  it("D1 positive: top-level assert.equal(1, 2) is still an assertion kill", () => {
+    const tap = nodeTap(`import assert from "node:assert/strict";
+import test from "node:test";
+test("assert equal fails", () => { assert.equal(1, 2); });
+`);
+    expect(tap).toMatch(/code: 'ERR_ASSERTION'/);
+    expect(tap).toMatch(/name: 'AssertionError'/);
+    const parsed = parseNodeTestTap(tap);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.failed).toBe(1);
+    expect(parsed!.assertionFailures).toBe(1);
+    expect(
+      classifySpawnedTestRun(
+        { stdout: tap, stderr: "", status: 1 },
+        "node-test"
+      )
+    ).toEqual({ kind: "assertion-failure" });
+  });
+
+  it("D2 nested: indented subtest assert.equal is an assertion kill, not a missed child", () => {
+    const tap = nodeTap(`import assert from "node:assert/strict";
+import test from "node:test";
+test("parent", async (t) => { await t.test("child", () => { assert.equal(1, 2); }); });
+`);
+    expect(tap).toMatch(/^\s+not ok \d+ - child/m);
+    expect(tap).toMatch(/^not ok \d+ - parent/m);
+    const parsed = parseNodeTestTap(tap);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.testsExecuted).toBe(2);
+    expect(parsed!.failed).toBe(2);
+    expect(parsed!.assertionFailures).toBe(1);
+    expect(
+      classifySpawnedTestRun(
+        { stdout: tap, stderr: "", status: 1 },
+        "node-test"
+      )
+    ).toEqual({ kind: "assertion-failure" });
+  });
+
+  it("D2 no-double-count: two failing children, only one assertion, counts as 1", () => {
+    const tap = nodeTap(`import assert from "node:assert/strict";
+import test from "node:test";
+test("parent", async (t) => {
+  await t.test("assert child", () => { assert.equal(1, 2); });
+  await t.test("throw child", () => { throw new Error("boom"); });
+});
+`);
+    expect(tap).toMatch(/^\s+not ok \d+ - assert child/m);
+    expect(tap).toMatch(/^\s+not ok \d+ - throw child/m);
+    const parsed = parseNodeTestTap(tap);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.testsExecuted).toBe(3);
+    expect(parsed!.failed).toBe(3);
+    expect(parsed!.assertionFailures).toBe(1);
+    expect(
+      classifySpawnedTestRun(
+        { stdout: tap, stderr: "", status: 1 },
+        "node-test"
+      )
+    ).toEqual({ kind: "assertion-failure" });
+  });
 });
