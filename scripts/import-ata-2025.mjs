@@ -57,7 +57,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { ROOMS_2025, tierMeta } from './ata-2025-mapping.mjs';
 import { createPrismaClient } from "./lib/prisma-client.mjs";
 import {
@@ -423,9 +423,23 @@ async function main() {
   console.log('\n✅ Done.');
 }
 
-const isMain =
-  process.argv[1] &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+function isMainModule() {
+  const argv1 = process.argv[1];
+  if (!argv1) return false;
+  let selfPath;
+  try {
+    selfPath = fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;                         // own file unreadable: cannot be main
+  }
+  try {
+    return fs.realpathSync(path.resolve(argv1)) === selfPath;
+  } catch (err) {
+    if (err.code === "ENOENT" || err.code === "ENOTDIR") return false;
+    throw err;                            // NARROW: anything else must be loud
+  }
+}
+const isMain = isMainModule();
 if (isMain) {
   prisma = createPrismaClient();
   main()

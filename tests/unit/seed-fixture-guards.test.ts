@@ -34,7 +34,9 @@
  * archive assert from seedAllThingsAi2026Archive, must also go red.
  */
 
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1985,6 +1987,149 @@ describe("ATA importer guard-ordering is behavioural (#1508)", () => {
       errSpy.mockRestore();
     }
   });
+
+  it(
+    "symlinked-parent invocation of import-ata-2025.mjs evaluates the entry-point guard true and runs createPrismaClient (#1508)",
+    (ctx) => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ata-symlink-"));
+      try {
+        try {
+          fs.symlinkSync(fs.realpathSync(ROOT), path.join(tmp, "repo"));
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (code === "EPERM" || code === "EACCES") {
+            ctx.skip();
+            return;
+          }
+          throw err;
+        }
+        // Spawn the unresolved symlink path. Realpathing this before spawn
+        // would hide the defect this test exists to catch.
+        const scriptPath = path.join(
+          tmp,
+          "repo",
+          "scripts",
+          "import-ata-2025.mjs"
+        );
+        expect(fs.existsSync(scriptPath)).toBe(true);
+        const env = { ...process.env };
+        delete env.DATABASE_URL;
+        const res = spawnSync(process.execPath, [scriptPath, "--dry-run"], {
+          encoding: "utf8",
+          timeout: 60_000,
+          env,
+        });
+        expect(res.error).toBeUndefined();
+        expect(res.status).toBe(1);
+        expect(res.stderr).toContain("DATABASE_URL is not set");
+        expect(res.stderr).not.toContain("❌ Import failed:");
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+    60_000
+  );
+
+  it(
+    "symlinked-parent invocation of import-ata-2026-sessions.mjs evaluates the entry-point guard true and runs createPrismaClient (#1508)",
+    (ctx) => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ata-symlink-"));
+      try {
+        try {
+          fs.symlinkSync(fs.realpathSync(ROOT), path.join(tmp, "repo"));
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (code === "EPERM" || code === "EACCES") {
+            ctx.skip();
+            return;
+          }
+          throw err;
+        }
+        const scriptPath = path.join(
+          tmp,
+          "repo",
+          "scripts",
+          "import-ata-2026-sessions.mjs"
+        );
+        expect(fs.existsSync(scriptPath)).toBe(true);
+        const env = { ...process.env };
+        delete env.DATABASE_URL;
+        const res = spawnSync(process.execPath, [scriptPath, "--dry-run"], {
+          encoding: "utf8",
+          timeout: 60_000,
+          env,
+        });
+        expect(res.error).toBeUndefined();
+        expect(res.status).toBe(1);
+        expect(res.stderr).toContain("DATABASE_URL is not set");
+        expect(res.stderr).not.toContain("❌ Import failed:");
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+    60_000
+  );
+
+  it(
+    "import-ata-2025.mjs can be imported when argv[1] does not exist on disk (#1508)",
+    () => {
+      // Node v22 `node -e` leaves process.argv as [execPath] only — argv[1]
+      // is undefined, so the helper's `if (!argv1) return false` path runs
+      // and the ENOENT catch is never reached. Assign a missing path so
+      // this test actually exercises the fallback (and can go red if that
+      // catch rethrows).
+      const missingArgv1 = path.join(
+        os.tmpdir(),
+        "ata-enoent-missing-argv1.mjs"
+      );
+      expect(fs.existsSync(missingArgv1)).toBe(false);
+      const href = pathToFileURL(
+        path.join(ROOT, "scripts", "import-ata-2025.mjs")
+      ).href;
+      const env = { ...process.env };
+      delete env.DATABASE_URL;
+      const res = spawnSync(
+        process.execPath,
+        [
+          "-e",
+          `process.argv[1]=${JSON.stringify(missingArgv1)}; import(${JSON.stringify(href)}).then(()=>console.log('IMPORT_OK'))`,
+        ],
+        { encoding: "utf8", timeout: 60_000, env }
+      );
+      expect(res.error).toBeUndefined();
+      expect(res.status).toBe(0);
+      expect(res.stdout).toContain("IMPORT_OK");
+    },
+    60_000
+  );
+
+  it(
+    "import-ata-2026-sessions.mjs can be imported when argv[1] does not exist on disk (#1508)",
+    () => {
+      const missingArgv1 = path.join(
+        os.tmpdir(),
+        "ata-enoent-missing-argv1.mjs"
+      );
+      expect(fs.existsSync(missingArgv1)).toBe(false);
+      const href = pathToFileURL(
+        path.join(ROOT, "scripts", "import-ata-2026-sessions.mjs")
+      ).href;
+      const env = { ...process.env };
+      delete env.DATABASE_URL;
+      const res = spawnSync(
+        process.execPath,
+        [
+          "-e",
+          `process.argv[1]=${JSON.stringify(missingArgv1)}; import(${JSON.stringify(href)}).then(()=>console.log('IMPORT_OK'))`,
+        ],
+        { encoding: "utf8", timeout: 60_000, env }
+      );
+      expect(res.error).toBeUndefined();
+      expect(res.status).toBe(0);
+      expect(res.stdout).toContain("IMPORT_OK");
+    },
+    60_000
+  );
 
   it("2025 importSessionRecord happy path records session write then deleteMany then createMany (#1508)", async () => {
     const { importSessionRecord } = await import(
