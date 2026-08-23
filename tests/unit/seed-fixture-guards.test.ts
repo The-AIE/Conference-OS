@@ -1547,7 +1547,11 @@ describe("ATA live-source identity fields are provenance-dominated (#1475)", () 
     expect(src).not.toContain("where: { companyName: sp.name }");
   });
 
-  it("2025 required-column helper runs on the common path before any write (#1475)", () => {
+  it("2025 required-column helper runs on the common path before the session and sponsor writes (#1475)", () => {
+    // Pins validation ahead of the session/sponsor writes and the dry-run exit.
+    // NOT "before any write": ensureTier/ensureTrack can create a lookup row
+    // before per-record validation runs, so a refusal can leave an orphan
+    // tier/track behind. Recorded as a stated limit in #1509.
     const src = readRepoFile("scripts", "import-ata-2025.mjs");
     const nameNeedle = "assertRequiredArchiveValue(row.name";
     const titleNeedle = "assertRequiredArchiveValue(desired.title";
@@ -1594,7 +1598,11 @@ describe("ATA live-source identity fields are provenance-dominated (#1475)", () 
     expect(companyAt).toBeLessThan(sponsorDryRunAt);
   });
 
-  it("2026 required-column helper runs on the common path before any write (#1475)", () => {
+  it("2026 required-column helper runs on the common path before the session write (#1475)", () => {
+    // Pins validation ahead of the session/sponsor writes and the dry-run exit.
+    // NOT "before any write": ensureTier/ensureTrack can create a lookup row
+    // before per-record validation runs, so a refusal can leave an orphan
+    // tier/track behind. Recorded as a stated limit in #1509.
     const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
     const nameNeedle = "assertRequiredArchiveValue(row.name";
     const titleNeedle = "assertRequiredArchiveValue(desired.title";
