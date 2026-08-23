@@ -80,6 +80,22 @@ function stepByName(doc: WorkflowDoc, name: string): WorkflowStep {
   return step!;
 }
 
+// The publish step's cancellation predicate, pinned as an EXACT string.
+//
+// Not a regex. Three separate false-greens were found trying to express this as
+// a pattern, and each one let a runtime-broken workflow keep the suite green:
+//   * a substring pin admits `${{ !(job.status == 'cancelled') }}` — inverted,
+//     so cancellation resolves false and the publish script's `case` falls
+//     through to `*) state=failure`: the spurious red #1458 removed;
+//   * anchoring the TRIMMED value admits `"  ${{ ... }}  "` — GitHub keeps the
+//     literal padding, so the shell sees `  true  `, which does not match
+//     `true:*)` at :174 and is also `!= "true"` at :188;
+//   * `['"]` admits `${{ job.status == "cancelled" }}` — GitHub expressions
+//     require single quotes ("Wrapping with double quotes (\") will throw an
+//     error"), so that form does not even evaluate.
+// The value is consumed by an exact shell `case` match, so pin it exactly.
+const CANCELLED_EXPRESSION = "${{ job.status == 'cancelled' }}";
+
 describe("pr-review-evidence status publish (#1458)", () => {
   const doc = loadWorkflow();
   const publish = stepByName(doc, "Publish exact-head status");
@@ -161,7 +177,17 @@ describe("pr-review-evidence status publish (#1458)", () => {
       githubIfRuns(publish.if, "cancelled", HEAD_RESOLVED),
       "cancelled runs must still reach publish; skipping writes nothing",
     ).toBe(true);
-    expect(publish.env?.CANCELLED).toMatch(/cancelled\(\)/);
+    // `cancelled()` is a status-check FUNCTION and is only valid in an `if:`
+    // conditional — never in `env:`. Pinning it here is what let #1501's real
+    // fix land against a red suite. Pin the valid form, and negative-assert the
+    // invalid one so a revert to `cancelled()` reddens instead of loading a
+    // broken workflow.
+    // Exact, untrimmed. See CANCELLED_EXPRESSION above for why this is not a
+    // pattern and why the raw value is compared rather than a trimmed one.
+    expect(publish.env?.CANCELLED).toBe(CANCELLED_EXPRESSION);
+    // Redundant under exact equality, kept as an explicit epitaph for the
+    // #1462 form so the specific regression is named at the assertion site.
+    expect(String(publish.env?.CANCELLED)).not.toMatch(/cancelled\(\)/);
     expect(run).toMatch(/true:\*\)/);
     expect(publishedCommitState(run, { status: "", cancelled: "true" })).toBe(
       "pending",
