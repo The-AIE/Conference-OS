@@ -1,0 +1,387 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { load } from "js-yaml";
+
+import { REQUIRED_CHECK_NAMES as auditRequiredCheckNames } from "./audit-merges.mjs";
+import { REQUIRED_CHECK_NAMES as mergeRequiredCheckNames } from "./merge-on-green.mjs";
+import {
+  EXECUTE_CLI_PATH,
+  EXECUTE_JOB_NAME,
+  EXECUTE_WORKFLOW_PATH,
+  OPERATOR_BOOLEAN_LITERAL_INVERSION,
+} from "./agent-mutation-proof-execute-lib.mjs";
+import {
+  BOOLEAN_KILL,
+  REPO_ROOT,
+  copyExecutor,
+  createMutationProofFixture,
+  operatorFixtures,
+  removeCopiedExecutor,
+  runExecuteCli,
+} from "./agent-mutation-proof-execute-test-helpers.mjs";
+
+const repoRoot = REPO_ROOT;
+
+function readExecuteWorkflow() {
+  return readFileSync(join(repoRoot, EXECUTE_WORKFLOW_PATH), "utf8");
+}
+
+function continueOnErrorEnabled(value) {
+  return value !== undefined && value !== false && value !== "false";
+}
+
+function assertExecuteWorkflowHasNoContinueOnError(workflowDoc) {
+  const jobs = workflowDoc?.jobs ?? {};
+  for (const [jobId, job] of Object.entries(jobs)) {
+    assert.equal(
+      continueOnErrorEnabled(job["continue-on-error"]),
+      false,
+      `execute job ${jobId} does not set continue-on-error; got ${JSON.stringify(job["continue-on-error"])}`
+    );
+    for (const step of job.steps ?? []) {
+      assert.equal(
+        continueOnErrorEnabled(step["continue-on-error"]),
+        false,
+        `execute step ${step.name ?? "(unnamed)"} does not set continue-on-error; got ${JSON.stringify(step["continue-on-error"])}`
+      );
+    }
+  }
+}
+
+function executeStepRun(workflowDoc) {
+  const job = workflowDoc.jobs?.["mutation-proof-execute"];
+  assert.ok(job, "missing mutation-proof-execute job");
+  const step = (job.steps ?? []).find(
+    (entry) =>
+      typeof entry?.run === "string" &&
+      entry.run.includes(EXECUTE_CLI_PATH)
+  );
+  assert.ok(step, `workflow must invoke ${EXECUTE_CLI_PATH}`);
+  return step.run;
+}
+
+test("execute workflow is pull_request only, not pull_request_target", () => {
+  const yaml = readExecuteWorkflow();
+  const doc = load(yaml);
+  assert.equal(doc.on.pull_request_target, undefined);
+  assert.ok(doc.on.pull_request);
+  assert.deepEqual(Object.keys(doc.on), ["pull_request"]);
+});
+
+test("execute workflow is absent from the pull_request_target sensors workflow", () => {
+  const sensors = readFileSync(
+    join(repoRoot, ".github/workflows/agent-quality-sensors.yml"),
+    "utf8"
+  );
+  assert.equal(sensors.includes("agent-mutation-proof-execute"), false);
+  assert.equal(sensors.includes(EXECUTE_CLI_PATH), false);
+});
+
+test("execute workflow has contents: read, no secrets, and invokes the CLI argv", () => {
+  const yaml = readExecuteWorkflow();
+  const doc = load(yaml);
+  assert.deepEqual(doc.permissions, { contents: "read" });
+  assert.equal(/secrets\s*\./.test(yaml), false);
+  assert.equal(/\$\{\{\s*secrets\./.test(yaml), false);
+  const run = executeStepRun(doc);
+  assert.equal(
+    run.includes(
+      `node ${EXECUTE_CLI_PATH} --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"`
+    ),
+    true
+  );
+  assert.equal(yaml.includes("fetch-depth: 0"), true);
+  assert.equal(doc.jobs["mutation-proof-execute"].name, EXECUTE_JOB_NAME);
+});
+
+test("execute workflow does not set continue-on-error; adding one fails the pin", () => {
+  const yaml = readExecuteWorkflow();
+  assert.equal(yaml.includes("continue-on-error"), false);
+  assert.equal(/\|\|\s*true/.test(yaml), false);
+  const doc = load(yaml);
+  assertExecuteWorkflowHasNoContinueOnError(doc);
+
+  const withContinueOnError = structuredClone(doc);
+  withContinueOnError.jobs["mutation-proof-execute"]["continue-on-error"] = true;
+  assert.throws(
+    () => assertExecuteWorkflowHasNoContinueOnError(withContinueOnError),
+    /does not set continue-on-error/
+  );
+});
+
+test("execute job name is absent from REQUIRED_CHECK_NAMES in both merge scripts", () => {
+  assert.equal(auditRequiredCheckNames.includes(EXECUTE_JOB_NAME), false);
+  assert.equal(mergeRequiredCheckNames.includes(EXECUTE_JOB_NAME), false);
+  assert.equal(auditRequiredCheckNames.includes("mutation-proof-execute"), false);
+  assert.equal(mergeRequiredCheckNames.includes("mutation-proof-execute"), false);
+});
+
+test("quality job does not run the mutation-proof executor", () => {
+  const ci = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+  const qualityBlock = ci.slice(
+    ci.indexOf("  quality:"),
+    ci.indexOf("  detect-e2e-paths:")
+  );
+  assert.equal(qualityBlock.includes("agent-mutation-proof-execute"), false);
+});
+
+test("parse-only mutation-proof CLI stays parse-only", () => {
+  const source = readFileSync(
+    join(repoRoot, "scripts/agent-mutation-proof.mjs"),
+    "utf8"
+  );
+  assert.equal(source.includes("--execute"), false);
+  assert.equal(source.includes("MUTATION_PROOF_VERDICT"), false);
+  assert.equal(source.includes("spawnSync"), false);
+  assert.equal(source.includes("npx vitest"), false);
+  assert.equal(source.includes("agent-mutation-proof-execute"), false);
+
+  const sensors = readFileSync(
+    join(repoRoot, ".github/workflows/agent-quality-sensors.yml"),
+    "utf8"
+  );
+  assert.equal(
+    /node scripts\/agent-mutation-proof\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/.test(
+      sensors
+    ),
+    true
+  );
+  assert.equal(sensors.includes("agent-mutation-proof-execute"), false);
+});
+
+function vacuousFixture() {
+  const namedTestPath = "scripts/bool-guard.test.mjs";
+  return createMutationProofFixture({
+    namedTestPath,
+    baseFiles: BOOLEAN_KILL.baseFiles,
+    headFiles: {
+      ...BOOLEAN_KILL.headFiles,
+      [namedTestPath]: `import assert from "node:assert/strict";
+import test from "node:test";
+import { isAllowed } from "./bool-guard.mjs";
+test("is defined", () => {
+  assert.equal(typeof isAllowed, "function");
+});
+`,
+    },
+  });
+}
+
+function redBaselineFixture() {
+  const namedTestPath = "scripts/bool-guard.test.mjs";
+  return createMutationProofFixture({
+    namedTestPath,
+    baseFiles: BOOLEAN_KILL.baseFiles,
+    headFiles: {
+      ...BOOLEAN_KILL.headFiles,
+      [namedTestPath]: `import assert from "node:assert/strict";
+import test from "node:test";
+test("already red", () => {
+  assert.equal(1, 0);
+});
+`,
+    },
+  });
+}
+
+function noMutantsFixture() {
+  const namedTestPath = "scripts/comment-guard.test.mjs";
+  const testSource = `import assert from "node:assert/strict";
+import test from "node:test";
+import { isAllowed } from "./comment-guard.mjs";
+test("allows", () => {
+  assert.equal(isAllowed(), true);
+});
+`;
+  return createMutationProofFixture({
+    namedTestPath,
+    baseFiles: {
+      "scripts/comment-guard.mjs": `export function isAllowed() {
+  return true;
+}
+`,
+      [namedTestPath]: testSource,
+    },
+    headFiles: {
+      "scripts/comment-guard.mjs": `export function isAllowed() {
+  // comment-only change
+  return true;
+}
+`,
+      [namedTestPath]: testSource,
+    },
+  });
+}
+
+function confinementFixture() {
+  const namedTestPath = "scripts/confine-guard.test.mjs";
+  const testSource = `import assert from "node:assert/strict";
+import test from "node:test";
+import { b } from "./confine-guard.mjs";
+test("b is true", () => {
+  assert.equal(b(), true);
+});
+`;
+  return createMutationProofFixture({
+    namedTestPath,
+    baseFiles: {
+      "scripts/confine-guard.mjs": `export function a() {
+  return true;
+}
+
+export function b() {
+  return false;
+}
+`,
+      [namedTestPath]: testSource,
+    },
+    headFiles: {
+      "scripts/confine-guard.mjs": `export function a() {
+  return true;
+}
+
+export function b() {
+  return true;
+}
+`,
+      [namedTestPath]: testSource,
+    },
+  });
+}
+
+test("sabotage: always report KILLED → the vacuous-test case goes red", () => {
+  const copy = copyExecutor((source) =>
+    source.replace(
+      `} = {}) {
+  let comparison;`,
+      `} = {}) {
+  return { verdict: "KILLED", reason: null, exitCode: 0, mutants: [] };
+  let comparison;`
+    )
+  );
+  const fixture = vacuousFixture();
+  try {
+    const honest = runExecuteCli(fixture);
+    assert.equal(honest.verdict, "SURVIVED");
+    const sabotaged = runExecuteCli(fixture, { cli: copy.cli });
+    assert.notEqual(sabotaged.verdict, "SURVIVED");
+    assert.equal(sabotaged.verdict, "KILLED");
+  } finally {
+    removeCopiedExecutor(copy);
+    rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test("sabotage: treat a red baseline as pass → red-baseline case goes red", () => {
+  const copy = copyExecutor((source) =>
+    source.replace(
+      'if (baseline.kind !== "passed")',
+      "if (false && baseline.kind !== \"passed\")"
+    )
+  );
+  const fixture = redBaselineFixture();
+  try {
+    const honest = runExecuteCli(fixture);
+    assert.equal(honest.verdict, "ERROR");
+    assert.equal(honest.reason, "red-baseline");
+    const sabotaged = runExecuteCli(fixture, { cli: copy.cli });
+    assert.notEqual(sabotaged.reason, "red-baseline");
+  } finally {
+    removeCopiedExecutor(copy);
+    rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test("sabotage: treat no mutants as pass → no-mutants case goes red", () => {
+  const copy = copyExecutor((source) =>
+    source.replace(
+      "if (runnable.length === 0)",
+      "if (false && runnable.length === 0)"
+    )
+  );
+  const fixture = noMutantsFixture();
+  try {
+    const honest = runExecuteCli(fixture);
+    assert.equal(honest.verdict, "ERROR");
+    assert.equal(honest.reason, "no-mutants");
+    const sabotaged = runExecuteCli(fixture, { cli: copy.cli });
+    assert.notEqual(sabotaged.reason, "no-mutants");
+    assert.notEqual(sabotaged.verdict, "ERROR");
+  } finally {
+    removeCopiedExecutor(copy);
+    rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test("sabotage: drop one operator → that operator's case goes red", () => {
+  const copy = copyExecutor((source) =>
+    source.replace(
+      `export const OPERATORS = Object.freeze([
+  OPERATOR_BOOLEAN_LITERAL_INVERSION,
+  OPERATOR_UNWRAP_VALIDATED_RETURN,
+  OPERATOR_DELETE_THROW,
+  OPERATOR_NEGATE_CONDITION,
+]);`,
+      `export const OPERATORS = Object.freeze([
+  OPERATOR_UNWRAP_VALIDATED_RETURN,
+  OPERATOR_DELETE_THROW,
+  OPERATOR_NEGATE_CONDITION,
+]);`
+    )
+  );
+  const fixture = createMutationProofFixture(operatorFixtures().boolean);
+  try {
+    const honest = runExecuteCli(fixture);
+    assert.equal(honest.verdict, "KILLED");
+    assert.equal(
+      honest.mutants.some(
+        (mutant) => mutant.operator === OPERATOR_BOOLEAN_LITERAL_INVERSION
+      ),
+      true
+    );
+    const sabotaged = runExecuteCli(fixture, { cli: copy.cli });
+    assert.notEqual(sabotaged.verdict, "KILLED");
+  } finally {
+    removeCopiedExecutor(copy);
+    rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test("sabotage: drop the changed-line restriction → the confinement case goes red", () => {
+  const copy = copyExecutor((source) =>
+    source.replace(
+      "export function nodeInChangedRanges(line, ranges) {",
+      "export function nodeInChangedRanges(line, ranges) { return true;"
+    )
+  );
+  const fixture = confinementFixture();
+  try {
+    const honest = runExecuteCli(fixture);
+    assert.equal(
+      honest.mutants.every((mutant) => mutant.line !== 2),
+      true
+    );
+    const sabotaged = runExecuteCli(fixture, { cli: copy.cli });
+    assert.equal(
+      sabotaged.mutants.some((mutant) => mutant.line === 2),
+      true
+    );
+  } finally {
+    removeCopiedExecutor(copy);
+    rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test("fixture tests spawn the same CLI path the workflow invokes", () => {
+  assert.equal(EXECUTE_CLI_PATH, "scripts/agent-mutation-proof-execute.mjs");
+  const run = executeStepRun(load(readExecuteWorkflow()));
+  assert.equal(run.includes(`node ${EXECUTE_CLI_PATH}`), true);
+});

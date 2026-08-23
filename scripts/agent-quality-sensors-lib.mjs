@@ -42,6 +42,12 @@ export const MUTATION_PROOF_ENFORCEMENT_PATHS = new Set([
   ".github/workflows/agent-quality-sensors.yml",
   "scripts/agent-quality-sensors.test.mjs",
   "tests/unit/agent-mutation-proof.test.ts",
+  ".github/workflows/agent-mutation-proof-execute.yml",
+  "scripts/agent-mutation-proof-execute.mjs",
+  "scripts/agent-mutation-proof-execute-lib.mjs",
+  "scripts/agent-mutation-proof-execute.test.mjs",
+  "tests/unit/agent-mutation-proof-execute.test.ts",
+  "tests/unit/agent-mutation-proof-execute-kill.test.ts",
 ]);
 const TEST_FILENAME = /\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/i;
 const MUTATION_PROOF_VALUE = /^(.+?)\s*->\s+(\S+)(?:\s+(.+))?$/;
