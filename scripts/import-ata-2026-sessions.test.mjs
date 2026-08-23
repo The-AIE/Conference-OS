@@ -14,9 +14,8 @@
  * database — so they prove the mapping logic in isolation from the
  * import side-effects. The #1475 guard-contract cases below pin the
  * provenance-guard CONTRACT (the helpers refuse invented identity
- * strings and accept every real archive identity value). They do not
- * import the importer (it constructs Prisma and calls main() at
- * module load). Call-site coupling lives in
+ * strings and accept every real archive identity value). Call-site
+ * coupling and import-side-effect tests live in
  * tests/unit/seed-fixture-guards.test.ts.
  */
 

@@ -57,7 +57,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ROOMS_2025, tierMeta } from './ata-2025-mapping.mjs';
 import { createPrismaClient } from "./lib/prisma-client.mjs";
 import {
@@ -89,7 +89,7 @@ const TRACK_COLORS = {
   'Guest Lectures': '#4f46e5',
 };
 
-const prisma = createPrismaClient();
+let prisma;
 
 function loadSource() {
   try {
@@ -164,6 +164,119 @@ async function ensureTier(eventId, name) {
   });
 }
 
+export async function importSessionRecord({
+  prisma,
+  session: s,
+  event,
+  isDryRun,
+  trackIds,
+  roomIds,
+  stats,
+}) {
+  const primary = s.speakers[0] || null;
+  // Persist the assert *return*, not the local. Local seeding only: the
+  // ordinary after-read / before-write race is accepted.
+  const desired = {
+    title: assertRealArchiveTextAllowed(s.title, {
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: s.title,
+    }),
+    description: assertRealArchiveTextAllowed(s.description || null, {
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: s.title,
+      kind: "description",
+    }),
+    trackId: s.track ? trackIds[s.track] : null,
+    roomId: s.room ? roomIds[s.room] : null,
+    startTime: new Date(s.startTime),
+    endTime: new Date(s.endTime),
+    sessionType: s.sessionType,
+    isPublished: true,
+    speakerName: assertRealArchiveTextAllowed(primary?.name || null, {
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: s.title,
+    }),
+    speakerTitle: assertRealArchiveTextAllowed(primary?.title || null, {
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: s.title,
+    }),
+    speakerCompany: assertRealArchiveCompanyAllowed(primary?.company || null, {
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: s.title,
+    }),
+    speakerBio: assertRealArchiveTextAllowed(primary?.bio || null, {
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: s.title,
+      kind: "bio",
+    }),
+    speakerPhoto: primary?.image || null,
+    speakerLinkedin: primary?.linkedinUrl || null,
+  };
+  assertRequiredArchiveValue(desired.title, {
+    field: "Session.title",
+    sourcePath: "prisma/seed-data/ata-2025-import.json",
+    label: s.title,
+  });
+  // Per-speaker asserts run before dry-run continue and deleteMany.
+  // sessionId is the only field that waits for the upsert.
+  const speakerRows = s.speakers.map((sp, i) => ({
+    name: assertRealArchiveTextAllowed(sp.name, {
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: s.title,
+    }),
+    title: assertRealArchiveTextAllowed(sp.title || null, {
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: s.title,
+    }),
+    company: assertRealArchiveCompanyAllowed(sp.company || null, {
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: s.title,
+    }),
+    imageUrl: sp.image || null,
+    linkedinUrl: sp.linkedinUrl || null,
+    bio: assertRealArchiveTextAllowed(sp.bio || null, {
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: s.title,
+      kind: "bio",
+    }),
+    displayOrder: i,
+  }));
+  for (const row of speakerRows) {
+    assertRequiredArchiveValue(row.name, {
+      field: "SessionSpeaker.name",
+      sourcePath: "prisma/seed-data/ata-2025-import.json",
+      label: s.title,
+    });
+  }
+  const existing = await prisma.session.findUnique({ where: { slug: s.slug } });
+  if (existing && existing.eventId !== event.id) {
+    throw new Error(`Slug collision outside target event: ${s.slug}`);
+  }
+  if (isDryRun) {
+    console.log(`[dry-run] would ${existing ? 'update' : 'create'} "${s.title}" (${s.slug})`);
+    return;
+  }
+  let sessionId;
+  if (existing) {
+    await prisma.session.update({ where: { id: existing.id }, data: desired });
+    sessionId = existing.id;
+    stats.updated += 1;
+  } else {
+    const row = await prisma.session.create({
+      data: { ...desired, eventId: event.id, slug: s.slug },
+    });
+    sessionId = row.id;
+    stats.created += 1;
+  }
+  // Refresh import-owned multi-speaker rows from source.
+  await prisma.sessionSpeaker.deleteMany({ where: { sessionId } });
+  if (s.speakers.length) {
+    await prisma.sessionSpeaker.createMany({
+      data: speakerRows.map((r) => ({ ...r, sessionId })),
+    });
+  }
+}
+
 async function importProgram(source) {
   const event = await getTargetEvent(EVENT_2025);
   console.log(`\n═══ 2025 program → "${event.name}" (${event.id}), status=${event.status}`);
@@ -185,113 +298,19 @@ async function importProgram(source) {
     trackIds[name] = (await ensureTrack(event.id, name, roomIds[room])).id;
   }
 
-  let created = 0;
-  let updated = 0;
+  const stats = { created: 0, updated: 0 };
   for (const s of source.sessions) {
-    const primary = s.speakers[0] || null;
-    // Persist the assert *return*, not the local. Local seeding only: the
-    // ordinary after-read / before-write race is accepted.
-    const desired = {
-      title: assertRealArchiveTextAllowed(s.title, {
-        sourcePath: "prisma/seed-data/ata-2025-import.json",
-        label: s.title,
-      }),
-      description: assertRealArchiveTextAllowed(s.description || null, {
-        sourcePath: "prisma/seed-data/ata-2025-import.json",
-        label: s.title,
-        kind: "description",
-      }),
-      trackId: s.track ? trackIds[s.track] : null,
-      roomId: s.room ? roomIds[s.room] : null,
-      startTime: new Date(s.startTime),
-      endTime: new Date(s.endTime),
-      sessionType: s.sessionType,
-      isPublished: true,
-      speakerName: assertRealArchiveTextAllowed(primary?.name || null, {
-        sourcePath: "prisma/seed-data/ata-2025-import.json",
-        label: s.title,
-      }),
-      speakerTitle: assertRealArchiveTextAllowed(primary?.title || null, {
-        sourcePath: "prisma/seed-data/ata-2025-import.json",
-        label: s.title,
-      }),
-      speakerCompany: assertRealArchiveCompanyAllowed(primary?.company || null, {
-        sourcePath: "prisma/seed-data/ata-2025-import.json",
-        label: s.title,
-      }),
-      speakerBio: assertRealArchiveTextAllowed(primary?.bio || null, {
-        sourcePath: "prisma/seed-data/ata-2025-import.json",
-        label: s.title,
-        kind: "bio",
-      }),
-      speakerPhoto: primary?.image || null,
-      speakerLinkedin: primary?.linkedinUrl || null,
-    };
-    assertRequiredArchiveValue(desired.title, {
-      field: "Session.title",
-      sourcePath: "prisma/seed-data/ata-2025-import.json",
-      label: s.title,
+    await importSessionRecord({
+      prisma,
+      session: s,
+      event,
+      isDryRun,
+      trackIds,
+      roomIds,
+      stats,
     });
-    // Per-speaker asserts run before dry-run continue and deleteMany.
-    // sessionId is the only field that waits for the upsert.
-    const speakerRows = s.speakers.map((sp, i) => ({
-      name: assertRealArchiveTextAllowed(sp.name, {
-        sourcePath: "prisma/seed-data/ata-2025-import.json",
-        label: s.title,
-      }),
-      title: assertRealArchiveTextAllowed(sp.title || null, {
-        sourcePath: "prisma/seed-data/ata-2025-import.json",
-        label: s.title,
-      }),
-      company: assertRealArchiveCompanyAllowed(sp.company || null, {
-        sourcePath: "prisma/seed-data/ata-2025-import.json",
-        label: s.title,
-      }),
-      imageUrl: sp.image || null,
-      linkedinUrl: sp.linkedinUrl || null,
-      bio: assertRealArchiveTextAllowed(sp.bio || null, {
-        sourcePath: "prisma/seed-data/ata-2025-import.json",
-        label: s.title,
-        kind: "bio",
-      }),
-      displayOrder: i,
-    }));
-    for (const row of speakerRows) {
-      assertRequiredArchiveValue(row.name, {
-        field: "SessionSpeaker.name",
-        sourcePath: "prisma/seed-data/ata-2025-import.json",
-        label: s.title,
-      });
-    }
-    const existing = await prisma.session.findUnique({ where: { slug: s.slug } });
-    if (existing && existing.eventId !== event.id) {
-      throw new Error(`Slug collision outside target event: ${s.slug}`);
-    }
-    if (isDryRun) {
-      console.log(`[dry-run] would ${existing ? 'update' : 'create'} "${s.title}" (${s.slug})`);
-      continue;
-    }
-    let sessionId;
-    if (existing) {
-      await prisma.session.update({ where: { id: existing.id }, data: desired });
-      sessionId = existing.id;
-      updated += 1;
-    } else {
-      const row = await prisma.session.create({
-        data: { ...desired, eventId: event.id, slug: s.slug },
-      });
-      sessionId = row.id;
-      created += 1;
-    }
-    // Refresh import-owned multi-speaker rows from source.
-    await prisma.sessionSpeaker.deleteMany({ where: { sessionId } });
-    if (s.speakers.length) {
-      await prisma.sessionSpeaker.createMany({
-        data: speakerRows.map((r) => ({ ...r, sessionId })),
-      });
-    }
   }
-  console.log(`Sessions: +${created} created, ~${updated} updated, ${source.sessions.length} in source`);
+  console.log(`Sessions: +${stats.created} created, ~${stats.updated} updated, ${source.sessions.length} in source`);
   if (source.skipped?.length) {
     console.log(`Skipped (unscheduled/placeholder archive pages): ${source.skipped.join(', ')}`);
   }
@@ -388,6 +407,7 @@ async function importSponsors(eventSlug, roster, { replaceDemo = false } = {}) {
 }
 
 async function main() {
+  prisma ??= createPrismaClient();
   let host = '';
   try {
     host = new URL(process.env.DATABASE_URL || '').hostname;
@@ -403,9 +423,15 @@ async function main() {
   console.log('\n✅ Done.');
 }
 
-main()
-  .catch((err) => {
-    console.error('❌ Import failed:', err.message || err);
-    process.exitCode = 1;
-  })
-  .finally(() => prisma.$disconnect());
+const isMain =
+  process.argv[1] &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+if (isMain) {
+  prisma = createPrismaClient();
+  main()
+    .catch((err) => {
+      console.error('❌ Import failed:', err.message || err);
+      process.exitCode = 1;
+    })
+    .finally(() => prisma?.$disconnect());
+}
