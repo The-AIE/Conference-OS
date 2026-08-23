@@ -124,7 +124,7 @@ const SOURCE_PATH = process.env.ATA_SOURCE_PATH || DEFAULT_SOURCE_PATH;
 const CACHE_PATH = path.join(__dirname, '..', 'prisma', 'seed-data', 'sessions-2026.json');
 const EXTRACT_SCRIPT = path.join(__dirname, 'extract-ata-2026-source.mjs');
 
-const prisma = createPrismaClient();
+let prisma;
 
 function loadSourceSessions() {
   if (fs.existsSync(SOURCE_PATH)) {
@@ -194,7 +194,157 @@ function speakersDiffer(existingRows, desiredRows) {
   });
 }
 
+export async function importSessionRecord({
+  prisma,
+  session: sx,
+  event,
+  isDryRun,
+  trackIdByName,
+  stats,
+}) {
+  const { start, end } = parseSessionTime(sx.day, sx.time);
+  const trackName = normalizeTrack(sx.track);
+  const trackId = trackIdByName[trackName] ?? null;
+  const speakers = sx.speakers ?? [];
+  const primary = speakers[0];
+  // Guard each live-source identity value before any write. Joined
+  // speakerName strings do not occur in sessions-2026.json, so build
+  // the join from the guarded per-speaker names — never pass the
+  // join to a provenance assert (#1475).
+  const guardedSpeakers = speakers.map((sp) => ({
+    name: assertRealArchiveTextAllowed(sp.name, {
+      sourcePath: "prisma/seed-data/sessions-2026.json",
+      label: sx.title,
+    }),
+    title: assertRealArchiveTextAllowed(sp.title ?? null, {
+      sourcePath: "prisma/seed-data/sessions-2026.json",
+      label: sx.title,
+    }),
+  }));
+  for (const row of guardedSpeakers) {
+    assertRequiredArchiveValue(row.name, {
+      field: "SessionSpeaker.name",
+      sourcePath: "prisma/seed-data/sessions-2026.json",
+      label: sx.title,
+    });
+  }
+  const speakerNameJoined =
+    guardedSpeakers.map((sp) => sp.name).join(' & ') || null;
+
+  const existing = await prisma.session.findUnique({
+    where: { slug: sx.slug },
+    include: { speakers: { orderBy: { displayOrder: 'asc' } } },
+  });
+
+  // Persist the assert *return*, not the local. Local seeding only: the
+  // ordinary after-read / before-write race is accepted.
+  // Real ATA 2026 archive — company writes are allowed by provenance
+  // (manifest-listed source path), not the fictional-company allowlist (#1469).
+  const desired = {
+    title: assertRealArchiveTextAllowed(sx.title, {
+      sourcePath: "prisma/seed-data/sessions-2026.json",
+      label: sx.title,
+    }),
+    description: assertRealArchiveTextAllowed(sx.description ?? null, {
+      sourcePath: "prisma/seed-data/sessions-2026.json",
+      label: sx.title,
+      kind: "description",
+    }),
+    trackId,
+    speakerName: speakerNameJoined,
+    speakerTitle: assertRealArchiveTextAllowed(primary?.title ?? null, {
+      sourcePath: "prisma/seed-data/sessions-2026.json",
+      label: sx.title,
+    }),
+    speakerCompany: assertRealArchiveCompanyAllowed(primary?.company ?? null, {
+      sourcePath: "prisma/seed-data/sessions-2026.json",
+      label: sx.title,
+    }),
+    speakerBio: assertRealArchiveTextAllowed(primary?.bio ?? null, {
+      sourcePath: "prisma/seed-data/sessions-2026.json",
+      label: sx.title,
+      kind: "bio",
+    }),
+    // fall back to whatever is already there — see the
+    // "JUDGMENT CALL" note above the field-mapping docs
+    speakerPhoto: primary?.imageUrl ?? existing?.speakerPhoto ?? null,
+    speakerLinkedin: primary?.linkedinUrl ?? existing?.speakerLinkedin ?? null,
+    startTime: start,
+    endTime: end,
+    sessionType: mapSessionType(sx.type),
+    tags: sx.tags ?? [],
+    slideCount: sx.slideCount ?? 0,
+    slidesBaseUrl: sx.slidesBaseUrl ?? null,
+    slidesUrl: sx.downloadUrl ?? sx.slidesBaseUrl ?? null,
+    recordingUrl: sx.recordingUrl ?? null,
+    isPublished: true,
+  };
+  assertRequiredArchiveValue(desired.title, {
+    field: "Session.title",
+    sourcePath: "prisma/seed-data/sessions-2026.json",
+    label: sx.title,
+  });
+  const desiredSpeakers = speakers.map((sp, i) => {
+    const existingRow = existing?.speakers?.[i];
+    return {
+      name: guardedSpeakers[i].name,
+      title: guardedSpeakers[i].title,
+      company: assertRealArchiveCompanyAllowed(sp.company ?? null, {
+        sourcePath: "prisma/seed-data/sessions-2026.json",
+        label: sx.title,
+      }),
+      imageUrl: sp.imageUrl ?? existingRow?.imageUrl ?? null,
+      linkedinUrl: sp.linkedinUrl ?? existingRow?.linkedinUrl ?? null,
+      bio: assertRealArchiveTextAllowed(sp.bio ?? null, {
+        sourcePath: "prisma/seed-data/sessions-2026.json",
+        label: sx.title,
+        kind: "bio",
+      }),
+      displayOrder: i,
+    };
+  });
+
+  if (!existing) {
+    stats.created++;
+    console.log(`${isDryRun ? '[dry-run] would create' : '+ creating'} "${sx.title}" (${sx.slug})`);
+    if (!isDryRun) {
+      const saved = await prisma.session.create({
+        data: { ...desired, eventId: event.id, slug: sx.slug },
+      });
+      if (desiredSpeakers.length) {
+        await prisma.sessionSpeaker.createMany({
+          data: desiredSpeakers.map((sp) => ({ ...sp, sessionId: saved.id })),
+        });
+      }
+    }
+    return;
+  }
+
+  const fieldsChanged = sessionDiffers(existing, desired);
+  const speakersChanged = speakersDiffer(existing.speakers, desiredSpeakers);
+  if (!fieldsChanged && !speakersChanged) {
+    stats.unchanged++;
+    return;
+  }
+
+  stats.updated++;
+  const what = [fieldsChanged && 'fields', speakersChanged && 'speakers'].filter(Boolean).join('+');
+  console.log(`${isDryRun ? '[dry-run] would update' : '~ updating'} "${sx.title}" (${sx.slug}) [${what}]`);
+  if (!isDryRun) {
+    await prisma.session.update({ where: { id: existing.id }, data: desired });
+    if (speakersChanged) {
+      await prisma.sessionSpeaker.deleteMany({ where: { sessionId: existing.id } });
+      if (desiredSpeakers.length) {
+        await prisma.sessionSpeaker.createMany({
+          data: desiredSpeakers.map((sp) => ({ ...sp, sessionId: existing.id })),
+        });
+      }
+    }
+  }
+}
+
 async function main() {
+  prisma ??= createPrismaClient();
   let host = '(unknown host)';
   try {
     host = new URL(process.env.DATABASE_URL || '').hostname;
@@ -249,159 +399,26 @@ async function main() {
   }
 
   // ── Sessions: upsert by slug ──
-  let created = 0;
-  let updated = 0;
-  let unchanged = 0;
+  const stats = { created: 0, updated: 0, unchanged: 0 };
   const errors = [];
 
   for (const sx of sourceSessions) {
     try {
-      const { start, end } = parseSessionTime(sx.day, sx.time);
-      const trackName = normalizeTrack(sx.track);
-      const trackId = trackIdByName[trackName] ?? null;
-      const speakers = sx.speakers ?? [];
-      const primary = speakers[0];
-      // Guard each live-source identity value before any write. Joined
-      // speakerName strings do not occur in sessions-2026.json, so build
-      // the join from the guarded per-speaker names — never pass the
-      // join to a provenance assert (#1475).
-      const guardedSpeakers = speakers.map((sp) => ({
-        name: assertRealArchiveTextAllowed(sp.name, {
-          sourcePath: "prisma/seed-data/sessions-2026.json",
-          label: sx.title,
-        }),
-        title: assertRealArchiveTextAllowed(sp.title ?? null, {
-          sourcePath: "prisma/seed-data/sessions-2026.json",
-          label: sx.title,
-        }),
-      }));
-      for (const row of guardedSpeakers) {
-        assertRequiredArchiveValue(row.name, {
-          field: "SessionSpeaker.name",
-          sourcePath: "prisma/seed-data/sessions-2026.json",
-          label: sx.title,
-        });
-      }
-      const speakerNameJoined =
-        guardedSpeakers.map((sp) => sp.name).join(' & ') || null;
-
-      const existing = await prisma.session.findUnique({
-        where: { slug: sx.slug },
-        include: { speakers: { orderBy: { displayOrder: 'asc' } } },
+      await importSessionRecord({
+        prisma,
+        session: sx,
+        event,
+        isDryRun,
+        trackIdByName,
+        stats,
       });
-
-      // Persist the assert *return*, not the local. Local seeding only: the
-      // ordinary after-read / before-write race is accepted.
-      // Real ATA 2026 archive — company writes are allowed by provenance
-      // (manifest-listed source path), not the fictional-company allowlist (#1469).
-      const desired = {
-        title: assertRealArchiveTextAllowed(sx.title, {
-          sourcePath: "prisma/seed-data/sessions-2026.json",
-          label: sx.title,
-        }),
-        description: assertRealArchiveTextAllowed(sx.description ?? null, {
-          sourcePath: "prisma/seed-data/sessions-2026.json",
-          label: sx.title,
-          kind: "description",
-        }),
-        trackId,
-        speakerName: speakerNameJoined,
-        speakerTitle: assertRealArchiveTextAllowed(primary?.title ?? null, {
-          sourcePath: "prisma/seed-data/sessions-2026.json",
-          label: sx.title,
-        }),
-        speakerCompany: assertRealArchiveCompanyAllowed(primary?.company ?? null, {
-          sourcePath: "prisma/seed-data/sessions-2026.json",
-          label: sx.title,
-        }),
-        speakerBio: assertRealArchiveTextAllowed(primary?.bio ?? null, {
-          sourcePath: "prisma/seed-data/sessions-2026.json",
-          label: sx.title,
-          kind: "bio",
-        }),
-        // fall back to whatever is already there — see the
-        // "JUDGMENT CALL" note above the field-mapping docs
-        speakerPhoto: primary?.imageUrl ?? existing?.speakerPhoto ?? null,
-        speakerLinkedin: primary?.linkedinUrl ?? existing?.speakerLinkedin ?? null,
-        startTime: start,
-        endTime: end,
-        sessionType: mapSessionType(sx.type),
-        tags: sx.tags ?? [],
-        slideCount: sx.slideCount ?? 0,
-        slidesBaseUrl: sx.slidesBaseUrl ?? null,
-        slidesUrl: sx.downloadUrl ?? sx.slidesBaseUrl ?? null,
-        recordingUrl: sx.recordingUrl ?? null,
-        isPublished: true,
-      };
-      assertRequiredArchiveValue(desired.title, {
-        field: "Session.title",
-        sourcePath: "prisma/seed-data/sessions-2026.json",
-        label: sx.title,
-      });
-      const desiredSpeakers = speakers.map((sp, i) => {
-        const existingRow = existing?.speakers?.[i];
-        return {
-          name: guardedSpeakers[i].name,
-          title: guardedSpeakers[i].title,
-          company: assertRealArchiveCompanyAllowed(sp.company ?? null, {
-            sourcePath: "prisma/seed-data/sessions-2026.json",
-            label: sx.title,
-          }),
-          imageUrl: sp.imageUrl ?? existingRow?.imageUrl ?? null,
-          linkedinUrl: sp.linkedinUrl ?? existingRow?.linkedinUrl ?? null,
-          bio: assertRealArchiveTextAllowed(sp.bio ?? null, {
-            sourcePath: "prisma/seed-data/sessions-2026.json",
-            label: sx.title,
-            kind: "bio",
-          }),
-          displayOrder: i,
-        };
-      });
-
-      if (!existing) {
-        created++;
-        console.log(`${isDryRun ? '[dry-run] would create' : '+ creating'} "${sx.title}" (${sx.slug})`);
-        if (!isDryRun) {
-          const saved = await prisma.session.create({
-            data: { ...desired, eventId: event.id, slug: sx.slug },
-          });
-          if (desiredSpeakers.length) {
-            await prisma.sessionSpeaker.createMany({
-              data: desiredSpeakers.map((sp) => ({ ...sp, sessionId: saved.id })),
-            });
-          }
-        }
-        continue;
-      }
-
-      const fieldsChanged = sessionDiffers(existing, desired);
-      const speakersChanged = speakersDiffer(existing.speakers, desiredSpeakers);
-      if (!fieldsChanged && !speakersChanged) {
-        unchanged++;
-        continue;
-      }
-
-      updated++;
-      const what = [fieldsChanged && 'fields', speakersChanged && 'speakers'].filter(Boolean).join('+');
-      console.log(`${isDryRun ? '[dry-run] would update' : '~ updating'} "${sx.title}" (${sx.slug}) [${what}]`);
-      if (!isDryRun) {
-        await prisma.session.update({ where: { id: existing.id }, data: desired });
-        if (speakersChanged) {
-          await prisma.sessionSpeaker.deleteMany({ where: { sessionId: existing.id } });
-          if (desiredSpeakers.length) {
-            await prisma.sessionSpeaker.createMany({
-              data: desiredSpeakers.map((sp) => ({ ...sp, sessionId: existing.id })),
-            });
-          }
-        }
-      }
     } catch (err) {
       errors.push(`${sx.slug}: ${err.message}`);
     }
   }
 
   console.log(
-    `\nSessions: ${created} created, ${updated} updated, ${unchanged} unchanged ` +
+    `\nSessions: ${stats.created} created, ${stats.updated} updated, ${stats.unchanged} unchanged ` +
       `(of ${sourceSessions.length} source records). Tracks: ${tracksCreated} created.`
   );
 
@@ -419,11 +436,31 @@ async function main() {
   }
 }
 
-main()
-  .catch((err) => {
-    console.error('❌ Import failed:', err);
-    process.exitCode = 1;
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+function isMainModule() {
+  const argv1 = process.argv[1];
+  if (!argv1) return false;
+  let selfPath;
+  try {
+    selfPath = fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;                         // own file unreadable: cannot be main
+  }
+  try {
+    return fs.realpathSync(path.resolve(argv1)) === selfPath;
+  } catch (err) {
+    if (err.code === "ENOENT" || err.code === "ENOTDIR") return false;
+    throw err;                            // NARROW: anything else must be loud
+  }
+}
+const isMain = isMainModule();
+if (isMain) {
+  prisma = createPrismaClient();
+  main()
+    .catch((err) => {
+      console.error('❌ Import failed:', err);
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      await prisma?.$disconnect();
+    });
+}
