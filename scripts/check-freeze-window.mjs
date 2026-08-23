@@ -38,8 +38,7 @@
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
-import path from "node:path";
+import { isMainModule } from "./lib/is-main.mjs";
 
 /** Canonical freeze label from staged-promotion-pipeline.md. */
 export const FREEZE_LABEL = "freeze:live-event";
@@ -280,9 +279,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   return 2;
 }
 
-const isMain =
-  process.argv[1] &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+const isMain = isMainModule(import.meta.url);
 
 if (isMain) {
   main().then((code) => process.exit(code ?? 0));
