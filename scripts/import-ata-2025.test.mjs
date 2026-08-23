@@ -10,8 +10,7 @@
  *
  * The #1475 guard-contract cases pin the provenance-guard CONTRACT (the
  * helpers refuse invented identity strings and accept every real archive
- * identity value). They do not import the importer (it constructs Prisma
- * and calls main() at module load). Call-site coupling lives in
+ * identity value). Call-site coupling and import-side-effect tests live in
  * tests/unit/seed-fixture-guards.test.ts.
  */
 
