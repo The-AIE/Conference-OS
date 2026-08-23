@@ -11,7 +11,13 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,13 +25,15 @@ import test from "node:test";
 import { load } from "js-yaml";
 
 import {
+  ACTIONLINT_BINARY_CHECKSUMS,
   ACTIONLINT_CHECKSUMS,
-  ACTIONLINT_IGNORE_PATTERNS,
+  ACTIONLINT_CONFIG_PATH,
   ACTIONLINT_VERSION,
   CANCELLED_NOT_ALLOWED_DIAGNOSTIC,
   QUALITY_STEP_NAME,
   RUNNER_SCRIPT_PATH,
   buildActionlintArgs,
+  ensureActionlintBinary,
   runActionlint,
 } from "./lint-workflows.mjs";
 
@@ -34,6 +42,33 @@ const runnerPath = join(repoRoot, RUNNER_SCRIPT_PATH);
 const ciYamlPath = join(repoRoot, ".github", "workflows", "ci.yml");
 const runnerSource = readFileSync(runnerPath, "utf8");
 const ciYaml = readFileSync(ciYamlPath, "utf8");
+const configPath = join(repoRoot, ACTIONLINT_CONFIG_PATH);
+const actionlintConfig = load(readFileSync(configPath, "utf8"));
+
+/** A `run:` an author wrote expecting expansion, silently getting a literal. */
+const SC2016_FIXTURE = `name: sc2016-fixture
+on: push
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: literal
+        run: echo 'commit is \$GITHUB_SHA'
+`;
+
+const SC2016_DIAGNOSTIC =
+  "shellcheck reported issue in this script: SC2016:info:4:29: Expressions don't expand in single quotes, use double quotes for that [shellcheck]";
+
+/** Build a throwaway project so no-arg discovery has a root to walk. */
+function makeProject(files) {
+  const dir = mkdtempSync(join(tmpdir(), "actionlint-project-"));
+  mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+  mkdirSync(join(dir, ".git"), { recursive: true });
+  for (const [name, body] of Object.entries(files)) {
+    writeFileSync(join(dir, ".github", "workflows", name), body);
+  }
+  return dir;
+}
 
 const BAD_FIXTURE = `name: actionlint-cancelled-fixture
 on: push
@@ -128,6 +163,14 @@ test("quality job wires the shared runner as a failing gate", () => {
     runnerSource,
     new RegExp(ACTIONLINT_CHECKSUMS.darwin_arm64)
   );
+  assert.match(
+    runnerSource,
+    new RegExp(ACTIONLINT_BINARY_CHECKSUMS.linux_amd64)
+  );
+  assert.match(
+    runnerSource,
+    new RegExp(ACTIONLINT_BINARY_CHECKSUMS.darwin_arm64)
+  );
   assert.match(runnerSource, /assertSha256|Checksum mismatch/);
   assert.equal(ACTIONLINT_VERSION, "1.7.12");
   assert.equal(
@@ -136,48 +179,112 @@ test("quality job wires the shared runner as a failing gate", () => {
   );
 });
 
-test("shared runner ships a narrow ignore list that cannot swallow cancelled()", () => {
-  assert.ok(
-    Array.isArray(ACTIONLINT_IGNORE_PATTERNS),
-    "ignore patterns must be an array"
+test("waivers are path-scoped config entries, never a repo-wide -ignore flag", () => {
+  const args = buildActionlintArgs();
+  assert.deepEqual(args, ["-config-file", configPath]);
+  assert.doesNotMatch(
+    args.join("\0"),
+    /-ignore/,
+    "-ignore matches error messages repo-wide and would pre-waive the same finding in every workflow"
   );
-  assert.ok(
-    ACTIONLINT_IGNORE_PATTERNS.length >= 1,
-    "expected at least the production-migrate SC2016 ignore"
+  assert.doesNotMatch(args.join("\0"), /-shellcheck=/);
+  assert.doesNotMatch(
+    runnerSource,
+    /"-ignore"/,
+    "the runner must not reintroduce a repo-wide ignore flag"
+  );
+
+  const paths = actionlintConfig?.paths;
+  assert.ok(paths && typeof paths === "object", "config must declare paths:");
+  const scoped = Object.keys(paths);
+  assert.deepEqual(
+    scoped,
+    [".github/workflows/production-migrate.yml"],
+    "the only waived path should still be the documented production-migrate one"
   );
 
   const sampleDiagnostic = `${CANCELLED_NOT_ALLOWED_DIAGNOSTIC}. "cancelled" is only available in "jobs.<job_id>.if", "jobs.<job_id>.steps.if". see https://docs.github.com/en/actions/learn-github-actions/contexts#context-availability for more details [expression]`;
 
-  for (const pattern of ACTIONLINT_IGNORE_PATTERNS) {
-    assert.equal(typeof pattern, "string");
-    assert.ok(pattern.length > 0, "ignore pattern must be non-empty");
-    const re = new RegExp(pattern);
-    assert.equal(
-      re.test(sampleDiagnostic),
-      false,
-      `-ignore pattern ${JSON.stringify(pattern)} matches the cancelled() diagnostic and would vacate the gate`
-    );
-    assert.equal(
-      re.test(CANCELLED_NOT_ALLOWED_DIAGNOSTIC),
-      false,
-      `-ignore pattern ${JSON.stringify(pattern)} matches CANCELLED_NOT_ALLOWED_DIAGNOSTIC`
-    );
+  for (const [path, entry] of Object.entries(paths)) {
+    const patterns = entry?.ignore;
+    assert.ok(Array.isArray(patterns) && patterns.length > 0, `${path} needs ignore patterns`);
+    for (const pattern of patterns) {
+      assert.equal(typeof pattern, "string");
+      assert.ok(pattern.length > 0, "ignore pattern must be non-empty");
+      const re = new RegExp(pattern);
+      assert.equal(
+        re.test(sampleDiagnostic),
+        false,
+        `ignore pattern ${JSON.stringify(pattern)} matches the cancelled() diagnostic and would vacate the gate`
+      );
+      assert.equal(
+        re.test(CANCELLED_NOT_ALLOWED_DIAGNOSTIC),
+        false,
+        `ignore pattern ${JSON.stringify(pattern)} matches CANCELLED_NOT_ALLOWED_DIAGNOSTIC`
+      );
+    }
   }
 
   // The deferred production-migrate finding must still be covered.
-  const sc2016 =
-    "shellcheck reported issue in this script: SC2016:info:4:29: Expressions don't expand in single quotes, use double quotes for that [shellcheck]";
+  const migrate = paths[".github/workflows/production-migrate.yml"].ignore;
   assert.ok(
-    ACTIONLINT_IGNORE_PATTERNS.some((pattern) => new RegExp(pattern).test(sc2016)),
-    "shipping ignore list must cover the production-migrate.yml SC2016 info finding"
+    migrate.some((pattern) => new RegExp(pattern).test(SC2016_DIAGNOSTIC)),
+    "the scoped waiver must still cover the production-migrate.yml SC2016 info finding"
+  );
+});
+
+test("the SC2016 waiver applies to production-migrate.yml and to nothing else", () => {
+  // Same offending content under two names: only the waived path may pass.
+  const project = makeProject({
+    "production-migrate.yml": SC2016_FIXTURE,
+    "unrelated-probe.yml": SC2016_FIXTURE,
+  });
+
+  const waived = runActionlint({
+    files: [".github/workflows/production-migrate.yml"],
+    cwd: project,
+  });
+  assert.equal(
+    waived.status,
+    0,
+    `documented waiver stopped working: ${waived.stdout}${waived.stderr}`
   );
 
-  const args = buildActionlintArgs();
-  assert.deepEqual(
-    args.filter((_, i, all) => all[i - 1] === "-ignore"),
-    [...ACTIONLINT_IGNORE_PATTERNS]
+  const caught = runActionlint({
+    files: [".github/workflows/unrelated-probe.yml"],
+    cwd: project,
+  });
+  assert.notEqual(
+    caught.status,
+    0,
+    "an unrelated workflow's SC2016 was suppressed — the waiver has gone repo-wide again"
   );
-  assert.doesNotMatch(args.join("\0"), /-shellcheck=/);
+  assert.match(`${caught.stdout}${caught.stderr}`, /SC2016/);
+});
+
+test("the shipping no-argument invocation really scans .github/workflows", () => {
+  // CI runs `node scripts/lint-workflows.mjs` with no arguments. The fixture
+  // tests below pass explicit paths, so nothing else proves auto-discovery
+  // works — a no-arg-only regression would stay green.
+  const project = makeProject({ "bad-cancelled.yml": BAD_FIXTURE });
+  const discovered = runActionlint({ files: [], cwd: project });
+  assert.notEqual(
+    discovered.status,
+    0,
+    "no-arg run did not find the planted bad workflow: auto-discovery is not scanning"
+  );
+  assert.match(
+    `${discovered.stdout}${discovered.stderr}`,
+    new RegExp(CANCELLED_NOT_ALLOWED_DIAGNOSTIC.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+  );
+
+  const clean = makeProject({ "good-cancelled.yml": GOOD_FIXTURE });
+  const cleanRun = runActionlint({ files: [], cwd: clean });
+  assert.equal(
+    cleanRun.status,
+    0,
+    `no-arg run should pass a clean project: ${cleanRun.stdout}${cleanRun.stderr}`
+  );
 });
 
 test("shared runner catches cancelled() in step env and accepts job.status form", () => {
@@ -220,4 +327,41 @@ test("checksum mismatch fails closed instead of skipping lint", () => {
       }),
     /Checksum mismatch/
   );
+});
+
+test("a tampered cached binary is replaced, not trusted", () => {
+  // The cache used to be trusted on the word of a sibling stamp file, so the
+  // one binary this gate executes was pinned by nothing after extraction.
+  const platformKey =
+    process.platform === "linux"
+      ? "linux_amd64"
+      : process.platform === "darwin"
+        ? "darwin_arm64"
+        : null;
+  assert.ok(platformKey, `unsupported test platform ${process.platform}`);
+
+  const cacheDir = mkdtempSync(join(tmpdir(), "actionlint-tampered-"));
+  const planted = join(cacheDir, "actionlint");
+  writeFileSync(planted, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(cacheDir, "sha256"), `${ACTIONLINT_CHECKSUMS[platformKey]}\n`);
+
+  const resolved = ensureActionlintBinary({ cacheDir });
+  assert.equal(resolved, planted, "expected the same cache path to be reused");
+
+  const digest = createHash("sha256")
+    .update(readFileSync(resolved))
+    .digest("hex");
+  assert.equal(
+    digest,
+    ACTIONLINT_BINARY_CHECKSUMS[platformKey],
+    "a planted binary survived the cache check — the gate would execute it"
+  );
+
+  // And the recovered binary is a working actionlint, not just correct bytes.
+  const probe = runActionlint({
+    files: [writeFixture(BAD_FIXTURE, "tampered-probe.yml")],
+    cacheDir,
+  });
+  assert.notEqual(probe.status, 0);
+  assert.match(`${probe.stdout}${probe.stderr}`, /calling function "cancelled" is not allowed here/);
 });

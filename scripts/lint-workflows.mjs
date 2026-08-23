@@ -27,7 +27,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -44,21 +43,27 @@ export const ACTIONLINT_CHECKSUMS = Object.freeze({
 });
 
 /**
- * Narrow `-ignore` regexes over actionlint error messages.
+ * SHA-256 of the *extracted* actionlint binary for each release tarball above.
  *
- * Each pattern must be proven NOT to match CANCELLED_NOT_ALLOWED_DIAGNOSTIC
- * (see scripts/lint-workflows.test.mjs). Broad patterns like `not allowed` or
- * `expression` would swallow the #1462-class defect this gate exists to catch.
- *
- * production-migrate.yml:169 — `node --input-type=module -e '… ${sym} …'` is a
- * JS template literal inside single quotes. Double-quoting would expand
- * `${sym}` under `set -u` and break the #1375 trusted-script gate. Do not
- * rewrite those quotes; deferred as #1505.
+ * The tarball digests pin what we download; these pin what we actually execute.
+ * Without them a warm cache was trusted on the say-so of a sibling stamp file,
+ * so the one binary this gate runs was the only executable in the `quality` job
+ * whose post-extraction bytes were pinned by nothing. Derived by verifying the
+ * tarball against ACTIONLINT_CHECKSUMS, extracting, and hashing the result.
  */
-export const ACTIONLINT_IGNORE_PATTERNS = Object.freeze([
-  // production-migrate.yml SC2016 (JS template literal in single-quoted -e); #1505
-  "SC2016:.*Expressions don't expand in single quotes",
-]);
+export const ACTIONLINT_BINARY_CHECKSUMS = Object.freeze({
+  linux_amd64:
+    "c872d6db8c6bf83a8eaa704fc93999f027d55dffbc63b8a6abdccb47df5f4cd4",
+  darwin_arm64:
+    "8db11704dc296f096216db4db65d86cd7f0ebfdf4c38453a1da276b137b88388",
+});
+
+/**
+ * Path-scoped waivers. NOT actionlint's `-ignore` flag: that matches error
+ * messages repo-wide and silently pre-waives the same diagnostic in every
+ * future workflow. See the file itself for the reasoning behind each entry.
+ */
+export const ACTIONLINT_CONFIG_PATH = ".github/actionlint.yaml";
 
 /** Substring actionlint emits for `${{ cancelled() }}` outside an `if:`. */
 export const CANCELLED_NOT_ALLOWED_DIAGNOSTIC =
@@ -119,19 +124,24 @@ export function assertSha256(bytes, expectedHex, label) {
 }
 
 /**
- * Build the exact actionlint argv the quality gate runs (ignore list + targets).
+ * Build the exact actionlint argv the quality gate runs (config file + targets).
  * Prefer no-args auto-discovery; never quote a glob; never pass `-shellcheck=`.
+ * Waivers come from the path-scoped config file, never from a repo-wide
+ * `-ignore` flag — see ACTIONLINT_CONFIG_PATH.
  * @param {string[]} [files]
- * @param {readonly string[]} [ignorePatterns]
+ * @param {string} [configPath] absolute path to the actionlint config file
  */
 export function buildActionlintArgs(
   files = [],
-  ignorePatterns = ACTIONLINT_IGNORE_PATTERNS
+  configPath = join(repoRoot, ACTIONLINT_CONFIG_PATH)
 ) {
-  const args = [];
-  for (const pattern of ignorePatterns) {
-    args.push("-ignore", pattern);
+  if (!existsSync(configPath)) {
+    throw new Error(
+      `actionlint config file is missing: ${configPath}. The path-scoped ` +
+        `waivers live there; refusing to lint with an unknown waiver set.`
+    );
   }
+  const args = ["-config-file", configPath];
   for (const file of files) {
     args.push(file);
   }
@@ -139,10 +149,24 @@ export function buildActionlintArgs(
 }
 
 /**
+ * Hash a file that already exists on disk.
+ * @param {string} path
+ */
+function sha256File(path) {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+/**
  * Download, verify, and cache the pinned actionlint binary.
+ *
+ * A cached binary is trusted only when its own bytes hash to the recorded
+ * digest — never on the word of a sibling stamp file. A cache that fails that
+ * check is re-downloaded and re-verified rather than used, so a poisoned or
+ * truncated cache cannot reach the gate.
  * @param {{
  *   platformKey?: keyof typeof ACTIONLINT_CHECKSUMS,
  *   checksums?: Readonly<Record<string, string>>,
+ *   binaryChecksums?: Readonly<Record<string, string>>,
  *   cacheDir?: string,
  *   curlPath?: string,
  * }} [opts]
@@ -151,9 +175,16 @@ export function buildActionlintArgs(
 export function ensureActionlintBinary(opts = {}) {
   const platformKey = opts.platformKey ?? resolveActionlintPlatform();
   const checksums = opts.checksums ?? ACTIONLINT_CHECKSUMS;
+  const binaryChecksums = opts.binaryChecksums ?? ACTIONLINT_BINARY_CHECKSUMS;
   const expected = checksums[platformKey];
   if (!expected || typeof expected !== "string") {
     throw new Error(`No checksum recorded for actionlint asset ${platformKey}`);
+  }
+  const expectedBinary = binaryChecksums[platformKey];
+  if (!expectedBinary || typeof expectedBinary !== "string") {
+    throw new Error(
+      `No extracted-binary checksum recorded for actionlint asset ${platformKey}`
+    );
   }
   const asset = actionlintAssetName(platformKey, checksums);
   const cacheDir =
@@ -161,13 +192,9 @@ export function ensureActionlintBinary(opts = {}) {
     join(tmpdir(), "conference-os-actionlint", ACTIONLINT_VERSION, platformKey);
   mkdirSync(cacheDir, { recursive: true });
   const binaryPath = join(cacheDir, "actionlint");
-  const stampPath = join(cacheDir, "sha256");
 
-  if (existsSync(binaryPath) && existsSync(stampPath)) {
-    const stamp = readFileSync(stampPath, "utf8").trim();
-    if (stamp === expected) {
-      return binaryPath;
-    }
+  if (existsSync(binaryPath) && sha256File(binaryPath) === expectedBinary) {
+    return binaryPath;
   }
 
   const staging = mkdtempSync(join(tmpdir(), "actionlint-dl-"));
@@ -178,7 +205,23 @@ export function ensureActionlintBinary(opts = {}) {
   try {
     const curl = spawnSync(
       curlPath,
-      ["--fail", "--location", "--silent", "--show-error", "--max-time", String(DOWNLOAD_TIMEOUT_SECS), "--output", tarballPath, url],
+      [
+        "--fail",
+        "--location",
+        "--silent",
+        "--show-error",
+        // A required gate must not go red because a release CDN blipped: PR
+        // #1503's `secrets` job died at curl exit 35 (TLS connect) on the very
+        // day this landed. Retries fail closed — they cannot mask a bad digest.
+        "--retry",
+        "3",
+        "--retry-all-errors",
+        "--max-time",
+        String(DOWNLOAD_TIMEOUT_SECS),
+        "--output",
+        tarballPath,
+        url,
+      ],
       { encoding: "utf8" }
     );
     if (curl.status !== 0) {
@@ -203,8 +246,12 @@ export function ensureActionlintBinary(opts = {}) {
     if (!existsSync(extracted)) {
       throw new Error(`Extracted archive ${asset} did not contain actionlint`);
     }
+    assertSha256(
+      readFileSync(extracted),
+      expectedBinary,
+      `${asset} (extracted actionlint binary)`
+    );
     chmodSync(extracted, 0o755);
-    writeFileSync(stampPath, `${expected}\n`);
     renameSync(extracted, binaryPath);
     return binaryPath;
   } finally {
@@ -219,7 +266,8 @@ export function ensureActionlintBinary(opts = {}) {
  *   cwd?: string,
  *   platformKey?: keyof typeof ACTIONLINT_CHECKSUMS,
  *   checksums?: Readonly<Record<string, string>>,
- *   ignorePatterns?: readonly string[],
+ *   binaryChecksums?: Readonly<Record<string, string>>,
+ *   configPath?: string,
  *   cacheDir?: string,
  * }} [opts]
  * @returns {{ status: number, stdout: string, stderr: string, args: string[], binaryPath: string }}
@@ -228,9 +276,10 @@ export function runActionlint(opts = {}) {
   const binaryPath = ensureActionlintBinary({
     platformKey: opts.platformKey,
     checksums: opts.checksums,
+    binaryChecksums: opts.binaryChecksums,
     cacheDir: opts.cacheDir,
   });
-  const args = buildActionlintArgs(opts.files ?? [], opts.ignorePatterns);
+  const args = buildActionlintArgs(opts.files ?? [], opts.configPath);
   const result = spawnSync(binaryPath, args, {
     cwd: opts.cwd ?? repoRoot,
     encoding: "utf8",
