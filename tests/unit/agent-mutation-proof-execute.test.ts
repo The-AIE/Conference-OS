@@ -4,7 +4,15 @@
  * via any medium, is strictly prohibited.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BOOLEAN_KILL,
@@ -21,7 +29,9 @@ import {
   OPERATOR_UNWRAP_VALIDATED_RETURN,
   OPERATORS,
   changedLineRangesFromUnifiedDiff,
+  classifySpawnedTestRun,
   generateMutants,
+  parseNodeTestTap,
 } from "../../scripts/agent-mutation-proof-execute-lib.mjs";
 
 const fixtures: string[] = [];
@@ -36,6 +46,28 @@ function fx(options: Parameters<typeof createMutationProofFixture>[0]) {
   const created = createMutationProofFixture(options);
   fixtures.push(created.dir);
   return created;
+}
+
+function nodeTap(source: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "mutation-proof-tap-"));
+  fixtures.push(dir);
+  const file = join(dir, "case.test.mjs");
+  writeFileSync(file, source);
+  const spawned = spawnSync(
+    process.execPath,
+    ["--test", "--test-reporter=tap", file],
+    { encoding: "utf8" }
+  );
+  return `${spawned.stdout ?? ""}${spawned.stderr ?? ""}`;
+}
+
+function resolveGitBinary(): string {
+  const which = spawnSync("which", ["git"], { encoding: "utf8" });
+  const path = which.stdout.trim();
+  if (which.status !== 0 || !path) {
+    throw new Error("could not resolve git binary for fail-closed shim");
+  }
+  return path;
 }
 
 const ops = operatorFixtures();
@@ -523,6 +555,61 @@ test("is true", () => {
     );
     expect(result.verdict).not.toBe("KILLED");
   });
+
+  it("dirty subject path refuses to run and leaves the uncommitted bytes intact", () => {
+    const fixture = fx(BOOLEAN_KILL);
+    const subject = join(fixture.dir, "scripts/bool-guard.mjs");
+    const head = readFileSync(subject, "utf8");
+    const dirty =
+      "export function isAllowed() {\n  return true; // DIRTY_PAYLOAD_UNCOMMITTED\n}\n";
+    expect(dirty).not.toBe(head);
+    writeFileSync(subject, dirty);
+    const result = runExecuteCli(fixture);
+    expect(readFileSync(subject, "utf8")).toBe(dirty);
+    expect(readFileSync(subject, "utf8")).not.toBe(head);
+    expect(result.status).not.toBe(0);
+    expect(result.verdict).toBe("ERROR");
+    expect(result.reason).toBe("dirty-working-tree");
+    expect(result.stdout).not.toContain("MUTATION_PROOF_MUTANT=");
+    expect(`${result.stdout}\n${result.stderr}`).toContain(
+      "scripts/bool-guard.mjs"
+    );
+  });
+
+  it("refuses to write when git status itself cannot run (fail closed)", () => {
+    const fixture = fx(BOOLEAN_KILL);
+    const subject = join(fixture.dir, "scripts/bool-guard.mjs");
+    const head = readFileSync(subject, "utf8");
+    const dirty =
+      "export function isAllowed() {\n  return true; // DIRTY_PAYLOAD_STATUS_UNAVAILABLE\n}\n";
+    expect(dirty).not.toBe(head);
+    writeFileSync(subject, dirty);
+
+    const shimDir = mkdtempSync(join(tmpdir(), "git-status-fail-"));
+    fixtures.push(shimDir);
+    const realGit = resolveGitBinary();
+    writeFileSync(
+      join(shimDir, "git"),
+      `#!/bin/sh
+if [ "$1" = "status" ]; then
+  echo "simulated git status failure" >&2
+  exit 128
+fi
+exec ${JSON.stringify(realGit)} "$@"
+`
+    );
+    chmodSync(join(shimDir, "git"), 0o755);
+
+    const result = runExecuteCli(fixture, {
+      env: { PATH: `${shimDir}:${process.env.PATH ?? ""}` },
+    });
+    expect(readFileSync(subject, "utf8")).toBe(dirty);
+    expect(readFileSync(subject, "utf8")).not.toBe(head);
+    expect(result.status).not.toBe(0);
+    expect(result.verdict).toBe("ERROR");
+    expect(result.reason).toBe("dirty-working-tree");
+    expect(result.stdout).not.toContain("MUTATION_PROOF_MUTANT=");
+  });
 });
 
 describe("one fixture per operator (#1487)", () => {
@@ -560,4 +647,75 @@ describe("one fixture per operator (#1487)", () => {
       expect(without).toEqual([]);
     }
   );
+});
+
+describe("parseNodeTestTap assertion attribution (#1521)", () => {
+  it("credits assertion identity only on the not-ok YAML that carries it, not a decoy elsewhere in the stream", () => {
+    const tap = nodeTap(`import assert from "node:assert/strict";
+import test from "node:test";
+test("assert equal fails", () => {
+  assert.equal(1, 2);
+});
+test("throws a plain error", () => {
+  console.log("decoy AssertionError ERR_ASSERTION outside YAML");
+  throw new Error("boom not an assertion");
+});
+`);
+    const parsed = parseNodeTestTap(tap);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.testsExecuted).toBe(2);
+    expect(parsed!.failed).toBe(2);
+    expect(parsed!.assertionFailures).toBe(1);
+    const wholeStream = (tap.match(/ERR_ASSERTION|AssertionError/g) ?? [])
+      .length;
+    expect(wholeStream).toBeGreaterThan(parsed!.assertionFailures);
+  });
+
+  it("a not-ok whose YAML is ERR_ASSERTION / AssertionError still counts as an assertion failure (KILLED path)", () => {
+    const tap = nodeTap(`import assert from "node:assert/strict";
+import test from "node:test";
+test("assert equal fails", () => {
+  assert.equal(1, 2);
+});
+`);
+    const parsed = parseNodeTestTap(tap);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.failed).toBe(1);
+    expect(parsed!.assertionFailures).toBe(1);
+    expect(
+      classifySpawnedTestRun(
+        { stdout: tap, stderr: "", status: 1 },
+        "node-test"
+      )
+    ).toEqual({ kind: "assertion-failure" });
+  });
+
+  it("a non-assertion not-ok plus a TAP-comment AssertionError decoy is non-assertion-failure, not crash", () => {
+    const tap = nodeTap(`import test from "node:test";
+test("throws a plain error", () => {
+  console.log("decoy AssertionError ERR_ASSERTION outside YAML");
+  throw new Error("boom not an assertion");
+});
+`);
+    const parsed = parseNodeTestTap(tap);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.testsExecuted).toBe(1);
+    expect(parsed!.failed).toBe(1);
+    expect(parsed!.assertionFailures).toBe(0);
+    const wholeStream = (tap.match(/ERR_ASSERTION|AssertionError/g) ?? [])
+      .length;
+    expect(wholeStream).toBeGreaterThan(0);
+    expect(
+      classifySpawnedTestRun(
+        { stdout: tap, stderr: "", status: 1 },
+        "node-test"
+      )
+    ).toEqual({ kind: "non-assertion-failure" });
+    expect(
+      classifySpawnedTestRun(
+        { stdout: tap, stderr: "", status: 1 },
+        "node-test"
+      ).kind
+    ).not.toBe("crash");
+  });
 });

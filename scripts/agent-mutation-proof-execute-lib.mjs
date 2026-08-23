@@ -69,6 +69,7 @@ export const ERROR_REASONS = Object.freeze([
   "parse-failed",
   "restore-failed",
   "flake-disagreement",
+  "dirty-working-tree",
 ]);
 
 function normalizeRepoPath(path) {
@@ -373,6 +374,46 @@ function gitShow(revision, path, cwd) {
   return gitText(["show", `${revision}:${path}`], cwd);
 }
 
+function porcelainPath(line) {
+  const rest = line.length >= 3 ? line.slice(3) : line;
+  const separator = " -> ";
+  const renamed = rest.indexOf(separator);
+  const spec = renamed === -1 ? rest : rest.slice(renamed + separator.length);
+  if (spec.startsWith('"') && spec.endsWith('"') && spec.length >= 2) {
+    return spec.slice(1, -1).replace(/\\"/g, '"');
+  }
+  return spec;
+}
+
+/**
+ * Fail closed: a dirty subject path would be silently overwritten with
+ * HEAD bytes by restoreOriginals(). Restricted to `subjectPaths` so a
+ * fixture's untracked non-subjects (package.json, event payload) do not
+ * refuse the run. If git status itself cannot run, treat as unsafe.
+ */
+function inspectSubjectWorkingTree(cwd, subjectPaths) {
+  if (subjectPaths.length === 0) {
+    return { paths: [], error: null };
+  }
+  try {
+    const porcelain = gitText(
+      ["status", "--porcelain", "--end-of-options", "--", ...subjectPaths],
+      cwd
+    );
+    const paths = [];
+    for (const line of String(porcelain).split(/\r?\n/)) {
+      if (!line) continue;
+      paths.push(porcelainPath(line));
+    }
+    return { paths, error: null };
+  } catch (error) {
+    return {
+      paths: [],
+      error: String(error.message ?? error),
+    };
+  }
+}
+
 function mutantTimeoutMs(env) {
   const raw = env.MUTATION_PROOF_MUTANT_TIMEOUT_MS;
   const parsed = raw ? Number(raw) : DEFAULT_MUTANT_TIMEOUT_MS;
@@ -394,6 +435,104 @@ function isolateChildEnv(env) {
 
 function isAssertionFailureMessage(message) {
   return ASSERTION_FAILURE.test(String(message));
+}
+
+function unquoteYamlScalar(value) {
+  const trimmed = String(value).trim();
+  if (
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) ||
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2)
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+/**
+ * Top-level TAP YAML diagnostic fields only. Nested block content is not
+ * scanned for assertion identity — a stack or location that happens to
+ * mention AssertionError is not a kill.
+ */
+function tapYamlTopFields(yaml) {
+  const lines = String(yaml).split(/\n/);
+  let minIndent = Infinity;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const indent = line.match(/^(\s*)/)[1].length;
+    if (indent < minIndent) minIndent = indent;
+  }
+  if (!Number.isFinite(minIndent)) minIndent = 0;
+
+  const fields = {};
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i].match(/^(\s*)([A-Za-z_]+):\s*(.*)$/);
+    if (!match || match[1].length !== minIndent) continue;
+    const key = match[2];
+    const rest = match[3];
+    if (/^[|>][+-]?$/.test(rest.trim())) {
+      const content = [];
+      const childIndent = minIndent + 2;
+      i += 1;
+      while (i < lines.length) {
+        const child = lines[i];
+        if (child.trim() === "") {
+          content.push("");
+          i += 1;
+          continue;
+        }
+        const indent = child.match(/^(\s*)/)[1].length;
+        if (indent < childIndent) {
+          i -= 1;
+          break;
+        }
+        content.push(child.slice(childIndent));
+        i += 1;
+      }
+      fields[key] = content.join("\n");
+    } else {
+      fields[key] = unquoteYamlScalar(rest);
+    }
+  }
+  return fields;
+}
+
+function yamlHasAssertionIdentity(yaml) {
+  const fields = tapYamlTopFields(yaml);
+  return isAssertionFailureMessage(
+    `${fields.code ?? ""}\n${fields.name ?? ""}\n${fields.error ?? ""}`
+  );
+}
+
+/**
+ * TAP test points at column 0. Comment lines (`#`) are skipped and never
+ * contribute assertion identity. YAML diagnostics belong to the preceding
+ * `ok` / `not ok` point.
+ */
+function parseTapPoints(output) {
+  const lines = String(output).split(/\r?\n/);
+  const points = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("#")) continue;
+    const point = /^(not )?ok\s+\d+\b/.exec(line);
+    if (!point) continue;
+    const failed = Boolean(point[1]);
+    let yaml = "";
+    let j = i + 1;
+    while (j < lines.length && lines[j] === "") j += 1;
+    if (j < lines.length && /^\s+---\s*$/.test(lines[j])) {
+      j += 1;
+      const yamlLines = [];
+      while (j < lines.length && !/^\s+\.\.\.\s*$/.test(lines[j])) {
+        yamlLines.push(lines[j]);
+        j += 1;
+      }
+      yaml = yamlLines.join("\n");
+      i = j;
+    }
+    points.push({ failed, yaml });
+  }
+  return points;
 }
 
 function parseVitestJson(text) {
@@ -426,15 +565,17 @@ function classifyVitestJson(json) {
   return { testsExecuted, failed, assertionFailures };
 }
 
-function parseNodeTestTap(output) {
+export function parseNodeTestTap(output) {
   const testsMatch = output.match(/^# tests (\d+)\s*$/m);
   const failMatch = output.match(/^# fail (\d+)\s*$/m);
   if (!testsMatch) return null;
   const testsExecuted = Number(testsMatch[1]);
   const failed = failMatch ? Number(failMatch[1]) : 0;
-  const assertionFailures = (
-    output.match(/ERR_ASSERTION|AssertionError/g) ?? []
-  ).length;
+  let assertionFailures = 0;
+  for (const point of parseTapPoints(output)) {
+    if (!point.failed) continue;
+    if (yamlHasAssertionIdentity(point.yaml)) assertionFailures += 1;
+  }
   return { testsExecuted, failed, assertionFailures };
 }
 
@@ -801,6 +942,23 @@ export function executeMutationProof({
     return sawPureRenameOnly
       ? makeSkip("Pure rename with no hunks.")
       : makeSkip("No parseable subject source changed.");
+  }
+
+  const dirty = inspectSubjectWorkingTree(
+    cwd,
+    subjects.map((subject) => subject.path)
+  );
+  if (dirty.error) {
+    return makeError("dirty-working-tree", {
+      message: `Could not read git status for mutation subjects; refuse to run: ${dirty.error}`,
+    });
+  }
+  if (dirty.paths.length > 0) {
+    return makeError("dirty-working-tree", {
+      message:
+        "Refusing to run: uncommitted changes on mutation subject path(s) would be overwritten:\n" +
+        dirty.paths.map((path) => `  ${path}`).join("\n"),
+    });
   }
 
   const generatedMutants = [];
