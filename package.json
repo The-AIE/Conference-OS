@@ -122,6 +122,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.3.1",
     "fallow": "^3.16.0",
+    "js-yaml": "^5.2.2",
     "jsdom": "^30.0.1",
     "lint-staged": "^17.3.0",
     "prodlint": "^0.10.0",

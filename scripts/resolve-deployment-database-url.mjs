@@ -272,9 +272,16 @@ export function redactDatabaseUrl(databaseUrl) {
   }
 }
 
+// Parser-null and `parseError` fail closed; an unmatched parseable host
+// — including an unknown preview endpoint, or an authority/driver pair
+// that simply matches no fingerprint — stays unprotected, because this
+// function is a denylist. A production fingerprint on any candidate
+// (`authorityHost`, `driverHost`, `hostaddr`, `neonEndpoints`) still
+// matches.
 /**
  * True when any host-bearing field of `databaseUrl` matches a protected
- * production fingerprint (substring, case-insensitive).
+ * production fingerprint (substring, case-insensitive), or when the URL
+ * is present-but-unparseable (parser-null / `parseError`).
  *
  * Default `hosts` is `productionFingerprintsForGuard()` — every install
  * production endpoint (including pinBranch: null demo production)
@@ -283,7 +290,7 @@ export function redactDatabaseUrl(databaseUrl) {
  * would print that install's full connection string instead of
  * refusing. Callers may still inject an explicit `hosts` list.
  *
- * @param {string} databaseUrl
+ * @param {string | undefined | null} databaseUrl
  * @param {readonly string[]} [hosts]
  */
 export function isProtectedDatabaseUrl(
@@ -291,7 +298,7 @@ export function isProtectedDatabaseUrl(
   hosts = productionFingerprintsForGuard(),
 ) {
   const targets = extractDatabaseConnectionTargets(databaseUrl);
-  if (!targets) return false;
+  if (!targets) return Boolean(databaseUrl);
   if (targets.parseError) return true;
   const candidates = [
     targets.authorityHost,

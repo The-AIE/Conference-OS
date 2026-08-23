@@ -209,6 +209,31 @@ test("isProtectedDatabaseUrl still matches both canonical production endpoints",
   );
 });
 
+test("isProtectedDatabaseUrl treats absent DATABASE_URL as unprotected (#1484)", () => {
+  assert.equal(isProtectedDatabaseUrl(undefined), false);
+  assert.equal(isProtectedDatabaseUrl(null), false);
+  assert.equal(isProtectedDatabaseUrl(""), false);
+});
+
+test("isProtectedDatabaseUrl fails closed on whitespace-only DATABASE_URL (#1484)", () => {
+  assert.equal(isProtectedDatabaseUrl("   "), true);
+  assert.equal(isProtectedDatabaseUrl("\t"), true);
+  assert.equal(isProtectedDatabaseUrl("\n"), true);
+});
+
+test("isProtectedDatabaseUrl fails closed on garbage-text DATABASE_URL (#1484)", () => {
+  assert.equal(isProtectedDatabaseUrl("not a url at all"), true);
+});
+
+test("isProtectedDatabaseUrl still leaves a parseable non-production URL unprotected (#1484)", () => {
+  assert.equal(
+    isProtectedDatabaseUrl(
+      "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/db",
+    ),
+    false,
+  );
+});
+
 test("isProtectedDatabaseUrl default host set is a superset of resolveProtectedDatabaseHosts", () => {
   const migrateDeploy = resolveProtectedDatabaseHosts();
   assert.ok(migrateDeploy.length > 0, "migrate-deploy set must be non-empty");

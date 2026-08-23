@@ -135,12 +135,27 @@ jobs:
             --expected-head "${{ steps.pull.outputs.head_sha }}" \
             --github-output "$GITHUB_OUTPUT"
 
+      # `always()` so a cancelled run still reaches this step. Cancellation is
+      # not a crash: stamp `pending` (blocking, fail-closed) instead of the
+      # spurious red that `always()` + empty STATUS used to write (#1458), and
+      # instead of skipping the step (fail-open: a prior success on the SHA
+      # would survive the window before Invalidate). A genuine Evaluate crash
+      # still has continue-on-error, so the job looks like success and empty
+      # STATUS maps to failure.
       - name: Publish exact-head status
         if: always() && (steps.evidence.outputs.head_sha != '' || steps.pull.outputs.head_sha != '')
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ steps.evidence.outputs.head_sha || steps.pull.outputs.head_sha }}
           STATUS: ${{ steps.evidence.outputs.status }}
+          # `cancelled()` is a status-check FUNCTION and is only valid in an `if:`
+          # condition — not in `env:`. Using it here made GitHub fail to load the
+          # whole workflow, so review-evidence stopped posting on every PR and the
+          # required context never appeared (fail-closed: nothing merged, but nothing
+          # could). Python's yaml.safe_load accepts it; GitHub's parser does not, so
+          # a local YAML check cannot catch this class. `job.status` carries the same
+          # signal and IS available in a step `env:`.
+          CANCELLED: ${{ job.status == 'cancelled' }}
           REASON: ${{ steps.evidence.outputs.reason || 'review evidence evaluation failed closed' }}
           TARGET_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -150,19 +165,27 @@ jobs:
           # exactly like a failing one, so the gate is unchanged — but a red
           # `review-evidence` now means a reviewer said no or evidence could not
           # be trusted, instead of being the default state of the repository.
-          # STATUS is authoritative and nothing overrides it: an empty or unknown
-          # value means evaluation crashed before reporting, which must fail
-          # closed even if a stale `result` output says otherwise.
-          case "$STATUS" in
-            success) state=success ;;
-            pending) state=pending ;;
+          # STATUS is authoritative unless the run was cancelled: an empty or
+          # unknown value means evaluation crashed before reporting, which must
+          # fail closed even if a stale `result` output says otherwise.
+          # Cancellation is not a crash. Stamp pending so a prior success cannot
+          # survive (#1458 fail-open window) and so we do not stamp the spurious
+          # red that always()+empty STATUS used to write.
+          case "${CANCELLED}:${STATUS}" in
+            true:*)
+              state=pending
+              REASON="SUPERSEDED: cancelled before a final review-evidence verdict"
+              ;;
+            *:success) state=success ;;
+            *:pending) state=pending ;;
             *) state=failure ;;
           esac
           # Both the in-progress status above and an unreviewed head are
           # necessarily `pending` (GitHub has no third non-blocking state), so the
           # description carries the distinction a captain needs: an unreviewed
-          # head reads UNREVIEWED, an in-flight evaluation reads IN PROGRESS.
-          if [ "$state" = "pending" ]; then
+          # head reads UNREVIEWED, an in-flight evaluation reads IN PROGRESS,
+          # and a cancelled run reads SUPERSEDED.
+          if [ "$state" = "pending" ] && [ "$CANCELLED" != "true" ]; then
             REASON="UNREVIEWED: ${REASON:0:128}"
           fi
           gh api --method POST "repos/$GH_REPO/statuses/$HEAD_SHA" \
