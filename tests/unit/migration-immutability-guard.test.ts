@@ -507,7 +507,7 @@ describe("migration-immutability-guard (#1354)", () => {
     );
 
     type GuardStep = { name?: string; run?: string; if?: unknown };
-    type GuardJob = { steps?: GuardStep[] };
+    type GuardJob = { steps?: GuardStep[]; if?: unknown };
     type GuardDoc = { jobs?: Record<string, GuardJob> };
 
     function immutabilityStep(doc: GuardDoc): GuardStep {
@@ -523,6 +523,12 @@ describe("migration-immutability-guard (#1354)", () => {
     }
 
     function assertImmutabilityWiring(doc: GuardDoc) {
+      const job = doc.jobs?.["schema-migration-guard"];
+      expect(job, "missing schema-migration-guard job").toBeTruthy();
+      expect(
+        Object.hasOwn(job as object, "if"),
+        `schema-migration-guard job must have no if; got if: ${JSON.stringify(job?.if)}`,
+      ).toBe(false);
       const step = immutabilityStep(doc);
       expect(
         Object.hasOwn(step, "if"),
@@ -568,6 +574,20 @@ describe("migration-immutability-guard (#1354)", () => {
       expect(() =>
         assertImmutabilityWiring(
           load(readFileSync(join(fixturesDir, "mi1-hard-disable.yml"), "utf8")) as GuardDoc,
+        ),
+      ).toThrow(/must have no if/);
+
+      expect(() =>
+        assertImmutabilityWiring(
+          load(readFileSync(join(fixturesDir, "mi1-job-disabled.yml"), "utf8")) as GuardDoc,
+        ),
+      ).toThrow(/must have no if/);
+    });
+
+    it("rejects a job-level if: that skips schema-migration-guard", () => {
+      expect(() =>
+        assertImmutabilityWiring(
+          load(readFileSync(join(fixturesDir, "mi1-job-disabled.yml"), "utf8")) as GuardDoc,
         ),
       ).toThrow(/must have no if/);
     });
