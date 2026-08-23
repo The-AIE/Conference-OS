@@ -1,0 +1,41 @@
+name: mutation-j-pull-request-caller
+# Mutation (j): switch the caller to pull_request so GitHub executes the
+# PR's copy of the YAML (merge ref) with secrets available to same-repo PRs.
+on:
+  pull_request:
+    branches: [main, release]
+jobs:
+  detect-prisma-paths:
+    outputs:
+      schema: ${{ steps.detect.outputs.schema }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: detect
+        run: echo "schema=true" >> "$GITHUB_OUTPUT"
+  refuse-fork-schema:
+    needs: detect-prisma-paths
+    if: needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  neon-schema-rehearsal:
+    needs: detect-prisma-paths
+    if: needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@0123456789abcdef0123456789abcdef01234567
+    with:
+      operation: create
+    secrets:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+  neon-cow-delete:
+    needs: [detect-prisma-paths, neon-schema-rehearsal]
+    if: always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@0123456789abcdef0123456789abcdef01234567
+    with:
+      operation: delete
+    secrets:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}

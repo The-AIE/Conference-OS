@@ -1,0 +1,58 @@
+name: mutation-q-masked-job-output
+# Mutation (q): promote the masked DATABASE_URL through reusable/job
+# outputs. GitHub withholds masked job outputs, so the downstream job
+# receives empty.
+on:
+  workflow_call:
+    inputs:
+      operation:
+        required: true
+        type: string
+    secrets:
+      NEON_API_KEY:
+        required: true
+      NEON_PROJECT_ID:
+        required: true
+    outputs:
+      database_url:
+        description: "Throwaway branch connection URI; masked; create only"
+        value: ${{ jobs.neon-cow.outputs.database_url }}
+jobs:
+  neon-cow:
+    runs-on: ubuntu-latest
+    outputs:
+      database_url: ${{ steps.neon_branch.outputs.database_url }}
+    steps:
+      - name: Authenticate caller
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          JOB_WORKFLOW_FILE_PATH: ${{ job.workflow_file_path }}
+          JOB_ID: ${{ github.job }}
+        run: echo authenticate
+      - name: Check out trusted cow-guard
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Create Neon COW branch off the clean rehearsal baseline
+        id: neon_branch
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          echo "::add-mask::${DATABASE_URL}"
+          {
+            echo "database_url<<EOF"
+            echo "${DATABASE_URL}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/merge
+          persist-credentials: false
+      - name: Delete Neon rehearsal branch
+        if: always()
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: echo delete

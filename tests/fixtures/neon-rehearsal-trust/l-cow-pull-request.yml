@@ -1,0 +1,22 @@
+name: mutation-l-cow-pull-request
+# Mutation (l): give the secret-bearing cow workflow a pull_request trigger
+# so a same-repo PR's copy of the YAML runs with NEON_API_KEY.
+on:
+  workflow_call:
+    secrets:
+      NEON_API_KEY:
+        required: true
+  pull_request:
+    branches: [main]
+jobs:
+  neon-cow:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create Neon COW branch off the clean rehearsal baseline
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: echo create
+      - name: Delete Neon rehearsal branch
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: echo delete
