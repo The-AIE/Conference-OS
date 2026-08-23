@@ -32,7 +32,10 @@ import {
   normalizeTrack,
   parseSessionTime,
 } from './ata-2026-mapping.mjs';
-import { assertRealArchiveTextAllowed } from './lib/seed-fixture-guards.mjs';
+import {
+  assertRealArchiveTextAllowed,
+  assertRequiredArchiveValue,
+} from './lib/seed-fixture-guards.mjs';
 
 const ARCHIVE_2026 = 'prisma/seed-data/sessions-2026.json';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -179,4 +182,24 @@ test('#1475 exhaustive walk: every real 2026 identity value is accepted (default
   for (const name of names) assert.equal(text2026(name), name);
   for (const title of speakerTitles) assert.equal(text2026(title), title);
   for (const title of primaryTitles) assert.equal(text2026(title), title);
+});
+
+test('#1475 required-column helper: throws for null/empty and returns a real archive value', () => {
+  const opts = {
+    field: 'SessionSpeaker.name',
+    sourcePath: ARCHIVE_2026,
+    label: 'Building Agents with Granite',
+  };
+  for (const bad of [null, '', '   ']) {
+    assert.throws(
+      () => assertRequiredArchiveValue(bad, opts),
+      (err) => {
+        assert.match(err.message, /SessionSpeaker\.name/);
+        assert.match(err.message, /#1475/);
+        return true;
+      }
+    );
+  }
+  const real = 'BJ Hargrave';
+  assert.equal(assertRequiredArchiveValue(real, opts), real);
 });

@@ -1546,6 +1546,88 @@ describe("ATA live-source identity fields are provenance-dominated (#1475)", () 
     expect(src).toContain("where: { companyName }");
     expect(src).not.toContain("where: { companyName: sp.name }");
   });
+
+  it("2025 required-column helper runs on the common path before any write (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const nameNeedle = "assertRequiredArchiveValue(row.name";
+    const titleNeedle = "assertRequiredArchiveValue(desired.title";
+    const companyNeedle = "assertRequiredArchiveValue(companyName";
+    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany(");
+    const dryRunAt = src.indexOf(
+      "[dry-run] would ${existing ? 'update' : 'create'}"
+    );
+    const updateAt = src.indexOf("prisma.session.update");
+    const createAt = src.indexOf("prisma.session.create");
+    const findFirstAt = src.indexOf("prisma.sponsor.findFirst");
+    const sponsorDryRunAt = src.indexOf(
+      '[dry-run] would create sponsor "${companyName}"'
+    );
+
+    expect(deleteManyAt).toBeGreaterThan(-1);
+    expect(dryRunAt).toBeGreaterThan(-1);
+    expect(updateAt).toBeGreaterThan(-1);
+    expect(createAt).toBeGreaterThan(-1);
+    expect(findFirstAt).toBeGreaterThan(-1);
+    expect(sponsorDryRunAt).toBeGreaterThan(-1);
+
+    const nameAt = src.indexOf(nameNeedle);
+    const titleAt = src.indexOf(titleNeedle);
+    const companyAt = src.indexOf(companyNeedle);
+    expect(nameAt).toBeGreaterThan(-1);
+    expect(titleAt).toBeGreaterThan(-1);
+    expect(companyAt).toBeGreaterThan(-1);
+    expect(src.indexOf(nameNeedle)).toBe(src.lastIndexOf(nameNeedle));
+    expect(src.indexOf(titleNeedle)).toBe(src.lastIndexOf(titleNeedle));
+    expect(src.indexOf(companyNeedle)).toBe(src.lastIndexOf(companyNeedle));
+
+    expect(nameAt).toBeLessThan(deleteManyAt);
+    expect(nameAt).toBeLessThan(dryRunAt);
+    expect(nameAt).toBeLessThan(updateAt);
+    expect(nameAt).toBeLessThan(createAt);
+
+    expect(titleAt).toBeLessThan(deleteManyAt);
+    expect(titleAt).toBeLessThan(dryRunAt);
+    expect(titleAt).toBeLessThan(updateAt);
+    expect(titleAt).toBeLessThan(createAt);
+
+    expect(companyAt).toBeLessThan(findFirstAt);
+    expect(companyAt).toBeLessThan(sponsorDryRunAt);
+  });
+
+  it("2026 required-column helper runs on the common path before any write (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    const nameNeedle = "assertRequiredArchiveValue(row.name";
+    const titleNeedle = "assertRequiredArchiveValue(desired.title";
+    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany(");
+    const createBranchAt = src.indexOf("if (!existing)");
+    const updateAt = src.indexOf("prisma.session.update");
+    const createAt = src.indexOf("prisma.session.create");
+
+    expect(deleteManyAt).toBeGreaterThan(-1);
+    expect(createBranchAt).toBeGreaterThan(-1);
+    expect(updateAt).toBeGreaterThan(-1);
+    expect(createAt).toBeGreaterThan(-1);
+
+    const nameAt = src.indexOf(nameNeedle);
+    const titleAt = src.indexOf(titleNeedle);
+    expect(nameAt).toBeGreaterThan(-1);
+    expect(titleAt).toBeGreaterThan(-1);
+    expect(src.indexOf(nameNeedle)).toBe(src.lastIndexOf(nameNeedle));
+    expect(src.indexOf(titleNeedle)).toBe(src.lastIndexOf(titleNeedle));
+    expect(src.indexOf("if (!existing)")).toBe(
+      src.lastIndexOf("if (!existing)")
+    );
+
+    expect(nameAt).toBeLessThan(deleteManyAt);
+    expect(nameAt).toBeLessThan(createBranchAt);
+    expect(nameAt).toBeLessThan(updateAt);
+    expect(nameAt).toBeLessThan(createAt);
+
+    expect(titleAt).toBeLessThan(deleteManyAt);
+    expect(titleAt).toBeLessThan(createBranchAt);
+    expect(titleAt).toBeLessThan(updateAt);
+    expect(titleAt).toBeLessThan(createAt);
+  });
 });
 
 describe("real-content source files are revalidated on every lookup (#1469)", () => {

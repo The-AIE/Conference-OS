@@ -104,6 +104,7 @@ import { createPrismaClient } from "./lib/prisma-client.mjs";
 import {
   assertRealArchiveCompanyAllowed,
   assertRealArchiveTextAllowed,
+  assertRequiredArchiveValue,
 } from "./lib/seed-fixture-guards.mjs";
 import {
   mapSessionType,
@@ -274,6 +275,13 @@ async function main() {
           label: sx.title,
         }),
       }));
+      for (const row of guardedSpeakers) {
+        assertRequiredArchiveValue(row.name, {
+          field: "SessionSpeaker.name",
+          sourcePath: "prisma/seed-data/sessions-2026.json",
+          label: sx.title,
+        });
+      }
       const speakerNameJoined =
         guardedSpeakers.map((sp) => sp.name).join(' & ') || null;
 
@@ -325,6 +333,11 @@ async function main() {
         recordingUrl: sx.recordingUrl ?? null,
         isPublished: true,
       };
+      assertRequiredArchiveValue(desired.title, {
+        field: "Session.title",
+        sourcePath: "prisma/seed-data/sessions-2026.json",
+        label: sx.title,
+      });
       const desiredSpeakers = speakers.map((sp, i) => {
         const existingRow = existing?.speakers?.[i];
         return {

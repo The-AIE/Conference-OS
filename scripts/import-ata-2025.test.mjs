@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import {
   assertRealArchiveCompanyAllowed,
   assertRealArchiveTextAllowed,
+  assertRequiredArchiveValue,
 } from './lib/seed-fixture-guards.mjs';
 import {
   parseWpDay,
@@ -230,4 +231,24 @@ test('#1475 exhaustive walk: every real 2025 identity value is accepted (default
   for (const title of primaryTitles) assert.equal(text2025(title), title);
   for (const name of sponsors2025) assert.equal(company2025(name), name);
   for (const name of sponsors2026) assert.equal(company2025(name), name);
+});
+
+test('#1475 required-column helper: throws for null/empty and returns a real archive value', () => {
+  const opts = {
+    field: 'SessionSpeaker.name',
+    sourcePath: ARCHIVE_2025,
+    label: 'AIOS AI SuperUser Bootcamp',
+  };
+  for (const bad of [null, '', '   ']) {
+    assert.throws(
+      () => assertRequiredArchiveValue(bad, opts),
+      (err) => {
+        assert.match(err.message, /SessionSpeaker\.name/);
+        assert.match(err.message, /#1475/);
+        return true;
+      }
+    );
+  }
+  const real = 'Mark Hinkle';
+  assert.equal(assertRequiredArchiveValue(real, opts), real);
 });
