@@ -59,6 +59,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOMS_2025, tierMeta } from './ata-2025-mapping.mjs';
+import { isMainModule } from "./lib/is-main.mjs";
 import { createPrismaClient } from "./lib/prisma-client.mjs";
 import {
   assertRealArchiveCompanyAllowed,
@@ -423,23 +424,7 @@ async function main() {
   console.log('\n✅ Done.');
 }
 
-function isMainModule() {
-  const argv1 = process.argv[1];
-  if (!argv1) return false;
-  let selfPath;
-  try {
-    selfPath = fs.realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return false;                         // own file unreadable: cannot be main
-  }
-  try {
-    return fs.realpathSync(path.resolve(argv1)) === selfPath;
-  } catch (err) {
-    if (err.code === "ENOENT" || err.code === "ENOTDIR") return false;
-    throw err;                            // NARROW: anything else must be loud
-  }
-}
-const isMain = isMainModule();
+const isMain = isMainModule(import.meta.url);
 if (isMain) {
   prisma = createPrismaClient();
   main()

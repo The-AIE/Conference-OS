@@ -43,9 +43,9 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 
 import { matchesProtectedDatabaseHost } from "./protected-database-hosts.mjs";
 import {
@@ -675,9 +675,7 @@ export async function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-const isMain =
-  process.argv[1] &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+const isMain = isMainModule(import.meta.url);
 
 if (isMain) {
   main().then((code) => process.exit(code ?? 0));

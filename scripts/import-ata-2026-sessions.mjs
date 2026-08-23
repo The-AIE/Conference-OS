@@ -100,6 +100,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
+import { isMainModule } from "./lib/is-main.mjs";
 import { createPrismaClient } from "./lib/prisma-client.mjs";
 import {
   assertRealArchiveCompanyAllowed,
@@ -436,23 +437,7 @@ async function main() {
   }
 }
 
-function isMainModule() {
-  const argv1 = process.argv[1];
-  if (!argv1) return false;
-  let selfPath;
-  try {
-    selfPath = fs.realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return false;                         // own file unreadable: cannot be main
-  }
-  try {
-    return fs.realpathSync(path.resolve(argv1)) === selfPath;
-  } catch (err) {
-    if (err.code === "ENOENT" || err.code === "ENOTDIR") return false;
-    throw err;                            // NARROW: anything else must be loud
-  }
-}
-const isMain = isMainModule();
+const isMain = isMainModule(import.meta.url);
 if (isMain) {
   prisma = createPrismaClient();
   main()
