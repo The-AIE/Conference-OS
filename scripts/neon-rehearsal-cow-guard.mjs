@@ -33,7 +33,14 @@ export const TRUSTED_CALLEE_PATH = ".github/workflows/neon-rehearsal-cow.yml";
 export const TRUSTED_CALLER_FILE_PATH =
   ".github/workflows/neon-schema-rehearsal.yml";
 
-export const TRUSTED_CALLEE_JOB_ID = "neon-cow";
+/**
+ * Callee job ids that may run this guard (the jobs that hold
+ * NEON_API_KEY). Empty github.job throws (fail closed — a missing job
+ * id is not "trusted"). apply, rehearse, and verify never run this
+ * guard.
+ * @type {readonly string[]}
+ */
+export const TRUSTED_CALLEE_JOB_ID = Object.freeze(["provision", "cleanup"]);
 
 export const TRUSTED_EVENT_NAME = "pull_request_target";
 
@@ -42,8 +49,7 @@ export const TRUSTED_CALLER_REFS = Object.freeze([
   "refs/heads/release",
 ]);
 
-export const REHEARSAL_BRANCH_RE =
-  /^ci-rehearsal-pr-([0-9]+)-([0-9]+)-([0-9]+)$/;
+export const REHEARSAL_BRANCH_RE = /^cow\/pr-([0-9]+)-([0-9]+)$/;
 
 export const TRUSTED_COW_USES_RE =
   /^The-AIE\/conference-os\/\.github\/workflows\/neon-rehearsal-cow\.yml@[0-9a-f]{40}$/;
@@ -160,9 +166,14 @@ export function assertTrustedCaller(ctx) {
     );
   }
 
-  if (jobId && jobId !== TRUSTED_CALLEE_JOB_ID) {
+  if (!jobId) {
     throw new Error(
-      `refusing github.job '${jobId}'; expected ${TRUSTED_CALLEE_JOB_ID}`
+      `refusing empty github.job; expected one of ${TRUSTED_CALLEE_JOB_ID.join(", ")}`
+    );
+  }
+  if (!TRUSTED_CALLEE_JOB_ID.includes(jobId)) {
+    throw new Error(
+      `refusing github.job '${jobId}'; expected one of ${TRUSTED_CALLEE_JOB_ID.join(", ")}`
     );
   }
 }
@@ -173,17 +184,13 @@ export function assertTrustedCaller(ctx) {
 export function expectedRehearsalBranchName(ids) {
   const prNumber = String(ids.prNumber ?? "");
   const runId = String(ids.runId ?? "");
-  const runAttempt = String(ids.runAttempt ?? "");
   if (!/^[0-9]+$/.test(prNumber)) {
     throw new Error(`pr_number must be digits, got '${prNumber}'`);
   }
   if (!/^[0-9]+$/.test(runId)) {
     throw new Error(`run_id must be digits, got '${runId}'`);
   }
-  if (!/^[0-9]+$/.test(runAttempt)) {
-    throw new Error(`run_attempt must be digits, got '${runAttempt}'`);
-  }
-  return `ci-rehearsal-pr-${prNumber}-${runId}-${runAttempt}`;
+  return `cow/pr-${prNumber}-${runId}`;
 }
 
 /**
@@ -202,7 +209,7 @@ export function assertDeleteTarget(ctx) {
   const branchName = String(ctx.branchName ?? "");
   if (!REHEARSAL_BRANCH_RE.test(branchName)) {
     throw new Error(
-      `refusing delete of '${branchName}'; not in the ci-rehearsal-pr-* namespace`
+      `refusing delete of '${branchName}'; not in the cow/pr-<n>-<run> namespace`
     );
   }
   const expected = expectedRehearsalBranchName(ctx);

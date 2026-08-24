@@ -5,10 +5,13 @@
  */
 
 /**
- * Structural pin for #1437 / #1442: NEON_API_KEY must not be reachable from
- * a same-repo PR's edit of a pull_request-triggered workflow, the reusable
- * callee must authenticate its caller, DATABASE_URL must not ride masked
- * job outputs, and the callee pin must be a 40-hex SHA (not @main).
+ * Structural pin for #1437 / #1442 / #1529: NEON_API_KEY must not be
+ * reachable from a same-repo PR's edit of a pull_request-triggered
+ * workflow, the reusable callee must authenticate its caller,
+ * NEON_API_KEY must not share a runner with PR code, rollback must run
+ * on a runner that never executed PR code, the throwaway DATABASE_URL
+ * may ride a callee *job* output but must not be a reusable-workflow
+ * output, and the callee pin must be a 40-hex SHA (not @main).
  *
  * Parse YAML objects (js-yaml). Do not indexOf the source text — a decoy
  * comment can satisfy a string search while the real job is inverted.
@@ -460,6 +463,66 @@ export function assertCallerTrustBoundary(doc) {
 
 /**
  * @param {unknown} doc
+ * @param {string} jobId
+ */
+export function jobById(doc, jobId) {
+  assert.equal(typeof doc, "object");
+  assert.ok(doc && !Array.isArray(doc));
+  const jobs = /** @type {{ jobs?: Record<string, unknown> }} */ (doc).jobs;
+  const job = jobs?.[jobId];
+  assert.ok(job && typeof job === "object", `missing ${jobId} job`);
+  return job;
+}
+
+/**
+ * @param {unknown} doc
+ * @param {string} jobId
+ * @returns {unknown[]}
+ */
+export function jobSteps(doc, jobId) {
+  const job = jobById(doc, jobId);
+  const steps = /** @type {{ steps?: unknown[] }} */ (job).steps;
+  assert.ok(Array.isArray(steps), `${jobId} must have steps`);
+  return steps;
+}
+
+/**
+ * Historical helper name: the key-holding provision job's steps
+ * (was neon-cow, then rehearse).
+ * @param {unknown} doc
+ * @returns {unknown[]}
+ */
+export function neonCowSteps(doc) {
+  return jobSteps(doc, "provision");
+}
+
+/**
+ * Paths whose string value interpolates secrets.NEON_API_KEY.
+ * @param {unknown} doc
+ * @returns {string[]}
+ */
+export function neonApiKeyInterpolationPaths(doc) {
+  return collectStrings(doc)
+    .filter(([, value]) => String(value).includes("secrets.NEON_API_KEY"))
+    .map(([path]) => path)
+    .sort();
+}
+
+/**
+ * @param {unknown[]} steps
+ * @param {string} name
+ */
+function stepIndexByName(steps, name) {
+  return steps.findIndex(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === name
+  );
+}
+
+/**
+ * @param {unknown} doc
  */
 export function assertCowTrustBoundary(doc) {
   assert.equal(typeof doc, "object");
@@ -476,7 +539,7 @@ export function assertCowTrustBoundary(doc) {
   ).on?.workflow_call;
   assert.ok(
     !Object.hasOwn(call?.outputs ?? {}, "database_url"),
-    "reusable workflow must not output database_url (GitHub withholds masked job outputs)"
+    "reusable workflow must not output database_url to the caller"
   );
   assert.ok(
     !Object.hasOwn(call?.inputs ?? {}, "branch_id"),
@@ -484,22 +547,112 @@ export function assertCowTrustBoundary(doc) {
   );
 
   const jobs = /** @type {{ jobs?: Record<string, unknown> }} */ (doc).jobs;
-  const cow = jobs?.["neon-cow"];
-  assert.ok(cow && typeof cow === "object", "missing neon-cow job");
   assert.ok(
-    !Object.hasOwn(/** @type {{ outputs?: object }} */ (cow).outputs ?? {}, "database_url"),
-    "neon-cow job outputs must not include database_url"
+    !Object.hasOwn(jobs ?? {}, "neon-cow"),
+    "neon-cow must not exist; split into provision + apply + rehearse + verify + cleanup"
+  );
+  assert.deepEqual(
+    Object.keys(jobs ?? {}),
+    ["provision", "apply", "rehearse", "verify", "cleanup"],
+    `cow jobs must be provision, apply, rehearse, verify, cleanup; got ${JSON.stringify(Object.keys(jobs ?? {}))}`
   );
 
-  const steps = /** @type {{ steps?: unknown[] }} */ (cow).steps;
-  assert.ok(Array.isArray(steps), "neon-cow must have steps");
+  const provision = jobs?.["provision"];
+  assert.ok(provision && typeof provision === "object", "missing provision job");
+  assert.equal(
+    /** @type {{ outputs?: { database_url?: unknown } }} */ (provision).outputs
+      ?.database_url,
+    "${{ steps.create.outputs.database_url }}",
+    "provision must output database_url from the create step (throwaway COW URI, not the project key)"
+  );
+
+  const apply = jobs?.["apply"];
+  assert.ok(apply && typeof apply === "object", "missing apply job");
+  assert.ok(
+    !Object.hasOwn(/** @type {{ outputs?: object }} */ (apply).outputs ?? {}, "database_url"),
+    "apply job outputs must not include database_url"
+  );
+  const applyNeeds = /** @type {{ needs?: unknown }} */ (apply).needs;
+  assert.equal(applyNeeds, "provision", "apply must need provision");
+  const applyEnv =
+    /** @type {{ env?: Record<string, unknown> }} */ (apply).env ?? {};
+  assert.equal(
+    applyEnv.DATABASE_URL,
+    "${{ needs.provision.outputs.database_url }}",
+    "apply must take DATABASE_URL only from provision.outputs.database_url"
+  );
+  assert.ok(
+    !Object.hasOwn(applyEnv, "NEON_API_KEY"),
+    "apply job env must not contain NEON_API_KEY"
+  );
+
+  const rehearse = jobs?.["rehearse"];
+  assert.ok(rehearse && typeof rehearse === "object", "missing rehearse job");
+  assert.ok(
+    !Object.hasOwn(/** @type {{ outputs?: object }} */ (rehearse).outputs ?? {}, "database_url"),
+    "rehearse job outputs must not include database_url"
+  );
+  const rehearseNeeds = /** @type {{ needs?: unknown }} */ (rehearse).needs;
+  const rehearseNeedsList = Array.isArray(rehearseNeeds)
+    ? rehearseNeeds
+    : [rehearseNeeds];
+  assert.deepEqual(
+    rehearseNeedsList,
+    ["provision", "apply"],
+    `rehearse.needs must be [provision, apply]; got ${JSON.stringify(rehearseNeeds)}`
+  );
+  const rehearseEnv =
+    /** @type {{ env?: Record<string, unknown> }} */ (rehearse).env ?? {};
+  assert.equal(
+    rehearseEnv.DATABASE_URL,
+    "${{ needs.provision.outputs.database_url }}",
+    "rehearse must take DATABASE_URL only from provision.outputs.database_url"
+  );
+  assert.ok(
+    !Object.hasOwn(rehearseEnv, "NEON_API_KEY"),
+    "rehearse job env must not contain NEON_API_KEY"
+  );
+
+  const verify = jobs?.["verify"];
+  assert.ok(verify && typeof verify === "object", "missing verify job");
+  assert.ok(
+    !Object.hasOwn(/** @type {{ outputs?: object }} */ (verify).outputs ?? {}, "database_url"),
+    "verify job outputs must not include database_url"
+  );
+  const verifyNeeds = /** @type {{ needs?: unknown }} */ (verify).needs;
+  const verifyNeedsList = Array.isArray(verifyNeeds) ? verifyNeeds : [verifyNeeds];
+  assert.deepEqual(
+    verifyNeedsList,
+    ["provision", "apply", "rehearse"],
+    `verify.needs must be [provision, apply, rehearse]; got ${JSON.stringify(verifyNeeds)}`
+  );
+  const verifyEnv =
+    /** @type {{ env?: Record<string, unknown> }} */ (verify).env ?? {};
+  assert.equal(
+    verifyEnv.DATABASE_URL,
+    "${{ needs.provision.outputs.database_url }}",
+    "verify must take DATABASE_URL only from provision.outputs.database_url"
+  );
+  assert.ok(
+    !Object.hasOwn(verifyEnv, "NEON_API_KEY"),
+    "verify job env must not contain NEON_API_KEY"
+  );
+
+  const cleanup = jobs?.["cleanup"];
+  assert.ok(cleanup && typeof cleanup === "object", "missing cleanup job");
+  assert.ok(
+    !Object.hasOwn(/** @type {{ outputs?: object }} */ (cleanup).outputs ?? {}, "database_url"),
+    "cleanup job outputs must not include database_url"
+  );
+
+  const steps = jobSteps(doc, "provision");
 
   const names = steps.map(
     (step) => /** @type {{ name?: string }} */ (step).name ?? ""
   );
   assert.ok(
     names.includes("Authenticate caller"),
-    "neon-cow must authenticate its caller before using NEON_API_KEY"
+    "provision must authenticate its caller before using NEON_API_KEY"
   );
   const authIndex = names.indexOf("Authenticate caller");
   const firstKeyIndex = steps.findIndex(
@@ -549,15 +702,12 @@ export function assertCowTrustBoundary(doc) {
       String(/** @type {{ uses: string }} */ (step).uses).startsWith(
         "actions/checkout@"
       ) &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.[
-          "sparse-checkout"
-        ] ?? ""
-      ).includes("neon-rehearsal-cow-guard.mjs")
+      String(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "") ===
+        "${{ github.workflow_sha }}"
   );
   assert.ok(
     trustedCheckout,
-    "neon-cow must sparse-checkout neon-rehearsal-cow-guard.mjs from the pinned callee, not the PR merge ref"
+    "provision must check out github.workflow_sha, not the PR merge ref"
   );
   const trustedWith = /** @type {{ with?: Record<string, unknown> }} */ (
     trustedCheckout
@@ -574,7 +724,22 @@ export function assertCowTrustBoundary(doc) {
     "trusted guard checkout must use github.repository (same-repo reusable workflow; job.workflow_repository does not exist)"
   );
 
-  const prCheckout = steps.find(
+  const provisionPrCheckout = steps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      String(
+        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
+      ).includes("refs/pull/")
+  );
+  assert.equal(
+    provisionPrCheckout,
+    undefined,
+    "provision must not check out the PR merge ref"
+  );
+
+  const rehearseSteps = jobSteps(doc, "rehearse");
+  const prCheckout = rehearseSteps.find(
     (step) =>
       step &&
       typeof step === "object" &&
@@ -586,7 +751,7 @@ export function assertCowTrustBoundary(doc) {
         /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
       ).includes("refs/pull/")
   );
-  assert.ok(prCheckout, "create path must check out the PR merge ref for rehearsal");
+  assert.ok(prCheckout, "rehearse must check out the PR merge ref");
   const prWith = /** @type {{ with?: Record<string, unknown> }} */ (prCheckout)
     .with;
   assert.equal(prWith?.["persist-credentials"], false);
@@ -596,6 +761,20 @@ export function assertCowTrustBoundary(doc) {
       "NEON_API_KEY"
     ),
     "PR checkout step must not receive NEON_API_KEY"
+  );
+
+  const verifyPrCheckout = jobSteps(doc, "verify").some(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      String(
+        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
+      ).includes("refs/pull/")
+  );
+  assert.equal(
+    verifyPrCheckout,
+    false,
+    "verify must not check out the PR merge ref (fresh runner that never executed PR code)"
   );
 
   const stepsWithKey = steps.filter(
@@ -612,11 +791,8 @@ export function assertCowTrustBoundary(doc) {
   );
   assert.deepEqual(
     keyNames,
-    [
-      "Create Neon COW branch off the clean rehearsal baseline",
-      "Delete Neon rehearsal branch",
-    ],
-    `NEON_API_KEY may only be step-scoped on create/delete; got ${JSON.stringify(keyNames)}`
+    [CREATE_STEP_NAME],
+    `provision may interpolate NEON_API_KEY only on create; got ${JSON.stringify(keyNames)}`
   );
 
   const create = stepsWithKey[0];
@@ -626,17 +802,17 @@ export function assertCowTrustBoundary(doc) {
   assert.match(
     createRun,
     /GITHUB_ENV/,
-    "DATABASE_URL must go to GITHUB_ENV (same-job consumption)"
+    "DATABASE_URL must go to GITHUB_ENV (same-job capture)"
   );
-  assert.doesNotMatch(
+  assert.match(
     createRun,
     />>\s*"\$GITHUB_OUTPUT"/,
-    "DATABASE_URL must not be written to GITHUB_OUTPUT (masked job outputs are empty downstream)"
+    "throwaway DATABASE_URL must be written to GITHUB_OUTPUT for downstream jobs"
   );
-  assert.doesNotMatch(
+  assert.match(
     createRun,
-    /database_url<<EOF/,
-    "DATABASE_URL must not be a step output name (masked job outputs are empty downstream)"
+    /database_url=/,
+    "create must write the database_url step output"
   );
   const createEnv = /** @type {{ env?: Record<string, string> }} */ (create)
     .env ?? {};
@@ -647,13 +823,969 @@ export function assertCowTrustBoundary(doc) {
   );
   assert.equal(createEnv.RUN_ID, "${{ github.run_id }}");
 
-  const del = stepsWithKey[1];
-  assert.equal(/** @type {{ if?: unknown }} */ (del).if, "always()");
-  const delRun = String(/** @type {{ run?: string }} */ (del).run ?? "");
+  const createStep = steps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === CREATE_STEP_NAME
+  );
+  assert.equal(
+    /** @type {{ id?: unknown }} */ (createStep).id,
+    "create",
+    "create step must have id: create so provision can output steps.create.outputs.database_url"
+  );
+
+  assertSecretOnlyOnProvisionAndCleanup(doc);
+  assertKeyStepBeforePrCheckout(doc);
+  assertVerifiersFromRunnerTempBeforeNpmCi(doc);
+  assertCleanupSeparateJobNoRehearseOutputs(doc);
+  assertNamespacedNameShapeInWorkflow(doc);
+  assertTrustedPostApplyGate(doc);
+  assertLedgerAttestation(doc);
+}
+
+const FORK_REFUSAL_ERROR =
+  "schema rehearsal does not run for fork PRs (privileged trigger)";
+const FORK_REFUSAL_COMPARISON =
+  '"${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}"';
+const CREATE_STEP_NAME =
+  "Create Neon COW branch off the clean rehearsal baseline";
+
+/**
+ * @param {unknown} step
+ */
+function stepRun(step) {
+  return String(/** @type {{ run?: unknown }} */ (step)?.run ?? "");
+}
+
+/**
+ * Only the provision create step and the cleanup delete step interpolate
+ * secrets.NEON_API_KEY. Asserts on job/step objects, not source text.
+ * @param {unknown} doc
+ */
+export function assertSecretOnlyOnProvisionAndCleanup(doc) {
+  const provisionSteps = jobSteps(doc, "provision");
+  const cleanupSteps = jobSteps(doc, "cleanup");
+  const createIndex = stepIndexByName(provisionSteps, CREATE_STEP_NAME);
+  const deleteIndex = stepIndexByName(
+    cleanupSteps,
+    "Delete Neon rehearsal branch"
+  );
+  assert.ok(createIndex >= 0, "missing provision create step");
+  assert.ok(deleteIndex >= 0, "missing cleanup delete step");
+
+  const expected = [
+    `jobs.cleanup.steps[${deleteIndex}].env.NEON_API_KEY`,
+    `jobs.provision.steps[${createIndex}].env.NEON_API_KEY`,
+  ].sort();
+  const actual = neonApiKeyInterpolationPaths(doc);
+  assert.deepEqual(
+    actual,
+    expected,
+    `secrets.NEON_API_KEY may only interpolate on provision create and cleanup delete; got ${JSON.stringify(actual)}`
+  );
+
+  for (const id of ["provision", "apply", "rehearse", "verify", "cleanup"]) {
+    const job = jobById(doc, id);
+    assert.ok(
+      !Object.hasOwn(/** @type {{ env?: object }} */ (job).env ?? {}, "NEON_API_KEY"),
+      `${id} job env must not contain NEON_API_KEY`
+    );
+  }
+  for (const id of ["apply", "rehearse", "verify"]) {
+    const keyOnSteps = jobSteps(doc, id).some(
+      (step) =>
+        step &&
+        typeof step === "object" &&
+        Object.hasOwn(
+          /** @type {{ env?: Record<string, unknown> }} */ (step).env ?? {},
+          "NEON_API_KEY"
+        )
+    );
+    assert.equal(
+      keyOnSteps,
+      false,
+      `${id} steps must not interpolate NEON_API_KEY`
+    );
+  }
+}
+
+/**
+ * Jobs that hold the project key (provision, cleanup) must not check out
+ * the PR merge ref. Which *steps* interpolate the key is
+ * secretOnlyOnProvisionAndCleanup; this helper is the runner split.
+ * @param {unknown} doc
+ */
+export function assertKeyStepBeforePrCheckout(doc) {
+  for (const id of ["provision", "apply", "verify", "cleanup"]) {
+    const hasPrCheckout = jobSteps(doc, id).some(
+      (step) =>
+        step &&
+        typeof step === "object" &&
+        String(
+          /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
+        ).includes("refs/pull/")
+    );
+    assert.equal(
+      hasPrCheckout,
+      false,
+      `${id} must not check out the PR merge ref (PR migrations are git data in apply, not a merge-ref checkout)`
+    );
+  }
+  assert.ok(
+    jobSteps(doc, "rehearse").some(
+      (step) =>
+        step &&
+        typeof step === "object" &&
+        String(
+          /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
+        ).includes("refs/pull/")
+    ),
+    "rehearse must check out the PR merge ref"
+  );
+}
+
+/**
+ * Pinned verifiers run from $RUNNER_TEMP against the PR tree, before npm ci.
+ * Capture is in provision; rollback is in verify — never in rehearse.
+ * @param {unknown} doc
+ */
+export function assertVerifiersFromRunnerTempBeforeNpmCi(doc) {
+  const steps = jobSteps(doc, "rehearse");
+  const destructive = steps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name ===
+        "Reject destructive SQL in committed migrations"
+  );
+  assert.ok(destructive, "missing destructive-SQL verifier step");
+  const destructiveRun = stepRun(destructive);
+  assert.match(
+    destructiveRun,
+    /PINNED_DIFF_GUARD|runner\.temp/,
+    "destructive SQL verifier must run from $RUNNER_TEMP, not the PR tree"
+  );
+  assert.match(
+    destructiveRun,
+    /schema-diff-guard\.mjs/,
+    "destructive SQL verifier must load schema-diff-guard.mjs"
+  );
+  assert.doesNotMatch(
+    destructiveRun,
+    /from "\.\/scripts\/schema-diff-guard\.mjs"/,
+    "destructive SQL verifier must not import from the PR tree"
+  );
+  const destructiveEnv =
+    /** @type {{ env?: Record<string, string> }} */ (destructive).env ?? {};
+  assert.equal(
+    destructiveEnv.PINNED_DIFF_GUARD,
+    "${{ runner.temp }}/schema-diff-guard.mjs"
+  );
+
+  const npmCiIndex = steps.findIndex((step) =>
+    /npm ci --ignore-scripts/.test(stepRun(step))
+  );
+  const destructiveIndex = steps.indexOf(destructive);
+  const prCheckoutIndex = steps.findIndex(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      String(
+        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
+      ).includes("refs/pull/")
+  );
+  assert.ok(npmCiIndex >= 0, "missing npm ci --ignore-scripts");
+  assert.ok(
+    prCheckoutIndex >= 0 && prCheckoutIndex < destructiveIndex,
+    "verifiers must run against the PR tree (after merge-ref checkout)"
+  );
+  assert.ok(
+    destructiveIndex < npmCiIndex,
+    "pinned verifiers must run before npm ci (before any PR code executes)"
+  );
+
+  const capture = jobSteps(doc, "provision").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name ===
+        "Capture pre-apply schema on rehearsal branch"
+  );
+  const rollback = jobSteps(doc, "verify").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name ===
+        "Roll back PR migrations and verify schema"
+  );
+  assert.ok(capture, "missing capture step on provision");
+  assert.ok(rollback, "missing rollback step on verify");
+  assert.doesNotMatch(
+    stepRun(capture),
+    /node scripts\/neon-rehearsal-rollback\.mjs/,
+    "capture must not execute the PR-tree rollback helper"
+  );
+  assert.doesNotMatch(
+    stepRun(rollback),
+    /node scripts\/neon-rehearsal-rollback\.mjs/,
+    "rollback must not execute the PR-tree rollback helper"
+  );
+  const captureEnv =
+    /** @type {{ env?: Record<string, string> }} */ (capture).env ?? {};
+  const rollbackEnv =
+    /** @type {{ env?: Record<string, string> }} */ (rollback).env ?? {};
+  assert.equal(
+    captureEnv.PINNED_ROLLBACK,
+    "${{ runner.temp }}/neon-rehearsal-rollback.mjs"
+  );
+  assert.equal(
+    rollbackEnv.PINNED_ROLLBACK,
+    "${{ runner.temp }}/neon-rehearsal-rollback.mjs"
+  );
+
+  const rehearseRollback = jobSteps(doc, "rehearse").some(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name ===
+        "Roll back PR migrations and verify schema"
+  );
+  assert.equal(
+    rehearseRollback,
+    false,
+    "rollback must not run on the PR-tainted rehearse runner"
+  );
+}
+
+const OVERLAY_STEP_NAME = "Overlay PR migration SQL as data";
+const TRUSTED_APPLY_STEP_NAME = "Apply PR migrations with trusted prisma";
+const POST_APPLY_CAPTURE_STEP_NAME =
+  "Capture post-apply schema on rehearsal branch";
+const LIVE_MATCH_STEP_NAME =
+  "Require live schema equals trusted post-apply capture";
+
+/**
+ * Trusted apply + positive attestation (#1529 finding 1): PR migration SQL
+ * is data, applied with trusted prisma, and verify fails closed unless the
+ * live schema equals that trusted post-apply capture BEFORE rollback.
+ * A no-op apply (PR-tainted prisma that reports success without changing
+ * the branch) cannot match the post-apply capture.
+ * @param {unknown} doc
+ */
+export function assertTrustedPostApplyGate(doc) {
+  const applySteps = jobSteps(doc, "apply");
+  const verifySteps = jobSteps(doc, "verify");
+
+  const applyKeyOnSteps = applySteps.some(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      Object.hasOwn(
+        /** @type {{ env?: Record<string, unknown> }} */ (step).env ?? {},
+        "NEON_API_KEY"
+      )
+  );
+  assert.equal(applyKeyOnSteps, false, "apply steps must not interpolate NEON_API_KEY");
+
+  const trustedCheckout = applySteps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      typeof /** @type {{ uses?: unknown }} */ (step).uses === "string" &&
+      String(/** @type {{ uses: string }} */ (step).uses).startsWith(
+        "actions/checkout@"
+      ) &&
+      String(
+        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
+      ) === "${{ github.workflow_sha }}"
+  );
+  assert.ok(
+    trustedCheckout,
+    "apply must check out github.workflow_sha (trusted prisma tooling), not the PR merge ref"
+  );
+  const trustedWith = /** @type {{ with?: Record<string, unknown> }} */ (
+    trustedCheckout
+  ).with;
+  assert.equal(trustedWith?.["persist-credentials"], false);
+
+  const overlay = applySteps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === OVERLAY_STEP_NAME
+  );
+  assert.ok(overlay, "missing apply overlay of PR prisma/migrations as data");
+  const overlayRun = stepRun(overlay);
+  const overlayUncommented = overlayRun
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("#"))
+    .join("\n");
+  assert.match(
+    overlayUncommented,
+    /git fetch[^\n]*refs\/pull\/\$\{PR_NUMBER\}\/merge:refs\/pr-merge/,
+    "apply must fetch the PR merge ref as git data (not a merge-ref checkout)"
+  );
+  assert.match(
+    overlayUncommented,
+    /git checkout refs\/pr-merge -- prisma\/migrations/,
+    "apply must overlay only prisma/migrations from the PR tree"
+  );
+  assert.match(
+    overlayUncommented,
+    /rm -rf prisma\/migrations/,
+    "apply must replace the trusted migrations dir so leftover SQL cannot mask a no-op overlay"
+  );
+  assert.doesNotMatch(
+    overlayUncommented,
+    /package\.json|prisma generate|postinstall|vitest/,
+    "apply overlay must not run PR package.json / generators / postinstall / vitest"
+  );
+  const overlayEnv =
+    /** @type {{ env?: Record<string, unknown> }} */ (overlay).env ?? {};
+  const tokenVars = Object.entries(overlayEnv).filter(([, value]) =>
+    /secrets\.GITHUB_TOKEN/.test(String(value))
+  );
+  assert.ok(
+    tokenVars.length > 0,
+    "apply overlay must expose secrets.GITHUB_TOKEN — persist-credentials: false cannot fetch the merge ref without it"
+  );
+  assert.match(
+    overlayUncommented,
+    /http\.https:\/\/github\.com\/\.extraheader/,
+    "apply overlay must inject the token as an http extraheader for the merge-ref fetch"
+  );
+
+  const npmCiIndex = applySteps.findIndex((step) =>
+    /npm ci --ignore-scripts/.test(stepRun(step))
+  );
+  const overlayIndex = stepIndexByName(applySteps, OVERLAY_STEP_NAME);
+  const deployIndex = stepIndexByName(applySteps, TRUSTED_APPLY_STEP_NAME);
+  const postCaptureIndex = stepIndexByName(
+    applySteps,
+    POST_APPLY_CAPTURE_STEP_NAME
+  );
+  assert.ok(npmCiIndex >= 0, "apply must run npm ci --ignore-scripts");
+  assert.ok(
+    npmCiIndex < overlayIndex,
+    "apply must install trusted prisma before overlaying PR SQL (lockfile must be the trusted tree's)"
+  );
+  assert.ok(
+    overlayIndex < deployIndex,
+    "apply must overlay PR SQL before trusted migrate deploy"
+  );
+  assert.ok(
+    deployIndex < postCaptureIndex,
+    "apply must capture the post-apply schema after trusted migrate deploy"
+  );
+
+  const deploy = applySteps[deployIndex];
+  assert.match(
+    stepRun(deploy),
+    /npx prisma migrate deploy/,
+    "apply must run trusted prisma migrate deploy"
+  );
+  const applyRuns = applySteps.map((step) => stepRun(step)).join("\n");
+  assert.doesNotMatch(
+    applyRuns,
+    /prisma generate/,
+    "apply must not run prisma generate (PR-controlled generators stay off this runner)"
+  );
+  assert.doesNotMatch(
+    applyRuns,
+    /vitest/,
+    "apply must not run vitest (app-level checks stay on the PR-tainted rehearse runner)"
+  );
+
+  const postCapture = applySteps[postCaptureIndex];
+  assert.doesNotMatch(
+    stepRun(postCapture),
+    /node scripts\/neon-rehearsal-rollback\.mjs/,
+    "post-apply capture must not execute the PR-tree rollback helper"
+  );
+  const postCaptureEnv =
+    /** @type {{ env?: Record<string, string> }} */ (postCapture).env ?? {};
+  assert.equal(
+    postCaptureEnv.PINNED_ROLLBACK,
+    "${{ runner.temp }}/neon-rehearsal-rollback.mjs"
+  );
+  assert.match(
+    stepRun(postCapture),
+    /capture --dir "\$\{\{ runner\.temp \}\}\/rehearsal-post-apply"/,
+    "post-apply capture must write the trusted capture under rehearsal-post-apply"
+  );
+
+  const upload = applySteps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name ===
+        "Upload post-apply schema capture"
+  );
+  assert.ok(upload, "missing upload of the trusted post-apply capture");
+  const uploadWith =
+    /** @type {{ with?: Record<string, unknown> }} */ (upload).with ?? {};
+  assert.match(
+    String(uploadWith.name ?? ""),
+    /neon-rehearsal-post-apply-/,
+    "post-apply artifact name must be neon-rehearsal-post-apply-*"
+  );
+  assert.equal(
+    uploadWith["if-no-files-found"],
+    "error",
+    "missing post-apply capture must fail closed"
+  );
+
+  const verifyNpmCi = verifySteps.findIndex((step) =>
+    /npm ci --ignore-scripts/.test(stepRun(step))
+  );
+  assert.ok(
+    verifyNpmCi >= 0,
+    "verify must run npm ci --ignore-scripts (sparse checkout has no postinstall hook script)"
+  );
+  assert.equal(
+    verifySteps.some((step) => /^npm ci\s*$/m.test(stepRun(step))),
+    false,
+    "verify must not run bare npm ci (postinstall calls setup-hooks.sh, which is not in the sparse checkout)"
+  );
+
+  const downloadPost = verifySteps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name ===
+        "Download post-apply schema capture"
+  );
+  assert.ok(downloadPost, "verify must download the trusted post-apply capture");
+  const downloadWith =
+    /** @type {{ with?: Record<string, unknown> }} */ (downloadPost).with ?? {};
+  assert.match(
+    String(downloadWith.name ?? ""),
+    /neon-rehearsal-post-apply-/,
+    "verify must download the neon-rehearsal-post-apply-* artifact"
+  );
+  assert.match(
+    String(downloadWith.path ?? ""),
+    /rehearsal-post-apply/,
+    "verify must place the post-apply capture under rehearsal-post-apply"
+  );
+
+  const liveMatchIndex = stepIndexByName(verifySteps, LIVE_MATCH_STEP_NAME);
+  const rollbackIndex = stepIndexByName(
+    verifySteps,
+    "Roll back PR migrations and verify schema"
+  );
+  assert.ok(liveMatchIndex >= 0, "missing live == trusted post-apply check on verify");
+  assert.ok(rollbackIndex >= 0, "missing rollback step on verify");
+  assert.ok(
+    liveMatchIndex < rollbackIndex,
+    "verify must require live == trusted post-apply BEFORE rollback (a no-op apply would otherwise look like a clean rehearsal)"
+  );
+
+  const liveMatch = verifySteps[liveMatchIndex];
+  const liveMatchRun = stepRun(liveMatch);
+  assert.doesNotMatch(
+    liveMatchRun,
+    /node scripts\/neon-rehearsal-rollback\.mjs/,
+    "live-match must not execute the PR-tree rollback helper"
+  );
+  const liveMatchEnv =
+    /** @type {{ env?: Record<string, string> }} */ (liveMatch).env ?? {};
+  assert.equal(
+    liveMatchEnv.PINNED_ROLLBACK,
+    "${{ runner.temp }}/neon-rehearsal-rollback.mjs"
+  );
+  assert.match(
+    liveMatchRun,
+    /assert-live-matches --dir "\$\{\{ runner\.temp \}\}\/rehearsal-post-apply"/,
+    "verify must assert live schema equals the trusted post-apply capture directory"
+  );
+  assert.doesNotMatch(
+    liveMatchRun,
+    /--dir[^\n]*rehearsal-rollback/,
+    "live-match --dir must be the post-apply capture, not the clean pre-apply baseline (a no-op apply matches the baseline)"
+  );
+
+  const rollback = verifySteps[rollbackIndex];
+  assert.match(
+    stepRun(rollback),
+    /rollback --dir "\$\{\{ runner\.temp \}\}\/rehearsal-rollback"/,
+    "rollback must still target the clean pre-apply capture"
+  );
+}
+
+const ATTEST_LEDGER_STEP_NAME = "Attest pending PR migration ledger";
+const OVERLAY_BLOB_STEP_NAME =
+  "Bind overlaid migration bytes to attested blob OIDs";
+const REQUIRE_LEDGER_APPLIED_STEP_NAME =
+  "Require pending migrations recorded applied";
+const REASSERT_LEDGER_STEP_NAME = "Re-assert pending migration ledger";
+const RESTORE_LEDGER_STEP_NAME = "Restore migration ledger to baseline";
+const VERIFY_NONEMPTY_STEP_NAME =
+  "Require trusted capture contents are non-empty";
+const UPLOAD_LEDGER_STEP_NAME = "Upload pending migration ledger";
+const DOWNLOAD_LEDGER_STEP_NAME = "Download pending migration ledger";
+
+/**
+ * #1529 r5: attest the migration LEDGER, not just schema bytes. A
+ * schema-changing PR with no migration file makes migrate deploy a
+ * no-op; post-apply == baseline and live-match would pass. Empty
+ * captures compare-equal-and-pass unless CONTENTS are checked.
+ * @param {unknown} doc
+ */
+export function assertLedgerAttestation(doc) {
+  const applySteps = jobSteps(doc, "apply");
+  const verifySteps = jobSteps(doc, "verify");
+  const provisionSteps = jobSteps(doc, "provision");
+
+  const overlayIndex = stepIndexByName(applySteps, OVERLAY_STEP_NAME);
+  const attestIndex = stepIndexByName(applySteps, ATTEST_LEDGER_STEP_NAME);
+  const overlayBlobIndex = stepIndexByName(applySteps, OVERLAY_BLOB_STEP_NAME);
+  const deployIndex = stepIndexByName(applySteps, TRUSTED_APPLY_STEP_NAME);
+  const appliedIndex = stepIndexByName(
+    applySteps,
+    REQUIRE_LEDGER_APPLIED_STEP_NAME
+  );
+  const postCaptureIndex = stepIndexByName(
+    applySteps,
+    POST_APPLY_CAPTURE_STEP_NAME
+  );
+  assert.ok(overlayIndex >= 0, "missing apply overlay of PR prisma/migrations");
+  assert.ok(
+    attestIndex >= 0,
+    "missing apply attest-pending-ledger (schema-changing PR with no migration must fail closed before deploy)"
+  );
+  assert.ok(deployIndex >= 0, "missing trusted migrate deploy");
+  assert.ok(
+    appliedIndex >= 0,
+    "missing apply assert-ledger-applied (pending names must be recorded in _prisma_migrations after deploy)"
+  );
+  assert.ok(postCaptureIndex >= 0, "missing post-apply capture");
+  assert.ok(
+    overlayIndex < attestIndex,
+    "apply must overlay PR SQL before attesting the pending set (trusted git objects HEAD..refs/pr-merge; overlay still precedes deploy)"
+  );
+  assert.ok(
+    overlayBlobIndex >= 0,
+    "missing apply assert-overlay-blob-oids (overlaid bytes must match attested PR blob OIDs before deploy)"
+  );
+  assert.ok(
+    attestIndex < overlayBlobIndex,
+    "apply must attest blob OIDs from the trusted raw diff BEFORE overlay OID binding"
+  );
+  assert.ok(
+    overlayBlobIndex < deployIndex,
+    "apply must bind overlaid bytes to attested PR blob OIDs BEFORE migrate deploy"
+  );
+  assert.ok(
+    attestIndex < deployIndex,
+    "apply must attest the pending PR migration set BEFORE migrate deploy"
+  );
+  assert.ok(
+    deployIndex < appliedIndex,
+    "apply must require pending migrations recorded applied AFTER migrate deploy"
+  );
+  assert.ok(
+    appliedIndex < postCaptureIndex,
+    "apply must attest the ledger before capturing post-apply schema"
+  );
+
+  const attest = applySteps[attestIndex];
+  const attestRun = stepRun(attest);
+  assert.doesNotMatch(
+    attestRun,
+    /node scripts\/neon-rehearsal-rollback\.mjs/,
+    "ledger attest must not execute the PR-tree rollback helper"
+  );
+  const attestEnv =
+    /** @type {{ env?: Record<string, string> }} */ (attest).env ?? {};
+  assert.equal(
+    attestEnv.PINNED_ROLLBACK,
+    "${{ runner.temp }}/neon-rehearsal-rollback.mjs"
+  );
+  assert.match(
+    attestRun,
+    /attest-pending-ledger --dir/,
+    "apply must run attest-pending-ledger against the ledger directory"
+  );
+  assert.match(
+    attestRun,
+    /git show HEAD:prisma\/schema\.prisma/,
+    "apply must compare the trusted baseline schema.prisma (HEAD, not a merge-ref checkout)"
+  );
+  assert.match(
+    attestRun,
+    /git show refs\/pr-merge:prisma\/schema\.prisma/,
+    "apply must compare the PR schema.prisma via the overlay fetch (refs/pr-merge as git data)"
+  );
+  assert.match(
+    attestRun,
+    /git diff --raw -z --no-renames --abbrev=40 HEAD\.\.refs\/pr-merge -- prisma\/migrations prisma\/schema\.prisma/,
+    "apply must compute the pending set from a trusted NUL-delimited git-object --raw diff (HEAD..refs/pr-merge -z --no-renames --abbrev=40), not filesystem-minus-live"
+  );
+  assert.doesNotMatch(
+    attestRun,
+    /git diff --name-status/,
+    "apply must not use name-status (name-status has no mode/OID; a symlink at an allowlisted path would false-green)"
+  );
+  assert.match(
+    attestRun,
+    /trusted-diff\.raw/,
+    "apply must persist the trusted raw-diff dump for attest-pending-ledger"
+  );
+  assert.doesNotMatch(
+    attestRun,
+    /trusted-diff\.name-status/,
+    "apply must not persist a name-status dump"
+  );
+  assert.doesNotMatch(
+    attestRun,
+    /git diff --raw[^\n]*HEAD -- /,
+    "apply must not git diff HEAD -- (working-tree/overlay filesystem); two-dot commit range only"
+  );
+
+  const overlayBlob = applySteps[overlayBlobIndex];
+  const overlayBlobRun = stepRun(overlayBlob);
+  assert.doesNotMatch(
+    overlayBlobRun,
+    /node scripts\/neon-rehearsal-rollback\.mjs/,
+    "overlay blob OID bind must not execute the PR-tree rollback helper"
+  );
+  const overlayBlobEnv =
+    /** @type {{ env?: Record<string, string> }} */ (overlayBlob).env ?? {};
+  assert.equal(
+    overlayBlobEnv.PINNED_ROLLBACK,
+    "${{ runner.temp }}/neon-rehearsal-rollback.mjs"
+  );
+  assert.match(
+    overlayBlobRun,
+    /assert-overlay-blob-oids --dir "\$\{\{ runner\.temp \}\}\/rehearsal-ledger"/,
+    "apply must bind overlaid files to attested PR blob OIDs before migrate deploy"
+  );
+  assert.match(
+    attestRun,
+    /schema\.prisma changed/,
+    "apply must fail closed when schema.prisma changed with no pending migration"
+  );
+
+  const applied = applySteps[appliedIndex];
+  const appliedRun = stepRun(applied);
+  assert.doesNotMatch(
+    appliedRun,
+    /node scripts\/neon-rehearsal-rollback\.mjs/,
+    "assert-ledger-applied must not execute the PR-tree rollback helper"
+  );
+  const appliedEnv =
+    /** @type {{ env?: Record<string, string> }} */ (applied).env ?? {};
+  assert.equal(
+    appliedEnv.PINNED_ROLLBACK,
+    "${{ runner.temp }}/neon-rehearsal-rollback.mjs"
+  );
+  assert.match(
+    appliedRun,
+    /assert-ledger-applied --dir "\$\{\{ runner\.temp \}\}\/rehearsal-ledger"/,
+    "apply must assert the pending set against _prisma_migrations after deploy"
+  );
+
+  const provisionCapture = provisionSteps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name ===
+        "Capture pre-apply schema on rehearsal branch"
+  );
+  assert.ok(provisionCapture, "missing provision pre-apply capture");
+  assert.match(
+    stepRun(provisionCapture),
+    /assert-capture-nonempty --dir "\$\{\{ runner\.temp \}\}\/rehearsal-rollback"/,
+    "pre-apply capture must validate CONTENTS (empty capture must not compare-equal-and-pass)"
+  );
+
+  const postCapture = applySteps[postCaptureIndex];
+  assert.match(
+    stepRun(postCapture),
+    /assert-capture-nonempty --dir "\$\{\{ runner\.temp \}\}\/rehearsal-post-apply"/,
+    "post-apply capture must validate CONTENTS (empty capture must not compare-equal-and-pass)"
+  );
+
+  const uploadLedger = applySteps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === UPLOAD_LEDGER_STEP_NAME
+  );
+  assert.ok(uploadLedger, "missing upload of the attested pending ledger");
+  const uploadWith =
+    /** @type {{ with?: Record<string, unknown> }} */ (uploadLedger).with ?? {};
+  assert.match(
+    String(uploadWith.name ?? ""),
+    /neon-rehearsal-ledger-/,
+    "ledger artifact name must be neon-rehearsal-ledger-*"
+  );
+  assert.equal(
+    uploadWith["if-no-files-found"],
+    "error",
+    "missing ledger capture must fail closed"
+  );
+
+  const downloadLedger = verifySteps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === DOWNLOAD_LEDGER_STEP_NAME
+  );
+  assert.ok(downloadLedger, "verify must download the attested pending ledger");
+  const downloadWith =
+    /** @type {{ with?: Record<string, unknown> }} */ (downloadLedger).with ??
+    {};
+  assert.match(
+    String(downloadWith.name ?? ""),
+    /neon-rehearsal-ledger-/,
+    "verify must download the neon-rehearsal-ledger-* artifact"
+  );
+  assert.match(
+    String(downloadWith.path ?? ""),
+    /rehearsal-ledger/,
+    "verify must place the ledger under rehearsal-ledger"
+  );
+
+  const nonemptyIndex = stepIndexByName(verifySteps, VERIFY_NONEMPTY_STEP_NAME);
+  const reassertIndex = stepIndexByName(verifySteps, REASSERT_LEDGER_STEP_NAME);
+  const rollbackIndex = stepIndexByName(
+    verifySteps,
+    "Roll back PR migrations and verify schema"
+  );
+  const restoreIndex = stepIndexByName(verifySteps, RESTORE_LEDGER_STEP_NAME);
+  assert.ok(
+    nonemptyIndex >= 0,
+    "verify must re-check capture CONTENTS (empty/forged captures fail closed)"
+  );
+  assert.ok(
+    reassertIndex >= 0,
+    "verify must re-assert the attested pending ledger before rollback"
+  );
+  assert.ok(rollbackIndex >= 0, "missing rollback step on verify");
+  assert.ok(
+    restoreIndex >= 0,
+    "verify must restore _prisma_migrations to the pre-apply applied set after schema rollback"
+  );
+  assert.ok(
+    nonemptyIndex < reassertIndex,
+    "verify must reject empty captures before ledger re-assert"
+  );
+  assert.ok(
+    reassertIndex < rollbackIndex,
+    "verify must re-assert the live ledger BEFORE rollback"
+  );
+  assert.ok(
+    rollbackIndex < restoreIndex,
+    "verify must restore the ledger AFTER schema rollback"
+  );
+
+  const nonemptyRun = stepRun(verifySteps[nonemptyIndex]);
+  assert.doesNotMatch(
+    nonemptyRun,
+    /node scripts\/neon-rehearsal-rollback\.mjs/,
+    "capture nonempty check must not execute the PR-tree rollback helper"
+  );
+  assert.match(
+    nonemptyRun,
+    /assert-capture-nonempty --dir "\$\{\{ runner\.temp \}\}\/rehearsal-rollback"/,
+    "verify must validate pre-apply capture contents"
+  );
+  assert.match(
+    nonemptyRun,
+    /assert-capture-nonempty --dir "\$\{\{ runner\.temp \}\}\/rehearsal-post-apply"/,
+    "verify must validate post-apply capture contents"
+  );
+  assert.match(
+    nonemptyRun,
+    /assert-capture-nonempty --dir "\$\{\{ runner\.temp \}\}\/rehearsal-ledger"/,
+    "verify must validate ledger capture contents"
+  );
+
+  const reassert = verifySteps[reassertIndex];
+  const reassertRun = stepRun(reassert);
+  assert.doesNotMatch(
+    reassertRun,
+    /node scripts\/neon-rehearsal-rollback\.mjs/,
+    "ledger re-assert must not execute the PR-tree rollback helper"
+  );
+  const reassertEnv =
+    /** @type {{ env?: Record<string, string> }} */ (reassert).env ?? {};
+  assert.equal(
+    reassertEnv.PINNED_ROLLBACK,
+    "${{ runner.temp }}/neon-rehearsal-rollback.mjs"
+  );
+  assert.match(
+    reassertRun,
+    /assert-ledger-applied --dir "\$\{\{ runner\.temp \}\}\/rehearsal-ledger"/,
+    "verify must re-assert the attested pending set against live _prisma_migrations"
+  );
+
+  const restore = verifySteps[restoreIndex];
+  const restoreRun = stepRun(restore);
+  assert.doesNotMatch(
+    restoreRun,
+    /node scripts\/neon-rehearsal-rollback\.mjs/,
+    "ledger restore must not execute the PR-tree rollback helper"
+  );
+  const restoreEnv =
+    /** @type {{ env?: Record<string, string> }} */ (restore).env ?? {};
+  assert.equal(
+    restoreEnv.PINNED_ROLLBACK,
+    "${{ runner.temp }}/neon-rehearsal-rollback.mjs"
+  );
+  assert.match(
+    restoreRun,
+    /restore-ledger --dir "\$\{\{ runner\.temp \}\}\/rehearsal-ledger"/,
+    "verify must restore the ledger to the pre-apply applied set"
+  );
+
+  for (const step of [
+    attest,
+    overlayBlob,
+    applied,
+    reassert,
+    restore,
+    verifySteps[nonemptyIndex],
+  ]) {
+    assert.ok(
+      !Object.hasOwn(
+        /** @type {{ env?: Record<string, unknown> }} */ (step).env ?? {},
+        "NEON_API_KEY"
+      ),
+      "ledger/non-empty steps must not interpolate NEON_API_KEY"
+    );
+  }
+}
+
+/**
+ * cleanup is a separate job: needs provision+rehearse+verify, always() AND
+ * same-repo (never bare always()), and must not consume job outputs.
+ * @param {unknown} doc
+ */
+export function assertCleanupSeparateJobNoRehearseOutputs(doc) {
+  const jobs = /** @type {{ jobs?: Record<string, unknown> }} */ (
+    /** @type {{ jobs?: unknown }} */ (doc)
+  ).jobs;
+  const rehearse = jobs?.["rehearse"];
+  const cleanup = jobs?.["cleanup"];
+  assert.ok(rehearse && typeof rehearse === "object", "missing rehearse job");
+  assert.ok(cleanup && typeof cleanup === "object", "missing cleanup job");
+
+  const needs = /** @type {{ needs?: unknown }} */ (cleanup).needs;
+  const needsList = Array.isArray(needs) ? needs : [needs];
+  for (const required of ["provision", "apply", "rehearse", "verify"]) {
+    assert.ok(
+      needsList.includes(required),
+      `cleanup.needs must include ${required}; got ${JSON.stringify(needs)}`
+    );
+  }
+
+  const cleanupIf = String(/** @type {{ if?: unknown }} */ (cleanup).if ?? "");
+  assert.notEqual(
+    cleanupIf,
+    "always()",
+    "cleanup must not use a bare always() (that would run for fork PRs)"
+  );
+  assert.match(cleanupIf, /always\(\)/, "cleanup.if must include always()");
+  assert.match(
+    cleanupIf,
+    /github\.event\.pull_request\.head\.repo\.full_name\s*==\s*github\.repository/,
+    "cleanup.if must include the same-repo condition"
+  );
+
+  const cleanupStrings = collectStrings(cleanup);
+  const consumesJobOutputs = cleanupStrings.some(([, value]) =>
+    /needs\.(rehearse|provision|apply|verify)\.outputs/.test(String(value))
+  );
+  assert.equal(
+    consumesJobOutputs,
+    false,
+    "cleanup must not consume job outputs (recompute the namespaced name from GitHub context)"
+  );
+  assert.ok(
+    !Object.hasOwn(/** @type {{ outputs?: object }} */ (rehearse).outputs ?? {}, "database_url"),
+    "rehearse must not output database_url"
+  );
+
+  const cleanupPrCheckout = jobSteps(doc, "cleanup").some(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      String(
+        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
+      ).includes("refs/pull/")
+  );
+  assert.equal(
+    cleanupPrCheckout,
+    false,
+    "cleanup must not check out the PR merge ref (fresh runner that never executed PR code)"
+  );
+}
+
+/**
+ * Namespaced name is cow/pr-<n>-<run>, recomputed from GitHub context.
+ * @param {unknown} doc
+ */
+export function assertNamespacedNameShapeInWorkflow(doc) {
+  const create = jobSteps(doc, "provision").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === CREATE_STEP_NAME
+  );
+  const del = jobSteps(doc, "cleanup").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name ===
+        "Delete Neon rehearsal branch"
+  );
+  assert.ok(create, "missing provision step");
+  assert.ok(del, "missing cleanup delete step");
+  const createRun = stepRun(create);
+  const delRun = stepRun(del);
+  assert.match(
+    createRun,
+    /expected-branch-name/,
+    "provision must compute the namespaced name via the guard"
+  );
+  assert.match(
+    delRun,
+    /expected-branch-name/,
+    "cleanup must recompute the namespaced name via the guard (not rehearse outputs)"
+  );
   assert.match(
     delRun,
     /authenticate-delete-target/,
-    "delete must authenticate the namespaced branch name"
+    "cleanup must authenticate the namespaced branch name"
+  );
+  assert.match(
+    createRun,
+    /cow\/pr-\[0-9\]\+-\[0-9\]\+/,
+    "provision must refuse names that are not cow/pr-<n>-<run>"
+  );
+  assert.match(
+    delRun,
+    /cow\/pr-\[0-9\]\+-\[0-9\]\+/,
+    "cleanup must refuse to delete anything not matching cow/pr-<n>-<run>"
+  );
+  assert.doesNotMatch(
+    createRun,
+    /ci-rehearsal-pr-/,
+    "provision must not use the retired ci-rehearsal-pr-* name"
+  );
+  assert.doesNotMatch(
+    delRun,
+    /ci-rehearsal-pr-/,
+    "cleanup must not use the retired ci-rehearsal-pr-* name"
+  );
+  assert.doesNotMatch(
+    delRun,
+    /needs\.rehearse/,
+    "cleanup must not read rehearse outputs when resolving the delete target"
   );
   assert.doesNotMatch(
     delRun,
@@ -665,40 +1797,7 @@ export function assertCowTrustBoundary(doc) {
     /exit 1/,
     "delete must fail closed when Neon delete does not succeed"
   );
-  assert.match(
-    delRun,
-    /HTTP 404/,
-    "delete may treat HTTP 404 as already gone"
-  );
-}
-
-const FORK_REFUSAL_ERROR =
-  "schema rehearsal does not run for fork PRs (privileged trigger)";
-const FORK_REFUSAL_COMPARISON =
-  '"${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}"';
-const CREATE_STEP_NAME =
-  "Create Neon COW branch off the clean rehearsal baseline";
-
-/**
- * @param {unknown} doc
- * @returns {unknown[]}
- */
-export function neonCowSteps(doc) {
-  assert.equal(typeof doc, "object");
-  assert.ok(doc && !Array.isArray(doc));
-  const jobs = /** @type {{ jobs?: Record<string, unknown> }} */ (doc).jobs;
-  const cow = jobs?.["neon-cow"];
-  assert.ok(cow && typeof cow === "object", "missing neon-cow job");
-  const steps = /** @type {{ steps?: unknown[] }} */ (cow).steps;
-  assert.ok(Array.isArray(steps), "neon-cow must have steps");
-  return steps;
-}
-
-/**
- * @param {unknown} step
- */
-function stepRun(step) {
-  return String(/** @type {{ run?: unknown }} */ (step)?.run ?? "");
+  assert.match(delRun, /HTTP 404/, "delete may treat HTTP 404 as already gone");
 }
 
 /**
@@ -715,16 +1814,16 @@ export function findForkRefusalStep(doc) {
  */
 export function assertForkRefusalIsFirst(doc) {
   const steps = neonCowSteps(doc);
-  assert.ok(steps.length > 0, "neon-cow must have steps");
+  assert.ok(steps.length > 0, "provision must have steps");
   const first = steps[0];
   assert.ok(
     first && typeof first === "object",
-    "neon-cow first step must be an object"
+    "provision first step must be an object"
   );
   const run = stepRun(first);
   assert.ok(
     run.includes(FORK_REFUSAL_ERROR),
-    "fork refusal must be the FIRST step of neon-cow (before checkout and Neon create)"
+    "fork refusal must be the FIRST step of provision (before checkout and Neon create)"
   );
   assert.ok(
     run.includes(FORK_REFUSAL_COMPARISON),
@@ -737,7 +1836,7 @@ export function assertForkRefusalIsFirst(doc) {
       /** @type {{ name?: unknown }} */ (step).name === CREATE_STEP_NAME
   );
   assert.ok(createIndex > 0, "Neon create step must exist after fork refusal");
-  const prCheckoutIndex = steps.findIndex(
+  const prCheckoutIndex = jobSteps(doc, "rehearse").findIndex(
     (step) =>
       step &&
       typeof step === "object" &&
@@ -750,8 +1849,8 @@ export function assertForkRefusalIsFirst(doc) {
       ).includes("refs/pull/")
   );
   assert.ok(
-    prCheckoutIndex > 0,
-    "PR merge-ref checkout must exist after fork refusal"
+    prCheckoutIndex >= 0,
+    "PR merge-ref checkout must exist on rehearse"
   );
 }
 
@@ -790,25 +1889,36 @@ export function assertForkRefusalFailsClosed(doc) {
  * @param {unknown} doc
  */
 export function assertNoUnsafePrCheckout(doc) {
-  const steps = neonCowSteps(doc);
-  const checkouts = steps.filter(
-    (step) =>
-      step &&
-      typeof step === "object" &&
-      typeof /** @type {{ uses?: unknown }} */ (step).uses === "string" &&
-      String(/** @type {{ uses: string }} */ (step).uses).startsWith(
-        "actions/checkout@"
-      )
-  );
-  assert.ok(checkouts.length > 0, "neon-cow must have actions/checkout steps");
-  for (const step of checkouts) {
-    const withBlock =
-      /** @type {{ with?: Record<string, unknown> }} */ (step).with ?? {};
-    assert.ok(
-      !Object.hasOwn(withBlock, "allow-unsafe-pr-checkout"),
-      "no actions/checkout in this workflow may set allow-unsafe-pr-checkout"
-    );
+  const jobs = /** @type {{ jobs?: Record<string, { steps?: unknown[] }> }} */ (
+    doc
+  ).jobs;
+  assert.ok(jobs && typeof jobs === "object");
+  let checkoutCount = 0;
+  for (const job of Object.values(jobs)) {
+    const steps = Array.isArray(job?.steps) ? job.steps : [];
+    for (const step of steps) {
+      if (
+        !(
+          step &&
+          typeof step === "object" &&
+          typeof /** @type {{ uses?: unknown }} */ (step).uses === "string" &&
+          String(/** @type {{ uses: string }} */ (step).uses).startsWith(
+            "actions/checkout@"
+          )
+        )
+      ) {
+        continue;
+      }
+      checkoutCount += 1;
+      const withBlock =
+        /** @type {{ with?: Record<string, unknown> }} */ (step).with ?? {};
+      assert.ok(
+        !Object.hasOwn(withBlock, "allow-unsafe-pr-checkout"),
+        "no actions/checkout in this workflow may set allow-unsafe-pr-checkout"
+      );
+    }
   }
+  assert.ok(checkoutCount > 0, "workflow must have actions/checkout steps");
 }
 
 /**
@@ -824,15 +1934,12 @@ export function assertGuardLoadedFromWorkflowPin(doc) {
       String(/** @type {{ uses: string }} */ (step).uses).startsWith(
         "actions/checkout@"
       ) &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.[
-          "sparse-checkout"
-        ] ?? ""
-      ).includes("neon-rehearsal-cow-guard.mjs")
+      String(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "") ===
+        "${{ github.workflow_sha }}"
   );
   assert.ok(
     trustedCheckout,
-    "missing sparse-checkout of neon-rehearsal-cow-guard.mjs"
+    "missing github.workflow_sha checkout of the trusted tree (cow-guard)"
   );
   const trustedWith =
     /** @type {{ with?: Record<string, unknown> }} */ (trustedCheckout).with ??
@@ -862,6 +1969,13 @@ export function assertGuardLoadedFromWorkflowPin(doc) {
     "${{ job.workflow_repository }}",
     "job.workflow_repository is not a GitHub context property (actionlint)"
   );
+  const pin = steps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /neon-rehearsal-cow-guard\.mjs/.test(stepRun(step))
+  );
+  assert.ok(pin, "provision must pin neon-rehearsal-cow-guard.mjs into runner temp");
   const auth = steps.find(
     (step) =>
       step &&
@@ -929,6 +2043,13 @@ export const COW_PROPERTY_HELPERS = {
   noUnsafePrCheckout: assertNoUnsafePrCheckout,
   guardPinnedToWorkflowRevision: assertGuardLoadedFromWorkflowPin,
   baselineScrubbedPrecondition: assertBaselineScrubbedPrecondition,
+  secretOnlyOnProvisionAndCleanup: assertSecretOnlyOnProvisionAndCleanup,
+  keyStepBeforePrCheckout: assertKeyStepBeforePrCheckout,
+  verifiersFromRunnerTempBeforeNpmCi: assertVerifiersFromRunnerTempBeforeNpmCi,
+  cleanupSeparateJobNoRehearseOutputs: assertCleanupSeparateJobNoRehearseOutputs,
+  namespacedNameShape: assertNamespacedNameShapeInWorkflow,
+  trustedPostApplyGate: assertTrustedPostApplyGate,
+  ledgerAttestation: assertLedgerAttestation,
 };
 
 /**
@@ -1609,7 +2730,7 @@ test("detect-prisma-paths fetches carry the job token (credential-free checkout)
   );
 });
 
-test("neon-rehearsal-cow.yml authenticates its caller and never outputs DATABASE_URL", () => {
+test("neon-rehearsal-cow.yml authenticates its caller and isolates NEON_API_KEY from PR code", () => {
   assertCowTrustBoundary(realCow);
 });
 
@@ -1913,11 +3034,34 @@ test("assertTrustedCaller accepts the control-plane path and rejects others", ()
     eventName: TRUSTED_EVENT_NAME,
     workflowRef: `${TRUSTED_CALLER_PATH}@refs/heads/main`,
     repository: TRUSTED_REPOSITORY,
-    jobId: TRUSTED_CALLEE_JOB_ID,
+    jobId: "provision",
   };
   assert.doesNotThrow(() => assertTrustedCaller(good));
   assert.doesNotThrow(() =>
+    assertTrustedCaller({ ...good, jobId: "cleanup" })
+  );
+  assert.doesNotThrow(() =>
     assertTrustedCaller({ ...good, workflowRef: `${TRUSTED_CALLER_PATH}@refs/heads/release` })
+  );
+  assert.throws(
+    () => assertTrustedCaller({ ...good, jobId: "" }),
+    /empty github\.job/
+  );
+  assert.throws(
+    () => assertTrustedCaller({ ...good, jobId: undefined }),
+    /empty github\.job/
+  );
+  assert.throws(
+    () => assertTrustedCaller({ ...good, jobId: "rehearse" }),
+    /provision, cleanup/
+  );
+  assert.throws(
+    () => assertTrustedCaller({ ...good, jobId: "apply" }),
+    /provision, cleanup/
+  );
+  assert.throws(
+    () => assertTrustedCaller({ ...good, jobId: "neon-cow" }),
+    /provision, cleanup/
   );
   assert.throws(
     () => assertTrustedCaller({ ...good, eventName: "pull_request" }),
@@ -1953,7 +3097,7 @@ const GOOD_CALLER_CTX = {
   eventName: TRUSTED_EVENT_NAME,
   workflowRef: `${TRUSTED_CALLER_PATH}@refs/heads/main`,
   repository: TRUSTED_REPOSITORY,
-  jobId: TRUSTED_CALLEE_JOB_ID,
+  jobId: "provision",
 };
 
 const CALLEE_WORKFLOW_REF = `${TRUSTED_REPOSITORY}/${TRUSTED_CALLEE_PATH}@refs/heads/main`;
@@ -2019,17 +3163,25 @@ test("mutation: removing the derived-path inequality accepts TRUSTED_CALLEE_PATH
 });
 
 test("assertDeleteTarget accepts this run's namespace and refuses arbitrary ids/names", () => {
-  const ids = { prNumber: "1442", runId: "99", runAttempt: "1" };
+  const ids = { prNumber: "1442", runId: "99" };
   const name = expectedRehearsalBranchName(ids);
-  assert.equal(name, "ci-rehearsal-pr-1442-99-1");
+  assert.equal(name, "cow/pr-1442-99");
   assert.doesNotThrow(() => assertDeleteTarget({ branchName: name, ...ids }));
   assert.throws(
     () => assertDeleteTarget({ branchName: "main", ...ids }),
     /namespace/
   );
   assert.throws(
-    () => assertDeleteTarget({ branchName: "ci-rehearsal-pr-1-2-3", ...ids }),
+    () => assertDeleteTarget({ branchName: "cow/pr-1-2", ...ids }),
     /expected/
+  );
+  assert.throws(
+    () => assertDeleteTarget({ branchName: "ci-rehearsal-pr-1442-99-1", ...ids }),
+    /namespace/
+  );
+  assert.throws(
+    () => assertDeleteTarget({ branchName: "cow/pr-1442-99-1", ...ids }),
+    /namespace/
   );
   assert.throws(
     () => assertDeleteTarget({ branchName: "br-production-xyz", ...ids }),
@@ -2118,13 +3270,13 @@ test("mutation (p) mutable @main pin fails SHA pin", () => {
   assert.throws(() => assertCallerTrustBoundary(doc), /mutable ref|40-hex/);
 });
 
-test("mutation (q) DATABASE_URL as a reusable/job output fails (masked values cannot propagate)", () => {
+test("mutation (q) DATABASE_URL as a reusable-workflow output fails (must stay callee-internal)", () => {
   const doc = load(
     readFileSync(join(FIXTURES, "q-masked-job-output.yml"), "utf8")
   );
   assert.throws(
     () => assertCowTrustBoundary(doc),
-    /database_url|GITHUB_OUTPUT|masked/
+    /database_url|workflow_call-only|neon-cow/
   );
 });
 
@@ -2135,11 +3287,10 @@ test("guard CLI authenticate-caller / delete-target / expected-branch-name", () 
     EVENT_NAME: "pull_request_target",
     WORKFLOW_REF: `${TRUSTED_CALLER_PATH}@refs/heads/main`,
     REPOSITORY: TRUSTED_REPOSITORY,
-    JOB_ID: TRUSTED_CALLEE_JOB_ID,
+    JOB_ID: "provision",
     PR_NUMBER: "1442",
     RUN_ID: "99",
-    RUN_ATTEMPT: "1",
-    BRANCH_NAME: "ci-rehearsal-pr-1442-99-1",
+    BRANCH_NAME: "cow/pr-1442-99",
   };
   const auth = execFileSync(process.execPath, [guard, "authenticate-caller"], {
     encoding: "utf8",
@@ -2157,7 +3308,7 @@ test("guard CLI authenticate-caller / delete-target / expected-branch-name", () 
     [guard, "expected-branch-name"],
     { encoding: "utf8", env: goodEnv }
   );
-  assert.equal(expected, "ci-rehearsal-pr-1442-99-1");
+  assert.equal(expected, "cow/pr-1442-99");
 
   try {
     execFileSync(process.execPath, [guard, "authenticate-caller"], {
@@ -2169,6 +3320,23 @@ test("guard CLI authenticate-caller / delete-target / expected-branch-name", () 
   } catch (err) {
     const text = `${err instanceof Error ? err.message : ""} ${/** @type {{ stderr?: string }} */ (err).stderr ?? ""}`;
     assert.match(text, /pull_request_target/);
+  }
+  const cleanupAuth = execFileSync(
+    process.execPath,
+    [guard, "authenticate-caller"],
+    { encoding: "utf8", env: { ...goodEnv, JOB_ID: "cleanup" } }
+  );
+  assert.match(cleanupAuth, /caller authenticated/);
+  try {
+    execFileSync(process.execPath, [guard, "authenticate-caller"], {
+      encoding: "utf8",
+      env: { ...goodEnv, JOB_ID: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    assert.fail("authenticate-caller should reject empty JOB_ID");
+  } catch (err) {
+    const text = `${err instanceof Error ? err.message : ""} ${/** @type {{ stderr?: string }} */ (err).stderr ?? ""}`;
+    assert.match(text, /empty github\.job/);
   }
   try {
     execFileSync(process.execPath, [guard, "authenticate-delete-target"], {
@@ -2189,7 +3357,19 @@ test("real cow workflow: fork refusal first, fail-closed, no unsafe checkout, pi
   assertNoUnsafePrCheckout(realCow);
   assertGuardLoadedFromWorkflowPin(realCow);
   assertBaselineScrubbedPrecondition(realCow);
+  assertSecretOnlyOnProvisionAndCleanup(realCow);
+  assertKeyStepBeforePrCheckout(realCow);
+  assertVerifiersFromRunnerTempBeforeNpmCi(realCow);
+  assertCleanupSeparateJobNoRehearseOutputs(realCow);
+  assertNamespacedNameShapeInWorkflow(realCow);
+  assertTrustedPostApplyGate(realCow);
+  assertLedgerAttestation(realCow);
   assertSerializesAsYaml(realCow);
+  assert.deepEqual(
+    [...TRUSTED_CALLEE_JOB_ID],
+    ["provision", "cleanup"],
+    "TRUSTED_CALLEE_JOB_ID must be the provision/cleanup allowlist"
+  );
 });
 
 test("mutation: swapping the first step fails only forkRefusalIsFirst (YAML still valid)", () => {
@@ -2214,7 +3394,7 @@ test("mutation: exit 0 on fork refusal fails only forkRefusalFailsClosed (YAML s
 
 test("mutation: allow-unsafe-pr-checkout on merge-ref checkout fails only noUnsafePrCheckout (YAML still valid)", () => {
   const doc = structuredClone(realCow);
-  const prCheckout = neonCowSteps(doc).find(
+  const prCheckout = jobSteps(doc, "rehearse").find(
     (step) =>
       step &&
       typeof step === "object" &&
@@ -2252,11 +3432,8 @@ test("mutation: guard checkout at github.sha fails only guardPinnedToWorkflowRev
     (step) =>
       step &&
       typeof step === "object" &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.[
-          "sparse-checkout"
-        ] ?? ""
-      ).includes("neon-rehearsal-cow-guard.mjs")
+      String(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "") ===
+        "${{ github.workflow_sha }}"
   );
   assert.ok(trustedCheckout && typeof trustedCheckout === "object");
   const withBlock =
@@ -2281,4 +3458,321 @@ test("mutation: dropping the baseline precondition fails only baselineScrubbedPr
     .replace(/cloned data/g, "the child role")
     .replace(/parent password/g, "the API key");
   assertOnlyHelperThrows(doc, "baselineScrubbedPrecondition");
+});
+
+test("mutation: NEON_API_KEY on npm ci fails only secretOnlyOnProvisionAndCleanup (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const npmCi = jobSteps(doc, "rehearse").find((step) =>
+    /npm ci --ignore-scripts/.test(stepRun(step))
+  );
+  assert.ok(npmCi && typeof npmCi === "object");
+  /** @type {{ env?: Record<string, unknown> }} */ (npmCi).env = {
+    .../** @type {{ env?: Record<string, unknown> }} */ (npmCi).env,
+    NEON_API_KEY: "${{ secrets.NEON_API_KEY }}",
+  };
+  assertOnlyHelperThrows(doc, "secretOnlyOnProvisionAndCleanup");
+});
+
+test("mutation: PR checkout on provision fails only keyStepBeforePrCheckout (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const steps = neonCowSteps(doc);
+  steps.push({
+    uses: "actions/checkout@v7",
+    with: {
+      ref: "refs/pull/${{ github.event.pull_request.number }}/merge",
+      "persist-credentials": false,
+    },
+  });
+  assertOnlyHelperThrows(doc, "keyStepBeforePrCheckout");
+});
+
+test("mutation: PR-tree schema-diff-guard import fails only verifiersFromRunnerTempBeforeNpmCi (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const destructive = jobSteps(doc, "rehearse").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name ===
+        "Reject destructive SQL in committed migrations"
+  );
+  assert.ok(destructive && typeof destructive === "object");
+  const env =
+    /** @type {{ env?: Record<string, unknown> }} */ (destructive).env ?? {};
+  env.PINNED_DIFF_GUARD = "./scripts/schema-diff-guard.mjs";
+  /** @type {{ env: Record<string, unknown> }} */ (destructive).env = env;
+  /** @type {{ run: string }} */ (destructive).run =
+    'import { inspectCommittedMigrations } from "./scripts/schema-diff-guard.mjs";\n';
+  assertOnlyHelperThrows(doc, "verifiersFromRunnerTempBeforeNpmCi");
+});
+
+test("mutation: bare always() on cleanup fails only cleanupSeparateJobNoRehearseOutputs (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const cleanup = jobById(doc, "cleanup");
+  /** @type {{ if: unknown }} */ (cleanup).if = "always()";
+  assertOnlyHelperThrows(doc, "cleanupSeparateJobNoRehearseOutputs");
+});
+
+test("mutation: dropping the live == post-apply check fails only trustedPostApplyGate (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const steps = jobSteps(doc, "verify");
+  const liveMatchIndex = steps.findIndex(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === LIVE_MATCH_STEP_NAME
+  );
+  assert.ok(liveMatchIndex >= 0, "fixture must include the live-match step so this mutation is real");
+  steps.splice(liveMatchIndex, 1);
+  assertOnlyHelperThrows(doc, "trustedPostApplyGate");
+});
+
+test("mutation: pointing live-match at the pre-apply baseline fails only trustedPostApplyGate (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const liveMatch = jobSteps(doc, "verify").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === LIVE_MATCH_STEP_NAME
+  );
+  assert.ok(liveMatch && typeof liveMatch === "object");
+  /** @type {{ run: string }} */ (liveMatch).run = stepRun(liveMatch).replace(
+    /rehearsal-post-apply/g,
+    "rehearsal-rollback"
+  );
+  assertOnlyHelperThrows(doc, "trustedPostApplyGate");
+});
+
+test("mutation: dropping the ledger attestation fails only ledgerAttestation (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const applySteps = jobSteps(doc, "apply");
+  const verifySteps = jobSteps(doc, "verify");
+  const dropByName = (steps, name) => {
+    const index = steps.findIndex(
+      (step) =>
+        step &&
+        typeof step === "object" &&
+        /** @type {{ name?: unknown }} */ (step).name === name
+    );
+    assert.ok(index >= 0, `fixture must include ${name} so this mutation is real`);
+    steps.splice(index, 1);
+  };
+  dropByName(applySteps, ATTEST_LEDGER_STEP_NAME);
+  dropByName(applySteps, REQUIRE_LEDGER_APPLIED_STEP_NAME);
+  dropByName(applySteps, UPLOAD_LEDGER_STEP_NAME);
+  dropByName(verifySteps, DOWNLOAD_LEDGER_STEP_NAME);
+  dropByName(verifySteps, REASSERT_LEDGER_STEP_NAME);
+  dropByName(verifySteps, RESTORE_LEDGER_STEP_NAME);
+  assertOnlyHelperThrows(doc, "ledgerAttestation");
+});
+
+test("mutation: reverting attest-pending-ledger to filesystem-minus-live is visible in source", () => {
+  const src = readFileSync(
+    join(repoRoot, "scripts/neon-rehearsal-rollback.mjs"),
+    "utf8"
+  );
+  const start = src.indexOf("export async function runAttestPendingLedger");
+  const end = src.indexOf("export async function runAssertLedgerApplied");
+  assert.ok(start >= 0, "runAttestPendingLedger must exist so this mutation is real");
+  assert.ok(end > start, "runAssertLedgerApplied must follow runAttestPendingLedger");
+  const body = src.slice(start, end);
+  assert.match(
+    body,
+    /classifyTrustedMigrationDiff/,
+    "pending set must be classified from a trusted git-object diff"
+  );
+  assert.match(body, /readTrustedGitRawDiff/);
+  assert.doesNotMatch(
+    body,
+    /listFilesystemMigrationNames/,
+    "runAttestPendingLedger must not scan prisma/migrations on disk"
+  );
+  assert.doesNotMatch(
+    body,
+    /newlyAppliedMigrationNames\(\s*applied\s*,\s*filesystem\s*\)/,
+    "reverting pending = filesystem − live must turn this suite RED"
+  );
+});
+
+test("mutation: dropping the trusted git raw diff fails only ledgerAttestation (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const attest = jobSteps(doc, "apply").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === ATTEST_LEDGER_STEP_NAME
+  );
+  assert.ok(attest && typeof attest === "object");
+  const original = stepRun(attest);
+  assert.match(
+    original,
+    /git diff --raw -z --no-renames --abbrev=40 HEAD\.\.refs\/pr-merge/,
+    "fixture must include the trusted git-object --raw diff so this mutation is real"
+  );
+  /** @type {{ run: string }} */ (attest).run = original.replace(
+    /git diff --raw -z --no-renames --abbrev=40 HEAD\.\.refs\/pr-merge -- prisma\/migrations prisma\/schema\.prisma > "\$LEDGER\/trusted-diff\.raw"\n/,
+    ""
+  );
+  assert.notEqual(stepRun(attest), original, "mutation must remove the git-object diff");
+  assertOnlyHelperThrows(doc, "ledgerAttestation");
+});
+
+test("mutation: reverting trusted git raw diff to name-status fails only ledgerAttestation (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const attest = jobSteps(doc, "apply").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === ATTEST_LEDGER_STEP_NAME
+  );
+  assert.ok(attest && typeof attest === "object");
+  const original = stepRun(attest);
+  assert.match(
+    original,
+    /git diff --raw -z --no-renames --abbrev=40 HEAD\.\.refs\/pr-merge/,
+    "fixture must include --raw so this mutation is real"
+  );
+  /** @type {{ run: string }} */ (attest).run = original.replace(
+    "git diff --raw -z --no-renames --abbrev=40 HEAD..refs/pr-merge",
+    "git diff --name-status -z --no-renames HEAD..refs/pr-merge"
+  );
+  assert.notEqual(stepRun(attest), original, "mutation must revert --raw to name-status");
+  assert.match(
+    stepRun(attest),
+    /git diff --name-status -z --no-renames HEAD\.\.refs\/pr-merge/,
+    "mutated step must look like the round-8 command"
+  );
+  assertOnlyHelperThrows(doc, "ledgerAttestation");
+});
+
+test("mutation: reverting trusted git raw diff to non--z fails only ledgerAttestation (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const attest = jobSteps(doc, "apply").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === ATTEST_LEDGER_STEP_NAME
+  );
+  assert.ok(attest && typeof attest === "object");
+  const original = stepRun(attest);
+  assert.match(
+    original,
+    /git diff --raw -z --no-renames --abbrev=40 HEAD\.\.refs\/pr-merge/,
+    "fixture must include -z --no-renames --abbrev=40 so this mutation is real"
+  );
+  /** @type {{ run: string }} */ (attest).run = original.replace(
+    "git diff --raw -z --no-renames --abbrev=40 HEAD..refs/pr-merge",
+    "git diff --raw HEAD..refs/pr-merge"
+  );
+  assert.notEqual(stepRun(attest), original, "mutation must drop -z --no-renames --abbrev=40");
+  assert.match(
+    stepRun(attest),
+    /git diff --raw HEAD\.\.refs\/pr-merge/,
+    "mutated step must look like a non--z raw diff"
+  );
+  assertOnlyHelperThrows(doc, "ledgerAttestation");
+});
+
+test("mutation: dropping overlay blob-OID binding fails only ledgerAttestation (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const applySteps = jobSteps(doc, "apply");
+  const index = applySteps.findIndex(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === OVERLAY_BLOB_STEP_NAME
+  );
+  assert.ok(index >= 0, "fixture must include overlay blob-OID binding so this mutation is real");
+  applySteps.splice(index, 1);
+  assertOnlyHelperThrows(doc, "ledgerAttestation");
+});
+
+test("mutation: dropping the capture non-empty guard fails only ledgerAttestation (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const stripNonempty = (step) => {
+    assert.ok(step && typeof step === "object");
+    /** @type {{ run: string }} */ (step).run = stepRun(step).replace(
+      /node "\$\{PINNED_ROLLBACK\}" assert-capture-nonempty[^\n]*/g,
+      "true"
+    );
+  };
+  const provisionCapture = jobSteps(doc, "provision").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name ===
+        "Capture pre-apply schema on rehearsal branch"
+  );
+  const postCapture = jobSteps(doc, "apply").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === POST_APPLY_CAPTURE_STEP_NAME
+  );
+  const verifyNonempty = jobSteps(doc, "verify").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === VERIFY_NONEMPTY_STEP_NAME
+  );
+  stripNonempty(provisionCapture);
+  stripNonempty(postCapture);
+  const verifySteps = jobSteps(doc, "verify");
+  const nonemptyIndex = verifySteps.findIndex(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name === VERIFY_NONEMPTY_STEP_NAME
+  );
+  assert.ok(nonemptyIndex >= 0, "fixture must include the nonempty step so this mutation is real");
+  verifySteps.splice(nonemptyIndex, 1);
+  assert.ok(verifyNonempty, "fixture must include verify nonempty so this mutation is real");
+  assertOnlyHelperThrows(doc, "ledgerAttestation");
+});
+
+test("mutation: dropping namespaced-name shape check fails only namespacedNameShape (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const del = jobSteps(doc, "cleanup").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name ===
+        "Delete Neon rehearsal branch"
+  );
+  assert.ok(del && typeof del === "object");
+  /** @type {{ run: string }} */ (del).run = stepRun(del)
+    .replace(/authenticate-delete-target/g, "echo skip-auth")
+    .replace(/cow\/pr-\[0-9\]\+-\[0-9\]\+/g, ".*");
+  assertOnlyHelperThrows(doc, "namespacedNameShape");
+});
+
+const EMPTY_JOB_BLOCK =
+  'if (!jobId) {\n    throw new Error(\n      `refusing empty github.job; expected one of ${TRUSTED_CALLEE_JOB_ID.join(", ")}`\n    );\n  }\n  if (!TRUSTED_CALLEE_JOB_ID.includes(jobId)) {\n    throw new Error(\n      `refusing github.job \'${jobId}\'; expected one of ${TRUSTED_CALLEE_JOB_ID.join(", ")}`\n    );\n  }';
+
+const EMPTY_JOB_FAIL_OPEN =
+  'if (jobId && !TRUSTED_CALLEE_JOB_ID.includes(jobId)) {\n    throw new Error(\n      `refusing github.job \'${jobId}\'; expected one of ${TRUSTED_CALLEE_JOB_ID.join(", ")}`\n    );\n  }';
+
+test("mutation: skipping empty jobId re-opens fail-open (empty accepted)", async () => {
+  const source = readFileSync(COW_GUARD_SOURCE, "utf8");
+  assert.ok(
+    source.includes(EMPTY_JOB_BLOCK),
+    "guard must refuse empty github.job so this mutation is real"
+  );
+  const mutated = source.replace(EMPTY_JOB_BLOCK, EMPTY_JOB_FAIL_OPEN);
+  assert.notEqual(mutated, source, "mutation must change the source");
+  const dir = mkdtempSync(join(tmpdir(), "cow-guard-job-mut-"));
+  const file = join(dir, "neon-rehearsal-cow-guard.mjs");
+  writeFileSync(file, mutated);
+  try {
+    const mod = await import(`${pathToFileURL(file).href}?mut=${Date.now()}`);
+    assert.doesNotThrow(() =>
+      mod.assertTrustedCaller({
+        eventName: TRUSTED_EVENT_NAME,
+        workflowRef: `${TRUSTED_CALLER_PATH}@refs/heads/main`,
+        repository: TRUSTED_REPOSITORY,
+        jobId: "",
+      })
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -34,9 +34,12 @@ name: neon-schema-rehearsal
 #
 # MASKED OUTPUT
 # -------------
-# DATABASE_URL is created, masked, and consumed inside the callee job.
-# It is not a job or reusable-workflow output (GitHub withholds masked
-# outputs, which would arrive empty downstream).
+# The throwaway COW-branch DATABASE_URL is a callee *job* output from
+# `provision` (not a reusable-workflow output, not the project key).
+# `apply`, `rehearse`, and `verify` consume it; `cleanup` does not.
+# GitHub withholds the exact masked string from job outputs, so the
+# callee encodes the URI across the job boundary and re-masks after
+# decode.
 #
 # PWN-REQUEST DISCIPLINE
 # ----------------------
@@ -44,9 +47,9 @@ name: neon-schema-rehearsal
 # (docs.github.com → Securely using pull_request_target). This file
 # separates the two:
 #   * neon-schema-rehearsal / neon-cow-delete — trusted reusable SHA pin,
-#     hold NEON_API_KEY, authenticate this caller, consume DATABASE_URL
-#     in the same job that creates it. PR-executing steps never receive
-#     the key. Child role password is rotated (and the parent must be a
+#     hold NEON_API_KEY only in callee jobs `provision` and `cleanup`.
+#     PR-executing steps never receive the key and never share a runner
+#     with it. Child role password is rotated (and the parent must be a
 #     Neon protected branch, or the rotate path is used).
 #   * detect-prisma-paths — checks out the trusted default branch (no ref)
 #     and treats the PR merge ref as git *data* (git fetch + diff). It
@@ -179,7 +182,7 @@ jobs:
     name: Neon schema rehearsal
     needs: detect-prisma-paths
     if: needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
-    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@0ab18b731a5477809a61f598994a875eba31035a
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@82d40dd5e05d27c918608ee9369b34a879978f4d
     with:
       operation: create
     secrets:
@@ -190,7 +193,7 @@ jobs:
     name: Delete Neon rehearsal branch
     needs: [detect-prisma-paths, neon-schema-rehearsal]
     if: always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository
-    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@0ab18b731a5477809a61f598994a875eba31035a
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@82d40dd5e05d27c918608ee9369b34a879978f4d
     with:
       operation: delete
     secrets:

@@ -1,6 +1,7 @@
 name: neon-rehearsal-cow
 
-# Trusted Neon branch create/rehearse/delete for schema rehearsal (#1437/#1442).
+# Trusted Neon branch create/rehearse/verify/delete for schema rehearsal
+# (#1437/#1442/#1526/#1529).
 #
 # SECRET SCOPE
 # ------------
@@ -11,36 +12,107 @@ name: neon-rehearsal-cow
 #   * github.event_name must be pull_request_target
 #   * github.workflow_ref must be neon-schema-rehearsal.yml@refs/heads/{main,release}
 #     (github.workflow_ref names the CALLER, not this callee)
-#   * github.job must be neon-cow
+#   * github.job must be provision or cleanup
 # A pull_request / push / workflow_dispatch / other-YAML caller is refused
 # before the key is placed in any step env.
 #
-# MASKED OUTPUT
-# -------------
-# DATABASE_URL is ::add-mask::'d. GitHub withholds masked values from job
-# and reusable-workflow outputs, so a downstream job would receive empty.
-# The URI is consumed in THIS job via GITHUB_ENV (same-job, permitted) and
-# is never a job/workflow output.
+# FIVE JOBS (#1529)
+# -----------------
+# `provision` interpolates NEON_API_KEY only in the create step, on a
+# runner that never checks out PR code and never runs prisma generate /
+# vitest of the PR tree. It captures the clean pre-apply schema and
+# outputs the throwaway COW-branch URI as `outputs.database_url`
+# (masked; encoded so GitHub's masker does not replace the job output
+# with ***). That URI is not the project key; `cleanup` deletes the
+# branch.
+# `apply` is a fresh runner that never executes PR code: trusted
+# checkout of github.workflow_sha, npm ci --ignore-scripts, PR
+# `prisma/migrations/**` overlaid as git *data* (not a merge-ref
+# checkout, not PR package.json / generators / postinstall), then
+# the pending PR migration LEDGER is attested from a trusted git
+# object diff (HEAD / github.workflow_sha .. refs/pr-merge, --raw so
+# mode + blob OID are visible), fail closed if schema.prisma changed
+# with an empty added set, if an already-applied migration is edited
+# or deleted, if prisma/migrations changed with nothing to apply, if
+# an allowlisted migration path is not a regular blob (100644), or if
+# overlaid bytes do not match the recorded PR blob OID. Every
+# migration.sql / migration_lock.toml production consumes (enumerated
+# from refs/pr-merge, not just the changed set) is rejected if a
+# `.gitattributes` sets a working-tree-conversion attribute
+# (ident/filter/text/eol/crlf/working-tree-encoding) on it, so
+# production cannot check out different bytes than the gate tested.
+# Trusted
+# `prisma migrate deploy`, every pending name required recorded
+# applied in `_prisma_migrations`, and a trusted post-apply schema
+# capture whose CONTENTS are non-empty. It receives DATABASE_URL
+# only — never NEON_API_KEY. Schema-bytes equality alone is not
+# the gate: a schema-changing PR with no migration file is a
+# no-op deploy and must fail at ledger attestation. The pending
+# set is never filesystem-minus-live (that misses edits/deletes
+# of already-applied migrations).
+# `rehearse` is a fresh runner: PR merge-ref checkout, npm ci, prisma
+# generate, migrate, vitest. It receives DATABASE_URL only — never
+# NEON_API_KEY. Its DB-state claims are NOT the gate (this runner is
+# PR-tainted). Rollback does not run here.
+# `verify` is a fresh runner that never executed PR code: trusted
+# checkout of the rollback helper from github.workflow_sha, plus the
+# pre-apply capture from provision, the post-apply capture from
+# apply, and the attested pending ledger. BEFORE rollback it requires
+# the live COW-branch schema to equal the trusted post-apply capture
+# AND the live `_prisma_migrations` delta to equal the attested
+# pending set (fail closed on a no-op / tampered apply / empty
+# capture). Only then does it roll back to the clean baseline
+# (schema AND ledger). It receives DATABASE_URL only. npm ci
+# --ignore-scripts (sparse checkout has no postinstall hook script).
+# `cleanup` is a fresh runner that never executed PR code; it holds
+# NEON_API_KEY, deletes by a namespaced name recomputed from GitHub
+# context (cow/pr-<n>-<run>), and must not consume job outputs.
+# Its job-level if is always() AND same-repo — never a bare always().
+# Schema gating lives on the caller (detect-prisma-paths is not a job
+# in this callee; referencing it here would not parse).
 #
 # PR CODE + CREDENTIAL
 # --------------------
-# Rehearsal checks out the PR merge ref in later steps. Those steps never
-# receive NEON_API_KEY. Fork PRs are refused as the first step (fail closed,
-# never skipped) so a privileged pull_request_target run never provisions a
-# Neon branch for untrusted code. Same-repo PRs keep the merge-ref checkout;
-# this workflow does not set allow-unsafe-pr-checkout.
+# Rehearsal checks out the PR merge ref in the `rehearse` job only.
+# That job never receives NEON_API_KEY. Fork PRs are refused as the
+# first step of every job that holds the key or deletes (fail closed,
+# never skipped) so a privileged pull_request_target run never
+# provisions a Neon branch for untrusted code. Same-repo PRs keep the
+# merge-ref checkout; this workflow does not set allow-unsafe-pr-checkout.
+#
+# PINNED VERIFIERS
+# ----------------
+# schema-diff-guard.mjs is copied from github.workflow_sha into
+# $RUNNER_TEMP in `apply` (against overlaid PR SQL as data) and in
+# `rehearse` before the PR checkout. Destructive SQL is evaluated from
+# the pinned copy against the PR migrations as input, before npm ci in
+# rehearse (before any PR code executes) and before trusted migrate
+# deploy in apply.
+# neon-rehearsal-rollback.mjs capture runs in `provision` (trusted tree,
+# clean baseline, before any PR code) and in `apply` (trusted post-apply
+# after trusted migrate deploy). attest-pending-ledger runs in `apply`
+# before deploy from `git diff --raw -z --no-renames --abbrev=40 HEAD..refs/pr-merge`
+# (trusted git, PR ref as data; mode + dst blob OID); accepted
+# migration.sql / migration_lock.toml must be regular blobs (100644).
+# assert-overlay-blob-oids binds overlaid bytes to those OIDs before
+# deploy. assert-ledger-applied runs after deploy and again in `verify`
+# (and re-asserts the persisted OID set). assert-live-matches, rollback,
+# and restore-ledger run in `verify` from github.workflow_sha on a runner
+# that never executed PR code, so $RUNNER_TEMP / $GITHUB_PATH cannot
+# have been swapped by the PR. Empty captures fail closed
+# (assert-capture-nonempty).
 #
 # BASELINE DATA (precondition, not an assumption)
 # -----------------------------------------------
 # schema-rehearsal-baseline must be scrubbed / schema-only. PR code gets
 # owner access to everything cloned into the child. Unique child-role
 # passwords protect the parent password; they do NOT protect cloned data.
-# Before PR code runs, this job either confirms schema-rehearsal-baseline
+# Before PR code runs, provision either confirms schema-rehearsal-baseline
 # is a Neon protected branch (child roles get unique passwords) or resets
 # neondb_owner on the child. Cleanup deletes the namespaced branch even on
 # failure; a failed delete fails the job (404 = already gone is success).
 # Delete never takes an arbitrary branch id — it resolves
-# ci-rehearsal-pr-<pr>-<run>-<attempt> only.
+# cow/pr-<pr>-<run> only.
 #
 # SHA PIN
 # -------
@@ -70,10 +142,12 @@ permissions:
   pull-requests: read
 
 jobs:
-  neon-cow:
-    name: Neon COW ${{ inputs.operation }}
+  provision:
+    name: Neon COW provision
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      database_url: ${{ steps.create.outputs.database_url }}
     env:
       NEON_API: https://console.neon.tech/api/v2
       NEON_DB_NAME: neondb
@@ -101,17 +175,26 @@ jobs:
           # is always the caller). job.workflow_sha / job.workflow_repository
           # do not exist (actionlint). Same repo, so github.repository is
           # this checkout. persist-credentials stays false. Do not set
-          # allow-unsafe-pr-checkout.
+          # allow-unsafe-pr-checkout. Full trusted tree so capture can run
+          # prisma against the clean baseline; this is not a PR checkout.
           repository: ${{ github.repository }}
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-          sparse-checkout: scripts/neon-rehearsal-cow-guard.mjs
-          sparse-checkout-cone-mode: false
 
-      - name: Pin cow-guard off the PR tree
+      - name: Pin cow-guard and verifiers off the PR tree
         run: |
           set -euo pipefail
-          cp scripts/neon-rehearsal-cow-guard.mjs "${{ runner.temp }}/neon-rehearsal-cow-guard.mjs"
+          DEST="${{ runner.temp }}"
+          cp scripts/neon-rehearsal-cow-guard.mjs "${DEST}/neon-rehearsal-cow-guard.mjs"
+          cp scripts/schema-diff-guard.mjs "${DEST}/schema-diff-guard.mjs"
+          cp scripts/neon-rehearsal-rollback.mjs "${DEST}/neon-rehearsal-rollback.mjs"
+          mkdir -p "${DEST}/lib"
+          cp scripts/lib/is-main.mjs "${DEST}/lib/is-main.mjs"
+          chmod a-w \
+            "${DEST}/neon-rehearsal-cow-guard.mjs" \
+            "${DEST}/schema-diff-guard.mjs" \
+            "${DEST}/neon-rehearsal-rollback.mjs" \
+            "${DEST}/lib/is-main.mjs"
 
       - name: Authenticate caller
         env:
@@ -124,41 +207,30 @@ jobs:
           set -euo pipefail
           node "$GUARD" authenticate-caller
 
-      - name: Require NEON_API_KEY and NEON_PROJECT_ID
-        env:
-          HAS_NEON_API_KEY: ${{ secrets.NEON_API_KEY != '' }}
-          HAS_NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID != '' }}
-        run: |
-          set -euo pipefail
-          missing=()
-          if [ "${HAS_NEON_API_KEY}" != "true" ]; then
-            missing+=("NEON_API_KEY")
-          fi
-          if [ "${HAS_NEON_PROJECT_ID}" != "true" ]; then
-            missing+=("NEON_PROJECT_ID")
-          fi
-          if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::Schema-touching PR requires GitHub Actions secrets: ${missing[*]}"
-            echo "Mark must provision these at: repo Settings → Secrets and variables → Actions."
-            echo "See docs/release-architecture/neon-rehearsal.md for how to mint the key and project id."
-            exit 1
-          fi
-          echo "Neon secrets present (values never logged)."
-
       - name: Create Neon COW branch off the clean rehearsal baseline
-        id: neon_branch
+        id: create
         if: inputs.operation == 'create'
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           RUN_ID: ${{ github.run_id }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
           GUARD: ${{ runner.temp }}/neon-rehearsal-cow-guard.mjs
         run: |
           set -euo pipefail
 
+          if [ -z "${NEON_API_KEY:-}" ] || [ -z "${NEON_PROJECT_ID:-}" ]; then
+            echo "::error::Schema-touching PR requires GitHub Actions secrets: NEON_API_KEY NEON_PROJECT_ID"
+            echo "Mark must provision these at: repo Settings → Secrets and variables → Actions."
+            echo "See docs/release-architecture/neon-rehearsal.md for how to mint the key and project id."
+            exit 1
+          fi
+
           BRANCH_NAME=$(node "$GUARD" expected-branch-name)
+          if ! printf '%s' "$BRANCH_NAME" | grep -Eq '^cow/pr-[0-9]+-[0-9]+$'; then
+            echo "::error::refusing to create '${BRANCH_NAME}'; not in the cow/pr-<n>-<run> namespace"
+            exit 1
+          fi
 
           # Safety net if cleanup fails (Neon auto-deletes at expires_at).
           EXPIRES_AT=$(date -u -d '+6 hours' +%Y-%m-%dT%H:%M:%SZ)
@@ -320,16 +392,21 @@ jobs:
             echo "::add-mask::${PW}"
           fi
 
-          # Same-job consumption via GITHUB_ENV. Do NOT write to GITHUB_OUTPUT:
-          # masked values are withheld from job/reusable outputs.
+          # Same-job capture via GITHUB_ENV on this trusted runner.
           {
             echo "DATABASE_URL<<EOF"
             echo "${DATABASE_URL}"
             echo "EOF"
           } >> "$GITHUB_ENV"
 
+          # Downstream jobs: GitHub withholds the exact masked string from
+          # job outputs, so pass a reversible encoding of the throwaway URI.
+          # Consumers decode and re-mask. This is not the project key.
+          ENCODED=$(printf '%s' "$DATABASE_URL" | base64 -w0)
+          echo "database_url=${ENCODED}" >> "$GITHUB_OUTPUT"
+
           HOST=$(printf '%s' "$DATABASE_URL" | sed -n 's|.*@\([^/?]*\).*|\1|p' || true)
-          echo "Rehearsal DATABASE_URL host=${HOST:-unknown} (credentials masked; full URI never logged; not a job output)"
+          echo "Rehearsal DATABASE_URL host=${HOST:-unknown} (credentials masked; full URI never logged; job output is encoded throwaway URI)"
 
           rm -f /tmp/neon-uri.json /tmp/neon-create.json /tmp/neon-reset.json /tmp/neon-branches.json
 
@@ -349,37 +426,162 @@ jobs:
           HOST=$(printf '%s' "$DATABASE_URL" | sed -n 's|.*@\([^/?]*\).*|\1|p' || true)
           echo "Rehearsal DATABASE_URL host=${HOST:-unknown} (consumed in this job; credentials masked)"
 
-      - uses: actions/checkout@v7
-        if: inputs.operation == 'create'
-        with:
-          ref: refs/pull/${{ github.event.pull_request.number }}/merge
-          fetch-depth: 1
-          persist-credentials: false
-
       - uses: actions/setup-node@v7
         if: inputs.operation == 'create'
         with:
           node-version: 22
           cache: npm
 
-      # ignore-scripts: PR lifecycle scripts must not run. This job has
-      # DATABASE_URL (throwaway branch, unique role password) but the
-      # PR-executing steps never receive NEON_API_KEY.
+      # Trusted tree (github.workflow_sha), not PR code. ignore-scripts:
+      # capture needs installed deps (prisma, pg), not git hooks.
       - run: npm ci --ignore-scripts
         if: inputs.operation == 'create'
-      - run: npx prisma generate
-        if: inputs.operation == 'create'
 
-      - name: Reject destructive SQL in committed migrations
+      # #1417: snapshot the live baseline BEFORE any PR migrate so verify
+      # can fail if undo does not restore it. Capture lives here — never
+      # in rehearse — so the baseline is out of PR-tainted reach.
+      - name: Capture pre-apply schema on rehearsal branch
         if: inputs.operation == 'create'
+        env:
+          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
         run: |
           set -euo pipefail
-          # Fail closed before migrate deploy: DROP/TRUNCATE/DELETE in migration
-          # files can destroy data while leaving final Prisma schema unchanged.
+          if [ ! -f "${PINNED_ROLLBACK}" ]; then
+            echo "::error::Pinned neon-rehearsal-rollback.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
+          echo "Capturing pre-apply schema on the rehearsal branch (before migrate deploy)..."
+          node "${PINNED_ROLLBACK}" capture --dir "${{ runner.temp }}/rehearsal-rollback"
+          node "${PINNED_ROLLBACK}" assert-capture-nonempty --dir "${{ runner.temp }}/rehearsal-rollback"
+
+      - name: Upload pre-apply schema capture
+        if: inputs.operation == 'create'
+        uses: actions/upload-artifact@v4
+        with:
+          name: neon-rehearsal-pre-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/rehearsal-rollback/
+          if-no-files-found: error
+          retention-days: 1
+
+  apply:
+    name: Neon COW apply
+    needs: provision
+    if: inputs.operation == 'create'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ needs.provision.outputs.database_url }}
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - name: Decode throwaway DATABASE_URL
+        run: |
+          set -euo pipefail
+          if [ -z "${DATABASE_URL:-}" ]; then
+            echo "::error::provision did not output database_url; failing closed."
+            exit 1
+          fi
+          DECODED=$(printf '%s' "$DATABASE_URL" | base64 -d)
+          if [ -z "$DECODED" ]; then
+            echo "::error::database_url decoded empty; failing closed."
+            exit 1
+          fi
+          echo "::add-mask::${DECODED}"
+          PW=$(printf '%s' "$DECODED" | sed -n 's|.*://[^:]*:\([^@]*\)@.*|\1|p' || true)
+          if [ -n "${PW}" ]; then
+            echo "::add-mask::${PW}"
+          fi
+          {
+            echo "DATABASE_URL<<EOF"
+            echo "${DECODED}"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+          HOST=$(printf '%s' "$DECODED" | sed -n 's|.*@\([^/?]*\).*|\1|p' || true)
+          echo "Rehearsal DATABASE_URL host=${HOST:-unknown} (credentials masked)"
+
+      - name: Check out trusted apply tooling
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Pin verifiers off the PR tree
+        run: |
+          set -euo pipefail
+          DEST="${{ runner.temp }}"
+          cp scripts/neon-rehearsal-rollback.mjs "${DEST}/neon-rehearsal-rollback.mjs"
+          cp scripts/schema-diff-guard.mjs "${DEST}/schema-diff-guard.mjs"
+          mkdir -p "${DEST}/lib"
+          cp scripts/lib/is-main.mjs "${DEST}/lib/is-main.mjs"
+          chmod a-w \
+            "${DEST}/neon-rehearsal-rollback.mjs" \
+            "${DEST}/schema-diff-guard.mjs" \
+            "${DEST}/lib/is-main.mjs"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # Trusted tree (github.workflow_sha). ignore-scripts: this job does
+      # not need git hooks; do not run a PR-controlled postinstall either.
+      - run: npm ci --ignore-scripts
+
+      - name: Overlay PR migration SQL as data
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_FETCH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PR_NUMBER:-}" ]; then
+            echo "::error::PR number missing; failing closed."
+            exit 1
+          fi
+          # persist-credentials: false left the workspace remote without a
+          # credential. Carry the job token as an HTTP extraheader (not in
+          # .git/config) so the merge-ref fetch can proceed, then drop it.
+          if [ -n "${GH_FETCH_TOKEN:-}" ]; then
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+            GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 -w0)"
+            export GIT_CONFIG_VALUE_0
+          fi
+          git fetch --no-tags origin "refs/pull/${PR_NUMBER}/merge:refs/pr-merge"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          if ! git cat-file -e "refs/pr-merge:prisma/migrations" 2>/dev/null; then
+            echo "::error::PR merge ref has no prisma/migrations; refusing to apply."
+            exit 1
+          fi
+          # Data only: replace trusted migrations with the PR's SQL files.
+          # Do not copy package.json, generators, or hooks from the PR tree.
+          rm -rf prisma/migrations
+          git checkout refs/pr-merge -- prisma/migrations
+          echo "Overlaid PR prisma/migrations onto the trusted tree (SQL as data)"
+
+      - name: Reject destructive SQL in committed migrations
+        env:
+          PINNED_DIFF_GUARD: ${{ runner.temp }}/schema-diff-guard.mjs
+        run: |
+          set -euo pipefail
+          if [ ! -f "${PINNED_DIFF_GUARD}" ]; then
+            echo "::error::Pinned schema-diff-guard.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
+          # Fail closed before trusted migrate deploy: DROP/TRUNCATE/DELETE
+          # in migration files can destroy data while leaving final Prisma
+          # schema unchanged. Import the pinned copy, never the PR tree.
           node --input-type=module <<'EOF'
           import fs from "node:fs";
           import path from "node:path";
-          import { inspectCommittedMigrations } from "./scripts/schema-diff-guard.mjs";
+          import { pathToFileURL } from "node:url";
+          const guardPath = process.env.PINNED_DIFF_GUARD;
+          if (!guardPath || !fs.existsSync(guardPath)) {
+            console.error("Pinned schema-diff-guard.mjs missing; fail closed.");
+            process.exit(1);
+          }
+          const { inspectCommittedMigrations } = await import(
+            pathToFileURL(guardPath).href
+          );
           const dir = path.join(process.cwd(), "prisma", "migrations");
           const result = inspectCommittedMigrations(dir, fs);
           if (!result.safe) {
@@ -392,24 +594,232 @@ jobs:
           console.log(`Scanned ${result.scanned.length} migration(s); no destructive SQL.`);
           EOF
 
-      # #1417: snapshot the live baseline BEFORE migrate deploy so the
-      # rollback stage can fail the job if undo does not restore it.
-      # DATABASE_URL only — NEON_API_KEY is not in this step env (PR-head
-      # code must never see it).
-      - name: Capture pre-apply schema on rehearsal branch
-        if: inputs.operation == 'create'
+      - name: Attest pending PR migration ledger
+        env:
+          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
         run: |
           set -euo pipefail
-          echo "Capturing pre-apply schema on the rehearsal branch (before migrate deploy)..."
-          node scripts/neon-rehearsal-rollback.mjs capture --dir "${{ runner.temp }}/rehearsal-rollback"
+          if [ ! -f "${PINNED_ROLLBACK}" ]; then
+            echo "::error::Pinned neon-rehearsal-rollback.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
+          LEDGER="${{ runner.temp }}/rehearsal-ledger"
+          mkdir -p "$LEDGER"
+          # Compare via the overlay fetch already performed: HEAD is the
+          # trusted tree; refs/pr-merge is git data, not a merge-ref checkout.
+          if ! git cat-file -e HEAD:prisma/schema.prisma; then
+            echo "::error::trusted tree missing prisma/schema.prisma; failing closed."
+            exit 1
+          fi
+          if ! git cat-file -e refs/pr-merge:prisma/schema.prisma; then
+            echo "::error::PR merge ref missing prisma/schema.prisma; failing closed."
+            exit 1
+          fi
+          git show HEAD:prisma/schema.prisma > "$LEDGER/baseline-schema.prisma"
+          git show refs/pr-merge:prisma/schema.prisma > "$LEDGER/pr-schema.prisma"
+          # Pending set from trusted git objects, never filesystem-minus-live.
+          # HEAD is github.workflow_sha; refs/pr-merge is data. Two-dot
+          # commit range (not `git diff HEAD --`) so the overlay working
+          # tree cannot mask an edit/delete of an already-applied migration.
+          # --raw exposes dst-mode + dst blob OID so a symlink at an
+          # allowlisted path cannot false-green (name-status has no mode).
+          git diff --raw -z --no-renames --abbrev=40 HEAD..refs/pr-merge -- prisma/migrations prisma/schema.prisma > "$LEDGER/trusted-diff.raw"
+          echo "Attesting pending PR migration set (fail closed if schema.prisma changed with no pending migration)..."
+          node "${PINNED_ROLLBACK}" attest-pending-ledger --dir "$LEDGER"
+
+      - name: Reject migrations under a conversion attribute
+        env:
+          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        run: |
+          set -euo pipefail
+          if [ ! -f "${PINNED_ROLLBACK}" ]; then
+            echo "::error::Pinned neon-rehearsal-rollback.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
+          # End-state guard: a .gitattributes (root, prisma/, or nested)
+          # ident/filter/text/eol/crlf/working-tree-encoding rule would make
+          # production check out different bytes than the OID-bound blob the
+          # gate tests. Resolve attributes as git resolves them ON refs/pr-merge
+          # (the tree production checks out) and fail closed — catches split-PR
+          # and pre-existing filters a PR diff would miss.
+          echo "Requiring no working-tree-conversion attribute on accepted migrations in refs/pr-merge..."
+          node "${PINNED_ROLLBACK}" assert-no-conversion-attrs
+
+      - name: Bind overlaid migration bytes to attested blob OIDs
+        env:
+          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        run: |
+          set -euo pipefail
+          if [ ! -f "${PINNED_ROLLBACK}" ]; then
+            echo "::error::Pinned neon-rehearsal-rollback.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
+          echo "Requiring overlaid prisma/migrations files match attested PR blob OIDs before trusted migrate deploy..."
+          node "${PINNED_ROLLBACK}" assert-overlay-blob-oids --dir "${{ runner.temp }}/rehearsal-ledger"
+
+      - name: Apply PR migrations with trusted prisma
+        run: |
+          set -euo pipefail
+          echo "Running trusted prisma migrate deploy against rehearsal branch (PR SQL as data)..."
+          # Redirect prisma progress; do not echo env. DATABASE_URL is masked.
+          npx prisma migrate deploy
+          echo "trusted migrate deploy OK"
+
+      - name: Require pending migrations recorded applied
+        env:
+          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        run: |
+          set -euo pipefail
+          if [ ! -f "${PINNED_ROLLBACK}" ]; then
+            echo "::error::Pinned neon-rehearsal-rollback.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
+          echo "Requiring every attested pending migration recorded applied in _prisma_migrations..."
+          node "${PINNED_ROLLBACK}" assert-ledger-applied --dir "${{ runner.temp }}/rehearsal-ledger"
+
+      - name: Capture post-apply schema on rehearsal branch
+        env:
+          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        run: |
+          set -euo pipefail
+          if [ ! -f "${PINNED_ROLLBACK}" ]; then
+            echo "::error::Pinned neon-rehearsal-rollback.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
+          echo "Capturing trusted post-apply schema on the rehearsal branch..."
+          node "${PINNED_ROLLBACK}" capture --dir "${{ runner.temp }}/rehearsal-post-apply"
+          node "${PINNED_ROLLBACK}" assert-capture-nonempty --dir "${{ runner.temp }}/rehearsal-post-apply"
+
+      - name: Upload post-apply schema capture
+        uses: actions/upload-artifact@v4
+        with:
+          name: neon-rehearsal-post-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/rehearsal-post-apply/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload pending migration ledger
+        uses: actions/upload-artifact@v4
+        with:
+          name: neon-rehearsal-ledger-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/rehearsal-ledger/
+          if-no-files-found: error
+          retention-days: 1
+
+  rehearse:
+    name: Neon COW rehearse
+    needs: [provision, apply]
+    if: inputs.operation == 'create'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ needs.provision.outputs.database_url }}
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - name: Decode throwaway DATABASE_URL
+        run: |
+          set -euo pipefail
+          if [ -z "${DATABASE_URL:-}" ]; then
+            echo "::error::provision did not output database_url; failing closed."
+            exit 1
+          fi
+          DECODED=$(printf '%s' "$DATABASE_URL" | base64 -d)
+          if [ -z "$DECODED" ]; then
+            echo "::error::database_url decoded empty; failing closed."
+            exit 1
+          fi
+          echo "::add-mask::${DECODED}"
+          PW=$(printf '%s' "$DECODED" | sed -n 's|.*://[^:]*:\([^@]*\)@.*|\1|p' || true)
+          if [ -n "${PW}" ]; then
+            echo "::add-mask::${PW}"
+          fi
+          {
+            echo "DATABASE_URL<<EOF"
+            echo "${DECODED}"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+          HOST=$(printf '%s' "$DECODED" | sed -n 's|.*@\([^/?]*\).*|\1|p' || true)
+          echo "Rehearsal DATABASE_URL host=${HOST:-unknown} (credentials masked)"
+
+      - name: Check out trusted verifiers
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/schema-diff-guard.mjs
+            scripts/lib/is-main.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Pin verifiers off the PR tree
+        run: |
+          set -euo pipefail
+          DEST="${{ runner.temp }}"
+          cp scripts/schema-diff-guard.mjs "${DEST}/schema-diff-guard.mjs"
+          mkdir -p "${DEST}/lib"
+          cp scripts/lib/is-main.mjs "${DEST}/lib/is-main.mjs"
+          chmod a-w \
+            "${DEST}/schema-diff-guard.mjs" \
+            "${DEST}/lib/is-main.mjs"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/merge
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Reject destructive SQL in committed migrations
+        env:
+          PINNED_DIFF_GUARD: ${{ runner.temp }}/schema-diff-guard.mjs
+        run: |
+          set -euo pipefail
+          if [ ! -f "${PINNED_DIFF_GUARD}" ]; then
+            echo "::error::Pinned schema-diff-guard.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
+          # Fail closed before npm ci and migrate deploy: DROP/TRUNCATE/DELETE
+          # in migration files can destroy data while leaving final Prisma
+          # schema unchanged. Import the pinned copy, never the PR tree.
+          node --input-type=module <<'EOF'
+          import fs from "node:fs";
+          import path from "node:path";
+          import { pathToFileURL } from "node:url";
+          const guardPath = process.env.PINNED_DIFF_GUARD;
+          if (!guardPath || !fs.existsSync(guardPath)) {
+            console.error("Pinned schema-diff-guard.mjs missing; fail closed.");
+            process.exit(1);
+          }
+          const { inspectCommittedMigrations } = await import(
+            pathToFileURL(guardPath).href
+          );
+          const dir = path.join(process.cwd(), "prisma", "migrations");
+          const result = inspectCommittedMigrations(dir, fs);
+          if (!result.safe) {
+            console.error("Destructive SQL found in committed migrations:");
+            for (const item of result.rejected.slice(0, 20)) {
+              console.error(`- ${item.migration}: ${item.reason}`);
+            }
+            process.exit(1);
+          }
+          console.log(`Scanned ${result.scanned.length} migration(s); no destructive SQL.`);
+          EOF
+
+      # ignore-scripts: PR lifecycle scripts must not run. This job has
+      # DATABASE_URL (throwaway branch, unique role password) only.
+      - run: npm ci --ignore-scripts
+      - run: npx prisma generate
 
       - name: Apply migrations on rehearsal branch
-        if: inputs.operation == 'create'
         run: |
           set -euo pipefail
           echo "Running prisma migrate deploy against rehearsal branch (mirrors scripts/build.mjs prod path)..."
           # Redirect prisma progress; do not echo env. DATABASE_URL is masked.
-          # Only DATABASE_URL is available here — NEON_API_KEY is not in step env.
           npx prisma migrate deploy
           echo "Verifying zero schema drift on rehearsal branch..."
           # Prisma 7 renamed these: the live database is now read via the
@@ -423,25 +833,179 @@ jobs:
           echo "migrate deploy + zero-drift verify OK"
 
       - name: Run unit tests against rehearsal branch
-        if: inputs.operation == 'create'
         run: |
           set -euo pipefail
           echo "Running vitest with DATABASE_URL pointed at the Neon rehearsal branch..."
           npx vitest run --reporter=verbose
 
+  verify:
+    name: Neon COW verify
+    needs: [provision, apply, rehearse]
+    if: inputs.operation == 'create'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: ${{ needs.provision.outputs.database_url }}
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - name: Decode throwaway DATABASE_URL
+        run: |
+          set -euo pipefail
+          if [ -z "${DATABASE_URL:-}" ]; then
+            echo "::error::provision did not output database_url; failing closed."
+            exit 1
+          fi
+          DECODED=$(printf '%s' "$DATABASE_URL" | base64 -d)
+          if [ -z "$DECODED" ]; then
+            echo "::error::database_url decoded empty; failing closed."
+            exit 1
+          fi
+          echo "::add-mask::${DECODED}"
+          PW=$(printf '%s' "$DECODED" | sed -n 's|.*://[^:]*:\([^@]*\)@.*|\1|p' || true)
+          if [ -n "${PW}" ]; then
+            echo "::add-mask::${PW}"
+          fi
+          {
+            echo "DATABASE_URL<<EOF"
+            echo "${DECODED}"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+          HOST=$(printf '%s' "$DECODED" | sed -n 's|.*@\([^/?]*\).*|\1|p' || true)
+          echo "Rehearsal DATABASE_URL host=${HOST:-unknown} (credentials masked)"
+
+      - name: Check out trusted rollback verifier
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          # Trusted verifier + the Prisma CLI inputs it needs. Not PR code.
+          sparse-checkout: |
+            scripts/neon-rehearsal-rollback.mjs
+            scripts/schema-diff-guard.mjs
+            scripts/lib/is-main.mjs
+            package.json
+            package-lock.json
+            prisma.config.ts
+            prisma/schema.prisma
+          sparse-checkout-cone-mode: false
+
+      - name: Pin rollback verifier off the PR tree
+        run: |
+          set -euo pipefail
+          DEST="${{ runner.temp }}"
+          cp scripts/neon-rehearsal-rollback.mjs "${DEST}/neon-rehearsal-rollback.mjs"
+          cp scripts/schema-diff-guard.mjs "${DEST}/schema-diff-guard.mjs"
+          mkdir -p "${DEST}/lib"
+          cp scripts/lib/is-main.mjs "${DEST}/lib/is-main.mjs"
+          chmod a-w \
+            "${DEST}/neon-rehearsal-rollback.mjs" \
+            "${DEST}/schema-diff-guard.mjs" \
+            "${DEST}/lib/is-main.mjs"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # Trusted tree (github.workflow_sha), not PR code. ignore-scripts:
+      # sparse checkout has no scripts/setup-hooks.sh; postinstall would
+      # fail the gate on every run. The pinned verifier needs installed
+      # deps (prisma, pg), not git hooks.
+      - run: npm ci --ignore-scripts
+
+      - name: Download pre-apply schema capture
+        uses: actions/download-artifact@v4
+        with:
+          name: neon-rehearsal-pre-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/rehearsal-rollback
+
+      - name: Download post-apply schema capture
+        uses: actions/download-artifact@v4
+        with:
+          name: neon-rehearsal-post-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/rehearsal-post-apply
+
+      - name: Download pending migration ledger
+        uses: actions/download-artifact@v4
+        with:
+          name: neon-rehearsal-ledger-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/rehearsal-ledger
+
+      - name: Require trusted capture contents are non-empty
+        env:
+          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        run: |
+          set -euo pipefail
+          if [ ! -f "${PINNED_ROLLBACK}" ]; then
+            echo "::error::Pinned neon-rehearsal-rollback.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
+          echo "Requiring pre-apply, post-apply, and ledger capture CONTENTS are non-empty..."
+          node "${PINNED_ROLLBACK}" assert-capture-nonempty --dir "${{ runner.temp }}/rehearsal-rollback"
+          node "${PINNED_ROLLBACK}" assert-capture-nonempty --dir "${{ runner.temp }}/rehearsal-post-apply"
+          node "${PINNED_ROLLBACK}" assert-capture-nonempty --dir "${{ runner.temp }}/rehearsal-ledger"
+
+      # Positive attestation (#1529): live schema must equal the trusted
+      # post-apply capture BEFORE rollback. A no-op apply leaves the
+      # branch at the clean baseline, which cannot match that capture.
+      # Ledger re-assert: live _prisma_migrations must still contain
+      # exactly the attested pending set as applied. Schema-bytes
+      # equality alone does not prove a migration ran.
+      - name: Require live schema equals trusted post-apply capture
+        env:
+          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        run: |
+          set -euo pipefail
+          if [ ! -f "${PINNED_ROLLBACK}" ]; then
+            echo "::error::Pinned neon-rehearsal-rollback.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
+          echo "Requiring live COW-branch schema to equal the trusted post-apply capture..."
+          node "${PINNED_ROLLBACK}" assert-live-matches --dir "${{ runner.temp }}/rehearsal-post-apply"
+
+      - name: Re-assert pending migration ledger
+        env:
+          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        run: |
+          set -euo pipefail
+          if [ ! -f "${PINNED_ROLLBACK}" ]; then
+            echo "::error::Pinned neon-rehearsal-rollback.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
+          echo "Re-asserting live _prisma_migrations still contains the attested pending set as applied..."
+          node "${PINNED_ROLLBACK}" assert-ledger-applied --dir "${{ runner.temp }}/rehearsal-ledger"
+
       # #1417: reverse-diff the live (post-apply) DB back to the captured
       # pre-apply Prisma schema, execute that SQL, and fail if the
       # post-rollback dump/catalog does not match the capture.
-      # DATABASE_URL only — do not grant NEON_API_KEY here.
+      # DATABASE_URL only — this runner never executed PR code.
       - name: Roll back PR migrations and verify schema
-        if: inputs.operation == 'create'
+        env:
+          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
         run: |
           set -euo pipefail
+          if [ ! -f "${PINNED_ROLLBACK}" ]; then
+            echo "::error::Pinned neon-rehearsal-rollback.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
           echo "Rolling back PR migrations on the rehearsal branch and verifying the schema round-trip..."
-          node scripts/neon-rehearsal-rollback.mjs rollback --dir "${{ runner.temp }}/rehearsal-rollback"
+          node "${PINNED_ROLLBACK}" rollback --dir "${{ runner.temp }}/rehearsal-rollback"
+
+      - name: Restore migration ledger to baseline
+        env:
+          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        run: |
+          set -euo pipefail
+          if [ ! -f "${PINNED_ROLLBACK}" ]; then
+            echo "::error::Pinned neon-rehearsal-rollback.mjs missing from runner temp; refusing to load a PR-tree verifier."
+            exit 1
+          fi
+          echo "Restoring _prisma_migrations to the pre-apply applied set..."
+          node "${PINNED_ROLLBACK}" restore-ledger --dir "${{ runner.temp }}/rehearsal-ledger"
 
       - name: Upload rehearsal rollback evidence
-        if: always() && inputs.operation == 'create'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: neon-rehearsal-rollback-${{ github.event.pull_request.number }}-${{ github.run_id }}
@@ -449,14 +1013,58 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  cleanup:
+    name: Neon COW cleanup
+    needs: [provision, apply, rehearse, verify]
+    if: always() && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEON_API: https://console.neon.tech/api/v2
+      NEON_DB_NAME: neondb
+      NEON_ROLE_NAME: neondb_owner
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - name: Refuse fork PRs
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
+            echo "::error title=Fork PR::schema rehearsal does not run for fork PRs (privileged trigger)"
+            exit 1
+          fi
+
+      - name: Check out trusted cow-guard
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/neon-rehearsal-cow-guard.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Pin cow-guard off the PR tree
+        run: |
+          set -euo pipefail
+          cp scripts/neon-rehearsal-cow-guard.mjs "${{ runner.temp }}/neon-rehearsal-cow-guard.mjs"
+          chmod a-w "${{ runner.temp }}/neon-rehearsal-cow-guard.mjs"
+
+      - name: Authenticate caller
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          REPOSITORY: ${{ github.repository }}
+          JOB_ID: ${{ github.job }}
+          GUARD: ${{ runner.temp }}/neon-rehearsal-cow-guard.mjs
+        run: |
+          set -euo pipefail
+          node "$GUARD" authenticate-caller
+
       - name: Delete Neon rehearsal branch
-        if: always()
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           RUN_ID: ${{ github.run_id }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
           GUARD: ${{ runner.temp }}/neon-rehearsal-cow-guard.mjs
         run: |
           set -euo pipefail
@@ -466,56 +1074,39 @@ jobs:
             exit 1
           fi
 
+          # Recompute the namespaced name from GitHub context. Do not read
+          # job outputs, GITHUB_ENV from the other job, or an arbitrary
+          # branch id — those would be a confused-deputy delete.
           EXPECTED_NAME=$(node "$GUARD" expected-branch-name)
-
-          # Prefer the id created in this job, but never trust it without
-          # resolving name → expected namespace. A delete-only call has no
-          # REHEARSAL_BRANCH_ID; look the expected name up instead.
-          BRANCH_ID="${REHEARSAL_BRANCH_ID:-}"
-          BRANCH_NAME="${REHEARSAL_BRANCH_NAME:-}"
-
-          if [ -n "${BRANCH_ID}" ]; then
-            HTTP=$(curl -sS -o /tmp/neon-get.json -w "%{http_code}" \
-              "${NEON_API}/projects/${NEON_PROJECT_ID}/branches/${BRANCH_ID}" \
-              -H "Accept: application/json" \
-              -H "Authorization: Bearer ${NEON_API_KEY}") || HTTP="curl-failed"
-            if [ "$HTTP" = "200" ]; then
-              BRANCH_NAME=$(jq -r '.branch.name // empty' /tmp/neon-get.json)
-            elif [ "$HTTP" = "404" ]; then
-              echo "Branch ${BRANCH_ID} already gone (HTTP 404)."
-              rm -f /tmp/neon-get.json
-              exit 0
-            else
-              echo "::warning::GET branch ${BRANCH_ID} returned HTTP ${HTTP}; falling back to name lookup"
-              BRANCH_ID=""
-              BRANCH_NAME=""
-            fi
-            rm -f /tmp/neon-get.json
+          if ! printf '%s' "$EXPECTED_NAME" | grep -Eq '^cow/pr-[0-9]+-[0-9]+$'; then
+            echo "::error::refusing delete of '${EXPECTED_NAME}'; not in the cow/pr-<n>-<run> namespace"
+            exit 1
           fi
-
-          if [ -z "${BRANCH_ID}" ]; then
-            HTTP=$(curl -sS -o /tmp/neon-branches.json -w "%{http_code}" \
-              "${NEON_API}/projects/${NEON_PROJECT_ID}/branches" \
-              -H "Accept: application/json" \
-              -H "Authorization: Bearer ${NEON_API_KEY}")
-            if [ "$HTTP" != "200" ]; then
-              echo "::error::Neon list branches failed HTTP ${HTTP} (cannot resolve namespaced delete)"
-              exit 1
-            fi
-            BRANCH_ID=$(jq -r --arg n "$EXPECTED_NAME" \
-              '.branches[] | select(.name == $n) | .id' /tmp/neon-branches.json | head -1)
-            BRANCH_NAME=$(jq -r --arg n "$EXPECTED_NAME" \
-              '.branches[] | select(.name == $n) | .name' /tmp/neon-branches.json | head -1)
-            rm -f /tmp/neon-branches.json
-            if [ -z "${BRANCH_ID}" ]; then
-              echo "No branch named ${EXPECTED_NAME} — already deleted."
-              exit 0
-            fi
-          fi
-
-          BRANCH_NAME="${BRANCH_NAME:-$EXPECTED_NAME}"
-          export BRANCH_NAME
+          export BRANCH_NAME="$EXPECTED_NAME"
           node "$GUARD" authenticate-delete-target
+
+          HTTP=$(curl -sS -o /tmp/neon-branches.json -w "%{http_code}" \
+            "${NEON_API}/projects/${NEON_PROJECT_ID}/branches" \
+            -H "Accept: application/json" \
+            -H "Authorization: Bearer ${NEON_API_KEY}")
+          if [ "$HTTP" != "200" ]; then
+            echo "::error::Neon list branches failed HTTP ${HTTP} (cannot resolve namespaced delete)"
+            exit 1
+          fi
+          BRANCH_ID=$(jq -r --arg n "$EXPECTED_NAME" \
+            '.branches[] | select(.name == $n) | .id' /tmp/neon-branches.json | head -1)
+          BRANCH_NAME=$(jq -r --arg n "$EXPECTED_NAME" \
+            '.branches[] | select(.name == $n) | .name' /tmp/neon-branches.json | head -1)
+          rm -f /tmp/neon-branches.json
+          if [ -z "${BRANCH_ID}" ]; then
+            echo "No branch named ${EXPECTED_NAME} — already deleted."
+            exit 0
+          fi
+
+          if [ "$BRANCH_NAME" != "$EXPECTED_NAME" ]; then
+            echo "::error::refusing delete of '${BRANCH_NAME}'; expected '${EXPECTED_NAME}'"
+            exit 1
+          fi
 
           echo "Deleting Neon branch_id=${BRANCH_ID} name=${BRANCH_NAME}..."
           HTTP=$(curl -sS -o /tmp/neon-delete.json -w "%{http_code}" -X DELETE \
@@ -523,6 +1114,7 @@ jobs:
             -H "Accept: application/json" \
             -H "Authorization: Bearer ${NEON_API_KEY}") || HTTP="curl-failed"
 
+          # HTTP 404 = already gone (success).
           if [ "$HTTP" = "200" ] || [ "$HTTP" = "204" ] || [ "$HTTP" = "404" ]; then
             echo "Deleted (or already gone) rehearsal branch ${BRANCH_ID} HTTP ${HTTP}"
             rm -f /tmp/neon-delete.json

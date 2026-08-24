@@ -2,7 +2,7 @@
 
 **Issue:** [#585](https://github.com/The-AIE/conference-os/issues/585) (apply) + [#1417](https://github.com/The-AIE/conference-os/issues/1417) (executed rollback)  
 **Pipeline stage:** Rehearsal in [staged-promotion-pipeline.md](./staged-promotion-pipeline.md)  
-**Workflow:** `.github/workflows/neon-schema-rehearsal.yml` (`pull_request_target` caller) → `.github/workflows/neon-rehearsal-cow.yml` (reusable, pinned to a 40-hex SHA) → job `neon-cow` (create + rehearse + delete in one job so `DATABASE_URL` is never a job output). Git-only migration guards remain in `.github/workflows/schema-migration-guard.yml` (`pull_request`) and do not receive `NEON_API_KEY`.
+**Workflow:** `.github/workflows/neon-schema-rehearsal.yml` (`pull_request_target` caller) → `.github/workflows/neon-rehearsal-cow.yml` (reusable, pinned to a 40-hex SHA) → five jobs (`provision`, `apply`, `rehearse`, `verify`, `cleanup`) so `NEON_API_KEY` never shares a runner with PR code, PR migration SQL is applied with trusted prisma as data, and rollback runs on a runner that never executed PR code. Git-only migration guards remain in `.github/workflows/schema-migration-guard.yml` (`pull_request`) and do not receive `NEON_API_KEY`.
 
 When a pull request touches any path under `prisma/**`, CI creates an instant
 Neon **copy-on-write** branch off the dedicated `schema-rehearsal-baseline`
@@ -58,13 +58,24 @@ The in-repo fix is:
    `github.workflow_ref` must be this caller file at `refs/heads/main` or
    `refs/heads/release`. A same-repo `pull_request` workflow that passes
    `NEON_API_KEY` is refused before the key is placed in any step env.
-   `operation: delete` resolves `ci-rehearsal-pr-<pr>-<run>-<attempt>` itself
+   `operation: delete` resolves `cow/pr-<pr>-<run>` itself
    and never accepts an arbitrary supplied branch id.
-4. **`DATABASE_URL` stays in the creating job.** GitHub withholds `::add-mask::`'d
-   values from job/reusable outputs, so the URI is written to `GITHUB_ENV` and
-   consumed by later steps in the same job. Capture / apply / test / rollback
-   run there and never receive `NEON_API_KEY`. Before PR code runs, the child
-   `neondb_owner` password is rotated (and the parent
+4. **`NEON_API_KEY` never shares a runner with PR code (#1529).** `provision`
+   creates the throwaway COW branch, captures the pre-apply schema, and
+   outputs the child URI as `outputs.database_url` (masked; encoded so
+   GitHub's masker does not replace the job output with `***`). That URI is
+   not the project key. `apply` overlays the PR's `prisma/migrations/**` as
+   git data, attests the pending PR migration ledger from a trusted git
+   object diff (`HEAD..refs/pr-merge`; fail closed if `schema.prisma`
+   changed with no added migration, or if an applied migration is edited
+   or deleted), runs trusted `prisma migrate deploy`, requires every
+   pending name recorded applied in `_prisma_migrations`, then captures
+   the post-apply schema. Empty captures fail closed. `rehearse` (PR merge-ref, generate, vitest) and
+   `verify` (live == trusted post-apply AND live ledger == attested
+   pending set, then rollback of schema AND ledger) receive
+   `DATABASE_URL` only. `cleanup` holds the key on a fresh runner and
+   recomputes `cow/pr-<n>-<run>` from GitHub context. Before PR code runs,
+   the child `neondb_owner` password is rotated (and the parent
    `schema-rehearsal-baseline` protected flag is read — a Neon protected parent
    does not inherit role passwords onto children).
 5. **Cleanup fails closed.** The delete step is `if: always()` and a non-404
@@ -100,7 +111,7 @@ the Dependabot-secret-store argument from the old `pull_request` job.
 1. Open a draft PR that only touches a harmless file under `prisma/` (or re-run
    checks on an existing schema PR).
 2. Confirm the job creates a branch named
-   `ci-rehearsal-pr-<n>-<run_id>-<attempt>`, captures, migrates, tests, rolls
+   `cow/pr-<n>-<run_id>`, captures, migrates, tests, rolls
    back, and deletes it.
 3. In the job log, grep `NEON_REHEARSAL_ROLLBACK_RESULT=`. `PASS` means a
    rollback SQL script was executed, the observed `_prisma_migrations` delta
@@ -113,7 +124,7 @@ the Dependabot-secret-store argument from the old `pull_request` job.
    delta does not cover the captured pending set. Confirm the
    `neon-rehearsal-rollback-*` artifact names the migrations, duration, and
    that result.
-4. In the Neon Console, confirm no orphaned `ci-rehearsal-pr-*` branches remain
+4. In the Neon Console, confirm no orphaned `cow/pr-*` branches remain
    (branches also set `expires_at` ~6 hours out as a safety net).
 
 ## What the job does (flow)
@@ -136,14 +147,29 @@ detect-prisma-paths ──prisma/** unchanged──► skip rehearsal (success)
         capture pre-apply schema (prisma db pull + migrate diff + pg catalog)
                 │
                 ▼
-        prisma migrate deploy + zero-drift migrate diff
+        trusted apply: overlay PR prisma/migrations as data
                 │
                 ▼
-        npx vitest run
+        attest pending PR migration ledger from trusted git diff
+        HEAD..refs/pr-merge (fail closed if schema.prisma changed with
+        an empty added set, or if an applied migration is edited/deleted);
+        prisma migrate deploy;
+        require each pending name recorded applied in _prisma_migrations
+                │
+                ▼
+        capture trusted post-apply schema (contents must be non-empty)
+                │
+                ▼
+        npx vitest run (PR-tainted; DB-state claims are not the gate)
+                │
+                ▼
+        live schema must equal trusted post-apply capture (fail closed)
+        AND live _prisma_migrations delta == attested pending set
                 │
                 ▼
         rollback: prisma migrate diff (live DB → captured pre-apply) --script
                   + prisma db execute + dump/catalog compare
+                  + restore _prisma_migrations to the pre-apply applied set
                   PASS  if SQL was executed, COUNT>0, captured pending is
                         covered by the observed delta, and post-rollback =
                         pre-apply (dump + catalog)
@@ -185,7 +211,18 @@ described. The rehearsal does that on the same throwaway branch:
    delta. An executed rollback with COUNT=0 is FAIL, not PASS. A
    non-empty captured pending set with nothing executed is FAIL, not SKIP.
    An observed delta that does not cover the captured pending set is FAIL.
-2. **Apply** — unchanged `prisma migrate deploy` + zero-drift verify.
+2. **Apply** — attest pending PR migration ledger from a trusted git
+   object diff (`git diff --raw -z --no-renames --abbrev=40 HEAD..refs/pr-merge -- prisma/migrations
+   prisma/schema.prisma`), then bind overlaid bytes to the recorded PR blob OIDs,
+   then unchanged `prisma migrate deploy` +
+   require each pending name recorded applied in `_prisma_migrations` +
+   zero-drift verify. A schema.prisma change with no added migration
+   fails closed before deploy, as does editing or deleting an
+   already-applied migration (filesystem-minus-live would miss both),
+   as does a symlink/gitlink/executable at an allowlisted migration path
+   (name-status has no mode; `--raw` does).
+   The only legitimate no-op is no `prisma/migrations` change and no
+   `prisma/schema.prisma` change.
 3. **Rollback** — `prisma migrate diff --from-config-datasource
    --to-schema <captured pre-apply.prisma> --script`, sanitize away any
    `_prisma_migrations` statements, `prisma db execute`. Reverse-diff needs
