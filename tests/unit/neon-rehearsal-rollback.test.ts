@@ -50,15 +50,24 @@ type WorkflowJob = {
   env?: Record<string, string>;
   steps?: WorkflowStep[];
   if?: unknown;
+  uses?: string;
+  secrets?: Record<string, string>;
+  needs?: string | string[];
+  name?: string;
 };
 
 type WorkflowDoc = {
   jobs?: Record<string, WorkflowJob>;
+  on?: unknown;
 };
 
-const WORKFLOW_PATH = resolve(
+const CALLER_PATH = resolve(
   process.cwd(),
-  ".github/workflows/schema-migration-guard.yml",
+  ".github/workflows/neon-schema-rehearsal.yml",
+);
+const COW_PATH = resolve(
+  process.cwd(),
+  ".github/workflows/neon-rehearsal-cow.yml",
 );
 
 const PRE_APPLY_SQL = `CREATE TABLE "rehearsal_proof" (
@@ -1384,12 +1393,20 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
   });
 
   describe("workflow wiring contract", () => {
-    const yml = readFileSync(WORKFLOW_PATH, "utf8");
-    const doc = load(yml) as WorkflowDoc;
+    const callerYml = readFileSync(CALLER_PATH, "utf8");
+    const caller = load(callerYml) as WorkflowDoc;
+    const cowYml = readFileSync(COW_PATH, "utf8");
+    const cow = load(cowYml) as WorkflowDoc;
 
     function rehearsalJob(): WorkflowJob {
-      const job = doc.jobs?.["neon-schema-rehearsal"];
+      const job = caller.jobs?.["neon-schema-rehearsal"];
       expect(job, "missing neon-schema-rehearsal job").toBeTruthy();
+      return job!;
+    }
+
+    function cowJob(): WorkflowJob {
+      const job = cow.jobs?.["neon-cow"];
+      expect(job, "missing neon-cow job").toBeTruthy();
       return job!;
     }
 
@@ -1406,7 +1423,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
     }
 
     it("captures before apply, rolls back after tests, deletes last with if: always()", () => {
-      const job = rehearsalJob();
+      const job = cowJob();
       const capture = namedStepIndex(
         job,
         "Capture pre-apply schema on rehearsal branch",
@@ -1420,20 +1437,34 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         job,
         "Roll back PR migrations and verify schema",
       );
-      const del = namedStepIndex(job, "Delete Neon rehearsal branch");
+      const delStep = namedStepIndex(job, "Delete Neon rehearsal branch");
       expect(capture).toBeLessThan(apply);
       expect(apply).toBeLessThan(tests);
       expect(tests).toBeLessThan(rollback);
-      expect(rollback).toBeLessThan(del);
+      expect(rollback).toBeLessThan(delStep);
 
-      const deleteStep = stepByName(job, "Delete Neon rehearsal branch");
-      expect(deleteStep.if).toBe("always()");
+      const del = caller.jobs?.["neon-cow-delete"];
+      expect(del, "missing neon-cow-delete job").toBeTruthy();
+      expect(String(del?.if)).toMatch(/always\(\)/);
     });
 
     it("does not put NEON_API_KEY in job-level env or the new rollback steps", () => {
-      const job = rehearsalJob();
-      expect(Object.hasOwn(job.env ?? {}, "NEON_API_KEY")).toBe(false);
+      // Job-level env is visible to every step, including any PR-injected
+      // step. The key must stay step-scoped on the Neon API calls only.
+      for (const [id, job] of Object.entries(caller.jobs ?? {})) {
+        expect(
+          Object.hasOwn(job.env ?? {}, "NEON_API_KEY"),
+          `caller job ${id} must not put NEON_API_KEY in job-level env`,
+        ).toBe(false);
+      }
+      for (const [id, job] of Object.entries(cow.jobs ?? {})) {
+        expect(
+          Object.hasOwn(job.env ?? {}, "NEON_API_KEY"),
+          `cow job ${id} must not put NEON_API_KEY in job-level env`,
+        ).toBe(false);
+      }
 
+      const job = cowJob();
       const capture = stepByName(
         job,
         "Capture pre-apply schema on rehearsal branch",
@@ -1446,7 +1477,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       expect(Object.hasOwn(capture.env ?? {}, "NEON_API_KEY")).toBe(false);
       expect(Object.hasOwn(rollback.env ?? {}, "NEON_API_KEY")).toBe(false);
       expect(Object.hasOwn(upload.env ?? {}, "NEON_API_KEY")).toBe(false);
-      expect(upload.if).toBe("always()");
+      expect(String(upload.if)).toMatch(/always\(\)/);
       expect(capture.run).toMatch(
         /node scripts\/neon-rehearsal-rollback\.mjs capture --dir "\$\{\{ runner\.temp \}\}\/rehearsal-rollback"/,
       );
@@ -1464,7 +1495,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
     });
 
     it("keeps npm ci --ignore-scripts and does not weaken existing rehearsal steps", () => {
-      const job = rehearsalJob();
+      const job = cowJob();
       const runs = (job.steps ?? []).map((step) => step.run ?? "").join("\n");
       expect(runs).toMatch(/npm ci --ignore-scripts/);
       expect(runs).toMatch(/npx prisma migrate deploy/);
@@ -1472,6 +1503,25 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       const apply = stepByName(job, "Apply migrations on rehearsal branch");
       expect(apply.run).toMatch(/--from-config-datasource/);
       expect(apply.run).toMatch(/--to-schema prisma\/schema\.prisma/);
+    });
+
+    it("pins Neon create/delete to a SHA-pinned reusable workflow and step-scopes the key there", () => {
+      const rehearsal = rehearsalJob();
+      const del = caller.jobs?.["neon-cow-delete"];
+      const pin = String(rehearsal.uses ?? "");
+      expect(pin).toMatch(
+        /^The-AIE\/conference-os\/\.github\/workflows\/neon-rehearsal-cow\.yml@[0-9a-f]{40}$/,
+      );
+      expect(del?.uses).toBe(pin);
+
+      const cowSteps = cowJob();
+      const stepsWithKey = (cowSteps.steps ?? []).filter((step) =>
+        Object.hasOwn(step.env ?? {}, "NEON_API_KEY"),
+      );
+      expect(stepsWithKey.map((step) => step.name)).toEqual([
+        "Create Neon COW branch off the clean rehearsal baseline",
+        "Delete Neon rehearsal branch",
+      ]);
     });
   });
 });

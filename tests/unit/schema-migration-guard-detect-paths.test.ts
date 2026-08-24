@@ -46,17 +46,17 @@ type WorkflowDoc = {
 const DETECT_SCHEMA_OUTPUT = "${{ steps.detect.outputs.schema }}";
 const DEPENDABOT_EXCLUSION =
   "github.event.pull_request.user.login != 'dependabot[bot]'";
-// Dependabot runs see the Dependabot secret store, never the repository
-// Actions secrets, so the rehearsal's required-secrets step can only
-// hard-fail there. The exclusion is author-scoped on purpose: every other
-// schema-touching PR must still fail closed when a secret is missing.
+// A Dependabot lockfile or action bump must not provision a live Neon
+// COW branch: cost with no rehearsal value, and npm ci from an untrusted
+// lockfile against a provisioned database. This holds on
+// pull_request_target independently of which secret store Dependabot sees.
 const REHEARSAL_IF =
-  `needs.detect-prisma-paths.outputs.schema == 'true' && ${DEPENDABOT_EXCLUSION}`;
+  "needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'";
 
 const repoRoot = process.cwd();
 const workflowPath = resolve(
   repoRoot,
-  ".github/workflows/schema-migration-guard.yml",
+  ".github/workflows/neon-schema-rehearsal.yml",
 );
 const detectorScript = resolve(repoRoot, "scripts/detect-schema-paths.mjs");
 const fixturesDir = resolve(
@@ -68,6 +68,9 @@ const REQUIRED_TRIGGER_PATHS = [
   "prisma/schema.prisma",
   "prisma/migrations/20260101000000_x/migration.sql",
   ".github/workflows/schema-migration-guard.yml",
+  ".github/workflows/neon-schema-rehearsal.yml",
+  ".github/workflows/neon-rehearsal-cow.yml",
+  "scripts/neon-rehearsal-cow-guard.mjs",
   "scripts/neon-rehearsal-rollback.mjs",
   "scripts/schema-diff-guard.mjs",
   "scripts/detect-schema-paths.mjs",
@@ -93,8 +96,13 @@ describe("workflow wiring contract (#1428 detect-prisma-paths)", () => {
     expect(detect.run).not.toMatch(/\bPATTERN=/);
     expect(detect.run).not.toMatch(/grep\s+-qE/);
     expect(detect.env.BASE_REF).toBe("${{ github.base_ref }}");
+    expect(detect.env.PR_NUMBER).toBe(
+      "${{ github.event.pull_request.number }}",
+    );
     expect(detect.run).toMatch(/origin\/\$\{BASE_REF\}/);
+    expect(detect.run).toMatch(/refs\/pull\/\$\{PR_NUMBER\}\/merge/);
     expect(detect.run).not.toMatch(/github\.base_ref/);
+    expect(detect.run).not.toMatch(/github\.event/);
     expect(SCHEMA_PATH_PREFIXES).not.toContain("scripts/");
   });
 
@@ -190,6 +198,7 @@ describe("workflow wiring contract (#1428 detect-prisma-paths)", () => {
   it("keeps Dependabot out of the rehearsal, which can never hold the Neon secrets", () => {
     const rehearsalIf = realDoc.jobs?.["neon-schema-rehearsal"]?.if;
     expect(rehearsalIf).toContain(DEPENDABOT_EXCLUSION);
+    expect(rehearsalIf).toBe(REHEARSAL_IF);
 
     // Mutation: drop the author clause and the wiring assertion must bite.
     const withoutExclusion = {
@@ -198,7 +207,7 @@ describe("workflow wiring contract (#1428 detect-prisma-paths)", () => {
         ...realDoc.jobs,
         "neon-schema-rehearsal": {
           ...realDoc.jobs?.["neon-schema-rehearsal"],
-          if: "needs.detect-prisma-paths.outputs.schema == 'true'",
+          if: "needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository",
         },
       },
     } as WorkflowDoc;
@@ -242,9 +251,16 @@ describe("workflow wiring contract (#1428 detect-prisma-paths)", () => {
 
   it("checks the exported POSIX ERE with grep -E, not new RegExp", () => {
     const pattern = schemaPathPosixEre();
+    expect(SCHEMA_PATH_EXACT_FILES).toContain("scripts/neon-rehearsal-cow-guard.mjs");
     expect(SCHEMA_PATH_EXACT_FILES).toContain("scripts/schema-diff-guard.mjs");
     expect(SCHEMA_PATH_EXACT_FILES).toContain("prisma.config.ts");
     expect(SCHEMA_PATH_EXACT_FILES).toContain("vitest.config.ts");
+    expect(SCHEMA_PATH_EXACT_FILES).toContain(
+      ".github/workflows/neon-schema-rehearsal.yml",
+    );
+    expect(SCHEMA_PATH_EXACT_FILES).toContain(
+      ".github/workflows/neon-rehearsal-cow.yml",
+    );
     for (const file of REQUIRED_TRIGGER_PATHS) {
       const grep = spawnSync("grep", ["-E", "-e", pattern], {
         encoding: "utf8",
@@ -345,6 +361,9 @@ function runWorkflowDetectStep(runScript: string, files: string[]) {
     gitPath,
     `#!/bin/bash
 set -euo pipefail
+if [ "\${1:-}" = "fetch" ]; then
+  exit 0
+fi
 if [ "\${1:-}" = "merge-base" ]; then
   echo "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   exit 0
@@ -366,6 +385,7 @@ exit 1
       PATH: `${dir}:${process.env.PATH}`,
       GITHUB_OUTPUT: githubOutput,
       BASE_REF: "main",
+      PR_NUMBER: "1",
     },
   });
   const output = readFileSync(githubOutput, "utf8");

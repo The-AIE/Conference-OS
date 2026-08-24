@@ -40,7 +40,7 @@ import {
 const repoRoot = resolveRepoRoot();
 const workflowPath = join(
   repoRoot,
-  ".github/workflows/schema-migration-guard.yml"
+  ".github/workflows/neon-schema-rehearsal.yml"
 );
 const detectorScript = join(repoRoot, "scripts/detect-schema-paths.mjs");
 const fixturesDir = join(
@@ -52,6 +52,9 @@ const REQUIRED_TRIGGER_PATHS = [
   "prisma/schema.prisma",
   "prisma/migrations/20260101000000_x/migration.sql",
   ".github/workflows/schema-migration-guard.yml",
+  ".github/workflows/neon-schema-rehearsal.yml",
+  ".github/workflows/neon-rehearsal-cow.yml",
+  "scripts/neon-rehearsal-cow-guard.mjs",
   "scripts/neon-rehearsal-rollback.mjs",
   "scripts/schema-diff-guard.mjs",
   "scripts/detect-schema-paths.mjs",
@@ -72,13 +75,12 @@ function resolveRepoRoot() {
 }
 
 const DETECT_SCHEMA_OUTPUT = "${{ steps.detect.outputs.schema }}";
-const DEPENDABOT_EXCLUSION =
-  "github.event.pull_request.user.login != 'dependabot[bot]'";
-// Dependabot runs see the Dependabot secret store, never the repository
-// Actions secrets, so the rehearsal's required-secrets step can only
-// hard-fail there. The exclusion is author-scoped on purpose: every other
-// schema-touching PR must still fail closed when a secret is missing.
-const REHEARSAL_IF = `needs.detect-prisma-paths.outputs.schema == 'true' && ${DEPENDABOT_EXCLUSION}`;
+// Three-clause strengthening of the two-clause pin that lived on the
+// pull_request_target caller (#1536): schema-true AND same-repo AND not
+// Dependabot. A lockfile or action bump must not provision a live Neon
+// COW branch (cost, and npm ci from an untrusted lockfile).
+const REHEARSAL_IF =
+  "needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'";
 
 /**
  * Walk the parsed workflow object to the detect-prisma-paths / detect step.
@@ -234,6 +236,9 @@ function runWorkflowDetectStep(runScript, files, extraEnv = {}) {
     gitPath,
     `#!/bin/bash
 set -euo pipefail
+if [ "\${1:-}" = "fetch" ]; then
+  exit 0
+fi
 if [ "\${1:-}" = "merge-base" ]; then
   echo "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   exit 0
@@ -256,6 +261,7 @@ exit 1
       PATH: `${dir}:${process.env.PATH}`,
       GITHUB_OUTPUT: githubOutput,
       BASE_REF: extraEnv.BASE_REF ?? "main",
+      PR_NUMBER: extraEnv.PR_NUMBER ?? "1",
       ...extraEnv,
     },
   });
@@ -297,8 +303,14 @@ test("the workflow calls this script and does not keep a second PATTERN copy", (
 
 test("github.base_ref is passed through step env, not interpolated into the shell", () => {
   assert.equal(realDetect.env.BASE_REF, "${{ github.base_ref }}");
+  assert.equal(
+    realDetect.env.PR_NUMBER,
+    "${{ github.event.pull_request.number }}"
+  );
   assert.match(realDetect.run, /origin\/\$\{BASE_REF\}/);
+  assert.match(realDetect.run, /refs\/pull\/\$\{PR_NUMBER\}\/merge/);
   assert.doesNotMatch(realDetect.run, /github\.base_ref/);
+  assert.doesNotMatch(realDetect.run, /github\.event/);
 });
 
 test("detect step consumes the complete changed-file list (no grep -q pipe)", () => {
