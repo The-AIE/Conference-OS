@@ -640,20 +640,29 @@ function neededJobIds(job, label) {
   return ids;
 }
 
-// spec-and-test-integrity must not be skippable by ANY prerequisite
-// outcome. GitHub skips a job when any needed job fails, is skipped, is
-// cancelled, is an empty matrix, or is a reusable workflow that
-// fails/skips. Step-level no-if checks cannot see that.
+// spec-and-test-integrity must not be skippable by ANY job-level skip
+// shape — its own, or any prerequisite's. GitHub skips a job when it
+// has an empty or cancelled matrix, or when any needed job fails, is
+// skipped, is cancelled, is an empty matrix, or is a reusable workflow
+// that fails/skips. Step-level no-if checks cannot see that.
 //
-// Structural rule: the job has no if: and no needs: — it runs
-// unconditionally on the trigger. The live workflow matches this.
-// Unconditional needs are not allowed: a needed job that `exit 1`s still
-// skips the dependent. Do not grow an if-expression, matrix-emptiness,
-// or uses:-skip catalog.
+// Structural rule: the job has no if:, no strategy:, and no needs: —
+// it runs unconditionally on the trigger. The live workflow matches
+// this. Unconditional needs are not allowed: a needed job that
+// `exit 1`s still skips the dependent. Do not grow an if-expression,
+// matrix-emptiness, or uses:-skip catalog.
 //
 // If needs: is present, every job in the transitive graph is still
 // inspected so skippable shapes fail with a specific reason (if:,
 // strategy:/matrix, job-level uses:) before the no-needs catch-all.
+function assertJobHasNoStrategy(job, label) {
+  assert.equal(
+    Object.hasOwn(job ?? {}, "strategy"),
+    false,
+    `${label} must not set strategy: (an empty or cancelled matrix skips spec-and-test-integrity); got strategy: ${JSON.stringify(job?.strategy)}`
+  );
+}
+
 function assertNeededJobCannotSkipDependent(job, id) {
   assertHasNoIf(job, `needed job ${id}`);
   assert.equal(
@@ -661,11 +670,7 @@ function assertNeededJobCannotSkipDependent(job, id) {
     false,
     `needed job ${id} must not be a reusable workflow (uses: can skip or fail, which skips spec-and-test-integrity); got uses: ${JSON.stringify(job?.uses)}`
   );
-  assert.equal(
-    Object.hasOwn(job ?? {}, "strategy"),
-    false,
-    `needed job ${id} must not set strategy: (an empty or cancelled matrix skips spec-and-test-integrity); got strategy: ${JSON.stringify(job?.strategy)}`
-  );
+  assertJobHasNoStrategy(job, `needed job ${id}`);
 }
 
 function assertIntegrityJobIsUnconditionallyReachable(workflowDoc) {
@@ -673,6 +678,7 @@ function assertIntegrityJobIsUnconditionallyReachable(workflowDoc) {
   assert.ok(jobs && typeof jobs === "object", "missing jobs");
   const start = integrityJob(workflowDoc);
   assertHasNoIf(start, "spec-and-test-integrity");
+  assertJobHasNoStrategy(start, "spec-and-test-integrity");
 
   const visited = new Set();
   const stack = ["spec-and-test-integrity"];
@@ -974,6 +980,12 @@ function withMatrixSkipNeedsPrerequisite(workflowDoc) {
   });
 }
 
+function withEmptyMatrixOnIntegrityJob(workflowDoc) {
+  const clone = structuredClone(workflowDoc);
+  integrityJob(clone).strategy = { matrix: { os: [] } };
+  return yamlRoundTrip(clone);
+}
+
 function withUsesSkipNeedsPrerequisite(workflowDoc) {
   return withNeedsPrerequisite(workflowDoc, {
     uses: "./.github/workflows/ci.yml",
@@ -1213,12 +1225,43 @@ test("spec-and-test-integrity must have no needs; a missing needed job is not al
     false,
     "live spec-and-test-integrity must have no needs:"
   );
+  assert.equal(
+    Object.hasOwn(integrityJob(workflowDoc), "strategy"),
+    false,
+    "live spec-and-test-integrity must have no strategy:"
+  );
 
   const missing = structuredClone(workflowDoc);
   integrityJob(missing).needs = "ghost";
   assert.throws(
     () => assertIntegrityJobIsUnconditionallyReachable(missing),
     /needs missing job ghost/
+  );
+});
+
+test("an empty matrix on spec-and-test-integrity cannot skip the job", () => {
+  const fixtureYaml = loadContractFixture("aq-integrity-empty-matrix.yml");
+  const fixture = load(fixtureYaml);
+  assert.equal(typeof fixtureYaml, "string");
+  assert.ok(integrityJob(fixture).strategy?.matrix);
+  assert.deepEqual(integrityJob(fixture).strategy.matrix.os, []);
+  assert.equal(Object.hasOwn(integrityJob(fixture), "if"), false);
+  assert.equal(Object.hasOwn(integrityJob(fixture), "needs"), false);
+  assertExistingProducerContractPasses(fixture);
+  assert.throws(
+    () => assertIntegrityJobIsUnconditionallyReachable(fixture),
+    /spec-and-test-integrity must not set strategy:/
+  );
+
+  const mutatedLive = withEmptyMatrixOnIntegrityJob(
+    load(readSensorWorkflowYaml())
+  );
+  assertExistingProducerContractPasses(mutatedLive);
+  assertHasNoIf(integrityJob(mutatedLive), "spec-and-test-integrity");
+  assert.equal(Object.hasOwn(integrityJob(mutatedLive), "needs"), false);
+  assert.throws(
+    () => assertIntegrityJobIsUnconditionallyReachable(mutatedLive),
+    /spec-and-test-integrity must not set strategy:/
   );
 });
 

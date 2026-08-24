@@ -1,0 +1,33 @@
+name: aq-integrity-empty-matrix
+# REJECTED (#1535): an empty matrix on spec-and-test-integrity itself skips
+# the job while every producer step stays unconditional and correctly wired.
+# The strategy: prohibition applies to this job, not only its prerequisites.
+jobs:
+  spec-and-test-integrity:
+    strategy:
+      matrix:
+        os: []
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: trusted-base
+          ref: ${{ github.sha }}
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git cat-file -e "${BASE_SHA}^{commit}"
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-spec-todo-delta.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-test-integrity.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-mutation-proof.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
