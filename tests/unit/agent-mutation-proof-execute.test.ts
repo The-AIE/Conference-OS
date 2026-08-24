@@ -72,7 +72,9 @@ function resolveGitBinary(): string {
 
 const ops = operatorFixtures();
 
-describe("mutation-proof execute CLI (#1487)", () => {
+// Real CLI subprocesses (spawnSync, default 8s mutant timeout). Vitest's
+// 5s testTimeout flakes these under full-suite parallelism (#1543).
+describe("mutation-proof execute CLI (#1487)", { timeout: 30_000 }, () => {
   it("test detects the mutation → KILLED, exit 0", () => {
     const fixture = fx(BOOLEAN_KILL);
     const result = runExecuteCli(fixture);
@@ -612,7 +614,7 @@ exec ${JSON.stringify(realGit)} "$@"
   });
 });
 
-describe("one fixture per operator (#1487)", () => {
+describe("one fixture per operator (#1487)", { timeout: 30_000 }, () => {
   it.each([
     ["boolean-literal-inversion", ops.boolean, OPERATOR_BOOLEAN_LITERAL_INVERSION],
     ["unwrap-validated-return", ops.unwrap, OPERATOR_UNWRAP_VALIDATED_RETURN],
