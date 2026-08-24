@@ -10,29 +10,10 @@
  * scripts/agent-mutation-proof.mjs.
  */
 
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { executeMutationProofMain } from "./agent-mutation-proof-execute-lib.mjs";
+import { isMainModule } from "./lib/is-main.mjs";
 
-function isMainModule() {
-  const argv1 = process.argv[1];
-  if (!argv1) return false;
-  let selfPath;
-  try {
-    selfPath = realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return false;
-  }
-  try {
-    return realpathSync(resolve(argv1)) === selfPath;
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
-    throw error;
-  }
-}
-
-if (isMainModule()) {
+if (isMainModule(import.meta.url)) {
   const result = executeMutationProofMain(process.argv.slice(2));
   process.exitCode = result.exitCode;
 }
