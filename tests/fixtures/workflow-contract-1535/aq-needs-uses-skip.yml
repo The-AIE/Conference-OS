@@ -1,0 +1,33 @@
+name: aq-needs-uses-skip
+# REJECTED (#1535): a reusable-workflow (uses:) prerequisite that fails or
+# is skipped skips spec-and-test-integrity while every producer step stays
+# unconditional and correctly wired.
+jobs:
+  disable-sensors:
+    uses: ./.github/workflows/ci.yml
+  spec-and-test-integrity:
+    needs: disable-sensors
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: trusted-base
+          ref: ${{ github.sha }}
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git cat-file -e "${BASE_SHA}^{commit}"
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-spec-todo-delta.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-test-integrity.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-mutation-proof.mjs --base "$BASE_SHA" --head "$HEAD_SHA"

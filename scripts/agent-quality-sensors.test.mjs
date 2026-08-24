@@ -439,9 +439,17 @@ const SENSOR_WORKFLOW_PATH = new URL(
   "../.github/workflows/agent-quality-sensors.yml",
   import.meta.url
 );
+const CONTRACT_FIXTURES = new URL(
+  "../tests/fixtures/workflow-contract-1535/",
+  import.meta.url
+);
 
 function readSensorWorkflowYaml() {
   return readFileSync(SENSOR_WORKFLOW_PATH, "utf8");
+}
+
+function loadContractFixture(name) {
+  return readFileSync(new URL(name, CONTRACT_FIXTURES), "utf8");
 }
 
 function workflowSteps(workflowDoc) {
@@ -604,6 +612,102 @@ function integrityJob(workflowDoc) {
   return job;
 }
 
+function neededJobIds(job, label) {
+  if (!Object.hasOwn(job ?? {}, "needs") || job.needs == null) {
+    return [];
+  }
+  const needs = job.needs;
+  const ids = [];
+  if (typeof needs === "string") {
+    ids.push(needs);
+  } else if (Array.isArray(needs)) {
+    for (const [index, entry] of needs.entries()) {
+      assert.equal(
+        typeof entry,
+        "string",
+        `${label} needs[${index}] must be a job id string; got ${JSON.stringify(entry)}`
+      );
+      ids.push(entry);
+    }
+  } else {
+    assert.fail(
+      `${label} needs: must be a string or array of job ids; got ${JSON.stringify(needs)}`
+    );
+  }
+  for (const id of ids) {
+    assert.ok(id !== "", `${label} needs: must name a job`);
+  }
+  return ids;
+}
+
+// spec-and-test-integrity must not be skippable by ANY job-level skip
+// shape — its own, or any prerequisite's. GitHub skips a job when it
+// has an empty or cancelled matrix, or when any needed job fails, is
+// skipped, is cancelled, is an empty matrix, or is a reusable workflow
+// that fails/skips. Step-level no-if checks cannot see that.
+//
+// Structural rule: the job has no if:, no strategy:, and no needs: —
+// it runs unconditionally on the trigger. The live workflow matches
+// this. Unconditional needs are not allowed: a needed job that
+// `exit 1`s still skips the dependent. Do not grow an if-expression,
+// matrix-emptiness, or uses:-skip catalog.
+//
+// If needs: is present, every job in the transitive graph is still
+// inspected so skippable shapes fail with a specific reason (if:,
+// strategy:/matrix, job-level uses:) before the no-needs catch-all.
+function assertJobHasNoStrategy(job, label) {
+  assert.equal(
+    Object.hasOwn(job ?? {}, "strategy"),
+    false,
+    `${label} must not set strategy: (an empty or cancelled matrix skips spec-and-test-integrity); got strategy: ${JSON.stringify(job?.strategy)}`
+  );
+}
+
+function assertNeededJobCannotSkipDependent(job, id) {
+  assertHasNoIf(job, `needed job ${id}`);
+  assert.equal(
+    Object.hasOwn(job ?? {}, "uses"),
+    false,
+    `needed job ${id} must not be a reusable workflow (uses: can skip or fail, which skips spec-and-test-integrity); got uses: ${JSON.stringify(job?.uses)}`
+  );
+  assertJobHasNoStrategy(job, `needed job ${id}`);
+}
+
+function assertIntegrityJobIsUnconditionallyReachable(workflowDoc) {
+  const jobs = workflowDoc?.jobs;
+  assert.ok(jobs && typeof jobs === "object", "missing jobs");
+  const start = integrityJob(workflowDoc);
+  assertHasNoIf(start, "spec-and-test-integrity");
+  assertJobHasNoStrategy(start, "spec-and-test-integrity");
+
+  const visited = new Set();
+  const stack = ["spec-and-test-integrity"];
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (visited.has(id)) continue;
+    visited.add(id);
+    const job = jobs[id];
+    assert.ok(
+      job,
+      `spec-and-test-integrity needs missing job ${id}`
+    );
+    if (id !== "spec-and-test-integrity") {
+      assertNeededJobCannotSkipDependent(job, id);
+    }
+    for (const dep of neededJobIds(job, id)) {
+      stack.push(dep);
+    }
+  }
+
+  const directNeeds = neededJobIds(start, "spec-and-test-integrity");
+  assert.equal(
+    directNeeds.length,
+    0,
+    "spec-and-test-integrity must have no needs: (GitHub skips this job when any needed job fails, is skipped, is cancelled, is an empty matrix, or is a reusable-workflow skip); " +
+      `got needs: ${JSON.stringify(start.needs)}`
+  );
+}
+
 // Checks YAML facts the structural parse can pin: the mutation-proof
 // step (and its job) do not set continue-on-error to a truthy value,
 // and they carry no `if:` (so `if: false` cannot skip the producer).
@@ -677,6 +781,7 @@ test("sensor workflow executes trusted base code and treats the PR head as data"
   assertAnalyzersPassPrEventShas(workflowDoc);
   assertIntegrityStepKeepsWorkflowSourceCheckout(workflowDoc);
   assertMutationProofStepDoesNotSetContinueOnError(workflowDoc);
+  assertIntegrityJobIsUnconditionallyReachable(workflowDoc);
 });
 
 test("mutation-proof workflow step that sets continue-on-error fails the continue-on-error assertion", () => {
@@ -842,6 +947,70 @@ function withPrecedingDecoyJob(workflowDoc) {
   return yamlRoundTrip(clone);
 }
 
+function withNeedsPrerequisite(workflowDoc, prerequisiteJob) {
+  const clone = structuredClone(workflowDoc);
+  clone.jobs = {
+    "disable-sensors": prerequisiteJob,
+    ...clone.jobs,
+  };
+  integrityJob(clone).needs = "disable-sensors";
+  return yamlRoundTrip(clone);
+}
+
+function withDisabledNeedsPrerequisite(workflowDoc) {
+  return withNeedsPrerequisite(workflowDoc, {
+    if: "${{ false }}",
+    "runs-on": "ubuntu-latest",
+    steps: [{ run: "echo skipped" }],
+  });
+}
+
+function withFailingNeedsPrerequisite(workflowDoc) {
+  return withNeedsPrerequisite(workflowDoc, {
+    "runs-on": "ubuntu-latest",
+    steps: [{ run: "exit 1" }],
+  });
+}
+
+function withMatrixSkipNeedsPrerequisite(workflowDoc) {
+  return withNeedsPrerequisite(workflowDoc, {
+    strategy: { matrix: { os: [] } },
+    "runs-on": "ubuntu-latest",
+    steps: [{ run: "echo skipped" }],
+  });
+}
+
+function withEmptyMatrixOnIntegrityJob(workflowDoc) {
+  const clone = structuredClone(workflowDoc);
+  integrityJob(clone).strategy = { matrix: { os: [] } };
+  return yamlRoundTrip(clone);
+}
+
+function withUsesSkipNeedsPrerequisite(workflowDoc) {
+  return withNeedsPrerequisite(workflowDoc, {
+    uses: "./.github/workflows/ci.yml",
+  });
+}
+
+function withTransitiveDisabledNeedsPrerequisite(workflowDoc) {
+  const clone = structuredClone(workflowDoc);
+  clone.jobs = {
+    "disable-sensors": {
+      if: "${{ false }}",
+      "runs-on": "ubuntu-latest",
+      steps: [{ run: "echo skipped" }],
+    },
+    intermediate: {
+      "runs-on": "ubuntu-latest",
+      needs: "disable-sensors",
+      steps: [{ run: "echo ok" }],
+    },
+    ...clone.jobs,
+  };
+  integrityJob(clone).needs = "intermediate";
+  return yamlRoundTrip(clone);
+}
+
 function withSameJobDecoySteps(workflowDoc) {
   const clone = structuredClone(workflowDoc);
   const job = integrityJob(clone);
@@ -922,6 +1091,177 @@ test("a same-job decoy step cannot hide a later disabled producer", () => {
   assert.throws(
     () => assertMutationProofStepDoesNotSetContinueOnError(doc),
     /must have no if/
+  );
+});
+
+function assertExistingProducerContractPasses(workflowDoc) {
+  assertTrustedBaseCheckoutUsesWorkflowSourceCommit(workflowDoc);
+  assertAnalyzersPassPrEventShas(workflowDoc);
+  assertIntegrityStepKeepsWorkflowSourceCheckout(workflowDoc);
+  assertMutationProofStepDoesNotSetContinueOnError(workflowDoc);
+}
+
+function assertRejectedNeedsFixture(name, inspect, errorPattern) {
+  const fixtureYaml = loadContractFixture(name);
+  const fixture = load(fixtureYaml);
+  assert.equal(typeof fixtureYaml, "string");
+  assert.ok(fixture.jobs?.["disable-sensors"]);
+  assert.equal(integrityJob(fixture).needs, "disable-sensors");
+  assertHasNoIf(integrityJob(fixture), "spec-and-test-integrity");
+  inspect(fixture.jobs["disable-sensors"]);
+  assertExistingProducerContractPasses(fixture);
+  assert.throws(
+    () => assertIntegrityJobIsUnconditionallyReachable(fixture),
+    errorPattern
+  );
+}
+
+test("a skipped needs: prerequisite cannot hide an otherwise-wired spec-and-test-integrity job", () => {
+  assertRejectedNeedsFixture(
+    "aq-needs-disabled-prerequisite.yml",
+    (job) => {
+      assert.ok(Object.hasOwn(job, "if"));
+    },
+    /needed job disable-sensors must have no if/
+  );
+
+  const mutatedLive = withDisabledNeedsPrerequisite(
+    load(readSensorWorkflowYaml())
+  );
+  assertExistingProducerContractPasses(mutatedLive);
+  assert.throws(
+    () => assertIntegrityJobIsUnconditionallyReachable(mutatedLive),
+    /needed job disable-sensors must have no if/
+  );
+});
+
+test("a matrix needs: prerequisite cannot hide spec-and-test-integrity", () => {
+  assertRejectedNeedsFixture(
+    "aq-needs-matrix-skip.yml",
+    (job) => {
+      assert.ok(job.strategy?.matrix);
+      assert.deepEqual(job.strategy.matrix.os, []);
+      assert.equal(Object.hasOwn(job, "if"), false);
+    },
+    /needed job disable-sensors must not set strategy:/
+  );
+
+  const mutatedLive = withMatrixSkipNeedsPrerequisite(
+    load(readSensorWorkflowYaml())
+  );
+  assertExistingProducerContractPasses(mutatedLive);
+  assert.equal(Object.hasOwn(mutatedLive.jobs["disable-sensors"], "if"), false);
+  assert.throws(
+    () => assertIntegrityJobIsUnconditionallyReachable(mutatedLive),
+    /needed job disable-sensors must not set strategy:/
+  );
+});
+
+test("a uses: needs: prerequisite cannot hide spec-and-test-integrity", () => {
+  assertRejectedNeedsFixture(
+    "aq-needs-uses-skip.yml",
+    (job) => {
+      assert.equal(job.uses, "./.github/workflows/ci.yml");
+      assert.equal(Object.hasOwn(job, "if"), false);
+      assert.equal(Object.hasOwn(job, "strategy"), false);
+    },
+    /needed job disable-sensors must not be a reusable workflow/
+  );
+
+  const mutatedLive = withUsesSkipNeedsPrerequisite(
+    load(readSensorWorkflowYaml())
+  );
+  assertExistingProducerContractPasses(mutatedLive);
+  assert.equal(Object.hasOwn(mutatedLive.jobs["disable-sensors"], "if"), false);
+  assert.throws(
+    () => assertIntegrityJobIsUnconditionallyReachable(mutatedLive),
+    /needed job disable-sensors must not be a reusable workflow/
+  );
+});
+
+test("an unconditional failing needs: prerequisite cannot hide spec-and-test-integrity", () => {
+  assertRejectedNeedsFixture(
+    "aq-needs-failing-prerequisite.yml",
+    (job) => {
+      assert.equal(Object.hasOwn(job, "if"), false);
+      assert.equal(Object.hasOwn(job, "strategy"), false);
+      assert.equal(Object.hasOwn(job, "uses"), false);
+      assert.equal(job.steps?.[0]?.run, "exit 1");
+    },
+    /spec-and-test-integrity must have no needs:/
+  );
+
+  const mutatedLive = withFailingNeedsPrerequisite(
+    load(readSensorWorkflowYaml())
+  );
+  assertExistingProducerContractPasses(mutatedLive);
+  assertHasNoIf(mutatedLive.jobs["disable-sensors"], "disable-sensors");
+  assert.equal(Object.hasOwn(mutatedLive.jobs["disable-sensors"], "strategy"), false);
+  assert.equal(Object.hasOwn(mutatedLive.jobs["disable-sensors"], "uses"), false);
+  assert.throws(
+    () => assertIntegrityJobIsUnconditionallyReachable(mutatedLive),
+    /spec-and-test-integrity must have no needs:/
+  );
+});
+
+test("a transitive skipped needs: ancestor cannot hide spec-and-test-integrity", () => {
+  const doc = withTransitiveDisabledNeedsPrerequisite(
+    load(readSensorWorkflowYaml())
+  );
+  assert.equal(integrityJob(doc).needs, "intermediate");
+  assertHasNoIf(doc.jobs.intermediate, "intermediate");
+  assertExistingProducerContractPasses(doc);
+  assert.throws(
+    () => assertIntegrityJobIsUnconditionallyReachable(doc),
+    /needed job disable-sensors must have no if/
+  );
+});
+
+test("spec-and-test-integrity must have no needs; a missing needed job is not allowed", () => {
+  const workflowDoc = load(readSensorWorkflowYaml());
+  assertIntegrityJobIsUnconditionallyReachable(workflowDoc);
+  assert.equal(
+    Object.hasOwn(integrityJob(workflowDoc), "needs"),
+    false,
+    "live spec-and-test-integrity must have no needs:"
+  );
+  assert.equal(
+    Object.hasOwn(integrityJob(workflowDoc), "strategy"),
+    false,
+    "live spec-and-test-integrity must have no strategy:"
+  );
+
+  const missing = structuredClone(workflowDoc);
+  integrityJob(missing).needs = "ghost";
+  assert.throws(
+    () => assertIntegrityJobIsUnconditionallyReachable(missing),
+    /needs missing job ghost/
+  );
+});
+
+test("an empty matrix on spec-and-test-integrity cannot skip the job", () => {
+  const fixtureYaml = loadContractFixture("aq-integrity-empty-matrix.yml");
+  const fixture = load(fixtureYaml);
+  assert.equal(typeof fixtureYaml, "string");
+  assert.ok(integrityJob(fixture).strategy?.matrix);
+  assert.deepEqual(integrityJob(fixture).strategy.matrix.os, []);
+  assert.equal(Object.hasOwn(integrityJob(fixture), "if"), false);
+  assert.equal(Object.hasOwn(integrityJob(fixture), "needs"), false);
+  assertExistingProducerContractPasses(fixture);
+  assert.throws(
+    () => assertIntegrityJobIsUnconditionallyReachable(fixture),
+    /spec-and-test-integrity must not set strategy:/
+  );
+
+  const mutatedLive = withEmptyMatrixOnIntegrityJob(
+    load(readSensorWorkflowYaml())
+  );
+  assertExistingProducerContractPasses(mutatedLive);
+  assertHasNoIf(integrityJob(mutatedLive), "spec-and-test-integrity");
+  assert.equal(Object.hasOwn(integrityJob(mutatedLive), "needs"), false);
+  assert.throws(
+    () => assertIntegrityJobIsUnconditionallyReachable(mutatedLive),
+    /spec-and-test-integrity must not set strategy:/
   );
 });
 
