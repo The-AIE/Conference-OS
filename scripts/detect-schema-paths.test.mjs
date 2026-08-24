@@ -72,8 +72,13 @@ function resolveRepoRoot() {
 }
 
 const DETECT_SCHEMA_OUTPUT = "${{ steps.detect.outputs.schema }}";
-const REHEARSAL_IF =
-  "needs.detect-prisma-paths.outputs.schema == 'true'";
+const DEPENDABOT_EXCLUSION =
+  "github.event.pull_request.user.login != 'dependabot[bot]'";
+// Dependabot runs see the Dependabot secret store, never the repository
+// Actions secrets, so the rehearsal's required-secrets step can only
+// hard-fail there. The exclusion is author-scoped on purpose: every other
+// schema-touching PR must still fail closed when a secret is missing.
+const REHEARSAL_IF = `needs.detect-prisma-paths.outputs.schema == 'true' && ${DEPENDABOT_EXCLUSION}`;
 
 /**
  * Walk the parsed workflow object to the detect-prisma-paths / detect step.

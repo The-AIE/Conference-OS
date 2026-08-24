@@ -304,11 +304,22 @@ jobs:
   # ---------------------------------------------------------------------------
   # Rehearse migrations on a Neon COW branch before any human merges (#585).
   # Runs only when detect-prisma-paths.schema == true.
+  #
+  # Dependabot exclusion: a Dependabot-triggered run reads the Dependabot
+  # secret store, not the repository Actions secrets, so NEON_API_KEY and
+  # NEON_PROJECT_ID are always empty there and the required-secrets step below
+  # can only ever hard-fail. Bumping a workflow-pinned action is enough to hit
+  # that path, because .github/workflows/schema-migration-guard.yml is itself a
+  # rehearsal trigger in scripts/detect-schema-paths.mjs. Dependency bumps are
+  # gated by dependabot-risk-triage.yml plus the owner-gate labels instead; a
+  # human who wants a rehearsal reopens the bump as a repo-authored branch.
+  # This narrows the gate by author only — a missing secret on any other
+  # schema-touching PR still fails closed.
   # ---------------------------------------------------------------------------
   neon-schema-rehearsal:
     name: Neon schema rehearsal
     needs: detect-prisma-paths
-    if: needs.detect-prisma-paths.outputs.schema == 'true'
+    if: needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # IMPORTANT: Do NOT put NEON_API_KEY in job-level env — PR-head code
