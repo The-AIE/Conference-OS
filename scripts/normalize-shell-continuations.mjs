@@ -8,11 +8,21 @@
  * Join bash `\` line continuations so phrase-regexes over shell `run` text
  * see one logical command.
  *
- * Consumes optional horizontal whitespace on both sides of the continuation
- * and emits exactly one space. The naive rule ("collapse `\`+newline+indent
- * to one space") is wrong: `if git diff \` already has a space before the
- * backslash, so that form yields two spaces and `/if\s+git diff --quiet/`
- * still misses.
+ * Models bash: `\`+newline is removed with nothing (bash inserts no space).
+ * The next line's indentation survives as ordinary argument whitespace.
+ * Horizontal-whitespace runs are then collapsed so phrase regexes that
+ * expect a single space still match.
+ *
+ * Two defective rules, one in each direction:
+ *
+ * - Naive collapse of `\`+newline+indent to one space: `if git diff \`
+ *   already has a space before the backslash, so that form yields two
+ *   spaces and `/if\s+git diff --quiet/` still misses.
+ * - Unconditional space on every continuation: bash inserts nothing, so
+ *   `...mjs\` + `--base` (no whitespace either side) becomes
+ *   `...mjs--base` in the shell, but would be rewritten to `...mjs --base`
+ *   and a required-invocation regex would certify a command the shell
+ *   would not run.
  *
  * Scope: this only closes the line-continuation encoding. A phrase-regex
  * over shell text stays evadable by quoting, eval, extra argv, `&& exit 0`,
@@ -24,5 +34,5 @@
  * @returns {string}
  */
 export function normalizeShellContinuations(text) {
-  return String(text).replace(/[ \t]*\\\r?\n[ \t]*/g, " ");
+  return String(text).replace(/\\\r?\n/g, "").replace(/[ \t]+/g, " ");
 }

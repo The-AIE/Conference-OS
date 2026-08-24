@@ -530,6 +530,18 @@ describe("migration-immutability-guard (#1354)", () => {
       const input = "grep '\\'";
       expect(normalizeShellContinuations(input)).toBe("grep '\\'");
     });
+
+    it("does not insert a space when neither side of the continuation had whitespace", () => {
+      const input =
+        'node scripts/migration-immutability-guard.mjs\\\n--base "$BASE_SHA"';
+      const out = normalizeShellContinuations(input);
+      expect(out).toBe(
+        'node scripts/migration-immutability-guard.mjs--base "$BASE_SHA"',
+      );
+      expect(out).not.toMatch(
+        /node scripts\/migration-immutability-guard\.mjs --base/,
+      );
+    });
   });
 
   describe("workflow wiring contract (#1354)", () => {
@@ -730,6 +742,32 @@ describe("migration-immutability-guard (#1354)", () => {
       expect(run).toMatch(GUARD_BASE_INVOCATION);
       expect(run).toMatch(ADVISORY_FLAG);
       expect(() => assertImmutabilityWiring(doc)).toThrow(/--advisory/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects a continued --base glued without whitespace (#1527)", () => {
+      const doc = load(
+        readFileSync(join(fixturesDir, "mi1-continued-no-ws-base.yml"), "utf8"),
+      ) as GuardDoc;
+      const job = doc.jobs?.["schema-migration-guard"];
+      expect(job, "missing schema-migration-guard job").toBeTruthy();
+      expect(
+        Object.hasOwn(job as object, "if"),
+        "fixture must not fail via a job-level if:",
+      ).toBe(false);
+      const step = immutabilityStep(doc);
+      expect(
+        Object.hasOwn(step, "if"),
+        "fixture must not fail via a step-level if:",
+      ).toBe(false);
+      const run = normalizeShellContinuations(String(step.run ?? ""));
+      expect(run.trimEnd()).toBe(
+        'node scripts/migration-immutability-guard.mjs--base "$BASE_SHA"',
+      );
+      expect(run).not.toMatch(GUARD_BASE_INVOCATION);
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/mjs --base/);
       expect(() => assertImmutabilityWiring(doc)).not.toThrow(
         /must have no if|missing immutability step|YAMLException/,
       );
