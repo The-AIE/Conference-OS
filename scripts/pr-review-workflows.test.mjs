@@ -88,6 +88,11 @@ function assertEvaluationFailureReplacesPriorSuccess(doc) {
     /-f state="pending"[\s\S]*?-f context="review-evidence"/,
     "invalidate→evaluate region must stamp pending review-evidence",
   );
+  assert.equal(
+    Object.hasOwn(steps[invalidateIndex] ?? {}, "if"),
+    false,
+    `Invalidate prior exact-head status must have no if: (unconditional step); got if: ${JSON.stringify(steps[invalidateIndex]?.if)}`,
+  );
   const publish = steps[publishIndex];
   assert.match(publish.run, /^\s*\*\) state=failure ;;/m);
   assert.equal(
@@ -223,6 +228,16 @@ test("rejects a #1522 decoy-comment fixture that inverts review-evidence step or
   assert.throws(
     () => assertEvaluationFailureReplacesPriorSuccess(load(decoy)),
     /evaluate must follow invalidate/,
+  );
+});
+
+test("rejects a #1522 fixture that disables the review-evidence invalidate step", () => {
+  assert.throws(
+    () =>
+      assertEvaluationFailureReplacesPriorSuccess(
+        load(readFileSync(new URL("pr5-invalidate-disabled.yml", CONTRACT_FIXTURES), "utf8")),
+      ),
+    /must have no if/,
   );
 });
 
