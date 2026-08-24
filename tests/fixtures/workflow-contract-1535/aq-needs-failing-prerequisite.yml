@@ -1,0 +1,35 @@
+name: aq-needs-failing-prerequisite
+# REJECTED (#1535): an unconditional needed job that fails (exit 1) still
+# skips spec-and-test-integrity. GitHub skips dependents on needed-job
+# failure/cancel, not only on needed-job skip (if: false).
+jobs:
+  disable-sensors:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  spec-and-test-integrity:
+    needs: disable-sensors
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: trusted-base
+          ref: ${{ github.sha }}
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git cat-file -e "${BASE_SHA}^{commit}"
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-spec-todo-delta.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-test-integrity.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-mutation-proof.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
