@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { load } from "js-yaml";
+import { dump, load } from "js-yaml";
 
 import {
   analyzeMutationProof,
@@ -454,19 +454,20 @@ function workflowSteps(workflowDoc) {
   return steps;
 }
 
+function integrityJobSteps(workflowDoc) {
+  const steps = integrityJob(workflowDoc).steps;
+  return Array.isArray(steps) ? steps : [];
+}
+
 function findMutationProofWorkflowStep(workflowDoc) {
-  const jobs = workflowDoc?.jobs ?? {};
-  for (const job of Object.values(jobs)) {
-    for (const step of job?.steps ?? []) {
-      if (
+  const job = integrityJob(workflowDoc);
+  return integrityJobSteps(workflowDoc)
+    .filter(
+      (step) =>
         typeof step?.run === "string" &&
         step.run.includes("agent-mutation-proof.mjs")
-      ) {
-        return { job, step };
-      }
-    }
-  }
-  return null;
+    )
+    .map((step) => ({ job, step }));
 }
 
 const ANALYZER_SCRIPTS = [
@@ -508,68 +509,81 @@ function assertTrustedBaseCheckoutUsesWorkflowSourceCommit(workflowDoc) {
       `trusted-base checkout ref must not reference pull_request.base.sha or base.ref; got ${JSON.stringify(ref)}`
     );
   }
+  const jobTrustedBase = integrityJobSteps(workflowDoc).filter(
+    (step) => step?.with?.path === "trusted-base"
+  );
+  assert.ok(
+    jobTrustedBase.length > 0,
+    "spec-and-test-integrity must check out path: trusted-base"
+  );
 }
 
 function analyzerWorkflowSteps(workflowDoc) {
-  return ANALYZER_SCRIPTS.map((script) => ({
-    script,
-    step: workflowSteps(workflowDoc).find(
+  const jobSteps = integrityJobSteps(workflowDoc);
+  return ANALYZER_SCRIPTS.map((script) => {
+    const steps = jobSteps.filter(
       (candidate) =>
         typeof candidate?.run === "string" && candidate.run.includes(script)
-    ),
-  }));
+    );
+    return { script, steps, step: steps[0] };
+  });
 }
 
 function assertAnalyzersPassPrEventShas(workflowDoc) {
-  for (const { script, step } of analyzerWorkflowSteps(workflowDoc)) {
-    assert.ok(step, `workflow must contain a step that runs ${script}`);
-    assertHasNoIf(step, script);
-    assert.equal(
-      step.env?.BASE_SHA,
-      PR_EVENT_BASE_SHA,
-      `${script} env.BASE_SHA must be the PR event base sha; got ${JSON.stringify(step.env?.BASE_SHA)}`
+  for (const { script, steps } of analyzerWorkflowSteps(workflowDoc)) {
+    assert.ok(
+      steps.length > 0,
+      `workflow must contain a step that runs ${script}`
     );
-    assert.equal(
-      step.env?.HEAD_SHA,
-      PR_EVENT_HEAD_SHA,
-      `${script} env.HEAD_SHA must be the PR event head sha; got ${JSON.stringify(step.env?.HEAD_SHA)}`
-    );
-    assert.match(
-      step.run,
-      /--base "\$BASE_SHA" --head "\$HEAD_SHA"/,
-      `${script} must pass --base "$BASE_SHA" --head "$HEAD_SHA"`
-    );
+    for (const step of steps) {
+      assertHasNoIf(step, script);
+      assert.equal(
+        step.env?.BASE_SHA,
+        PR_EVENT_BASE_SHA,
+        `${script} env.BASE_SHA must be the PR event base sha; got ${JSON.stringify(step.env?.BASE_SHA)}`
+      );
+      assert.equal(
+        step.env?.HEAD_SHA,
+        PR_EVENT_HEAD_SHA,
+        `${script} env.HEAD_SHA must be the PR event head sha; got ${JSON.stringify(step.env?.HEAD_SHA)}`
+      );
+      assert.match(
+        step.run,
+        /--base "\$BASE_SHA" --head "\$HEAD_SHA"/,
+        `${script} must pass --base "$BASE_SHA" --head "$HEAD_SHA"`
+      );
+    }
   }
 }
 
 function integrityWorkflowStep(workflowDoc) {
-  return (
-    workflowSteps(workflowDoc).find(
-      (step) =>
-        typeof step?.run === "string" &&
-        step.run.includes(GITHUB_SHA_HEAD_ASSERTION)
-    ) ?? null
+  return integrityJobSteps(workflowDoc).filter(
+    (step) =>
+      typeof step?.run === "string" &&
+      step.run.includes(GITHUB_SHA_HEAD_ASSERTION)
   );
 }
 
 function assertIntegrityStepKeepsWorkflowSourceCheckout(workflowDoc) {
-  const step = integrityWorkflowStep(workflowDoc);
-  assert.ok(step, "integrity step must assert HEAD equals GITHUB_SHA");
-  assertHasNoIf(step, "integrity step");
-  const run = step.run;
-  const index = run.indexOf(GITHUB_SHA_HEAD_ASSERTION);
-  assert.ok(index >= 0, "integrity step must assert HEAD equals GITHUB_SHA");
-  const after = run.slice(index + GITHUB_SHA_HEAD_ASSERTION.length);
-  assert.equal(
-    /(?:^|\n)\s*git\s+(checkout|switch|reset)\b/.test(after),
-    false,
-    "integrity step must not git checkout/switch/reset after the GITHUB_SHA assertion"
-  );
-  assert.match(
-    run,
-    /git cat-file -e "\$\{BASE_SHA\}\^\{commit\}"/,
-    "integrity step must verify BASE_SHA with git cat-file -e"
-  );
+  const steps = integrityWorkflowStep(workflowDoc);
+  assert.ok(steps.length > 0, "integrity step must assert HEAD equals GITHUB_SHA");
+  for (const step of steps) {
+    assertHasNoIf(step, "integrity step");
+    const run = step.run;
+    const index = run.indexOf(GITHUB_SHA_HEAD_ASSERTION);
+    assert.ok(index >= 0, "integrity step must assert HEAD equals GITHUB_SHA");
+    const after = run.slice(index + GITHUB_SHA_HEAD_ASSERTION.length);
+    assert.equal(
+      /(?:^|\n)\s*git\s+(checkout|switch|reset)\b/.test(after),
+      false,
+      "integrity step must not git checkout/switch/reset after the GITHUB_SHA assertion"
+    );
+    assert.match(
+      run,
+      /git cat-file -e "\$\{BASE_SHA\}\^\{commit\}"/,
+      "integrity step must verify BASE_SHA with git cat-file -e"
+    );
+  }
 }
 
 function continueOnErrorEnabled(value) {
@@ -593,8 +607,10 @@ function integrityJob(workflowDoc) {
 // Checks YAML facts the structural parse can pin: the mutation-proof
 // step (and its job) do not set continue-on-error to a truthy value,
 // and they carry no `if:` (so `if: false` cannot skip the producer).
-// `|| true` and a decoy extra job remain out of scope — do not grow
-// this into a YAML-pattern catalog of evasions.
+// Locators select every matching step in spec-and-test-integrity, so a
+// decoy job or an earlier same-job decoy step cannot hide a disabled
+// producer. `|| true` remains out of scope — do not grow this into a
+// YAML-pattern catalog of evasions.
 //
 // `.github/workflows/agent-quality-sensors.yml` is in
 // MUTATION_PROOF_ENFORCEMENT_PATHS, so any change to it fires the
@@ -605,22 +621,23 @@ function integrityJob(workflowDoc) {
 function assertMutationProofStepDoesNotSetContinueOnError(workflowDoc) {
   const found = findMutationProofWorkflowStep(workflowDoc);
   assert.ok(
-    found,
+    found.length > 0,
     "workflow must contain a step that runs scripts/agent-mutation-proof.mjs"
   );
-  const { job, step } = found;
-  assertHasNoIf(job, "mutation-proof job");
-  assertHasNoIf(step, "mutation-proof step");
-  assert.equal(
-    continueOnErrorEnabled(step["continue-on-error"]),
-    false,
-    `mutation-proof step does not set continue-on-error (this is not a proof the step is blocking); got ${JSON.stringify(step["continue-on-error"])}`
-  );
-  assert.equal(
-    continueOnErrorEnabled(job["continue-on-error"]),
-    false,
-    `mutation-proof job does not set continue-on-error (this is not a proof the step is blocking); got ${JSON.stringify(job["continue-on-error"])}`
-  );
+  for (const { job, step } of found) {
+    assertHasNoIf(job, "mutation-proof job");
+    assertHasNoIf(step, "mutation-proof step");
+    assert.equal(
+      continueOnErrorEnabled(step["continue-on-error"]),
+      false,
+      `mutation-proof step does not set continue-on-error (this is not a proof the step is blocking); got ${JSON.stringify(step["continue-on-error"])}`
+    );
+    assert.equal(
+      continueOnErrorEnabled(job["continue-on-error"]),
+      false,
+      `mutation-proof job does not set continue-on-error (this is not a proof the step is blocking); got ${JSON.stringify(job["continue-on-error"])}`
+    );
+  }
 }
 
 test("sensor workflow executes trusted base code and treats the PR head as data", () => {
@@ -667,7 +684,7 @@ test("mutation-proof workflow step that sets continue-on-error fails the continu
   assertMutationProofStepDoesNotSetContinueOnError(workflowDoc);
 
   const withContinueOnError = structuredClone(workflowDoc);
-  const continueOnErrorStep = findMutationProofWorkflowStep(withContinueOnError);
+  const [continueOnErrorStep] = findMutationProofWorkflowStep(withContinueOnError);
   continueOnErrorStep.step["continue-on-error"] = true;
   assert.throws(
     () => assertMutationProofStepDoesNotSetContinueOnError(withContinueOnError),
@@ -680,7 +697,7 @@ test("mutation-proof workflow step that sets if: false fails the no-if assertion
   assertMutationProofStepDoesNotSetContinueOnError(workflowDoc);
 
   const disabled = structuredClone(workflowDoc);
-  const found = findMutationProofWorkflowStep(disabled);
+  const [found] = findMutationProofWorkflowStep(disabled);
   found.step.if = false;
   assert.throws(
     () => assertMutationProofStepDoesNotSetContinueOnError(disabled),
@@ -729,6 +746,182 @@ test("analyzer steps that drop PR event SHAs fail the comparison-data assertion"
   assert.throws(
     () => assertAnalyzersPassPrEventShas(mutatedRun),
     /must pass --base "\$BASE_SHA" --head "\$HEAD_SHA"/
+  );
+});
+
+function locatorTargetSteps(job) {
+  return (job?.steps ?? []).filter((step) => {
+    if (typeof step?.run !== "string") return false;
+    return (
+      ANALYZER_SCRIPTS.some((script) => step.run.includes(script)) ||
+      step.run.includes(GITHUB_SHA_HEAD_ASSERTION)
+    );
+  });
+}
+
+function assertCompleteLocatorClone(steps, label) {
+  for (const script of ANALYZER_SCRIPTS) {
+    const step = steps.find(
+      (candidate) =>
+        typeof candidate?.run === "string" && candidate.run.includes(script)
+    );
+    assert.ok(step, `${label} must clone a step that runs ${script}`);
+    assert.equal(
+      Object.hasOwn(step, "if"),
+      false,
+      `${label} ${script} clone must be unconditional`
+    );
+    assert.equal(
+      step.env?.BASE_SHA,
+      PR_EVENT_BASE_SHA,
+      `${label} ${script} env.BASE_SHA must be the PR event base sha`
+    );
+    assert.equal(
+      step.env?.HEAD_SHA,
+      PR_EVENT_HEAD_SHA,
+      `${label} ${script} env.HEAD_SHA must be the PR event head sha`
+    );
+    assert.match(
+      step.run,
+      /--base "\$BASE_SHA" --head "\$HEAD_SHA"/,
+      `${label} ${script} must pass --base "$BASE_SHA" --head "$HEAD_SHA"`
+    );
+  }
+  const integrity = steps.find(
+    (candidate) =>
+      typeof candidate?.run === "string" &&
+      candidate.run.includes(GITHUB_SHA_HEAD_ASSERTION)
+  );
+  assert.ok(integrity, `${label} must clone the integrity HEAD=GITHUB_SHA step`);
+  assert.equal(
+    Object.hasOwn(integrity, "if"),
+    false,
+    `${label} integrity clone must be unconditional`
+  );
+  assert.match(
+    integrity.run,
+    /git cat-file -e "\$\{BASE_SHA\}\^\{commit\}"/,
+    `${label} integrity clone must verify BASE_SHA with git cat-file -e`
+  );
+  assert.equal(
+    /(?:^|\n)\s*git\s+(checkout|switch|reset)\b/.test(
+      integrity.run.slice(
+        integrity.run.indexOf(GITHUB_SHA_HEAD_ASSERTION) +
+          GITHUB_SHA_HEAD_ASSERTION.length
+      )
+    ),
+    false,
+    `${label} integrity clone must not git checkout/switch/reset after the GITHUB_SHA assertion`
+  );
+}
+
+function yamlRoundTrip(doc) {
+  return load(dump(doc, { lineWidth: -1, noRefs: true }));
+}
+
+function withPrecedingDecoyJob(workflowDoc) {
+  const clone = structuredClone(workflowDoc);
+  const realJob = integrityJob(clone);
+  const targets = locatorTargetSteps(realJob);
+  assert.ok(
+    targets.length >= 4,
+    "spec-and-test-integrity must contain the locator target steps"
+  );
+  const decoySteps = targets.map((step) => structuredClone(step));
+  for (const step of targets) {
+    step.if = false;
+  }
+  clone.jobs = {
+    "decoy-producer": {
+      name: "decoy producer",
+      "runs-on": "ubuntu-latest",
+      steps: decoySteps,
+    },
+    ...clone.jobs,
+  };
+  return yamlRoundTrip(clone);
+}
+
+function withSameJobDecoySteps(workflowDoc) {
+  const clone = structuredClone(workflowDoc);
+  const job = integrityJob(clone);
+  const targets = locatorTargetSteps(job);
+  assert.ok(
+    targets.length >= 4,
+    "spec-and-test-integrity must contain the locator target steps"
+  );
+  const decoys = targets.map((step) => structuredClone(step));
+  for (const step of targets) {
+    step.if = false;
+  }
+  job.steps = [...decoys, ...job.steps];
+  return yamlRoundTrip(clone);
+}
+
+test("a preceding decoy job cannot hide a disabled spec-and-test-integrity producer", () => {
+  const doc = withPrecedingDecoyJob(load(readSensorWorkflowYaml()));
+  assert.equal(Object.keys(doc.jobs)[0], "decoy-producer");
+  assert.ok(
+    Object.keys(doc.jobs).includes("spec-and-test-integrity"),
+    "fixture must keep spec-and-test-integrity"
+  );
+  assertCompleteLocatorClone(
+    doc.jobs["decoy-producer"].steps,
+    "preceding decoy job"
+  );
+  const realTargets = locatorTargetSteps(integrityJob(doc));
+  assert.ok(realTargets.length >= 4);
+  for (const step of realTargets) {
+    assert.equal(step.if, false);
+  }
+
+  assert.throws(
+    () => assertAnalyzersPassPrEventShas(doc),
+    /must have no if/
+  );
+  assert.throws(
+    () => assertIntegrityStepKeepsWorkflowSourceCheckout(doc),
+    /must have no if/
+  );
+  assert.throws(
+    () => assertMutationProofStepDoesNotSetContinueOnError(doc),
+    /must have no if/
+  );
+});
+
+test("a same-job decoy step cannot hide a later disabled producer", () => {
+  const doc = withSameJobDecoySteps(load(readSensorWorkflowYaml()));
+  const job = integrityJob(doc);
+  const steps = job.steps ?? [];
+  const decoys = [];
+  const disabled = [];
+  for (const step of steps) {
+    if (!locatorTargetSteps({ steps: [step] }).length) continue;
+    if (Object.hasOwn(step, "if")) disabled.push(step);
+    else decoys.push(step);
+  }
+  assert.ok(decoys.length >= 4, "same-job fixture must prepend unconditional clones");
+  assert.ok(disabled.length >= 4, "same-job fixture must keep later disabled producers");
+  const firstDecoyIndex = steps.indexOf(decoys[0]);
+  const firstDisabledIndex = steps.indexOf(disabled[0]);
+  assert.ok(firstDecoyIndex >= 0);
+  assert.ok(firstDisabledIndex > firstDecoyIndex);
+  assertCompleteLocatorClone(decoys, "same-job decoy steps");
+  for (const step of disabled) {
+    assert.equal(step.if, false);
+  }
+
+  assert.throws(
+    () => assertAnalyzersPassPrEventShas(doc),
+    /must have no if/
+  );
+  assert.throws(
+    () => assertIntegrityStepKeepsWorkflowSourceCheckout(doc),
+    /must have no if/
+  );
+  assert.throws(
+    () => assertMutationProofStepDoesNotSetContinueOnError(doc),
+    /must have no if/
   );
 });
 
