@@ -1093,8 +1093,12 @@ function loadRealCaller() {
 
 const COW_USES_PREFIX = `${TRUSTED_REPOSITORY}/${TRUSTED_CALLEE_PATH}@`;
 
-/** A well-formed 40-hex SHA that is not a commit in any fixture repo. */
-export const ORPHAN_PIN_SHA = "ffffffffffffffffffffffffffffffffffffffff";
+/**
+ * A well-formed 40-hex SHA that is not a commit on any fixture origin.
+ * Local absence of this SHA is NOT an orphan signal — fetch must prove
+ * the remote also lacks it before any squash fallback.
+ */
+const UNREACHABLE_PIN_SHA = "ffffffffffffffffffffffffffffffffffffffff";
 
 /**
  * Resolution logic for the caller `uses:` SHA pin vs this tree's callee
@@ -1106,36 +1110,41 @@ export const ORPHAN_PIN_SHA = "ffffffffffffffffffffffffffffffffffffffff";
  *
  * 1. Still assert the `uses:` value is SHA-pinned (assertShaPinnedCowUses) —
  *    no branch/tag refs.
- * 2. Resolve the callee content at the pinned SHA IF the object exists
- *    (`git cat-file -e <sha>^{commit}`). If it exists, `git show <sha>:…cow.yml`
- *    must byte-equal the current tree's callee. This is the strong check:
- *    it runs whenever the pinned commit is still present (the normal case,
- *    and the case right after a merge-commit landing). A present pin whose
- *    tree is missing the callee file still throws — do not fall back.
- * 3. If the pinned object is NOT reachable (the squash-orphan case:
- *    merge-on-green `--squash` + `delete_branch_on_merge`), FALL BACK to
- *    content equality at the MERGE-BASE with origin/main: the callee file
- *    content that the pin was created against must equal the callee content
- *    at `git merge-base HEAD origin/main` OR the current tree — i.e. prove
- *    the pin was made against content identical to what is on main now, so
- *    no drift was introduced. If the content differs, FAIL (the pin refers
- *    to different callee content — the exact thing the invariant forbids).
- * 4. "Cannot resolve either the pinned object or the merge-base content"
- *    must FAIL, never pass — cannot-verify is not is-safe.
+ * 2. If the pinned commit is present locally, `git show <sha>:…cow.yml` must
+ *    byte-equal this tree's callee. Missing file at a present pin throws —
+ *    do not fall back.
+ * 3. Local `git cat-file` absence is NOT the orphan signal (a shallow CI
+ *    checkout can lack an older SHA that GitHub will still resolve). Fetch
+ *    the pin from origin first (`git fetch --depth=1 origin <sha>` when the
+ *    repo is already shallow; never `--depth=1` on a full clone — that
+ *    converts it to shallow). If fetch succeeds, run the strong byte-equality
+ *    check against the fetched object. No fallback.
+ * 4. Only if fetch proves the commit is not on the remote (`not our ref` —
+ *    the true squash-orphan case) may we fall back. After a legit squash,
+ *    main's callee IS the content the pin named. So: this tree's callee
+ *    MUST byte-equal origin/main's callee, AND the PR must not change the
+ *    callee (merge-base bytes == current). A PR that changes the callee
+ *    must name a fetchable commit with matching content — no orphan allowance.
+ * 5. Fetch cannot-verify (network / no remote / unclassified error) OR
+ *    merge-base/main callee unreadable: FAIL. cannot-verify is not is-safe.
  *
  * Security property: the pin cannot address callee content that differs
- * from what will actually run on main. When the object exists we compare
- * it directly; when it does not, we refuse any drift from main's callee.
+ * from what GitHub will actually run. Fetchable pins are compared by
+ * bytes; only a provably-unreachable squash-orphan may use the fallback.
  */
 export const PINNED_COW_RESOLUTION = `
 1. assertShaPinnedCowUses — 40-hex SHA only, no branch/tag refs.
 2. If git cat-file -e <sha>^{commit} succeeds: git show <sha>:${TRUSTED_CALLEE_PATH}
    MUST byte-equal this tree's callee (strong path). Missing file at a present
    pin throws; do not fall back.
-3. If the pinned commit is absent (squash-orphan): callee at
-   git merge-base HEAD origin/main MUST byte-equal this tree's callee. Differing
-   bytes fail (pin refers to different callee content).
-4. If neither the pinned object nor the merge-base content can be read: FAIL.
+3. If the pinned commit is absent locally: git fetch origin <sha>
+   (--depth=1 only when the repo is already shallow). Fetch success → strong
+   path against the fetched object. No fallback.
+4. Only if fetch proves the commit is not on the remote (not our ref):
+   this tree's callee MUST byte-equal origin/main's callee AND the PR must
+   not change the callee (merge-base == current). A PR that changes the
+   callee must name a fetchable matching commit — no orphan allowance.
+5. Fetch cannot-verify, or merge-base/main callee unreadable: FAIL.
    cannot-verify is not is-safe.
 `.trim();
 
@@ -1153,6 +1162,68 @@ export function pinnedCommitExists(cwd, sha) {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * @param {string} cwd
+ * @returns {boolean}
+ */
+function isShallowRepository(cwd) {
+  try {
+    return (
+      execFileSync("git", ["rev-parse", "--is-shallow-repository"], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim() === "true"
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Local absence is not the orphan signal. Fetch the pin; only `not our ref`
+ * (or `couldn't find remote ref`) proves the commit is not on the remote.
+ *
+ * Never pass `--depth=1` on a full clone: git converts that repository into
+ * a shallow one, which would break later quality-job steps.
+ *
+ * @param {string} cwd
+ * @param {string} sha
+ * @param {string} [remote]
+ * @returns {"fetched" | "not-on-remote" | "cannot-verify"}
+ */
+export function tryFetchPinnedCommit(cwd, sha, remote = "origin") {
+  const args = isShallowRepository(cwd)
+    ? ["fetch", "--depth=1", remote, sha]
+    : ["fetch", "--no-tags", remote, sha];
+  try {
+    execFileSync("git", args, {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+    return "fetched";
+  } catch (err) {
+    const stderr = [
+      Buffer.isBuffer(err?.stderr)
+        ? err.stderr.toString("utf8")
+        : String(err?.stderr ?? ""),
+      Buffer.isBuffer(err?.stdout)
+        ? err.stdout.toString("utf8")
+        : String(err?.stdout ?? ""),
+      String(err?.message ?? ""),
+    ].join("\n");
+    if (
+      /\bnot our ref\b/i.test(stderr) ||
+      /couldn't find remote ref/i.test(stderr)
+    ) {
+      return "not-on-remote";
+    }
+    return "cannot-verify";
   }
 }
 
@@ -1206,12 +1277,34 @@ function tryMergeBaseWithOrigin(cwd, originRef = "origin/main") {
 }
 
 /**
+ * @param {string} cwd
+ * @param {string} sha
+ * @param {Buffer | string} currentCallee
+ * @returns {{ mode: "pinned", sha: string }}
+ */
+function assertStrongPinnedCallee(cwd, sha, currentCallee) {
+  const pinned = tryGitShowBytes(cwd, `${sha}:${TRUSTED_CALLEE_PATH}`);
+  if (pinned === null) {
+    throw new Error(
+      `uses: pin ${sha} is a reachable commit but ${TRUSTED_CALLEE_PATH} is not at that revision; cannot-verify is not is-safe`
+    );
+  }
+  assertCalleeBytesEqual(
+    pinned,
+    currentCallee,
+    `uses: pin ${sha} must address this tree's neon-rehearsal-cow.yml (update the pin after changing the callee)`
+  );
+  return { mode: "pinned", sha };
+}
+
+/**
  * @param {{
  *   uses: string,
  *   currentCallee: Buffer | string,
  *   cwd: string,
  *   label?: string,
  *   originRef?: string,
+ *   remote?: string,
  * }} opts
  * @returns {{ mode: "pinned" | "merge-base", sha: string, mergeBase?: string }}
  */
@@ -1220,44 +1313,58 @@ export function assertPinnedCalleeMatchesTree(opts) {
   const cwd = opts.cwd;
   const label = opts.label ?? "real caller";
   const originRef = opts.originRef ?? "origin/main";
+  const remote = opts.remote ?? "origin";
 
   assertShaPinnedCowUses(uses, label);
   const sha = uses.split("@")[1];
 
   if (pinnedCommitExists(cwd, sha)) {
-    const pinned = tryGitShowBytes(cwd, `${sha}:${TRUSTED_CALLEE_PATH}`);
-    if (pinned === null) {
+    return assertStrongPinnedCallee(cwd, sha, opts.currentCallee);
+  }
+
+  const fetchResult = tryFetchPinnedCommit(cwd, sha, remote);
+  if (fetchResult === "fetched" || pinnedCommitExists(cwd, sha)) {
+    if (!pinnedCommitExists(cwd, sha)) {
       throw new Error(
-        `uses: pin ${sha} is a reachable commit but ${TRUSTED_CALLEE_PATH} is not at that revision; cannot-verify is not is-safe`
+        `uses: pin ${sha} fetch from ${remote} reported success but the commit is still missing; cannot-verify is not is-safe`
       );
     }
-    assertCalleeBytesEqual(
-      pinned,
-      opts.currentCallee,
-      `uses: pin ${sha} must address this tree's neon-rehearsal-cow.yml (update the pin after changing the callee)`
+    return assertStrongPinnedCallee(cwd, sha, opts.currentCallee);
+  }
+  if (fetchResult !== "not-on-remote") {
+    throw new Error(
+      `uses: pin ${sha} is not present locally and could not be fetched from ${remote}; cannot-verify is not is-safe`
     );
-    return { mode: "pinned", sha };
   }
 
   const mergeBase = tryMergeBaseWithOrigin(cwd, originRef);
   if (!mergeBase) {
     throw new Error(
-      `uses: pin ${sha} is not a reachable commit and merge-base with ${originRef} could not be resolved; cannot-verify is not is-safe`
+      `uses: pin ${sha} is not a reachable commit on ${remote} and merge-base with ${originRef} could not be resolved; cannot-verify is not is-safe`
     );
   }
   const mergeBaseCallee = tryGitShowBytes(
     cwd,
     `${mergeBase}:${TRUSTED_CALLEE_PATH}`
   );
-  if (mergeBaseCallee === null) {
+  const mainCallee = tryGitShowBytes(
+    cwd,
+    `${originRef}:${TRUSTED_CALLEE_PATH}`
+  );
+  if (mergeBaseCallee === null || mainCallee === null) {
     throw new Error(
-      `uses: pin ${sha} is not a reachable commit and merge-base ${mergeBase} does not contain ${TRUSTED_CALLEE_PATH}; cannot-verify is not is-safe`
+      `uses: pin ${sha} is not a reachable commit on ${remote} and ${originRef}/merge-base ${mergeBase} does not contain ${TRUSTED_CALLEE_PATH}; cannot-verify is not is-safe`
     );
   }
   assertCalleeBytesEqual(
     mergeBaseCallee,
     opts.currentCallee,
-    `uses: pin ${sha} is not a reachable commit (squash-orphan); callee at merge-base ${mergeBase} must byte-equal this tree's neon-rehearsal-cow.yml (pin refers to different callee content)`
+    `uses: pin ${sha} is unreachable from ${remote} (squash-orphan); a PR that changes the callee must name a fetchable commit with matching content — no orphan allowance (pin refers to different callee content)`
+  );
+  assertCalleeBytesEqual(
+    mainCallee,
+    opts.currentCallee,
+    `uses: pin ${sha} is unreachable from ${remote} (squash-orphan); this tree's callee must byte-equal ${originRef}'s neon-rehearsal-cow.yml (the pin must have named content now on main)`
   );
   return { mode: "merge-base", sha, mergeBase };
 }
@@ -1289,18 +1396,26 @@ function gitPinFixture(cwd, args) {
 
 /**
  * @param {string} body
- * @param {{ originMain?: boolean, extraCommit?: string }} [opts]
+ * @param {{ originMain?: boolean, extraCommit?: string }} opts
  * @param {(dir: string, sha: string) => void} fn
  */
 function withPinFixture(body, opts, fn) {
   const dir = mkdtempSync(join(tmpdir(), "cow-pin-"));
+  const originDir = mkdtempSync(join(tmpdir(), "cow-pin-origin-"));
   try {
     gitPinFixture(dir, ["init", "-b", "main"]);
     gitPinFixture(dir, ["config", "user.name", "cow-pin-fixture"]);
     gitPinFixture(dir, ["config", "user.email", "cow-pin@invalid"]);
     const sha = commitFixtureCow(dir, body);
+    gitPinFixture(originDir, ["init", "--bare", "-b", "main"]);
+    gitPinFixture(originDir, [
+      "config",
+      "uploadpack.allowReachableSHA1InWant",
+      "true",
+    ]);
+    gitPinFixture(dir, ["remote", "add", "origin", originDir]);
     if (opts.originMain !== false) {
-      gitPinFixture(dir, ["update-ref", "refs/remotes/origin/main", sha]);
+      gitPinFixture(dir, ["push", "-u", "origin", "HEAD:refs/heads/main"]);
     }
     if (typeof opts.extraCommit === "string") {
       commitFixtureCow(dir, opts.extraCommit);
@@ -1308,6 +1423,43 @@ function withPinFixture(body, opts, fn) {
     fn(dir, sha);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(originDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Origin history is older callee then current callee. Returns a depth-1
+ * clone that does not contain the older SHA locally, with origin still
+ * able to advertise it.
+ *
+ * @param {string} oldBody
+ * @param {string} newBody
+ * @param {(dir: string, oldSha: string) => void} fn
+ */
+function withShallowOlderPinFixture(oldBody, newBody, fn) {
+  const root = mkdtempSync(join(tmpdir(), "cow-pin-shallow-"));
+  try {
+    const src = join(root, "src");
+    const bare = join(root, "origin.git");
+    const clone = join(root, "clone");
+    mkdirSync(src);
+    gitPinFixture(src, ["init", "-b", "main"]);
+    gitPinFixture(src, ["config", "user.name", "cow-pin-fixture"]);
+    gitPinFixture(src, ["config", "user.email", "cow-pin@invalid"]);
+    const oldSha = commitFixtureCow(src, oldBody);
+    commitFixtureCow(src, newBody);
+    gitPinFixture(root, ["clone", "--bare", src, bare]);
+    gitPinFixture(bare, [
+      "config",
+      "uploadpack.allowReachableSHA1InWant",
+      "true",
+    ]);
+    // --no-local: a path clone hard-links .git/objects, so --depth=1 would
+    // still contain the older SHA and miss the shallow-checkout attack.
+    gitPinFixture(root, ["clone", "--depth=1", "--no-local", bare, clone]);
+    fn(clone, oldSha);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -1416,10 +1568,9 @@ test("SHA pin on the real caller resolves to this tree's neon-rehearsal-cow.yml"
     cwd: repoRoot,
   });
   const sha = uses.split("@")[1];
-  // Object presence picks the path. A present pin MUST take the strong
-  // byte-equality check (never the squash fallback). An orphaned pin
-  // (post-squash main) is allowed to take merge-base, which is the
-  // #1539 landmine this helper exists to disarm — not a fail-open.
+  // A present (or fetchable) pin MUST take the strong byte-equality
+  // check. Only a fetch-proven unreachable pin (post-squash) may take
+  // merge-base — local cat-file absence is not that signal.
   assert.equal(
     result.mode,
     pinnedCommitExists(repoRoot, sha) ? "pinned" : "merge-base"
@@ -1489,43 +1640,69 @@ test("pin content (b) present SHA + different callee fails", () => {
 
 test("pin content (c) orphaned SHA + merge-base matches passes (squash fallback)", () => {
   withPinFixture(CALLEE_A, {}, (dir) => {
-    assert.equal(pinnedCommitExists(dir, ORPHAN_PIN_SHA), false);
+    assert.equal(pinnedCommitExists(dir, UNREACHABLE_PIN_SHA), false);
+    assert.equal(
+      tryFetchPinnedCommit(dir, UNREACHABLE_PIN_SHA),
+      "not-on-remote",
+      "fallback is allowed only after fetch proves the pin is not on origin"
+    );
     const result = assertPinnedCalleeMatchesTree({
-      uses: fixtureCowUses(ORPHAN_PIN_SHA),
+      uses: fixtureCowUses(UNREACHABLE_PIN_SHA),
       currentCallee: CALLEE_A,
       cwd: dir,
     });
     assert.equal(result.mode, "merge-base", "orphaned pin must take the squash fallback, not skip");
-    // Mutation: drift the current callee from merge-base → must fail.
+    // Mutation: drift the current callee from main → must fail.
     // Proves (c) compared content, not "object missing ⇒ pass".
     assert.throws(
       () =>
         assertPinnedCalleeMatchesTree({
-          uses: fixtureCowUses(ORPHAN_PIN_SHA),
+          uses: fixtureCowUses(UNREACHABLE_PIN_SHA),
           currentCallee: CALLEE_B,
           cwd: dir,
         }),
-      /squash-orphan|different callee content/
+      /squash-orphan|different callee content|no orphan allowance/
+    );
+  });
+});
+
+test("pin content (c-closed) local absence with matching merge-base is not an orphan without fetch proof", () => {
+  // Recreates the false-positive: origin/main ref exists, current == merge-base,
+  // pin is missing locally, but fetch cannot prove the SHA is absent from the
+  // remote (no origin remote). Must FAIL, not take the squash fallback.
+  withPinFixture(CALLEE_A, { originMain: false }, (dir, sha) => {
+    gitPinFixture(dir, ["remote", "remove", "origin"]);
+    gitPinFixture(dir, ["update-ref", "refs/remotes/origin/main", sha]);
+    assert.equal(pinnedCommitExists(dir, UNREACHABLE_PIN_SHA), false);
+    assert.equal(tryFetchPinnedCommit(dir, UNREACHABLE_PIN_SHA), "cannot-verify");
+    assert.throws(
+      () =>
+        assertPinnedCalleeMatchesTree({
+          uses: fixtureCowUses(UNREACHABLE_PIN_SHA),
+          currentCallee: CALLEE_A,
+          cwd: dir,
+        }),
+      /cannot-verify is not is-safe/
     );
   });
 });
 
 test("pin content (d) orphaned SHA + merge-base differs fails", () => {
   withPinFixture(CALLEE_A, { extraCommit: CALLEE_B }, (dir) => {
-    assert.equal(pinnedCommitExists(dir, ORPHAN_PIN_SHA), false);
+    assert.equal(pinnedCommitExists(dir, UNREACHABLE_PIN_SHA), false);
     assert.throws(
       () =>
         assertPinnedCalleeMatchesTree({
-          uses: fixtureCowUses(ORPHAN_PIN_SHA),
+          uses: fixtureCowUses(UNREACHABLE_PIN_SHA),
           currentCallee: CALLEE_B,
           cwd: dir,
         }),
-      /squash-orphan|different callee content/
+      /no orphan allowance|squash-orphan|different callee content/
     );
-    // Mutation: current bytes restored to merge-base → fallback passes.
-    // Proves (d) failed on drift, not on the orphan SHA itself.
+    // Mutation: current bytes restored to main → fallback passes.
+    // Proves (d) failed on the PR changing the callee, not on the SHA itself.
     const result = assertPinnedCalleeMatchesTree({
-      uses: fixtureCowUses(ORPHAN_PIN_SHA),
+      uses: fixtureCowUses(UNREACHABLE_PIN_SHA),
       currentCallee: CALLEE_A,
       cwd: dir,
     });
@@ -1535,24 +1712,23 @@ test("pin content (d) orphaned SHA + merge-base differs fails", () => {
 
 test("pin content (e) neither pinned object nor merge-base resolvable fails", () => {
   withPinFixture(CALLEE_A, { originMain: false }, (dir) => {
-    assert.equal(pinnedCommitExists(dir, ORPHAN_PIN_SHA), false);
+    assert.equal(pinnedCommitExists(dir, UNREACHABLE_PIN_SHA), false);
     assert.throws(
       () =>
         assertPinnedCalleeMatchesTree({
-          uses: fixtureCowUses(ORPHAN_PIN_SHA),
+          uses: fixtureCowUses(UNREACHABLE_PIN_SHA),
           currentCallee: CALLEE_A,
           cwd: dir,
         }),
       /cannot-verify is not is-safe/
     );
-    // Mutation: make origin/main resolvable with matching content → (c).
-    // Proves (e) failed because verification was impossible, not because
-    // an orphaned pin is always refused (that would be a false gate on
-    // main after squash).
-    const head = gitPinFixture(dir, ["rev-parse", "HEAD"]).trim();
-    gitPinFixture(dir, ["update-ref", "refs/remotes/origin/main", head]);
+    // Mutation: push HEAD to origin/main so merge-base is resolvable with
+    // matching content → (c). Proves (e) failed because verification was
+    // impossible, not because an orphaned pin is always refused (that would
+    // be a false gate on main after squash).
+    gitPinFixture(dir, ["push", "-u", "origin", "HEAD:refs/heads/main"]);
     const result = assertPinnedCalleeMatchesTree({
-      uses: fixtureCowUses(ORPHAN_PIN_SHA),
+      uses: fixtureCowUses(UNREACHABLE_PIN_SHA),
       currentCallee: CALLEE_A,
       cwd: dir,
     });
@@ -1574,6 +1750,41 @@ test("pin content (e) neither pinned object nor merge-base resolvable fails", ()
         }),
       /cannot-verify is not is-safe/
     );
+  });
+});
+
+test("pin content (f) older different-callee pin under a shallow checkout is rejected", () => {
+  withShallowOlderPinFixture(CALLEE_A, CALLEE_B, (dir, oldSha) => {
+    assert.equal(
+      pinnedCommitExists(dir, oldSha),
+      false,
+      "precondition: shallow clone must not contain the older pin"
+    );
+    assert.throws(
+      () =>
+        assertPinnedCalleeMatchesTree({
+          uses: fixtureCowUses(oldSha),
+          currentCallee: CALLEE_B,
+          cwd: dir,
+        }),
+      /must address this tree's neon-rehearsal-cow\.yml/
+    );
+    // Fetch-before-fallback retrieved the older pin; the strong check then
+    // failed on bytes. Proves the shallow-older-pin attack cannot skip-green
+    // through the squash fallback.
+    assert.equal(
+      pinnedCommitExists(dir, oldSha),
+      true,
+      "fetch-before-fallback must retrieve the older pin from origin"
+    );
+    // Mutation: current bytes match the fetched older pin → strong path
+    // passes. Proves (f) failed on content, not on reachability.
+    const result = assertPinnedCalleeMatchesTree({
+      uses: fixtureCowUses(oldSha),
+      currentCallee: CALLEE_A,
+      cwd: dir,
+    });
+    assert.equal(result.mode, "pinned");
   });
 });
 
