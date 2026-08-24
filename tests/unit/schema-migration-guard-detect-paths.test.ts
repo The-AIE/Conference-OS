@@ -44,8 +44,14 @@ type WorkflowDoc = {
 };
 
 const DETECT_SCHEMA_OUTPUT = "${{ steps.detect.outputs.schema }}";
+const DEPENDABOT_EXCLUSION =
+  "github.event.pull_request.user.login != 'dependabot[bot]'";
+// Dependabot runs see the Dependabot secret store, never the repository
+// Actions secrets, so the rehearsal's required-secrets step can only
+// hard-fail there. The exclusion is author-scoped on purpose: every other
+// schema-touching PR must still fail closed when a secret is missing.
 const REHEARSAL_IF =
-  "needs.detect-prisma-paths.outputs.schema == 'true'";
+  `needs.detect-prisma-paths.outputs.schema == 'true' && ${DEPENDABOT_EXCLUSION}`;
 
 const repoRoot = process.cwd();
 const workflowPath = resolve(
@@ -179,6 +185,26 @@ describe("workflow wiring contract (#1428 detect-prisma-paths)", () => {
 
   it("pins detect-prisma-paths.outputs.schema to the detect step and gates neon-schema-rehearsal on it (#1431)", () => {
     assertDetectRehearsalWiring(realDoc);
+  });
+
+  it("keeps Dependabot out of the rehearsal, which can never hold the Neon secrets", () => {
+    const rehearsalIf = realDoc.jobs?.["neon-schema-rehearsal"]?.if;
+    expect(rehearsalIf).toContain(DEPENDABOT_EXCLUSION);
+
+    // Mutation: drop the author clause and the wiring assertion must bite.
+    const withoutExclusion = {
+      ...realDoc,
+      jobs: {
+        ...realDoc.jobs,
+        "neon-schema-rehearsal": {
+          ...realDoc.jobs?.["neon-schema-rehearsal"],
+          if: "needs.detect-prisma-paths.outputs.schema == 'true'",
+        },
+      },
+    } as WorkflowDoc;
+    expect(() => assertDetectRehearsalWiring(withoutExclusion)).toThrow(
+      /neon-schema-rehearsal\.if must be/,
+    );
   });
 
   it("rejects mutation fixtures (d)(e)(f) that break detect→rehearsal wiring", () => {
