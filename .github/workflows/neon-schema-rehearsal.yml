@@ -145,7 +145,10 @@ jobs:
           if [ -n "${GH_FETCH_TOKEN:-}" ]; then
             export GIT_CONFIG_COUNT=1
             export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
-            export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 -w0)"
+            # Assign before export: `export X=$(...)` masks the substitution's
+            # exit status, so a failed base64 would yield a malformed header.
+            GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 -w0)"
+            export GIT_CONFIG_VALUE_0
           fi
           git fetch --no-tags origin "$BASE_REF"
           git fetch --no-tags origin "refs/pull/${PR_NUMBER}/merge:refs/pr-merge"
