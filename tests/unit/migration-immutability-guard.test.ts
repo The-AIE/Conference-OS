@@ -22,6 +22,7 @@ import {
   runCli,
   shouldEvaluateMigrationImmutability,
 } from "../../scripts/migration-immutability-guard.mjs";
+import { normalizeShellContinuations } from "../../scripts/normalize-shell-continuations.mjs";
 
 const MIG_A = "prisma/migrations/20260815120000_feature_a/migration.sql";
 const MIG_B = "prisma/migrations/20260816130000_feature_b/migration.sql";
@@ -495,6 +496,42 @@ describe("migration-immutability-guard (#1354)", () => {
     });
   });
 
+  describe("normalizeShellContinuations (#1527)", () => {
+    it("joins if git diff \\ / --quiet to one space and matches the skip regex", () => {
+      const input = "if git diff \\\n  --quiet; then echo skip; fi";
+      const out = normalizeShellContinuations(input);
+      expect(out).toBe("if git diff --quiet; then echo skip; fi");
+      expect(out).toMatch(/if\s+git diff --quiet/);
+    });
+
+    it("consumes trailing spaces before the backslash", () => {
+      const input = "if git diff   \\\n\t--quiet; then echo skip; fi";
+      expect(normalizeShellContinuations(input)).toBe(
+        "if git diff --quiet; then echo skip; fi",
+      );
+    });
+
+    it("joins CRLF continuations", () => {
+      const input = "if git diff \\\r\n  --quiet; then echo skip; fi";
+      expect(normalizeShellContinuations(input)).toBe(
+        "if git diff --quiet; then echo skip; fi",
+      );
+    });
+
+    it("joins multiple continuations in one command", () => {
+      const input =
+        'node scripts/migration-immutability-guard.mjs \\\n  --base "$BASE" \\\n  --advisory';
+      expect(normalizeShellContinuations(input)).toBe(
+        'node scripts/migration-immutability-guard.mjs --base "$BASE" --advisory',
+      );
+    });
+
+    it("leaves a backslash not followed by a newline alone", () => {
+      const input = "grep '\\'";
+      expect(normalizeShellContinuations(input)).toBe("grep '\\'");
+    });
+  });
+
   describe("workflow wiring contract (#1354)", () => {
     const workflowPath = resolve(
       process.cwd(),
@@ -522,12 +559,40 @@ describe("migration-immutability-guard (#1354)", () => {
       return step as GuardStep;
     }
 
+    function withNormalizedRun(step: GuardStep): GuardStep {
+      if (typeof step.run !== "string") return step;
+      return { ...step, run: normalizeShellContinuations(step.run) };
+    }
+
     function dumpStep(step: GuardStep): string {
       return dump(step ?? {}, { lineWidth: -1, noRefs: true });
     }
 
+    const GIT_DIFF_QUIET_SKIP = /if\s+git diff --quiet/;
+    const ADVISORY_FLAG = /migration-immutability-guard\.mjs[^\n]*--advisory/;
+    const GUARD_BASE_INVOCATION =
+      /node scripts\/migration-immutability-guard\.mjs --base/;
+
+    function assertNoForbiddenSkip(surface: string) {
+      // Same regexes as before #1527; normalization is applied by the caller.
+      // Named errors so a truncated vitest `not.toMatch` message cannot hide
+      // which pattern fired (the `--advisory` source is otherwise clipped).
+      if (GIT_DIFF_QUIET_SKIP.test(surface)) {
+        throw new Error(
+          `immutability wiring matched forbidden /${GIT_DIFF_QUIET_SKIP.source}/ (git diff --quiet skip)`,
+        );
+      }
+      if (ADVISORY_FLAG.test(surface)) {
+        throw new Error(
+          `immutability wiring matched forbidden /${ADVISORY_FLAG.source}/ (--advisory)`,
+        );
+      }
+    }
+
     function assertImmutabilityRegion(job: GuardJob) {
-      const steps = job.steps ?? [];
+      const steps = (job.steps ?? []).map((entry) =>
+        withNormalizedRun(entry as GuardStep),
+      );
       const start = steps.findIndex(
         (entry) =>
           entry.name ===
@@ -537,19 +602,11 @@ describe("migration-immutability-guard (#1354)", () => {
       const region = dump(steps.slice(start), { lineWidth: -1, noRefs: true });
       // Remaining steps in this job through the next job: env/shell/with/run,
       // not only the named step's `run`.
-      expect(region).not.toMatch(/if\s+git diff --quiet/);
-      expect(region).not.toMatch(
-        /migration-immutability-guard\.mjs[^\n]*--advisory/,
-      );
-      expect(region).toMatch(
-        /node scripts\/migration-immutability-guard\.mjs --base/,
-      );
+      assertNoForbiddenSkip(region);
+      expect(region).toMatch(GUARD_BASE_INVOCATION);
       for (let i = start; i < steps.length; i += 1) {
         const surface = dumpStep(steps[i] as GuardStep);
-        expect(surface).not.toMatch(/if\s+git diff --quiet/);
-        expect(surface).not.toMatch(
-          /migration-immutability-guard\.mjs[^\n]*--advisory/,
-        );
+        assertNoForbiddenSkip(surface);
       }
     }
 
@@ -565,16 +622,11 @@ describe("migration-immutability-guard (#1354)", () => {
         Object.hasOwn(step, "if"),
         `immutability step must have no if: (unconditional); got if: ${JSON.stringify(step.if)}`,
       ).toBe(false);
-      const run = String(step.run ?? "");
+      const run = normalizeShellContinuations(String(step.run ?? ""));
       // The skip that defeated the guard was `if git diff --quiet`. A
       // comment that names the anti-pattern is fine; the command is not.
-      expect(run).not.toMatch(/if\s+git diff --quiet/);
-      expect(run).not.toMatch(
-        /migration-immutability-guard\.mjs[^\n]*--advisory/,
-      );
-      expect(run).toMatch(
-        /node scripts\/migration-immutability-guard\.mjs --base/,
-      );
+      assertNoForbiddenSkip(run);
+      expect(run).toMatch(GUARD_BASE_INVOCATION);
       assertImmutabilityRegion(job as GuardJob);
     }
 
@@ -586,14 +638,11 @@ describe("migration-immutability-guard (#1354)", () => {
       expect(start).toBeGreaterThan(-1);
       const rest = yml.slice(start);
       const nextJob = rest.search(/\n  [a-zA-Z0-9_-]+:/);
-      const region = nextJob === -1 ? rest : rest.slice(0, nextJob);
-      expect(region).not.toMatch(/if\s+git diff --quiet/);
-      expect(region).not.toMatch(
-        /migration-immutability-guard\.mjs[^\n]*--advisory/,
+      const region = normalizeShellContinuations(
+        nextJob === -1 ? rest : rest.slice(0, nextJob),
       );
-      expect(region).toMatch(
-        /node scripts\/migration-immutability-guard\.mjs --base/,
-      );
+      assertNoForbiddenSkip(region);
+      expect(region).toMatch(GUARD_BASE_INVOCATION);
     });
 
     it("rejects #1522 fixtures that decoy-select or hard-disable the immutability step", () => {
@@ -636,6 +685,54 @@ describe("migration-immutability-guard (#1354)", () => {
           load(readFileSync(join(fixturesDir, "mi1-job-disabled.yml"), "utf8")) as GuardDoc,
         ),
       ).toThrow(/must have no if/);
+    });
+
+    it("rejects a continued if git diff --quiet skip (#1527)", () => {
+      const doc = load(
+        readFileSync(join(fixturesDir, "mi1-continued-git-diff-quiet.yml"), "utf8"),
+      ) as GuardDoc;
+      const job = doc.jobs?.["schema-migration-guard"];
+      expect(job, "missing schema-migration-guard job").toBeTruthy();
+      expect(
+        Object.hasOwn(job as object, "if"),
+        "fixture must not fail via a job-level if:",
+      ).toBe(false);
+      const step = immutabilityStep(doc);
+      expect(
+        Object.hasOwn(step, "if"),
+        "fixture must not fail via a step-level if:",
+      ).toBe(false);
+      const run = normalizeShellContinuations(String(step.run ?? ""));
+      expect(run).toMatch(GUARD_BASE_INVOCATION);
+      expect(run).toMatch(GIT_DIFF_QUIET_SKIP);
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/git diff --quiet/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects a continued --advisory flag (#1527)", () => {
+      const doc = load(
+        readFileSync(join(fixturesDir, "mi1-continued-advisory.yml"), "utf8"),
+      ) as GuardDoc;
+      const job = doc.jobs?.["schema-migration-guard"];
+      expect(job, "missing schema-migration-guard job").toBeTruthy();
+      expect(
+        Object.hasOwn(job as object, "if"),
+        "fixture must not fail via a job-level if:",
+      ).toBe(false);
+      const step = immutabilityStep(doc);
+      expect(
+        Object.hasOwn(step, "if"),
+        "fixture must not fail via a step-level if:",
+      ).toBe(false);
+      const run = normalizeShellContinuations(String(step.run ?? ""));
+      expect(run).toMatch(GUARD_BASE_INVOCATION);
+      expect(run).toMatch(ADVISORY_FLAG);
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/--advisory/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
     });
 
     it("re-runs on pull_request edited so annotation changes retrigger the sensor", () => {

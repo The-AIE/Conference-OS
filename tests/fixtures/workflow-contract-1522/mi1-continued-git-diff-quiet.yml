@@ -1,0 +1,12 @@
+name: mi1-continued-git-diff-quiet
+jobs:
+  schema-migration-guard:
+    steps:
+      - name: Advisory — migration file immutability within PR history
+        run: |
+          if git diff \
+            --quiet; then echo skip; fi
+          node scripts/migration-immutability-guard.mjs --base "$BASE_SHA"
+  detect-prisma-paths:
+    steps:
+      - run: echo detect
