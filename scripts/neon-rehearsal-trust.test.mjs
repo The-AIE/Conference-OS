@@ -256,6 +256,58 @@ export function assertDetectReadsPrAsGitData(doc) {
 }
 
 /**
+ * `persist-credentials: false` leaves the workspace remote without a
+ * credential, so on this private repository a bare `git fetch origin ...`
+ * fails with "could not read Username for https://github.com" and the whole
+ * detect job errors out (every PR red). The detect step must therefore carry
+ * the job token itself and inject it as an HTTP auth header rather than
+ * persisting it in .git/config.
+ * @param {unknown} doc
+ */
+export function assertDetectFetchesAreAuthenticated(doc) {
+  assert.equal(typeof doc, "object");
+  assert.ok(doc && !Array.isArray(doc));
+  const jobs = /** @type {{ jobs?: Record<string, unknown> }} */ (doc).jobs;
+  const detect = jobs?.["detect-prisma-paths"];
+  assert.ok(detect && typeof detect === "object", "missing detect-prisma-paths");
+  const detectSteps = /** @type {{ steps?: unknown[] }} */ (detect).steps;
+  assert.ok(Array.isArray(detectSteps), "detect-prisma-paths must have steps");
+  const detectStep = detectSteps.find(
+    (entry) =>
+      entry &&
+      typeof entry === "object" &&
+      /** @type {{ id?: unknown }} */ (entry).id === "detect"
+  );
+  assert.ok(detectStep, "missing detect step (id: detect)");
+  const stepEnv = /** @type {{ env?: Record<string, unknown> }} */ (detectStep)
+    .env ?? {};
+  const tokenVars = Object.entries(stepEnv).filter(([, value]) =>
+    /secrets\.GITHUB_TOKEN/.test(String(value))
+  );
+  assert.ok(
+    tokenVars.length > 0,
+    "detect step env must expose secrets.GITHUB_TOKEN — a credential-free checkout cannot fetch the base ref or the merge ref"
+  );
+  const run = String(/** @type {{ run?: unknown }} */ (detectStep).run ?? "");
+  const uncommented = run
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("#"))
+    .join("\n");
+  assert.match(
+    uncommented,
+    /http\.https:\/\/github\.com\/\.extraheader/,
+    "detect run: must inject the token as an http.<url>.extraheader for its fetches"
+  );
+  for (const [name] of tokenVars) {
+    assert.match(
+      uncommented,
+      new RegExp(`\\$\\{?${name}\\b`),
+      `detect run: must consume the token env var ${name}`
+    );
+  }
+}
+
+/**
  * @param {unknown} doc
  */
 export function assertCallerTrustBoundary(doc) {
@@ -1047,6 +1099,50 @@ test("neon-schema-rehearsal.yml is a pull_request_target caller SHA-pinned to th
   assertCallerTrustBoundary(realCaller);
   assertCallerPermissions(realCaller);
   assertDetectReadsPrAsGitData(realCaller);
+  assertDetectFetchesAreAuthenticated(realCaller);
+});
+
+/**
+ * @param {unknown} doc
+ * @returns {{ run: string, env: Record<string, string> }}
+ */
+function findDetectStep(doc) {
+  const steps =
+    /** @type {{ jobs?: Record<string, { steps?: unknown[] }> }} */ (doc).jobs?.[
+      "detect-prisma-paths"
+    ]?.steps ?? [];
+  const step = steps.find(
+    (entry) =>
+      entry &&
+      typeof entry === "object" &&
+      /** @type {{ id?: unknown }} */ (entry).id === "detect"
+  );
+  assert.ok(step, "missing detect step (id: detect)");
+  return /** @type {{ run: string, env: Record<string, string> }} */ (step);
+}
+
+test("detect-prisma-paths fetches carry the job token (credential-free checkout)", () => {
+  const realCaller = loadRealCaller();
+  assert.doesNotThrow(() => assertDetectFetchesAreAuthenticated(realCaller));
+
+  const noToken = structuredClone(realCaller);
+  const noTokenStep = findDetectStep(noToken);
+  noTokenStep.env = {};
+  assert.throws(
+    () => assertDetectFetchesAreAuthenticated(noToken),
+    /secrets\.GITHUB_TOKEN/
+  );
+
+  const noHeader = structuredClone(realCaller);
+  const noHeaderStep = findDetectStep(noHeader);
+  noHeaderStep.run = noHeaderStep.run.replace(
+    /http\.https:\/\/github\.com\/\.extraheader/g,
+    "http.other.extraheader"
+  );
+  assert.throws(
+    () => assertDetectFetchesAreAuthenticated(noHeader),
+    /extraheader/
+  );
 });
 
 test("neon-rehearsal-cow.yml authenticates its caller and never outputs DATABASE_URL", () => {

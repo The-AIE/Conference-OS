@@ -133,10 +133,26 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_FETCH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # The checkout above sets persist-credentials: false, so the workspace
+          # remote carries no credential and a bare `git fetch` on this private
+          # repository dies with "could not read Username for https://github.com".
+          # Supply the read-only job token per invocation through GIT_CONFIG_*
+          # env vars instead of writing it into .git/config, so nothing durable
+          # lands on disk and the fetches stay plain `git fetch origin ...`.
+          if [ -n "${GH_FETCH_TOKEN:-}" ]; then
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+            # Assign before export: `export X=$(...)` masks the substitution's
+            # exit status, so a failed base64 would yield a malformed header.
+            GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 -w0)"
+            export GIT_CONFIG_VALUE_0
+          fi
           git fetch --no-tags origin "$BASE_REF"
           git fetch --no-tags origin "refs/pull/${PR_NUMBER}/merge:refs/pr-merge"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
           BASE="origin/${BASE_REF}"
           MB=$(git merge-base "$BASE" refs/pr-merge)
           # Consume the complete changed-file list. Do not pipe into grep -q —
