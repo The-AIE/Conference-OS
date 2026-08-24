@@ -1,0 +1,10 @@
+name: pd8-invalid-bash-ere
+jobs:
+  preview-smoke:
+    steps:
+      - name: Resolve preview base URL
+        run: |
+          if ! [[ "$HOST" =~ (?!x)^conference-os-vercel-[a-z0-9-]+-the-aie\.vercel\.app$ ]]; then
+            echo "::error::Refusing preview URL host"
+            exit 1
+          fi

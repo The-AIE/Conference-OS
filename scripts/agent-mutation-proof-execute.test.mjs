@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { load } from "js-yaml";
@@ -384,4 +384,19 @@ test("fixture tests spawn the same CLI path the workflow invokes", () => {
   assert.equal(EXECUTE_CLI_PATH, "scripts/agent-mutation-proof-execute.mjs");
   const run = executeStepRun(load(readExecuteWorkflow()));
   assert.equal(run.includes(`node ${EXECUTE_CLI_PATH}`), true);
+});
+
+test("copyExecutor ships scripts/lib/is-main.mjs next to the copied CLI", () => {
+  const copy = copyExecutor();
+  try {
+    assert.equal(existsSync(join(copy.dir, "lib/is-main.mjs")), true);
+    const shipped = readFileSync(join(copy.dir, "lib/is-main.mjs"), "utf8");
+    const canonical = readFileSync(
+      join(repoRoot, "scripts/lib/is-main.mjs"),
+      "utf8"
+    );
+    assert.equal(shipped, canonical);
+  } finally {
+    removeCopiedExecutor(copy);
+  }
 });

@@ -32,6 +32,7 @@ const ADOPTED = [
   "scripts/neon-rehearsal-rollback.mjs",
   "scripts/import-ata-2025.mjs",
   "scripts/import-ata-2026-sessions.mjs",
+  "scripts/agent-mutation-proof-execute.mjs",
 ] as const;
 
 const CLI_HELP = [
@@ -329,7 +330,7 @@ describe("CLI entry-point guards via a symlinked parent (#1514)", () => {
 });
 
 describe("isMainModule adoption (#1514)", () => {
-  it("each of the seven adopted files imports from ./lib/is-main.mjs", () => {
+  it("each of the adopted files imports from ./lib/is-main.mjs", () => {
     for (const rel of ADOPTED) {
       const src = readRepoFile(rel);
       expect(
@@ -338,6 +339,15 @@ describe("isMainModule adoption (#1514)", () => {
         `${rel} must import ./lib/is-main.mjs`
       ).toBe(true);
     }
+  });
+
+  it("agent-mutation-proof-execute.mjs has no local function isMainModule declaration", () => {
+    const src = readRepoFile("scripts/agent-mutation-proof-execute.mjs");
+    expect(src).not.toMatch(/function\s+isMainModule\b/);
+    expect(
+      src.includes('from "./lib/is-main.mjs"') ||
+        src.includes("from './lib/is-main.mjs'")
+    ).toBe(true);
   });
 
   it("scripts/**/*.mjs has zero pathToFileURL(path.resolve(process.argv[1])) outside the helper", () => {

@@ -184,6 +184,12 @@ export function copyExecutor(transformLib = (source) => source, transformCli) {
     join(repoRoot, "scripts/agent-quality-sensors-lib.mjs"),
     join(dir, "agent-quality-sensors-lib.mjs")
   );
+  const sharedLibDir = join(dir, "lib");
+  mkdirSync(sharedLibDir, { recursive: true });
+  copyFileSync(
+    join(repoRoot, "scripts/lib/is-main.mjs"),
+    join(sharedLibDir, "is-main.mjs")
+  );
   return { dir, cli: cliDest, lib: libDest };
 }
 

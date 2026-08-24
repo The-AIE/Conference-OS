@@ -5,8 +5,11 @@
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { load } from "js-yaml";
 
 import {
   decideMerge,
@@ -829,8 +832,117 @@ test("merge-on-green derives ownerLogin from the required-check OWNER_LOGIN, not
   assert.doesNotMatch(script, /const ownerLogin = repo\.split\("\/"\)\[0\]/);
 });
 
+const CONTRACT_FIXTURES = new URL(
+  "../tests/fixtures/workflow-contract-1522/",
+  import.meta.url,
+);
+
+function mergeEligibleRun(doc) {
+  const steps = doc?.jobs?.merge?.steps;
+  assert.ok(Array.isArray(steps) && steps.length > 0, "missing jobs.merge.steps");
+  const step = steps.find((entry) => entry.name === "Merge eligible PRs");
+  assert.ok(step, "missing Merge eligible PRs step");
+  assert.equal(typeof step.run, "string");
+  return step.run;
+}
+
+/**
+ * Direct `${{ inputs.* }}` interpolation into any shell `run` is script
+ * injection on a crafted dispatch input. Scan every step in every job —
+ * not only the current last step — so a later-added run body cannot
+ * weaken this gate.
+ */
+function assertNoDirectInputsInterpolationInAnyRun(doc) {
+  const jobs = doc?.jobs;
+  assert.ok(
+    jobs && typeof jobs === "object" && !Array.isArray(jobs),
+    "missing jobs",
+  );
+  for (const [jobId, job] of Object.entries(jobs)) {
+    const steps = job?.steps;
+    if (!Array.isArray(steps)) continue;
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i];
+      if (typeof step?.run !== "string") continue;
+      assert.doesNotMatch(
+        step.run,
+        /\$\{\{\s*inputs\./,
+        `jobs.${jobId}.steps[${i}] (${step.name ?? "unnamed"}) interpolates \${{ inputs. }} into run`,
+      );
+    }
+  }
+}
+
+function pullNumberCaseGlob(run) {
+  const match = String(run ?? "").match(
+    /case "\$PULL_NUMBER" in\s+''\|(.+)\)\s*$/m,
+  );
+  assert.ok(match, 'merge run must contain case "$PULL_NUMBER" in');
+  return match[1];
+}
+
+function bashCaseClassify(glob, value) {
+  return spawnSync(
+    "bash",
+    [
+      "-c",
+      `case "$1" in ''|${glob}) echo reject;; *) echo accept;; esac`,
+      "bash",
+      value,
+    ],
+    { encoding: "utf8" },
+  );
+}
+
+const PULL_NUMBER_ACCEPTED = Object.freeze(["0", "1", "1234"]);
+const PULL_NUMBER_REJECTED = Object.freeze([
+  "",
+  "12b",
+  "1 2",
+  "-5",
+  "+3",
+  "1.0",
+  "1_2",
+  "12;id",
+  "١٢",
+  " 12",
+]);
+
+function assertPullNumberDigitsGlob(run) {
+  const glob = pullNumberCaseGlob(run);
+  assert.doesNotMatch(glob, /\(\?[!<=:]/);
+  for (const value of PULL_NUMBER_ACCEPTED) {
+    const classified = bashCaseClassify(glob, value);
+    assert.equal(
+      classified.status,
+      0,
+      `bash error classifying pull_number=${JSON.stringify(value)}: ${classified.stderr}`,
+    );
+    assert.match(
+      classified.stdout,
+      /accept/,
+      `pull_number=${JSON.stringify(value)} must be accepted as digits-only`,
+    );
+  }
+  for (const value of PULL_NUMBER_REJECTED) {
+    const classified = bashCaseClassify(glob, value);
+    assert.equal(
+      classified.status,
+      0,
+      `bash error classifying pull_number=${JSON.stringify(value)}: ${classified.stderr}`,
+    );
+    assert.match(
+      classified.stdout,
+      /reject/,
+      `pull_number=${JSON.stringify(value)} must be rejected as non-digits`,
+    );
+  }
+}
+
 test("the workflow merges from trusted default-branch code, serialized, and never uses GitHub auto-merge", async () => {
   const workflow = await readFile(WORKFLOW_PATH, "utf8");
+  const doc = load(workflow);
+  const run = mergeEligibleRun(doc);
 
   assert.match(workflow, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
   assert.match(workflow, /persist-credentials: false/);
@@ -845,13 +957,53 @@ test("the workflow merges from trusted default-branch code, serialized, and neve
   assert.match(workflow, /\*\[!0-9\]\*\)/);
   assert.match(workflow, /args\+=\(--pr "\$PULL_NUMBER"\)/);
   assert.doesNotMatch(workflow, /format\('--pr \{0\}'/);
+  assert.doesNotMatch(run, /\$\{\{\s*inputs\./);
+  assertNoDirectInputsInterpolationInAnyRun(doc);
+  // First `run: |` → EOF. Covers later steps' shell:/env:/with:, not just
+  // `run`. Do not scan the whole document: PULL_NUMBER/DRY_RUN sit in
+  // step env *before* the first `run: |` and legitimately interpolate inputs.
+  const firstRunBlock = workflow.indexOf("run: |");
+  assert.ok(firstRunBlock >= 0, 'merge-on-green.yml must contain a `run: |` block');
   assert.doesNotMatch(
-    workflow.slice(workflow.indexOf("run: |")),
-    /\$\{\{\s*inputs\./
+    workflow.slice(firstRunBlock),
+    /\$\{\{\s*inputs\./,
+    "from first run: | to EOF must not interpolate ${{ inputs. }} (covers later steps' shell:/env:/with:)",
   );
   assert.doesNotMatch(workflow, /^\s*pull_request(_target)?:/m);
   assert.doesNotMatch(workflow, /\bautoMergeRequest\b/);
   assert.doesNotMatch(workflow, /--auto\b/);
+  assertPullNumberDigitsGlob(run);
+});
+
+test("rejects a #1522 fixture whose pull_number case glob is JS-only lookahead", () => {
+  const fixture = readFileSync(
+    new URL("mg1-invalid-case-glob.yml", CONTRACT_FIXTURES),
+    "utf8",
+  );
+  const run = mergeEligibleRun(load(fixture));
+  const glob = pullNumberCaseGlob(run);
+  assert.match(glob, /\(\?!x\)/);
+  const classified = bashCaseClassify(glob, "1234");
+  assert.notEqual(classified.status, 0);
+  assert.throws(() => assertPullNumberDigitsGlob(run));
+});
+
+test("rejects a #1522 fixture whose pull_number case glob is a letter-only decoy", () => {
+  const fixture = readFileSync(
+    new URL("mg1-weakened-digits-glob.yml", CONTRACT_FIXTURES),
+    "utf8",
+  );
+  const run = mergeEligibleRun(load(fixture));
+  const glob = pullNumberCaseGlob(run);
+  assert.equal(glob, "*[a]*");
+  assert.match(fixture, /\*\[!0-9\]\*\)/);
+  const classified = bashCaseClassify(glob, "12b");
+  assert.equal(classified.status, 0, classified.stderr);
+  assert.match(classified.stdout, /accept/);
+  assert.throws(
+    () => assertPullNumberDigitsGlob(run),
+    /pull_number="12b" must be rejected as non-digits/,
+  );
 });
 
 test("reads use the scoped Actions token while only the merge uses the captain identity", async () => {

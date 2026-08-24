@@ -1,0 +1,10 @@
+name: pd5-hard-disable
+jobs:
+  preview-smoke:
+    steps:
+      - name: Wait for preview to answer (cold start)
+        if: false
+        run: |
+          curl -sS --max-time 15 "$BASE_URL/"
+      - name: Preview-deploy Playwright smoke
+        run: npx playwright test -c playwright.preview.config.ts

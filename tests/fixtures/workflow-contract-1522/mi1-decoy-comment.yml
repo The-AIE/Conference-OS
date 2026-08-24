@@ -1,0 +1,14 @@
+name: mi1-decoy-comment
+# Advisory — migration file immutability within PR history
+# node scripts/migration-immutability-guard.mjs --base
+#   detect-prisma-paths:
+jobs:
+  schema-migration-guard:
+    steps:
+      - name: Advisory — migration file immutability within PR history
+        if: false
+        run: |
+          node scripts/migration-immutability-guard.mjs --base "$BASE_SHA" --advisory
+  detect-prisma-paths:
+    steps:
+      - run: echo detect

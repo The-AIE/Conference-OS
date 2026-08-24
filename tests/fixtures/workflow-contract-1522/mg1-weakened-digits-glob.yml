@@ -1,0 +1,22 @@
+name: mg1-weakened-digits-glob
+jobs:
+  merge:
+    if: github.repository == 'The-AIE/conference-os'
+    steps:
+      - name: Merge eligible PRs
+        env:
+          PULL_NUMBER: ${{ inputs.pull_number }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ -n "${PULL_NUMBER:-}" ]; then
+            case "$PULL_NUMBER" in
+              ''|*[a]*)
+                # *[!0-9]*)
+                echo "::error::pull_number must be digits only"
+                exit 1
+                ;;
+            esac
+            args+=(--pr "$PULL_NUMBER")
+          fi
+          node scripts/merge-on-green.mjs "${args[@]}"

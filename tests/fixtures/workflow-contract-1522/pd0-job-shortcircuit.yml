@@ -1,0 +1,35 @@
+name: pd0-job-shortcircuit
+jobs:
+  preview-smoke:
+    if: >
+      false && (
+      github.event.deployment_status.state == 'success' &&
+      github.event.deployment.environment != 'Production' &&
+      github.event.deployment_status.environment != 'Production' &&
+      (
+        contains(github.event.deployment.environment, 'Preview') ||
+        contains(github.event.deployment_status.environment, 'Preview') ||
+        startsWith(github.event.deployment.environment, 'preview') ||
+        startsWith(github.event.deployment_status.environment, 'preview')
+      ) &&
+      (
+        contains(github.event.deployment.environment, 'conference-os-vercel') ||
+        contains(github.event.deployment_status.environment, 'conference-os-vercel') ||
+        contains(github.event.deployment_status.target_url, 'conference-os-vercel')
+      )
+      )
+    steps:
+      - name: Authorize deployed source before secret use
+        env:
+          DEPLOYMENT_REPOSITORY_URL: ${{ github.event.deployment.repository_url }}
+          DEPLOYMENT_CREATOR: ${{ github.event.deployment.creator.login }}
+        run: |
+          jq -r '.[] | select(.head.repo.full_name != $repo)'
+          echo vercel[bot]
+      - name: Require protection-bypass secret
+        run: echo secret
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Install dependencies
+        run: npm ci

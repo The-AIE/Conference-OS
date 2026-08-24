@@ -1,0 +1,11 @@
+name: pd8-unanchored-host-ere
+jobs:
+  preview-smoke:
+    steps:
+      - name: Resolve preview base URL
+        run: |
+          if ! [[ "$HOST" =~ conference-os-vercel ]]; then
+            # ^conference-os-vercel-[a-z0-9-]+-the-aie\.vercel\.app$
+            echo "::error::Refusing preview URL host"
+            exit 1
+          fi
