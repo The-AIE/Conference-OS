@@ -342,6 +342,30 @@ export function assertRealArchiveTextAllowed(value, options = {}) {
   return exact;
 }
 
+/**
+ * Refuse a null/absent provenance-guard return before it reaches a
+ * required (non-nullable) column. Callers pass the ALREADY-GUARDED
+ * value — this does not invoke the provenance asserts and must not
+ * wrap those call expressions. Empty and whitespace-only strings are
+ * treated as absent: they are what the guards coerce to null, and
+ * they are not a valid persist form for SessionSpeaker.name /
+ * Session.title / Sponsor.companyName (#1475).
+ */
+export function assertRequiredArchiveValue(value, options = {}) {
+  const field = options.field ?? "value";
+  const sourcePath = asTrimmedText(options.sourcePath);
+  const where = options.label ? ` (${options.label})` : "";
+  if (value == null || (typeof value === "string" && !value.trim())) {
+    throw new Error(
+      `Refusing to persist ${field}${where}: this column is required ` +
+        `(non-nullable) but the provenance guard returned no attribution. ` +
+        `sourcePath ${sourcePath ? JSON.stringify(sourcePath) : "(missing)"}. ` +
+        `(#1475)`
+    );
+  }
+  return value;
+}
+
 export function assertSeedTicketTypeAllowed(input, options = {}) {
   const exitFn = options.exitFn ?? defaultExit;
   const now = options.now ?? new Date();

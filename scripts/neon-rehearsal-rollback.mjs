@@ -39,7 +39,8 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 import pg from "pg";
 import {
   redactDatabaseCredentials,
@@ -1034,9 +1035,7 @@ export async function main(argv, deps = {}) {
   }
 }
 
-const invokedDirectly =
-  process.argv[1] &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+const invokedDirectly = isMainModule(import.meta.url);
 
 if (invokedDirectly) {
   main(process.argv.slice(2)).then(

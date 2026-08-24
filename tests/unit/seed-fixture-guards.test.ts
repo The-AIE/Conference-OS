@@ -34,9 +34,24 @@
  * archive assert from seedAllThingsAi2026Archive, must also go red.
  */
 
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+const prismaClientMocks = vi.hoisted(() => ({
+  createPrismaClient: vi.fn(() => {
+    throw new Error(
+      "createPrismaClient must not run on import of ATA importers"
+    );
+  }),
+}));
+
+vi.mock("../../scripts/lib/prisma-client.mjs", () => ({
+  createPrismaClient: prismaClientMocks.createPrismaClient,
+}));
 import {
   seedAllThingsAi2026Archive,
   type SeedBatchWriteClient,
@@ -1389,6 +1404,282 @@ describe("seed/import write paths are dominated by the guard (#1425)", () => {
   });
 });
 
+describe("ATA live-source identity fields are provenance-dominated (#1475)", () => {
+  // Coupled to importer SOURCE TEXT, not the guard library. Deleting a
+  // wrapper from the importer makes these red; calling the guard from a
+  // rebuilt desired shape in a test would not.
+
+  it("2026 per-speaker name is assigned from assertRealArchiveTextAllowed before createMany (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    expect(src).not.toContain("assertSeedSpeakerCompanyAllowed");
+    expect(src).not.toContain("assertSeedSpeakerRecordsAllowed");
+    const nameAssertAt = src.indexOf("name: assertRealArchiveTextAllowed(");
+    const createManyAt = src.indexOf("sessionSpeaker.createMany");
+    expect(nameAssertAt).toBeGreaterThan(-1);
+    expect(createManyAt).toBeGreaterThan(-1);
+    expect(nameAssertAt).toBeLessThan(createManyAt);
+  });
+
+  it("2026 session title, speakerTitle, and per-speaker title are provenance-dominated before createMany (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    const createManyAt = src.indexOf("sessionSpeaker.createMany");
+    expect(createManyAt).toBeGreaterThan(-1);
+
+    const sessionTitleAt = src.indexOf(
+      "title: assertRealArchiveTextAllowed(sx.title"
+    );
+    expect(sessionTitleAt).toBeGreaterThan(-1);
+    expect(sessionTitleAt).toBeLessThan(createManyAt);
+
+    const speakerTitleAt = src.indexOf(
+      "speakerTitle: assertRealArchiveTextAllowed("
+    );
+    expect(speakerTitleAt).toBeGreaterThan(-1);
+    expect(speakerTitleAt).toBeLessThan(createManyAt);
+
+    const speakerRowTitleAt = src.indexOf(
+      "title: assertRealArchiveTextAllowed(sp.title"
+    );
+    expect(speakerRowTitleAt).toBeGreaterThan(-1);
+    expect(speakerRowTitleAt).toBeLessThan(createManyAt);
+  });
+
+  it("2026 speakerName join is built from guarded per-speaker names, never passed to a guard (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    expect(src).toContain(
+      "guardedSpeakers.map((sp) => sp.name).join(' & ')"
+    );
+    expect(src).not.toContain(
+      "speakers.map((sp) => sp.name).join(' & ')"
+    );
+    expect(src).not.toContain(
+      "assertRealArchiveTextAllowed(speakerNameJoined"
+    );
+    expect(src).toContain("speakerName: speakerNameJoined");
+  });
+
+  it("2025 desired title/speakerName/speakerTitle are provenance-dominated before session.update (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const updateAt = src.indexOf("prisma.session.update");
+    expect(updateAt).toBeGreaterThan(-1);
+
+    const titleAt = src.indexOf("title: assertRealArchiveTextAllowed(s.title");
+    expect(titleAt).toBeGreaterThan(-1);
+    expect(titleAt).toBeLessThan(updateAt);
+
+    const speakerNameAt = src.indexOf(
+      "speakerName: assertRealArchiveTextAllowed(primary?.name"
+    );
+    expect(speakerNameAt).toBeGreaterThan(-1);
+    expect(speakerNameAt).toBeLessThan(updateAt);
+
+    const speakerTitleAt = src.indexOf(
+      "speakerTitle: assertRealArchiveTextAllowed(primary?.title"
+    );
+    expect(speakerTitleAt).toBeGreaterThan(-1);
+    expect(speakerTitleAt).toBeLessThan(updateAt);
+
+    // Primary-only speakerName — a join would change published identity
+    // on the five multi-speaker 2025 sessions.
+    expect(src).not.toContain("speakerNameJoined");
+  });
+
+  it("2025 per-speaker name and title are provenance-dominated before createMany (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const createManyAt = src.indexOf("sessionSpeaker.createMany");
+    expect(createManyAt).toBeGreaterThan(-1);
+
+    const nameAt = src.indexOf("name: assertRealArchiveTextAllowed(sp.name");
+    expect(nameAt).toBeGreaterThan(-1);
+    expect(nameAt).toBeLessThan(createManyAt);
+
+    const titleAt = src.indexOf("title: assertRealArchiveTextAllowed(sp.title");
+    expect(titleAt).toBeGreaterThan(-1);
+    expect(titleAt).toBeLessThan(createManyAt);
+  });
+
+  it("2025 per-speaker asserts run before dry-run continue and deleteMany (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const needles = [
+      "name: assertRealArchiveTextAllowed(sp.name",
+      "title: assertRealArchiveTextAllowed(sp.title",
+      "company: assertRealArchiveCompanyAllowed(sp.company",
+      "bio: assertRealArchiveTextAllowed(sp.bio",
+    ];
+    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany(");
+    const dryRunAt = src.indexOf(
+      "[dry-run] would ${existing ? 'update' : 'create'}"
+    );
+    const updateAt = src.indexOf("prisma.session.update");
+    const createAt = src.indexOf("prisma.session.create");
+    expect(deleteManyAt).toBeGreaterThan(-1);
+    expect(dryRunAt).toBeGreaterThan(-1);
+    expect(updateAt).toBeGreaterThan(-1);
+    expect(createAt).toBeGreaterThan(-1);
+    // Program-loop remainder only: importSponsors below uses
+    // assertRealArchiveCompanyAllowed(sp.name, which must not
+    // make this negative assertion vacuously red.
+    const afterDeleteMany = src.slice(
+      deleteManyAt,
+      src.indexOf("async function importSponsors")
+    );
+
+    for (const n of needles) {
+      const needleIndex = src.indexOf(n);
+      expect(needleIndex).toBeGreaterThan(-1);
+      expect(src.indexOf(n)).toBe(src.lastIndexOf(n));
+      expect(needleIndex).toBeLessThan(deleteManyAt);
+      expect(needleIndex).toBeLessThan(dryRunAt);
+      expect(needleIndex).toBeLessThan(updateAt);
+      expect(needleIndex).toBeLessThan(createAt);
+    }
+
+    expect(afterDeleteMany).not.toContain("assertRealArchiveTextAllowed(sp.");
+    expect(afterDeleteMany).not.toContain(
+      "assertRealArchiveCompanyAllowed(sp."
+    );
+
+    for (const raw of [
+      "name: sp.name",
+      "title: sp.title",
+      "company: sp.company",
+      "bio: sp.bio",
+    ]) {
+      expect(src).not.toContain(raw);
+    }
+  });
+
+  it("2025 sponsor companyName is provenance-asserted before findFirst (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const sponsorAssertAt = src.indexOf(
+      "const companyName = assertRealArchiveCompanyAllowed("
+    );
+    const findFirstAt = src.indexOf("prisma.sponsor.findFirst");
+    expect(sponsorAssertAt).toBeGreaterThan(-1);
+    expect(findFirstAt).toBeGreaterThan(-1);
+    expect(sponsorAssertAt).toBeLessThan(findFirstAt);
+    expect(src).toContain("where: { companyName }");
+    expect(src).not.toContain("where: { companyName: sp.name }");
+  });
+
+  it("2025 sponsor roster is provenance-asserted before the demo-unlink deletion (#1475)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const deleteAt = src.indexOf("prisma.eventSponsor.delete");
+    const companyAt = src.indexOf(
+      "const companyName = assertRealArchiveCompanyAllowed("
+    );
+    const requiredAt = src.indexOf("assertRequiredArchiveValue(companyName");
+
+    expect(deleteAt).toBeGreaterThan(-1);
+    expect(companyAt).toBeGreaterThan(-1);
+    expect(requiredAt).toBeGreaterThan(-1);
+    expect(src.indexOf("prisma.eventSponsor.delete")).toBe(
+      src.lastIndexOf("prisma.eventSponsor.delete")
+    );
+    expect(
+      src.indexOf("const companyName = assertRealArchiveCompanyAllowed(")
+    ).toBe(
+      src.lastIndexOf("const companyName = assertRealArchiveCompanyAllowed(")
+    );
+    expect(src.indexOf("assertRequiredArchiveValue(companyName")).toBe(
+      src.lastIndexOf("assertRequiredArchiveValue(companyName")
+    );
+
+    expect(companyAt).toBeLessThan(deleteAt);
+    expect(requiredAt).toBeLessThan(deleteAt);
+  });
+
+  it("2025 required-column helper runs on the common path before the session and sponsor writes (#1475)", () => {
+    // Pins validation ahead of the session/sponsor writes and the dry-run exit.
+    // NOT "before any write": ensureTier/ensureTrack can create a lookup row
+    // before per-record validation runs, so a refusal can leave an orphan
+    // tier/track behind. Recorded as a stated limit in #1509.
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const nameNeedle = "assertRequiredArchiveValue(row.name";
+    const titleNeedle = "assertRequiredArchiveValue(desired.title";
+    const companyNeedle = "assertRequiredArchiveValue(companyName";
+    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany(");
+    const dryRunAt = src.indexOf(
+      "[dry-run] would ${existing ? 'update' : 'create'}"
+    );
+    const updateAt = src.indexOf("prisma.session.update");
+    const createAt = src.indexOf("prisma.session.create");
+    const findFirstAt = src.indexOf("prisma.sponsor.findFirst");
+    const sponsorDryRunAt = src.indexOf(
+      '[dry-run] would create sponsor "${companyName}"'
+    );
+
+    expect(deleteManyAt).toBeGreaterThan(-1);
+    expect(dryRunAt).toBeGreaterThan(-1);
+    expect(updateAt).toBeGreaterThan(-1);
+    expect(createAt).toBeGreaterThan(-1);
+    expect(findFirstAt).toBeGreaterThan(-1);
+    expect(sponsorDryRunAt).toBeGreaterThan(-1);
+
+    const nameAt = src.indexOf(nameNeedle);
+    const titleAt = src.indexOf(titleNeedle);
+    const companyAt = src.indexOf(companyNeedle);
+    expect(nameAt).toBeGreaterThan(-1);
+    expect(titleAt).toBeGreaterThan(-1);
+    expect(companyAt).toBeGreaterThan(-1);
+    expect(src.indexOf(nameNeedle)).toBe(src.lastIndexOf(nameNeedle));
+    expect(src.indexOf(titleNeedle)).toBe(src.lastIndexOf(titleNeedle));
+    expect(src.indexOf(companyNeedle)).toBe(src.lastIndexOf(companyNeedle));
+
+    expect(nameAt).toBeLessThan(deleteManyAt);
+    expect(nameAt).toBeLessThan(dryRunAt);
+    expect(nameAt).toBeLessThan(updateAt);
+    expect(nameAt).toBeLessThan(createAt);
+
+    expect(titleAt).toBeLessThan(deleteManyAt);
+    expect(titleAt).toBeLessThan(dryRunAt);
+    expect(titleAt).toBeLessThan(updateAt);
+    expect(titleAt).toBeLessThan(createAt);
+
+    expect(companyAt).toBeLessThan(findFirstAt);
+    expect(companyAt).toBeLessThan(sponsorDryRunAt);
+  });
+
+  it("2026 required-column helper runs on the common path before the session write (#1475)", () => {
+    // Pins validation ahead of the session/sponsor writes and the dry-run exit.
+    // NOT "before any write": ensureTier/ensureTrack can create a lookup row
+    // before per-record validation runs, so a refusal can leave an orphan
+    // tier/track behind. Recorded as a stated limit in #1509.
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    const nameNeedle = "assertRequiredArchiveValue(row.name";
+    const titleNeedle = "assertRequiredArchiveValue(desired.title";
+    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany(");
+    const createBranchAt = src.indexOf("if (!existing)");
+    const updateAt = src.indexOf("prisma.session.update");
+    const createAt = src.indexOf("prisma.session.create");
+
+    expect(deleteManyAt).toBeGreaterThan(-1);
+    expect(createBranchAt).toBeGreaterThan(-1);
+    expect(updateAt).toBeGreaterThan(-1);
+    expect(createAt).toBeGreaterThan(-1);
+
+    const nameAt = src.indexOf(nameNeedle);
+    const titleAt = src.indexOf(titleNeedle);
+    expect(nameAt).toBeGreaterThan(-1);
+    expect(titleAt).toBeGreaterThan(-1);
+    expect(src.indexOf(nameNeedle)).toBe(src.lastIndexOf(nameNeedle));
+    expect(src.indexOf(titleNeedle)).toBe(src.lastIndexOf(titleNeedle));
+    expect(src.indexOf("if (!existing)")).toBe(
+      src.lastIndexOf("if (!existing)")
+    );
+
+    expect(nameAt).toBeLessThan(deleteManyAt);
+    expect(nameAt).toBeLessThan(createBranchAt);
+    expect(nameAt).toBeLessThan(updateAt);
+    expect(nameAt).toBeLessThan(createAt);
+
+    expect(titleAt).toBeLessThan(deleteManyAt);
+    expect(titleAt).toBeLessThan(createBranchAt);
+    expect(titleAt).toBeLessThan(updateAt);
+    expect(titleAt).toBeLessThan(createAt);
+  });
+});
+
 describe("real-content source files are revalidated on every lookup (#1469)", () => {
   const listedRel = "prisma/seed-data/speakers-2026.json";
   const options = { sourcePath: listedRel, label: "cache revalidation" };
@@ -1530,5 +1821,541 @@ describe("real-content source files are revalidated on every lookup (#1469)", ()
         spy.mockRestore();
       }
     }
+  });
+});
+
+type ImporterCall = { model: string; method: string };
+
+function mutatingImporterCalls(calls: ImporterCall[]): ImporterCall[] {
+  return calls.filter(
+    (c) =>
+      (c.model === "session" &&
+        (c.method === "update" || c.method === "create")) ||
+      (c.model === "sessionSpeaker" &&
+        (c.method === "deleteMany" || c.method === "createMany"))
+  );
+}
+
+/**
+ * Shared fake client for the #1508 behavioural importer tests.
+ * Records `{ model, method }` in call order. Not recordingSeedClient().
+ */
+function recordingImporterClient(options?: {
+  existingSession?: Record<string, unknown> | null;
+}): {
+  calls: ImporterCall[];
+  client: {
+    session: {
+      findUnique: (args?: unknown) => Promise<Record<string, unknown> | null>;
+      update: (args: { where: { id: string } }) => Promise<{ id: string }>;
+      create: (args?: unknown) => Promise<{ id: string }>;
+    };
+    sessionSpeaker: {
+      deleteMany: (args?: unknown) => Promise<{ count: number }>;
+      createMany: (args?: unknown) => Promise<{ count: number }>;
+    };
+  };
+} {
+  const calls: ImporterCall[] = [];
+  const existing: Record<string, unknown> | null =
+    options && "existingSession" in options
+      ? (options.existingSession ?? null)
+      : {
+          id: "sess_existing",
+          eventId: "evt_1",
+          title: "existing-title",
+          description: null,
+          trackId: null,
+          speakerName: "old-name",
+          speakerTitle: "old-title",
+          speakerCompany: "old-company",
+          speakerBio: "old-bio",
+          speakerPhoto: null,
+          speakerLinkedin: null,
+          startTime: new Date("2026-03-23T16:00:00.000Z"),
+          endTime: new Date("2026-03-23T17:00:00.000Z"),
+          sessionType: "TALK",
+          tags: [],
+          slideCount: 0,
+          slidesBaseUrl: null,
+          slidesUrl: null,
+          recordingUrl: null,
+          isPublished: true,
+          speakers: [],
+        };
+  return {
+    calls,
+    client: {
+      session: {
+        findUnique: async () => {
+          calls.push({ model: "session", method: "findUnique" });
+          return existing;
+        },
+        update: async (args) => {
+          calls.push({ model: "session", method: "update" });
+          return { id: args.where.id };
+        },
+        create: async () => {
+          calls.push({ model: "session", method: "create" });
+          return { id: "sess_created" };
+        },
+      },
+      sessionSpeaker: {
+        deleteMany: async () => {
+          calls.push({ model: "sessionSpeaker", method: "deleteMany" });
+          return { count: 0 };
+        },
+        createMany: async () => {
+          calls.push({ model: "sessionSpeaker", method: "createMany" });
+          return { count: 0 };
+        },
+      },
+    },
+  };
+}
+
+function ata2025Session(slug: string) {
+  const data = JSON.parse(
+    readRepoFile("prisma", "seed-data", "ata-2025-import.json")
+  ) as { sessions: Array<{ slug: string; speakers: unknown[] }> };
+  const session = data.sessions.find((s) => s.slug === slug);
+  if (!session) throw new Error(`ata-2025 session not found: ${slug}`);
+  return session;
+}
+
+function ata2026Session(slug: string) {
+  const data = JSON.parse(
+    readRepoFile("prisma", "seed-data", "sessions-2026.json")
+  ) as Array<{ slug: string; speakers: unknown[] }>;
+  const session = data.find((s) => s.slug === slug);
+  if (!session) throw new Error(`ata-2026 session not found: ${slug}`);
+  return session;
+}
+
+describe("ATA importer guard-ordering is behavioural (#1508)", () => {
+  const refusedSpeakerName = "Not An Archive Speaker";
+
+  afterEach(() => {
+    prismaClientMocks.createPrismaClient.mockClear();
+    process.exitCode = undefined;
+  });
+
+  it("importing import-ata-2025.mjs does not construct a Prisma client and does not run main (#1508)", async () => {
+    const logs: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((...args) => {
+      logs.push(args.map(String).join(" "));
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    prismaClientMocks.createPrismaClient.mockClear();
+    try {
+      const href = pathToFileURL(
+        path.join(ROOT, "scripts", "import-ata-2025.mjs")
+      ).href;
+      await import(`${href}?side-effect=${Date.now()}`);
+      expect(prismaClientMocks.createPrismaClient).not.toHaveBeenCalled();
+      expect(
+        logs.some((line) => line.includes("Importing into")),
+        "main() logged its CLI banner on import"
+      ).toBe(false);
+      expect(errSpy).not.toHaveBeenCalled();
+    } finally {
+      logSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+  });
+
+  it("importing import-ata-2026-sessions.mjs does not construct a Prisma client and does not run main (#1508)", async () => {
+    const logs: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((...args) => {
+      logs.push(args.map(String).join(" "));
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    prismaClientMocks.createPrismaClient.mockClear();
+    try {
+      const href = pathToFileURL(
+        path.join(ROOT, "scripts", "import-ata-2026-sessions.mjs")
+      ).href;
+      await import(`${href}?side-effect=${Date.now()}`);
+      expect(prismaClientMocks.createPrismaClient).not.toHaveBeenCalled();
+      expect(
+        logs.some((line) => line.includes("Importing All Things AI 2026")),
+        "main() logged its CLI banner on import"
+      ).toBe(false);
+      expect(errSpy).not.toHaveBeenCalled();
+    } finally {
+      logSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+  });
+
+  it(
+    "symlinked-parent invocation of import-ata-2025.mjs evaluates the entry-point guard true and runs createPrismaClient (#1508)",
+    (ctx) => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ata-symlink-"));
+      try {
+        try {
+          fs.symlinkSync(fs.realpathSync(ROOT), path.join(tmp, "repo"));
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (code === "EPERM" || code === "EACCES") {
+            ctx.skip();
+            return;
+          }
+          throw err;
+        }
+        // Spawn the unresolved symlink path. Realpathing this before spawn
+        // would hide the defect this test exists to catch.
+        const scriptPath = path.join(
+          tmp,
+          "repo",
+          "scripts",
+          "import-ata-2025.mjs"
+        );
+        expect(fs.existsSync(scriptPath)).toBe(true);
+        const env = { ...process.env };
+        delete env.DATABASE_URL;
+        const res = spawnSync(process.execPath, [scriptPath, "--dry-run"], {
+          encoding: "utf8",
+          timeout: 60_000,
+          env,
+        });
+        expect(res.error).toBeUndefined();
+        expect(res.status).toBe(1);
+        expect(res.stderr).toContain("DATABASE_URL is not set");
+        expect(res.stderr).not.toContain("❌ Import failed:");
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+    60_000
+  );
+
+  it(
+    "symlinked-parent invocation of import-ata-2026-sessions.mjs evaluates the entry-point guard true and runs createPrismaClient (#1508)",
+    (ctx) => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ata-symlink-"));
+      try {
+        try {
+          fs.symlinkSync(fs.realpathSync(ROOT), path.join(tmp, "repo"));
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (code === "EPERM" || code === "EACCES") {
+            ctx.skip();
+            return;
+          }
+          throw err;
+        }
+        const scriptPath = path.join(
+          tmp,
+          "repo",
+          "scripts",
+          "import-ata-2026-sessions.mjs"
+        );
+        expect(fs.existsSync(scriptPath)).toBe(true);
+        const env = { ...process.env };
+        delete env.DATABASE_URL;
+        const res = spawnSync(process.execPath, [scriptPath, "--dry-run"], {
+          encoding: "utf8",
+          timeout: 60_000,
+          env,
+        });
+        expect(res.error).toBeUndefined();
+        expect(res.status).toBe(1);
+        expect(res.stderr).toContain("DATABASE_URL is not set");
+        expect(res.stderr).not.toContain("❌ Import failed:");
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+    60_000
+  );
+
+  it(
+    "import-ata-2025.mjs can be imported when argv[1] does not exist on disk (#1508)",
+    () => {
+      // Node v22 `node -e` leaves process.argv as [execPath] only — argv[1]
+      // is undefined, so the helper's `if (!argv1) return false` path runs
+      // and the ENOENT catch is never reached. Assign a missing path so
+      // this test actually exercises the fallback (and can go red if that
+      // catch rethrows).
+      const missingArgv1 = path.join(
+        os.tmpdir(),
+        "ata-enoent-missing-argv1.mjs"
+      );
+      expect(fs.existsSync(missingArgv1)).toBe(false);
+      const href = pathToFileURL(
+        path.join(ROOT, "scripts", "import-ata-2025.mjs")
+      ).href;
+      const env = { ...process.env };
+      delete env.DATABASE_URL;
+      const res = spawnSync(
+        process.execPath,
+        [
+          "-e",
+          `process.argv[1]=${JSON.stringify(missingArgv1)}; import(${JSON.stringify(href)}).then(()=>console.log('IMPORT_OK'))`,
+        ],
+        { encoding: "utf8", timeout: 60_000, env }
+      );
+      expect(res.error).toBeUndefined();
+      expect(res.status).toBe(0);
+      expect(res.stdout).toContain("IMPORT_OK");
+    },
+    60_000
+  );
+
+  it(
+    "import-ata-2026-sessions.mjs can be imported when argv[1] does not exist on disk (#1508)",
+    () => {
+      const missingArgv1 = path.join(
+        os.tmpdir(),
+        "ata-enoent-missing-argv1.mjs"
+      );
+      expect(fs.existsSync(missingArgv1)).toBe(false);
+      const href = pathToFileURL(
+        path.join(ROOT, "scripts", "import-ata-2026-sessions.mjs")
+      ).href;
+      const env = { ...process.env };
+      delete env.DATABASE_URL;
+      const res = spawnSync(
+        process.execPath,
+        [
+          "-e",
+          `process.argv[1]=${JSON.stringify(missingArgv1)}; import(${JSON.stringify(href)}).then(()=>console.log('IMPORT_OK'))`,
+        ],
+        { encoding: "utf8", timeout: 60_000, env }
+      );
+      expect(res.error).toBeUndefined();
+      expect(res.status).toBe(0);
+      expect(res.stdout).toContain("IMPORT_OK");
+    },
+    60_000
+  );
+
+  it("2025 importSessionRecord happy path records session write then deleteMany then createMany (#1508)", async () => {
+    const { importSessionRecord } = await import(
+      "../../scripts/import-ata-2025.mjs"
+    );
+    const session = ata2025Session("desktop-productivity");
+    expect(session.speakers.length).toBeGreaterThan(0);
+    const event = { id: "evt_2025" };
+    const { calls, client } = recordingImporterClient({
+      existingSession: {
+        id: "sess_2025",
+        eventId: event.id,
+        speakers: [],
+        startTime: new Date("2025-03-17T13:00:00.000Z"),
+        endTime: new Date("2025-03-17T20:30:00.000Z"),
+      },
+    });
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await importSessionRecord({
+        prisma: client,
+        session,
+        event,
+        isDryRun: false,
+        trackIds: { Workshop: "trk_workshop" },
+        roomIds: { "Fletcher Hall": "room_fletcher" },
+        stats: { created: 0, updated: 0 },
+      });
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(
+      calls.some(
+        (c) => c.model === "sessionSpeaker" && c.method === "deleteMany"
+      ),
+      "happy path must record deleteMany or the rejection assertion is vacuous"
+    ).toBe(true);
+    expect(mutatingImporterCalls(calls)).toEqual([
+      { model: "session", method: "update" },
+      { model: "sessionSpeaker", method: "deleteMany" },
+      { model: "sessionSpeaker", method: "createMany" },
+    ]);
+  });
+
+  it("2025 importSessionRecord provenance rejection on a delayed speaker name makes no mutating call (#1508)", async () => {
+    const { importSessionRecord } = await import(
+      "../../scripts/import-ata-2025.mjs"
+    );
+    const base = ata2025Session("desktop-productivity");
+    expect(base.speakers.length).toBeGreaterThan(1);
+    const session = {
+      ...base,
+      speakers: [
+        base.speakers[0],
+        {
+          ...(base.speakers[1] as object),
+          name: refusedSpeakerName,
+        },
+      ],
+    };
+    const event = { id: "evt_2025" };
+    const { calls, client } = recordingImporterClient({
+      existingSession: {
+        id: "sess_2025",
+        eventId: event.id,
+        speakers: [],
+        startTime: new Date("2025-03-17T13:00:00.000Z"),
+        endTime: new Date("2025-03-17T20:30:00.000Z"),
+      },
+    });
+    await expect(
+      importSessionRecord({
+        prisma: client,
+        session,
+        event,
+        isDryRun: false,
+        trackIds: { Workshop: "trk_workshop" },
+        roomIds: { "Fletcher Hall": "room_fletcher" },
+        stats: { created: 0, updated: 0 },
+      })
+    ).rejects.toThrow(/does not occur/);
+    expect(mutatingImporterCalls(calls)).toEqual([]);
+  });
+
+  it("2026 importSessionRecord happy path on existing session with speakersChanged records deleteMany (#1508)", async () => {
+    const { importSessionRecord } = await import(
+      "../../scripts/import-ata-2026-sessions.mjs"
+    );
+    const session = ata2026Session("building-agents-with-granite");
+    expect(session.speakers.length).toBeGreaterThan(0);
+    const event = { id: "evt_2026" };
+    const { calls, client } = recordingImporterClient({
+      existingSession: {
+        id: "sess_2026",
+        eventId: event.id,
+        title: "stale-title",
+        description: null,
+        trackId: "trk_workshop",
+        speakerName: "stale",
+        speakerTitle: "stale",
+        speakerCompany: "stale",
+        speakerBio: "stale",
+        speakerPhoto: null,
+        speakerLinkedin: null,
+        startTime: new Date("2026-03-23T16:00:00.000Z"),
+        endTime: new Date("2026-03-23T17:00:00.000Z"),
+        sessionType: "WORKSHOP",
+        tags: [],
+        slideCount: 0,
+        slidesBaseUrl: null,
+        slidesUrl: null,
+        recordingUrl: null,
+        isPublished: true,
+        speakers: [],
+      },
+    });
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await importSessionRecord({
+        prisma: client,
+        session,
+        event,
+        isDryRun: false,
+        trackIdByName: { Workshop: "trk_workshop" },
+        stats: { created: 0, updated: 0, unchanged: 0 },
+      });
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(
+      calls.some(
+        (c) => c.model === "sessionSpeaker" && c.method === "deleteMany"
+      ),
+      "happy path must record deleteMany or the rejection assertion is vacuous"
+    ).toBe(true);
+    expect(mutatingImporterCalls(calls)).toEqual([
+      { model: "session", method: "update" },
+      { model: "sessionSpeaker", method: "deleteMany" },
+      { model: "sessionSpeaker", method: "createMany" },
+    ]);
+  });
+
+  it("2026 importSessionRecord provenance rejection on a delayed speaker name makes no mutating call (#1508)", async () => {
+    const { importSessionRecord } = await import(
+      "../../scripts/import-ata-2026-sessions.mjs"
+    );
+    const base = ata2026Session("building-agents-with-granite");
+    const session = {
+      ...base,
+      speakers: [
+        base.speakers[0],
+        { name: refusedSpeakerName },
+      ],
+    };
+    const event = { id: "evt_2026" };
+    const { calls, client } = recordingImporterClient({
+      existingSession: {
+        id: "sess_2026",
+        eventId: event.id,
+        title: "stale-title",
+        description: null,
+        trackId: "trk_workshop",
+        speakerName: "stale",
+        speakerTitle: "stale",
+        speakerCompany: "stale",
+        speakerBio: "stale",
+        speakerPhoto: null,
+        speakerLinkedin: null,
+        startTime: new Date("2026-03-23T16:00:00.000Z"),
+        endTime: new Date("2026-03-23T17:00:00.000Z"),
+        sessionType: "WORKSHOP",
+        tags: [],
+        slideCount: 0,
+        slidesBaseUrl: null,
+        slidesUrl: null,
+        recordingUrl: null,
+        isPublished: true,
+        speakers: [],
+      },
+    });
+    await expect(
+      importSessionRecord({
+        prisma: client,
+        session,
+        event,
+        isDryRun: false,
+        trackIdByName: { Workshop: "trk_workshop" },
+        stats: { created: 0, updated: 0, unchanged: 0 },
+      })
+    ).rejects.toThrow(/does not occur/);
+    expect(mutatingImporterCalls(calls)).toEqual([]);
+  });
+
+  it("2025 main loop calls importSessionRecord and deleteMany occurs once (#1508)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    expect(src).toContain("export async function importSessionRecord({");
+    expect(src).toContain("await importSessionRecord({");
+    expect(src).toContain("await importProgram(source)");
+    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany(");
+    expect(deleteManyAt).toBeGreaterThan(-1);
+    expect(src.indexOf("sessionSpeaker.deleteMany(")).toBe(
+      src.lastIndexOf("sessionSpeaker.deleteMany(")
+    );
+    expect(src.indexOf("export async function importSessionRecord")).toBeLessThan(
+      deleteManyAt
+    );
+    expect(src.indexOf("await importSessionRecord({")).toBeGreaterThan(
+      src.indexOf("export async function importSessionRecord")
+    );
+  });
+
+  it("2026 main loop calls importSessionRecord and deleteMany occurs once (#1508)", () => {
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    expect(src).toContain("export async function importSessionRecord({");
+    expect(src).toContain("await importSessionRecord({");
+    expect(src).toContain("for (const sx of sourceSessions)");
+    const deleteManyAt = src.indexOf("sessionSpeaker.deleteMany(");
+    expect(deleteManyAt).toBeGreaterThan(-1);
+    expect(src.indexOf("sessionSpeaker.deleteMany(")).toBe(
+      src.lastIndexOf("sessionSpeaker.deleteMany(")
+    );
+    expect(src.indexOf("export async function importSessionRecord")).toBeLessThan(
+      deleteManyAt
+    );
+    const loopAt = src.indexOf("for (const sx of sourceSessions)");
+    expect(loopAt).toBeGreaterThan(-1);
+    expect(src.indexOf("await importSessionRecord({")).toBeGreaterThan(loopAt);
   });
 });

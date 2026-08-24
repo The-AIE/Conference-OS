@@ -168,6 +168,9 @@ describe("mutation-proof sensor (#1485)", () => {
     for (const path of [
       "scripts/agent-quality-sensors.test.mjs",
       "tests/unit/agent-mutation-proof.test.ts",
+      "scripts/agent-mutation-proof-execute.test.mjs",
+      "tests/unit/agent-mutation-proof-execute.test.ts",
+      "tests/unit/agent-mutation-proof-execute-kill.test.ts",
     ]) {
       const selfNamed = analyze(
         `- Mutation-proof: inverted the continue-on-error assertion -> ${path} #1485`,
@@ -234,6 +237,12 @@ describe("isGuardSensorFile", () => {
       ".github/workflows/agent-quality-sensors.yml",
       "scripts/agent-quality-sensors.test.mjs",
       "tests/unit/agent-mutation-proof.test.ts",
+      ".github/workflows/agent-mutation-proof-execute.yml",
+      "scripts/agent-mutation-proof-execute.mjs",
+      "scripts/agent-mutation-proof-execute-lib.mjs",
+      "scripts/agent-mutation-proof-execute.test.mjs",
+      "tests/unit/agent-mutation-proof-execute.test.ts",
+      "tests/unit/agent-mutation-proof-execute-kill.test.ts",
     ]);
     for (const path of MUTATION_PROOF_ENFORCEMENT_PATHS) {
       expect(isGuardSensorFile(path)).toBe(true);

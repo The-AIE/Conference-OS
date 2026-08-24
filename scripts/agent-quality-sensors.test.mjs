@@ -636,6 +636,7 @@ test("sensor workflow executes trusted base code and treats the PR head as data"
     workflow,
     /node scripts\/agent-mutation-proof\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/
   );
+  assert.doesNotMatch(workflow, /agent-mutation-proof-execute/);
   assert.doesNotMatch(workflow, /node\s+\.\.\/untrusted-head/);
   assertAnalyzersPassPrEventShas(workflowDoc);
   assertIntegrityStepKeepsWorkflowSourceCheckout(workflowDoc);
@@ -822,6 +823,12 @@ test("enforcement-chain lists the analyzer, workflow, and tests that police the 
       ".github/workflows/agent-quality-sensors.yml",
       "scripts/agent-quality-sensors.test.mjs",
       "tests/unit/agent-mutation-proof.test.ts",
+      ".github/workflows/agent-mutation-proof-execute.yml",
+      "scripts/agent-mutation-proof-execute.mjs",
+      "scripts/agent-mutation-proof-execute-lib.mjs",
+      "scripts/agent-mutation-proof-execute.test.mjs",
+      "tests/unit/agent-mutation-proof-execute.test.ts",
+      "tests/unit/agent-mutation-proof-execute-kill.test.ts",
     ]
   );
 });
@@ -842,6 +849,9 @@ test("enforcement-chain test files remain valid named proofs", () => {
   for (const path of [
     "scripts/agent-quality-sensors.test.mjs",
     "tests/unit/agent-mutation-proof.test.ts",
+    "scripts/agent-mutation-proof-execute.test.mjs",
+    "tests/unit/agent-mutation-proof-execute.test.ts",
+    "tests/unit/agent-mutation-proof-execute-kill.test.ts",
   ]) {
     const selfNamed = mutationProof(
       `- Mutation-proof: inverted the continue-on-error assertion -> ${path} #1485`,
