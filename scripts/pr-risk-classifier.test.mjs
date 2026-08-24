@@ -215,3 +215,33 @@ test("owner-gate-sensitive alone is owner-required", () => {
   assert.equal(result.ownerRequired, true);
   assert.equal(result.delegated, false);
 });
+
+
+test("control-file gate split: 6 core stay owner-only, 3 peripheral delegated (Mark 2026-08-24)", () => {
+  const sensitive = [
+    "scripts/pr-risk-classifier.mjs",
+    "scripts/merge-on-green.mjs",
+    "scripts/pr-review-evidence.mjs",
+    ".github/workflows/merge-on-green.yml",
+    ".github/workflows/pr-review-evidence.yml",
+    ".github/review-evidence-trust.json",
+    "AGENTS.md",
+    ".agents/gate.json",
+  ];
+  for (const f of sensitive) {
+    const r = classifyPullRequestRisk([f]);
+    assert.equal(r.ownerRequired, true, `${f} must stay owner-attest-only (defines authority)`);
+    assert.equal(r.tierCReason, "sensitive", `${f} must be sensitive`);
+  }
+  const delegated = [
+    ".github/workflows/dependabot-risk-triage.yml",
+    ".github/workflows/pr-risk-triage.yml",
+    "scripts/pr-review-carryover.mjs",
+  ];
+  for (const f of delegated) {
+    const r = classifyPullRequestRisk([f]);
+    assert.equal(r.ownerGated, true, `${f} stays owner-gated`);
+    assert.equal(r.ownerRequired, false, `${f} rides delegated review, not owner-attest-only`);
+    assert.equal(r.tierCReason, "delegated", `${f} must be delegated`);
+  }
+});

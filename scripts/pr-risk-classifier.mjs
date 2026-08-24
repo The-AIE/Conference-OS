@@ -25,14 +25,21 @@ const TIER_C_CONTROL_FILES = new Set([
   "AGENTS.md",
   ".agents/gate.json",
   ".github/review-evidence-trust.json",
-  ".github/workflows/dependabot-risk-triage.yml",
   ".github/workflows/merge-on-green.yml",
-  ".github/workflows/pr-risk-triage.yml",
   ".github/workflows/pr-review-evidence.yml",
   "scripts/merge-on-green.mjs",
-  "scripts/pr-review-carryover.mjs",
   "scripts/pr-review-evidence.mjs",
   "scripts/pr-risk-classifier.mjs",
+]);
+// Delegated control-plane (Mark, 2026-08-24): peripheral triage/carryover that
+// SCHEDULES or ANNOTATES but does not decide gating, merging, or who is a trusted
+// reviewer. These ride an independent cross-vendor review (owner sees the diff at
+// merge) instead of owner-attest-only. Narrowing this vs the hard-gate set above is
+// itself an owner-attested change.
+const TIER_C_DELEGATED_CONTROL_FILES = new Set([
+  ".github/workflows/dependabot-risk-triage.yml",
+  ".github/workflows/pr-risk-triage.yml",
+  "scripts/pr-review-carryover.mjs",
 ]);
 const SCHEMA_GATE_LABEL = "owner-gate-schema";
 const TIER_C_GATE_LABEL = "owner-gate-tierc";
@@ -110,7 +117,8 @@ export function classifyPullRequestRisk(files, metadata = {}) {
   const tierCDelegatedFiles = normalized.filter(
     (file) =>
       !tierCSensitiveFiles.includes(file) &&
-      TIER_C_DELEGATED_PATTERNS.some((pattern) => pattern.test(file))
+      (TIER_C_DELEGATED_CONTROL_FILES.has(file) ||
+        TIER_C_DELEGATED_PATTERNS.some((pattern) => pattern.test(file)))
   );
   const tierCFiles = normalized.filter(
     (file) =>
