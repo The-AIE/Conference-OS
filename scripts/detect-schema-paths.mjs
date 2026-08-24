@@ -6,7 +6,7 @@
 
 /**
  * Path classifier for the detect-prisma-paths job in
- * .github/workflows/schema-migration-guard.yml.
+ * .github/workflows/neon-schema-rehearsal.yml.
  *
  * Single source of truth for the Neon schema-rehearsal trigger. The workflow
  * feeds `git diff --name-only` into this script; the tests call the same
@@ -23,7 +23,10 @@
  *
  * Included:
  * - prisma/ (prefix) — schema + migrations
- * - .github/workflows/schema-migration-guard.yml — the gate itself
+ * - .github/workflows/schema-migration-guard.yml — git-only migration guards
+ * - .github/workflows/neon-schema-rehearsal.yml — pull_request_target caller
+ * - .github/workflows/neon-rehearsal-cow.yml — trusted-ref Neon create/delete
+ * - scripts/neon-rehearsal-cow-guard.mjs — callee caller-auth / delete-namespace guard
  * - scripts/neon-rehearsal-rollback.mjs — rollback helper the job executes
  * - scripts/schema-diff-guard.mjs — inspectCommittedMigrations()
  * - prisma.config.ts — prisma generate / migrate deploy / migrate diff
@@ -55,6 +58,9 @@ export const SCHEMA_PATH_PREFIXES = Object.freeze(["prisma/"]);
  */
 export const SCHEMA_PATH_EXACT_FILES = Object.freeze([
   ".github/workflows/schema-migration-guard.yml",
+  ".github/workflows/neon-schema-rehearsal.yml",
+  ".github/workflows/neon-rehearsal-cow.yml",
+  "scripts/neon-rehearsal-cow-guard.mjs",
   "scripts/neon-rehearsal-rollback.mjs",
   "scripts/schema-diff-guard.mjs",
   "scripts/detect-schema-paths.mjs",

@@ -2,7 +2,7 @@
 
 **Issue:** [#585](https://github.com/The-AIE/conference-os/issues/585) (apply) + [#1417](https://github.com/The-AIE/conference-os/issues/1417) (executed rollback)  
 **Pipeline stage:** Rehearsal in [staged-promotion-pipeline.md](./staged-promotion-pipeline.md)  
-**Workflow:** `.github/workflows/schema-migration-guard.yml` → job `neon-schema-rehearsal`
+**Workflow:** `.github/workflows/neon-schema-rehearsal.yml` (`pull_request_target` caller) → `.github/workflows/neon-rehearsal-cow.yml` (reusable, pinned to a 40-hex SHA) → job `neon-cow` (create + rehearse + delete in one job so `DATABASE_URL` is never a job output). Git-only migration guards remain in `.github/workflows/schema-migration-guard.yml` (`pull_request`) and do not receive `NEON_API_KEY`.
 
 When a pull request touches any path under `prisma/**`, CI creates an instant
 Neon **copy-on-write** branch off the dedicated `schema-rehearsal-baseline`
@@ -32,9 +32,68 @@ Until both secrets are set, **any PR that changes `prisma/**` fails** the
 `Neon schema rehearsal` job with an explicit error naming the missing secret(s).
 PRs that do not touch `prisma/**` are unaffected.
 
-`NEON_API_KEY` is step-scoped on the Neon controller steps only (create /
-delete). Capture, apply, test, and rollback never receive it — PR-head code
-must not see the management credential.
+`NEON_API_KEY` is **not** in the `pull_request`-triggered workflow. A
+`pull_request` run executes the YAML at the event's merge ref, which includes
+the PR's own edits, and same-repo PRs receive repository secrets — so a PR
+that edits a secret-bearing `run:` block can exfiltrate the key (#1437).
+Fork-withholding does not cover that case. Step-scoped `env:` keeps the key
+away from *other* steps in the same trusted job; it is not a trust boundary
+against rewriting the trusted step itself.
+
+The in-repo fix is:
+
+1. **Caller** `.github/workflows/neon-schema-rehearsal.yml` uses
+   `pull_request_target`, so GitHub reads *this* file from the PR base /
+   default branch, not from the merge ref.
+2. **Callee** `.github/workflows/neon-rehearsal-cow.yml` is `workflow_call`
+   only and is invoked as
+   `The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@<40-hex SHA>`.
+   GitHub resolves `{owner}/{repo}/.github/workflows/{file}@{ref}` at that
+   ref, not at the caller commit (documented under Reuse workflows). Relative
+   `./` or `$/` would follow the caller commit and is forbidden here. `@main`
+   is a mutable ref and is rejected by `scripts/neon-rehearsal-trust.test.mjs`.
+   The pin is a static string — `uses` does not accept contexts or expressions.
+3. **Callee authenticates the caller** from GitHub-provided context (not
+   inputs): `github.event_name` must be `pull_request_target` and
+   `github.workflow_ref` must be this caller file at `refs/heads/main` or
+   `refs/heads/release`. A same-repo `pull_request` workflow that passes
+   `NEON_API_KEY` is refused before the key is placed in any step env.
+   `operation: delete` resolves `ci-rehearsal-pr-<pr>-<run>-<attempt>` itself
+   and never accepts an arbitrary supplied branch id.
+4. **`DATABASE_URL` stays in the creating job.** GitHub withholds `::add-mask::`'d
+   values from job/reusable outputs, so the URI is written to `GITHUB_ENV` and
+   consumed by later steps in the same job. Capture / apply / test / rollback
+   run there and never receive `NEON_API_KEY`. Before PR code runs, the child
+   `neondb_owner` password is rotated (and the parent
+   `schema-rehearsal-baseline` protected flag is read — a Neon protected parent
+   does not inherit role passwords onto children).
+5. **Cleanup fails closed.** The delete step is `if: always()` and a non-404
+   delete error fails the job. A second `operation: delete` job is the
+   cancellation belt. `expires_at` is a safety net, not success.
+
+The SHA pin is defence in depth. It is **not** sufficient on a
+`pull_request` caller: that caller YAML is still the merge ref, so a PR can
+change `uses:` or add a new `${{ secrets.NEON_API_KEY }}` interpolation.
+Do not move the key back onto `schema-migration-guard.yml`.
+
+Dependabot is excluded from the rehearsal job: a lockfile or action bump
+must not provision a live Neon COW branch (cost, and `npm ci` from an
+untrusted lockfile). That reason holds on `pull_request_target`; it is not
+the Dependabot-secret-store argument from the old `pull_request` job.
+
+### Operator-only remainder (not enacted in-repo)
+
+- **Option 2:** GitHub Environment with required reviewers on the job that
+  holds `NEON_API_KEY`. A lane cannot create environments or attach
+  protection rules. Moving the secret from repository secrets into that
+  environment is also operator-only.
+- **Option 3:** Scope the Neon credential to branch-create/delete on the
+  **rehearsal / nonproduction** project only, so a leak cannot manage
+  production. Mint/restrict that key in Neon Console; never paste it into
+  chat or the repo.
+- **Same class, out of scope for #1437:** `security-gate.yml` (`SNYK_TOKEN` on
+  `pull_request`) and `neon-preview-cleanup.yml` (`NEON_API_KEY` on
+  `pull_request: closed`). Filed as follow-ups, not fixed here.
 
 ### Optional verification after provisioning
 

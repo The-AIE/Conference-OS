@@ -23,7 +23,7 @@ jobs:
       - run: exit 1
   neon-schema-rehearsal:
     needs: detect-prisma-paths
-    if: needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
     uses: ./.github/workflows/neon-rehearsal-cow.yml
     with:
       operation: create

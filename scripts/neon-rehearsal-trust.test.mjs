@@ -59,8 +59,11 @@ const GUARD_PATH = join(repoRoot, ".github/workflows/schema-migration-guard.yml"
 const WORKFLOWS_DIR = join(repoRoot, ".github/workflows");
 const FIXTURES = join(repoRoot, "tests/fixtures/neon-rehearsal-trust");
 
+// Three-clause strengthening (#1536): schema-true AND same-repo AND not
+// Dependabot. A lockfile or action bump must not provision a live Neon COW
+// branch. REFUSE_FORK_IF and DELETE_IF are unchanged.
 export const REHEARSAL_IF =
-  "needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository";
+  "needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'";
 
 export const REFUSE_FORK_IF =
   "needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name != github.repository";
@@ -108,6 +111,148 @@ export function triggerNames(on) {
     return Object.keys(on);
   }
   return [];
+}
+
+/**
+ * Workflow-level permissions on an unpinned pull_request_target caller
+ * inherit write-capable defaults unless this block is explicit.
+ * @param {unknown} doc
+ */
+export function assertCallerPermissions(doc) {
+  assert.equal(typeof doc, "object");
+  assert.ok(doc && !Array.isArray(doc));
+  const permissions = /** @type {{ permissions?: unknown }} */ (doc).permissions;
+  assert.ok(
+    permissions && typeof permissions === "object" && !Array.isArray(permissions),
+    "caller must set a workflow-level permissions: block (unpinned pull_request_target inherits write-capable defaults)"
+  );
+  const perms = /** @type {Record<string, unknown>} */ (permissions);
+  assert.deepEqual(
+    Object.keys(perms).sort(),
+    ["contents", "pull-requests"],
+    `caller permissions must be exactly contents: read and pull-requests: read; got ${JSON.stringify(perms)}`
+  );
+  assert.equal(perms.contents, "read", "caller permissions.contents must be read");
+  assert.equal(
+    perms["pull-requests"],
+    "read",
+    "caller permissions.pull-requests must be read"
+  );
+}
+
+/**
+ * refuse-fork-schema must actually fail, not skip-green.
+ * @param {unknown} refuse
+ */
+export function assertRefuseForkSchemaFailsClosed(refuse) {
+  assert.ok(refuse && typeof refuse === "object", "missing refuse-fork-schema");
+  assert.ok(
+    !Object.hasOwn(refuse, "continue-on-error"),
+    "refuse-fork-schema must not set continue-on-error (that would green a fork schema PR)"
+  );
+  const steps = /** @type {{ steps?: unknown[] }} */ (refuse).steps;
+  assert.ok(Array.isArray(steps) && steps.length > 0, "refuse-fork-schema must have steps");
+  const run = steps
+    .map((step) => String(/** @type {{ run?: unknown }} */ (step)?.run ?? ""))
+    .join("\n");
+  assert.match(
+    run,
+    /^\s*exit 1\s*$/m,
+    "refuse-fork-schema run: must contain exit 1 (a no-op body skip-greens)"
+  );
+  assert.doesNotMatch(
+    run,
+    /^\s*exit 0\s*$/m,
+    "refuse-fork-schema run: must not contain exit 0"
+  );
+  for (const step of steps) {
+    if (step && typeof step === "object") {
+      assert.ok(
+        !Object.hasOwn(step, "continue-on-error"),
+        "refuse-fork-schema steps must not set continue-on-error"
+      );
+    }
+  }
+}
+
+/**
+ * detect-prisma-paths reads PR content as git *data* only. A HEAD-based
+ * diff on the trusted default-branch checkout yields an empty changed-file
+ * set, which makes schema always false and silently disables rehearsal.
+ * @param {unknown} doc
+ */
+export function assertDetectReadsPrAsGitData(doc) {
+  assert.equal(typeof doc, "object");
+  assert.ok(doc && !Array.isArray(doc));
+  const jobs = /** @type {{ jobs?: Record<string, unknown> }} */ (doc).jobs;
+  const detect = jobs?.["detect-prisma-paths"];
+  assert.ok(detect && typeof detect === "object", "missing detect-prisma-paths");
+  const detectSteps = /** @type {{ steps?: unknown[] }} */ (detect).steps;
+  assert.ok(Array.isArray(detectSteps), "detect-prisma-paths must have steps");
+  const checkouts = detectSteps.filter(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      typeof /** @type {{ uses?: unknown }} */ (step).uses === "string" &&
+      String(/** @type {{ uses: string }} */ (step).uses).startsWith(
+        "actions/checkout@"
+      )
+  );
+  assert.equal(
+    checkouts.length,
+    1,
+    `detect-prisma-paths must have exactly one actions/checkout (PR is git data, not a checkout); got ${checkouts.length}`
+  );
+  const detectWith = /** @type {{ with?: Record<string, unknown> }} */ (
+    checkouts[0]
+  ).with;
+  assert.ok(
+    !Object.hasOwn(detectWith ?? {}, "ref"),
+    "detect checkout must not set ref: (default branch = trusted detector)"
+  );
+  assert.ok(
+    !Object.hasOwn(detectWith ?? {}, "repository"),
+    "detect checkout must not set repository: (trusted default branch, no override)"
+  );
+  const detectStep = detectSteps.find(
+    (entry) =>
+      entry &&
+      typeof entry === "object" &&
+      /** @type {{ id?: unknown }} */ (entry).id === "detect"
+  );
+  assert.ok(detectStep, "missing detect step (id: detect)");
+  const run = String(/** @type {{ run?: unknown }} */ (detectStep).run ?? "");
+  const uncommented = run
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("#"))
+    .join("\n");
+  assert.match(uncommented, /\bgit fetch\b/, "detect run: must contain git fetch");
+  assert.match(uncommented, /\bgit diff\b/, "detect run: must contain git diff");
+  assert.match(
+    uncommented,
+    /node scripts\/detect-schema-paths\.mjs/,
+    "detect run: must execute scripts/detect-schema-paths.mjs from the trusted tree"
+  );
+  assert.doesNotMatch(
+    uncommented,
+    /^\s*git checkout\b/m,
+    "detect run: must not contain git checkout (PR is data, never checked out)"
+  );
+  assert.match(
+    uncommented,
+    /refs\/pull\/\$\{PR_NUMBER\}\/merge/,
+    "detect run: must fetch refs/pull/${PR_NUMBER}/merge (not HEAD)"
+  );
+  assert.match(
+    uncommented,
+    /git diff --name-only[^\n]*refs\/pr-merge/,
+    "detect run: must diff against the fetched merge ref, not HEAD"
+  );
+  assert.doesNotMatch(
+    uncommented,
+    /git diff --name-only[^\n]*\bHEAD\b/,
+    "detect run: must not git diff --name-only against HEAD (empty on the trusted checkout)"
+  );
 }
 
 /**
@@ -159,6 +304,10 @@ export function assertCallerTrustBoundary(doc) {
     !Object.hasOwn(detectWith ?? {}, "ref"),
     "detect checkout must not set ref: (default branch = trusted detector)"
   );
+  assert.ok(
+    !Object.hasOwn(detectWith ?? {}, "repository"),
+    "detect checkout must not set repository: (trusted default branch, no override)"
+  );
 
   const refuse = jobs?.["refuse-fork-schema"];
   assert.ok(refuse && typeof refuse === "object", "missing refuse-fork-schema");
@@ -167,6 +316,7 @@ export function assertCallerTrustBoundary(doc) {
     REFUSE_FORK_IF,
     `refuse-fork-schema.if must be ${REFUSE_FORK_IF}, got ${JSON.stringify(/** @type {{ if?: unknown }} */ (refuse).if)}`
   );
+  assertRefuseForkSchemaFailsClosed(refuse);
 
   assert.ok(
     !Object.hasOwn(jobs ?? {}, "neon-cow-create"),
@@ -199,6 +349,10 @@ export function assertCallerTrustBoundary(doc) {
     assert.ok(
       !Object.hasOwn(/** @type {{ env?: object }} */ (job).env ?? {}, "DATABASE_URL"),
       `${id} must not take DATABASE_URL as a job env (masked outputs cannot propagate)`
+    );
+    assert.ok(
+      !Object.hasOwn(job, "steps"),
+      `${id} must not have steps (key-holding job is uses: only; never checks out PR code)`
     );
     const withInputs = /** @type {{ with?: Record<string, unknown> }} */ (job)
       .with;
@@ -766,11 +920,43 @@ export function assertPullRequestGuardHasNoNeonKey(doc) {
     [],
     `pull_request workflow must not interpolate secrets.NEON_API_KEY; got ${JSON.stringify(keyPaths)}`
   );
-  const jobs = /** @type {{ jobs?: Record<string, unknown> }} */ (doc).jobs;
+  const secretExprPaths = collectStrings(doc)
+    .filter(([, value]) => /secrets\./.test(value) || value.includes("${{ secrets"))
+    .map(([path]) => path);
+  assert.deepEqual(
+    secretExprPaths,
+    [],
+    `pull_request workflow must not interpolate secrets.*; got ${JSON.stringify(secretExprPaths)}`
+  );
+  const root = /** @type {{ secrets?: unknown, jobs?: Record<string, unknown> }} */ (
+    doc
+  );
+  assert.notEqual(
+    root.secrets,
+    "inherit",
+    "schema-migration-guard.yml must not use secrets: inherit"
+  );
+  assert.ok(
+    !Object.hasOwn(root, "secrets"),
+    "schema-migration-guard.yml must not have a workflow-level secrets: block"
+  );
+  const jobs = root.jobs;
   assert.ok(
     !Object.hasOwn(jobs ?? {}, "neon-schema-rehearsal"),
     "schema-migration-guard.yml must not keep neon-schema-rehearsal (secret-bearing job moved)"
   );
+  for (const [id, job] of Object.entries(jobs ?? {})) {
+    if (!job || typeof job !== "object") continue;
+    assert.notEqual(
+      /** @type {{ secrets?: unknown }} */ (job).secrets,
+      "inherit",
+      `job ${id} must not use secrets: inherit`
+    );
+    assert.ok(
+      !Object.hasOwn(job, "secrets"),
+      `job ${id} must not have a secrets: map`
+    );
+  }
 }
 
 /**
@@ -831,29 +1017,43 @@ export function loadWorkflowDocs(dir) {
   return docs;
 }
 
-const CALLER_PRESENT = existsSync(CALLER_PATH);
-const whenCallerPresent = CALLER_PRESENT ? test : test.skip;
-
-const realCaller = CALLER_PRESENT
-  ? load(readFileSync(CALLER_PATH, "utf8"))
-  : null;
 const realCow = load(readFileSync(COW_PATH, "utf8"));
 const realGuard = load(readFileSync(GUARD_PATH, "utf8"));
 const realWorkflows = loadWorkflowDocs(WORKFLOWS_DIR);
 
-whenCallerPresent("pull_request schema-migration-guard.yml does not interpolate NEON_API_KEY (#1437)", () => {
+test("trusted caller .github/workflows/neon-schema-rehearsal.yml exists (fail closed)", () => {
+  assert.equal(
+    existsSync(CALLER_PATH),
+    true,
+    "missing .github/workflows/neon-schema-rehearsal.yml — the trusted pull_request_target caller must exist; skipping caller tests is forbidden"
+  );
+});
+
+function loadRealCaller() {
+  assert.equal(
+    existsSync(CALLER_PATH),
+    true,
+    "missing .github/workflows/neon-schema-rehearsal.yml"
+  );
+  return load(readFileSync(CALLER_PATH, "utf8"));
+}
+
+test("pull_request schema-migration-guard.yml does not interpolate NEON_API_KEY (#1437)", () => {
   assertPullRequestGuardHasNoNeonKey(realGuard);
 });
 
-whenCallerPresent("neon-schema-rehearsal.yml is a pull_request_target caller SHA-pinned to the cow", () => {
+test("neon-schema-rehearsal.yml is a pull_request_target caller SHA-pinned to the cow", () => {
+  const realCaller = loadRealCaller();
   assertCallerTrustBoundary(realCaller);
+  assertCallerPermissions(realCaller);
+  assertDetectReadsPrAsGitData(realCaller);
 });
 
 test("neon-rehearsal-cow.yml authenticates its caller and never outputs DATABASE_URL", () => {
   assertCowTrustBoundary(realCow);
 });
 
-whenCallerPresent("inventory: only allowlisted workflows read NEON_API_KEY or call the callee", () => {
+test("inventory: only allowlisted workflows read NEON_API_KEY or call the callee", () => {
   assertNeonWorkflowInventory(realWorkflows);
   const allowlisted = [...NEON_API_KEY_WORKFLOW_ALLOWLIST].sort();
   const present = Object.keys(realWorkflows)
@@ -866,7 +1066,8 @@ whenCallerPresent("inventory: only allowlisted workflows read NEON_API_KEY or ca
   );
 });
 
-whenCallerPresent("SHA pin on the real caller resolves to this tree's neon-rehearsal-cow.yml", () => {
+test("SHA pin on the real caller resolves to this tree's neon-rehearsal-cow.yml", () => {
+  const realCaller = loadRealCaller();
   const uses = String(
     /** @type {{ jobs?: Record<string, { uses?: string }> }} */ (realCaller)
       .jobs?.["neon-schema-rehearsal"]?.uses ?? ""
@@ -1037,19 +1238,19 @@ test("assertShaPinnedCowUses requires 40-hex and rejects @main", () => {
   );
 });
 
-whenCallerPresent("mutation (i) relative uses: ./ follows the caller commit and fails the pin", () => {
+test("mutation (i) relative uses: ./ follows the caller commit and fails the pin", () => {
   const doc = load(readFileSync(join(FIXTURES, "i-relative-uses.yml"), "utf8"));
   assert.throws(() => assertCallerTrustBoundary(doc), /relative \.\/ path|must be |40-hex/);
 });
 
-whenCallerPresent("mutation (j) pull_request caller is merge-ref YAML and fails the trigger pin", () => {
+test("mutation (j) pull_request caller is merge-ref YAML and fails the trigger pin", () => {
   const doc = load(
     readFileSync(join(FIXTURES, "j-pull-request-caller.yml"), "utf8")
   );
   assert.throws(() => assertCallerTrustBoundary(doc), /pull_request/);
 });
 
-whenCallerPresent("mutation (k) NEON_API_KEY on the caller rehearsal job fails the caller pin", () => {
+test("mutation (k) NEON_API_KEY on the caller rehearsal job fails the caller pin", () => {
   const doc = load(
     readFileSync(join(FIXTURES, "k-secret-on-rehearsal-job.yml"), "utf8")
   );
@@ -1063,7 +1264,7 @@ test("mutation (l) cow workflow with pull_request trigger fails workflow_call-on
   assert.throws(() => assertCowTrustBoundary(doc), /workflow_call-only/);
 });
 
-whenCallerPresent("mutation (m) delete job without if: always() fails the cleanup pin", () => {
+test("mutation (m) delete job without if: always() fails the cleanup pin", () => {
   const doc = load(
     readFileSync(join(FIXTURES, "m-delete-without-always.yml"), "utf8")
   );
@@ -1080,7 +1281,7 @@ test("mutation (n) putting NEON_API_KEY back on the pull_request guard fails", (
   );
 });
 
-whenCallerPresent("mutation (o) added malicious caller of the callee fails the inventory", () => {
+test("mutation (o) added malicious caller of the callee fails the inventory", () => {
   const malicious = load(
     readFileSync(join(FIXTURES, "o-malicious-caller.yml"), "utf8")
   );
@@ -1091,7 +1292,7 @@ whenCallerPresent("mutation (o) added malicious caller of the callee fails the i
   );
 });
 
-whenCallerPresent("mutation (p) mutable @main pin fails SHA pin", () => {
+test("mutation (p) mutable @main pin fails SHA pin", () => {
   const doc = load(readFileSync(join(FIXTURES, "p-mutable-ref.yml"), "utf8"));
   assert.throws(() => assertCallerTrustBoundary(doc), /mutable ref|40-hex/);
 });

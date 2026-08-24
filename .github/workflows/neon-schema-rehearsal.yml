@@ -1,0 +1,182 @@
+name: neon-schema-rehearsal
+
+# Neon schema rehearsal (#585) + executed rollback (#1417), with the
+# NEON_API_KEY trust boundary fixed for same-repo PRs (#1437 / #1442 / #1536).
+#
+# WHY pull_request_target
+# -----------------------
+# A `pull_request` workflow runs the YAML at the event's merge ref, which
+# includes the PR's own edits to `.github/workflows/**`. For a same-repo
+# PR, secrets are available, so a PR author can rewrite a secret-bearing
+# `run:` block and exfiltrate `NEON_API_KEY`. Fork-withholding does not
+# apply to that case.
+#
+# `pull_request_target` runs THIS file from the PR's base / the default
+# branch, not from the merge ref (docs.github.com → Events that trigger
+# workflows → pull_request_target). A PR cannot alter the secret-bearing
+# `uses:` pin or inject `${{ secrets.NEON_API_KEY }}` into a new step.
+#
+# WHY a reusable workflow pinned at a 40-hex SHA
+# ----------------------------------------------
+# GitHub resolves `{owner}/{repo}/.github/workflows/{file}@{ref}` at that
+# ref, not at the caller commit (docs.github.com → Reuse workflows). The
+# pin is a static string — `uses` does not accept contexts or expressions.
+# Relative `./` or `$/` follows the caller commit and is forbidden here.
+# `@main` is a mutable ref; the callee is pinned to a full commit SHA so
+# a fast-forward of main cannot silently change the secret-bearing YAML.
+#
+# That pin is defence in depth. It is NOT a boundary on a pull_request
+# caller: that caller YAML is still the merge ref, so a PR can change
+# `uses:` or add a new `${{ secrets.NEON_API_KEY }}` interpolation.
+# The callee additionally authenticates github.event_name +
+# github.workflow_ref (this file @ refs/heads/main|release) before the
+# key is placed in any step env.
+#
+# MASKED OUTPUT
+# -------------
+# DATABASE_URL is created, masked, and consumed inside the callee job.
+# It is not a job or reusable-workflow output (GitHub withholds masked
+# outputs, which would arrive empty downstream).
+#
+# PWN-REQUEST DISCIPLINE
+# ----------------------
+# pull_request_target + executing PR code is the classic pwn-request shape
+# (docs.github.com → Securely using pull_request_target). This file
+# separates the two:
+#   * neon-schema-rehearsal / neon-cow-delete — trusted reusable SHA pin,
+#     hold NEON_API_KEY, authenticate this caller, consume DATABASE_URL
+#     in the same job that creates it. PR-executing steps never receive
+#     the key. Child role password is rotated (and the parent must be a
+#     Neon protected branch, or the rotate path is used).
+#   * detect-prisma-paths — checks out the trusted default branch (no ref)
+#     and treats the PR merge ref as git *data* (git fetch + diff). It
+#     executes scripts/detect-schema-paths.mjs from the trusted tree, not
+#     the PR's copy.
+#
+# Fork PRs: pull_request_target would otherwise grant secrets to forks.
+# Schema-touching forks fail closed via refuse-fork-schema (they do not
+# skip green). Same effective outcome as the previous pull_request
+# secret-withholding path.
+#
+# Dependabot: a lockfile or action bump must not provision a live Neon
+# COW branch. That is cost with no rehearsal value, and it would run
+# `npm ci` from an untrusted lockfile against a provisioned database.
+# The rehearsal job therefore excludes `dependabot[bot]`. This is not
+# because Dependabot cannot see repository secrets (that is a
+# `pull_request` store-routing fact and does not transfer here).
+#
+# REQUIRED SECRETS (Mark must provision — schema PRs fail until set):
+#   NEON_API_KEY     — Neon personal/org API key (Bearer token)
+#   NEON_PROJECT_ID  — Neon project hosting the rehearsal baseline branch.
+#                      Currently the NONPROD project (conference-os-nonprod).
+# Full operator notes: docs/release-architecture/neon-rehearsal.md
+#
+# Operator-only remainder (not enacted here):
+#   * Option 2: GitHub Environment with required reviewers on the job
+#     that holds NEON_API_KEY.
+#   * Option 3: Scope the Neon key to branch-create/delete on the
+#     rehearsal project only, so a leak is contained.
+#   * security-gate.yml (SNYK_TOKEN) and neon-preview-cleanup.yml have
+#     the same merge-ref class; out of scope for #1437.
+
+on:
+  pull_request_target:
+    branches: [main, release]
+    # Same activity types as schema-migration-guard.yml so rehearsal still
+    # re-runs when a schema PR is labeled/unlabeled/edited.
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: neon-schema-rehearsal-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+
+env:
+  NODE_OPTIONS: --max-old-space-size=6144
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Detect whether this PR touches schema-relevant paths. Cheap job; gates the
+  # rehearsal. Trigger coverage is exact-file alternatives for gate-deciding
+  # and gate-executing machinery plus the prisma/ prefix — not the transitive
+  # closure of every file rehearsal might load (test entrypoints, src/**,
+  # package-lock.json). Broadening to that closure would make rehearsal run
+  # on every PR and defeat the #648 cost control. Do not broaden to a bare
+  # scripts/ prefix. Single source of truth: scripts/detect-schema-paths.mjs
+  # (#1428).
+  #
+  # The detector script is executed from the trusted checkout (default
+  # branch). The PR merge ref is fetched as data and never checked out into
+  # GITHUB_WORKSPACE for this job. Diff against refs/pull/$PR_NUMBER/merge,
+  # never HEAD — a HEAD-based diff is empty on the trusted default-branch
+  # checkout and would set schema=false forever.
+  # ---------------------------------------------------------------------------
+  detect-prisma-paths:
+    name: Detect prisma/** changes
+    runs-on: ubuntu-latest
+    outputs:
+      schema: ${{ steps.detect.outputs.schema }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          # Intentionally no `ref:` — pull_request_target defaults to the
+          # base repository default branch, so this job runs the trusted
+          # detector rather than a PR-authored copy.
+
+      - id: detect
+        name: Detect schema-relevant path changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_REF"
+          git fetch --no-tags origin "refs/pull/${PR_NUMBER}/merge:refs/pr-merge"
+          BASE="origin/${BASE_REF}"
+          MB=$(git merge-base "$BASE" refs/pr-merge)
+          # Consume the complete changed-file list. Do not pipe into grep -q —
+          # under pipefail that SIGPIPEs on large diffs and fails the gate open.
+          CHANGED_FILE=$(mktemp)
+          trap 'rm -f "$CHANGED_FILE"' EXIT
+          git diff --name-only "$MB" refs/pr-merge > "$CHANGED_FILE"
+          echo "Changed files:"
+          cat "$CHANGED_FILE"
+          node scripts/detect-schema-paths.mjs < "$CHANGED_FILE"
+
+  refuse-fork-schema:
+    name: Refuse fork schema rehearsal
+    needs: detect-prisma-paths
+    if: needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail closed on fork schema PRs
+        run: |
+          echo "::error::Neon schema rehearsal refuses fork PRs. NEON_API_KEY is not granted to untrusted repositories. Open the schema change from a same-repository branch."
+          exit 1
+
+  neon-schema-rehearsal:
+    name: Neon schema rehearsal
+    needs: detect-prisma-paths
+    if: needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@0ab18b731a5477809a61f598994a875eba31035a
+    with:
+      operation: create
+    secrets:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+
+  neon-cow-delete:
+    name: Delete Neon rehearsal branch
+    needs: [detect-prisma-paths, neon-schema-rehearsal]
+    if: always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@0ab18b731a5477809a61f598994a875eba31035a
+    with:
+      operation: delete
+    secrets:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}

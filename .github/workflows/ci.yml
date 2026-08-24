@@ -38,7 +38,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 1
+          # Full history: neon-rehearsal-trust.test.mjs resolves the callee
+          # SHA pin via `git show <40-hex>:.github/workflows/neon-rehearsal-cow.yml`.
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - name: Active-work isolation gate
