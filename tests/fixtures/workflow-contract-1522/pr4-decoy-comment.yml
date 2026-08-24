@@ -1,0 +1,27 @@
+name: pr4-decoy-comment
+# Invalidate prior exact-head status
+#   -f state="pending"
+#   -f context="review-evidence"
+# Evaluate current-head review evidence
+# Checkout trusted gate
+# Publish exact-head status
+jobs:
+  review-evidence:
+    steps:
+      - name: Evaluate current-head review evidence
+        id: evidence
+        continue-on-error: true
+        run: node scripts/pr-review-evidence.mjs
+      - name: Invalidate prior exact-head status
+        run: |
+          gh api --method POST "repos/$GH_REPO/statuses/$HEAD_SHA" \
+            -f state="pending" \
+            -f context="review-evidence"
+      - name: Checkout trusted gate
+        uses: actions/checkout@v7
+      - name: Publish exact-head status
+        if: always() && (steps.evidence.outputs.head_sha != '' || steps.pull.outputs.head_sha != '')
+        run: |
+          case "${CANCELLED}:${STATUS}" in
+            *) state=failure ;;
+          esac

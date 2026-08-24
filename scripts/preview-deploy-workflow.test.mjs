@@ -4,9 +4,11 @@
  * via any medium, is strictly prohibited.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { load } from 'js-yaml';
+import { dump, load } from 'js-yaml';
 import {
   PREVIEW_SMOKE_CONCURRENCY_GROUP_EXPR,
   previewSmokeConcurrencyGroup,
@@ -31,19 +33,212 @@ const CHECKOUT = new URL(
 );
 const HELPERS = new URL('../tests/preview-deploy/helpers.ts', import.meta.url);
 
+const FIXTURES = new URL(
+  '../tests/fixtures/workflow-contract-1522/',
+  import.meta.url,
+);
+
 async function loadPreviewSmokeWorkflow() {
   return load(await readFile(WORKFLOW, 'utf8'));
 }
 
+function loadFixtureYaml(name) {
+  return readFileSync(new URL(name, FIXTURES), 'utf8');
+}
+
+function previewSmokeJob(doc) {
+  const job = doc?.jobs?.['preview-smoke'];
+  assert.ok(job, 'missing jobs.preview-smoke');
+  assert.ok(Array.isArray(job.steps) && job.steps.length > 0, 'missing preview-smoke steps');
+  return job;
+}
+
+function stepByName(job, name) {
+  const step = job.steps.find((entry) => entry.name === name);
+  assert.ok(step, `missing step ${name}`);
+  return step;
+}
+
+function checkoutStep(job) {
+  const step = job.steps.find((entry) => entry.uses === 'actions/checkout@v7');
+  assert.ok(step, 'missing actions/checkout@v7');
+  return step;
+}
+
+function assertStepHasNoIf(step, label) {
+  assert.equal(
+    Object.hasOwn(step ?? {}, 'if'),
+    false,
+    `${label} must have no if: (unconditional step); got if: ${JSON.stringify(step?.if)}`,
+  );
+}
+
+function dumpStep(step) {
+  return dump(step ?? {}, { lineWidth: -1, noRefs: true });
+}
+
+const CHECKOUT_REGION_FORBIDDEN = Object.freeze([
+  /github\.event_name == 'workflow_dispatch' && github\.sha/,
+  /github\.sha/,
+  /github\.event\.inputs/,
+  /github\.event\.deployment\.sha/,
+]);
+
+function assertCheckoutInstallRegion(steps, start, endExclusive) {
+  assert.ok(start >= 0, 'missing actions/checkout@v7');
+  assert.ok(endExclusive > start, 'Install dependencies must follow checkout');
+  for (let i = start; i < endExclusive; i += 1) {
+    const step = steps[i];
+    const surface = dumpStep(step);
+    const label = `preview-smoke steps[${i}] (${step?.name ?? step?.uses ?? 'unnamed'}) in checkout→install region`;
+    for (const pattern of CHECKOUT_REGION_FORBIDDEN) {
+      assert.doesNotMatch(surface, pattern, `${label} matches ${pattern}`);
+    }
+  }
+}
+
+function assertReadinessPlaywrightRegion(steps, start, endExclusive) {
+  assert.ok(start >= 0, 'missing readiness-step marker');
+  assert.ok(endExclusive > start, 'readiness markers missing or out of order');
+  for (let i = start; i < endExclusive; i += 1) {
+    const step = steps[i];
+    const surface = dumpStep(step);
+    const label = `preview-smoke steps[${i}] (${step?.name ?? 'unnamed'}) in readiness→Playwright region`;
+    assert.doesNotMatch(
+      surface,
+      /--location(?:-trusted)?\b/,
+      `${label} uses curl --location`,
+    );
+    assert.doesNotMatch(
+      surface,
+      /(?:^|[\s"'=])-[A-Za-z]*L[A-Za-z]*/m,
+      `${label} uses curl -L / combined short options`,
+    );
+  }
+}
+
+function assertAuthorizeBeforeSecret(doc) {
+  const job = previewSmokeJob(doc);
+  const names = job.steps.map((entry) => entry.name);
+  const uses = job.steps.map((entry) => entry.uses);
+  const authorize = names.indexOf('Authorize deployed source before secret use');
+  const requireSecret = names.indexOf('Require protection-bypass secret');
+  const checkout = uses.indexOf('actions/checkout@v7');
+  assert.ok(authorize >= 0, 'missing Authorize deployed source before secret use');
+  assert.ok(requireSecret > authorize, 'require-secret must follow authorize');
+  assert.ok(checkout > authorize, 'checkout must follow authorize');
+  const auth = job.steps[authorize];
+  assertStepHasNoIf(auth, 'Authorize deployed source before secret use');
+  assertStepHasNoIf(job.steps[requireSecret], 'Require protection-bypass secret');
+  assert.ok(auth.env?.DEPLOYMENT_REPOSITORY_URL, 'DEPLOYMENT_REPOSITORY_URL');
+  assert.match(String(auth.env?.DEPLOYMENT_CREATOR ?? ''), /deployment\.creator\.login/);
+  assert.match(auth.run ?? '', /vercel\[bot\]/);
+  assert.match(auth.run ?? '', /\.head\.repo\.full_name != \$repo/);
+  assert.doesNotMatch(
+    String(job.steps[checkout].with?.ref ?? ''),
+    /github\.event\.deployment\.sha/,
+  );
+}
+
+function assertSecretCheckoutDefaultBranch(doc) {
+  const job = previewSmokeJob(doc);
+  const checkout = checkoutStep(job);
+  const checkoutIndex = job.steps.indexOf(checkout);
+  const install = job.steps.findIndex((entry) => entry.name === 'Install dependencies');
+  assert.ok(install > checkoutIndex, 'Install dependencies must follow checkout');
+  assertStepHasNoIf(checkout, 'secret-bearing actions/checkout@v7');
+  const ref = String(checkout.with?.ref ?? '');
+  assert.match(
+    ref,
+    /github\.event\.repository\.default_branch/,
+  );
+  assert.doesNotMatch(
+    ref,
+    /github\.event_name == 'workflow_dispatch' && github\.sha/,
+  );
+  assert.doesNotMatch(ref, /github\.sha/);
+  assert.doesNotMatch(ref, /github\.event\.inputs/);
+  assert.doesNotMatch(ref, /github\.event\.deployment\.sha/);
+  assertCheckoutInstallRegion(job.steps, checkoutIndex, install);
+}
+
+function assertReadinessNoFollowRedirect(doc) {
+  const job = previewSmokeJob(doc);
+  const readiness = job.steps.find((entry) =>
+    String(entry.name ?? '').startsWith('Wait for preview to answer'),
+  );
+  assert.ok(readiness, 'missing readiness-step marker');
+  const smoke = stepByName(job, 'Preview-deploy Playwright smoke');
+  const readinessIndex = job.steps.indexOf(readiness);
+  const smokeIndex = job.steps.indexOf(smoke);
+  assert.ok(
+    smokeIndex > readinessIndex,
+    'readiness markers missing or out of order',
+  );
+  assertStepHasNoIf(readiness, 'Wait for preview to answer');
+  assert.doesNotMatch(readiness.run ?? '', /--location(?:-trusted)?\b/);
+  assert.doesNotMatch(readiness.run ?? '', /(?:^|[\s"'=])-[A-Za-z]*L[A-Za-z]*/m);
+  assertReadinessPlaywrightRegion(job.steps, readinessIndex, smokeIndex);
+}
+
+function hostAllowlistPattern(run) {
+  const match = String(run ?? '').match(/\[\[\s*"\$HOST"\s*=~\s*(\S+)\s*\]\]/);
+  assert.ok(match, 'Resolve preview base URL must contain [[ "$HOST" =~ PATTERN ]]');
+  return match[1];
+}
+
+function bashEreMatch(pattern, value) {
+  return spawnSync(
+    'bash',
+    ['-c', '[[ "$1" =~ $2 ]]; exit $?', 'bash', value, pattern],
+    { encoding: 'utf8' },
+  );
+}
+
+const CANONICAL_VERCEL_HOSTS_ACCEPTED = Object.freeze([
+  'conference-os-vercel-git-fix-1522-the-aie.vercel.app',
+  'conference-os-vercel-abc123def-the-aie.vercel.app',
+]);
+const CANONICAL_VERCEL_HOSTS_REJECTED = Object.freeze([
+  'conference-os-vercel.attacker.example',
+  'conference-os-vercel-git-x-the-aie.vercel.app.evil.com',
+  'evil.conference-os-vercel-git-x-the-aie.vercel.app',
+  'xconference-os-vercel-git-x-the-aie.vercel.app',
+  'conference-os-demo-git-x-the-aie.vercel.app',
+]);
+
+function assertCanonicalVercelHost(doc) {
+  const job = previewSmokeJob(doc);
+  const resolve = stepByName(job, 'Resolve preview base URL');
+  assertStepHasNoIf(resolve, 'Resolve preview base URL');
+  const pattern = hostAllowlistPattern(resolve.run);
+  assert.doesNotMatch(pattern, /\(\?[!<=:]/);
+  assert.ok(
+    pattern.startsWith('^') && pattern.endsWith('$'),
+    `host allowlist ERE must be anchored with ^...$; got ${JSON.stringify(pattern)}`,
+  );
+  for (const host of CANONICAL_VERCEL_HOSTS_ACCEPTED) {
+    const allowed = bashEreMatch(pattern, host);
+    assert.equal(
+      allowed.status,
+      0,
+      `canonical host ${host} must match; stderr=${allowed.stderr}`,
+    );
+  }
+  for (const host of CANONICAL_VERCEL_HOSTS_REJECTED) {
+    const denied = bashEreMatch(pattern, host);
+    assert.notEqual(
+      denied.status,
+      0,
+      `host ${host} must be rejected by the preview allowlist`,
+    );
+  }
+}
+
 test('preview smoke authorizes the deployed source before secret use', async () => {
   const workflow = await readFile(WORKFLOW, 'utf8');
-  const authorize = workflow.indexOf('Authorize deployed source before secret use');
-  const requireSecret = workflow.indexOf('Require protection-bypass secret');
-  const checkout = workflow.indexOf('uses: actions/checkout@v7');
-
-  assert.ok(authorize > 0);
-  assert.ok(requireSecret > authorize);
-  assert.ok(checkout > authorize);
+  const doc = load(workflow);
+  assertAuthorizeBeforeSecret(doc);
   assert.match(workflow, /DEPLOYMENT_REPOSITORY_URL/);
   assert.match(workflow, /DEPLOYMENT_CREATOR.*\n[\s\S]*vercel\[bot\]/);
   assert.match(workflow, /\.head\.repo\.full_name != \$repo/);
@@ -51,20 +246,16 @@ test('preview smoke authorizes the deployed source before secret use', async () 
     workflow,
     /github\.event\.repository\.default_branch/,
   );
-  assert.doesNotMatch(
-    workflow.slice(checkout, workflow.indexOf('Install dependencies')),
-    /ref: \$\{\{ github\.event\.deployment\.sha/,
-  );
 });
 
 test('secret-bearing checkout is always default-branch code', async () => {
   const workflow = await readFile(WORKFLOW, 'utf8');
+  assertSecretCheckoutDefaultBranch(load(workflow));
   const checkout = workflow.indexOf('uses: actions/checkout@v7');
   const install = workflow.indexOf('Install dependencies');
   assert.ok(checkout > 0);
   assert.ok(install > checkout);
   const checkoutBlock = workflow.slice(checkout, install);
-
   assert.match(
     checkoutBlock,
     /ref:\s*\$\{\{\s*github\.event\.repository\.default_branch\s*\}\}/,
@@ -107,6 +298,10 @@ test('bypass secret is exchanged once and never follows Stripe off-origin', asyn
     readFile(SETUP, 'utf8'),
   ]);
 
+  // Reject every curl redirect form, including --location, -L, and
+  // combined short options such as -fsSL / -LfsS. Scan the whole step
+  // (not one line) so a continued `curl \` / `-L` split still fails.
+  assertReadinessNoFollowRedirect(load(workflow));
   const readinessStart = workflow.indexOf('Wait for preview to answer');
   const readinessEnd = workflow.indexOf('Preview-deploy Playwright smoke');
   assert.ok(readinessStart >= 0, 'missing readiness-step marker');
@@ -114,13 +309,9 @@ test('bypass secret is exchanged once and never follows Stripe off-origin', asyn
     readinessEnd > readinessStart,
     'readiness markers missing or out of order',
   );
-
-  const readiness = workflow.slice(readinessStart, readinessEnd);
-  // Reject every curl redirect form, including --location, -L, and
-  // combined short options such as -fsSL / -LfsS. Scan the whole step
-  // (not one line) so a continued `curl \` / `-L` split still fails.
-  assert.doesNotMatch(readiness, /--location(?:-trusted)?\b/);
-  assert.doesNotMatch(readiness, /(?:^|[\s"'=])-[A-Za-z]*L[A-Za-z]*/m);
+  const readinessRegion = workflow.slice(readinessStart, readinessEnd);
+  assert.doesNotMatch(readinessRegion, /--location(?:-trusted)?\b/);
+  assert.doesNotMatch(readinessRegion, /(?:^|[\s"'=])-[A-Za-z]*L[A-Za-z]*/m);
   assert.match(config, /globalSetup/);
   assert.match(config, /storageState: previewStorageStatePath\(\)/);
   assert.doesNotMatch(config, /^\s*extraHTTPHeaders\s*:/m);
@@ -181,6 +372,12 @@ test('sensor coverage is not weakened: public routes plus Stripe test checkout',
   );
   assert.doesNotMatch(workflow, /^\s*continue-on-error\s*:/m);
   assert.match(workflow, /npx playwright test -c playwright\.preview\.config\.ts/);
+  const playwright = stepByName(
+    previewSmokeJob(load(workflow)),
+    'Preview-deploy Playwright smoke',
+  );
+  assertStepHasNoIf(playwright, 'Preview-deploy Playwright smoke');
+  assert.equal(playwright['continue-on-error'], undefined);
 });
 
 test('lane stays scoped to the canonical conference-os-vercel Preview', async () => {
@@ -191,26 +388,37 @@ test('lane stays scoped to the canonical conference-os-vercel Preview', async ()
     /\^conference-os-vercel-\[a-z0-9-\]\+-the-aie\\\.vercel\\\.app\$/,
   );
   assert.match(workflow, /secrets\.VERCEL_AUTOMATION_BYPASS_SECRET/);
+  assertCanonicalVercelHost(load(workflow));
 });
 
 /**
  * Map GitHub context paths used in the workflow concurrency expression
- * onto helper event fields. Unknown paths fail the test so a new
- * operand cannot silently skip the computed-behaviour check.
+ * and the preview-smoke job `if:` onto helper event fields. Unknown
+ * paths fail the test so a new operand cannot silently skip the
+ * computed-behaviour check.
  *
- * The evaluator below is an independent interpreter of the YAML/constant
- * expression: it does not call previewSmokeConcurrencyGroup. String
- * equality of PREVIEW_SMOKE_CONCURRENCY_GROUP_EXPR against YAML only
- * catches unilateral drift; this catches coordinated drift where YAML
- * and the exported constant change together while the helper's
- * composition logic diverges.
+ * The evaluators below are independent interpreters of the YAML/constant
+ * expressions: they do not call previewSmokeConcurrencyGroup or
+ * previewSmokeJobRuns. String equality of PREVIEW_SMOKE_CONCURRENCY_GROUP_EXPR
+ * / PREVIEW_SMOKE_IF_EXPR against YAML only catches unilateral drift;
+ * evaluation catches coordinated drift where YAML and the exported
+ * constant change together while the helper's composition logic diverges.
  */
 const GITHUB_CONTEXT_TO_EVENT_FIELD = Object.freeze({
   'github.event.deployment.sha': 'sha',
   'github.run_id': 'runId',
   'github.event.deployment_status.environment': 'statusEnvironment',
   'github.event.deployment.environment': 'deploymentEnvironment',
+  'github.event.deployment_status.state': 'state',
+  'github.event.deployment_status.target_url': 'targetUrl',
 });
+
+/**
+ * Whitespace-normalized pin of jobs['preview-smoke'].if. Catches unilateral
+ * YAML drift; the run/skip matrix below catches coordinated drift.
+ */
+export const PREVIEW_SMOKE_IF_EXPR =
+  "github.event.deployment_status.state == 'success' && github.event.deployment.environment != 'Production' && github.event.deployment_status.environment != 'Production' && ( contains(github.event.deployment.environment, 'Preview') || contains(github.event.deployment_status.environment, 'Preview') || startsWith(github.event.deployment.environment, 'preview') || startsWith(github.event.deployment_status.environment, 'preview') ) && ( contains(github.event.deployment.environment, 'conference-os-vercel') || contains(github.event.deployment_status.environment, 'conference-os-vercel') || contains(github.event.deployment_status.target_url, 'conference-os-vercel') )";
 
 function githubExprTruthy(value) {
   return value !== null && value !== undefined && value !== '' && value !== false && value !== 0;
@@ -229,6 +437,188 @@ function evaluatePreviewSmokeConcurrencyExpr(expr, event) {
     }
     return '';
   });
+}
+
+function resolvePreviewSmokeIfContext(path, event) {
+  const field = GITHUB_CONTEXT_TO_EVENT_FIELD[path];
+  if (!field) {
+    throw new Error(`unmapped GitHub context path in preview-smoke if expression: ${path}`);
+  }
+  const value = event[field];
+  if (value === undefined || value === null) return '';
+  return value;
+}
+
+function tokenizePreviewSmokeIfExpr(source) {
+  const tokens = [];
+  const re = /\s*(==|!=|&&|\|\||!|\(|\)|,|'[^']*'|[A-Za-z_][A-Za-z0-9_.]*)/y;
+  let pos = 0;
+  const text = source.trim();
+  while (pos < text.length) {
+    re.lastIndex = pos;
+    const match = re.exec(text);
+    if (!match) {
+      throw new Error(
+        `unsupported token in preview-smoke if expression: ${JSON.stringify(text.slice(pos))}`,
+      );
+    }
+    tokens.push(match[1]);
+    pos = re.lastIndex;
+  }
+  if (tokens.length === 0) {
+    throw new Error('empty preview-smoke if expression');
+  }
+  return tokens;
+}
+
+/**
+ * Independent fail-closed interpreter of jobs['preview-smoke'].if.
+ * Does not call previewSmokeJobRuns. Throws on any unmapped context
+ * path or unsupported token — never returns a default.
+ *
+ * Models GitHub's documented case-insensitive string equality for
+ * `==` / `!=` and the documented case-insensitive `contains` /
+ * `startsWith` (locale-independent `toLowerCase()`; operands here are
+ * ASCII). Throws rather than guessing on operand types it does not
+ * model: anything that is not a string-to-string comparison, including
+ * GitHub's number-coercion path for mixed types.
+ *
+ * @param {unknown} expr
+ * @param {object} event
+ * @returns {boolean}
+ */
+function evaluatePreviewSmokeIfExpr(expr, event) {
+  if (typeof expr === 'boolean') {
+    return expr;
+  }
+  if (typeof expr !== 'string' || !expr.trim()) {
+    throw new Error(
+      `Unsupported preview-smoke if expression type: ${expr === undefined || expr === null ? String(expr) : typeof expr}`,
+    );
+  }
+
+  let source = expr.trim();
+  const wrapped = source.match(/^\$\{\{\s*([\s\S]*?)\s*\}\}$/);
+  if (wrapped) {
+    source = wrapped[1].trim();
+  }
+
+  const tokens = tokenizePreviewSmokeIfExpr(source);
+  let i = 0;
+  const peek = () => tokens[i];
+  const eat = (expected) => {
+    const token = tokens[i];
+    if (expected !== undefined && token !== expected) {
+      throw new Error(
+        `Expected ${expected} got ${JSON.stringify(token)} in preview-smoke if expression`,
+      );
+    }
+    if (token === undefined) {
+      throw new Error('unexpected end of preview-smoke if expression');
+    }
+    i += 1;
+    return token;
+  };
+
+  const parseOr = () => {
+    let left = parseAnd();
+    while (peek() === '||') {
+      eat('||');
+      const right = parseAnd();
+      left = githubExprTruthy(left) || githubExprTruthy(right);
+    }
+    return left;
+  };
+  const parseAnd = () => {
+    let left = parseEq();
+    while (peek() === '&&') {
+      eat('&&');
+      const right = parseEq();
+      left = githubExprTruthy(left) && githubExprTruthy(right);
+    }
+    return left;
+  };
+  const parseEq = () => {
+    let left = parseUnary();
+    while (peek() === '==' || peek() === '!=') {
+      const op = eat();
+      const right = parseUnary();
+      if (typeof left !== 'string' || typeof right !== 'string') {
+        const leftType = left === null ? 'null' : typeof left;
+        const rightType = right === null ? 'null' : typeof right;
+        throw new Error(
+          `preview-smoke if expression ${op} does not model ${leftType}/${rightType} operands; both sides must be strings`,
+        );
+      }
+      const equal = left.toLowerCase() === right.toLowerCase();
+      left = op === '==' ? equal : !equal;
+    }
+    return left;
+  };
+  const parseUnary = () => {
+    if (peek() === '!') {
+      eat('!');
+      return !githubExprTruthy(parseUnary());
+    }
+    return parseAtom();
+  };
+  const parseAtom = () => {
+    if (peek() === '(') {
+      eat('(');
+      const value = parseOr();
+      eat(')');
+      return value;
+    }
+    const token = peek();
+    if (token === undefined) {
+      throw new Error('unexpected end of preview-smoke if expression');
+    }
+    if (token.startsWith("'")) {
+      eat();
+      return token.slice(1, -1);
+    }
+    if (token === 'true') {
+      eat();
+      return true;
+    }
+    if (token === 'false') {
+      eat();
+      return false;
+    }
+    if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(token)) {
+      throw new Error(
+        `unsupported token in preview-smoke if expression: ${JSON.stringify(token)}`,
+      );
+    }
+    eat();
+    if (peek() === '(') {
+      if (token !== 'contains' && token !== 'startsWith') {
+        throw new Error(
+          `unsupported function in preview-smoke if expression: ${token}`,
+        );
+      }
+      eat('(');
+      const search = parseOr();
+      eat(',');
+      const item = parseOr();
+      eat(')');
+      const haystack = String(search).toLowerCase();
+      const needle = String(item).toLowerCase();
+      if (token === 'contains') {
+        return haystack.includes(needle);
+      }
+      return haystack.startsWith(needle);
+    }
+    return resolvePreviewSmokeIfContext(token, event);
+  };
+
+  const value = parseOr();
+  if (i !== tokens.length) {
+    throw new Error(
+      `Trailing tokens ${JSON.stringify(tokens.slice(i))} in preview-smoke if expression`,
+    );
+  }
+  return githubExprTruthy(value);
 }
 
 function previewSmokeGroupingFixtures() {
@@ -403,12 +793,137 @@ function previewSmokeGroupingFixtures() {
     sha,
     canonical,
     canonicalSuccess,
+    siblingSuccess,
     sameProjectFailure,
     sameProjectInProgress,
     sameProjectQueued,
     cases,
   };
 }
+
+function assertPreviewSmokeJobIf(doc) {
+  const job = previewSmokeJob(doc);
+  const {
+    canonicalSuccess,
+    siblingSuccess,
+    sameProjectFailure,
+    sameProjectInProgress,
+    sameProjectQueued,
+  } = previewSmokeGroupingFixtures();
+
+  const rows = [
+    {
+      name: 'canonical Preview conference-os-vercel success',
+      event: canonicalSuccess,
+      runs: true,
+    },
+    {
+      name: 'canonical state=failure',
+      event: sameProjectFailure,
+      runs: false,
+    },
+    {
+      name: 'canonical state=error',
+      event: { ...canonicalSuccess, state: 'error' },
+      runs: false,
+    },
+    {
+      name: 'canonical state=pending',
+      event: { ...canonicalSuccess, state: 'pending' },
+      runs: false,
+    },
+    {
+      name: 'canonical state=in_progress',
+      event: sameProjectInProgress,
+      runs: false,
+    },
+    {
+      name: 'canonical state=queued',
+      event: sameProjectQueued,
+      runs: false,
+    },
+    {
+      name: 'deployment.environment=Production',
+      event: { ...canonicalSuccess, deploymentEnvironment: 'Production' },
+      runs: false,
+    },
+    {
+      name: 'deployment_status.environment=Production',
+      event: { ...canonicalSuccess, statusEnvironment: 'Production' },
+      runs: false,
+    },
+    {
+      name: 'sibling conference-os-demo success without canonical discriminator',
+      event: siblingSuccess,
+      runs: false,
+    },
+    {
+      name: 'status environment PREVIEW with conference-os-vercel target_url',
+      event: {
+        ...canonicalSuccess,
+        statusEnvironment: 'PREVIEW',
+        targetUrl: 'https://conference-os-vercel-git-x-the-aie.vercel.app',
+      },
+      runs: true,
+    },
+    {
+      name: 'status environment Preview – Conference-OS-Vercel',
+      event: {
+        ...canonicalSuccess,
+        statusEnvironment: 'Preview – Conference-OS-Vercel',
+      },
+      runs: true,
+    },
+  ];
+
+  for (const row of rows) {
+    assert.equal(
+      evaluatePreviewSmokeIfExpr(job.if, row.event),
+      row.runs,
+      `${row.name}: preview-smoke if must ${row.runs ? 'run' : 'skip'}`,
+    );
+  }
+
+  assert.equal(
+    String(job.if).replace(/\s+/g, ' ').trim(),
+    PREVIEW_SMOKE_IF_EXPR,
+  );
+}
+
+test('preview-smoke job if is evaluated fail-closed on a run/skip matrix', async () => {
+  assertPreviewSmokeJobIf(await loadPreviewSmokeWorkflow());
+});
+
+test("preview-smoke if interpreter models GitHub case-insensitive string == and throws on unmodeled operand types", () => {
+  assert.equal(
+    evaluatePreviewSmokeIfExpr("'failure' == 'FAILURE'", {}),
+    true,
+  );
+  assert.equal(
+    evaluatePreviewSmokeIfExpr("'failure' != 'FAILURE'", {}),
+    false,
+  );
+  assert.equal(
+    evaluatePreviewSmokeIfExpr("contains('PREVIEW', 'preview')", {}),
+    true,
+  );
+  assert.equal(
+    evaluatePreviewSmokeIfExpr("startsWith('PREVIEW-foo', 'preview')", {}),
+    true,
+  );
+  assert.equal(
+    evaluatePreviewSmokeIfExpr("contains('Conference-OS-Vercel', 'conference-os-vercel')", {}),
+    true,
+  );
+  assert.throws(
+    () => evaluatePreviewSmokeIfExpr("true == 'true'", {}),
+    /preview-smoke if expression == does not model boolean\/string operands; both sides must be strings/,
+  );
+  assert.throws(
+    () => evaluatePreviewSmokeIfExpr("false != 'false'", {}),
+    /preview-smoke if expression != does not model boolean\/string operands; both sides must be strings/,
+  );
+});
 
 test('preview-smoke concurrency is on the job, not the workflow', async () => {
   // These assertions check YAML structure and the group expression's
@@ -526,4 +1041,117 @@ test('preview-smoke concurrency group strings compose the intended grouping', ()
   assert.equal(previewSmokeJobRuns({ ...canonicalSuccess, state: 'pending' }), false);
   assert.equal(previewSmokeJobRuns(sameProjectInProgress), false);
   assert.equal(previewSmokeJobRuns(sameProjectQueued), false);
+});
+
+test('rejects #1522 fixtures that fool YAML-as-text locators or the wrong regex engine', () => {
+  const decoyAuthorize = loadFixtureYaml('pd1-decoy-comment.yml');
+  const authorizeComment = decoyAuthorize.indexOf(
+    'Authorize deployed source before secret use',
+  );
+  const requireComment = decoyAuthorize.indexOf(
+    'Require protection-bypass secret',
+  );
+  assert.ok(authorizeComment > 0);
+  assert.ok(requireComment > authorizeComment);
+  assert.throws(
+    () => assertAuthorizeBeforeSecret(load(decoyAuthorize)),
+    /require-secret must follow authorize/,
+  );
+
+  assert.throws(
+    () => assertAuthorizeBeforeSecret(load(loadFixtureYaml('pd1-hard-disable.yml'))),
+    /must have no if/,
+  );
+
+  assert.throws(
+    () =>
+      assertAuthorizeBeforeSecret(
+        load(loadFixtureYaml('pd1-hard-disable-secret.yml')),
+      ),
+    /must have no if/,
+  );
+
+  const { canonicalSuccess } = previewSmokeGroupingFixtures();
+
+  const disabledJob = previewSmokeJob(load(loadFixtureYaml('pd0-job-disabled.yml')));
+  assert.equal(
+    evaluatePreviewSmokeIfExpr(disabledJob.if, canonicalSuccess),
+    false,
+    'pd0-job-disabled: canonical Preview success must skip preview-smoke',
+  );
+  assert.notEqual(
+    String(disabledJob.if).replace(/\s+/g, ' ').trim(),
+    PREVIEW_SMOKE_IF_EXPR,
+  );
+
+  const shortcircuitJob = previewSmokeJob(
+    load(loadFixtureYaml('pd0-job-shortcircuit.yml')),
+  );
+  assert.equal(
+    evaluatePreviewSmokeIfExpr(shortcircuitJob.if, canonicalSuccess),
+    false,
+    'pd0-job-shortcircuit: canonical Preview success must skip preview-smoke',
+  );
+  assert.notEqual(
+    String(shortcircuitJob.if).replace(/\s+/g, ' ').trim(),
+    PREVIEW_SMOKE_IF_EXPR,
+  );
+
+  assert.throws(
+    () =>
+      assertSecretCheckoutDefaultBranch(
+        load(loadFixtureYaml('pd2-hard-disable-checkout.yml')),
+      ),
+    /must have no if/,
+  );
+
+  const decoyReadiness = loadFixtureYaml('pd5-decoy-comment.yml');
+  const readinessComment = decoyReadiness.indexOf('Wait for preview to answer');
+  const smokeComment = decoyReadiness.indexOf('Preview-deploy Playwright smoke');
+  assert.ok(readinessComment > 0);
+  assert.ok(smokeComment > readinessComment);
+  assert.doesNotMatch(
+    decoyReadiness.slice(readinessComment, smokeComment),
+    /--location(?:-trusted)?\b/,
+  );
+  assert.throws(
+    () => assertReadinessNoFollowRedirect(load(decoyReadiness)),
+    /-[A-Za-z]*L[A-Za-z]*/,
+  );
+
+  assert.throws(
+    () => assertReadinessNoFollowRedirect(load(loadFixtureYaml('pd5-hard-disable.yml'))),
+    /must have no if/,
+  );
+
+  const invalidHost = load(loadFixtureYaml('pd8-invalid-bash-ere.yml'));
+  const pattern = hostAllowlistPattern(
+    previewSmokeJob(invalidHost).steps[0].run,
+  );
+  const grepInvalid = bashEreMatch(
+    pattern,
+    'conference-os-vercel-git-fix-1522-the-aie.vercel.app',
+  );
+  assert.notEqual(grepInvalid.status, 0);
+  assert.throws(() => assertCanonicalVercelHost(invalidHost));
+});
+
+test('rejects a #1522 fixture whose host allowlist ERE is an unanchored substring', () => {
+  const fixture = loadFixtureYaml('pd8-unanchored-host-ere.yml');
+  const doc = load(fixture);
+  const pattern = hostAllowlistPattern(previewSmokeJob(doc).steps[0].run);
+  assert.equal(pattern, 'conference-os-vercel');
+  assert.match(
+    fixture,
+    /\^conference-os-vercel-\[a-z0-9-\]\+-the-aie\\\.vercel\\\.app\$/,
+  );
+  const attacker = bashEreMatch(
+    pattern,
+    'conference-os-vercel.attacker.example',
+  );
+  assert.equal(attacker.status, 0, attacker.stderr);
+  assert.throws(
+    () => assertCanonicalVercelHost(doc),
+    /host allowlist ERE must be anchored/,
+  );
 });
