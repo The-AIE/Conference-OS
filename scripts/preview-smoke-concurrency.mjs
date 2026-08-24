@@ -113,3 +113,72 @@ export function previewSmokeJobsContend(a, b) {
       previewSmokeConcurrencyGroup(b).toLowerCase()
   );
 }
+
+/**
+ * Commit-status context the preview-smoke publishers write.
+ * The cancelled-status jq filter and the three `-f context=` POSTs
+ * must keep this spelling.
+ */
+export const PREVIEW_SMOKE_STATUS_CONTEXT = 'preview-smoke';
+
+/**
+ * GitHub commit-status states. A cancellation publisher may replace
+ * only `pending`. `success` and `failure` are smoke verdicts; `error`
+ * is the "no verdict established" terminal this publisher itself
+ * writes. Overwriting any of those three is a false gate signal.
+ */
+export const PREVIEW_SMOKE_CANCEL_REPLACEABLE_STATES = Object.freeze(['pending']);
+export const PREVIEW_SMOKE_CANCEL_TERMINAL_STATES = Object.freeze([
+  'success',
+  'failure',
+  'error',
+]);
+
+/**
+ * Newest-first GitHub statuses list → state for one context.
+ * GitHub's list-commit-statuses endpoint returns newest first.
+ * A non-array payload, a matching row with a non-string/empty
+ * state, or no matching row is unresolved (`null`) — the writer
+ * must refuse rather than guess.
+ *
+ * @param {unknown} statuses
+ * @param {string} [context]
+ * @returns {string | null}
+ */
+export function latestCommitStatusState(
+  statuses,
+  context = PREVIEW_SMOKE_STATUS_CONTEXT,
+) {
+  if (!Array.isArray(statuses)) return null;
+  for (const entry of statuses) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.context !== context) continue;
+    if (typeof entry.state === 'string' && entry.state !== '') {
+      return entry.state;
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Whether the cancellation publisher may POST `error`.
+ *
+ * - `write-error` — current stamp is `pending`; this run may terminalize it.
+ * - `leave` — a terminal verdict is already stamped; do not overwrite.
+ * - `refuse` — current state cannot be resolved; do not write.
+ *
+ * @param {unknown} currentState
+ * @returns {'write-error' | 'leave' | 'refuse'}
+ */
+export function previewSmokeCancelDecision(currentState) {
+  if (currentState === 'pending') return 'write-error';
+  if (
+    currentState === 'success' ||
+    currentState === 'failure' ||
+    currentState === 'error'
+  ) {
+    return 'leave';
+  }
+  return 'refuse';
+}

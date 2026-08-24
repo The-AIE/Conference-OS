@@ -4,11 +4,20 @@
  * via any medium, is strictly prohibited.
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { load } from 'js-yaml';
 import {
+  PREVIEW_SMOKE_CANCEL_REPLACEABLE_STATES,
+  PREVIEW_SMOKE_CANCEL_TERMINAL_STATES,
   PREVIEW_SMOKE_CONCURRENCY_GROUP_EXPR,
+  PREVIEW_SMOKE_STATUS_CONTEXT,
+  latestCommitStatusState,
+  previewSmokeCancelDecision,
   previewSmokeConcurrencyGroup,
   previewSmokeJobRuns,
   previewSmokeJobsContend,
@@ -521,10 +530,28 @@ test('preview-smoke cancelled-status step terminalizes pending without a smoke v
     String(cancelled.if ?? ''),
     /steps\.pending\.outcome == 'success'/,
   );
-  assert.match(String(cancelled.run ?? ''), /-f state="error"/);
-  assert.match(String(cancelled.run ?? ''), /-f context="preview-smoke"/);
 
-  const descriptionArg = String(cancelled.run ?? '').match(
+  const run = String(cancelled.run ?? '');
+  const getIdx = run.indexOf('commits/$DEPLOYED_SHA/statuses?per_page=100');
+  const postIdx = run.indexOf('--method POST');
+  assert.ok(
+    getIdx >= 0,
+    'cancelled-status step must GET list-commit-statuses before writing',
+  );
+  assert.ok(postIdx > getIdx, 'GET must precede POST');
+  assert.match(
+    run,
+    /select\(\.context == "preview-smoke"\)/,
+  );
+  assert.match(run, /case "\$current" in/);
+  assert.match(run, /^\s*pending\)/m);
+  assert.match(run, /^\s*success\|failure\|error\)/m);
+  assert.match(run, /-f state="error"/);
+  assert.match(run, /-f context="preview-smoke"/);
+  assert.doesNotMatch(run, /-f state="success"/);
+  assert.doesNotMatch(run, /-f state="failure"/);
+
+  const descriptionArg = run.match(
     /-f description=("[^"]*"|'[^']*'|[^\s\\]+)/,
   );
   assert.ok(descriptionArg, 'missing -f description= argument');
@@ -538,6 +565,181 @@ test('preview-smoke cancelled-status step terminalizes pending without a smoke v
     cancelledIndex > playwrightIndex,
     'cancelled-status step must be after Playwright so it is reached under cancellation',
   );
+});
+
+/**
+ * Quote a value for embedding in a bash single-quoted string.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Execute the cancelled-status step's `run` script against a mocked `gh`.
+ * GET returns `currentState` (already jq-extracted). POST is recorded.
+ * This is the executed write, not a regex stand-in for it.
+ *
+ * @param {string} run
+ * @param {{ currentState?: string, getFail?: boolean }} [opts]
+ * @returns {{ rc: number, posts: string, posted: boolean, stdout: string }}
+ */
+function runCancelledStatusScript(run, { currentState = '', getFail = false } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'preview-smoke-cancel-'));
+  const postLog = join(dir, 'posts.log');
+  const wrapper = join(dir, 'wrap.sh');
+  writeFileSync(postLog, '');
+  writeFileSync(
+    wrapper,
+    [
+      `POST_LOG=${shellQuote(postLog)}`,
+      'GH_REPO=owner/repo',
+      `DEPLOYED_SHA=${'a'.repeat(40)}`,
+      'TARGET_URL=https://example.test/run/1',
+      `CURRENT_STATE=${shellQuote(currentState)}`,
+      `GH_GET_FAIL=${getFail ? '1' : '0'}`,
+      'gh() {',
+      '  if [ "${1:-}" = api ] && [ "${2:-}" = --method ]; then',
+      '    printf "%s\\n" "$*" >> "$POST_LOG"',
+      '    return 0',
+      '  fi',
+      '  if [ "${1:-}" = api ]; then',
+      '    if [ "$GH_GET_FAIL" = 1 ]; then',
+      '      return 1',
+      '    fi',
+      '    printf "%s" "$CURRENT_STATE"',
+      '    return 0',
+      '  fi',
+      '  echo "unexpected gh: $*" >&2',
+      '  return 1',
+      '}',
+      run,
+    ].join('\n'),
+  );
+  try {
+    let stdout = '';
+    let rc = 0;
+    try {
+      stdout = execFileSync('bash', [wrapper], { encoding: 'utf8' });
+    } catch (error) {
+      rc = typeof error.status === 'number' ? error.status : 1;
+      stdout = `${error.stdout ?? ''}${error.stderr ?? ''}`;
+    }
+    const posts = readFileSync(postLog, 'utf8');
+    return { rc, posts, posted: Boolean(posts.trim()), stdout };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('preview-smoke cancel decision never overwrites a terminal verdict', () => {
+  assert.deepEqual([...PREVIEW_SMOKE_CANCEL_REPLACEABLE_STATES], ['pending']);
+  assert.deepEqual(
+    [...PREVIEW_SMOKE_CANCEL_TERMINAL_STATES],
+    ['success', 'failure', 'error'],
+  );
+  for (const state of PREVIEW_SMOKE_CANCEL_REPLACEABLE_STATES) {
+    assert.equal(previewSmokeCancelDecision(state), 'write-error');
+  }
+  for (const state of PREVIEW_SMOKE_CANCEL_TERMINAL_STATES) {
+    assert.equal(previewSmokeCancelDecision(state), 'leave');
+  }
+  assert.equal(previewSmokeCancelDecision(null), 'refuse');
+  assert.equal(previewSmokeCancelDecision(undefined), 'refuse');
+  assert.equal(previewSmokeCancelDecision(''), 'refuse');
+  assert.equal(previewSmokeCancelDecision('cancelled'), 'refuse');
+  assert.equal(PREVIEW_SMOKE_STATUS_CONTEXT, 'preview-smoke');
+});
+
+test('latest preview-smoke status is the newest matching context, fail-closed otherwise', () => {
+  assert.equal(
+    latestCommitStatusState(
+      [
+        { context: 'ci', state: 'pending' },
+        { context: 'preview-smoke', state: 'success' },
+        { context: 'preview-smoke', state: 'pending' },
+      ],
+      'preview-smoke',
+    ),
+    'success',
+  );
+  assert.equal(
+    previewSmokeCancelDecision(
+      latestCommitStatusState(
+        [
+          { context: 'preview-smoke', state: 'success' },
+          { context: 'preview-smoke', state: 'pending' },
+        ],
+        PREVIEW_SMOKE_STATUS_CONTEXT,
+      ),
+    ),
+    'leave',
+  );
+  assert.equal(
+    previewSmokeCancelDecision(
+      latestCommitStatusState(
+        [{ context: 'preview-smoke', state: 'pending' }],
+        PREVIEW_SMOKE_STATUS_CONTEXT,
+      ),
+    ),
+    'write-error',
+  );
+  assert.equal(latestCommitStatusState(null, 'preview-smoke'), null);
+  assert.equal(latestCommitStatusState({}, 'preview-smoke'), null);
+  assert.equal(latestCommitStatusState([], 'preview-smoke'), null);
+  assert.equal(
+    latestCommitStatusState(
+      [{ context: 'preview-smoke', state: '' }],
+      'preview-smoke',
+    ),
+    null,
+  );
+  assert.equal(
+    previewSmokeCancelDecision(latestCommitStatusState(null, 'preview-smoke')),
+    'refuse',
+  );
+});
+
+test('cancelled-status publisher POSTs error only over pending, never over success', async () => {
+  const workflow = await loadPreviewSmokeWorkflow();
+  const cancelled = workflow.jobs['preview-smoke'].steps.find(
+    (step) => step.name === 'Publish deployed-SHA cancelled status',
+  );
+  assert.ok(cancelled, 'missing Publish deployed-SHA cancelled status step');
+  const run = String(cancelled.run ?? '');
+
+  const pending = runCancelledStatusScript(run, { currentState: 'pending' });
+  assert.equal(pending.rc, 0, pending.stdout);
+  assert.equal(pending.posted, true);
+  assert.match(pending.posts, /-f state=error\b|-f state="error"/);
+  assert.doesNotMatch(pending.posts, /-f state="success"|-f state=success\b/);
+  assert.doesNotMatch(pending.posts, /-f state="failure"|-f state=failure\b/);
+
+  const success = runCancelledStatusScript(run, { currentState: 'success' });
+  assert.equal(success.rc, 0, success.stdout);
+  assert.equal(
+    success.posted,
+    false,
+    'cancellation must not overwrite an established success',
+  );
+
+  const failure = runCancelledStatusScript(run, { currentState: 'failure' });
+  assert.equal(failure.rc, 0, failure.stdout);
+  assert.equal(failure.posted, false);
+
+  const errorState = runCancelledStatusScript(run, { currentState: 'error' });
+  assert.equal(errorState.rc, 0, errorState.stdout);
+  assert.equal(errorState.posted, false);
+
+  const unresolved = runCancelledStatusScript(run, { currentState: '' });
+  assert.notEqual(unresolved.rc, 0, unresolved.stdout);
+  assert.equal(unresolved.posted, false);
+
+  const getFail = runCancelledStatusScript(run, { getFail: true });
+  assert.notEqual(getFail.rc, 0, getFail.stdout);
+  assert.equal(getFail.posted, false);
 });
 
 test('preview-smoke concurrency group strings compose the intended grouping', () => {
