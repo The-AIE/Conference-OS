@@ -805,4 +805,68 @@ test("parent", async (t) => {
       )
     ).toEqual({ kind: "assertion-failure" });
   });
+
+  it("forged name: Error with name AssertionError is not an assertion kill", () => {
+    const tap = nodeTap(`import test from "node:test";
+test("forged name", () => { const e = new Error("boom"); e.name = "AssertionError"; throw e; });
+`);
+    expect(tap).toMatch(/name: 'AssertionError'/);
+    expect(tap).toMatch(/code: 'ERR_TEST_FAILURE'/);
+    expect(tap).not.toMatch(/code: 'ERR_ASSERTION'/);
+    const parsed = parseNodeTestTap(tap);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.failed).toBe(1);
+    expect(parsed!.assertionFailures).toBe(0);
+    expect(
+      classifySpawnedTestRun(
+        { stdout: tap, stderr: "", status: 1 },
+        "node-test"
+      )
+    ).toEqual({ kind: "non-assertion-failure" });
+    expect(
+      classifySpawnedTestRun(
+        { stdout: tap, stderr: "", status: 1 },
+        "node-test"
+      ).kind
+    ).not.toBe("assertion-failure");
+  });
+
+  it("round-2 positive: top-level assert.equal(1, 2) is still an assertion kill", () => {
+    const tap = nodeTap(`import assert from "node:assert/strict";
+import test from "node:test";
+test("assert equal fails", () => { assert.equal(1, 2); });
+`);
+    expect(tap).toMatch(/code: 'ERR_ASSERTION'/);
+    expect(tap).toMatch(/name: 'AssertionError'/);
+    const parsed = parseNodeTestTap(tap);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.failed).toBe(1);
+    expect(parsed!.assertionFailures).toBe(1);
+    expect(
+      classifySpawnedTestRun(
+        { stdout: tap, stderr: "", status: 1 },
+        "node-test"
+      )
+    ).toEqual({ kind: "assertion-failure" });
+  });
+
+  it("round-2 positive: indented subtest assert.equal still yields one assertion failure", () => {
+    const tap = nodeTap(`import assert from "node:assert/strict";
+import test from "node:test";
+test("parent", async (t) => { await t.test("child", () => { assert.equal(1, 2); }); });
+`);
+    expect(tap).toMatch(/^\s+not ok \d+ - child/m);
+    expect(tap).toMatch(/^not ok \d+ - parent/m);
+    const parsed = parseNodeTestTap(tap);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.testsExecuted).toBe(2);
+    expect(parsed!.failed).toBe(2);
+    expect(parsed!.assertionFailures).toBe(1);
+    expect(
+      classifySpawnedTestRun(
+        { stdout: tap, stderr: "", status: 1 },
+        "node-test"
+      )
+    ).toEqual({ kind: "assertion-failure" });
+  });
 });

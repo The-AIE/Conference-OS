@@ -497,17 +497,19 @@ function tapYamlTopFields(yaml) {
 }
 
 /**
- * Assertion identity is taken from the structured TAP YAML `code` and `name`
- * fields only. Genuine `assert.*` failures carry `code: 'ERR_ASSERTION'` and
- * `name: 'AssertionError'`. `error` is deliberately excluded: it is free-text
- * from the thrown value, so `throw new Error("ERR_ASSERTION")` would otherwise
- * be credited as an assertion kill (a false gate signal).
+ * Assertion identity is taken from the structured TAP YAML `code` field only.
+ * This executor always spawns `node --test`, and the repo's `scripts/*.test.mjs`
+ * use `node:assert`, which always sets `code: 'ERR_ASSERTION'` on a genuine
+ * assertion failure (verified in real TAP, including for an indented subtest).
+ * Match `code` exactly after scalar unquoting — not by substring or regex —
+ * so a message that merely contains the token cannot qualify. `name` is
+ * deliberately not trusted: it is `error.name`, a mutable public property any
+ * non-assertion error can set (e.g. `e.name = "AssertionError"`). `error`
+ * stays excluded: it is free-text from the thrown value.
  */
 function yamlHasAssertionIdentity(yaml) {
   const fields = tapYamlTopFields(yaml);
-  return isAssertionFailureMessage(
-    `${fields.code ?? ""}\n${fields.name ?? ""}`
-  );
+  return fields.code === "ERR_ASSERTION";
 }
 
 /**
