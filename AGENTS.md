@@ -135,6 +135,19 @@ follow the normal path.
   **and one** `- Isolation: dedicated worktree` line. The quality job's
   active-work gate fails omissions and collisions with other open PRs
   automatically; the claim releases when the PR closes.
+- **Earliest claim — assign the issue to yourself before you start.** The
+  PR-body claim only exists once a PR is open, so the window between taking an
+  issue and opening its PR is unclaimed — two builders that land in it collide
+  and can ship a defect (observed 2026-08-25 on #1515, where an autonomous
+  session and the fleet coordinator both edited the same test file). Close it:
+  the moment you take issue #N, **before** creating the worktree, assign it to
+  yourself — `gh issue edit N --repo The-AIE/conference-os --add-assignee
+  <your-login>` (autonomous Devin sessions: `devin-ai-integration[bot]`; a
+  launcher may do this on your behalf at session start). This is the earliest
+  shared claim signal, and the fleet's `lane-check.sh` treats an issue assigned
+  to `devin-ai-integration[bot]` as taken and non-overridable, so the fleet
+  stays off your lane. Remove the assignee when the PR opens (its body claim
+  takes over) or if you abandon the lane, so it frees for the next builder.
 - **Schema is additive-only and serialized**: never rename or reformat
   existing `prisma/schema.prisma` lines; one schema PR at a time, named in
   the PR scope. Merging schema to `main` applies it to the shared
