@@ -21,6 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isMainModule } from "./lib/is-main.mjs";
 import {
   isAllowedSeedCompanyName,
   listRealContentSourcePaths,
@@ -140,10 +141,6 @@ export function runRealContentFixtureBrandingSensor(options = {}) {
   return 0;
 }
 
-const invokedDirectly =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
-if (invokedDirectly) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = runRealContentFixtureBrandingSensor();
 }
