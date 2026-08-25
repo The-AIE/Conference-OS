@@ -88,8 +88,13 @@
  * Optional: ATA_SOURCE_PATH=/custom/path/to/sessions-data.ts to
  * override the default sibling-repo source location.
  *
- * Refreshing with genuinely NEW archive content (a speaker or talk
- * that is not already in the committed cache) requires updating
+ * Live extraction is not a provenance source. Company and identity
+ * values loaded from ATA_SOURCE_PATH are fail-closed against the
+ * committed cache on the real-content manifest
+ * (prisma/seed-data/sessions-2026.json) — the live file is never
+ * listed there and is never passed as sourcePath (#1480). Refreshing
+ * with genuinely NEW archive content (a speaker or talk that is not
+ * already in the committed cache) requires updating
  * prisma/seed-data/sessions-2026.json FIRST, then importing. Every
  * published identity value must be reviewable in the repo (#1475).
  * Per-session try/catch records a provenance refusal and continues
@@ -119,31 +124,41 @@ const isDryRun = process.argv.includes('--dry-run');
 const EVENT_SLUG = 'all-things-ai-2026';
 const FORBIDDEN_SLUG = 'all-things-ai-2027'; // staged 2027 event — never touch
 
-const DEFAULT_SOURCE_PATH =
+export const DEFAULT_SOURCE_PATH =
   '/Users/mrhinkle/allthingsai-org/client/src/lib/sessions-data.ts';
-const SOURCE_PATH = process.env.ATA_SOURCE_PATH || DEFAULT_SOURCE_PATH;
-const CACHE_PATH = path.join(__dirname, '..', 'prisma', 'seed-data', 'sessions-2026.json');
+/** Manifest-listed committed cache. Live ATA_SOURCE_PATH values are
+ *  fail-closed against this file — never against the live TS (#1480). */
+export const ATA_2026_ARCHIVE_SOURCE_PATH = "prisma/seed-data/sessions-2026.json";
+const CACHE_PATH = path.join(__dirname, '..', ATA_2026_ARCHIVE_SOURCE_PATH);
 const EXTRACT_SCRIPT = path.join(__dirname, 'extract-ata-2026-source.mjs');
 
 let prisma;
 
-function loadSourceSessions() {
-  if (fs.existsSync(SOURCE_PATH)) {
+/**
+ * Load the 2026 program. Prefers a live ATA_SOURCE_PATH / sibling-repo
+ * TypeScript module when present, else the committed cache. Provenance
+ * is always the cache: importSessionRecord never passes the live path
+ * as sourcePath (#1480).
+ */
+export function loadSourceSessions(
+  sourcePath = process.env.ATA_SOURCE_PATH || DEFAULT_SOURCE_PATH
+) {
+  if (fs.existsSync(sourcePath)) {
     try {
-      const out = execFileSync('npx', ['tsx', EXTRACT_SCRIPT, SOURCE_PATH], {
+      const out = execFileSync('npx', ['tsx', EXTRACT_SCRIPT, sourcePath], {
         encoding: 'utf8',
         maxBuffer: 1024 * 1024 * 20,
       });
       const sessions = JSON.parse(out);
-      console.log(`Loaded ${sessions.length} sessions live from ${SOURCE_PATH}`);
+      console.log(`Loaded ${sessions.length} sessions live from ${sourcePath}`);
       return sessions;
     } catch (err) {
       console.warn(
-        `Live extraction from ${SOURCE_PATH} failed (${err.message.split('\n')[0]}); falling back to cached copy.`
+        `Live extraction from ${sourcePath} failed (${err.message.split('\n')[0]}); falling back to cached copy.`
       );
     }
   } else {
-    console.warn(`Source repo not found at ${SOURCE_PATH}; falling back to cached copy.`);
+    console.warn(`Source repo not found at ${sourcePath}; falling back to cached copy.`);
   }
   const sessions = JSON.parse(fs.readFileSync(CACHE_PATH, 'utf8'));
   console.log(`Loaded ${sessions.length} sessions from cached copy ${CACHE_PATH}`);
@@ -214,18 +229,18 @@ export async function importSessionRecord({
   // join to a provenance assert (#1475).
   const guardedSpeakers = speakers.map((sp) => ({
     name: assertRealArchiveTextAllowed(sp.name, {
-      sourcePath: "prisma/seed-data/sessions-2026.json",
+      sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
       label: sx.title,
     }),
     title: assertRealArchiveTextAllowed(sp.title ?? null, {
-      sourcePath: "prisma/seed-data/sessions-2026.json",
+      sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
       label: sx.title,
     }),
   }));
   for (const row of guardedSpeakers) {
     assertRequiredArchiveValue(row.name, {
       field: "SessionSpeaker.name",
-      sourcePath: "prisma/seed-data/sessions-2026.json",
+      sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
       label: sx.title,
     });
   }
@@ -240,29 +255,31 @@ export async function importSessionRecord({
   // Persist the assert *return*, not the local. Local seeding only: the
   // ordinary after-read / before-write race is accepted.
   // Real ATA 2026 archive — company writes are allowed by provenance
-  // (manifest-listed source path), not the fictional-company allowlist (#1469).
+  // (manifest-listed committed cache), not the fictional-company allowlist
+  // (#1469). Live ATA_SOURCE_PATH values are checked against that cache,
+  // never against the live file (#1480).
   const desired = {
     title: assertRealArchiveTextAllowed(sx.title, {
-      sourcePath: "prisma/seed-data/sessions-2026.json",
+      sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
       label: sx.title,
     }),
     description: assertRealArchiveTextAllowed(sx.description ?? null, {
-      sourcePath: "prisma/seed-data/sessions-2026.json",
+      sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
       label: sx.title,
       kind: "description",
     }),
     trackId,
     speakerName: speakerNameJoined,
     speakerTitle: assertRealArchiveTextAllowed(primary?.title ?? null, {
-      sourcePath: "prisma/seed-data/sessions-2026.json",
+      sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
       label: sx.title,
     }),
     speakerCompany: assertRealArchiveCompanyAllowed(primary?.company ?? null, {
-      sourcePath: "prisma/seed-data/sessions-2026.json",
+      sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
       label: sx.title,
     }),
     speakerBio: assertRealArchiveTextAllowed(primary?.bio ?? null, {
-      sourcePath: "prisma/seed-data/sessions-2026.json",
+      sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
       label: sx.title,
       kind: "bio",
     }),
@@ -282,7 +299,7 @@ export async function importSessionRecord({
   };
   assertRequiredArchiveValue(desired.title, {
     field: "Session.title",
-    sourcePath: "prisma/seed-data/sessions-2026.json",
+    sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
     label: sx.title,
   });
   const desiredSpeakers = speakers.map((sp, i) => {
@@ -291,13 +308,13 @@ export async function importSessionRecord({
       name: guardedSpeakers[i].name,
       title: guardedSpeakers[i].title,
       company: assertRealArchiveCompanyAllowed(sp.company ?? null, {
-        sourcePath: "prisma/seed-data/sessions-2026.json",
+        sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
         label: sx.title,
       }),
       imageUrl: sp.imageUrl ?? existingRow?.imageUrl ?? null,
       linkedinUrl: sp.linkedinUrl ?? existingRow?.linkedinUrl ?? null,
       bio: assertRealArchiveTextAllowed(sp.bio ?? null, {
-        sourcePath: "prisma/seed-data/sessions-2026.json",
+        sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
         label: sx.title,
         kind: "bio",
       }),

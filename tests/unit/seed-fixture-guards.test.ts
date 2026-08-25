@@ -1253,6 +1253,10 @@ describe("seed/import write paths are dominated by the guard (#1425)", () => {
       "speakerCompany: assertRealArchiveCompanyAllowed("
     );
     expect(src).toContain(
+      'ATA_2026_ARCHIVE_SOURCE_PATH = "prisma/seed-data/sessions-2026.json"'
+    );
+    expect(src).toContain("sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH");
+    expect(src).not.toContain(
       'sourcePath: "prisma/seed-data/sessions-2026.json"'
     );
     expect(src).not.toContain("assertSeedSpeakerCompanyAllowed");
@@ -2358,4 +2362,145 @@ describe("ATA importer guard-ordering is behavioural (#1508)", () => {
     expect(loopAt).toBeGreaterThan(-1);
     expect(src.indexOf("await importSessionRecord({")).toBeGreaterThan(loopAt);
   });
+});
+
+describe("ATA live-source company attribution is fail-closed against the manifest (#1480)", () => {
+  const FICTIONAL_LIVE_COMPANY = "Acme Fictional Holdings LLC";
+
+  afterEach(() => {
+    prismaClientMocks.createPrismaClient.mockClear();
+    process.exitCode = undefined;
+  });
+
+  function liveSourceSessionWithCompany(company: string) {
+    const base = ata2026Session("building-agents-with-granite");
+    const primary = base.speakers[0] as Record<string, unknown>;
+    return {
+      ...base,
+      speakers: [{ ...primary, company }],
+    };
+  }
+
+  function writeLiveAtaSource(sessions: unknown[]): { tmp: string; file: string } {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ata-1480-"));
+    const file = path.join(tmp, "sessions-data.ts");
+    fs.writeFileSync(
+      file,
+      `export const ALL_SESSIONS_2026 = ${JSON.stringify(sessions)};\n`
+    );
+    return { tmp, file };
+  }
+
+  it("the live ATA_SOURCE_PATH file is not a provenance source (#1480)", async () => {
+    const {
+      DEFAULT_SOURCE_PATH,
+      ATA_2026_ARCHIVE_SOURCE_PATH,
+    } = await import("../../scripts/import-ata-2026-sessions.mjs");
+    const listed = listRealContentSourcePaths();
+    expect(listed).toContain(ATA_2026_ARCHIVE_SOURCE_PATH);
+    expect(listed).not.toContain(DEFAULT_SOURCE_PATH);
+    expect(listed.some((p) => p.endsWith("sessions-data.ts"))).toBe(false);
+    expect(isListedRealContentSourcePath(DEFAULT_SOURCE_PATH)).toBe(false);
+    expect(() =>
+      assertRealArchiveCompanyAllowed("IBM", {
+        sourcePath: DEFAULT_SOURCE_PATH,
+      })
+    ).toThrow(/seed-real-content-manifest/);
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    expect(src).not.toMatch(/sourcePath:\s*DEFAULT_SOURCE_PATH/);
+    expect(src).not.toMatch(/sourcePath:\s*SOURCE_PATH/);
+    expect(src).not.toMatch(/sourcePath:\s*sourcePath\b/);
+    expect(src.match(/sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH/g)?.length).toBe(
+      11
+    );
+  });
+
+  it(
+    "a live-source record whose company is absent from the manifest is refused; nothing written (#1480)",
+    async () => {
+      const cacheRaw = readRepoFile("prisma", "seed-data", "sessions-2026.json");
+      expect(cacheRaw).not.toContain(FICTIONAL_LIVE_COMPANY);
+
+      const { importSessionRecord, loadSourceSessions } = await import(
+        "../../scripts/import-ata-2026-sessions.mjs"
+      );
+      const { tmp, file } = writeLiveAtaSource([
+        liveSourceSessionWithCompany(FICTIONAL_LIVE_COMPANY),
+      ]);
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const sessions = loadSourceSessions(file);
+        expect(sessions).toHaveLength(1);
+        expect(
+          (sessions[0].speakers[0] as { company: string }).company,
+          "must load the live file, not silently fall back to the committed cache"
+        ).toBe(FICTIONAL_LIVE_COMPANY);
+
+        const event = { id: "evt_2026" };
+        const { calls, client } = recordingImporterClient({
+          existingSession: null,
+        });
+        await expect(
+          importSessionRecord({
+            prisma: client,
+            session: sessions[0],
+            event,
+            isDryRun: false,
+            trackIdByName: { Workshop: "trk_workshop" },
+            stats: { created: 0, updated: 0, unchanged: 0 },
+          })
+        ).rejects.toThrow(/does not occur/);
+        expect(mutatingImporterCalls(calls)).toEqual([]);
+      } finally {
+        logSpy.mockRestore();
+        warnSpy.mockRestore();
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+    60_000
+  );
+
+  it(
+    "a live-source record whose company occurs in the manifest is written (#1480)",
+    async () => {
+      const { importSessionRecord, loadSourceSessions } = await import(
+        "../../scripts/import-ata-2026-sessions.mjs"
+      );
+      const { tmp, file } = writeLiveAtaSource([
+        liveSourceSessionWithCompany("IBM"),
+      ]);
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const sessions = loadSourceSessions(file);
+        expect(sessions).toHaveLength(1);
+        expect(
+          (sessions[0].speakers[0] as { company: string }).company
+        ).toBe("IBM");
+
+        const event = { id: "evt_2026" };
+        const { calls, client } = recordingImporterClient({
+          existingSession: null,
+        });
+        await importSessionRecord({
+          prisma: client,
+          session: sessions[0],
+          event,
+          isDryRun: false,
+          trackIdByName: { Workshop: "trk_workshop" },
+          stats: { created: 0, updated: 0, unchanged: 0 },
+        });
+        expect(mutatingImporterCalls(calls)).toEqual([
+          { model: "session", method: "create" },
+          { model: "sessionSpeaker", method: "createMany" },
+        ]);
+      } finally {
+        logSpy.mockRestore();
+        warnSpy.mockRestore();
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+    60_000
+  );
 });
