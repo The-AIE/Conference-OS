@@ -30,6 +30,7 @@ import {
   isProductionDatabaseHost,
   PRODUCTION_DATABASE_HOST_MARKER,
 } from "./database-env-guard.mjs";
+import { isMainModule } from "./lib/is-main.mjs";
 import {
   espConfigFingerprintKey,
   groupDistinctEventEspConfigs,
@@ -218,7 +219,7 @@ async function main(): Promise<void> {
   }
 }
 
-if (require.main === module || process.argv[1]?.includes("backfill-site-integration-settings")) {
+if (isMainModule(import.meta.url)) {
   main().catch((err) => {
     console.error(
       "Backfill failed:",

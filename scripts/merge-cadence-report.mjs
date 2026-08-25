@@ -6,9 +6,8 @@
 
 import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
 import { promisify } from "node:util";
+import { isMainModule } from "./lib/is-main.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -697,7 +696,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

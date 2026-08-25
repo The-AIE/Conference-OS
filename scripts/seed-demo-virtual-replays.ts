@@ -32,6 +32,7 @@ import {
   matchesProtectedDatabaseHost,
 } from "../src/lib/protected-database-hosts";
 import { assertSeedSpeakerCompanyAllowed } from "../src/lib/seed-fixture-guards";
+import { isMainModule } from "./lib/is-main.mjs";
 
 // ─── Prod host guard (B-5 — same pattern as scripts/seed-demo.ts) ─────
 
@@ -404,10 +405,7 @@ async function main() {
   }
 }
 
-const isDirectRun =
-  typeof process.argv[1] === "string" &&
-  (process.argv[1].endsWith("seed-demo-virtual-replays.ts") ||
-    process.argv[1].endsWith("seed-demo-virtual-replays.js"));
+const isDirectRun = isMainModule(import.meta.url);
 
 if (isDirectRun) {
   main().catch((err: unknown) => {

@@ -3103,6 +3103,23 @@ const GOOD_CALLER_CTX = {
 const CALLEE_WORKFLOW_REF = `${TRUSTED_REPOSITORY}/${TRUSTED_CALLEE_PATH}@refs/heads/main`;
 const PATH_CHECK_NEEDLE = "if (parsed.filePath !== TRUSTED_CALLER_FILE_PATH)";
 const COW_GUARD_SOURCE = join(repoRoot, "scripts/neon-rehearsal-cow-guard.mjs");
+const IS_MAIN_SOURCE = join(repoRoot, "scripts/lib/is-main.mjs");
+
+/**
+ * Mutation fixtures import a copy of the guard from a temp dir. The
+ * shipping file now loads ./lib/is-main.mjs, so the fixture must ship
+ * that helper too (same layout as the workflow pin into $RUNNER_TEMP).
+ * @param {string} dir
+ * @param {string} source
+ * @returns {string}
+ */
+function writeMutatedCowGuard(dir, source) {
+  mkdirSync(join(dir, "lib"), { recursive: true });
+  const file = join(dir, "neon-rehearsal-cow-guard.mjs");
+  writeFileSync(file, source);
+  writeFileSync(join(dir, "lib", "is-main.mjs"), readFileSync(IS_MAIN_SOURCE));
+  return file;
+}
 
 test("path derived from workflow_ref is mandatory and is the caller file, not TRUSTED_CALLEE_PATH", () => {
   const parsedCaller = parseWorkflowRef(GOOD_CALLER_CTX.workflowRef);
@@ -3150,8 +3167,7 @@ test("mutation: removing the derived-path inequality accepts TRUSTED_CALLEE_PATH
   const mutated = source.replace(PATH_CHECK_NEEDLE, "if (false)");
   assert.notEqual(mutated, source, "mutation must change the source");
   const dir = mkdtempSync(join(tmpdir(), "cow-guard-path-mut-"));
-  const file = join(dir, "neon-rehearsal-cow-guard.mjs");
-  writeFileSync(file, mutated);
+  const file = writeMutatedCowGuard(dir, mutated);
   try {
     const mod = await import(`${pathToFileURL(file).href}?mut=${Date.now()}`);
     const parsed = mod.parseWorkflowRef(CALLEE_WORKFLOW_REF);
@@ -3760,8 +3776,7 @@ test("mutation: skipping empty jobId re-opens fail-open (empty accepted)", async
   const mutated = source.replace(EMPTY_JOB_BLOCK, EMPTY_JOB_FAIL_OPEN);
   assert.notEqual(mutated, source, "mutation must change the source");
   const dir = mkdtempSync(join(tmpdir(), "cow-guard-job-mut-"));
-  const file = join(dir, "neon-rehearsal-cow-guard.mjs");
-  writeFileSync(file, mutated);
+  const file = writeMutatedCowGuard(dir, mutated);
   try {
     const mod = await import(`${pathToFileURL(file).href}?mut=${Date.now()}`);
     assert.doesNotThrow(() =>

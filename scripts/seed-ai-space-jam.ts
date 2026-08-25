@@ -51,6 +51,7 @@ import {
   assertSeedTicketTypeAllowed,
 } from "../src/lib/seed-fixture-guards";
 import { makeSeedBatch } from "./seed-batch";
+import { isMainModule } from "./lib/is-main.mjs";
 
 /**
  * Non-secret endpoint fingerprint that must match the dedicated demo Neon
@@ -3941,10 +3942,7 @@ async function main() {
 }
 
 // Only run when executed as a script (not when imported by unit tests).
-const isDirectRun =
-  typeof process.argv[1] === "string" &&
-  (process.argv[1].endsWith("seed-ai-space-jam.ts") ||
-    process.argv[1].endsWith("seed-ai-space-jam.js"));
+const isDirectRun = isMainModule(import.meta.url);
 
 if (isDirectRun) {
   main().catch((err: unknown) => {

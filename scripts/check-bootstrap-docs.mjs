@@ -32,8 +32,9 @@
  */
 
 import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -234,10 +235,6 @@ function main() {
   process.exitCode = 1;
 }
 
-const isDirectRun =
-  Boolean(process.argv[1]) &&
-  fileURLToPath(import.meta.url) === resolve(process.argv[1]);
-
-if (isDirectRun) {
+if (isMainModule(import.meta.url)) {
   main();
 }

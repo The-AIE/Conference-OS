@@ -45,8 +45,8 @@
 import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { isMainModule } from "./lib/is-main.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -1434,9 +1434,7 @@ async function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-const isDirect =
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isDirect = isMainModule(import.meta.url);
 
 if (isDirect) {
   main().then((code) => {

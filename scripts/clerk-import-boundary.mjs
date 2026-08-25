@@ -7,7 +7,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 
 /**
  * Deliberate provider boundaries and legacy integration seams. New product
@@ -141,8 +141,7 @@ export function checkClerkImportBoundary(rootDir = resolve("src")) {
   ]);
 }
 
-const invokedDirectly =
-  process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const invokedDirectly = isMainModule(import.meta.url);
 
 if (invokedDirectly) {
   const forbidden = checkClerkImportBoundary();

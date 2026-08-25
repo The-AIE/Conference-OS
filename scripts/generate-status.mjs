@@ -36,6 +36,7 @@ import { writeFileSync, appendFileSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
+import { isMainModule } from "./lib/is-main.mjs";
 
 import {
   filterIssuesForFleet,
@@ -584,6 +585,6 @@ function main(argv = process.argv.slice(2)) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   main();
 }

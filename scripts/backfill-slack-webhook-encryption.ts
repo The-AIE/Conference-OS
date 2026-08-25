@@ -43,6 +43,7 @@ import {
   isProductionDatabaseHost,
   PRODUCTION_DATABASE_HOST_MARKER,
 } from './database-env-guard.mjs';
+import { isMainModule } from './lib/is-main.mjs';
 
 /** Production Neon endpoint hostname fragment (same as seed guards). */
 export const PRODUCTION_HOST_MARKER: string = PRODUCTION_DATABASE_HOST_MARKER;
@@ -195,10 +196,7 @@ async function main(): Promise<void> {
   }
 }
 
-const isDirectRun =
-  typeof process.argv[1] === 'string' &&
-  (process.argv[1].endsWith('backfill-slack-webhook-encryption.ts') ||
-    process.argv[1].endsWith('backfill-slack-webhook-encryption.js'));
+const isDirectRun = isMainModule(import.meta.url);
 
 if (isDirectRun) {
   main().catch((error) => {

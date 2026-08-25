@@ -5,9 +5,11 @@
  */
 
 /**
- * Sensors for #1514: symlink-safe isMainModule, adopted by the five
- * pathToFileURL(path.resolve(process.argv[1])) CLI guards and the two
- * ATA importers extracted from PR #1512.
+ * Sensors for #1514 and #1515: symlink-safe isMainModule, adopted by the
+ * five pathToFileURL(path.resolve(process.argv[1])) CLI guards, the two
+ * ATA importers extracted from PR #1512, and the three remaining idiom
+ * families in #1515 (resolve===fileURLToPath, file://${argv[1]}, and
+ * argv[1] endsWith/includes basename).
  *
  * Discriminator is output, never exit status — the broken idiom exits 0
  * having printed nothing. Mutation 4 (one-sided realpath) must turn the
@@ -33,6 +35,45 @@ const ADOPTED = [
   "scripts/import-ata-2025.mjs",
   "scripts/import-ata-2026-sessions.mjs",
   "scripts/agent-mutation-proof-execute.mjs",
+  // #1515 family B
+  "scripts/detect-e2e-paths.mjs",
+  "scripts/check-active-work.mjs",
+  "scripts/migration-immutability-guard.mjs",
+  "scripts/detect-schema-paths.mjs",
+  "scripts/ci-e2e-required.mjs",
+  "scripts/vercel-auto-create-guard.mjs",
+  "scripts/clerk-authz-ci-preflight.mjs",
+  "scripts/check-bootstrap-docs.mjs",
+  "scripts/agent-preflight.mjs",
+  "scripts/merge-cadence-report.mjs",
+  "scripts/lint-workflows.mjs",
+  "scripts/agent-dispatch-packet.mjs",
+  "scripts/audit-merges.mjs",
+  "scripts/check-dco.mjs",
+  "scripts/ata-preview-rule.mjs",
+  "scripts/generate-status.mjs",
+  "scripts/clerk-import-boundary.mjs",
+  "scripts/migration-lint.mjs",
+  "scripts/apply-production-migrations.mjs",
+  "scripts/plan-session-image-batch.ts",
+  // #1515 family C
+  "scripts/check-stale-test-dates.mjs",
+  "scripts/audit-check.mjs",
+  "scripts/scale-bar-check.mjs",
+  "scripts/request-devin-review.mjs",
+  // #1515 family D
+  "scripts/sync-ai-space-jam-portraits.ts",
+  "scripts/dedupe-virtual-registration-session-email.ts",
+  "scripts/import-eventbrite-attendees.ts",
+  "scripts/seed-ai-space-jam.ts",
+  "scripts/seed-demo.ts",
+  "scripts/backfill-crm-kernel-p1.ts",
+  "scripts/backfill-field-encryption.ts",
+  "scripts/neon-rehearsal-cow-guard.mjs",
+  "scripts/backfill-slack-webhook-encryption.ts",
+  "scripts/backfill-org-partner-contacts.ts",
+  "scripts/seed-demo-virtual-replays.ts",
+  "scripts/backfill-site-integration-settings.ts",
 ] as const;
 
 const CLI_HELP = [
@@ -63,12 +104,16 @@ function readRepoFile(...parts: string[]): string {
 }
 
 function listMjsFiles(dir: string): string[] {
+  return listScriptFiles(dir, [".mjs"]);
+}
+
+function listScriptFiles(dir: string, exts: string[]): string[] {
   const out: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      out.push(...listMjsFiles(full));
-    } else if (entry.name.endsWith(".mjs")) {
+      out.push(...listScriptFiles(full, exts));
+    } else if (exts.some((ext) => entry.name.endsWith(ext))) {
       out.push(full);
     }
   }
@@ -362,5 +407,274 @@ describe("isMainModule adoption (#1514)", () => {
       }
     }
     expect(hits).toEqual([]);
+  });
+});
+
+const FAMILY_B_RE =
+  /(?:path\.)?resolve\(\s*process\.argv\[1\]\s*\)\s*===\s*(?:(?:path\.)?resolve\(\s*)?fileURLToPath\(\s*import\.meta\.url\s*\)|fileURLToPath\(\s*import\.meta\.url\s*\)\s*===\s*(?:path\.)?resolve\(\s*process\.argv\[1\]\s*\)/;
+
+const FAMILY_C_RE =
+  /import\.meta\.url\s*===\s*`file:\/\/\$\{process\.argv\[1]\}`|`file:\/\/\$\{process\.argv\[1]\}`\s*===\s*import\.meta\.url/;
+
+const FAMILY_D_RE =
+  /process\.argv\[1\]\s*\??\s*\.\s*(?:endsWith|includes)\s*\(/;
+
+type SpawnCase = {
+  file: string;
+  args?: string[];
+  input?: string;
+  distinctive: string;
+  timeoutMs?: number;
+  runner?: "node" | "tsx";
+};
+
+const CLI_1515: SpawnCase[] = [
+  {
+    file: "detect-e2e-paths.mjs",
+    input: "README.md\n",
+    distinctive: "e2e=",
+  },
+  {
+    file: "detect-schema-paths.mjs",
+    input: "README.md\n",
+    distinctive: "schema=",
+  },
+  {
+    file: "ci-e2e-required.mjs",
+    distinctive: "build-e2e-required rejected",
+  },
+  {
+    file: "check-active-work.mjs",
+    distinctive: "GITHUB_EVENT_PATH is required",
+  },
+  {
+    file: "clerk-authz-ci-preflight.mjs",
+    distinctive: "AUTHZ_REQUIRE_REAL_CLERK",
+  },
+  {
+    file: "check-bootstrap-docs.mjs",
+    distinctive: "[bootstrap-docs]",
+  },
+  {
+    file: "agent-preflight.mjs",
+    args: ["--help"],
+    distinctive: "agent-preflight.mjs",
+  },
+  {
+    file: "vercel-auto-create-guard.mjs",
+    distinctive: "Vercel auto-create guard",
+  },
+  {
+    file: "clerk-import-boundary.mjs",
+    distinctive: "Clerk import boundary",
+  },
+  {
+    file: "check-dco.mjs",
+    distinctive: "Usage: node scripts/check-dco.mjs",
+  },
+  {
+    file: "migration-immutability-guard.mjs",
+    args: ["--help"],
+    distinctive: "Usage: node scripts/migration-immutability-guard.mjs",
+  },
+  {
+    file: "migration-lint.mjs",
+    args: ["--help"],
+    distinctive: "Usage: node scripts/migration-lint.mjs",
+  },
+  {
+    file: "check-stale-test-dates.mjs",
+    distinctive: "[stale-test-dates]",
+  },
+  {
+    file: "neon-rehearsal-cow-guard.mjs",
+    distinctive: "usage: neon-rehearsal-cow-guard.mjs",
+  },
+  {
+    file: "merge-cadence-report.mjs",
+    args: ["--help"],
+    distinctive: "Usage: node scripts/merge-cadence-report.mjs",
+  },
+  {
+    file: "agent-dispatch-packet.mjs",
+    args: ["--help"],
+    distinctive: "agent-dispatch-packet.mjs",
+  },
+  {
+    file: "audit-merges.mjs",
+    args: ["--help"],
+    distinctive: "Usage: node scripts/audit-merges.mjs",
+  },
+  {
+    file: "plan-session-image-batch.ts",
+    args: ["--help"],
+    distinctive: "plan-session-image-batch.ts",
+    runner: "tsx",
+  },
+];
+
+function combinedOutput(result: { stdout: string; stderr: string }): string {
+  return `${result.stdout}${result.stderr}`;
+}
+
+// The runner injects GITHUB_EVENT_PATH, GITHUB_TOKEN, GITHUB_REPOSITORY,
+// RUNNER_*, ACTIONS_*, CI, etc. Several of the guard scripts key on that ambient
+// Actions context and, when it is present, parse the real event / make network
+// calls instead of printing the deterministic "missing required input" message
+// that is this test's discriminator. That made the suite green on a developer
+// laptop (no such vars) and red on the runner. Strip the CI/Actions context so
+// both the symlinked and direct runs observe the same no-context first-guard
+// behavior everywhere.
+function hermeticEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (
+      key.startsWith("GITHUB_") ||
+      key.startsWith("RUNNER_") ||
+      key.startsWith("ACTIONS_")
+    ) {
+      delete env[key];
+    }
+  }
+  delete env.CI;
+  delete env.GH_TOKEN;
+  delete env.AUTHZ_REQUIRE_REAL_CLERK;
+  // These are not injected by the current Vitest jobs, but they are the same
+  // ambient-context class: if a future CI config surfaced them into the quality
+  // job they would flip a guard script's discriminator (ci-e2e-required.mjs off
+  // its "rejected" path; the Clerk preflight onto its success path). Clear them
+  // too so the helper stays universally deterministic regardless of job env.
+  delete env.PATH_DETECTION_RESULT;
+  delete env.E2E_REQUIRED;
+  delete env.E2E_RESULT;
+  delete env.CLERK_SECRET_KEY;
+  delete env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+  return env;
+}
+
+function spawnCli(
+  scriptPath: string,
+  args: string[],
+  opts: { input?: string; timeoutMs?: number; runner?: "node" | "tsx" } = {}
+) {
+  const runner =
+    opts.runner === "tsx"
+      ? path.join(ROOT, "node_modules", ".bin", "tsx")
+      : process.execPath;
+  return spawnSync(runner, [scriptPath, ...args], {
+    encoding: "utf8",
+    timeout: opts.timeoutMs ?? 15_000,
+    input: opts.input,
+    cwd: ROOT,
+    env: hermeticEnv(),
+  });
+}
+
+// A parameterized registration needs a title the test-integrity sensor can
+// compare statically, so these cases run through `it.each`. Probe the symlink
+// permission once at collection time and gate the whole registration with
+// `it.skipIf`, so a sandbox that forbids symlinks marks these cases SKIPPED —
+// never silently passes them. (A bare early return inside the body would report
+// green without spawning or asserting anything: a false gate signal.)
+let symlinkPermission: boolean | undefined;
+function canSymlinkRepo(): boolean {
+  if (symlinkPermission !== undefined) return symlinkPermission;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "is-main-1515-probe-"));
+  try {
+    fs.symlinkSync(fs.realpathSync(ROOT), path.join(tmp, "repo"));
+    symlinkPermission = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "EPERM" && code !== "EACCES") throw err;
+    symlinkPermission = false;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return symlinkPermission;
+}
+
+describe("CLI entry-point guards via a symlinked parent (#1515)", () => {
+  function expectSymlinkedRunMatchesDirect(spec: SpawnCase) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "is-main-1515-"));
+    try {
+      fs.symlinkSync(fs.realpathSync(ROOT), path.join(tmp, "repo"));
+      const scriptPath = path.join(tmp, "repo", "scripts", spec.file);
+      expect(scriptPath).not.toBe(fs.realpathSync(scriptPath));
+      const args = spec.args ?? [];
+      const viaSymlink = spawnCli(scriptPath, args, spec);
+      const direct = spawnCli(path.join(ROOT, "scripts", spec.file), args, spec);
+      const viaOut = combinedOutput(viaSymlink);
+      const directOut = combinedOutput(direct);
+      // Discriminator is output, never exit status. Node's NO_COLOR/FORCE_COLOR
+      // warning embeds a PID, so do not require byte-identical combined streams.
+      expect(viaOut.length, `${spec.file} symlink spawn produced no output`).toBeGreaterThan(0);
+      expect(viaOut).toContain(spec.distinctive);
+      expect(directOut).toContain(spec.distinctive);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  it.skipIf(!canSymlinkRepo()).each(CLI_1515)(
+    "symlinked-parent invocation of $file prints its distinctive output",
+    (spec) => {
+      expectSymlinkedRunMatchesDirect(spec);
+    },
+    Math.max(...CLI_1515.map((spec) => spec.timeoutMs ?? 15_000))
+  );
+});
+
+describe("Family D over-permissive path no longer runs main (#1515)", () => {
+  it("a wrapper whose path contains neon-rehearsal-cow-guard does not run main", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "is-main-1515-d-"));
+    try {
+      const decoyDir = path.join(tmp, "neon-rehearsal-cow-guard-DRY-RUN");
+      fs.mkdirSync(decoyDir);
+      const wrapper = path.join(decoyDir, "other.mjs");
+      const target = pathToFileURL(
+        path.join(ROOT, "scripts", "neon-rehearsal-cow-guard.mjs")
+      ).href;
+      fs.writeFileSync(
+        wrapper,
+        `import ${JSON.stringify(target)};\nconsole.log("IMPORT_OK");\n`
+      );
+      expect(wrapper).toContain("neon-rehearsal-cow-guard");
+      const result = spawnSync(process.execPath, [wrapper], {
+        encoding: "utf8",
+        timeout: 15_000,
+        cwd: ROOT,
+      });
+      expect(result.stdout).toContain("IMPORT_OK");
+      expect(combinedOutput(result)).not.toMatch(/usage: neon-rehearsal-cow-guard/);
+      expect(result.stderr).not.toContain("::error::");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("isMainModule standing idiom assertion (#1515)", () => {
+  function collectHits(predicate: (src: string) => boolean): string[] {
+    const helper = path.resolve(ROOT, "scripts/lib/is-main.mjs");
+    const hits: string[] = [];
+    for (const file of listScriptFiles(path.join(ROOT, "scripts"), [".mjs", ".ts"])) {
+      if (path.resolve(file) === helper) continue;
+      if (file.includes(".test.")) continue;
+      const src = fs.readFileSync(file, "utf8");
+      if (predicate(src)) hits.push(path.relative(ROOT, file));
+    }
+    return hits;
+  }
+
+  it("scripts have zero Family B resolve(argv[1]) === fileURLToPath(import.meta.url) guards", () => {
+    expect(collectHits((src) => FAMILY_B_RE.test(src))).toEqual([]);
+  });
+
+  it("scripts have zero Family C import.meta.url === file://${argv[1]} guards", () => {
+    expect(collectHits((src) => FAMILY_C_RE.test(src))).toEqual([]);
+  });
+
+  it("scripts have zero Family D argv[1] endsWith/includes entry-point guards", () => {
+    expect(collectHits((src) => FAMILY_D_RE.test(src))).toEqual([]);
   });
 });

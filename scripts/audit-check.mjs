@@ -19,6 +19,7 @@
  * entry must document why and a revisit trigger.
  */
 import { execSync } from 'node:child_process';
+import { isMainModule } from './lib/is-main.mjs';
 
 // GHSA id -> justification. Only for CRITICAL advisories we accept. Empty today.
 export const ALLOWLIST = new Map([]);
@@ -101,6 +102,6 @@ function main() {
 }
 
 // Run only when invoked directly, not when imported by the test.
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMainModule(import.meta.url)) {
   main();
 }

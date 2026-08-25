@@ -5,8 +5,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { isMainModule } from "./lib/is-main.mjs";
 
 const SHA_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const TRAILER_PATTERN = /^([A-Za-z0-9-]+):\s*(.+)$/;
@@ -150,6 +149,6 @@ function main() {
   console.log(`All ${commits.length} pull-request commit(s) passed DCO validation.`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   main();
 }

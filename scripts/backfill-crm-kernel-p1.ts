@@ -34,6 +34,7 @@ import {
   runCrmKernelP1Backfill,
   type KernelP1BackfillDb,
 } from "@/lib/crm/kernel-p1-backfill";
+import { isMainModule } from "./lib/is-main.mjs";
 
 async function main() {
   const { apply, batchSize } = parseCrmKernelP1BackfillArgs(
@@ -54,9 +55,7 @@ async function main() {
   }
 }
 
-const invokedDirectly =
-  typeof process.argv[1] === "string" &&
-  process.argv[1].includes("backfill-crm-kernel-p1");
+const invokedDirectly = isMainModule(import.meta.url);
 
 if (invokedDirectly) {
   main().catch((err) => {

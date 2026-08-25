@@ -29,6 +29,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 
 import { previewBranchName } from "./rehearse-install-upgrade.mjs";
 import { loadInstallMap } from "./resolve-deployment-database-url.mjs";
@@ -584,8 +585,7 @@ export async function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-const invokedDirectly =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const invokedDirectly = isMainModule(import.meta.url);
 
 if (invokedDirectly) {
   main().then(

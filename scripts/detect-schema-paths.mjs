@@ -46,8 +46,7 @@
  */
 
 import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 
 /** Prefix alternatives. A changed path starting with one of these matches. */
 export const SCHEMA_PATH_PREFIXES = Object.freeze(["prisma/"]);
@@ -168,9 +167,6 @@ export function main(opts = {}) {
   return 0;
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = main();
 }

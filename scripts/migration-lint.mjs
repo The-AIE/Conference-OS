@@ -26,7 +26,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 import {
   classifyAdditiveStatement,
   classifyDestructiveStatement,
@@ -406,10 +406,7 @@ export function main(argv = process.argv.slice(2)) {
   }
 }
 
-const isDirectRun =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) ===
-    path.resolve(fileURLToPath(import.meta.url));
+const isDirectRun = isMainModule(import.meta.url);
 
 if (isDirectRun) {
   main();

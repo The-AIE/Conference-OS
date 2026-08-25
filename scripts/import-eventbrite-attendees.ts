@@ -44,6 +44,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createPrismaClient } from "@/lib/prisma-factory";
+import { isMainModule } from "./lib/is-main.mjs";
 import {
   EventbriteClient,
   applyImport,
@@ -348,10 +349,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 }
 
 // Only auto-run when executed as the script entrypoint (not when unit-tested).
-const isEntrypoint =
-  typeof process.argv[1] === "string" &&
-  (process.argv[1].endsWith("import-eventbrite-attendees.ts") ||
-    process.argv[1].endsWith("import-eventbrite-attendees.js"));
+const isEntrypoint = isMainModule(import.meta.url);
 
 if (isEntrypoint) {
   main()

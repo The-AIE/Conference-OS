@@ -13,6 +13,9 @@ import { fileURLToPath } from "node:url";
  * argv[1] reaches it through a symlinked path or a symlinked parent directory.
  * Realpaths BOTH sides: path.resolve does not resolve symlinks, and relying on
  * import.meta.url already being physical is false under --preserve-symlinks-main.
+ *
+ * @param {string} metaUrl `import.meta.url` of the calling module
+ * @returns {boolean}
  */
 export function isMainModule(metaUrl) {
   const argv1 = process.argv[1];

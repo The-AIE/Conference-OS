@@ -56,6 +56,7 @@ import {
   matchesProtectedDatabaseHost,
   resolveProtectedDatabaseHosts,
 } from "./protected-database-hosts.mjs";
+import { isMainModule } from "./lib/is-main.mjs";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -1371,10 +1372,7 @@ export function dispatchTrustedCli(argv) {
   );
 }
 
-const isDirectRun =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) ===
-    path.resolve(fileURLToPath(import.meta.url));
+const isDirectRun = isMainModule(import.meta.url);
 
 if (isDirectRun) {
   Promise.resolve()

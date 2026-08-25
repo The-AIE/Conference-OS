@@ -20,6 +20,7 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve, dirname } from "node:path";
+import { isMainModule } from "./lib/is-main.mjs";
 
 import { evaluatePreflight } from "./agent-harness-lib.mjs";
 import { collectLivePullRequestClaims } from "./check-active-work.mjs";
@@ -207,6 +208,6 @@ Exit codes: 0 = ok to dispatch, 1 = blockers, 2 = usage error
   process.exit(result.ok ? 0 : 1);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   main();
 }

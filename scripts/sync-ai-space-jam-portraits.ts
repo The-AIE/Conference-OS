@@ -33,6 +33,7 @@
 
 import path from "node:path";
 import { createPrismaClient } from "@/lib/prisma-factory";
+import { isMainModule } from "./lib/is-main.mjs";
 import {
   DEFAULT_PROTECTED_DATABASE_HOSTS,
   matchesProtectedDatabaseHost,
@@ -558,11 +559,7 @@ async function main(): Promise<void> {
   }
 }
 
-const isMain =
-  typeof process !== "undefined" &&
-  process.argv[1] &&
-  (process.argv[1].endsWith("sync-ai-space-jam-portraits.ts") ||
-    process.argv[1].includes("sync-ai-space-jam-portraits"));
+const isMain = isMainModule(import.meta.url);
 
 if (isMain) {
   main().catch((err) => {

@@ -28,6 +28,7 @@ import {
   planOrgPartnerContactBackfill,
   type BackfillContactPlan,
 } from "@/lib/org-partner-contacts-core";
+import { isMainModule } from "./lib/is-main.mjs";
 
 export function parseBackfillArgs(argv: string[]): {
   apply: boolean;
@@ -216,9 +217,7 @@ async function main() {
   }
 }
 
-const invokedDirectly =
-  typeof process.argv[1] === "string" &&
-  process.argv[1].includes("backfill-org-partner-contacts");
+const invokedDirectly = isMainModule(import.meta.url);
 
 if (invokedDirectly) {
   main().catch((err) => {

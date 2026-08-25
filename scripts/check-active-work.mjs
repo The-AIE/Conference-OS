@@ -5,8 +5,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 
 export const CLAIM_RENEWAL_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -377,6 +376,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   await main();
 }

@@ -29,6 +29,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 
 export const GENERIC_CHECKOUT_BASENAMES = Object.freeze(
   new Set(["repo", "tmp", "src", "app", "code", "project", "workspace"]),
@@ -758,8 +759,7 @@ export function formatFindings(result) {
   return lines;
 }
 
-const invokedDirectly =
-  process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const invokedDirectly = isMainModule(import.meta.url);
 
 if (invokedDirectly) {
   const result = scanRepo();

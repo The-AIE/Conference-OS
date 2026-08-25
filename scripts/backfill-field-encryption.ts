@@ -55,6 +55,7 @@ import {
   isProductionDatabaseHost,
   PRODUCTION_DATABASE_HOST_MARKER,
 } from './database-env-guard.mjs';
+import { isMainModule } from './lib/is-main.mjs';
 
 /** Production Neon endpoint hostname fragment (same as seed / slack backfill). */
 export const PRODUCTION_HOST_MARKER: string = PRODUCTION_DATABASE_HOST_MARKER;
@@ -805,10 +806,7 @@ export async function main(
   }
 }
 
-const isDirectRun =
-  typeof process.argv[1] === 'string' &&
-  (process.argv[1].endsWith('backfill-field-encryption.ts') ||
-    process.argv[1].endsWith('backfill-field-encryption.js'));
+const isDirectRun = isMainModule(import.meta.url);
 
 if (isDirectRun) {
   void (async () => {

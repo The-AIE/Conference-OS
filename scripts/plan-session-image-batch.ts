@@ -5,7 +5,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMainModule } from './lib/is-main.mjs';
 import {
   MAX_BATCH_PLAN_LIMIT,
   SESSION_IMAGE_FALLBACK_KEY,
@@ -94,9 +94,7 @@ export async function runBatchPlanner(args: readonly string[]): Promise<string> 
   return `${JSON.stringify(buildSessionImageBatchPlan(catalog, parsedArgs.options), null, 2)}\n`;
 }
 
-const isDirectExecution = process.argv[1]
-  ? path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
-  : false;
+const isDirectExecution = isMainModule(import.meta.url);
 
 if (isDirectExecution) {
   runBatchPlanner(process.argv.slice(2))

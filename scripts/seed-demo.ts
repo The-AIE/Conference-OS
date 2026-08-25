@@ -48,6 +48,7 @@ import {
   isProductionDatabaseHost,
   PRODUCTION_DATABASE_HOST_MARKER,
 } from "./database-env-guard.mjs";
+import { isMainModule } from "./lib/is-main.mjs";
 import {
   assertSeedSpeakerCompanyAllowed,
   assertSeedTicketTypeAllowed,
@@ -1082,10 +1083,7 @@ async function main() {
 }
 
 // Only run when executed as a script (not when imported by unit tests).
-const isDirectRun =
-  typeof process.argv[1] === "string" &&
-  (process.argv[1].endsWith("seed-demo.ts") ||
-    process.argv[1].endsWith("seed-demo.js"));
+const isDirectRun = isMainModule(import.meta.url);
 
 if (isDirectRun) {
   main().catch((err: unknown) => {

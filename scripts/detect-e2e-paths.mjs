@@ -37,8 +37,7 @@
  */
 
 import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 
 // Same ERE shape the workflow used to grep -qE. Anchored at start of path;
 // `$` inside an alternative is an exact-file match, otherwise a prefix.
@@ -123,9 +122,6 @@ export function main(opts = {}) {
   return 0;
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = main();
 }

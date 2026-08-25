@@ -22,6 +22,8 @@
  *   node scripts/neon-rehearsal-cow-guard.mjs authenticate-delete-target
  */
 
+import { isMainModule } from "./lib/is-main.mjs";
+
 export const TRUSTED_REPOSITORY = "The-AIE/conference-os";
 
 export const TRUSTED_CALLER_PATH =
@@ -287,10 +289,7 @@ function main(argv) {
   );
 }
 
-const isDirectRun =
-  Boolean(process.argv[1]) &&
-  (process.argv[1].endsWith("neon-rehearsal-cow-guard.mjs") ||
-    process.argv[1].endsWith("neon-rehearsal-cow-guard.js"));
+const isDirectRun = isMainModule(import.meta.url);
 
 if (isDirectRun) {
   try {

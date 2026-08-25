@@ -34,8 +34,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 
 /** PR-body marker label (same list style as Test-integrity / New-spec). */
 export const MIGRATION_EDIT_MARKER = "Migration-edit";
@@ -852,9 +851,6 @@ Precedence: --enforce > ${ENFORCE_ENV} > --advisory > default advisory.
   return 0;
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = runCli();
 }

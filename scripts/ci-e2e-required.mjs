@@ -4,8 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { isMainModule } from "./lib/is-main.mjs";
 
 const SUCCESS = "success";
 const SKIPPED = "skipped";
@@ -67,9 +66,6 @@ export function main(env = process.env) {
   return 1;
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = main();
 }

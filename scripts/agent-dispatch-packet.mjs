@@ -19,8 +19,7 @@
  */
 
 import { writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { isMainModule } from "./lib/is-main.mjs";
 
 import { buildDispatchPacket, evaluatePreflight } from "./agent-harness-lib.mjs";
 import {
@@ -208,6 +207,6 @@ Exit: 0 if ready (or --force), 1 if preflight blocked, 2 on usage error
   process.exit(result.ready ? 0 : 1);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   main();
 }

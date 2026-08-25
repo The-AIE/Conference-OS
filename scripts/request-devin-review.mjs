@@ -9,6 +9,8 @@
 // configuration, transport failure, timeout, non-2xx status, or an unparsable
 // response — resolves to a GitHub warning or notice instead of a failed step.
 
+import { isMainModule } from "./lib/is-main.mjs";
+
 const DEFAULT_TIMEOUT_MS = 60_000;
 
 export const REVIEW_API_ORIGIN = "https://api.devin.ai";
@@ -112,7 +114,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, log 
   log(`::${level}::${message}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMainModule(import.meta.url)) {
   // Advisory only: exit 0 regardless of outcome.
   await main();
 }
