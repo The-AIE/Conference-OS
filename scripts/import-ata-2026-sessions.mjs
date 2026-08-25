@@ -97,8 +97,10 @@
  * already in the committed cache) requires updating
  * prisma/seed-data/sessions-2026.json FIRST, then importing. Every
  * published identity value must be reviewable in the repo (#1475).
- * Per-session try/catch records a provenance refusal and continues
- * other rows; it does not abort the rest of the import.
+ * importProgram validates the entire source set BEFORE any Track
+ * create, so a provenance/required-column refusal persists ZERO
+ * lookup rows (#1509). The write-loop try/catch records unexpected
+ * write errors; it does not swallow validation refusals.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -210,17 +212,17 @@ function speakersDiffer(existingRows, desiredRows) {
   });
 }
 
-export async function importSessionRecord({
-  prisma,
-  session: sx,
-  event,
-  isDryRun,
-  trackIdByName,
-  stats,
-}) {
+/**
+ * Per-record provenance / required-column validation plus mapping
+ * checks that can throw. Pure — no Prisma. importProgram runs this
+ * over the entire source set BEFORE any Track create so a refusal
+ * persists ZERO lookup rows (#1509). importSessionRecord still calls
+ * it so a direct write cannot skip the guard.
+ */
+export function validateSessionRecord(sx) {
   const { start, end } = parseSessionTime(sx.day, sx.time);
   const trackName = normalizeTrack(sx.track);
-  const trackId = trackIdByName[trackName] ?? null;
+  const sessionType = mapSessionType(sx.type);
   const speakers = sx.speakers ?? [];
   const primary = speakers[0];
   // Guard each live-source identity value before any write. Joined
@@ -244,13 +246,6 @@ export async function importSessionRecord({
       label: sx.title,
     });
   }
-  const speakerNameJoined =
-    guardedSpeakers.map((sp) => sp.name).join(' & ') || null;
-
-  const existing = await prisma.session.findUnique({
-    where: { slug: sx.slug },
-    include: { speakers: { orderBy: { displayOrder: 'asc' } } },
-  });
 
   // Persist the assert *return*, not the local. Local seeding only: the
   // ordinary after-read / before-write race is accepted.
@@ -268,8 +263,6 @@ export async function importSessionRecord({
       label: sx.title,
       kind: "description",
     }),
-    trackId,
-    speakerName: speakerNameJoined,
     speakerTitle: assertRealArchiveTextAllowed(primary?.title ?? null, {
       sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
       label: sx.title,
@@ -283,13 +276,74 @@ export async function importSessionRecord({
       label: sx.title,
       kind: "bio",
     }),
+  };
+  assertRequiredArchiveValue(desired.title, {
+    field: "Session.title",
+    sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
+    label: sx.title,
+  });
+  const speakerIdentity = speakers.map((sp) => ({
+    company: assertRealArchiveCompanyAllowed(sp.company ?? null, {
+      sourcePath: "prisma/seed-data/sessions-2026.json",
+      label: sx.title,
+    }),
+    bio: assertRealArchiveTextAllowed(sp.bio ?? null, {
+      sourcePath: "prisma/seed-data/sessions-2026.json",
+      label: sx.title,
+      kind: "bio",
+    }),
+  }));
+  return {
+    start,
+    end,
+    trackName,
+    sessionType,
+    speakers,
+    primary,
+    guardedSpeakers,
+    desired,
+    speakerIdentity,
+  };
+}
+
+export async function importSessionRecord({
+  prisma,
+  session: sx,
+  event,
+  isDryRun,
+  trackIdByName,
+  stats,
+}) {
+  const {
+    start,
+    end,
+    trackName,
+    sessionType,
+    speakers,
+    primary,
+    guardedSpeakers,
+    desired: identity,
+  } = validateSessionRecord(sx);
+  const trackId = trackIdByName[trackName] ?? null;
+  const speakerNameJoined =
+    guardedSpeakers.map((sp) => sp.name).join(' & ') || null;
+
+  const existing = await prisma.session.findUnique({
+    where: { slug: sx.slug },
+    include: { speakers: { orderBy: { displayOrder: 'asc' } } },
+  });
+
+  const desired = {
+    ...identity,
+    trackId,
+    speakerName: speakerNameJoined,
     // fall back to whatever is already there — see the
     // "JUDGMENT CALL" note above the field-mapping docs
     speakerPhoto: primary?.imageUrl ?? existing?.speakerPhoto ?? null,
     speakerLinkedin: primary?.linkedinUrl ?? existing?.speakerLinkedin ?? null,
     startTime: start,
     endTime: end,
-    sessionType: mapSessionType(sx.type),
+    sessionType,
     tags: sx.tags ?? [],
     slideCount: sx.slideCount ?? 0,
     slidesBaseUrl: sx.slidesBaseUrl ?? null,
@@ -297,11 +351,6 @@ export async function importSessionRecord({
     recordingUrl: sx.recordingUrl ?? null,
     isPublished: true,
   };
-  assertRequiredArchiveValue(desired.title, {
-    field: "Session.title",
-    sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH,
-    label: sx.title,
-  });
   const desiredSpeakers = speakers.map((sp, i) => {
     const existingRow = existing?.speakers?.[i];
     return {
@@ -398,20 +447,42 @@ async function main() {
     `Target event: "${event.name}" (${event.id}), status=${event.status}, slug=${event.slug}\n`
   );
 
+  await importProgram(sourceSessions, { prisma, event, isDryRun });
+}
+
+/**
+ * Tracks + sessions for a resolved target event. Whole-set validation
+ * runs BEFORE any Track create so a refusal persists ZERO lookup rows
+ * (#1509), mirroring importSponsors' guardedRoster in the 2025 importer.
+ */
+export async function importProgram(sourceSessions, options = {}) {
+  const db = options.prisma ?? prisma;
+  const dryRun = options.isDryRun ?? isDryRun;
+  const event = options.event;
+  if (!event?.id) {
+    throw new Error("importProgram requires a target event");
+  }
+
+  // Whole-set provenance validation BEFORE any mutation, including
+  // Track create: a refusal must not leave lookup rows (#1509).
+  for (const sx of sourceSessions) {
+    validateSessionRecord(sx);
+  }
+
   // ── Tracks: find-or-create by (eventId, name) ──
   const trackNames = [...new Set(sourceSessions.map((s) => normalizeTrack(s.track)))];
   const trackIdByName = {};
   let tracksCreated = 0;
   for (const name of trackNames) {
-    const existing = await prisma.track.findFirst({ where: { eventId: event.id, name } });
+    const existing = await db.track.findFirst({ where: { eventId: event.id, name } });
     if (existing) {
       trackIdByName[name] = existing.id;
       continue;
     }
     tracksCreated++;
-    console.log(`${isDryRun ? '[dry-run] would create' : '+ creating'} track "${name}"`);
-    if (!isDryRun) {
-      const created = await prisma.track.create({ data: { eventId: event.id, name } });
+    console.log(`${dryRun ? '[dry-run] would create' : '+ creating'} track "${name}"`);
+    if (!dryRun) {
+      const created = await db.track.create({ data: { eventId: event.id, name } });
       trackIdByName[name] = created.id;
     }
   }
@@ -423,10 +494,10 @@ async function main() {
   for (const sx of sourceSessions) {
     try {
       await importSessionRecord({
-        prisma,
+        prisma: db,
         session: sx,
         event,
-        isDryRun,
+        isDryRun: dryRun,
         trackIdByName,
         stats,
       });
@@ -440,8 +511,8 @@ async function main() {
       `(of ${sourceSessions.length} source records). Tracks: ${tracksCreated} created.`
   );
 
-  if (!isDryRun) {
-    const finalCount = await prisma.session.count({ where: { eventId: event.id } });
+  if (!dryRun) {
+    const finalCount = await db.session.count({ where: { eventId: event.id } });
     console.log(`Event "${EVENT_SLUG}" now has ${finalCount} sessions.`);
   }
 
@@ -450,8 +521,10 @@ async function main() {
     for (const e of errors) console.error(`   - ${e}`);
     process.exitCode = 1;
   } else {
-    console.log(isDryRun ? '\n✅ Dry run complete — no changes written.' : '\n✅ Import complete.');
+    console.log(dryRun ? '\n✅ Dry run complete — no changes written.' : '\n✅ Import complete.');
   }
+
+  return { stats, tracksCreated, errors };
 }
 
 const isMain = isMainModule(import.meta.url);

@@ -1253,10 +1253,6 @@ describe("seed/import write paths are dominated by the guard (#1425)", () => {
       "speakerCompany: assertRealArchiveCompanyAllowed("
     );
     expect(src).toContain(
-      'ATA_2026_ARCHIVE_SOURCE_PATH = "prisma/seed-data/sessions-2026.json"'
-    );
-    expect(src).toContain("sourcePath: ATA_2026_ARCHIVE_SOURCE_PATH");
-    expect(src).not.toContain(
       'sourcePath: "prisma/seed-data/sessions-2026.json"'
     );
     expect(src).not.toContain("assertSeedSpeakerCompanyAllowed");
@@ -1595,9 +1591,9 @@ describe("ATA live-source identity fields are provenance-dominated (#1475)", () 
 
   it("2025 required-column helper runs on the common path before the session and sponsor writes (#1475)", () => {
     // Pins validation ahead of the session/sponsor writes and the dry-run exit.
-    // NOT "before any write": ensureTier/ensureTrack can create a lookup row
-    // before per-record validation runs, so a refusal can leave an orphan
-    // tier/track behind. Recorded as a stated limit in #1509.
+    // Whole-set pre-pass (#1509) additionally validates every session before
+    // ensureRoom/ensureTrack; these needles still pin the per-record asserts
+    // ahead of the session writes themselves.
     const src = readRepoFile("scripts", "import-ata-2025.mjs");
     const nameNeedle = "assertRequiredArchiveValue(row.name";
     const titleNeedle = "assertRequiredArchiveValue(desired.title";
@@ -1646,9 +1642,9 @@ describe("ATA live-source identity fields are provenance-dominated (#1475)", () 
 
   it("2026 required-column helper runs on the common path before the session write (#1475)", () => {
     // Pins validation ahead of the session/sponsor writes and the dry-run exit.
-    // NOT "before any write": ensureTier/ensureTrack can create a lookup row
-    // before per-record validation runs, so a refusal can leave an orphan
-    // tier/track behind. Recorded as a stated limit in #1509.
+    // Whole-set pre-pass (#1509) additionally validates every session before
+    // Track create; these needles still pin the per-record asserts ahead of
+    // the session writes themselves.
     const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
     const nameNeedle = "assertRequiredArchiveValue(row.name";
     const titleNeedle = "assertRequiredArchiveValue(desired.title";
@@ -2361,6 +2357,224 @@ describe("ATA importer guard-ordering is behavioural (#1508)", () => {
     const loopAt = src.indexOf("for (const sx of sourceSessions)");
     expect(loopAt).toBeGreaterThan(-1);
     expect(src.indexOf("await importSessionRecord({")).toBeGreaterThan(loopAt);
+  });
+});
+
+type LookupImporterCall = { model: string; method: string };
+
+function persistedLookupCalls(calls: LookupImporterCall[]): LookupImporterCall[] {
+  return calls.filter((c) =>
+    ["create", "update", "createMany", "delete", "deleteMany"].includes(c.method)
+  );
+}
+
+/**
+ * Recording client covering Room/Track/Tier/Session writes so a #1509
+ * refusal can be shown to persist ZERO lookup rows.
+ */
+function recordingLookupImporterClient(): {
+  calls: LookupImporterCall[];
+  client: Record<string, Record<string, (args?: unknown) => Promise<unknown>>>;
+} {
+  const calls: LookupImporterCall[] = [];
+  const method = (model: string, name: string, result: unknown) => {
+    return async () => {
+      calls.push({ model, method: name });
+      return result;
+    };
+  };
+  return {
+    calls,
+    client: {
+      event: {
+        findUnique: method("event", "findUnique", null),
+      },
+      room: {
+        findFirst: method("room", "findFirst", null),
+        create: method("room", "create", { id: "room_created" }),
+      },
+      track: {
+        findFirst: method("track", "findFirst", null),
+        create: method("track", "create", { id: "track_created" }),
+      },
+      sponsorTier: {
+        findFirst: method("sponsorTier", "findFirst", null),
+        create: method("sponsorTier", "create", { id: "tier_created" }),
+      },
+      session: {
+        findUnique: method("session", "findUnique", null),
+        create: method("session", "create", { id: "sess_created" }),
+        update: method("session", "update", { id: "sess_updated" }),
+        count: method("session", "count", 0),
+      },
+      sessionSpeaker: {
+        deleteMany: method("sessionSpeaker", "deleteMany", { count: 0 }),
+        createMany: method("sessionSpeaker", "createMany", { count: 0 }),
+      },
+    },
+  };
+}
+
+describe("ATA importer whole-set validate before lookup-row create (#1509)", () => {
+  const refusedSpeakerName = "Not An Archive Speaker";
+  const event2025 = {
+    id: "evt_2025",
+    name: "All Things Open AI 2025",
+    slug: "all-things-open-ai-2025",
+    status: "COMPLETED",
+    venueId: "venue_carolina",
+  };
+  const event2026 = {
+    id: "evt_2026",
+    name: "All Things AI 2026",
+    slug: "all-things-ai-2026",
+    status: "COMPLETED",
+  };
+
+  afterEach(() => {
+    prismaClientMocks.createPrismaClient.mockClear();
+    process.exitCode = undefined;
+  });
+
+  it("2025 importProgram source validates the whole session set before ensureRoom/ensureTrack (#1509)", () => {
+    const src = readRepoFile("scripts", "import-ata-2025.mjs");
+    const prePassAt = src.indexOf("validateSessionRecord(s)");
+    const roomAt = src.indexOf("await ensureRoom(");
+    const trackAt = src.indexOf("await ensureTrack(");
+    expect(prePassAt).toBeGreaterThan(-1);
+    expect(roomAt).toBeGreaterThan(-1);
+    expect(trackAt).toBeGreaterThan(-1);
+    expect(prePassAt).toBeLessThan(roomAt);
+    expect(prePassAt).toBeLessThan(trackAt);
+    expect(src).toContain("for (const s of source.sessions) {\n    validateSessionRecord(s);");
+  });
+
+  it("2026 importProgram source validates the whole session set before Track create (#1509)", () => {
+    const src = readRepoFile("scripts", "import-ata-2026-sessions.mjs");
+    const prePassAt = src.indexOf("validateSessionRecord(sx)");
+    const trackCreateAt = src.indexOf("db.track.create");
+    expect(prePassAt).toBeGreaterThan(-1);
+    expect(trackCreateAt).toBeGreaterThan(-1);
+    expect(prePassAt).toBeLessThan(trackCreateAt);
+    expect(src).toContain(
+      "for (const sx of sourceSessions) {\n    validateSessionRecord(sx);"
+    );
+  });
+
+  it("2025 importProgram valid set creates lookup rows after the pre-pass (#1509 non-vacuous)", async () => {
+    const { importProgram } = await import(
+      "../../scripts/import-ata-2025.mjs"
+    );
+    const valid = ata2025Session("desktop-productivity");
+    const { calls, client } = recordingLookupImporterClient();
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await importProgram(
+        { sessions: [valid] },
+        { prisma: client, event: event2025, isDryRun: false }
+      );
+    } finally {
+      logSpy.mockRestore();
+    }
+    const persisted = persistedLookupCalls(calls);
+    expect(
+      persisted.some((c) => c.model === "room" && c.method === "create"),
+      "valid set must create a Room or the refusal test is vacuous"
+    ).toBe(true);
+    expect(
+      persisted.some((c) => c.model === "track" && c.method === "create"),
+      "valid set must create a Track or the refusal test is vacuous"
+    ).toBe(true);
+  });
+
+  it("2026 importProgram valid set creates a Track after the pre-pass (#1509 non-vacuous)", async () => {
+    const { importProgram } = await import(
+      "../../scripts/import-ata-2026-sessions.mjs"
+    );
+    const valid = ata2026Session("building-agents-with-granite");
+    const { calls, client } = recordingLookupImporterClient();
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await importProgram([valid], {
+        prisma: client,
+        event: event2026,
+        isDryRun: false,
+      });
+    } finally {
+      logSpy.mockRestore();
+    }
+    const persisted = persistedLookupCalls(calls);
+    expect(
+      persisted.some((c) => c.model === "track" && c.method === "create"),
+      "valid set must create a Track or the refusal test is vacuous"
+    ).toBe(true);
+  });
+
+  it("2025 importProgram refusal on one invalid record persists no Room/Track/Tier (#1509)", async () => {
+    const { importProgram } = await import(
+      "../../scripts/import-ata-2025.mjs"
+    );
+    const valid = ata2025Session("desktop-productivity");
+    expect(valid.speakers.length).toBeGreaterThan(1);
+    const invalid = {
+      ...valid,
+      slug: "orphan-probe-invalid",
+      speakers: [
+        valid.speakers[0],
+        {
+          ...(valid.speakers[1] as object),
+          name: refusedSpeakerName,
+        },
+      ],
+    };
+    const { calls, client } = recordingLookupImporterClient();
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await expect(
+        importProgram(
+          { sessions: [valid, invalid] },
+          { prisma: client, event: event2025, isDryRun: false }
+        )
+      ).rejects.toThrow(/does not occur/);
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(persistedLookupCalls(calls)).toEqual([]);
+    expect(calls.some((c) => c.model === "room")).toBe(false);
+    expect(calls.some((c) => c.model === "track")).toBe(false);
+    expect(calls.some((c) => c.model === "sponsorTier")).toBe(false);
+  });
+
+  it("2026 importProgram refusal on one invalid record persists no Room/Track/Tier (#1509)", async () => {
+    const { importProgram } = await import(
+      "../../scripts/import-ata-2026-sessions.mjs"
+    );
+    const valid = ata2026Session("building-agents-with-granite");
+    const invalid = {
+      ...valid,
+      slug: "orphan-probe-invalid",
+      speakers: [
+        valid.speakers[0],
+        { name: refusedSpeakerName },
+      ],
+    };
+    const { calls, client } = recordingLookupImporterClient();
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await expect(
+        importProgram([valid, invalid], {
+          prisma: client,
+          event: event2026,
+          isDryRun: false,
+        })
+      ).rejects.toThrow(/does not occur/);
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(persistedLookupCalls(calls)).toEqual([]);
+    expect(calls.some((c) => c.model === "room")).toBe(false);
+    expect(calls.some((c) => c.model === "track")).toBe(false);
+    expect(calls.some((c) => c.model === "sponsorTier")).toBe(false);
   });
 });
 

@@ -47,6 +47,8 @@
  * importing. Every published identity value must be reviewable in the
  * repo (#1475). There is no per-session catch: one provenance refusal
  * aborts the remaining program import and both sponsor passes.
+ * importProgram validates the entire source.sessions set BEFORE any
+ * ensureRoom/ensureTrack, so a refusal persists ZERO lookup rows (#1509).
  *
  * Usage:
  *   node scripts/import-ata-2025.mjs --dry-run
@@ -127,18 +129,18 @@ async function getTargetEvent(slug) {
 }
 
 /** Upsert-by-name helpers (no unique constraints on these natural keys). */
-async function ensureRoom(venueId, name) {
-  const existing = await prisma.room.findFirst({ where: { venueId, name } });
+async function ensureRoom(venueId, name, db = prisma, dryRun = isDryRun) {
+  const existing = await db.room.findFirst({ where: { venueId, name } });
   if (existing) return existing;
-  if (isDryRun) return { id: `dry-room-${name}`, name };
-  return prisma.room.create({ data: { venueId, name, capacity: 0 } });
+  if (dryRun) return { id: `dry-room-${name}`, name };
+  return db.room.create({ data: { venueId, name, capacity: 0 } });
 }
 
-async function ensureTrack(eventId, name, roomId) {
-  const existing = await prisma.track.findFirst({ where: { eventId, name } });
+async function ensureTrack(eventId, name, roomId, db = prisma, dryRun = isDryRun) {
+  const existing = await db.track.findFirst({ where: { eventId, name } });
   if (existing) return existing;
-  if (isDryRun) return { id: `dry-track-${name}`, name };
-  return prisma.track.create({
+  if (dryRun) return { id: `dry-track-${name}`, name };
+  return db.track.create({
     data: { eventId, name, roomId: roomId || null, color: TRACK_COLORS[name] || null },
   });
 }
@@ -165,15 +167,14 @@ async function ensureTier(eventId, name) {
   });
 }
 
-export async function importSessionRecord({
-  prisma,
-  session: s,
-  event,
-  isDryRun,
-  trackIds,
-  roomIds,
-  stats,
-}) {
+/**
+ * Per-record provenance / required-column validation. Pure — no Prisma.
+ * importProgram runs this over the entire source.sessions set BEFORE
+ * any ensureRoom/ensureTrack so a refusal persists ZERO lookup rows
+ * (#1509). importSessionRecord still calls it so a direct write cannot
+ * skip the guard.
+ */
+export function validateSessionRecord(s) {
   const primary = s.speakers[0] || null;
   // Persist the assert *return*, not the local. Local seeding only: the
   // ordinary after-read / before-write race is accepted.
@@ -187,12 +188,6 @@ export async function importSessionRecord({
       label: s.title,
       kind: "description",
     }),
-    trackId: s.track ? trackIds[s.track] : null,
-    roomId: s.room ? roomIds[s.room] : null,
-    startTime: new Date(s.startTime),
-    endTime: new Date(s.endTime),
-    sessionType: s.sessionType,
-    isPublished: true,
     speakerName: assertRealArchiveTextAllowed(primary?.name || null, {
       sourcePath: "prisma/seed-data/ata-2025-import.json",
       label: s.title,
@@ -210,8 +205,6 @@ export async function importSessionRecord({
       label: s.title,
       kind: "bio",
     }),
-    speakerPhoto: primary?.image || null,
-    speakerLinkedin: primary?.linkedinUrl || null,
   };
   assertRequiredArchiveValue(desired.title, {
     field: "Session.title",
@@ -249,6 +242,30 @@ export async function importSessionRecord({
       label: s.title,
     });
   }
+  return { desired, speakerRows, primary };
+}
+
+export async function importSessionRecord({
+  prisma,
+  session: s,
+  event,
+  isDryRun,
+  trackIds,
+  roomIds,
+  stats,
+}) {
+  const { desired: identity, speakerRows, primary } = validateSessionRecord(s);
+  const desired = {
+    ...identity,
+    trackId: s.track ? trackIds[s.track] : null,
+    roomId: s.room ? roomIds[s.room] : null,
+    startTime: new Date(s.startTime),
+    endTime: new Date(s.endTime),
+    sessionType: s.sessionType,
+    isPublished: true,
+    speakerPhoto: primary?.image || null,
+    speakerLinkedin: primary?.linkedinUrl || null,
+  };
   const existing = await prisma.session.findUnique({ where: { slug: s.slug } });
   if (existing && existing.eventId !== event.id) {
     throw new Error(`Slug collision outside target event: ${s.slug}`);
@@ -278,15 +295,24 @@ export async function importSessionRecord({
   }
 }
 
-async function importProgram(source) {
-  const event = await getTargetEvent(EVENT_2025);
+export async function importProgram(source, options = {}) {
+  const db = options.prisma ?? prisma;
+  const dryRun = options.isDryRun ?? isDryRun;
+  const event = options.event ?? await getTargetEvent(EVENT_2025);
   console.log(`\n═══ 2025 program → "${event.name}" (${event.id}), status=${event.status}`);
   if (!event.venueId) throw new Error('2025 event has no venue — expected Carolina Theatre from import-past-events.');
+
+  // Whole-set provenance validation BEFORE any mutation, including
+  // ensureRoom/ensureTrack: a refusal must not leave lookup rows (#1509).
+  // Mirrors importSponsors' guardedRoster (validate the entire set, then write).
+  for (const s of source.sessions) {
+    validateSessionRecord(s);
+  }
 
   // Rooms (Carolina Theatre): Fletcher Hall, Cinema 1, Cinema 2
   const roomIds = {};
   for (const name of ROOMS_2025) {
-    roomIds[name] = (await ensureRoom(event.venueId, name)).id;
+    roomIds[name] = (await ensureRoom(event.venueId, name, db, dryRun)).id;
   }
 
   // Tracks, each homed to its dominant room from the timetable
@@ -296,16 +322,16 @@ async function importProgram(source) {
   }
   const trackIds = {};
   for (const [name, room] of Object.entries(trackRoom)) {
-    trackIds[name] = (await ensureTrack(event.id, name, roomIds[room])).id;
+    trackIds[name] = (await ensureTrack(event.id, name, roomIds[room], db, dryRun)).id;
   }
 
   const stats = { created: 0, updated: 0 };
   for (const s of source.sessions) {
     await importSessionRecord({
-      prisma,
+      prisma: db,
       session: s,
       event,
-      isDryRun,
+      isDryRun: dryRun,
       trackIds,
       roomIds,
       stats,
