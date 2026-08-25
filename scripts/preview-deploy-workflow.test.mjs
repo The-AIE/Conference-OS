@@ -202,6 +202,24 @@ function bashEreMatch(pattern, value) {
   );
 }
 
+/**
+ * True when `pattern` has a `|` at ERE group depth 0. POSIX bracket
+ * expressions do not treat `\` as an escape: a leading `]` (or `^]`) is
+ * literal, and the next `]` terminates the class. `\[` / `\|` outside a
+ * class remain escaped.
+ */
+// The canonical host allowlist is ONE anchored ERE; a legitimate Vercel hostname
+// never contains `|`. Any `|` — top-level, grouped `(a|b)`, or a literal inside a
+// bracket expression — is a way to widen the allowlist past the single canonical
+// branch, so reject the character outright. This deliberately avoids parsing ERE
+// bracket expressions (POSIX classes `[[:lower:]]`, collating `[[.x.]]`,
+// equivalence `[[=x=]]`, leading `]`, backslash-not-an-escape): a hand-rolled ERE
+// lexer kept hiding a top-level `|` behind one more bracket edge case (#1528).
+// "No `|` at all" is both simpler and strictly stronger.
+function hostPatternHasAlternation(pattern) {
+  return pattern.includes('|');
+}
+
 const CANONICAL_VERCEL_HOSTS_ACCEPTED = Object.freeze([
   'conference-os-vercel-git-fix-1522-the-aie.vercel.app',
   'conference-os-vercel-abc123def-the-aie.vercel.app',
@@ -223,6 +241,13 @@ function assertCanonicalVercelHost(doc) {
   assert.ok(
     pattern.startsWith('^') && pattern.endsWith('$'),
     `host allowlist ERE must be anchored with ^...$; got ${JSON.stringify(pattern)}`,
+  );
+  // A second ^...$ alternative stays string-anchored and can match every
+  // current sample while still admitting an extra host. Fail closed.
+  assert.equal(
+    hostPatternHasAlternation(pattern),
+    false,
+    `host allowlist ERE must not contain any alternation (a bare or bracketed |); got ${JSON.stringify(pattern)}`,
   );
   for (const host of CANONICAL_VERCEL_HOSTS_ACCEPTED) {
     const allowed = bashEreMatch(pattern, host);
@@ -1398,5 +1423,80 @@ test('rejects a #1522 fixture whose host allowlist ERE is an unanchored substrin
   assert.throws(
     () => assertCanonicalVercelHost(doc),
     /host allowlist ERE must be anchored/,
+  );
+});
+
+test('rejects a #1528 fixture whose host allowlist ERE has a second anchored alternative', () => {
+  const fixture = loadFixtureYaml('pd8-alternation-host-ere.yml');
+  const doc = load(fixture);
+  const pattern = hostAllowlistPattern(previewSmokeJob(doc).steps[0].run);
+  assert.ok(
+    pattern.startsWith('^') && pattern.endsWith('$'),
+    `pd8-alternation-host-ere pattern must stay string-anchored; got ${JSON.stringify(pattern)}`,
+  );
+  for (const host of CANONICAL_VERCEL_HOSTS_ACCEPTED) {
+    const allowed = bashEreMatch(pattern, host);
+    assert.equal(
+      allowed.status,
+      0,
+      `canonical host ${host} must match the widened ERE; stderr=${allowed.stderr}`,
+    );
+  }
+  for (const host of CANONICAL_VERCEL_HOSTS_REJECTED) {
+    const denied = bashEreMatch(pattern, host);
+    assert.notEqual(
+      denied.status,
+      0,
+      `host ${host} must still miss the sample reject list after widening`,
+    );
+  }
+  const extra = bashEreMatch(pattern, 'conference-os-vercel.evil.example');
+  assert.equal(
+    extra.status,
+    0,
+    `widened ERE must admit the extra host; stderr=${extra.stderr}`,
+  );
+  assert.throws(
+    () => assertCanonicalVercelHost(doc),
+    /host allowlist ERE must not contain any alternation (a bare or bracketed |)/,
+  );
+});
+
+test('hostPatternHasAlternation rejects a POSIX bracket-escape top-level | bypass', () => {
+  const bypass =
+    String.raw`^conference-os-vercel-[a-z0-9-]+-the-aie\.vercel\.app[x\]{0}$|^conference-os-vercel\.evil\.example$`;
+  assert.equal(
+    hostPatternHasAlternation(bypass),
+    true,
+    'backslash inside [...] is not an ERE escape; first ] ends the class so | is top-level',
+  );
+  assert.equal(
+    hostPatternHasAlternation('(a|b)'),
+    true,
+    'any | (even grouped) is a widening vector for a host allowlist and is rejected',
+  );
+  assert.equal(
+    hostPatternHasAlternation('[]]|x'),
+    true,
+    'POSIX leading ] is literal; the next ] ends the class',
+  );
+  assert.equal(
+    hostPatternHasAlternation('[^]]|x'),
+    true,
+    'POSIX ^] is a negated literal ]; the next ] ends the class',
+  );
+  for (const host of CANONICAL_VERCEL_HOSTS_ACCEPTED) {
+    const allowed = bashEreMatch(bypass, host);
+    assert.equal(
+      allowed.status,
+      0,
+      `bypass still matches canonical host ${host}; stderr=${allowed.stderr}`,
+    );
+  }
+  const extra = bashEreMatch(bypass, 'conference-os-vercel.evil.example');
+  assert.equal(
+    extra.status,
+    0,
+    `bypass must admit the extra host; stderr=${extra.stderr}`,
   );
 });
