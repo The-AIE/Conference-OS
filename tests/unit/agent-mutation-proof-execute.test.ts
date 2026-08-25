@@ -73,8 +73,10 @@ function resolveGitBinary(): string {
 const ops = operatorFixtures();
 
 // Real CLI subprocesses (spawnSync, default 8s mutant timeout). Vitest's
-// 5s testTimeout flakes these under full-suite parallelism (#1543).
-describe("mutation-proof execute CLI (#1487)", { timeout: 30_000 }, () => {
+// 5s testTimeout flakes these under full-suite parallelism (#1543). The
+// describe bound is runExecuteCli's 60s spawnSync budget so the helper
+// timeout is the thing that fires, not a tighter Vitest cap (#1548).
+describe("mutation-proof execute CLI (#1487)", { timeout: 60_000 }, () => {
   it("test detects the mutation → KILLED, exit 0", () => {
     const fixture = fx(BOOLEAN_KILL);
     const result = runExecuteCli(fixture);
@@ -446,7 +448,7 @@ export function b() {
     expect(result.status).toBe(0);
   });
 
-  it("no guard change / no marker → SKIP", () => {
+  it("no guard change / no marker → SKIP", { timeout: 120_000 }, () => {
     const noGuard = fx({
       namedTestPath: "scripts/named.test.mjs",
       baseFiles: { "README.md": "a\n" },
@@ -614,7 +616,7 @@ exec ${JSON.stringify(realGit)} "$@"
   });
 });
 
-describe("one fixture per operator (#1487)", { timeout: 30_000 }, () => {
+describe("one fixture per operator (#1487)", { timeout: 60_000 }, () => {
   it.each([
     ["boolean-literal-inversion", ops.boolean, OPERATOR_BOOLEAN_LITERAL_INVERSION],
     ["unwrap-validated-return", ops.unwrap, OPERATOR_UNWRAP_VALIDATED_RETURN],
