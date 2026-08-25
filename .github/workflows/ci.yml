@@ -102,6 +102,12 @@ jobs:
       # even though the recreating caller is fleet/cloud-side.
       - name: Vercel CLI stays project-bound
         run: node scripts/vercel-auto-create-guard.mjs
+      # #1465: inverted sensor — fixture brands must not enter the real
+      # archive listed by listRealContentSourcePaths(). Write-time guards
+      # keep real employers out of fixtures; this keeps fixture branding
+      # out of the real archive.
+      - name: Real-content archive rejects fixture branding
+        run: node scripts/real-content-fixture-branding-sensor.mjs
       # Workflow validity (#1502): YAML parsers only prove YAML. actionlint
       # proves GitHub will load the workflow — the #1462 cancelled()-in-env
       # class that blanked required review-evidence for ~49 minutes. Shared
