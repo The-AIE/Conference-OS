@@ -179,6 +179,103 @@ test("quality job wires the shared runner as a failing gate", () => {
   );
 });
 
+test("quality checkout does not persist credentials for PR-authored npm/vitest (#1538)", () => {
+  const job = load(ciYaml).jobs.quality;
+  const checkout = job.steps.find(
+    (entry) =>
+      entry &&
+      typeof entry === "object" &&
+      typeof entry.uses === "string" &&
+      entry.uses.startsWith("actions/checkout@")
+  );
+  assert.ok(checkout, "quality job must check out the tree");
+  assert.equal(
+    checkout.with?.["persist-credentials"],
+    false,
+    "quality runs PR-authored npm ci / prisma / eslint / vitest; the job token must not sit in .git/config"
+  );
+});
+
+test("quality prefetches the rehearsal callee pin before PR-authored code runs (#1538)", () => {
+  const steps = load(ciYaml).jobs.quality.steps;
+  const prefetchIndex = steps.findIndex(
+    (entry) =>
+      entry &&
+      typeof entry === "object" &&
+      typeof entry.run === "string" &&
+      /neon-rehearsal-cow/.test(entry.run) &&
+      /git fetch\b[^\n]*origin/.test(entry.run)
+  );
+  assert.ok(
+    prefetchIndex >= 0,
+    "the pin commit is not always reachable from main, so quality must fetch it while it still has a credential"
+  );
+  const npmIndex = steps.findIndex(
+    (entry) =>
+      entry && typeof entry === "object" && /^npm ci\b/.test(String(entry.run ?? ""))
+  );
+  assert.ok(npmIndex >= 0, "quality job must install dependencies");
+  assert.ok(
+    prefetchIndex < npmIndex,
+    "the prefetch must happen before any PR-authored code runs"
+  );
+});
+
+const PERSIST_CREDENTIALS_FALSE_WORKFLOWS = [
+  "ci.yml",
+  "security-gate.yml",
+  "agent-mutation-proof-execute.yml",
+  "clerk-authz-matrix.yml",
+  "dco.yml",
+  "merge-cadence-report.yml",
+  "release.yml",
+  "schema-migration-guard.yml",
+  "sensor-health.yml",
+  "status-refresh.yml",
+];
+
+test("#1538 named-workflow checkouts set persist-credentials: false; origin fetches use extraheader", () => {
+  const extraheader = /http\.https:\/\/github\.com\/\.extraheader/;
+  let checkoutCount = 0;
+  for (const name of PERSIST_CREDENTIALS_FALSE_WORKFLOWS) {
+    const doc = load(
+      readFileSync(join(repoRoot, ".github", "workflows", name), "utf8")
+    );
+    for (const [jobId, job] of Object.entries(doc.jobs ?? {})) {
+      if (!job || typeof job !== "object") continue;
+      if (typeof job.uses === "string") continue;
+      for (const step of job.steps ?? []) {
+        if (!step || typeof step !== "object") continue;
+        const uses = String(step.uses ?? "");
+        if (uses.startsWith("actions/checkout@")) {
+          checkoutCount += 1;
+          assert.equal(
+            step.with?.["persist-credentials"],
+            false,
+            `${name} job ${jobId}: checkout must set persist-credentials: false`
+          );
+        }
+        const uncommented = String(step.run ?? "")
+          .split("\n")
+          .filter((line) => !line.trimStart().startsWith("#"))
+          .join("\n");
+        if (/\bgit\s+fetch\b/.test(uncommented) && /\borigin\b/.test(uncommented)) {
+          assert.match(
+            uncommented,
+            extraheader,
+            `${name} job ${jobId}: origin fetch after persist-credentials: false must inject http extraheader`
+          );
+        }
+      }
+    }
+  }
+  assert.equal(
+    checkoutCount,
+    15,
+    "the 10 named workflows have 15 checkouts (14 previously lacking persist-credentials plus security-gate sast)"
+  );
+});
+
 test("waivers are path-scoped config entries, never a repo-wide -ignore flag", () => {
   const args = buildActionlintArgs();
   assert.deepEqual(args, ["-config-file", configPath]);

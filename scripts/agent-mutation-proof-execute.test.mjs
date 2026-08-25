@@ -99,6 +99,25 @@ test("execute workflow has contents: read, no secrets, and invokes the CLI argv"
     true
   );
   assert.equal(yaml.includes("fetch-depth: 0"), true);
+  const checkout = (doc.jobs["mutation-proof-execute"].steps ?? []).find(
+    (step) =>
+      typeof step?.uses === "string" && step.uses.startsWith("actions/checkout@")
+  );
+  assert.equal(
+    checkout?.with?.["persist-credentials"],
+    false,
+    "PR-head checkout must not persist credentials; later steps run PR-authored npm ci / vitest"
+  );
+  const fetchStep = (doc.jobs["mutation-proof-execute"].steps ?? []).find(
+    (step) =>
+      typeof step?.run === "string" && step.run.includes("git fetch --no-tags origin")
+  );
+  assert.ok(fetchStep, "missing base-sha fetch step");
+  assert.match(
+    String(fetchStep.run),
+    /http\.https:\/\/github\.com\/\.extraheader/,
+    "base-sha origin fetch must inject an in-memory extraheader after persist-credentials: false"
+  );
   assert.equal(doc.jobs["mutation-proof-execute"].name, EXECUTE_JOB_NAME);
 });
 

@@ -21,6 +21,7 @@ jobs:
         with:
           # Full history: check-dco.mjs walks every commit between base and head.
           fetch-depth: 0
+          persist-credentials: false
       - name: Verify commit sign-offs
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

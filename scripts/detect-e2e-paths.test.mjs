@@ -53,6 +53,16 @@ test("the workflow calls this script and does not keep a second PATTERN copy", (
   assert.match(workflow, /node scripts\/detect-e2e-paths\.mjs/);
   assert.doesNotMatch(workflow, /\bPATTERN=/);
   assert.doesNotMatch(workflow, /\bPERF_PATTERN=/);
+  assert.match(
+    workflow,
+    /persist-credentials: false/,
+    "detect-e2e-paths checkout must not persist credentials (#1538)"
+  );
+  assert.match(
+    workflow,
+    /http\.https:\/\/github\.com\/\.extraheader/,
+    "detect-e2e-paths origin fetches must use an in-memory extraheader after persist-credentials: false"
+  );
 });
 
 test("a changed-file list of only .github/workflows/ci.yml emits e2e=true (#1407)", () => {

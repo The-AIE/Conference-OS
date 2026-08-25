@@ -37,12 +37,25 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Ensure PR base is available for merge-base hunks
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git cat-file -e "${BASE_SHA}^{commit}" || git fetch --no-tags origin "$BASE_SHA"
+          GH_FETCH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # persist-credentials: false left the workspace remote without a
+          # credential. Carry the job token as an HTTP extraheader (not in
+          # .git/config) so the base-sha fetch can proceed, then drop it.
+          if [ -n "${GH_FETCH_TOKEN:-}" ]; then
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+            GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 -w0)"
+            export GIT_CONFIG_VALUE_0
+          fi
+          git cat-file -e "${BASE_SHA}^{commit}" || git fetch --no-tags origin "$BASE_SHA"
 
       - uses: actions/setup-node@v7
         with:

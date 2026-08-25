@@ -41,9 +41,21 @@ jobs:
         with:
           # Full history: git diff base...HEAD and merge-base need enough depth.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Require a migration when schema.prisma changes
+        env:
+          GH_FETCH_TOKEN: ${{ github.token }}
         run: |
+          # persist-credentials: false left the workspace remote without a
+          # credential. Carry the job token as an HTTP extraheader (not in
+          # .git/config) so origin fetches can proceed, then drop it.
+          if [ -n "${GH_FETCH_TOKEN:-}" ]; then
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+            GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 -w0)"
+            export GIT_CONFIG_VALUE_0
+          fi
           # Use the PR base SHA (not a shallow tip-fetch). `git fetch --depth=1`
           # can orphan origin/<base> and yield "no merge base" against HEAD.
           BASE_SHA="${{ github.event.pull_request.base.sha }}"
@@ -52,6 +64,7 @@ jobs:
             BASE_SHA="$(git rev-parse "origin/${{ github.base_ref }}")"
           fi
           git fetch --no-tags origin "$BASE_SHA"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_FETCH_TOKEN
           CHANGED=$(git diff --name-only "${BASE_SHA}...HEAD")
 
           if ! echo "$CHANGED" | grep -q '^prisma/schema\.prisma$'; then
@@ -89,8 +102,18 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_FETCH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # persist-credentials: false left the workspace remote without a
+          # credential. Carry the job token as an HTTP extraheader (not in
+          # .git/config) so origin fetches can proceed, then drop it.
+          if [ -n "${GH_FETCH_TOKEN:-}" ]; then
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+            GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 -w0)"
+            export GIT_CONFIG_VALUE_0
+          fi
           # Prefer live tip of the base branch for merge-time ordering (#1290).
           git fetch --no-tags origin "$BASE_REF"
           BASE_SHA="$(git rev-parse "origin/$BASE_REF")"
@@ -98,6 +121,7 @@ jobs:
             BASE_SHA="$EVENT_BASE_SHA"
             git fetch --no-tags origin "$BASE_SHA"
           fi
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_FETCH_TOKEN
           echo "Ordering base SHA (origin/$BASE_REF tip): ${BASE_SHA}"
 
           # Path-change precheck: use `git diff --quiet` (no pipe). Under
@@ -169,17 +193,28 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_FETCH_TOKEN: ${{ github.token }}
           # contains() on a JSON array string is the stable GHA pattern for
           # "label present" without forking on label event types.
           MIGRATION_OVERRIDE: ${{ contains(toJSON(github.event.pull_request.labels.*.name), '"migration-override"') }}
         run: |
           set -euo pipefail
+          # persist-credentials: false left the workspace remote without a
+          # credential. Carry the job token as an HTTP extraheader (not in
+          # .git/config) so origin fetches can proceed, then drop it.
+          if [ -n "${GH_FETCH_TOKEN:-}" ]; then
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+            GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 -w0)"
+            export GIT_CONFIG_VALUE_0
+          fi
           git fetch --no-tags origin "$BASE_REF"
           BASE_SHA="$(git rev-parse "origin/$BASE_REF")"
           if [ -z "$BASE_SHA" ]; then
             BASE_SHA="$EVENT_BASE_SHA"
             git fetch --no-tags origin "$BASE_SHA"
           fi
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_FETCH_TOKEN
 
           if git diff --quiet "${BASE_SHA}...HEAD" -- 'prisma/migrations/'; then
             echo "prisma/migrations/** unchanged — migration lint not applicable."
@@ -219,18 +254,29 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_FETCH_TOKEN: ${{ github.token }}
           GITHUB_EVENT_PATH: ${{ github.event_path }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           # Advisory first per doctrine — leave unset / do not pass --enforce.
           # MIGRATION_IMMUTABILITY_ENFORCE: "1"
         run: |
           set -euo pipefail
+          # persist-credentials: false left the workspace remote without a
+          # credential. Carry the job token as an HTTP extraheader (not in
+          # .git/config) so origin fetches can proceed, then drop it.
+          if [ -n "${GH_FETCH_TOKEN:-}" ]; then
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+            GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 -w0)"
+            export GIT_CONFIG_VALUE_0
+          fi
           git fetch --no-tags origin "$BASE_REF"
           BASE_SHA="$(git rev-parse "origin/$BASE_REF")"
           if [ -z "$BASE_SHA" ]; then
             BASE_SHA="$EVENT_BASE_SHA"
             git fetch --no-tags origin "$BASE_SHA"
           fi
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_FETCH_TOKEN
 
           # Prefer the PR merge-base so we only scan this PR's commits, not
           # unrelated main history after the branch point.

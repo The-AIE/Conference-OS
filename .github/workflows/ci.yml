@@ -41,6 +41,32 @@ jobs:
           # Full history: neon-rehearsal-trust.test.mjs resolves the callee
           # SHA pin via `git show <40-hex>:.github/workflows/neon-rehearsal-cow.yml`.
           fetch-depth: 0
+          persist-credentials: false
+      # The neon-rehearsal-cow.yml callee pin can name a commit that is not
+      # reachable from main, so full history alone does not contain it and
+      # neon-rehearsal-trust.test.mjs has to fetch it. Do that here with an
+      # ephemeral in-memory auth header, before any PR-authored code runs, so
+      # the test resolves the pin from local objects and never needs a
+      # credential of its own.
+      - name: Prefetch SHA-pinned rehearsal callee commit
+        env:
+          GH_FETCH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          CALLER=.github/workflows/neon-schema-rehearsal.yml
+          if [ ! -f "$CALLER" ]; then exit 0; fi
+          PINS=$(grep -ohE 'neon-rehearsal-cow\.yml@[0-9a-f]{40}' "$CALLER" \
+            | sed 's/.*@//' | sort -u || true)
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_VALUE_0
+          for sha in $PINS; do
+            if git cat-file -e "${sha}^{commit}" 2>/dev/null; then continue; fi
+            git fetch --no-tags --quiet origin "$sha" \
+              || echo "warning: could not prefetch pinned commit $sha"
+          done
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_FETCH_TOKEN
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - name: Active-work isolation gate
@@ -127,11 +153,23 @@ jobs:
         with:
           # Need base/before history for a meaningful path diff.
           fetch-depth: 0
+          persist-credentials: false
 
       - id: detect
         name: Detect e2e-relevant path changes
+        env:
+          GH_FETCH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # persist-credentials: false left the workspace remote without a
+          # credential. Carry the job token as an HTTP extraheader (not in
+          # .git/config) so origin fetches can proceed, then drop it.
+          if [ -n "${GH_FETCH_TOKEN:-}" ]; then
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+            GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 -w0)"
+            export GIT_CONFIG_VALUE_0
+          fi
 
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE_SHA="${{ github.event.pull_request.base.sha }}"
@@ -158,6 +196,8 @@ jobs:
               exit 0
             fi
           fi
+
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_FETCH_TOKEN
 
           echo "Changed files:"
           echo "$CHANGED"
@@ -203,6 +243,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 1
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci
@@ -357,6 +398,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 1
+          persist-credentials: false
       - name: Enforce required E2E result
         env:
           PATH_DETECTION_RESULT: ${{ needs.detect-e2e-paths.result }}

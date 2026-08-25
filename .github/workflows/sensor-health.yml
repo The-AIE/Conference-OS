@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Audit sensors and upsert report issue
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
