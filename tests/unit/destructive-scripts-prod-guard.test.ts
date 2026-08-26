@@ -5,7 +5,7 @@
  */
 
 /**
- * #1481 — six destructive scripts must delegate to the shared hardened
+ * #1481 — listed destructive scripts must delegate to the shared hardened
  * production-DB guard. Pins both defects per script:
  *
  *   A. the `?host=` redirect that `new URL().hostname` misreads as nonprod
@@ -13,7 +13,7 @@
  *      migrate-deploy protected set
  *
  * Also pins fail-closed on present-but-unparseable DATABASE_URL, and
- * source-scans the six files so a hand-rolled `matchesProtectedDatabaseHost`
+ * source-scans the listed files so a hand-rolled `matchesProtectedDatabaseHost`
  * cannot sneak back.
  *
  * NEVER connects to a real database.
@@ -34,6 +34,7 @@ import { isForbiddenProductionHost as fieldEncryptionIsForbidden } from "../../s
 import { isForbiddenProductionHost as dedupeIsForbidden } from "../../scripts/dedupe-virtual-registration-session-email";
 import { isForbiddenProductionHost as siteIntegrationIsForbidden } from "../../scripts/backfill-site-integration-settings";
 import { isForbiddenProductionHost as slackWebhookIsForbidden } from "../../scripts/backfill-slack-webhook-encryption";
+import { isForbiddenProductionHost as purgeSeededEventsIsForbidden } from "../../scripts/purge-seeded-events";
 
 const DEMO_PROD_URL =
   "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db";
@@ -79,6 +80,11 @@ const SCRIPTS: Array<{
     name: "scripts/backfill-slack-webhook-encryption.ts",
     sourcePath: "scripts/backfill-slack-webhook-encryption.ts",
     isForbidden: slackWebhookIsForbidden,
+  },
+  {
+    name: "scripts/purge-seeded-events.ts",
+    sourcePath: "scripts/purge-seeded-events.ts",
+    isForbidden: purgeSeededEventsIsForbidden,
   },
 ];
 
@@ -155,6 +161,12 @@ describe("destructive scripts share the hardened production-DB guard (#1481)", (
   describe("scripts/backfill-slack-webhook-encryption.ts", () => {
     assertSharedGuardContract(
       SCRIPTS_BY_NAME["scripts/backfill-slack-webhook-encryption.ts"],
+    );
+  });
+
+  describe("scripts/purge-seeded-events.ts", () => {
+    assertSharedGuardContract(
+      SCRIPTS_BY_NAME["scripts/purge-seeded-events.ts"],
     );
   });
 });
