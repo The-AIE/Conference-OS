@@ -174,12 +174,31 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
       }
       return { registration, newlyConfirmed: false };
     }
-    // #1464: never confirm PENDING/CANCELLED rows on a demo event. CANCELLED
-    // is included so a toggle-expire race still records the charge ids
-    // instead of throwing and making Stripe retry forever.
+    // #1464: a registration that is already CANCELLED must never be
+    // resurrected to CONFIRMED by a late-arriving payment, and must never
+    // 500-loop Stripe's retries either — checked unconditionally (not gated
+    // on the event's CURRENT demoMode) because demoMode can be toggled OFF
+    // between a demo-mode cancellation and a delayed completed-payment
+    // webhook for that same session; gating on current demoMode would let
+    // that exact sequence fall through to the throw below with the charge
+    // never recorded anywhere (round-2 review finding on PR #1571).
+    if (registration.status === 'CANCELLED') {
+      const updated = await tx.registration.update({
+        where: { id: registration.id },
+        data: { stripePaymentId, paidAmountCents: paidAmount },
+      });
+      return {
+        registration: updated,
+        newlyConfirmed: false,
+        demoModeRejected: true as const,
+      };
+    }
+    // Never confirm a PENDING row on a currently-demo event — this one IS
+    // gated on current demoMode, since only a live demo event should refuse
+    // to convert a fresh PENDING purchase into a paid confirmation.
     if (
       registration.event.demoMode === true &&
-      (registration.status === 'PENDING' || registration.status === 'CANCELLED')
+      registration.status === 'PENDING'
     ) {
       const updated = await tx.registration.update({
         where: { id: registration.id },
@@ -418,14 +437,15 @@ export async function POST(request: NextRequest) {
             sessionId: session.id,
           };
           log.error(
-            'Demo Mode rejected a captured payment',
+            'Captured payment not confirmed: registration is CANCELLED (demo mode reject or prior cancellation)',
             undefined,
             demoModeRejectedFields
           );
           await recordActivity({
             eventId: confirmation.registration.eventId,
             name: ACTIVITY_EVENT_NAMES.registrationDemoModePaymentRejected,
-            summary: 'Demo Mode rejected a captured payment',
+            summary:
+              'Captured payment not confirmed: registration is CANCELLED (demo mode reject or prior cancellation)',
             subject: {
               kind: 'registration',
               id: confirmation.registration.id,

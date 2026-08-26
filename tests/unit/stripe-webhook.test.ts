@@ -343,16 +343,33 @@ describe('Stripe inventory webhook', () => {
   });
 
   it('does not revive a cancelled registration after a late payment event', async () => {
+    // #1464 round-2: a CANCELLED registration must never be revived to
+    // CONFIRMED by a late payment, but it also must not 500-loop Stripe's
+    // retries with the charge unrecorded — it records the payment ids and
+    // returns 200 without setting `status` (it stays CANCELLED).
     mocks.constructEvent.mockReturnValue(completedEvent());
     mocks.registrationFindUnique.mockResolvedValue({
       ...pendingRegistration(),
       status: 'CANCELLED',
     });
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
 
     const response = await POST(webhookRequest());
 
-    expect(response.status).toBe(500);
-    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
+      where: { id: 'registration-1' },
+      data: {
+        stripePaymentId: 'pi_test_1',
+        paidAmountCents: 12000,
+      },
+    });
   });
 
   it('does not oversell when a paid webhook arrives after inventory was reassigned', async () => {
@@ -476,7 +493,40 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
     expect(mocks.registrationUpdate).toHaveBeenCalledWith({
       where: { id: 'registration-1' },
       data: {
+        stripePaymentId: 'pi_test_1',
+        paidAmountCents: 12000,
+      },
+    });
+  });
+
+  it('records payment ids on an already-CANCELLED registration even after demoMode has been toggled back OFF (round-2 review regression)', async () => {
+    // A demo-mode sweep cancelled this registration earlier. If the admin
+    // then flips demoMode back off before the delayed `completed` webhook for
+    // that same session arrives, the backstop must still catch it — gating
+    // on the event's CURRENT demoMode would let this fall through to the
+    // pre-existing `status !== 'PENDING'` throw and 500-loop Stripe forever
+    // with the charge never recorded.
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({
         status: 'CANCELLED',
+        event: { totalCapacity: 1, demoMode: false },
+      })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
+      where: { id: 'registration-1' },
+      data: {
         stripePaymentId: 'pi_test_1',
         paidAmountCents: 12000,
       },
