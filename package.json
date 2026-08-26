@@ -55,7 +55,8 @@
     "agent:preflight": "node scripts/agent-preflight.mjs",
     "agent:packet": "node scripts/agent-dispatch-packet.mjs",
     "scale:bar:check": "node scripts/scale-bar-check.mjs",
-    "check:stale-test-dates": "node scripts/check-stale-test-dates.mjs"
+    "check:stale-test-dates": "node scripts/check-stale-test-dates.mjs",
+    "manifest:real-content-digests": "node scripts/update-real-content-manifest-digests.mjs"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
