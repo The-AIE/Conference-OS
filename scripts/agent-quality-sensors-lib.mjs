@@ -896,6 +896,66 @@ export function resolveArchiveDataTriggerPaths(base, head, { cwd } = {}) {
   return [...trigger].sort();
 }
 
+const REGULAR_FILE_MODES = new Set(["100644", "100755"]);
+
+function gitEntryMode(revision, path, cwd) {
+  try {
+    const out = execFileSync(
+      "git",
+      ["ls-tree", revision, "--", path],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], cwd }
+    );
+    const line = out.split("\n").find((entry) => entry.trim() !== "");
+    if (!line) return null;
+    return line.split(/\s+/, 1)[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Detect a symlink (or other non-regular git entry, e.g. a submodule) at the
+ * manifest path or any manifest-listed archive path, at either revision.
+ *
+ * This sensor decides whether to require a marker by comparing the diff's
+ * changed-file paths against the trigger-path set. A symlinked trigger path
+ * defeats that comparison: `git diff` reports the path that actually changed
+ * bytes (the symlink's target), not the symlink's own path, so a change
+ * routed through a manifest-listed symlink never intersects the trigger set
+ * and the sensor passes with no marker required. Resolving symlink targets
+ * into the trigger set would need to handle relative targets, targets outside
+ * the repo, and targets that are themselves symlinks -- out of scope for a
+ * same-repo trust boundary this sensor assumes. Fail closed instead: a
+ * non-regular entry anywhere in the trigger surface is an unconditional
+ * block, independent of the Archive-data marker, until the symlink is
+ * replaced with a regular tracked file.
+ *
+ * @param {string} base
+ * @param {string} head
+ * @param {string[]} triggerPaths
+ * @param {{ cwd?: string }} [options]
+ * @returns {string[]}
+ */
+export function detectArchiveNonRegularEntries(
+  base,
+  head,
+  triggerPaths,
+  { cwd } = {}
+) {
+  validateRevisionReference(base);
+  validateRevisionReference(head);
+  const offenders = new Set();
+  for (const revision of [base, head]) {
+    for (const path of triggerPaths) {
+      const mode = gitEntryMode(revision, path, cwd);
+      if (mode && !REGULAR_FILE_MODES.has(mode)) {
+        offenders.add(path);
+      }
+    }
+  }
+  return [...offenders].sort();
+}
+
 function formatArchiveFiles(paths) {
   return paths.join(", ");
 }
@@ -917,6 +977,7 @@ export function analyzeArchiveDataMarker({
   changedFiles = [],
   triggerPaths = [],
   metadata = parseQualityMetadata(),
+  nonRegularEntries = [],
 } = {}) {
   const blockers = [];
   const notices = [];
@@ -930,9 +991,17 @@ export function analyzeArchiveDataMarker({
   ].sort();
   const marker = metadata.archiveData ?? emptyMarker();
 
+  if (nonRegularEntries.length > 0) {
+    blockers.push(
+      `Archive-data trigger path(s) are not regular files: ${formatArchiveFiles(
+        [...nonRegularEntries].sort()
+      )}. A symlinked (or otherwise non-regular) manifest or archive path can route a real content change through a path this sensor never sees change. Replace it with a regular tracked file; no Archive-data marker can satisfy this.`
+    );
+  }
+
   if (archiveFiles.length === 0) {
     return {
-      passed: true,
+      passed: blockers.length === 0,
       blockers,
       advisories: [],
       notices,

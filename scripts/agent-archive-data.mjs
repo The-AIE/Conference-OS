@@ -13,6 +13,7 @@
 
 import {
   analyzeArchiveDataMarker,
+  detectArchiveNonRegularEntries,
   loadComparison,
   parseQualityMetadata,
   reportAnalysis,
@@ -25,10 +26,16 @@ try {
     comparison.base,
     comparison.head
   );
+  const nonRegularEntries = detectArchiveNonRegularEntries(
+    comparison.base,
+    comparison.head,
+    triggerPaths
+  );
   const analysis = analyzeArchiveDataMarker({
     changedFiles: comparison.changedFiles,
     triggerPaths,
     metadata: parseQualityMetadata(comparison.body, comparison.repository),
+    nonRegularEntries,
   });
 
   console.log(

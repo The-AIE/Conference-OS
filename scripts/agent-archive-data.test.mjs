@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +23,7 @@ import { load } from "js-yaml";
 import {
   ARCHIVE_DATA_MANIFEST_PATH,
   analyzeArchiveDataMarker,
+  detectArchiveNonRegularEntries,
   parseQualityMetadata,
   pathsFromDiffNameStatus,
   resolveArchiveDataTriggerPaths,
@@ -116,10 +118,17 @@ function evaluateArchiveData({ dir, base, head, body = "" }) {
   const triggerPaths = resolveArchiveDataTriggerPaths(base, head, {
     cwd: dir,
   });
+  const nonRegularEntries = detectArchiveNonRegularEntries(
+    base,
+    head,
+    triggerPaths,
+    { cwd: dir }
+  );
   return analyzeArchiveDataMarker({
     changedFiles: changedFiles(dir, base, head),
     triggerPaths,
     metadata: parseQualityMetadata(body, REPOSITORY),
+    nonRegularEntries,
   });
 }
 
@@ -353,6 +362,133 @@ test("missing manifest at both revisions still triggers on the manifest path its
   assert.match(
     result.blockers.join("\n"),
     /src\/lib\/seed-real-content-manifest\.json/
+  );
+});
+
+test("a symlinked archive path is rejected as non-regular, independent of the marker", () => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-data-"));
+  fixtureDirs.push(dir);
+  const target = "prisma/seed-data/speakers-2026-real.json";
+  git(dir, ["init", "-b", "main"]);
+  git(dir, ["config", "user.email", "archive-data@example.com"]);
+  git(dir, ["config", "user.name", "Archive Data"]);
+  git(dir, ["config", "commit.gpgsign", "false"]);
+
+  writeTree(dir, {
+    [ARCHIVE_DATA_MANIFEST_PATH]: manifestJson([SPEAKERS]),
+    [target]: speakersJson("Alice"),
+  });
+  mkdirSync(dirname(join(dir, SPEAKERS)), { recursive: true });
+  symlinkSync("speakers-2026-real.json", join(dir, SPEAKERS));
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-m", "base"]);
+  const base = git(dir, ["rev-parse", "HEAD"]);
+
+  writeTree(dir, { [target]: speakersJson("Invented Speaker") });
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-m", "head", "--allow-empty"]);
+  const head = git(dir, ["rev-parse", "HEAD"]);
+
+  const fixture = { dir, base, head };
+  const changed = changedFiles(dir, base, head);
+  assert.deepEqual(
+    changed,
+    [target],
+    "the diff must report the symlink's target, not the symlink itself"
+  );
+
+  const triggerPaths = resolveArchiveDataTriggerPaths(base, head, {
+    cwd: dir,
+  });
+  assert.equal(
+    triggerPaths.includes(SPEAKERS),
+    true,
+    "the manifest still lists the symlink path as a trigger path"
+  );
+  assert.equal(
+    triggerPaths.includes(target),
+    false,
+    "the symlink target is not itself a manifest-listed path"
+  );
+
+  const nonRegularEntries = detectArchiveNonRegularEntries(
+    base,
+    head,
+    triggerPaths,
+    { cwd: dir }
+  );
+  assert.deepEqual(nonRegularEntries, [SPEAKERS]);
+
+  const resultNoMarker = evaluateArchiveData({ ...fixture, body: "" });
+  assert.equal(resultNoMarker.passed, false);
+  assert.match(resultNoMarker.blockers.join("\n"), /not regular files/);
+  assert.match(resultNoMarker.blockers.join("\n"), new RegExp(SPEAKERS.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+
+  const resultWithMarker = evaluateArchiveData({
+    ...fixture,
+    body: VALID_MARKER,
+  });
+  assert.equal(
+    resultWithMarker.passed,
+    false,
+    "a valid Archive-data marker must not satisfy a non-regular trigger path"
+  );
+  assert.match(resultWithMarker.blockers.join("\n"), /not regular files/);
+});
+
+test("a symlinked manifest is rejected as non-regular", () => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-data-"));
+  fixtureDirs.push(dir);
+  const manifestTarget = "src/lib/seed-real-content-manifest-real.json";
+  git(dir, ["init", "-b", "main"]);
+  git(dir, ["config", "user.email", "archive-data@example.com"]);
+  git(dir, ["config", "user.name", "Archive Data"]);
+  git(dir, ["config", "commit.gpgsign", "false"]);
+
+  writeTree(dir, {
+    [manifestTarget]: manifestJson([SPEAKERS]),
+    [SPEAKERS]: speakersJson("Alice"),
+  });
+  mkdirSync(dirname(join(dir, ARCHIVE_DATA_MANIFEST_PATH)), {
+    recursive: true,
+  });
+  symlinkSync(
+    "seed-real-content-manifest-real.json",
+    join(dir, ARCHIVE_DATA_MANIFEST_PATH)
+  );
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-m", "base"]);
+  const base = git(dir, ["rev-parse", "HEAD"]);
+
+  writeTree(dir, { [SPEAKERS]: speakersJson("Invented Speaker") });
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-m", "head", "--allow-empty"]);
+  const head = git(dir, ["rev-parse", "HEAD"]);
+
+  const fixture = { dir, base, head };
+  const triggerPaths = resolveArchiveDataTriggerPaths(base, head, {
+    cwd: dir,
+  });
+  assert.deepEqual(
+    triggerPaths,
+    [ARCHIVE_DATA_MANIFEST_PATH],
+    "a symlinked manifest cannot be parsed for listed paths, so only the manifest path itself is a trigger"
+  );
+
+  const nonRegularEntries = detectArchiveNonRegularEntries(
+    base,
+    head,
+    triggerPaths,
+    { cwd: dir }
+  );
+  assert.deepEqual(nonRegularEntries, [ARCHIVE_DATA_MANIFEST_PATH]);
+
+  const result = evaluateArchiveData({ ...fixture, body: VALID_MARKER });
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /not regular files/);
+  assert.match(
+    result.blockers.join("\n"),
+    /seed-real-content-manifest\.json/
   );
 });
 
