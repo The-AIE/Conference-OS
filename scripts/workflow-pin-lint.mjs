@@ -32,9 +32,9 @@ export const QUALITY_STEP_NAME = "Lint workflow pins";
 
 export const RUNNER_SCRIPT_PATH = "scripts/workflow-pin-lint.mjs";
 
-/** Same-repo reusable-workflow call: owner/repo/path@ref */
+/** Same-repo reusable-workflow call: owner/repo/path@ref (owner/repo is case-insensitive). */
 export const SAME_REPO_USES_RE =
-  /^The-AIE\/conference-os\/(\.github\/workflows\/[^@]+\.ya?ml)@(.+)$/;
+  /^The-AIE\/conference-os\/(\.github\/workflows\/[^@]+\.ya?ml)@(.+)$/i;
 
 export const FULL_SHA_RE = /^[0-9a-f]{40}$/;
 
@@ -79,7 +79,10 @@ function escapeRegExp(value) {
  */
 export function locateJobUsesLine(source, jobId) {
   const lines = String(source).split("\n");
-  const jobKey = new RegExp(`^(\\s*)${escapeRegExp(jobId)}:\\s*(.*)$`);
+  const escaped = escapeRegExp(jobId);
+  const jobKey = new RegExp(
+    `^(\\s*)(?:"${escaped}"|'${escaped}'|${escaped}):\\s*(.*)$`
+  );
   for (let i = 0; i < lines.length; i += 1) {
     const raw = lines[i];
     if (raw.trimStart().startsWith("#")) continue;

@@ -34,9 +34,12 @@ import {
   REASON_MISSING_FILE,
   REASON_NOT_FULL_SHA,
   RUNNER_SCRIPT_PATH,
+  SAME_REPO_USES_RE,
   collectJobLevelUses,
   formatFailure,
   lintWorkflowPins,
+  locateJobUsesLine,
+  parseSameRepoUses,
   reasonNotAncestor,
 } from "./workflow-pin-lint.mjs";
 
@@ -429,4 +432,103 @@ test("a SHA that does not exist at all fails the object-exists check", () => {
   assert.equal(result.passed, false);
   assert.equal(result.failures[0].sha, zeros);
   assert.equal(result.failures[0].reason, REASON_DOES_NOT_EXIST);
+});
+
+test("SAME_REPO_USES_RE matches The-AIE/conference-os in any case", () => {
+  const sha = "a".repeat(40);
+  const pathAndRef = `.github/workflows/neon-rehearsal-cow.yml@${sha}`;
+  const cases = [
+    `The-AIE/conference-os/${pathAndRef}`,
+    `the-aie/conference-os/${pathAndRef}`,
+    `THE-AIE/CONFERENCE-OS/${pathAndRef}`,
+    `the-AIE/Conference-OS/${pathAndRef}`,
+  ];
+  for (const uses of cases) {
+    assert.ok(
+      SAME_REPO_USES_RE.test(uses),
+      `expected same-repo match for ${uses}`
+    );
+    const parsed = parseSameRepoUses(uses);
+    assert.ok(parsed, `parseSameRepoUses must accept ${uses}`);
+    assert.equal(parsed.workflowPath, ".github/workflows/neon-rehearsal-cow.yml");
+    assert.equal(parsed.ref, sha);
+  }
+});
+
+test("a different owner/repo is not treated as same-repo", () => {
+  const sha = "b".repeat(40);
+  const others = [
+    `Some-Other-Org/other-repo/.github/workflows/x.yml@${sha}`,
+    `The-AIE/other-repo/.github/workflows/x.yml@${sha}`,
+    `other-org/conference-os/.github/workflows/x.yml@${sha}`,
+    `The-AIE/conference-os-extra/.github/workflows/x.yml@${sha}`,
+  ];
+  for (const uses of others) {
+    assert.equal(
+      parseSameRepoUses(uses),
+      null,
+      `must not treat different repo as same-repo: ${uses}`
+    );
+    assert.equal(SAME_REPO_USES_RE.test(uses), false);
+  }
+});
+
+test("lowercase same-repo uses: pinned to a dangling SHA fails lintWorkflowPins", () => {
+  const fixture = makePinRepo();
+  writeFileSync(
+    join(fixture.workflowsDir, "caller.yml"),
+    `name: caller
+on: push
+jobs:
+  rehearse:
+    uses: the-aie/conference-os/.github/workflows/neon-rehearsal-cow.yml@${fixture.danglingSha}
+`
+  );
+
+  const result = lintWorkflowPins(fixture.workflowsDir, {
+    gitCwd: fixture.repo,
+    baseRef: fixture.mainSha,
+  });
+  console.log("[non-vacuity case-insensitive dangling]", result);
+  for (const failure of result.failures) {
+    console.log(
+      "[non-vacuity case-insensitive dangling failure]",
+      formatFailure(failure)
+    );
+  }
+
+  assert.equal(
+    result.checked,
+    1,
+    "lowercase same-repo uses: must be SHA-validated, not skipped"
+  );
+  assert.equal(result.passed, false);
+  assert.equal(result.failures.length, 1);
+  const failure = result.failures[0];
+  assert.equal(failure.file, "caller.yml");
+  assert.equal(failure.sha, fixture.danglingSha);
+  assert.equal(failure.reason, reasonNotAncestor(fixture.mainSha));
+});
+
+test("quoted job keys still map to the uses: source line", () => {
+  const sha = "c".repeat(40);
+  const source = `name: caller
+on: push
+jobs:
+  "rehearse":
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@${sha}
+`;
+  const dir = scratch("pin-lint-quoted-job-");
+  writeFileSync(join(dir, "quoted.yml"), source);
+
+  const collected = collectJobLevelUses(dir);
+  assert.equal(collected.length, 1);
+  assert.equal(collected[0].jobId, "rehearse");
+  assert.notEqual(
+    collected[0].line,
+    1,
+    "quoted job keys must not fall back to line 1"
+  );
+  assert.equal(collected[0].line, 5);
+  assert.equal(locateJobUsesLine(source, "rehearse"), 5);
 });
