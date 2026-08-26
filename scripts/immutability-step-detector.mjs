@@ -20,72 +20,45 @@
  * every construct this module set out to model (eval, bash -c, backticks,
  * unresolved indirection that could hide --advisory or a skip, GitHub
  * interpolation) and on the job/step `if:` and `continue-on-error`
- * control surfaces. It is NOT a general shell-semantics evaluator, and it
- * is not claimed to be sound against every possible evasion — see "Known
- * gaps" below for the ones a round-2 independent review (#1540) found
- * that this module does not yet close. Filed as a follow-up rather than
- * fixed in this PR because each needs real control-flow / word-splitting
- * modeling, not a bounded patch.
+ * control surfaces. It is NOT a general shell-semantics evaluator.
  *
- * Known gaps (tracked in the #1540 follow-up issue, NOT fixed here):
+ * A PASS means (A) the guard is invoked with the argv the detector saw,
+ * on every execution path the step can complete through, AND (B) the
+ * step cannot exit 0 if that invocation exited nonzero. Property A is
+ * an explicit per-AST-kind credit table (`CREDIT_GUARD`): only
+ * top-level sequential statements, if/elif conditions, && / || left
+ * operands, and `!` inners may set `guard`. && / || right operands and
+ * if/elif then/else bodies may not. Env/assignment walking is
+ * independent of credit — `BASE_SHA=...` inside an if then-body still
+ * applies to a later sequential invocation (the live workflow).
  *
- * 1. Short-circuit POSITION is not modeled. `walk()` records a guard
- *    invocation whenever it appears anywhere in the AST, including a
- *    branch that real shell semantics would never execute — e.g.
- *    `true || node scripts/migration-immutability-guard.mjs --base "$SHA"`
- *    never runs the guard (the `true` short-circuits it), but this
- *    module still sets `guard` from walking the right-hand side and
- *    returns PASS. Likewise an `if false; then <guard>; fi` branch.
- * 2. The short-circuit check only recognizes a fixed set of "truthy
- *    no-op" recovery commands (`true`, `:`, `/bin/true`, `/usr/bin/true`,
- *    `exit 0`) on the right of `guard || <recovery>`. Any other
- *    unconditionally-successful command in that position (e.g.
- *    `guard || echo "ignored"`) launders a real guard failure into a
- *    green step exactly like `|| true` does, without being recognized as
- *    one.
- * 3. `resolveParts()` does not model unquoted-expansion word splitting.
- *    An assignment like `BASE_SHA='deadbeef --advisory'` followed by an
- *    UNQUOTED `--base $BASE_SHA` resolves to one argv value here, but a
- *    real shell splits the unquoted expansion on whitespace into two
- *    argv words, smuggling `--advisory` through the `--base` slot. The
- *    same gap applies to an opaque command substitution used unquoted.
- * 4. `set +e` followed by a trailing unconditional `exit 0` is not
- *    modeled: GitHub Actions runs multi-line `run:` steps under `bash -e`
- *    by default, so an un-wrapped failing guard normally aborts the step
- *    on its own — but `set +e` disables that, and neither it nor a bare
- *    top-level `exit 0` appearing later in the script (outside any
- *    `&&`/`||`) is recognized as overriding the guard's own exit code.
- *    `!` negation (finding rounds 3/4/5/6) was the same shape of bug — the
- *    guard's own exit status gets overridden by something textually
- *    near it — and IS fixed in this module (`walk()`'s `not` handling,
- *    plus `nodeContainsGuard()` rebuilt to fully mirror `walk()`'s
- *    traversal AND its sequential environment threading); `set +e`/
- *    trailing `exit` needs shell-OPTION-state tracking across a sequence
- *    of statements, which is a larger change than the `not` fix and is
- *    left for the follow-up issue.
- * 5. `classifyNodeCommand()` applies a simple command's prefix (`NAME=value
- *    command args`) assignments to `env` BEFORE resolving that same
- *    command's own argv, and treats them as persisting to later
- *    statements. Real bash does neither: `args` are expanded using the
- *    environment as it stood BEFORE this statement (a prefix assignment
- *    never affects its own command's argument expansion), and a
- *    command-scoped assignment (one with argv, not a bare `VAR=value`)
- *    does not persist after that command returns. Concretely,
- *    `GUARD=/dev/null` then `GUARD=scripts/migration-immutability-guard.mjs
- *    node "$GUARD" --base "$SHA"` resolves `"$GUARD"` here as the guard
- *    script (using the just-applied prefix value), while real bash
- *    resolves it as `/dev/null` (the OLD value — the prefix assignment
- *    hasn't taken effect for that command's own argument expansion yet)
- *    and never runs the guard at all. This is a false PASS, distinct from
- *    round 6/7's sequential-sibling threading (this is about a SINGLE
- *    statement's own prefix, not an earlier sibling). Left for the
- *    follow-up issue rather than fixed here: `classifyNodeCommand()` is
- *    the single most shared function in this module (`walk()`,
- *    `nodeContainsGuard()`, `isGuardNode()`, and `isGitDiffQuietNode()`
- *    all go through it), so a fix needs re-verification against every
- *    existing test, not just a new fixture — exactly the kind of change
- *    this docstring's own "don't rush a parser fix under review pressure"
- *    reasoning applies to.
+ * Closed in #1568:
+ * 1. Credit-by-position (property A): `true || guard`,
+ *    `if false; then guard; fi`, and `false && guard` are not credited.
+ * 2. `||` laundering (property B): `guard || <anything>` is
+ *    SHORT_CIRCUIT unconditionally — the right side is not inspected
+ *    (no echo/printf/true allow-list). A guard in an if/elif condition
+ *    is also SHORT_CIRCUIT (POSIX if returns 0 when the condition fails
+ *    and there is no else).
+ * 3. Unquoted expansion field-splitting in `resolveArgv` (not
+ *    `resolveParts`, which assignments share). Quoted expansions are
+ *    never split; an unquoted opaque/unresolved expansion is
+ *    UNANALYZABLE. A persisting or prefix `IFS` assignment makes
+ *    unquoted expansions UNANALYZABLE (custom IFS is not modeled).
+ * 4. `set +e` as a sequential statement plus a later unconditional
+ *    `exit 0` (or any later top-level statement after a guard that ran
+ *    with errexit off).
+ * 5. Prefix assignments are not visible to the same command's argv and
+ *    do not persist past a command that has argv.
+ *
+ * Remaining limitations (not claimed closed):
+ * - No constant-folding of `true`/`false` conditions (the credit table
+ *   rejects those evasions by position instead).
+ * - `guard && exit 0` is still rejected as SHORT_CIRCUIT (over-strict;
+ *   a failing guard already fails the step). Locked by mi1-and-exit-0.yml.
+ * - `guard || false` / `guard || exit 1` are also SHORT_CIRCUIT
+ *   (over-strict fail-closed; the right side is not classified).
+ * - Custom IFS values are not interpreted; IFS assignment fail-closes.
  *
  * Also note (not a security gap, the opposite direction): the `&&`-based
  * short-circuit check flags `guard && exit 0` as if it laundered a
@@ -95,18 +68,6 @@
  * unsafe. Left as-is (removing it would touch an already-named test,
  * which the Absolute rule reserves for a review of the guard itself) but
  * do not read `mi1-and-exit-0.yml`'s title as evidence of a real evasion.
- *
- * None of gaps 1-5 make anything WORSE than the #1527 phrase-regex this
- * module replaces — that regex missed all of the above too, plus the
- * fifteen evasion classes this module does close (see the mutation-proof
- * test). They do mean this module is not yet a complete replacement for
- * "read the workflow file by hand," and the job/step-level
- * `continue-on-error`, `!` negation (including through `if` bodies and
- * conditions, and through variable-assigned invocations), and the
- * `andor` snapshot-timing checks above exist precisely because they were
- * the ones cheap enough to close soundly within this PR across seven
- * independent-review rounds, without touching the shared
- * `classifyNodeCommand()` function gap 5 needs.
  */
 
 import { normalizeShellContinuations } from "./normalize-shell-continuations.mjs";
@@ -138,6 +99,31 @@ const KIND = Object.freeze({
 });
 
 export const IMMUTABILITY_FAILURE_KIND = KIND;
+
+/**
+ * Property A: where a guard invocation may be credited as the step's
+ * real invocation. Env/assignment walking does not consult this table.
+ *
+ * | AST position              | Credit? |
+ * |---------------------------|---------|
+ * | top-level sequential stmt | yes     |
+ * | if/elif condition         | yes     |
+ * | && / || left operand      | yes     |
+ * | && / || right operand     | no      |
+ * | if/elif then/else body    | no      |
+ * | inside `!`                | yes     |
+ */
+const CREDIT_GUARD = Object.freeze({
+  script_body: true,
+  if_cond: true,
+  elif_cond: true,
+  andor_left: true,
+  not_inner: true,
+  andor_right: false,
+  if_then: false,
+  elif_body: false,
+  if_else: false,
+});
 
 const SHELLS_WITH_C = new Set([
   "bash",
@@ -428,7 +414,7 @@ function readWord(src, i) {
         }
         if (src[i] === "$" && src[i + 1] === "(") {
           const subst = readCommandSubst(src, i);
-          parts.push({ kind: "subst", inner: subst.inner });
+          parts.push({ kind: "subst", inner: subst.inner, quoted: true });
           i = subst.next;
           continue;
         }
@@ -463,7 +449,7 @@ function readWord(src, i) {
 
     if (c === "$" && src[i + 1] === "(") {
       const subst = readCommandSubst(src, i);
-      parts.push({ kind: "subst", inner: subst.inner });
+      parts.push({ kind: "subst", inner: subst.inner, quoted: false });
       i = subst.next;
       continue;
     }
@@ -993,16 +979,25 @@ function analyzeSubst(inner, env, depth) {
       err instanceof Error ? err.message : "subst parse",
     );
   }
-  const argv = [];
-  for (const word of simple.argvWords) {
-    const resolved = resolveParts(word.parts, env, depth);
-    if (resolved.kind === "unanalyzable") return resolved;
-    if (resolved.kind === "unresolved") {
-      argv.push(`$${resolved.name}`);
-      continue;
-    }
-    argv.push(resolved.value ?? "");
+  const resolvedArgv = resolveArgv(simple.argvWords, env, depth);
+  if (!resolvedArgv.ok) {
+    return opaqueOrDangerousSubst(
+      inner,
+      resolvedArgv.resolved.reason ?? "subst argv",
+    );
   }
+  if (
+    resolvedArgv.argv.length === 3 &&
+    resolvedArgv.argv.every((arg) => arg.kind === "literal") &&
+    (resolvedArgv.argv[0].value === "printf" ||
+      resolvedArgv.argv[0].value.endsWith("/printf")) &&
+    resolvedArgv.argv[1].value === "%s"
+  ) {
+    return { kind: "literal", value: resolvedArgv.argv[2].value };
+  }
+  const argv = resolvedArgv.argv.map((arg) =>
+    arg.kind === "literal" ? arg.value : displayArg(arg),
+  );
   if (allowedSubstArgv(argv)) return { kind: "opaque" };
   return {
     kind: "unanalyzable",
@@ -1010,14 +1005,132 @@ function analyzeSubst(inner, env, depth) {
   };
 }
 
-function resolveArgv(argvWords, env) {
+function wordHasUnquotedExpansion(parts) {
+  return parts.some(
+    (part) =>
+      (part.kind === "param" || part.kind === "subst") && !part.quoted,
+  );
+}
+
+function splitDefaultIfs(value) {
+  if (value === "") return [];
+  return value.split(/[ \t\n]+/).filter((field) => field !== "");
+}
+
+/**
+ * Field-split one argv word that contains an unquoted expansion.
+ * Quoted expansions and literals are never split; unquoted opaque /
+ * unresolved expansions fail closed (could hide extra flags).
+ *
+ * @param {object[]} parts
+ * @param {Record<string, {kind: string, value?: string}>} env
+ * @param {number} depth
+ */
+function fieldSplitWord(parts, env, depth) {
+  const slots = [{ kind: "literal", value: "" }];
+  for (const part of parts) {
+    if (part.kind === "literal") {
+      slots[slots.length - 1].value += part.value;
+      continue;
+    }
+    if (part.kind === "github") {
+      return {
+        ok: false,
+        resolved: { kind: "unanalyzable", reason: "${{ }} interpolation" },
+      };
+    }
+    if (part.kind !== "param" && part.kind !== "subst") {
+      return {
+        ok: false,
+        resolved: { kind: "unanalyzable", reason: `word part ${part.kind}` },
+      };
+    }
+    const resolved = resolveParts([part], env, depth);
+    if (part.quoted) {
+      if (resolved.kind === "unanalyzable") return { ok: false, resolved };
+      if (resolved.kind !== "literal") {
+        return {
+          ok: false,
+          resolved: {
+            kind: "unanalyzable",
+            reason:
+              "quoted expansion mixed with unquoted expansion in one argv word",
+          },
+        };
+      }
+      slots[slots.length - 1].value += resolved.value;
+      continue;
+    }
+    if (resolved.kind === "unanalyzable") {
+      return {
+        ok: false,
+        resolved: {
+          kind: "unanalyzable",
+          reason: `unquoted expansion field-split is unanalyzable (${resolved.reason})`,
+        },
+      };
+    }
+    if (resolved.kind !== "literal") {
+      return {
+        ok: false,
+        resolved: {
+          kind: "unanalyzable",
+          reason:
+            "unquoted expansion could field-split into extra flags (--advisory)",
+        },
+      };
+    }
+    const fields = splitDefaultIfs(resolved.value);
+    const leading = /^[ \t\n]/.test(resolved.value);
+    const trailing = /[ \t\n]$/.test(resolved.value);
+    if (fields.length === 0) {
+      if ((leading || trailing) && slots[slots.length - 1].value !== "") {
+        slots.push({ kind: "literal", value: "" });
+      }
+      continue;
+    }
+    slots[slots.length - 1].value += fields[0];
+    for (let i = 1; i < fields.length; i += 1) {
+      slots.push({ kind: "literal", value: fields[i] });
+    }
+    if (trailing) {
+      slots.push({ kind: "literal", value: "" });
+    }
+  }
+  const nonempty = slots.filter((slot) => slot.value !== "");
+  if (nonempty.length === 0) {
+    return { ok: true, argv: [{ kind: "literal", value: "" }] };
+  }
+  return { ok: true, argv: nonempty };
+}
+
+function resolveArgv(argvWords, env, depth = 0) {
   const argv = [];
   for (const word of argvWords) {
-    const resolved = resolveParts(word.parts, env);
-    if (resolved.kind === "unanalyzable") {
-      return { ok: false, resolved, argv };
+    if (!wordHasUnquotedExpansion(word.parts)) {
+      const resolved = resolveParts(word.parts, env, depth);
+      if (resolved.kind === "unanalyzable") {
+        return { ok: false, resolved, argv };
+      }
+      argv.push(resolved);
+      continue;
     }
-    argv.push(resolved);
+    if (Object.hasOwn(env, "IFS")) {
+      return {
+        ok: false,
+        resolved: {
+          kind: "unanalyzable",
+          reason:
+            "unquoted expansion after IFS assignment (field-splitting is unanalyzable)",
+        },
+        argv,
+      };
+    }
+    const split = fieldSplitWord(word.parts, env, depth);
+    if (!split.ok) {
+      return { ok: false, resolved: split.resolved, argv };
+    }
+    argv.push(...split.argv);
   }
   return { ok: true, argv };
 }
@@ -1044,13 +1157,69 @@ function isExitZero(node, env) {
   return argv[1].kind === "literal" && argv[1].value === "0";
 }
 
-function isTruthyNoop(node, env) {
-  if (isExitZero(node, env)) return true;
-  if (node?.kind !== "simple") return false;
-  const { ok, argv } = resolveArgv(node.argvWords, env);
-  if (!ok || argv.length !== 1 || argv[0].kind !== "literal") return false;
-  const value = argv[0].value;
-  return value === "true" || value === ":" || value === "/bin/true" || value === "/usr/bin/true";
+/**
+ * Track bash `errexit` through `set -e` / `set +e` / `set -o errexit`.
+ * GitHub Actions runs `run:` steps under `bash -e`, so the default is on.
+ *
+ * @param {object[]} argv
+ * @param {boolean} errexit
+ */
+function applySetErrexit(argv, errexit) {
+  if (!argv.length || argv[0].kind !== "literal") {
+    return { errexit, unanalyzable: "non-literal set command" };
+  }
+  const name = argv[0].value;
+  if (name !== "set" && !name.endsWith("/set")) {
+    return { errexit };
+  }
+  const args = [];
+  for (let i = 1; i < argv.length; i += 1) {
+    if (argv[i].kind !== "literal") {
+      return {
+        errexit,
+        unanalyzable: "non-literal set argument (could hide +e)",
+      };
+    }
+    args.push(argv[i].value);
+  }
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === "--") break;
+    if (a === "-o" || a === "+o") {
+      const opt = args[i + 1];
+      if (opt === undefined) {
+        return { errexit, unanalyzable: "set -o without option name" };
+      }
+      i += 1;
+      if (opt === "errexit") errexit = a === "-o";
+      continue;
+    }
+    if (a.length >= 2 && (a[0] === "-" || a[0] === "+") && a[1] !== "-") {
+      const enable = a[0] === "-";
+      for (let j = 1; j < a.length; j += 1) {
+        const ch = a[j];
+        if (ch === "e") {
+          errexit = enable;
+          continue;
+        }
+        if (ch === "o") {
+          const opt = args[i + 1];
+          if (opt === undefined) {
+            return { errexit, unanalyzable: "set -o without option name" };
+          }
+          if (j !== a.length - 1) {
+            return {
+              errexit,
+              unanalyzable: "set -o clustered with trailing letters",
+            };
+          }
+          i += 1;
+          if (opt === "errexit") errexit = enable;
+        }
+      }
+    }
+  }
+  return { errexit };
 }
 
 function gitDiffSkipFlag(argv) {
@@ -1080,8 +1249,15 @@ function looksLikeGuardScript(resolved) {
 
 function classifyNodeCommand(node, env) {
   if (node?.kind !== "simple") return { type: "other" };
+  // Prefix assignments must not affect this command's own argv (bash
+  // expands args from the environment as it stood BEFORE this statement)
+  // and must not persist past a command that has argv. Bare `NAME=value`
+  // (no argv) still persists for later statements.
+  const persist = node.argvWords.length === 0;
+  const preEnv = cloneEnv(env);
+  const assignTarget = persist ? env : cloneEnv(env);
   for (const assignment of node.assignments) {
-    const resolved = applyAssignment(env, assignment);
+    const resolved = applyAssignment(assignTarget, assignment);
     if (resolved.kind === "unanalyzable") {
       return { type: "unanalyzable", reason: resolved.reason };
     }
@@ -1089,7 +1265,10 @@ function classifyNodeCommand(node, env) {
   if (node.argvWords.length === 0) {
     return { type: "assignment" };
   }
-  const resolved = resolveArgv(node.argvWords, env);
+  if (node.assignments.some((assignment) => assignment.name === "IFS")) {
+    preEnv.IFS = { kind: "unanalyzable", reason: "IFS assignment" };
+  }
+  const resolved = resolveArgv(node.argvWords, preEnv);
   if (!resolved.ok) {
     return { type: "unanalyzable", reason: resolved.resolved.reason };
   }
@@ -1257,25 +1436,77 @@ function analyzeAst(ast) {
   const env = cloneEnv(OPAQUE_ENV);
   const findings = [];
   let guard = null;
+  // GitHub Actions runs `run:` steps under `bash -e`.
+  let errexit = true;
+  let guardUnderPlusE = false;
 
   const record = (result) => {
     if (result && result.ok === false) findings.push(result);
   };
 
-  const walk = (node) => {
+  const condHasGuard = (list) => {
+    const snap = cloneEnv(env);
+    return list.some((stmt) => nodeContainsGuard(stmt, snap));
+  };
+
+  const walk = (node, credit) => {
     if (!node) return;
     if (node.kind === "script") {
-      for (const stmt of node.body) walk(stmt);
+      for (const stmt of node.body) walk(stmt, CREDIT_GUARD.script_body);
+      if (guardUnderPlusE && node.body.length > 0) {
+        const last = node.body[node.body.length - 1];
+        if (
+          isExitZero(last, cloneEnv(env)) ||
+          !isGuardNode(last, cloneEnv(env))
+        ) {
+          record(
+            fail(
+              KIND.SHORT_CIRCUIT,
+              "immutability guard exit status is overridden by set +e followed by a later unconditional exit 0 (or later command)",
+            ),
+          );
+        }
+      }
       return;
     }
     if (node.kind === "if") {
-      for (const stmt of node.cond) walk(stmt);
-      for (const stmt of node.thenBody) walk(stmt);
-      for (const elif of node.elifs) {
-        for (const stmt of elif.cond) walk(stmt);
-        for (const stmt of elif.body) walk(stmt);
+      // Property B: a guard used as an if/elif condition always runs
+      // (property A credits it) but POSIX if returns 0 when the
+      // condition fails and there is no else. Fail closed regardless
+      // of whether an else branch exists.
+      if (condHasGuard(node.cond)) {
+        record(
+          fail(
+            KIND.SHORT_CIRCUIT,
+            "immutability guard is short-circuited as an if/elif condition (POSIX if returns 0 when the condition fails and there is no else that fails)",
+          ),
+        );
       }
-      for (const stmt of node.elseBody) walk(stmt);
+      for (const stmt of node.cond) {
+        walk(stmt, credit && CREDIT_GUARD.if_cond);
+      }
+      for (const stmt of node.thenBody) {
+        walk(stmt, credit && CREDIT_GUARD.if_then);
+      }
+      for (const elif of node.elifs) {
+        if (condHasGuard(elif.cond)) {
+          record(
+            fail(
+              KIND.SHORT_CIRCUIT,
+              "immutability guard is short-circuited as an if/elif condition (POSIX if returns 0 when the condition fails and there is no else that fails)",
+            ),
+          );
+        }
+        for (const stmt of elif.cond) {
+          walk(stmt, credit && CREDIT_GUARD.elif_cond);
+        }
+        for (const stmt of elif.body) {
+          walk(stmt, credit && CREDIT_GUARD.elif_body);
+        }
+      }
+      for (const stmt of node.elseBody) {
+        walk(stmt, credit && CREDIT_GUARD.if_else);
+      }
       return;
     }
     if (node.kind === "not") {
@@ -1291,7 +1522,7 @@ function analyzeAst(ast) {
           ),
         );
       }
-      walk(node.inner);
+      walk(node.inner, credit && CREDIT_GUARD.not_inner);
       return;
     }
     if (node.kind === "andor") {
@@ -1307,13 +1538,14 @@ function analyzeAst(ast) {
       // corrupt the re-check of `node.left`, hiding the `|| true`-style
       // short-circuit (#1540 round 7).
       const preSnap = cloneEnv(env);
-      walk(node.left);
-      walk(node.right);
+      walk(node.left, credit && CREDIT_GUARD.andor_left);
+      walk(node.right, credit && CREDIT_GUARD.andor_right);
       if (
         node.op === "||" &&
-        nodeContainsGuard(node.left, cloneEnv(preSnap)) &&
-        isTruthyNoop(node.right, env)
+        nodeContainsGuard(node.left, cloneEnv(preSnap))
       ) {
+        // Property B: do not inspect the right side at all. `|| echo`,
+        // `|| printf`, `|| true`, `|| false`, `|| exit 1` all fail closed.
         record(
           fail(
             KIND.SHORT_CIRCUIT,
@@ -1388,6 +1620,25 @@ function analyzeAst(ast) {
         );
         return;
       }
+      if (
+        classified.type === "other" &&
+        classified.argv?.[0]?.kind === "literal" &&
+        (classified.argv[0].value === "set" ||
+          classified.argv[0].value.endsWith("/set")) &&
+        credit
+      ) {
+        const next = applySetErrexit(classified.argv, errexit);
+        if (next.unanalyzable) {
+          record(
+            fail(
+              KIND.UNANALYZABLE,
+              `unanalyzable construct in immutability step: ${next.unanalyzable}`,
+            ),
+          );
+          return;
+        }
+        errexit = next.errexit;
+      }
       if (classified.type === "node") {
         const argv = classified.argv;
         const scriptIndex = classified.scriptIndex;
@@ -1429,12 +1680,15 @@ function analyzeAst(ast) {
           record(problem);
           return;
         }
-        guard = { argv: argv.map(displayArg) };
+        if (credit) {
+          guard = { argv: argv.map(displayArg) };
+          if (!errexit) guardUnderPlusE = true;
+        }
       }
     }
   };
 
-  walk(ast);
+  walk(ast, CREDIT_GUARD.script_body);
   if (findings.length > 0) return findings[0];
   if (!guard) {
     return fail(

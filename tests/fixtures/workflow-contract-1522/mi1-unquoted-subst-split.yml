@@ -1,0 +1,11 @@
+name: mi1-unquoted-subst-split
+jobs:
+  schema-migration-guard:
+    steps:
+      - name: Advisory — migration file immutability within PR history
+        run: |
+          ADV='deadbeef --advisory'
+          node scripts/migration-immutability-guard.mjs --base $(printf '%s' "$ADV")
+  detect-prisma-paths:
+    steps:
+      - run: echo detect

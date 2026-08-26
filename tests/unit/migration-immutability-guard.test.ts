@@ -856,6 +856,108 @@ describe("migration-immutability-guard (#1354)", () => {
       );
     });
 
+    it("rejects true || guard (guard is not on a guaranteed-to-execute path) (#1568)", () => {
+      const doc = loadFixture("mi1-true-or-guard.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(
+        /must invoke node scripts\/migration-immutability-guard\.mjs --base/,
+      );
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects if false; then guard; fi (then-body is not credited) (#1568)", () => {
+      const doc = loadFixture("mi1-if-false-then-guard.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(
+        /must invoke node scripts\/migration-immutability-guard\.mjs --base/,
+      );
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects false && guard (&& right is not credited) (#1568)", () => {
+      const doc = loadFixture("mi1-false-and-guard.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(
+        /must invoke node scripts\/migration-immutability-guard\.mjs --base/,
+      );
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects guard || echo ignored (|| laundering, not an echo allow-list) (#1568)", () => {
+      const doc = loadFixture("mi1-or-echo.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/short-circuited with \|\| true/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects guard || printf (|| laundering, not a printf allow-list) (#1568)", () => {
+      const doc = loadFixture("mi1-or-printf.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/short-circuited with \|\| true/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects if guard; then :; fi (if-condition does not fail the step) (#1568)", () => {
+      const doc = loadFixture("mi1-if-cond-guard.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(
+        /short-circuited as an if\/elif condition/,
+      );
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects unquoted --base $BASE_SHA field-splitting that smuggles --advisory (#1568)", () => {
+      const doc = loadFixture("mi1-unquoted-param-split.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/--advisory/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects unquoted --base $(printf ...) field-splitting that smuggles --advisory (#1568)", () => {
+      const doc = loadFixture("mi1-unquoted-subst-split.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/--advisory|field-split/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("does not field-split a quoted --base \"$BASE_SHA\" expansion containing spaces (#1568)", () => {
+      const doc = loadFixture("mi1-quoted-param-no-split.yml");
+      const result = analyzeImmutabilityWiring(doc);
+      expect(result.ok).toBe(true);
+      expect(result.guard?.argv).toEqual([
+        "node",
+        "scripts/migration-immutability-guard.mjs",
+        "--base",
+        "deadbeef --advisory",
+      ]);
+    });
+
+    it("rejects set +e followed by a trailing unconditional exit 0 (#1568)", () => {
+      const doc = loadFixture("mi1-set-plus-e-exit-0.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/set \+e/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects prefix assignment that does not affect the same command's argv (#1568)", () => {
+      const doc = loadFixture("mi1-prefix-assign-argv.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(
+        /extra node argv without scripts\/migration-immutability-guard\.mjs/,
+      );
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
     it("old phrase-regex lets structural evasions through (mutation proof #1540)", () => {
       const cases = [
         "mi1-quoted-advisory.yml",
@@ -873,6 +975,16 @@ describe("migration-immutability-guard (#1354)", () => {
         "mi1-negated-guard.yml",
         "mi1-negated-if-guard.yml",
         "mi1-negated-if-cond-guard.yml",
+        "mi1-true-or-guard.yml",
+        "mi1-if-false-then-guard.yml",
+        "mi1-false-and-guard.yml",
+        "mi1-or-echo.yml",
+        "mi1-or-printf.yml",
+        "mi1-if-cond-guard.yml",
+        "mi1-unquoted-param-split.yml",
+        "mi1-unquoted-subst-split.yml",
+        "mi1-set-plus-e-exit-0.yml",
+        "mi1-prefix-assign-argv.yml",
       ];
       const letThrough: string[] = [];
       for (const name of cases) {
