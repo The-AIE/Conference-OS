@@ -43,6 +43,16 @@ export function ScheduleCard({
     } satisfies ScheduleDragData,
     disabled,
   });
+  const hasSeededSpeaker = (session.speakers ?? []).some((speaker) =>
+    seededBadgeLabel(speaker.seedBatch)
+  );
+  // Shown at every card height regardless of title length: a badge inside a
+  // `truncate` span can be clipped by a long title, and the speaker line
+  // (which used to carry the seeded-speaker indicator) only renders when
+  // height >= 2 slots. #1425 requires seeded rows to be visibly marked, not
+  // "marked when the title happens to be short and the card happens to be
+  // tall".
+  const isSeeded = Boolean(seededBadgeLabel(session.seedBatch)) || hasSeededSpeaker;
   return (
     <article
       ref={setNodeRef}
@@ -65,18 +75,20 @@ export function ScheduleCard({
         {...listeners}
         {...attributes}
       >
-        <span className="block truncate text-xs font-semibold text-white">
-          {session.title}
-          {seededBadgeLabel(session.seedBatch) ? ' · Seeded' : ''}
+        <span className="flex items-baseline gap-1">
+          <span className="min-w-0 truncate text-xs font-semibold text-white">
+            {session.title}
+          </span>
+          {isSeeded ? (
+            <span className="shrink-0 rounded bg-amber-900/60 px-1 text-[9px] font-medium leading-tight text-amber-300">
+              Seeded
+            </span>
+          ) : null}
         </span>
         {height >= SLOT_HEIGHT * 2 && (
           <span className="mt-0.5 block truncate text-[11px] text-gray-300">
             {session.speakerName || session.sessionType}
-            {(session.speakers ?? []).some((speaker) =>
-              seededBadgeLabel(speaker.seedBatch)
-            )
-              ? ' · Seeded speaker'
-              : ''}
+            {hasSeededSpeaker ? ' · Seeded speaker' : ''}
           </span>
         )}
         {height >= SLOT_HEIGHT * 3 && (

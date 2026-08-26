@@ -21,7 +21,6 @@ import {
   type ScheduleOnDateChange,
 } from '../actions';
 import {
-  isSeededPublishBlockedMessage,
   seededBadgeLabel,
   type SeededEventRow,
 } from '@/lib/seed-provenance';
@@ -89,7 +88,7 @@ export default function EventDetailsSection({
     sessionCount: number;
   } | null>(null);
   const [seededPublishConfirm, setSeededPublishConfirm] = useState<{
-    message: string;
+    seededRows: SeededEventRow[];
     scheduleOnDateChange?: ScheduleOnDateChange;
   } | null>(null);
   const [formData, setFormData] = useState({
@@ -202,6 +201,13 @@ export default function EventDetailsSection({
         setScheduleConfirm({ sessionCount: result.sessionCount });
         return;
       }
+      if (result.status === 'needs_seeded_confirmation') {
+        setSeededPublishConfirm({
+          seededRows: result.seededRows,
+          scheduleOnDateChange,
+        });
+        return;
+      }
 
       setScheduleConfirm(null);
       setSeededPublishConfirm(null);
@@ -218,12 +224,11 @@ export default function EventDetailsSection({
         toast.error(
           'One of the URL fields is too large to save. Use an https:// URL, not an inlined image.'
         );
-      } else if (
-        isSeededPublishBlockedMessage(message) &&
-        publishWithSeededRows !== true
-      ) {
-        setSeededPublishConfirm({ message, scheduleOnDateChange });
       } else {
+        // A seeded-rows block is never reached here — it's a return value
+        // (see above), not a thrown error, precisely so this generic path
+        // (which in production only ever sees a redacted, non-specific
+        // Server Action error message) never has to distinguish it.
         toast.error(message || 'Failed to update event details');
       }
       captureClientError({
@@ -736,8 +741,18 @@ export default function EventDetailsSection({
         open={seededPublishConfirm !== null}
         title="This event contains seeded rows"
         description={
-          seededPublishConfirm?.message ??
-          'Publishing is blocked until you review the seeded rows or explicitly override.'
+          seededPublishConfirm
+            ? `${seededPublishConfirm.seededRows.length} seeded ${
+                seededPublishConfirm.seededRows.length === 1 ? 'row' : 'rows'
+              }: ${seededPublishConfirm.seededRows
+                .slice(0, 8)
+                .map((row) => `${row.model} "${row.label}"`)
+                .join('; ')}${
+                seededPublishConfirm.seededRows.length > 8
+                  ? `; and ${seededPublishConfirm.seededRows.length - 8} more`
+                  : ''
+              }.`
+            : 'Publishing is blocked until you review the seeded rows or explicitly override.'
         }
         isDangerous
         confirmLabel="Publish with seeded rows"

@@ -9,14 +9,21 @@
  *
  * Proves (not merely asserts):
  *   (a) a PUBLISHED transition with a seeded child row and no override
- *       is refused — event.update is not called;
+ *       resolves to a `needs_seeded_confirmation` return value (NOT a
+ *       thrown error — Next.js redacts thrown Server Action error messages
+ *       to a generic string in production, so a blocked-publish decision
+ *       must be a value the client can act on there) — event.update is
+ *       not called;
  *   (b) the same transition succeeds when publishWithSeededRows is
  *       strictly true;
  *   (c) a PUBLISHED transition with zero seeded rows succeeds without
  *       an override;
- *   (d) if the seeded-row query throws, publish is refused (fail closed)
- *       even when an override is passed — "cannot evaluate" is not
- *       "is correct".
+ *   (d) if the seeded-row query throws, publish is refused by a THROWN
+ *       error (fail closed) even when an override is passed — this is an
+ *       unexpected failure, not a normal decision, so redaction in
+ *       production is an acceptable UX cost as long as it still blocks
+ *       the write, which it does regardless of what the client can read
+ *       from the message.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,6 +41,12 @@ const mocks = vi.hoisted(() => ({
   cfpUpdateMany: vi.fn(),
   sessionDeleteMany: vi.fn(),
   auditLogCreate: vi.fn(),
+  // Deliberately DISTINCT from the tx-scoped mocks above, so a test can
+  // prove the publish gate reads through `tx` and never through the
+  // top-level `prisma` client (a regression to a pre-transaction check —
+  // exactly the TOCTOU shape #1425 review found and this file's
+  // "reads through tx, not root" test below pins).
+  rootSessionFindMany: vi.fn(),
 }));
 
 const mockTx = {
@@ -52,7 +65,7 @@ vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock("@/lib/db", () => ({
   prisma: {
     event: { findUnique: mocks.eventFindUnique },
-    session: { findMany: mocks.sessionFindMany },
+    session: { findMany: mocks.rootSessionFindMany },
     sessionSpeaker: { findMany: mocks.sessionSpeakerFindMany },
     ticketType: { findMany: mocks.ticketTypeFindMany },
     sponsor: { findMany: mocks.sponsorFindMany },
@@ -77,10 +90,7 @@ vi.mock("@/lib/integrations/slack-notifications", () => ({
 }));
 
 import { updateEventDetails } from "@/app/(admin)/organizer/events/[slug]/settings/actions";
-import {
-  SEEDED_PUBLISH_BLOCKED_PREFIX,
-  SEEDED_PUBLISH_CHECK_FAILED_PREFIX,
-} from "@/lib/seed-provenance";
+import { SEEDED_PUBLISH_CHECK_FAILED_PREFIX } from "@/lib/seed-provenance";
 
 const BATCH = "seed-demo:20260819T170532Z:a3f9c1d2";
 
@@ -131,6 +141,8 @@ function mockNoSeededChildren() {
   mocks.ticketTypeFindMany.mockResolvedValue([]);
   mocks.sponsorFindMany.mockResolvedValue([]);
   mocks.faqItemFindMany.mockResolvedValue([]);
+  // The gate must never consult this one — see "reads through tx, not root".
+  mocks.rootSessionFindMany.mockResolvedValue([]);
 }
 
 beforeEach(() => {
@@ -153,18 +165,19 @@ beforeEach(() => {
 });
 
 describe("updateEventDetails publish gate (#1425)", () => {
-  it("refuses a PUBLISHED transition when a seeded row exists and no override is passed", async () => {
+  it("returns needs_seeded_confirmation (not a thrown error) when a seeded row exists and no override is passed", async () => {
     mockExisting("DRAFT");
     mocks.sessionFindMany.mockResolvedValue([
       { id: "ses_1", title: "Opening Keynote", seedBatch: BATCH },
     ]);
 
-    await expect(updateEventDetails("event-1", publishPayload)).rejects.toThrow(
-      SEEDED_PUBLISH_BLOCKED_PREFIX
-    );
-    await expect(updateEventDetails("event-1", publishPayload)).rejects.toThrow(
-      /Session "Opening Keynote"/
-    );
+    const result = await updateEventDetails("event-1", publishPayload);
+    if (result.status !== "needs_seeded_confirmation") {
+      throw new Error(`expected needs_seeded_confirmation, got ${result.status}`);
+    }
+    expect(result.seededRows).toEqual([
+      expect.objectContaining({ model: "Session", label: "Opening Keynote" }),
+    ]);
     expect(mocks.eventUpdate).not.toHaveBeenCalled();
   });
 
@@ -190,11 +203,10 @@ describe("updateEventDetails publish gate (#1425)", () => {
       { id: "tt_1", name: "General Admission", seedBatch: BATCH },
     ]);
 
-    await expect(
-      updateEventDetails("event-1", publishPayload, {
-        publishWithSeededRows: "yes" as unknown as boolean,
-      })
-    ).rejects.toThrow(SEEDED_PUBLISH_BLOCKED_PREFIX);
+    const result = await updateEventDetails("event-1", publishPayload, {
+      publishWithSeededRows: "yes" as unknown as boolean,
+    });
+    expect(result.status).toBe("needs_seeded_confirmation");
     expect(mocks.eventUpdate).not.toHaveBeenCalled();
   });
 
@@ -234,5 +246,26 @@ describe("updateEventDetails publish gate (#1425)", () => {
       })
     ).rejects.toThrow(SEEDED_PUBLISH_CHECK_FAILED_PREFIX);
     expect(mocks.eventUpdate).not.toHaveBeenCalled();
+  });
+
+  it("reads through tx, not root: a stale top-level prisma view must not affect the decision", async () => {
+    mockExisting("DRAFT");
+    // Root says "seeded row exists" (would block if consulted). tx — the
+    // one actually inside the transaction — says "no seeded rows" (safe).
+    // A regression that moved the check back before `$transaction`, or
+    // that read through `prisma` instead of `tx` inside it, would see the
+    // root's blocked view and this assertion would fail.
+    mocks.rootSessionFindMany.mockResolvedValue([
+      { id: "ses_stale", title: "Stale Root View", seedBatch: BATCH },
+    ]);
+    mocks.sessionFindMany.mockResolvedValue([]);
+
+    const result = await updateEventDetails("event-1", publishPayload);
+    expect(result.status).toBe("updated");
+    expect(mocks.eventUpdate).toHaveBeenCalledWith({
+      where: { id: "event-1" },
+      data: expect.objectContaining({ status: "PUBLISHED" }),
+    });
+    expect(mocks.rootSessionFindMany).not.toHaveBeenCalled();
   });
 });
