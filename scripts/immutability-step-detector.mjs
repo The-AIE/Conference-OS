@@ -50,24 +50,25 @@
  *    with errexit off).
  * 5. Prefix assignments are not visible to the same command's argv and
  *    do not persist past a command that has argv.
+ * 6. `&&`-with-guard-on-the-left is unconditionally rejected as
+ *    SHORT_CIRCUIT, mirroring the `||` treatment (property B applies
+ *    to both operators now).
  *
  * Remaining limitations (not claimed closed):
  * - No constant-folding of `true`/`false` conditions (the credit table
  *   rejects those evasions by position instead).
- * - `guard && exit 0` is still rejected as SHORT_CIRCUIT (over-strict;
- *   a failing guard already fails the step). Locked by mi1-and-exit-0.yml.
  * - `guard || false` / `guard || exit 1` are also SHORT_CIRCUIT
  *   (over-strict fail-closed; the right side is not classified).
  * - Custom IFS values are not interpreted; IFS assignment fail-closes.
  *
- * Also note (not a security gap, the opposite direction): the `&&`-based
- * short-circuit check flags `guard && exit 0` as if it laundered a
- * failure, but `&&` only runs its right side when the guard SUCCEEDS —
- * a failing guard already produces a nonzero step exit code without
- * `exit 0` ever running, so this specific rule is over-strict rather than
- * unsafe. Left as-is (removing it would touch an already-named test,
- * which the Absolute rule reserves for a review of the guard itself) but
- * do not read `mi1-and-exit-0.yml`'s title as evidence of a real evasion.
+ * A failing guard in `guard && X` does NOT already fail the step if
+ * anything follows, because bash's `errexit` exempts every non-final
+ * member of an `&&`/`||` list from triggering abort. If `guard` fails,
+ * `X` is skipped, but the script does not abort — execution falls
+ * through to whatever statement comes next, and a later `exit 0`
+ * (or any later successful command) makes the whole step exit 0.
+ * That is why the unconditional `&&`-left SHORT_CIRCUIT check is
+ * required, not merely tidy.
  */
 
 import { normalizeShellContinuations } from "./normalize-shell-continuations.mjs";
@@ -1555,9 +1556,12 @@ function analyzeAst(ast) {
       }
       if (
         node.op === "&&" &&
-        nodeContainsGuard(node.left, cloneEnv(preSnap)) &&
-        isExitZero(node.right, env)
+        nodeContainsGuard(node.left, cloneEnv(preSnap))
       ) {
+        // Property B: do not inspect the right side at all. `&& echo`,
+        // `&& printf`, `&& :`, `&& true`, `&& exit 0` all fail closed.
+        // Message text is pinned to the existing #1540 test regex
+        // `/&& exit 0/` (same precedent as `|| true` for `|| echo`).
         record(
           fail(
             KIND.SHORT_CIRCUIT,

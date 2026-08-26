@@ -776,6 +776,30 @@ describe("migration-immutability-guard (#1354)", () => {
       );
     });
 
+    it("rejects && echo short-circuit around the guard (#1568)", () => {
+      const doc = loadFixture("mi1-and-echo.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/&& exit 0/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects && echo then later exit 0 short-circuit around the guard (#1568)", () => {
+      const doc = loadFixture("mi1-and-echo-then-exit0.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/&& exit 0/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects && printf short-circuit around the guard (#1568)", () => {
+      const doc = loadFixture("mi1-and-printf.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/&& exit 0/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
     it("rejects variable indirection of --quiet skip (#1540)", () => {
       const doc = loadFixture("mi1-var-skip.yml");
       expect(() => assertImmutabilityWiring(doc)).toThrow(/git diff --quiet/);
@@ -967,6 +991,9 @@ describe("migration-immutability-guard (#1354)", () => {
         "mi1-extra-argv.yml",
         "mi1-or-true.yml",
         "mi1-and-exit-0.yml",
+        "mi1-and-echo.yml",
+        "mi1-and-echo-then-exit0.yml",
+        "mi1-and-printf.yml",
         "mi1-var-skip.yml",
         "mi1-var-advisory.yml",
         "mi1-interpolation.yml",
