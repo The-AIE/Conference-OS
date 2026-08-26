@@ -6,6 +6,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { posix as posixPath } from "node:path";
 import ts from "typescript";
 
 const SOURCE_EXTENSION = /\.(?:[cm]?[jt]sx?)$/i;
@@ -897,8 +898,13 @@ export function resolveArchiveDataTriggerPaths(base, head, { cwd } = {}) {
 }
 
 const REGULAR_FILE_MODES = new Set(["100644", "100755"]);
+const SYMLINK_MODE = "120000";
 
-function gitEntryMode(revision, path, cwd) {
+/**
+ * Parse one `git ls-tree <rev> -- <path>` line into `{ mode, oid }`.
+ * Format: `<mode> SP <type> SP <object> TAB <file>`.
+ */
+function gitLsTreeEntry(revision, path, cwd) {
   try {
     const out = execFileSync(
       "git",
@@ -907,50 +913,108 @@ function gitEntryMode(revision, path, cwd) {
     );
     const line = out.split("\n").find((entry) => entry.trim() !== "");
     if (!line) return null;
-    return line.split(/\s+/, 1)[0] || null;
+    const tab = line.indexOf("\t");
+    const meta = (tab === -1 ? line : line.slice(0, tab)).trim();
+    const [mode, , oid] = meta.split(/\s+/);
+    if (!mode || !oid) return null;
+    return { mode, oid };
   } catch {
     return null;
   }
 }
 
 /**
- * Detect a symlink (or other non-regular git entry, e.g. a submodule) at the
- * manifest path or any manifest-listed archive path, at either revision.
+ * One-hop join of a symlink blob onto its parent path. `posix.normalize`
+ * collapses `.`/`..`; `normalizeRepoPath` does not, and is applied after
+ * only for backslash / leading-`./` stripping.
  *
- * This sensor decides whether to require a marker by comparing the diff's
- * changed-file paths against the trigger-path set. A symlinked trigger path
- * defeats that comparison: `git diff` reports the path that actually changed
- * bytes (the symlink's target), not the symlink's own path, so a change
- * routed through a manifest-listed symlink never intersects the trigger set
- * and the sensor passes with no marker required. Resolving symlink targets
- * into the trigger set would need to handle relative targets, targets outside
- * the repo, and targets that are themselves symlinks -- out of scope for a
- * same-repo trust boundary this sensor assumes. Fail closed instead: a
- * non-regular entry anywhere in the trigger surface is an unconditional
- * block, independent of the Archive-data marker, until the symlink is
- * replaced with a regular tracked file.
+ * A join that escapes the repo root (or cannot be read) is a resolution
+ * failure — callers must fail closed rather than skip the path.
+ *
+ * @returns {{ escaped: true } | { escaped: false, resolved: string }}
+ */
+function resolveSymlinkTargetPath(entryPath, head, cwd) {
+  const target = gitShowRevisionFile(head, entryPath, cwd);
+  if (target == null) {
+    return { escaped: true };
+  }
+  const joined = posixPath.normalize(
+    posixPath.join(posixPath.dirname(entryPath), target)
+  );
+  if (
+    joined === ".." ||
+    joined.startsWith("../") ||
+    posixPath.isAbsolute(joined)
+  ) {
+    return { escaped: true };
+  }
+  return { escaped: false, resolved: normalizeRepoPath(joined) };
+}
+
+/**
+ * Flag a trigger path that is a non-regular git entry *at head* when this
+ * diff is responsible for it.
+ *
+ * A path that is a regular file at head is never a candidate — including a
+ * remediation that replaced a symlink with a tracked file. That path still
+ * goes through ordinary changedFiles / marker analysis; it is not exempted
+ * and it is not a non-regular blocker.
+ *
+ * Among candidates (non-regular at head, in `triggerPaths`), flag `P` if any
+ * of:
+ *   (1) mode or blob-oid differs between base and head (new or repointed)
+ *   (2) `P` is the manifest path (unconditional: a symlinked manifest cannot
+ *       be parsed, so pre-existing vs new cannot be told apart by content)
+ *   (3) `P` is a non-manifest `120000` symlink whose resolved target is in
+ *       `changedFiles` (or whose target escapes the repo root — fail closed)
+ *
+ * A pre-existing, byte-identical, in-repo symlink whose target is not in
+ * this diff is not flagged.
  *
  * @param {string} base
  * @param {string} head
  * @param {string[]} triggerPaths
- * @param {{ cwd?: string }} [options]
+ * @param {{ cwd?: string, changedFiles?: string[] }} [options]
  * @returns {string[]}
  */
 export function detectArchiveNonRegularEntries(
   base,
   head,
   triggerPaths,
-  { cwd } = {}
+  { cwd, changedFiles } = {}
 ) {
   validateRevisionReference(base);
   validateRevisionReference(head);
+  const resolvedChangedFiles = Array.isArray(changedFiles)
+    ? changedFiles
+    : readChangedFiles(base, head, cwd);
+  const changedSet = new Set(resolvedChangedFiles.map(normalizeRepoPath));
   const offenders = new Set();
-  for (const revision of [base, head]) {
-    for (const path of triggerPaths) {
-      const mode = gitEntryMode(revision, path, cwd);
-      if (mode && !REGULAR_FILE_MODES.has(mode)) {
-        offenders.add(path);
-      }
+  for (const path of triggerPaths) {
+    const headEntry = gitLsTreeEntry(head, path, cwd);
+    if (!headEntry || REGULAR_FILE_MODES.has(headEntry.mode)) {
+      continue;
+    }
+    const normalizedPath = normalizeRepoPath(path);
+    if (normalizedPath === ARCHIVE_DATA_MANIFEST_PATH) {
+      offenders.add(path);
+      continue;
+    }
+    const baseEntry = gitLsTreeEntry(base, path, cwd);
+    if (
+      !baseEntry ||
+      baseEntry.mode !== headEntry.mode ||
+      baseEntry.oid !== headEntry.oid
+    ) {
+      offenders.add(path);
+      continue;
+    }
+    if (headEntry.mode !== SYMLINK_MODE) {
+      continue;
+    }
+    const resolved = resolveSymlinkTargetPath(normalizedPath, head, cwd);
+    if (resolved.escaped || changedSet.has(resolved.resolved)) {
+      offenders.add(path);
     }
   }
   return [...offenders].sort();
@@ -1166,11 +1230,11 @@ export function pathsFromDiffNameStatus(output) {
   return paths;
 }
 
-function readChangedFiles(base, head) {
+function readChangedFiles(base, head, cwd) {
   const output = execFileSync(
     "git",
     ["diff", "--name-status", "-M", "-z", "--end-of-options", base, head],
-    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
+    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, cwd }
   );
   return pathsFromDiffNameStatus(output);
 }

@@ -29,7 +29,8 @@ try {
   const nonRegularEntries = detectArchiveNonRegularEntries(
     comparison.base,
     comparison.head,
-    triggerPaths
+    triggerPaths,
+    { changedFiles: comparison.changedFiles }
   );
   const analysis = analyzeArchiveDataMarker({
     changedFiles: comparison.changedFiles,

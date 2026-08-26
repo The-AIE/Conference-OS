@@ -118,18 +118,48 @@ function evaluateArchiveData({ dir, base, head, body = "" }) {
   const triggerPaths = resolveArchiveDataTriggerPaths(base, head, {
     cwd: dir,
   });
+  const files = changedFiles(dir, base, head);
   const nonRegularEntries = detectArchiveNonRegularEntries(
     base,
     head,
     triggerPaths,
-    { cwd: dir }
+    { cwd: dir, changedFiles: files }
   );
   return analyzeArchiveDataMarker({
-    changedFiles: changedFiles(dir, base, head),
+    changedFiles: files,
     triggerPaths,
     metadata: parseQualityMetadata(body, REPOSITORY),
     nonRegularEntries,
   });
+}
+
+function initArchiveRepo() {
+  const dir = mkdtempSync(join(tmpdir(), "archive-data-"));
+  fixtureDirs.push(dir);
+  git(dir, ["init", "-b", "main"]);
+  git(dir, ["config", "user.email", "archive-data@example.com"]);
+  git(dir, ["config", "user.name", "Archive Data"]);
+  git(dir, ["config", "commit.gpgsign", "false"]);
+  return dir;
+}
+
+function commitTree(dir, message) {
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-m", message, "--allow-empty"]);
+  return git(dir, ["rev-parse", "HEAD"]);
+}
+
+function lsTreeEntry(dir, revision, path) {
+  const out = git(dir, ["ls-tree", revision, "--", path]);
+  const tab = out.indexOf("\t");
+  const meta = (tab === -1 ? out : out.slice(0, tab)).trim();
+  const [mode, , oid] = meta.split(/\s+/);
+  return { mode, oid };
+}
+
+function symlinkArchivePath(dir, archivePath, targetName) {
+  mkdirSync(dirname(join(dir, archivePath)), { recursive: true });
+  symlinkSync(targetName, join(dir, archivePath));
 }
 
 function runCli({ dir, base, head, body = "" }) {
@@ -490,6 +520,241 @@ test("a symlinked manifest is rejected as non-regular", () => {
     result.blockers.join("\n"),
     /seed-real-content-manifest\.json/
   );
+});
+
+test("unrelated PR with a pre-existing untouched non-manifest symlink is not flagged", () => {
+  const dir = initArchiveRepo();
+  const target = "prisma/seed-data/speakers-2026-real.json";
+  writeTree(dir, {
+    [ARCHIVE_DATA_MANIFEST_PATH]: manifestJson([SPEAKERS]),
+    [target]: speakersJson("Alice"),
+    [UNRELATED]: "export const n = 1;\n",
+  });
+  symlinkArchivePath(dir, SPEAKERS, "speakers-2026-real.json");
+  const base = commitTree(dir, "base");
+  writeTree(dir, { [UNRELATED]: "export const n = 2;\n" });
+  const head = commitTree(dir, "head");
+
+  const files = changedFiles(dir, base, head);
+  assert.deepEqual(files, [UNRELATED]);
+  assert.equal(files.includes(target), false);
+
+  const triggerPaths = resolveArchiveDataTriggerPaths(base, head, {
+    cwd: dir,
+  });
+  const nonRegularEntries = detectArchiveNonRegularEntries(
+    base,
+    head,
+    triggerPaths,
+    { cwd: dir, changedFiles: files }
+  );
+  assert.deepEqual(nonRegularEntries, []);
+
+  const result = evaluateArchiveData({ dir, base, head, body: "" });
+  assert.equal(result.passed, true);
+  assert.deepEqual(result.blockers, []);
+});
+
+test("remediation replacing a non-manifest symlink with a regular file passes with a valid marker", () => {
+  const dir = initArchiveRepo();
+  const target = "prisma/seed-data/speakers-2026-real.json";
+  writeTree(dir, {
+    [ARCHIVE_DATA_MANIFEST_PATH]: manifestJson([SPEAKERS]),
+    [target]: speakersJson("Alice"),
+  });
+  symlinkArchivePath(dir, SPEAKERS, "speakers-2026-real.json");
+  const base = commitTree(dir, "base");
+  rmSync(join(dir, SPEAKERS));
+  writeFileSync(join(dir, SPEAKERS), speakersJson("Alice"));
+  const head = commitTree(dir, "head");
+
+  const triggerPaths = resolveArchiveDataTriggerPaths(base, head, {
+    cwd: dir,
+  });
+  const nonRegularEntries = detectArchiveNonRegularEntries(
+    base,
+    head,
+    triggerPaths,
+    { cwd: dir }
+  );
+  assert.equal(
+    nonRegularEntries.includes(SPEAKERS),
+    false,
+    "regular-at-head path must be excluded by the candidate precondition, not satisfied by a marker"
+  );
+
+  const result = evaluateArchiveData({
+    dir,
+    base,
+    head,
+    body: VALID_MARKER,
+  });
+  assert.equal(result.passed, true);
+  assert.deepEqual(result.blockers, []);
+});
+
+test("remediation replacing a non-manifest symlink with a regular file still requires the ordinary Archive-data marker", () => {
+  const dir = initArchiveRepo();
+  const target = "prisma/seed-data/speakers-2026-real.json";
+  writeTree(dir, {
+    [ARCHIVE_DATA_MANIFEST_PATH]: manifestJson([SPEAKERS]),
+    [target]: speakersJson("Alice"),
+  });
+  symlinkArchivePath(dir, SPEAKERS, "speakers-2026-real.json");
+  const base = commitTree(dir, "base");
+  rmSync(join(dir, SPEAKERS));
+  writeFileSync(join(dir, SPEAKERS), speakersJson("Alice"));
+  const head = commitTree(dir, "head");
+
+  const result = evaluateArchiveData({ dir, base, head, body: "" });
+  assert.equal(result.passed, false);
+  assert.match(
+    result.blockers.join("\n"),
+    /Archive-data: intentional #<issue>/
+  );
+  assert.equal(
+    result.blockers.join("\n").includes("not regular files"),
+    false,
+    "remediation must go through the ordinary marker path, not the non-regular blocker"
+  );
+});
+
+test("Attack-1-shaped input through runCli fails and names the symlink as not regular", () => {
+  const dir = initArchiveRepo();
+  const target = "prisma/seed-data/speakers-2026-real.json";
+  writeTree(dir, {
+    [ARCHIVE_DATA_MANIFEST_PATH]: manifestJson([SPEAKERS]),
+    [target]: speakersJson("Alice"),
+  });
+  symlinkArchivePath(dir, SPEAKERS, "speakers-2026-real.json");
+  const base = commitTree(dir, "base");
+  writeTree(dir, { [target]: speakersJson("Invented Speaker") });
+  const head = commitTree(dir, "head");
+
+  const files = changedFiles(dir, base, head);
+  assert.deepEqual(
+    files,
+    [target],
+    "the diff must report the symlink's target, not the symlink itself"
+  );
+
+  const cli = runCli({ dir, base, head, body: "" });
+  assert.notEqual(cli.status, 0);
+  assert.match(cli.stderr, /not regular files/);
+  assert.equal(cli.stderr.includes(SPEAKERS), true);
+});
+
+test("newly introduced non-manifest symlink is flagged via mode/oid diff even when its target is unchanged", () => {
+  const dir = initArchiveRepo();
+  const target = "prisma/seed-data/speakers-2026-real.json";
+  writeTree(dir, {
+    [ARCHIVE_DATA_MANIFEST_PATH]: manifestJson([SPEAKERS]),
+    [SPEAKERS]: speakersJson("Alice"),
+    [target]: speakersJson("Target"),
+  });
+  const base = commitTree(dir, "base");
+  rmSync(join(dir, SPEAKERS));
+  symlinkArchivePath(dir, SPEAKERS, "speakers-2026-real.json");
+  const head = commitTree(dir, "head");
+
+  const files = changedFiles(dir, base, head);
+  assert.equal(files.includes(target), false, "condition (3) must not fire");
+  assert.equal(files.includes(SPEAKERS), true);
+
+  const baseEntry = lsTreeEntry(dir, base, SPEAKERS);
+  const headEntry = lsTreeEntry(dir, head, SPEAKERS);
+  assert.equal(baseEntry.mode, "100644");
+  assert.equal(headEntry.mode, "120000");
+
+  const triggerPaths = resolveArchiveDataTriggerPaths(base, head, {
+    cwd: dir,
+  });
+  const nonRegularEntries = detectArchiveNonRegularEntries(
+    base,
+    head,
+    triggerPaths,
+    { cwd: dir, changedFiles: files }
+  );
+  assert.deepEqual(nonRegularEntries, [SPEAKERS]);
+});
+
+test("repointed symlink is flagged by oid comparison when mode stays 120000", () => {
+  const dir = initArchiveRepo();
+  const targetA = "prisma/seed-data/speakers-a.json";
+  const targetB = "prisma/seed-data/speakers-b.json";
+  writeTree(dir, {
+    [ARCHIVE_DATA_MANIFEST_PATH]: manifestJson([SPEAKERS]),
+    [targetA]: speakersJson("A"),
+    [targetB]: speakersJson("B"),
+  });
+  symlinkArchivePath(dir, SPEAKERS, "speakers-a.json");
+  const base = commitTree(dir, "base");
+  rmSync(join(dir, SPEAKERS));
+  symlinkArchivePath(dir, SPEAKERS, "speakers-b.json");
+  const head = commitTree(dir, "head");
+
+  const baseEntry = lsTreeEntry(dir, base, SPEAKERS);
+  const headEntry = lsTreeEntry(dir, head, SPEAKERS);
+  assert.equal(baseEntry.mode, "120000");
+  assert.equal(headEntry.mode, "120000");
+  assert.notEqual(
+    baseEntry.oid,
+    headEntry.oid,
+    "repoint must change the symlink blob oid"
+  );
+
+  const files = changedFiles(dir, base, head);
+  assert.equal(files.includes(targetA), false);
+  assert.equal(files.includes(targetB), false);
+
+  const triggerPaths = resolveArchiveDataTriggerPaths(base, head, {
+    cwd: dir,
+  });
+  const nonRegularEntries = detectArchiveNonRegularEntries(
+    base,
+    head,
+    triggerPaths,
+    { cwd: dir, changedFiles: files }
+  );
+  assert.deepEqual(nonRegularEntries, [SPEAKERS]);
+});
+
+test("symlink whose target escapes the repo root is flagged fail-closed", () => {
+  const dir = initArchiveRepo();
+  writeTree(dir, {
+    [ARCHIVE_DATA_MANIFEST_PATH]: manifestJson([SPEAKERS]),
+    [UNRELATED]: "export const n = 1;\n",
+  });
+  // SPEAKERS lives two directories deep, so three `..` segments escape
+  // the repo root after posix.normalize of the join.
+  symlinkArchivePath(dir, SPEAKERS, "../../../outside");
+  const base = commitTree(dir, "base");
+  writeTree(dir, { [UNRELATED]: "export const n = 2;\n" });
+  const head = commitTree(dir, "head");
+
+  const baseEntry = lsTreeEntry(dir, base, SPEAKERS);
+  const headEntry = lsTreeEntry(dir, head, SPEAKERS);
+  assert.equal(baseEntry.mode, "120000");
+  assert.equal(headEntry.mode, "120000");
+  assert.equal(
+    baseEntry.oid,
+    headEntry.oid,
+    "condition (1) must not fire: the traversal symlink is byte-identical"
+  );
+
+  const files = changedFiles(dir, base, head);
+  assert.deepEqual(files, [UNRELATED]);
+
+  const triggerPaths = resolveArchiveDataTriggerPaths(base, head, {
+    cwd: dir,
+  });
+  const nonRegularEntries = detectArchiveNonRegularEntries(
+    base,
+    head,
+    triggerPaths,
+    { cwd: dir, changedFiles: files }
+  );
+  assert.deepEqual(nonRegularEntries, [SPEAKERS]);
 });
 
 test("workflow runs agent-archive-data.mjs immediately after mutation-proof with the same env pattern", () => {
