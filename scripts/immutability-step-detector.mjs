@@ -63,6 +63,16 @@
  *    the bare command name `printf`. A path-qualified command ending
  *    in "/printf" is unanalyzable (fail-closed); an attacker-controlled
  *    relative `./printf` is not modeled as emitting its third argument.
+ * 8. `setInvocationArgv` strips every leading `builtin` token, not just
+ *    one — `builtin builtin set +e` is recognized as `set` the same as
+ *    a single `builtin set +e`.
+ * 9. Re-enabling errexit (`set -e`) from an uncredited AST position
+ *    (e.g. the right side of `false && set -e`, which never executes
+ *    at runtime) is no longer committed to the walker's modeled state.
+ *    Disabling it (`set +e`) still commits unconditionally from any
+ *    position — the asymmetry is deliberate: only the direction that
+ *    could hide a guard failure needs to be trusted from a merely
+ *    possible execution path.
  *
  * Remaining limitations (not claimed closed):
  * - No constant-folding of `true`/`false` conditions (the credit table
@@ -75,6 +85,11 @@
  *   path-sensitive.
  * - `builtin -- set +e` (end-of-options before `set`) is not
  *   recognized as a `set` invocation.
+ * - Bare `printf` in a command substitution is trusted as the real
+ *   `printf` builtin without checking whether it was shadowed
+ *   (`enable -n printf`) or `PATH`-redirected ahead of the
+ *   substitution — filed as #1572 (not opened by this diff; the
+ *   path-qualified-`/printf` fix above does not cover it).
  *
  * A failing guard in `guard && X` does NOT already fail the step if
  * anything follows, because bash's `errexit` exempts every non-final
@@ -1195,12 +1210,15 @@ function isExitZero(node, env) {
  */
 function setInvocationArgv(argv) {
   if (!Array.isArray(argv) || argv.length === 0) return null;
-  if (argv[0]?.kind !== "literal") return null;
   let rest = argv;
-  if (argv[0].value === "builtin") {
-    rest = argv.slice(1);
-    if (rest.length === 0 || rest[0]?.kind !== "literal") return null;
+  while (
+    rest.length &&
+    rest[0]?.kind === "literal" &&
+    rest[0].value === "builtin"
+  ) {
+    rest = rest.slice(1);
   }
+  if (rest.length === 0 || rest[0]?.kind !== "literal") return null;
   const name = rest[0].value;
   if (name === "set" || name.endsWith("/set")) return rest;
   return null;
@@ -1688,7 +1706,17 @@ function analyzeAst(ast) {
           );
           return;
         }
-        errexit = next.errexit;
+        // Disabling errexit (`set +e`) is committed unconditionally — any
+        // reachable path that could turn it off is fail-closed even when
+        // this statement's own execution isn't guaranteed, same rationale
+        // as tracking it independent of `credit` in the first place.
+        // Re-enabling it (`set -e`) is trusted only when `credit` proves
+        // this statement is guaranteed to run; otherwise walking the
+        // right side of `false && set -e` would make the walker believe
+        // errexit is back on when the live shell never executed it.
+        if (next.errexit === false || credit) {
+          errexit = next.errexit;
+        }
       }
       if (classified.type === "node") {
         const argv = classified.argv;

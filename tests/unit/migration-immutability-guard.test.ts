@@ -1010,6 +1010,22 @@ describe("migration-immutability-guard (#1354)", () => {
       );
     });
 
+    it("rejects nested builtin builtin set +e followed by a trailing unconditional exit 0 (#1568)", () => {
+      const doc = loadFixture("mi1-nested-builtin-set-plus-e.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/set \+e/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects set +e when a later false && set -e cannot actually re-enable it (#1568)", () => {
+      const doc = loadFixture("mi1-and-set-minus-e-skipped.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/set \+e/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
     it("rejects prefix assignment that does not affect the same command's argv (#1568)", () => {
       const doc = loadFixture("mi1-prefix-assign-argv.yml");
       expect(() => assertImmutabilityWiring(doc)).toThrow(
@@ -1052,6 +1068,8 @@ describe("migration-immutability-guard (#1354)", () => {
         "mi1-set-plus-e-exit-0.yml",
         "mi1-true-and-set-plus-e.yml",
         "mi1-builtin-set-plus-e.yml",
+        "mi1-nested-builtin-set-plus-e.yml",
+        "mi1-and-set-minus-e-skipped.yml",
         "mi1-prefix-assign-argv.yml",
       ];
       const letThrough: string[] = [];
