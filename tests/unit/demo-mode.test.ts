@@ -42,6 +42,9 @@ const mocks = vi.hoisted(() => ({
   eventUpdate: vi.fn(),
   eventFindMany: vi.fn(),
   eventFindUnique: vi.fn(),
+  registrationFindMany: vi.fn(),
+  registrationUpdateMany: vi.fn(),
+  stripeCheckoutSessionsExpire: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -53,6 +56,19 @@ vi.mock('@/lib/db', () => ({
       update: mocks.eventUpdate,
       findMany: mocks.eventFindMany,
       findUnique: mocks.eventFindUnique,
+    },
+    registration: {
+      findMany: mocks.registrationFindMany,
+      updateMany: mocks.registrationUpdateMany,
+    },
+  },
+}));
+vi.mock('@/lib/stripe', () => ({
+  stripe: {
+    checkout: {
+      sessions: {
+        expire: mocks.stripeCheckoutSessionsExpire,
+      },
     },
   },
 }));
@@ -182,6 +198,9 @@ function makeEventWithRelations(overrides: Partial<Event> = {}) {
 describe('Demo Mode — toggle authorization (issue #236)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.registrationFindMany.mockResolvedValue([]);
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 0 });
+    mocks.stripeCheckoutSessionsExpire.mockResolvedValue(null);
   });
 
   it('updateDemoMode calls requireAdmin before updating', async () => {
@@ -205,6 +224,119 @@ describe('Demo Mode — toggle authorization (issue #236)', () => {
 
     await expect(updateDemoMode('evt-1', true)).rejects.toThrow('Unauthorized');
     expect(mocks.eventUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('Demo Mode — retroactive checkout sweep (issue #1464)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireAdmin.mockResolvedValue('user-admin');
+    mocks.eventUpdate.mockResolvedValue({
+      ...makeEvent({ demoMode: true }),
+      slug: 'test-conf-2027',
+    });
+    mocks.registrationFindMany.mockResolvedValue([]);
+    // Default to "cancel succeeded" so the happy-path test below expires the
+    // session; the toggle-off-race test overrides this to `{ count: 0 }`.
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.stripeCheckoutSessionsExpire.mockResolvedValue(null);
+  });
+
+  it('turning demoMode on expires open single-ticket sessions and cancels PENDING rows', async () => {
+    const pendingWithSessions = [
+      {
+        id: 'reg-a',
+        stripeCheckoutSessionId: 'cs_a',
+        groupSeat: null,
+      },
+      {
+        id: 'reg-b',
+        stripeCheckoutSessionId: 'cs_b',
+        groupSeat: null,
+      },
+    ];
+    const groupLinked = {
+      id: 'reg-group',
+      stripeCheckoutSessionId: 'cs_group',
+      groupSeat: { id: 'seat-1' },
+    };
+    mocks.registrationFindMany.mockResolvedValue(pendingWithSessions);
+
+    const { updateDemoMode } = await import(
+      '../../src/app/(admin)/organizer/events/[slug]/settings/actions'
+    );
+    await updateDemoMode('evt-1', true);
+
+    expect(mocks.registrationFindMany).toHaveBeenCalledWith({
+      where: {
+        eventId: 'evt-1',
+        status: 'PENDING',
+        stripeCheckoutSessionId: { not: null },
+        groupSeat: null,
+      },
+      select: {
+        id: true,
+        stripeCheckoutSessionId: true,
+      },
+    });
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'reg-a', status: 'PENDING', event: { demoMode: true } },
+      data: { status: 'CANCELLED' },
+    });
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'reg-b', status: 'PENDING', event: { demoMode: true } },
+      data: { status: 'CANCELLED' },
+    });
+    expect(mocks.stripeCheckoutSessionsExpire).toHaveBeenCalledTimes(2);
+    expect(mocks.stripeCheckoutSessionsExpire).toHaveBeenCalledWith('cs_a');
+    expect(mocks.stripeCheckoutSessionsExpire).toHaveBeenCalledWith('cs_b');
+    expect(mocks.stripeCheckoutSessionsExpire).not.toHaveBeenCalledWith(
+      groupLinked.stripeCheckoutSessionId
+    );
+  });
+
+  it('re-checks demoMode at cancel time and never expires a session whose cancel did not take effect', async () => {
+    // Regression for two review findings on #1464: (round 1) request A finds
+    // PENDING rows while demoMode is ON, then a concurrent request B flips it
+    // OFF before A's cancel runs — the cancel's own `where` must require
+    // `event.demoMode: true` so the DB, not app-level timing, decides whether
+    // the cancellation is still valid; (round 4) the Stripe session must only
+    // be expired AFTER that cancel actually took effect, or a real customer's
+    // still-legitimate checkout session gets killed for no reason.
+    mocks.registrationFindMany.mockResolvedValue([
+      { id: 'reg-a', stripeCheckoutSessionId: 'cs_a', groupSeat: null },
+    ]);
+    // Simulates the DB seeing demoMode already flipped back to false: the
+    // conditional update matches nothing, exactly as Prisma would against a
+    // real toggled-off row.
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 0 });
+
+    const { updateDemoMode } = await import(
+      '../../src/app/(admin)/organizer/events/[slug]/settings/actions'
+    );
+    await updateDemoMode('evt-1', true);
+
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'reg-a', status: 'PENDING', event: { demoMode: true } },
+      data: { status: 'CANCELLED' },
+    });
+    expect(mocks.stripeCheckoutSessionsExpire).not.toHaveBeenCalled();
+  });
+
+  it('turning demoMode off does not expire sessions or sweep registrations', async () => {
+    mocks.eventUpdate.mockResolvedValue({
+      ...makeEvent({ demoMode: false }),
+      slug: 'test-conf-2027',
+    });
+
+    const { updateDemoMode } = await import(
+      '../../src/app/(admin)/organizer/events/[slug]/settings/actions'
+    );
+    await updateDemoMode('evt-1', false);
+
+    expect(mocks.stripeCheckoutSessionsExpire).not.toHaveBeenCalled();
+    expect(mocks.registrationFindMany).not.toHaveBeenCalled();
+    expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
   });
 });
 

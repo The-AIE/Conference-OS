@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
   groupOrderUpdate: vi.fn(),
   notifySlackRegistrationConfirmed: vi.fn(),
   retryFailedSlackRegistrationConfirmation: vi.fn(),
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+  retryFailedDiscordRegistrationConfirmation: vi.fn(),
+  recordActivity: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -40,10 +43,14 @@ vi.mock('@/lib/integrations/slack-notifications', () => ({
     mocks.retryFailedSlackRegistrationConfirmation,
 }));
 vi.mock('@/lib/integrations/discord-notifications', () => ({
-  notifyDiscordRegistrationConfirmed: vi.fn(),
+  notifyDiscordRegistrationConfirmed: mocks.notifyDiscordRegistrationConfirmed,
   notifyDiscordCfpSubmission: vi.fn(),
   notifyDiscordAnnouncement: vi.fn(),
-  retryFailedDiscordRegistrationConfirmation: vi.fn(),
+  retryFailedDiscordRegistrationConfirmation:
+    mocks.retryFailedDiscordRegistrationConfirmation,
+}));
+vi.mock('@/lib/activity-write-server', () => ({
+  recordActivity: mocks.recordActivity,
 }));
 
 import { POST } from '@/app/api/webhooks/stripe/route';
@@ -340,16 +347,33 @@ describe('Stripe inventory webhook', () => {
   });
 
   it('does not revive a cancelled registration after a late payment event', async () => {
+    // #1464 round-2: a CANCELLED registration must never be revived to
+    // CONFIRMED by a late payment, but it also must not 500-loop Stripe's
+    // retries with the charge unrecorded — it records the payment ids and
+    // returns 200 without setting `status` (it stays CANCELLED).
     mocks.constructEvent.mockReturnValue(completedEvent());
     mocks.registrationFindUnique.mockResolvedValue({
       ...pendingRegistration(),
       status: 'CANCELLED',
     });
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
 
     const response = await POST(webhookRequest());
 
-    expect(response.status).toBe(500);
-    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
+      where: { id: 'registration-1' },
+      data: {
+        stripePaymentId: 'pi_test_1',
+        paidAmountCents: 12000,
+      },
+    });
   });
 
   it('does not oversell when a paid webhook arrives after inventory was reassigned', async () => {
@@ -389,5 +413,173 @@ describe('Stripe inventory webhook', () => {
 
     expect(response.status).toBe(200);
     expect(mocks.registrationUpdate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Stripe webhook demoMode backstop (#1464)', () => {
+  it('rejects a PENDING registration on a demoMode event as CANCELLED and keeps payment ids', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({
+        event: { totalCapacity: 1, demoMode: true },
+      })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
+      where: { id: 'registration-1' },
+      data: {
+        status: 'CANCELLED',
+        stripePaymentId: 'pi_test_1',
+        paidAmountCents: 12000,
+      },
+    });
+    expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+    expect(mocks.notifyDiscordRegistrationConfirmed).not.toHaveBeenCalled();
+    expect(
+      mocks.retryFailedSlackRegistrationConfirmation
+    ).not.toHaveBeenCalled();
+    expect(
+      mocks.retryFailedDiscordRegistrationConfirmation
+    ).not.toHaveBeenCalled();
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'registration.captured_payment_rejected',
+        fields: expect.objectContaining({ reason: 'demo_mode' }),
+      })
+    );
+  });
+
+  it('does not demote a CONFIRMED registration when the event is in demoMode', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue({
+      ...pendingRegistration({
+        event: { totalCapacity: 1, demoMode: true },
+      }),
+      status: 'CONFIRMED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    const cancelledUpdates = mocks.registrationUpdate.mock.calls.filter(
+      (call) =>
+        (call[0] as { data?: { status?: string } } | undefined)?.data
+          ?.status === 'CANCELLED'
+    );
+    expect(cancelledUpdates).toHaveLength(0);
+  });
+
+  it('records payment ids on an already-CANCELLED demoMode registration instead of 500', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({
+        status: 'CANCELLED',
+        event: { totalCapacity: 1, demoMode: true },
+      })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
+      where: { id: 'registration-1' },
+      data: {
+        stripePaymentId: 'pi_test_1',
+        paidAmountCents: 12000,
+      },
+    });
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'registration.captured_payment_rejected',
+        fields: expect.objectContaining({ reason: 'already_cancelled' }),
+      })
+    );
+  });
+
+  it('records payment ids on an already-CANCELLED registration even after demoMode has been toggled back OFF (round-2 review regression)', async () => {
+    // A demo-mode sweep cancelled this registration earlier. If the admin
+    // then flips demoMode back off before the delayed `completed` webhook for
+    // that same session arrives, the backstop must still catch it — gating
+    // on the event's CURRENT demoMode would let this fall through to the
+    // pre-existing `status !== 'PENDING'` throw and 500-loop Stripe forever
+    // with the charge never recorded.
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({
+        status: 'CANCELLED',
+        event: { totalCapacity: 1, demoMode: false },
+      })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
+      where: { id: 'registration-1' },
+      data: {
+        stripePaymentId: 'pi_test_1',
+        paidAmountCents: 12000,
+      },
+    });
+  });
+
+  it('reports a non-demo CANCELLED registration under a cause-neutral activity name, not falsely as demo_mode (round-3 review regression)', async () => {
+    // An ordinary, non-demo cancellation (e.g. a normal session expiry) whose
+    // payment arrives late must never be misclassified as a demo-mode reject
+    // in the audit trail — reconciliation depends on `reason` being accurate.
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({
+        status: 'CANCELLED',
+        event: { totalCapacity: 1, demoMode: false },
+      })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'registration.captured_payment_rejected',
+        fields: expect.objectContaining({ reason: 'already_cancelled' }),
+      })
+    );
+    const calledNames = mocks.recordActivity.mock.calls.map(
+      (call) => (call[0] as { name?: string }).name
+    );
+    expect(calledNames).not.toContain('registration.demo_mode_payment_rejected');
   });
 });

@@ -148,7 +148,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
         createdAt: true,
         inventoryExpiresAt: true,
         ticketType: { select: { quantity: true } },
-        event: { select: { totalCapacity: true } },
+        event: { select: { totalCapacity: true, demoMode: true } },
       },
     });
 
@@ -173,6 +173,52 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
         return { registration: updated, newlyConfirmed: false };
       }
       return { registration, newlyConfirmed: false };
+    }
+    // #1464: a registration that is already CANCELLED must never be
+    // resurrected to CONFIRMED by a late-arriving payment, and must never
+    // 500-loop Stripe's retries either — checked unconditionally (not gated
+    // on the event's CURRENT demoMode) because demoMode can be toggled OFF
+    // between a demo-mode cancellation and a delayed completed-payment
+    // webhook for that same session; gating on current demoMode would let
+    // that exact sequence fall through to the throw below with the charge
+    // never recorded anywhere (round-2 review finding on PR #1571).
+    if (registration.status === 'CANCELLED') {
+      const updated = await tx.registration.update({
+        where: { id: registration.id },
+        data: { stripePaymentId, paidAmountCents: paidAmount },
+      });
+      return {
+        registration: updated,
+        newlyConfirmed: false,
+        demoModeRejected: true as const,
+        // Round-3 review finding on PR #1571: this branch is NOT specific to
+        // demo mode (a normal, non-demo cancellation can hit it too), so the
+        // reason must be reported honestly rather than always blamed on demo
+        // mode in logs/activity.
+        rejectReason: 'already_cancelled' as const,
+      };
+    }
+    // Never confirm a PENDING row on a currently-demo event — this one IS
+    // gated on current demoMode, since only a live demo event should refuse
+    // to convert a fresh PENDING purchase into a paid confirmation.
+    if (
+      registration.event.demoMode === true &&
+      registration.status === 'PENDING'
+    ) {
+      const updated = await tx.registration.update({
+        where: { id: registration.id },
+        data: {
+          status: 'CANCELLED',
+          stripePaymentId,
+          paidAmountCents: paidAmount,
+        },
+      });
+      return {
+        registration: updated,
+        newlyConfirmed: false,
+        demoModeRejected: true as const,
+        rejectReason: 'demo_mode' as const,
+      };
     }
     if (registration.status !== 'PENDING') {
       throw new Error(
@@ -386,6 +432,45 @@ export async function POST(request: NextRequest) {
 
       try {
         const confirmation = await confirmPaidRegistration(session);
+
+        if (confirmation.demoModeRejected) {
+          // Cause-neutral code/activity name (round-3 review finding): this
+          // path fires both for a genuine demo-mode reject AND for an
+          // ordinary, non-demo CANCELLED registration receiving a late
+          // payment — `rejectReason` on `fields` carries which one happened
+          // so reconciliation isn't falsely attributed to demo mode.
+          const capturedPaymentRejectedFields = {
+            code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+            reason: confirmation.rejectReason,
+            registrationId: confirmation.registration.id,
+            eventId: confirmation.registration.eventId,
+            stripePaymentId: confirmation.registration.stripePaymentId,
+            paidAmountCents: confirmation.registration.paidAmountCents,
+            sessionId: session.id,
+          };
+          log.error(
+            'Captured payment not confirmed: registration is CANCELLED',
+            undefined,
+            capturedPaymentRejectedFields
+          );
+          await recordActivity({
+            eventId: confirmation.registration.eventId,
+            name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
+            summary: 'Captured payment not confirmed: registration is CANCELLED',
+            subject: {
+              kind: 'registration',
+              id: confirmation.registration.id,
+            },
+            actorType: 'SYSTEM',
+            idempotencyKey: `${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:${confirmation.registration.id}`,
+            fields: capturedPaymentRejectedFields,
+          });
+          observeAllInPricingAndTaxSnapshot(session, {
+            kind: 'registration',
+            id: confirmation.registration.id,
+          });
+          return NextResponse.json({ received: true });
+        }
 
         log.info('Registration confirmed with payment', {
           registrationId: confirmation.registration.id,
