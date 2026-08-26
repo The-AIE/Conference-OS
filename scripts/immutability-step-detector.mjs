@@ -1412,29 +1412,44 @@ function isGuardNode(node, env) {
   return classified.type === "node" && classified.scriptIndex >= 0;
 }
 
+/**
+ * "Does this subtree contain a guard invocation anywhere" — used by the
+ * short-circuit checks (`not`, `||`, `&&`) to decide whether a nearby
+ * construct could be masking the guard's real exit status.
+ *
+ * Deliberately mirrors `walk()`'s full child traversal (script/if/not/
+ * andor/simple) node-for-node, rather than hand-picking which lists to
+ * recurse into. A hand-maintained partial list drifted from `walk()`
+ * exactly once already (#1540 round 4: this function's `if` branch
+ * checked `thenBody`/`elif.body`/`elseBody` but not `cond`/`elif.cond`,
+ * so `! if <guard>; then :; else false; fi` — guard as the IF CONDITION,
+ * not its body — was not recognized as negated). If `walk()` ever gains a
+ * new node kind, update BOTH functions the same way, or (better) extract
+ * a single list-of-children helper both can iterate.
+ */
 function nodeContainsGuard(node, env) {
   if (!node) return false;
-  if (isGuardNode(node, env)) return true;
+  if (node.kind === "script") {
+    return node.body.some((stmt) => nodeContainsGuard(stmt, env));
+  }
+  if (node.kind === "if") {
+    const lists = [
+      node.cond,
+      node.thenBody,
+      ...node.elifs.flatMap((elif) => [elif.cond, elif.body]),
+      node.elseBody,
+    ];
+    return lists.some((list) =>
+      list.some((stmt) => nodeContainsGuard(stmt, env))
+    );
+  }
+  if (node.kind === "not") return nodeContainsGuard(node.inner, env);
   if (node.kind === "andor") {
     return (
       nodeContainsGuard(node.left, env) || nodeContainsGuard(node.right, env)
     );
   }
-  if (node.kind === "not") return nodeContainsGuard(node.inner, env);
-  if (node.kind === "if") {
-    // `! if <cond>; then <guard>; fi` executes the guard (bash runs the
-    // `if` compound command's body normally; only the OUTER `!` inverts
-    // the whole thing's final status), so a guard inside any branch here
-    // still needs the negation check applied to the enclosing `not`.
-    const bodies = [
-      node.thenBody,
-      ...node.elifs.flatMap((elif) => elif.body),
-      node.elseBody,
-    ];
-    return bodies.some((body) =>
-      body.some((stmt) => nodeContainsGuard(stmt, env))
-    );
-  }
+  if (node.kind === "simple") return isGuardNode(node, env);
   return false;
 }
 
