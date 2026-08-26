@@ -2061,6 +2061,49 @@ async function sweepOpenDemoCheckoutSessions(eventId: string) {
 }
 
 /**
+ * #1569: group-order twin of sweepOpenDemoCheckoutSessions. When demo mode turns
+ * on, expire+cancel any open GROUP-order checkout session for the event so a
+ * pre-toggle group Checkout URL can never be paid after the toggle (the exact race
+ * this issue is about). Same race-safe ordering as the single sweep: transition the
+ * DB FIRST under a write-time `demoMode: true` re-check, and only expire the Stripe
+ * session when that cancel actually took effect — so a toggle-OFF that lands mid-
+ * sweep cannot expire a legitimately-PENDING order's still-valid session. The
+ * order's still-PENDING seats are cancelled with it, scoped to this order only.
+ * Not exported: an internal step of updateDemoMode, not an action.
+ */
+async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
+  const pending = await prisma.groupOrder.findMany({
+    where: {
+      eventId,
+      status: 'PENDING',
+      stripeCheckoutSessionId: { not: null },
+    },
+    select: { id: true, stripeCheckoutSessionId: true },
+  });
+
+  for (const order of pending) {
+    const sessionId = order.stripeCheckoutSessionId;
+    if (!sessionId) continue;
+    const cancelled = await prisma.groupOrder.updateMany({
+      where: {
+        id: order.id,
+        status: 'PENDING',
+        event: { demoMode: true },
+      },
+      data: { status: 'CANCELLED' },
+    });
+    if (cancelled.count === 0) continue;
+    // Cancel the order's still-PENDING seats (scoped to THIS order only, never
+    // unrelated registrations). Their session is the group order's, expired below.
+    await prisma.registration.updateMany({
+      where: { groupSeat: { groupOrderId: order.id }, status: 'PENDING' },
+      data: { status: 'CANCELLED' },
+    });
+    await stripe.checkout.sessions.expire(sessionId).catch(() => null);
+  }
+}
+
+/**
  * Toggle Event.demoMode (#741). Admin-only — the control lives under Site
  * Administration (`/organizer/admin/demo-mode`), not organizer event settings.
  * Flag stays per-event (no schema change); public demo discovery and mutation
@@ -2081,6 +2124,7 @@ export async function updateDemoMode(eventId: string, demoMode: boolean) {
 
   if (demoMode === true) {
     await sweepOpenDemoCheckoutSessions(eventId);
+    await sweepOpenDemoGroupCheckoutSessions(eventId);
   }
 
   if (!demoMode) {

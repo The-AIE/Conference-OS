@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   registrationUpdateMany: vi.fn(),
   groupOrderFindUnique: vi.fn(),
   groupOrderUpdate: vi.fn(),
+  refundsCreate: vi.fn(),
   notifySlackRegistrationConfirmed: vi.fn(),
   retryFailedSlackRegistrationConfirmation: vi.fn(),
   notifyDiscordRegistrationConfirmed: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock('@/lib/db', () => ({
 vi.mock('@/lib/stripe', () => ({
   stripe: {
     webhooks: { constructEvent: mocks.constructEvent },
+    refunds: { create: mocks.refundsCreate },
   },
 }));
 
@@ -60,6 +62,9 @@ const originalWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 beforeEach(() => {
   vi.clearAllMocks();
   process.env.STRIPE_WEBHOOK_SECRET = 'whsec_inventory';
+  // Default: refunds succeed. #1569 reject paths refund the captured payment;
+  // tests that assert the refund-failure retry override this per case.
+  mocks.refundsCreate.mockResolvedValue({ id: 're_test_1' });
   mocks.transaction.mockImplementation(
     async (operation: (tx: unknown) => Promise<unknown>) =>
       operation({
@@ -67,6 +72,7 @@ beforeEach(() => {
           findUnique: mocks.registrationFindUnique,
           count: mocks.registrationCount,
           update: mocks.registrationUpdate,
+          updateMany: mocks.registrationUpdateMany,
         },
         groupOrder: {
           findUnique: mocks.groupOrderFindUnique,
@@ -454,8 +460,14 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
     expect(mocks.recordActivity).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'registration.captured_payment_rejected',
-        fields: expect.objectContaining({ reason: 'demo_mode' }),
+        fields: expect.objectContaining({ reason: 'demo_mode', refunded: true }),
       })
+    );
+    // #1569 (Codex #1574): the captured charge must be refunded, not just
+    // cancelled — keyed on the stable registration id so retries never double.
+    expect(mocks.refundsCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_test_1' },
+      { idempotencyKey: 'conference-os-refund-registration-registration-1' }
     );
   });
 
@@ -581,5 +593,112 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
       (call) => (call[0] as { name?: string }).name
     );
     expect(calledNames).not.toContain('registration.demo_mode_payment_rejected');
+  });
+
+  it('does not ack (forces Stripe retry) and records no terminal audit when the refund fails', async () => {
+    // #1569 money-safety invariant: never 200 a captured-but-un-refunded
+    // charge. If the refund call fails, the webhook must return non-2xx so
+    // Stripe redelivers and the refund is retried (idempotent). Breaking this
+    // (ack-ing anyway) is exactly Codex's #1574 charge-without-refund finding.
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ event: { totalCapacity: 1, demoMode: true } })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+    mocks.refundsCreate.mockRejectedValue(new Error('stripe unavailable'));
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).not.toBe(200);
+    expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
+    // No terminal "refunded" audit row while the money is still with Stripe.
+    expect(mocks.recordActivity).not.toHaveBeenCalled();
+  });
+
+  it('refunds and cancels a PENDING group order paid on a demoMode event', async () => {
+    // #1569 group twin: a pre-toggle group Checkout URL paid after demo mode
+    // turned on must be cancelled (order + its seats) AND refunded.
+    mocks.constructEvent.mockReturnValue(completedGroupEvent());
+    mocks.groupOrderFindUnique.mockResolvedValue(
+      pendingGroupOrder({ event: { totalCapacity: 10, demoMode: true } })
+    );
+    mocks.groupOrderUpdate.mockResolvedValue({
+      id: 'group-order-1',
+      eventId: 'event-1',
+      quantity: 2,
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_group_1',
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    // Never flip the order to PAID/ACTIVE on a demo event.
+    const paidUpdates = mocks.groupOrderUpdate.mock.calls.filter(
+      (call) =>
+        (call[0] as { data?: { paymentStatus?: string } } | undefined)?.data
+          ?.paymentStatus === 'PAID'
+    );
+    expect(paidUpdates).toHaveLength(0);
+    // The order's still-PENDING seats are cancelled, scoped to this order only.
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: { groupSeat: { groupOrderId: 'group-order-1' }, status: 'PENDING' },
+      data: { status: 'CANCELLED' },
+    });
+    expect(mocks.refundsCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_group_1' },
+      { idempotencyKey: 'conference-os-refund-group-order-group-order-1' }
+    );
+    expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'registration.captured_payment_rejected',
+        fields: expect.objectContaining({ reason: 'demo_mode', refunded: true }),
+      })
+    );
+  });
+
+  it('refunds a late payment for an already-CANCELLED group order instead of 500-looping', async () => {
+    // A group order swept to CANCELLED when demo mode turned on must not be
+    // resurrected to PAID by a delayed webhook, must not 500-loop Stripe, and
+    // must refund the captured charge — even after demo mode is toggled OFF.
+    mocks.constructEvent.mockReturnValue(completedGroupEvent());
+    mocks.groupOrderFindUnique.mockResolvedValue(
+      pendingGroupOrder({
+        status: 'CANCELLED',
+        event: { totalCapacity: 10, demoMode: false },
+      })
+    );
+    mocks.groupOrderUpdate.mockResolvedValue({
+      id: 'group-order-1',
+      eventId: 'event-1',
+      quantity: 2,
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_group_1',
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.groupOrderUpdate).toHaveBeenCalledWith({
+      where: { id: 'group-order-1' },
+      data: { stripePaymentId: 'pi_group_1' },
+    });
+    expect(mocks.refundsCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_group_1' },
+      { idempotencyKey: 'conference-os-refund-group-order-group-order-1' }
+    );
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'registration.captured_payment_rejected',
+        fields: expect.objectContaining({ reason: 'already_cancelled' }),
+      })
+    );
   });
 });
