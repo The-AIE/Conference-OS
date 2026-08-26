@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   retryFailedSlackRegistrationConfirmation: vi.fn(),
   notifyDiscordRegistrationConfirmed: vi.fn(),
   retryFailedDiscordRegistrationConfirmation: vi.fn(),
+  recordActivity: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -47,6 +48,9 @@ vi.mock('@/lib/integrations/discord-notifications', () => ({
   notifyDiscordAnnouncement: vi.fn(),
   retryFailedDiscordRegistrationConfirmation:
     mocks.retryFailedDiscordRegistrationConfirmation,
+}));
+vi.mock('@/lib/activity-write-server', () => ({
+  recordActivity: mocks.recordActivity,
 }));
 
 import { POST } from '@/app/api/webhooks/stripe/route';
@@ -447,6 +451,12 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
     expect(
       mocks.retryFailedDiscordRegistrationConfirmation
     ).not.toHaveBeenCalled();
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'registration.captured_payment_rejected',
+        fields: expect.objectContaining({ reason: 'demo_mode' }),
+      })
+    );
   });
 
   it('does not demote a CONFIRMED registration when the event is in demoMode', async () => {
@@ -497,6 +507,12 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
         paidAmountCents: 12000,
       },
     });
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'registration.captured_payment_rejected',
+        fields: expect.objectContaining({ reason: 'already_cancelled' }),
+      })
+    );
   });
 
   it('records payment ids on an already-CANCELLED registration even after demoMode has been toggled back OFF (round-2 review regression)', async () => {
@@ -531,5 +547,39 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
         paidAmountCents: 12000,
       },
     });
+  });
+
+  it('reports a non-demo CANCELLED registration under a cause-neutral activity name, not falsely as demo_mode (round-3 review regression)', async () => {
+    // An ordinary, non-demo cancellation (e.g. a normal session expiry) whose
+    // payment arrives late must never be misclassified as a demo-mode reject
+    // in the audit trail — reconciliation depends on `reason` being accurate.
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({
+        status: 'CANCELLED',
+        event: { totalCapacity: 1, demoMode: false },
+      })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'registration.captured_payment_rejected',
+        fields: expect.objectContaining({ reason: 'already_cancelled' }),
+      })
+    );
+    const calledNames = mocks.recordActivity.mock.calls.map(
+      (call) => (call[0] as { name?: string }).name
+    );
+    expect(calledNames).not.toContain('registration.demo_mode_payment_rejected');
   });
 });
