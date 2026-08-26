@@ -287,6 +287,36 @@ describe('Demo Mode — retroactive checkout sweep (issue #1464)', () => {
       where: {
         id: { in: ['reg-a', 'reg-b'] },
         status: 'PENDING',
+        event: { demoMode: true },
+      },
+      data: { status: 'CANCELLED' },
+    });
+  });
+
+  it('re-checks demoMode at cancel time so a concurrent toggle-OFF is not overridden by a stale sweep', async () => {
+    // Regression for a review finding on #1464: request A finds PENDING rows
+    // while demoMode is ON, then a concurrent request B flips it OFF before
+    // A's batch-cancel runs. The cancel's own `where` must still require
+    // `event.demoMode: true` so the DB — not app-level timing — decides
+    // whether the cancellation is still valid.
+    mocks.registrationFindMany.mockResolvedValue([
+      { id: 'reg-a', stripeCheckoutSessionId: 'cs_a', groupSeat: null },
+    ]);
+    // The updateMany's own `where` filters on live demoMode; the mock
+    // simulates the DB seeing demoMode already flipped back to false by
+    // matching nothing, exactly as Prisma would against a real toggled-off row.
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 0 });
+
+    const { updateDemoMode } = await import(
+      '../../src/app/(admin)/organizer/events/[slug]/settings/actions'
+    );
+    await updateDemoMode('evt-1', true);
+
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['reg-a'] },
+        status: 'PENDING',
+        event: { demoMode: true },
       },
       data: { status: 'CANCELLED' },
     });

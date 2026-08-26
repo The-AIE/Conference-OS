@@ -2055,8 +2055,19 @@ export async function updateDemoMode(eventId: string, demoMode: boolean) {
 
     const ids = pending.map((registration) => registration.id);
     if (ids.length > 0) {
+      // Re-check demoMode at write time (not the value this call started
+      // with): a concurrent toggle-OFF between the findMany above and here
+      // must not cancel a registration that is legitimately PENDING again.
+      // Without this, a stale sweep can (a) cancel a real customer's PENDING
+      // registration after the event left demo mode, and (b) if payment then
+      // lands, the webhook sees demoMode=false + status=CANCELLED and throws
+      // instead of confirming, 500-looping the Stripe retry.
       await prisma.registration.updateMany({
-        where: { id: { in: ids }, status: 'PENDING' },
+        where: {
+          id: { in: ids },
+          status: 'PENDING',
+          event: { demoMode: true },
+        },
         data: { status: 'CANCELLED' },
       });
     }
