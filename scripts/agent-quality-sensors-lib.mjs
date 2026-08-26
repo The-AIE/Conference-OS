@@ -6,6 +6,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { posix as posixPath } from "node:path";
 import ts from "typescript";
 
 const SOURCE_EXTENSION = /\.(?:[cm]?[jt]sx?)$/i;
@@ -17,7 +18,13 @@ const MARKER_LABELS = {
   // stated, reviewable claim that a mutation proof exists; it is not itself a
   // mutation proof. Issue #1487 tracks making the claim enforceable.
   mutationProof: "Mutation-proof",
+  // Label is "Archive-data" (used in PR bodies and #1576). The marker is a
+  // stated, reviewable claim that the archive-data change is intentional; it
+  // is not itself proof the content is real.
+  archiveData: "Archive-data",
 };
+export const ARCHIVE_DATA_MANIFEST_PATH =
+  "src/lib/seed-real-content-manifest.json";
 const GUARD_SENSOR_BASENAME = /(guard|guards|sensor|sensors)/i;
 // Changing a path in this set fires the mutation-proof gate: the gate
 // requires a reviewable mutation-proof claim. That is not the same as
@@ -490,6 +497,12 @@ export function parseQualityMetadata(body = "", repository = "") {
       repository,
       { mutationProof: true }
     ),
+    archiveData: parseMarker(
+      body,
+      MARKER_LABELS.archiveData,
+      repository,
+      { intentional: true }
+    ),
   };
 }
 
@@ -827,6 +840,266 @@ export function analyzeMutationProof({
   };
 }
 
+function gitShowRevisionFile(revision, path, cwd) {
+  try {
+    return execFileSync("git", ["show", `${revision}:${path}`], {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+      cwd,
+    });
+  } catch {
+    return null;
+  }
+}
+
+function manifestPathsFromText(text) {
+  if (text == null) return [];
+  try {
+    const parsed = JSON.parse(text);
+    if (!Array.isArray(parsed?.paths)) return [];
+    return parsed.paths
+      .filter((entry) => typeof entry === "string" && entry.trim() !== "")
+      .map(normalizeRepoPath);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Trigger set for the Archive-data marker: the manifest itself, plus every
+ * path listed in the manifest at base and at head. A PR can add a brand-new
+ * archive path; the set is the union of both sides so that file still fires.
+ *
+ * Missing or unparseable manifest content at a revision contributes no
+ * `paths` entries (do not crash; do not "trigger everything"). The manifest
+ * path is always included regardless of parse success.
+ *
+ * @param {string} base
+ * @param {string} head
+ * @param {{ cwd?: string }} [options]
+ * @returns {string[]}
+ */
+export function resolveArchiveDataTriggerPaths(base, head, { cwd } = {}) {
+  validateRevisionReference(base);
+  validateRevisionReference(head);
+  const trigger = new Set([ARCHIVE_DATA_MANIFEST_PATH]);
+  for (const revision of [base, head]) {
+    const text = gitShowRevisionFile(
+      revision,
+      ARCHIVE_DATA_MANIFEST_PATH,
+      cwd
+    );
+    for (const path of manifestPathsFromText(text)) {
+      trigger.add(path);
+    }
+  }
+  return [...trigger].sort();
+}
+
+const REGULAR_FILE_MODES = new Set(["100644", "100755"]);
+const SYMLINK_MODE = "120000";
+
+/**
+ * Parse one `git ls-tree <rev> -- <path>` line into `{ mode, oid }`.
+ * Format: `<mode> SP <type> SP <object> TAB <file>`.
+ */
+function gitLsTreeEntry(revision, path, cwd) {
+  try {
+    const out = execFileSync(
+      "git",
+      ["ls-tree", revision, "--", path],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], cwd }
+    );
+    const line = out.split("\n").find((entry) => entry.trim() !== "");
+    if (!line) return null;
+    const tab = line.indexOf("\t");
+    const meta = (tab === -1 ? line : line.slice(0, tab)).trim();
+    const [mode, , oid] = meta.split(/\s+/);
+    if (!mode || !oid) return null;
+    return { mode, oid };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One-hop join of a symlink blob onto its parent path. `posix.normalize`
+ * collapses `.`/`..`; `normalizeRepoPath` does not, and is applied after
+ * only for backslash / leading-`./` stripping.
+ *
+ * A join that escapes the repo root (or cannot be read) is a resolution
+ * failure — callers must fail closed rather than skip the path.
+ *
+ * @returns {{ escaped: true } | { escaped: false, resolved: string }}
+ */
+function resolveSymlinkTargetPath(entryPath, head, cwd) {
+  const target = gitShowRevisionFile(head, entryPath, cwd);
+  if (target == null) {
+    return { escaped: true };
+  }
+  if (posixPath.isAbsolute(target)) {
+    return { escaped: true };
+  }
+  const joined = posixPath.normalize(
+    posixPath.join(posixPath.dirname(entryPath), target)
+  );
+  if (
+    joined === ".." ||
+    joined.startsWith("../") ||
+    posixPath.isAbsolute(joined)
+  ) {
+    return { escaped: true };
+  }
+  return { escaped: false, resolved: normalizeRepoPath(joined) };
+}
+
+/**
+ * Flag a trigger path that is a non-regular git entry *at head* when this
+ * diff is responsible for it.
+ *
+ * A path that is a regular file at head is never a candidate — including a
+ * remediation that replaced a symlink with a tracked file. That path still
+ * goes through ordinary changedFiles / marker analysis; it is not exempted
+ * and it is not a non-regular blocker.
+ *
+ * Among candidates (non-regular at head, in `triggerPaths`), flag `P` if any
+ * of:
+ *   (1) mode or blob-oid differs between base and head (new or repointed)
+ *   (2) `P` is the manifest path (unconditional: a symlinked manifest cannot
+ *       be parsed, so pre-existing vs new cannot be told apart by content)
+ *   (3) `P` is a non-manifest `120000` symlink whose resolved target is in
+ *       `changedFiles` (or whose target escapes the repo root — fail closed)
+ *
+ * A pre-existing, byte-identical, in-repo symlink whose target is not in
+ * this diff is not flagged.
+ *
+ * @param {string} base
+ * @param {string} head
+ * @param {string[]} triggerPaths
+ * @param {{ cwd?: string, changedFiles?: string[] }} [options]
+ * @returns {string[]}
+ */
+export function detectArchiveNonRegularEntries(
+  base,
+  head,
+  triggerPaths,
+  { cwd, changedFiles } = {}
+) {
+  validateRevisionReference(base);
+  validateRevisionReference(head);
+  const resolvedChangedFiles = Array.isArray(changedFiles)
+    ? changedFiles
+    : readChangedFiles(base, head, cwd);
+  const changedSet = new Set(resolvedChangedFiles.map(normalizeRepoPath));
+  const offenders = new Set();
+  for (const path of triggerPaths) {
+    const headEntry = gitLsTreeEntry(head, path, cwd);
+    if (!headEntry || REGULAR_FILE_MODES.has(headEntry.mode)) {
+      continue;
+    }
+    const normalizedPath = normalizeRepoPath(path);
+    if (normalizedPath === ARCHIVE_DATA_MANIFEST_PATH) {
+      offenders.add(path);
+      continue;
+    }
+    const baseEntry = gitLsTreeEntry(base, path, cwd);
+    if (
+      !baseEntry ||
+      baseEntry.mode !== headEntry.mode ||
+      baseEntry.oid !== headEntry.oid
+    ) {
+      offenders.add(path);
+      continue;
+    }
+    if (headEntry.mode !== SYMLINK_MODE) {
+      continue;
+    }
+    const resolved = resolveSymlinkTargetPath(normalizedPath, head, cwd);
+    if (resolved.escaped || changedSet.has(resolved.resolved)) {
+      offenders.add(path);
+    }
+  }
+  return [...offenders].sort();
+}
+
+function formatArchiveFiles(paths) {
+  return paths.join(", ");
+}
+
+/**
+ * Require an Archive-data marker when a real-content archive file or the
+ * seed-real-content manifest changes.
+ *
+ * The marker is a stated, reviewable claim that the change is intentional.
+ * It does not prove the content is real.
+ *
+ * @param {{
+ *   changedFiles?: string[],
+ *   triggerPaths?: string[],
+ *   metadata?: ReturnType<typeof parseQualityMetadata>,
+ * }} [input]
+ */
+export function analyzeArchiveDataMarker({
+  changedFiles = [],
+  triggerPaths = [],
+  metadata = parseQualityMetadata(),
+  nonRegularEntries = [],
+} = {}) {
+  const blockers = [];
+  const notices = [];
+  const triggerSet = new Set(triggerPaths.map(normalizeRepoPath));
+  const archiveFiles = [
+    ...new Set(
+      changedFiles
+        .map(normalizeRepoPath)
+        .filter((path) => triggerSet.has(path))
+    ),
+  ].sort();
+  const marker = metadata.archiveData ?? emptyMarker();
+
+  if (nonRegularEntries.length > 0) {
+    blockers.push(
+      `Archive-data trigger path(s) are not regular files: ${formatArchiveFiles(
+        [...nonRegularEntries].sort()
+      )}. A symlinked (or otherwise non-regular) manifest or archive path can route a real content change through a path this sensor never sees change. Replace it with a regular tracked file; no Archive-data marker can satisfy this.`
+    );
+  }
+
+  if (archiveFiles.length === 0) {
+    return {
+      passed: blockers.length === 0,
+      blockers,
+      advisories: [],
+      notices,
+      archiveFiles,
+    };
+  }
+
+  if (!marker.present) {
+    blockers.push(
+      `Archive-data file(s) changed (${formatArchiveFiles(archiveFiles)}). Add "- Archive-data: intentional #<issue>" to the PR body. The marker is a stated, reviewable claim that the archive-data change is intentional, not proof the content is real.`
+    );
+  } else if (!marker.valid) {
+    blockers.push(
+      `Archive-data file(s) changed (${formatArchiveFiles(archiveFiles)}). The Archive-data marker is a stated, reviewable claim that the archive-data change is intentional, not proof the content is real.`
+    );
+    if (marker.error) blockers.push(marker.error);
+  } else {
+    notices.push(
+      `Accepted stated, reviewable Archive-data claim under issue ${marker.issue}. The marker does not itself prove content is real.`
+    );
+  }
+
+  return {
+    passed: blockers.length === 0,
+    blockers,
+    advisories: [],
+    notices,
+    archiveFiles,
+  };
+}
+
 function parseArguments(argv) {
   const options = {};
   for (let index = 0; index < argv.length; index += 1) {
@@ -960,11 +1233,11 @@ export function pathsFromDiffNameStatus(output) {
   return paths;
 }
 
-function readChangedFiles(base, head) {
+function readChangedFiles(base, head, cwd) {
   const output = execFileSync(
     "git",
     ["diff", "--name-status", "-M", "-z", "--end-of-options", base, head],
-    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
+    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, cwd }
   );
   return pathsFromDiffNameStatus(output);
 }
