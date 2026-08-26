@@ -16,10 +16,47 @@
  *
  * Approach: join `\` continuations, tokenize into a minimal shell AST
  * (simple commands, if/then/fi, && / ||), resolve quote-concatenation
- * and simple NAME=VALUE assignments, then inspect argv. Fail closed on
- * any construct that cannot be resolved to that argv (eval, bash -c,
- * backticks, unresolved indirection that could hide --advisory or a
- * skip, GitHub interpolation).
+ * and simple NAME=VALUE assignments, then inspect argv. Fails closed on
+ * every construct this module set out to model (eval, bash -c, backticks,
+ * unresolved indirection that could hide --advisory or a skip, GitHub
+ * interpolation) and on the job/step `if:` and `continue-on-error`
+ * control surfaces. It is NOT a general shell-semantics evaluator, and it
+ * is not claimed to be sound against every possible evasion — see "Known
+ * gaps" below for the ones a round-2 independent review (#1540) found
+ * that this module does not yet close. Filed as a follow-up rather than
+ * fixed in this PR because each needs real control-flow / word-splitting
+ * modeling, not a bounded patch.
+ *
+ * Known gaps (tracked in the #1540 follow-up issue, NOT fixed here):
+ *
+ * 1. Short-circuit POSITION is not modeled. `walk()` records a guard
+ *    invocation whenever it appears anywhere in the AST, including a
+ *    branch that real shell semantics would never execute — e.g.
+ *    `true || node scripts/migration-immutability-guard.mjs --base "$SHA"`
+ *    never runs the guard (the `true` short-circuits it), but this
+ *    module still sets `guard` from walking the right-hand side and
+ *    returns PASS. Likewise an `if false; then <guard>; fi` branch.
+ * 2. The short-circuit check only recognizes a fixed set of "truthy
+ *    no-op" recovery commands (`true`, `:`, `/bin/true`, `/usr/bin/true`,
+ *    `exit 0`) on the right of `guard || <recovery>`. Any other
+ *    unconditionally-successful command in that position (e.g.
+ *    `guard || echo "ignored"`) launders a real guard failure into a
+ *    green step exactly like `|| true` does, without being recognized as
+ *    one.
+ * 3. `resolveParts()` does not model unquoted-expansion word splitting.
+ *    An assignment like `BASE_SHA='deadbeef --advisory'` followed by an
+ *    UNQUOTED `--base $BASE_SHA` resolves to one argv value here, but a
+ *    real shell splits the unquoted expansion on whitespace into two
+ *    argv words, smuggling `--advisory` through the `--base` slot. The
+ *    same gap applies to an opaque command substitution used unquoted.
+ *
+ * None of these gaps make anything WORSE than the #1527 phrase-regex this
+ * module replaces — that regex missed all of the above too, plus the ten
+ * evasion classes this module does close (see the mutation-proof test).
+ * They do mean this module is not yet a complete replacement for "read
+ * the workflow file by hand," and the job/step-level `continue-on-error`
+ * check above exists precisely because it was the cheapest of the four
+ * round-2 findings to close soundly within this PR.
  */
 
 import { normalizeShellContinuations } from "./normalize-shell-continuations.mjs";
@@ -47,6 +84,7 @@ const KIND = Object.freeze({
   MISSING_GUARD: "missing-guard",
   STEP_IF: "step-if",
   JOB_IF: "job-if",
+  CONTINUE_ON_ERROR: "continue-on-error",
 });
 
 export const IMMUTABILITY_FAILURE_KIND = KIND;
@@ -1397,6 +1435,15 @@ function findImmutabilityStep(doc) {
       `schema-migration-guard job must have no if; got if: ${JSON.stringify(job.if)}`,
     );
   }
+  // A truthy job-level `continue-on-error` makes every step's exit code
+  // (including this one's) non-fatal to the job, independent of anything
+  // the step's own `run` script does — a one-line YAML evasion with no
+  // shell obfuscation at all.
+  if (job["continue-on-error"]) {
+    throw new Error(
+      `schema-migration-guard job must not set continue-on-error; got ${JSON.stringify(job["continue-on-error"])}`,
+    );
+  }
   const steps = Array.isArray(job.steps) ? job.steps : [];
   const step = steps.find((entry) => entry?.name === IMMUTABILITY_STEP_NAME);
   if (!step) {
@@ -1405,6 +1452,11 @@ function findImmutabilityStep(doc) {
   if (Object.hasOwn(step, "if")) {
     throw new Error(
       `immutability step must have no if: (unconditional); got if: ${JSON.stringify(step.if)}`,
+    );
+  }
+  if (step["continue-on-error"]) {
+    throw new Error(
+      `immutability step must not set continue-on-error; got ${JSON.stringify(step["continue-on-error"])}`,
     );
   }
   return { job, step };
@@ -1424,6 +1476,9 @@ export function analyzeImmutabilityWiring(doc) {
     }
     if (/step must have no if/.test(message)) {
       return fail(KIND.STEP_IF, message);
+    }
+    if (/must not set continue-on-error/.test(message)) {
+      return fail(KIND.CONTINUE_ON_ERROR, message);
     }
     return fail(KIND.UNANALYZABLE, message);
   }

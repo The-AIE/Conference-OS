@@ -800,6 +800,22 @@ describe("migration-immutability-guard (#1354)", () => {
       );
     });
 
+    it("rejects a job-level continue-on-error on schema-migration-guard (#1540 round-2 finding)", () => {
+      const doc = loadFixture("mi1-job-continue-on-error.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/continue-on-error/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects a step-level continue-on-error on the immutability step (#1540 round-2 finding)", () => {
+      const doc = loadFixture("mi1-step-continue-on-error.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/continue-on-error/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
     it("old phrase-regex lets structural evasions through (mutation proof #1540)", () => {
       const cases = [
         "mi1-quoted-advisory.yml",
@@ -812,6 +828,8 @@ describe("migration-immutability-guard (#1354)", () => {
         "mi1-var-skip.yml",
         "mi1-var-advisory.yml",
         "mi1-interpolation.yml",
+        "mi1-job-continue-on-error.yml",
+        "mi1-step-continue-on-error.yml",
       ];
       const letThrough: string[] = [];
       for (const name of cases) {
