@@ -157,6 +157,7 @@ export function runExecuteCli(
     verdict: parsed.verdict,
     reason: parsed.reason,
     mutants: parsed.mutants,
+    truncated: parsed.truncated,
   };
 }
 

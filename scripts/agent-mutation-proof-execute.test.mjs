@@ -13,10 +13,14 @@ import { load } from "js-yaml";
 import { REQUIRED_CHECK_NAMES as auditRequiredCheckNames } from "./audit-merges.mjs";
 import { REQUIRED_CHECK_NAMES as mergeRequiredCheckNames } from "./merge-on-green.mjs";
 import {
+  DEFAULT_MUTANT_CAP,
   EXECUTE_CLI_PATH,
   EXECUTE_JOB_NAME,
   EXECUTE_WORKFLOW_PATH,
   OPERATOR_BOOLEAN_LITERAL_INVERSION,
+  capRunnableMutants,
+  formatExecuteResult,
+  parseVerdictOutput,
 } from "./agent-mutation-proof-execute-lib.mjs";
 import {
   BOOLEAN_KILL,
@@ -417,5 +421,117 @@ test("copyExecutor ships scripts/lib/is-main.mjs next to the copied CLI", () => 
     assert.equal(shipped, canonical);
   } finally {
     removeCopiedExecutor(copy);
+  }
+});
+
+test("default mutant cap is 150, inside the 20-minute job given #1520's measured rate", () => {
+  const yaml = readExecuteWorkflow();
+  assert.match(yaml, /timeout-minutes:\s*20/);
+  assert.equal(DEFAULT_MUTANT_CAP, 150);
+});
+
+test("capRunnableMutants truncates before the loop and reports the omitted count", () => {
+  const runnable = ["a", "b", "c", "d"];
+  const capped = capRunnableMutants(runnable, 2);
+  assert.deepEqual(capped.runnable, ["a", "b"]);
+  assert.equal(capped.truncated, 2);
+  assert.notEqual(capped.runnable, runnable);
+  const under = capRunnableMutants(runnable, 4);
+  assert.equal(under.truncated, 0);
+  assert.equal(under.runnable, runnable);
+  const invalid = capRunnableMutants(runnable, 0);
+  assert.equal(invalid.truncated, 0);
+  assert.equal(invalid.runnable.length <= DEFAULT_MUTANT_CAP, true);
+});
+
+test("formatExecuteResult emits MUTATION_PROOF_TRUNCATED only when mutants were dropped", () => {
+  const truncated = formatExecuteResult({
+    verdict: "KILLED",
+    truncated: 3,
+    mutants: [
+      {
+        operator: "boolean-literal-inversion",
+        path: "a.mjs",
+        line: 1,
+        status: "killed",
+      },
+    ],
+    message: "Truncated: 3 generated mutant(s) were not run (cap=2).",
+  });
+  assert.match(truncated, /^MUTATION_PROOF_VERDICT=KILLED$/m);
+  assert.match(truncated, /^MUTATION_PROOF_TRUNCATED=3$/m);
+  const parsed = parseVerdictOutput(truncated);
+  assert.equal(parsed.truncated, 3);
+  assert.equal(parsed.mutants.length, 1);
+
+  const complete = formatExecuteResult({
+    verdict: "KILLED",
+    truncated: 0,
+    mutants: [
+      {
+        operator: "boolean-literal-inversion",
+        path: "a.mjs",
+        line: 1,
+        status: "killed",
+      },
+    ],
+  });
+  assert.equal(complete.includes("MUTATION_PROOF_TRUNCATED"), false);
+  assert.equal(parseVerdictOutput(complete).truncated, 0);
+});
+
+function manyBooleanMutantsFixture() {
+  const namedTestPath = "scripts/many-guard.test.mjs";
+  const testSource = `import assert from "node:assert/strict";
+import test from "node:test";
+import { a } from "./many-guard.mjs";
+test("a is true", () => {
+  assert.equal(a(), true);
+});
+`;
+  return createMutationProofFixture({
+    namedTestPath,
+    baseFiles: {
+      "scripts/many-guard.mjs": `export function a() { return false; }
+export function b() { return false; }
+export function c() { return false; }
+export function d() { return false; }
+`,
+      [namedTestPath]: testSource,
+    },
+    headFiles: {
+      "scripts/many-guard.mjs": `export function a() { return true; }
+export function b() { return true; }
+export function c() { return true; }
+export function d() { return true; }
+`,
+      [namedTestPath]: testSource,
+    },
+  });
+}
+
+test("cap: more mutants than the cap stops execution and emits MUTATION_PROOF_TRUNCATED with the omitted count", () => {
+  const fixture = manyBooleanMutantsFixture();
+  try {
+    const uncapped = runExecuteCli(fixture);
+    assert.equal(uncapped.mutants.length, 4);
+    assert.equal(uncapped.truncated, 0);
+    assert.equal(uncapped.stdout.includes("MUTATION_PROOF_TRUNCATED"), false);
+    assert.equal(uncapped.verdict, "KILLED");
+
+    const capped = runExecuteCli(fixture, {
+      env: { MUTATION_PROOF_MUTANT_CAP: "2" },
+    });
+    assert.equal(capped.mutants.length, 2);
+    assert.equal(capped.truncated, 2);
+    assert.match(capped.stdout, /^MUTATION_PROOF_TRUNCATED=2$/m);
+    assert.match(
+      capped.stdout,
+      /Truncated: 2 generated mutant\(s\) were not run \(cap=2\)\./
+    );
+    assert.equal(capped.verdict, "KILLED");
+    assert.equal(capped.status, 0);
+  } finally {
+    rmSync(fixture.dir, { recursive: true, force: true });
   }
 });

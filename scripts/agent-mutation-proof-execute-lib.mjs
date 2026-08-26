@@ -61,6 +61,17 @@ const NODE_TEST_SCRIPT = /^scripts\/[^/]+\.test\.mjs$/;
 const DEFAULT_MUTANT_TIMEOUT_MS = 180_000;
 const ASSERTION_FAILURE = /AssertionError|ERR_ASSERTION/;
 
+/**
+ * Hard cap on executed mutants (#1521 finding 1).
+ *
+ * PR #1520's advisory run produced 122 mutants in 10m00s (~4.92s each)
+ * against `timeout-minutes: 20`. 150 mutants is ~12.3 min of execute
+ * time — inside the budget with setup/baseline headroom, and still
+ * fully covers a #1520-sized run. Override with MUTATION_PROOF_MUTANT_CAP
+ * (tests); a non-positive or non-numeric value falls back to this default.
+ */
+export const DEFAULT_MUTANT_CAP = 150;
+
 export const ERROR_REASONS = Object.freeze([
   "missing-test",
   "uncollected-test",
@@ -422,6 +433,36 @@ function mutantTimeoutMs(env) {
     : DEFAULT_MUTANT_TIMEOUT_MS;
 }
 
+function mutantCap(env) {
+  const raw = env?.MUTATION_PROOF_MUTANT_CAP;
+  const parsed =
+    raw === undefined || raw === "" ? DEFAULT_MUTANT_CAP : Number(raw);
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.floor(parsed)
+    : DEFAULT_MUTANT_CAP;
+}
+
+/**
+ * Truncate the generated mutant list *before* the execution loop.
+ * `truncated` is the count of generated mutants that will not run.
+ */
+export function capRunnableMutants(runnable, cap) {
+  const bound =
+    Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : DEFAULT_MUTANT_CAP;
+  if (runnable.length <= bound) {
+    return { runnable, truncated: 0 };
+  }
+  return {
+    runnable: runnable.slice(0, bound),
+    truncated: runnable.length - bound,
+  };
+}
+
+function truncationNote(truncated, cap) {
+  if (truncated <= 0) return "";
+  return `Truncated: ${truncated} generated mutant(s) were not run (cap=${cap}).`;
+}
+
 function isolateChildEnv(env) {
   const next = { ...env };
   delete next.NODE_TEST_CONTEXT;
@@ -754,6 +795,7 @@ function makeError(reason, extras = {}) {
     exitCode: 1,
     mutants: extras.mutants ?? [],
     message: extras.message ?? "",
+    truncated: extras.truncated ?? 0,
   };
 }
 
@@ -764,26 +806,29 @@ function makeSkip(message = "") {
     exitCode: 0,
     mutants: [],
     message,
+    truncated: 0,
   };
 }
 
-function makeKilled(mutants) {
+function makeKilled(mutants, extras = {}) {
   return {
     verdict: "KILLED",
     reason: null,
     exitCode: 0,
     mutants,
-    message: "",
+    message: extras.message ?? "",
+    truncated: extras.truncated ?? 0,
   };
 }
 
-function makeSurvived(mutants) {
+function makeSurvived(mutants, extras = {}) {
   return {
     verdict: "SURVIVED",
     reason: null,
     exitCode: 0,
     mutants,
-    message: "",
+    message: extras.message ?? "",
+    truncated: extras.truncated ?? 0,
   };
 }
 
@@ -835,12 +880,16 @@ function applyMutantAndRun({
 export function parseVerdictOutput(text) {
   let verdict = null;
   let reason = null;
+  let truncated = 0;
   const mutants = [];
   for (const line of String(text).split(/\r?\n/)) {
     if (line.startsWith("MUTATION_PROOF_VERDICT=")) {
       verdict = line.slice("MUTATION_PROOF_VERDICT=".length);
     } else if (line.startsWith("reason=")) {
       reason = line.slice("reason=".length);
+    } else if (line.startsWith("MUTATION_PROOF_TRUNCATED=")) {
+      const parsed = Number(line.slice("MUTATION_PROOF_TRUNCATED=".length));
+      truncated = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
     } else if (line.startsWith("MUTATION_PROOF_MUTANT=")) {
       const [operator, path, lineNumber, status] = line
         .slice("MUTATION_PROOF_MUTANT=".length)
@@ -853,13 +902,16 @@ export function parseVerdictOutput(text) {
       });
     }
   }
-  return { verdict, reason, mutants };
+  return { verdict, reason, mutants, truncated };
 }
 
 export function formatExecuteResult(result) {
   const lines = [`MUTATION_PROOF_VERDICT=${result.verdict}`];
   if (result.verdict === "ERROR" && result.reason) {
     lines.push(`reason=${result.reason}`);
+  }
+  if ((result.truncated ?? 0) > 0) {
+    lines.push(`MUTATION_PROOF_TRUNCATED=${result.truncated}`);
   }
   for (const mutant of result.mutants ?? []) {
     lines.push(
@@ -1004,7 +1056,7 @@ export function executeMutationProof({
     );
   }
 
-  const runnable = [];
+  let runnable = [];
   for (const mutant of generatedMutants) {
     if (sourceHasParseErrors(mutant.source, mutant.path)) continue;
     runnable.push(mutant);
@@ -1022,6 +1074,15 @@ export function executeMutationProof({
   if (baseline.kind !== "passed") {
     return makeError("red-baseline");
   }
+
+  const cap = mutantCap(env);
+  const capped = capRunnableMutants(runnable, cap);
+  runnable = capped.runnable;
+  const truncated = capped.truncated;
+  const truncationExtras = {
+    truncated,
+    message: truncationNote(truncated, cap),
+  };
 
   const results = [];
   try {
@@ -1061,6 +1122,7 @@ export function executeMutationProof({
                 status: "flake-disagreement",
               },
             ],
+            ...truncationExtras,
           });
         }
         results.push({ ...first, status: "killed" });
@@ -1081,12 +1143,12 @@ export function executeMutationProof({
 
   if (!originalsMatch(originals)) {
     restoreOriginals(originals);
-    return makeError("restore-failed");
+    return makeError("restore-failed", truncationExtras);
   }
 
   const post = runNamedTestFile(namedTestPath, cwd, env);
   if (post.kind !== "passed") {
-    return makeError("restore-failed");
+    return makeError("restore-failed", truncationExtras);
   }
 
   const reported = results
@@ -1103,15 +1165,18 @@ export function executeMutationProof({
   const discarded = results.filter((result) => result.status === "discarded");
 
   if (credited.length > 0) {
-    return makeKilled(reported);
+    return makeKilled(reported, truncationExtras);
   }
   if (runnable.length > 0 && discarded.length === runnable.length) {
-    return makeError("no-mutants", { mutants: reported });
+    return makeError("no-mutants", { mutants: reported, ...truncationExtras });
   }
   if (stillborn.length > 0) {
-    return makeError(stillbornReason(stillborn[0].kind), { mutants: reported });
+    return makeError(stillbornReason(stillborn[0].kind), {
+      mutants: reported,
+      ...truncationExtras,
+    });
   }
-  return makeSurvived(reported);
+  return makeSurvived(reported, truncationExtras);
 }
 
 export function executeMutationProofMain(argv = process.argv.slice(2)) {
