@@ -90,6 +90,9 @@ function mockExisting(sessionCount: number, overrides?: {
   mocks.eventFindUnique.mockResolvedValue({
     id: 'event-1',
     slug: 'cosmic-2027',
+    name: 'Cosmic',
+    status: 'DRAFT',
+    seedBatch: null,
     startDate: overrides?.startDate ?? originalStart,
     endDate: overrides?.endDate ?? originalEnd,
     _count: { sessions: sessionCount },

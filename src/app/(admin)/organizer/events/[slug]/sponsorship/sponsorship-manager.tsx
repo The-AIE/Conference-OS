@@ -63,6 +63,7 @@ import { EmptyState, ErrorBanner } from '@/components/organizer';
 import { HostedImageField } from '@/components/hosted-image-field';
 import OrgPartnerContactsPanel from '@/components/organizer/org-partner-contacts-panel';
 import { resolvePrimaryContact } from '@/lib/org-partner-contacts-core';
+import { seededBadgeLabel } from '@/lib/seed-provenance';
 
 type TierFull = SponsorTier & {
   benefitItems: SponsorBenefit[];
@@ -1697,6 +1698,11 @@ function SponsorsTab({
               <button className="text-left flex-1" onClick={() => setExpanded(expanded === es.id ? null : es.id)}>
                 <div className="flex items-center gap-3 flex-wrap">
                   <h3 className="font-semibold text-white">{es.sponsor.companyName}</h3>
+                  {seededBadgeLabel(es.sponsor.seedBatch) ? (
+                    <span className="rounded-full bg-amber-900/60 px-2 py-0.5 text-xs text-amber-300">
+                      Seeded
+                    </span>
+                  ) : null}
                   <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-xs text-blue-300">{es.tier.name}</span>
                   {es.paid ? (
                     <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-300">Paid</span>

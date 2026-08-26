@@ -12,6 +12,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Plus, Pencil, Trash2, Eye, EyeOff } from 'lucide-react';
 import { createFaqItem, updateFaqItem, deleteFaqItem } from '../actions';
+import { seededBadgeLabel } from '@/lib/seed-provenance';
 
 interface KnowledgeBaseSectionProps {
   eventId: string;
@@ -292,6 +293,11 @@ export default function KnowledgeBaseSection({ eventId, faqItems }: KnowledgeBas
                           <EyeOff className="w-3 h-3" /> Hidden
                         </span>
                       )}
+                      {seededBadgeLabel(item.seedBatch) ? (
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-amber-900/60 text-amber-300">
+                          Seeded
+                        </span>
+                      ) : null}
                     </div>
                     <p className="text-sm text-gray-400 mt-1 whitespace-pre-wrap">{item.answer}</p>
                   </div>

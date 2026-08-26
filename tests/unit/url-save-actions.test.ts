@@ -32,25 +32,42 @@ vi.mock('@/lib/db', () => ({
       create: mocks.venueCreate,
       update: mocks.venueUpdate,
     },
-    session: { findUnique: mocks.sessionFindUnique },
+    session: {
+      findUnique: mocks.sessionFindUnique,
+      findMany: vi.fn().mockResolvedValue([]),
+    },
+    sessionSpeaker: { findMany: vi.fn().mockResolvedValue([]) },
+    ticketType: { findMany: vi.fn().mockResolvedValue([]) },
+    sponsor: { findMany: vi.fn().mockResolvedValue([]) },
+    faqItem: { findMany: vi.fn().mockResolvedValue([]) },
     virtualSession: {
       findUnique: mocks.virtualSessionFindUnique,
       create: mocks.virtualSessionCreate,
       update: mocks.virtualSessionUpdate,
     },
     // #1193 updateEventDetails writes inside $transaction; run the callback
-    // against a tx that shares the same event.update mock.
+    // against a tx that shares the same event.update / event.findUnique
+    // mocks. #1425's publish gate now re-checks inside the transaction
+    // (via tx), so tx needs the same seeded-row query surface as `prisma`.
     $transaction: (fn: (tx: {
-      event: { update: typeof mocks.eventUpdate };
+      event: { update: typeof mocks.eventUpdate; findUnique: typeof mocks.eventFindUnique };
+      session: { deleteMany: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn> };
+      sessionSpeaker: { findMany: ReturnType<typeof vi.fn> };
+      ticketType: { findMany: ReturnType<typeof vi.fn> };
+      sponsor: { findMany: ReturnType<typeof vi.fn> };
+      faqItem: { findMany: ReturnType<typeof vi.fn> };
       cfpSubmission: { updateMany: ReturnType<typeof vi.fn> };
-      session: { deleteMany: ReturnType<typeof vi.fn> };
       auditLog: { create: ReturnType<typeof vi.fn> };
     }) => unknown) => {
       mocks.$transaction();
       return fn({
-        event: { update: mocks.eventUpdate },
+        event: { update: mocks.eventUpdate, findUnique: mocks.eventFindUnique },
+        session: { deleteMany: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
+        sessionSpeaker: { findMany: vi.fn().mockResolvedValue([]) },
+        ticketType: { findMany: vi.fn().mockResolvedValue([]) },
+        sponsor: { findMany: vi.fn().mockResolvedValue([]) },
+        faqItem: { findMany: vi.fn().mockResolvedValue([]) },
         cfpSubmission: { updateMany: vi.fn() },
-        session: { deleteMany: vi.fn() },
         auditLog: { create: vi.fn() },
       });
     },
@@ -104,6 +121,9 @@ describe('URL save action boundaries', () => {
     mocks.eventFindUnique.mockResolvedValue({
       id: 'event-1',
       slug: 'cosmic-2027',
+      name: 'Cosmic',
+      status: 'DRAFT',
+      seedBatch: null,
       features: {},
       startDate: new Date('2027-04-08T12:00:00.000Z'),
       endDate: new Date('2027-04-09T20:00:00.000Z'),

@@ -45,6 +45,7 @@ import type {
   AttendeeOrganizationDto,
   EventPageSectionDto,
 } from './actions';
+import type { SeededEventRow } from '@/lib/seed-provenance';
 
 type EventWithRelations = Event & {
   venue: (Venue & { rooms: Room[] }) | null;
@@ -72,6 +73,8 @@ interface SettingsPageClientProps {
   initialTab?: string;
   /** #1131: warn on Published when required legal docs are not go-live ready. */
   legalGoLive?: LegalGoLiveWarning;
+  /** #1425: seeded rows for this event (same query as the publish gate). */
+  seededRows?: SeededEventRow[];
 }
 
 type SectionTab =
@@ -132,6 +135,7 @@ export default function SettingsPageClient({
   pageSections = [],
   initialTab,
   legalGoLive,
+  seededRows = [],
 }: SettingsPageClientProps) {
   const [activeTab, setActiveTab] = useState<SectionTab>(
     isSectionTab(initialTab) ? initialTab : 'event-details',
@@ -172,7 +176,11 @@ export default function SettingsPageClient({
         {/* Main Content */}
         <main className="min-h-screen min-w-0 flex-1">
           {activeTab === 'event-details' && (
-            <EventDetailsSection event={event} legalGoLive={legalGoLive} />
+            <EventDetailsSection
+              event={event}
+              legalGoLive={legalGoLive}
+              seededRows={seededRows}
+            />
           )}
           {activeTab === 'visibility' && (
             <VisibilitySection

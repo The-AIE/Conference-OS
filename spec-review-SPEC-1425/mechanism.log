@@ -1,0 +1,1 @@
+I'll review this spec against the actual write paths, queries, and UI data flow so we can see which claims are established versus only proxied. First I'll load the issue, the existing publish/settings code, and the seed-batch helpers.

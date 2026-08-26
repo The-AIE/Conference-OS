@@ -17,6 +17,10 @@ import {
   toLegalDocumentStateInputs,
 } from '@/lib/legal-documents';
 import SettingsPageClient from './settings-client';
+import {
+  findSeededRowsForEvent,
+  type SeedProvenanceDb,
+} from '@/lib/seed-provenance';
 
 interface SettingsPageProps {
   params: Promise<{
@@ -103,6 +107,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
     testimonials,
     embedConfigs,
     legalDocumentRows,
+    seededRows,
   ] = await Promise.all([
       prisma.venue.findMany({
         include: {
@@ -132,6 +137,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
         orderBy: { createdAt: 'desc' },
       }),
       listLegalDocumentsForAdmin(),
+      findSeededRowsForEvent(prisma as unknown as SeedProvenanceDb, event.id),
     ]);
 
   const legalGoLive = evaluateRequiredLegalDocumentsReadiness(
@@ -153,6 +159,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
         ready: legalGoLive.done,
         summary: legalGoLive.description,
       }}
+      seededRows={seededRows}
     />
   );
 }

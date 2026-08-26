@@ -70,6 +70,13 @@ import {
   toEmbedConfigDto,
   type EmbedConfigDto,
 } from '@/lib/embed-config';
+import {
+  assertEventMayPublish,
+  findSeededRowsForEvent,
+  isSeededPublishBlockedMessage,
+  type SeededEventRow,
+  type SeedProvenanceDb,
+} from '@/lib/seed-provenance';
 
 /**
  * #1193: when event start/end dates change and sessions already exist, the
@@ -92,6 +99,19 @@ export type UpdateEventDetailsResult =
   | {
       status: 'needs_schedule_confirmation';
       sessionCount: number;
+    }
+  | {
+      /**
+       * #1425: a blocked-publish decision must be a return value, not a
+       * thrown error — Next.js redacts thrown Server Action error messages
+       * to a generic string in production, so a client-side check of the
+       * message text (`isSeededPublishBlockedMessage`) would never match
+       * there. A genuine check failure (the seeded-row query itself
+       * throwing) is NOT this case; it stays a thrown error, same as any
+       * other unexpected failure, and still blocks the write.
+       */
+      status: 'needs_seeded_confirmation';
+      seededRows: SeededEventRow[];
     };
 
 /** Calendar-day key in UTC — matches the date-only form inputs. */
@@ -126,6 +146,13 @@ export async function updateEventDetails(
      * transaction as the date write. Omitted → no write, client must confirm.
      */
     scheduleOnDateChange?: ScheduleOnDateChange;
+    /**
+     * Required when transitioning to PUBLISHED and the event (or any of
+     * its Session / SessionSpeaker / TicketType / Sponsor / FaqItem rows)
+     * has a non-null seedBatch. Omitted or any value other than `true`
+     * → no write. Never inferred from another flag.
+     */
+    publishWithSeededRows?: boolean;
   }
 ): Promise<UpdateEventDetailsResult> {
   const actorId = await requireAdmin();
@@ -179,6 +206,7 @@ export async function updateEventDetails(
     select: {
       id: true,
       slug: true,
+      status: true,
       startDate: true,
       endDate: true,
       _count: { select: { sessions: true } },
@@ -205,7 +233,46 @@ export async function updateEventDetails(
   const shouldClearSchedule =
     needsScheduleConfirmation && options?.scheduleOnDateChange === 'clear';
 
-  const updated = await prisma.$transaction(async (tx) => {
+  const result = await withSerializableRetry(async (tx) => {
+    // #1425: check inside a SERIALIZABLE transaction, against a status read
+    // from `tx`, not before it and not under the default Read Committed
+    // isolation — checking on the pre-transaction `existing` snapshot (or a
+    // Read Committed transaction) leaves a window where a concurrent
+    // request can insert a seeded row or race the same PUBLISHED
+    // transition past the check. Serializable + this driver's
+    // retry-on-conflict (P2034) makes the check and the write atomic
+    // instead of merely narrowing the window. Query failure refuses the
+    // write (fail closed) — "cannot evaluate" is never treated as "is
+    // correct".
+    if (data.status === 'PUBLISHED') {
+      const current = await tx.event.findUnique({
+        where: { id: eventId },
+        select: { status: true },
+      });
+      if (current && current.status !== 'PUBLISHED') {
+        try {
+          await assertEventMayPublish(tx as unknown as SeedProvenanceDb, eventId, {
+            publishWithSeededRows: options?.publishWithSeededRows,
+          });
+        } catch (cause) {
+          const message = cause instanceof Error ? cause.message : String(cause);
+          // A genuine check failure (the seeded-row query itself throwing)
+          // is not this case: it stays a thrown error below, same as any
+          // other unexpected failure, and still blocks the write.
+          if (!isSeededPublishBlockedMessage(message)) throw cause;
+          // Expected outcome, not a failure: return it as a value. Next.js
+          // redacts thrown Server Action error messages to a generic
+          // string in production, so a client-side check of the message
+          // text could never recover the seeded rows there.
+          const seededRows = await findSeededRowsForEvent(
+            tx as unknown as SeedProvenanceDb,
+            eventId
+          );
+          return { status: 'needs_seeded_confirmation' as const, seededRows };
+        }
+      }
+    }
+
     if (shouldClearSchedule) {
       // CfpSubmission.session has no onDelete (defaults to Restrict) — null
       // the FK first or session deleteMany fails when any talk is linked.
@@ -241,6 +308,11 @@ export async function updateEventDetails(
       data: validatedData,
     });
   });
+
+  if (result.status === 'needs_seeded_confirmation') {
+    return result;
+  }
+  const updated = result;
 
   revalidatePath(`/organizer/events/${data.slug}/settings`);
   if (existing.slug !== data.slug) {
