@@ -31,6 +31,7 @@ import {
   type TierProgressionRule,
 } from '@/lib/ticket-tiers';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
+import { seededBadgeLabel } from '@/lib/seed-provenance';
 
 type TicketTypeWithInventory = TicketType & {
   sold: number;
@@ -655,6 +656,10 @@ export default function TicketTypesManagerClient({
                       }).roleKind
                     );
                     return roleLabel ? ` · ${roleLabel}` : '';
+                  })()}
+                  {(() => {
+                    const seededLabel = seededBadgeLabel(ticket.seedBatch);
+                    return seededLabel ? ` · ${seededLabel}` : '';
                   })()}
                 </p>
                 {ticket.tierGroup ? (

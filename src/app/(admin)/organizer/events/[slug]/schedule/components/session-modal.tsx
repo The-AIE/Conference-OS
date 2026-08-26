@@ -15,6 +15,7 @@ import {
 import SessionImagePicker from './session-image-picker';
 import WorkshopMaterialsEditor from './workshop-materials-editor';
 import type { ScheduleSession, WorkshopMaterialSummary } from '../schedule-types';
+import { seededBadgeLabel } from '@/lib/seed-provenance';
 
 // Matches schedule-builder.tsx: initial sessions come from page.tsx with
 // ISO string dates, sessions created/updated via server actions come back
@@ -302,6 +303,11 @@ export default function SessionModal({
         <div className="sticky top-0 bg-gray-800 border-b border-gray-700 p-6 flex justify-between items-center">
           <h2 className="text-2xl font-bold text-white">
             {mode === 'create' ? 'Create Session' : 'Edit Session'}
+            {mode === 'edit' && seededBadgeLabel(session?.seedBatch) ? (
+              <span className="ml-3 align-middle rounded bg-amber-900/60 px-2 py-0.5 text-xs font-medium text-amber-300">
+                Seeded
+              </span>
+            ) : null}
           </h2>
           <button
             onClick={onClose}
@@ -361,6 +367,20 @@ export default function SessionModal({
           {/* Speaker Info */}
           <div className="border-t border-gray-700 pt-6">
             <h3 className="text-lg font-semibold text-white mb-4">Speaker Information</h3>
+            {mode === 'edit' && session?.speakers && session.speakers.length > 0 ? (
+              <ul className="mb-4 space-y-1 text-sm text-gray-300">
+                {session.speakers.map((speaker) => (
+                  <li key={speaker.id}>
+                    {speaker.name}
+                    {seededBadgeLabel(speaker.seedBatch) ? (
+                      <span className="ml-2 rounded bg-amber-900/60 px-2 py-0.5 text-xs text-amber-300">
+                        Seeded
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
 
             <div className="grid grid-cols-2 gap-4">
               <div>

@@ -32,7 +32,14 @@ vi.mock('@/lib/db', () => ({
       create: mocks.venueCreate,
       update: mocks.venueUpdate,
     },
-    session: { findUnique: mocks.sessionFindUnique },
+    session: {
+      findUnique: mocks.sessionFindUnique,
+      findMany: vi.fn().mockResolvedValue([]),
+    },
+    sessionSpeaker: { findMany: vi.fn().mockResolvedValue([]) },
+    ticketType: { findMany: vi.fn().mockResolvedValue([]) },
+    sponsor: { findMany: vi.fn().mockResolvedValue([]) },
+    faqItem: { findMany: vi.fn().mockResolvedValue([]) },
     virtualSession: {
       findUnique: mocks.virtualSessionFindUnique,
       create: mocks.virtualSessionCreate,
@@ -104,6 +111,9 @@ describe('URL save action boundaries', () => {
     mocks.eventFindUnique.mockResolvedValue({
       id: 'event-1',
       slug: 'cosmic-2027',
+      name: 'Cosmic',
+      status: 'DRAFT',
+      seedBatch: null,
       features: {},
       startDate: new Date('2027-04-08T12:00:00.000Z'),
       endDate: new Date('2027-04-09T20:00:00.000Z'),

@@ -37,7 +37,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
               room: true,
               track: true,
               speakers: {
-                select: { id: true, name: true },
+                select: { id: true, name: true, seedBatch: true },
                 orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
               },
               workshopMaterials: {
@@ -67,7 +67,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
           room: true,
           track: true,
           speakers: {
-            select: { id: true, name: true },
+            select: { id: true, name: true, seedBatch: true },
             orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
           },
           workshopMaterials: {

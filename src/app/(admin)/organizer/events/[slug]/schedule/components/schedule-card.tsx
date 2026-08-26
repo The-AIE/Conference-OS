@@ -15,6 +15,7 @@ import {
   type ScheduleDragData,
 } from './schedule-board-dnd';
 import { ScheduleResizeHandle } from './schedule-resize-handle';
+import { seededBadgeLabel } from '@/lib/seed-provenance';
 
 interface ScheduleCardProps {
   session: ScheduleSession;
@@ -66,10 +67,16 @@ export function ScheduleCard({
       >
         <span className="block truncate text-xs font-semibold text-white">
           {session.title}
+          {seededBadgeLabel(session.seedBatch) ? ' · Seeded' : ''}
         </span>
         {height >= SLOT_HEIGHT * 2 && (
           <span className="mt-0.5 block truncate text-[11px] text-gray-300">
             {session.speakerName || session.sessionType}
+            {(session.speakers ?? []).some((speaker) =>
+              seededBadgeLabel(speaker.seedBatch)
+            )
+              ? ' · Seeded speaker'
+              : ''}
           </span>
         )}
         {height >= SLOT_HEIGHT * 3 && (

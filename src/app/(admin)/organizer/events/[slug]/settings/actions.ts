@@ -70,6 +70,10 @@ import {
   toEmbedConfigDto,
   type EmbedConfigDto,
 } from '@/lib/embed-config';
+import {
+  assertEventMayPublish,
+  type SeedProvenanceDb,
+} from '@/lib/seed-provenance';
 
 /**
  * #1193: when event start/end dates change and sessions already exist, the
@@ -126,6 +130,13 @@ export async function updateEventDetails(
      * transaction as the date write. Omitted → no write, client must confirm.
      */
     scheduleOnDateChange?: ScheduleOnDateChange;
+    /**
+     * Required when transitioning to PUBLISHED and the event (or any of
+     * its Session / SessionSpeaker / TicketType / Sponsor / FaqItem rows)
+     * has a non-null seedBatch. Omitted or any value other than `true`
+     * → no write. Never inferred from another flag.
+     */
+    publishWithSeededRows?: boolean;
   }
 ): Promise<UpdateEventDetailsResult> {
   const actorId = await requireAdmin();
@@ -179,6 +190,7 @@ export async function updateEventDetails(
     select: {
       id: true,
       slug: true,
+      status: true,
       startDate: true,
       endDate: true,
       _count: { select: { sessions: true } },
@@ -204,6 +216,16 @@ export async function updateEventDetails(
   // prevents a stale client from purging on a no-date-change save.
   const shouldClearSchedule =
     needsScheduleConfirmation && options?.scheduleOnDateChange === 'clear';
+
+  // #1425: block a DRAFT→PUBLISHED (or any non-PUBLISHED→PUBLISHED)
+  // transition when seeded rows exist, unless the caller passed
+  // publishWithSeededRows: true. Query failure refuses the write
+  // (fail closed) — "cannot evaluate" is never treated as "is correct".
+  if (data.status === 'PUBLISHED' && existing.status !== 'PUBLISHED') {
+    await assertEventMayPublish(prisma as unknown as SeedProvenanceDb, eventId, {
+      publishWithSeededRows: options?.publishWithSeededRows,
+    });
+  }
 
   const updated = await prisma.$transaction(async (tx) => {
     if (shouldClearSchedule) {

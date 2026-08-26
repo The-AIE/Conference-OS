@@ -20,6 +20,11 @@ import {
   updateEventDetails,
   type ScheduleOnDateChange,
 } from '../actions';
+import {
+  isSeededPublishBlockedMessage,
+  seededBadgeLabel,
+  type SeededEventRow,
+} from '@/lib/seed-provenance';
 import { toast } from 'sonner';
 import { EventImageUploadButton } from './event-image-upload';
 // Reused destructive-action confirmation pattern (#322 / #1193): ConfirmDialog
@@ -40,6 +45,11 @@ interface EventDetailsSectionProps {
    * documents are still the template or contain `[PLACEHOLDER]` tokens.
    */
   legalGoLive?: LegalGoLiveWarning;
+  /**
+   * #1425: seeded Event/Session/SessionSpeaker/TicketType/Sponsor/FaqItem
+   * rows for this event. Same query as the publish gate.
+   */
+  seededRows?: SeededEventRow[];
 }
 
 const statusOptions: { value: EventStatus; label: string }[] = [
@@ -71,11 +81,16 @@ const TIMEZONE_SUGGESTIONS = [
 export default function EventDetailsSection({
   event,
   legalGoLive,
+  seededRows = [],
 }: EventDetailsSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<EventDetailsFieldErrors>({});
   const [scheduleConfirm, setScheduleConfirm] = useState<{
     sessionCount: number;
+  } | null>(null);
+  const [seededPublishConfirm, setSeededPublishConfirm] = useState<{
+    message: string;
+    scheduleOnDateChange?: ScheduleOnDateChange;
   } | null>(null);
   const [formData, setFormData] = useState({
     name: event.name,
@@ -160,17 +175,27 @@ export default function EventDetailsSection({
   };
 
   const commitDetails = async (
-    scheduleOnDateChange?: ScheduleOnDateChange
+    scheduleOnDateChange?: ScheduleOnDateChange,
+    publishWithSeededRows?: boolean
   ) => {
     if (!validateUrlFieldsClientSide()) {
       return;
     }
     setIsLoading(true);
     try {
+      const options =
+        scheduleOnDateChange || publishWithSeededRows === true
+          ? {
+              ...(scheduleOnDateChange ? { scheduleOnDateChange } : {}),
+              ...(publishWithSeededRows === true
+                ? { publishWithSeededRows: true as const }
+                : {}),
+            }
+          : undefined;
       const result = await updateEventDetails(
         event.id,
         buildPayload(),
-        scheduleOnDateChange ? { scheduleOnDateChange } : undefined
+        options
       );
 
       if (result.status === 'needs_schedule_confirmation') {
@@ -179,6 +204,7 @@ export default function EventDetailsSection({
       }
 
       setScheduleConfirm(null);
+      setSeededPublishConfirm(null);
       toast.success(
         scheduleOnDateChange === 'clear'
           ? 'Event dates updated and schedule cleared'
@@ -192,6 +218,11 @@ export default function EventDetailsSection({
         toast.error(
           'One of the URL fields is too large to save. Use an https:// URL, not an inlined image.'
         );
+      } else if (
+        isSeededPublishBlockedMessage(message) &&
+        publishWithSeededRows !== true
+      ) {
+        setSeededPublishConfirm({ message, scheduleOnDateChange });
       } else {
         toast.error(message || 'Failed to update event details');
       }
@@ -215,7 +246,14 @@ export default function EventDetailsSection({
 
   return (
     <div className="max-w-2xl">
-      <h2 className="text-xl font-bold text-white mb-6">Event Details</h2>
+      <h2 className="text-xl font-bold text-white mb-6">
+        Event Details
+        {seededBadgeLabel(event.seedBatch) ? (
+          <span className="ml-3 align-middle rounded-full bg-amber-900/60 px-2 py-0.5 text-xs font-medium text-amber-300">
+            Seeded
+          </span>
+        ) : null}
+      </h2>
 
       <form onSubmit={handleSubmit} className="space-y-6">
         <div>
@@ -365,6 +403,27 @@ export default function EventDetailsSection({
                   Edit legal documents
                 </a>
                 . Publishing is still allowed.
+              </p>
+            ) : null}
+            {seededRows.length > 0 ? (
+              <p
+                id="event-settings-seeded-warning"
+                role="status"
+                className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100"
+              >
+                {seededRows.length} seeded{' '}
+                {seededRows.length === 1 ? 'row' : 'rows'} on this event
+                {formData.status === 'PUBLISHED'
+                  ? ' — publishing requires an explicit override.'
+                  : ' (marked Seeded in organizer views). Publishing will require an explicit override.'}{' '}
+                {seededRows
+                  .slice(0, 8)
+                  .map((row) => `${row.model} "${row.label}"`)
+                  .join('; ')}
+                {seededRows.length > 8
+                  ? `; and ${seededRows.length - 8} more`
+                  : ''}
+                .
               </p>
             ) : null}
           </div>
@@ -671,6 +730,25 @@ export default function EventDetailsSection({
           void commitDetails('clear');
         }}
         onCancel={() => setScheduleConfirm(null)}
+      />
+
+      <ConfirmDialog
+        open={seededPublishConfirm !== null}
+        title="This event contains seeded rows"
+        description={
+          seededPublishConfirm?.message ??
+          'Publishing is blocked until you review the seeded rows or explicitly override.'
+        }
+        isDangerous
+        confirmLabel="Publish with seeded rows"
+        cancelLabel="Cancel"
+        onConfirm={() => {
+          const scheduleOnDateChange =
+            seededPublishConfirm?.scheduleOnDateChange;
+          setSeededPublishConfirm(null);
+          void commitDetails(scheduleOnDateChange, true);
+        }}
+        onCancel={() => setSeededPublishConfirm(null)}
       />
     </div>
   );

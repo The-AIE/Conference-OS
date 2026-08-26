@@ -52,6 +52,7 @@ import {
 } from '@/lib/session-signups';
 import { EmptyState } from '@/components/organizer';
 import { ChevronDown, ChevronUp, Star } from 'lucide-react';
+import { seededBadgeLabel } from '@/lib/seed-provenance';
 
 // page.tsx serializes Date fields to ISO strings before passing initial
 // props across the client boundary, but sessions/tracks created or updated
@@ -795,6 +796,11 @@ export default function ScheduleBuilder({
                           Published
                         </span>
                       )}
+                      {seededBadgeLabel(session.seedBatch) ? (
+                        <span className="px-2 py-1 bg-amber-900/60 text-amber-300 text-xs rounded">
+                          Seeded
+                        </span>
+                      ) : null}
                       {(() => {
                         const capacity = resolveSignupCapacity(
                           session.capacityOverride
@@ -819,6 +825,20 @@ export default function ScheduleBuilder({
                           <span className="text-gray-500">Speaker:</span> {session.speakerName}
                         </p>
                       )}
+                      {session.speakers && session.speakers.length > 0 ? (
+                        <p>
+                          <span className="text-gray-500">Speakers:</span>{' '}
+                          {session.speakers.map((speaker, index) => (
+                            <span key={speaker.id}>
+                              {index > 0 ? ', ' : ''}
+                              {speaker.name}
+                              {seededBadgeLabel(speaker.seedBatch)
+                                ? ' (Seeded)'
+                                : ''}
+                            </span>
+                          ))}
+                        </p>
+                      ) : null}
                       <p>
                         <span className="text-gray-500">Time:</span>{' '}
                         {new Date(session.startTime).toLocaleString()} -{' '}

@@ -33,9 +33,12 @@ export type ScheduleSession = Omit<
   startTime: string | Date;
   endTime: string | Date;
   createdAt: string | Date;
+  seedBatch?: string | null;
   track: Track | null;
   room: Room | null;
-  speakers?: Pick<SessionSpeaker, 'id' | 'name'>[];
+  speakers?: Array<
+    Pick<SessionSpeaker, 'id' | 'name'> & { seedBatch?: string | null }
+  >;
   workshopMaterials?: WorkshopMaterialSummary[];
 };
 
