@@ -217,17 +217,25 @@ export async function updateEventDetails(
   const shouldClearSchedule =
     needsScheduleConfirmation && options?.scheduleOnDateChange === 'clear';
 
-  // #1425: block a DRAFT→PUBLISHED (or any non-PUBLISHED→PUBLISHED)
-  // transition when seeded rows exist, unless the caller passed
-  // publishWithSeededRows: true. Query failure refuses the write
-  // (fail closed) — "cannot evaluate" is never treated as "is correct".
-  if (data.status === 'PUBLISHED' && existing.status !== 'PUBLISHED') {
-    await assertEventMayPublish(prisma as unknown as SeedProvenanceDb, eventId, {
-      publishWithSeededRows: options?.publishWithSeededRows,
-    });
-  }
-
   const updated = await prisma.$transaction(async (tx) => {
+    // #1425: check inside the transaction, against a status read from `tx`,
+    // not before it — checking on the pre-transaction `existing` snapshot
+    // leaves a window between the check and the PUBLISHED write where a
+    // concurrent request could insert a seeded row or race the same
+    // transition. Query failure refuses the write (fail closed) —
+    // "cannot evaluate" is never treated as "is correct".
+    if (data.status === 'PUBLISHED') {
+      const current = await tx.event.findUnique({
+        where: { id: eventId },
+        select: { status: true },
+      });
+      if (current && current.status !== 'PUBLISHED') {
+        await assertEventMayPublish(tx as unknown as SeedProvenanceDb, eventId, {
+          publishWithSeededRows: options?.publishWithSeededRows,
+        });
+      }
+    }
+
     if (shouldClearSchedule) {
       // CfpSubmission.session has no onDelete (defaults to Restrict) — null
       // the FK first or session deleteMany fails when any talk is linked.

@@ -46,18 +46,28 @@ vi.mock('@/lib/db', () => ({
       update: mocks.virtualSessionUpdate,
     },
     // #1193 updateEventDetails writes inside $transaction; run the callback
-    // against a tx that shares the same event.update mock.
+    // against a tx that shares the same event.update / event.findUnique
+    // mocks. #1425's publish gate now re-checks inside the transaction
+    // (via tx), so tx needs the same seeded-row query surface as `prisma`.
     $transaction: (fn: (tx: {
-      event: { update: typeof mocks.eventUpdate };
+      event: { update: typeof mocks.eventUpdate; findUnique: typeof mocks.eventFindUnique };
+      session: { deleteMany: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn> };
+      sessionSpeaker: { findMany: ReturnType<typeof vi.fn> };
+      ticketType: { findMany: ReturnType<typeof vi.fn> };
+      sponsor: { findMany: ReturnType<typeof vi.fn> };
+      faqItem: { findMany: ReturnType<typeof vi.fn> };
       cfpSubmission: { updateMany: ReturnType<typeof vi.fn> };
-      session: { deleteMany: ReturnType<typeof vi.fn> };
       auditLog: { create: ReturnType<typeof vi.fn> };
     }) => unknown) => {
       mocks.$transaction();
       return fn({
-        event: { update: mocks.eventUpdate },
+        event: { update: mocks.eventUpdate, findUnique: mocks.eventFindUnique },
+        session: { deleteMany: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
+        sessionSpeaker: { findMany: vi.fn().mockResolvedValue([]) },
+        ticketType: { findMany: vi.fn().mockResolvedValue([]) },
+        sponsor: { findMany: vi.fn().mockResolvedValue([]) },
+        faqItem: { findMany: vi.fn().mockResolvedValue([]) },
         cfpSubmission: { updateMany: vi.fn() },
-        session: { deleteMany: vi.fn() },
         auditLog: { create: vi.fn() },
       });
     },

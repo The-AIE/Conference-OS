@@ -40,13 +40,18 @@ export type SeededEventRow = {
 export const SEEDED_BATCH_WHERE = { seedBatch: { not: null } } as const;
 
 /**
- * True only for a non-null, non-empty seedBatch. Null/undefined/"" are
- * unmarked and are never treated as seeded.
+ * True for any non-null seedBatch, including "". Only null/undefined are
+ * unmarked. A safety gate must never treat an ambiguous stamp (empty string)
+ * as "definitely not seeded" — that direction of mistake is the one that
+ * matters (#1540-style: "cannot evaluate" is never "is correct"). No
+ * first-party writer produces "" (`makeSeedBatch` throws on anything that
+ * doesn't match the canonical `id:timestamp:entropy` shape), so this only
+ * changes behavior for a stamp some other future writer got wrong.
  */
 export function isSeededProvenance(
   seedBatch: string | null | undefined
 ): seedBatch is string {
-  return typeof seedBatch === "string" && seedBatch !== "";
+  return typeof seedBatch === "string";
 }
 
 /** Short organizer-UI label, or null when the row is unmarked. */

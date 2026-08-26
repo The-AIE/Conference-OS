@@ -103,14 +103,14 @@ function mockDb(rows?: {
 }
 
 describe("isSeededProvenance / seededBadgeLabel", () => {
-  it("treats only a non-empty string as seeded", () => {
+  it("treats any non-null string as seeded, including an empty stamp (fail closed)", () => {
     expect(isSeededProvenance(BATCH)).toBe(true);
     expect(isSeededProvenance(null)).toBe(false);
     expect(isSeededProvenance(undefined)).toBe(false);
-    expect(isSeededProvenance("")).toBe(false);
+    expect(isSeededProvenance("")).toBe(true);
     expect(seededBadgeLabel(BATCH)).toBe("Seeded");
     expect(seededBadgeLabel(null)).toBeNull();
-    expect(seededBadgeLabel("")).toBeNull();
+    expect(seededBadgeLabel("")).toBe("Seeded");
   });
 });
 
@@ -203,7 +203,7 @@ describe("findSeededRowsForEvent", () => {
     expect(rows).toEqual([]);
   });
 
-  it("drops a null seedBatch even if a query leaked one, and ignores empty string", async () => {
+  it("drops a null seedBatch even if a query leaked one, but treats an empty stamp as seeded", async () => {
     const db = mockDb({
       sessions: [
         { id: "ses_real", title: "A real talk", seedBatch: null },
@@ -212,7 +212,7 @@ describe("findSeededRowsForEvent", () => {
       ],
     });
     const rows = await findSeededRowsForEvent(db, "evt_1");
-    expect(rows.map((r) => r.id)).toEqual(["ses_seed"]);
+    expect(rows.map((r) => r.id)).toEqual(["ses_empty", "ses_seed"]);
   });
 
   it("does not treat an event with no child rows as seeded", async () => {

@@ -37,9 +37,13 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const mockTx = {
-  event: { update: mocks.eventUpdate },
+  event: { update: mocks.eventUpdate, findUnique: mocks.eventFindUnique },
   cfpSubmission: { updateMany: mocks.cfpUpdateMany },
-  session: { deleteMany: mocks.sessionDeleteMany },
+  session: { deleteMany: mocks.sessionDeleteMany, findMany: mocks.sessionFindMany },
+  sessionSpeaker: { findMany: mocks.sessionSpeakerFindMany },
+  ticketType: { findMany: mocks.ticketTypeFindMany },
+  sponsor: { findMany: mocks.sponsorFindMany },
+  faqItem: { findMany: mocks.faqItemFindMany },
   auditLog: { create: mocks.auditLogCreate },
 };
 
