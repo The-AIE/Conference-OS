@@ -5,8 +5,17 @@
  */
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { dump, load } from "js-yaml";
+import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
+import {
+  analyzeImmutabilityRun,
+  analyzeImmutabilityWiring,
+  assertImmutabilityWiring,
+  LEGACY_ADVISORY_FLAG,
+  LEGACY_GIT_DIFF_QUIET_SKIP,
+  LEGACY_GUARD_BASE_INVOCATION,
+  legacyPhraseRegexWouldReject,
+} from "../../scripts/immutability-step-detector.mjs";
 import {
   evaluateMigrationImmutability,
   findInPlaceMigrationEdits,
@@ -571,90 +580,19 @@ describe("migration-immutability-guard (#1354)", () => {
       return step as GuardStep;
     }
 
-    function withNormalizedRun(step: GuardStep): GuardStep {
-      if (typeof step.run !== "string") return step;
-      return { ...step, run: normalizeShellContinuations(step.run) };
-    }
-
-    function dumpStep(step: GuardStep): string {
-      return dump(step ?? {}, { lineWidth: -1, noRefs: true });
-    }
-
-    const GIT_DIFF_QUIET_SKIP = /if\s+git diff --quiet/;
-    const ADVISORY_FLAG = /migration-immutability-guard\.mjs[^\n]*--advisory/;
-    const GUARD_BASE_INVOCATION =
-      /node scripts\/migration-immutability-guard\.mjs --base/;
-
-    function assertNoForbiddenSkip(surface: string) {
-      // Same regexes as before #1527; normalization is applied by the caller.
-      // Named errors so a truncated vitest `not.toMatch` message cannot hide
-      // which pattern fired (the `--advisory` source is otherwise clipped).
-      if (GIT_DIFF_QUIET_SKIP.test(surface)) {
-        throw new Error(
-          `immutability wiring matched forbidden /${GIT_DIFF_QUIET_SKIP.source}/ (git diff --quiet skip)`,
-        );
-      }
-      if (ADVISORY_FLAG.test(surface)) {
-        throw new Error(
-          `immutability wiring matched forbidden /${ADVISORY_FLAG.source}/ (--advisory)`,
-        );
-      }
-    }
-
-    function assertImmutabilityRegion(job: GuardJob) {
-      const steps = (job.steps ?? []).map((entry) =>
-        withNormalizedRun(entry as GuardStep),
-      );
-      const start = steps.findIndex(
-        (entry) =>
-          entry.name ===
-          "Advisory — migration file immutability within PR history",
-      );
-      expect(start).toBeGreaterThanOrEqual(0);
-      const region = dump(steps.slice(start), { lineWidth: -1, noRefs: true });
-      // Remaining steps in this job through the next job: env/shell/with/run,
-      // not only the named step's `run`.
-      assertNoForbiddenSkip(region);
-      expect(region).toMatch(GUARD_BASE_INVOCATION);
-      for (let i = start; i < steps.length; i += 1) {
-        const surface = dumpStep(steps[i] as GuardStep);
-        assertNoForbiddenSkip(surface);
-      }
-    }
-
-    function assertImmutabilityWiring(doc: GuardDoc) {
-      const job = doc.jobs?.["schema-migration-guard"];
-      expect(job, "missing schema-migration-guard job").toBeTruthy();
-      expect(
-        Object.hasOwn(job as object, "if"),
-        `schema-migration-guard job must have no if; got if: ${JSON.stringify(job?.if)}`,
-      ).toBe(false);
-      const step = immutabilityStep(doc);
-      expect(
-        Object.hasOwn(step, "if"),
-        `immutability step must have no if: (unconditional); got if: ${JSON.stringify(step.if)}`,
-      ).toBe(false);
-      const run = normalizeShellContinuations(String(step.run ?? ""));
-      // The skip that defeated the guard was `if git diff --quiet`. A
-      // comment that names the anti-pattern is fine; the command is not.
-      assertNoForbiddenSkip(run);
-      expect(run).toMatch(GUARD_BASE_INVOCATION);
-      assertImmutabilityRegion(job as GuardJob);
+    function loadFixture(name: string): GuardDoc {
+      return load(readFileSync(join(fixturesDir, name), "utf8")) as GuardDoc;
     }
 
     it("always invokes the guard (no end-state git-diff skip) and omits --advisory", () => {
-      assertImmutabilityWiring(load(yml) as GuardDoc);
-      const start = yml.indexOf(
-        "Advisory — migration file immutability within PR history",
-      );
-      expect(start).toBeGreaterThan(-1);
-      const rest = yml.slice(start);
-      const nextJob = rest.search(/\n  [a-zA-Z0-9_-]+:/);
-      const region = normalizeShellContinuations(
-        nextJob === -1 ? rest : rest.slice(0, nextJob),
-      );
-      assertNoForbiddenSkip(region);
-      expect(region).toMatch(GUARD_BASE_INVOCATION);
+      const result = assertImmutabilityWiring(load(yml) as GuardDoc);
+      expect(result.ok).toBe(true);
+      expect(result.guard?.argv).toEqual([
+        "node",
+        "scripts/migration-immutability-guard.mjs",
+        "--base",
+        "<opaque>",
+      ]);
     });
 
     it("rejects #1522 fixtures that decoy-select or hard-disable the immutability step", () => {
@@ -715,8 +653,8 @@ describe("migration-immutability-guard (#1354)", () => {
         "fixture must not fail via a step-level if:",
       ).toBe(false);
       const run = normalizeShellContinuations(String(step.run ?? ""));
-      expect(run).toMatch(GUARD_BASE_INVOCATION);
-      expect(run).toMatch(GIT_DIFF_QUIET_SKIP);
+      expect(run).toMatch(LEGACY_GUARD_BASE_INVOCATION);
+      expect(run).toMatch(LEGACY_GIT_DIFF_QUIET_SKIP);
       expect(() => assertImmutabilityWiring(doc)).toThrow(/git diff --quiet/);
       expect(() => assertImmutabilityWiring(doc)).not.toThrow(
         /must have no if|missing immutability step|YAMLException/,
@@ -739,8 +677,8 @@ describe("migration-immutability-guard (#1354)", () => {
         "fixture must not fail via a step-level if:",
       ).toBe(false);
       const run = normalizeShellContinuations(String(step.run ?? ""));
-      expect(run).toMatch(GUARD_BASE_INVOCATION);
-      expect(run).toMatch(ADVISORY_FLAG);
+      expect(run).toMatch(LEGACY_GUARD_BASE_INVOCATION);
+      expect(run).toMatch(LEGACY_ADVISORY_FLAG);
       expect(() => assertImmutabilityWiring(doc)).toThrow(/--advisory/);
       expect(() => assertImmutabilityWiring(doc)).not.toThrow(
         /must have no if|missing immutability step|YAMLException/,
@@ -766,7 +704,7 @@ describe("migration-immutability-guard (#1354)", () => {
       expect(run.trimEnd()).toBe(
         'node scripts/migration-immutability-guard.mjs--base "$BASE_SHA"',
       );
-      expect(run).not.toMatch(GUARD_BASE_INVOCATION);
+      expect(run).not.toMatch(LEGACY_GUARD_BASE_INVOCATION);
       expect(() => assertImmutabilityWiring(doc)).toThrow(/mjs --base/);
       expect(() => assertImmutabilityWiring(doc)).not.toThrow(
         /must have no if|missing immutability step|YAMLException/,
@@ -780,6 +718,185 @@ describe("migration-immutability-guard (#1354)", () => {
       expect(typesMatch).not.toBeNull();
       const types = typesMatch![1];
       expect(types).toMatch(/\bedited\b/);
+    });
+
+    it("rejects quoted assembly of --advisory (#1540)", () => {
+      const doc = loadFixture("mi1-quoted-advisory.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/--advisory/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects quoted assembly of a git diff --quiet skip (#1540)", () => {
+      const doc = loadFixture("mi1-quoted-git-diff-quiet.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/git diff --quiet/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects eval wrapping the guard (#1540)", () => {
+      const doc = loadFixture("mi1-eval.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/eval/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects bash -c wrapping the guard (#1540)", () => {
+      const doc = loadFixture("mi1-bash-c.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/bash -c/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects an extra-argv wrapper around the guard (#1540)", () => {
+      const doc = loadFixture("mi1-extra-argv.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/extra-argv/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects || true short-circuit around the guard (#1540)", () => {
+      const doc = loadFixture("mi1-or-true.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/\|\| true/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects && exit 0 short-circuit around the guard (#1540)", () => {
+      const doc = loadFixture("mi1-and-exit-0.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/&& exit 0/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects variable indirection of --quiet skip (#1540)", () => {
+      const doc = loadFixture("mi1-var-skip.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/git diff --quiet/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects variable indirection of --advisory (#1540)", () => {
+      const doc = loadFixture("mi1-var-advisory.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/--advisory/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects ${{ }} interpolation that could expand to --advisory or a skip (#1540)", () => {
+      const doc = loadFixture("mi1-interpolation.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/\$\{\{ \}\}/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects a job-level continue-on-error on schema-migration-guard (#1540 round-2 finding)", () => {
+      const doc = loadFixture("mi1-job-continue-on-error.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/continue-on-error/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects a step-level continue-on-error on the immutability step (#1540 round-2 finding)", () => {
+      const doc = loadFixture("mi1-step-continue-on-error.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/continue-on-error/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects ! negating the guard's exit status (#1540 round-3 finding)", () => {
+      const doc = loadFixture("mi1-negated-guard.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/negated with !/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects ! negating an if-block that runs the guard (#1540 round-4 finding)", () => {
+      const doc = loadFixture("mi1-negated-if-guard.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/negated with !/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects ! negating an if whose CONDITION is the guard (#1540 round-5 finding)", () => {
+      const doc = loadFixture("mi1-negated-if-cond-guard.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/negated with !/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects ! negating a guard invoked via a variable assigned earlier in the same block (#1540 round-6 finding)", () => {
+      const doc = loadFixture("mi1-negated-if-var-guard.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/negated with !/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects || true short-circuit even when the recovery command reassigns the guard's own variable (#1540 round-7 finding)", () => {
+      const doc = loadFixture("mi1-right-side-contaminates-left.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/short-circuited with \|\| true/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("old phrase-regex lets structural evasions through (mutation proof #1540)", () => {
+      const cases = [
+        "mi1-quoted-advisory.yml",
+        "mi1-quoted-git-diff-quiet.yml",
+        "mi1-eval.yml",
+        "mi1-bash-c.yml",
+        "mi1-extra-argv.yml",
+        "mi1-or-true.yml",
+        "mi1-and-exit-0.yml",
+        "mi1-var-skip.yml",
+        "mi1-var-advisory.yml",
+        "mi1-interpolation.yml",
+        "mi1-job-continue-on-error.yml",
+        "mi1-step-continue-on-error.yml",
+        "mi1-negated-guard.yml",
+        "mi1-negated-if-guard.yml",
+        "mi1-negated-if-cond-guard.yml",
+      ];
+      const letThrough: string[] = [];
+      for (const name of cases) {
+        const run = String(immutabilityStep(loadFixture(name)).run ?? "");
+        if (!legacyPhraseRegexWouldReject(run)) {
+          letThrough.push(name);
+          expect(() => assertImmutabilityWiring(loadFixture(name))).toThrow();
+        }
+      }
+      expect(letThrough.length).toBeGreaterThan(0);
+      expect(letThrough).toEqual(cases);
+
+      const correct = analyzeImmutabilityRun(
+        'node scripts/migration-immutability-guard.mjs --base "$BASE_SHA"',
+      );
+      expect(correct.ok).toBe(true);
+      expect(
+        legacyPhraseRegexWouldReject(
+          'node scripts/migration-immutability-guard.mjs --base "$BASE_SHA"',
+        ),
+      ).toBe(false);
+
+      const live = analyzeImmutabilityWiring(load(yml) as GuardDoc);
+      expect(live.ok).toBe(true);
     });
   });
 

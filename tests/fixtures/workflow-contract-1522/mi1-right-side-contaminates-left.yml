@@ -1,0 +1,11 @@
+name: mi1-right-side-contaminates-left
+jobs:
+  schema-migration-guard:
+    steps:
+      - name: Advisory — migration file immutability within PR history
+        run: |
+          GUARD=scripts/migration-immutability-guard.mjs
+          node "$GUARD" --base "$BASE_SHA" || GUARD=decoy /bin/true
+  detect-prisma-paths:
+    steps:
+      - run: echo detect

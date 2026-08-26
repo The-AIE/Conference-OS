@@ -1,0 +1,1623 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Structural argv / skip detector for the schema-migration-guard
+ * immutability step (#1540).
+ *
+ * Replaces the #1527 phrase-regex over the step `run` text. A green
+ * substring match did not prove the guard cannot be skipped or put in
+ * advisory mode: quoting, eval/bash -c, extra argv, `&& exit 0` /
+ * `|| true`, variable indirection, and `${{ }}` interpolation all evade
+ * a phrase regex.
+ *
+ * Approach: join `\` continuations, tokenize into a minimal shell AST
+ * (simple commands, if/then/fi, && / ||), resolve quote-concatenation
+ * and simple NAME=VALUE assignments, then inspect argv. Fails closed on
+ * every construct this module set out to model (eval, bash -c, backticks,
+ * unresolved indirection that could hide --advisory or a skip, GitHub
+ * interpolation) and on the job/step `if:` and `continue-on-error`
+ * control surfaces. It is NOT a general shell-semantics evaluator, and it
+ * is not claimed to be sound against every possible evasion — see "Known
+ * gaps" below for the ones a round-2 independent review (#1540) found
+ * that this module does not yet close. Filed as a follow-up rather than
+ * fixed in this PR because each needs real control-flow / word-splitting
+ * modeling, not a bounded patch.
+ *
+ * Known gaps (tracked in the #1540 follow-up issue, NOT fixed here):
+ *
+ * 1. Short-circuit POSITION is not modeled. `walk()` records a guard
+ *    invocation whenever it appears anywhere in the AST, including a
+ *    branch that real shell semantics would never execute — e.g.
+ *    `true || node scripts/migration-immutability-guard.mjs --base "$SHA"`
+ *    never runs the guard (the `true` short-circuits it), but this
+ *    module still sets `guard` from walking the right-hand side and
+ *    returns PASS. Likewise an `if false; then <guard>; fi` branch.
+ * 2. The short-circuit check only recognizes a fixed set of "truthy
+ *    no-op" recovery commands (`true`, `:`, `/bin/true`, `/usr/bin/true`,
+ *    `exit 0`) on the right of `guard || <recovery>`. Any other
+ *    unconditionally-successful command in that position (e.g.
+ *    `guard || echo "ignored"`) launders a real guard failure into a
+ *    green step exactly like `|| true` does, without being recognized as
+ *    one.
+ * 3. `resolveParts()` does not model unquoted-expansion word splitting.
+ *    An assignment like `BASE_SHA='deadbeef --advisory'` followed by an
+ *    UNQUOTED `--base $BASE_SHA` resolves to one argv value here, but a
+ *    real shell splits the unquoted expansion on whitespace into two
+ *    argv words, smuggling `--advisory` through the `--base` slot. The
+ *    same gap applies to an opaque command substitution used unquoted.
+ * 4. `set +e` followed by a trailing unconditional `exit 0` is not
+ *    modeled: GitHub Actions runs multi-line `run:` steps under `bash -e`
+ *    by default, so an un-wrapped failing guard normally aborts the step
+ *    on its own — but `set +e` disables that, and neither it nor a bare
+ *    top-level `exit 0` appearing later in the script (outside any
+ *    `&&`/`||`) is recognized as overriding the guard's own exit code.
+ *    `!` negation (finding rounds 3/4/5/6) was the same shape of bug — the
+ *    guard's own exit status gets overridden by something textually
+ *    near it — and IS fixed in this module (`walk()`'s `not` handling,
+ *    plus `nodeContainsGuard()` rebuilt to fully mirror `walk()`'s
+ *    traversal AND its sequential environment threading); `set +e`/
+ *    trailing `exit` needs shell-OPTION-state tracking across a sequence
+ *    of statements, which is a larger change than the `not` fix and is
+ *    left for the follow-up issue.
+ * 5. `classifyNodeCommand()` applies a simple command's prefix (`NAME=value
+ *    command args`) assignments to `env` BEFORE resolving that same
+ *    command's own argv, and treats them as persisting to later
+ *    statements. Real bash does neither: `args` are expanded using the
+ *    environment as it stood BEFORE this statement (a prefix assignment
+ *    never affects its own command's argument expansion), and a
+ *    command-scoped assignment (one with argv, not a bare `VAR=value`)
+ *    does not persist after that command returns. Concretely,
+ *    `GUARD=/dev/null` then `GUARD=scripts/migration-immutability-guard.mjs
+ *    node "$GUARD" --base "$SHA"` resolves `"$GUARD"` here as the guard
+ *    script (using the just-applied prefix value), while real bash
+ *    resolves it as `/dev/null` (the OLD value — the prefix assignment
+ *    hasn't taken effect for that command's own argument expansion yet)
+ *    and never runs the guard at all. This is a false PASS, distinct from
+ *    round 6/7's sequential-sibling threading (this is about a SINGLE
+ *    statement's own prefix, not an earlier sibling). Left for the
+ *    follow-up issue rather than fixed here: `classifyNodeCommand()` is
+ *    the single most shared function in this module (`walk()`,
+ *    `nodeContainsGuard()`, `isGuardNode()`, and `isGitDiffQuietNode()`
+ *    all go through it), so a fix needs re-verification against every
+ *    existing test, not just a new fixture — exactly the kind of change
+ *    this docstring's own "don't rush a parser fix under review pressure"
+ *    reasoning applies to.
+ *
+ * Also note (not a security gap, the opposite direction): the `&&`-based
+ * short-circuit check flags `guard && exit 0` as if it laundered a
+ * failure, but `&&` only runs its right side when the guard SUCCEEDS —
+ * a failing guard already produces a nonzero step exit code without
+ * `exit 0` ever running, so this specific rule is over-strict rather than
+ * unsafe. Left as-is (removing it would touch an already-named test,
+ * which the Absolute rule reserves for a review of the guard itself) but
+ * do not read `mi1-and-exit-0.yml`'s title as evidence of a real evasion.
+ *
+ * None of gaps 1-5 make anything WORSE than the #1527 phrase-regex this
+ * module replaces — that regex missed all of the above too, plus the
+ * fifteen evasion classes this module does close (see the mutation-proof
+ * test). They do mean this module is not yet a complete replacement for
+ * "read the workflow file by hand," and the job/step-level
+ * `continue-on-error`, `!` negation (including through `if` bodies and
+ * conditions, and through variable-assigned invocations), and the
+ * `andor` snapshot-timing checks above exist precisely because they were
+ * the ones cheap enough to close soundly within this PR across seven
+ * independent-review rounds, without touching the shared
+ * `classifyNodeCommand()` function gap 5 needs.
+ */
+
+import { normalizeShellContinuations } from "./normalize-shell-continuations.mjs";
+
+export const IMMUTABILITY_STEP_NAME =
+  "Advisory — migration file immutability within PR history";
+export const IMMUTABILITY_JOB_NAME = "schema-migration-guard";
+export const GUARD_SCRIPT = "scripts/migration-immutability-guard.mjs";
+
+/** @deprecated phrase-regex from #1527 — kept to mutation-prove evasions. */
+export const LEGACY_GIT_DIFF_QUIET_SKIP = /if\s+git diff --quiet/;
+/** @deprecated phrase-regex from #1527 — kept to mutation-prove evasions. */
+export const LEGACY_ADVISORY_FLAG =
+  /migration-immutability-guard\.mjs[^\n]*--advisory/;
+/** @deprecated phrase-regex from #1527 — kept to mutation-prove evasions. */
+export const LEGACY_GUARD_BASE_INVOCATION =
+  /node scripts\/migration-immutability-guard\.mjs --base/;
+
+const KIND = Object.freeze({
+  ADVISORY: "advisory",
+  SKIP: "end-state-skip",
+  SHORT_CIRCUIT: "short-circuit",
+  EXTRA_ARGV: "extra-argv",
+  UNANALYZABLE: "unanalyzable",
+  MISSING_GUARD: "missing-guard",
+  STEP_IF: "step-if",
+  JOB_IF: "job-if",
+  CONTINUE_ON_ERROR: "continue-on-error",
+});
+
+export const IMMUTABILITY_FAILURE_KIND = KIND;
+
+const SHELLS_WITH_C = new Set([
+  "bash",
+  "sh",
+  "zsh",
+  "ksh",
+  "dash",
+  "/bin/bash",
+  "/bin/sh",
+  "/usr/bin/bash",
+  "/usr/bin/sh",
+  "/usr/bin/env",
+]);
+
+const WRAPPER_COMMANDS = new Set([
+  "env",
+  "command",
+  "nice",
+  "nohup",
+  "timeout",
+  "stdbuf",
+  "xargs",
+]);
+
+const UNANALYZABLE_COMMANDS = new Set([
+  "eval",
+  "source",
+  "exec",
+  "alias",
+  "declare",
+  "typeset",
+  "local",
+  "noglob",
+  "coproc",
+]);
+
+const UNANALYZABLE_KEYWORDS = new Set([
+  "for",
+  "while",
+  "until",
+  "case",
+  "select",
+  "function",
+  "time",
+  "coproc",
+  "[[",
+  "{",
+  "}",
+  "(",
+  ")",
+]);
+
+const IF_TERMINATORS = new Set(["then", "elif", "else", "fi"]);
+const THEN_TERMINATORS = new Set(["elif", "else", "fi"]);
+
+const OPAQUE_ENV = Object.freeze({
+  BASE_REF: { kind: "opaque" },
+  EVENT_BASE_SHA: { kind: "opaque" },
+  GH_FETCH_TOKEN: { kind: "opaque" },
+  GITHUB_EVENT_PATH: { kind: "opaque" },
+  GITHUB_REPOSITORY: { kind: "opaque" },
+  GITHUB_EVENT_NAME: { kind: "opaque" },
+  GITHUB_TOKEN: { kind: "opaque" },
+});
+
+const SHA_PARAM_NAMES = new Set([
+  "BASE_SHA",
+  "EVENT_BASE_SHA",
+  "MB",
+  "SHA",
+  "BASE",
+]);
+
+const ALLOWED_GIT_SUBST = new Set(["rev-parse", "merge-base"]);
+
+class ParseError extends Error {
+  /**
+   * @param {string} message
+   * @param {string} [kind]
+   */
+  constructor(message, kind = KIND.UNANALYZABLE) {
+    super(message);
+    this.kind = kind;
+  }
+}
+
+function fail(kind, message) {
+  return { ok: false, kind, message };
+}
+
+function okResult(guard) {
+  return { ok: true, kind: null, message: "", guard };
+}
+
+function isSpace(c) {
+  return c === " " || c === "\t" || c === "\r";
+}
+
+function isIdentStart(c) {
+  return /[A-Za-z_]/.test(c);
+}
+
+function isIdent(c) {
+  return /[A-Za-z0-9_]/.test(c);
+}
+
+/**
+ * #1527 phrase-regex over continuation-normalized text. A `false` return
+ * is a pass of that contract — which an evasion can still satisfy.
+ *
+ * @param {string} run
+ * @returns {boolean}
+ */
+export function legacyPhraseRegexWouldReject(run) {
+  const surface = normalizeShellContinuations(String(run ?? ""));
+  if (LEGACY_GIT_DIFF_QUIET_SKIP.test(surface)) return true;
+  if (LEGACY_ADVISORY_FLAG.test(surface)) return true;
+  if (!LEGACY_GUARD_BASE_INVOCATION.test(surface)) return true;
+  return false;
+}
+
+/**
+ * @param {string} src
+ * @param {number} start  index of `$(`
+ */
+function readCommandSubst(src, start) {
+  let i = start + 2;
+  let depth = 1;
+  let quote = null;
+  while (i < src.length && depth > 0) {
+    const c = src[i];
+    if (quote === "'") {
+      if (c === "'") quote = null;
+      i += 1;
+      continue;
+    }
+    if (quote === '"') {
+      if (c === "\\") {
+        i += 2;
+        continue;
+      }
+      if (c === '"') {
+        quote = null;
+        i += 1;
+        continue;
+      }
+      if (c === "$" && src[i + 1] === "(") {
+        depth += 1;
+        i += 2;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      quote = c;
+      i += 1;
+      continue;
+    }
+    if (c === "$" && src[i + 1] === "(") {
+      depth += 1;
+      i += 2;
+      continue;
+    }
+    if (c === ")") {
+      depth -= 1;
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  if (depth !== 0) {
+    throw new ParseError(
+      "unanalyzable unterminated command substitution in immutability step",
+    );
+  }
+  return { inner: src.slice(start + 2, i - 1), next: i };
+}
+
+/**
+ * @param {string} src
+ * @param {number} start
+ */
+function readWord(src, i) {
+  const parts = [];
+  const start = i;
+
+  const pushLiteral = (value, quoted) => {
+    if (!value) return;
+    const last = parts[parts.length - 1];
+    if (last && last.kind === "literal" && last.quoted === quoted) {
+      last.value += value;
+      return;
+    }
+    parts.push({ kind: "literal", value, quoted: Boolean(quoted) });
+  };
+
+  while (i < src.length) {
+    const c = src[i];
+    if (isSpace(c) || c === "\n") break;
+    if (
+      c === "&" ||
+      c === "|" ||
+      c === ";" ||
+      c === "<" ||
+      c === ">" ||
+      c === "(" ||
+      c === ")"
+    ) {
+      break;
+    }
+    if (c === "#" && i === start) break;
+
+    if (c === "'") {
+      i += 1;
+      let value = "";
+      while (i < src.length && src[i] !== "'") {
+        value += src[i];
+        i += 1;
+      }
+      if (i >= src.length) {
+        throw new ParseError(
+          "unanalyzable unterminated single quote in immutability step",
+        );
+      }
+      i += 1;
+      pushLiteral(value, true);
+      continue;
+    }
+
+    if (c === "$" && src[i + 1] === "'") {
+      i += 2;
+      let value = "";
+      let escaped = false;
+      while (i < src.length && src[i] !== "'") {
+        if (src[i] === "\\") {
+          escaped = true;
+          break;
+        }
+        value += src[i];
+        i += 1;
+      }
+      if (escaped || i >= src.length) {
+        throw new ParseError(
+          "unanalyzable ANSI-C quoting in immutability step",
+        );
+      }
+      i += 1;
+      pushLiteral(value, true);
+      continue;
+    }
+
+    if (c === "$" && src[i + 1] === "{" && src[i + 2] === "{") {
+      parts.push({ kind: "github" });
+      const end = src.indexOf("}}", i + 3);
+      if (end === -1) {
+        throw new ParseError(
+          "unanalyzable unterminated ${{ }} interpolation in immutability step",
+        );
+      }
+      i = end + 2;
+      continue;
+    }
+
+    if (c === '"') {
+      i += 1;
+      while (i < src.length && src[i] !== '"') {
+        if (src[i] === "\\") {
+          if (i + 1 >= src.length) {
+            throw new ParseError(
+              "unanalyzable unterminated escape in immutability step",
+            );
+          }
+          pushLiteral(src[i + 1], true);
+          i += 2;
+          continue;
+        }
+        if (src[i] === "$" && src[i + 1] === "{" && src[i + 2] === "{") {
+          parts.push({ kind: "github" });
+          const end = src.indexOf("}}", i + 3);
+          if (end === -1) {
+            throw new ParseError(
+              "unanalyzable unterminated ${{ }} interpolation in immutability step",
+            );
+          }
+          i = end + 2;
+          continue;
+        }
+        if (src[i] === "$" && src[i + 1] === "(") {
+          const subst = readCommandSubst(src, i);
+          parts.push({ kind: "subst", inner: subst.inner });
+          i = subst.next;
+          continue;
+        }
+        if (src[i] === "`") {
+          throw new ParseError(
+            "unanalyzable backtick command substitution in immutability step",
+          );
+        }
+        if (src[i] === "$") {
+          const param = readParam(src, i);
+          parts.push({ ...param.part, quoted: true });
+          i = param.next;
+          continue;
+        }
+        pushLiteral(src[i], true);
+        i += 1;
+      }
+      if (i >= src.length) {
+        throw new ParseError(
+          "unanalyzable unterminated double quote in immutability step",
+        );
+      }
+      i += 1;
+      continue;
+    }
+
+    if (c === "`") {
+      throw new ParseError(
+        "unanalyzable backtick command substitution in immutability step",
+      );
+    }
+
+    if (c === "$" && src[i + 1] === "(") {
+      const subst = readCommandSubst(src, i);
+      parts.push({ kind: "subst", inner: subst.inner });
+      i = subst.next;
+      continue;
+    }
+
+    if (c === "$") {
+      const param = readParam(src, i);
+      parts.push(param.part);
+      i = param.next;
+      continue;
+    }
+
+    let lit = "";
+    while (i < src.length) {
+      const ch = src[i];
+      if (isSpace(ch) || ch === "\n") break;
+      if (
+        ch === "'" ||
+        ch === '"' ||
+        ch === "`" ||
+        ch === "$" ||
+        ch === "&" ||
+        ch === "|" ||
+        ch === ";" ||
+        ch === "<" ||
+        ch === ">" ||
+        ch === "(" ||
+        ch === ")"
+      ) {
+        break;
+      }
+      if (ch === "\\" && src[i + 1] === "\n") break;
+      if (ch === "\\") {
+        if (i + 1 >= src.length) break;
+        lit += src[i + 1];
+        i += 2;
+        continue;
+      }
+      lit += ch;
+      i += 1;
+    }
+    pushLiteral(lit, false);
+  }
+
+  if (parts.length === 0) {
+    parts.push({ kind: "literal", value: "", quoted: false });
+  }
+  return { token: { kind: "word", parts }, next: i };
+}
+
+/**
+ * @param {string} src
+ * @param {number} i  index of `$`
+ */
+function readParam(src, i) {
+  if (src[i + 1] === "{") {
+    let j = i + 2;
+    if (src[j] === "!" || src[j] === "#" || src[j] === "(") {
+      throw new ParseError(
+        "unanalyzable parameter expansion in immutability step",
+      );
+    }
+    let name = "";
+    while (j < src.length && isIdent(src[j])) {
+      name += src[j];
+      j += 1;
+    }
+    if (!name) {
+      throw new ParseError(
+        "unanalyzable parameter expansion in immutability step",
+      );
+    }
+    if (src[j] === "}") {
+      return {
+        part: { kind: "param", name, quoted: false },
+        next: j + 1,
+      };
+    }
+    const opTwo = src.slice(j, j + 2);
+    const opOne = src[j];
+    let op = null;
+    if (opTwo === ":-" || opTwo === ":=" || opTwo === ":+" || opTwo === ":?") {
+      op = opTwo;
+      j += 2;
+    } else if (opOne === "-" || opOne === "=" || opOne === "+" || opOne === "?") {
+      op = opOne;
+      j += 1;
+    } else {
+      throw new ParseError(
+        "unanalyzable parameter expansion in immutability step",
+      );
+    }
+    let def = "";
+    while (j < src.length && src[j] !== "}") {
+      const ch = src[j];
+      if (ch === "$" || ch === "`" || ch === "'" || ch === '"' || ch === "\\") {
+        throw new ParseError(
+          "unanalyzable nested expansion in parameter default in immutability step",
+        );
+      }
+      def += ch;
+      j += 1;
+    }
+    if (src[j] !== "}") {
+      throw new ParseError(
+        "unanalyzable parameter expansion in immutability step",
+      );
+    }
+    return {
+      part: { kind: "param", name, quoted: false, op, default: def },
+      next: j + 1,
+    };
+  }
+  if (src[i + 1] === "$" || src[i + 1] === "?" || src[i + 1] === "#") {
+    throw new ParseError(
+      "unanalyzable special parameter in immutability step",
+    );
+  }
+  if (!isIdentStart(src[i + 1] ?? "")) {
+    return {
+      part: { kind: "literal", value: "$", quoted: false },
+      next: i + 1,
+    };
+  }
+  let j = i + 1;
+  let name = "";
+  while (j < src.length && isIdent(src[j])) {
+    name += src[j];
+    j += 1;
+  }
+  return {
+    part: { kind: "param", name, quoted: false },
+    next: j,
+  };
+}
+
+function tokenize(src) {
+  const tokens = [];
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (isSpace(c)) {
+      i += 1;
+      continue;
+    }
+    if (c === "\n") {
+      if (tokens[tokens.length - 1]?.kind !== "op") {
+        tokens.push({ kind: "op", value: ";" });
+      }
+      i += 1;
+      continue;
+    }
+    const prev = tokens[tokens.length - 1];
+    const atWordStart =
+      i === 0 ||
+      isSpace(src[i - 1]) ||
+      src[i - 1] === "\n" ||
+      prev?.kind === "op" ||
+      prev?.kind === "redir";
+    if (c === "#" && atWordStart) {
+      while (i < src.length && src[i] !== "\n") i += 1;
+      continue;
+    }
+
+    const rest = src.slice(i);
+    const redir = rest.match(/^(\d*)(>>|<<|<&|>&|<|>)/);
+    if (redir && atWordStart && (redir[1] !== "" || redir[2])) {
+      if (redir[2] === "<<" || redir[2] === "<<-") {
+        throw new ParseError(
+          "unanalyzable heredoc in immutability step",
+        );
+      }
+      tokens.push({ kind: "redir", value: redir[0] });
+      i += redir[0].length;
+      continue;
+    }
+
+    if (c === "&" || c === "|" || c === ";" || c === "(" || c === ")") {
+      const two = src.slice(i, i + 2);
+      if (two === "&&" || two === "||" || two === ";;" || two === "|&") {
+        if (two === "|&" || two === ";;") {
+          throw new ParseError(
+            `unanalyzable operator ${two} in immutability step`,
+          );
+        }
+        tokens.push({ kind: "op", value: two });
+        i += 2;
+        continue;
+      }
+      if (c === "&") {
+        throw new ParseError(
+          "unanalyzable background operator in immutability step",
+        );
+      }
+      if (c === "|") {
+        throw new ParseError(
+          "unanalyzable pipe in immutability step (could hide the guard exit status)",
+        );
+      }
+      if (c === "(" || c === ")") {
+        throw new ParseError(
+          "unanalyzable subshell grouping in immutability step",
+        );
+      }
+      tokens.push({ kind: "op", value: ";" });
+      i += 1;
+      continue;
+    }
+
+    const word = readWord(src, i);
+    tokens.push(word.token);
+    i = word.next;
+  }
+  return tokens;
+}
+
+function keyword(token) {
+  if (token?.kind !== "word") return null;
+  if (token.parts.length !== 1) return null;
+  const part = token.parts[0];
+  if (part.kind === "literal" && !part.quoted) return part.value;
+  return null;
+}
+
+function asAssignment(word) {
+  if (word?.kind !== "word") return null;
+  const first = word.parts[0];
+  if (!first || first.kind !== "literal" || first.quoted) return null;
+  const match = first.value.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+  if (!match) return null;
+  const name = match[1];
+  const valueParts = [];
+  if (match[2]) {
+    valueParts.push({ kind: "literal", value: match[2], quoted: false });
+  }
+  valueParts.push(...word.parts.slice(1));
+  return { name, valueParts };
+}
+
+/**
+ * @param {object} cursor
+ * @param {Set<string>} terminators
+ */
+function parseScript(tokens) {
+  const cursor = { tokens, i: 0 };
+  const body = parseCompoundList(cursor, new Set());
+  skipSeps(cursor);
+  if (cursor.i < tokens.length) {
+    const extra = keyword(tokens[cursor.i]) ?? tokens[cursor.i].kind;
+    throw new ParseError(
+      `unanalyzable trailing tokens in immutability step (${extra})`,
+    );
+  }
+  return { kind: "script", body };
+}
+
+function skipSeps(cursor) {
+  while (cursor.tokens[cursor.i]?.kind === "op" && cursor.tokens[cursor.i].value === ";") {
+    cursor.i += 1;
+  }
+}
+
+function parseCompoundList(cursor, terminators) {
+  const stmts = [];
+  while (cursor.i < cursor.tokens.length) {
+    skipSeps(cursor);
+    const token = cursor.tokens[cursor.i];
+    if (!token) break;
+    const kw = keyword(token);
+    if (kw && terminators.has(kw)) break;
+    stmts.push(parseAndOr(cursor, terminators));
+  }
+  return stmts;
+}
+
+function parseAndOr(cursor, terminators) {
+  let node = parsePipeline(cursor, terminators);
+  while (cursor.i < cursor.tokens.length) {
+    const token = cursor.tokens[cursor.i];
+    if (token?.kind === "op" && (token.value === "&&" || token.value === "||")) {
+      cursor.i += 1;
+      const right = parsePipeline(cursor, terminators);
+      node = { kind: "andor", op: token.value, left: node, right };
+      continue;
+    }
+    break;
+  }
+  return node;
+}
+
+function parsePipeline(cursor, terminators) {
+  skipSeps(cursor);
+  const token = cursor.tokens[cursor.i];
+  if (!token) {
+    throw new ParseError("unanalyzable empty command in immutability step");
+  }
+  const kw = keyword(token);
+  if (kw === "if") return parseIf(cursor);
+  if (kw === "!") {
+    cursor.i += 1;
+    const inner = parsePipeline(cursor, terminators);
+    return { kind: "not", inner };
+  }
+  if (kw && UNANALYZABLE_KEYWORDS.has(kw)) {
+    throw new ParseError(
+      `unanalyzable keyword ${kw} in immutability step`,
+    );
+  }
+  return parseSimple(cursor, terminators);
+}
+
+function parseIf(cursor) {
+  cursor.i += 1; // if
+  const cond = parseCompoundList(cursor, new Set(["then"]));
+  if (keyword(cursor.tokens[cursor.i]) !== "then") {
+    throw new ParseError("unanalyzable if without then in immutability step");
+  }
+  cursor.i += 1;
+  const thenBody = parseCompoundList(cursor, THEN_TERMINATORS);
+  const elifs = [];
+  while (keyword(cursor.tokens[cursor.i]) === "elif") {
+    cursor.i += 1;
+    const elifCond = parseCompoundList(cursor, new Set(["then"]));
+    if (keyword(cursor.tokens[cursor.i]) !== "then") {
+      throw new ParseError("unanalyzable elif without then in immutability step");
+    }
+    cursor.i += 1;
+    const elifBody = parseCompoundList(cursor, THEN_TERMINATORS);
+    elifs.push({ cond: elifCond, body: elifBody });
+  }
+  let elseBody = [];
+  if (keyword(cursor.tokens[cursor.i]) === "else") {
+    cursor.i += 1;
+    elseBody = parseCompoundList(cursor, new Set(["fi"]));
+  }
+  if (keyword(cursor.tokens[cursor.i]) !== "fi") {
+    throw new ParseError("unanalyzable if without fi in immutability step");
+  }
+  cursor.i += 1;
+  return { kind: "if", cond, thenBody, elifs, elseBody };
+}
+
+function parseSimple(cursor, terminators) {
+  const assignments = [];
+  const argvWords = [];
+  while (cursor.i < cursor.tokens.length) {
+    const token = cursor.tokens[cursor.i];
+    if (token?.kind === "op") break;
+    if (token?.kind === "redir") {
+      cursor.i += 1;
+      if (cursor.tokens[cursor.i]?.kind === "word") cursor.i += 1;
+      continue;
+    }
+    const kw = keyword(token);
+    if (kw && (terminators.has(kw) || IF_TERMINATORS.has(kw) || kw === "if" || kw === "fi" || kw === "then" || kw === "else" || kw === "elif")) {
+      break;
+    }
+    if (argvWords.length === 0) {
+      const assignment = asAssignment(token);
+      if (assignment) {
+        assignments.push(assignment);
+        cursor.i += 1;
+        continue;
+      }
+    }
+    if (token?.kind !== "word") {
+      throw new ParseError("unanalyzable token in simple command");
+    }
+    argvWords.push(token);
+    cursor.i += 1;
+  }
+  return { kind: "simple", assignments, argvWords };
+}
+
+function cloneEnv(env) {
+  return { ...env };
+}
+
+function allowedSubstArgv(argv) {
+  if (argv.length < 2) return false;
+  if (argv[0] !== "git") return false;
+  return ALLOWED_GIT_SUBST.has(argv[1]);
+}
+
+/**
+ * @param {object[]} parts
+ * @param {Record<string, {kind: string, value?: string}>} env
+ */
+function resolveParts(parts, env, depth = 0) {
+  if (depth > 8) {
+    return { kind: "unanalyzable", reason: "expansion depth" };
+  }
+  if (parts.some((part) => part.kind === "github")) {
+    return { kind: "unanalyzable", reason: "${{ }} interpolation" };
+  }
+  if (parts.some((part) => part.kind === "unanalyzable")) {
+    const first = parts.find((part) => part.kind === "unanalyzable");
+    return { kind: "unanalyzable", reason: first.reason ?? "word" };
+  }
+
+  /** @type {string} */
+  let literal = "";
+  let opaque = false;
+  let unresolved = false;
+  let unresolvedName = "";
+
+  for (const part of parts) {
+    if (part.kind === "literal") {
+      literal += part.value;
+      continue;
+    }
+    if (part.kind === "param") {
+      const bound = env[part.name];
+      const op = part.op ?? "";
+      const useAlternate = op === ":+" || op === "+";
+      const useDefault = op === ":-" || op === "-" || op === ":=" || op === "=";
+      const useError = op === ":?" || op === "?";
+      if (bound?.kind === "literal") {
+        if (useAlternate) {
+          if (bound.value !== "") literal += part.default ?? "";
+          continue;
+        }
+        literal += bound.value;
+        continue;
+      }
+      if (bound?.kind === "opaque") {
+        if (useAlternate || useError) {
+          return {
+            kind: "unanalyzable",
+            reason: `${op || "expansion"} on opaque $${part.name}`,
+          };
+        }
+        opaque = true;
+        continue;
+      }
+      if (useDefault) {
+        literal += part.default ?? "";
+        continue;
+      }
+      if (useError) {
+        return {
+          kind: "unanalyzable",
+          reason: `unbound $${part.name} with ${op}`,
+        };
+      }
+      if (useAlternate) {
+        continue;
+      }
+      unresolved = true;
+      unresolvedName = part.name;
+      continue;
+    }
+    if (part.kind === "subst") {
+      const inner = analyzeSubst(part.inner, env, depth + 1);
+      if (inner.kind === "unanalyzable") return inner;
+      if (inner.kind === "opaque") {
+        opaque = true;
+        continue;
+      }
+      if (inner.kind === "literal") {
+        literal += inner.value;
+        continue;
+      }
+      unresolved = true;
+      continue;
+    }
+    return { kind: "unanalyzable", reason: `word part ${part.kind}` };
+  }
+
+  if (unresolved) {
+    return { kind: "unresolved", name: unresolvedName, value: literal };
+  }
+  if (opaque) return { kind: "opaque", value: literal };
+  return { kind: "literal", value: literal };
+}
+
+function substLooksDangerous(inner) {
+  const text = String(inner);
+  if (text.includes(GUARD_SCRIPT)) return true;
+  if (/\beval\b/.test(text)) return true;
+  if (/\b(?:bash|zsh|ksh|dash)\b/.test(text)) return true;
+  if (/(?:^|[\s/])sh\b/.test(text) && /\s-c\b/.test(text)) return true;
+  if (/\bgit\b/.test(text) && /\bdiff\b/.test(text)) return true;
+  return false;
+}
+
+/**
+ * Command substitutions that are not git rev-parse/merge-base and are not
+ * parseable as a simple command (pipes, etc.) cannot inject --advisory or a
+ * skip unless the inner text names those constructs. Opaque is the safe
+ * binding for values like `printf | base64` used only as HTTP credentials.
+ *
+ * @param {string} inner
+ * @param {string} reason
+ */
+function opaqueOrDangerousSubst(inner, reason) {
+  if (substLooksDangerous(inner)) {
+    return { kind: "unanalyzable", reason };
+  }
+  return { kind: "opaque", value: "" };
+}
+
+function analyzeSubst(inner, env, depth) {
+  let tokens;
+  try {
+    tokens = tokenize(normalizeShellContinuations(inner));
+  } catch (err) {
+    return opaqueOrDangerousSubst(
+      inner,
+      err instanceof Error ? err.message : "subst tokenize",
+    );
+  }
+  const cursor = { tokens, i: 0 };
+  skipSeps(cursor);
+  if (cursor.i >= tokens.length) {
+    return { kind: "unanalyzable", reason: "empty command substitution" };
+  }
+  let simple;
+  try {
+    simple = parseSimple(cursor, new Set());
+    skipSeps(cursor);
+    if (cursor.i < tokens.length) {
+      return opaqueOrDangerousSubst(inner, "compound command substitution");
+    }
+  } catch (err) {
+    return opaqueOrDangerousSubst(
+      inner,
+      err instanceof Error ? err.message : "subst parse",
+    );
+  }
+  const argv = [];
+  for (const word of simple.argvWords) {
+    const resolved = resolveParts(word.parts, env, depth);
+    if (resolved.kind === "unanalyzable") return resolved;
+    if (resolved.kind === "unresolved") {
+      argv.push(`$${resolved.name}`);
+      continue;
+    }
+    argv.push(resolved.value ?? "");
+  }
+  if (allowedSubstArgv(argv)) return { kind: "opaque" };
+  return {
+    kind: "unanalyzable",
+    reason: `command substitution ${argv[0] ?? ""}`.trim(),
+  };
+}
+
+function resolveArgv(argvWords, env) {
+  const argv = [];
+  for (const word of argvWords) {
+    const resolved = resolveParts(word.parts, env);
+    if (resolved.kind === "unanalyzable") {
+      return { ok: false, resolved, argv };
+    }
+    argv.push(resolved);
+  }
+  return { ok: true, argv };
+}
+
+function displayArg(resolved) {
+  if (resolved.kind === "literal") return resolved.value;
+  if (resolved.kind === "opaque") return resolved.value || "<opaque>";
+  if (resolved.kind === "unresolved") return `$${resolved.name}`;
+  return "<unanalyzable>";
+}
+
+function applyAssignment(env, assignment) {
+  const resolved = resolveParts(assignment.valueParts, env);
+  env[assignment.name] = resolved;
+  return resolved;
+}
+
+function isExitZero(node, env) {
+  if (node?.kind !== "simple") return false;
+  const { ok, argv } = resolveArgv(node.argvWords, env);
+  if (!ok || argv.length === 0 || argv[0].kind !== "literal") return false;
+  if (argv[0].value !== "exit") return false;
+  if (argv.length === 1) return true;
+  return argv[1].kind === "literal" && argv[1].value === "0";
+}
+
+function isTruthyNoop(node, env) {
+  if (isExitZero(node, env)) return true;
+  if (node?.kind !== "simple") return false;
+  const { ok, argv } = resolveArgv(node.argvWords, env);
+  if (!ok || argv.length !== 1 || argv[0].kind !== "literal") return false;
+  const value = argv[0].value;
+  return value === "true" || value === ":" || value === "/bin/true" || value === "/usr/bin/true";
+}
+
+function gitDiffSkipFlag(argv) {
+  if (argv.length === 0) return false;
+  const cmd = argv[0];
+  if (cmd.kind === "unresolved") return "unresolved";
+  if (cmd.kind !== "literal") return false;
+  const name = cmd.value;
+  if (name !== "git" && !name.endsWith("/git")) return false;
+  const tokens = argv.map((arg) => (arg.kind === "literal" ? arg.value : null));
+  const hasDiff = tokens.includes("diff");
+  const hasQuiet = tokens.includes("--quiet") || tokens.includes("--exit-code");
+  const unresolved = argv.some((arg, index) => index > 0 && arg.kind === "unresolved");
+  if (unresolved && !hasDiff) return "unresolved";
+  if (unresolved && hasDiff) return "unresolved";
+  if (hasDiff && hasQuiet) return "skip";
+  return false;
+}
+
+function looksLikeGuardScript(resolved) {
+  if (resolved.kind !== "literal") return false;
+  return (
+    resolved.value === GUARD_SCRIPT ||
+    resolved.value.endsWith(`/${GUARD_SCRIPT}`)
+  );
+}
+
+function classifyNodeCommand(node, env) {
+  if (node?.kind !== "simple") return { type: "other" };
+  for (const assignment of node.assignments) {
+    const resolved = applyAssignment(env, assignment);
+    if (resolved.kind === "unanalyzable") {
+      return { type: "unanalyzable", reason: resolved.reason };
+    }
+  }
+  if (node.argvWords.length === 0) {
+    return { type: "assignment" };
+  }
+  const resolved = resolveArgv(node.argvWords, env);
+  if (!resolved.ok) {
+    return { type: "unanalyzable", reason: resolved.resolved.reason };
+  }
+  const argv = resolved.argv;
+  const cmd = argv[0];
+  if (cmd.kind === "unresolved") {
+    return {
+      type: "unanalyzable",
+      reason: `unresolved command name $${cmd.name}`,
+    };
+  }
+  if (cmd.kind !== "literal") {
+    return { type: "unanalyzable", reason: "non-literal command name" };
+  }
+  const name = cmd.value;
+  if (name === "eval" || UNANALYZABLE_COMMANDS.has(name)) {
+    return { type: "unanalyzable", reason: name };
+  }
+  if (SHELLS_WITH_C.has(name) || name.endsWith("/bash") || name.endsWith("/sh")) {
+    const hasC = argv.some((arg) => arg.kind === "literal" && arg.value === "-c");
+    if (hasC || name === "/usr/bin/env") {
+      return { type: "unanalyzable", reason: `${name} -c` };
+    }
+  }
+  if (WRAPPER_COMMANDS.has(name)) {
+    return { type: "extra-argv", argv };
+  }
+  if (name === "export") {
+    for (const word of node.argvWords.slice(1)) {
+      const assignment = asAssignment(word);
+      if (assignment) {
+        const value = applyAssignment(env, assignment);
+        if (value.kind === "unanalyzable") {
+          return { type: "unanalyzable", reason: value.reason };
+        }
+        continue;
+      }
+      const exported = resolveParts(word.parts, env);
+      if (exported.kind === "unanalyzable") {
+        return { type: "unanalyzable", reason: exported.reason };
+      }
+      if (exported.kind === "literal" && exported.value.startsWith("-")) {
+        return { type: "unanalyzable", reason: `export ${exported.value}` };
+      }
+    }
+    return { type: "assignment" };
+  }
+
+  const skip = gitDiffSkipFlag(argv);
+  if (skip === "unresolved") {
+    return {
+      type: "unanalyzable",
+      reason: "unresolved indirection on git argv that could hide a --quiet skip",
+    };
+  }
+  if (skip === "skip") {
+    return { type: "skip", argv };
+  }
+
+  const scriptIndex = argv.findIndex((arg) => looksLikeGuardScript(arg));
+  if (scriptIndex >= 0 || name === "node") {
+    return { type: "node", argv, scriptIndex };
+  }
+
+  for (const arg of argv) {
+    if (arg.kind === "unanalyzable") {
+      return { type: "unanalyzable", reason: arg.reason };
+    }
+  }
+  return { type: "other", argv };
+}
+
+function inspectGuardArgv(argv, scriptIndex) {
+  if (argv[0]?.kind !== "literal" || argv[0].value !== "node") {
+    return fail(
+      KIND.EXTRA_ARGV,
+      `immutability step extra-argv wrapper around ${GUARD_SCRIPT} (argv[0] is ${displayArg(argv[0] ?? { kind: "literal", value: "" })})`,
+    );
+  }
+  if (scriptIndex !== 1) {
+    return fail(
+      KIND.EXTRA_ARGV,
+      `immutability step extra-argv wrapper: ${GUARD_SCRIPT} is not argv[1] of node`,
+    );
+  }
+  const rest = argv.slice(2);
+  const flags = [];
+  let sawBase = false;
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i];
+    if (arg.kind === "unresolved") {
+      return fail(
+        KIND.UNANALYZABLE,
+        `unresolved indirection $${arg.name} on the immutability guard argv (could hide --advisory)`,
+      );
+    }
+    if (arg.kind === "opaque") {
+      return fail(
+        KIND.UNANALYZABLE,
+        "opaque extra argv on the immutability guard (could hide --advisory)",
+      );
+    }
+    if (arg.kind !== "literal") {
+      return fail(
+        KIND.UNANALYZABLE,
+        "unanalyzable immutability guard argument",
+      );
+    }
+    if (arg.kind === "literal" && arg.value === "--advisory") {
+      return fail(
+        KIND.ADVISORY,
+        "immutability step passes --advisory to migration-immutability-guard.mjs",
+      );
+    }
+    if (arg.kind === "literal" && arg.value.startsWith("--") && arg.value !== "--base") {
+      return fail(
+        KIND.EXTRA_ARGV,
+        `immutability step extra argv ${arg.value} on migration-immutability-guard.mjs`,
+      );
+    }
+    if (arg.kind === "literal" && arg.value === "--base") {
+      const value = rest[i + 1];
+      if (!value) {
+        return fail(
+          KIND.MISSING_GUARD,
+          "immutability step must invoke node scripts/migration-immutability-guard.mjs --base",
+        );
+      }
+      if (value.kind === "unresolved" && !SHA_PARAM_NAMES.has(value.name)) {
+        return fail(
+          KIND.UNANALYZABLE,
+          `unresolved --base value $${value.name} in immutability step`,
+        );
+      }
+      if (value.kind === "literal" && value.value.startsWith("--")) {
+        return fail(
+          KIND.EXTRA_ARGV,
+          `immutability step --base value is a flag (${value.value})`,
+        );
+      }
+      sawBase = true;
+      i += 1;
+      continue;
+    }
+    if (arg.kind === "literal") {
+      flags.push(arg.value);
+    }
+  }
+  if (!sawBase) {
+    return fail(
+      KIND.MISSING_GUARD,
+      "immutability step must invoke node scripts/migration-immutability-guard.mjs --base",
+    );
+  }
+  if (flags.length > 0) {
+    return fail(
+      KIND.EXTRA_ARGV,
+      `immutability step extra argv ${flags.join(" ")} on migration-immutability-guard.mjs`,
+    );
+  }
+  return null;
+}
+
+function analyzeAst(ast) {
+  const env = cloneEnv(OPAQUE_ENV);
+  const findings = [];
+  let guard = null;
+
+  const record = (result) => {
+    if (result && result.ok === false) findings.push(result);
+  };
+
+  const walk = (node) => {
+    if (!node) return;
+    if (node.kind === "script") {
+      for (const stmt of node.body) walk(stmt);
+      return;
+    }
+    if (node.kind === "if") {
+      for (const stmt of node.cond) walk(stmt);
+      for (const stmt of node.thenBody) walk(stmt);
+      for (const elif of node.elifs) {
+        for (const stmt of elif.cond) walk(stmt);
+        for (const stmt of elif.body) walk(stmt);
+      }
+      for (const stmt of node.elseBody) walk(stmt);
+      return;
+    }
+    if (node.kind === "not") {
+      // `! <guard>` inverts the guard's exit status: a real violation
+      // (nonzero) becomes a successful step. walk()ing the inner node
+      // alone would still set `guard` from finding a well-formed
+      // invocation there, silently overlooking the negation.
+      if (nodeContainsGuard(node.inner, cloneEnv(env))) {
+        record(
+          fail(
+            KIND.SHORT_CIRCUIT,
+            "immutability guard is negated with ! (a guard failure would invert to a successful step)",
+          ),
+        );
+      }
+      walk(node.inner);
+      return;
+    }
+    if (node.kind === "andor") {
+      // Snapshot BEFORE walking either child. All the left-side checks
+      // below ("is node.left the guard / the git-diff-quiet skip")
+      // classify how node.left resolves in the environment as it stood
+      // when this andor node actually runs — not after node.right has
+      // also executed. Reusing the live, both-walked `env` (or cloning it
+      // only after both walks, as an earlier version did) lets an
+      // assignment inside node.right retroactively change how node.left
+      // re-resolves: `GUARD=real; node "$GUARD" --base "$SHA" ||
+      // GUARD=decoy /bin/true` would have `node.right`'s `GUARD=decoy`
+      // corrupt the re-check of `node.left`, hiding the `|| true`-style
+      // short-circuit (#1540 round 7).
+      const preSnap = cloneEnv(env);
+      walk(node.left);
+      walk(node.right);
+      if (
+        node.op === "||" &&
+        nodeContainsGuard(node.left, cloneEnv(preSnap)) &&
+        isTruthyNoop(node.right, env)
+      ) {
+        record(
+          fail(
+            KIND.SHORT_CIRCUIT,
+            "immutability guard is short-circuited with || true (failures would be ignored)",
+          ),
+        );
+      }
+      if (
+        node.op === "&&" &&
+        nodeContainsGuard(node.left, cloneEnv(preSnap)) &&
+        isExitZero(node.right, env)
+      ) {
+        record(
+          fail(
+            KIND.SHORT_CIRCUIT,
+            "immutability guard is short-circuited with && exit 0",
+          ),
+        );
+      }
+      if (node.op === "&&" && isGitDiffQuietNode(node.left, cloneEnv(preSnap)) && isExitZero(node.right, env)) {
+        record(
+          fail(
+            KIND.SKIP,
+            "immutability wiring matched forbidden git diff --quiet skip (&& exit 0)",
+          ),
+        );
+      }
+      if (node.op === "&&" && isGitDiffQuietNode(node.left, cloneEnv(preSnap)) && isGuardNode(node.right, cloneEnv(env))) {
+        record(
+          fail(
+            KIND.SKIP,
+            "immutability wiring matched forbidden git diff --quiet skip (guard runs only when the tree is unchanged)",
+          ),
+        );
+      }
+      if (node.op === "||" && isGitDiffQuietNode(node.left, cloneEnv(preSnap)) && isGuardNode(node.right, cloneEnv(env))) {
+        record(
+          fail(
+            KIND.SKIP,
+            "immutability wiring matched forbidden git diff --quiet skip (|| short-circuit around the guard)",
+          ),
+        );
+      }
+      return;
+    }
+    if (node.kind === "simple") {
+      const classified = classifyNodeCommand(node, env);
+      if (classified.type === "unanalyzable") {
+        record(
+          fail(
+            KIND.UNANALYZABLE,
+            `unanalyzable construct in immutability step: ${classified.reason}`,
+          ),
+        );
+        return;
+      }
+      if (classified.type === "skip") {
+        record(
+          fail(
+            KIND.SKIP,
+            "immutability wiring matched forbidden git diff --quiet skip",
+          ),
+        );
+        return;
+      }
+      if (classified.type === "extra-argv") {
+        record(
+          fail(
+            KIND.EXTRA_ARGV,
+            `immutability step extra-argv wrapper (${displayArg(classified.argv[0])})`,
+          ),
+        );
+        return;
+      }
+      if (classified.type === "node") {
+        const argv = classified.argv;
+        const scriptIndex = classified.scriptIndex;
+        if (scriptIndex < 0) {
+          const glued = argv.some(
+            (arg) =>
+              arg.kind === "literal" &&
+              arg.value.includes("migration-immutability-guard.mjs") &&
+              !looksLikeGuardScript(arg),
+          );
+          if (glued) {
+            record(
+              fail(
+                KIND.MISSING_GUARD,
+                "immutability step must invoke node scripts/migration-immutability-guard.mjs --base",
+              ),
+            );
+            return;
+          }
+          if (argv.some((arg) => arg.kind === "unresolved")) {
+            record(
+              fail(
+                KIND.UNANALYZABLE,
+                "unresolved indirection on a node invocation in the immutability step",
+              ),
+            );
+            return;
+          }
+          record(
+            fail(
+              KIND.EXTRA_ARGV,
+              "immutability step extra node argv without scripts/migration-immutability-guard.mjs",
+            ),
+          );
+          return;
+        }
+        const problem = inspectGuardArgv(argv, scriptIndex);
+        if (problem) {
+          record(problem);
+          return;
+        }
+        guard = { argv: argv.map(displayArg) };
+      }
+    }
+  };
+
+  walk(ast);
+  if (findings.length > 0) return findings[0];
+  if (!guard) {
+    return fail(
+      KIND.MISSING_GUARD,
+      "immutability step must invoke node scripts/migration-immutability-guard.mjs --base",
+    );
+  }
+  return okResult(guard);
+}
+
+function isGuardNode(node, env) {
+  if (node?.kind !== "simple") return false;
+  const classified = classifyNodeCommand(node, cloneEnv(env));
+  return classified.type === "node" && classified.scriptIndex >= 0;
+}
+
+/**
+ * "Does this subtree contain a guard invocation anywhere" — used by the
+ * short-circuit checks (`not`, `||`, `&&`) to decide whether a nearby
+ * construct could be masking the guard's real exit status.
+ *
+ * Mirrors `walk()`'s full child traversal (script/if/not/andor/simple)
+ * node-for-node — verified exhaustively against the parser, these are the
+ * only five statement kinds it can produce — rather than hand-picking
+ * which lists to recurse into. A hand-maintained partial list drifted from
+ * `walk()` twice already (#1540 rounds 4 and 5: missing `if.cond`/
+ * `elif.cond`, i.e. the guard as an if CONDITION rather than in its body).
+ *
+ * Also threads a single, sequentially-mutated `env` through the traversal
+ * — via `classifyNodeCommand()`, the same function `walk()` itself uses,
+ * which applies each simple command's assignments to `env` as a side
+ * effect — instead of re-cloning `env` fresh for every node checked. A
+ * previous version called `isGuardNode()` per node, which clones `env`
+ * internally and therefore could not see a variable assigned by an
+ * EARLIER sibling statement in the same subtree (#1540 round 6:
+ * `GUARD=scripts/migration-immutability-guard.mjs; node "$GUARD" ...`
+ * inside a negated `if` — `walk()` resolved `$GUARD` because it threads
+ * `env` across the whole script in order; `nodeContainsGuard()` did not,
+ * so the negation went unrecorded). If `walk()` ever gains a new node
+ * kind or a different env-threading rule, update this function the same
+ * way, or (better) extract one traversal both can share.
+ */
+function nodeContainsGuard(node, env) {
+  if (!node) return false;
+  if (node.kind === "script") {
+    return node.body.some((stmt) => nodeContainsGuard(stmt, env));
+  }
+  if (node.kind === "if") {
+    const lists = [
+      node.cond,
+      node.thenBody,
+      ...node.elifs.flatMap((elif) => [elif.cond, elif.body]),
+      node.elseBody,
+    ];
+    return lists.some((list) =>
+      list.some((stmt) => nodeContainsGuard(stmt, env))
+    );
+  }
+  if (node.kind === "not") return nodeContainsGuard(node.inner, env);
+  if (node.kind === "andor") {
+    return (
+      nodeContainsGuard(node.left, env) || nodeContainsGuard(node.right, env)
+    );
+  }
+  if (node.kind === "simple") {
+    const classified = classifyNodeCommand(node, env);
+    return classified.type === "node" && classified.scriptIndex >= 0;
+  }
+  return false;
+}
+
+function isGitDiffQuietNode(node, env) {
+  if (node?.kind !== "simple") return false;
+  const classified = classifyNodeCommand(node, cloneEnv(env));
+  return classified.type === "skip";
+}
+
+/**
+ * Structurally analyze an immutability-step `run` script.
+ *
+ * @param {string} run
+ */
+export function analyzeImmutabilityRun(run) {
+  if (typeof run !== "string") {
+    return fail(KIND.UNANALYZABLE, "immutability step run is not a string");
+  }
+  if (/\$\{\{/.test(run)) {
+    return fail(
+      KIND.UNANALYZABLE,
+      "unanalyzable ${{ }} interpolation in immutability step (could expand to --advisory or a skip)",
+    );
+  }
+  try {
+    const tokens = tokenize(normalizeShellContinuations(run));
+    const ast = parseScript(tokens);
+    return analyzeAst(ast);
+  } catch (err) {
+    const kind = err instanceof ParseError ? err.kind : KIND.UNANALYZABLE;
+    const message =
+      err instanceof Error
+        ? err.message
+        : "unanalyzable immutability step";
+    return fail(kind, message);
+  }
+}
+
+function findImmutabilityStep(doc) {
+  const job = doc?.jobs?.[IMMUTABILITY_JOB_NAME];
+  if (!job) {
+    throw new Error("missing schema-migration-guard job");
+  }
+  if (Object.hasOwn(job, "if")) {
+    throw new Error(
+      `schema-migration-guard job must have no if; got if: ${JSON.stringify(job.if)}`,
+    );
+  }
+  // A truthy job-level `continue-on-error` makes every step's exit code
+  // (including this one's) non-fatal to the job, independent of anything
+  // the step's own `run` script does — a one-line YAML evasion with no
+  // shell obfuscation at all.
+  if (job["continue-on-error"]) {
+    throw new Error(
+      `schema-migration-guard job must not set continue-on-error; got ${JSON.stringify(job["continue-on-error"])}`,
+    );
+  }
+  const steps = Array.isArray(job.steps) ? job.steps : [];
+  const step = steps.find((entry) => entry?.name === IMMUTABILITY_STEP_NAME);
+  if (!step) {
+    throw new Error("missing immutability step");
+  }
+  if (Object.hasOwn(step, "if")) {
+    throw new Error(
+      `immutability step must have no if: (unconditional); got if: ${JSON.stringify(step.if)}`,
+    );
+  }
+  if (step["continue-on-error"]) {
+    throw new Error(
+      `immutability step must not set continue-on-error; got ${JSON.stringify(step["continue-on-error"])}`,
+    );
+  }
+  return { job, step };
+}
+
+/**
+ * @param {object} doc  parsed schema-migration-guard workflow YAML
+ */
+export function analyzeImmutabilityWiring(doc) {
+  try {
+    const { step } = findImmutabilityStep(doc);
+    return analyzeImmutabilityRun(String(step.run ?? ""));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/job must have no if/.test(message)) {
+      return fail(KIND.JOB_IF, message);
+    }
+    if (/step must have no if/.test(message)) {
+      return fail(KIND.STEP_IF, message);
+    }
+    if (/must not set continue-on-error/.test(message)) {
+      return fail(KIND.CONTINUE_ON_ERROR, message);
+    }
+    return fail(KIND.UNANALYZABLE, message);
+  }
+}
+
+/**
+ * @param {object} doc
+ */
+export function assertImmutabilityWiring(doc) {
+  const result = analyzeImmutabilityWiring(doc);
+  if (!result.ok) {
+    throw new Error(result.message);
+  }
+  return result;
+}
+
+/**
+ * @param {string} run
+ */
+export function assertImmutabilityRun(run) {
+  const result = analyzeImmutabilityRun(run);
+  if (!result.ok) {
+    throw new Error(result.message);
+  }
+  return result;
+}

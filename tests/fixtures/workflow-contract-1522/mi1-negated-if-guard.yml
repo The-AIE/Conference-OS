@@ -1,0 +1,12 @@
+name: mi1-negated-if-guard
+jobs:
+  schema-migration-guard:
+    steps:
+      - name: Advisory — migration file immutability within PR history
+        run: |
+          ! if true; then
+            node scripts/migration-immutability-guard.mjs --base "$BASE_SHA"
+          fi
+  detect-prisma-paths:
+    steps:
+      - run: echo detect
