@@ -2099,21 +2099,33 @@ async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
   for (const order of pending) {
     const sessionId = order.stripeCheckoutSessionId;
     if (!sessionId) continue;
-    const cancelled = await prisma.groupOrder.updateMany({
-      where: {
-        id: order.id,
-        status: 'PENDING',
-        event: { demoMode: true },
-      },
-      data: { status: 'CANCELLED' },
+    // Codex #1583: the order-cancel and its seat-cancel must be ATOMIC. As two
+    // autocommit writes, a throw (or process death) between them left the order
+    // CANCELLED with seats stuck PENDING and no way to re-sweep (findMany scans
+    // PENDING orders only). One transaction: both commit or neither. The write-
+    // time `demoMode: true` re-check keeps a mid-sweep toggle-OFF from cancelling
+    // a legitimately-PENDING order. Stripe expiry is AFTER commit (it cannot live
+    // in a DB transaction); if it fails the order+seats are still consistently
+    // cancelled and the webhook already-cancelled backstop refunds any payment.
+    const cancelledCount = await prisma.$transaction(async (tx) => {
+      const res = await tx.groupOrder.updateMany({
+        where: {
+          id: order.id,
+          status: 'PENDING',
+          event: { demoMode: true },
+        },
+        data: { status: 'CANCELLED' },
+      });
+      if (res.count === 0) return 0;
+      // Cancel the order's still-PENDING seats (scoped to THIS order only, never
+      // unrelated registrations).
+      await tx.registration.updateMany({
+        where: { groupSeat: { groupOrderId: order.id }, status: 'PENDING' },
+        data: { status: 'CANCELLED' },
+      });
+      return res.count;
     });
-    if (cancelled.count === 0) continue;
-    // Cancel the order's still-PENDING seats (scoped to THIS order only, never
-    // unrelated registrations). Their session is the group order's, expired below.
-    await prisma.registration.updateMany({
-      where: { groupSeat: { groupOrderId: order.id }, status: 'PENDING' },
-      data: { status: 'CANCELLED' },
-    });
+    if (cancelledCount === 0) continue;
     // Codex #1583: a failed expire must be LOUD, not silently swallowed. The DB
     // order is already CANCELLED, so a subsequent sweep (which scans PENDING)
     // won't retry this session — the webhook already-cancelled backstop refunds

@@ -405,6 +405,13 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
     // Not gated on the event's CURRENT demoMode — it can be toggled OFF between
     // the sweep and a delayed completed-payment webhook for the same session.
     if (order.status === 'CANCELLED' || order.status === 'EXPIRED') {
+      // Defense-in-depth (Codex #1583): if any seats were left PENDING on this
+      // already-terminal order (e.g. a partial cancellation elsewhere), cancel
+      // them here so a rejected order never keeps reserved inventory.
+      await tx.registration.updateMany({
+        where: { groupSeat: { groupOrderId: order.id }, status: 'PENDING' },
+        data: { status: 'CANCELLED' },
+      });
       const updated = await tx.groupOrder.update({
         where: { id: order.id },
         data: { stripePaymentId },

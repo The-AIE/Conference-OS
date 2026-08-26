@@ -653,7 +653,10 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
     expect(mocks.recordActivity).toHaveBeenCalledWith(
       expect.objectContaining({
         summary: expect.stringContaining('REFUND FAILED'),
-        fields: expect.objectContaining({ refundStatus: 'failed' }),
+        fields: expect.objectContaining({
+          refundStatus: 'failed',
+          code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
+        }),
       })
     );
   });

@@ -169,5 +169,18 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
     expect(guardBody).toContain(
       "await sweepOpenDemoGroupCheckoutSessions(eventId)"
     );
+
+    // Codex #1583 atomicity: the group sweep's order-cancel and seat-cancel must
+    // commit as ONE transaction, or a throw between them leaves the order
+    // CANCELLED with seats stuck PENDING and no way to re-sweep. Pin that the
+    // sweep body wraps its cancellation in prisma.$transaction.
+    const groupFnStart = source.indexOf(
+      "async function sweepOpenDemoGroupCheckoutSessions"
+    );
+    expect(groupFnStart).toBeGreaterThan(-1);
+    const groupFnBody = source.slice(groupFnStart, groupFnStart + 1600);
+    expect(groupFnBody).toContain("prisma.$transaction");
+    // The seat cancel must run on the transaction client (tx.), not autocommit.
+    expect(groupFnBody).toMatch(/tx\.registration\.updateMany/);
   });
 });
