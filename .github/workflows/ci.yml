@@ -115,6 +115,12 @@ jobs:
       # invoke; do not inline a divergent argv here.
       - name: Lint GitHub Actions workflows
         run: node scripts/lint-workflows.mjs
+      # Same-repo reusable-workflow SHA pins must remain ancestors of the
+      # integration branch (#1565). The neon-rehearsal 40-hex shape check
+      # does not prove ancestry; a dangling pin created zero jobs with no
+      # error naming the pin. Unconditional on quality — not path-filtered.
+      - name: Lint workflow pins
+        run: node scripts/workflow-pin-lint.mjs
       - name: Typecheck
         # Named script + raised heap: full-repo tsc has OOM'd on default runner
         # memory during large schema/PR waves (see fleet notes / #889 CI).
