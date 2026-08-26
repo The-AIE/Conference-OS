@@ -952,6 +952,28 @@ describe("migration-immutability-guard (#1354)", () => {
       );
     });
 
+    it("rejects unquoted --base $(./printf ...) from an untrusted path (#1568)", () => {
+      const doc = loadFixture("mi1-unquoted-path-printf-subst.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(
+        /unanalyzable|command substitution|field-split/,
+      );
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("still models bare printf '%s' LITERAL in a quoted command substitution (#1568)", () => {
+      const doc = loadFixture("mi1-quoted-printf-subst.yml");
+      const result = analyzeImmutabilityWiring(doc);
+      expect(result.ok).toBe(true);
+      expect(result.guard?.argv).toEqual([
+        "node",
+        "scripts/migration-immutability-guard.mjs",
+        "--base",
+        "deadbeef",
+      ]);
+    });
+
     it("does not field-split a quoted --base \"$BASE_SHA\" expansion containing spaces (#1568)", () => {
       const doc = loadFixture("mi1-quoted-param-no-split.yml");
       const result = analyzeImmutabilityWiring(doc);
@@ -966,6 +988,22 @@ describe("migration-immutability-guard (#1354)", () => {
 
     it("rejects set +e followed by a trailing unconditional exit 0 (#1568)", () => {
       const doc = loadFixture("mi1-set-plus-e-exit-0.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/set \+e/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects true && set +e followed by a trailing unconditional exit 0 (#1568)", () => {
+      const doc = loadFixture("mi1-true-and-set-plus-e.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/set \+e/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects builtin set +e followed by a trailing unconditional exit 0 (#1568)", () => {
+      const doc = loadFixture("mi1-builtin-set-plus-e.yml");
       expect(() => assertImmutabilityWiring(doc)).toThrow(/set \+e/);
       expect(() => assertImmutabilityWiring(doc)).not.toThrow(
         /must have no if|missing immutability step|YAMLException/,
@@ -1010,7 +1048,10 @@ describe("migration-immutability-guard (#1354)", () => {
         "mi1-if-cond-guard.yml",
         "mi1-unquoted-param-split.yml",
         "mi1-unquoted-subst-split.yml",
+        "mi1-unquoted-path-printf-subst.yml",
         "mi1-set-plus-e-exit-0.yml",
+        "mi1-true-and-set-plus-e.yml",
+        "mi1-builtin-set-plus-e.yml",
         "mi1-prefix-assign-argv.yml",
       ];
       const letThrough: string[] = [];

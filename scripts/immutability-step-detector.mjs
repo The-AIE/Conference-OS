@@ -28,9 +28,11 @@
  * an explicit per-AST-kind credit table (`CREDIT_GUARD`): only
  * top-level sequential statements, if/elif conditions, && / || left
  * operands, and `!` inners may set `guard`. && / || right operands and
- * if/elif then/else bodies may not. Env/assignment walking is
- * independent of credit — `BASE_SHA=...` inside an if then-body still
- * applies to a later sequential invocation (the live workflow).
+ * if/elif then/else bodies may not. Env/assignment walking and
+ * errexit (`set +/-e`) walking are independent of credit —
+ * `BASE_SHA=...` or `set +e` inside an if then-body or `&&` right
+ * operand still applies to a later sequential invocation (the live
+ * workflow).
  *
  * Closed in #1568:
  * 1. Credit-by-position (property A): `true || guard`,
@@ -45,14 +47,22 @@
  *    never split; an unquoted opaque/unresolved expansion is
  *    UNANALYZABLE. A persisting or prefix `IFS` assignment makes
  *    unquoted expansions UNANALYZABLE (custom IFS is not modeled).
- * 4. `set +e` as a sequential statement plus a later unconditional
- *    `exit 0` (or any later top-level statement after a guard that ran
- *    with errexit off).
+ * 4. `set +e` plus a later unconditional `exit 0` (or any later
+ *    top-level statement after a guard that ran with errexit off).
+ *    Errexit is tracked on every walked statement, independent of
+ *    credit — `true && set +e` is not ignored because the right
+ *    operand is uncredited. `builtin set` is a `set` invocation
+ *    (`builtin` is a pass-through prefix, like `endsWith("/set")`
+ *    for an absolute path).
  * 5. Prefix assignments are not visible to the same command's argv and
  *    do not persist past a command that has argv.
  * 6. `&&`-with-guard-on-the-left is unconditionally rejected as
  *    SHORT_CIRCUIT, mirroring the `||` treatment (property B applies
  *    to both operators now).
+ * 7. Command-substitution `printf '%s' LITERAL` is trusted only for
+ *    the bare command name `printf`. A path-qualified command ending
+ *    in "/printf" is unanalyzable (fail-closed); an attacker-controlled
+ *    relative `./printf` is not modeled as emitting its third argument.
  *
  * Remaining limitations (not claimed closed):
  * - No constant-folding of `true`/`false` conditions (the credit table
@@ -60,6 +70,11 @@
  * - `guard || false` / `guard || exit 1` are also SHORT_CIRCUIT
  *   (over-strict fail-closed; the right side is not classified).
  * - Custom IFS values are not interpreted; IFS assignment fail-closes.
+ * - Errexit, like env, is a single sequential flag (last write wins
+ *   across if/else). `if cond; then set +e; else set -e; fi` is not
+ *   path-sensitive.
+ * - `builtin -- set +e` (end-of-options before `set`) is not
+ *   recognized as a `set` invocation.
  *
  * A failing guard in `guard && X` does NOT already fail the step if
  * anything follows, because bash's `errexit` exempts every non-final
@@ -990,11 +1005,21 @@ function analyzeSubst(inner, env, depth) {
   if (
     resolvedArgv.argv.length === 3 &&
     resolvedArgv.argv.every((arg) => arg.kind === "literal") &&
-    (resolvedArgv.argv[0].value === "printf" ||
-      resolvedArgv.argv[0].value.endsWith("/printf")) &&
+    resolvedArgv.argv[0].value === "printf" &&
     resolvedArgv.argv[1].value === "%s"
   ) {
     return { kind: "literal", value: resolvedArgv.argv[2].value };
+  }
+  // Path-qualified ".../printf" is not the printf builtin/coreutil.
+  // Fail closed rather than modeling argv[2] as the substitution result.
+  if (
+    resolvedArgv.argv[0]?.kind === "literal" &&
+    resolvedArgv.argv[0].value.endsWith("/printf")
+  ) {
+    return {
+      kind: "unanalyzable",
+      reason: `command substitution ${resolvedArgv.argv[0].value}`,
+    };
   }
   const argv = resolvedArgv.argv.map((arg) =>
     arg.kind === "literal" ? arg.value : displayArg(arg),
@@ -1159,8 +1184,32 @@ function isExitZero(node, env) {
 }
 
 /**
+ * Argv of a `set` invocation after stripping a `builtin` pass-through
+ * prefix. Absolute-path commands ending in "/set" are recognized the
+ * same way `gitDiffSkipFlag` recognizes commands ending in "/git".
+ * `env`/`command` wrappers are already EXTRA_ARGV via WRAPPER_COMMANDS
+ * — they never reach here.
+ *
+ * @param {object[] | undefined} argv
+ * @returns {object[] | null}
+ */
+function setInvocationArgv(argv) {
+  if (!Array.isArray(argv) || argv.length === 0) return null;
+  if (argv[0]?.kind !== "literal") return null;
+  let rest = argv;
+  if (argv[0].value === "builtin") {
+    rest = argv.slice(1);
+    if (rest.length === 0 || rest[0]?.kind !== "literal") return null;
+  }
+  const name = rest[0].value;
+  if (name === "set" || name.endsWith("/set")) return rest;
+  return null;
+}
+
+/**
  * Track bash `errexit` through `set -e` / `set +e` / `set -o errexit`.
  * GitHub Actions runs `run:` steps under `bash -e`, so the default is on.
+ * `argv` is the slice starting at `set` (see `setInvocationArgv`).
  *
  * @param {object[]} argv
  * @param {boolean} errexit
@@ -1624,14 +1673,12 @@ function analyzeAst(ast) {
         );
         return;
       }
-      if (
-        classified.type === "other" &&
-        classified.argv?.[0]?.kind === "literal" &&
-        (classified.argv[0].value === "set" ||
-          classified.argv[0].value.endsWith("/set")) &&
-        credit
-      ) {
-        const next = applySetErrexit(classified.argv, errexit);
+      const setArgv =
+        classified.type === "other"
+          ? setInvocationArgv(classified.argv)
+          : null;
+      if (setArgv) {
+        const next = applySetErrexit(setArgv, errexit);
         if (next.unanalyzable) {
           record(
             fail(
