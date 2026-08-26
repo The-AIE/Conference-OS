@@ -49,6 +49,7 @@
     "gen:reports:check": "node scripts/gen-report-registry.mjs --check",
     "purge:demo": "tsx scripts/purge-demo-data.ts",
     "list:seeded": "tsx scripts/list-seeded.ts",
+    "purge:seeded-events": "tsx scripts/purge-seeded-events.ts",
     "seed:org": "tsx scripts/seed-organization.ts",
     "purge:ata": "tsx scripts/purge-ata-from-nonprod.ts",
     "status": "node scripts/generate-status.mjs",
