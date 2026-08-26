@@ -49,14 +49,36 @@
  *    real shell splits the unquoted expansion on whitespace into two
  *    argv words, smuggling `--advisory` through the `--base` slot. The
  *    same gap applies to an opaque command substitution used unquoted.
+ * 4. `set +e` followed by a trailing unconditional `exit 0` is not
+ *    modeled: GitHub Actions runs multi-line `run:` steps under `bash -e`
+ *    by default, so an un-wrapped failing guard normally aborts the step
+ *    on its own — but `set +e` disables that, and neither it nor a bare
+ *    top-level `exit 0` appearing later in the script (outside any
+ *    `&&`/`||`) is recognized as overriding the guard's own exit code.
+ *    `!` negation (finding round 3) was the same shape of bug — the
+ *    guard's own exit status gets overridden by something textually
+ *    near it — and IS fixed in this module (`walk()`'s `not` handling);
+ *    `set +e`/trailing `exit` needs shell-option-state tracking across a
+ *    sequence of statements, which is a larger change than the `not` fix
+ *    and is left for the follow-up issue.
  *
- * None of these gaps make anything WORSE than the #1527 phrase-regex this
+ * Also note (not a security gap, the opposite direction): the `&&`-based
+ * short-circuit check flags `guard && exit 0` as if it laundered a
+ * failure, but `&&` only runs its right side when the guard SUCCEEDS —
+ * a failing guard already produces a nonzero step exit code without
+ * `exit 0` ever running, so this specific rule is over-strict rather than
+ * unsafe. Left as-is (removing it would touch an already-named test,
+ * which the Absolute rule reserves for a review of the guard itself) but
+ * do not read `mi1-and-exit-0.yml`'s title as evidence of a real evasion.
+ *
+ * None of gaps 1-4 make anything WORSE than the #1527 phrase-regex this
  * module replaces — that regex missed all of the above too, plus the ten
  * evasion classes this module does close (see the mutation-proof test).
  * They do mean this module is not yet a complete replacement for "read
  * the workflow file by hand," and the job/step-level `continue-on-error`
- * check above exists precisely because it was the cheapest of the four
- * round-2 findings to close soundly within this PR.
+ * and `!` negation checks above exist precisely because they were the
+ * cheapest of the round-2/round-3 findings to close soundly within this
+ * PR.
  */
 
 import { normalizeShellContinuations } from "./normalize-shell-continuations.mjs";
@@ -1229,6 +1251,18 @@ function analyzeAst(ast) {
       return;
     }
     if (node.kind === "not") {
+      // `! <guard>` inverts the guard's exit status: a real violation
+      // (nonzero) becomes a successful step. walk()ing the inner node
+      // alone would still set `guard` from finding a well-formed
+      // invocation there, silently overlooking the negation.
+      if (nodeContainsGuard(node.inner, cloneEnv(env))) {
+        record(
+          fail(
+            KIND.SHORT_CIRCUIT,
+            "immutability guard is negated with ! (a guard failure would invert to a successful step)",
+          ),
+        );
+      }
       walk(node.inner);
       return;
     }
