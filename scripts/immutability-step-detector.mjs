@@ -55,12 +55,37 @@
  *    on its own — but `set +e` disables that, and neither it nor a bare
  *    top-level `exit 0` appearing later in the script (outside any
  *    `&&`/`||`) is recognized as overriding the guard's own exit code.
- *    `!` negation (finding round 3) was the same shape of bug — the
+ *    `!` negation (finding rounds 3/4/5/6) was the same shape of bug — the
  *    guard's own exit status gets overridden by something textually
- *    near it — and IS fixed in this module (`walk()`'s `not` handling);
- *    `set +e`/trailing `exit` needs shell-option-state tracking across a
- *    sequence of statements, which is a larger change than the `not` fix
- *    and is left for the follow-up issue.
+ *    near it — and IS fixed in this module (`walk()`'s `not` handling,
+ *    plus `nodeContainsGuard()` rebuilt to fully mirror `walk()`'s
+ *    traversal AND its sequential environment threading); `set +e`/
+ *    trailing `exit` needs shell-OPTION-state tracking across a sequence
+ *    of statements, which is a larger change than the `not` fix and is
+ *    left for the follow-up issue.
+ * 5. `classifyNodeCommand()` applies a simple command's prefix (`NAME=value
+ *    command args`) assignments to `env` BEFORE resolving that same
+ *    command's own argv, and treats them as persisting to later
+ *    statements. Real bash does neither: `args` are expanded using the
+ *    environment as it stood BEFORE this statement (a prefix assignment
+ *    never affects its own command's argument expansion), and a
+ *    command-scoped assignment (one with argv, not a bare `VAR=value`)
+ *    does not persist after that command returns. Concretely,
+ *    `GUARD=/dev/null` then `GUARD=scripts/migration-immutability-guard.mjs
+ *    node "$GUARD" --base "$SHA"` resolves `"$GUARD"` here as the guard
+ *    script (using the just-applied prefix value), while real bash
+ *    resolves it as `/dev/null` (the OLD value — the prefix assignment
+ *    hasn't taken effect for that command's own argument expansion yet)
+ *    and never runs the guard at all. This is a false PASS, distinct from
+ *    round 6/7's sequential-sibling threading (this is about a SINGLE
+ *    statement's own prefix, not an earlier sibling). Left for the
+ *    follow-up issue rather than fixed here: `classifyNodeCommand()` is
+ *    the single most shared function in this module (`walk()`,
+ *    `nodeContainsGuard()`, `isGuardNode()`, and `isGitDiffQuietNode()`
+ *    all go through it), so a fix needs re-verification against every
+ *    existing test, not just a new fixture — exactly the kind of change
+ *    this docstring's own "don't rush a parser fix under review pressure"
+ *    reasoning applies to.
  *
  * Also note (not a security gap, the opposite direction): the `&&`-based
  * short-circuit check flags `guard && exit 0` as if it laundered a
@@ -71,14 +96,17 @@
  * which the Absolute rule reserves for a review of the guard itself) but
  * do not read `mi1-and-exit-0.yml`'s title as evidence of a real evasion.
  *
- * None of gaps 1-4 make anything WORSE than the #1527 phrase-regex this
- * module replaces — that regex missed all of the above too, plus the ten
- * evasion classes this module does close (see the mutation-proof test).
- * They do mean this module is not yet a complete replacement for "read
- * the workflow file by hand," and the job/step-level `continue-on-error`
- * and `!` negation checks above exist precisely because they were the
- * cheapest of the round-2/round-3 findings to close soundly within this
- * PR.
+ * None of gaps 1-5 make anything WORSE than the #1527 phrase-regex this
+ * module replaces — that regex missed all of the above too, plus the
+ * fifteen evasion classes this module does close (see the mutation-proof
+ * test). They do mean this module is not yet a complete replacement for
+ * "read the workflow file by hand," and the job/step-level
+ * `continue-on-error`, `!` negation (including through `if` bodies and
+ * conditions, and through variable-assigned invocations), and the
+ * `andor` snapshot-timing checks above exist precisely because they were
+ * the ones cheap enough to close soundly within this PR across seven
+ * independent-review rounds, without touching the shared
+ * `classifyNodeCommand()` function gap 5 needs.
  */
 
 import { normalizeShellContinuations } from "./normalize-shell-continuations.mjs";
