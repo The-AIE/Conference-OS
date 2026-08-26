@@ -63,8 +63,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   process.env.STRIPE_WEBHOOK_SECRET = 'whsec_inventory';
   // Default: refunds succeed. #1569 reject paths refund the captured payment;
-  // tests that assert the refund-failure retry override this per case.
-  mocks.refundsCreate.mockResolvedValue({ id: 're_test_1' });
+  // tests that assert pending/failed outcomes override this per case. Stripe's
+  // Refund carries a lifecycle `status` the handler must read (Codex #1583).
+  mocks.refundsCreate.mockResolvedValue({ id: 're_test_1', status: 'succeeded' });
   mocks.transaction.mockImplementation(
     async (operation: (tx: unknown) => Promise<unknown>) =>
       operation({
@@ -460,7 +461,7 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
     expect(mocks.recordActivity).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'registration.captured_payment_rejected',
-        fields: expect.objectContaining({ reason: 'demo_mode', refunded: true }),
+        fields: expect.objectContaining({ reason: 'demo_mode', refundStatus: 'succeeded' }),
       })
     );
     // #1569 (Codex #1574): the captured charge must be refunded, not just
@@ -595,11 +596,12 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
     expect(calledNames).not.toContain('registration.demo_mode_payment_rejected');
   });
 
-  it('does not ack (forces Stripe retry) and records no terminal audit when the refund fails', async () => {
-    // #1569 money-safety invariant: never 200 a captured-but-un-refunded
-    // charge. If the refund call fails, the webhook must return non-2xx so
-    // Stripe redelivers and the refund is retried (idempotent). Breaking this
-    // (ack-ing anyway) is exactly Codex's #1574 charge-without-refund finding.
+  it('records a durable REFUND-FAILED reconciliation signal and acks when the refund throws', async () => {
+    // Codex #1583: returning non-2xx to "retry" the refund is wrong — Stripe
+    // redelivers against the SAME idempotency key and can replay the cached
+    // failure, and there is no in-app signal. Instead: ack (200), and record a
+    // durable failed-refund audit row (code CAPTURED_PAYMENT_REFUND_FAILED,
+    // refundStatus 'failed') so an operator can reconcile.
     mocks.constructEvent.mockReturnValue(completedEvent());
     mocks.registrationFindUnique.mockResolvedValue(
       pendingRegistration({ event: { totalCapacity: 1, demoMode: true } })
@@ -615,10 +617,73 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
 
     const response = await POST(webhookRequest());
 
-    expect(response.status).not.toBe(200);
+    expect(response.status).toBe(200);
     expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
-    // No terminal "refunded" audit row while the money is still with Stripe.
-    expect(mocks.recordActivity).not.toHaveBeenCalled();
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'registration.captured_payment_rejected',
+        summary: expect.stringContaining('REFUND FAILED'),
+        fields: expect.objectContaining({
+          refundStatus: 'failed',
+          code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
+        }),
+      })
+    );
+  });
+
+  it('treats a Stripe-rejected (status: failed) refund as failed, not refunded', async () => {
+    // A resolved Refund can carry status 'failed'/'canceled' — the money did
+    // NOT come back. The handler must not record a false "(refunded)" row.
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ event: { totalCapacity: 1, demoMode: true } })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+    mocks.refundsCreate.mockResolvedValue({ id: 're_x', status: 'failed' });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        summary: expect.stringContaining('REFUND FAILED'),
+        fields: expect.objectContaining({ refundStatus: 'failed' }),
+      })
+    );
+  });
+
+  it('records a pending refund honestly, never as a confirmed "refunded"', async () => {
+    // Codex #1583 finding 1: a created refund can be `pending` (e.g. insufficient
+    // balance). The audit must say "refund pending", not falsely claim refunded.
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ event: { totalCapacity: 1, demoMode: true } })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+    mocks.refundsCreate.mockResolvedValue({ id: 're_p', status: 'pending' });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    const activity = mocks.recordActivity.mock.calls[0]?.[0] as {
+      summary?: string;
+      fields?: { refundStatus?: string };
+    };
+    expect(activity?.fields?.refundStatus).toBe('pending');
+    expect(activity?.summary).toContain('refund pending');
+    expect(activity?.summary).not.toContain('(refunded)');
   });
 
   it('refunds and cancels a PENDING group order paid on a demoMode event', async () => {
@@ -639,6 +704,13 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
     const response = await POST(webhookRequest());
 
     expect(response.status).toBe(200);
+    // The order is explicitly CANCELLED with the captured payment id recorded
+    // (Codex #1583 test-integrity: assert the real write, not just the absence
+    // of a PAID write — this fails if the order update is omitted entirely).
+    expect(mocks.groupOrderUpdate).toHaveBeenCalledWith({
+      where: { id: 'group-order-1' },
+      data: { status: 'CANCELLED', stripePaymentId: 'pi_group_1' },
+    });
     // Never flip the order to PAID/ACTIVE on a demo event.
     const paidUpdates = mocks.groupOrderUpdate.mock.calls.filter(
       (call) =>
@@ -659,7 +731,7 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
     expect(mocks.recordActivity).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'registration.captured_payment_rejected',
-        fields: expect.objectContaining({ reason: 'demo_mode', refunded: true }),
+        fields: expect.objectContaining({ reason: 'demo_mode', refundStatus: 'succeeded' }),
       })
     );
   });

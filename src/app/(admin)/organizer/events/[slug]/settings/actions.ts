@@ -8,6 +8,7 @@
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
+import { createLogger } from '@/lib/logger';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 import { revalidatePath } from 'next/cache';
@@ -2056,7 +2057,21 @@ async function sweepOpenDemoCheckoutSessions(eventId: string) {
       data: { status: 'CANCELLED' },
     });
     if (cancelled.count === 0) continue;
-    await stripe.checkout.sessions.expire(sessionId).catch(() => null);
+    // Codex #1583 (parity with the group sweep): surface a failed expire loudly.
+    try {
+      await stripe.checkout.sessions.expire(sessionId);
+    } catch (err) {
+      createLogger('event-settings-actions').error(
+        'Failed to expire open Checkout Session during demo-mode sweep',
+        err,
+        {
+          code: 'ERR_PAY_LOG_DEMO_SWEEP_EXPIRE_FAILED',
+          eventId,
+          registrationId: registration.id,
+          sessionId,
+        }
+      );
+    }
   }
 }
 
@@ -2099,7 +2114,24 @@ async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
       where: { groupSeat: { groupOrderId: order.id }, status: 'PENDING' },
       data: { status: 'CANCELLED' },
     });
-    await stripe.checkout.sessions.expire(sessionId).catch(() => null);
+    // Codex #1583: a failed expire must be LOUD, not silently swallowed. The DB
+    // order is already CANCELLED, so a subsequent sweep (which scans PENDING)
+    // won't retry this session — the webhook already-cancelled backstop refunds
+    // any payment that still lands on it, but an operator needs the signal.
+    try {
+      await stripe.checkout.sessions.expire(sessionId);
+    } catch (err) {
+      createLogger('event-settings-actions').error(
+        'Failed to expire open group Checkout Session during demo-mode sweep',
+        err,
+        {
+          code: 'ERR_PAY_LOG_DEMO_SWEEP_EXPIRE_FAILED',
+          eventId,
+          groupOrderId: order.id,
+          sessionId,
+        }
+      );
+    }
   }
 }
 
