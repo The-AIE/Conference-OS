@@ -1417,15 +1417,26 @@ function isGuardNode(node, env) {
  * short-circuit checks (`not`, `||`, `&&`) to decide whether a nearby
  * construct could be masking the guard's real exit status.
  *
- * Deliberately mirrors `walk()`'s full child traversal (script/if/not/
- * andor/simple) node-for-node, rather than hand-picking which lists to
- * recurse into. A hand-maintained partial list drifted from `walk()`
- * exactly once already (#1540 round 4: this function's `if` branch
- * checked `thenBody`/`elif.body`/`elseBody` but not `cond`/`elif.cond`,
- * so `! if <guard>; then :; else false; fi` — guard as the IF CONDITION,
- * not its body — was not recognized as negated). If `walk()` ever gains a
- * new node kind, update BOTH functions the same way, or (better) extract
- * a single list-of-children helper both can iterate.
+ * Mirrors `walk()`'s full child traversal (script/if/not/andor/simple)
+ * node-for-node — verified exhaustively against the parser, these are the
+ * only five statement kinds it can produce — rather than hand-picking
+ * which lists to recurse into. A hand-maintained partial list drifted from
+ * `walk()` twice already (#1540 rounds 4 and 5: missing `if.cond`/
+ * `elif.cond`, i.e. the guard as an if CONDITION rather than in its body).
+ *
+ * Also threads a single, sequentially-mutated `env` through the traversal
+ * — via `classifyNodeCommand()`, the same function `walk()` itself uses,
+ * which applies each simple command's assignments to `env` as a side
+ * effect — instead of re-cloning `env` fresh for every node checked. A
+ * previous version called `isGuardNode()` per node, which clones `env`
+ * internally and therefore could not see a variable assigned by an
+ * EARLIER sibling statement in the same subtree (#1540 round 6:
+ * `GUARD=scripts/migration-immutability-guard.mjs; node "$GUARD" ...`
+ * inside a negated `if` — `walk()` resolved `$GUARD` because it threads
+ * `env` across the whole script in order; `nodeContainsGuard()` did not,
+ * so the negation went unrecorded). If `walk()` ever gains a new node
+ * kind or a different env-threading rule, update this function the same
+ * way, or (better) extract one traversal both can share.
  */
 function nodeContainsGuard(node, env) {
   if (!node) return false;
@@ -1449,7 +1460,10 @@ function nodeContainsGuard(node, env) {
       nodeContainsGuard(node.left, env) || nodeContainsGuard(node.right, env)
     );
   }
-  if (node.kind === "simple") return isGuardNode(node, env);
+  if (node.kind === "simple") {
+    const classified = classifyNodeCommand(node, env);
+    return classified.type === "node" && classified.scriptIndex >= 0;
+  }
   return false;
 }
 

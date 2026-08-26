@@ -840,6 +840,14 @@ describe("migration-immutability-guard (#1354)", () => {
       );
     });
 
+    it("rejects ! negating a guard invoked via a variable assigned earlier in the same block (#1540 round-6 finding)", () => {
+      const doc = loadFixture("mi1-negated-if-var-guard.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/negated with !/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
     it("old phrase-regex lets structural evasions through (mutation proof #1540)", () => {
       const cases = [
         "mi1-quoted-advisory.yml",
