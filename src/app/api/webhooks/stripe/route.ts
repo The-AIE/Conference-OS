@@ -148,7 +148,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
         createdAt: true,
         inventoryExpiresAt: true,
         ticketType: { select: { quantity: true } },
-        event: { select: { totalCapacity: true } },
+        event: { select: { totalCapacity: true, demoMode: true } },
       },
     });
 
@@ -173,6 +173,27 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
         return { registration: updated, newlyConfirmed: false };
       }
       return { registration, newlyConfirmed: false };
+    }
+    // #1464: never confirm PENDING/CANCELLED rows on a demo event. CANCELLED
+    // is included so a toggle-expire race still records the charge ids
+    // instead of throwing and making Stripe retry forever.
+    if (
+      registration.event.demoMode === true &&
+      (registration.status === 'PENDING' || registration.status === 'CANCELLED')
+    ) {
+      const updated = await tx.registration.update({
+        where: { id: registration.id },
+        data: {
+          status: 'CANCELLED',
+          stripePaymentId,
+          paidAmountCents: paidAmount,
+        },
+      });
+      return {
+        registration: updated,
+        newlyConfirmed: false,
+        demoModeRejected: true as const,
+      };
     }
     if (registration.status !== 'PENDING') {
       throw new Error(
@@ -386,6 +407,39 @@ export async function POST(request: NextRequest) {
 
       try {
         const confirmation = await confirmPaidRegistration(session);
+
+        if (confirmation.demoModeRejected) {
+          const demoModeRejectedFields = {
+            code: 'ERR_PAY_LOG_DEMO_MODE_REJECTED',
+            registrationId: confirmation.registration.id,
+            eventId: confirmation.registration.eventId,
+            stripePaymentId: confirmation.registration.stripePaymentId,
+            paidAmountCents: confirmation.registration.paidAmountCents,
+            sessionId: session.id,
+          };
+          log.error(
+            'Demo Mode rejected a captured payment',
+            undefined,
+            demoModeRejectedFields
+          );
+          await recordActivity({
+            eventId: confirmation.registration.eventId,
+            name: ACTIVITY_EVENT_NAMES.registrationDemoModePaymentRejected,
+            summary: 'Demo Mode rejected a captured payment',
+            subject: {
+              kind: 'registration',
+              id: confirmation.registration.id,
+            },
+            actorType: 'SYSTEM',
+            idempotencyKey: `${ACTIVITY_EVENT_NAMES.registrationDemoModePaymentRejected}:${confirmation.registration.id}`,
+            fields: demoModeRejectedFields,
+          });
+          observeAllInPricingAndTaxSnapshot(session, {
+            kind: 'registration',
+            id: confirmation.registration.id,
+          });
+          return NextResponse.json({ received: true });
+        }
 
         log.info('Registration confirmed with payment', {
           registrationId: confirmation.registration.id,

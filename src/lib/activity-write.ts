@@ -35,6 +35,7 @@ export const ACTIVITY_EVENT_NAMES = {
   registrationImported: 'registration.imported',
   registrationCompleted: 'registration.completed',
   registrationCreated: 'registration.created',
+  registrationDemoModePaymentRejected: 'registration.demo_mode_payment_rejected',
   checkInCompleted: 'checkin.completed',
   webinarRegistrantImported: 'webinar.registration.imported',
   virtualRegistrationCreated: 'virtual_registration.created',

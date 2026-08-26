@@ -7,6 +7,7 @@
 
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { stripe } from '@/lib/stripe';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 import { revalidatePath } from 'next/cache';
@@ -2029,6 +2030,37 @@ export async function updateDemoMode(eventId: string, demoMode: boolean) {
     where: { id: eventId },
     data: { demoMode },
   });
+
+  // #1464: best-effort expire+cancel of open single-ticket checkout
+  // sessions. Group-order seats are excluded (see #1569).
+  if (demoMode === true) {
+    const pending = await prisma.registration.findMany({
+      where: {
+        eventId,
+        status: 'PENDING',
+        stripeCheckoutSessionId: { not: null },
+        groupSeat: null,
+      },
+      select: {
+        id: true,
+        stripeCheckoutSessionId: true,
+      },
+    });
+
+    for (const registration of pending) {
+      const sessionId = registration.stripeCheckoutSessionId;
+      if (!sessionId) continue;
+      await stripe.checkout.sessions.expire(sessionId).catch(() => null);
+    }
+
+    const ids = pending.map((registration) => registration.id);
+    if (ids.length > 0) {
+      await prisma.registration.updateMany({
+        where: { id: { in: ids }, status: 'PENDING' },
+        data: { status: 'CANCELLED' },
+      });
+    }
+  }
 
   if (!demoMode) {
     try {

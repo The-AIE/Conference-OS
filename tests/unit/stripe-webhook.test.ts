@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   groupOrderUpdate: vi.fn(),
   notifySlackRegistrationConfirmed: vi.fn(),
   retryFailedSlackRegistrationConfirmation: vi.fn(),
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+  retryFailedDiscordRegistrationConfirmation: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -40,10 +42,11 @@ vi.mock('@/lib/integrations/slack-notifications', () => ({
     mocks.retryFailedSlackRegistrationConfirmation,
 }));
 vi.mock('@/lib/integrations/discord-notifications', () => ({
-  notifyDiscordRegistrationConfirmed: vi.fn(),
+  notifyDiscordRegistrationConfirmed: mocks.notifyDiscordRegistrationConfirmed,
   notifyDiscordCfpSubmission: vi.fn(),
   notifyDiscordAnnouncement: vi.fn(),
-  retryFailedDiscordRegistrationConfirmation: vi.fn(),
+  retryFailedDiscordRegistrationConfirmation:
+    mocks.retryFailedDiscordRegistrationConfirmation,
 }));
 
 import { POST } from '@/app/api/webhooks/stripe/route';
@@ -389,5 +392,94 @@ describe('Stripe inventory webhook', () => {
 
     expect(response.status).toBe(200);
     expect(mocks.registrationUpdate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Stripe webhook demoMode backstop (#1464)', () => {
+  it('rejects a PENDING registration on a demoMode event as CANCELLED and keeps payment ids', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({
+        event: { totalCapacity: 1, demoMode: true },
+      })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
+      where: { id: 'registration-1' },
+      data: {
+        status: 'CANCELLED',
+        stripePaymentId: 'pi_test_1',
+        paidAmountCents: 12000,
+      },
+    });
+    expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+    expect(mocks.notifyDiscordRegistrationConfirmed).not.toHaveBeenCalled();
+    expect(
+      mocks.retryFailedSlackRegistrationConfirmation
+    ).not.toHaveBeenCalled();
+    expect(
+      mocks.retryFailedDiscordRegistrationConfirmation
+    ).not.toHaveBeenCalled();
+  });
+
+  it('does not demote a CONFIRMED registration when the event is in demoMode', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue({
+      ...pendingRegistration({
+        event: { totalCapacity: 1, demoMode: true },
+      }),
+      status: 'CONFIRMED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    const cancelledUpdates = mocks.registrationUpdate.mock.calls.filter(
+      (call) =>
+        (call[0] as { data?: { status?: string } } | undefined)?.data
+          ?.status === 'CANCELLED'
+    );
+    expect(cancelledUpdates).toHaveLength(0);
+  });
+
+  it('records payment ids on an already-CANCELLED demoMode registration instead of 500', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({
+        status: 'CANCELLED',
+        event: { totalCapacity: 1, demoMode: true },
+      })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
+      where: { id: 'registration-1' },
+      data: {
+        status: 'CANCELLED',
+        stripePaymentId: 'pi_test_1',
+        paidAmountCents: 12000,
+      },
+    });
   });
 });
