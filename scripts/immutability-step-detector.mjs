@@ -73,6 +73,14 @@
  *    position — the asymmetry is deliberate: only the direction that
  *    could hide a guard failure needs to be trusted from a merely
  *    possible execution path.
+ * 10. `builtin CMD` is normalized to CMD before classification (not only
+ *     inside the `set`-detection helper), so `builtin eval ...`,
+ *     `builtin command ...`, and `builtin set +e` are all classified by
+ *     their real effective command instead of falling through
+ *     unrecognized. `builtin command set +e` is now caught as an
+ *     extra-argv wrapper (WRAPPER_COMMANDS still applies to `command`
+ *     itself); `builtin eval ...` is now caught as unanalyzable, same as
+ *     bare `eval`.
  *
  * Remaining limitations (not claimed closed):
  * - No constant-folding of `true`/`false` conditions (the credit table
@@ -1340,7 +1348,22 @@ function classifyNodeCommand(node, env) {
   if (!resolved.ok) {
     return { type: "unanalyzable", reason: resolved.resolved.reason };
   }
-  const argv = resolved.argv;
+  let argv = resolved.argv;
+  // `builtin CMD` bypasses any function/alias override of CMD and still
+  // fully resolves to CMD's ordinary builtin behavior. Strip every leading
+  // `builtin` token before classifying, so `builtin eval ...`,
+  // `builtin command ...`, `builtin set +e`, etc. are classified by their
+  // REAL effective command instead of silently falling through as an
+  // unrecognized "other" invocation that neither the eval/UNANALYZABLE
+  // check, the WRAPPER_COMMANDS check, nor `setInvocationArgv` ever sees
+  // (#1568 round 4).
+  while (
+    argv.length > 1 &&
+    argv[0]?.kind === "literal" &&
+    argv[0].value === "builtin"
+  ) {
+    argv = argv.slice(1);
+  }
   const cmd = argv[0];
   if (cmd.kind === "unresolved") {
     return {

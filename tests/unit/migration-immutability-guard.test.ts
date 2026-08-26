@@ -1026,6 +1026,22 @@ describe("migration-immutability-guard (#1354)", () => {
       );
     });
 
+    it("rejects builtin command set +e as an extra-argv wrapper (#1568)", () => {
+      const doc = loadFixture("mi1-builtin-command-set-plus-e.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/extra-argv/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
+    it("rejects builtin eval wrapping set +e (#1568)", () => {
+      const doc = loadFixture("mi1-builtin-eval.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/eval/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
     it("rejects prefix assignment that does not affect the same command's argv (#1568)", () => {
       const doc = loadFixture("mi1-prefix-assign-argv.yml");
       expect(() => assertImmutabilityWiring(doc)).toThrow(
@@ -1070,6 +1086,8 @@ describe("migration-immutability-guard (#1354)", () => {
         "mi1-builtin-set-plus-e.yml",
         "mi1-nested-builtin-set-plus-e.yml",
         "mi1-and-set-minus-e-skipped.yml",
+        "mi1-builtin-command-set-plus-e.yml",
+        "mi1-builtin-eval.yml",
         "mi1-prefix-assign-argv.yml",
       ];
       const letThrough: string[] = [];
