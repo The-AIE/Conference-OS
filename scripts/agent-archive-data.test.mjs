@@ -757,6 +757,53 @@ test("symlink whose target escapes the repo root is flagged fail-closed", () => 
   assert.deepEqual(nonRegularEntries, [SPEAKERS]);
 });
 
+test("unchanged symlink whose target is an absolute path is flagged fail-closed", () => {
+  const dir = initArchiveRepo();
+  const absoluteTarget = "/tmp/archive.json";
+  writeTree(dir, {
+    [ARCHIVE_DATA_MANIFEST_PATH]: manifestJson([SPEAKERS]),
+    [UNRELATED]: "export const n = 1;\n",
+  });
+  // POSIX-absolute blob target. posix.join does not special-case this: it
+  // concatenates the leading slash away, so the existing post-join
+  // isAbsolute(joined) check never fires. Condition (1) also must not fire
+  // — the symlink is byte-identical at base and head.
+  symlinkArchivePath(dir, SPEAKERS, absoluteTarget);
+  const base = commitTree(dir, "base");
+  writeTree(dir, { [UNRELATED]: "export const n = 2;\n" });
+  const head = commitTree(dir, "head");
+
+  const baseEntry = lsTreeEntry(dir, base, SPEAKERS);
+  const headEntry = lsTreeEntry(dir, head, SPEAKERS);
+  assert.equal(baseEntry.mode, "120000");
+  assert.equal(headEntry.mode, "120000");
+  assert.equal(
+    baseEntry.oid,
+    headEntry.oid,
+    "condition (1) must not fire: the absolute-target symlink is byte-identical"
+  );
+
+  const files = changedFiles(dir, base, head);
+  assert.deepEqual(files, [UNRELATED]);
+  const fabricatedJoin = `${dirname(SPEAKERS)}/tmp/archive.json`;
+  assert.equal(
+    files.includes(fabricatedJoin),
+    false,
+    "condition (3)'s changedSet.has(fabricated join) must not fire"
+  );
+
+  const triggerPaths = resolveArchiveDataTriggerPaths(base, head, {
+    cwd: dir,
+  });
+  const nonRegularEntries = detectArchiveNonRegularEntries(
+    base,
+    head,
+    triggerPaths,
+    { cwd: dir, changedFiles: files }
+  );
+  assert.deepEqual(nonRegularEntries, [SPEAKERS]);
+});
+
 test("workflow runs agent-archive-data.mjs immediately after mutation-proof with the same env pattern", () => {
   const yaml = readFileSync(SENSOR_WORKFLOW, "utf8");
   const doc = load(yaml);

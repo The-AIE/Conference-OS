@@ -938,6 +938,9 @@ function resolveSymlinkTargetPath(entryPath, head, cwd) {
   if (target == null) {
     return { escaped: true };
   }
+  if (posixPath.isAbsolute(target)) {
+    return { escaped: true };
+  }
   const joined = posixPath.normalize(
     posixPath.join(posixPath.dirname(entryPath), target)
   );
