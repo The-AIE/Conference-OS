@@ -848,6 +848,14 @@ describe("migration-immutability-guard (#1354)", () => {
       );
     });
 
+    it("rejects || true short-circuit even when the recovery command reassigns the guard's own variable (#1540 round-7 finding)", () => {
+      const doc = loadFixture("mi1-right-side-contaminates-left.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/short-circuited with \|\| true/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
     it("old phrase-regex lets structural evasions through (mutation proof #1540)", () => {
       const cases = [
         "mi1-quoted-advisory.yml",

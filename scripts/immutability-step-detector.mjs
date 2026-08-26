@@ -1267,12 +1267,23 @@ function analyzeAst(ast) {
       return;
     }
     if (node.kind === "andor") {
+      // Snapshot BEFORE walking either child. All the left-side checks
+      // below ("is node.left the guard / the git-diff-quiet skip")
+      // classify how node.left resolves in the environment as it stood
+      // when this andor node actually runs — not after node.right has
+      // also executed. Reusing the live, both-walked `env` (or cloning it
+      // only after both walks, as an earlier version did) lets an
+      // assignment inside node.right retroactively change how node.left
+      // re-resolves: `GUARD=real; node "$GUARD" --base "$SHA" ||
+      // GUARD=decoy /bin/true` would have `node.right`'s `GUARD=decoy`
+      // corrupt the re-check of `node.left`, hiding the `|| true`-style
+      // short-circuit (#1540 round 7).
+      const preSnap = cloneEnv(env);
       walk(node.left);
       walk(node.right);
-      const snap = cloneEnv(env);
       if (
         node.op === "||" &&
-        nodeContainsGuard(node.left, snap) &&
+        nodeContainsGuard(node.left, cloneEnv(preSnap)) &&
         isTruthyNoop(node.right, env)
       ) {
         record(
@@ -1284,7 +1295,7 @@ function analyzeAst(ast) {
       }
       if (
         node.op === "&&" &&
-        nodeContainsGuard(node.left, cloneEnv(env)) &&
+        nodeContainsGuard(node.left, cloneEnv(preSnap)) &&
         isExitZero(node.right, env)
       ) {
         record(
@@ -1294,7 +1305,7 @@ function analyzeAst(ast) {
           ),
         );
       }
-      if (node.op === "&&" && isGitDiffQuietNode(node.left, cloneEnv(env)) && isExitZero(node.right, env)) {
+      if (node.op === "&&" && isGitDiffQuietNode(node.left, cloneEnv(preSnap)) && isExitZero(node.right, env)) {
         record(
           fail(
             KIND.SKIP,
@@ -1302,7 +1313,7 @@ function analyzeAst(ast) {
           ),
         );
       }
-      if (node.op === "&&" && isGitDiffQuietNode(node.left, cloneEnv(env)) && isGuardNode(node.right, cloneEnv(env))) {
+      if (node.op === "&&" && isGitDiffQuietNode(node.left, cloneEnv(preSnap)) && isGuardNode(node.right, cloneEnv(env))) {
         record(
           fail(
             KIND.SKIP,
@@ -1310,7 +1321,7 @@ function analyzeAst(ast) {
           ),
         );
       }
-      if (node.op === "||" && isGitDiffQuietNode(node.left, cloneEnv(env)) && isGuardNode(node.right, cloneEnv(env))) {
+      if (node.op === "||" && isGitDiffQuietNode(node.left, cloneEnv(preSnap)) && isGuardNode(node.right, cloneEnv(env))) {
         record(
           fail(
             KIND.SKIP,
