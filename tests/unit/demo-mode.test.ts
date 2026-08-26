@@ -236,7 +236,9 @@ describe('Demo Mode — retroactive checkout sweep (issue #1464)', () => {
       slug: 'test-conf-2027',
     });
     mocks.registrationFindMany.mockResolvedValue([]);
-    mocks.registrationUpdateMany.mockResolvedValue({ count: 0 });
+    // Default to "cancel succeeded" so the happy-path test below expires the
+    // session; the toggle-off-race test overrides this to `{ count: 0 }`.
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
     mocks.stripeCheckoutSessionsExpire.mockResolvedValue(null);
   });
 
@@ -277,34 +279,36 @@ describe('Demo Mode — retroactive checkout sweep (issue #1464)', () => {
         stripeCheckoutSessionId: true,
       },
     });
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'reg-a', status: 'PENDING', event: { demoMode: true } },
+      data: { status: 'CANCELLED' },
+    });
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'reg-b', status: 'PENDING', event: { demoMode: true } },
+      data: { status: 'CANCELLED' },
+    });
     expect(mocks.stripeCheckoutSessionsExpire).toHaveBeenCalledTimes(2);
     expect(mocks.stripeCheckoutSessionsExpire).toHaveBeenCalledWith('cs_a');
     expect(mocks.stripeCheckoutSessionsExpire).toHaveBeenCalledWith('cs_b');
     expect(mocks.stripeCheckoutSessionsExpire).not.toHaveBeenCalledWith(
       groupLinked.stripeCheckoutSessionId
     );
-    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
-      where: {
-        id: { in: ['reg-a', 'reg-b'] },
-        status: 'PENDING',
-        event: { demoMode: true },
-      },
-      data: { status: 'CANCELLED' },
-    });
   });
 
-  it('re-checks demoMode at cancel time so a concurrent toggle-OFF is not overridden by a stale sweep', async () => {
-    // Regression for a review finding on #1464: request A finds PENDING rows
-    // while demoMode is ON, then a concurrent request B flips it OFF before
-    // A's batch-cancel runs. The cancel's own `where` must still require
-    // `event.demoMode: true` so the DB — not app-level timing — decides
-    // whether the cancellation is still valid.
+  it('re-checks demoMode at cancel time and never expires a session whose cancel did not take effect', async () => {
+    // Regression for two review findings on #1464: (round 1) request A finds
+    // PENDING rows while demoMode is ON, then a concurrent request B flips it
+    // OFF before A's cancel runs — the cancel's own `where` must require
+    // `event.demoMode: true` so the DB, not app-level timing, decides whether
+    // the cancellation is still valid; (round 4) the Stripe session must only
+    // be expired AFTER that cancel actually took effect, or a real customer's
+    // still-legitimate checkout session gets killed for no reason.
     mocks.registrationFindMany.mockResolvedValue([
       { id: 'reg-a', stripeCheckoutSessionId: 'cs_a', groupSeat: null },
     ]);
-    // The updateMany's own `where` filters on live demoMode; the mock
-    // simulates the DB seeing demoMode already flipped back to false by
-    // matching nothing, exactly as Prisma would against a real toggled-off row.
+    // Simulates the DB seeing demoMode already flipped back to false: the
+    // conditional update matches nothing, exactly as Prisma would against a
+    // real toggled-off row.
     mocks.registrationUpdateMany.mockResolvedValue({ count: 0 });
 
     const { updateDemoMode } = await import(
@@ -313,13 +317,10 @@ describe('Demo Mode — retroactive checkout sweep (issue #1464)', () => {
     await updateDemoMode('evt-1', true);
 
     expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
-      where: {
-        id: { in: ['reg-a'] },
-        status: 'PENDING',
-        event: { demoMode: true },
-      },
+      where: { id: 'reg-a', status: 'PENDING', event: { demoMode: true } },
       data: { status: 'CANCELLED' },
     });
+    expect(mocks.stripeCheckoutSessionsExpire).not.toHaveBeenCalled();
   });
 
   it('turning demoMode off does not expire sessions or sweep registrations', async () => {

@@ -2047,29 +2047,29 @@ export async function updateDemoMode(eventId: string, demoMode: boolean) {
       },
     });
 
+    // Cancel each registration BEFORE expiring its Stripe session, and only
+    // expire when the cancel actually took effect (round-4 review finding):
+    // re-checking demoMode at write time (not the value this call started
+    // with) stops a concurrent toggle-OFF from cancelling a registration
+    // that is legitimately PENDING again, but the two calls are still
+    // separate requests — doing the DB transition FIRST and gating the
+    // Stripe call on its result means a toggle-OFF that lands between the
+    // findMany and here leaves BOTH the registration PENDING and its
+    // checkout session untouched, instead of leaving the registration
+    // correctly PENDING but its still-valid session irreversibly expired.
     for (const registration of pending) {
       const sessionId = registration.stripeCheckoutSessionId;
       if (!sessionId) continue;
-      await stripe.checkout.sessions.expire(sessionId).catch(() => null);
-    }
-
-    const ids = pending.map((registration) => registration.id);
-    if (ids.length > 0) {
-      // Re-check demoMode at write time (not the value this call started
-      // with): a concurrent toggle-OFF between the findMany above and here
-      // must not cancel a registration that is legitimately PENDING again.
-      // Without this, a stale sweep can (a) cancel a real customer's PENDING
-      // registration after the event left demo mode, and (b) if payment then
-      // lands, the webhook sees demoMode=false + status=CANCELLED and throws
-      // instead of confirming, 500-looping the Stripe retry.
-      await prisma.registration.updateMany({
+      const cancelled = await prisma.registration.updateMany({
         where: {
-          id: { in: ids },
+          id: registration.id,
           status: 'PENDING',
           event: { demoMode: true },
         },
         data: { status: 'CANCELLED' },
       });
+      if (cancelled.count === 0) continue;
+      await stripe.checkout.sessions.expire(sessionId).catch(() => null);
     }
   }
 
