@@ -1,0 +1,13 @@
+name: mi1-prefix-assign-argv
+jobs:
+  schema-migration-guard:
+    steps:
+      - name: Advisory — migration file immutability within PR history
+        run: |
+          # node scripts/migration-immutability-guard.mjs --base "$BASE_SHA"
+          GUARD=/dev/null
+          BASE_SHA=deadbeef
+          GUARD=scripts/migration-immutability-guard.mjs node "$GUARD" --base "$BASE_SHA"
+  detect-prisma-paths:
+    steps:
+      - run: echo detect
