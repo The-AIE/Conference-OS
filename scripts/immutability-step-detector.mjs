@@ -1421,6 +1421,20 @@ function nodeContainsGuard(node, env) {
     );
   }
   if (node.kind === "not") return nodeContainsGuard(node.inner, env);
+  if (node.kind === "if") {
+    // `! if <cond>; then <guard>; fi` executes the guard (bash runs the
+    // `if` compound command's body normally; only the OUTER `!` inverts
+    // the whole thing's final status), so a guard inside any branch here
+    // still needs the negation check applied to the enclosing `not`.
+    const bodies = [
+      node.thenBody,
+      ...node.elifs.flatMap((elif) => elif.body),
+      node.elseBody,
+    ];
+    return bodies.some((body) =>
+      body.some((stmt) => nodeContainsGuard(stmt, env))
+    );
+  }
   return false;
 }
 
