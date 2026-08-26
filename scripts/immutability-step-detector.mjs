@@ -98,6 +98,17 @@
  *   (`enable -n printf`) or `PATH`-redirected ahead of the
  *   substitution — filed as #1572 (not opened by this diff; the
  *   path-qualified-`/printf` fix above does not cover it).
+ * - `builtin`-prefix stripping (closed item 10) doesn't verify the
+ *   stripped-to command is a real shell builtin, so `builtin node ...`
+ *   is misclassified as a normal credited guard invocation. NOT known
+ *   to be exploitable: at runtime `builtin node ...` errors immediately
+ *   ("not a shell builtin") and the step aborts under default errexit,
+ *   so it fails safe (always red) rather than silently passing; the one
+ *   combination that would matter — pairing it with `set +e` and a
+ *   later `exit 0` — is already caught by the orthogonal errexit-off
+ *   detection above, independent of this misclassification. Verified
+ *   both cases directly against `assertImmutabilityWiring` before
+ *   filing. Filed as #1573.
  *
  * A failing guard in `guard && X` does NOT already fail the step if
  * anything follows, because bash's `errexit` exempts every non-final

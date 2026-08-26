@@ -1042,6 +1042,14 @@ describe("migration-immutability-guard (#1354)", () => {
       );
     });
 
+    it("rejects set +e / builtin node .../ exit 0 via the orthogonal errexit check, even though builtin node is itself misclassified (#1568, tracked non-blocking in #1573)", () => {
+      const doc = loadFixture("mi1-set-plus-e-builtin-node-exit0.yml");
+      expect(() => assertImmutabilityWiring(doc)).toThrow(/set \+e/);
+      expect(() => assertImmutabilityWiring(doc)).not.toThrow(
+        /must have no if|missing immutability step|YAMLException/,
+      );
+    });
+
     it("rejects prefix assignment that does not affect the same command's argv (#1568)", () => {
       const doc = loadFixture("mi1-prefix-assign-argv.yml");
       expect(() => assertImmutabilityWiring(doc)).toThrow(
@@ -1088,6 +1096,7 @@ describe("migration-immutability-guard (#1354)", () => {
         "mi1-and-set-minus-e-skipped.yml",
         "mi1-builtin-command-set-plus-e.yml",
         "mi1-builtin-eval.yml",
+        "mi1-set-plus-e-builtin-node-exit0.yml",
         "mi1-prefix-assign-argv.yml",
       ];
       const letThrough: string[] = [];
