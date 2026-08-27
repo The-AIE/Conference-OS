@@ -839,6 +839,7 @@ export function assertCowTrustBoundary(doc) {
   assertKeyStepBeforePrCheckout(doc);
   assertVerifiersFromRunnerTempBeforeNpmCi(doc);
   assertCleanupSeparateJobNoRehearseOutputs(doc);
+  assertGuardHelperPinnedInEveryGuardJob(doc);
   assertNamespacedNameShapeInWorkflow(doc);
   assertTrustedPostApplyGate(doc);
   assertLedgerAttestation(doc);
@@ -1723,6 +1724,74 @@ export function assertCleanupSeparateJobNoRehearseOutputs(doc) {
     false,
     "cleanup must not check out the PR merge ref (fresh runner that never executed PR code)"
   );
+}
+
+/**
+ * Every job that runs the pinned cow-guard must also pin the helper the
+ * guard imports (./lib/is-main.mjs) and, when it uses a sparse checkout,
+ * include that helper — otherwise node fails ERR_MODULE_NOT_FOUND and the
+ * job never reaches its trust check (observed: cleanup could not delete
+ * the COW branch).
+ * @param {unknown} doc
+ */
+export function assertGuardHelperPinnedInEveryGuardJob(doc) {
+  const jobs = /** @type {{ jobs?: Record<string, unknown> }} */ (
+    /** @type {{ jobs?: unknown }} */ (doc)
+  ).jobs ?? {};
+  const guardJobs = Object.keys(jobs).filter((jobId) =>
+    jobSteps(doc, jobId).some((step) =>
+      collectStrings(step).some(([, value]) =>
+        String(value).includes("neon-rehearsal-cow-guard.mjs")
+      )
+    )
+  );
+  assert.ok(guardJobs.length > 0, "no job runs the cow-guard");
+
+  for (const jobId of guardJobs) {
+    const steps = jobSteps(doc, jobId);
+    // Destination-bound: the guard resolves ./lib/is-main.mjs next to its own
+    // pinned copy, so a copy landing anywhere else still fails module
+    // resolution. Write protection must cover the helper too, or PR code can
+    // swap the is-main answer the guard trusts.
+    const helperDest = /\/lib\/is-main\.mjs"?\s*$/m;
+    const pinsHelper = steps.some((step) => {
+      const run = stepRun(step);
+      return (
+        /cp\s+scripts\/lib\/is-main\.mjs\s+"?\$\{?\{?\s*(?:runner\.temp|RUNNER_TEMP|DEST)/.test(
+          run
+        ) && helperDest.test(run)
+      );
+    });
+    assert.ok(
+      pinsHelper,
+      `${jobId} runs the cow-guard but never copies scripts/lib/is-main.mjs to <runner temp>/lib/is-main.mjs`
+    );
+
+    const protectsHelper = steps.some((step) => {
+      const run = stepRun(step);
+      if (!/chmod\s+a-w/.test(run)) return false;
+      const chmodBlock = run.slice(run.indexOf("chmod a-w"));
+      return helperDest.test(chmodBlock);
+    });
+    assert.ok(
+      protectsHelper,
+      `${jobId} pins scripts/lib/is-main.mjs but never chmod a-w's the pinned copy`
+    );
+
+    for (const step of steps) {
+      const sparse = String(
+        /** @type {{ with?: Record<string, unknown> }} */ (step)?.with?.[
+          "sparse-checkout"
+        ] ?? ""
+      );
+      if (!sparse || !sparse.includes("neon-rehearsal-cow-guard.mjs")) continue;
+      assert.match(
+        sparse,
+        /scripts\/lib\/is-main\.mjs/,
+        `${jobId} sparse-checkout carries the cow-guard but not the ./lib/is-main.mjs it imports`
+      );
+    }
+  }
 }
 
 /**
@@ -2732,6 +2801,51 @@ test("detect-prisma-paths fetches carry the job token (credential-free checkout)
 
 test("neon-rehearsal-cow.yml authenticates its caller and isolates NEON_API_KEY from PR code", () => {
   assertCowTrustBoundary(realCow);
+});
+
+test("guard-helper pin check is destination- and chmod-bound (non-vacuity)", () => {
+  assertGuardHelperPinnedInEveryGuardJob(realCow);
+
+  const wrongDest = structuredClone(realCow);
+  let rewrote = 0;
+  for (const job of Object.values(
+    /** @type {{ jobs: Record<string, { steps?: Array<{ run?: string }> }> }} */ (
+      wrongDest
+    ).jobs
+  )) {
+    for (const step of job?.steps ?? []) {
+      if (typeof step?.run !== "string") continue;
+      if (!/cp\s+scripts\/lib\/is-main\.mjs/.test(step.run)) continue;
+      // Copies the helper, but not next to the guard the runner executes.
+      step.run = step.run.replace(
+        /cp scripts\/lib\/is-main\.mjs "\$\{\{ [^}]*\}\}\/lib\/is-main\.mjs"|cp scripts\/lib\/is-main\.mjs "\$\{DEST\}\/lib\/is-main\.mjs"/g,
+        'cp scripts/lib/is-main.mjs "./is-main.mjs"'
+      );
+      rewrote += 1;
+    }
+  }
+  assert.ok(rewrote > 0, "mutation must have rewritten at least one cp");
+  assert.throws(
+    () => assertGuardHelperPinnedInEveryGuardJob(wrongDest),
+    /runner temp/
+  );
+
+  const noChmod = structuredClone(realCow);
+  for (const job of Object.values(
+    /** @type {{ jobs: Record<string, { steps?: Array<{ run?: string }> }> }} */ (
+      noChmod
+    ).jobs
+  )) {
+    for (const step of job?.steps ?? []) {
+      if (typeof step?.run !== "string") continue;
+      if (!/chmod\s+a-w/.test(step.run)) continue;
+      step.run = step.run.slice(0, step.run.indexOf("chmod a-w"));
+    }
+  }
+  assert.throws(
+    () => assertGuardHelperPinnedInEveryGuardJob(noChmod),
+    /chmod a-w/
+  );
 });
 
 test("inventory: only allowlisted workflows read NEON_API_KEY or call the callee", () => {
