@@ -174,7 +174,10 @@ no-role@example.com,No,Role,
     ]);
   });
 
-  it('adds the wizard-step-1 default tags to every row on top of its own tags', () => {
+  it('applies the wizard-step-1 default tags only to rows with no tags of their own (#1598 review round 1)', () => {
+    // Codex round-1 finding (Medium): the batch default must follow the
+    // SAME only-when-empty contract as defaultRoleHint, not an unconditional
+    // union — a row with its own tags must keep exactly its own tags.
     const csv = `email,first name,last name,tags
 tagged@example.com,Has,Tags,vip
 bare@example.com,No,Tags,
@@ -191,9 +194,7 @@ bare@example.com,No,Tags,
     const bare = plan.rows.find(
       (r) => r.action === 'create' && r.prospect.email === 'bare@example.com',
     );
-    expect(tagged?.action === 'create' && tagged.prospect.tags.sort()).toEqual(
-      ['outbound-2027', 'vip'].sort(),
-    );
+    expect(tagged?.action === 'create' && tagged.prospect.tags).toEqual(['vip']);
     expect(bare?.action === 'create' && bare.prospect.tags).toEqual([
       'outbound-2027',
     ]);

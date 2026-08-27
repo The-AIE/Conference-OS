@@ -337,11 +337,12 @@ export function planProspectCsvImport(input: {
     if (prospect.roleHints.length === 0 && defaultRoleHints.length > 0) {
       prospect.roleHints = defaultRoleHints;
     }
-    if (defaultTags.length > 0) {
-      prospect.tags = Array.from(new Set([...prospect.tags, ...defaultTags])).slice(
-        0,
-        20,
-      );
+    // #1598 review round 1 (Codex, Medium #3): must match defaultRoleHint's
+    // only-when-empty contract exactly — a row with its own tags keeps ONLY
+    // its own tags. Unioning in the batch default here overrode a stated
+    // fallback semantic with an unrequested merge semantic.
+    if (prospect.tags.length === 0 && defaultTags.length > 0) {
+      prospect.tags = defaultTags.slice(0, 20);
     }
     if (seenInFile.has(prospect.email)) {
       counts.skip++;

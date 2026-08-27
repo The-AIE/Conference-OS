@@ -58,7 +58,19 @@ export default async function CrmCollisionsPage({ params }: Props) {
         </p>
 
         {result.success ? (
-          <CollisionReviewList slug={event.slug} initialRows={result.rows} />
+          <>
+            {result.truncated ? (
+              <div
+                role="alert"
+                className="mb-4 rounded-md border border-amber-700 bg-amber-950/50 p-3 text-sm text-amber-200"
+              >
+                There are more unresolved collisions than this screen can show
+                at once. Resolve some of the rows below, then reload — the
+                queue is not empty even after these clear.
+              </div>
+            ) : null}
+            <CollisionReviewList slug={event.slug} initialRows={result.rows} />
+          </>
         ) : (
           <p role="alert" className="text-sm text-red-400">
             {result.error}

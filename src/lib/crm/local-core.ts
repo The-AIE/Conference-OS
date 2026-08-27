@@ -168,6 +168,42 @@ export function crmCollisionSourceFingerprint(input: {
 }
 
 /**
+ * #1598 review round 1 (Codex, High): the collision review modal reads a
+ * snapshot the client may hold onto for a while. If a re-run of the same
+ * source (backfill/import) refreshes an open collision's incoming payload
+ * in between, an admin approving what they SAW must not silently approve
+ * whatever the row now contains. Not cryptographic — just a deterministic
+ * fingerprint over every field the modal actually displays, so a decision
+ * action can require it to still match at write time and fail closed
+ * (asking the admin to refresh) instead of resolving a payload nobody
+ * reviewed.
+ */
+export function crmCollisionSnapshotFingerprint(input: {
+  incomingEmail: string;
+  incomingFirstName?: string | null;
+  incomingLastName?: string | null;
+  incomingCompanyName?: string | null;
+  incomingJobTitle?: string | null;
+  incomingTags: string[];
+  incomingRoleHints: string[];
+  existingFirstName?: string | null;
+  existingLastName?: string | null;
+}): string {
+  const parts = [
+    input.incomingEmail,
+    input.incomingFirstName ?? "",
+    input.incomingLastName ?? "",
+    input.incomingCompanyName ?? "",
+    input.incomingJobTitle ?? "",
+    [...input.incomingTags].sort().join(","),
+    [...input.incomingRoleHints].sort().join(","),
+    input.existingFirstName ?? "",
+    input.existingLastName ?? "",
+  ];
+  return parts.join("␟");
+}
+
+/**
  * PARTNER self-link identity. Encodes eventId so the same prospect can
  * exist on two events without collapsing under
  * @@unique([contactId, subjectKind, subjectId]).

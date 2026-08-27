@@ -300,6 +300,24 @@ vi.mock('@/lib/db', () => {
             return row;
           },
         ),
+        updateMany: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string; status?: { in: string[] } };
+            data: Partial<CollisionRow>;
+          }) => {
+            const row = store.collisions.find(
+              (c) =>
+                c.id === where.id &&
+                (!where.status || where.status.in.includes(c.status)),
+            );
+            if (!row) return { count: 0 };
+            Object.assign(row, data);
+            return { count: 1 };
+          },
+        ),
       },
     },
   };
@@ -316,6 +334,8 @@ import {
   rejectCrmContactCollision,
   skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
+import { crmCollisionSnapshotFingerprint } from '@/lib/crm/local-core';
+import { prisma } from '@/lib/db';
 
 describe('ensureCrmContact concurrency (#1313 Step A)', () => {
   beforeEach(() => {
@@ -563,6 +583,66 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       resolvedByUserId: 'user-2',
     });
     expect(result.ok).toBe(false);
+  });
+
+  it(
+    'closes the TOCTOU race: a stale-read skip cannot clobber a completed ' +
+      'accept (#1598 review round 1, Codex High #1)',
+    async () => {
+      const { collisionId } = await seedOpenCollision();
+      // Snapshot of the row as skip's OWN read would have seen it, before
+      // the concurrent accept below lands.
+      const staleOpenSnapshot = { ...store.collisions[0] };
+
+      const accepted = await acceptCrmContactCollision({
+        collisionId,
+        resolvedByUserId: 'user-1',
+      });
+      expect(accepted.ok).toBe(true);
+      expect(store.collisions[0].status).toBe('accepted');
+      expect(store.links).toHaveLength(1);
+
+      // Force skip's initial read to return the stale "open" snapshot it
+      // would have seen had it started before the accept above — the
+      // dangerous case is exactly this: a status guard evaluated against a
+      // stale read must not be trusted for the actual write.
+      vi.spyOn(prisma.crmContactCollision, 'findUnique').mockResolvedValueOnce(
+        staleOpenSnapshot as never,
+      );
+      const skipped = await skipCrmContactCollision({
+        collisionId,
+        resolvedByUserId: 'user-2',
+      });
+
+      expect(skipped.ok).toBe(false); // must not silently win the race
+      expect(store.collisions[0].status).toBe('accepted'); // still terminal
+      expect(store.links).toHaveLength(1); // the accepted link is intact
+    },
+  );
+
+  it('refuses to accept when the reviewed snapshot no longer matches the stored row (#1598 review round 1, Codex High #2)', async () => {
+    const { collisionId } = await seedOpenCollision();
+    const result = await acceptCrmContactCollision({
+      collisionId,
+      resolvedByUserId: 'user-1',
+      expectedSnapshotFingerprint: 'not-the-real-fingerprint',
+    });
+    expect(result.ok).toBe(false);
+    // Nothing happened — no link, no status change, on a stale-snapshot accept.
+    expect(store.links).toHaveLength(0);
+    expect(store.collisions[0].status).toBe('open');
+  });
+
+  it('accepts normally when the passed snapshot fingerprint still matches the stored row', async () => {
+    const { collisionId } = await seedOpenCollision();
+    const freshFingerprint = crmCollisionSnapshotFingerprint(store.collisions[0]);
+    const result = await acceptCrmContactCollision({
+      collisionId,
+      resolvedByUserId: 'user-1',
+      expectedSnapshotFingerprint: freshFingerprint,
+    });
+    expect(result.ok).toBe(true);
+    expect(store.collisions[0].status).toBe('accepted');
   });
 });
 
