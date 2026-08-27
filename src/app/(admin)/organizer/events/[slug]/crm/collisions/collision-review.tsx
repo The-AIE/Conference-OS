@@ -202,6 +202,9 @@ export default function CollisionReviewList({
                 {active.incomingJobTitle ? (
                   <p className="text-gray-400">{active.incomingJobTitle}</p>
                 ) : null}
+                {active.incomingPhone ? (
+                  <p className="text-gray-400">{active.incomingPhone}</p>
+                ) : null}
                 {active.incomingTags.length > 0 ? (
                   <p className="mt-1 text-xs text-indigo-300">
                     Tags: {active.incomingTags.join(', ')}

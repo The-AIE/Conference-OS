@@ -980,6 +980,8 @@ export type CrmCollisionReviewRow = {
   incomingLastName: string | null;
   incomingCompanyName: string | null;
   incomingJobTitle: string | null;
+  /** #1598 review round 4: shown in the modal since accept applies it. */
+  incomingPhone: string | null;
   incomingTags: string[];
   incomingRoleHints: string[];
   existingFirstName: string | null;
@@ -1035,6 +1037,7 @@ export async function listCrmContactCollisionsAction(
         incomingLastName: true,
         incomingCompanyName: true,
         incomingJobTitle: true,
+        incomingPhone: true,
         incomingTags: true,
         incomingRoleHints: true,
         existingFirstName: true,

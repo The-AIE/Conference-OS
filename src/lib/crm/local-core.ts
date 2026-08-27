@@ -184,6 +184,11 @@ export function crmCollisionSnapshotFingerprint(input: {
   incomingLastName?: string | null;
   incomingCompanyName?: string | null;
   incomingJobTitle?: string | null;
+  /** #1598 review round 4 (Codex, High): accept applies this AFTER the
+   * claim (ensureCrmContact reads row.incomingPhone) — it must be part of
+   * the compare-and-set or a concurrent phone-only refresh commits stale
+   * data under a fingerprint that still "matches". */
+  incomingPhone?: string | null;
   incomingTags: string[];
   incomingRoleHints: string[];
   existingFirstName?: string | null;
@@ -198,6 +203,7 @@ export function crmCollisionSnapshotFingerprint(input: {
     input.incomingLastName ?? "",
     input.incomingCompanyName ?? "",
     input.incomingJobTitle ?? "",
+    input.incomingPhone ?? "",
     [...input.incomingTags].sort().join(","),
     [...input.incomingRoleHints].sort().join(","),
     input.existingFirstName ?? "",

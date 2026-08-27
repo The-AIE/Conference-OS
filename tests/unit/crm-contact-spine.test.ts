@@ -41,6 +41,7 @@ type CollisionRow = {
   incomingLastName: string | null;
   incomingCompanyName: string | null;
   incomingJobTitle: string | null;
+  incomingPhone: string | null;
   incomingTags: string[];
   incomingRoleHints: string[];
   incomingSubjectKind: string;
@@ -739,6 +740,31 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       expect(store.links).toHaveLength(0);
       expect(store.collisions[0].status).toBe('open');
       expect(store.collisions[0].incomingFirstName).toBe('SomeoneElse');
+    },
+  );
+
+  it(
+    'rejects a stale accept when only incomingPhone changed, a field the review UI did not originally fingerprint (#1598 review round 4, Codex High)',
+    async () => {
+      const { collisionId } = await seedOpenCollision();
+      // Establish an initial phone value and capture the fingerprint an
+      // admin's browser would have held for it.
+      store.collisions[0].incomingPhone = '+15551234567';
+      const fingerprintWithPhone = crmCollisionSnapshotFingerprint(store.collisions[0]);
+
+      // A concurrent re-run of the same source changes ONLY the phone.
+      store.collisions[0].incomingPhone = '+15559999999';
+
+      const result = await acceptCrmContactCollision({
+        collisionId,
+        resolvedByUserId: 'user-1',
+        expectedSnapshotFingerprint: fingerprintWithPhone,
+      });
+
+      expect(result.ok).toBe(false);
+      expect(store.links).toHaveLength(0);
+      expect(store.collisions[0].status).toBe('open');
+      expect(store.collisions[0].incomingPhone).toBe('+15559999999');
     },
   );
 
