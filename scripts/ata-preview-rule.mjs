@@ -11,10 +11,16 @@
  *
  * The rehearsal path (`previewBranchName()`) depends on a live Vercel
  * project setting (`commandForIgnoringBuildStep`). The three in-repo
- * sources must state the same rule, and that rule is judged by evaluating
- * its semantics against a required BUILD/SKIP matrix — not by substring
- * checks. An unsupported command form fails closed ("cannot evaluate" is
- * never a pass). The optional `--live` path uses the same oracle.
+ * sources must state the same rule, and that rule is judged STRUCTURALLY:
+ * the parsed condition's term SET must equal the canonical set exactly —
+ * `{env == production, ref == ata/*}` for ata, `{env == production}` for
+ * demo — with matched => BUILD (exit 1) and unmatched => SKIP (exit 0).
+ * Exact-set equality is an exclusivity PROOF: it rejects any smuggled term
+ * the canonical rule does not contain (e.g. an undeclared `|| ref ==
+ * hotfix/*`), which a fixed probe matrix could not catch because no probe
+ * ref happened to hit the new prefix (#1497). An unsupported command form
+ * fails closed ("cannot evaluate" is never a pass). The optional `--live`
+ * path uses the same oracle.
  *
  * Default (no flags): read the repo files. No network.
  * `--live`: also GET /v9/projects/{id} and evaluate with the same
@@ -112,37 +118,32 @@ export const BUILD = "BUILD";
 export const SKIP = "SKIP";
 
 /**
- * Required outcomes for each project. Production is `VERCEL_ENV=production`.
- * Preview rows use `VERCEL_ENV=preview` plus the named git ref.
- *
- * conference-os-ata: production BUILD; `ata/*` preview BUILD; ordinary SKIP.
- * conference-os-demo: production BUILD; any preview SKIP.
- *
- * @typedef {{ env: string, ref: string, expect: typeof BUILD | typeof SKIP }} MatrixCase
- * @type {{ ata: MatrixCase[], demo: MatrixCase[] }}
+ * @typedef {{ type: "env", value: string } | { type: "ref", glob: string }} CanonicalTerm
  */
-export const SEMANTIC_MATRIX = {
+
+/**
+ * The EXACT term set each project's ignore command must contain — no more,
+ * no less. This is the exclusivity proof #1497 asks for: earlier revisions
+ * probed a fixed list of refs, so a command that OR'd in an undeclared
+ * eighth prefix (`|| [[ "$VERCEL_GIT_COMMIT_REF" == hotfix/* ]]`) passed
+ * clean because no probe ref happened to hit it. Adding more probe rows
+ * cannot close that — the next undeclared prefix slips through the same way.
+ * Asserting the parsed term SET equals this set exactly rejects any smuggled
+ * term structurally, whatever prefix it names, while matched => BUILD /
+ * unmatched => SKIP fixes the polarity.
+ *
+ * conference-os-ata: build production AND `ata/*` previews; skip all else.
+ * conference-os-demo: build production only; skip every preview.
+ *
+ * @type {{ ata: CanonicalTerm[], demo: CanonicalTerm[] }}
+ */
+export const CANONICAL_TERMS = {
   ata: [
-    { env: "production", ref: "main", expect: BUILD },
-    { env: "production", ref: "ata/probe", expect: BUILD },
-    { env: "preview", ref: "ata/anything", expect: BUILD },
-    { env: "preview", ref: "ata/probe", expect: BUILD },
-    { env: "preview", ref: "main", expect: SKIP },
-    { env: "preview", ref: "feat/x", expect: SKIP },
-    { env: "preview", ref: "release", expect: SKIP },
-    { env: "preview", ref: "atatest/x", expect: SKIP },
-    { env: "preview", ref: "feature/ata/x", expect: SKIP },
-    { env: "preview", ref: "ATA/x", expect: SKIP },
-    { env: "preview", ref: "ata", expect: SKIP },
+    { type: "env", value: "production" },
+    { type: "ref", glob: "ata/*" },
   ],
   demo: [
-    { env: "production", ref: "main", expect: BUILD },
-    { env: "production", ref: "ata/probe", expect: BUILD },
-    { env: "preview", ref: "ata/anything", expect: SKIP },
-    { env: "preview", ref: "ata/probe", expect: SKIP },
-    { env: "preview", ref: "main", expect: SKIP },
-    { env: "preview", ref: "feat/x", expect: SKIP },
-    { env: "preview", ref: "atatest/x", expect: SKIP },
+    { type: "env", value: "production" },
   ],
 };
 
@@ -306,30 +307,56 @@ export function evaluateIgnoreCommand(command, input) {
 
 /**
  * @param {string} project
- * @returns {MatrixCase[]}
+ * @returns {CanonicalTerm[] | null}
  */
-export function matrixForProject(project) {
-  if (project === ATA_PROJECT) return SEMANTIC_MATRIX.ata;
-  if (project === DEMO_PROJECT) return SEMANTIC_MATRIX.demo;
-  return [];
+export function canonicalTermsForProject(project) {
+  if (project === ATA_PROJECT) return CANONICAL_TERMS.ata;
+  if (project === DEMO_PROJECT) return CANONICAL_TERMS.demo;
+  return null;
 }
 
 /**
- * Compare a command's evaluated outcomes to the canonical matrix.
- * "Cannot evaluate" is always a failure, never a pass.
+ * @param {CanonicalTerm | { type: "env", value: string } | { type: "ref", glob: string }} term
+ * @returns {string}
+ */
+export function termKey(term) {
+  return term.type === "env"
+    ? `env == ${term.value}`
+    : `ref == ${term.glob}`;
+}
+
+/**
+ * Structural exclusivity proof (#1497). Parse the ignore command and assert:
+ *   - it is a supported `if COND; then exit 1; else exit 0; fi` shape;
+ *   - matched => BUILD (thenExit 1) and unmatched => SKIP (elseExit 0);
+ *   - the parsed term SET equals the project's canonical set EXACTLY — every
+ *     canonical term present, no extra term, no repeated term.
+ *
+ * Exact-set equality is what a fixed BUILD/SKIP probe matrix could not give:
+ * a matrix answers "does each probed ref get the right outcome", so a command
+ * that builds an eighth, undeclared prefix passes it clean. This answers "is
+ * the rule EXACTLY the canonical rule", so a smuggled term is rejected on its
+ * structure regardless of which prefix it names. "Cannot evaluate" is always
+ * a failure, never a pass.
  *
  * @param {string | null | undefined} command
  * @param {string} project
  * @param {string} [label]
+ * @returns {{
+ *   ok: boolean,
+ *   unsupported: boolean,
+ *   errors: string[],
+ *   terms: Array<{ type: "env", value: string } | { type: "ref", glob: string }>,
+ * }}
  */
-export function evaluateCommandMatrix(command, project, label = project) {
-  const matrix = matrixForProject(project);
-  if (matrix.length === 0) {
+export function assertCanonicalCommand(command, project, label = project) {
+  const canonical = canonicalTermsForProject(project);
+  if (!canonical) {
     return {
       ok: false,
       unsupported: false,
-      errors: [`${label}: no semantic matrix defined`],
-      rows: [],
+      errors: [`${label}: no canonical term set defined`],
+      terms: [],
     };
   }
   const parsed = parseIgnoreCommand(command);
@@ -338,30 +365,49 @@ export function evaluateCommandMatrix(command, project, label = project) {
       ok: false,
       unsupported: true,
       errors: [`${label}: cannot evaluate ignore command: ${parsed.reason}`],
-      rows: [],
+      terms: [],
     };
   }
-  /** @type {Array<MatrixCase & { actual: typeof BUILD | typeof SKIP }>} */
-  const rows = [];
+
   const errors = [];
-  for (const row of matrix) {
-    const result = evaluateIgnoreCommand(command, row);
-    if (!result.ok) {
-      return {
-        ok: false,
-        unsupported: true,
-        errors: [`${label}: cannot evaluate ignore command: ${result.reason}`],
-        rows,
-      };
-    }
-    rows.push({ ...row, actual: result.outcome });
-    if (result.outcome !== row.expect) {
+  if (parsed.thenExit !== 1 || parsed.elseExit !== 0) {
+    errors.push(
+      `${label}: ignore command has non-canonical exit codes (then exit ${parsed.thenExit}; else exit ${parsed.elseExit}); expected matched -> ${BUILD} (exit 1), unmatched -> ${SKIP} (exit 0)`,
+    );
+  }
+
+  const wantKeys = canonical.map(termKey);
+  const wantList = `{${wantKeys.join(", ")}}`;
+  const wantSet = new Set(wantKeys);
+
+  const gotKeys = parsed.terms.map(termKey);
+  const seen = new Set();
+  const dupes = [];
+  for (const key of gotKeys) {
+    if (seen.has(key)) dupes.push(key);
+    else seen.add(key);
+  }
+  if (dupes.length > 0) {
+    errors.push(
+      `${label}: ignore command repeats term(s) ${JSON.stringify(dupes.join(", "))}; canonical rule is exactly ${wantList}`,
+    );
+  }
+  for (const key of seen) {
+    if (!wantSet.has(key)) {
       errors.push(
-        `${label}: VERCEL_ENV=${row.env} VERCEL_GIT_COMMIT_REF=${row.ref} -> ${result.outcome}; expected ${row.expect}`,
+        `${label}: ignore command contains a non-canonical term (${key}); canonical rule is exactly ${wantList}`,
       );
     }
   }
-  return { ok: errors.length === 0, unsupported: false, errors, rows };
+  for (const key of wantSet) {
+    if (!seen.has(key)) {
+      errors.push(
+        `${label}: ignore command is missing the canonical term (${key}); canonical rule is exactly ${wantList}`,
+      );
+    }
+  }
+
+  return { ok: errors.length === 0, unsupported: false, errors, terms: parsed.terms };
 }
 
 /**
@@ -415,11 +461,11 @@ export function checkDocumentedSources(input) {
   }
 
   const ataEval = deploymentAta
-    ? evaluateCommandMatrix(deploymentAta, ATA_PROJECT, `${DEPLOYMENT_DOC} ${ATA_PROJECT}`)
-    : { ok: false, unsupported: false, errors: [], rows: [] };
+    ? assertCanonicalCommand(deploymentAta, ATA_PROJECT, `${DEPLOYMENT_DOC} ${ATA_PROJECT}`)
+    : { ok: false, unsupported: false, errors: [], terms: [] };
   const demoEval = deploymentDemo
-    ? evaluateCommandMatrix(deploymentDemo, DEMO_PROJECT, `${DEPLOYMENT_DOC} ${DEMO_PROJECT}`)
-    : { ok: false, unsupported: false, errors: [], rows: [] };
+    ? assertCanonicalCommand(deploymentDemo, DEMO_PROJECT, `${DEPLOYMENT_DOC} ${DEMO_PROJECT}`)
+    : { ok: false, unsupported: false, errors: [], terms: [] };
   errors.push(...ataEval.errors, ...demoEval.errors);
 
   if (deploymentAta && String(input.previewBranch ?? "").startsWith("ata/")) {
@@ -442,7 +488,7 @@ export function checkDocumentedSources(input) {
     ok: errors.length === 0,
     errors,
     commands: { ata: deploymentAta, demo: deploymentDemo },
-    matrix: { ata: ataEval.rows, demo: demoEval.rows },
+    terms: { ata: ataEval.terms, demo: demoEval.terms },
   };
 }
 
@@ -502,7 +548,7 @@ export async function checkLiveProjects(opts) {
   const token = opts.token ?? "";
   const errors = [];
   const fetchProject = opts.fetchProject ?? fetchVercelProject;
-  const matrix = { ata: [], demo: [] };
+  const terms = { ata: [], demo: [] };
 
   for (const project of [ATA_PROJECT, DEMO_PROJECT]) {
     let body;
@@ -521,9 +567,9 @@ export async function checkLiveProjects(opts) {
       );
       continue;
     }
-    const evaled = evaluateCommandMatrix(live, project, `${project} live`);
-    if (project === ATA_PROJECT) matrix.ata = evaled.rows;
-    else matrix.demo = evaled.rows;
+    const evaled = assertCanonicalCommand(live, project, `${project} live`);
+    if (project === ATA_PROJECT) terms.ata = evaled.terms;
+    else terms.demo = evaled.terms;
     errors.push(...evaled.errors);
     if (body?.autoExposeSystemEnvs !== true) {
       errors.push(
@@ -532,7 +578,7 @@ export async function checkLiveProjects(opts) {
     }
   }
 
-  return { ok: errors.length === 0, errors, matrix };
+  return { ok: errors.length === 0, errors, terms };
 }
 
 function parseArgs(argv) {
