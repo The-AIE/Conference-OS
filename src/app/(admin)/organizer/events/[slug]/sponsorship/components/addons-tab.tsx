@@ -6,7 +6,7 @@
  * via any medium, is strictly prohibited.
  */
 import { useState } from "react";
-import type { SponsorAddOn, Sponsor } from "@prisma/client";
+import type { SponsorAddOn } from "@prisma/client";
 import { Plus, Trash2, Edit2 } from "lucide-react";
 import { parseAddOnFormInput } from "@/lib/sponsorship-addon-form";
 import type { AddOnInput } from "../actions";

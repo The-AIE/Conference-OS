@@ -5,8 +5,7 @@
  */
 import { prisma } from "../db";
 import type { Prisma } from "@prisma/client";
-import { aclForTool, mcpAuditActor, principalHasScopes, type McpAuthContext, type McpToolAcl, type McpToolTier } from "../mcp-acl";
-import { listMcpCapabilities } from "../mcp-server";
+import { aclForTool, mcpAuditActor, type McpAuthContext, type McpToolAcl, type McpToolTier } from "../mcp-acl";
 
 export const CFP_STATUSES = [
   "SUBMITTED",

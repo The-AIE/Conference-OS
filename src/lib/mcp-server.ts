@@ -3,7 +3,6 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { prisma } from "./db";
 import { authorizeToolCall, describeMcpAcl, isContentOnlyPrincipal, isDeniedMcpTool, MCP_READ_ONLY_ACL, principalHasScopes, type McpAccessMode, type McpAuthContext, type McpPermission, type McpToolAcl } from "./mcp-acl";
 import { str, audit, type McpInputSchema, type McpToolDefinition } from "./mcp-tools/_shared";
 import { BY_NAME, MCP_TOOLS, toolsForRole } from "./mcp-tools/registry";

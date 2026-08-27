@@ -12,7 +12,7 @@ import { createLogger } from "@/lib/logger";
 import { withSerializableRetry } from "@/lib/prisma-retry";
 import { deleteUploadThingFiles } from "@/lib/uploadthing-cleanup";
 import { revalidatePath } from "next/cache";
-import type { Prisma, EventVisibility } from "@prisma/client";
+import type { EventVisibility } from "@prisma/client";
 import { hashEventAccessPassword } from "@/lib/event-access";
 
 export async function deleteEvent(eventId: string) {

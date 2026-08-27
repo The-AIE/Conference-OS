@@ -5,7 +5,7 @@
  */
 import { prisma } from "../db";
 import type { Prisma } from "@prisma/client";
-import { authorizeToolCall, eventInScope, isContentOnlyPrincipal, mcpAuditActor, type McpAuthContext } from "../mcp-acl";
+import { eventInScope, isContentOnlyPrincipal, mcpAuditActor, type McpAuthContext } from "../mcp-acl";
 import { notifyCfpStatusChange } from "../cfp-comms";
 import { mintApiKey } from "../api-keys";
 import { buildSegmentRegistrationWhere } from "../segments";

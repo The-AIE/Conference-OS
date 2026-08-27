@@ -4,8 +4,6 @@
  * via any medium, is strictly prohibited.
  */
 import { isDeniedMcpTool, roleCanReach, type McpAuthContext } from "../mcp-acl";
-import { notifyCfpStatusChange } from "../cfp-comms";
-import { buildSegmentRegistrationWhere } from "../segments";
 import { MCP_CRM_TOOLS } from "../mcp-crm";
 import { MCP_EXPENSE_TOOLS } from "../mcp-expenses";
 import { MCP_KARMA_TOOLS } from "../mcp-karma";

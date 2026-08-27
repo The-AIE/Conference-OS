@@ -6,7 +6,6 @@
  * via any medium, is strictly prohibited.
  */
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
 import type { InventoryItem, InventoryKpis } from "@/lib/services/sponsorship";
 import { setInventoryCommitmentAction, setProspectusAvailabilityAction } from "../actions";
 import { dollars, type RunFn } from "./_shared";
