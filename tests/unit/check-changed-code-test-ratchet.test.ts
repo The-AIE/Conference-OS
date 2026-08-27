@@ -171,6 +171,26 @@ describe("trigger path scoping", () => {
     expect(result.changedFiles).toContain(decoy);
     expect(result.changedFiles).not.toContain("tests/unit/fake.test.ts");
   });
+
+  it("does not treat a literal-backslash filename as a tests/ touch", () => {
+    // Git -z never uses `\` as a separator. A repository-root file literally
+    // named tests\unit\fake.test.ts must not become tests/unit/fake.test.ts.
+    const decoy = "tests\\unit\\fake.test.ts";
+    expect(parseNulPaths(`${decoy}\0src/lib/new.ts\0`)).toEqual([
+      decoy,
+      "src/lib/new.ts",
+    ]);
+    expect(isTriggerPath("src\\lib\\new.ts")).toBe(false);
+    const result = run(
+      ["src/lib/new.ts"],
+      ["src/lib/new.ts", decoy]
+    );
+    expect(result.passed).toBe(false);
+    expect(result.testsTouched).toBe(false);
+    expect(result.reason).toBe("missing-tests");
+    expect(result.changedFiles).toContain(decoy);
+    expect(result.changedFiles).not.toContain("tests/unit/fake.test.ts");
+  });
 });
 
 describe("untestable waiver", () => {

@@ -54,8 +54,17 @@ const GENERATED_APP = /^src\/app\/(?:.*\/)?generated\.ts$/;
 const GENERATED_REPORTS = /^src\/lib\/reports\/generated\//;
 const TESTS_PATH = /^tests\//;
 
-function normalizeRepoPath(path) {
-  return String(path ?? "").replaceAll("\\", "/");
+/**
+ * Git's path model (and `--name-only -z` / `--name-status -z` output) uses
+ * `/` as the only separator on every platform. A backslash in that output
+ * is a literal filename character, not a separator. Do not rewrite `\` to
+ * `/` or trim whitespace: both manufacture a false `tests/` match.
+ *
+ * @param {string} path
+ * @returns {string}
+ */
+function gitPath(path) {
+  return String(path ?? "");
 }
 
 function gitText(arguments_, { cwd } = {}) {
@@ -91,7 +100,7 @@ export function parseNulPaths(output) {
   return String(output)
     .split("\0")
     .filter((path) => path.length > 0)
-    .map(normalizeRepoPath);
+    .map(gitPath);
 }
 
 /**
@@ -118,7 +127,7 @@ export function addedPathsFromDiffNameStatus(output) {
       continue;
     }
     const path = tokens[index + 1];
-    if (code === "A" && path) paths.push(normalizeRepoPath(path));
+    if (code === "A" && path) paths.push(gitPath(path));
     index += 2;
   }
   return paths;
@@ -160,7 +169,7 @@ function failClosedDiffError(detail) {
  * @param {string} path
  */
 export function isExcludedGeneratedPath(path) {
-  const normalized = normalizeRepoPath(path);
+  const normalized = gitPath(path);
   return (
     DECLARATION_TS.test(normalized) ||
     GENERATED_APP.test(normalized) ||
@@ -173,7 +182,7 @@ export function isExcludedGeneratedPath(path) {
  * @param {string} path
  */
 export function isTriggerPath(path) {
-  const normalized = normalizeRepoPath(path);
+  const normalized = gitPath(path);
   if (isExcludedGeneratedPath(normalized)) return false;
   return SRC_LIB_TS.test(normalized) || ACTIONS_TS.test(normalized);
 }
@@ -182,7 +191,7 @@ export function isTriggerPath(path) {
  * @param {string} path
  */
 export function isTestsPath(path) {
-  return TESTS_PATH.test(normalizeRepoPath(path));
+  return TESTS_PATH.test(gitPath(path));
 }
 
 /**
