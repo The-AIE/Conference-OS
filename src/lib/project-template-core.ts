@@ -342,6 +342,198 @@ export function buildAnchoredPlaybookPlan(
   };
 }
 
+// ─── Reverse: derive template items from an existing project (#1443) ──────
+
+/**
+ * A project task in the shape needed to reverse-engineer a template item.
+ * Mirrors the DB row (milestone referenced by id, dates as Date | ISO string).
+ */
+export type DerivableProjectTask = {
+  title: string;
+  description?: string | null;
+  priority?: ProjectTaskPriorityValue | null;
+  /** Milestone row id; resolved to a name via the milestones argument. */
+  milestoneId?: string | null;
+  startAt?: string | Date | null;
+  dueAt?: string | Date | null;
+};
+
+/** A project milestone row: only id + name are needed to resolve grouping. */
+export type DerivableProjectMilestone = {
+  id: string;
+  name: string;
+};
+
+/**
+ * How to treat tasks with no due date. There is no correct guess for a
+ * T-offset without a due date, so the choice is explicit:
+ *  - `skip`  — omit them from the template and report the count (default);
+ *  - `block` — refuse to derive until they are dated.
+ */
+export type UndatedTaskPolicy = 'skip' | 'block';
+
+export type DeriveTemplateOptions = {
+  undatedTasks?: UndatedTaskPolicy;
+};
+
+export type DeriveTemplateItemsResult =
+  | {
+      ok: true;
+      items: ProjectTemplateItem[];
+      /** Total tasks considered. */
+      totalTasks: number;
+      /** Tasks turned into template items. */
+      includedTasks: number;
+      /** Undated tasks skipped (only when policy = 'skip'). */
+      skippedUndated: number;
+    }
+  | { ok: false; error: string };
+
+/**
+ * Reverse of {@link buildAnchoredPlaybookPlan}: turn a materialized project's
+ * tasks + milestones back into portable `ProjectTemplateItem`s by expressing
+ * each task's dates as whole-day T-offsets from the event start.
+ *
+ * Round-trip property (see unit tests): for any template `items`,
+ * `deriveTemplateItemsFromProject(...)` applied to the tasks/milestones that
+ * `buildAnchoredPlaybookPlan(items, start)` produces reproduces `items` in
+ * their canonical (parsed) form, and re-applying the derived items yields the
+ * same anchored dates.
+ *
+ * Emission rules (chosen so the curated catalog round-trips exactly and so a
+ * re-applied template reproduces identical dates):
+ *  - `dueOffsetDays`   — always, from `dueAt`.
+ *  - `startOffsetDays` — only when it differs from `dueOffsetDays` (apply
+ *    defaults start to due, so an equal offset is redundant).
+ *  - `priority`        — always (apply defaults to MEDIUM; emitting keeps it
+ *    faithful and lossless).
+ *  - `description` / `milestone` — only when present / resolvable.
+ *
+ * Offsets are whole UTC calendar days: any time-of-day on the stored dates is
+ * normalized to the calendar day, matching the anchored-plan convention.
+ *
+ * Returns `{ ok: false }` (never throws) when the event has no usable start
+ * date, when `undatedTasks: 'block'` and undated tasks exist, or when no dated
+ * task remains to seed a template.
+ */
+export function deriveTemplateItemsFromProject(
+  tasks: readonly DerivableProjectTask[],
+  milestones: readonly DerivableProjectMilestone[],
+  eventStartAt: string | Date | null | undefined,
+  options: DeriveTemplateOptions = {}
+): DeriveTemplateItemsResult {
+  if (eventStartAt == null || eventStartAt === '') {
+    return {
+      ok: false,
+      error:
+        'This event has no start date. Set the event start date before saving a project as a Playbook template so T-offsets can be computed.',
+    };
+  }
+  const anchor = anchorUtcMidnight(eventStartAt);
+  if (!anchor) {
+    return {
+      ok: false,
+      error: 'Could not read the event start date. Check that it is valid.',
+    };
+  }
+
+  const policy: UndatedTaskPolicy = options.undatedTasks ?? 'skip';
+
+  const nameByMilestoneId = new Map<string, string>();
+  for (const m of milestones) {
+    if (m && typeof m.id === 'string') {
+      const name = typeof m.name === 'string' ? m.name.trim() : '';
+      if (name) nameByMilestoneId.set(m.id, name);
+    }
+  }
+
+  const offsetFrom = (value: string | Date): number | null => {
+    const d = anchorUtcMidnight(value);
+    if (!d) return null;
+    return Math.round((d.getTime() - anchor.getTime()) / MS_PER_DAY);
+  };
+
+  const items: ProjectTemplateItem[] = [];
+  let skippedUndated = 0;
+  const totalTasks = tasks.length;
+
+  for (const task of tasks) {
+    const title = typeof task.title === 'string' ? task.title.trim() : '';
+    if (!title) {
+      // A task with no title cannot seed a template item; treat like undated.
+      skippedUndated += 1;
+      continue;
+    }
+
+    if (task.dueAt == null || task.dueAt === '') {
+      skippedUndated += 1;
+      continue;
+    }
+    const dueOffsetDays = offsetFrom(task.dueAt);
+    if (dueOffsetDays === null) {
+      skippedUndated += 1;
+      continue;
+    }
+
+    let startOffsetDays: number | undefined;
+    if (task.startAt != null && task.startAt !== '') {
+      const start = offsetFrom(task.startAt);
+      if (start !== null && start !== dueOffsetDays) {
+        startOffsetDays = start;
+      }
+    }
+
+    const milestoneName =
+      task.milestoneId != null
+        ? nameByMilestoneId.get(task.milestoneId)
+        : undefined;
+
+    const description =
+      typeof task.description === 'string' && task.description.trim()
+        ? task.description.trim()
+        : undefined;
+
+    const priority: ProjectTaskPriorityValue =
+      task.priority && isProjectTaskPriority(task.priority)
+        ? task.priority
+        : 'MEDIUM';
+
+    items.push({
+      title,
+      dueOffsetDays,
+      ...(description ? { description } : {}),
+      ...(milestoneName ? { milestone: milestoneName } : {}),
+      ...(startOffsetDays !== undefined ? { startOffsetDays } : {}),
+      priority,
+    });
+  }
+
+  if (policy === 'block' && skippedUndated > 0) {
+    return {
+      ok: false,
+      error: `${skippedUndated} task${
+        skippedUndated === 1 ? ' has' : 's have'
+      } no due date. Give every task a due date, or save while skipping the undated ones.`,
+    };
+  }
+
+  if (items.length === 0) {
+    return {
+      ok: false,
+      error:
+        'This project has no dated tasks to save as a template. Add a due date to at least one task first.',
+    };
+  }
+
+  return {
+    ok: true,
+    items,
+    totalTasks,
+    includedTasks: items.length,
+    skippedUndated,
+  };
+}
+
 // ─── Re-anchor policy ─────────────────────────────────────────────────────
 
 /**

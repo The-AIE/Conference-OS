@@ -19,6 +19,7 @@ import {
 } from '@dnd-kit/core';
 import {
   ArrowLeft,
+  BookMarked,
   CalendarRange,
   Flag,
   GripVertical,
@@ -26,6 +27,7 @@ import {
   List,
   Plus,
   User,
+  X,
 } from 'lucide-react';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import {
@@ -44,6 +46,7 @@ import {
   type ProjectTaskStatusValue,
 } from '@/lib/project-task-core';
 import { moveTaskAction } from '../actions';
+import { saveProjectAsTemplateAction } from '../playbook-actions';
 import MilestoneModal from './milestone-modal';
 import MilestoneSummaryStrip from './milestone-summary-strip';
 import ProjectTimeline from './project-timeline';
@@ -268,6 +271,51 @@ export default function ProjectBoardManager({
   const [error, setError] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
+  // #1443 Save-as-Playbook-template (reverse direction): capture a name, then
+  // the server action derives T-offset template items from this project's
+  // current tasks/milestones and persists a reusable ProjectTemplate.
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [templateName, setTemplateName] = useState('');
+  const [templateSaving, setTemplateSaving] = useState(false);
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null);
+
+  function openTemplateModal() {
+    setTemplateName(project.name);
+    setError(null);
+    setTemplateNotice(null);
+    setTemplateModalOpen(true);
+  }
+
+  function saveAsTemplate() {
+    const name = templateName.trim();
+    if (!name || templateSaving) return;
+    setTemplateSaving(true);
+    setError(null);
+    startTransition(async () => {
+      const result = await saveProjectAsTemplateAction(slug, eventId, project.id, {
+        name,
+      });
+      setTemplateSaving(false);
+      if (!result.success || !result.data) {
+        setError(result.error || 'Failed to save project as template');
+        return;
+      }
+      const { templateName: savedName, taskCount, skippedUndated } = result.data;
+      const skippedNote =
+        skippedUndated > 0
+          ? ` (${skippedUndated} undated task${
+              skippedUndated === 1 ? '' : 's'
+            } skipped)`
+          : '';
+      setTemplateNotice(
+        `Saved "${savedName}" as a Playbook template — ${taskCount} task${
+          taskCount === 1 ? '' : 's'
+        }${skippedNote}. It's now in New from Playbook.`
+      );
+      setTemplateModalOpen(false);
+    });
+  }
+
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const memberByClerkId = useMemo(
     () => new Map(members.map((m) => [m.clerkUserId, m])),
@@ -391,6 +439,14 @@ export default function ProjectBoardManager({
             <>
               <button
                 type="button"
+                onClick={openTemplateModal}
+                className="flex items-center gap-2 rounded-lg border border-gray-700 px-3 py-2 text-sm text-gray-200 hover:bg-gray-800"
+                title="Save this project's tasks + milestones as a reusable Playbook template"
+              >
+                <BookMarked className="h-4 w-4" aria-hidden={true} /> Save as template
+              </button>
+              <button
+                type="button"
                 onClick={() => setMilestoneModal({ mode: 'create' })}
                 className="flex items-center gap-2 rounded-lg border border-gray-700 px-3 py-2 text-sm text-gray-200 hover:bg-gray-800"
               >
@@ -446,6 +502,20 @@ export default function ProjectBoardManager({
       )}
 
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
+
+      {templateNotice && (
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-emerald-700/50 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+          <span>{templateNotice}</span>
+          <button
+            type="button"
+            onClick={() => setTemplateNotice(null)}
+            aria-label="Dismiss"
+            className="text-emerald-400 hover:text-emerald-200"
+          >
+            <X className="h-4 w-4" aria-hidden={true} />
+          </button>
+        </div>
+      )}
 
       {view === 'board' && (
         <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
@@ -594,6 +664,75 @@ export default function ProjectBoardManager({
             router.refresh();
           }}
         />
+      )}
+
+      {templateModalOpen && !readOnly && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="save-template-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-gray-700 bg-gray-900 p-5 shadow-xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2
+                id="save-template-title"
+                className="flex items-center gap-2 text-lg font-semibold text-white"
+              >
+                <BookMarked className="h-4 w-4" aria-hidden={true} /> Save as Playbook template
+              </h2>
+              <button
+                type="button"
+                onClick={() => setTemplateModalOpen(false)}
+                aria-label="Close"
+                className="text-gray-500 hover:text-gray-300"
+              >
+                <X className="h-4 w-4" aria-hidden={true} />
+              </button>
+            </div>
+            <p className="mb-3 text-xs text-gray-400">
+              Captures each task&apos;s due date as a T-offset from the event start,
+              plus milestones and priorities. Tasks without a due date are skipped.
+              The template appears in New from Playbook for any event.
+            </p>
+            <label
+              htmlFor="save-template-name"
+              className="mb-1 block text-xs font-medium text-gray-300"
+            >
+              Template name
+            </label>
+            <input
+              id="save-template-name"
+              type="text"
+              value={templateName}
+              onChange={(e) => setTemplateName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') saveAsTemplate();
+              }}
+              maxLength={160}
+              autoFocus
+              className="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-600 focus:border-blue-500 focus:outline-none"
+              placeholder="e.g. Single-track conference · 200 attendees"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setTemplateModalOpen(false)}
+                className="rounded-lg border border-gray-700 px-3 py-2 text-sm text-gray-300 hover:bg-gray-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={saveAsTemplate}
+                disabled={templateSaving || !templateName.trim()}
+                className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {templateSaving ? 'Saving…' : 'Save template'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {milestoneModal && !readOnly && (

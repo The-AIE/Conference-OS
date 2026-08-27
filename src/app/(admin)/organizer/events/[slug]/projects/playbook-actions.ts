@@ -19,6 +19,7 @@ import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import {
   buildAnchoredPlaybookPlan,
+  deriveTemplateItemsFromProject,
   parseProjectTemplateItems,
 } from '@/lib/project-template-core';
 import type { Prisma } from '@prisma/client';
@@ -202,6 +203,137 @@ export async function createProjectFromPlaybookAction(
       success: false,
       error: 'Failed to create from Playbook',
     };
+  }
+}
+
+/**
+ * Save-as-template from an existing project (#1443, reverse direction).
+ *
+ * Derives portable T-offset template items from a project's current tasks +
+ * milestones (relative to the event start date), validates them through the
+ * same {@link parseProjectTemplateItems} guard the create path uses, and
+ * persists a new `ProjectTemplate` that then appears in the New-from-Playbook
+ * picker. Undated tasks are skipped and reported — never guessed.
+ */
+export async function saveProjectAsTemplateAction(
+  slug: string,
+  eventId: string,
+  projectId: string,
+  input: { name?: string; description?: string }
+): Promise<
+  ActionResult<{
+    templateId: string;
+    templateName: string;
+    taskCount: number;
+    milestoneCount: number;
+    skippedUndated: number;
+  }>
+> {
+  try {
+    const event = await prisma.event.findUnique({
+      where: { slug },
+      select: { id: true, startDate: true },
+    });
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
+    }
+
+    // Template write is an organizer action; same gate as create-from-Playbook.
+    const access = await requireEventMemberAction(event.id, 'tasks:manage');
+    if (!access) {
+      return { success: false, error: 'Not authorized for this event' };
+    }
+    const actorId = access.clerkUserId;
+
+    if (!event.startDate) {
+      return {
+        success: false,
+        error:
+          'This event has no start date. Set the event start date before saving a project as a Playbook template so T-offsets can be computed.',
+      };
+    }
+
+    const name = input.name?.trim();
+    if (!name) {
+      return { success: false, error: 'Give the template a name' };
+    }
+
+    const project = await prisma.project.findFirst({
+      where: { id: projectId, eventId: event.id },
+      select: { id: true, name: true, description: true },
+    });
+    if (!project) {
+      return { success: false, error: 'Project not found' };
+    }
+
+    const [tasks, milestones] = await Promise.all([
+      prisma.projectTask.findMany({
+        where: { projectId: project.id },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+        select: {
+          title: true,
+          description: true,
+          priority: true,
+          milestoneId: true,
+          startAt: true,
+          dueAt: true,
+        },
+      }),
+      prisma.projectMilestone.findMany({
+        where: { projectId: project.id },
+        select: { id: true, name: true },
+      }),
+    ]);
+
+    const derived = deriveTemplateItemsFromProject(
+      tasks,
+      milestones,
+      event.startDate
+    );
+    if (!derived.ok) {
+      return { success: false, error: derived.error };
+    }
+
+    // Re-validate through the canonical guard (item/title/offset caps) before
+    // write — the exact gate the create path enforces on read.
+    const parsed = parseProjectTemplateItems(derived.items);
+    if (!parsed.ok) {
+      return { success: false, error: parsed.error };
+    }
+
+    const milestoneCount = new Set(
+      parsed.items
+        .map((item) => item.milestone)
+        .filter((m): m is string => Boolean(m))
+    ).size;
+
+    const description =
+      input.description?.trim() || project.description || null;
+
+    const template = await prisma.projectTemplate.create({
+      data: {
+        name: name.slice(0, 160),
+        description,
+        itemsJson: parsed.items,
+        createdByClerkId: actorId,
+      },
+      select: { id: true, name: true },
+    });
+
+    revalidatePath(`/organizer/events/${slug}/projects`);
+    return {
+      success: true,
+      data: {
+        templateId: template.id,
+        templateName: template.name,
+        taskCount: parsed.items.length,
+        milestoneCount,
+        skippedUndated: derived.skippedUndated,
+      },
+    };
+  } catch (error) {
+    log.error('saveProjectAsTemplateAction failed:', error);
+    return { success: false, error: 'Failed to save project as template' };
   }
 }
 
