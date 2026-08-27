@@ -199,20 +199,43 @@ describe("API surface catalog (issue #724)", () => {
  * (clerk_admin ⇒ requireAdminApi, api_key ⇒ validateApiKey,
  * stripe_signature ⇒ constructEvent, …)."
  *
- * This is the compensating control that keeps the declared `ApiAuthKind` column
- * from drifting away from what the handler actually does (a route silently
- * declared `stripe_signature` while calling nothing, or `api_key` on a handler
- * that never validates a key). It reuses the battle-tested, string/comment-
- * stripping `sourceHasMarker` from route-auth-inventory so a marker that only
- * appears in a string or comment does NOT count as a real guard.
+ * This is a drift-CATCHER that keeps the declared `ApiAuthKind` column from
+ * silently diverging from what the handler actually does (a route declared
+ * `stripe_signature` while verifying nothing, or `api_key` on a handler that
+ * never validates a key). It reuses the string/comment-stripping
+ * `sourceHasMarker` from route-auth-inventory so a marker that appears only in
+ * a string or comment does NOT count as a real guard. It COMPLEMENTS — does not
+ * replace — the per-file route-auth-inventory drift test.
  *
- * Enforcement is scoped to auth kinds with a DETERMINISTIC handler marker.
- * `none` and `rate_limited_public` have no positive guard to look for, and
- * `clerk_session` is intentionally excluded — OAuth-callback session handling
- * (google-ads / linkedin connect/disconnect/callback) legitimately establishes
- * a session through too many distinct call shapes to pin with a single marker
- * without false positives. Those remain covered by the separate
- * route-auth-inventory drift test.
+ * SCOPE / SOUNDNESS. Enforcement is deliberately restricted to auth kinds whose
+ * presence is provable by a SINGLE, SOUND marker — the marker's presence implies
+ * the auth mechanism is actually wired in, and its absence is real drift:
+ *   - the three webhook-signature kinds (Batch D core),
+ *   - `clerk_admin` / `api_key`  (the marker IS the guard entry point; the two
+ *     listed markers per kind are synonyms, so `.some` is correct — either alone
+ *     soundly implies the guard, it is not an "any of N different guards" OR),
+ *   - `mcp_dual`  (the dedicated dual-auth resolver `resolveMcpAuth`; api-key-only
+ *     drift removes it and is caught).
+ *
+ * Intentionally NOT enforced here (each would admit a false pass this lens cannot
+ * soundly rule out — they stay covered by the route-auth-inventory drift test):
+ *   - `none` / `rate_limited_public`  — no positive guard to look for.
+ *   - `clerk_session`  — OAuth-callback session handling (google-ads / linkedin)
+ *     establishes a session through too many call shapes to pin without false
+ *     positives.
+ *   - `cron_or_admin` / `api_key_or_checkin_session`  — genuine OR of two DIFFERENT
+ *     mechanisms; one marker present cannot prove the declared pair still holds.
+ *   - `invoice_token`  — a `ticketInvoice.findUnique(` call does not prove the
+ *     lookup is gated by the token (it could key on `id`).
+ *   - `inngest`  — `serve()` is the framework handler, not an auth guard.
+ *
+ * KNOWN RESIDUAL (accepted, mirroring route-auth-inventory's documented limits):
+ * this is a route/file-level presence check, not per-method AST analysis. On a
+ * multi-method route where two methods share an enforced kind and only one loses
+ * its guard, the file still contains the marker, so partial per-method drift is
+ * not caught here. Closing that needs real CallExpression analysis, out of scope
+ * for this batch; the route-auth-inventory file-level test carries the same
+ * accepted residual.
  */
 const AUTH_KIND_HANDLER_MARKERS: Partial<
   Record<ApiAuthKind, RouteAuthMarker[]>
@@ -221,25 +244,11 @@ const AUTH_KIND_HANDLER_MARKERS: Partial<
     { text: "validateApiKey", call: true },
     { text: "resolveMcpAuth", call: true },
   ],
-  api_key_or_checkin_session: [
-    { text: "validateApiKey", call: true },
-    { text: "requireCheckinOrAdminApi", call: true },
-  ],
   clerk_admin: [
     { text: "requireAdminApi", call: true },
     { text: "requireAdmin", call: true },
   ],
-  cron_or_admin: [
-    { text: "verifyCronSecret", call: true },
-    { text: "requireAdminApi", call: true },
-    { text: "CRON_SECRET" },
-  ],
-  inngest: [{ text: "serve", call: true }],
-  invoice_token: [{ text: "ticketInvoice.findUnique", call: true }],
-  mcp_dual: [
-    { text: "resolveMcpAuth", call: true },
-    { text: "validateApiKey", call: true },
-  ],
+  mcp_dual: [{ text: "resolveMcpAuth", call: true }],
   resend_signature: [{ text: "verifyResendWebhookPayload", call: true }],
   stripe_signature: [{ text: "constructEvent", call: true }],
   twilio_signature: [{ text: "validateTwilioSignature", call: true }],
@@ -329,6 +338,29 @@ export async function POST() {
 }
 `;
     expect(authKindMarkerMissing("stripe_signature", commentOnly)).toBe(true);
+  });
+
+  it("flags mcp_dual drift when dual auth is replaced by API-key-only validation", () => {
+    // mcp_dual is pinned to the dedicated dual-auth resolver, so dropping it in
+    // favour of a plain validateApiKey call is caught (guards against the
+    // composite-kind false pass a broader OR marker set would allow).
+    const apiKeyOnly = `
+import { validateApiKey } from "@/lib/api-auth";
+export async function POST(request: Request) {
+  const key = await validateApiKey(request, "mcp");
+  return Response.json({ ok: key.ok });
+}
+`;
+    expect(authKindMarkerMissing("mcp_dual", apiKeyOnly)).toBe(true);
+
+    const dualAuth = `
+import { resolveMcpAuth } from "@/lib/mcp-auth";
+export async function POST(req: Request) {
+  const authResult = await resolveMcpAuth(req);
+  return Response.json({ ok: authResult.ok });
+}
+`;
+    expect(authKindMarkerMissing("mcp_dual", dualAuth)).toBe(false);
   });
 
   it("returns no violation for auth kinds that are not marker-enforced", () => {
