@@ -1,1 +1,0 @@
-I'll review the spec against the actual code and issue so we catch design errors before implementation, not after a reviewer blocks the PR.I'll pull the issue, Cortex notes, and the real publish/UI paths so the review is grounded in code, not just the spec text.
