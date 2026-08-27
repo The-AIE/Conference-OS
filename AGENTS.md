@@ -1,4 +1,24 @@
-# This is NOT the Next.js you know
+# The ConferenceOS agent contract
+
+**This file is the contract, and it is the only required read before you touch
+anything.** It is short and purely normative: every rule you must obey to make a
+change that can merge is here — worktree isolation, the claim protocol, hot
+files, the green gate, role separation, the owner gates, commit identity and
+signing, additive-only schema, and the stop-and-ask list.
+
+Everything else in the repository is **on-demand reference**: `MEMORY.md`,
+`STATE.md`, `docs/CODEX-HANDOFF.md`, and the runbooks. Read the one you need when
+you need it — none of them is required up front, and **no rule you must obey
+lives only in them.** Their index is `docs/agent-reference.md`. If you ever find
+a binding rule that exists only in a reference file, it belongs here; surface it
+rather than relying on a reader having found it.
+
+Nothing here changes what any gate enforces. The gates themselves live in branch
+protection, the review-evidence workflow, `.agents/gate.json`, and the sensor
+scripts; this file documents them so a human can read the same rules the machine
+applies.
+
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may
 all differ from your training data. Read the relevant guide in
@@ -26,8 +46,31 @@ authoritative ownership and contribution terms.
 4. **Do not imply unfinished legal controls are live** (first-run EULA
    acceptance is #107; copyright/trademark/entity work is #108).
 
-Before your first commit, read **`MEMORY.md`** (shared operational lessons)
-and **`STATE.md`** (commit identity + push recipe) at the repo root.
+## Commit identity, signing & DCO
+
+Merges depend on this — it is not a style preference.
+
+- **Commit as a lane-bot identity, never as the owner.** Every automated session
+  authenticates `gh` as the single owner account (`mrhinkle`). A commit whose
+  git **author or committer** resolves to the owner is **unmergeable**: the
+  `#925` same-actor check in `scripts/pr-review-evidence.mjs` rejects the owner's
+  `review-evidence` attestation on a PR the owner also authored or committed, and
+  there may be no other route to green. Set **both** the author and the committer
+  to the bot.
+- **Set identity and push with matching credentials — both halves or neither.**
+  Author/committer fields are client-set metadata; setting a bot email you do not
+  hold the token for is forged attribution, not a workaround. Commit as the bot
+  **and** push with that App's own installation token.
+- **DCO trailer must match the author.** `scripts/check-dco.mjs` requires a
+  `Signed-off-by` whose name and email equal the commit author. When the author
+  is the bot, emit the bot's trailer explicitly.
+- **Verify after every push** that `author.login` and `committer.login` are the
+  lane bot, not `mrhinkle`; if either is the owner, fix it before requesting
+  review.
+
+The per-lane identity registry, key locations, the JWT/token recipe, and the
+`~/.claude/fleet/bot-commit.sh` helper are the how-to — see **`STATE.md`**
+(on-demand reference). Only the rules above are required reading.
 
 ## The review rule (machine gates, not human)
 
@@ -167,7 +210,7 @@ follow the normal path.
   use the native filesystem path for all git and verification
   (`docs/concurrent-agents.md`).
 
-## Deployment (summary — canonical detail in `docs/DEPLOYMENT.md`)
+## Deployment (normative essentials — canonical detail in `docs/DEPLOYMENT.md`)
 
 Production is the **`conference-os-vercel`** Vercel project (team the-aie);
 its configured Production Branch is **`release`** — `main` produces the
@@ -177,18 +220,27 @@ the `production-migrate` workflow — deliberately (#1361), the Vercel
 project's Production `DATABASE_URL` currently points at the nonprod endpoint
 (`ep-little-sound-avxpucoh`), so the Vercel binding is never the migration
 path. Preview and Development use the separate `conference-os-nonprod` Neon
-resource. Never copy the canonical Production URL into a nonproduction
-scope, and never assume a local URL is safe without verifying its
+resource. **Never copy the canonical Production URL into a nonproduction
+scope**, and never assume a local URL is safe without verifying its
 environment.
 
-## Pointers (detail lives there, not here)
+## Reference (on-demand — NOT required reading)
 
+Read a reference only when the task needs it; none is required before you start.
+The full index with one-line descriptions is **`docs/agent-reference.md`**.
+Load-bearing entries:
+
+- `STATE.md` — commit identity registry, key locations, and the push recipe
+- `MEMORY.md` — shared operational lessons (update when a failure class recurs)
+- `docs/CODEX-HANDOFF.md` — compact fresh-agent handoff (complements, never
+  replaces, this contract)
 - `docs/concurrent-agents.md` — full multi-agent protocol
 - `docs/runbooks/three-role-pr-workflow.md` — implementer / reviewer / merge
   captain separation
 - `docs/runbooks/merge-cadence.md` — review-provider routing detail
 - `docs/runbooks/agent-efficiency.md` — model routing and token controls
 - `docs/agent-harness.md` — schema drift checks
+- `docs/DEPLOYMENT.md` — full deployment and environment topology
 - `docs/RELEASING.md` — release and Production promotion protocol
 - `docs/analytics.md` — PostHog posture
 - `docs/fleet-memory.md` — long-form fleet notes
