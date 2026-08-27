@@ -849,7 +849,7 @@ export async function applyProspectCsvAction(
 export async function acceptCrmContactCollisionAction(
   slug: string,
   collisionId: string,
-  expectedSnapshotFingerprint?: string,
+  expectedSnapshotFingerprint?: string | null,
 ): Promise<ActionResult> {
   try {
     const userId = await requireAdmin();
@@ -857,6 +857,15 @@ export async function acceptCrmContactCollisionAction(
     if (!event) return { success: false, error: 'Event not found' };
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
+    }
+    // #1598 review round 3 (Codex, High #1): required at this boundary too —
+    // a client that omits it must not silently fall through to a decision
+    // made on whatever the server happens to read right now.
+    if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
+      return {
+        success: false,
+        error: 'Missing snapshot fingerprint — refresh and try again.',
+      };
     }
     const result = await acceptCrmContactCollision({
       collisionId,
@@ -889,7 +898,7 @@ export async function acceptCrmContactCollisionAction(
 export async function rejectCrmContactCollisionAction(
   slug: string,
   collisionId: string,
-  expectedSnapshotFingerprint?: string,
+  expectedSnapshotFingerprint?: string | null,
 ): Promise<ActionResult> {
   try {
     const userId = await requireAdmin();
@@ -897,6 +906,12 @@ export async function rejectCrmContactCollisionAction(
     if (!event) return { success: false, error: 'Event not found' };
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
+    }
+    if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
+      return {
+        success: false,
+        error: 'Missing snapshot fingerprint — refresh and try again.',
+      };
     }
     const result = await rejectCrmContactCollision({
       collisionId,
@@ -923,7 +938,7 @@ export async function rejectCrmContactCollisionAction(
 export async function skipCrmContactCollisionAction(
   slug: string,
   collisionId: string,
-  expectedSnapshotFingerprint?: string,
+  expectedSnapshotFingerprint?: string | null,
 ): Promise<ActionResult> {
   try {
     const userId = await requireAdmin();
@@ -931,6 +946,12 @@ export async function skipCrmContactCollisionAction(
     if (!event) return { success: false, error: 'Event not found' };
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
+    }
+    if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
+      return {
+        success: false,
+        error: 'Missing snapshot fingerprint — refresh and try again.',
+      };
     }
     const result = await skipCrmContactCollision({
       collisionId,

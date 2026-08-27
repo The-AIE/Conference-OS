@@ -55,6 +55,14 @@ export async function getSiteOrganizationId(): Promise<string | null> {
   return org?.id ?? null;
 }
 
+/**
+ * #1598 review round 3 (Codex, High #2): lets a caller run this write
+ * inside its own `prisma.$transaction`, so a claim + contact upsert + link
+ * creation commit or roll back as one atomic unit instead of three
+ * independent statements that can be interrupted between them.
+ */
+type DbClient = Prisma.TransactionClient | typeof prisma;
+
 export type EnsureContactInput = {
   organizationId: string;
   email: string;
@@ -74,6 +82,15 @@ export type EnsureContactInput = {
    * Skip the name-collision flag so the stored payload can be applied.
    */
   ignoreCollision?: boolean;
+  /** Run inside this transaction/client instead of the top-level singleton. */
+  db?: DbClient;
+  /**
+   * Skip the fire-and-forget enrichment call on creation. Enrichment does
+   * external network I/O and must never run while holding a DB transaction
+   * open — callers running inside a transaction pass true and trigger
+   * enrichment themselves once the transaction has committed.
+   */
+  skipEnrichment?: boolean;
 };
 
 export type EnsureContactResult =
@@ -124,10 +141,11 @@ function collisionResult(
 export async function ensureCrmContact(
   input: EnsureContactInput,
 ): Promise<EnsureContactResult> {
+  const db = input.db ?? prisma;
   const email = normalizeCrmEmail(input.email);
   if (!email) return { status: "invalid_email" };
 
-  const existing = await prisma.crmContact.findUnique({
+  const existing = await db.crmContact.findUnique({
     where: {
       organizationId_email: {
         organizationId: input.organizationId,
@@ -181,7 +199,7 @@ export async function ensureCrmContact(
     }
   }
 
-  const row = await prisma.crmContact.upsert({
+  const row = await db.crmContact.upsert({
     where: {
       organizationId_email: {
         organizationId: input.organizationId,
@@ -214,7 +232,11 @@ export async function ensureCrmContact(
     ) {
       return collisionResult(row, { ...input, email });
     }
-    await enrichCrmContactSafe(row.id);
+    // #1598 review round 3: never do external enrichment I/O while a
+    // caller-owned transaction is open — they enrich themselves post-commit.
+    if (!input.skipEnrichment) {
+      await enrichCrmContactSafe(row.id);
+    }
     return { status: "created", contactId: row.id };
   }
 
@@ -324,13 +346,16 @@ export async function ensureCrmContactLink(input: {
   subjectKind: CrmSubjectKind;
   subjectId: string;
   dryRun?: boolean;
+  /** #1598 review round 3: run inside a caller-owned transaction. */
+  db?: DbClient;
 }): Promise<"created" | "existing"> {
+  const db = input.db ?? prisma;
   if (
     input.subjectKind === "PARTNER" &&
     input.eventId &&
     input.subjectId === partnerSelfLinkSubjectId(input.contactId, input.eventId)
   ) {
-    const legacy = await prisma.crmContactLink.findFirst({
+    const legacy = await db.crmContactLink.findFirst({
       where: {
         contactId: input.contactId,
         subjectKind: "PARTNER",
@@ -341,7 +366,7 @@ export async function ensureCrmContactLink(input: {
     });
     if (legacy) {
       if (input.dryRun) return "existing";
-      await prisma.crmContactLink.update({
+      await db.crmContactLink.update({
         where: { id: legacy.id },
         data: { subjectId: input.subjectId },
       });
@@ -349,7 +374,7 @@ export async function ensureCrmContactLink(input: {
     }
   }
 
-  const existing = await prisma.crmContactLink.findUnique({
+  const existing = await db.crmContactLink.findUnique({
     where: {
       contactId_subjectKind_subjectId: {
         contactId: input.contactId,
@@ -361,7 +386,7 @@ export async function ensureCrmContactLink(input: {
   });
   if (existing) return "existing";
   if (input.dryRun) return "created";
-  await prisma.crmContactLink.upsert({
+  await db.crmContactLink.upsert({
     where: {
       contactId_subjectKind_subjectId: {
         contactId: input.contactId,
@@ -557,19 +582,27 @@ type CollisionSnapshotRow = {
 };
 
 /**
- * #1598 review round 1 (Codex, High #2 — early, friendly form): if the
- * caller supplied `expectedSnapshotFingerprint`, tell them immediately when
- * it no longer matches, rather than only failing at the atomic claim below.
- * This is NOT the actual safety mechanism (that's `resolvableClaimWhere`,
- * which runs unconditionally) — it exists purely so a caller who DID pass a
- * fingerprint gets a clear "refresh and try again" instead of the generic
- * race message.
+ * #1598 review round 3 (Codex, High #1): the atomic claim below proves
+ * nothing changed between the SERVER's read and its write — it says
+ * nothing about whether what the server just read is what a HUMAN actually
+ * reviewed a moment earlier in the browser. `expectedSnapshotFingerprint`
+ * is therefore REQUIRED, not optional: every caller must state what it
+ * believes it is deciding about, and this function fails closed (rather
+ * than silently proceeding) when that no longer matches a fresh read.
+ * Together with `resolvableClaimWhere`'s unconditional field-level
+ * compare-and-set, this closes both intervals — client-to-server AND
+ * server-read-to-server-write.
  */
 function checkSnapshotFreshness(
   row: CollisionSnapshotRow,
-  expectedSnapshotFingerprint: string | undefined,
+  expectedSnapshotFingerprint: string,
 ): { ok: true } | { ok: false; error: string } {
-  if (expectedSnapshotFingerprint === undefined) return { ok: true };
+  if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
+    return {
+      ok: false,
+      error: "Missing snapshot fingerprint — refresh and try again.",
+    };
+  }
   if (crmCollisionSnapshotFingerprint(row) !== expectedSnapshotFingerprint) {
     return {
       ok: false,
@@ -621,12 +654,20 @@ function resolvableClaimWhere(row: CollisionSnapshotRow): Prisma.CrmContactColli
 const CRM_COLLISION_RACE_ERROR =
   "Collision was resolved or changed by someone else just now — refresh and try again.";
 
+/** Thrown inside `$transaction` to trigger a rollback with a specific,
+ * caller-facing error rather than falling through to a generic 500. */
+class CrmCollisionAbort extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CrmCollisionAbort";
+  }
+}
+
 export async function acceptCrmContactCollision(input: {
   collisionId: string;
   resolvedByUserId: string;
-  /** #1598: fingerprint of the row the human actually reviewed — optional
-   * only for the early, friendlier error; the real guard below runs either way. */
-  expectedSnapshotFingerprint?: string;
+  /** #1598 review round 3: required — see checkSnapshotFreshness. */
+  expectedSnapshotFingerprint: string;
 }): Promise<
   | { ok: true; contactId: string; linkStatus: "created" | "existing" }
   | { ok: false; error: string }
@@ -643,21 +684,6 @@ export async function acceptCrmContactCollision(input: {
   const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint);
   if (!freshness.ok) return freshness;
 
-  // Claim FIRST — before touching CrmContact/CrmContactLink at all. If this
-  // loses the race (someone else already decided, or the row's content
-  // moved), we stop here with no identity side effects whatsoever.
-  const claimed = await prisma.crmContactCollision.updateMany({
-    where: resolvableClaimWhere(row),
-    data: {
-      status: "accepted",
-      resolvedByUserId: input.resolvedByUserId,
-      resolvedAt: new Date(),
-    },
-  });
-  if (claimed.count === 0) {
-    return { ok: false, error: CRM_COLLISION_RACE_ERROR };
-  }
-
   const incomingKey = resolveSubjectKindKey({
     subjectKindKey: row.incomingSubjectKindKey,
     subjectKind: row.incomingSubjectKind,
@@ -666,50 +692,83 @@ export async function acceptCrmContactCollision(input: {
     ? toLegacySubjectKind(incomingKey)
     : row.incomingSubjectKind;
 
-  const ensured = await ensureCrmContact({
-    organizationId: row.organizationId,
-    email: row.incomingEmail,
-    firstName: row.incomingFirstName,
-    lastName: row.incomingLastName,
-    phone: row.incomingPhone,
-    companyName: row.incomingCompanyName,
-    jobTitle: row.incomingJobTitle,
-    tags: row.incomingTags,
-    roleHints: row.incomingRoleHints,
-    source: "collision_accept",
-    isProspect: incomingKind === "PARTNER",
-    ignoreCollision: true,
-  });
-  if (ensured.status === "invalid_email") {
-    // We already claimed "accepted" above. A stored email failing
-    // normalization here is a data problem on the row, not a race — revert
-    // the claim so the collision doesn't get stuck "accepted" with no link.
-    await prisma.crmContactCollision.updateMany({
-      where: { id: row.id, status: "accepted" },
-      data: { status: "open", resolvedByUserId: null, resolvedAt: null },
+  try {
+    // #1598 review round 3 (Codex, High #2): claim + contact upsert + link
+    // creation are now ONE database transaction. If anything after the
+    // claim throws — invalid email, a dropped connection, the process
+    // dying — Postgres rolls back the claim along with it, so a collision
+    // can never end up "accepted" with no completed link.
+    const result = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.crmContactCollision.updateMany({
+        where: resolvableClaimWhere(row),
+        data: {
+          status: "accepted",
+          resolvedByUserId: input.resolvedByUserId,
+          resolvedAt: new Date(),
+        },
+      });
+      if (claimed.count === 0) {
+        throw new CrmCollisionAbort(CRM_COLLISION_RACE_ERROR);
+      }
+
+      const ensured = await ensureCrmContact({
+        organizationId: row.organizationId,
+        email: row.incomingEmail,
+        firstName: row.incomingFirstName,
+        lastName: row.incomingLastName,
+        phone: row.incomingPhone,
+        companyName: row.incomingCompanyName,
+        jobTitle: row.incomingJobTitle,
+        tags: row.incomingTags,
+        roleHints: row.incomingRoleHints,
+        source: "collision_accept",
+        isProspect: incomingKind === "PARTNER",
+        ignoreCollision: true,
+        db: tx,
+        skipEnrichment: true,
+      });
+      if (ensured.status === "invalid_email") {
+        throw new CrmCollisionAbort("Stored collision email is invalid");
+      }
+
+      const subjectId =
+        incomingKind === "PARTNER" && row.incomingEventId
+          ? partnerSelfLinkSubjectId(ensured.contactId, row.incomingEventId)
+          : row.incomingSubjectId;
+
+      const linkStatus = await ensureCrmContactLink({
+        contactId: ensured.contactId,
+        eventId: row.incomingEventId,
+        subjectKind: incomingKind,
+        subjectId,
+        db: tx,
+      });
+
+      return {
+        contactId: ensured.contactId,
+        linkStatus,
+        isNewContact: ensured.status === "created",
+      };
     });
-    return { ok: false, error: "Stored collision email is invalid" };
+
+    // Enrichment does external I/O — only run it once the transaction
+    // (and therefore the contact row) has actually committed.
+    if (result.isNewContact) {
+      await enrichCrmContactSafe(result.contactId);
+    }
+    return { ok: true, contactId: result.contactId, linkStatus: result.linkStatus };
+  } catch (error) {
+    if (error instanceof CrmCollisionAbort) {
+      return { ok: false, error: error.message };
+    }
+    throw error;
   }
-
-  const subjectId =
-    incomingKind === "PARTNER" && row.incomingEventId
-      ? partnerSelfLinkSubjectId(ensured.contactId, row.incomingEventId)
-      : row.incomingSubjectId;
-
-  const linkStatus = await ensureCrmContactLink({
-    contactId: ensured.contactId,
-    eventId: row.incomingEventId,
-    subjectKind: incomingKind,
-    subjectId,
-  });
-
-  return { ok: true, contactId: ensured.contactId, linkStatus };
 }
 
 export async function rejectCrmContactCollision(input: {
   collisionId: string;
   resolvedByUserId: string;
-  expectedSnapshotFingerprint?: string;
+  expectedSnapshotFingerprint: string;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const row = await prisma.crmContactCollision.findUnique({
     where: { id: input.collisionId },
@@ -751,7 +810,7 @@ export async function rejectCrmContactCollision(input: {
 export async function skipCrmContactCollision(input: {
   collisionId: string;
   resolvedByUserId: string;
-  expectedSnapshotFingerprint?: string;
+  expectedSnapshotFingerprint: string;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const row = await prisma.crmContactCollision.findUnique({
     where: { id: input.collisionId },

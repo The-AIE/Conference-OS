@@ -76,8 +76,7 @@ vi.mock('@/lib/crm/enrichment', () => ({
 }));
 
 vi.mock('@/lib/db', () => {
-  return {
-    prisma: {
+  const prismaMock = {
       organization: {
         findFirst: vi.fn(async () => ({ id: store.orgId })),
       },
@@ -344,8 +343,16 @@ vi.mock('@/lib/db', () => {
           },
         ),
       },
-    },
   };
+  // #1598 review round 3: acceptCrmContactCollision runs claim + contact
+  // upsert + link creation inside prisma.$transaction. This in-memory mock
+  // has no real transactional isolation to simulate, so it just invokes the
+  // callback with the SAME mock client — every operation still lands on
+  // `store`, which is exactly what the round-3 regression tests below check.
+  (prismaMock as unknown as { $transaction: unknown }).$transaction = vi.fn(
+    async (fn: (tx: typeof prismaMock) => unknown) => fn(prismaMock),
+  );
+  return { prisma: prismaMock };
 });
 
 import {
@@ -360,7 +367,6 @@ import {
   skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
 import { crmCollisionSnapshotFingerprint } from '@/lib/crm/local-core';
-import { prisma } from '@/lib/db';
 
 describe('ensureCrmContact concurrency (#1313 Step A)', () => {
   beforeEach(() => {
@@ -502,6 +508,7 @@ describe('collision persistence + accept (#1313 Step C/4.7)', () => {
     const accepted = await acceptCrmContactCollision({
       collisionId: store.collisions[0].id,
       resolvedByUserId: 'user-1',
+      expectedSnapshotFingerprint: crmCollisionSnapshotFingerprint(store.collisions[0]),
     });
     expect(accepted.ok).toBe(true);
     if (!accepted.ok) return;
@@ -562,14 +569,16 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       existingFirstName: 'Ada',
       existingLastName: 'Lovelace',
     });
-    return { contactId: contact.contactId, collisionId: store.collisions[0].id };
+    const fingerprint = crmCollisionSnapshotFingerprint(store.collisions[0]);
+    return { contactId: contact.contactId, collisionId: store.collisions[0].id, fingerprint };
   }
 
   it('never merges or links on skip — only stamps who deferred and when', async () => {
-    const { collisionId } = await seedOpenCollision();
+    const { collisionId, fingerprint } = await seedOpenCollision();
     const result = await skipCrmContactCollision({
       collisionId,
       resolvedByUserId: 'user-1',
+      expectedSnapshotFingerprint: fingerprint,
     });
     expect(result.ok).toBe(true);
     // Skip must never create a link — that would be an implicit merge.
@@ -579,33 +588,50 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   });
 
   it('leaves the collision resolvable — skip is not a terminal state like accept/reject', async () => {
-    const { collisionId } = await seedOpenCollision();
-    await skipCrmContactCollision({ collisionId, resolvedByUserId: 'user-1' });
+    const { collisionId, fingerprint } = await seedOpenCollision();
+    await skipCrmContactCollision({
+      collisionId,
+      resolvedByUserId: 'user-1',
+      expectedSnapshotFingerprint: fingerprint,
+    });
     // A later "same person" decision must still be possible after a skip.
+    // Skip only changes status, not the reviewable fields, so the fingerprint
+    // is unchanged.
     const accepted = await acceptCrmContactCollision({
       collisionId,
       resolvedByUserId: 'user-2',
+      expectedSnapshotFingerprint: fingerprint,
     });
     expect(accepted.ok).toBe(true);
     expect(store.collisions[0].status).toBe('accepted');
   });
 
   it('rejects skipping an already-decided (accepted) collision', async () => {
-    const { collisionId } = await seedOpenCollision();
-    await acceptCrmContactCollision({ collisionId, resolvedByUserId: 'user-1' });
+    const { collisionId, fingerprint } = await seedOpenCollision();
+    await acceptCrmContactCollision({
+      collisionId,
+      resolvedByUserId: 'user-1',
+      expectedSnapshotFingerprint: fingerprint,
+    });
     const result = await skipCrmContactCollision({
       collisionId,
       resolvedByUserId: 'user-2',
+      expectedSnapshotFingerprint: fingerprint,
     });
     expect(result.ok).toBe(false);
   });
 
   it('rejects skipping an already-decided (rejected) collision', async () => {
-    const { collisionId } = await seedOpenCollision();
-    await rejectCrmContactCollision({ collisionId, resolvedByUserId: 'user-1' });
+    const { collisionId, fingerprint } = await seedOpenCollision();
+    await rejectCrmContactCollision({
+      collisionId,
+      resolvedByUserId: 'user-1',
+      expectedSnapshotFingerprint: fingerprint,
+    });
     const result = await skipCrmContactCollision({
       collisionId,
       resolvedByUserId: 'user-2',
+      expectedSnapshotFingerprint: fingerprint,
     });
     expect(result.ok).toBe(false);
   });
@@ -614,29 +640,25 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
     'closes the TOCTOU race: a stale-read skip cannot clobber a completed ' +
       'accept (#1598 review round 1, Codex High #1)',
     async () => {
-      const { collisionId } = await seedOpenCollision();
-      // Snapshot of the row as skip's OWN read would have seen it, before
-      // the concurrent accept below lands.
-      const staleOpenSnapshot = { ...store.collisions[0] };
+      const { collisionId, fingerprint } = await seedOpenCollision();
 
       const accepted = await acceptCrmContactCollision({
         collisionId,
         resolvedByUserId: 'user-1',
+        expectedSnapshotFingerprint: fingerprint,
       });
       expect(accepted.ok).toBe(true);
       expect(store.collisions[0].status).toBe('accepted');
       expect(store.links).toHaveLength(1);
 
-      // Force skip's initial read to return the stale "open" snapshot it
-      // would have seen had it started before the accept above — the
-      // dangerous case is exactly this: a status guard evaluated against a
-      // stale read must not be trusted for the actual write.
-      vi.spyOn(prisma.crmContactCollision, 'findUnique').mockResolvedValueOnce(
-        staleOpenSnapshot as never,
-      );
+      // Skip's own read would have seen the row as "open" with this same
+      // fingerprint, before the accept above landed — the dangerous case is
+      // exactly this: a status guard evaluated against a stale read must
+      // not be trusted for the actual write.
       const skipped = await skipCrmContactCollision({
         collisionId,
         resolvedByUserId: 'user-2',
+        expectedSnapshotFingerprint: fingerprint,
       });
 
       expect(skipped.ok).toBe(false); // must not silently win the race
@@ -659,12 +681,11 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   });
 
   it('accepts normally when the passed snapshot fingerprint still matches the stored row', async () => {
-    const { collisionId } = await seedOpenCollision();
-    const freshFingerprint = crmCollisionSnapshotFingerprint(store.collisions[0]);
+    const { collisionId, fingerprint } = await seedOpenCollision();
     const result = await acceptCrmContactCollision({
       collisionId,
       resolvedByUserId: 'user-1',
-      expectedSnapshotFingerprint: freshFingerprint,
+      expectedSnapshotFingerprint: fingerprint,
     });
     expect(result.ok).toBe(true);
     expect(store.collisions[0].status).toBe('accepted');
@@ -674,24 +695,22 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
     'claim-first ordering: a lost race in accept never creates a link ' +
       '(#1598 review round 2, Codex High #1)',
     async () => {
-      const { collisionId } = await seedOpenCollision();
-      // What accept's own read would have seen, before the reject below lands.
-      const staleOpenSnapshot = { ...store.collisions[0] };
+      const { collisionId, fingerprint } = await seedOpenCollision();
 
       const rejected = await rejectCrmContactCollision({
         collisionId,
         resolvedByUserId: 'user-1',
+        expectedSnapshotFingerprint: fingerprint,
       });
       expect(rejected.ok).toBe(true);
       expect(store.collisions[0].status).toBe('rejected');
 
-      vi.spyOn(prisma.crmContactCollision, 'findUnique').mockResolvedValueOnce(
-        staleOpenSnapshot as never,
-      );
+      // Accept's own read/fingerprint predate the reject above.
       const linksBefore = store.links.length;
       const accepted = await acceptCrmContactCollision({
         collisionId,
         resolvedByUserId: 'user-2',
+        expectedSnapshotFingerprint: fingerprint,
       });
 
       expect(accepted.ok).toBe(false);
@@ -703,31 +722,43 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   );
 
   it(
-    'the atomic claim catches a CONTENT change with no fingerprint passed ' +
-      'at all (#1598 review round 2, Codex High #2/#3)',
+    'rejects an accept whose fingerprint no longer matches after a ' +
+      'concurrent content change (#1598 review round 2/3, Codex High #2)',
     async () => {
-      const { collisionId } = await seedOpenCollision();
-      const staleSnapshot = { ...store.collisions[0] };
+      const { collisionId, fingerprint } = await seedOpenCollision();
 
       // A concurrent re-run of the same source (e.g. a second CSV import
       // pass) refreshes the incoming payload while the row stays "open" —
-      // status-only guards would miss this entirely.
+      // a status-only guard would miss this entirely.
       store.collisions[0].incomingFirstName = 'SomeoneElse';
 
-      vi.spyOn(prisma.crmContactCollision, 'findUnique').mockResolvedValueOnce(
-        staleSnapshot as never,
-      );
-      // Deliberately no expectedSnapshotFingerprint — proves the guard is
-      // unconditional, not opt-in.
       const result = await acceptCrmContactCollision({
         collisionId,
         resolvedByUserId: 'user-1',
+        expectedSnapshotFingerprint: fingerprint, // the now-stale fingerprint
       });
 
       expect(result.ok).toBe(false);
       expect(store.links).toHaveLength(0);
       expect(store.collisions[0].status).toBe('open');
       expect(store.collisions[0].incomingFirstName).toBe('SomeoneElse');
+    },
+  );
+
+  it(
+    'refuses accept/reject/skip outright when no snapshot fingerprint is ' +
+      'supplied at all (#1598 review round 3, Codex High #1)',
+    async () => {
+      const { collisionId } = await seedOpenCollision();
+      // @ts-expect-error — deliberately bypassing the TS type to exercise
+      // the runtime guard a loosely-typed/older caller could still hit.
+      const result = await acceptCrmContactCollision({
+        collisionId,
+        resolvedByUserId: 'user-1',
+      });
+      expect(result.ok).toBe(false);
+      expect(store.links).toHaveLength(0);
+      expect(store.collisions[0].status).toBe('open');
     },
   );
 });
