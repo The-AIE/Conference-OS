@@ -20,6 +20,19 @@ import {
 /**
  * Ensure the five default support queues exist for an event.
  * Idempotent; does not overwrite existing inboundAddress / slaMinutes.
+ *
+ * #1601 defaultPriority is reconciled specially (unlike inboundAddress /
+ * slaMinutes): a NULL defaultPriority on an already-existing default queue
+ * is backfilled from DEFAULT_SUPPORT_QUEUES on every call. This closes a
+ * rollout/rollback race the migration's one-time backfill can't cover on
+ * its own — an older app instance still writing during a zero-downtime
+ * deploy (or a restored rollback) creates the row with the pre-#1601
+ * `create` call, which omits defaultPriority entirely, leaving it NULL
+ * even after the migration has already run its backfill. Safe to do
+ * unconditionally because no organizer-facing action can set or clear
+ * SupportQueue.defaultPriority (see actions/queues.ts — that's Phase 3/
+ * #1602 UI, not yet built), so NULL here can only mean "not yet seeded,"
+ * never a deliberate opt-out.
  */
 export async function ensureDefaultSupportQueues(
   eventId: string,
@@ -42,10 +55,16 @@ export async function ensureDefaultSupportQueues(
   for (const def of DEFAULT_SUPPORT_QUEUES) {
     const existing = await prisma.supportQueue.findUnique({
       where: { eventId_slug: { eventId, slug: def.slug } },
-      select: { id: true, slug: true },
+      select: { id: true, slug: true, defaultPriority: true },
     });
     if (existing) {
-      queues.push(existing);
+      if (def.defaultPriority && existing.defaultPriority == null) {
+        await prisma.supportQueue.update({
+          where: { id: existing.id },
+          data: { defaultPriority: def.defaultPriority },
+        });
+      }
+      queues.push({ id: existing.id, slug: existing.slug });
       continue;
     }
 
@@ -104,10 +123,11 @@ export async function getDefaultSupportQueueId(
  * (existing-case) inbound, and never again afterward, so it can never
  * silently reset an organizer's manual override.
  *
- * Fails soft to NORMAL (never throws) on a missing/unknown queue id, matching
- * the column's own "null falls back to NORMAL" semantics — a case must always
- * get created with *some* valid priority even if the queue lookup races a
- * concurrent queue delete/mutation.
+ * Falls back to NORMAL — without throwing — only when the lookup succeeds
+ * but finds no row (queue id not found), matching the column's own "null
+ * falls back to NORMAL" semantics. A genuine query failure (DB error) still
+ * throws and is not swallowed here; a concurrently deleted queue would
+ * separately fail the case's queueId foreign key on create.
  */
 export async function getNewCasePriorityForQueue(
   queueId: string

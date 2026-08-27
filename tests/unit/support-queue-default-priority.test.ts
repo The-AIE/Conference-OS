@@ -20,6 +20,7 @@ const { supportQueue } = vi.hoisted(() => ({
     findUnique: vi.fn(),
     findFirst: vi.fn(),
     create: vi.fn(),
+    update: vi.fn(),
   },
 }));
 
@@ -61,16 +62,48 @@ describe('#1601 ensureDefaultSupportQueues seeds queue-level defaultPriority', (
     });
   });
 
-  it('does not touch defaultPriority on a queue that already exists', async () => {
+  it('leaves an already-correct existing queue untouched (no spurious update)', async () => {
     supportQueue.findUnique.mockResolvedValue({
       id: 'existing-sponsors',
       slug: 'sponsors',
+      defaultPriority: 'HIGH',
     });
 
     const result = await ensureDefaultSupportQueues('event-1');
 
     expect(result.created).toBe(0);
     expect(supportQueue.create).not.toHaveBeenCalled();
+    expect(supportQueue.update).not.toHaveBeenCalled();
+  });
+
+  it('#1601 self-heals a NULL Sponsors default on an existing queue (deploy/rollback race)', async () => {
+    // Regression for the rollout-window gap: an older app instance (still
+    // serving mid-deploy, or restored during a rollback) can create the
+    // Sponsors queue with its pre-#1601 `create` call, which never set
+    // defaultPriority — leaving it NULL even after the migration's one-time
+    // backfill already ran. The very next ensureDefaultSupportQueues call
+    // (every inbound email, plus the organizer "ensure defaults" action)
+    // must self-heal it rather than leaving it stuck at NORMAL forever.
+    supportQueue.findUnique.mockImplementation(
+      ({ where }: { where: { eventId_slug: { slug: string } } }) =>
+        Promise.resolve(
+          where.eventId_slug.slug === 'sponsors'
+            ? { id: 'existing-sponsors', slug: 'sponsors', defaultPriority: null }
+            : { id: `existing-${where.eventId_slug.slug}`, slug: where.eventId_slug.slug, defaultPriority: null }
+        )
+    );
+
+    const result = await ensureDefaultSupportQueues('event-1');
+
+    expect(result.created).toBe(0);
+    expect(supportQueue.create).not.toHaveBeenCalled();
+    // Only Sponsors has a def.defaultPriority to reconcile — every other
+    // already-existing default queue has nothing to backfill.
+    expect(supportQueue.update).toHaveBeenCalledTimes(1);
+    expect(supportQueue.update).toHaveBeenCalledWith({
+      where: { id: 'existing-sponsors' },
+      data: { defaultPriority: 'HIGH' },
+    });
   });
 });
 
