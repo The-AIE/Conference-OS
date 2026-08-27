@@ -13,10 +13,15 @@ import {
   DOCUMENTED_API_SCOPES,
   NONEXISTENT_V1_PATHS,
   getApiSurfaceManifest,
+  type ApiAuthKind,
 } from "../../src/lib/api-surface";
 import { buildOpenApiDocument } from "../../src/lib/openapi";
 import { GET as docsGet } from "../../src/app/api/docs/route";
 import type { ApiScope } from "../../src/lib/api-auth";
+import {
+  sourceHasMarker,
+  type RouteAuthMarker,
+} from "../../src/lib/route-auth-inventory";
 
 const ROOT = join(__dirname, "../..");
 const API_ROOT = join(ROOT, "src/app/api");
@@ -185,5 +190,161 @@ describe("API surface catalog (issue #724)", () => {
     expect(m.counts.operations).toBe(
       API_SURFACE.reduce((n, r) => n + r.operations.length, 0)
     );
+  });
+});
+
+/**
+ * CONVENTIONS.md §8.4: "The `auth` column is enforced. api-surface.test.ts
+ * verifies each operation's declared auth kind against handler source
+ * (clerk_admin ⇒ requireAdminApi, api_key ⇒ validateApiKey,
+ * stripe_signature ⇒ constructEvent, …)."
+ *
+ * This is the compensating control that keeps the declared `ApiAuthKind` column
+ * from drifting away from what the handler actually does (a route silently
+ * declared `stripe_signature` while calling nothing, or `api_key` on a handler
+ * that never validates a key). It reuses the battle-tested, string/comment-
+ * stripping `sourceHasMarker` from route-auth-inventory so a marker that only
+ * appears in a string or comment does NOT count as a real guard.
+ *
+ * Enforcement is scoped to auth kinds with a DETERMINISTIC handler marker.
+ * `none` and `rate_limited_public` have no positive guard to look for, and
+ * `clerk_session` is intentionally excluded — OAuth-callback session handling
+ * (google-ads / linkedin connect/disconnect/callback) legitimately establishes
+ * a session through too many distinct call shapes to pin with a single marker
+ * without false positives. Those remain covered by the separate
+ * route-auth-inventory drift test.
+ */
+const AUTH_KIND_HANDLER_MARKERS: Partial<
+  Record<ApiAuthKind, RouteAuthMarker[]>
+> = {
+  api_key: [
+    { text: "validateApiKey", call: true },
+    { text: "resolveMcpAuth", call: true },
+  ],
+  api_key_or_checkin_session: [
+    { text: "validateApiKey", call: true },
+    { text: "requireCheckinOrAdminApi", call: true },
+  ],
+  clerk_admin: [
+    { text: "requireAdminApi", call: true },
+    { text: "requireAdmin", call: true },
+  ],
+  cron_or_admin: [
+    { text: "verifyCronSecret", call: true },
+    { text: "requireAdminApi", call: true },
+    { text: "CRON_SECRET" },
+  ],
+  inngest: [{ text: "serve", call: true }],
+  invoice_token: [{ text: "ticketInvoice.findUnique", call: true }],
+  mcp_dual: [
+    { text: "resolveMcpAuth", call: true },
+    { text: "validateApiKey", call: true },
+  ],
+  resend_signature: [{ text: "verifyResendWebhookPayload", call: true }],
+  stripe_signature: [{ text: "constructEvent", call: true }],
+  twilio_signature: [{ text: "validateTwilioSignature", call: true }],
+};
+
+/** True when `kind` is marker-enforced and NO marker appears in `source`. */
+function authKindMarkerMissing(kind: ApiAuthKind, source: string): boolean {
+  const markers = AUTH_KIND_HANDLER_MARKERS[kind];
+  if (!markers) return false; // not marker-enforced
+  return !markers.some((marker) => sourceHasMarker(source, marker));
+}
+
+describe("API surface §8.4: declared auth kind matches handler source", () => {
+  it("every marker-enforced operation's auth kind is actually implemented in its handler", () => {
+    const violations: string[] = [];
+    let checkedPairs = 0;
+
+    for (const route of API_SURFACE) {
+      const abs = join(ROOT, route.source);
+      const source = readFileSync(abs, "utf8");
+      // The guard lives in the route file shared by its methods, so check each
+      // DISTINCT enforced kind declared across the route's operations once.
+      const enforcedKinds = new Set<ApiAuthKind>(
+        route.operations
+          .map((op) => op.auth)
+          .filter((kind) => AUTH_KIND_HANDLER_MARKERS[kind])
+      );
+      for (const kind of enforcedKinds) {
+        checkedPairs++;
+        if (authKindMarkerMissing(kind, source)) {
+          violations.push(`${route.source} declares ${kind} but no marker found`);
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
+    // Guard against a vacuous pass: the sweep must actually have run.
+    expect(checkedPairs).toBeGreaterThan(0);
+  });
+
+  it("actually exercises the security-critical webhook-signature column", () => {
+    // If a refactor ever dropped these declarations from the catalog the sweep
+    // above would pass vacuously for them; assert each is present at least once.
+    const declaredKinds = new Set<ApiAuthKind>(
+      API_SURFACE.flatMap((r) => r.operations.map((op) => op.auth))
+    );
+    for (const kind of [
+      "stripe_signature",
+      "twilio_signature",
+      "resend_signature",
+    ] as const) {
+      expect(declaredKinds.has(kind), `no operation declares ${kind}`).toBe(
+        true
+      );
+    }
+  });
+
+  // Non-vacuous proof: the sensor genuinely fails on drift. Planted sources,
+  // mirroring the route-auth-inventory mutation fixtures.
+  it("flags a handler that declares stripe_signature but never calls constructEvent", () => {
+    const source = `
+export async function POST(request: Request) {
+  const body = await request.text();
+  return new Response(body);
+}
+`;
+    expect(authKindMarkerMissing("stripe_signature", source)).toBe(true);
+  });
+
+  it("does NOT flag a handler that really calls the declared guard", () => {
+    const source = `
+import { stripe } from "@/lib/stripe";
+export async function POST(request: Request) {
+  const event = stripe.webhooks.constructEvent(body, sig, secret);
+  return Response.json({ received: true, id: event.id });
+}
+`;
+    expect(authKindMarkerMissing("stripe_signature", source)).toBe(false);
+  });
+
+  it("does not count a guard that appears only in a comment or string as real", () => {
+    const commentOnly = `
+export async function POST() {
+  // constructEvent() is intentionally not called here
+  const note = "constructEvent(";
+  return new Response(note);
+}
+`;
+    expect(authKindMarkerMissing("stripe_signature", commentOnly)).toBe(true);
+  });
+
+  it("returns no violation for auth kinds that are not marker-enforced", () => {
+    // `none` / `rate_limited_public` / `clerk_session` carry no positive marker
+    // and must never be reported as drift by this lens.
+    expect(authKindMarkerMissing("none", "export async function GET() {}")).toBe(
+      false
+    );
+    expect(
+      authKindMarkerMissing(
+        "rate_limited_public",
+        "export async function GET() {}"
+      )
+    ).toBe(false);
+    expect(
+      authKindMarkerMissing("clerk_session", "export async function GET() {}")
+    ).toBe(false);
   });
 });

@@ -95,6 +95,14 @@ function webhookRequest() {
   });
 }
 
+/** A webhook POST with NO stripe-signature header (unsigned request). */
+function unsignedWebhookRequest() {
+  return new NextRequest('http://localhost:3000/api/webhooks/stripe', {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
 function completedEvent() {
   return {
     type: 'checkout.session.completed',
@@ -775,5 +783,62 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
         fields: expect.objectContaining({ reason: 'already_cancelled' }),
       })
     );
+  });
+});
+
+// #1329 (Batch D, §8): negative signature tests for the Stripe webhook route.
+// Template: tests/unit/resend-webhook-route.test.ts. Every case is NON-VACUOUS —
+// each asserts BOTH the reject status AND that the route never reached
+// signature construction / payment mutation. If signature verification were
+// bypassed (e.g. the `!signature` / missing-secret guards deleted, or
+// constructEvent's throw ignored), the route would proceed to
+// `constructEvent`/`confirmPaidRegistration` and the "not called" assertions
+// would fail, turning the test red.
+describe('Stripe webhook signature rejection (#1329)', () => {
+  it('rejects a request with a MISSING stripe-signature header (ERR_PAY_006, 401)', async () => {
+    const response = await POST(unsignedWebhookRequest());
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toMatchObject({
+      code: 'ERR_PAY_006',
+    });
+    // Non-vacuous: the route must reject before verifying or processing.
+    expect(mocks.constructEvent).not.toHaveBeenCalled();
+    expect(mocks.registrationFindUnique).not.toHaveBeenCalled();
+    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects an INVALID signature when constructEvent throws (ERR_PAY_003, 401)', async () => {
+    // Stripe SDK's constructEvent throws on a signature/secret mismatch —
+    // the same failure a forged or tampered payload produces.
+    mocks.constructEvent.mockImplementation(() => {
+      throw new Error('No signatures found matching the expected signature');
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toMatchObject({
+      code: 'ERR_PAY_003',
+    });
+    expect(mocks.constructEvent).toHaveBeenCalledTimes(1);
+    // Non-vacuous: a rejected signature must never mutate a registration.
+    expect(mocks.registrationFindUnique).not.toHaveBeenCalled();
+    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects when STRIPE_WEBHOOK_SECRET is UNSET (ERR_PAY_004, 500)', async () => {
+    delete process.env.STRIPE_WEBHOOK_SECRET;
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toMatchObject({
+      code: 'ERR_PAY_004',
+    });
+    // Non-vacuous: with no configured secret the route must fail closed and
+    // never attempt to construct/verify the event.
+    expect(mocks.constructEvent).not.toHaveBeenCalled();
+    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
   });
 });
