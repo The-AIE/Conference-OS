@@ -5,7 +5,7 @@
  */
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
-import { SpeakerCard, type SpeakerCardTalk } from "@/components/SpeakerCard";
+import { SpeakerCard, type SpeakerCardTalk } from "@/components/speaker-card";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 import { resolveVisualTemplate } from "@/lib/visual-templates";

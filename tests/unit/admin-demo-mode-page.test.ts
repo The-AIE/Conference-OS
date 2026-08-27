@@ -137,7 +137,7 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
 
   it("updateDemoMode remains requireAdmin-gated (server action)", async () => {
     const source = await readFile(
-      "src/app/(admin)/organizer/events/[slug]/settings/actions.ts",
+      "src/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle.ts",
       "utf8"
     );
     const fnStart = source.indexOf("export async function updateDemoMode");
@@ -157,7 +157,7 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
     // sweep; dropping either call reopens the toggle-race charge this issue
     // closes, so pin that both are invoked under the `demoMode === true` guard.
     const source = await readFile(
-      "src/app/(admin)/organizer/events/[slug]/settings/actions.ts",
+      "src/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle.ts",
       "utf8"
     );
     const fnStart = source.indexOf("export async function updateDemoMode");

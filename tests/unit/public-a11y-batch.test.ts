@@ -54,7 +54,7 @@ vi.mock('lucide-react', () => ({
 
 import PublicLayoutClient from '../../src/app/(public)/public-layout-client';
 import ScheduleClient from '../../src/app/(public)/events/[eventSlug]/schedule/schedule-client';
-import { SpeakerCard } from '../../src/components/SpeakerCard';
+import { SpeakerCard } from '../../src/components/speaker-card';
 import type { PublicBrandPayload } from '../../src/lib/public-brand';
 import { DEFAULT_VISUAL_TEMPLATE } from '../../src/lib/visual-templates';
 
@@ -216,7 +216,7 @@ describe('public a11y batch (#403–#405)', () => {
 
   it('venue block on event landing is not a top-level h2 in source', () => {
     const src = source(
-      'src/app/(public)/events/[eventSlug]/components/event-landing-sections.tsx'
+      'src/app/(public)/events/[eventSlug]/components/landing-sections/_shared.tsx'
     );
     // Location metadata uses a styled paragraph, not a section heading.
     expect(src).toMatch(

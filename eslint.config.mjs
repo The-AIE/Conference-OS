@@ -60,6 +60,28 @@ const eslintConfig = defineConfig([
       ],
     },
   },
+  // File size (§6). Warn-only — reported, never blocking (same as CI).
+  // One exported React component per file → 600 for .tsx.
+  {
+    files: ["**/*.tsx"],
+    rules: {
+      "max-lines": [
+        "warn",
+        { max: 600, skipBlankLines: false, skipComments: false },
+      ],
+    },
+  },
+  // actions.ts splits by domain at 800 lines; the split domain files under
+  // ./actions/ carry the same budget.
+  {
+    files: ["**/actions.ts", "**/actions/*.ts"],
+    rules: {
+      "max-lines": [
+        "warn",
+        { max: 800, skipBlankLines: false, skipComments: false },
+      ],
+    },
+  },
   // Logger implementations write JSON lines via console (intentional).
   {
     files: ["src/lib/logger.ts", "src/lib/client-errors.ts"],

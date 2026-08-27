@@ -1,0 +1,554 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { isDeniedMcpTool, roleCanReach, type McpAuthContext } from "../mcp-acl";
+import { notifyCfpStatusChange } from "../cfp-comms";
+import { buildSegmentRegistrationWhere } from "../segments";
+import { MCP_CRM_TOOLS } from "../mcp-crm";
+import { MCP_EXPENSE_TOOLS } from "../mcp-expenses";
+import { MCP_KARMA_TOOLS } from "../mcp-karma";
+import { MCP_DESIGN_TOOLS } from "../mcp-design";
+import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
+import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, upsertFaq, listAllEvents, createEvent, createApiKeyTool } from "./handlers";
+
+const REGISTRY: ToolDescriptor[] = [
+  // ── read ──
+  {
+    tier: "read",
+    write: false,
+    handler: getEventInfo,
+    def: makeDef(
+      "get_event_info",
+      "Returns event details including name, dates, venue, format, and status",
+      {
+        type: "object",
+        properties: { eventId: { type: "string", description: "The event ID" } },
+        required: ["eventId"],
+      },
+      "Returns the event record: id, name, slug, description, start/end dates, status, format, capacity, website, and social handles. Errors if the event is missing.",
+      "read",
+      false
+    ),
+  },
+  {
+    tier: "read",
+    write: false,
+    handler: listSessions,
+    def: makeDef(
+      "list_sessions",
+      "Returns the event schedule with sessions, times, speakers, and rooms",
+      {
+        type: "object",
+        properties: {
+          eventId: { type: "string", description: "The event ID" },
+          trackId: { type: "string", description: "Optional track ID to filter by" },
+          date: { type: "string", description: "Optional ISO date to filter by day" },
+        },
+        required: ["eventId"],
+      },
+      "Lists published sessions for the event (title, description, speaker, times, type, room, track). Optional trackId and ISO date filters narrow the set. Ordered by start time.",
+      "read",
+      false
+    ),
+  },
+  {
+    tier: "read",
+    write: false,
+    handler: listSpeakers,
+    def: makeDef(
+      "list_speakers",
+      "Returns speaker information from confirmed CFP submissions and sessions",
+      {
+        type: "object",
+        properties: { eventId: { type: "string", description: "The event ID" } },
+        required: ["eventId"],
+      },
+      "Derives a deduplicated speaker list from published sessions with a speaker name: bio, photo, social links, and the sessions each person is on.",
+      "read",
+      false
+    ),
+  },
+  {
+    tier: "read",
+    write: false,
+    handler: getRegistrationStatus,
+    def: makeDef(
+      "get_registration_status",
+      "Check if an email is registered for an event and their status",
+      {
+        type: "object",
+        properties: {
+          eventId: { type: "string", description: "The event ID" },
+          email: { type: "string", description: "Attendee email address" },
+        },
+        required: ["eventId", "email"],
+      },
+      "Looks up a registration by event + email. Returns registered=false or status, name, ticket type, check-in, and registeredAt.",
+      "read",
+      false
+    ),
+  },
+  {
+    tier: "read",
+    write: false,
+    handler: searchFaq,
+    def: makeDef(
+      "search_faq",
+      "Search event FAQ items by keyword",
+      {
+        type: "object",
+        properties: {
+          eventId: { type: "string", description: "The event ID" },
+          query: { type: "string", description: "Search query" },
+        },
+        required: ["eventId"],
+      },
+      "Returns published FAQ items matching the query (question/answer contains, case-insensitive). Empty query returns all published FAQs for the event.",
+      "read",
+      false
+    ),
+  },
+  {
+    tier: "read",
+    write: false,
+    handler: getVenueInfo,
+    def: makeDef(
+      "get_venue_info",
+      "Returns venue details including address, rooms, and logistics",
+      {
+        type: "object",
+        properties: { eventId: { type: "string", description: "The event ID" } },
+        required: ["eventId"],
+      },
+      "Returns the event venue: address, map, parking, accessibility, wifi, emergency contact, floor plan, and active rooms.",
+      "read",
+      false
+    ),
+  },
+  {
+    tier: "read",
+    write: false,
+    handler: listSponsors,
+    def: makeDef(
+      "list_sponsors",
+      "Returns event sponsors ordered by tier",
+      {
+        type: "object",
+        properties: { eventId: { type: "string", description: "The event ID" } },
+        required: ["eventId"],
+      },
+      "Lists event sponsors ordered by tier display order: company name, website, logo, description, and tier name.",
+      "read",
+      false
+    ),
+  },
+  {
+    tier: "read",
+    write: false,
+    handler: listSavedSegments,
+    def: makeDef(
+      "list_saved_segments",
+      "List SavedSegment definitions for an event (id, name, updatedAt)",
+      {
+        type: "object",
+        properties: {
+          eventId: { type: "string", description: "The event ID" },
+        },
+        required: ["eventId"],
+      },
+      "Returns organizer-defined SavedSegments for the event: id, name, updatedAt (no full filter dump). Read-only; event-scoped API keys cannot list other events' segments.",
+      "read",
+      false
+    ),
+  },
+  {
+    tier: "read",
+    write: false,
+    handler: evaluateSavedSegment,
+    def: makeDef(
+      "evaluate_saved_segment",
+      "Count (and optionally sample) registrations matching a SavedSegment or an inline dry-run definition",
+      {
+        type: "object",
+        properties: {
+          eventId: {
+            type: "string",
+            description:
+              "Event ID (required for inline definition; optional when segmentId is provided)",
+          },
+          segmentId: {
+            type: "string",
+            description: "SavedSegment id to evaluate",
+          },
+          definition: {
+            type: "object",
+            description:
+              "Optional inline filter tree for dry-run (same shape as SavedSegment.definition). Requires eventId.",
+          },
+          sampleSize: {
+            type: "number",
+            description: `Bounded sample of matching registration id/email (0–${MAX_SEGMENT_SAMPLE}; default ${MAX_SEGMENT_SAMPLE})`,
+          },
+        },
+      },
+      "Evaluates a segment via compileSegmentFilter / buildSegmentRegistrationWhere only (no parallel query language). Returns match count always, plus a bounded sample (≤50) of {id, email}. Accepts segmentId or inline definition+eventId. Event-scoped keys cannot evaluate other events' segments.",
+      "read",
+      false
+    ),
+  },
+
+  // ── speaker admin ──
+  {
+    tier: "speaker",
+    write: true,
+    handler: updateSpeaker,
+    def: makeDef(
+      "update_speaker",
+      "Update speaker fields on a session (name, title, company, bio, photo, socials). Requires Speaker Administrator.",
+      {
+        type: "object",
+        properties: {
+          sessionId: { type: "string", description: "The session ID whose speaker fields to update" },
+          speakerName: { type: "string" },
+          speakerTitle: { type: "string" },
+          speakerCompany: { type: "string" },
+          speakerBio: { type: "string" },
+          speakerPhoto: { type: "string", description: "Photo URL" },
+          speakerXHandle: { type: "string" },
+          speakerLinkedin: { type: "string" },
+        },
+        required: ["sessionId"],
+      },
+      "Patches speaker fields on an existing session. Enforces event scope of the API key. Audits before/after.",
+      "speaker",
+      true
+    ),
+  },
+  {
+    tier: "speaker",
+    write: false,
+    handler: listCfpSubmissions,
+    def: makeDef(
+      "list_cfp_submissions",
+      "List CFP (call-for-papers) submissions for an event, optionally filtered by status. Requires Speaker Administrator.",
+      {
+        type: "object",
+        properties: {
+          eventId: { type: "string", description: "The event ID" },
+          status: {
+            type: "string",
+            description: `Optional: ${CFP_STATUSES.join(", ")}`,
+          },
+        },
+      },
+      "Lists CFP submissions for an event with optional status filter. Includes submitter identity and talk metadata.",
+      "speaker",
+      false
+    ),
+  },
+  {
+    tier: "speaker",
+    write: true,
+    handler: setCfpStatus,
+    def: makeDef(
+      "set_cfp_status",
+      "Set the status of a CFP submission (e.g. ACCEPTED, DECLINED, WAITLISTED). For those three, the speaker is emailed automatically unless notify=false. Requires Speaker Administrator.",
+      {
+        type: "object",
+        properties: {
+          submissionId: { type: "string", description: "The CFP submission ID" },
+          status: { type: "string", description: CFP_STATUSES.join(", ") },
+          notify: {
+            type: "boolean",
+            description: "Send the speaker email for ACCEPTED/DECLINED/WAITLISTED. Default true.",
+          },
+        },
+        required: ["submissionId", "status"],
+      },
+      "Updates CFP status with event-scope enforcement. Optionally emails the speaker via notifyCfpStatusChange for accept/decline/waitlist.",
+      "speaker",
+      true
+    ),
+  },
+
+  // ── event admin ──
+  {
+    tier: "event",
+    write: true,
+    handler: updateEvent,
+    def: makeDef(
+      "update_event",
+      "Update event settings (name, description, status, CFP/ticket/scholarship toggles, agent, socials). Requires Event Administrator.",
+      {
+        type: "object",
+        properties: {
+          eventId: { type: "string", description: "The event ID" },
+          name: { type: "string" },
+          description: { type: "string" },
+          status: { type: "string", description: EVENT_STATUSES.join(", ") },
+          timezone: { type: "string" },
+          websiteUrl: { type: "string" },
+          supportEmail: { type: "string" },
+          hashtag: { type: "string" },
+          xHandle: { type: "string" },
+          linkedinUrl: { type: "string" },
+          cfpOpen: { type: "boolean" },
+          cfpCloseDate: { type: "string", description: "ISO date" },
+          scholarshipOpen: { type: "boolean" },
+          ticketSaleOpen: { type: "boolean" },
+          agentEnabled: { type: "boolean" },
+          agentName: { type: "string" },
+          agentGreeting: { type: "string" },
+          totalCapacity: { type: "number" },
+        },
+      },
+      "Allowlisted patch of event settings. Audits the patch. Requires event_admin or higher.",
+      "event",
+      true
+    ),
+  },
+  {
+    tier: "event",
+    write: true,
+    handler: createSession,
+    def: makeDef(
+      "create_session",
+      "Create a new schedule session for an event. Requires Event Administrator.",
+      {
+        type: "object",
+        properties: {
+          eventId: { type: "string" },
+          title: { type: "string" },
+          startTime: { type: "string", description: "ISO datetime" },
+          endTime: { type: "string", description: "ISO datetime" },
+          description: { type: "string" },
+          sessionType: { type: "string", description: SESSION_TYPES.join(", ") },
+          speakerName: { type: "string" },
+          speakerTitle: { type: "string" },
+          speakerCompany: { type: "string" },
+          speakerBio: { type: "string" },
+          trackId: { type: "string" },
+          roomId: { type: "string" },
+          isPublished: { type: "boolean" },
+        },
+        required: ["title", "startTime", "endTime"],
+      },
+      "Creates a session (draft by default). Audits create. Requires event_admin or higher.",
+      "event",
+      true
+    ),
+  },
+  {
+    tier: "event",
+    write: true,
+    handler: updateSession,
+    def: makeDef(
+      "update_session",
+      "Update or publish an existing session (schedule, room, track, publish state, speaker fields). Requires Event Administrator.",
+      {
+        type: "object",
+        properties: {
+          sessionId: { type: "string" },
+          title: { type: "string" },
+          description: { type: "string" },
+          startTime: { type: "string" },
+          endTime: { type: "string" },
+          isPublished: { type: "boolean" },
+          sessionType: { type: "string", description: SESSION_TYPES.join(", ") },
+          trackId: { type: "string" },
+          roomId: { type: "string" },
+          slidesUrl: { type: "string" },
+          recordingUrl: { type: "string" },
+          speakerName: { type: "string" },
+          speakerTitle: { type: "string" },
+          speakerCompany: { type: "string" },
+          speakerBio: { type: "string" },
+          speakerPhoto: { type: "string" },
+          speakerXHandle: { type: "string" },
+          speakerLinkedin: { type: "string" },
+        },
+        required: ["sessionId"],
+      },
+      "Allowlisted patch of session fields with event-scope check. Audits the patch.",
+      "event",
+      true
+    ),
+  },
+  {
+    tier: "event",
+    write: true,
+    handler: upsertFaq,
+    def: makeDef(
+      "upsert_faq",
+      "Create a new FAQ item, or update an existing one when 'id' is provided. Requires Event Administrator.",
+      {
+        type: "object",
+        properties: {
+          eventId: { type: "string" },
+          id: { type: "string", description: "Provide to update an existing FAQ item" },
+          question: { type: "string" },
+          answer: { type: "string" },
+          category: { type: "string" },
+          isPublished: { type: "boolean" },
+          displayOrder: { type: "number" },
+        },
+      },
+      "Creates or updates a FAQ item. Update path enforces event scope on the existing row.",
+      "event",
+      true
+    ),
+  },
+
+  // ── conference-os admin (system) ──
+  {
+    tier: "system",
+    write: false,
+    handler: listAllEvents,
+    def: makeDef(
+      "list_all_events",
+      "List every event in the system with status and dates. Requires Conference OS Administrator.",
+      { type: "object", properties: {} },
+      "Returns all events (id, name, slug, status, start/end). Cross-event; cos_admin only.",
+      "system",
+      false
+    ),
+  },
+  {
+    tier: "system",
+    write: true,
+    handler: createEvent,
+    def: makeDef(
+      "create_event",
+      "Create a new conference/event. Requires Conference OS Administrator.",
+      {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          slug: { type: "string", description: "Optional; derived from name if omitted" },
+          description: { type: "string" },
+          startDate: { type: "string", description: "ISO date" },
+          endDate: { type: "string", description: "ISO date" },
+          timezone: { type: "string" },
+          status: { type: "string", description: EVENT_STATUSES.join(", ") },
+        },
+        required: ["name", "startDate", "endDate"],
+      },
+      "Creates an Event row. Slug is slugified from name when omitted. Audits create.",
+      "system",
+      true
+    ),
+  },
+  {
+    tier: "system",
+    write: true,
+    handler: createApiKeyTool,
+    def: makeDef(
+      "create_api_key",
+      "Mint a new role-scoped API key (returns the token once). Requires Conference OS Administrator.",
+      {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Human label for the key" },
+          mcpRole: {
+            type: "string",
+            description: "speaker_admin | event_admin | cos_admin",
+          },
+          eventId: {
+            type: "string",
+            description: "Required for speaker_admin/event_admin; omit for a system-wide cos_admin key",
+          },
+          scopes: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional REST scope override; defaults to the role bundle",
+          },
+          expiresInDays: { type: "number", description: "Optional expiry in days" },
+        },
+        required: ["name", "mcpRole"],
+      },
+      "Mints an ApiKey with mcpRole + scopes. Token returned once. speaker/event roles require eventId.",
+      "system",
+      true
+    ),
+  },
+
+  // ── CRM (#880) — thin wrappers over src/lib/crm/local.ts ──
+  ...MCP_CRM_TOOLS.map((t) => ({
+    tier: t.tier,
+    write: t.write,
+    handler: t.handler,
+    def: makeDef(
+      t.name,
+      t.description,
+      t.inputSchema,
+      t.behaviorSummary,
+      t.tier,
+      t.write
+    ),
+  })),
+
+  // ── Expenses / budget (#1188) — agents populate event P&L ──
+  ...MCP_EXPENSE_TOOLS.map((t) => ({
+    tier: t.tier,
+    write: t.write,
+    requiredScopes: t.requiredScopes,
+    handler: t.handler,
+    def: makeDef(
+      t.name,
+      t.description,
+      t.inputSchema,
+      t.behaviorSummary,
+      t.tier,
+      t.write,
+      t.requiredScopes
+    ),
+  })),
+
+  // ── Karma catalog (#1066) — agent-fulfillable community actions ──
+  ...MCP_KARMA_TOOLS.map((t) => ({
+    tier: t.tier,
+    write: t.write,
+    handler: t.handler,
+    def: makeDef(
+      t.name,
+      t.description,
+      t.inputSchema,
+      t.behaviorSummary,
+      t.tier,
+      t.write
+    ),
+  })),
+
+  // ── Tenant design contract (#1152) — read-only resolved identity ──
+  ...MCP_DESIGN_TOOLS.map((t) => ({
+    tier: t.tier,
+    write: t.write,
+    handler: t.handler,
+    def: makeDef(
+      t.name,
+      t.description,
+      t.inputSchema,
+      t.behaviorSummary,
+      t.tier,
+      t.write
+    ),
+  })),
+];
+
+export const BY_NAME = new Map(REGISTRY.map((t) => [t.def.name, t]));
+
+/** Full set of tool definitions (all tiers) — single source of truth for docs. */
+
+export const MCP_TOOLS: readonly McpToolDefinition[] = REGISTRY.map((t) => t.def);
+
+/** Only the tools a given role is permitted to see/call. */
+
+export function toolsForRole(role: McpAuthContext["role"]): McpToolDefinition[] {
+  return REGISTRY.filter(
+    (t) => !isDeniedMcpTool(t.def.name) && roleCanReach(role, t.tier)
+  ).map((t) => t.def);
+}
+
+// ─── Capability reference (docs + agent manifest) ────────

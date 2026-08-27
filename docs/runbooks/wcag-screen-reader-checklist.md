@@ -28,7 +28,7 @@ Public event chrome and several public forms received skip link, mobile nav, foc
 | Public layout skip/main | `src/app/(public)/layout.tsx` |
 | CFP / register / group / review / schedule / scholarships / volunteers / speakers | under `src/app/(public)/events/[eventSlug]/…` as listed in #103 |
 | Landing sections, contact verification | event-landing-sections, contact-verification |
-| Speaker cards | `src/components/SpeakerCard.tsx` |
+| Speaker cards | `src/components/speaker-card.tsx` |
 | Regression tests | `tests/unit/public-a11y-batch.test.ts` |
 
 ### This PR / branch (issue #103 automated pass)

@@ -87,7 +87,7 @@ describe('updateEventTicketConfig (#1399)', () => {
   it('does not write ticketTransferCutoffAt in the action source', () => {
     const source = readFileSync(
       resolve(
-        'src/app/(admin)/organizer/events/[slug]/settings/actions.ts'
+        'src/app/(admin)/organizer/events/[slug]/settings/actions/ticket-config.ts'
       ),
       'utf8'
     );

@@ -19,7 +19,7 @@ const files = [
   'src/app/(public)/events/[eventSlug]/scholarships/confirm/page.tsx',
   'src/app/(public)/events/[eventSlug]/scholarships/page.tsx',
   'src/app/(public)/events/[eventSlug]/page.tsx',
-  'src/components/SpeakerCard.tsx',
+  'src/components/speaker-card.tsx',
 ];
 
 // Plain-string replacements — a template literal that starts a public event
