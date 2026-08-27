@@ -41,6 +41,8 @@ import {
   locateJobUsesLine,
   parseSameRepoUses,
   reasonNotAncestor,
+  reasonNotAncestorOfEither,
+  resolveCliHeadRef,
 } from "./workflow-pin-lint.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -239,6 +241,87 @@ test("1 exists-but-not-ancestor: the #1565 bug a cat-file-only check would miss"
     "failure message must name the dangling SHA"
   );
   assert.match(formatFailure(failure), /not an ancestor/);
+});
+
+test("1b in-flight re-pin: pin on the branch under review passes only with headRef", () => {
+  const fixture = makePinRepo();
+  git(fixture.repo, ["checkout", "-b", "pr-branch"]);
+  writeFileSync(join(fixture.repo, COW_PATH), `${COW_YAML}# edited callee\n`);
+  git(fixture.repo, ["add", COW_PATH]);
+  git(fixture.repo, ["commit", "-m", "callee change (not yet on main)"]);
+  const branchSha = git(fixture.repo, ["rev-parse", "HEAD"]);
+
+  writeFileSync(
+    join(fixture.workflowsDir, "caller.yml"),
+    callerYaml(branchSha)
+  );
+
+  // Base-only (the `push` lint on main): still a non-ancestor failure.
+  const baseOnly = lintWorkflowPins(fixture.workflowsDir, {
+    gitCwd: fixture.repo,
+    baseRef: fixture.mainSha,
+  });
+  assert.equal(baseOnly.passed, false);
+  assert.equal(baseOnly.failures[0].sha, branchSha);
+  assert.equal(
+    baseOnly.failures[0].reason,
+    reasonNotAncestor(fixture.mainSha),
+    "the allowance must be opt-in via headRef, never implicit"
+  );
+
+  const inFlight = lintWorkflowPins(fixture.workflowsDir, {
+    gitCwd: fixture.repo,
+    baseRef: fixture.mainSha,
+    headRef: branchSha,
+  });
+  console.log("[non-vacuity 1b in-flight re-pin]", inFlight);
+  assert.equal(inFlight.passed, true, JSON.stringify(inFlight.failures));
+  assert.equal(inFlight.checked, 1);
+
+  // Non-vacuity: headRef is not a blanket pass. A commit reachable from
+  // neither ref — the #1565 bug — still fails, and the reason names both.
+  writeFileSync(
+    join(fixture.workflowsDir, "caller.yml"),
+    callerYaml(fixture.danglingSha)
+  );
+  const stillDangling = lintWorkflowPins(fixture.workflowsDir, {
+    gitCwd: fixture.repo,
+    baseRef: fixture.mainSha,
+    headRef: branchSha,
+  });
+  assert.equal(stillDangling.passed, false);
+  assert.equal(stillDangling.failures.length, 1);
+  assert.equal(stillDangling.failures[0].sha, fixture.danglingSha);
+  assert.equal(
+    stillDangling.failures[0].reason,
+    reasonNotAncestorOfEither(fixture.mainSha, branchSha)
+  );
+  assert.match(formatFailure(stillDangling.failures[0]), /not an ancestor/);
+
+  // A pin on the branch that lacks the callee file still fails the
+  // file-presence check; the allowance only relaxes ancestry.
+  git(fixture.repo, ["checkout", "-f", "main"]);
+  writeFileSync(
+    join(fixture.workflowsDir, "caller.yml"),
+    callerYaml(fixture.withoutFileSha)
+  );
+  const missingFile = lintWorkflowPins(fixture.workflowsDir, {
+    gitCwd: fixture.repo,
+    baseRef: fixture.mainSha,
+    headRef: branchSha,
+  });
+  assert.equal(missingFile.passed, false);
+  assert.equal(missingFile.failures[0].reason, REASON_MISSING_FILE);
+});
+
+test("resolveCliHeadRef: HEAD everywhere except a push run", () => {
+  assert.equal(resolveCliHeadRef({ GITHUB_EVENT_NAME: "pull_request" }), "HEAD");
+  assert.equal(resolveCliHeadRef({}), "HEAD");
+  assert.equal(resolveCliHeadRef({ GITHUB_EVENT_NAME: "push" }), undefined);
+  assert.equal(
+    resolveCliHeadRef({ GITHUB_EVENT_NAME: "push", WORKFLOW_PIN_HEAD_REF: "x" }),
+    "x"
+  );
 });
 
 test("2 genuine ancestor of the throwaway repo's main passes", () => {

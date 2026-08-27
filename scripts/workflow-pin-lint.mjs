@@ -17,6 +17,16 @@
  * `steps[].uses` are not references). Does not infer the integration branch
  * from HEAD / GITHUB_SHA of the branch being linted.
  *
+ * In-flight re-pin allowance: a PR that edits the callee must re-pin the
+ * caller to a commit carrying the new callee bytes — the trust suite
+ * (`scripts/neon-rehearsal-trust.test.mjs`) compares the pinned callee to
+ * the tree byte-for-byte — and no such commit can be an ancestor of the PR
+ * base yet. `opts.headRef` therefore accepts a pin that is an ancestor of
+ * the branch under review. It is not a hole in the #1565 check: a commit
+ * reachable from no ref (the original bug) is an ancestor of neither ref,
+ * and the `push` lint on the integration branch still runs base-only, so a
+ * merge that orphans the pin (squash) is still caught there.
+ *
  * CLI (no args, what `quality` runs):
  *   node scripts/workflow-pin-lint.mjs
  */
@@ -48,6 +58,15 @@ export const REASON_MISSING_FILE = "workflow file not present at pinned commit";
  */
 export function reasonNotAncestor(baseRef) {
   return `SHA exists but is not an ancestor of ${baseRef}`;
+}
+
+/**
+ * @param {string} baseRef
+ * @param {string} headRef
+ * @returns {string}
+ */
+export function reasonNotAncestorOfEither(baseRef, headRef) {
+  return `SHA exists but is not an ancestor of ${baseRef} or of ${headRef}`;
 }
 
 /**
@@ -235,8 +254,12 @@ export function collectJobLevelUses(dir) {
  * `opts.baseRef` is the integration branch (PR base / main / release), never
  * HEAD of the branch being linted. Tests inject a synthetic ref here.
  *
+ * `opts.headRef`, when set, is the branch under review: a pin that is not
+ * yet on `baseRef` but is an ancestor of `headRef` is an in-flight re-pin
+ * and passes. Omit it (the `push` lint) for base-only ancestry.
+ *
  * @param {string} dir directory of workflow YAML files
- * @param {{ baseRef: string, gitCwd?: string }} opts
+ * @param {{ baseRef: string, gitCwd?: string, headRef?: string }} opts
  * @returns {{
  *   passed: boolean,
  *   failures: Array<{ file: string, line: number, sha: string, reason: string }>,
@@ -251,6 +274,10 @@ export function lintWorkflowPins(dir, opts) {
   }
   const gitCwd = opts.gitCwd ?? dir;
   const baseRef = opts.baseRef;
+  const headRef =
+    typeof opts.headRef === "string" && opts.headRef.length > 0
+      ? opts.headRef
+      : null;
 
   const failures = [];
   let checked = 0;
@@ -290,13 +317,17 @@ export function lintWorkflowPins(dir, opts) {
     }
 
     if (!gitIsAncestor(gitCwd, ref, baseRef)) {
-      failures.push({
-        file: pin.file,
-        line: pin.line,
-        sha: ref,
-        reason: reasonNotAncestor(baseRef),
-      });
-      continue;
+      if (!headRef || !gitIsAncestor(gitCwd, ref, headRef)) {
+        failures.push({
+          file: pin.file,
+          line: pin.line,
+          sha: ref,
+          reason: headRef
+            ? reasonNotAncestorOfEither(baseRef, headRef)
+            : reasonNotAncestor(baseRef),
+        });
+        continue;
+      }
     }
 
     if (!gitCatFileExists(gitCwd, `${ref}:${pin.workflowPath}`)) {
@@ -342,6 +373,19 @@ export function resolveCliBaseRef(env = process.env) {
 }
 
 /**
+ * The branch under review, whose commits an in-flight re-pin may name. Only
+ * a `pull_request` run has one; a `push` run's base ref already is its head.
+ *
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string | undefined}
+ */
+export function resolveCliHeadRef(env = process.env) {
+  if (env.WORKFLOW_PIN_HEAD_REF) return env.WORKFLOW_PIN_HEAD_REF;
+  if (env.GITHUB_EVENT_NAME === "push") return undefined;
+  return "HEAD";
+}
+
+/**
  * @param {{ file: string, line: number, sha: string, reason: string }} failure
  * @returns {string}
  */
@@ -361,7 +405,8 @@ function main(argv = process.argv.slice(2)) {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const dir = join(repoRoot, ".github", "workflows");
   const baseRef = baseRefOverride || resolveCliBaseRef();
-  const result = lintWorkflowPins(dir, { gitCwd: repoRoot, baseRef });
+  const headRef = resolveCliHeadRef();
+  const result = lintWorkflowPins(dir, { gitCwd: repoRoot, baseRef, headRef });
 
   if (!result.passed) {
     for (const failure of result.failures) {
@@ -371,7 +416,9 @@ function main(argv = process.argv.slice(2)) {
   }
 
   console.log(
-    `workflow-pin-lint: ${result.checked} same-repo pin(s) ok against ${baseRef}`
+    `workflow-pin-lint: ${result.checked} same-repo pin(s) ok against ${baseRef}${
+      headRef ? ` (in-flight re-pins allowed on ${headRef})` : ""
+    }`
   );
 }
 
