@@ -7,6 +7,7 @@
 import {
   identityInputFromRecord,
   resolveEventIdentity,
+  type IdentityTokenKey,
   type ResolvedEventIdentity,
 } from '@/lib/event-identity';
 import { buildThemeCss } from '@/lib/theme';
@@ -51,12 +52,25 @@ export function resolveEventThemeCss(
     identityInputFromRecord(event)
   );
 
+  // Emit a token ONLY when an actual layer (event or organization) configured
+  // it. A token that fell through to the product fallback is left unset so the
+  // page keeps inheriting the global palette exactly as it did before #1451.
+  // This matters: `buildThemeCss` re-shades each base hex with darken()/lighten()
+  // into scoped variables that are NOT byte-identical to globals.css (e.g. the
+  // launchpad accent #ef8b39 vs the global --color-rocket-500 #ec7723), so
+  // emitting the fallback palette would visibly shift every unbranded event.
+  // #1451 must change branded rendering only. `fontKey` is still returned
+  // resolved (fallback = 'geist') for the layout's font <link> and broadside
+  // decision, which behave identically to the pre-change code at the fallback.
+  const configured = (key: IdentityTokenKey): string | null =>
+    identity.sources[key] === 'fallback' ? null : identity[key];
+
   const css = buildThemeCss({
-    themePrimaryColor: identity.primaryColor,
-    themeAccentColor: identity.accentColor,
-    themeDarkBg: identity.darkBg,
-    themeFont: identity.font,
-    themeButtonStyle: identity.buttonStyle,
+    themePrimaryColor: configured('primaryColor'),
+    themeAccentColor: configured('accentColor'),
+    themeDarkBg: configured('darkBg'),
+    themeFont: configured('font'),
+    themeButtonStyle: configured('buttonStyle'),
   });
 
   return { css, fontKey: identity.font, identity };
