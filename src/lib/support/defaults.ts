@@ -4,6 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 
+import type { SupportCasePriorityName } from '@/lib/support/workflow-config';
+
 /**
  * Default support-desk queues seeded per event (#877).
  * Naming: these feed SupportCase (never "ticket").
@@ -18,6 +20,13 @@ export type DefaultSupportQueueDef = {
   sortOrder: number;
   /** Suggested first-response SLA (minutes); null = unset. */
   slaMinutes: number | null;
+  /**
+   * #1601 owner decision: initial SupportCase.priority for new cases landing
+   * in this queue. Undefined = no queue-level default (falls back to NORMAL
+   * at read time, see getNewCasePriorityForQueue in queues.ts). Mutable per
+   * case afterward — this only seeds the INITIAL value.
+   */
+  defaultPriority?: SupportCasePriorityName;
 };
 
 /**
@@ -32,6 +41,8 @@ export const DEFAULT_SUPPORT_QUEUES: readonly DefaultSupportQueueDef[] = [
     isDefault: false,
     sortOrder: 10,
     slaMinutes: 240,
+    // #1601 owner decision: all inbound Sponsors-queue cases start HIGH.
+    defaultPriority: 'HIGH',
   },
   {
     slug: 'tickets',

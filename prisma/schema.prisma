@@ -3888,6 +3888,13 @@ model SupportQueue {
   sortOrder      Int                 @default(0)
   /// #889: when true, organizers may receive email updates (assignment / inbound / mention).
   emailUpdatesEnabled Boolean        @default(true)
+  /// #1601 Auto-priority-by-queue: initial SupportCase.priority for a new case
+  /// landing in this queue, evaluated at creation alongside routing rules.
+  /// Null falls back to SupportCasePriority.NORMAL (see
+  /// src/lib/support/queues.ts:getNewCasePriorityForQueue). Sets only the
+  /// INITIAL value — never locks a case's priority; organizers may always
+  /// override afterward. Owner decision: Sponsors queue = HIGH.
+  defaultPriority     SupportCasePriority?
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
   cases          SupportCase[]
