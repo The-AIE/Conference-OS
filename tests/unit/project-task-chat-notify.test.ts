@@ -5,16 +5,31 @@
  */
 
 /**
- * Cross-vendor review fix for #972 (PR #1025), finding 5: assignment/blocked
- * transitions deliver to Slack/Discord, gated on each integration's saved
- * config (webhook + event-level enabled toggle), alongside the Resend email.
+ * #1028 (resolves the #972 round-3 HIGH scope cut): Production Hub task
+ * assignment/blocked transitions fan out to Slack/Discord, gated per-trigger
+ * on the `PRODUCTION_TASK` value and routed through the claimed-delivery
+ * ledger — NOT on the integration's bare `enabled` flag.
+ *
+ * These tests drive the REAL `deliverSlackEvent`/`deliverDiscordEvent`
+ * (mocking only prisma, the webhook decrypt, and the low-level HTTP send) so
+ * the trigger gate is exercised for real. The load-bearing assertion is that
+ * an integration scoped to a DIFFERENT trigger receives nothing — that case
+ * would have posted under the pre-#1028 bare-`enabled` implementation.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as SlackModule from '@/lib/integrations/slack';
+import type * as DiscordModule from '@/lib/integrations/discord';
 
 const mocks = vi.hoisted(() => ({
-  slackFindUnique: vi.fn(),
-  discordFindUnique: vi.fn(),
+  slackIntegrationFindUnique: vi.fn(),
+  discordIntegrationFindUnique: vi.fn(),
+  slackDeliveryCreate: vi.fn(),
+  slackDeliveryUpdateMany: vi.fn(),
+  slackDeliveryFindUnique: vi.fn(),
+  discordDeliveryCreate: vi.fn(),
+  discordDeliveryUpdateMany: vi.fn(),
+  discordDeliveryFindUnique: vi.fn(),
   eventMemberFindFirst: vi.fn(),
   sendSlackMessage: vi.fn(),
   sendDiscordMessage: vi.fn(),
@@ -25,17 +40,31 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
-    slackIntegration: { findUnique: mocks.slackFindUnique },
-    discordIntegration: { findUnique: mocks.discordFindUnique },
+    slackIntegration: { findUnique: mocks.slackIntegrationFindUnique },
+    discordIntegration: { findUnique: mocks.discordIntegrationFindUnique },
+    slackDelivery: {
+      create: mocks.slackDeliveryCreate,
+      updateMany: mocks.slackDeliveryUpdateMany,
+      findUnique: mocks.slackDeliveryFindUnique,
+    },
+    discordDelivery: {
+      create: mocks.discordDeliveryCreate,
+      updateMany: mocks.discordDeliveryUpdateMany,
+      findUnique: mocks.discordDeliveryFindUnique,
+    },
     eventMember: { findFirst: mocks.eventMemberFindFirst },
   },
 }));
 
-vi.mock('@/lib/integrations/slack', () => ({
+// Keep the real trigger constants / formatters / DTOs; only stub the HTTP send
+// so `deliverSlackEvent`'s real gating + ledger logic run.
+vi.mock('@/lib/integrations/slack', async (importActual) => ({
+  ...(await importActual<typeof SlackModule>()),
   sendSlackMessage: mocks.sendSlackMessage,
 }));
 
-vi.mock('@/lib/integrations/discord', () => ({
+vi.mock('@/lib/integrations/discord', async (importActual) => ({
+  ...(await importActual<typeof DiscordModule>()),
   sendDiscordMessage: mocks.sendDiscordMessage,
 }));
 
@@ -60,8 +89,14 @@ import {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.slackFindUnique.mockResolvedValue(null);
-  mocks.discordFindUnique.mockResolvedValue(null);
+  mocks.slackIntegrationFindUnique.mockResolvedValue(null);
+  mocks.discordIntegrationFindUnique.mockResolvedValue(null);
+  mocks.slackDeliveryCreate.mockResolvedValue({ id: 'slack-delivery-1' });
+  mocks.slackDeliveryUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.slackDeliveryFindUnique.mockResolvedValue(null);
+  mocks.discordDeliveryCreate.mockResolvedValue({ id: 'discord-delivery-1' });
+  mocks.discordDeliveryUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.discordDeliveryFindUnique.mockResolvedValue(null);
   mocks.eventMemberFindFirst.mockResolvedValue({
     email: 'assignee@example.com',
     userId: 'user_assignee',
@@ -73,7 +108,16 @@ beforeEach(() => {
   mocks.sendDiscordMessage.mockResolvedValue({ success: true });
 });
 
-const BASE = {
+const CHAT_BASE = {
+  eventId: 'event_1',
+  eventName: 'Acme 2027',
+  projectName: 'Launch',
+  taskId: 'task_1',
+  taskTitle: 'Book AV vendor',
+  updatedAt: '2026-08-01T12:00:00.000Z',
+} as const;
+
+const NOTIFY_BASE = {
   eventId: 'event_1',
   eventSlug: 'acme-2027',
   eventName: 'Acme 2027',
@@ -83,113 +127,161 @@ const BASE = {
   taskTitle: 'Book AV vendor',
   actorClerkId: 'user_actor',
   assigneeClerkId: 'user_assignee',
-  // #972 round 10 review, MEDIUM finding: notifyTaskAssigned/notifyTaskBlocked
-  // now require the triggering DB write's `updatedAt` (stable idempotency-key
-  // anchor) instead of building the key from `Date.now()` internally.
   updatedAt: '2026-08-01T12:00:00.000Z',
 };
 
-describe('notifyProjectTaskChat config gate (finding 5)', () => {
-  it('sends nothing when no integration is configured', async () => {
-    await notifyProjectTaskChat({
-      eventId: 'event_1',
-      eventName: 'Acme 2027',
-      projectName: 'Launch',
-      taskTitle: 'Book AV vendor',
-      kind: 'assigned',
-    });
+/** An enabled integration whose triggers include the given values. */
+function enabledWith(triggers: string[]) {
+  return {
+    id: 'integration_1',
+    webhookUrl: 'enc-webhook',
+    enabled: true,
+    triggers,
+  };
+}
+
+describe('notifyProjectTaskChat per-trigger gating (#1028)', () => {
+  it('does NOT post to an integration scoped to a different trigger', async () => {
+    // Both integrations are enabled but opted into ANNOUNCEMENT only — the
+    // exact case the round-3 review flagged. Under the pre-#1028 bare-`enabled`
+    // gate this posted a task message; it must now be silent.
+    mocks.slackIntegrationFindUnique.mockResolvedValue(
+      enabledWith(['ANNOUNCEMENT'])
+    );
+    mocks.discordIntegrationFindUnique.mockResolvedValue(
+      enabledWith(['ANNOUNCEMENT'])
+    );
+
+    await notifyProjectTaskChat({ ...CHAT_BASE, kind: 'assigned' });
+
     expect(mocks.sendSlackMessage).not.toHaveBeenCalled();
     expect(mocks.sendDiscordMessage).not.toHaveBeenCalled();
+    // No ledger row is claimed for a trigger the integration did not opt into.
+    expect(mocks.slackDeliveryCreate).not.toHaveBeenCalled();
+    expect(mocks.discordDeliveryCreate).not.toHaveBeenCalled();
   });
 
-  it('sends nothing when integrations exist but are disabled', async () => {
-    mocks.slackFindUnique.mockResolvedValue({ webhookUrl: 'enc', enabled: false });
-    mocks.discordFindUnique.mockResolvedValue({ webhookUrl: 'enc', enabled: false });
+  it('posts to an integration scoped to PRODUCTION_TASK, through the ledger', async () => {
+    mocks.slackIntegrationFindUnique.mockResolvedValue(
+      enabledWith(['ANNOUNCEMENT', 'PRODUCTION_TASK'])
+    );
+    mocks.discordIntegrationFindUnique.mockResolvedValue(
+      enabledWith(['PRODUCTION_TASK'])
+    );
+
     await notifyProjectTaskChat({
-      eventId: 'event_1',
-      eventName: 'Acme 2027',
-      projectName: 'Launch',
-      taskTitle: 'Book AV vendor',
+      ...CHAT_BASE,
       kind: 'blocked',
       detail: 'Waiting on vendor quote',
     });
+
+    expect(mocks.sendSlackMessage).toHaveBeenCalledTimes(1);
+    expect(mocks.sendDiscordMessage).toHaveBeenCalledTimes(1);
+    // Claimed on the PRODUCTION_TASK trigger with a transition-stable key.
+    expect(mocks.slackDeliveryCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          trigger: 'PRODUCTION_TASK',
+          idempotencyKey: 'project-task-blocked:task_1:2026-08-01T12:00:00.000Z',
+        }),
+      })
+    );
+    // Ledger row is settled to SENT after a successful provider send.
+    expect(mocks.slackDeliveryUpdateMany).toHaveBeenCalled();
+  });
+
+  it('keys the idempotency ledger per kind so assigned and blocked never collide', async () => {
+    mocks.slackIntegrationFindUnique.mockResolvedValue(
+      enabledWith(['PRODUCTION_TASK'])
+    );
+
+    await notifyProjectTaskChat({ ...CHAT_BASE, kind: 'assigned' });
+    await notifyProjectTaskChat({ ...CHAT_BASE, kind: 'blocked' });
+
+    const keys = mocks.slackDeliveryCreate.mock.calls.map(
+      (call) => call[0].data.idempotencyKey
+    );
+    expect(keys).toEqual([
+      'project-task-assigned:task_1:2026-08-01T12:00:00.000Z',
+      'project-task-blocked:task_1:2026-08-01T12:00:00.000Z',
+    ]);
+  });
+
+  it('sends nothing when the integration is disabled', async () => {
+    mocks.slackIntegrationFindUnique.mockResolvedValue({
+      ...enabledWith(['PRODUCTION_TASK']),
+      enabled: false,
+    });
+    mocks.discordIntegrationFindUnique.mockResolvedValue({
+      ...enabledWith(['PRODUCTION_TASK']),
+      enabled: false,
+    });
+
+    await notifyProjectTaskChat({ ...CHAT_BASE, kind: 'assigned' });
+
     expect(mocks.sendSlackMessage).not.toHaveBeenCalled();
     expect(mocks.sendDiscordMessage).not.toHaveBeenCalled();
   });
 
-  it('delivers to each enabled integration with the decrypted webhook', async () => {
-    mocks.slackFindUnique.mockResolvedValue({ webhookUrl: 'enc-slack', enabled: true });
-    mocks.discordFindUnique.mockResolvedValue({ webhookUrl: 'enc-discord', enabled: true });
-    await notifyProjectTaskChat({
-      eventId: 'event_1',
-      eventName: 'Acme 2027',
-      projectName: 'Launch',
-      taskTitle: 'Book AV vendor',
-      kind: 'assigned',
-    });
-    expect(mocks.openSecret).toHaveBeenCalledWith(
-      'enc-slack',
-      'SlackIntegration.webhookUrl'
-    );
-    expect(mocks.openSecret).toHaveBeenCalledWith(
-      'enc-discord',
-      'DiscordIntegration.webhookUrl'
-    );
-    expect(mocks.sendSlackMessage).toHaveBeenCalledTimes(1);
-    expect(mocks.sendDiscordMessage).toHaveBeenCalledTimes(1);
+  it('sends nothing when no integration is configured', async () => {
+    await notifyProjectTaskChat({ ...CHAT_BASE, kind: 'assigned' });
+    expect(mocks.sendSlackMessage).not.toHaveBeenCalled();
+    expect(mocks.sendDiscordMessage).not.toHaveBeenCalled();
   });
 
-  it('a webhook decrypt/send failure never throws to the caller', async () => {
-    mocks.slackFindUnique.mockResolvedValue({ webhookUrl: 'enc', enabled: true });
-    mocks.openSecret.mockImplementation(() => {
-      throw new Error('bad key');
-    });
+  it('never throws to the caller when a provider send fails', async () => {
+    mocks.slackIntegrationFindUnique.mockResolvedValue(
+      enabledWith(['PRODUCTION_TASK'])
+    );
+    mocks.sendSlackMessage.mockRejectedValue(new Error('network down'));
+
     await expect(
-      notifyProjectTaskChat({
-        eventId: 'event_1',
-        eventName: 'Acme 2027',
-        projectName: 'Launch',
-        taskTitle: 'Book AV vendor',
-        kind: 'assigned',
-      })
+      notifyProjectTaskChat({ ...CHAT_BASE, kind: 'assigned' })
     ).resolves.toBeUndefined();
-    expect(mocks.sendSlackMessage).not.toHaveBeenCalled();
   });
 });
 
-describe('assignment/blocked transitions fan out to chat (finding 5)', () => {
-  // #972 round 3 review, HIGH — SCOPE CUT. Proper per-trigger Slack/Discord
-  // gating needs a new Slack/Discord trigger enum value + a claimed-
-  // delivery ledger, both outside this round's authorized schema surface —
-  // shipping the fan-out half-gated (bare `enabled` toggle, no ledger,
-  // duplicate-post risk on retry) was flagged as unacceptable. The call
-  // sites in notifyTaskAssigned/notifyTaskBlocked are disabled with a
-  // TODO(#972-followup) pointing at the real fix; `notifyProjectTaskChat`
-  // itself is untouched and still fully covered above. Resend email keeps
-  // working exactly as before.
-  //
-  // #972 round 5 review, NIT: the two test names below previously said
-  // "delivers ... AND config-gated Slack/Discord" while actually asserting
-  // NO delivery happens (the call sites are disabled) — a stale/misleading
-  // name left over from before the round-3 scope cut. Renamed to describe
-  // what they actually assert. Test-integrity: intentional #972-followup
-  // (round 5 rename of the same pre-existing tests round 3 already marked
-  // intentional; bodies are unchanged, only the names now match reality).
-  it('notifyTaskAssigned delivers email but does not deliver to Slack (disabled pending #1028)', async () => {
-    mocks.slackFindUnique.mockResolvedValue({ webhookUrl: 'enc', enabled: true });
-    await notifyTaskAssigned({ ...BASE, dueAt: '2026-08-10' });
+describe('assignment/blocked transitions fan out to chat (#1028)', () => {
+  it('notifyTaskAssigned sends the email AND posts to a PRODUCTION_TASK Slack integration', async () => {
+    mocks.slackIntegrationFindUnique.mockResolvedValue(
+      enabledWith(['PRODUCTION_TASK'])
+    );
+
+    await notifyTaskAssigned({ ...NOTIFY_BASE, dueAt: '2026-08-10' });
+
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
-    // Chat fan-out is disabled this round (see describe-level note) — the
-    // email path must be completely unaffected by that.
-    expect(mocks.sendSlackMessage).not.toHaveBeenCalled();
+    expect(mocks.sendSlackMessage).toHaveBeenCalledTimes(1);
+    expect(mocks.slackDeliveryCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ trigger: 'PRODUCTION_TASK' }),
+      })
+    );
   });
 
-  it('notifyTaskBlocked delivers email but does not deliver to Discord (disabled pending #1028)', async () => {
-    mocks.discordFindUnique.mockResolvedValue({ webhookUrl: 'enc', enabled: true });
-    await notifyTaskBlocked({ ...BASE, blockedReason: 'Vendor unresponsive' });
+  it('notifyTaskBlocked sends the email AND posts to a PRODUCTION_TASK Discord integration', async () => {
+    mocks.discordIntegrationFindUnique.mockResolvedValue(
+      enabledWith(['PRODUCTION_TASK'])
+    );
+
+    await notifyTaskBlocked({ ...NOTIFY_BASE, blockedReason: 'Vendor unresponsive' });
+
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
-    // Chat fan-out is disabled this round (see describe-level note) — the
-    // email path must be completely unaffected by that.
-    expect(mocks.sendDiscordMessage).not.toHaveBeenCalled();
+    expect(mocks.sendDiscordMessage).toHaveBeenCalledTimes(1);
+    expect(mocks.discordDeliveryCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ trigger: 'PRODUCTION_TASK' }),
+      })
+    );
+  });
+
+  it('notifyTaskAssigned still emails but does NOT post when the event scoped chat to another trigger', async () => {
+    mocks.slackIntegrationFindUnique.mockResolvedValue(
+      enabledWith(['ANNOUNCEMENT'])
+    );
+
+    await notifyTaskAssigned({ ...NOTIFY_BASE, dueAt: '2026-08-10' });
+
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+    expect(mocks.sendSlackMessage).not.toHaveBeenCalled();
   });
 });

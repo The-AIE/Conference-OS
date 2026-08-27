@@ -20,6 +20,7 @@ export const DISCORD_TRIGGERS = [
   'NEW_REGISTRATION',
   'CFP_SUBMISSION',
   'TICKET_MILESTONE',
+  'PRODUCTION_TASK',
 ] as const;
 
 export type DiscordTriggerName = (typeof DISCORD_TRIGGERS)[number];

@@ -1791,6 +1791,7 @@ enum SlackTrigger {
   NEW_REGISTRATION
   CFP_SUBMISSION
   TICKET_MILESTONE
+  PRODUCTION_TASK
 }
 
 enum SlackDeliveryStatus {
@@ -1844,6 +1845,7 @@ enum DiscordTrigger {
   NEW_REGISTRATION
   CFP_SUBMISSION
   TICKET_MILESTONE
+  PRODUCTION_TASK
 }
 
 enum DiscordDeliveryStatus {
