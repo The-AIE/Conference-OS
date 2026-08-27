@@ -42,6 +42,7 @@ import {
   partnerSelfLinkSubjectId,
   recordCrmContactCollision,
   rejectCrmContactCollision,
+  skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
 import { crmCollisionSourceFingerprint } from '@/lib/crm/local-core';
 import {
@@ -565,10 +566,16 @@ export async function setPipelineStageAction(
  */
 const MAX_PROSPECT_CSV_CHARS = 2_000_000;
 
+export type ProspectCsvImportDefaults = {
+  roleHint?: string | null;
+  tags?: string[];
+};
+
 export async function previewProspectCsvAction(
   slug: string,
   csvText: string,
   mappingJson?: string | null,
+  defaults?: ProspectCsvImportDefaults | null,
 ): Promise<
   | { success: true; plan: ProspectCsvImportPlan }
   | { success: false; error: string }
@@ -614,6 +621,8 @@ export async function previewProspectCsvAction(
       csvText,
       mapping,
       existingByEmail,
+      defaultRoleHint: defaults?.roleHint,
+      defaultTags: defaults?.tags,
     });
     if ('ok' in plan && plan.ok === false) {
       return { success: false, error: plan.error };
@@ -637,6 +646,7 @@ export async function applyProspectCsvAction(
   slug: string,
   csvText: string,
   mappingJson?: string | null,
+  defaults?: ProspectCsvImportDefaults | null,
 ): Promise<
   | {
       success: true;
@@ -690,6 +700,8 @@ export async function applyProspectCsvAction(
       csvText,
       mapping,
       existingByEmail,
+      defaultRoleHint: defaults?.roleHint,
+      defaultTags: defaults?.tags,
     });
     if ('ok' in planResult && planResult.ok === false) {
       return { success: false, error: planResult.error };
@@ -892,6 +904,110 @@ export async function rejectCrmContactCollisionAction(
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Reject failed',
+    };
+  }
+}
+
+/**
+ * #1598 Third explicit choice on the merge/collision modal: defer. Never
+ * merges or splits identity — only records who deferred and when, so a
+ * click here is never confused with a silently-ignored collision.
+ */
+export async function skipCrmContactCollisionAction(
+  slug: string,
+  collisionId: string,
+): Promise<ActionResult> {
+  try {
+    const userId = await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    if (!collisionId || typeof collisionId !== 'string') {
+      return { success: false, error: 'Collision id required' };
+    }
+    const result = await skipCrmContactCollision({
+      collisionId,
+      resolvedByUserId: userId,
+    });
+    if (!result.ok) return { success: false, error: result.error };
+    refreshCrm(slug);
+    return { success: true, message: 'Collision skipped for now' };
+  } catch (error) {
+    log.error('skipCrmContactCollisionAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Skip failed',
+    };
+  }
+}
+
+export type CrmCollisionReviewRow = {
+  id: string;
+  status: string;
+  source: string;
+  sourceLabel: string | null;
+  incomingEmail: string;
+  incomingFirstName: string | null;
+  incomingLastName: string | null;
+  incomingCompanyName: string | null;
+  incomingJobTitle: string | null;
+  incomingTags: string[];
+  incomingRoleHints: string[];
+  existingFirstName: string | null;
+  existingLastName: string | null;
+  createdAt: string;
+};
+
+/**
+ * #1598 Merge/Collision Resolution screen data. Org-scoped (contact spine is
+ * one-org-per-deployment), not event-scoped — a collision recorded against
+ * one event's registration still belongs to the same review queue.
+ */
+export async function listCrmContactCollisionsAction(
+  slug: string,
+): Promise<
+  | { success: true; rows: CrmCollisionReviewRow[] }
+  | { success: false; error: string }
+> {
+  try {
+    await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    const organizationId = await getSiteOrganizationId();
+    if (!organizationId) return { success: true, rows: [] };
+
+    const rows = await prisma.crmContactCollision.findMany({
+      where: {
+        organizationId,
+        status: { in: ['open', 'skipped'] },
+      },
+      orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+      take: 500,
+      select: {
+        id: true,
+        status: true,
+        source: true,
+        sourceLabel: true,
+        incomingEmail: true,
+        incomingFirstName: true,
+        incomingLastName: true,
+        incomingCompanyName: true,
+        incomingJobTitle: true,
+        incomingTags: true,
+        incomingRoleHints: true,
+        existingFirstName: true,
+        existingLastName: true,
+        createdAt: true,
+      },
+    });
+    return {
+      success: true,
+      rows: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+    };
+  } catch (error) {
+    log.error('listCrmContactCollisionsAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to load collisions',
     };
   }
 }

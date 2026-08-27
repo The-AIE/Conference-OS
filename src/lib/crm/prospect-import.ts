@@ -99,7 +99,13 @@ const DEFAULT_ALIASES: Record<
   lastName: ["last name", "lastname", "last", "surname", "family name"],
   fullName: ["name", "full name", "fullname", "contact name"],
   companyName: ["company", "organization", "org", "company name", "account"],
-  jobTitle: ["title", "job title", "jobtitle", "role"],
+  // #1598: "role" is NOT a jobTitle alias — it collided with roleHint's own
+  // "role" alias, and because jobTitle is checked first in this object's
+  // iteration order, a bare "role" column (exactly what the import wizard's
+  // own placeholder recommends) silently mapped to job title instead of the
+  // sponsor/partner/speaker role hint. "title"/"job title"/"jobtitle" are
+  // unambiguous and stay.
+  jobTitle: ["title", "job title", "jobtitle"],
   phone: ["phone", "mobile", "cell", "telephone"],
   tags: ["tags", "tag", "labels", "label"],
   roleHint: [
@@ -272,6 +278,14 @@ export function planProspectCsvImport(input: {
   csvText: string;
   mapping?: ProspectCsvColumnMapping | null;
   existingByEmail: Map<string, ExistingContactForImport>;
+  /**
+   * #1598 wizard step 1: a batch-level role hint / tags the organizer picks
+   * once for the whole upload (sponsor/partner/speaker prospect + tags).
+   * Applied only to rows whose own mapped column didn't already supply a
+   * value — a per-row "role" column always wins over the batch default.
+   */
+  defaultRoleHint?: string | null;
+  defaultTags?: string[] | null;
 }): ProspectCsvImportPlan | { ok: false; error: string; code: string } {
   const parsed = parseProspectCsvDocument(input.csvText);
   if (!parsed.ok) {
@@ -282,6 +296,12 @@ export function planProspectCsvImport(input: {
     input.mapping && Object.keys(input.mapping).length > 0
       ? input.mapping
       : suggestProspectCsvMapping(parsed.headers);
+  const defaultRoleHints = parseRoleHints(input.defaultRoleHint ?? '');
+  const defaultTags = (input.defaultTags ?? [])
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .slice(0, 20)
+    .map((t) => t.slice(0, 64));
 
   const missingEmailColumn = !Object.values(mapping).includes("email");
   const rows: ProspectCsvPlannedRow[] = [];
@@ -314,6 +334,15 @@ export function planProspectCsvImport(input: {
     }
 
     const { prospect } = mapped;
+    if (prospect.roleHints.length === 0 && defaultRoleHints.length > 0) {
+      prospect.roleHints = defaultRoleHints;
+    }
+    if (defaultTags.length > 0) {
+      prospect.tags = Array.from(new Set([...prospect.tags, ...defaultTags])).slice(
+        0,
+        20,
+      );
+    }
     if (seenInFile.has(prospect.email)) {
       counts.skip++;
       rows.push({

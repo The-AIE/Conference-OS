@@ -313,6 +313,8 @@ import {
   linkSubjectToContactByEmail,
   partnerSelfLinkSubjectId,
   recordCrmContactCollision,
+  rejectCrmContactCollision,
+  skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
 
 describe('ensureCrmContact concurrency (#1313 Step A)', () => {
@@ -485,6 +487,82 @@ describe('group-order suppression (#1313 Step E)', () => {
     expect(store.links).toHaveLength(5);
     expect(store.collisions).toHaveLength(0);
     expect(new Set(store.links.map((l) => l.contactId)).size).toBe(1);
+  });
+});
+
+describe('collision "skip for now" — third explicit choice (#1598)', () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  async function seedOpenCollision() {
+    const contact = await ensureCrmContact({
+      organizationId: 'org-1',
+      email: 'ada@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+    });
+    if (contact.status === 'invalid_email') throw new Error('setup');
+    await recordCrmContactCollision({
+      organizationId: 'org-1',
+      contactId: contact.contactId,
+      source: 'csv_import',
+      sourceFingerprint: 'csv_import:PARTNER:charles@example.com:evt-1',
+      incomingEmail: 'ada@example.com',
+      incomingFirstName: 'Charles',
+      incomingLastName: 'Babbage',
+      incomingSubjectKind: 'PARTNER',
+      incomingSubjectId: 'charles@example.com:evt-1',
+      incomingEventId: 'evt-1',
+      existingFirstName: 'Ada',
+      existingLastName: 'Lovelace',
+    });
+    return { contactId: contact.contactId, collisionId: store.collisions[0].id };
+  }
+
+  it('never merges or links on skip — only stamps who deferred and when', async () => {
+    const { collisionId } = await seedOpenCollision();
+    const result = await skipCrmContactCollision({
+      collisionId,
+      resolvedByUserId: 'user-1',
+    });
+    expect(result.ok).toBe(true);
+    // Skip must never create a link — that would be an implicit merge.
+    expect(store.links).toHaveLength(0);
+    expect(store.contacts).toHaveLength(1);
+    expect(store.collisions[0].status).toBe('skipped');
+  });
+
+  it('leaves the collision resolvable — skip is not a terminal state like accept/reject', async () => {
+    const { collisionId } = await seedOpenCollision();
+    await skipCrmContactCollision({ collisionId, resolvedByUserId: 'user-1' });
+    // A later "same person" decision must still be possible after a skip.
+    const accepted = await acceptCrmContactCollision({
+      collisionId,
+      resolvedByUserId: 'user-2',
+    });
+    expect(accepted.ok).toBe(true);
+    expect(store.collisions[0].status).toBe('accepted');
+  });
+
+  it('rejects skipping an already-decided (accepted) collision', async () => {
+    const { collisionId } = await seedOpenCollision();
+    await acceptCrmContactCollision({ collisionId, resolvedByUserId: 'user-1' });
+    const result = await skipCrmContactCollision({
+      collisionId,
+      resolvedByUserId: 'user-2',
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejects skipping an already-decided (rejected) collision', async () => {
+    const { collisionId } = await seedOpenCollision();
+    await rejectCrmContactCollision({ collisionId, resolvedByUserId: 'user-1' });
+    const result = await skipCrmContactCollision({
+      collisionId,
+      resolvedByUserId: 'user-2',
+    });
+    expect(result.ok).toBe(false);
   });
 });
 

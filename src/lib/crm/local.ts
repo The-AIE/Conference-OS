@@ -7,6 +7,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/db";
+import { createLogger } from "@/lib/logger";
 import type { CrmPipelineStage, CrmSubjectKind } from "@prisma/client";
 import {
   buildRegistrationSystemTimeline,
@@ -42,6 +43,8 @@ import {
   primaryFromSponsor,
 } from "@/lib/org-partner-contacts";
 
+const log = createLogger("crm-local-people");
+
 export interface CrmPersonRow {
   kind: CrmPersonKind;
   /** All kinds when the same email appears as multiple roles. */
@@ -65,6 +68,15 @@ export interface ListCrmPeopleResult {
   /** Opaque cursor for the next page (contact id or synthetic key). */
   nextCursor: string | null;
   pageSize: number;
+  /**
+   * True when one or more not-yet-backfilled source tables hit the safety
+   * ceiling (#1598) and some legacy (pre-contact-spine) rows for this event
+   * are not represented in `people`. This is a LOUD signal, not a silent
+   * drop: it is always returned to the caller, logged, and the UI renders a
+   * banner pointing at the backfill script. Contacts already on the spine
+   * (the durable, growing majority of rows) are never subject to this cap.
+   */
+  truncated: boolean;
 }
 
 export interface CrmOrgRow {
@@ -299,10 +311,28 @@ export async function listCrmPeople(
     }
   }
 
-  // Fallback subjects not yet represented by a contact (pre-backfill / no org).
-  // Cap per-source scans to avoid unbounded memory after the silent 2k cap was
-  // removed; contact-first path is the durable scale path after backfill.
-  const FALLBACK_TAKE = 5000;
+  // Fallback subjects not yet represented by a contact (pre-backfill / no
+  // org, or a subject written between backfill runs). #1598: the original
+  // 2,000-row overall cap — and its 5,000-per-table successor — both
+  // silently dropped rows once an event outgrew the limit. Real pagination
+  // for this path means: never drop a row without saying so. The ceiling
+  // below is a memory safety net, not a data-loss mechanism — if it is ever
+  // actually hit, `truncated` is set true, the event is logged so ops can
+  // see it, and the UI surfaces a banner pointing at the backfill script
+  // (which is the actual fix: linking every legacy subject to a CrmContact
+  // moves it onto the uncapped, durable contact-first path above).
+  const FALLBACK_SAFETY_CEILING = 25_000;
+  let truncated = false;
+  function checkFallbackOverflow(source: string, rows: { length: number }) {
+    if (rows.length >= FALLBACK_SAFETY_CEILING) {
+      truncated = true;
+      log.error(
+        `listCrmPeople fallback ceiling hit for ${source} on event ${eventId} ` +
+          `(>= ${FALLBACK_SAFETY_CEILING} rows). Some legacy records are not ` +
+          `shown. Run the CRM contact-spine backfill for this organization.`,
+      );
+    }
+  }
   const linkedSubjectKeys = new Set(
     people.flatMap((p) => p.kinds.map((k) => `${k}:${p.id}`)),
   );
@@ -326,7 +356,7 @@ export async function listCrmPeople(
           organization: true,
         },
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-        take: FALLBACK_TAKE,
+        take: FALLBACK_SAFETY_CEILING,
       }),
       prisma.cfpSubmission.findMany({
         where: {
@@ -341,7 +371,7 @@ export async function listCrmPeople(
           organization: true,
         },
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-        take: FALLBACK_TAKE,
+        take: FALLBACK_SAFETY_CEILING,
       }),
       prisma.eventSponsor.findMany({
         where: { eventId },
@@ -356,7 +386,7 @@ export async function listCrmPeople(
             },
           },
         },
-        take: FALLBACK_TAKE,
+        take: FALLBACK_SAFETY_CEILING,
       }),
       prisma.vendor.findMany({
         where: { eventId },
@@ -367,7 +397,7 @@ export async function listCrmPeople(
           contactEmail: true,
         },
         orderBy: { name: "asc" },
-        take: FALLBACK_TAKE,
+        take: FALLBACK_SAFETY_CEILING,
       }),
       prisma.volunteerSignup.findMany({
         where: { eventId },
@@ -377,9 +407,15 @@ export async function listCrmPeople(
           email: true,
         },
         orderBy: { name: "asc" },
-        take: FALLBACK_TAKE,
+        take: FALLBACK_SAFETY_CEILING,
       }),
     ]);
+
+  checkFallbackOverflow("registration", registrations);
+  checkFallbackOverflow("cfpSubmission", speakers);
+  checkFallbackOverflow("eventSponsor", sponsors);
+  checkFallbackOverflow("vendor", vendors);
+  checkFallbackOverflow("volunteerSignup", volunteers);
 
   const sponsorContacts = new Map<
     string,
@@ -552,7 +588,7 @@ export async function listCrmPeople(
       ? (last.contactId ?? last.id)
       : null;
 
-  return { people: page, nextCursor, pageSize };
+  return { people: page, nextCursor, pageSize, truncated };
 }
 
 export async function listCrmOrgs(

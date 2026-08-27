@@ -142,3 +142,89 @@ charles@example.com,Charles,Babbage,Difference Engine,,partner
     expect(collision).toBeTruthy();
   });
 });
+
+describe('prospect CSV import wizard batch defaults (#1598)', () => {
+  const existingByEmail = new Map<
+    string,
+    { id: string; email: string; firstName: string | null; lastName: string | null; companyName: string | null }
+  >();
+
+  it('applies the wizard-step-1 default role hint only to rows with no per-row role', () => {
+    const csv = `email,first name,last name,role
+has-role@example.com,Has,Role,speaker
+no-role@example.com,No,Role,
+`;
+    const plan = planProspectCsvImport({
+      csvText: csv,
+      existingByEmail,
+      defaultRoleHint: 'sponsor',
+    });
+    if (!('rows' in plan)) throw new Error('expected a plan');
+    const hasRole = plan.rows.find(
+      (r) => r.action === 'create' && r.prospect.email === 'has-role@example.com',
+    );
+    const noRole = plan.rows.find(
+      (r) => r.action === 'create' && r.prospect.email === 'no-role@example.com',
+    );
+    expect(hasRole?.action === 'create' && hasRole.prospect.roleHints).toEqual([
+      'speaker',
+    ]);
+    expect(noRole?.action === 'create' && noRole.prospect.roleHints).toEqual([
+      'sponsor',
+    ]);
+  });
+
+  it('adds the wizard-step-1 default tags to every row on top of its own tags', () => {
+    const csv = `email,first name,last name,tags
+tagged@example.com,Has,Tags,vip
+bare@example.com,No,Tags,
+`;
+    const plan = planProspectCsvImport({
+      csvText: csv,
+      existingByEmail,
+      defaultTags: ['outbound-2027'],
+    });
+    if (!('rows' in plan)) throw new Error('expected a plan');
+    const tagged = plan.rows.find(
+      (r) => r.action === 'create' && r.prospect.email === 'tagged@example.com',
+    );
+    const bare = plan.rows.find(
+      (r) => r.action === 'create' && r.prospect.email === 'bare@example.com',
+    );
+    expect(tagged?.action === 'create' && tagged.prospect.tags.sort()).toEqual(
+      ['outbound-2027', 'vip'].sort(),
+    );
+    expect(bare?.action === 'create' && bare.prospect.tags).toEqual([
+      'outbound-2027',
+    ]);
+  });
+
+  it('never lets a batch default paper over a name collision', () => {
+    // #1598 hard rule: defaults are metadata (tags/role), never identity
+    // fields, and must not change collision/dedupe outcomes.
+    const csv = `email,first name,last name
+charles@example.com,Chuck,Different
+`;
+    const collisionExisting = new Map([
+      [
+        'charles@example.com',
+        {
+          id: 'c1',
+          email: 'charles@example.com',
+          firstName: 'Charles',
+          lastName: 'Babbage',
+          companyName: null,
+        },
+      ],
+    ]);
+    const plan = planProspectCsvImport({
+      csvText: csv,
+      existingByEmail: collisionExisting,
+      defaultRoleHint: 'sponsor',
+      defaultTags: ['outbound-2027'],
+    });
+    if (!('rows' in plan)) throw new Error('expected a plan');
+    expect(plan.counts.collision).toBe(1);
+    expect(plan.counts.create).toBe(0);
+  });
+});

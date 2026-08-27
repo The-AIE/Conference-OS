@@ -548,7 +548,9 @@ export async function acceptCrmContactCollision(input: {
     where: { id: input.collisionId },
   });
   if (!row) return { ok: false, error: "Collision not found" };
-  if (row.status !== "open") {
+  // #1598: "skipped" is a deferral, not a decision — accept must still be
+  // reachable afterward. Only accepted/rejected are terminal.
+  if (row.status !== "open" && row.status !== "skipped") {
     return { ok: false, error: `Collision is already ${row.status}` };
   }
 
@@ -610,13 +612,47 @@ export async function rejectCrmContactCollision(input: {
     select: { id: true, status: true },
   });
   if (!row) return { ok: false, error: "Collision not found" };
-  if (row.status !== "open") {
+  // #1598: "skipped" is a deferral, not a decision — reject must still be
+  // reachable afterward. Only accepted/rejected are terminal.
+  if (row.status !== "open" && row.status !== "skipped") {
     return { ok: false, error: `Collision is already ${row.status}` };
   }
   await prisma.crmContactCollision.update({
     where: { id: row.id },
     data: {
       status: "rejected",
+      resolvedByUserId: input.resolvedByUserId,
+      resolvedAt: new Date(),
+    },
+  });
+  return { ok: true };
+}
+
+/**
+ * #1598 Explicit third choice on the collision review modal: "skip for now".
+ * Never merges, never rejects — just stamps who deferred the decision and
+ * when, so the incoming row keeps flagging for review (idempotent re-runs of
+ * the same source keep refreshing the snapshot via recordCrmContactCollision)
+ * without a silent, unrecorded no-op standing in for a real decision. Unlike
+ * accept/reject this does NOT require status "open": skipping an
+ * already-skipped collision just refreshes the timestamp/actor.
+ */
+export async function skipCrmContactCollision(input: {
+  collisionId: string;
+  resolvedByUserId: string;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const row = await prisma.crmContactCollision.findUnique({
+    where: { id: input.collisionId },
+    select: { id: true, status: true },
+  });
+  if (!row) return { ok: false, error: "Collision not found" };
+  if (row.status === "accepted" || row.status === "rejected") {
+    return { ok: false, error: `Collision is already ${row.status}` };
+  }
+  await prisma.crmContactCollision.update({
+    where: { id: row.id },
+    data: {
+      status: "skipped",
       resolvedByUserId: input.resolvedByUserId,
       resolvedAt: new Date(),
     },
