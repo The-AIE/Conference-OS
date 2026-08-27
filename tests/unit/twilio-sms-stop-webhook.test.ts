@@ -116,6 +116,40 @@ describe('Twilio SMS STOP webhook', () => {
     expect(text).toContain('unsubscribed');
   });
 
+  it('redacts the attendee phone on the STOP-applied log line', async () => {
+    const rawPhone = '+19195550123';
+    const spy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      mocks.applySmsStop.mockResolvedValue({
+        ok: true,
+        phone: rawPhone,
+        emailsUpdated: ['ada@example.com'],
+      });
+      const res = await POST(
+        formRequest(rawPhone, 'STOP') as unknown as Parameters<typeof POST>[0]
+      );
+      expect(res.status).toBe(200);
+
+      const payloads = spy.mock.calls.map((args) =>
+        args.map((value) => String(value)).join(' ')
+      );
+      const stopLine = payloads.find((line) => line.includes('Twilio STOP applied'));
+      expect(stopLine).toBeDefined();
+      const entry = JSON.parse(stopLine as string) as {
+        message: string;
+        context?: { phone?: string; emailCount?: number };
+      };
+      expect(entry.message).toBe('Twilio STOP applied');
+      expect(entry.context?.phone).toBe('***-***-0123');
+      expect(entry.context?.emailCount).toBe(1);
+      expect(stopLine).not.toContain(rawPhone);
+      expect(stopLine).not.toContain('ada@example.com');
+      expect(payloads.join('\n')).not.toContain(rawPhone);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('non-STOP inbound does not call applySmsStop', async () => {
     mocks.isSmsStopBody.mockReturnValue(false);
     const res = await POST(

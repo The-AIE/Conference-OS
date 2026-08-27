@@ -12,7 +12,7 @@
  * Twilio does not retry-storm; no crash if env is missing.
  */
 
-import { createLogger } from "@/lib/logger";
+import { createLogger, redactPhone } from "@/lib/logger";
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
@@ -136,7 +136,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    log.info(`Twilio STOP applied for ${result.phone}: ${result.emailsUpdated.length} email(s)`);
+    log.info('Twilio STOP applied', {
+      phone: redactPhone(result.phone ?? ''),
+      emailCount: result.emailsUpdated.length,
+    });
 
     return twimlOk(
       'You are unsubscribed from SMS marketing and event updates. Transactional messages may still be sent when required.'
