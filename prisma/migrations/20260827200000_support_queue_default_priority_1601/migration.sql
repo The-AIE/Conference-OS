@@ -14,13 +14,12 @@
 ALTER TABLE "SupportQueue"
   ADD COLUMN IF NOT EXISTS "defaultPriority" "SupportCasePriority";
 
--- Backfill (#1601 owner decision): "Sponsors queue's defaultPriority = HIGH"
--- applies to every Sponsors queue that already exists (all events created
--- before this migration), not only queues provisioned after it. Without this
--- backfill the owner's decision would silently apply only to brand-new
--- events, leaving every already-running event's Sponsors queue on the old
--- (implicit NORMAL) behavior. Guarded by "defaultPriority IS NULL" so a
--- re-run (or a hand-set override already in place) is a no-op.
-UPDATE "SupportQueue"
-  SET "defaultPriority" = 'HIGH'
-  WHERE "slug" = 'sponsors' AND "defaultPriority" IS NULL;
+-- Already-existing Sponsors queues (every event created before this
+-- migration) are reconciled to the owner's "Sponsors defaultPriority = HIGH"
+-- decision by the application, not by SQL here: ensureDefaultSupportQueues
+-- (src/lib/support/queues.ts) fills a NULL defaultPriority on a default-slug
+-- queue from DEFAULT_SUPPORT_QUEUES on every call, guarded by
+-- `defaultPriority: null`, and it runs on every inbound email that resolves
+-- an event as well as from the organizer "ensure default queues" action.
+-- Keeping the data reconciliation out of migration SQL keeps this migration
+-- additive-only per scripts/migration-lint.mjs (#1290).
