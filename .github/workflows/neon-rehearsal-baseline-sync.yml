@@ -1,31 +1,37 @@
 name: neon-rehearsal-baseline-sync
 
-# Manual maintenance job: bring the schema-rehearsal-baseline Neon branch's
-# migration history up to date with main's prisma/migrations/**.
+# Bring the schema-rehearsal-baseline Neon branch's migration history up to
+# date with main's prisma/migrations/**, automatically on every merge that
+# adds one, plus workflow_dispatch for manual/backfill runs.
 #
 # WHY THIS EXISTS
 # ----------------
 # Every Neon rehearsal run (neon-schema-rehearsal.yml) forks a throwaway
 # branch off schema-rehearsal-baseline, not the project default (that is
 # the shared preview-deploy target and is never clean - see
-# neon-rehearsal-cow.yml's provision job). Nothing keeps that baseline
-# branch's applied-migrations ledger in sync with main automatically, so it
-# drifts every time main gains a migration and this job is not run. When it
+# neon-rehearsal-cow.yml's provision job). Nothing else keeps that baseline
+# branch's applied-migrations ledger in sync with main, so it drifts every
+# time main gains a migration and this job has not run since. When it
 # drifts, `apply`'s ledger-attestation step fails closed with "live
 # _prisma_migrations delta is not exactly the attested pending set" for
 # every schema-touching PR, listing the missing migrations as unexpected
-# "extra" ones already on the baseline's ledger.
+# "extra" ones already on the baseline's ledger - this bit #1605 three
+# separate times in one evening (2026-08-27) as other, unrelated schema PRs
+# kept merging while it waited on review. The `push` trigger below closes
+# that gap; workflow_dispatch stays for a manual/backfill run (e.g. after
+# provisioning a brand-new baseline branch).
 #
-# WHY workflow_dispatch ONLY
-# ---------------------------
-# No PR code is ever checked out or executed here - only main, on a
-# workflow_dispatch a human explicitly triggers. That is a materially
-# different trust shape from neon-schema-rehearsal.yml's pull_request_target
-# path (which exists specifically to keep NEON_API_KEY away from PR-authored
-# code); this job never faces that threat, so it does not need that
-# machinery. The github.ref guard below is defence in depth, not the
-# boundary - workflow_dispatch already requires repo write access to
-# trigger at all.
+# WHY workflow_dispatch and push, but never pull_request(_target)
+# -----------------------------------------------------------------
+# No PR code is ever checked out or executed here - only main, on a push to
+# main (i.e. after a PR has already merged) or a workflow_dispatch a human
+# explicitly triggers. That is a materially different trust shape from
+# neon-schema-rehearsal.yml's pull_request_target path (which exists
+# specifically to keep NEON_API_KEY away from PR-authored code); this job
+# never faces that threat, so it does not need that machinery. The
+# github.ref guard below is defence in depth, not the boundary -
+# workflow_dispatch already requires repo write access to trigger at all,
+# and the push trigger is already scoped to branches: [main].
 #
 # WHAT IT DOES
 # ------------
@@ -34,14 +40,21 @@ name: neon-rehearsal-baseline-sync
 # (not a forked child - this mutates the baseline itself), and runs
 # `prisma migrate deploy` against it from main's checked-out
 # prisma/migrations/**. Idempotent: migrate deploy only applies migrations
-# not already recorded, so re-running this after it is already in sync is a
-# no-op.
+# not already recorded, so a push that does not touch prisma/migrations/**
+# never triggers this, and re-running it after it is already in sync is a
+# no-op. Prisma's own advisory lock during migrate deploy makes two
+# concurrent runs (e.g. two merges landing close together) safe without an
+# explicit concurrency group here.
 #
 # REQUIRED SECRETS: NEON_API_KEY, NEON_PROJECT_ID (same ones
 # neon-schema-rehearsal.yml uses; see docs/release-architecture/neon-rehearsal.md)
 
 on:
   workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths:
+      - "prisma/migrations/**"
 
 permissions:
   contents: read
