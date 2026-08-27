@@ -10,6 +10,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
 import type { Event, TicketType, DiscountCode } from '@prisma/client';
+import { applyDiscountCents, formatCentsUsd } from '@/lib/ticket-price';
 import {
   validateDiscountCode,
   createRegistration,
@@ -126,22 +127,12 @@ export default function RegisterClient({
   const calculatePrice = useMemo(() => {
     if (!selectedTicketType) return 0;
 
-    let price = selectedTicketType.price;
-
-    if (appliedDiscount) {
-      if (appliedDiscount.discountPercent) {
-        price = Math.floor(
-          price * (1 - appliedDiscount.discountPercent / 100)
-        );
-      } else if (appliedDiscount.discountAmount) {
-        price = Math.max(0, price - appliedDiscount.discountAmount);
-      }
-    }
-
-    return price;
+    // Shared rounding authority so this displayed price is exactly what the
+    // checkout will charge and the receipt will show (#1329).
+    return applyDiscountCents(selectedTicketType.price, appliedDiscount);
   }, [selectedTicketType, appliedDiscount]);
 
-  const priceDisplay = (calculatePrice / 100).toFixed(2);
+  const priceDisplay = formatCentsUsd(calculatePrice);
 
   async function handleValidateCode() {
     if (!discountCode.trim()) {
@@ -622,7 +613,7 @@ export default function RegisterClient({
                           </span>
                         )}
                         <p className="text-lg font-semibold text-gray-900">
-                          ${(ticket.price / 100).toFixed(2)}
+                          {formatCentsUsd(ticket.price)}
                         </p>
                       </div>
                     </div>
@@ -723,7 +714,7 @@ export default function RegisterClient({
                 <span>
                   {appliedDiscount.discountPercent
                     ? `${appliedDiscount.discountPercent}% off`
-                    : `$${(appliedDiscount.discountAmount! / 100).toFixed(2)} off`}{' '}
+                    : `${formatCentsUsd(appliedDiscount.discountAmount!)} off`}{' '}
                   applied
                 </span>
               </div>
@@ -734,7 +725,7 @@ export default function RegisterClient({
           <div className="rounded-lg bg-gray-50 p-4 border border-gray-200">
             <div className="flex items-center justify-between">
               <p className="text-gray-600">Total Price</p>
-              <p className="text-2xl font-bold text-gray-900">${priceDisplay}</p>
+              <p className="text-2xl font-bold text-gray-900">{priceDisplay}</p>
             </div>
             {calculatePrice > 0 && (
               <p className="mt-2 text-sm text-gray-500">

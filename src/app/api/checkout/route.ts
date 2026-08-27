@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { isNextControlFlowError, parseQuery } from '@/lib/api-validation';
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
+import { applyDiscountCents } from '@/lib/ticket-price';
 import {
   checkoutExpiresAtFromReservation,
   effectiveInventoryExpiresAt,
@@ -153,16 +154,12 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Calculate final price with discount
-    let finalPrice = registration.ticketType.price;
-    if (registration.discountCode) {
-      if (registration.discountCode.discountPercent) {
-        const discountAmount = (finalPrice * registration.discountCode.discountPercent) / 100;
-        finalPrice = Math.floor(finalPrice - discountAmount);
-      } else if (registration.discountCode.discountAmount) {
-        finalPrice = Math.max(0, finalPrice - registration.discountCode.discountAmount);
-      }
-    }
+    // Calculate final price with discount. Shared rounding authority so this
+    // charged `unit_amount` matches the quote and the receipt exactly (#1329).
+    const finalPrice = applyDiscountCents(
+      registration.ticketType.price,
+      registration.discountCode
+    );
 
     const checkoutExpiresAt = checkoutExpiresAtFromReservation(
       effectiveInventoryExpiresAt(registration)

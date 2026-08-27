@@ -6,6 +6,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
+import { applyDiscountCents } from '@/lib/ticket-price';
 import { prisma } from '@/lib/db';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { assertNotBot } from '@/lib/bot-protection';
@@ -189,13 +190,9 @@ function discountedPrice(
   price: number,
   discount: Pick<DiscountCode, 'discountPercent' | 'discountAmount'> | null
 ) {
-  if (discount?.discountPercent) {
-    return Math.floor(price - (price * discount.discountPercent) / 100);
-  }
-  if (discount?.discountAmount) {
-    return Math.max(0, price - discount.discountAmount);
-  }
-  return price;
+  // Single rounding authority for quote/charge/receipt (#1329). This is the
+  // former inline body, verbatim, now shared via ticket-price.ts.
+  return applyDiscountCents(price, discount);
 }
 
 export async function validateDiscountCode(

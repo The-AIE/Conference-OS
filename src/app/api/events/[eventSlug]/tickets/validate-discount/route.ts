@@ -7,6 +7,7 @@ import { z } from "zod";
 import { isNextControlFlowError, parseQuery } from "@/lib/api-validation";
 import { prisma } from "@/lib/db";
 import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
+import { applyDiscountCents, formatCentsUsd } from "@/lib/ticket-price";
 import {
   checkRateLimitPreset,
   clientIpFromRequest,
@@ -79,17 +80,16 @@ export async function GET(
       });
     }
 
-    let discountedPrice = ticketType.price;
+    // Quote through the shared rounding authority so the price shown here is
+    // the exact integer cents the checkout will charge and the receipt will
+    // show (#1329). Percentage discounts floor to match the charge path; the
+    // former Math.round here could quote a cent above the actual charge.
+    const discountedPrice = applyDiscountCents(ticketType.price, discount);
     let label = "";
-
     if (discount.discountPercent) {
-      discountedPrice = Math.round(
-        ticketType.price * (1 - discount.discountPercent / 100)
-      );
       label = `${discount.discountPercent}% off applied`;
     } else if (discount.discountAmount) {
-      discountedPrice = Math.max(0, ticketType.price - discount.discountAmount);
-      label = `$${(discount.discountAmount / 100).toFixed(2)} off applied`;
+      label = `${formatCentsUsd(discount.discountAmount)} off applied`;
     }
 
     return NextResponse.json({
