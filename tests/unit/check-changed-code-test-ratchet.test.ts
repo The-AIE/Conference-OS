@@ -70,6 +70,7 @@ function run(added: string[], changed: string[], prBody = "") {
     argv: prBody
       ? ["--base", BASE, "--head", HEAD, "--body-file", "PR_BODY"]
       : ["--base", BASE, "--head", HEAD],
+    env: { NODE_ENV: "test" },
     runGit: gitForDiff({ added, changed }),
     readFile: (path: string) => (path === "PR_BODY" ? prBody : ""),
   });
