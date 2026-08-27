@@ -10,19 +10,21 @@ import test from "node:test";
 import {
   ATA_PROJECT,
   BUILD,
+  CANONICAL_TERMS,
   DEMO_PROJECT,
-  SEMANTIC_MATRIX,
   SKIP,
+  assertCanonicalCommand,
+  canonicalTermsForProject,
   checkDocumentedSources,
   checkLiveProjects,
   checkRepo,
-  evaluateCommandMatrix,
   evaluateIgnoreCommand,
   extractCommitRefGlob,
   extractMarkedCommand,
   main,
   parseIgnoreCommand,
   prefixFromGlob,
+  termKey,
 } from "./ata-preview-rule.mjs";
 
 const ATA_CMD =
@@ -124,6 +126,12 @@ test("checkDocumentedSources passes when the three sources agree", () => {
   assert.equal(result.ok, true, result.errors.join("\n"));
   assert.equal(result.commands.ata, ATA_CMD);
   assert.equal(result.commands.demo, DEMO_CMD);
+  // Exact-term diagnostics are exposed for callers/humans.
+  assert.deepEqual(result.terms.ata.map(termKey), [
+    "env == production",
+    "ref == ata/*",
+  ]);
+  assert.deepEqual(result.terms.demo.map(termKey), ["env == production"]);
 });
 
 test("checkDocumentedSources fails when DEPLOYMENT.md and the runbook disagree", () => {
@@ -155,77 +163,155 @@ test("checkDocumentedSources fails when previewBranchName() drops ata/", () => {
   );
 });
 
+// -------------------------------------------------------------------------
+// Structural exclusivity proof (#1497). The canonical term set is the whole
+// rule — an ata command must be EXACTLY {env == production, ref == ata/*} and
+// demo EXACTLY {env == production}, with matched -> BUILD / unmatched -> SKIP.
+// -------------------------------------------------------------------------
+
+test("canonicalTermsForProject exposes the exact canonical set per project", () => {
+  assert.equal(canonicalTermsForProject(ATA_PROJECT), CANONICAL_TERMS.ata);
+  assert.equal(canonicalTermsForProject(DEMO_PROJECT), CANONICAL_TERMS.demo);
+  assert.equal(canonicalTermsForProject("some-other-project"), null);
+
+  assert.deepEqual(CANONICAL_TERMS.ata.map(termKey), [
+    "env == production",
+    "ref == ata/*",
+  ]);
+  assert.deepEqual(CANONICAL_TERMS.demo.map(termKey), ["env == production"]);
+});
+
+test("assertCanonicalCommand accepts the canonical ATA and demo commands", () => {
+  const ata = assertCanonicalCommand(ATA_CMD, ATA_PROJECT);
+  assert.equal(ata.ok, true, ata.errors.join("\n"));
+  assert.equal(ata.unsupported, false);
+  assert.deepEqual(ata.terms.map(termKey), [
+    "env == production",
+    "ref == ata/*",
+  ]);
+
+  const demo = assertCanonicalCommand(DEMO_CMD, DEMO_PROJECT);
+  assert.equal(demo.ok, true, demo.errors.join("\n"));
+  assert.deepEqual(demo.terms.map(termKey), ["env == production"]);
+
+  // Term order is irrelevant — set equality, not sequence equality.
+  const reordered =
+    'if [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]] || [ "$VERCEL_ENV" == "production" ]; then exit 1; else exit 0; fi';
+  assert.equal(assertCanonicalCommand(reordered, ATA_PROJECT).ok, true);
+
+  // `=` and `==`, `[ ]` and `[[ ]]` normalize to the same env term.
+  const equivalentDemo =
+    'if [[ "$VERCEL_ENV" = "production" ]]; then exit 1; else exit 0; fi';
+  assert.equal(assertCanonicalCommand(equivalentDemo, DEMO_PROJECT).ok, true);
+});
+
+test("assertCanonicalCommand rejects an undeclared smuggled prefix — the #1497 exclusivity gap", () => {
+  // This is the exact command from the issue: a valid ata/* rule with an
+  // eighth, undeclared `hotfix/*` prefix OR'd in. A fixed BUILD/SKIP probe
+  // matrix passed it clean because no probe ref hit `hotfix/*`. The structural
+  // assertion must reject it BECAUSE the term is not in the canonical set —
+  // regardless of which prefix is smuggled. If the assertion ever went vacuous
+  // (accepted extra terms), result.ok would be true and this test would fail.
+  const smuggled =
+    'if [ "$VERCEL_ENV" == "production" ] || [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]] || [[ "$VERCEL_GIT_COMMIT_REF" == hotfix/* ]]; then exit 1; else exit 0; fi';
+
+  const direct = assertCanonicalCommand(smuggled, ATA_PROJECT);
+  assert.equal(direct.ok, false);
+  assert.equal(direct.unsupported, false);
+  assert.ok(
+    direct.errors.some(
+      (e) => e.includes("non-canonical term") && e.includes("ref == hotfix/*"),
+    ),
+    direct.errors.join("\n"),
+  );
+
+  const documented = checkDocumentedSources(sources({ ataCmd: smuggled }));
+  assert.equal(documented.ok, false);
+  assert.ok(
+    documented.errors.some(
+      (e) => e.includes("non-canonical term") && e.includes("ref == hotfix/*"),
+    ),
+    documented.errors.join("\n"),
+  );
+});
+
+test("assertCanonicalCommand rejects any extra prefix, not just the one in the issue", () => {
+  for (const extra of ["chore/*", "feat/*", "release/*", "atax/*"]) {
+    const cmd =
+      `if [ "$VERCEL_ENV" == "production" ] || [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]] || [[ "$VERCEL_GIT_COMMIT_REF" == ${extra} ]]; then exit 1; else exit 0; fi`;
+    const result = assertCanonicalCommand(cmd, ATA_PROJECT);
+    assert.equal(result.ok, false, `expected ${extra} to be rejected`);
+    assert.ok(
+      result.errors.some(
+        (e) => e.includes("non-canonical term") && e.includes(`ref == ${extra}`),
+      ),
+      result.errors.join("\n"),
+    );
+  }
+});
+
+test("assertCanonicalCommand rejects the branch-only ATA rule (missing env == production)", () => {
+  // Pre-#1490 shape: production would SKIP because the env term is gone.
+  const branchOnly =
+    'if [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]]; then exit 1; else exit 0; fi';
+  const result = assertCanonicalCommand(branchOnly, ATA_PROJECT);
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.errors.some(
+      (e) => e.includes("missing the canonical term") && e.includes("env == production"),
+    ),
+    result.errors.join("\n"),
+  );
+
+  const documented = checkDocumentedSources(sources({ ataCmd: branchOnly }));
+  assert.equal(documented.ok, false);
+  assert.ok(
+    documented.errors.some(
+      (e) => e.includes("missing the canonical term") && e.includes("env == production"),
+    ),
+    documented.errors.join("\n"),
+  );
+});
+
+test("assertCanonicalCommand rejects a repeated term", () => {
+  const doubled =
+    'if [ "$VERCEL_ENV" == "production" ] || [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]] || [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]]; then exit 1; else exit 0; fi';
+  const result = assertCanonicalCommand(doubled, ATA_PROJECT);
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.errors.some((e) => e.includes("repeats term")),
+    result.errors.join("\n"),
+  );
+});
+
+test("assertCanonicalCommand rejects inverted exit codes (fail-closed polarity)", () => {
+  const inverted =
+    'if [ "$VERCEL_ENV" == "production" ]; then exit 0; else exit 1; fi';
+  const result = assertCanonicalCommand(inverted, DEMO_PROJECT);
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.errors.some((e) => e.includes("non-canonical exit codes")),
+    result.errors.join("\n"),
+  );
+
+  const documented = checkDocumentedSources(sources({ demoCmd: inverted }));
+  assert.equal(documented.ok, false);
+  assert.ok(
+    documented.errors.some((e) => e.includes("non-canonical exit codes")),
+    documented.errors.join("\n"),
+  );
+});
+
 test("checkDocumentedSources fails when the demo command grows an ata/* exception", () => {
+  // demo canonical is {env == production}; ATA_CMD adds ref == ata/*.
   const result = checkDocumentedSources(sources({ demoCmd: ATA_CMD }));
   assert.equal(result.ok, false);
   assert.ok(
-    result.errors.some((e) =>
-      e.includes(DEMO_PROJECT) && e.includes("ata/probe") && e.includes(BUILD),
-    ),
-    result.errors.join("\n"),
-  );
-});
-
-test("canonical ATA and demo commands match the required semantic matrix", () => {
-  const ata = evaluateCommandMatrix(ATA_CMD, ATA_PROJECT);
-  assert.equal(ata.ok, true, ata.errors.join("\n"));
-  assert.deepEqual(
-    ata.rows.map((row) => [row.env, row.ref, row.actual]),
-    SEMANTIC_MATRIX.ata.map((row) => [row.env, row.ref, row.expect]),
-  );
-
-  const demo = evaluateCommandMatrix(DEMO_CMD, DEMO_PROJECT);
-  assert.equal(demo.ok, true, demo.errors.join("\n"));
-  assert.deepEqual(
-    demo.rows.map((row) => [row.env, row.ref, row.actual]),
-    SEMANTIC_MATRIX.demo.map((row) => [row.env, row.ref, row.expect]),
-  );
-});
-
-test("old branch-only ATA rule is rejected (production would SKIP)", () => {
-  const oldAta =
-    'if [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]]; then exit 1; else exit 0; fi';
-  const result = checkDocumentedSources(sources({ ataCmd: oldAta }));
-  assert.equal(result.ok, false);
-  assert.ok(
-    result.errors.some((e) =>
-      e.includes("VERCEL_ENV=production") && e.includes(`-> ${SKIP}`),
-    ),
-    result.errors.join("\n"),
-  );
-});
-
-test("adding feat/* to the ATA rule is rejected (ordinary PR branches would BUILD)", () => {
-  const featAta =
-    'if [ "$VERCEL_ENV" == "production" ] || [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]] || [[ "$VERCEL_GIT_COMMIT_REF" == feat/* ]]; then exit 1; else exit 0; fi';
-  const result = checkDocumentedSources(sources({ ataCmd: featAta }));
-  assert.equal(result.ok, false);
-  assert.ok(
-    result.errors.some((e) =>
-      e.includes("VERCEL_GIT_COMMIT_REF=feat/x") && e.includes(`-> ${BUILD}`),
-    ),
-    result.errors.join("\n"),
-  );
-});
-
-test("inverted demo exit codes are rejected (production SKIP, preview BUILD)", () => {
-  const inverted =
-    'if [ "$VERCEL_ENV" == "production" ]; then exit 0; else exit 1; fi';
-  const result = checkDocumentedSources(sources({ demoCmd: inverted }));
-  assert.equal(result.ok, false);
-  assert.ok(
-    result.errors.some((e) =>
-      e.includes(DEMO_PROJECT) &&
-      e.includes("VERCEL_ENV=production") &&
-      e.includes(`-> ${SKIP}`),
-    ),
-    result.errors.join("\n"),
-  );
-  assert.ok(
-    result.errors.some((e) =>
-      e.includes(DEMO_PROJECT) &&
-      e.includes("VERCEL_ENV=preview") &&
-      e.includes(`-> ${BUILD}`),
+    result.errors.some(
+      (e) =>
+        e.includes(DEMO_PROJECT) &&
+        e.includes("non-canonical term") &&
+        e.includes("ref == ata/*"),
     ),
     result.errors.join("\n"),
   );
@@ -237,7 +323,7 @@ test("unsupported ignore-command form fails closed (cannot evaluate is not a pas
   assert.equal(parsed.ok, false);
   assert.equal(parsed.unsupported, true);
 
-  const evaled = evaluateCommandMatrix(weird, ATA_PROJECT);
+  const evaled = assertCanonicalCommand(weird, ATA_PROJECT);
   assert.equal(evaled.ok, false);
   assert.equal(evaled.unsupported, true);
   assert.ok(
@@ -251,6 +337,52 @@ test("unsupported ignore-command form fails closed (cannot evaluate is not a pas
     result.errors.some((e) => /cannot evaluate/i.test(e)),
     result.errors.join("\n"),
   );
+});
+
+test("non-shell (non-ASCII) whitespace fails closed — no fail-open normalization (#1497 review)", () => {
+  // A U+00A0 non-breaking space between `if` and `[` in the otherwise
+  // canonical demo command. JS `\s`-based normalization would fold it to an
+  // ASCII space and model the command as canonical, but bash cannot tokenize
+  // it (`syntax error near unexpected token then`). The guard must reject it,
+  // or checkLiveProjects would green-light a malformed live Vercel command.
+  const nbsp = "\u00a0"; // U+00A0 non-breaking space
+  const smuggled =
+    `if${nbsp}[ "$VERCEL_ENV" == "production" ]; then exit 1; else exit 0; fi`;
+
+  const parsed = parseIgnoreCommand(smuggled);
+  assert.equal(parsed.ok, false);
+  assert.equal(parsed.unsupported, true);
+  assert.match(parsed.reason ?? "", /non-shell|non-ascii|whitespace/i);
+
+  assert.equal(assertCanonicalCommand(smuggled, DEMO_PROJECT).ok, false);
+
+  // Reachable through the live path.
+  return checkLiveProjects({
+    token: "unit-test",
+    fetchProject: async (project) => ({
+      commandForIgnoringBuildStep: project === ATA_PROJECT ? ATA_CMD : smuggled,
+      autoExposeSystemEnvs: true,
+    }),
+  }).then((live) => {
+    assert.equal(live.ok, false);
+    assert.ok(
+      live.errors.some((e) => /cannot evaluate/i.test(e)),
+      live.errors.join("\n"),
+    );
+  });
+});
+
+test("ASCII whitespace variants still normalize and parse", () => {
+  // Extra ASCII spaces and a CRLF line break must remain acceptable.
+  const spaced =
+    'if   [ "$VERCEL_ENV" == "production" ]   ;  then  exit 1;  else  exit 0;  fi';
+  assert.equal(parseIgnoreCommand(spaced).ok, true);
+  assert.equal(assertCanonicalCommand(spaced, DEMO_PROJECT).ok, true);
+
+  const crlf =
+    'if [ "$VERCEL_ENV" == "production" ];\r\nthen exit 1; else exit 0; fi';
+  assert.equal(parseIgnoreCommand(crlf).ok, true);
+  assert.equal(assertCanonicalCommand(crlf, DEMO_PROJECT).ok, true);
 });
 
 test("evaluateIgnoreCommand classifies ata/ vs near-miss refs", () => {
@@ -280,7 +412,7 @@ test("quoted commit-ref RHS is unsupported (bash literal, not a glob)", () => {
   assert.equal(quotedEval.ok, false);
   assert.equal(quotedEval.unsupported, true);
 
-  const evaled = evaluateCommandMatrix(quotedAta, ATA_PROJECT);
+  const evaled = assertCanonicalCommand(quotedAta, ATA_PROJECT);
   assert.equal(evaled.ok, false);
   assert.equal(evaled.unsupported, true);
   assert.ok(
@@ -341,7 +473,7 @@ test("main --live without VERCEL_TOKEN fails closed before any fetch", async () 
   }
 });
 
-test("checkLiveProjects evaluates live commands with the same semantic oracle", async () => {
+test("checkLiveProjects evaluates live commands with the structural oracle", async () => {
   const fetchProject = async (project, token) => {
     assert.equal(token, "unit-test");
     if (project === ATA_PROJECT) {
@@ -357,8 +489,8 @@ test("checkLiveProjects evaluates live commands with the same semantic oracle", 
     fetchProject,
   });
   assert.equal(ok.ok, true, ok.errors.join("\n"));
-  assert.equal(ok.matrix.ata.length, SEMANTIC_MATRIX.ata.length);
-  assert.equal(ok.matrix.demo.length, SEMANTIC_MATRIX.demo.length);
+  assert.equal(ok.terms.ata.length, CANONICAL_TERMS.ata.length);
+  assert.equal(ok.terms.demo.length, CANONICAL_TERMS.demo.length);
 
   const equivalentDemo =
     'if [ "$VERCEL_ENV" = "production" ]; then exit 1; else exit 0; fi';
@@ -371,6 +503,7 @@ test("checkLiveProjects evaluates live commands with the same semantic oracle", 
   });
   assert.equal(equivalent.ok, true, equivalent.errors.join("\n"));
 
+  // Live ATA setting drifts to the demo rule: missing ref == ata/* term.
   const drifted = await checkLiveProjects({
     token: "unit-test",
     fetchProject: async (project) => ({
@@ -381,10 +514,32 @@ test("checkLiveProjects evaluates live commands with the same semantic oracle", 
   });
   assert.equal(drifted.ok, false);
   assert.ok(
-    drifted.errors.some((e) =>
-      e.includes("ata/probe") && e.includes(`-> ${SKIP}`),
+    drifted.errors.some(
+      (e) =>
+        e.includes(`${ATA_PROJECT} live`) &&
+        e.includes("missing the canonical term") &&
+        e.includes("ref == ata/*"),
     ),
     drifted.errors.join("\n"),
+  );
+
+  // Live ATA setting smuggles in an undeclared prefix: rejected loudly.
+  const smuggledLive = await checkLiveProjects({
+    token: "unit-test",
+    fetchProject: async (project) => ({
+      commandForIgnoringBuildStep:
+        project === ATA_PROJECT
+          ? 'if [ "$VERCEL_ENV" == "production" ] || [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]] || [[ "$VERCEL_GIT_COMMIT_REF" == hotfix/* ]]; then exit 1; else exit 0; fi'
+          : DEMO_CMD,
+      autoExposeSystemEnvs: true,
+    }),
+  });
+  assert.equal(smuggledLive.ok, false);
+  assert.ok(
+    smuggledLive.errors.some(
+      (e) => e.includes("non-canonical term") && e.includes("ref == hotfix/*"),
+    ),
+    smuggledLive.errors.join("\n"),
   );
 
   const unsupported = await checkLiveProjects({
