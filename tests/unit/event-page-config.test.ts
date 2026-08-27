@@ -36,6 +36,7 @@ const FULL_DATA = buildEventPageDataAvailability({
   hasFeaturedKeynotes: true,
   hasHighlightedReviews: true,
   isCompleted: true,
+  hasTravelInfo: true,
 });
 
 describe('parseSectionConfig', () => {
@@ -77,6 +78,7 @@ describe('parseSectionConfig', () => {
       'keynotes',
       'reviews',
       'recap',
+      'travel',
     ]);
     expect(entries.find((e) => e.key === 'hero')?.visible).toBe(false);
     expect(entries.find((e) => e.key === 'sponsors')?.visible).toBe(true);

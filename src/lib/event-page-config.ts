@@ -36,6 +36,7 @@ export const DEFAULT_SECTION_ORDER = [
   'keynotes',
   'reviews',
   'recap',
+  'travel',
 ] as const;
 
 export type EventPageSectionKey = (typeof DEFAULT_SECTION_ORDER)[number];
@@ -57,6 +58,7 @@ export const EVENT_PAGE_SECTION_LABELS: Record<EventPageSectionKey, string> = {
   keynotes: 'Featured keynotes',
   reviews: 'Reviews / testimonials',
   recap: 'Event recap',
+  travel: 'Hotel & travel',
 };
 
 export type SectionConfigEntry = {
@@ -347,6 +349,11 @@ export function buildEventPageDataAvailability(flags: {
   /** #917: at least one APPROVED + isHighlighted EventTestimonial. */
   hasHighlightedReviews?: boolean;
   isCompleted?: boolean;
+  /**
+   * #9: at least one hotel block, transit info, or (via Venue.parkingInfo,
+   * reused not duplicated) parking info to show on the Travel section.
+   */
+  hasTravelInfo?: boolean;
 }): EventPageDataAvailability {
   return {
     hero: true,
@@ -362,6 +369,7 @@ export function buildEventPageDataAvailability(flags: {
     keynotes: Boolean(flags.hasFeaturedKeynotes),
     reviews: Boolean(flags.hasHighlightedReviews),
     recap: Boolean(flags.isCompleted),
+    travel: Boolean(flags.hasTravelInfo),
   };
 }
 
