@@ -15,9 +15,12 @@
  *   - every other install with a non-empty `pinBranch` is included
  *     (those have a controlled production-migrate path; build-time apply
  *     must refuse them)
- *   - installs with `pinBranch: null` (today: conference-os-demo) are
- *     NOT protected. Demo production still applies at Vercel-build time
- *     when additive drift is pending (#1365 / #1405).
+ *   - installs with `pinBranch: null` (today: conference-os-demo) are NOT
+ *     in THIS isolation-derived set. Note this is not the migrate-deploy
+ *     apply decision: the migrate-deploy policy unions this set with every
+ *     install's production fingerprint and so ALSO refuses demo at
+ *     Vercel-build time (#1420, Option A). See
+ *     scripts/migrate-deploy-policy.mjs resolveBuildApplyRefusedHosts.
  *
  * The DATABASE_URL env guard (src/lib/database-url.ts, #1470) does not
  * use this migrate-deploy set as its default. It treats EVERY install's

@@ -19,13 +19,15 @@
  * build keeps the read-only drift CHECK but must never apply.
  *
  * Other projects' own Production environments also set VERCEL_ENV=production.
- * Unprotected demo databases still apply at build time when additive drift is
- * pending — the demo refresh path depends on it (#1365). Protected install
- * production hosts (canonical AND ATA, from the trusted protected-host map)
- * never apply at build time, including when VERCEL_ENV=production. Identity
- * is the DATABASE_URL hostname fingerprint, not VERCEL_ENV alone.
- * Ambiguous/missing identity fail-closes to skip (never apply against a
- * database we cannot identify).
+ * EVERY install production database — canonical, ATA, AND demo — never applies
+ * at build time (#1420, Option A). Demo (`conference-os-demo`) migrates
+ * deliberately through the manually dispatched production-migrate workflow,
+ * not at Vercel-build apply time, exactly as canonical and ATA do. The refused
+ * set is every install's production endpoint fingerprint unioned with the
+ * PROTECTED_DATABASE_HOSTS override (resolveBuildApplyRefusedHosts); no
+ * override can shrink it. Identity is the DATABASE_URL hostname fingerprint,
+ * not VERCEL_ENV alone. Ambiguous/missing identity fail-closes to skip (never
+ * apply against a database we cannot identify).
  *
  * Preview/dev still take the lock only when the additive schema diff shows
  * pending drift — schema PRs prove their migration applies; presentational
@@ -39,12 +41,49 @@
  */
 
 import {
+  ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
   PRODUCTION_DATABASE_HOST_MARKER,
   resolveProtectedDatabaseHosts,
 } from "./protected-database-hosts.mjs";
 
 /** Re-export the marker so tests can assert the fail-closed invariant. */
 export { PRODUCTION_DATABASE_HOST_MARKER };
+
+/**
+ * Hosts a Vercel build must never `prisma migrate deploy` against.
+ *
+ * Option A (#1420): EVERY install production database — canonical, ATA, AND
+ * demo (`conference-os-demo`, `pinBranch: null`) — receives its schema only
+ * from the manually dispatched production-migrate workflow, never from an
+ * unattended Vercel build. "Protected host" means "never applied from a
+ * build", with no VERCEL_ENV=production exception.
+ *
+ * This is the union of two sets, so no override can shrink it:
+ *   - resolveProtectedDatabaseHosts(env) — the isolation protected set
+ *     (canonical + pinBranch installs) plus any PROTECTED_DATABASE_HOSTS
+ *     additions; and
+ *   - ALL_PRODUCTION_ENDPOINT_FINGERPRINTS — every install's production
+ *     endpoint fingerprint, which additionally includes demo (#1470).
+ *
+ * The isolation-derived set (resolveProtectedDatabaseHosts) still omits demo
+ * on purpose — demo isolation is enforced separately by the env guard's
+ * all-production set (#1470). This helper is only the migrate-deploy apply
+ * decision; it does not widen the isolation set.
+ *
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
+ * @returns {string[]}
+ */
+function resolveBuildApplyRefusedHosts(env = process.env) {
+  const union = [...resolveProtectedDatabaseHosts(env)];
+  const seen = new Set(union.map((host) => String(host).toLowerCase()));
+  for (const fingerprint of ALL_PRODUCTION_ENDPOINT_FINGERPRINTS) {
+    const key = String(fingerprint).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    union.push(fingerprint);
+  }
+  return union;
+}
 
 /**
  * @typedef {'run' | 'skip-canonical-production' | 'skip-no-drift' | 'skip-unidentified-production-database' | 'refuse-protected-production-host'} MigrateDeployDecisionReason
@@ -198,16 +237,16 @@ export function evaluateMigrateDeploy({
     };
   }
 
-  // Protected install hosts (canonical already returned; this covers ATA
-  // and future installs) never apply at build time — including when
-  // VERCEL_ENV=production. This check MUST run before the non-canonical
-  // production exception below, or an ATA Production deploy would take a
-  // build-time apply (#1375). Isolation (database-env-guard) can be
-  // downgraded by ALLOW_PRODUCTION_DATABASE_URL=1, so this policy is the
-  // last apply-time line of defense.
+  // Protected install hosts (canonical already returned; this covers ATA,
+  // demo, and future installs) never apply at build time — including when
+  // VERCEL_ENV=production (#1420, Option A). This check MUST run before the
+  // non-canonical production branch below, or an ATA or demo Production
+  // deploy would take a build-time apply (#1375 / #1420). Isolation
+  // (database-env-guard) can be downgraded by ALLOW_PRODUCTION_DATABASE_URL=1,
+  // so this policy is the last apply-time line of defense.
   const matchedMarker = matchingProtectedHostMarker(
     host,
-    resolveProtectedDatabaseHosts(env),
+    resolveBuildApplyRefusedHosts(env),
   );
   if (matchedMarker) {
     const warning = refuseProtectedProductionHostMessage({
@@ -238,7 +277,10 @@ export function evaluateMigrateDeploy({
       };
     }
 
-    // Unprotected Production env (demo): apply on drift.
+    // A non-protected Production env whose host is not any install's
+    // production database (canonical, ATA, and demo already returned
+    // above): apply on drift. Genuinely ephemeral/nonprod Production-tagged
+    // deployments still take the build-time apply.
     if (drift > 0) {
       return { run: true, reason: "run" };
     }
@@ -281,7 +323,7 @@ export function skipMigrateDeployMessage(vercelEnvironment, options = {}) {
     const host = extractDatabaseHostname(resolvedUrl);
     const marker = matchingProtectedHostMarker(
       host,
-      resolveProtectedDatabaseHosts(options.env ?? process.env),
+      resolveBuildApplyRefusedHosts(options.env ?? process.env),
     );
     return refuseProtectedProductionHostMessage({
       vercelEnvironment,
@@ -318,14 +360,15 @@ export function skipMigrateDeployMessage(vercelEnvironment, options = {}) {
       return unidentifiedProductionDatabaseWarning();
     }
 
-    // Non-canonical production: unprotected demo may still apply at
-    // build time. Protected install hosts already returned above when
-    // the caller passed the refuse reason; if they did not, still do
-    // not claim build-time apply remains enabled.
+    // Non-canonical production: an install production host (ATA or demo,
+    // #1420) resolves a refused marker below and returns the refuse
+    // message; only a genuinely non-protected host falls through to the
+    // "build-time apply remains enabled" message. Never claim apply
+    // remains enabled for a refused host.
     if (!isCanonicalProductionDatabaseHost(host)) {
       const marker = matchingProtectedHostMarker(
         host,
-        resolveProtectedDatabaseHosts(options.env ?? process.env),
+        resolveBuildApplyRefusedHosts(options.env ?? process.env),
       );
       if (marker) {
         return refuseProtectedProductionHostMessage({

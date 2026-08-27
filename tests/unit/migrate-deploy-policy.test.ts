@@ -20,6 +20,7 @@ const CANONICAL_PROD_URL =
   "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
 
 /** conference-os-demo Production-scoped Neon fingerprint. */
+const DEMO_PROD_HOST = "ep-divine-mud-aub01pjx";
 const DEMO_PROD_URL =
   "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
 
@@ -97,24 +98,31 @@ describe("migrate deploy policy (#678 / #1290)", () => {
     expect(decision.reason).toBe("skip-canonical-production");
   });
 
-  it("runs migrate deploy on production env when DATABASE_URL is a non-canonical host (demo) (#1365)", () => {
-    const withDrift = evaluateMigrateDeploy({
+  it("refuses the demo production host but still applies a genuinely non-protected host on production env (#1420)", () => {
+    // Option A (#1420): demo's production host is refused at build time, so
+    // demo migrates only through production-migrate — even with pending drift
+    // and VERCEL_ENV=production.
+    const demo = evaluateMigrateDeploy({
       vercelEnvironment: "production",
       approvedDriftCount: 2,
       databaseUrl: DEMO_PROD_URL,
       env: EMPTY_ENV,
+      warn: vi.fn(),
     });
-    expect(withDrift.run).toBe(true);
-    expect(withDrift.reason).toBe("run");
+    expect(demo.run).toBe(false);
+    expect(demo.reason).toBe("refuse-protected-production-host");
+    expect(demo.protectedMarker).toBe(DEMO_PROD_HOST);
     expect(
       shouldRunMigrateDeploy({
         vercelEnvironment: "production",
         approvedDriftCount: 2,
         databaseUrl: DEMO_PROD_URL,
         env: EMPTY_ENV,
+        warn: vi.fn(),
       }),
-    ).toBe(true);
+    ).toBe(false);
 
+    // A host that is not any install's production database still applies.
     const otherHost = evaluateMigrateDeploy({
       vercelEnvironment: "production",
       approvedDriftCount: 1,
@@ -126,10 +134,13 @@ describe("migrate deploy policy (#678 / #1290)", () => {
   });
 
   it("skips migrate deploy on production env + non-canonical host when there is no drift", () => {
+    // A non-protected production host (not any install's production database)
+    // still takes the ordinary no-drift skip. Demo is refused before the
+    // drift check (#1420), so it can no longer stand in for this case.
     const decision = evaluateMigrateDeploy({
       vercelEnvironment: "production",
       approvedDriftCount: 0,
-      databaseUrl: DEMO_PROD_URL,
+      databaseUrl: OTHER_NONPROD_URL,
       env: EMPTY_ENV,
     });
     expect(decision.run).toBe(false);
@@ -265,13 +276,16 @@ describe("migrate deploy policy (#678 / #1290)", () => {
   });
 
   it("explains no-drift skip for non-canonical production hosts without claiming the #1290 path", () => {
+    // A genuinely non-protected production host (not any install's production
+    // database). Demo now resolves the refuse message (#1420), so it no longer
+    // exercises the "build-time apply remains enabled" branch.
     const msg = skipMigrateDeployMessage("production", {
-      databaseUrl: DEMO_PROD_URL,
+      databaseUrl: OTHER_NONPROD_URL,
       env: EMPTY_ENV,
     });
     expect(msg).toContain("#1365");
     expect(msg).not.toContain("production-migrate");
-    expect(msg).toContain("ep-divine-mud-aub01pjx");
+    expect(msg).toContain("ep-bold-base-avsfy12a");
   });
 
   // The binding invariant (#1365): identity, not VERCEL_ENV, decides. A
@@ -414,10 +428,13 @@ describe("migrate deploy policy (#678 / #1290)", () => {
     });
 
     it("still applies another project's Production on a non-protected host with drift", () => {
+      // A host that is not any install's production database. Demo is now a
+      // refused install production host (#1420); OTHER_NONPROD stands in for a
+      // genuinely non-protected Production-tagged deployment.
       const decision = evaluateMigrateDeploy({
         vercelEnvironment: "production",
         approvedDriftCount: 2,
-        databaseUrl: DEMO_PROD_URL,
+        databaseUrl: OTHER_NONPROD_URL,
         env: EMPTY_ENV,
       });
 
@@ -443,16 +460,30 @@ describe("migrate deploy policy (#678 / #1290)", () => {
       expect(warn).toHaveBeenCalledOnce();
     });
 
-    it("still applies demo host under VERCEL_ENV=production with drift after the protected-host check", () => {
+    it("refuses the demo host under VERCEL_ENV=production with drift (Option A protected-host check, #1420)", () => {
+      const warn = vi.fn();
       const decision = evaluateMigrateDeploy({
         vercelEnvironment: "production",
         approvedDriftCount: 2,
         databaseUrl: DEMO_PROD_URL,
         env: EMPTY_ENV,
+        warn,
       });
 
-      expect(decision.run).toBe(true);
-      expect(decision.reason).toBe("run");
+      expect(decision.run).toBe(false);
+      expect(decision.reason).toBe("refuse-protected-production-host");
+      expect(decision.protectedMarker).toBe(DEMO_PROD_HOST);
+      expect(decision.host).toContain(DEMO_PROD_HOST);
+      expect(decision.warning).toContain(DEMO_PROD_HOST);
+      expect(decision.warning).toMatch(/Fail-closed/i);
+      expect(warn).toHaveBeenCalledOnce();
+      expect(
+        skipMigrateDeployMessage("production", {
+          databaseUrl: DEMO_PROD_URL,
+          env: EMPTY_ENV,
+          reason: "refuse-protected-production-host",
+        }),
+      ).toContain(DEMO_PROD_HOST);
     });
 
     it("still skips the canonical production host under VERCEL_ENV=production with drift", () => {
