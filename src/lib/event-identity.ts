@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { THEME_PRESETS } from '@/lib/theme';
+import { THEME_PRESETS, isValidIdentityToken } from '@/lib/theme';
 
 /**
  * Resolved visual identity for an event (#1049).
@@ -18,8 +18,11 @@ import { THEME_PRESETS } from '@/lib/theme';
  *
  *   Event.theme*  ??  Organization.theme*  ??  ConferenceOS fallback
  *
- * Null means inherit. That makes consistency the default and divergence the
- * thing an organizer has to ask for.
+ * Null (and blank, and present-but-invalid) means inherit. A configured
+ * value that fails `isValidIdentityToken` is treated as absent for
+ * selection, recorded on `invalidLevels`, and does not shadow a valid
+ * value beneath it. That makes consistency the default and divergence
+ * the thing an organizer has to ask for.
  *
  * This mirrors `resolvePublicHeaderLogo` (#834), which already cascades
  * event logo → org logo → product mark for exactly the same reason: so the
@@ -72,6 +75,12 @@ export interface ResolvedEventIdentity {
    *  obvious whether a value is inherited or overridden — an organizer
    *  editing a colour should know whether they are about to break the set. */
   sources: Record<IdentityTokenKey, 'event' | 'organization' | 'fallback'>;
+  /** For each token, the cascade levels whose configured value was present
+   *  but invalid, in cascade order — empty/absent when nothing was skipped.
+   *  This is what lets a consumer (the design contract) name the invalid
+   *  level without re-deriving it from the (now always-valid) resolved
+   *  value. */
+  invalidLevels: Partial<Record<IdentityTokenKey, Array<'event' | 'organization'>>>;
 }
 
 /** Treats "", "   " and null alike — an empty theme field is not an override.
@@ -96,19 +105,34 @@ export function resolveEventIdentity(
   event?: EventIdentityInput | null
 ): ResolvedEventIdentity {
   const sources = {} as Record<IdentityTokenKey, 'event' | 'organization' | 'fallback'>;
+  const invalidLevels: Partial<
+    Record<IdentityTokenKey, Array<'event' | 'organization'>>
+  > = {};
 
   function pick(key: IdentityTokenKey): string {
+    const skipped: Array<'event' | 'organization'> = [];
+
     const fromEvent = nonBlank(event?.[key]);
     if (fromEvent !== null) {
-      sources[key] = 'event';
-      return fromEvent;
+      if (isValidIdentityToken(key, fromEvent)) {
+        sources[key] = 'event';
+        return fromEvent;
+      }
+      skipped.push('event');
     }
+
     const fromOrg = nonBlank(organization?.[key]);
     if (fromOrg !== null) {
-      sources[key] = 'organization';
-      return fromOrg;
+      if (isValidIdentityToken(key, fromOrg)) {
+        sources[key] = 'organization';
+        if (skipped.length > 0) invalidLevels[key] = skipped;
+        return fromOrg;
+      }
+      skipped.push('organization');
     }
+
     sources[key] = 'fallback';
+    if (skipped.length > 0) invalidLevels[key] = skipped;
     return IDENTITY_FALLBACKS[key];
   }
 
@@ -119,6 +143,7 @@ export function resolveEventIdentity(
     font: pick('font'),
     buttonStyle: pick('buttonStyle'),
     sources,
+    invalidLevels,
   };
 }
 

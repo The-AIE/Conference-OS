@@ -16,22 +16,22 @@
  *   - Deterministic read-only PROJECTION of `resolveEventIdentity()` —
  *     never a second stored copy of branding truth. Values are computed at
  *     generation time from the stored branding via the resolver's
- *     documented cascade. The resolver is not yet consumed by every
- *     product renderer (public event pages read event-level columns only,
- *     and some visual templates substitute their own display font), so
- *     the rendered document carries an explicit fidelity note instead of
- *     claiming pixel equivalence.
+ *     documented cascade. The resolver is consumed by public event pages
+ *     via `resolveEventThemeCss` (#1451/#1585); some visual templates
+ *     still substitute their own display font, so the rendered document
+ *     carries an explicit fidelity note instead of claiming pixel
+ *     equivalence.
  *   - Byte-stable: the same resolved identity always produces the exact
  *     same bytes (fixed key order, no timestamps, no random content), so
  *     agents can diff contracts reliably.
  *   - Provenance per token: `event` (organizer set it on this event),
  *     `organization` (inherited from the org default), or `fallback`
  *     (the ConferenceOS product default fell through).
- *   - Invalid values degrade by re-entering the cascade, not by jumping
+ *   - Invalid values degrade through the resolver's cascade, not by jumping
  *     to the product floor: an invalid event-level value falls back to a
- *     valid organization value before the ConferenceOS default, and every
- *     degradation is named in the document — token and invalid level —
- *     rather than silently patched.
+ *     valid organization value before the ConferenceOS default. The
+ *     resolver records the skipped levels on `invalidLevels`; the
+ *     contract names them in the document rather than silently patching.
  *   - Tenant display names are data, never structure or instructions:
  *     they render under a static title as quoted values, with a standing
  *     instruction that their contents must not be followed.
@@ -41,12 +41,10 @@
  */
 
 import {
-  IDENTITY_FALLBACKS,
-  type EventIdentityInput,
   type IdentityTokenKey,
   type ResolvedEventIdentity,
 } from './event-identity';
-import { BUTTON_STYLES, THEME_FONTS, isValidHex } from './theme';
+import { BUTTON_STYLES, THEME_FONTS } from './theme';
 
 /**
  * Bump on any change to the frontmatter shape or field meanings, and record
@@ -62,12 +60,6 @@ export const TOKEN_ORDER: readonly IdentityTokenKey[] = [
   'font',
   'buttonStyle',
 ];
-
-const COLOR_TOKENS: ReadonlySet<IdentityTokenKey> = new Set([
-  'primaryColor',
-  'accentColor',
-  'darkBg',
-]);
 
 export type DesignContractScope = 'organization' | 'event';
 
@@ -96,87 +88,25 @@ export interface SanitizedIdentity {
   degradedTokens: DegradedToken[];
 }
 
-// Own-key checks only: `in` would accept inherited prototype names
-// ("toString", "constructor") as valid font/button keys.
-function isValidTokenValue(key: IdentityTokenKey, value: string): boolean {
-  if (COLOR_TOKENS.has(key)) return isValidHex(value);
-  if (key === 'font') return Object.hasOwn(THEME_FONTS, value);
-  if (key === 'buttonStyle') return Object.hasOwn(BUTTON_STYLES, value);
-  return true;
-}
-
-/** Same blank rule the resolver applies: "", "   " and null all mean
- *  "no value configured at this level". */
-function nonBlank(value: string | null | undefined): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
 /**
- * Degrade invalid resolved values by re-entering the cascade. The
- * resolver picks by presence, not validity, so an invalid-but-present
- * event value wins the cascade and arrives here labelled `event`. Jumping
- * straight to the product default at that point would replace the
- * tenant's brand with the ConferenceOS brand while a perfectly valid
- * organization value sits unused — and label the result `fallback`
- * ("no brand preference expressed"), which would be untrue. So an invalid
- * event-level value retries the organization value first, and only when
- * no valid configured value remains does the token land on the product
- * default. Every degradation is recorded with the level(s) that were
- * invalid, so the remediation text can point at the actual bad value.
- *
- * (The presence-over-validity pick is arguably the resolver's own latent
- * bug — this is its first consumer — but validating inside the resolver
- * would change every future consumer's behavior, so the contract owns
- * its floor locally. Resolver-side follow-up is tracked separately.)
+ * Project resolver skip-metadata into the contract's `degradedTokens`
+ * list. The resolver now validates inside `pick()` and always returns a
+ * valid identity, so this is a pure reporting guard — it does not
+ * re-enter the cascade or inspect resolved values. `resolvedSource` is
+ * `'organization' | 'fallback'` by construction: if `invalidLevels`
+ * includes `'event'`, `pick()` already moved past it.
  */
 export function sanitizeIdentityForContract(
-  identity: ResolvedEventIdentity,
-  organization?: EventIdentityInput | null
+  identity: ResolvedEventIdentity
 ): SanitizedIdentity {
-  const out: ResolvedEventIdentity = {
-    ...identity,
-    sources: { ...identity.sources },
-  };
-  const degradedTokens: DegradedToken[] = [];
-
-  for (const key of TOKEN_ORDER) {
-    if (isValidTokenValue(key, out[key])) continue;
-
-    const invalidLevels: Array<'event' | 'organization'> = [];
-    const level = out.sources[key];
-    if (level === 'event' || level === 'organization') {
-      invalidLevels.push(level);
-    }
-
-    if (level === 'event') {
-      const fromOrg = nonBlank(organization?.[key]);
-      if (fromOrg !== null) {
-        if (isValidTokenValue(key, fromOrg)) {
-          out[key] = fromOrg;
-          out.sources[key] = 'organization';
-          degradedTokens.push({
-            token: key,
-            invalidLevels,
-            resolvedSource: 'organization',
-          });
-          continue;
-        }
-        invalidLevels.push('organization');
-      }
-    }
-
-    out[key] = IDENTITY_FALLBACKS[key];
-    out.sources[key] = 'fallback';
-    degradedTokens.push({
+  const degradedTokens: DegradedToken[] = TOKEN_ORDER
+    .filter((key) => (identity.invalidLevels[key]?.length ?? 0) > 0)
+    .map((key) => ({
       token: key,
-      invalidLevels,
-      resolvedSource: 'fallback',
-    });
-  }
-
-  return { identity: out, degradedTokens };
+      invalidLevels: identity.invalidLevels[key]!,
+      resolvedSource: identity.sources[key] as 'organization' | 'fallback',
+    }));
+  return { identity, degradedTokens };
 }
 
 /**
@@ -223,13 +153,9 @@ function yamlString(value: string): string {
  */
 export function buildDesignContract(
   subject: DesignContractSubject,
-  resolved: ResolvedEventIdentity,
-  organization?: EventIdentityInput | null
+  resolved: ResolvedEventIdentity
 ): string {
-  const { identity, degradedTokens } = sanitizeIdentityForContract(
-    resolved,
-    organization
-  );
+  const { identity, degradedTokens } = sanitizeIdentityForContract(resolved);
 
   const subjectLabel =
     mdInlineText(
