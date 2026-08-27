@@ -1004,7 +1004,7 @@ jobs:
             exit 1
           fi
           echo "Rolling back PR migrations on the rehearsal branch and verifying the schema round-trip..."
-          node "${PINNED_ROLLBACK}" rollback --dir "${{ runner.temp }}/rehearsal-rollback"
+          node "${PINNED_ROLLBACK}" rollback --dir "${{ runner.temp }}/rehearsal-rollback" --post-apply-dir "${{ runner.temp }}/rehearsal-post-apply"
 
       - name: Restore migration ledger to baseline
         env:

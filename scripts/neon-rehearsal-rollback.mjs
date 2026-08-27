@@ -335,10 +335,10 @@ const DEFAULT_MIGRATIONS_DIR = path.join(
 
 /**
  * @param {string[]} argv
- * @returns {{ command: string, dir: string, help: boolean }}
+ * @returns {{ command: string, dir: string, postApplyDir: string, help: boolean }}
  */
 export function parseArgs(argv) {
-  const out = { command: "", dir: DEFAULT_DIR, help: false };
+  const out = { command: "", dir: DEFAULT_DIR, postApplyDir: "", help: false };
   const args = [...argv];
   if (args[0] && !args[0].startsWith("-")) {
     out.command = args.shift() ?? "";
@@ -348,6 +348,10 @@ export function parseArgs(argv) {
     if (a === "--help" || a === "-h") out.help = true;
     else if (a === "--dir") out.dir = String(args[++i] ?? "");
     else if (a.startsWith("--dir=")) out.dir = a.slice("--dir=".length);
+    else if (a === "--post-apply-dir")
+      out.postApplyDir = String(args[++i] ?? "");
+    else if (a.startsWith("--post-apply-dir="))
+      out.postApplyDir = a.slice("--post-apply-dir=".length);
     else {
       throw new Error(`Unknown argument: ${a}`);
     }
@@ -2470,6 +2474,7 @@ export async function runRestoreLedger(input) {
 /**
  * @param {{
  *   dir: string,
+ *   postApplyDir?: string,
  *   runPrisma?: PrismaRunner,
  *   query?: (sql: string) => Promise<{ rows: unknown[] }>,
  *   fsModule?: typeof fs,
@@ -2578,6 +2583,33 @@ export async function runRollback(input) {
   const preSql = fsModule.readFileSync(preApplySqlPath, "utf8");
   const sqlDiff = diffSchemaSql(preSql, postDump.stdout);
 
+  // Some migrations are legitimately empty (e.g. a schema.prisma doc-comment
+  // with no DDL — schema-migration-guard still requires a migration file for
+  // any schema.prisma change, so it exists with intentionally no SQL). Prisma
+  // still records such a migration as applied, so the observed
+  // `_prisma_migrations` delta is non-empty even though nothing was ever
+  // reversible. Detecting that from the rollback script alone is not safe:
+  // an add-then-drop across two migrations in the same PR can *also*
+  // net-diff to empty while each individual migration plainly needs rollback
+  // verification. The independent, robust signal is whether `apply`'s own
+  // migrate deploy changed anything at all — comparing the trusted pre-apply
+  // capture (this dir) against the trusted post-apply capture (a SEPARATE
+  // job's capture, uploaded/downloaded as its own artifact) rather than
+  // re-deriving the same information from the reverse-diff this function
+  // just generated.
+  let applyCausedNoDrift = false;
+  if (input.postApplyDir) {
+    const postApplySqlPath = path.join(input.postApplyDir, "pre-apply-schema.sql");
+    if (!fsModule.existsSync(postApplySqlPath)) {
+      throw new Error(
+        `--post-apply-dir given but ${postApplySqlPath} is missing — the apply-side capture must run before rollback (fail closed; cannot verify emptiness without it)`
+      );
+    }
+    const postApplySql = fsModule.readFileSync(postApplySqlPath, "utf8");
+    applyCausedNoDrift = diffSchemaSql(preSql, postApplySql).equal;
+    log(`NEON_REHEARSAL_ROLLBACK_APPLY_CAUSED_NO_DRIFT=${applyCausedNoDrift}`);
+  }
+
   let catalogDiff = { equal: true, unified: "" };
   const preCatalogPath = path.join(dir, "pre-apply-catalog.json");
   if (input.query) {
@@ -2628,10 +2660,13 @@ export async function runRollback(input) {
     result = "FAIL";
     error =
       `observed _prisma_migrations delta does not cover the captured pending set (missing ${uncoveredPending.join(",")})`;
-  } else if (!executed && migrations.length > 0) {
+  } else if (!executed && migrations.length > 0 && !applyCausedNoDrift) {
     result = "FAIL";
     error =
-      `observed _prisma_migrations delta is non-empty (${migrations.length}) but rollback SQL was not executed — RESULT=SKIP is not a verified undo when the _prisma_migrations delta is non-empty`;
+      `observed _prisma_migrations delta is non-empty (${migrations.length}) but rollback SQL was not executed — RESULT=SKIP is not a verified undo when the _prisma_migrations delta is non-empty` +
+      (input.postApplyDir
+        ? " (checked: apply's own migrate deploy did change the schema, so this is not the intentionally-empty-migration case)"
+        : " (--post-apply-dir not given, so an intentionally-empty migration cannot be distinguished from a masked change; fail closed)");
   } else if (!executed) {
     result = "SKIP";
   } else {
@@ -2908,6 +2943,7 @@ export async function main(argv, deps = {}) {
     }
     await runRollback({
       dir: opts.dir,
+      postApplyDir: opts.postApplyDir,
       runPrisma: deps.runPrisma,
       query,
       fsModule: deps.fsModule,
