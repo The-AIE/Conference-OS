@@ -2388,6 +2388,13 @@ model EventPageConfig {
   logoUrl      String?
   heroImageUrl String?
   accentColor  String? // organizer-chosen accent; run through getReadableTextColor for AA
+  /// #9: hotel blocks (rate/deadline/booking link) + transit info for the
+  /// public Travel section. Shape: { hotels: [{ id, name, rate, bookingDeadline,
+  /// bookingUrl, address, notes }], transitInfo }. Parking is NOT duplicated
+  /// here — the Travel page reuses Venue.parkingInfo. Additive, nullable;
+  /// parsed defensively via @/lib/event-travel-content (unknown/invalid shapes
+  /// fall back to empty, never crash the public page).
+  travelContent Json?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }

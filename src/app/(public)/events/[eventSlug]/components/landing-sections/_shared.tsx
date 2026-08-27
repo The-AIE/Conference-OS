@@ -11,6 +11,7 @@ import type { TestimonialCard } from "@/lib/testimonials";
 import { type ResolvedEventPageConfig } from "@/lib/event-page-config";
 import type { PublicTicketCta } from "@/lib/external-ticket";
 import type { CapacityAvailabilityMessage } from "@/lib/public-availability-messaging";
+import type { EventTravelContent } from "@/lib/event-travel-content";
 
 export type FeaturedSpeaker = {
   name: string;
@@ -150,6 +151,13 @@ export type EventLandingSectionsProps = {
   highlightedTestimonials?: TestimonialCard[];
   /** Event.reviewIcon for the reviews scroller. */
   reviewIcon?: string | null;
+  /** #9: hotel blocks + transit info for the Travel section. */
+  travelContent?: EventTravelContent;
+  /**
+   * #9: read directly from Venue.parkingInfo — reused, not duplicated, on
+   * the Travel page. Null/omitted when there is no venue or no parking note.
+   */
+  venueParkingInfo?: string | null;
 };
 
 function primaryButtonStyle(resolved: ResolvedEventPageConfig): CSSProperties | undefined {

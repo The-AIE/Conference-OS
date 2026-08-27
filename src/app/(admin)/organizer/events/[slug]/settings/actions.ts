@@ -17,3 +17,4 @@ export * from "./actions/lifecycle";
 export * from "./actions/custom-domain";
 export * from "./actions/embed";
 export * from "./actions/justification";
+export * from "./actions/travel";

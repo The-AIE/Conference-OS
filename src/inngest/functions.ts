@@ -34,6 +34,7 @@ import {
   supportSlaBreachCron,
 } from "./support-workflows";
 import { projectTaskDueReminderCron } from "./project-task-reminders";
+import { hotelDeadlineReminderCron } from "./hotel-deadline-reminders";
 
 const jobLog = createLogger("inngest");
 
@@ -108,4 +109,6 @@ export const functions = [
   supportIdleCaseCron,
   // #972 Production Hub due-date reminders
   projectTaskDueReminderCron,
+  // #9 hotel booking-deadline reminders
+  hotelDeadlineReminderCron,
 ];

@@ -25,6 +25,7 @@ export const EVENT_TYPE_SECTION_KEYS = [
   'keynotes',
   'reviews',
   'recap',
+  'travel',
 ] as const;
 
 export type EventTypeSectionKey = (typeof EVENT_TYPE_SECTION_KEYS)[number];
@@ -228,6 +229,7 @@ const CONFERENCE_SECTION_VISIBILITY: Record<EventTypeSectionKey, boolean> = {
   keynotes: true,
   reviews: true,
   recap: true,
+  travel: true,
 };
 
 const CONFERENCE_SECTION_ORDER: readonly EventTypeSectionKey[] = [
@@ -322,6 +324,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       keynotes: true,
       reviews: true,
       recap: true,
+      travel: false,
     },
     // Registration first: the whole page exists to get the seat booked.
     defaultSectionOrder: [
@@ -372,6 +375,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       keynotes: true,
       reviews: true,
       recap: true,
+      travel: true,
     },
     // Where and when carry a meetup, so venue-adjacent detail leads.
     defaultSectionOrder: [
@@ -454,6 +458,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       keynotes: false,
       reviews: true,
       recap: true,
+      travel: true,
     },
     defaultSectionOrder: [
       'hero',
@@ -503,6 +508,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       keynotes: false,
       reviews: true,
       recap: true,
+      travel: true,
     },
     defaultSectionOrder: [
       'hero',
@@ -549,12 +555,16 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       keynotes: true,
       reviews: true,
       recap: true,
+      travel: true,
     },
-    // Venue is surfaced via emphasizeVenue on the public page (existing venue
-    // model). Dedicated travel/lodging fields would need schema — out of scope.
+    // Venue is surfaced via emphasizeVenue on the public page. #9: hotel
+    // blocks + transit info now have a real home (Travel section) — a
+    // destination retreat is exactly the type that needs it most, so it
+    // leads right after the venue-forward hero/about block.
     defaultSectionOrder: [
       'hero',
       'about',
+      'travel',
       'schedule',
       'speakers',
       'tickets',
