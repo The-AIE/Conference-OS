@@ -26,3 +26,39 @@ export function centsToDollars(cents: number): number {
 export function formatCentsUsd(cents: number): string {
   return `$${centsToDollars(cents).toFixed(2)}`;
 }
+
+/**
+ * Discount shape shared by every quote/charge/receipt call site. Both fields
+ * are optional and nullable so a full `DiscountCode`, a `Pick<>` of it, or a
+ * client-side subset all satisfy it.
+ */
+export interface DiscountInput {
+  discountPercent?: number | null;
+  discountAmount?: number | null;
+}
+
+/**
+ * Apply a discount to an integer-cents price and return the integer-cents
+ * amount to **quote, charge, AND receipt** — the single rounding authority for
+ * the money path (#1329).
+ *
+ * Percentage discounts floor, matching the Stripe charge path in
+ * `api/checkout/route.ts` (`unit_amount`), so quote, charge, and receipt can
+ * never disagree by a rounding cent. The percentage expression is written
+ * exactly as the charge path had it — `price - (price * percent) / 100` — so
+ * consolidating the six former call sites onto this helper cannot shift any
+ * charged amount. Fixed-amount discounts are already integer cents and clamp
+ * at zero.
+ */
+export function applyDiscountCents(
+  priceCents: number,
+  discount: DiscountInput | null | undefined
+): number {
+  if (discount?.discountPercent) {
+    return Math.floor(priceCents - (priceCents * discount.discountPercent) / 100);
+  }
+  if (discount?.discountAmount) {
+    return Math.max(0, priceCents - discount.discountAmount);
+  }
+  return priceCents;
+}

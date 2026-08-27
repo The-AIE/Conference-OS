@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createGroupOrder, updateGroupSeat } from "./actions";
 import { utmTouchFromSearchParams } from "@/lib/marketing-attribution";
+import { formatCentsUsd } from "@/lib/ticket-price";
 import {
   StripeTestCardHelp,
   StripeTestModeBanner,
@@ -85,7 +86,7 @@ export default function GroupRegistrationClient({
         <h1 className="text-3xl font-bold">Manage group seats</h1>
         <p className="mt-2">
           {groupOrder.ticketType.name} · {claimed}/{groupOrder.quantity} claimed
-          · ${(groupOrder.amountCents / 100).toFixed(2)} ·{" "}
+          · {formatCentsUsd(groupOrder.amountCents)} ·{" "}
           {groupOrder.paymentStatus.toLowerCase()}
         </p>
         {groupOrder.amountCents > 0 && (
@@ -345,7 +346,7 @@ export default function GroupRegistrationClient({
           >
             {event.ticketTypes.map((ticket) => (
               <option key={ticket.id} value={ticket.id}>
-                {ticket.name} — ${(ticket.price / 100).toFixed(2)}
+                {ticket.name} — {formatCentsUsd(ticket.price)}
               </option>
             ))}
           </select>

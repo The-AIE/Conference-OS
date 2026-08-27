@@ -6,6 +6,7 @@
 export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
+import { applyDiscountCents, formatCentsUsd } from '@/lib/ticket-price';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { format } from 'date-fns';
@@ -209,17 +210,13 @@ export default async function ConfirmationPage({
   }
 
   const ticketPrice = registration.ticketType.price;
-  let discountAmount = 0;
-
-  if (registration.discountCode) {
-    if (registration.discountCode.discountPercent) {
-      discountAmount = (ticketPrice * registration.discountCode.discountPercent) / 100;
-    } else if (registration.discountCode.discountAmount) {
-      discountAmount = registration.discountCode.discountAmount;
-    }
-  }
-
-  const finalPrice = Math.max(0, ticketPrice - discountAmount);
+  // Receipt total through the shared rounding authority so it equals the amount
+  // actually charged at checkout (#1329). The former percentage math here did
+  // not floor, so the receipt could show a sub-cent total that disagreed with
+  // the charge. The savings line is derived from the true charge so
+  // subtotal − discount = total exactly.
+  const finalPrice = applyDiscountCents(ticketPrice, registration.discountCode);
+  const discountAmount = ticketPrice - finalPrice;
   // Format the event date in the EVENT's timezone, matching the deadline
   // below. Mixing server-local and event-local dates made the gap between
   // them read as eight days instead of seven (#1129).
@@ -343,7 +340,7 @@ export default async function ConfirmationPage({
                   {registration.ticketType.name}
                 </span>
                 <span className="text-lg font-semibold text-gray-900">
-                  ${(ticketPrice / 100).toFixed(2)}
+                  {formatCentsUsd(ticketPrice)}
                 </span>
               </div>
 
@@ -358,11 +355,11 @@ export default async function ConfirmationPage({
                       {registration.discountCode.discountAmount && (
                         <span>
                           {' '}
-                          - ${(registration.discountCode.discountAmount / 100).toFixed(2)} off
+                          - {formatCentsUsd(registration.discountCode.discountAmount)} off
                         </span>
                       )}
                     </span>
-                    <span>-${(discountAmount / 100).toFixed(2)}</span>
+                    <span>-{formatCentsUsd(discountAmount)}</span>
                   </div>
                   <div className="border-t border-gray-200 pt-4" />
                 </>
@@ -371,7 +368,7 @@ export default async function ConfirmationPage({
               <div className="flex items-center justify-between">
                 <span className="text-lg font-semibold text-gray-900">Total</span>
                 <span className="text-2xl font-bold text-green-600">
-                  ${(finalPrice / 100).toFixed(2)}
+                  {formatCentsUsd(finalPrice)}
                 </span>
               </div>
             </div>

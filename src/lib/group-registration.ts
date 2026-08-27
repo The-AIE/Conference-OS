@@ -4,6 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 
+import { applyDiscountCents } from "@/lib/ticket-price";
+
 export function validateGroupOrderSize(
   quantity: number,
   claimExpiryDays: number,
@@ -26,9 +28,10 @@ export function groupUnitPrice(
     discountAmount: number | null;
   } | null,
 ) {
-  if (discount?.discountPercent)
-    return Math.floor((price * (100 - discount.discountPercent)) / 100);
-  if (discount?.discountAmount)
-    return Math.max(0, price - discount.discountAmount);
-  return price;
+  // Per-seat price through the shared rounding authority (#1329). The former
+  // percentage form `floor(price * (100 - pct) / 100)` is arithmetically the
+  // same integer as the charge path's `floor(price - price * pct / 100)` for
+  // all integer prices and integer percents, so this preserves every charged
+  // per-seat amount while consolidating the rounding.
+  return applyDiscountCents(price, discount);
 }
