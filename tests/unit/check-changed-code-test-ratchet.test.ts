@@ -5,6 +5,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 import {
   CHECK_NAME,
@@ -199,5 +200,37 @@ describe("report-only CI wiring", () => {
     );
     expect(workflow).toContain("persist-credentials: false");
     expect(workflow).toMatch(/http\.https:\/\/github\.com\/\.extraheader/);
+  });
+
+  it("installs node_modules before invoking the ratchet (typescript import)", () => {
+    const doc = load(workflow) as {
+      jobs?: {
+        "changed-code-test-ratchet"?: {
+          steps?: Array<{
+            name?: string;
+            run?: string;
+            uses?: string;
+            "continue-on-error"?: boolean;
+          }>;
+        };
+      };
+    };
+    const steps = doc.jobs?.["changed-code-test-ratchet"]?.steps ?? [];
+    const setupIdx = steps.findIndex((step) =>
+      String(step.uses ?? "").startsWith("actions/setup-node@")
+    );
+    const installIdx = steps.findIndex((step) =>
+      /^npm ci\b/.test(String(step.run ?? "").trim())
+    );
+    const ratchetIdx = steps.findIndex((step) =>
+      String(step.run ?? "").includes(
+        "node scripts/check-changed-code-test-ratchet.mjs"
+      )
+    );
+    expect(setupIdx).toBeGreaterThanOrEqual(0);
+    expect(installIdx).toBeGreaterThan(setupIdx);
+    expect(ratchetIdx).toBeGreaterThan(installIdx);
+    expect(steps[installIdx]?.["continue-on-error"]).toBeFalsy();
+    expect(steps[ratchetIdx]?.["continue-on-error"]).toBe(true);
   });
 });

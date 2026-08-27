@@ -23,13 +23,27 @@ jobs:
   changed-code-test-ratchet:
     name: Changed-code test ratchet (report)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
           # Full history: merge-base + git diff against the PR base need depth.
           fetch-depth: 0
           persist-credentials: false
+
+      # The ratchet imports scripts/agent-quality-sensors-lib.mjs, which loads
+      # the typescript package at module evaluation. A clean GitHub-hosted
+      # runner has no node_modules; skipping install made every PR run crash
+      # with ERR_MODULE_NOT_FOUND and continue-on-error swallowed it (#1617).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        # --ignore-scripts: postinstall (prisma generate, git hooks) is not
+        # needed to resolve typescript. Full `npm ci` would work too and is
+        # slower for a git-diff classifier.
+        run: npm ci --ignore-scripts
 
       - name: Changed-code test ratchet (report)
         # Report-only for the first period (Semgrep/Trivy / stale-test-dates
