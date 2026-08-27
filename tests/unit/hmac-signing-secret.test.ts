@@ -282,6 +282,32 @@ describe("verifySignature (#1329, Batch D)", () => {
     }
   });
 
+  it("fails closed on a whitespace-only secret even against its own HMAC", () => {
+    // A blank/whitespace secret is unconfigured (resolveSigningSecret trims it
+    // to empty). A signature computed WITH that whitespace key must still be
+    // rejected — otherwise a blank config becomes a predictable signing key.
+    for (const secret of [" ", "   ", "\t", "\n", " \t\n "]) {
+      const forged = computeSignature(PAYLOAD, secret);
+      expect(() =>
+        verifySignature({ payload: PAYLOAD, signature: forged, secret }),
+      ).not.toThrow();
+      expect(
+        verifySignature({ payload: PAYLOAD, signature: forged, secret }),
+      ).toBe(false);
+    }
+  });
+
+  it("fails closed — without throwing — on a null/non-object input", () => {
+    for (const bad of [null, undefined, "not-an-object", 42]) {
+      expect(() =>
+        verifySignature(bad as unknown as Parameters<typeof verifySignature>[0]),
+      ).not.toThrow();
+      expect(
+        verifySignature(bad as unknown as Parameters<typeof verifySignature>[0]),
+      ).toBe(false);
+    }
+  });
+
   it("rejects a wrong-length signature safely (no throw)", () => {
     expect(() =>
       verifySignature({ payload: PAYLOAD, signature: "deadbeef", secret: SECRET }),

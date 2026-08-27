@@ -146,7 +146,7 @@ export interface VerifySignatureInput {
   payload: string | Buffer;
   /** The untrusted, caller-supplied signature to check. */
   signature: string | null | undefined;
-  /** The HMAC key. A missing/empty secret fails closed (returns false). */
+  /** The HMAC key. A missing/empty/whitespace-only secret fails closed. */
   secret: string | null | undefined;
   /** Digest algorithm (default "sha256"). */
   algorithm?: HmacAlgorithm;
@@ -170,6 +170,10 @@ export interface VerifySignatureInput {
  * @returns true only when the computed HMAC matches `signature`.
  */
 export function verifySignature(input: VerifySignatureInput): boolean {
+  // Fail closed on a malformed argument before destructuring, so the
+  // "never throws" guarantee holds even for null/non-object input.
+  if (!input || typeof input !== "object") return false;
+
   const {
     payload,
     signature,
@@ -179,7 +183,10 @@ export function verifySignature(input: VerifySignatureInput): boolean {
   } = input;
 
   // Fail closed: an unconfigured secret or absent signature can never verify.
-  if (!signature || !secret) return false;
+  // A whitespace-only secret counts as unconfigured — `resolveSigningSecret`
+  // treats it as unset, so accepting it here would turn a blank config into a
+  // predictable HMAC key and let forged signatures verify.
+  if (!signature || !secret || secret.trim().length === 0) return false;
 
   try {
     const expected = computeSignature(payload, secret, algorithm, encoding);
