@@ -1,0 +1,61 @@
+name: Changed-code test ratchet
+
+# Report-only (#1614): newly ADDED src/lib/**/*.ts or src/app/**/actions.ts
+# files must be accompanied by a tests/ touch. Not a line-coverage floor.
+# continue-on-error stays true until a follow-up confirms the noise level;
+# do not flip this job to blocking in the same change that introduced it.
+
+on:
+  pull_request:
+    branches: [main, release]
+    # edited: re-run when the PR body gains/loses
+    # `- Test-ratchet: untestable <reason>`.
+    types: [opened, synchronize, reopened, edited]
+
+concurrency:
+  group: changed-code-test-ratchet-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changed-code-test-ratchet:
+    name: Changed-code test ratchet (report)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history: merge-base + git diff against the PR base need depth.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Changed-code test ratchet (report)
+        # Report-only for the first period (Semgrep/Trivy / stale-test-dates
+        # pattern). The script itself still exits 1 on a finding or on a
+        # fail-closed diff error so the log is unambiguous.
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_FETCH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # persist-credentials: false left the workspace remote without a
+          # credential. Carry the job token as an HTTP extraheader (not in
+          # .git/config) so origin fetches can proceed, then drop it.
+          if [ -n "${GH_FETCH_TOKEN:-}" ]; then
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+            GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 -w0)"
+            export GIT_CONFIG_VALUE_0
+          fi
+          BASE_SHA="${BASE_SHA:-}"
+          if [ -z "$BASE_SHA" ]; then
+            git fetch origin "${{ github.base_ref }}"
+            BASE_SHA="$(git rev-parse "origin/${{ github.base_ref }}")"
+          fi
+          git fetch --no-tags origin "$BASE_SHA"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_FETCH_TOKEN
+          node scripts/check-changed-code-test-ratchet.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"
