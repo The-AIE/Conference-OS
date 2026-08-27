@@ -11,6 +11,7 @@ export const SLACK_TRIGGERS = [
   'NEW_REGISTRATION',
   'CFP_SUBMISSION',
   'TICKET_MILESTONE',
+  'PRODUCTION_TASK',
 ] as const;
 
 export type SlackTriggerName = (typeof SLACK_TRIGGERS)[number];
