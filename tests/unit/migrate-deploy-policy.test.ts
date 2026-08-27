@@ -486,6 +486,22 @@ describe("migrate deploy policy (#678 / #1290)", () => {
       ).toContain(DEMO_PROD_HOST);
     });
 
+    it("refuses the demo host under VERCEL_ENV=production with ZERO drift (refusal precedes the drift branch, #1420)", () => {
+      // Pins that the protected-host refusal runs before the Production
+      // drift branch: demo must never fall through to skip-no-drift or run.
+      const decision = evaluateMigrateDeploy({
+        vercelEnvironment: "production",
+        approvedDriftCount: 0,
+        databaseUrl: DEMO_PROD_URL,
+        env: EMPTY_ENV,
+        warn: vi.fn(),
+      });
+
+      expect(decision.run).toBe(false);
+      expect(decision.reason).toBe("refuse-protected-production-host");
+      expect(decision.protectedMarker).toBe(DEMO_PROD_HOST);
+    });
+
     it("still skips the canonical production host under VERCEL_ENV=production with drift", () => {
       const decision = evaluateMigrateDeploy({
         vercelEnvironment: "production",
