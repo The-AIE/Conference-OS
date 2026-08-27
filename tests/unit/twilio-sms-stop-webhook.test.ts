@@ -157,4 +157,40 @@ describe('Twilio SMS STOP webhook', () => {
     expect(res.status).toBe(200);
     expect(mocks.applySmsStop).not.toHaveBeenCalled();
   });
+
+  // #1329 (Batch D, §8): third negative case — an UNSET secret (Twilio auth
+  // token unconfigured). Rather than re-mock validateTwilioSignature to false
+  // (which would only duplicate the invalid-signature case above), this drives
+  // the REAL @/lib/twilio helper with TWILIO_AUTH_TOKEN deleted, so the route's
+  // signature gate is exercised end to end against an unconfigured secret. The
+  // real helper returns false at its `!config.authToken` guard, and the route
+  // soft-rejects (still 200, no retry-storm) without mutating opt-in state.
+  // NON-VACUOUS: a valid-looking signature is supplied, so if the route dropped
+  // its verification the STOP would apply and `applySmsStop` would be called —
+  // the assertion below would then fail.
+  it('rejects a STOP when the Twilio auth token is UNSET (unconfigured secret) without mutating anything', async () => {
+    const actualTwilio =
+      // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1329: import() type in test mock (matches the file's existing convention)
+      await vi.importActual<typeof import('@/lib/twilio')>('@/lib/twilio');
+    const previousToken = process.env.TWILIO_AUTH_TOKEN;
+    delete process.env.TWILIO_AUTH_TOKEN;
+    mocks.validateTwilioSignature.mockImplementation(
+      actualTwilio.validateTwilioSignature
+    );
+    try {
+      const res = await POST(
+        formRequest('+19195550123', 'STOP', {
+          signature: 'a-plausible-but-unverifiable-signature',
+        }) as unknown as Parameters<typeof POST>[0]
+      );
+      expect(res.status).toBe(200);
+      expect(mocks.applySmsStop).not.toHaveBeenCalled();
+    } finally {
+      if (previousToken === undefined) {
+        delete process.env.TWILIO_AUTH_TOKEN;
+      } else {
+        process.env.TWILIO_AUTH_TOKEN = previousToken;
+      }
+    }
+  });
 });

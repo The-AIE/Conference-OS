@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { applyDiscountCents } from '@/lib/ticket-price';
 
 const mocks = vi.hoisted(() => ({
   registrationFindUnique: vi.fn(),
@@ -54,11 +55,20 @@ function checkoutRequest() {
   );
 }
 
+const DEFAULT_TICKET_PRICE_CENTS = 29900;
+
+type DiscountFixture = {
+  discountPercent: number | null;
+  discountAmount: number | null;
+} | null;
+
 function pendingRegistration(
   overrides: {
     status?: string;
     demoMode?: boolean | null;
     stripeCheckoutSessionId?: string | null;
+    price?: number;
+    discountCode?: DiscountFixture;
   } = {}
 ) {
   return {
@@ -76,13 +86,39 @@ function pendingRegistration(
     ticketType: {
       name: 'General Admission',
       description: 'Conference pass',
-      price: 29900,
+      price: overrides.price ?? DEFAULT_TICKET_PRICE_CENTS,
     },
-    discountCode: null,
+    discountCode: overrides.discountCode ?? null,
   };
 }
 
-async function expectCheckoutSessionCreated() {
+/**
+ * Assert the Stripe Checkout Session was created charging exactly
+ * `expectedUnitAmount` integer cents on its single line item (#1329). The
+ * charged `unit_amount` is the money-path's charge authority; pinning it here
+ * guards that the checkout route keeps routing price through
+ * `applyDiscountCents` and never drifts from the quote/receipt value.
+ */
+function expectSessionUnitAmount(expectedUnitAmount: number) {
+  expect(mocks.sessionCreate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      line_items: [
+        expect.objectContaining({
+          price_data: expect.objectContaining({
+            currency: 'usd',
+            unit_amount: expectedUnitAmount,
+          }),
+          quantity: 1,
+        }),
+      ],
+    }),
+    expect.anything()
+  );
+}
+
+async function expectCheckoutSessionCreated(
+  expectedUnitAmount: number = DEFAULT_TICKET_PRICE_CENTS
+) {
   mocks.sessionCreate.mockResolvedValue({
     id: 'cs_test_1',
     url: 'https://checkout.stripe.test/session-1',
@@ -95,6 +131,8 @@ async function expectCheckoutSessionCreated() {
     'https://checkout.stripe.test/session-1'
   );
   expect(mocks.sessionCreate).toHaveBeenCalledTimes(1);
+  // #1329: every session-creation path asserts the charged unit_amount.
+  expectSessionUnitAmount(expectedUnitAmount);
 }
 
 describe('Stripe checkout inventory handoff', () => {
@@ -128,6 +166,8 @@ describe('Stripe checkout inventory handoff', () => {
       }),
       { idempotencyKey: 'conference-os-registration-registration-1' }
     );
+    // #1329: pin the charged unit_amount — full sticker price, no discount.
+    expectSessionUnitAmount(DEFAULT_TICKET_PRICE_CENTS);
     expect(mocks.registrationUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: { stripeCheckoutSessionId: 'cs_test_1' },
@@ -242,5 +282,50 @@ describe('Stripe checkout Demo Mode guard (#1457)', () => {
       pendingRegistration({ demoMode: false })
     );
     await expectCheckoutSessionCreated();
+  });
+});
+
+// #1329 (Batch D, §3/§8): the charged `unit_amount` for a discounted order must
+// equal `applyDiscountCents(price, discount)` — the single money-path rounding
+// authority shared by quote, charge, and receipt. Each case asserts BOTH the
+// helper output AND a pinned integer literal, so a regression cannot silently
+// move charge and helper together.
+describe('Stripe checkout unit_amount is applyDiscountCents (#1329)', () => {
+  it('charges the floored percentage-discounted amount (exact integer, 25% off $299.00)', async () => {
+    const price = DEFAULT_TICKET_PRICE_CENTS; // 29900
+    const discountCode = { discountPercent: 25, discountAmount: null };
+    const expected = applyDiscountCents(price, discountCode);
+    // Pin the literal so both the helper and the route are held to 22425.
+    expect(expected).toBe(22425);
+
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ price, discountCode })
+    );
+    await expectCheckoutSessionCreated(expected);
+  });
+
+  it('charges the FLOORED amount at a fractional-cent boundary (10% off $99.99)', async () => {
+    // 9999 - (9999 * 10 / 100) = 9999 - 999.9 = 8999.1 -> floor => 8999.
+    const price = 9999;
+    const discountCode = { discountPercent: 10, discountAmount: null };
+    const expected = applyDiscountCents(price, discountCode);
+    expect(expected).toBe(8999);
+
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ price, discountCode })
+    );
+    await expectCheckoutSessionCreated(expected);
+  });
+
+  it('charges the fixed-amount-discounted price ($15.00 off $299.00)', async () => {
+    const price = DEFAULT_TICKET_PRICE_CENTS; // 29900
+    const discountCode = { discountPercent: null, discountAmount: 1500 };
+    const expected = applyDiscountCents(price, discountCode);
+    expect(expected).toBe(28400);
+
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ price, discountCode })
+    );
+    await expectCheckoutSessionCreated(expected);
   });
 });
