@@ -9,6 +9,7 @@ import { useMemo, useState } from "react";
 import { Plus, Trash2, X, Ban, Unlock, Map as MapIcon } from "lucide-react";
 import { createBoothsAction, deleteBoothAction, releaseBoothAction, blockBoothAction, getVenueLayoutsForEventAction, instantiateVenueBoothsAction } from "../actions";
 import { EmptyState } from "@/components/organizer";
+import { boothStatusLabel } from "@/lib/booth-display-labels";
 import { emptyBoothForm, type BoothFull, type RunFn, type VenueLayoutOption } from "./_shared";
 
 export function BoothsTab({
@@ -393,11 +394,18 @@ export function BoothsTab({
               {group.map((b) => {
                 const st = statusFor(b);
                 return (
-                  <div key={b.id} className={`relative rounded-lg border px-2 py-2 text-center text-xs group ${statusStyles[st]}`} title={b.eventSponsor ? `${b.boothNumber}: ${b.eventSponsor.sponsor.companyName}` : `${b.boothNumber}: ${st.toLowerCase()}`}>
+                  <div key={b.id} className={`relative rounded-lg border px-2 py-2 text-center text-xs group ${statusStyles[st]}`} title={b.eventSponsor ? `${b.boothNumber}: ${b.eventSponsor.sponsor.companyName} (${boothStatusLabel(st)})` : `${b.boothNumber}: ${boothStatusLabel(st)}`}>
                     <div className="font-semibold">{b.boothNumber}</div>
-                    <div className="truncate text-[10px] opacity-80">
-                      {b.eventSponsor ? b.eventSponsor.sponsor.companyName : st === 'BLOCKED' ? 'blocked' : st.toLowerCase()}
-                    </div>
+                    <span
+                      className={`mt-0.5 inline-block rounded-full border px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wide ${statusStyles[st]}`}
+                    >
+                      {boothStatusLabel(st)}
+                    </span>
+                    {b.eventSponsor && (
+                      <div className="mt-0.5 truncate text-[10px] opacity-80">
+                        {b.eventSponsor.sponsor.companyName}
+                      </div>
+                    )}
                     <div className="absolute inset-0 hidden group-hover:flex items-center justify-center gap-1 rounded-lg bg-gray-900/90 group-focus-within:flex">
                       {st === 'ASSIGNED' || st === 'HELD' ? (
                         <button
