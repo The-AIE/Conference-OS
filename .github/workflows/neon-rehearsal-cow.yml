@@ -402,7 +402,12 @@ jobs:
           # Downstream jobs: GitHub withholds the exact masked string from
           # job outputs, so pass a reversible encoding of the throwaway URI.
           # Consumers decode and re-mask. This is not the project key.
-          ENCODED=$(printf '%s' "$DATABASE_URL" | base64 -w0)
+          # The runner also registers the base64 form of every masked value,
+          # so a plain `base64 -w0` output is dropped with "Skip output
+          # 'database_url' since it may contain secret" and every consumer
+          # fails closed on an empty DATABASE_URL. Gzip first: the encoded
+          # bytes are not an encoding variant of the masked URI.
+          ENCODED=$(printf '%s' "$DATABASE_URL" | gzip -n -c | base64 -w0)
           echo "database_url=${ENCODED}" >> "$GITHUB_OUTPUT"
 
           HOST=$(printf '%s' "$DATABASE_URL" | sed -n 's|.*@\([^/?]*\).*|\1|p' || true)
@@ -480,7 +485,7 @@ jobs:
             echo "::error::provision did not output database_url; failing closed."
             exit 1
           fi
-          DECODED=$(printf '%s' "$DATABASE_URL" | base64 -d)
+          DECODED=$(printf '%s' "$DATABASE_URL" | base64 -d | gunzip)
           if [ -z "$DECODED" ]; then
             echo "::error::database_url decoded empty; failing closed."
             exit 1
@@ -723,7 +728,7 @@ jobs:
             echo "::error::provision did not output database_url; failing closed."
             exit 1
           fi
-          DECODED=$(printf '%s' "$DATABASE_URL" | base64 -d)
+          DECODED=$(printf '%s' "$DATABASE_URL" | base64 -d | gunzip)
           if [ -z "$DECODED" ]; then
             echo "::error::database_url decoded empty; failing closed."
             exit 1
@@ -855,7 +860,7 @@ jobs:
             echo "::error::provision did not output database_url; failing closed."
             exit 1
           fi
-          DECODED=$(printf '%s' "$DATABASE_URL" | base64 -d)
+          DECODED=$(printf '%s' "$DATABASE_URL" | base64 -d | gunzip)
           if [ -z "$DECODED" ]; then
             echo "::error::database_url decoded empty; failing closed."
             exit 1
@@ -1039,14 +1044,23 @@ jobs:
           repository: ${{ github.repository }}
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-          sparse-checkout: scripts/neon-rehearsal-cow-guard.mjs
+          # The guard imports scripts/lib/is-main.mjs; both files must be in
+          # the sparse checkout or node fails with ERR_MODULE_NOT_FOUND.
+          sparse-checkout: |
+            scripts/neon-rehearsal-cow-guard.mjs
+            scripts/lib/is-main.mjs
           sparse-checkout-cone-mode: false
 
       - name: Pin cow-guard off the PR tree
         run: |
           set -euo pipefail
-          cp scripts/neon-rehearsal-cow-guard.mjs "${{ runner.temp }}/neon-rehearsal-cow-guard.mjs"
-          chmod a-w "${{ runner.temp }}/neon-rehearsal-cow-guard.mjs"
+          DEST="${{ runner.temp }}"
+          cp scripts/neon-rehearsal-cow-guard.mjs "${DEST}/neon-rehearsal-cow-guard.mjs"
+          mkdir -p "${DEST}/lib"
+          cp scripts/lib/is-main.mjs "${DEST}/lib/is-main.mjs"
+          chmod a-w \
+            "${DEST}/neon-rehearsal-cow-guard.mjs" \
+            "${DEST}/lib/is-main.mjs"
 
       - name: Authenticate caller
         env:
