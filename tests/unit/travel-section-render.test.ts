@@ -34,11 +34,30 @@ const { TravelSection } = await import(
   '../../src/app/(public)/events/[eventSlug]/components/landing-sections/travel'
 );
 
+// #9 round 2 review, blocking finding 5: the booking CTA now goes through
+// the shared, contrast-aware `PrimaryCta` (same component TicketsSection
+// etc. use), which needs a `resolved` config to compute a WCAG-AA text
+// color against the event's accent — this fixture stands in for that.
+const RESOLVED = {
+  sections: [],
+  sectionEntries: [],
+  heroHeadline: 'DevConf',
+  heroSubhead: null,
+  heroCtaLabel: null,
+  heroCtaHref: null,
+  aboutBody: null,
+  logoUrl: null,
+  heroImageUrl: null,
+  accentColor: null,
+  accentTextColor: '#ffffff' as const,
+};
+
 describe('TravelSection (#9)', () => {
   it('renders nothing when there are no hotels, no transit info, and no parking info', () => {
     const { container } = render(
       createElement(TravelSection, {
         eventSlug: 'devconf',
+        resolved: RESOLVED,
         travelContent: sanitizeTravelContent(null),
         venueParkingInfo: null,
       })
@@ -61,6 +80,7 @@ describe('TravelSection (#9)', () => {
     render(
       createElement(TravelSection, {
         eventSlug: 'devconf',
+        resolved: RESOLVED,
         travelContent,
         venueParkingInfo: null,
       })
@@ -69,8 +89,36 @@ describe('TravelSection (#9)', () => {
     expect(screen.getByText('Marriott Marquis')).toBeTruthy();
     expect(screen.getByText('$189/night + tax')).toBeTruthy();
     expect(screen.getByText(/Book by/)).toBeTruthy();
-    const link = screen.getByRole('link', { name: 'Book now' });
+    // Accessible name is disambiguated per-hotel (round 2 review finding);
+    // the visible label stays "Book now".
+    const link = screen.getByRole('link', {
+      name: 'Book now at Marriott Marquis',
+    });
+    expect(link.textContent).toBe('Book now');
     expect(link.getAttribute('href')).toBe('https://example.com/book');
+  });
+
+  it('gives two hotel booking links distinct accessible names', () => {
+    const travelContent = sanitizeTravelContent({
+      hotels: [
+        { name: 'Marriott Marquis', bookingUrl: 'https://example.com/a' },
+        { name: 'Overflow Inn', bookingUrl: 'https://example.com/b' },
+      ],
+    });
+    render(
+      createElement(TravelSection, {
+        eventSlug: 'devconf',
+        resolved: RESOLVED,
+        travelContent,
+        venueParkingInfo: null,
+      })
+    );
+    expect(
+      screen.getByRole('link', { name: 'Book now at Marriott Marquis' })
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Book now at Overflow Inn' })
+    ).toBeTruthy();
   });
 
   it('omits the booking link when the hotel has no bookingUrl', () => {
@@ -80,11 +128,14 @@ describe('TravelSection (#9)', () => {
     render(
       createElement(TravelSection, {
         eventSlug: 'devconf',
+        resolved: RESOLVED,
         travelContent,
         venueParkingInfo: null,
       })
     );
-    expect(screen.queryByRole('link', { name: 'Book now' })).toBeNull();
+    expect(
+      screen.queryByRole('link', { name: 'Book now at No Link Inn' })
+    ).toBeNull();
   });
 
   it('renders transit info as its own block', () => {
@@ -94,6 +145,7 @@ describe('TravelSection (#9)', () => {
     render(
       createElement(TravelSection, {
         eventSlug: 'devconf',
+        resolved: RESOLVED,
         travelContent,
         venueParkingInfo: null,
       })
@@ -106,6 +158,7 @@ describe('TravelSection (#9)', () => {
     render(
       createElement(TravelSection, {
         eventSlug: 'devconf',
+        resolved: RESOLVED,
         travelContent: sanitizeTravelContent(null),
         venueParkingInfo: 'Self-park garage on 4th St, $22/day.',
       })

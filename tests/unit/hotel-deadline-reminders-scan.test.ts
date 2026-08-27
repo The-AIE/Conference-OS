@@ -226,7 +226,7 @@ describe('runHotelDeadlineReminderScan', () => {
     expect(result.skipped).toBe(1);
   });
 
-  it('keeps scanning the rest of the page when one notify call throws', async () => {
+  it('keeps scanning the rest of the page when one notify call throws, then surfaces the transient failure by throwing (so Inngest retries)', async () => {
     notify = vi
       .fn()
       .mockRejectedValueOnce(new Error('boom'))
@@ -245,11 +245,31 @@ describe('runHotelDeadlineReminderScan', () => {
     ];
     const db = makeFakeDb(events, { 'evt-1': registrations });
 
-    const result = await runHotelDeadlineReminderScan(NOW, { db, notify });
-
+    // A thrown/transient notify failure ('notify_threw') is NOT a terminal
+    // skip reason (unlike 'opted_out' above) — eligibility matches exactly
+    // one calendar day, so swallowing it would lose the reminder forever.
+    // The scan still processes every recipient before surfacing this.
+    await expect(runHotelDeadlineReminderScan(NOW, { db, notify })).rejects.toThrow(
+      /1 reminder send\(s\) failed transiently/
+    );
     expect(notify).toHaveBeenCalledTimes(2);
-    expect(result.sent).toBe(1);
+  });
+
+  it('does not throw when every skip is for a terminal reason (opted-out, no-email, etc.)', async () => {
+    notify = vi.fn(async () => ({ sent: false, reason: 'no_email' as const }));
+    const events = [
+      makeEvent({
+        id: 'evt-1',
+        pageConfig: {
+          travelContent: { hotels: [{ name: 'A', bookingDeadline: DUE_HOTEL_DEADLINE }] },
+        },
+      }),
+    ];
+    const db = makeFakeDb(events, { 'evt-1': [makeRegistration({ id: 'reg-1' })] });
+
+    const result = await runHotelDeadlineReminderScan(NOW, { db, notify });
     expect(result.skipped).toBe(1);
+    expect(result.sent).toBe(0);
   });
 
   it('pages through every event, not just the first page', async () => {

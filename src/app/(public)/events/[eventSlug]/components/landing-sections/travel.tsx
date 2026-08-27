@@ -15,7 +15,7 @@
  */
 import Link from 'next/link';
 import { Building2, Plane, ParkingCircle } from 'lucide-react';
-import type { EventLandingSectionsProps } from './_shared';
+import { PrimaryCta, type EventLandingSectionsProps } from './_shared';
 
 function formatDeadline(dateOnly: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateOnly);
@@ -33,11 +33,12 @@ function formatDeadline(dateOnly: string): string {
 
 export function TravelSection({
   eventSlug,
+  resolved,
   travelContent,
   venueParkingInfo,
 }: Pick<
   EventLandingSectionsProps,
-  'eventSlug' | 'travelContent' | 'venueParkingInfo'
+  'eventSlug' | 'resolved' | 'travelContent' | 'venueParkingInfo'
 >) {
   const hotels = travelContent?.hotels ?? [];
   const transitInfo = travelContent?.transitInfo?.trim() || null;
@@ -105,14 +106,15 @@ export function TravelSection({
                     </div>
                   </div>
                   {hotel.bookingUrl && (
-                    <a
+                    <PrimaryCta
                       href={hotel.bookingUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-nebula-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-nebula-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-400"
+                      resolved={resolved}
+                      external
+                      className="shrink-0"
+                      ariaLabel={`Book now at ${hotel.name}`}
                     >
                       Book now
-                    </a>
+                    </PrimaryCta>
                   )}
                 </li>
               ))}

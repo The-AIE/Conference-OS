@@ -38,6 +38,10 @@ const log = createLogger('inngest-hotel-deadline-reminders');
 
 const HOTEL_DEADLINE_REMINDER_CRON_ID = 'hotel-deadline-reminders';
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /** Page sizes for the cursor scans — bounds one run's DB round trips. */
 export const REMINDER_EVENT_PAGE_SIZE = 100;
 export const REMINDER_REGISTRATION_PAGE_SIZE = 500;
@@ -101,10 +105,27 @@ export type HotelReminderNotifyResult = {
     | 'ok'
     | 'no_email'
     | 'opted_out'
+    | 'registration_cancelled'
     | 'resend_unconfigured'
     | 'send_failed'
     | 'notify_threw';
 };
+
+/**
+ * Reasons that mean "this recipient/day will never succeed" — never worth
+ * an Inngest retry. Anything NOT in this set (a provider failure, in
+ * practice) is treated as transient by `runHotelDeadlineReminderScan`,
+ * which throws after the scan so the whole cron run retries rather than
+ * silently losing the reminder (#9 round 2 review, blocking finding 3 —
+ * eligibility matches exactly one calendar day, so a swallowed transient
+ * failure could never be recovered tomorrow).
+ */
+const TERMINAL_SKIP_REASONS = new Set<HotelReminderNotifyResult['reason']>([
+  'no_email',
+  'opted_out',
+  'registration_cancelled',
+  'resend_unconfigured',
+]);
 
 export type HotelReminderNotifier = (
   input: HotelReminderNotifyInput
@@ -137,6 +158,26 @@ export async function sendHotelDeadlineReminderEmail(
     return { sent: false, reason: 'no_email' };
   }
 
+  // #9 round 2 review, blocking finding 2: the scan's registration query
+  // runs once per page, but sends happen sequentially afterward — a
+  // registration cancelled between that read and this send would otherwise
+  // still get emailed. Re-check fresh, immediately before sending, the same
+  // way session-reminders' email leg re-fetches its own signup row rather
+  // than trusting the caller's earlier snapshot.
+  const registration = await (
+    prisma as unknown as {
+      registration: {
+        findUnique: (args: unknown) => Promise<{ status: string } | null>;
+      };
+    }
+  ).registration.findUnique({
+    where: { id: input.registrationId },
+    select: { status: true },
+  });
+  if (!registration || registration.status === 'CANCELLED') {
+    return { sent: false, reason: 'registration_cancelled' };
+  }
+
   const allowed = await canSend(
     email,
     'email',
@@ -144,8 +185,10 @@ export async function sendHotelDeadlineReminderEmail(
     prisma as unknown as CommPreferenceDb
   );
   if (!allowed) {
+    // PII hygiene: registrationId is enough to correlate in logs without
+    // retaining the attendee's email address in opt-out log lines.
     log.info('[hotel-deadline-reminders] skipped — CommPreference opt-out', {
-      arg0: JSON.stringify({ registrationId: input.registrationId, email }),
+      arg0: JSON.stringify({ registrationId: input.registrationId }),
     });
     return { sent: false, reason: 'opted_out' };
   }
@@ -211,9 +254,22 @@ export async function sendHotelDeadlineReminderEmail(
  */
 export async function runHotelDeadlineReminderScan(
   now: Date,
-  deps: { db: HotelReminderScanDb; notify: HotelReminderNotifier } = {
+  deps: {
+    db: HotelReminderScanDb;
+    notify: HotelReminderNotifier;
+    /**
+     * Delay between consecutive send attempts. Resend's default team-wide
+     * limit is 5 requests/second; a large event's registration list is sent
+     * sequentially, so without a floor here a big due-hotel fan-out can
+     * burst well past that and start getting 429s (#9 round 2 review,
+     * blocking finding 3). Defaults to 0 (no delay) when the caller injects
+     * its own deps — tests intentionally opt out of the wait.
+     */
+    throttleMs?: number;
+  } = {
     db: prisma as unknown as HotelReminderScanDb,
     notify: sendHotelDeadlineReminderEmail,
+    throttleMs: 210,
   }
 ): Promise<{
   eventsScanned: number;
@@ -222,11 +278,19 @@ export async function runHotelDeadlineReminderScan(
   skipped: number;
 }> {
   const daysBefore = resolveHotelReminderDaysBefore();
+  const throttleMs = deps.throttleMs ?? 0;
 
   let eventsScanned = 0;
   let recipientsScanned = 0;
   let sent = 0;
   let skipped = 0;
+  // Distinct from `skipped`: a transient send failure (provider error, or
+  // the notifier throwing) is NOT a terminal reason. Eligibility matches
+  // exactly one calendar day, so silently swallowing these would lose the
+  // reminder forever — thrown below so Inngest's function-level retry
+  // picks the run back up (already-sent emails are protected from
+  // duplicate delivery by their idempotency key).
+  let transientFailures = 0;
   let eventCursor: string | null = null;
 
   for (;;) {
@@ -301,6 +365,13 @@ export async function runHotelDeadlineReminderScan(
               sent += 1;
             } else {
               skipped += 1;
+              if (!TERMINAL_SKIP_REASONS.has(result.reason)) {
+                transientFailures += 1;
+              }
+            }
+
+            if (throttleMs > 0) {
+              await sleep(throttleMs);
             }
           }
         }
@@ -310,6 +381,16 @@ export async function runHotelDeadlineReminderScan(
     }
 
     if (eventPage.length < REMINDER_EVENT_PAGE_SIZE) break;
+  }
+
+  if (transientFailures > 0) {
+    log.error(
+      '[hotel-deadline-reminders] transient failures — retrying run',
+      JSON.stringify({ eventsScanned, recipientsScanned, sent, skipped, transientFailures })
+    );
+    throw new Error(
+      `[hotel-deadline-reminders] ${transientFailures} reminder send(s) failed transiently (of ${recipientsScanned} attempted) — throwing so Inngest retries this run.`
+    );
   }
 
   return { eventsScanned, recipientsScanned, sent, skipped };

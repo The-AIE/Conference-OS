@@ -164,7 +164,7 @@ describe('buildHotelDeadlineReminderBodies', () => {
       daysBefore: 7,
       baseUrl: 'https://conf.example.com',
     });
-    expect(text).toContain('https://conf.example.com/events/devconf/travel');
+    expect(text).toContain('https://conf.example.com/events/devconf#travel-heading');
   });
 
   it('escapes an attendee name containing HTML so it cannot inject markup', () => {

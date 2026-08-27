@@ -174,6 +174,7 @@ export function PrimaryCta({
   resolved,
   className = '',
   external = false,
+  ariaLabel,
 }: {
   href: string;
   children: ReactNode;
@@ -181,6 +182,12 @@ export function PrimaryCta({
   className?: string;
   /** #784: third-party ticket URLs open in a new tab with rel=noopener. */
   external?: boolean;
+  /**
+   * #9 round 2 review: override the accessible name when `children` alone
+   * would be ambiguous — e.g. a repeated "Book now" across several hotel
+   * cards. Leaves the visible label untouched.
+   */
+  ariaLabel?: string;
 }) {
   const style = primaryButtonStyle(resolved);
   const classNameFull = `inline-flex items-center justify-center rounded-full px-6 py-3 font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-400 ${
@@ -196,13 +203,14 @@ export function PrimaryCta({
         rel="noopener noreferrer"
         className={classNameFull}
         style={style}
+        aria-label={ariaLabel}
       >
         {children}
       </a>
     );
   }
   return (
-    <Link href={href} className={classNameFull} style={style}>
+    <Link href={href} className={classNameFull} style={style} aria-label={ariaLabel}>
       {children}
     </Link>
   );

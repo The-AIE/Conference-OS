@@ -25,6 +25,11 @@ vi.mock('@/lib/db', () => ({
     commPreference: {
       findUnique: vi.fn(async () => null),
     },
+    registration: {
+      // Default: an active registration — most tests care about the
+      // CommPreference gate, not this pre-check.
+      findUnique: vi.fn(async () => ({ status: 'CONFIRMED' })),
+    },
   },
 }));
 
@@ -37,10 +42,14 @@ type MockedPrisma = {
   commPreference: {
     findUnique: (args: unknown) => Promise<{ optedIn: boolean } | null>;
   };
+  registration: {
+    findUnique: (args: unknown) => Promise<{ status: string } | null>;
+  };
 };
 
 const mockedPrisma = prisma as unknown as MockedPrisma;
 const commPrefFindUniqueMock = vi.mocked(mockedPrisma.commPreference.findUnique);
+const registrationFindUniqueMock = vi.mocked(mockedPrisma.registration.findUnique);
 const sendEmailMock = vi.mocked(sendEmail);
 
 const INPUT: HotelReminderNotifyInput = {
@@ -62,6 +71,7 @@ describe('sendHotelDeadlineReminderEmail', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     commPrefFindUniqueMock.mockResolvedValue(null); // default: no row = opted in
+    registrationFindUniqueMock.mockResolvedValue({ status: 'CONFIRMED' });
     sendEmailMock.mockResolvedValue({ success: true } as never);
   });
 
@@ -107,5 +117,25 @@ describe('sendHotelDeadlineReminderEmail', () => {
     sendEmailMock.mockResolvedValueOnce({ success: false, error: 'boom' } as never);
     const result = await sendHotelDeadlineReminderEmail(INPUT);
     expect(result).toEqual({ sent: false, reason: 'send_failed' });
+  });
+
+  // #9 round 2 review, blocking finding 2: a registration cancelled between
+  // the scan's earlier query and this per-recipient send must not still be
+  // emailed — re-checked fresh here rather than trusting the scan's snapshot.
+  it('does NOT send when the registration was cancelled after the scan queried it', async () => {
+    registrationFindUniqueMock.mockResolvedValue({ status: 'CANCELLED' });
+    const result = await sendHotelDeadlineReminderEmail(INPUT);
+    expect(result).toEqual({ sent: false, reason: 'registration_cancelled' });
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    // The re-check must happen before the (more expensive) CommPreference
+    // lookup, not just before the send.
+    expect(commPrefFindUniqueMock).not.toHaveBeenCalled();
+  });
+
+  it('does NOT send when the registration no longer exists', async () => {
+    registrationFindUniqueMock.mockResolvedValue(null);
+    const result = await sendHotelDeadlineReminderEmail(INPUT);
+    expect(result).toEqual({ sent: false, reason: 'registration_cancelled' });
+    expect(sendEmailMock).not.toHaveBeenCalled();
   });
 });

@@ -12,7 +12,7 @@
  * place to edit it.
  */
 
-import { useState } from 'react';
+import { useState, type MouseEvent } from 'react';
 import type { Event, EventPageConfig, Venue } from '@prisma/client';
 import { Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -56,8 +56,13 @@ export default function TravelSection({
   const [hotels, setHotels] = useState<TravelHotelBlock[]>(initial.hotels);
   const [transitInfo, setTransitInfo] = useState(initial.transitInfo ?? '');
   const [isSaving, setIsSaving] = useState(false);
+  // #9 round 2 review, blocking finding 4: tracks unsaved edits so the
+  // Venue & Rooms handoff (a full navigation, since settings tabs live in
+  // the URL's `?tab=`) can warn before silently discarding them.
+  const [isDirty, setIsDirty] = useState(false);
 
   const updateHotel = (id: string, patch: Partial<TravelHotelBlock>) => {
+    setIsDirty(true);
     setHotels((prev) =>
       prev.map((hotel) => (hotel.id === id ? { ...hotel, ...patch } : hotel))
     );
@@ -68,11 +73,31 @@ export default function TravelSection({
       toast.error('Up to 20 hotel blocks are supported per event.');
       return;
     }
+    setIsDirty(true);
     setHotels((prev) => [...prev, emptyHotel()]);
   };
 
   const removeHotel = (id: string) => {
+    setIsDirty(true);
     setHotels((prev) => prev.filter((hotel) => hotel.id !== id));
+  };
+
+  const handleTransitInfoChange = (value: string) => {
+    setIsDirty(true);
+    setTransitInfo(value);
+  };
+
+  const handleLeaveForVenueSettings = (
+    e: MouseEvent<HTMLAnchorElement>
+  ) => {
+    if (
+      isDirty &&
+      !window.confirm(
+        'You have unsaved Travel changes. Leave without saving?'
+      )
+    ) {
+      e.preventDefault();
+    }
   };
 
   const handleSave = async () => {
@@ -102,7 +127,7 @@ export default function TravelSection({
 
     setIsSaving(true);
     try {
-      const saved = await updateEventTravelContent(event.id, {
+      await updateEventTravelContent(event.id, {
         hotels: hotels.map((hotel) => ({
           id: hotel.id,
           name: hotel.name,
@@ -114,8 +139,12 @@ export default function TravelSection({
         })),
         transitInfo: transitInfo.trim() || null,
       });
-      setHotels(saved.travelContent.hotels);
-      setTransitInfo(saved.travelContent.transitInfo ?? '');
+      // #9 round 2 review, blocking finding 4: do NOT overwrite local state
+      // from the server's response here — inputs stay enabled during the
+      // save, so a keystroke made mid-flight would otherwise be silently
+      // discarded when the (now-stale) response lands. What's on screen is
+      // exactly what was just validated and submitted.
+      setIsDirty(false);
       toast.success('Travel settings saved');
     } catch (error) {
       toast.error(
@@ -304,12 +333,16 @@ export default function TravelSection({
 
       {/* Transit info */}
       <div>
-        <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-400">
+        <label
+          htmlFor="travel-transit-info"
+          className="mb-3 block text-sm font-semibold uppercase tracking-wide text-gray-400"
+        >
           Transit info
-        </h3>
+        </label>
         <textarea
+          id="travel-transit-info"
           value={transitInfo}
-          onChange={(e) => setTransitInfo(e.target.value)}
+          onChange={(e) => handleTransitInfoChange(e.target.value)}
           rows={5}
           placeholder="Fly into SFO (25 min by rideshare). BART Powell St is 2 blocks from the venue…"
           className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
@@ -326,7 +359,11 @@ export default function TravelSection({
         </h3>
         <p className="mt-1 text-xs text-gray-500">
           Parking is managed on the{' '}
-          <a href={venueSettingsHref} className="text-nebula-400 hover:underline">
+          <a
+            href={venueSettingsHref}
+            onClick={handleLeaveForVenueSettings}
+            className="text-nebula-400 hover:underline"
+          >
             Venue &amp; Rooms
           </a>{' '}
           tab and reused here, not duplicated.
