@@ -335,7 +335,7 @@ const DEFAULT_MIGRATIONS_DIR = path.join(
 
 /**
  * @param {string[]} argv
- * @returns {{ command: string, dir: string, help: boolean }}
+ * @returns {{ command: string, dir: string, postApplyDir: string, help: boolean }}
  */
 export function parseArgs(argv) {
   const out = { command: "", dir: DEFAULT_DIR, postApplyDir: "", help: false };
