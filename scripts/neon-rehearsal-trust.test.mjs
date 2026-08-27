@@ -1726,6 +1726,46 @@ export function assertCleanupSeparateJobNoRehearseOutputs(doc) {
   );
 }
 
+/** A `cp scripts/lib/is-main.mjs <dest>` statement, anchored to its own line. */
+const HELPER_CP_RE = /^[ \t]*cp[ \t]+scripts\/lib\/is-main\.mjs[ \t]+(\S.*?)[ \t]*$/gm;
+
+/** The only destination the guard can actually import from. */
+const HELPER_PINNED_DEST_RE =
+  /^(?:\$\{\{[ \t]*runner\.temp[ \t]*\}\}|\$\{(?:RUNNER_TEMP|DEST)\}|\$(?:RUNNER_TEMP|DEST))\/lib\/is-main\.mjs$/;
+
+/** Drop `#` comments so a decoy comment cannot stand in for a real command. */
+function stripShellComments(run) {
+  return run
+    .split("\n")
+    .map((line) => line.replace(/(^|[ \t])#.*$/, "$1"))
+    .join("\n");
+}
+
+function unquote(token) {
+  return token.replace(/^["']|["']$/g, "");
+}
+
+/**
+ * The `chmod a-w` statement itself: from `chmod a-w` through the last
+ * backslash-continued line, so a path further down the script cannot be
+ * mistaken for one of its arguments.
+ */
+function chmodArguments(run) {
+  const lines = stripShellComments(run).split("\n");
+  const start = lines.findIndex((line) => /(^|\s)chmod\s+a-w(\s|$)/.test(line));
+  if (start === -1) return [];
+  const statement = [lines[start]];
+  for (let i = start; lines[i]?.trimEnd().endsWith("\\"); i += 1) {
+    statement.push(lines[i + 1] ?? "");
+  }
+  return statement
+    .join(" ")
+    .replace(/\\/g, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(unquote);
+}
+
 /**
  * Every job that runs the pinned cow-guard must also pin the helper the
  * guard imports (./lib/is-main.mjs) and, when it uses a sparse checkout,
@@ -1749,30 +1789,30 @@ export function assertGuardHelperPinnedInEveryGuardJob(doc) {
 
   for (const jobId of guardJobs) {
     const steps = jobSteps(doc, jobId);
-    // Destination-bound: the guard resolves ./lib/is-main.mjs next to its own
-    // pinned copy, so a copy landing anywhere else still fails module
-    // resolution. Write protection must cover the helper too, or PR code can
-    // swap the is-main answer the guard trusts.
-    const helperDest = /\/lib\/is-main\.mjs"?\s*$/m;
-    const pinsHelper = steps.some((step) => {
+    // Statement-anchored and destination-bound: the guard resolves
+    // ./lib/is-main.mjs next to its own pinned copy, so the destination of the
+    // cp itself must be <runner temp>/lib/is-main.mjs — a copy landing
+    // anywhere else still fails module resolution, and a decoy comment naming
+    // the right path must not satisfy the check. Write protection must cover
+    // that same destination, or PR code can swap the is-main answer the guard
+    // trusts.
+    const pinnedDests = steps.flatMap((step) => {
       const run = stepRun(step);
-      return (
-        /cp\s+scripts\/lib\/is-main\.mjs\s+"?\$\{?\{?\s*(?:runner\.temp|RUNNER_TEMP|DEST)/.test(
-          run
-        ) && helperDest.test(run)
-      );
+      return [...stripShellComments(run).matchAll(HELPER_CP_RE)]
+        .map((match) => unquote(match[1]))
+        .filter((dest) => HELPER_PINNED_DEST_RE.test(dest))
+        .map((dest) => ({ dest, run }));
     });
     assert.ok(
-      pinsHelper,
+      pinnedDests.length > 0,
       `${jobId} runs the cow-guard but never copies scripts/lib/is-main.mjs to <runner temp>/lib/is-main.mjs`
     );
 
-    const protectsHelper = steps.some((step) => {
-      const run = stepRun(step);
-      if (!/chmod\s+a-w/.test(run)) return false;
-      const chmodBlock = run.slice(run.indexOf("chmod a-w"));
-      return helperDest.test(chmodBlock);
-    });
+    // Same step as the cp: a later step runs after PR code could have been
+    // checked out, so protection has to land with the copy.
+    const protectsHelper = pinnedDests.some(({ dest, run }) =>
+      chmodArguments(run).includes(dest)
+    );
     assert.ok(
       protectsHelper,
       `${jobId} pins scripts/lib/is-main.mjs but never chmod a-w's the pinned copy`
@@ -2845,6 +2885,34 @@ test("guard-helper pin check is destination- and chmod-bound (non-vacuity)", () 
   assert.throws(
     () => assertGuardHelperPinnedInEveryGuardJob(noChmod),
     /chmod a-w/
+  );
+
+  // The class this file's header warns about: a decoy comment naming the right
+  // path while the real cp/chmod land somewhere the guard cannot import from.
+  const decoyComments = structuredClone(realCow);
+  let decoyed = 0;
+  for (const job of Object.values(
+    /** @type {{ jobs: Record<string, { steps?: Array<{ run?: string }> }> }} */ (
+      decoyComments
+    ).jobs
+  )) {
+    for (const step of job?.steps ?? []) {
+      if (typeof step?.run !== "string") continue;
+      if (!/cp\s+scripts\/lib\/is-main\.mjs/.test(step.run)) continue;
+      step.run = step.run
+        // Drops the /lib/ segment: exactly the ERR_MODULE_NOT_FOUND shape.
+        .replace(/\/lib\/is-main\.mjs"/g, '/is-main.mjs"')
+        .concat(
+          '\n          # pinned helper: "${DEST}/lib/is-main.mjs"\n' +
+            '          echo "wrote ${DEST}/lib/is-main.mjs"\n'
+        );
+      decoyed += 1;
+    }
+  }
+  assert.ok(decoyed > 0, "decoy mutation must have rewritten at least one step");
+  assert.throws(
+    () => assertGuardHelperPinnedInEveryGuardJob(decoyComments),
+    /runner temp/
   );
 });
 
