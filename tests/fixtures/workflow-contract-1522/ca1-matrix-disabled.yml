@@ -1,0 +1,18 @@
+name: ca1-matrix-disabled
+# #1450 non-vacuity fixture: the real-session authz matrix — the terminal
+# enforcement step — is hard-disabled with `if: false`. The job still concludes
+# success while never exercising a single authenticated route guard, the exact
+# wiring-not-execution gap the unconditional-terminal-step assertion must catch.
+jobs:
+  clerk-authz-matrix:
+    environment: clerk-authz-ci
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require isolated Clerk test credentials
+        run: node scripts/clerk-authz-ci-preflight.mjs
+      - name: Authz route-guard matrix (require real sessions)
+        if: false
+        run: >
+          npx playwright test
+          tests/e2e/authz-route-guard-matrix.spec.ts
+          --project=desktop-chrome

@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { load } from "js-yaml";
 
 import {
   evaluateClerkAuthzPreflight,
@@ -21,6 +22,35 @@ const workflow = readFileSync(
 const preflightPath = fileURLToPath(
   new URL("./clerk-authz-ci-preflight.mjs", import.meta.url)
 );
+
+const CONTRACT_FIXTURES = new URL(
+  "../tests/fixtures/workflow-contract-1522/",
+  import.meta.url
+);
+
+function assertStepHasNoIf(step, label) {
+  assert.equal(
+    Object.hasOwn(step ?? {}, "if"),
+    false,
+    `${label} must have no if: (unconditional terminal step); got if: ${JSON.stringify(step?.if)}`
+  );
+}
+
+function authzMatrixTerminalStep(doc) {
+  const job = doc?.jobs?.["clerk-authz-matrix"];
+  assert.ok(job, "missing jobs.clerk-authz-matrix");
+  const steps = job.steps;
+  assert.ok(
+    Array.isArray(steps) && steps.length > 0,
+    "missing clerk-authz-matrix steps"
+  );
+  const step = steps.find(
+    (entry) =>
+      entry.name === "Authz route-guard matrix (require real sessions)"
+  );
+  assert.ok(step, "missing Authz route-guard matrix step");
+  return { job, step, steps };
+}
 
 test("preflight accepts configured non-placeholder keys", () => {
   assert.deepEqual(
@@ -113,4 +143,33 @@ test("protected workflow wires require mode, environment, and preflight", () => 
 
 test("preflight script is the one referenced by workflow", () => {
   assert.match(preflightPath, /clerk-authz-ci-preflight\.mjs$/);
+});
+
+test("the authz route-guard matrix enforcement step is unconditional (executes, not just wired)", () => {
+  // The prior test asserts the matrix spec is wired into the job. Wiring is not
+  // execution: `if: false` on the terminal matrix step would skip the whole
+  // real-session authz assertion while the job still concluded success — the
+  // required real-session coverage silently lost. Assert no falsy if:.
+  const { step } = authzMatrixTerminalStep(load(workflow));
+  assertStepHasNoIf(step, "Authz route-guard matrix (require real sessions)");
+  assert.match(String(step.run ?? ""), /playwright test/);
+  assert.match(String(step.run ?? ""), /authz-route-guard-matrix\.spec\.ts/);
+});
+
+test("a fixture that disables the authz matrix step turns the unconditional assertion red", () => {
+  // Non-vacuity (#1450): `if: false` on the terminal enforcement step must
+  // fail the assertion, or the assertion is tautological.
+  const fixture = readFileSync(
+    new URL("ca1-matrix-disabled.yml", CONTRACT_FIXTURES),
+    "utf8"
+  );
+  const { step } = authzMatrixTerminalStep(load(fixture));
+  assert.throws(
+    () =>
+      assertStepHasNoIf(
+        step,
+        "Authz route-guard matrix (require real sessions)"
+      ),
+    /must have no if/
+  );
 });

@@ -1,0 +1,23 @@
+name: mg2-database-url-inputs-env
+# #1450 non-vacuity fixture: DATABASE_URL is sourced from a crafted dispatch
+# input through a job-level env: block that sits BEFORE the first run body.
+# Every run: stays clean (PULL_NUMBER through env is the benign, allowed case),
+# so the run-only scan passes and only the widened env:/with:/outputs: scan
+# catches the injection.
+on:
+  workflow_dispatch:
+    inputs:
+      pull_number:
+        type: string
+      database_url:
+        type: string
+jobs:
+  merge:
+    env:
+      DATABASE_URL: ${{ inputs.database_url }}
+    steps:
+      - name: Merge eligible PRs
+        env:
+          PULL_NUMBER: ${{ inputs.pull_number }}
+        run: |
+          node scripts/merge-on-green.mjs
