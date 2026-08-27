@@ -93,3 +93,69 @@ describe('#1329 quote == charge == receipt for every discount', () => {
     }
   });
 });
+
+/**
+ * The unification of the charge form and the group form is only safe because
+ * `discountPercent` is a whole number (schema `Int?`). These two forms —
+ *   - charge/register:  floor(price - price*pct/100)
+ *   - group per-seat:   floor(price*(100-pct)/100)
+ * are equal for every INTEGER percent but diverge at the floor boundary for a
+ * fractional percent. This block pins the integer-domain equality exhaustively
+ * (so it goes red if applyDiscountCents ever forks from either historical form
+ * for integer input) and pins the fractional fail-closed guard.
+ */
+describe('#1329 applyDiscountCents preserves BOTH historical rounding forms over the integer-percent domain', () => {
+  // The two verbatim historical expressions this helper replaced.
+  const oldChargeForm = (price: number, pct: number) =>
+    Math.floor(price - (price * pct) / 100);
+  const oldGroupForm = (price: number, pct: number) =>
+    Math.floor((price * (100 - pct)) / 100);
+
+  it('equals the old charge form AND the old group form for every integer pct 0..100 across a representative price range', () => {
+    const prices: number[] = [];
+    for (let p = 0; p <= 100_000; p += 1) prices.push(p); // every cent to $1,000.00
+    // Plus a few large values (well above any realistic ticket price).
+    prices.push(250_000, 999_999, 1_000_000, 2_147_483_647);
+
+    // Accumulate in a plain loop and assert once — 10M+ iterations, so calling
+    // expect() per iteration would be prohibitively slow.
+    let checked = 0;
+    const mismatches: string[] = [];
+    for (const price of prices) {
+      for (let pct = 0; pct <= 100; pct++) {
+        const helper = applyDiscountCents(price, {
+          discountPercent: pct || null,
+          discountAmount: null,
+        });
+        if (helper !== oldChargeForm(price, pct) || helper !== oldGroupForm(price, pct)) {
+          if (mismatches.length < 10) {
+            mismatches.push(
+              `price=${price} pct=${pct}: helper=${helper} charge=${oldChargeForm(price, pct)} group=${oldGroupForm(price, pct)}`,
+            );
+          }
+        }
+        checked++;
+      }
+    }
+    expect(mismatches).toEqual([]);
+    // Sanity: the sweep actually ran (guards against an empty-loop vacuous pass).
+    expect(checked).toBeGreaterThan(10_000_000);
+  });
+
+  it('the two historical forms genuinely DIVERGE for a fractional percent (proving the invariant is load-bearing)', () => {
+    // 3000¢ @ 66.7%: charge form floor(3000 - 2001) = 999; group form
+    // floor(3000*33.3/100) = floor(999.0) but float => 998. This divergence is
+    // exactly why the guard exists and why the sweep above is integer-only.
+    expect(oldChargeForm(3000, 66.7)).not.toBe(oldGroupForm(3000, 66.7));
+  });
+
+  it('fails closed on a fractional percent rather than silently picking a form', () => {
+    expect(() =>
+      applyDiscountCents(3000, { discountPercent: 66.7, discountAmount: null }),
+    ).toThrow(/whole number/);
+    // A whole-number percent still computes normally.
+    expect(
+      applyDiscountCents(3000, { discountPercent: 67, discountAmount: null }),
+    ).toBe(990);
+  });
+});
