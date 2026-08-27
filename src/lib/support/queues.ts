@@ -12,6 +12,10 @@ import {
   DEFAULT_SUPPORT_QUEUE_SLUG,
 } from '@/lib/support/defaults';
 import { normalizeEmail } from '@/lib/support/parse';
+import {
+  applyQueueDefaultPriority,
+  type SupportCasePriorityName,
+} from '@/lib/support/workflow-config';
 
 /**
  * Ensure the five default support queues exist for an event.
@@ -59,6 +63,10 @@ export async function ensureDefaultSupportQueues(
         sortOrder: def.sortOrder,
         slaMinutes: def.slaMinutes,
         inboundAddress,
+        // #1601: seed the queue-level initial-priority default (e.g. Sponsors
+        // → HIGH). Existing rows are never overwritten here — the migration's
+        // one-time backfill covers queues that already existed pre-#1601.
+        defaultPriority: def.defaultPriority ?? null,
       },
       select: { id: true, slug: true },
     });
@@ -87,4 +95,26 @@ export async function getDefaultSupportQueueId(
     select: { id: true },
   });
   return bySlug?.id ?? null;
+}
+
+/**
+ * #1601 Resolve the INITIAL priority for a brand-new SupportCase being
+ * created in `queueId`, per that queue's `defaultPriority` (e.g. Sponsors →
+ * HIGH). Called once, at case-creation time only — never on an appended
+ * (existing-case) inbound, and never again afterward, so it can never
+ * silently reset an organizer's manual override.
+ *
+ * Fails soft to NORMAL (never throws) on a missing/unknown queue id, matching
+ * the column's own "null falls back to NORMAL" semantics — a case must always
+ * get created with *some* valid priority even if the queue lookup races a
+ * concurrent queue delete/mutation.
+ */
+export async function getNewCasePriorityForQueue(
+  queueId: string
+): Promise<SupportCasePriorityName> {
+  const queue = await prisma.supportQueue.findUnique({
+    where: { id: queueId },
+    select: { defaultPriority: true },
+  });
+  return applyQueueDefaultPriority(queue?.defaultPriority ?? null);
 }

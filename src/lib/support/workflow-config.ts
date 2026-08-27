@@ -129,6 +129,19 @@ export function priorityRank(p: SupportCasePriorityName): number {
   return PRIORITY_RANK[p] ?? 1;
 }
 
+/**
+ * #1601 Resolve a new case's INITIAL priority from its queue's
+ * `defaultPriority` (SupportQueue.defaultPriority). Null/undefined —
+ * no queue-level default configured — falls back to NORMAL. Pure; the
+ * DB read lives in queues.ts:getNewCasePriorityForQueue. Never called
+ * again after case creation: priority stays organizer-mutable afterward.
+ */
+export function applyQueueDefaultPriority(
+  queueDefaultPriority: SupportCasePriorityName | null | undefined
+): SupportCasePriorityName {
+  return queueDefaultPriority ?? 'NORMAL';
+}
+
 function isPriorityName(value: unknown): value is SupportCasePriorityName {
   return (
     value === 'LOW' ||

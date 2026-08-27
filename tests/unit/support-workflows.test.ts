@@ -18,6 +18,7 @@ import {
   slaBreachIdempotencyKey,
 } from '@/lib/support/rules';
 import {
+  applyQueueDefaultPriority,
   DEFAULT_AUTO_ACK_TEMPLATE,
   DEFAULT_KEYWORD_TRIGGERS,
   parseSupportWorkflowsConfig,
@@ -374,5 +375,19 @@ describe('workflow config parse + resolve', () => {
     expect(parseSupportWorkflowsConfig({ queues: { x: 1 } }).queues?.x).toEqual(
       {}
     );
+  });
+});
+
+describe('#1601 queue default-priority fallback', () => {
+  it('falls back to NORMAL when the queue has no default configured', () => {
+    expect(applyQueueDefaultPriority(null)).toBe('NORMAL');
+    expect(applyQueueDefaultPriority(undefined)).toBe('NORMAL');
+  });
+
+  it('passes through a configured queue default (e.g. Sponsors → HIGH)', () => {
+    expect(applyQueueDefaultPriority('HIGH')).toBe('HIGH');
+    expect(applyQueueDefaultPriority('LOW')).toBe('LOW');
+    expect(applyQueueDefaultPriority('URGENT')).toBe('URGENT');
+    expect(applyQueueDefaultPriority('NORMAL')).toBe('NORMAL');
   });
 });

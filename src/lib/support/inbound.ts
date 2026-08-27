@@ -43,6 +43,7 @@ import { decideMessageIdDedupe } from '@/lib/support/dedupe';
 import {
   getDefaultSupportQueueId,
   ensureDefaultSupportQueues,
+  getNewCasePriorityForQueue,
 } from '@/lib/support/queues';
 import {
   getHeader,
@@ -66,6 +67,7 @@ import {
   reopenStatusOnInboundReply,
   shouldReopenOnInboundReply,
 } from '@/lib/support/thread';
+import type { SupportCasePriorityName } from '@/lib/support/workflow-config';
 
 const log = createLogger("lib-support-inbound");
 
@@ -124,6 +126,8 @@ async function createCaseWithNumberRetry(input: {
   subject: string;
   fromEmail: string;
   fromName: string | null;
+  /** #1601: initial priority, resolved from the queue's defaultPriority. */
+  priority: SupportCasePriorityName;
   subjectKind: CrmSubjectKind | null;
   subjectId: string | null;
   message: {
@@ -149,7 +153,7 @@ async function createCaseWithNumberRetry(input: {
           queueId: input.queueId,
           number: caseNumber,
           status: 'OPEN',
-          priority: 'NORMAL',
+          priority: input.priority,
           subject: input.subject,
           fromEmail: input.fromEmail,
           fromName: input.fromName,
@@ -572,12 +576,21 @@ export async function processInboundEmail(
     }
 
     const crm = await resolveCrmLinkForSender({ eventId, fromEmail });
+    // #1601: resolve INITIAL priority from the final routed queue's
+    // defaultPriority (e.g. Sponsors → HIGH). Single read at the point of
+    // creation — deliberately not threaded through every routing branch
+    // above (inbound-address match / to_address rule / sole-default-queue /
+    // full rule re-run) since they all converge on this one `queueId` before
+    // a case is ever created; one read here is simpler and cannot drift from
+    // whichever path actually won.
+    const priority = await getNewCasePriorityForQueue(queueId);
     const created = await createCaseWithNumberRetry({
       eventId,
       queueId,
       subject,
       fromEmail,
       fromName,
+      priority,
       subjectKind: crm?.subjectKind ?? null,
       subjectId: crm?.subjectId ?? null,
       message: {
