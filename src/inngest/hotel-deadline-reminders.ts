@@ -258,24 +258,26 @@ export async function runHotelDeadlineReminderScan(
     db: HotelReminderScanDb;
     notify: HotelReminderNotifier;
     /**
-     * Delay between consecutive send attempts. Resend's default limit is 5
-     * requests/second, so without a floor here a big due-hotel fan-out
-     * (sent sequentially) can burst well past that on its own and start
-     * getting 429s (#9 round 2 review, blocking finding 3). Defaults to 0
-     * (no delay) when the caller injects its own deps — tests intentionally
-     * opt out of the wait.
+     * Delay between consecutive send attempts. Resend's default limit is 10
+     * requests/second (team-wide), so without a floor here a big
+     * due-hotel fan-out (sent sequentially) can burst well past that on
+     * its own and start getting 429s (#9 round 2 review, blocking finding
+     * 3). Defaults to 0 (no delay) when the caller injects its own deps —
+     * tests intentionally opt out of the wait.
      *
-     * Known limit (#9 round 3 review, blocking finding 2, not fixed here):
-     * Resend's 5 req/s cap is team-wide, shared with every other Resend
-     * caller in the app (session-reminders, morning-brief, attendee
-     * messages, etc.), none of which coordinate a rate limit with each
-     * other today. This throttle only bounds THIS function's own loop, so
-     * concurrent sends elsewhere in the app can still collectively exceed
-     * the team limit. A real fix needs one shared, cross-function limiter
-     * in front of every Resend caller — a distinct, pre-existing
-     * infrastructure gap this feature inherits rather than introduces.
-     * Tracked as a follow-up rather than solved inline here (out of
-     * proportion for a Tier A minimal-scope feature): The-AIE/conference-os#1607.
+     * Known limit (#9 round 3 review, non-blocking note — the 5 req/s
+     * figure in an earlier version of this comment and in the linked
+     * issue was stale; corrected here to Resend's documented 10 req/s):
+     * that cap is team-wide, shared with every other Resend caller in the
+     * app (session-reminders, morning-brief, attendee messages, etc.),
+     * none of which coordinate a rate limit with each other today. This
+     * throttle only bounds THIS function's own loop, so concurrent sends
+     * elsewhere in the app can still collectively exceed the team limit.
+     * A real fix needs one shared, cross-function limiter in front of
+     * every Resend caller — a distinct, pre-existing infrastructure gap
+     * this feature inherits rather than introduces. Tracked as a
+     * follow-up rather than solved inline here (out of proportion for a
+     * Tier A minimal-scope feature): The-AIE/conference-os#1607.
      */
     throttleMs?: number;
   } = {
