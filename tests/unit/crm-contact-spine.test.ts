@@ -637,8 +637,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   });
 
   it(
-    'closes the TOCTOU race: a stale-read skip cannot clobber a completed ' +
-      'accept (#1598 review round 1, Codex High #1)',
+    'closes the TOCTOU race: a stale-read skip cannot clobber a completed accept (#1598 review round 1, Codex High #1)',
     async () => {
       const { collisionId, fingerprint } = await seedOpenCollision();
 
@@ -692,8 +691,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   });
 
   it(
-    'claim-first ordering: a lost race in accept never creates a link ' +
-      '(#1598 review round 2, Codex High #1)',
+    'claim-first ordering: a lost race in accept never creates a link (#1598 review round 2, Codex High #1)',
     async () => {
       const { collisionId, fingerprint } = await seedOpenCollision();
 
@@ -722,8 +720,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   );
 
   it(
-    'rejects an accept whose fingerprint no longer matches after a ' +
-      'concurrent content change (#1598 review round 2/3, Codex High #2)',
+    'rejects an accept whose fingerprint no longer matches after a concurrent content change (#1598 review round 2/3, Codex High #2)',
     async () => {
       const { collisionId, fingerprint } = await seedOpenCollision();
 
@@ -746,8 +743,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   );
 
   it(
-    'refuses accept/reject/skip outright when no snapshot fingerprint is ' +
-      'supplied at all (#1598 review round 3, Codex High #1)',
+    'refuses accept/reject/skip outright when no snapshot fingerprint is supplied at all (#1598 review round 3, Codex High #1)',
     async () => {
       const { collisionId } = await seedOpenCollision();
       // @ts-expect-error — deliberately bypassing the TS type to exercise

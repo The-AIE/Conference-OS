@@ -108,8 +108,7 @@ describe('listCrmPeople fallback pagination (#1598)', () => {
   });
 
   it(
-    'does not flag truncated for a source table landing EXACTLY on the ' +
-      'ceiling (#1598 review round 2, Codex note: off-by-one false positive)',
+    'does not flag truncated for a source table landing EXACTLY on the ceiling (#1598 review round 2, Codex note: off-by-one false positive)',
     async () => {
       mocks.registrations = makeRegistrations(25_000);
 
