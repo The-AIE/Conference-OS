@@ -49,6 +49,26 @@ export function isValidHex(c: string | null | undefined): c is string {
   return !!c && HEX_RE.test(c);
 }
 
+const IDENTITY_COLOR_TOKENS: ReadonlySet<string> = new Set([
+  'primaryColor',
+  'accentColor',
+  'darkBg',
+]);
+
+/**
+ * Own-key checks only: `in` would accept inherited prototype names
+ * ("toString", "constructor") as valid font/button keys.
+ *
+ * Lives here — not in event-identity or design-contract — so both
+ * consumers share one check without an import cycle.
+ */
+export function isValidIdentityToken(key: string, value: string): boolean {
+  if (IDENTITY_COLOR_TOKENS.has(key)) return isValidHex(value);
+  if (key === 'font') return Object.hasOwn(THEME_FONTS, value);
+  if (key === 'buttonStyle') return Object.hasOwn(BUTTON_STYLES, value);
+  return true;
+}
+
 /**
  * Named design-token presets for organizer branding.
  * Selecting a preset hydrates Event theme fields only — no themeId column.
