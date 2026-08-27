@@ -157,6 +157,100 @@ describe('organizer Travel settings — save path (#9)', () => {
     });
   });
 
+  it('warns before leaving for Venue & Rooms when there are unsaved changes', () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(
+      createElement(TravelSection, {
+        event: EVENT,
+        pageConfig: null,
+        venue: { parkingInfo: 'Garage on 4th.' },
+        venueSettingsHref: '/organizer/events/devconf/settings?tab=venue-rooms',
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Add hotel block' }));
+    const link = screen.getByRole('link', { name: 'Venue & Rooms' });
+    const event = fireEvent.click(link);
+
+    expect(confirmSpy).toHaveBeenCalled();
+    // confirm() returned false -> the click's default (navigation) is prevented.
+    expect(event).toBe(false);
+    confirmSpy.mockRestore();
+  });
+
+  it('does not warn before leaving for Venue & Rooms when there is nothing unsaved', () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(
+      createElement(TravelSection, {
+        event: EVENT,
+        pageConfig: null,
+        venue: { parkingInfo: 'Garage on 4th.' },
+        venueSettingsHref: '/organizer/events/devconf/settings?tab=venue-rooms',
+      })
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: 'Venue & Rooms' }));
+    expect(confirmSpy).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  });
+
+  // #9 round 3 review, blocking finding 1: a save in flight must not mark
+  // an edit made DURING that request as clean just because the request
+  // (which never included that edit) happened to succeed.
+  it('keeps isDirty after a successful save if a field was edited while the save was in flight', async () => {
+    let resolveSave: (value: {
+      travelContent: { hotels: unknown[]; transitInfo: string | null };
+      updatedAt: Date;
+    }) => void = () => {};
+    updateEventTravelContentMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSave = resolve;
+        })
+    );
+
+    render(
+      createElement(TravelSection, {
+        event: EVENT,
+        pageConfig: null,
+        venue: { parkingInfo: 'Garage on 4th.' },
+        venueSettingsHref: '/organizer/events/devconf/settings?tab=venue-rooms',
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Add hotel block' }));
+    fireEvent.change(screen.getByLabelText('Name'), {
+      target: { value: 'Marriott Marquis' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save travel settings' }));
+    await vi.waitFor(() => {
+      expect(updateEventTravelContentMock).toHaveBeenCalledTimes(1);
+    });
+
+    // A field is edited WHILE the request above is still pending — this
+    // edit was never part of the payload just sent.
+    fireEvent.change(screen.getByLabelText('Rate'), {
+      target: { value: '$199/night' },
+    });
+
+    resolveSave({
+      travelContent: {
+        hotels: [{ id: 'h1', name: 'Marriott Marquis' }],
+        transitInfo: null,
+      },
+      updatedAt: new Date('2026-08-27T00:00:00Z'),
+    });
+    await vi.waitFor(() => {
+      expect(toastSuccessMock).toHaveBeenCalled();
+    });
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(screen.getByRole('link', { name: 'Venue & Rooms' }));
+    expect(confirmSpy).toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  });
+
   it('shows the existing venue parking info read-only and links to Venue & Rooms, without a parking input', () => {
     render(
       createElement(TravelSection, {

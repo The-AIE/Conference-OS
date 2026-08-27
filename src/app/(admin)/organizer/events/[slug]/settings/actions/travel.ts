@@ -63,8 +63,10 @@ export async function updateEventTravelContent(
   });
 
   revalidatePath(`/organizer/events/${event.slug}/settings`);
+  // Travel content renders as a section on the event landing page itself
+  // (no standalone /travel route — see round-2 review fix), so revalidating
+  // the event page is sufficient.
   revalidatePath(`/events/${event.slug}`);
-  revalidatePath(`/events/${event.slug}/travel`);
 
   return { travelContent: sanitized, updatedAt: updated.updatedAt };
 }

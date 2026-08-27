@@ -12,7 +12,7 @@
  * place to edit it.
  */
 
-import { useState, type MouseEvent } from 'react';
+import { useRef, useState, type MouseEvent } from 'react';
 import type { Event, EventPageConfig, Venue } from '@prisma/client';
 import { Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -60,9 +60,25 @@ export default function TravelSection({
   // Venue & Rooms handoff (a full navigation, since settings tabs live in
   // the URL's `?tab=`) can warn before silently discarding them.
   const [isDirty, setIsDirty] = useState(false);
+  // #9 round 3 review, blocking finding 1: inputs stay enabled during a
+  // save, so a mutation can land WHILE a request is in flight. The naive
+  // `setIsDirty(false)` on success would clear that edit's dirty flag even
+  // though it was never part of the submitted payload. `savingRef` marks
+  // the in-flight window; `editedDuringSaveRef` records whether a mutation
+  // happened inside it, so a successful save only clears `isDirty` when
+  // nothing changed since the request was sent.
+  const savingRef = useRef(false);
+  const editedDuringSaveRef = useRef(false);
+
+  const markDirty = () => {
+    setIsDirty(true);
+    if (savingRef.current) {
+      editedDuringSaveRef.current = true;
+    }
+  };
 
   const updateHotel = (id: string, patch: Partial<TravelHotelBlock>) => {
-    setIsDirty(true);
+    markDirty();
     setHotels((prev) =>
       prev.map((hotel) => (hotel.id === id ? { ...hotel, ...patch } : hotel))
     );
@@ -73,17 +89,17 @@ export default function TravelSection({
       toast.error('Up to 20 hotel blocks are supported per event.');
       return;
     }
-    setIsDirty(true);
+    markDirty();
     setHotels((prev) => [...prev, emptyHotel()]);
   };
 
   const removeHotel = (id: string) => {
-    setIsDirty(true);
+    markDirty();
     setHotels((prev) => prev.filter((hotel) => hotel.id !== id));
   };
 
   const handleTransitInfoChange = (value: string) => {
-    setIsDirty(true);
+    markDirty();
     setTransitInfo(value);
   };
 
@@ -126,6 +142,8 @@ export default function TravelSection({
     }
 
     setIsSaving(true);
+    savingRef.current = true;
+    editedDuringSaveRef.current = false;
     try {
       await updateEventTravelContent(event.id, {
         hotels: hotels.map((hotel) => ({
@@ -144,7 +162,12 @@ export default function TravelSection({
       // save, so a keystroke made mid-flight would otherwise be silently
       // discarded when the (now-stale) response lands. What's on screen is
       // exactly what was just validated and submitted.
-      setIsDirty(false);
+      //
+      // #9 round 3 review, blocking finding 1: only clear `isDirty` when
+      // nothing mutated state during this save's in-flight window — an
+      // edit typed after Save was clicked was never part of the payload
+      // above and must still be treated (and warned about) as unsaved.
+      setIsDirty(editedDuringSaveRef.current);
       toast.success('Travel settings saved');
     } catch (error) {
       toast.error(
@@ -157,6 +180,7 @@ export default function TravelSection({
       });
     } finally {
       setIsSaving(false);
+      savingRef.current = false;
     }
   };
 
