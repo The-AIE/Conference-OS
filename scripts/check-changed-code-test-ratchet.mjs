@@ -74,11 +74,23 @@ function gitText(arguments_, { cwd } = {}) {
   }
 }
 
-function parseNulPaths(output) {
+/**
+ * Split `git diff --name-only -z` output.
+ *
+ * Do not trim tokens: `-z` exists so a pathname with leading or trailing
+ * whitespace survives intact. Trimming `" tests/unit/fake.test.ts"` (a
+ * repository-root file whose name begins with a space) into
+ * `"tests/unit/fake.test.ts"` would false-PASS the ratchet.
+ *
+ * Empty tokens (the trailing NUL) are dropped; whitespace-only names are kept.
+ *
+ * @param {string} output
+ * @returns {string[]}
+ */
+export function parseNulPaths(output) {
   return String(output)
     .split("\0")
-    .map((path) => path.trim())
-    .filter(Boolean)
+    .filter((path) => path.length > 0)
     .map(normalizeRepoPath);
 }
 

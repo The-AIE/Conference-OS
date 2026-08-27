@@ -15,6 +15,7 @@ import {
   formatRatchetMessage,
   isTriggerPath,
   main,
+  parseNulPaths,
   parseTestRatchetWaiver,
   runCheck,
 } from "../../scripts/check-changed-code-test-ratchet.mjs";
@@ -147,6 +148,28 @@ describe("trigger path scoping", () => {
     });
     expect(analysis.passed).toBe(true);
     expect(analysis.reason).toBe("no-trigger");
+  });
+
+  it("does not treat a leading-space filename as a tests/ touch", () => {
+    // Git -z preserves a repository-root file literally named
+    // " tests/unit/fake.test.ts". Trimming would false-PASS the ratchet.
+    const decoy = " tests/unit/fake.test.ts";
+    expect(parseNulPaths(`${decoy}\0src/lib/new.ts\0`)).toEqual([
+      decoy,
+      "src/lib/new.ts",
+    ]);
+    expect(parseNulPaths("tests/unit/real.test.ts \0")).toEqual([
+      "tests/unit/real.test.ts ",
+    ]);
+    const result = run(
+      ["src/lib/new.ts"],
+      ["src/lib/new.ts", decoy]
+    );
+    expect(result.passed).toBe(false);
+    expect(result.testsTouched).toBe(false);
+    expect(result.reason).toBe("missing-tests");
+    expect(result.changedFiles).toContain(decoy);
+    expect(result.changedFiles).not.toContain("tests/unit/fake.test.ts");
   });
 });
 
