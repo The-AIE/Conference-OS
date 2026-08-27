@@ -1,0 +1,14 @@
+-- Intentionally empty.
+--
+-- The only prisma/schema.prisma change in this PR is a doc-comment on
+-- CrmContactCollision.status documenting the new "skipped" value written by
+-- skipCrmContactCollision (#1598). Comments never reach the database: no
+-- model, field, index, enum, or constraint changed, so there is no DDL to
+-- apply. Verified:
+--
+--   prisma migrate diff --from-schema <main schema> --to-schema prisma/schema.prisma --exit-code
+--   → empty diff (exit 0)
+--
+-- This file exists so schema-migration-guard's "schema.prisma changed without
+-- a migration" rule stays strict rather than growing a special case for
+-- comment-only edits, as in 20260726120000_prisma7_datasource_url_moved_to_config.

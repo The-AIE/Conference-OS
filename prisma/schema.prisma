@@ -3119,7 +3119,8 @@ model CrmContactCollision {
   existingFirstName String?
   existingLastName  String?
 
-  /// open | accepted | rejected
+  /// open | accepted | rejected | skipped (#1598 explicit "skip for now"
+  /// choice on the merge/collision modal — never a silent no-op)
   status           String    @default("open")
   resolvedByUserId String?
   resolvedAt       DateTime?

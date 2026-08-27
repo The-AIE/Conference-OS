@@ -34,7 +34,7 @@ export default async function CrmPeoplePage({
   const q = query.q?.trim() ?? '';
   const kind = query.kind?.trim() || 'all';
   const cursor = query.cursor?.trim() || undefined;
-  const { people, nextCursor, pageSize } = await listCrmPeople(
+  const { people, nextCursor, pageSize, truncated } = await listCrmPeople(
     event.id,
     event.slug,
     { q, kind, cursor },
@@ -95,13 +95,33 @@ export default async function CrmPeoplePage({
             {q ? ` matching “${q}”` : ''}
             {cursor ? ' · continued' : ''}
           </p>
-          <Link
-            href={`/organizer/events/${event.slug}/crm/import`}
-            className="text-sm font-medium text-blue-400 hover:text-blue-300"
-          >
-            Import prospects (CSV)
-          </Link>
+          <div className="flex flex-wrap gap-4">
+            <Link
+              href={`/organizer/events/${event.slug}/crm/collisions`}
+              className="text-sm font-medium text-amber-300 hover:text-amber-200"
+            >
+              Review collisions
+            </Link>
+            <Link
+              href={`/organizer/events/${event.slug}/crm/import`}
+              className="text-sm font-medium text-blue-400 hover:text-blue-300"
+            >
+              Import prospects (CSV)
+            </Link>
+          </div>
         </div>
+
+        {truncated ? (
+          <div
+            role="alert"
+            className="mb-4 rounded-md border border-amber-700 bg-amber-950/50 p-3 text-sm text-amber-200"
+          >
+            Some legacy (pre-contact-spine) records for this event were not
+            shown — a source table exceeded the safety limit for this list.
+            Run the CRM contact-spine backfill for this organization to move
+            every record onto the durable, uncapped contact path.
+          </div>
+        ) : null}
 
         {people.length === 0 ? (
           <div className="rounded-lg border border-gray-700 bg-gray-950/60 p-8 text-center text-gray-400">
