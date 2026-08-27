@@ -280,7 +280,10 @@ function registrationsToCsv(
     'createdAt',
   ];
   const escape = (value: string | null | undefined) => {
-    const s = value ?? '';
+    const raw = value ?? '';
+    // Prefix formula-triggering leading characters so Excel/Sheets treat the
+    // cell as literal text. Quote-escaping still runs on the prefixed value.
+    const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
     if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
     return s;
   };
