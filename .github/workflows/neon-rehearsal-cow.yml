@@ -746,12 +746,20 @@ jobs:
           HOST=$(printf '%s' "$DECODED" | sed -n 's|.*@\([^/?]*\).*|\1|p' || true)
           echo "Rehearsal DATABASE_URL host=${HOST:-unknown} (credentials masked)"
 
+      # A sparse checkout into the default working directory leaves
+      # core.sparseCheckout / skip-worktree state behind that the FULL
+      # checkout of the PR merge ref (below) cannot always cleanly reconcile
+      # - git then refuses to remove paths it thinks are "not uptodate",
+      # crashing the job before the PR checkout ever completes. Checking out
+      # into its own path avoids the two `actions/checkout@` calls ever
+      # sharing a working tree.
       - name: Check out trusted verifiers
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository }}
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
+          path: trusted-verifiers
           sparse-checkout: |
             scripts/schema-diff-guard.mjs
             scripts/lib/is-main.mjs
@@ -761,12 +769,13 @@ jobs:
         run: |
           set -euo pipefail
           DEST="${{ runner.temp }}"
-          cp scripts/schema-diff-guard.mjs "${DEST}/schema-diff-guard.mjs"
+          cp trusted-verifiers/scripts/schema-diff-guard.mjs "${DEST}/schema-diff-guard.mjs"
           mkdir -p "${DEST}/lib"
-          cp scripts/lib/is-main.mjs "${DEST}/lib/is-main.mjs"
+          cp trusted-verifiers/scripts/lib/is-main.mjs "${DEST}/lib/is-main.mjs"
           chmod a-w \
             "${DEST}/schema-diff-guard.mjs" \
             "${DEST}/lib/is-main.mjs"
+          rm -rf trusted-verifiers
 
       - uses: actions/checkout@v7
         with:
