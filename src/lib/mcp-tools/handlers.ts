@@ -1,0 +1,822 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { prisma } from "../db";
+import type { Prisma } from "@prisma/client";
+import { authorizeToolCall, eventInScope, isContentOnlyPrincipal, mcpAuditActor, type McpAuthContext } from "../mcp-acl";
+import { notifyCfpStatusChange } from "../cfp-comms";
+import { mintApiKey } from "../api-keys";
+import { buildSegmentRegistrationWhere } from "../segments";
+import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, str, reqStr, optDate, buildPatch, audit, MAX_SEGMENT_SAMPLE, clampSegmentSampleSize } from "./_shared";
+
+export async function getEventInfo(
+  params: Record<string, unknown>,
+  _ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const event = await prisma.event.findUnique({
+    where: { id: (eventId ?? reqStr(params, "eventId")) },
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      description: true,
+      startDate: true,
+      endDate: true,
+      status: true,
+      eventFormat: true,
+      totalCapacity: true,
+      websiteUrl: true,
+      hashtag: true,
+      xHandle: true,
+      linkedinUrl: true,
+    },
+  });
+  if (!event) throw new Error("Event not found");
+  return event;
+}
+
+export async function listSessions(
+  params: Record<string, unknown>,
+  _ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const where: Record<string, unknown> = {
+    eventId: eventId ?? reqStr(params, "eventId"),
+    isPublished: true,
+  };
+  if (params.trackId) where.trackId = params.trackId;
+  if (params.date) {
+    const day = new Date(params.date as string);
+    const nextDay = new Date(day);
+    nextDay.setDate(nextDay.getDate() + 1);
+    where.startTime = { gte: day, lt: nextDay };
+  }
+
+  return prisma.session.findMany({
+    where,
+    select: {
+      id: true,
+      title: true,
+      description: true,
+      speakerName: true,
+      startTime: true,
+      endTime: true,
+      sessionType: true,
+      room: { select: { name: true, floor: true } },
+      track: { select: { name: true, color: true } },
+    },
+    orderBy: { startTime: "asc" },
+  });
+}
+
+export async function listSpeakers(
+  params: Record<string, unknown>,
+  _ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const sessions = await prisma.session.findMany({
+    where: {
+      eventId: eventId ?? reqStr(params, "eventId"),
+      isPublished: true,
+      speakerName: { not: null },
+    },
+    select: {
+      speakerName: true,
+      speakerBio: true,
+      speakerPhoto: true,
+      speakerXHandle: true,
+      speakerLinkedin: true,
+      title: true,
+      sessionType: true,
+    },
+  });
+
+  const speakerMap = new Map<
+    string,
+    {
+      name: string;
+      bio: string | null;
+      photo: string | null;
+      xHandle: string | null;
+      linkedin: string | null;
+      sessions: { title: string; type: string }[];
+    }
+  >();
+
+  for (const s of sessions) {
+    if (!s.speakerName) continue;
+    const existing = speakerMap.get(s.speakerName);
+    if (existing) {
+      existing.sessions.push({ title: s.title, type: s.sessionType });
+    } else {
+      speakerMap.set(s.speakerName, {
+        name: s.speakerName,
+        bio: s.speakerBio,
+        photo: s.speakerPhoto,
+        xHandle: s.speakerXHandle,
+        linkedin: s.speakerLinkedin,
+        sessions: [{ title: s.title, type: s.sessionType }],
+      });
+    }
+  }
+
+  return Array.from(speakerMap.values());
+}
+
+export async function getRegistrationStatus(
+  params: Record<string, unknown>,
+  _ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const reg = await prisma.registration.findFirst({
+    where: {
+      eventId: eventId ?? reqStr(params, "eventId"),
+      email: reqStr(params, "email"),
+    },
+    select: {
+      id: true,
+      status: true,
+      firstName: true,
+      lastName: true,
+      ticketType: { select: { name: true } },
+      checkInAt: true,
+      createdAt: true,
+    },
+  });
+
+  if (!reg) return { registered: false };
+  return {
+    registered: true,
+    status: reg.status,
+    name: `${reg.firstName} ${reg.lastName}`,
+    ticketType: reg.ticketType.name,
+    checkedIn: !!reg.checkInAt,
+    registeredAt: reg.createdAt,
+  };
+}
+
+export async function searchFaq(
+  params: Record<string, unknown>,
+  _ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const query = (params.query as string) || "";
+  const items = await prisma.faqItem.findMany({
+    where: {
+      eventId: eventId ?? reqStr(params, "eventId"),
+      isPublished: true,
+      OR: query
+        ? [
+            { question: { contains: query, mode: "insensitive" } },
+            { answer: { contains: query, mode: "insensitive" } },
+          ]
+        : undefined,
+    },
+    select: {
+      question: true,
+      answer: true,
+      category: true,
+    },
+    orderBy: { displayOrder: "asc" },
+  });
+  return items;
+}
+
+export async function getVenueInfo(
+  params: Record<string, unknown>,
+  _ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const event = await prisma.event.findUnique({
+    where: { id: eventId ?? reqStr(params, "eventId") },
+    select: {
+      venue: {
+        select: {
+          name: true,
+          address: true,
+          city: true,
+          state: true,
+          zip: true,
+          country: true,
+          website: true,
+          mapUrl: true,
+          parkingInfo: true,
+          accessibilityInfo: true,
+          wifiNetwork: true,
+          wifiPassword: true,
+          emergencyContact: true,
+          floorPlanUrl: true,
+          rooms: {
+            where: { isActive: true },
+            select: {
+              name: true,
+              capacity: true,
+              roomType: true,
+              floor: true,
+              accessibleEntrance: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!event?.venue) throw new Error("No venue configured for this event");
+  return event.venue;
+}
+
+export async function listSponsors(
+  params: Record<string, unknown>,
+  _ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const sponsors = await prisma.eventSponsor.findMany({
+    where: { eventId: eventId ?? reqStr(params, "eventId") },
+    select: {
+      sponsor: {
+        select: {
+          companyName: true,
+          website: true,
+          logoUrl: true,
+          description: true,
+        },
+      },
+      tier: {
+        select: {
+          name: true,
+          displayOrder: true,
+        },
+      },
+      logoUrl: true,
+    },
+    orderBy: { tier: { displayOrder: "asc" } },
+  });
+
+  return sponsors.map((es) => ({
+    company: es.sponsor.companyName,
+    website: es.sponsor.website,
+    logo: es.logoUrl || es.sponsor.logoUrl,
+    description: es.sponsor.description,
+    tier: es.tier.name,
+  }));
+}
+
+/**
+ * List SavedSegments for an event (id, name, updatedAt). Read-only.
+ * Event scoping is enforced by authorizeToolCall before this runs; event-scoped
+ * keys inherit their event when eventId is omitted.
+ */
+
+export async function listSavedSegments(
+  params: Record<string, unknown>,
+  _ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const eid = eventId ?? reqStr(params, "eventId");
+
+  const event = await prisma.event.findUnique({
+    where: { id: eid },
+    select: { id: true },
+  });
+  if (!event) throw new Error("Event not found");
+
+  const segments = await prisma.savedSegment.findMany({
+    where: { eventId: eid },
+    select: {
+      id: true,
+      name: true,
+      updatedAt: true,
+    },
+    orderBy: { updatedAt: "desc" },
+  });
+
+  return {
+    eventId: eid,
+    segments: segments.map((s) => ({
+      id: s.id,
+      name: s.name,
+      updatedAt: s.updatedAt.toISOString(),
+    })),
+  };
+}
+
+/**
+ * Evaluate a SavedSegment (or inline dry-run definition) via #423's
+ * buildSegmentRegistrationWhere / compileSegmentFilter only. Always returns
+ * match count; sample is clamped to MAX_SEGMENT_SAMPLE (≤50) so agents cannot
+ * dump large PII sets in one call.
+ */
+
+export async function evaluateSavedSegment(
+  params: Record<string, unknown>,
+  ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const segmentId =
+    typeof params.segmentId === "string" && params.segmentId
+      ? params.segmentId
+      : undefined;
+  const hasInline = params.definition !== undefined && params.definition !== null;
+  const sampleSize = clampSegmentSampleSize(params.sampleSize);
+
+  if (!segmentId && !hasInline) {
+    throw new Error("Provide segmentId or an inline definition");
+  }
+  if (segmentId && hasInline) {
+    throw new Error("Provide either segmentId or definition, not both");
+  }
+
+  let resolvedEventId: string;
+  let definition: unknown;
+  let resolvedSegmentId: string | null = null;
+  let segmentName: string | null = null;
+
+  if (segmentId) {
+    const segment = await prisma.savedSegment.findUnique({
+      where: { id: segmentId },
+      select: {
+        id: true,
+        name: true,
+        eventId: true,
+        definition: true,
+      },
+    });
+    if (!segment) throw new Error("Segment not found");
+    if (!eventInScope(ctx, segment.eventId)) {
+      throw new Error("Segment is outside this API key's event scope");
+    }
+    // Explicit eventId (from args or key inheritance) must match the segment.
+    if (eventId && eventId !== segment.eventId) {
+      throw new Error("Segment does not belong to the given eventId");
+    }
+    const paramEventId = str(params.eventId);
+    if (paramEventId && paramEventId !== segment.eventId) {
+      throw new Error("Segment does not belong to the given eventId");
+    }
+
+    resolvedEventId = segment.eventId;
+    definition = segment.definition;
+    resolvedSegmentId = segment.id;
+    segmentName = segment.name;
+  } else {
+    const eid = eventId ?? str(params.eventId) ?? null;
+    if (!eid) {
+      throw new Error("eventId is required when using an inline definition");
+    }
+    if (!eventInScope(ctx, eid)) {
+      throw new Error("Event is outside this API key's event scope");
+    }
+    resolvedEventId = eid;
+    definition = params.definition;
+  }
+
+  let where: Prisma.RegistrationWhereInput;
+  try {
+    where = buildSegmentRegistrationWhere(resolvedEventId, definition);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Invalid segment definition";
+    throw new Error(`Invalid segment definition: ${message}`);
+  }
+
+  const count = await prisma.registration.count({ where });
+
+  let sample: Array<{ id: string; email: string }> = [];
+  if (sampleSize > 0) {
+    sample = await prisma.registration.findMany({
+      where,
+      select: { id: true, email: true },
+      take: sampleSize,
+      orderBy: { createdAt: "asc" },
+    });
+  }
+
+  return {
+    eventId: resolvedEventId,
+    segmentId: resolvedSegmentId,
+    segmentName,
+    count,
+    sampleSize: sample.length,
+    sampleMax: MAX_SEGMENT_SAMPLE,
+    sample,
+  };
+}
+
+// ═════════════════════════════════════════════════════════
+//  SPEAKER-ADMIN TOOLS  (tier: speaker)
+// ═════════════════════════════════════════════════════════
+
+const SPEAKER_FIELDS = {
+  speakerName: (v: unknown) => str(v),
+  speakerTitle: (v: unknown) => str(v),
+  speakerCompany: (v: unknown) => str(v),
+  speakerBio: (v: unknown) => str(v),
+  speakerPhoto: (v: unknown) => str(v),
+  speakerXHandle: (v: unknown) => str(v),
+  speakerLinkedin: (v: unknown) => str(v),
+} as const;
+
+export async function updateSpeaker(params: Record<string, unknown>, ctx: McpAuthContext) {
+  const sessionId = reqStr(params, "sessionId");
+  const existing = await prisma.session.findUnique({
+    where: { id: sessionId },
+    select: {
+      eventId: true,
+      speakerName: true,
+      speakerTitle: true,
+      speakerCompany: true,
+      speakerBio: true,
+      speakerPhoto: true,
+      speakerXHandle: true,
+      speakerLinkedin: true,
+    },
+  });
+  if (!existing) throw new Error("Session not found");
+  if (!eventInScope(ctx, existing.eventId)) {
+    throw new Error("Session is outside this API key's event scope");
+  }
+  const patch = buildPatch(params, SPEAKER_FIELDS);
+  if (Object.keys(patch).length === 0) throw new Error("No speaker fields provided to update");
+
+  const updated = await prisma.session.update({
+    where: { id: sessionId },
+    data: patch as Prisma.SessionUpdateInput,
+    select: {
+      id: true,
+      speakerName: true,
+      speakerTitle: true,
+      speakerCompany: true,
+      speakerBio: true,
+      speakerPhoto: true,
+      speakerXHandle: true,
+      speakerLinkedin: true,
+    },
+  });
+  await audit(ctx, "MCP_UPDATE_SPEAKER", "session", sessionId, {
+    eventId: existing.eventId,
+    before: {
+      speakerName: existing.speakerName,
+      speakerTitle: existing.speakerTitle,
+      speakerCompany: existing.speakerCompany,
+      speakerBio: existing.speakerBio,
+      speakerPhoto: existing.speakerPhoto,
+      speakerXHandle: existing.speakerXHandle,
+      speakerLinkedin: existing.speakerLinkedin,
+    },
+    after: updated,
+  });
+  return updated;
+}
+
+export async function listCfpSubmissions(
+  params: Record<string, unknown>,
+  _ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const evId = eventId ?? reqStr(params, "eventId");
+  const status = str(params.status);
+  if (status && !(CFP_STATUSES as readonly string[]).includes(status)) {
+    throw new Error(`Invalid status. One of: ${CFP_STATUSES.join(", ")}`);
+  }
+  return prisma.cfpSubmission.findMany({
+    where: {
+      eventId: evId,
+      ...(status ? { status: status as (typeof CFP_STATUSES)[number] } : {}),
+    },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      organization: true,
+      talkTitle: true,
+      talkFormat: true,
+      talkLevel: true,
+      status: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+export async function setCfpStatus(params: Record<string, unknown>, ctx: McpAuthContext) {
+  const submissionId = reqStr(params, "submissionId");
+  const status = reqStr(params, "status");
+  if (!(CFP_STATUSES as readonly string[]).includes(status)) {
+    throw new Error(`Invalid status. One of: ${CFP_STATUSES.join(", ")}`);
+  }
+  const notify = params.notify !== false;
+
+  const existing = await prisma.cfpSubmission.findUnique({
+    where: { id: submissionId },
+    select: {
+      eventId: true,
+      status: true,
+      talkTitle: true,
+      email: true,
+      firstName: true,
+      lastName: true,
+      event: { select: { name: true } },
+    },
+  });
+  if (!existing) throw new Error("CFP submission not found");
+  if (!eventInScope(ctx, existing.eventId)) {
+    throw new Error("CFP submission is outside this API key's event scope");
+  }
+
+  const updated = await prisma.cfpSubmission.update({
+    where: { id: submissionId },
+    data: { status: status as (typeof CFP_STATUSES)[number] },
+    select: { id: true, talkTitle: true, status: true },
+  });
+
+  let emailed = false;
+  if (notify) {
+    const result = await notifyCfpStatusChange(
+      {
+        submissionId,
+        eventId: existing.eventId,
+        email: existing.email,
+        firstName: existing.firstName,
+        lastName: existing.lastName,
+        talkTitle: existing.talkTitle,
+        eventName: existing.event.name,
+      },
+      status,
+      { triggeredBy: ctx.keyId }
+    );
+    emailed = result.emailed;
+  }
+
+  await audit(ctx, "MCP_SET_CFP_STATUS", "cfp_submission", submissionId, {
+    eventId: existing.eventId,
+    from: existing.status,
+    to: status,
+    emailed,
+  });
+  return { ...updated, emailed };
+}
+
+// ═════════════════════════════════════════════════════════
+//  EVENT-ADMIN TOOLS  (tier: event)
+// ═════════════════════════════════════════════════════════
+
+export async function updateEvent(
+  params: Record<string, unknown>,
+  ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const evId = eventId ?? reqStr(params, "eventId");
+  const patch = buildPatch(params, {
+    name: (v) => str(v),
+    description: (v) => str(v),
+    status: (v) => {
+      const s = str(v);
+      if (s && !(EVENT_STATUSES as readonly string[]).includes(s)) {
+        throw new Error(`Invalid status. One of: ${EVENT_STATUSES.join(", ")}`);
+      }
+      return s;
+    },
+    timezone: (v) => str(v),
+    websiteUrl: (v) => str(v),
+    supportEmail: (v) => str(v),
+    hashtag: (v) => str(v),
+    xHandle: (v) => str(v),
+    linkedinUrl: (v) => str(v),
+    cfpOpen: (v) => (typeof v === "boolean" ? v : undefined),
+    cfpCloseDate: (v) => optDate(v),
+    scholarshipOpen: (v) => (typeof v === "boolean" ? v : undefined),
+    ticketSaleOpen: (v) => (typeof v === "boolean" ? v : undefined),
+    agentEnabled: (v) => (typeof v === "boolean" ? v : undefined),
+    agentName: (v) => str(v),
+    agentGreeting: (v) => str(v),
+    totalCapacity: (v) => (typeof v === "number" ? Math.trunc(v) : undefined),
+  });
+  if (Object.keys(patch).length === 0) throw new Error("No updatable event fields provided");
+
+  const updated = await prisma.event.update({
+    where: { id: evId },
+    data: patch as Prisma.EventUpdateInput,
+    select: { id: true, name: true, slug: true, status: true, updatedAt: true },
+  });
+  await audit(ctx, "MCP_UPDATE_EVENT", "event", evId, { eventId: evId, patch });
+  return updated;
+}
+
+export async function createSession(
+  params: Record<string, unknown>,
+  ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const evId = eventId ?? reqStr(params, "eventId");
+  const title = reqStr(params, "title");
+  const startTime = optDate(params.startTime);
+  const endTime = optDate(params.endTime);
+  if (!startTime || !endTime) throw new Error("startTime and endTime (ISO dates) are required");
+
+  const sessionType = str(params.sessionType);
+  if (sessionType && !(SESSION_TYPES as readonly string[]).includes(sessionType)) {
+    throw new Error(`Invalid sessionType. One of: ${SESSION_TYPES.join(", ")}`);
+  }
+
+  const created = await prisma.session.create({
+    data: {
+      eventId: evId,
+      title,
+      startTime,
+      endTime,
+      description: str(params.description),
+      speakerName: str(params.speakerName),
+      speakerTitle: str(params.speakerTitle),
+      speakerCompany: str(params.speakerCompany),
+      speakerBio: str(params.speakerBio),
+      sessionType: (sessionType as (typeof SESSION_TYPES)[number]) ?? "TALK",
+      trackId: str(params.trackId),
+      roomId: str(params.roomId),
+      isPublished: typeof params.isPublished === "boolean" ? params.isPublished : false,
+    },
+    select: { id: true, title: true, startTime: true, endTime: true, isPublished: true },
+  });
+  await audit(ctx, "MCP_CREATE_SESSION", "session", created.id, { eventId: evId, title });
+  return created;
+}
+
+export async function updateSession(params: Record<string, unknown>, ctx: McpAuthContext) {
+  const sessionId = reqStr(params, "sessionId");
+  const existing = await prisma.session.findUnique({
+    where: { id: sessionId },
+    select: { eventId: true },
+  });
+  if (!existing) throw new Error("Session not found");
+  if (!eventInScope(ctx, existing.eventId)) {
+    throw new Error("Session is outside this API key's event scope");
+  }
+  const patch = buildPatch(params, {
+    title: (v) => str(v),
+    description: (v) => str(v),
+    startTime: (v) => optDate(v),
+    endTime: (v) => optDate(v),
+    isPublished: (v) => (typeof v === "boolean" ? v : undefined),
+    sessionType: (v) => {
+      const s = str(v);
+      if (s && !(SESSION_TYPES as readonly string[]).includes(s)) {
+        throw new Error(`Invalid sessionType. One of: ${SESSION_TYPES.join(", ")}`);
+      }
+      return s;
+    },
+    trackId: (v) => str(v),
+    roomId: (v) => str(v),
+    slidesUrl: (v) => str(v),
+    recordingUrl: (v) => str(v),
+    ...SPEAKER_FIELDS,
+  });
+  if (Object.keys(patch).length === 0) throw new Error("No updatable session fields provided");
+
+  const updated = await prisma.session.update({
+    where: { id: sessionId },
+    data: patch as Prisma.SessionUpdateInput,
+    select: { id: true, title: true, isPublished: true, startTime: true, endTime: true },
+  });
+  await audit(ctx, "MCP_UPDATE_SESSION", "session", sessionId, {
+    eventId: existing.eventId,
+    patch,
+  });
+  return updated;
+}
+
+export async function upsertFaq(
+  params: Record<string, unknown>,
+  ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const evId = eventId ?? reqStr(params, "eventId");
+  const id = str(params.id);
+
+  if (id) {
+    const existing = await prisma.faqItem.findUnique({
+      where: { id },
+      select: { eventId: true },
+    });
+    if (!existing) throw new Error("FAQ item not found");
+    if (!eventInScope(ctx, existing.eventId)) {
+      throw new Error("FAQ item is outside this API key's event scope");
+    }
+    const patch = buildPatch(params, {
+      question: (v) => str(v),
+      answer: (v) => str(v),
+      category: (v) => str(v),
+      isPublished: (v) => (typeof v === "boolean" ? v : undefined),
+      displayOrder: (v) => (typeof v === "number" ? Math.trunc(v) : undefined),
+    });
+    const updated = await prisma.faqItem.update({
+      where: { id },
+      data: patch as Prisma.FaqItemUpdateInput,
+      select: { id: true, question: true, isPublished: true },
+    });
+    await audit(ctx, "MCP_UPDATE_FAQ", "faq_item", id, { eventId: evId, patch });
+    return updated;
+  }
+
+  const created = await prisma.faqItem.create({
+    data: {
+      eventId: evId,
+      question: reqStr(params, "question"),
+      answer: reqStr(params, "answer"),
+      category: str(params.category),
+      isPublished: typeof params.isPublished === "boolean" ? params.isPublished : true,
+      displayOrder: typeof params.displayOrder === "number" ? Math.trunc(params.displayOrder) : 0,
+    },
+    select: { id: true, question: true, isPublished: true },
+  });
+  await audit(ctx, "MCP_CREATE_FAQ", "faq_item", created.id, { eventId: evId });
+  return created;
+}
+
+// ═════════════════════════════════════════════════════════
+//  CONFERENCE-OS-ADMIN TOOLS  (tier: system)
+// ═════════════════════════════════════════════════════════
+
+function slugify(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+}
+
+export async function listAllEvents() {
+  return prisma.event.findMany({
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      status: true,
+      startDate: true,
+      endDate: true,
+    },
+    orderBy: { startDate: "desc" },
+  });
+}
+
+export async function createEvent(params: Record<string, unknown>, ctx: McpAuthContext) {
+  const name = reqStr(params, "name");
+  const startDate = optDate(params.startDate);
+  const endDate = optDate(params.endDate);
+  if (!startDate || !endDate) throw new Error("startDate and endDate (ISO dates) are required");
+  const slug = str(params.slug) || slugify(name);
+  const status = str(params.status) || "DRAFT";
+  if (!(EVENT_STATUSES as readonly string[]).includes(status)) {
+    throw new Error(`Invalid status. One of: ${EVENT_STATUSES.join(", ")}`);
+  }
+
+  const created = await prisma.event.create({
+    data: {
+      name,
+      slug,
+      description: str(params.description),
+      startDate,
+      endDate,
+      timezone: str(params.timezone) || "America/New_York",
+      status: status as (typeof EVENT_STATUSES)[number],
+    },
+    select: { id: true, name: true, slug: true, status: true },
+  });
+  await audit(ctx, "MCP_CREATE_EVENT", "event", created.id, { name, slug });
+  return created;
+}
+
+export async function createApiKeyTool(params: Record<string, unknown>, ctx: McpAuthContext) {
+  const scopes =
+    Array.isArray(params.scopes) && params.scopes.every((s) => typeof s === "string")
+      ? (params.scopes as string[])
+      : undefined;
+
+  // Content-only human principals never mint keys (belt-and-suspenders; ACL
+  // already blocks system tier for event_admin / Clerk mcpAdmin).
+  if (isContentOnlyPrincipal(ctx)) {
+    throw new Error("create_api_key is not available on the Clerk MCP path.");
+  }
+
+  const actor = mcpAuditActor(ctx);
+  const result = await mintApiKey({
+    name: str(params.name) ?? "",
+    mcpRole: str(params.mcpRole) ?? "",
+    eventId: str(params.eventId) ?? null,
+    scopes,
+    expiresInDays: typeof params.expiresInDays === "number" ? params.expiresInDays : null,
+    createdBy: actor.actorId,
+    actorType: actor.actorType,
+  });
+  if (!result.ok) throw new Error(result.error);
+
+  return {
+    ...result.key,
+    token: result.token,
+    warning: "Store this token now — it is shown only once and cannot be retrieved again.",
+  };
+}
+
+// ─── Tool Registry ───────────────────────────────────────

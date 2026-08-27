@@ -1,0 +1,175 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { prisma } from "../db";
+import type { Prisma } from "@prisma/client";
+import { aclForTool, mcpAuditActor, principalHasScopes, type McpAuthContext, type McpToolAcl, type McpToolTier } from "../mcp-acl";
+import { listMcpCapabilities } from "../mcp-server";
+
+export const CFP_STATUSES = [
+  "SUBMITTED",
+  "UNDER_REVIEW",
+  "ACCEPTED",
+  "DECLINED",
+  "WAITLISTED",
+  "WITHDRAWN",
+  "CONFIRMED",
+  "NO_SHOW",
+] as const;
+
+export const EVENT_STATUSES = ["DRAFT", "COMING_SOON", "PUBLISHED", "CANCELLED", "COMPLETED"] as const;
+
+export const SESSION_TYPES = [
+  "TALK",
+  "KEYNOTE",
+  "WORKSHOP",
+  "PANEL",
+  "BREAK",
+  "LUNCH",
+  "NETWORKING",
+  "LIGHTNING",
+] as const;
+
+// ─── Tool descriptor (protocol + ACL + handler) ──────────
+
+export interface McpInputSchema {
+  type: "object";
+  properties: Record<string, { type: string; description?: string; items?: { type: string } }>;
+  required?: string[];
+}
+
+/**
+ * Full registry entry: protocol fields (name, description, inputSchema) plus
+ * docs/ACL metadata used by listMcpCapabilities. tools/list strips extras.
+ */
+
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: McpInputSchema;
+  /** What the tool returns / how it behaves — for humans and agents. */
+  behaviorSummary: string;
+  /** Access control attached at the registry (not a parallel list). */
+  acl: McpToolAcl;
+}
+
+type ToolHandler = (
+  params: Record<string, unknown>,
+  ctx: McpAuthContext,
+  /** Effective eventId resolved by the ACL for eventId-addressed tools. */
+  eventId: string | null
+) => Promise<unknown>;
+
+export interface ToolDescriptor {
+  def: McpToolDefinition;
+  /** Minimum capability tier required to call this tool. */
+  tier: McpToolTier;
+  /** Whether the tool mutates state (affects audit-log action naming). */
+  write: boolean;
+  /**
+   * Extra ApiKey scopes required beyond role tier (e.g. expenses:write).
+   * Enforced at tools/call via principalHasScopes — fail closed.
+   */
+  requiredScopes?: readonly string[];
+  handler: ToolHandler;
+}
+
+// ─── Small helpers ───────────────────────────────────────
+
+export function str(v: unknown): string | undefined {
+  return typeof v === "string" ? v : undefined;
+}
+
+export function reqStr(params: Record<string, unknown>, key: string): string {
+  const v = params[key];
+  if (typeof v !== "string" || !v) throw new Error(`Missing required parameter: ${key}`);
+  return v;
+}
+
+export function optDate(v: unknown): Date | undefined {
+  if (typeof v !== "string") return undefined;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) throw new Error("Invalid date value");
+  return d;
+}
+
+/** Build a Prisma update payload from an allowlist. */
+
+export function buildPatch(
+  params: Record<string, unknown>,
+  fields: Record<string, (v: unknown) => unknown>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, coerce] of Object.entries(fields)) {
+    if (key in params && params[key] !== undefined && params[key] !== null) {
+      const val = coerce(params[key]);
+      if (val !== undefined) out[key] = val;
+    }
+  }
+  return out;
+}
+
+export async function audit(
+  ctx: McpAuthContext,
+  action: string,
+  entityType: string,
+  entityId: string,
+  diff: Record<string, unknown>
+) {
+  const actor = mcpAuditActor(ctx);
+  await prisma.auditLog.create({
+    data: {
+      actorType: actor.actorType,
+      actorId: actor.actorId,
+      action,
+      entityType,
+      entityId,
+      diff: {
+        ...diff,
+        principalType: ctx.principalType ?? "API_KEY",
+      } as Prisma.InputJsonValue,
+    },
+  });
+}
+
+export function makeDef(
+  name: string,
+  description: string,
+  inputSchema: McpInputSchema,
+  behaviorSummary: string,
+  tier: McpToolTier,
+  write: boolean,
+  requiredScopes?: readonly string[]
+): McpToolDefinition {
+  return {
+    name,
+    description,
+    inputSchema,
+    behaviorSummary,
+    acl: aclForTool(tier, write, requiredScopes),
+  };
+}
+
+/** Max registration rows returned in evaluate_saved_segment sample (PII bound). */
+
+export const MAX_SEGMENT_SAMPLE = 50;
+
+/** Clamp requested sample size to [0, MAX_SEGMENT_SAMPLE]; default = max. */
+
+export function clampSegmentSampleSize(requested: unknown): number {
+  if (requested === undefined || requested === null) return MAX_SEGMENT_SAMPLE;
+  const n =
+    typeof requested === "number"
+      ? requested
+      : typeof requested === "string"
+        ? Number(requested)
+        : NaN;
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(MAX_SEGMENT_SAMPLE, Math.floor(n));
+}
+
+// ═════════════════════════════════════════════════════════
+//  READ TOOLS  (tier: read — available to every key)
+// ═════════════════════════════════════════════════════════

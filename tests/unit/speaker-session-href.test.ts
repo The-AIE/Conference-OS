@@ -31,7 +31,7 @@ describe('speakerSessionHref (#833)', () => {
 });
 
 describe('SpeakerCard session href source-contract (#833)', () => {
-  const card = source('src/components/SpeakerCard.tsx');
+  const card = source('src/components/speaker-card.tsx');
   const past = source('src/components/past-speakers.tsx');
   const directory = source('src/components/speaker-directory-client.tsx');
 

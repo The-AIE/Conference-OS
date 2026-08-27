@@ -1,0 +1,416 @@
+'use server';
+
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { requireAdmin } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+import { revalidatePath } from "next/cache";
+import type { DiscordTrigger, EspProvider, SlackTrigger } from "@prisma/client";
+import { normalizeSlackWebhookUrl, sendSlackMessage, SLACK_TRIGGERS, toSlackSettingsDto, type SlackSettingsDto } from "@/lib/integrations/slack";
+import { normalizeDiscordWebhookUrl, sendDiscordMessage, DISCORD_TRIGGERS, toDiscordSettingsDto, type DiscordSettingsDto } from "@/lib/integrations/discord";
+import { reachedTicketMilestones } from "@/lib/integrations/slack-notifications";
+import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
+import { isPlaceholderEmail } from "@/lib/placeholder-contact";
+import { isEncryptedSecret, isSecretsEncryptionConfigured, openSecret, sealSecret, SECRET_AAD } from "@/lib/secrets-encryption";
+
+export async function updateEspIntegration(
+  _eventId: string,
+  _data: {
+    espProvider: EspProvider | null;
+    espListId: string | null;
+    espEnabled: boolean;
+  },
+): Promise<never> {
+  await requireAdmin();
+  throw new Error(
+    "ESP provider and list ID are managed under Site Admin → ESP. Event settings no longer accept ESP edits.",
+  );
+}
+
+export async function updateSlackIntegration(
+  eventId: string,
+  data: {
+    webhookUrl?: string;
+    enabled: boolean;
+    triggers: string[];
+  }
+): Promise<
+  | { success: true; settings: SlackSettingsDto }
+  | { success: false; error: string }
+> {
+  await requireAdmin();
+
+  if (!eventId || !Array.isArray(data.triggers)) {
+    return { success: false, error: 'Invalid Slack configuration' };
+  }
+  const triggers = [...new Set(data.triggers)].filter(
+    (trigger): trigger is SlackTrigger =>
+      SLACK_TRIGGERS.includes(trigger as (typeof SLACK_TRIGGERS)[number])
+  );
+  if (triggers.length !== data.triggers.length) {
+    return { success: false, error: 'Choose valid Slack notification triggers' };
+  }
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      id: true,
+      slug: true,
+      totalCapacity: true,
+      ticketTypes: { select: { quantity: true } },
+    },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  const existing = await prisma.slackIntegration.findUnique({
+    where: { eventId },
+    select: { webhookUrl: true },
+  });
+  const suppliedUrl = data.webhookUrl?.trim() ?? '';
+
+  // Persist AES-256-GCM ciphertext when SECRETS_ENCRYPTION_KEY is set (#502).
+  // Re-saving without a new URL keeps the existing sealed value; opportunistic
+  // upgrade seals legacy plaintext rows when the key is configured.
+  let webhookUrlAtRest: string | null = null;
+  if (suppliedUrl) {
+    const normalized = normalizeSlackWebhookUrl(suppliedUrl);
+    if (!normalized) {
+      return {
+        success: false,
+        error:
+          'Enter a valid Slack Incoming Webhook URL before saving this integration',
+      };
+    }
+    webhookUrlAtRest = sealSecret(normalized, SECRET_AAD.SLACK_WEBHOOK_URL);
+  } else if (existing?.webhookUrl) {
+    webhookUrlAtRest =
+      !isEncryptedSecret(existing.webhookUrl) && isSecretsEncryptionConfigured()
+        ? sealSecret(existing.webhookUrl, SECRET_AAD.SLACK_WEBHOOK_URL)
+        : existing.webhookUrl;
+  }
+
+  if (!webhookUrlAtRest) {
+    return {
+      success: false,
+      error:
+        'Enter a valid Slack Incoming Webhook URL before saving this integration',
+    };
+  }
+
+  const saved = await prisma.$transaction(async (tx) => {
+    const integration = await tx.slackIntegration.upsert({
+      where: { eventId },
+      create: {
+        eventId,
+        webhookUrl: webhookUrlAtRest,
+        enabled: data.enabled,
+        triggers,
+      },
+      update: {
+        // Always write webhookUrl so opportunistic re-seal of legacy plaintext
+        // lands even when the organizer did not paste a new URL.
+        webhookUrl: webhookUrlAtRest,
+        enabled: data.enabled,
+        triggers,
+      },
+      select: { id: true, enabled: true, triggers: true },
+    });
+
+    if (data.enabled && triggers.includes('TICKET_MILESTONE')) {
+      const confirmedCount = await tx.registration.count({
+        where: {
+          eventId,
+          status: { in: ['GROUP_RESERVED', 'CONFIRMED', 'CHECKED_IN'] },
+        },
+      });
+      const capacity =
+        event.totalCapacity && event.totalCapacity > 0
+          ? event.totalCapacity
+          : event.ticketTypes.reduce(
+              (total, ticketType) => total + Math.max(0, ticketType.quantity),
+              0
+            );
+      const historicalMilestones = reachedTicketMilestones({
+        confirmedCount,
+        capacity,
+      });
+      if (historicalMilestones.length > 0) {
+        const now = new Date();
+        await tx.slackDelivery.createMany({
+          data: historicalMilestones.map((percentage) => ({
+            eventId,
+            integrationId: integration.id,
+            trigger: 'TICKET_MILESTONE' as const,
+            idempotencyKey: `ticket-milestone:${percentage}`,
+            status: 'SKIPPED' as const,
+            claimedAt: now,
+          })),
+          skipDuplicates: true,
+        });
+      }
+    }
+
+    return integration;
+  });
+
+  revalidatePath(`/organizer/events/${event.slug}/settings`);
+  return { success: true, settings: toSlackSettingsDto(saved) };
+}
+
+export async function testSlackIntegration(
+  eventId: string
+): Promise<{ success: boolean; skipped?: boolean; error?: string }> {
+  await requireAdmin();
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      name: true,
+      slackIntegration: { select: { webhookUrl: true } },
+    },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  let webhookUrl: string | null = null;
+  try {
+    webhookUrl = openSecret(
+      event.slackIntegration?.webhookUrl,
+      SECRET_AAD.SLACK_WEBHOOK_URL
+    );
+  } catch {
+    return {
+      success: false,
+      error: 'Stored Slack webhook could not be decrypted',
+    };
+  }
+
+  const result = await sendSlackMessage({
+    webhookUrl,
+    message: {
+      eventName: event.name,
+      title: 'ConferenceOS test message',
+      body: 'Slack is connected. Event notifications can be delivered here.',
+    },
+  });
+  return {
+    success: result.success,
+    skipped: result.skipped,
+    error: result.error,
+  };
+}
+
+export async function updateDiscordIntegration(
+  eventId: string,
+  data: {
+    webhookUrl?: string;
+    enabled: boolean;
+    triggers: string[];
+  }
+): Promise<
+  | { success: true; settings: DiscordSettingsDto }
+  | { success: false; error: string }
+> {
+  await requireAdmin();
+
+  if (!eventId || !Array.isArray(data.triggers)) {
+    return { success: false, error: 'Invalid Discord configuration' };
+  }
+  const triggers = [...new Set(data.triggers)].filter(
+    (trigger): trigger is DiscordTrigger =>
+      DISCORD_TRIGGERS.includes(trigger as (typeof DISCORD_TRIGGERS)[number])
+  );
+  if (triggers.length !== data.triggers.length) {
+    return {
+      success: false,
+      error: 'Choose valid Discord notification triggers',
+    };
+  }
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      id: true,
+      slug: true,
+      totalCapacity: true,
+      ticketTypes: { select: { quantity: true } },
+    },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  const existing = await prisma.discordIntegration.findUnique({
+    where: { eventId },
+    select: { webhookUrl: true },
+  });
+  const suppliedUrl = data.webhookUrl?.trim() ?? '';
+
+  // Persist AES-256-GCM ciphertext when SECRETS_ENCRYPTION_KEY is set (#502).
+  // Re-saving without a new URL keeps the existing sealed value; opportunistic
+  // upgrade seals legacy plaintext rows when the key is configured.
+  let webhookUrlAtRest: string | null = null;
+  if (suppliedUrl) {
+    const normalized = normalizeDiscordWebhookUrl(suppliedUrl);
+    if (!normalized) {
+      return {
+        success: false,
+        error:
+          'Enter a valid Discord Incoming Webhook URL before saving this integration',
+      };
+    }
+    webhookUrlAtRest = sealSecret(normalized, SECRET_AAD.DISCORD_WEBHOOK_URL);
+  } else if (existing?.webhookUrl) {
+    webhookUrlAtRest =
+      !isEncryptedSecret(existing.webhookUrl) && isSecretsEncryptionConfigured()
+        ? sealSecret(existing.webhookUrl, SECRET_AAD.DISCORD_WEBHOOK_URL)
+        : existing.webhookUrl;
+  }
+
+  if (!webhookUrlAtRest) {
+    return {
+      success: false,
+      error:
+        'Enter a valid Discord Incoming Webhook URL before saving this integration',
+    };
+  }
+
+  const saved = await prisma.$transaction(async (tx) => {
+    const integration = await tx.discordIntegration.upsert({
+      where: { eventId },
+      create: {
+        eventId,
+        webhookUrl: webhookUrlAtRest,
+        enabled: data.enabled,
+        triggers,
+      },
+      update: {
+        // Always write webhookUrl so opportunistic re-seal of legacy plaintext
+        // lands even when the organizer did not paste a new URL.
+        webhookUrl: webhookUrlAtRest,
+        enabled: data.enabled,
+        triggers,
+      },
+      select: { id: true, enabled: true, triggers: true },
+    });
+
+    if (data.enabled && triggers.includes('TICKET_MILESTONE')) {
+      const confirmedCount = await tx.registration.count({
+        where: {
+          eventId,
+          status: { in: ['GROUP_RESERVED', 'CONFIRMED', 'CHECKED_IN'] },
+        },
+      });
+      const capacity =
+        event.totalCapacity && event.totalCapacity > 0
+          ? event.totalCapacity
+          : event.ticketTypes.reduce(
+              (total, ticketType) => total + Math.max(0, ticketType.quantity),
+              0
+            );
+      const historicalMilestones = reachedTicketMilestones({
+        confirmedCount,
+        capacity,
+      });
+      if (historicalMilestones.length > 0) {
+        const now = new Date();
+        await tx.discordDelivery.createMany({
+          data: historicalMilestones.map((percentage) => ({
+            eventId,
+            integrationId: integration.id,
+            trigger: 'TICKET_MILESTONE' as const,
+            idempotencyKey: `ticket-milestone:${percentage}`,
+            status: 'SKIPPED' as const,
+            claimedAt: now,
+          })),
+          skipDuplicates: true,
+        });
+      }
+    }
+
+    return integration;
+  });
+
+  revalidatePath(`/organizer/events/${event.slug}/settings`);
+  return { success: true, settings: toDiscordSettingsDto(saved) };
+}
+
+export async function testDiscordIntegration(
+  eventId: string
+): Promise<{ success: boolean; skipped?: boolean; error?: string }> {
+  await requireAdmin();
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      name: true,
+      discordIntegration: { select: { webhookUrl: true } },
+    },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  let webhookUrl: string | null = null;
+  try {
+    webhookUrl = openSecret(
+      event.discordIntegration?.webhookUrl,
+      SECRET_AAD.DISCORD_WEBHOOK_URL
+    );
+  } catch {
+    return {
+      success: false,
+      error: 'Stored Discord webhook could not be decrypted',
+    };
+  }
+
+  const result = await sendDiscordMessage({
+    webhookUrl,
+    message: {
+      eventName: event.name,
+      title: 'ConferenceOS test message',
+      body: 'Discord is connected. Event notifications can be delivered here.',
+    },
+  });
+  return {
+    success: result.success,
+    skipped: result.skipped,
+    error: result.error,
+  };
+}
+
+export async function updateAiAgent(
+  eventId: string,
+  data: {
+    agentEnabled: boolean;
+    agentName: string;
+    agentContext: string | null;
+    agentGreeting: string | null;
+    agentAvatarUrl: string | null;
+    supportEmail: string | null;
+  }
+) {
+  await requireAdmin();
+
+  if (data.supportEmail && isPlaceholderEmail(data.supportEmail)) {
+    throw new Error(
+      'Support email looks like a placeholder (example.com / .example / demo@…). Use a real address or leave blank.'
+    );
+  }
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data: {
+      agentEnabled: data.agentEnabled,
+      agentName: data.agentName,
+      agentContext: data.agentContext,
+      agentGreeting: data.agentGreeting,
+      agentAvatarUrl: normalizeOptionalHttpUrl(data.agentAvatarUrl, {
+        label: 'Agent avatar URL',
+        kind: 'image',
+      }),
+      supportEmail: data.supportEmail,
+    },
+  });
+
+  revalidatePath(`/organizer/events/${updated.slug}/settings`);
+  return updated;
+}

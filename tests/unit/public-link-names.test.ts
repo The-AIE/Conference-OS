@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -12,6 +12,19 @@ const root = process.cwd();
 
 function source(relativePath: string): string {
   return readFileSync(join(root, relativePath), 'utf8');
+}
+
+// The event landing module was split by section into a directory (#1330);
+// its source is now the entry file plus every file under landing-sections/.
+function landingSectionsSource(): string {
+  const base = 'src/app/(public)/events/[eventSlug]/components';
+  const parts = [source(`${base}/event-landing-sections.tsx`)];
+  for (const f of readdirSync(join(root, base, 'landing-sections'))
+    .filter((f) => f.endsWith('.tsx'))
+    .sort()) {
+    parts.push(source(`${base}/landing-sections/${f}`));
+  }
+  return parts.join('\n');
 }
 
 describe('public page accessible link names (#270)', () => {
@@ -165,9 +178,7 @@ describe('public event CTA labels (#271 / #720 / #322)', () => {
     // CTA) into event-landing-sections.tsx; page.tsx now delegates to it.
     // #322: Get Tickets + optional Submit a Talk (CFP-open only) + subscribe.
     // Type-aware register labels remain for non-hero bands (tickets section).
-    const eventSections = source(
-      'src/app/(public)/events/[eventSlug]/components/event-landing-sections.tsx'
-    );
+    const eventSections = landingSectionsSource();
     // #1127: Register CTA chrome is in the client shell.
     const layout = source('src/app/(public)/public-layout-client.tsx');
     const nav = source('src/lib/public-event-nav.ts');
