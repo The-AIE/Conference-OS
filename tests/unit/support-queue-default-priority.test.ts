@@ -20,7 +20,7 @@ const { supportQueue } = vi.hoisted(() => ({
     findUnique: vi.fn(),
     findFirst: vi.fn(),
     create: vi.fn(),
-    update: vi.fn(),
+    updateMany: vi.fn(),
   },
 }));
 
@@ -73,7 +73,7 @@ describe('#1601 ensureDefaultSupportQueues seeds queue-level defaultPriority', (
 
     expect(result.created).toBe(0);
     expect(supportQueue.create).not.toHaveBeenCalled();
-    expect(supportQueue.update).not.toHaveBeenCalled();
+    expect(supportQueue.updateMany).not.toHaveBeenCalled();
   });
 
   it('#1601 self-heals a NULL Sponsors default on an existing queue (deploy/rollback race)', async () => {
@@ -99,9 +99,12 @@ describe('#1601 ensureDefaultSupportQueues seeds queue-level defaultPriority', (
     expect(supportQueue.create).not.toHaveBeenCalled();
     // Only Sponsors has a def.defaultPriority to reconcile — every other
     // already-existing default queue has nothing to backfill.
-    expect(supportQueue.update).toHaveBeenCalledTimes(1);
-    expect(supportQueue.update).toHaveBeenCalledWith({
-      where: { id: 'existing-sponsors' },
+    expect(supportQueue.updateMany).toHaveBeenCalledTimes(1);
+    // Guarded by `defaultPriority: null` (not a bare where:{id} update) so a
+    // hypothetical future writer racing between findUnique and this write
+    // can never be clobbered — see the Codex review note on PR #1601.
+    expect(supportQueue.updateMany).toHaveBeenCalledWith({
+      where: { id: 'existing-sponsors', defaultPriority: null },
       data: { defaultPriority: 'HIGH' },
     });
   });

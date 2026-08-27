@@ -59,8 +59,13 @@ export async function ensureDefaultSupportQueues(
     });
     if (existing) {
       if (def.defaultPriority && existing.defaultPriority == null) {
-        await prisma.supportQueue.update({
-          where: { id: existing.id },
+        // updateMany + a `defaultPriority: null` guard (rather than
+        // `update({ where: { id } })`) so a hypothetical future writer that
+        // sets a deliberate non-null value between the read above and this
+        // write can never be clobbered — the guard makes the write a no-op
+        // instead of a blind overwrite (Codex review note on PR #1601).
+        await prisma.supportQueue.updateMany({
+          where: { id: existing.id, defaultPriority: null },
           data: { defaultPriority: def.defaultPriority },
         });
       }
