@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { load } from "js-yaml";
 
 import { evaluateE2ERequired } from "./ci-e2e-required.mjs";
 import { classifyChangedFiles } from "./detect-e2e-paths.mjs";
@@ -20,6 +21,34 @@ const workflow = readFileSync(
 const gateScript = fileURLToPath(
   new URL("./ci-e2e-required.mjs", import.meta.url)
 );
+
+const CONTRACT_FIXTURES = new URL(
+  "../tests/fixtures/workflow-contract-1522/",
+  import.meta.url
+);
+
+function assertStepHasNoIf(step, label) {
+  assert.equal(
+    Object.hasOwn(step ?? {}, "if"),
+    false,
+    `${label} must have no if: (unconditional terminal step); got if: ${JSON.stringify(step?.if)}`
+  );
+}
+
+function enforceRequiredE2EStep(doc) {
+  const job = doc?.jobs?.["build-e2e-required"];
+  assert.ok(job, "missing jobs.build-e2e-required");
+  const steps = job.steps;
+  assert.ok(
+    Array.isArray(steps) && steps.length > 0,
+    "missing build-e2e-required steps"
+  );
+  const step = steps.find(
+    (entry) => entry.name === "Enforce required E2E result"
+  );
+  assert.ok(step, "missing Enforce required E2E result step");
+  return { job, step, steps };
+}
 
 test("build-e2e-required is a stable always-running aggregate", () => {
   assert.match(
@@ -36,6 +65,34 @@ test("build-e2e-required is a stable always-running aggregate", () => {
   );
   assert.match(workflow, /E2E_RESULT: \$\{\{ needs\.build-e2e\.result \}\}/);
   assert.match(workflow, /run: node scripts\/ci-e2e-required\.mjs/);
+});
+
+test("the Enforce required E2E result step is unconditional (executes, not just wired)", () => {
+  // The aggregate job runs on `if: always()` so it reports on every path; the
+  // preceding test checks that. But `always()` on the job says nothing about
+  // the terminal step: `if: false` on "Enforce required E2E result" would skip
+  // the gate on every run while the required aggregate stayed green — wiring
+  // asserted, execution not. Assert the enforcement step carries no falsy if:.
+  const { step, steps } = enforceRequiredE2EStep(load(workflow));
+  assertStepHasNoIf(step, "Enforce required E2E result");
+  // It is the step that actually invokes the gate, and the last step, so no
+  // always() reporter can sit after it masking a disabled enforcement.
+  assert.equal(step.run, "node scripts/ci-e2e-required.mjs");
+  assert.equal(steps.indexOf(step), steps.length - 1);
+});
+
+test("a fixture that disables the Enforce step turns the unconditional assertion red", () => {
+  // Non-vacuity (#1450): the exact mutation the assertion exists to catch —
+  // `if: false` on the terminal enforcement step — must fail the assertion.
+  const fixture = readFileSync(
+    new URL("ce1-enforce-disabled.yml", CONTRACT_FIXTURES),
+    "utf8"
+  );
+  const { step } = enforceRequiredE2EStep(load(fixture));
+  assert.throws(
+    () => assertStepHasNoIf(step, "Enforce required E2E result"),
+    /must have no if/
+  );
 });
 
 test("build-e2e-required accepts only a legitimate skip or shard success", () => {

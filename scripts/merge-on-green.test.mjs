@@ -873,6 +873,44 @@ function assertNoDirectInputsInterpolationInAnyRun(doc) {
   }
 }
 
+// A crafted dispatch input reaching DATABASE_URL is script/connection
+// injection exactly like reaching a `run:` — GitHub interpolates
+// `${{ inputs.* }}` before the step ever executes. The run-only scan above and
+// the first-`run: |`-to-EOF text scan both miss a job- or workflow-level `env:`
+// (or `with:`/`outputs:`) block that sits BEFORE the first run body, which is
+// where `DATABASE_URL: ${{ inputs.* }}` regressed (#1450). Walk the parsed
+// document and reject a sensitive key sourced from inputs in any structured
+// env:/with:/outputs: block, at any nesting depth. Benign inputs (PULL_NUMBER,
+// DRY_RUN) stay allowed because only sensitive keys are banned.
+const INJECTION_SENSITIVE_ENV_KEYS = Object.freeze(["DATABASE_URL"]);
+
+function assertNoInputsIntoSensitiveEnv(doc) {
+  const INPUTS = /\$\{\{\s*inputs\./;
+  const visit = (node, path) => {
+    if (Array.isArray(node)) {
+      node.forEach((item, i) => visit(item, `${path}[${i}]`));
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    for (const block of ["env", "with", "outputs"]) {
+      const map = node[block];
+      if (map && typeof map === "object" && !Array.isArray(map)) {
+        for (const key of INJECTION_SENSITIVE_ENV_KEYS) {
+          if (Object.hasOwn(map, key) && INPUTS.test(String(map[key]))) {
+            assert.fail(
+              `${path}.${block}.${key} interpolates \${{ inputs. }} (injection via dispatch input)`,
+            );
+          }
+        }
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      visit(value, `${path}.${key}`);
+    }
+  };
+  visit(doc, "$");
+}
+
 function pullNumberCaseGlob(run) {
   const match = String(run ?? "").match(
     /case "\$PULL_NUMBER" in\s+''\|(.+)\)\s*$/m,
@@ -959,6 +997,7 @@ test("the workflow merges from trusted default-branch code, serialized, and neve
   assert.doesNotMatch(workflow, /format\('--pr \{0\}'/);
   assert.doesNotMatch(run, /\$\{\{\s*inputs\./);
   assertNoDirectInputsInterpolationInAnyRun(doc);
+  assertNoInputsIntoSensitiveEnv(doc);
   // First `run: |` → EOF. Covers later steps' shell:/env:/with:, not just
   // `run`. Do not scan the whole document: PULL_NUMBER/DRY_RUN sit in
   // step env *before* the first `run: |` and legitimately interpolate inputs.
@@ -1003,6 +1042,24 @@ test("rejects a #1522 fixture whose pull_number case glob is a letter-only decoy
   assert.throws(
     () => assertPullNumberDigitsGlob(run),
     /pull_number="12b" must be rejected as non-digits/,
+  );
+});
+
+test("rejects a #1450 fixture that sources DATABASE_URL from a dispatch input via env:", () => {
+  // Non-vacuity: the widened structured scan must catch what the run-only scan
+  // cannot. This fixture puts `DATABASE_URL: ${{ inputs.* }}` in a job-level
+  // env: block (before the first run body) while every `run:` stays clean, so
+  // assertNoDirectInputsInterpolationInAnyRun passes and only the widened
+  // env:/with:/outputs: scan fails.
+  const fixture = readFileSync(
+    new URL("mg2-database-url-inputs-env.yml", CONTRACT_FIXTURES),
+    "utf8",
+  );
+  const doc = load(fixture);
+  assertNoDirectInputsInterpolationInAnyRun(doc);
+  assert.throws(
+    () => assertNoInputsIntoSensitiveEnv(doc),
+    /DATABASE_URL interpolates \$\{\{ inputs\. \}\}/,
   );
 });
 

@@ -1,0 +1,17 @@
+name: ce1-enforce-disabled
+# #1450 non-vacuity fixture: the aggregate still runs on always(), but the
+# terminal "Enforce required E2E result" step is hard-disabled with `if: false`.
+# The gate never executes yet build-e2e-required concludes success — exactly the
+# wiring-not-execution gap the unconditional-terminal-step assertion must catch.
+jobs:
+  build-e2e-required:
+    if: always()
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enforce required E2E result
+        if: false
+        env:
+          PATH_DETECTION_RESULT: ${{ needs.detect-e2e-paths.result }}
+          E2E_REQUIRED: ${{ needs.detect-e2e-paths.outputs.e2e }}
+          E2E_RESULT: ${{ needs.build-e2e.result }}
+        run: node scripts/ci-e2e-required.mjs
