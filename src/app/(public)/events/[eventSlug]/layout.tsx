@@ -9,7 +9,9 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import Script from 'next/script';
 import { prisma } from '@/lib/db';
-import { buildThemeCss, THEME_FONTS } from '@/lib/theme';
+import { THEME_FONTS } from '@/lib/theme';
+import { getOrganization } from '@/lib/organization';
+import { resolveEventThemeCss } from '@/lib/event-theme-css';
 import {
   resolveVisualTemplate,
   visualTemplateDataAttr,
@@ -135,8 +137,13 @@ export default async function EventPublicLayout({
     : { active: false, eventSlug: null as string | null };
   const showFullDemoBar = event.demoMode === true && demoSession.active;
 
-  const themeCss = buildThemeCss(event);
-  const font = event.themeFont ? THEME_FONTS[event.themeFont] : null;
+  // #1451: resolve the event → organization → fallback identity cascade so an
+  // org-level brand reaches public event pages even when the Event row itself
+  // sets nothing. `resolveEventThemeCss` wraps the single resolver (#1049); the
+  // layout never reads raw Event theme columns for styling any more.
+  const organization = await getOrganization();
+  const { css: themeCss, fontKey } = resolveEventThemeCss(organization, event);
+  const font = THEME_FONTS[fontKey] ?? null;
   // Rendered inside inline script bodies — only vendor-shaped ids are emitted.
   const ga = safeGaMeasurementId(event.gaMeasurementId);
   const pixel = safeMetaPixelId(event.metaPixelId);
@@ -151,10 +158,13 @@ export default async function EventPublicLayout({
       : event.customHeadScripts
     : null;
 
-  // Broadside prefers a serif display face when the organizer has not set a font.
+  // Broadside prefers a serif display face when no organizer font is in effect.
+  // #1451: keyed off the RESOLVED font, so an org-level font (inherited by an
+  // event that sets none) suppresses the Lora substitution just as an
+  // event-level font does — the resolver's cascade wins over the template
+  // default. `geist` is the product fallback (launchpad preset), i.e. "unset".
   const broadsideNeedsLora =
-    visualTemplate === 'broadside' &&
-    (!event.themeFont || event.themeFont === 'geist');
+    visualTemplate === 'broadside' && fontKey === 'geist';
   const loraCss =
     'https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600;700&display=swap';
 
