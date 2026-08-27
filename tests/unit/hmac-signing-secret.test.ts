@@ -4,8 +4,14 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { resolveSigningSecret } from "@/lib/hmac-signing-secret";
+import {
+  computeSignature,
+  resolveSigningSecret,
+  timingSafeCompare,
+  verifySignature,
+} from "@/lib/hmac-signing-secret";
 
 const KEYS = ["PRIMARY_SECRET", "NEXTAUTH_SECRET", "CLERK_SECRET_KEY"] as const;
 const DEV_FALLBACK = "example-hmac-dev-only";
@@ -120,5 +126,243 @@ describe("resolveSigningSecret (#852)", () => {
       expect(message).toMatch(/NEXTAUTH_SECRET/);
       expect(message).toMatch(/CLERK_SECRET_KEY/);
     }
+  });
+});
+
+const SECRET = "test-signing-secret-#1329";
+const PAYLOAD = '{"id":"evt_123","type":"charge.succeeded"}';
+
+/** Independent reference digest, computed straight from node:crypto. */
+function reference(
+  payload: string,
+  secret: string,
+  algorithm: "sha256" | "sha1",
+  encoding: "hex" | "base64" | "base64url",
+): string {
+  return createHmac(algorithm, secret).update(payload).digest(encoding);
+}
+
+describe("timingSafeCompare (#1329, Batch D)", () => {
+  it("returns true for two identical strings", () => {
+    const sig = reference(PAYLOAD, SECRET, "sha256", "hex");
+    expect(timingSafeCompare(sig, sig)).toBe(true);
+    // Distinct-but-equal string instances (not just reference identity).
+    expect(timingSafeCompare(`${sig}`, sig.slice(0))).toBe(true);
+  });
+
+  it("returns false for equal-length but different strings", () => {
+    const a = "a".repeat(64);
+    const b = "a".repeat(63) + "b";
+    expect(a.length).toBe(b.length);
+    expect(timingSafeCompare(a, b)).toBe(false);
+  });
+
+  it("returns false — without throwing — on a length mismatch", () => {
+    expect(() => timingSafeCompare("short", "a".repeat(64))).not.toThrow();
+    expect(timingSafeCompare("short", "a".repeat(64))).toBe(false);
+    expect(timingSafeCompare("a".repeat(64), "short")).toBe(false);
+    // Empty vs non-empty is a length mismatch, still safe.
+    expect(timingSafeCompare("", "x")).toBe(false);
+  });
+
+  it("returns false for null/undefined/non-string operands", () => {
+    const sig = reference(PAYLOAD, SECRET, "sha256", "hex");
+    expect(timingSafeCompare(null, sig)).toBe(false);
+    expect(timingSafeCompare(sig, undefined)).toBe(false);
+    expect(timingSafeCompare(undefined, undefined)).toBe(false);
+    // Two empty strings are equal length and byte-identical → true.
+    expect(timingSafeCompare("", "")).toBe(true);
+  });
+});
+
+describe("computeSignature (#1329, Batch D)", () => {
+  it("matches node:crypto for sha256/hex (Stripe-shaped)", () => {
+    expect(computeSignature(PAYLOAD, SECRET)).toBe(
+      reference(PAYLOAD, SECRET, "sha256", "hex"),
+    );
+  });
+
+  it("honours algorithm and encoding (sha1/base64 — Twilio-shaped)", () => {
+    expect(computeSignature(PAYLOAD, SECRET, "sha1", "base64")).toBe(
+      reference(PAYLOAD, SECRET, "sha1", "base64"),
+    );
+  });
+
+  it("honours base64url (confirmation-token-shaped)", () => {
+    expect(computeSignature(PAYLOAD, SECRET, "sha256", "base64url")).toBe(
+      reference(PAYLOAD, SECRET, "sha256", "base64url"),
+    );
+  });
+
+  it("accepts a Buffer payload equivalently to its UTF-8 string", () => {
+    expect(computeSignature(Buffer.from(PAYLOAD, "utf8"), SECRET)).toBe(
+      computeSignature(PAYLOAD, SECRET),
+    );
+  });
+});
+
+describe("verifySignature (#1329, Batch D)", () => {
+  it("verifies a valid signature (default sha256/hex)", () => {
+    const signature = reference(PAYLOAD, SECRET, "sha256", "hex");
+    expect(verifySignature({ payload: PAYLOAD, signature, secret: SECRET })).toBe(
+      true,
+    );
+  });
+
+  it("verifies across every supported algorithm/encoding pair", () => {
+    const algos = ["sha256", "sha1"] as const;
+    const encodings = ["hex", "base64", "base64url"] as const;
+    for (const algorithm of algos) {
+      for (const encoding of encodings) {
+        const signature = reference(PAYLOAD, SECRET, algorithm, encoding);
+        expect(
+          verifySignature({
+            payload: PAYLOAD,
+            signature,
+            secret: SECRET,
+            algorithm,
+            encoding,
+          }),
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("rejects a tampered signature", () => {
+    const good = reference(PAYLOAD, SECRET, "sha256", "hex");
+    // Flip the last hex nibble; keeps the length identical.
+    const lastChar = good.slice(-1);
+    const flipped =
+      good.slice(0, -1) + (lastChar === "0" ? "1" : "0");
+    expect(flipped).not.toBe(good);
+    expect(flipped.length).toBe(good.length);
+    expect(
+      verifySignature({ payload: PAYLOAD, signature: flipped, secret: SECRET }),
+    ).toBe(false);
+  });
+
+  it("rejects when the payload was tampered (signature no longer matches)", () => {
+    const signature = reference(PAYLOAD, SECRET, "sha256", "hex");
+    expect(
+      verifySignature({
+        payload: PAYLOAD + " ",
+        signature,
+        secret: SECRET,
+      }),
+    ).toBe(false);
+  });
+
+  it("rejects when signed with a different secret", () => {
+    const signature = reference(PAYLOAD, "attacker-secret", "sha256", "hex");
+    expect(
+      verifySignature({ payload: PAYLOAD, signature, secret: SECRET }),
+    ).toBe(false);
+  });
+
+  it("fails closed on missing/empty signature without throwing", () => {
+    for (const signature of ["", null, undefined]) {
+      expect(() =>
+        verifySignature({ payload: PAYLOAD, signature, secret: SECRET }),
+      ).not.toThrow();
+      expect(
+        verifySignature({ payload: PAYLOAD, signature, secret: SECRET }),
+      ).toBe(false);
+    }
+  });
+
+  it("fails closed on missing/empty secret without throwing", () => {
+    const signature = reference(PAYLOAD, SECRET, "sha256", "hex");
+    for (const secret of ["", null, undefined]) {
+      expect(() =>
+        verifySignature({ payload: PAYLOAD, signature, secret }),
+      ).not.toThrow();
+      expect(verifySignature({ payload: PAYLOAD, signature, secret })).toBe(
+        false,
+      );
+    }
+  });
+
+  it("fails closed on a whitespace-only secret even against its own HMAC", () => {
+    // A blank/whitespace secret is unconfigured (resolveSigningSecret trims it
+    // to empty). A signature computed WITH that whitespace key must still be
+    // rejected — otherwise a blank config becomes a predictable signing key.
+    for (const secret of [" ", "   ", "\t", "\n", " \t\n "]) {
+      const forged = computeSignature(PAYLOAD, secret);
+      expect(() =>
+        verifySignature({ payload: PAYLOAD, signature: forged, secret }),
+      ).not.toThrow();
+      expect(
+        verifySignature({ payload: PAYLOAD, signature: forged, secret }),
+      ).toBe(false);
+    }
+  });
+
+  it("fails closed — without throwing — on a non-string secret or signature", () => {
+    const signature = reference(PAYLOAD, SECRET, "sha256", "hex");
+    for (const badSecret of [7, {}, [], true]) {
+      expect(() =>
+        verifySignature({
+          payload: PAYLOAD,
+          signature,
+          secret: badSecret as unknown as string,
+        }),
+      ).not.toThrow();
+      expect(
+        verifySignature({
+          payload: PAYLOAD,
+          signature,
+          secret: badSecret as unknown as string,
+        }),
+      ).toBe(false);
+    }
+    for (const badSig of [7, {}, [], true]) {
+      expect(() =>
+        verifySignature({
+          payload: PAYLOAD,
+          signature: badSig as unknown as string,
+          secret: SECRET,
+        }),
+      ).not.toThrow();
+      expect(
+        verifySignature({
+          payload: PAYLOAD,
+          signature: badSig as unknown as string,
+          secret: SECRET,
+        }),
+      ).toBe(false);
+    }
+  });
+
+  it("fails closed — without throwing — on a null/non-object input", () => {
+    for (const bad of [null, undefined, "not-an-object", 42]) {
+      expect(() =>
+        verifySignature(bad as unknown as Parameters<typeof verifySignature>[0]),
+      ).not.toThrow();
+      expect(
+        verifySignature(bad as unknown as Parameters<typeof verifySignature>[0]),
+      ).toBe(false);
+    }
+  });
+
+  it("rejects a wrong-length signature safely (no throw)", () => {
+    expect(() =>
+      verifySignature({ payload: PAYLOAD, signature: "deadbeef", secret: SECRET }),
+    ).not.toThrow();
+    expect(
+      verifySignature({ payload: PAYLOAD, signature: "deadbeef", secret: SECRET }),
+    ).toBe(false);
+  });
+
+  it("rejects a valid digest presented in the wrong encoding", () => {
+    // Correct HMAC, but hex bytes checked against a base64-expecting verify.
+    const hexSig = reference(PAYLOAD, SECRET, "sha256", "hex");
+    expect(
+      verifySignature({
+        payload: PAYLOAD,
+        signature: hexSig,
+        secret: SECRET,
+        encoding: "base64",
+      }),
+    ).toBe(false);
   });
 });
