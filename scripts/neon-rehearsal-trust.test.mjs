@@ -2929,16 +2929,23 @@ test("inventory: only allowlisted workflows read NEON_API_KEY or call the callee
   );
 });
 
-test("neon-rehearsal-baseline-sync.yml earns its NEON_API_KEY entry: dispatch-only, never PR code", () => {
+test("neon-rehearsal-baseline-sync.yml earns its NEON_API_KEY entry: dispatch/push-to-main only, never PR code", () => {
   const doc =
     /** @type {{ on?: Record<string, unknown>, jobs?: Record<string, { steps?: Array<Record<string, unknown>> }> }} */ (
       realWorkflows["neon-rehearsal-baseline-sync.yml"]
     );
   assert.ok(doc, "neon-rehearsal-baseline-sync.yml must exist on disk");
   assert.deepEqual(
-    Object.keys(doc.on ?? {}),
-    ["workflow_dispatch"],
-    "only workflow_dispatch may trigger it; a PR-driven trigger would run PR code beside NEON_API_KEY"
+    Object.keys(doc.on ?? {}).sort(),
+    ["push", "workflow_dispatch"],
+    "only workflow_dispatch or a push to main may trigger it; a PR-driven trigger would run PR code beside NEON_API_KEY"
+  );
+  const pushOn =
+    /** @type {{ branches?: unknown }} */ (doc.on ?? {})["push"];
+  assert.deepEqual(
+    pushOn?.branches,
+    ["main"],
+    "push trigger must be scoped to main only - push runs already-merged code, but a broader branch filter would defeat that guarantee"
   );
   for (const [id, job] of Object.entries(doc.jobs ?? {})) {
     for (const step of job.steps ?? []) {
