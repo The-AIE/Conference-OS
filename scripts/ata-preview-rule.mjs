@@ -173,7 +173,21 @@ function globToRegExp(glob) {
  * } | { ok: false, unsupported: true, reason: string }}
  */
 export function parseIgnoreCommand(command) {
-  const src = String(command ?? "").trim().replace(/\s+/g, " ");
+  const original = String(command ?? "");
+  // Bash word-splits on ASCII IFS whitespace only (space, tab, newline; CR
+  // tolerated in a doc's CRLF). JS `\s` ALSO matches U+00A0, U+2028, U+FEFF,
+  // form feed, etc. Collapsing those to an ASCII space would model a command
+  // bash cannot even tokenize (`if [ ... ]` is a syntax error, not the
+  // canonical exit 0/1) as canonical — a fail-OPEN false green in the live
+  // path (#1497 review). Reject any non-shell whitespace before normalizing.
+  if (/[^\S \t\r\n]/.test(original)) {
+    return {
+      ok: false,
+      unsupported: true,
+      reason: "ignore command contains non-shell (non-ASCII) whitespace",
+    };
+  }
+  const src = original.replace(/[ \t\r\n]+/g, " ").trim();
   if (!src) {
     return { ok: false, unsupported: true, reason: "empty ignore command" };
   }

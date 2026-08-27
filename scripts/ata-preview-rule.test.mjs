@@ -339,6 +339,52 @@ test("unsupported ignore-command form fails closed (cannot evaluate is not a pas
   );
 });
 
+test("non-shell (non-ASCII) whitespace fails closed — no fail-open normalization (#1497 review)", () => {
+  // A U+00A0 non-breaking space between `if` and `[` in the otherwise
+  // canonical demo command. JS `\s`-based normalization would fold it to an
+  // ASCII space and model the command as canonical, but bash cannot tokenize
+  // it (`syntax error near unexpected token then`). The guard must reject it,
+  // or checkLiveProjects would green-light a malformed live Vercel command.
+  const nbsp = "\u00a0"; // U+00A0 non-breaking space
+  const smuggled =
+    `if${nbsp}[ "$VERCEL_ENV" == "production" ]; then exit 1; else exit 0; fi`;
+
+  const parsed = parseIgnoreCommand(smuggled);
+  assert.equal(parsed.ok, false);
+  assert.equal(parsed.unsupported, true);
+  assert.match(parsed.reason ?? "", /non-shell|non-ascii|whitespace/i);
+
+  assert.equal(assertCanonicalCommand(smuggled, DEMO_PROJECT).ok, false);
+
+  // Reachable through the live path.
+  return checkLiveProjects({
+    token: "unit-test",
+    fetchProject: async (project) => ({
+      commandForIgnoringBuildStep: project === ATA_PROJECT ? ATA_CMD : smuggled,
+      autoExposeSystemEnvs: true,
+    }),
+  }).then((live) => {
+    assert.equal(live.ok, false);
+    assert.ok(
+      live.errors.some((e) => /cannot evaluate/i.test(e)),
+      live.errors.join("\n"),
+    );
+  });
+});
+
+test("ASCII whitespace variants still normalize and parse", () => {
+  // Extra ASCII spaces and a CRLF line break must remain acceptable.
+  const spaced =
+    'if   [ "$VERCEL_ENV" == "production" ]   ;  then  exit 1;  else  exit 0;  fi';
+  assert.equal(parseIgnoreCommand(spaced).ok, true);
+  assert.equal(assertCanonicalCommand(spaced, DEMO_PROJECT).ok, true);
+
+  const crlf =
+    'if [ "$VERCEL_ENV" == "production" ];\r\nthen exit 1; else exit 0; fi';
+  assert.equal(parseIgnoreCommand(crlf).ok, true);
+  assert.equal(assertCanonicalCommand(crlf, DEMO_PROJECT).ok, true);
+});
+
 test("evaluateIgnoreCommand classifies ata/ vs near-miss refs", () => {
   assert.equal(
     evaluateIgnoreCommand(ATA_CMD, { env: "preview", ref: "ata/probe" }).outcome,
