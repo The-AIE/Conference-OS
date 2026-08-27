@@ -27,6 +27,7 @@ import CfpConfigSection from './sections/cfp-config';
 import PoliciesSection from './sections/policies';
 import BrandingSection from './sections/branding';
 import PublicPageSection from './sections/public-page';
+import TravelSection from './sections/travel';
 import ConvinceYourBossSection from './sections/convince-your-boss';
 import TrackingSection from './sections/tracking';
 import SlackIntegrationSection from './sections/slack-integration';
@@ -82,6 +83,7 @@ type SectionTab =
   | 'visibility'
   | 'branding'
   | 'public-page'
+  | 'travel'
   | 'convince-your-boss'
   | 'tracking'
   | 'venue-rooms'
@@ -102,6 +104,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'visibility', label: 'Visibility' },
   { id: 'branding', label: 'Branding & Theme' },
   { id: 'public-page', label: 'Public page' },
+  { id: 'travel', label: 'Travel' },
   { id: 'convince-your-boss', label: 'Convince Your Boss' },
   { id: 'custom-domain', label: 'Custom domain' },
   { id: 'tracking', label: 'Tracking & Pixels' },
@@ -201,6 +204,14 @@ export default function SettingsPageClient({
               pageConfig={event.pageConfig}
               pageSections={pageSections}
               attendeeOrganizations={attendeeOrganizations}
+            />
+          )}
+          {activeTab === 'travel' && (
+            <TravelSection
+              event={{ id: event.id, slug: event.slug }}
+              pageConfig={event.pageConfig}
+              venue={event.venue}
+              venueSettingsHref={`/organizer/events/${event.slug}/settings?tab=venue-rooms`}
             />
           )}
           {activeTab === 'convince-your-boss' && (

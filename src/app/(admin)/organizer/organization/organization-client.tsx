@@ -62,11 +62,12 @@ function isApproximatelySquare(
   return ratio >= 1 - tolerance;
 }
 
-type OrganizationImageKind = 'logo' | 'favicon' | 'poster';
+type OrganizationImageKind = 'logo' | 'favicon' | 'poster' | 'hero';
 
 function imageUploadSuccessMessage(kind: OrganizationImageKind): string {
   if (kind === 'logo') return 'Logo uploaded — save site settings to apply';
   if (kind === 'favicon') return 'Favicon uploaded — save site settings to apply';
+  if (kind === 'hero') return 'Hero background uploaded — save site settings to apply';
   return 'Sizzle poster uploaded — save site settings to apply';
 }
 
@@ -267,6 +268,9 @@ function initialState(org: Organization | null): FormState {
     heroSubhead: v(org?.heroSubhead),
     sizzleVideoUrl: v(org?.sizzleVideoUrl),
     sizzlePosterUrl: v(org?.sizzlePosterUrl),
+    heroBackgroundImageUrl: v(org?.heroBackgroundImageUrl),
+    heroBackgroundVideoUrl: v(org?.heroBackgroundVideoUrl),
+    heroBackgroundPosterUrl: v(org?.heroBackgroundPosterUrl),
     contactEmail: v(org?.contactEmail),
     newsletterUrl: v(org?.newsletterUrl),
     linkedinUrl: v(org?.linkedinUrl),
@@ -328,6 +332,24 @@ const SECTIONS: Array<{
         label: 'Sizzle poster image URL',
         help: 'Upload a PNG/JPG/WebP, or paste a full URL (https://…) / site path such as /events/ai-space-jam/sizzle-poster.jpg. Inlined data: images are not supported.',
         placeholder: '/events/ai-space-jam/sizzle-poster.jpg',
+      },
+      {
+        key: 'heroBackgroundImageUrl',
+        label: 'Hero background image URL',
+        help: 'Renders full-bleed behind the hero headline. Upload a PNG/JPG/WebP, or paste a full URL / site path. Leave all three hero-background fields blank to keep the default animated starfield.',
+        placeholder: '/brand/hero-bg.jpg',
+      },
+      {
+        key: 'heroBackgroundVideoUrl',
+        label: 'Hero background video URL',
+        help: 'Optional. Autoplays muted and looped behind the hero, only when the visitor has not asked for reduced motion and is not on a phone / data-saver — otherwise the poster (or image) shows. Upload an MP4/WebM/MOV (keep it small — a few MB, ~10s loop), or paste a full URL / site path.',
+        placeholder: '/brand/hero-bg.mp4',
+      },
+      {
+        key: 'heroBackgroundPosterUrl',
+        label: 'Hero background video poster URL',
+        help: 'Still frame shown before the video plays and whenever it is suppressed (reduced motion / mobile). Falls back to the hero background image when blank. Upload a PNG/JPG/WebP or paste a URL / site path.',
+        placeholder: '/brand/hero-bg-poster.jpg',
       },
     ],
   },
@@ -433,7 +455,10 @@ export default function OrganizationClient({ organization, events }: Props) {
                   ) : f.key === 'logoUrl' ||
                     f.key === 'faviconUrl' ||
                     f.key === 'sizzlePosterUrl' ||
-                    f.key === 'sizzleVideoUrl' ? (
+                    f.key === 'sizzleVideoUrl' ||
+                    f.key === 'heroBackgroundImageUrl' ||
+                    f.key === 'heroBackgroundPosterUrl' ||
+                    f.key === 'heroBackgroundVideoUrl' ? (
                     <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:items-start">
                       <input
                         id={f.key}
@@ -445,7 +470,8 @@ export default function OrganizationClient({ organization, events }: Props) {
                         aria-describedby={describedBy}
                         className="w-full min-w-0 flex-1 rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
                       />
-                      {f.key === 'sizzleVideoUrl' ? (
+                      {f.key === 'sizzleVideoUrl' ||
+                      f.key === 'heroBackgroundVideoUrl' ? (
                         <OrganizationVideoUploadButton
                           disabled={saving}
                           onUploaded={(url) => {
@@ -462,7 +488,10 @@ export default function OrganizationClient({ organization, events }: Props) {
                               ? 'logo'
                               : f.key === 'faviconUrl'
                                 ? 'favicon'
-                                : 'poster'
+                                : f.key === 'heroBackgroundImageUrl' ||
+                                    f.key === 'heroBackgroundPosterUrl'
+                                  ? 'hero'
+                                  : 'poster'
                           }
                           disabled={saving}
                           onUploaded={(url) => {
@@ -489,7 +518,10 @@ export default function OrganizationClient({ organization, events }: Props) {
                   {f.help && (
                     <p id={`${f.key}-help`} className="mt-1 text-xs text-gray-500">{f.help}</p>
                   )}
-                  {(f.key === 'logoUrl' || f.key === 'sizzlePosterUrl') &&
+                  {(f.key === 'logoUrl' ||
+                    f.key === 'sizzlePosterUrl' ||
+                    f.key === 'heroBackgroundImageUrl' ||
+                    f.key === 'heroBackgroundPosterUrl') &&
                   form[f.key].trim() ? (
                     <div className="mt-2 flex h-10 max-w-xs items-center overflow-hidden rounded border border-gray-600 bg-gray-900 px-2">
                       {/* eslint-disable-next-line @next/next/no-img-element */}

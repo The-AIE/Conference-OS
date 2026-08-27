@@ -19,9 +19,8 @@ import {
   projectTaskMentionIdempotencyKey,
   type ProjectReminderKind,
 } from '@/lib/project-collab-core';
-import { sendSlackMessage } from '@/lib/integrations/slack';
-import { sendDiscordMessage } from '@/lib/integrations/discord';
-import { openSecret, SECRET_AAD } from '@/lib/secrets-encryption';
+import { deliverSlackEvent } from '@/lib/integrations/slack-notifications';
+import { deliverDiscordEvent } from '@/lib/integrations/discord-notifications';
 import { logError } from '@/lib/logger';
 
 export type ProjectTaskNotifyKind = 'assigned' | 'mention' | 'due_reminder' | 'blocked';
@@ -146,44 +145,49 @@ ${
 }
 
 /**
- * Config-gated Slack/Discord delivery for task assignment / blocked
- * transitions (#972 AC; cross-vendor review finding 5, reconfirmed as a
- * round-2 HIGH finding).
+ * Per-trigger-gated Slack/Discord delivery for task assignment / blocked
+ * transitions (#1028; resolves the #972 round-3 HIGH scope cut).
  *
- * **Judgment call, reconfirmed from round 1:** the fully-correct fix is the
- * codebase's existing claimed-delivery ledger pattern
- * (`deliverSlackEvent/deliverDiscordEvent` in
- * `src/lib/integrations/{slack,discord}-notifications.ts` — event-scoped
- * idempotency key + `SlackDelivery`/`DiscordDelivery` row + per-trigger
- * `triggers` array check), exactly as the review asks for. That pattern is
- * keyed on the `SlackTrigger`/`DiscordTrigger` Prisma ENUMS, which have no
- * Production Hub task value (`ANNOUNCEMENT`, `NEW_REGISTRATION`,
- * `CFP_SUBMISSION`, `TICKET_MILESTONE` only) — adding one is a Production
- * schema change, and this fix's authorized schema surface (see the schema
- * rationale in PR #1026's review comments) is limited to the `fileKey` unique index and new
- * `@@index` lines. Just as importantly, `triggers` defaults to `[]`: adding
- * a new enum value and gating on it would silently STOP every currently-
- * enabled Slack/Discord integration from receiving task notifications (a
- * real regression) until an operator opts every event back in through a
- * settings-UI checkbox that does not exist yet — a second scope item this
- * fix does not own either. Gating therefore stays at the integration level
- * (saved webhook + event-level `enabled` toggle, unchanged from round 1).
- * What round 2 DOES fix without touching schema: failures are no longer
- * swallowed silently — every send outcome (decrypt failure, HTTP failure,
- * disabled/unconfigured) is now observable via {@link logError}, and
- * `moveTaskAction`'s board drag-and-drop path fires this same helper on a
- * BLOCKED transition (below). Follow-up: add a `PRODUCTION_TASK` trigger
- * value + settings-UI opt-in, then swap this for `deliverSlackEvent`/
- * `deliverDiscordEvent` with a transition-stable idempotency key (e.g. the
- * task's post-update `updatedAt`).
+ * Routes through the codebase's claimed-delivery ledger
+ * (`deliverSlackEvent`/`deliverDiscordEvent` in
+ * `src/lib/integrations/{slack,discord}-notifications.ts`), exactly like
+ * every other integration send. Those helpers own three things this function
+ * must NOT reimplement:
+ *
+ * 1. **Per-trigger gating.** Delivery happens only when the integration is
+ *    `enabled` AND its `triggers` array includes `PRODUCTION_TASK`. An event
+ *    that enabled Slack/Discord for, say, registrations does NOT receive task
+ *    events — it must opt into the Production tasks trigger explicitly. This
+ *    is the exact defect the round-3 review blocked: the earlier draft gated
+ *    on the bare `enabled` flag and would have spammed unrelated integrations.
+ * 2. **Idempotent ledger.** A `SlackDelivery`/`DiscordDelivery` row keyed on
+ *    `@@unique([eventId, idempotencyKey])` dedups duplicate/replayed sends and
+ *    reclaims a prior FAILED attempt on genuine retry.
+ * 3. **Fail-soft.** The helpers catch internally and never throw, so the
+ *    already-committed task mutation can never be turned into a failure.
+ *
+ * The idempotency key is anchored on the task's post-update `updatedAt` (the
+ * same transition-stable anchor the Resend email path uses), NOT wall-clock
+ * time: stable across a retried call for the identical transition, distinct on
+ * the next write. `PRODUCTION_TASK` `triggers` default to `[]`, so no existing
+ * integration begins receiving task events until an operator opts in — and the
+ * call sites were disabled entirely before this landed, so trigger-gating from
+ * that baseline is purely additive, never a regression.
  */
 export async function notifyProjectTaskChat(input: {
   eventId: string;
   eventName: string;
   projectName: string;
   taskTitle: string;
+  taskId: string;
   kind: 'assigned' | 'blocked';
   detail?: string | null;
+  /**
+   * The task row's `updatedAt` from the DB write that triggered this
+   * notification (an ISO string) — the transition-stable idempotency anchor,
+   * NOT `Date.now()`. See {@link notifyTaskAssigned} for the full rationale.
+   */
+  updatedAt: string;
 }): Promise<void> {
   const title =
     input.kind === 'assigned' ? 'Production task assigned' : 'Production task blocked';
@@ -202,59 +206,51 @@ export async function notifyProjectTaskChat(input: {
     body: input.taskTitle,
     details,
   };
+  const idempotencyKey = `project-task-${input.kind}:${input.taskId}:${input.updatedAt}`;
 
-  try {
-    const slack = await prisma.slackIntegration.findUnique({
-      where: { eventId: input.eventId },
-      select: { webhookUrl: true, enabled: true },
-    });
-    if (slack?.enabled) {
-      const webhookUrl = openSecret(slack.webhookUrl, SECRET_AAD.SLACK_WEBHOOK_URL);
-      const result = await sendSlackMessage({ webhookUrl, message });
-      if (!result.success) {
-        logError('Production task Slack notification failed', new Error(result.error ?? 'unknown'), {
+  const outcomes = await Promise.allSettled([
+    deliverSlackEvent({
+      eventId: input.eventId,
+      trigger: 'PRODUCTION_TASK',
+      idempotencyKey,
+      message,
+    }),
+    deliverDiscordEvent({
+      eventId: input.eventId,
+      trigger: 'PRODUCTION_TASK',
+      idempotencyKey,
+      message,
+    }),
+  ]);
+
+  // The deliver* helpers never throw, so a rejected settle would be an
+  // unexpected defect in them — surface it. A resolved `{ success: false }`
+  // that is NOT `skipped` (a real provider/decrypt failure, already recorded
+  // FAILED in the ledger) stays observable too; `skipped`/`duplicate` outcomes
+  // (disabled, trigger off, or deduped) are the normal quiet path, not errors.
+  outcomes.forEach((outcome, index) => {
+    const channel = index === 0 ? 'slack' : 'discord';
+    if (outcome.status === 'rejected') {
+      logError('Production task chat notification errored', outcome.reason, {
+        scope: 'project-task-notifications',
+        eventId: input.eventId,
+        code: `${channel}_notify_error`,
+      });
+      return;
+    }
+    const result = outcome.value;
+    if (!result.success && !result.skipped) {
+      logError(
+        'Production task chat notification failed',
+        new Error(result.error ?? 'unknown'),
+        {
           scope: 'project-task-notifications',
           eventId: input.eventId,
-          code: 'slack_send_failed',
-        });
-      }
-    }
-  } catch (error) {
-    // Best-effort — the domain mutation already committed — but the failure
-    // must stay observable (round 2 review: previously swallowed silently).
-    logError('Production task Slack notification errored', error, {
-      scope: 'project-task-notifications',
-      eventId: input.eventId,
-      code: 'slack_notify_error',
-    });
-  }
-
-  try {
-    const discord = await prisma.discordIntegration.findUnique({
-      where: { eventId: input.eventId },
-      select: { webhookUrl: true, enabled: true },
-    });
-    if (discord?.enabled) {
-      const webhookUrl = openSecret(
-        discord.webhookUrl,
-        SECRET_AAD.DISCORD_WEBHOOK_URL
+          code: `${channel}_send_failed`,
+        }
       );
-      const result = await sendDiscordMessage({ webhookUrl, message });
-      if (!result.success) {
-        logError('Production task Discord notification failed', new Error(result.error ?? 'unknown'), {
-          scope: 'project-task-notifications',
-          eventId: input.eventId,
-          code: 'discord_send_failed',
-        });
-      }
     }
-  } catch (error) {
-    logError('Production task Discord notification errored', error, {
-      scope: 'project-task-notifications',
-      eventId: input.eventId,
-      code: 'discord_notify_error',
-    });
-  }
+  });
 }
 
 /** Best-effort assignment email when assignee is set or changes. */
@@ -289,15 +285,22 @@ export async function notifyTaskAssigned(input: {
     kind: 'assigned',
     idempotencyKey: `project-task-assigned-${input.taskId}-${input.assigneeClerkId}-${input.updatedAt}`,
   }).catch(() => undefined);
-  // TODO(#972-followup): Slack/Discord chat fan-out intentionally NOT wired
-  // here (#972 round 3 review, HIGH — scope cut; round 5 review, NIT —
-  // dead call-site comment removed, rationale kept). `notifyProjectTaskChat`
-  // itself stays exported and fully tested for #1028 to re-wire once a
-  // `PRODUCTION_TASK` Slack/Discord trigger enum value + claimed-delivery
-  // ledger exist (see the doc comment on `notifyProjectTaskChat` above for
-  // the full reasoning) — shipping it on the bare `enabled` toggle alone
-  // risks duplicate posts on retry/replay. The Resend email path above is
-  // unaffected.
+  // #1028: Slack/Discord chat fan-out, now per-trigger-gated through the
+  // claimed-delivery ledger (see the doc comment on notifyProjectTaskChat).
+  // Fires independently of whether the assignee email above actually sent
+  // (actor==recipient skip, no member email, Resend unconfigured): the channel
+  // post is gated only on the event opting into the PRODUCTION_TASK trigger.
+  // Best-effort — never blocks the committed mutation.
+  await notifyProjectTaskChat({
+    eventId: input.eventId,
+    eventName: input.eventName,
+    projectName: input.projectName,
+    taskId: input.taskId,
+    taskTitle: input.taskTitle,
+    kind: 'assigned',
+    detail: input.dueAt ?? null,
+    updatedAt: input.updatedAt,
+  }).catch(() => undefined);
 }
 
 /** Best-effort email when a task is marked BLOCKED (notifies current assignee). */
@@ -335,9 +338,20 @@ export async function notifyTaskBlocked(input: {
     excerpt: input.blockedReason ?? null,
     idempotencyKey: `project-task-blocked-${input.taskId}-${input.updatedAt}`,
   }).catch(() => undefined);
-  // TODO(#972-followup): Slack/Discord chat fan-out intentionally NOT wired
-  // here — see the matching TODO in notifyTaskAssigned above for the full
-  // rationale. The Resend email path above is unaffected.
+  // #1028: per-trigger-gated Slack/Discord fan-out on the BLOCKED transition —
+  // see the matching call in notifyTaskAssigned above. Reaches both the task
+  // drawer update path and the board drag-and-drop (moveTaskAction) path,
+  // since both call this helper. Best-effort.
+  await notifyProjectTaskChat({
+    eventId: input.eventId,
+    eventName: input.eventName,
+    projectName: input.projectName,
+    taskId: input.taskId,
+    taskTitle: input.taskTitle,
+    kind: 'blocked',
+    detail: input.blockedReason ?? null,
+    updatedAt: input.updatedAt,
+  }).catch(() => undefined);
 }
 
 /** Fan-out @mention emails (skips actor). */

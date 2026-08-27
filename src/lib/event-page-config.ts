@@ -36,6 +36,7 @@ export const DEFAULT_SECTION_ORDER = [
   'keynotes',
   'reviews',
   'recap',
+  'travel',
 ] as const;
 
 export type EventPageSectionKey = (typeof DEFAULT_SECTION_ORDER)[number];
@@ -57,6 +58,7 @@ export const EVENT_PAGE_SECTION_LABELS: Record<EventPageSectionKey, string> = {
   keynotes: 'Featured keynotes',
   reviews: 'Reviews / testimonials',
   recap: 'Event recap',
+  travel: 'Hotel & travel',
 };
 
 export type SectionConfigEntry = {
@@ -84,6 +86,8 @@ export type EventPageConfigFields = {
   aboutBody?: string | null;
   logoUrl?: string | null;
   heroImageUrl?: string | null;
+  heroVideoUrl?: string | null;
+  heroPosterUrl?: string | null;
   accentColor?: string | null;
 } | null;
 
@@ -117,6 +121,10 @@ export type ResolvedEventPageConfig = {
   aboutBody: string | null;
   logoUrl: string | null;
   heroImageUrl: string | null;
+  /** #1182: optional hero background video (autoplay muted loop, motion-gated). */
+  heroVideoUrl: string | null;
+  /** #1182: still shown under reduced-motion / before video load; falls back to heroImageUrl. */
+  heroPosterUrl: string | null;
   /** Valid #rrggbb accent or null. */
   accentColor: string | null;
   /** WCAG-AA readable text color on accentColor (white if no accent). */
@@ -298,6 +306,13 @@ export function resolveEventPageConfig(
   const heroImageUrl =
     nonEmpty(config?.heroImageUrl) ?? nonEmpty(fallback.bannerUrl);
 
+  // #1182: hero background video is opt-in (no event-level fallback). The
+  // poster is the reduced-motion / pre-load still; when the organizer leaves
+  // it blank it falls back to the resolved hero image so a video hero always
+  // has a legible frame to show when motion is suppressed.
+  const heroVideoUrl = nonEmpty(config?.heroVideoUrl);
+  const heroPosterUrl = nonEmpty(config?.heroPosterUrl) ?? heroImageUrl;
+
   // #661 accent authority: Event.themeAccentColor is canonical;
   // EventPageConfig.accentColor is legacy fallback only when Event is null.
   const accentColor = resolveCanonicalAccent({
@@ -318,6 +333,8 @@ export function resolveEventPageConfig(
     aboutBody,
     logoUrl,
     heroImageUrl,
+    heroVideoUrl,
+    heroPosterUrl,
     accentColor,
     accentTextColor,
   };
@@ -347,6 +364,11 @@ export function buildEventPageDataAvailability(flags: {
   /** #917: at least one APPROVED + isHighlighted EventTestimonial. */
   hasHighlightedReviews?: boolean;
   isCompleted?: boolean;
+  /**
+   * #9: at least one hotel block, transit info, or (via Venue.parkingInfo,
+   * reused not duplicated) parking info to show on the Travel section.
+   */
+  hasTravelInfo?: boolean;
 }): EventPageDataAvailability {
   return {
     hero: true,
@@ -362,6 +384,7 @@ export function buildEventPageDataAvailability(flags: {
     keynotes: Boolean(flags.hasFeaturedKeynotes),
     reviews: Boolean(flags.hasHighlightedReviews),
     recap: Boolean(flags.isCompleted),
+    travel: Boolean(flags.hasTravelInfo),
   };
 }
 

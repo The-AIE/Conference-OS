@@ -1,0 +1,142 @@
+name: neon-rehearsal-baseline-sync
+
+# Manual maintenance job: bring the schema-rehearsal-baseline Neon branch's
+# migration history up to date with main's prisma/migrations/**.
+#
+# WHY THIS EXISTS
+# ----------------
+# Every Neon rehearsal run (neon-schema-rehearsal.yml) forks a throwaway
+# branch off schema-rehearsal-baseline, not the project default (that is
+# the shared preview-deploy target and is never clean - see
+# neon-rehearsal-cow.yml's provision job). Nothing keeps that baseline
+# branch's applied-migrations ledger in sync with main automatically, so it
+# drifts every time main gains a migration and this job is not run. When it
+# drifts, `apply`'s ledger-attestation step fails closed with "live
+# _prisma_migrations delta is not exactly the attested pending set" for
+# every schema-touching PR, listing the missing migrations as unexpected
+# "extra" ones already on the baseline's ledger.
+#
+# WHY workflow_dispatch ONLY
+# ---------------------------
+# No PR code is ever checked out or executed here - only main, on a
+# workflow_dispatch a human explicitly triggers. That is a materially
+# different trust shape from neon-schema-rehearsal.yml's pull_request_target
+# path (which exists specifically to keep NEON_API_KEY away from PR-authored
+# code); this job never faces that threat, so it does not need that
+# machinery. The github.ref guard below is defence in depth, not the
+# boundary - workflow_dispatch already requires repo write access to
+# trigger at all.
+#
+# WHAT IT DOES
+# ------------
+# Resolves schema-rehearsal-baseline's branch id by name (same lookup
+# neon-rehearsal-cow.yml uses), fetches its own read-write connection_uri
+# (not a forked child - this mutates the baseline itself), and runs
+# `prisma migrate deploy` against it from main's checked-out
+# prisma/migrations/**. Idempotent: migrate deploy only applies migrations
+# not already recorded, so re-running this after it is already in sync is a
+# no-op.
+#
+# REQUIRED SECRETS: NEON_API_KEY, NEON_PROJECT_ID (same ones
+# neon-schema-rehearsal.yml uses; see docs/release-architecture/neon-rehearsal.md)
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  sync-baseline:
+    name: Sync schema-rehearsal-baseline migrations
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEON_API: https://console.neon.tech/api/v2
+      NEON_DB_NAME: neondb
+      NEON_ROLE_NAME: neondb_owner
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - name: Refuse non-main ref
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::this job only ever targets the schema-rehearsal-baseline Neon branch and must run from main"
+          exit 1
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --ignore-scripts
+
+      - name: Resolve schema-rehearsal-baseline and migrate deploy
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${NEON_API_KEY:-}" ] || [ -z "${NEON_PROJECT_ID:-}" ]; then
+            echo "::error::requires GitHub Actions secrets: NEON_API_KEY NEON_PROJECT_ID"
+            exit 1
+          fi
+
+          BASELINE_BRANCH_NAME="schema-rehearsal-baseline"
+
+          HTTP=$(curl -sS -o /tmp/neon-branches.json -w "%{http_code}" \
+            "${NEON_API}/projects/${NEON_PROJECT_ID}/branches" \
+            -H "Accept: application/json" \
+            -H "Authorization: Bearer ${NEON_API_KEY}")
+          if [ "$HTTP" != "200" ]; then
+            echo "::error::Neon list branches failed HTTP ${HTTP}"
+            exit 1
+          fi
+
+          BRANCH_ID=$(jq -r --arg n "$BASELINE_BRANCH_NAME" \
+            '.branches[] | select(.name == $n) | .id' /tmp/neon-branches.json | head -1)
+          if [ -z "$BRANCH_ID" ]; then
+            echo "::error::No Neon branch named '${BASELINE_BRANCH_NAME}' in project ${NEON_PROJECT_ID}."
+            exit 1
+          fi
+          echo "Syncing ${BASELINE_BRANCH_NAME} (${BRANCH_ID})"
+
+          HTTP=$(curl -sS -o /tmp/neon-uri.json -w "%{http_code}" -G \
+            "${NEON_API}/projects/${NEON_PROJECT_ID}/connection_uri" \
+            --data-urlencode "branch_id=${BRANCH_ID}" \
+            --data-urlencode "database_name=${NEON_DB_NAME}" \
+            --data-urlencode "role_name=${NEON_ROLE_NAME}" \
+            --data-urlencode "pooled=false" \
+            -H "Accept: application/json" \
+            -H "Authorization: Bearer ${NEON_API_KEY}")
+          if [ "$HTTP" != "200" ]; then
+            echo "::error::Neon connection_uri failed HTTP ${HTTP}"
+            jq -c '{message: .message, code: .code}' /tmp/neon-uri.json 2>/dev/null || true
+            exit 1
+          fi
+
+          DATABASE_URL=$(jq -r '.uri // empty' /tmp/neon-uri.json)
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Neon connection_uri response missing uri"
+            exit 1
+          fi
+
+          # Never print the connection string. Mask full URI and password segment.
+          echo "::add-mask::${DATABASE_URL}"
+          PW=$(printf '%s' "$DATABASE_URL" | sed -n 's|.*://[^:]*:\([^@]*\)@.*|\1|p' || true)
+          if [ -n "${PW}" ]; then
+            echo "::add-mask::${PW}"
+          fi
+          export DATABASE_URL
+
+          HOST=$(printf '%s' "$DATABASE_URL" | sed -n 's|.*@\([^/?]*\).*|\1|p' || true)
+          echo "Baseline DATABASE_URL host=${HOST:-unknown} (credentials masked; full URI never logged)"
+
+          npx prisma migrate deploy
+
+          rm -f /tmp/neon-uri.json /tmp/neon-branches.json

@@ -230,6 +230,13 @@ export default function PublicPageSection({
   const [heroImageUrl, setHeroImageUrl] = useState(
     pageConfig?.heroImageUrl ?? event.bannerUrl ?? ''
   );
+  // #1182: optional hero BACKGROUND video + poster (EventPageConfig columns).
+  const [heroVideoUrl, setHeroVideoUrl] = useState(
+    pageConfig?.heroVideoUrl ?? ''
+  );
+  const [heroPosterUrl, setHeroPosterUrl] = useState(
+    pageConfig?.heroPosterUrl ?? ''
+  );
   // #661: Event.themeAccentColor is canonical; pageConfig.accentColor is legacy.
   const [accentColor, setAccentColor] = useState(
     event.themeAccentColor ??
@@ -366,6 +373,8 @@ export default function PublicPageSection({
         aboutBody: aboutBody.trim() || null,
         logoUrl: logoUrl.trim() || null,
         heroImageUrl: heroImageUrl.trim() || null,
+        heroVideoUrl: heroVideoUrl.trim() || null,
+        heroPosterUrl: heroPosterUrl.trim() || null,
         accentColor: accentColor.trim() || null,
         sizzleVideoUrl: sizzleVideoUrl.trim() || null,
         sizzlePosterUrl: sizzlePosterUrl.trim() || null,
@@ -435,6 +444,23 @@ export default function PublicPageSection({
       toast.error(sizzlePosterError);
       return;
     }
+    // #1182: hero background video + poster — site-relative seeded paths or https.
+    const heroVideoError = urlFieldError(heroVideoUrl, {
+      label: 'Hero background video URL',
+      allowSiteRelativePath: true,
+    });
+    if (heroVideoError) {
+      toast.error(heroVideoError);
+      return;
+    }
+    const heroPosterError = urlFieldError(heroPosterUrl, {
+      label: 'Hero background poster URL',
+      allowSiteRelativePath: true,
+    });
+    if (heroPosterError) {
+      toast.error(heroPosterError);
+      return;
+    }
     // #1267: do not start a full-form save while section mutations are in flight.
     if (!beginMutation()) return;
     setIsLoading(true);
@@ -448,6 +474,8 @@ export default function PublicPageSection({
         aboutBody: aboutBody.trim() || null,
         logoUrl: logoUrl.trim() || null,
         heroImageUrl: heroImageUrl.trim() || null,
+        heroVideoUrl: heroVideoUrl.trim() || null,
+        heroPosterUrl: heroPosterUrl.trim() || null,
         accentColor: accentColor.trim() || null,
         sizzleVideoUrl: sizzleVideoUrl.trim() || null,
         sizzlePosterUrl: sizzlePosterUrl.trim() || null,
@@ -846,6 +874,59 @@ export default function PublicPageSection({
           <p className="mt-1 text-xs text-gray-500">
             Upload a PNG, JPG, or WebP (max 8MB), or paste an image URL.
           </p>
+        </div>
+        {/* #1182: optional hero BACKGROUND video (autoplay muted loop) + poster */}
+        <div>
+          <label
+            htmlFor="public-hero-video-url"
+            className="mb-1 block text-sm font-medium text-gray-300"
+          >
+            Hero background video URL
+          </label>
+          <input
+            id="public-hero-video-url"
+            type="text"
+            value={heroVideoUrl}
+            onChange={(e) => setHeroVideoUrl(e.target.value)}
+            placeholder={`/events/${event.slug}/hero.mp4`}
+            className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
+          />
+          <p className="mt-1 text-xs text-gray-500">
+            Optional. Autoplays muted and looped behind the hero — but only when
+            the visitor has not asked for reduced motion and is not on a phone /
+            data-saver, where the poster (or hero image) shows instead. Keep it
+            small (a few MB, ~10s loop). Site-relative path or full https URL.
+          </p>
+        </div>
+        <div>
+          <label
+            htmlFor="public-hero-poster-url"
+            className="mb-1 block text-sm font-medium text-gray-300"
+          >
+            Hero background video poster URL
+          </label>
+          <input
+            id="public-hero-poster-url"
+            type="text"
+            value={heroPosterUrl}
+            onChange={(e) => setHeroPosterUrl(e.target.value)}
+            placeholder={`/events/${event.slug}/hero-poster.jpg`}
+            className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
+          />
+          <p className="mt-1 text-xs text-gray-500">
+            Still shown before the video plays and whenever it is suppressed.
+            Falls back to the hero image when blank. Same path / https rules.
+          </p>
+          {heroPosterUrl.trim() ? (
+            <div className="mt-3 max-w-md overflow-hidden rounded-md border border-gray-700">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={heroPosterUrl.trim()}
+                alt="Hero poster preview"
+                className="aspect-video w-full object-cover"
+              />
+            </div>
+          ) : null}
         </div>
         <ColorField
           label="Accent color"

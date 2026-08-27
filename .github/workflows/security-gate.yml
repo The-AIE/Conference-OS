@@ -2,13 +2,16 @@ name: Security gate
 
 # Release security gate (see docs/RELEASING.md). Runs on PRs into main/release,
 # on pushes to release, and is called by the Release workflow before the GitHub
-# Release is created. Hard-fails on CRITICAL dependency CVEs and on leaked
-# secrets; reports high dependency CVEs and OSV findings.
+# Release is created. Hard-fails on HIGH+ *production* dependency CVEs
+# (`npm audit --omit=dev`, AUDIT_FAIL_LEVEL=high) except a dated exact-name
+# allowlist for the Prisma-chain findings tracked in #1612 (`prisma`,
+# `@prisma/config`, `deepmerge-ts`; re-check 2026-09-16), and on leaked
+# secrets. Dev-only tooling CVEs (e.g. @lhci/cli) are omitted from this gate
+# — they do not ship to runtime. OSV findings remain report-only.
 #
-# Note on High enforcement: the historical "unfixable sharp/libvips transitive
-# CVE" rationale is obsolete — package.json targets sharp ^0.35.0 which fixes
-# those CVEs. Remaining High dependency findings (if any) should be re-triaged
-# and AUDIT_FAIL_LEVEL can move from critical → high once the board is clear.
+# The gate is fail-closed: unparseable `npm audit --json` output fails the
+# job, never "no findings." A new High+ CVE in any non-allowlisted production
+# package still fails. Do not broaden the #1612 allowlist here.
 #
 # Optional Snyk Code / Open Source steps run only when the SNYK_TOKEN repository
 # secret is present. Without it they skip (fail-open) so CI stays green.
@@ -47,7 +50,7 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci --ignore-scripts
-      - name: Dependency CVE gate (fail on critical; report high)
+      - name: Dependency CVE gate (fail on high; Prisma-chain allowlist #1612)
         run: bash scripts/security-gate.sh
       - name: OSV-Scanner (report)
         continue-on-error: true

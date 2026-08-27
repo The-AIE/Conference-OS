@@ -301,6 +301,17 @@ describe('queue routing', () => {
       'general'
     );
   });
+
+  it('#1601 Sponsors queue defaults to HIGH priority; every other queue is unset', () => {
+    expect(
+      DEFAULT_SUPPORT_QUEUES.find((q) => q.slug === 'sponsors')
+        ?.defaultPriority
+    ).toBe('HIGH');
+    for (const q of DEFAULT_SUPPORT_QUEUES) {
+      if (q.slug === 'sponsors') continue;
+      expect(q.defaultPriority).toBeUndefined();
+    }
+  });
 });
 
 describe('inbound HTML sanitization (security boundary)', () => {

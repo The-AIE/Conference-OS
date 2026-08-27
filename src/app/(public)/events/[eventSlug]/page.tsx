@@ -36,6 +36,10 @@ import {
   resolveEventPageConfig,
 } from '@/lib/event-page-config';
 import {
+  hasTravelSectionData,
+  parseTravelContent,
+} from '@/lib/event-travel-content';
+import {
   resolveHighlightVideoUrl,
   selectFeaturedSessions,
 } from '@/lib/featured-session';
@@ -382,6 +386,10 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     hasTicketTypes: hasPurchasableTicketTypes,
     customHeroCta: false,
   });
+  // #9: hotel/transit content; parking reused from Venue.parkingInfo (not duplicated).
+  const travelContent = parseTravelContent(event.pageConfig?.travelContent);
+  const venueParkingInfo = event.venue?.parkingInfo ?? null;
+  const hasTravelInfo = hasTravelSectionData(travelContent, Boolean(venueParkingInfo?.trim()));
   const dataAvailability = buildEventPageDataAvailability({
     hasAboutBody: Boolean(event.pageConfig?.aboutBody?.trim()),
     hasFeaturedSessions: scheduleIsPublished && featuredSessions.length > 0,
@@ -400,6 +408,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     hasFeaturedKeynotes: keynoteSessions.length > 0,
     hasHighlightedReviews: highlightedTestimonials.length > 0,
     isCompleted: event.status === 'COMPLETED',
+    hasTravelInfo,
   });
 
   const resolved = resolveEventPageConfig(
@@ -545,6 +554,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           }))}
           highlightedTestimonials={highlightedTestimonials}
           reviewIcon={event.reviewIcon}
+          travelContent={travelContent}
+          venueParkingInfo={venueParkingInfo}
         />
 
         {/* Conference EventReviews — APPROVED only aggregate + featured quotes */}

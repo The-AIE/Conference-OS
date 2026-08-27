@@ -41,6 +41,11 @@ const TRIGGER_OPTIONS: Array<{
     label: 'Ticket milestones',
     description: 'Post at 25%, 50%, 75%, and 100% confirmed capacity.',
   },
+  {
+    value: 'PRODUCTION_TASK',
+    label: 'Production tasks',
+    description: 'Post when a Production Hub task is assigned or marked blocked.',
+  },
 ];
 
 export default function DiscordIntegrationSection({

@@ -333,6 +333,17 @@ model Organization {
   sizzleVideoUrl    String?
   sizzlePosterUrl   String?
 
+  /// #1182: homepage hero BACKGROUND media (distinct from the click-to-play
+  /// sizzle reel above). When set, the media renders full-bleed behind the
+  /// hero content in place of the default animated starfield; when all three
+  /// are null the hero keeps its current SpaceHeroBg (no behavior change).
+  /// The video autoplays muted/looped only when the viewer has not requested
+  /// reduced motion (else the poster/image shows); the poster is the required
+  /// still fallback. Image-only is a valid configuration on its own.
+  heroBackgroundImageUrl  String?
+  heroBackgroundVideoUrl  String?
+  heroBackgroundPosterUrl String?
+
   // ─── Contact and social ──────────────────────────────────────────────
   contactEmail      String?
   newsletterUrl     String?
@@ -1791,6 +1802,7 @@ enum SlackTrigger {
   NEW_REGISTRATION
   CFP_SUBMISSION
   TICKET_MILESTONE
+  PRODUCTION_TASK
 }
 
 enum SlackDeliveryStatus {
@@ -1844,6 +1856,7 @@ enum DiscordTrigger {
   NEW_REGISTRATION
   CFP_SUBMISSION
   TICKET_MILESTONE
+  PRODUCTION_TASK
 }
 
 enum DiscordDeliveryStatus {
@@ -2387,7 +2400,21 @@ model EventPageConfig {
   aboutBody    String? // rich-text/markdown intro block
   logoUrl      String?
   heroImageUrl String?
+  /// #1182: optional hero BACKGROUND video for the event page, sibling to
+  /// heroImageUrl (which stays the image case). Renders in the same hero
+  /// banner strip, autoplaying muted/looped only when reduced motion is not
+  /// requested; heroPosterUrl is the still fallback (falls back to
+  /// heroImageUrl when unset). Null = image-only / current behavior.
+  heroVideoUrl  String?
+  heroPosterUrl String?
   accentColor  String? // organizer-chosen accent; run through getReadableTextColor for AA
+  /// #9: hotel blocks (rate/deadline/booking link) + transit info for the
+  /// public Travel section. Shape: { hotels: [{ id, name, rate, bookingDeadline,
+  /// bookingUrl, address, notes }], transitInfo }. Parking is NOT duplicated
+  /// here — the Travel page reuses Venue.parkingInfo. Additive, nullable;
+  /// parsed defensively via @/lib/event-travel-content (unknown/invalid shapes
+  /// fall back to empty, never crash the public page).
+  travelContent Json?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -3882,6 +3909,13 @@ model SupportQueue {
   sortOrder      Int                 @default(0)
   /// #889: when true, organizers may receive email updates (assignment / inbound / mention).
   emailUpdatesEnabled Boolean        @default(true)
+  /// #1601 Auto-priority-by-queue: initial SupportCase.priority for a new case
+  /// landing in this queue, evaluated at creation alongside routing rules.
+  /// Null falls back to SupportCasePriority.NORMAL (see
+  /// src/lib/support/queues.ts:getNewCasePriorityForQueue). Sets only the
+  /// INITIAL value — never locks a case's priority; organizers may always
+  /// override afterward. Owner decision: Sponsors queue = HIGH.
+  defaultPriority     SupportCasePriority?
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
   cases          SupportCase[]
