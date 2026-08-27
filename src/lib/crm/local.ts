@@ -323,15 +323,20 @@ export async function listCrmPeople(
   // moves it onto the uncapped, durable contact-first path above).
   const FALLBACK_SAFETY_CEILING = 25_000;
   let truncated = false;
-  function checkFallbackOverflow(source: string, rows: { length: number }) {
-    if (rows.length >= FALLBACK_SAFETY_CEILING) {
+  // #1598 review round 2 (Codex note): query ceiling+1 and slice back down,
+  // so a source table with EXACTLY the ceiling's worth of rows doesn't
+  // trigger a false-positive truncation banner — only a genuine overflow does.
+  function capFallback<T>(source: string, rows: T[]): T[] {
+    if (rows.length > FALLBACK_SAFETY_CEILING) {
       truncated = true;
       log.error(
         `listCrmPeople fallback ceiling hit for ${source} on event ${eventId} ` +
-          `(>= ${FALLBACK_SAFETY_CEILING} rows). Some legacy records are not ` +
+          `(> ${FALLBACK_SAFETY_CEILING} rows). Some legacy records are not ` +
           `shown. Run the CRM contact-spine backfill for this organization.`,
       );
+      return rows.slice(0, FALLBACK_SAFETY_CEILING);
     }
+    return rows;
   }
   const linkedSubjectKeys = new Set(
     people.flatMap((p) => p.kinds.map((k) => `${k}:${p.id}`)),
@@ -344,7 +349,7 @@ export async function listCrmPeople(
       .filter((e): e is string => Boolean(e)),
   );
 
-  const [registrations, speakers, sponsors, vendors, volunteers] =
+  const [rawRegistrations, rawSpeakers, rawSponsors, rawVendors, rawVolunteers] =
     await Promise.all([
       prisma.registration.findMany({
         where: { eventId },
@@ -356,7 +361,7 @@ export async function listCrmPeople(
           organization: true,
         },
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-        take: FALLBACK_SAFETY_CEILING,
+        take: FALLBACK_SAFETY_CEILING + 1,
       }),
       prisma.cfpSubmission.findMany({
         where: {
@@ -371,7 +376,7 @@ export async function listCrmPeople(
           organization: true,
         },
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-        take: FALLBACK_SAFETY_CEILING,
+        take: FALLBACK_SAFETY_CEILING + 1,
       }),
       prisma.eventSponsor.findMany({
         where: { eventId },
@@ -386,7 +391,7 @@ export async function listCrmPeople(
             },
           },
         },
-        take: FALLBACK_SAFETY_CEILING,
+        take: FALLBACK_SAFETY_CEILING + 1,
       }),
       prisma.vendor.findMany({
         where: { eventId },
@@ -397,7 +402,7 @@ export async function listCrmPeople(
           contactEmail: true,
         },
         orderBy: { name: "asc" },
-        take: FALLBACK_SAFETY_CEILING,
+        take: FALLBACK_SAFETY_CEILING + 1,
       }),
       prisma.volunteerSignup.findMany({
         where: { eventId },
@@ -407,15 +412,15 @@ export async function listCrmPeople(
           email: true,
         },
         orderBy: { name: "asc" },
-        take: FALLBACK_SAFETY_CEILING,
+        take: FALLBACK_SAFETY_CEILING + 1,
       }),
     ]);
 
-  checkFallbackOverflow("registration", registrations);
-  checkFallbackOverflow("cfpSubmission", speakers);
-  checkFallbackOverflow("eventSponsor", sponsors);
-  checkFallbackOverflow("vendor", vendors);
-  checkFallbackOverflow("volunteerSignup", volunteers);
+  const registrations = capFallback("registration", rawRegistrations);
+  const speakers = capFallback("cfpSubmission", rawSpeakers);
+  const sponsors = capFallback("eventSponsor", rawSponsors);
+  const vendors = capFallback("vendor", rawVendors);
+  const volunteers = capFallback("volunteerSignup", rawVolunteers);
 
   const sponsorContacts = new Map<
     string,

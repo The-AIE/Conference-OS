@@ -188,6 +188,9 @@ export function crmCollisionSnapshotFingerprint(input: {
   incomingRoleHints: string[];
   existingFirstName?: string | null;
   existingLastName?: string | null;
+  /** #1598 review round 2 (Codex note): both are shown in the modal too. */
+  source?: string;
+  sourceLabel?: string | null;
 }): string {
   const parts = [
     input.incomingEmail,
@@ -199,6 +202,8 @@ export function crmCollisionSnapshotFingerprint(input: {
     [...input.incomingRoleHints].sort().join(","),
     input.existingFirstName ?? "",
     input.existingLastName ?? "",
+    input.source ?? "",
+    input.sourceLabel ?? "",
   ];
   return parts.join("␟");
 }

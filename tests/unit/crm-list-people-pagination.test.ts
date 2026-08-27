@@ -96,9 +96,9 @@ describe('listCrmPeople fallback pagination (#1598)', () => {
     expect(seen.size).toBe(total); // no row silently dropped
   });
 
-  it('sets truncated=true and never throws when a source table hits the safety ceiling', async () => {
+  it('sets truncated=true and never throws when a source table exceeds the safety ceiling', async () => {
     // One over the ceiling used inside listCrmPeople's fallback guard.
-    mocks.registrations = makeRegistrations(25_000);
+    mocks.registrations = makeRegistrations(25_001);
 
     const result = await listCrmPeople('evt-1', 'evt-slug', { limit: 50 });
 
@@ -106,6 +106,18 @@ describe('listCrmPeople fallback pagination (#1598)', () => {
     // Still returns a valid, usable page — truncation is reported, not fatal.
     expect(result.people.length).toBeGreaterThan(0);
   });
+
+  it(
+    'does not flag truncated for a source table landing EXACTLY on the ' +
+      'ceiling (#1598 review round 2, Codex note: off-by-one false positive)',
+    async () => {
+      mocks.registrations = makeRegistrations(25_000);
+
+      const result = await listCrmPeople('evt-1', 'evt-slug', { limit: 50 });
+
+      expect(result.truncated).toBe(false);
+    },
+  );
 
   it('does not flag truncated for an ordinary, well-under-ceiling event', async () => {
     mocks.registrations = makeRegistrations(25);

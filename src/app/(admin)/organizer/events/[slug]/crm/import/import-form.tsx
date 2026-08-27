@@ -264,7 +264,7 @@ export default function ProspectImportForm({ slug }: { slug: string }) {
               </select>
             </label>
             <label className="flex flex-col text-sm text-gray-300">
-              Default tags (comma-separated, applied to every row)
+              Default tags (comma-separated, applied only to rows with no tags of their own)
               <input
                 value={tagsInput}
                 onChange={(e) => setTagsInput(e.target.value)}

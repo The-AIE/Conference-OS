@@ -34,15 +34,20 @@ type CollisionRow = {
   organizationId: string;
   contactId: string;
   source: string;
+  sourceLabel: string | null;
   sourceFingerprint: string;
   incomingEmail: string;
   incomingFirstName: string | null;
   incomingLastName: string | null;
+  incomingCompanyName: string | null;
+  incomingJobTitle: string | null;
   incomingTags: string[];
   incomingRoleHints: string[];
   incomingSubjectKind: string;
   incomingSubjectId: string;
   incomingEventId: string | null;
+  existingFirstName: string | null;
+  existingLastName: string | null;
   status: string;
 };
 
@@ -305,14 +310,34 @@ vi.mock('@/lib/db', () => {
             where,
             data,
           }: {
-            where: { id: string; status?: { in: string[] } };
+            where: Record<string, unknown>;
             data: Partial<CollisionRow>;
           }) => {
-            const row = store.collisions.find(
-              (c) =>
-                c.id === where.id &&
-                (!where.status || where.status.in.includes(c.status)),
-            );
+            // Faithful-enough matcher for the optimistic-concurrency WHERE
+            // clause in resolvableClaimWhere: every key is either a plain
+            // scalar equality, an `{ in: [...] }` set membership (status),
+            // or an `{ equals: [...] }` array-equality (incomingTags /
+            // incomingRoleHints) — exactly what real Prisma/Postgres would
+            // evaluate atomically against the row's LIVE state.
+            const row = store.collisions.find((c) => {
+              for (const [key, condition] of Object.entries(where)) {
+                const actual = (c as unknown as Record<string, unknown>)[key];
+                if (condition && typeof condition === 'object' && !Array.isArray(condition)) {
+                  if ('in' in condition) {
+                    if (!(condition as { in: unknown[] }).in.includes(actual)) return false;
+                    continue;
+                  }
+                  if ('equals' in condition) {
+                    const expected = (condition as { equals: unknown }).equals;
+                    if (JSON.stringify(actual) !== JSON.stringify(expected)) return false;
+                    continue;
+                  }
+                  return false;
+                }
+                if (actual !== condition) return false;
+              }
+              return true;
+            });
             if (!row) return { count: 0 };
             Object.assign(row, data);
             return { count: 1 };
@@ -644,6 +669,67 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
     expect(result.ok).toBe(true);
     expect(store.collisions[0].status).toBe('accepted');
   });
+
+  it(
+    'claim-first ordering: a lost race in accept never creates a link ' +
+      '(#1598 review round 2, Codex High #1)',
+    async () => {
+      const { collisionId } = await seedOpenCollision();
+      // What accept's own read would have seen, before the reject below lands.
+      const staleOpenSnapshot = { ...store.collisions[0] };
+
+      const rejected = await rejectCrmContactCollision({
+        collisionId,
+        resolvedByUserId: 'user-1',
+      });
+      expect(rejected.ok).toBe(true);
+      expect(store.collisions[0].status).toBe('rejected');
+
+      vi.spyOn(prisma.crmContactCollision, 'findUnique').mockResolvedValueOnce(
+        staleOpenSnapshot as never,
+      );
+      const linksBefore = store.links.length;
+      const accepted = await acceptCrmContactCollision({
+        collisionId,
+        resolvedByUserId: 'user-2',
+      });
+
+      expect(accepted.ok).toBe(false);
+      // The whole point of claim-first: a lost race must not have created a
+      // link before the loss was detected.
+      expect(store.links).toHaveLength(linksBefore);
+      expect(store.collisions[0].status).toBe('rejected');
+    },
+  );
+
+  it(
+    'the atomic claim catches a CONTENT change with no fingerprint passed ' +
+      'at all (#1598 review round 2, Codex High #2/#3)',
+    async () => {
+      const { collisionId } = await seedOpenCollision();
+      const staleSnapshot = { ...store.collisions[0] };
+
+      // A concurrent re-run of the same source (e.g. a second CSV import
+      // pass) refreshes the incoming payload while the row stays "open" —
+      // status-only guards would miss this entirely.
+      store.collisions[0].incomingFirstName = 'SomeoneElse';
+
+      vi.spyOn(prisma.crmContactCollision, 'findUnique').mockResolvedValueOnce(
+        staleSnapshot as never,
+      );
+      // Deliberately no expectedSnapshotFingerprint — proves the guard is
+      // unconditional, not opt-in.
+      const result = await acceptCrmContactCollision({
+        collisionId,
+        resolvedByUserId: 'user-1',
+      });
+
+      expect(result.ok).toBe(false);
+      expect(store.links).toHaveLength(0);
+      expect(store.collisions[0].status).toBe('open');
+      expect(store.collisions[0].incomingFirstName).toBe('SomeoneElse');
+    },
+  );
 });
 
 describe('PARTNER event-scoped self-link (#1313 Step B)', () => {

@@ -541,7 +541,8 @@ export async function linkGroupOrderRegistrationsToCrmSafe(input: {
 /** Statuses from which any of accept/reject/skip may still transition. */
 const CRM_COLLISION_RESOLVABLE_STATUSES = ["open", "skipped"] as const;
 
-function collisionRowFingerprint(row: {
+type CollisionSnapshotRow = {
+  id: string;
   incomingEmail: string;
   incomingFirstName: string | null;
   incomingLastName: string | null;
@@ -551,25 +552,25 @@ function collisionRowFingerprint(row: {
   incomingRoleHints: string[];
   existingFirstName: string | null;
   existingLastName: string | null;
-}): string {
-  return crmCollisionSnapshotFingerprint(row);
-}
+  source: string;
+  sourceLabel: string | null;
+};
 
 /**
- * #1598 review round 1 (Codex, High #2): if `expectedSnapshotFingerprint` is
- * supplied, it must match what the row currently holds. A repeat backfill or
- * import can refresh an OPEN collision's incoming payload
- * (recordCrmContactCollision upserts by sourceFingerprint) while an admin has
- * the review modal open — this closes that gap by refusing to act on a
- * payload that no longer matches what was reviewed, rather than silently
- * resolving whatever the row now contains.
+ * #1598 review round 1 (Codex, High #2 — early, friendly form): if the
+ * caller supplied `expectedSnapshotFingerprint`, tell them immediately when
+ * it no longer matches, rather than only failing at the atomic claim below.
+ * This is NOT the actual safety mechanism (that's `resolvableClaimWhere`,
+ * which runs unconditionally) — it exists purely so a caller who DID pass a
+ * fingerprint gets a clear "refresh and try again" instead of the generic
+ * race message.
  */
 function checkSnapshotFreshness(
-  row: Parameters<typeof collisionRowFingerprint>[0],
+  row: CollisionSnapshotRow,
   expectedSnapshotFingerprint: string | undefined,
 ): { ok: true } | { ok: false; error: string } {
   if (expectedSnapshotFingerprint === undefined) return { ok: true };
-  if (collisionRowFingerprint(row) !== expectedSnapshotFingerprint) {
+  if (crmCollisionSnapshotFingerprint(row) !== expectedSnapshotFingerprint) {
     return {
       ok: false,
       error:
@@ -579,10 +580,52 @@ function checkSnapshotFreshness(
   return { ok: true };
 }
 
+/**
+ * #1598 review round 2 (Codex, High #1 + #2 + #3): the actual concurrency
+ * guard. Every reviewable field the modal displays becomes part of the
+ * WHERE clause of the SAME atomic UPDATE that performs the status
+ * transition — not a separate pre-check. This closes all three round-2
+ * findings at once:
+ *   - runs BEFORE any CrmContact/CrmContactLink side effect (claim-first),
+ *     so a lost race never creates a link for a collision that ends up
+ *     "rejected" (High #1);
+ *   - the freshness comparison IS the write's own predicate, evaluated by
+ *     Postgres atomically against the row's live state, not a value read
+ *     moments earlier by the app (High #2);
+ *   - it is unconditional — it does not depend on the caller having passed
+ *     `expectedSnapshotFingerprint` at all, so there is no "fails open"
+ *     path for a caller that omits it (High #3).
+ * A row whose relevant fields changed in ANY way since `row` was read — by
+ * another admin's decision OR by a re-run backfill/import refreshing the
+ * incoming payload — simply does not match this WHERE clause, and the
+ * claim reports 0 affected rows instead of resolving stale content.
+ */
+function resolvableClaimWhere(row: CollisionSnapshotRow): Prisma.CrmContactCollisionWhereInput {
+  return {
+    id: row.id,
+    status: { in: [...CRM_COLLISION_RESOLVABLE_STATUSES] },
+    incomingEmail: row.incomingEmail,
+    incomingFirstName: row.incomingFirstName,
+    incomingLastName: row.incomingLastName,
+    incomingCompanyName: row.incomingCompanyName,
+    incomingJobTitle: row.incomingJobTitle,
+    incomingTags: { equals: row.incomingTags },
+    incomingRoleHints: { equals: row.incomingRoleHints },
+    existingFirstName: row.existingFirstName,
+    existingLastName: row.existingLastName,
+    source: row.source,
+    sourceLabel: row.sourceLabel,
+  };
+}
+
+const CRM_COLLISION_RACE_ERROR =
+  "Collision was resolved or changed by someone else just now — refresh and try again.";
+
 export async function acceptCrmContactCollision(input: {
   collisionId: string;
   resolvedByUserId: string;
-  /** #1598: fingerprint of the row the human actually reviewed (optional for callers/tests that don't need the staleness guard). */
+  /** #1598: fingerprint of the row the human actually reviewed — optional
+   * only for the early, friendlier error; the real guard below runs either way. */
   expectedSnapshotFingerprint?: string;
 }): Promise<
   | { ok: true; contactId: string; linkStatus: "created" | "existing" }
@@ -599,6 +642,21 @@ export async function acceptCrmContactCollision(input: {
   }
   const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint);
   if (!freshness.ok) return freshness;
+
+  // Claim FIRST — before touching CrmContact/CrmContactLink at all. If this
+  // loses the race (someone else already decided, or the row's content
+  // moved), we stop here with no identity side effects whatsoever.
+  const claimed = await prisma.crmContactCollision.updateMany({
+    where: resolvableClaimWhere(row),
+    data: {
+      status: "accepted",
+      resolvedByUserId: input.resolvedByUserId,
+      resolvedAt: new Date(),
+    },
+  });
+  if (claimed.count === 0) {
+    return { ok: false, error: CRM_COLLISION_RACE_ERROR };
+  }
 
   const incomingKey = resolveSubjectKindKey({
     subjectKindKey: row.incomingSubjectKindKey,
@@ -623,6 +681,13 @@ export async function acceptCrmContactCollision(input: {
     ignoreCollision: true,
   });
   if (ensured.status === "invalid_email") {
+    // We already claimed "accepted" above. A stored email failing
+    // normalization here is a data problem on the row, not a race — revert
+    // the claim so the collision doesn't get stuck "accepted" with no link.
+    await prisma.crmContactCollision.updateMany({
+      where: { id: row.id, status: "accepted" },
+      data: { status: "open", resolvedByUserId: null, resolvedAt: null },
+    });
     return { ok: false, error: "Stored collision email is invalid" };
   }
 
@@ -638,26 +703,6 @@ export async function acceptCrmContactCollision(input: {
     subjectId,
   });
 
-  // #1598 review round 1 (Codex, High #1): conditional update + affected-row
-  // check closes the TOCTOU race between the read above and this write — a
-  // concurrent accept/reject/skip on the same row can no longer be silently
-  // clobbered. The link/contact side effects above are idempotent (unique
-  // constraints), so a lost race here does not corrupt data — it only means
-  // this actor's STATUS transition did not win, which we now report.
-  const updated = await prisma.crmContactCollision.updateMany({
-    where: { id: row.id, status: { in: [...CRM_COLLISION_RESOLVABLE_STATUSES] } },
-    data: {
-      status: "accepted",
-      resolvedByUserId: input.resolvedByUserId,
-      resolvedAt: new Date(),
-    },
-  });
-  if (updated.count === 0) {
-    return {
-      ok: false,
-      error: "Collision was resolved by someone else just now — refresh and try again.",
-    };
-  }
   return { ok: true, contactId: ensured.contactId, linkStatus };
 }
 
@@ -678,19 +723,16 @@ export async function rejectCrmContactCollision(input: {
   const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint);
   if (!freshness.ok) return freshness;
 
-  const updated = await prisma.crmContactCollision.updateMany({
-    where: { id: row.id, status: { in: [...CRM_COLLISION_RESOLVABLE_STATUSES] } },
+  const claimed = await prisma.crmContactCollision.updateMany({
+    where: resolvableClaimWhere(row),
     data: {
       status: "rejected",
       resolvedByUserId: input.resolvedByUserId,
       resolvedAt: new Date(),
     },
   });
-  if (updated.count === 0) {
-    return {
-      ok: false,
-      error: "Collision was resolved by someone else just now — refresh and try again.",
-    };
+  if (claimed.count === 0) {
+    return { ok: false, error: CRM_COLLISION_RACE_ERROR };
   }
   return { ok: true };
 }
@@ -702,10 +744,9 @@ export async function rejectCrmContactCollision(input: {
  * the same source keep refreshing the snapshot via recordCrmContactCollision)
  * without a silent, unrecorded no-op standing in for a real decision.
  *
- * #1598 review round 1 (Codex, High #1): skip must NEVER overwrite an
- * already-terminal (accepted/rejected) row even if this call started before
- * that transition landed — the conditional `updateMany` below only matches
- * rows still in open/skipped, and a lost race is reported, not swallowed.
+ * #1598 review round 2 (Codex, High #1/#2/#3): skip must never overwrite a
+ * row whose status OR content moved since it was read — `resolvableClaimWhere`
+ * enforces both, atomically, unconditionally.
  */
 export async function skipCrmContactCollision(input: {
   collisionId: string;
@@ -722,19 +763,16 @@ export async function skipCrmContactCollision(input: {
   const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint);
   if (!freshness.ok) return freshness;
 
-  const updated = await prisma.crmContactCollision.updateMany({
-    where: { id: row.id, status: { in: [...CRM_COLLISION_RESOLVABLE_STATUSES] } },
+  const claimed = await prisma.crmContactCollision.updateMany({
+    where: resolvableClaimWhere(row),
     data: {
       status: "skipped",
       resolvedByUserId: input.resolvedByUserId,
       resolvedAt: new Date(),
     },
   });
-  if (updated.count === 0) {
-    return {
-      ok: false,
-      error: "Collision was resolved by someone else just now — refresh and try again.",
-    };
+  if (claimed.count === 0) {
+    return { ok: false, error: CRM_COLLISION_RACE_ERROR };
   }
   return { ok: true };
 }

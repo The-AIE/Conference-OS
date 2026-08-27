@@ -994,13 +994,16 @@ export async function listCrmContactCollisionsAction(
     const organizationId = await getSiteOrganizationId();
     if (!organizationId) return { success: true, rows: [], truncated: false };
 
-    const rows = await prisma.crmContactCollision.findMany({
+    // #1598 review round 2 (Codex note): take ceiling+1 and slice, so a
+    // queue that lands EXACTLY at the ceiling doesn't produce a false
+    // "truncated" banner — only a queue that genuinely exceeds it does.
+    const fetched = await prisma.crmContactCollision.findMany({
       where: {
         organizationId,
         status: { in: ['open', 'skipped'] },
       },
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
-      take: CRM_COLLISION_QUEUE_CEILING,
+      take: CRM_COLLISION_QUEUE_CEILING + 1,
       select: {
         id: true,
         status: true,
@@ -1018,7 +1021,8 @@ export async function listCrmContactCollisionsAction(
         createdAt: true,
       },
     });
-    const truncated = rows.length >= CRM_COLLISION_QUEUE_CEILING;
+    const truncated = fetched.length > CRM_COLLISION_QUEUE_CEILING;
+    const rows = truncated ? fetched.slice(0, CRM_COLLISION_QUEUE_CEILING) : fetched;
     if (truncated) {
       log.error(
         `listCrmContactCollisionsAction: hit the ${CRM_COLLISION_QUEUE_CEILING}-row ` +
