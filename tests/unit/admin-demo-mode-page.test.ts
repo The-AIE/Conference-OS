@@ -149,4 +149,38 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
       /revalidatePath\(`\/organizer\/admin\/demo-mode`\)/
     );
   });
+
+  it("sweeps BOTH single and group open Stripe checkout sessions when demo mode turns on (#1569)", async () => {
+    // Primary #1569 prevention: turning demo mode ON must expire+cancel every
+    // still-payable Stripe Checkout Session for the event so a pre-toggle URL
+    // can never be paid afterward. The group sweep is the twin of the single
+    // sweep; dropping either call reopens the toggle-race charge this issue
+    // closes, so pin that both are invoked under the `demoMode === true` guard.
+    const source = await readFile(
+      "src/app/(admin)/organizer/events/[slug]/settings/actions.ts",
+      "utf8"
+    );
+    const fnStart = source.indexOf("export async function updateDemoMode");
+    const snippet = source.slice(fnStart, fnStart + 2500);
+    const guard = snippet.match(/if \(demoMode === true\) \{([\s\S]*?)\n {2}\}/);
+    expect(guard).not.toBeNull();
+    const guardBody = guard?.[1] ?? "";
+    expect(guardBody).toContain("await sweepOpenDemoCheckoutSessions(eventId)");
+    expect(guardBody).toContain(
+      "await sweepOpenDemoGroupCheckoutSessions(eventId)"
+    );
+
+    // Codex #1583 atomicity: the group sweep's order-cancel and seat-cancel must
+    // commit as ONE transaction, or a throw between them leaves the order
+    // CANCELLED with seats stuck PENDING and no way to re-sweep. Pin that the
+    // sweep body wraps its cancellation in prisma.$transaction.
+    const groupFnStart = source.indexOf(
+      "async function sweepOpenDemoGroupCheckoutSessions"
+    );
+    expect(groupFnStart).toBeGreaterThan(-1);
+    const groupFnBody = source.slice(groupFnStart, groupFnStart + 1600);
+    expect(groupFnBody).toContain("prisma.$transaction");
+    // The seat cancel must run on the transaction client (tx.), not autocommit.
+    expect(groupFnBody).toMatch(/tx\.registration\.updateMany/);
+  });
 });

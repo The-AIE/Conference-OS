@@ -44,6 +44,9 @@ const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
   registrationFindMany: vi.fn(),
   registrationUpdateMany: vi.fn(),
+  groupOrderFindMany: vi.fn(),
+  groupOrderUpdateMany: vi.fn(),
+  transaction: vi.fn(),
   stripeCheckoutSessionsExpire: vi.fn(),
 }));
 
@@ -61,6 +64,11 @@ vi.mock('@/lib/db', () => ({
       findMany: mocks.registrationFindMany,
       updateMany: mocks.registrationUpdateMany,
     },
+    groupOrder: {
+      findMany: mocks.groupOrderFindMany,
+      updateMany: mocks.groupOrderUpdateMany,
+    },
+    $transaction: mocks.transaction,
   },
 }));
 vi.mock('@/lib/stripe', () => ({
@@ -200,6 +208,16 @@ describe('Demo Mode — toggle authorization (issue #236)', () => {
     vi.clearAllMocks();
     mocks.registrationFindMany.mockResolvedValue([]);
     mocks.registrationUpdateMany.mockResolvedValue({ count: 0 });
+    // #1569 group sweep: default to no open group orders (a no-op) so the
+    // single-sweep assertions here are unaffected.
+    mocks.groupOrderFindMany.mockResolvedValue([]);
+    mocks.groupOrderUpdateMany.mockResolvedValue({ count: 0 });
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        groupOrder: { updateMany: mocks.groupOrderUpdateMany },
+        registration: { updateMany: mocks.registrationUpdateMany },
+      })
+    );
     mocks.stripeCheckoutSessionsExpire.mockResolvedValue(null);
   });
 
@@ -239,6 +257,16 @@ describe('Demo Mode — retroactive checkout sweep (issue #1464)', () => {
     // Default to "cancel succeeded" so the happy-path test below expires the
     // session; the toggle-off-race test overrides this to `{ count: 0 }`.
     mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
+    // #1569 group sweep: default to no open group orders (a no-op) so the
+    // single-sweep assertions here are unaffected.
+    mocks.groupOrderFindMany.mockResolvedValue([]);
+    mocks.groupOrderUpdateMany.mockResolvedValue({ count: 0 });
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        groupOrder: { updateMany: mocks.groupOrderUpdateMany },
+        registration: { updateMany: mocks.registrationUpdateMany },
+      })
+    );
     mocks.stripeCheckoutSessionsExpire.mockResolvedValue(null);
   });
 

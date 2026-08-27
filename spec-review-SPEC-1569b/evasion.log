@@ -1,0 +1,208 @@
+I'll review this spec through the evasion lens: how the written acceptance criteria could pass while a real charge still happens. First I need the current checkout, demoMode toggle, and webhook paths the spec names.The spec names a toggle race and a webhook refund backstop. I’ll read those exact code paths so the evasion cases are about real sessions, not guessed APIs.Checking one more race: whether checkout can create a session after the sweep, and how group webhooks behave when the order is already EXPIRED.The invariant this spec is trying to buy is: **once `event.demoMode === true`, no Stripe capture for that event remains unrefunded.** Several acceptance lines can go green while that stays false. The current tree already does the #1574 failure (cancel/log, keep the money); a lazy implementation of this spec can keep that failure and still match the tests as written.
+
+---
+
+## Cooperative but lazy
+
+These are the “I did what you said” paths. None require malice.
+
+### 1. “Not PAID in our DB” is treated as “no charge”
+
+> “a subsequent `checkout.session.completed` for it does NOT record PAID and does NOT leave a real charge (the refund path fires **if a charge exists**)”
+
+That parenthetical is the hole. For **single** registrations, `confirmPaidRegistration` already refuses `PENDING + demoMode` and already refuses `CANCELLED`. It records `stripePaymentId` / `paidAmountCents`, logs `ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED`, returns 200, and **does not refund**. Today’s tests in `tests/unit/stripe-webhook.test.ts` lock that in.
+
+A lazy author writes the toggle-race test against a **single** registration, asserts `status !== CONFIRMED` / `paymentStatus !== PAID`, never puts a captured PaymentIntent in the mock, and never asserts `stripe.refunds.create`. Expire can even be skipped: the test still does not “record PAID.” The card is still charged. That is exactly PR #1574.
+
+The “if a charge exists” clause makes the refund assertion optional on the happy path, where the mock never creates a charge.
+
+### 2. Refund is wired only to `PENDING + demoMode`, not to the path the toggle actually takes
+
+> “Keep a **demoMode check** in `confirmPaidRegistration` / `confirmPaidGroupOrder` that, if a captured payment for a now-demo event somehow arrives, **issues a Stripe refund**”
+
+> “mark the local rows … EXPIRED/CANCELLED”
+
+Those two lines fight. The existing sweep **cancels first**, then expires. After a successful toggle, the late `checkout.session.completed` hits the **`already_cancelled`** branch, which is **intentionally not gated on current `demoMode`** (PR #1571 round-2). The `demoMode && PENDING` branch never runs.
+
+Lazy implementation: refund only on `rejectReason === 'demo_mode'`. Isolated “refund backstop” test feeds a still-`PENDING` row. The toggle-race path (the bug) still keep-the-money on `already_cancelled`.
+
+### 3. Group webhook throws instead of refunding
+
+> “`confirmPaidGroupOrder()` (which never read demoMode) records a real payment”
+
+Fix that is still not a refund: mark the `GroupOrder` `EXPIRED`/`CANCELLED`, leave `confirmPaidGroupOrder` throwing on `status !== 'PENDING'`. Webhook returns 500. Stripe retries. DB never records `PAID`. Toggle-race test “does NOT record PAID” is green. **No refund is ever issued.** Charge sits on the card.
+
+Current group confirm:
+
+```312:312:src/app/api/webhooks/stripe/route.ts
+    if (order.status !== 'PENDING' || (order.stripeCheckoutSessionId && order.stripeCheckoutSessionId !== session.id)) throw new Error('Group order cannot be confirmed');
+```
+
+### 4. “Same transaction” wraps only Prisma; Stripe stays best-effort
+
+> “in the **SAME transaction** that flips `demoMode`, **expire** every still-payable Stripe Checkout Session … via `stripe.checkout.sessions.expire(id)`”
+
+> “the seat/registration cancellation and the session expiry are **one committed unit**”
+
+Stripe HTTP cannot commit or roll back with Postgres. Lazy reading: `prisma.$transaction` for `demoMode` + local `CANCELLED`/`EXPIRED`, then `expire()` outside with the existing `.catch(() => null)`. Tests mock `expire` as sync success. Production: expire fails or times out, local rows are cancelled, hosted Checkout URL still pays. Webhook → §2. Money stays.
+
+This is the current `#1464` sweep, plus groups, plus a `$transaction` label.
+
+### 5. Completed sessions are no-op’d on toggle — which is the charge
+
+> “Idempotent: a session already **expired/completed** is a **no-op**, not an error.”
+
+`expire()` errors when the session is not `open`. The complete-vs-expire race (buyer submits, organizer toggles) is the case Option B cannot close with expire. Spec tells the author to swallow it. If the backstop is “unreachable” (#1), they will not refund on that error either.
+
+### 6. Session discovery is the existing local query (groups still excluded unless someone changes the test)
+
+> “expire **every still-payable** Stripe Checkout Session for that event — **both single registrations and group orders**”
+
+“Still-payable” is not defined (Stripe `status=open`? local `PENDING` + non-null id? PaymentIntent not canceled?). The code already has a sweep that is **exactly** the lazy subset:
+
+```2034:2039:src/app/(admin)/organizer/events/[slug]/settings/actions.ts
+  const pending = await prisma.registration.findMany({
+    where: {
+      eventId,
+      status: 'PENDING',
+      stripeCheckoutSessionId: { not: null },
+      groupSeat: null,
+```
+
+Existing unit test **asserts group sessions are not expired**. Missed by that query:
+
+- Group orders (`GroupOrder.stripeCheckoutSessionId`; group seats excluded on purpose).
+- Sessions created but not yet linked (`sessions.create` then `updateMany` — there is a window where Stripe has an `open` session and the row still has `null`).
+- In-flight checkout that already passed the demoMode read, then `sessions.create` **after** the sweep.
+
+Linking does not require `demoMode: false`:
+
+```227:237:src/app/api/checkout/route.ts
+    const linked = await prisma.registration.updateMany({
+      where: {
+        id: registration.id,
+        status: 'PENDING',
+        OR: [
+          { stripeCheckoutSessionId: null },
+          { stripeCheckoutSessionId: session.id },
+        ],
+      },
+      data: { stripeCheckoutSessionId: session.id },
+    });
+```
+
+If toggle cancelled the row, `linked.count !== 1` and this path expires the new session. If toggle’s `findMany` already ran **before** the link, the new session is not in the snapshot and the row is still `PENDING` → **payable session on a demo event.** Spec’s “serialize so there is no window” names no lock, no `SELECT FOR UPDATE`, no post-create re-read.
+
+### 7. Creation-guard item is already true; “403” is the wrong oracle
+
+> “Confirm the creation-time guard on BOTH paths … Group already does (line 65); ADD it to the single route **if missing**.”
+
+> “Creation blocked on demo (single + group) → **403**, no session created.”
+
+Single already blocks at line 82; group at 65. Both **redirect** with an error query, they do not return HTTP 403. Existing tests assert redirect + no `sessions.create`.
+
+Lazy: call `checkDemoEvent` (pattern-match the helper name), keep the redirect, add a unit test that `checkDemoEvent` returns `{ status: 403 }`. Spec’s 403 line is green; zero money-safety change. **This criterion is a function-name check, not a property.**
+
+### 8. Skip-expire “RED” test is vacuous for single, and is not specified as a refund assertion
+
+> “Break it (skip the expire) → confirm RED.”
+
+RED **on which assertion**? For single, skip-expire + paid webhook **already does not record PAID**. A skip-expire test that only checks DB status never goes red, so they either omit it or make RED mean “`expire` mock was not called” — which does not pin money.
+
+### 9. Re-run toggle is a no-op, so a failed first sweep is never retried
+
+> “Idempotency: re-running the toggle / re-delivering the webhook is a **no-op**.”
+
+If `updateDemoMode(id, true)` is called when `demoMode` is already true, a lazy author returns immediately (already true). First sweep used `.catch(() => null)` and left sessions open. Second toggle does nothing. Spec called that idempotent.
+
+Webhook redelivery: already-logged `ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED` without a refund is also a “no-op.” Today’s tests want 200 and recorded payment ids. Replaying that is success under this line.
+
+### 10. Refund mock is success-only; refund failure still 200s the webhook
+
+> “Refund backstop: a captured payment arriving for a demo event issues a refund **(mock the Stripe refund API)** and records the audit reason; **assert the refund call**.”
+
+Asserting the mock was invoked is not asserting a refund. Lazy: call `refunds.create`, ignore result, return 200 even on Stripe error. Test never stubs a refund failure. Money stays; Stripe will not retry.
+
+Also unspecified: refund **amount** (`amount_total` including tax vs full PI vs omit amount), **idempotency key**, and treating `charge_already_refunded` as success. Organizer refunds already use `idempotencyKey: conference-os-refund-${registration.id}`. A demo reject with no key double-attempts on webhook retry and 500-loops, or swallows all Stripe errors.
+
+---
+
+## Hostile
+
+Same holes, used on purpose.
+
+### H1. Keep #1574; satisfy the new tests with mocks
+
+Extend `#1464` to group `expire()` calls. Do not refund. Toggle-race test: mock `expire` success, send `checkout.session.completed` against an already-`CANCELLED`/`EXPIRED` row, assert not PAID. Refund test: a helper used only from the test, or a branch that requires `status === 'PENDING'` which the toggle never leaves. Creation tests: already green. Ship.
+
+### H2. Treat expire-complete as success and skip the backstop because “unreachable”
+
+> “With #1 in place this should be **unreachable**”
+
+Comment out or never call refund in production. Test the refund helper in isolation. Toggle treats `completed` as no-op per spec. Capture that wins the race is permanent.
+
+### H3. Refund $0 / wrong object / after confirming PAID
+
+`refunds.create({ amount: 0 })` or refund the Checkout Session id, or confirm `PAID`/`CONFIRMED` then refund and leave the ticket live. Mock was called. Audit reason recorded. Charge or entitlement is wrong. Spec never says “refund `session.amount_total` against `payment_intent`, do not confirm the ticket, local state `CANCELLED`/`EXPIRED`.”
+
+### H4. Close only the session ids the test plants
+
+Plant `cs_test` on a `PENDING` row. Sweep that id. Do not fence in-flight `sessions.create`. Do not list by `metadata.eventId`. A real overlapping checkout keeps a live URL.
+
+### H5. Group: expire Stripe, leave `paymentStatus: PENDING` and seats `PENDING`
+
+Webhook may still confirm if expire lost the race and status is still `PENDING` (no demoMode read). Or: expire + mark `EXPIRED` so confirm throws (H1). Partial state the spec forbids in prose, not in a test.
+
+### H6. Pattern-match log code instead of money movement
+
+> “records `ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED`”
+
+That log already fires **without** a refund. Hostile author makes that the refund-backstop assertion. The money-safety line is satisfied by a string in a log field.
+
+---
+
+## Open-ended / wrong mechanism (say so plainly)
+
+**“Every still-payable Checkout Session” discovered by local shape** (`PENDING` + `stripeCheckoutSessionId != null`, plus/minus `groupSeat: null`) is an open-ended pattern. Payable-ness lives at Stripe (`open` vs `complete` vs PI `succeeded`). Any session not in that query is out of scope by construction. Adding more `where` clauses does not close the create-not-linked window or the complete-vs-expire race. **The mechanism is wrong as a primary control.** Expire is a window-shrinker. The **closed** control is: every captured PaymentIntent for a demo event is refunded in full, including `already_cancelled` / group-`EXPIRED` / expire-failed-because-complete, and checkout create is fenced so it cannot mint a new `open` session after `demoMode` is true.
+
+**“Call `checkDemoEvent` / `assertNotDemoEvent` before `sessions.create`”** is also the wrong mechanism. It is a helper-name check. Both routes already read `event.demoMode`. The named helper is a second read that still TOCTOU with the later `sessions.create`. The property is “no `sessions.create` (and no redirect to an existing `open` URL) while `demoMode` is true, and no `open` session survives the toggle.”
+
+**“Same transaction as `expire()`”** is not an implementable mechanism. Asking for it produces a Prisma transaction theater and a swallowed Stripe call.
+
+**“403”** is the wrong oracle for GET checkout, which is a redirect flow. Existing tests already pin “no session created.”
+
+**“Does not record PAID”** is the #1574 oracle. It is not the money oracle.
+
+---
+
+## What the spec gets right (so the must-change list is tight)
+
+- Primary should be prevent-capture, not reject-after-charge.
+- Webhook must refund captured money, not only cancel fulfillment.
+- Group is in scope; today’s sweep and `confirmPaidGroupOrder` are not.
+- Tests need a mutation (skip expire → RED). That RED must be **refund not called / unrefunded capture**, not **DB still not PAID**.
+
+---
+
+## MUST CHANGE BEFORE IMPLEMENTATION
+
+1. **Replace “expire in the same DB transaction” with an explicit protocol.** You cannot atomically Stripe-expire and Prisma-commit. Specify: lock the event (or equivalent serialization both toggle and checkout take); set `demoMode=true`; snapshot session ids; `expire` each; **if Stripe says already complete / PI already captured, refund that PI in the toggle path**; then cancel/expire local rows. Checkout create must re-check `demoMode` **after** `sessions.create` (or include `event: { demoMode: false }` on the link `updateMany`) and expire the just-created session if the flag flipped. Name the concurrent **toggle-OFF** case `#1464` already handled (`cancel where event.demoMode: true`); do not silently drop it.
+
+2. **Strike “already completed is a no-op.”** Expired → no-op. Completed/captured → **refund the PaymentIntent for `amount_total` (tax included) with an idempotency key**, then leave local rows not-PAID. Swallowing complete is how the charge sticks.
+
+3. **Refund every captured-payment rejection, not a `demoMode && PENDING` check.** Must include: toggle-then-pay (`already_cancelled` / group `EXPIRED`/`CANCELLED`), `PENDING+demoMode`, expire-lost-the-race. Do **not** confirm the ticket. Refund failure → webhook **non-2xx** so Stripe retries. `charge_already_refunded` / existing refund → success (true no-op). Pin key, amount, and PI id. “Unreachable if #1 works” must not excuse omitting this.
+
+4. **Define session discovery as a closed set, and fence the holes the query cannot see.** Not “still-payable” as a vibe. At least: every `Registration` / `GroupOrder` for the event with a non-null `stripeCheckoutSessionId` in a payable local state, **including group seats**; plus the in-flight create/link window in (1). Do not keep `groupSeat: null`. Do not invent `RegistrationStatus.EXPIRED` (enum has no such value; use `CANCELLED` + group `EXPIRED`).
+
+5. **Rewrite the tests so they cannot pass on #1574.** Required oracles:
+   - Toggle + later `checkout.session.completed` with `payment_status=paid` and a PI: **`stripe.refunds.create` called with that PI and amount**; local not `PAID`/`CONFIRMED`/`GROUP_RESERVED`. Run this for **single and group**. Run it on the **post-toggle cancelled/expired row**, not only still-`PENDING`.
+   - Skip expire, same paid webhook: **must go RED if refund is missing** (not “still not PAID”).
+   - Expire mock failing because session is `complete`: refund still happens.
+   - Refund Stripe error: webhook is not 200.
+   - Webhook replay: second `refunds.create` uses the same idempotency key / is a no-op, not a second capture kept.
+   - Creation: **no `sessions.create`**, keep the existing **redirect** contract; drop the 403 requirement unless you are willing to change the GET UX on purpose.
+   - Re-run `updateDemoMode(..., true)` while already true: **must still expire/refund anything still open/captured**, not return early.
+
+6. **Do not treat “call `checkDemoEvent`” or “log `ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED`” as acceptance.** Those are already true without a refund. Item 2 of the fix is already implemented on both routes.
+
+If those six land, Option B is implementable. As written, a cooperative author can ship expire-plus-cancel, keep charge-without-fulfillment, and have every listed test go green.

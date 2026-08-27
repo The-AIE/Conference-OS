@@ -121,6 +121,94 @@ function paidAmountCents(session: Stripe.Checkout.Session): number {
   return amount;
 }
 
+/**
+ * #1569 (Codex #1574 finding): when a captured payment is rejected — a demo-mode
+ * event, or an order already CANCELLED/EXPIRED — the money has already moved, so
+ * cancelling fulfillment without refunding leaves a real charge with nothing
+ * delivered. Initiate a refund of the captured PaymentIntent. Idempotent under
+ * Stripe's webhook retries: `idempotencyScope` is a STABLE per-order id, so a
+ * re-delivered webhook reuses the same key and Stripe returns the existing refund
+ * rather than issuing a second one.
+ *
+ * Returns the refund's true lifecycle status, not a boolean (Codex #1583 review):
+ *  - 'succeeded'  — money is back.
+ *  - 'pending'    — Stripe accepted the refund and will settle it asynchronously
+ *                   (e.g. insufficient balance holds a card refund as pending, or
+ *                   `requires_action`). The money WILL return barring a later
+ *                   failure; treated as accepted, NOT as terminally confirmed.
+ *  - 'failed'     — Stripe rejected the refund, or the API call threw. The charge
+ *                   is still captured; the caller records a durable, loud
+ *                   operator-reconciliation signal.
+ *
+ * A synchronous webhook cannot durably confirm a `pending` refund's eventual
+ * outcome — that needs a `charge.refund.updated` reconciliation handler, tracked
+ * as follow-up (see PR #1583 description). This function no longer over-claims a
+ * created refund as confirmed, and the caller never returns a non-2xx retry loop
+ * (which Stripe's idempotency cache can turn into a replayed failure).
+ */
+type RefundOutcome = 'succeeded' | 'pending' | 'failed';
+
+/** Honest, status-specific audit summary for a rejected captured payment. */
+function capturedPaymentRejectedSummary(
+  subject: 'registration' | 'group order',
+  refundStatus: RefundOutcome
+): string {
+  const base = `Captured payment not confirmed: ${subject} is CANCELLED`;
+  if (refundStatus === 'succeeded') return `${base} (refunded)`;
+  if (refundStatus === 'pending') return `${base} (refund pending)`;
+  return `${base} (REFUND FAILED — manual reconciliation required)`;
+}
+
+async function refundCapturedPayment(
+  session: Stripe.Checkout.Session,
+  idempotencyScope: string
+): Promise<RefundOutcome> {
+  const paymentIntent = paymentIntentId(session);
+  if (!paymentIntent) {
+    // No PaymentIntent means nothing was captured to refund (treat as settled).
+    log.warn('Captured-payment reject had no payment intent to refund', {
+      code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+      sessionId: session.id,
+    });
+    return 'succeeded';
+  }
+  try {
+    const refund = await stripe.refunds.create(
+      { payment_intent: paymentIntent },
+      { idempotencyKey: `conference-os-refund-${idempotencyScope}` }
+    );
+    // Stripe Refund.status: succeeded | pending | requires_action | failed |
+    // canceled. Only failed/canceled means the money did NOT start coming back.
+    if (refund.status === 'failed' || refund.status === 'canceled') {
+      log.error('Stripe rejected the refund for a captured payment', undefined, {
+        code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
+        sessionId: session.id,
+        paymentIntent,
+        refundId: refund.id,
+        refundStatus: refund.status,
+      });
+      return 'failed';
+    }
+    const outcome: RefundOutcome =
+      refund.status === 'succeeded' ? 'succeeded' : 'pending';
+    log.info('Refund initiated for rejected captured payment', {
+      code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+      sessionId: session.id,
+      paymentIntent,
+      refundId: refund.id,
+      refundStatus: refund.status,
+    });
+    return outcome;
+  } catch (err) {
+    log.error('Failed to create refund for a captured payment', err, {
+      code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
+      sessionId: session.id,
+      paymentIntent,
+    });
+    return 'failed';
+  }
+}
+
 async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
   const registrationId = session.metadata?.registrationId;
   const eventId = session.metadata?.eventId;
@@ -288,7 +376,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
     const order = await tx.groupOrder.findUnique({
       where: { id: groupOrderId },
       include: {
-        event: { select: { totalCapacity: true } },
+        event: { select: { totalCapacity: true, demoMode: true } },
         seats: {
           select: {
             registration: {
@@ -308,6 +396,53 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
     if (order.paymentStatus === 'PAID') {
       if (order.stripePaymentId !== stripePaymentId) throw new Error('Group order was paid by a different payment');
       return { order, newlyConfirmed: false };
+    }
+    // #1569 group twin of confirmPaidRegistration's #1464 branch: a group order
+    // already CANCELLED/EXPIRED (e.g. swept when the organizer turned demo mode
+    // ON) must NOT be resurrected to PAID by a late-arriving payment, and must
+    // NOT 500-loop Stripe's retries via the throw below. Report it as a captured-
+    // payment reject so the webhook handler refunds the money that was charged.
+    // Not gated on the event's CURRENT demoMode — it can be toggled OFF between
+    // the sweep and a delayed completed-payment webhook for the same session.
+    if (order.status === 'CANCELLED' || order.status === 'EXPIRED') {
+      // Defense-in-depth (Codex #1583): if any seats were left PENDING on this
+      // already-terminal order (e.g. a partial cancellation elsewhere), cancel
+      // them here so a rejected order never keeps reserved inventory.
+      await tx.registration.updateMany({
+        where: { groupSeat: { groupOrderId: order.id }, status: 'PENDING' },
+        data: { status: 'CANCELLED' },
+      });
+      const updated = await tx.groupOrder.update({
+        where: { id: order.id },
+        data: { stripePaymentId },
+      });
+      return {
+        order: updated,
+        newlyConfirmed: false,
+        demoModeRejected: true as const,
+        rejectReason: 'already_cancelled' as const,
+      };
+    }
+    // Never confirm a PENDING group order on a currently-demo event — mirror of
+    // the single-registration demo-mode reject. Cancel the order and its still-
+    // PENDING seats, record the captured PaymentIntent, and let the handler
+    // refund. Gated on current demoMode (only a live demo event refuses a fresh
+    // PENDING purchase).
+    if (order.event.demoMode === true && order.status === 'PENDING') {
+      await tx.registration.updateMany({
+        where: { groupSeat: { groupOrderId: order.id }, status: 'PENDING' },
+        data: { status: 'CANCELLED' },
+      });
+      const updated = await tx.groupOrder.update({
+        where: { id: order.id },
+        data: { status: 'CANCELLED', stripePaymentId },
+      });
+      return {
+        order: updated,
+        newlyConfirmed: false,
+        demoModeRejected: true as const,
+        rejectReason: 'demo_mode' as const,
+      };
     }
     if (order.status !== 'PENDING' || (order.stripeCheckoutSessionId && order.stripeCheckoutSessionId !== session.id)) throw new Error('Group order cannot be confirmed');
     const now = new Date();
@@ -386,6 +521,51 @@ export async function POST(request: NextRequest) {
           kind: 'group_order',
           id: confirmation.order.id,
         });
+        if (confirmation.demoModeRejected) {
+          // #1569 group twin of the single-registration reject: a captured group
+          // payment for a demo event (or an already-cancelled/expired order) is
+          // refunded, never kept. Same money-safety contract as the single path.
+          const refundStatus = await refundCapturedPayment(
+            session,
+            `group-order-${confirmation.order.id}`
+          );
+          const capturedPaymentRejectedFields = {
+            code:
+              refundStatus === 'failed'
+                ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED'
+                : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+            reason: confirmation.rejectReason,
+            refundStatus,
+            groupOrderId: confirmation.order.id,
+            eventId: confirmation.order.eventId,
+            stripePaymentId: confirmation.order.stripePaymentId,
+            sessionId: session.id,
+          };
+          if (refundStatus === 'failed') {
+            log.error(
+              'Captured payment not confirmed: group order CANCELLED and REFUND FAILED — manual reconciliation required',
+              undefined,
+              capturedPaymentRejectedFields
+            );
+          } else {
+            log.warn(
+              'Captured payment not confirmed: group order is CANCELLED',
+              capturedPaymentRejectedFields
+            );
+          }
+          await recordActivity({
+            eventId: confirmation.order.eventId,
+            name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
+            summary: capturedPaymentRejectedSummary('group order', refundStatus),
+            subject: { kind: 'group_order', id: confirmation.order.id },
+            actorType: 'SYSTEM',
+            idempotencyKey: `${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:group:${confirmation.order.id}`,
+            fields: capturedPaymentRejectedFields,
+          });
+          // Ack (200); the reject is committed and the refund outcome durably
+          // recorded — see the single-path rationale above (no non-2xx loop).
+          return NextResponse.json({ received: true });
+        }
         if (confirmation.newlyConfirmed) {
           await notifySlackRegistrationConfirmed({
             eventId: confirmation.order.eventId,
@@ -434,29 +614,55 @@ export async function POST(request: NextRequest) {
         const confirmation = await confirmPaidRegistration(session);
 
         if (confirmation.demoModeRejected) {
+          // #1569 (Codex #1574 finding): the payment was CAPTURED but we are not
+          // fulfilling — refund it rather than keep a charge with no ticket. The
+          // reject was committed above regardless of reason (demo_mode or an
+          // ordinary already_cancelled late payment); either way money moved and
+          // must come back. Idempotent per registration id under webhook retries.
+          const refundStatus = await refundCapturedPayment(
+            session,
+            `registration-${confirmation.registration.id}`
+          );
           // Cause-neutral code/activity name (round-3 review finding): this
           // path fires both for a genuine demo-mode reject AND for an
           // ordinary, non-demo CANCELLED registration receiving a late
           // payment — `rejectReason` on `fields` carries which one happened
           // so reconciliation isn't falsely attributed to demo mode.
           const capturedPaymentRejectedFields = {
-            code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+            code:
+              refundStatus === 'failed'
+                ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED'
+                : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
             reason: confirmation.rejectReason,
+            refundStatus,
             registrationId: confirmation.registration.id,
             eventId: confirmation.registration.eventId,
             stripePaymentId: confirmation.registration.stripePaymentId,
             paidAmountCents: confirmation.registration.paidAmountCents,
             sessionId: session.id,
           };
-          log.error(
-            'Captured payment not confirmed: registration is CANCELLED',
-            undefined,
-            capturedPaymentRejectedFields
-          );
+          if (refundStatus === 'failed') {
+            log.error(
+              'Captured payment not confirmed: registration CANCELLED and REFUND FAILED — manual reconciliation required',
+              undefined,
+              capturedPaymentRejectedFields
+            );
+          } else {
+            log.warn(
+              'Captured payment not confirmed: registration is CANCELLED',
+              capturedPaymentRejectedFields
+            );
+          }
+          // Always record a durable audit row reflecting the TRUE refund status,
+          // so a pending or failed refund is visible in ConferenceOS (not only in
+          // Stripe's UI). The row's status is honest — never a false "refunded".
           await recordActivity({
             eventId: confirmation.registration.eventId,
             name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
-            summary: 'Captured payment not confirmed: registration is CANCELLED',
+            summary: capturedPaymentRejectedSummary(
+              'registration',
+              refundStatus
+            ),
             subject: {
               kind: 'registration',
               id: confirmation.registration.id,
@@ -469,6 +675,12 @@ export async function POST(request: NextRequest) {
             kind: 'registration',
             id: confirmation.registration.id,
           });
+          // Ack (200) rather than loop on non-2xx: the DB reject is committed and
+          // the refund outcome is durably recorded. Returning non-2xx would make
+          // Stripe redeliver against the SAME idempotency key, which can replay a
+          // cached refund failure instead of retrying it (Codex #1583). A failed
+          // refund is surfaced by the loud error + reconciliation activity row,
+          // and settled by the follow-up refund.updated reconciliation handler.
           return NextResponse.json({ received: true });
         }
 
