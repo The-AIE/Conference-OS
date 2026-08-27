@@ -278,10 +278,14 @@ export default function ProjectBoardManager({
   const [templateName, setTemplateName] = useState('');
   const [templateSaving, setTemplateSaving] = useState(false);
   const [templateNotice, setTemplateNotice] = useState<string | null>(null);
+  // Errors from the save flow are shown INSIDE the dialog (the shared
+  // ErrorBanner renders behind the modal overlay, so a failure there would be
+  // invisible while the dialog is open).
+  const [templateError, setTemplateError] = useState<string | null>(null);
 
   function openTemplateModal() {
     setTemplateName(project.name);
-    setError(null);
+    setTemplateError(null);
     setTemplateNotice(null);
     setTemplateModalOpen(true);
   }
@@ -290,29 +294,36 @@ export default function ProjectBoardManager({
     const name = templateName.trim();
     if (!name || templateSaving) return;
     setTemplateSaving(true);
-    setError(null);
+    setTemplateError(null);
     startTransition(async () => {
-      const result = await saveProjectAsTemplateAction(slug, eventId, project.id, {
-        name,
-      });
-      setTemplateSaving(false);
-      if (!result.success || !result.data) {
-        setError(result.error || 'Failed to save project as template');
-        return;
+      // try/catch/finally: a rejected Server Action (network / RSC transport
+      // failure) must still clear the busy flag, or the dialog stays disabled.
+      try {
+        const result = await saveProjectAsTemplateAction(slug, eventId, project.id, {
+          name,
+        });
+        if (!result.success || !result.data) {
+          setTemplateError(result.error || 'Failed to save project as template');
+          return;
+        }
+        const { templateName: savedName, taskCount, skippedUndated } = result.data;
+        const skippedNote =
+          skippedUndated > 0
+            ? ` (${skippedUndated} undated task${
+                skippedUndated === 1 ? '' : 's'
+              } skipped)`
+            : '';
+        setTemplateNotice(
+          `Saved "${savedName}" as a Playbook template — ${taskCount} task${
+            taskCount === 1 ? '' : 's'
+          }${skippedNote}. It's now in New from Playbook.`
+        );
+        setTemplateModalOpen(false);
+      } catch {
+        setTemplateError('Failed to save project as template');
+      } finally {
+        setTemplateSaving(false);
       }
-      const { templateName: savedName, taskCount, skippedUndated } = result.data;
-      const skippedNote =
-        skippedUndated > 0
-          ? ` (${skippedUndated} undated task${
-              skippedUndated === 1 ? '' : 's'
-            } skipped)`
-          : '';
-      setTemplateNotice(
-        `Saved "${savedName}" as a Playbook template — ${taskCount} task${
-          taskCount === 1 ? '' : 's'
-        }${skippedNote}. It's now in New from Playbook.`
-      );
-      setTemplateModalOpen(false);
     });
   }
 
@@ -695,6 +706,14 @@ export default function ProjectBoardManager({
               plus milestones and priorities. Tasks without a due date are skipped.
               The template appears in New from Playbook for any event.
             </p>
+            {templateError && (
+              <div
+                role="alert"
+                className="mb-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+              >
+                {templateError}
+              </div>
+            )}
             <label
               htmlFor="save-template-name"
               className="mb-1 block text-xs font-medium text-gray-300"
