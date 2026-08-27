@@ -64,7 +64,7 @@ describe('resolveEventIdentity', () => {
   it('never returns null or empty for any token', () => {
     const r = resolveEventIdentity(null, null);
     for (const [key, value] of Object.entries(r)) {
-      if (key === 'sources') continue;
+      if (key === 'sources' || key === 'invalidLevels') continue;
       expect(value).toBeTruthy();
     }
   });
@@ -72,34 +72,121 @@ describe('resolveEventIdentity', () => {
 
   // Grok review of PR #1050: the per-token tests only pinned accentColor, so a
   // copy-paste bug where font or buttonStyle read the wrong source would pass.
-  // Give all five distinct values on both layers and assert each independently.
+  // Give all five distinct *valid* values on both layers and assert each
+  // independently. (Pre-#1463 this fixture used `#o11111` / `org-font`, which
+  // are not valid tokens — validity-aware pick() would fail it for the
+  // wrong reason.)
   it('resolves all five tokens from the correct layer, with no key crossover', () => {
     const org = {
-      primaryColor: '#o11111',
-      accentColor: '#o22222',
-      darkBg: '#o33333',
-      font: 'org-font',
+      primaryColor: '#111111',
+      accentColor: '#222222',
+      darkBg: '#333333',
+      font: 'inter',
       buttonStyle: 'rounded',
     };
     const event = {
-      primaryColor: '#e11111',
+      primaryColor: '#aaaaaa',
       accentColor: null,
-      darkBg: '#e33333',
+      darkBg: '#cccccc',
       font: null,
       buttonStyle: 'square',
     };
     const r = resolveEventIdentity(org, event);
 
-    expect(r.primaryColor).toBe('#e11111');
+    expect(r.primaryColor).toBe('#aaaaaa');
     expect(r.sources.primaryColor).toBe('event');
-    expect(r.accentColor).toBe('#o22222');
+    expect(r.accentColor).toBe('#222222');
     expect(r.sources.accentColor).toBe('organization');
-    expect(r.darkBg).toBe('#e33333');
+    expect(r.darkBg).toBe('#cccccc');
     expect(r.sources.darkBg).toBe('event');
-    expect(r.font).toBe('org-font');
+    expect(r.font).toBe('inter');
     expect(r.sources.font).toBe('organization');
     expect(r.buttonStyle).toBe('square');
     expect(r.sources.buttonStyle).toBe('event');
+    expect(r.invalidLevels).toEqual({});
+  });
+
+  it('skips an invalid event hex and takes the valid organization value', () => {
+    const r = resolveEventIdentity(
+      { primaryColor: '#8b0000' },
+      { primaryColor: 'not-a-hex' }
+    );
+    expect(r.primaryColor).toBe('#8b0000');
+    expect(r.sources.primaryColor).toBe('organization');
+    expect(r.invalidLevels.primaryColor).toEqual(['event']);
+  });
+
+  it('falls to the product default when both event and organization hexes are invalid', () => {
+    const r = resolveEventIdentity(
+      { primaryColor: 'also-bad' },
+      { primaryColor: 'not-a-hex' }
+    );
+    expect(r.primaryColor).toBe(IDENTITY_FALLBACKS.primaryColor);
+    expect(r.sources.primaryColor).toBe('fallback');
+    expect(r.invalidLevels.primaryColor).toEqual(['event', 'organization']);
+  });
+
+  it('skips an invalid event font and takes the valid organization font', () => {
+    const r = resolveEventIdentity(
+      { font: 'inter' },
+      { font: 'comic-sans-forever' }
+    );
+    expect(r.font).toBe('inter');
+    expect(r.sources.font).toBe('organization');
+    expect(r.invalidLevels.font).toEqual(['event']);
+  });
+
+  it('falls to the product default when both event and organization fonts are invalid', () => {
+    const r = resolveEventIdentity(
+      { font: 'org-font' },
+      { font: 'comic-sans-forever' }
+    );
+    expect(r.font).toBe(IDENTITY_FALLBACKS.font);
+    expect(r.sources.font).toBe('fallback');
+    expect(r.invalidLevels.font).toEqual(['event', 'organization']);
+  });
+
+  it('skips an invalid event buttonStyle and takes the valid organization style', () => {
+    const r = resolveEventIdentity(
+      { buttonStyle: 'rounded' },
+      { buttonStyle: 'blobby' }
+    );
+    expect(r.buttonStyle).toBe('rounded');
+    expect(r.sources.buttonStyle).toBe('organization');
+    expect(r.invalidLevels.buttonStyle).toEqual(['event']);
+  });
+
+  it('falls to the product default when both event and organization buttonStyles are invalid', () => {
+    const r = resolveEventIdentity(
+      { buttonStyle: 'ghost' },
+      { buttonStyle: 'blobby' }
+    );
+    expect(r.buttonStyle).toBe(IDENTITY_FALLBACKS.buttonStyle);
+    expect(r.sources.buttonStyle).toBe('fallback');
+    expect(r.invalidLevels.buttonStyle).toEqual(['event', 'organization']);
+  });
+
+  it('records only organization when the event value is absent and the org value is invalid', () => {
+    const r = resolveEventIdentity(
+      { primaryColor: 'not-a-hex' },
+      { primaryColor: null }
+    );
+    expect(r.primaryColor).toBe(IDENTITY_FALLBACKS.primaryColor);
+    expect(r.sources.primaryColor).toBe('fallback');
+    expect(r.invalidLevels.primaryColor).toEqual(['organization']);
+  });
+
+  it('rejects prototype-inherited font and buttonStyle names as invalid, not as keys', () => {
+    const r = resolveEventIdentity(
+      { font: 'constructor', buttonStyle: null },
+      { font: null, buttonStyle: 'toString' }
+    );
+    expect(r.font).toBe(IDENTITY_FALLBACKS.font);
+    expect(r.sources.font).toBe('fallback');
+    expect(r.invalidLevels.font).toEqual(['organization']);
+    expect(r.buttonStyle).toBe(IDENTITY_FALLBACKS.buttonStyle);
+    expect(r.sources.buttonStyle).toBe('fallback');
+    expect(r.invalidLevels.buttonStyle).toEqual(['event']);
   });
 
   it('reports a source for every token, never a missing key', () => {
@@ -165,5 +252,25 @@ describe('isUnbranded', () => {
   it('is false as soon as any single token is configured', () => {
     expect(isUnbranded(resolveEventIdentity(null, { font: 'lora' }))).toBe(false);
     expect(isUnbranded(resolveEventIdentity({ font: 'lora' }, null))).toBe(false);
+  });
+
+  it('is true when every configured value was invalid and the cascade bottomed out at fallback', () => {
+    const identity = resolveEventIdentity(
+      {
+        primaryColor: 'not-hex',
+        accentColor: 'also-bad',
+        darkBg: 'nope',
+        font: 'not-a-font',
+        buttonStyle: 'not-a-style',
+      },
+      {
+        primaryColor: 'still-bad',
+        accentColor: 'no',
+        darkBg: 'no',
+        font: 'constructor',
+        buttonStyle: 'toString',
+      }
+    );
+    expect(isUnbranded(identity)).toBe(true);
   });
 });

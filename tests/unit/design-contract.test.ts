@@ -43,14 +43,17 @@ describe('sanitizeIdentityForContract (#1152)', () => {
   it('an invalid event value re-enters the cascade and lands on the organization value, not the product default', () => {
     // The blocking finding from the #1447 owner review, reproduced: an
     // event-level typo must not replace the tenant's own brand with the
-    // ConferenceOS product blue labelled "nothing configured".
+    // ConferenceOS product blue labelled "nothing configured". The
+    // resolver now validates inside pick() and records invalidLevels;
+    // the sanitizer reports that metadata rather than retrying the
+    // cascade itself.
     const identity = resolveEventIdentity(
       { ...ORG, primaryColor: '#8B0000' },
       { ...EVENT, primaryColor: 'not-a-hex' }
     );
+    expect(identity.invalidLevels.primaryColor).toEqual(['event']);
     const { identity: out, degradedTokens } = sanitizeIdentityForContract(
-      identity,
-      { ...ORG, primaryColor: '#8B0000' }
+      identity
     );
     expect(out.primaryColor).toBe('#8B0000');
     expect(out.sources.primaryColor).toBe('organization');
@@ -70,9 +73,12 @@ describe('sanitizeIdentityForContract (#1152)', () => {
       { ...ORG, primaryColor: 'also-bad' },
       { ...EVENT, primaryColor: 'not-a-hex' }
     );
+    expect(identity.invalidLevels.primaryColor).toEqual([
+      'event',
+      'organization',
+    ]);
     const { identity: out, degradedTokens } = sanitizeIdentityForContract(
-      identity,
-      { ...ORG, primaryColor: 'also-bad' }
+      identity
     );
     expect(out.primaryColor).toBe(IDENTITY_FALLBACKS.primaryColor);
     expect(out.sources.primaryColor).toBe('fallback');
@@ -90,9 +96,9 @@ describe('sanitizeIdentityForContract (#1152)', () => {
       { ...ORG, primaryColor: null },
       { ...EVENT, primaryColor: 'not-a-color' }
     );
+    expect(identity.invalidLevels.primaryColor).toEqual(['event']);
     const { identity: out, degradedTokens } = sanitizeIdentityForContract(
-      identity,
-      { ...ORG, primaryColor: null }
+      identity
     );
     expect(out.primaryColor).toBe(IDENTITY_FALLBACKS.primaryColor);
     expect(out.sources.primaryColor).toBe('fallback');
@@ -110,9 +116,10 @@ describe('sanitizeIdentityForContract (#1152)', () => {
       { ...ORG, font: 'comic-sans-forever' },
       { ...EVENT, buttonStyle: 'blobby' }
     );
+    expect(identity.invalidLevels.font).toEqual(['organization']);
+    expect(identity.invalidLevels.buttonStyle).toEqual(['event']);
     const { identity: out, degradedTokens } = sanitizeIdentityForContract(
-      identity,
-      { ...ORG, font: 'comic-sans-forever' }
+      identity
     );
     expect(degradedTokens).toEqual([
       {
@@ -135,9 +142,10 @@ describe('sanitizeIdentityForContract (#1152)', () => {
       { ...ORG, font: 'constructor' },
       { ...EVENT, buttonStyle: 'toString' }
     );
+    expect(identity.invalidLevels.font).toEqual(['organization']);
+    expect(identity.invalidLevels.buttonStyle).toEqual(['event']);
     const { identity: out, degradedTokens } = sanitizeIdentityForContract(
-      identity,
-      { ...ORG, font: 'constructor' }
+      identity
     );
     expect(degradedTokens.map((d) => d.token)).toEqual(['font', 'buttonStyle']);
     expect(out.font).toBe(IDENTITY_FALLBACKS.font);
@@ -201,8 +209,7 @@ describe('buildDesignContract (#1152)', () => {
   it('names degraded tokens and the invalid level instead of silently patching them', () => {
     const doc = buildDesignContract(
       subject,
-      resolveEventIdentity(ORG, { ...EVENT, primaryColor: 'oops' }),
-      ORG
+      resolveEventIdentity(ORG, { ...EVENT, primaryColor: 'oops' })
     );
     // The event-level typo resolves to the organization value, provenance
     // stays truthful, and the remediation points at the actual bad level.
@@ -225,8 +232,7 @@ describe('buildDesignContract (#1152)', () => {
       resolveEventIdentity(
         { ...ORG, primaryColor: 'also-bad' },
         { ...EVENT, primaryColor: 'oops' }
-      ),
-      { ...ORG, primaryColor: 'also-bad' }
+      )
     );
     expect(doc).toContain('invalidLevels: [event, organization]');
     expect(doc).toContain('resolvedSource: fallback');

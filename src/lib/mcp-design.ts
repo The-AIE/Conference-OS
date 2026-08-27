@@ -119,7 +119,7 @@ async function getDesignContract(
   if (scope === "organization") {
     const identity = resolveEventIdentity(orgInput, null);
     const { identity: sanitized, degradedTokens } =
-      sanitizeIdentityForContract(identity, orgInput);
+      sanitizeIdentityForContract(identity);
     return {
       contractVersion: DESIGN_CONTRACT_VERSION,
       scope,
@@ -129,8 +129,7 @@ async function getDesignContract(
       degradedTokens,
       markdown: buildDesignContract(
         { scope, organizationName: organization?.name ?? null },
-        identity,
-        orgInput
+        identity
       ),
     };
   }
@@ -149,7 +148,7 @@ async function getDesignContract(
     identityInputFromRecord(event)
   );
   const { identity: sanitized, degradedTokens } =
-    sanitizeIdentityForContract(identity, orgInput);
+    sanitizeIdentityForContract(identity);
   return {
     contractVersion: DESIGN_CONTRACT_VERSION,
     scope,
@@ -165,8 +164,7 @@ async function getDesignContract(
         eventName: event.name,
         eventSlug: event.slug,
       },
-      identity,
-      orgInput
+      identity
     ),
   };
 }
