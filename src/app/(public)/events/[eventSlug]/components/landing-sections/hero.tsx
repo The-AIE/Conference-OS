@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import { SpaceHeroBg } from "@/components/space-hero-bg";
+import { HeroBackgroundMedia } from "@/components/hero-background-media";
 import { ShareButtons } from "@/components/share-buttons";
 import { NewsletterSignupForm } from "@/components/newsletter-signup-form";
 import { shouldShowHeroGetTicketsCta, shouldShowHeroSubmitTalkCta } from "@/lib/event-hero-ctas";
@@ -187,15 +188,20 @@ export function HeroSection(props: EventLandingSectionsProps) {
   // Orbit — full-bleed layered mission-control hero (allthingsai.org style).
   return (
     <>
-      {resolved.heroImageUrl && (
+      {/* #1182: the banner renders only when a STILL is resolvable
+          (heroPosterUrl already falls back poster → hero image → event banner).
+          That guarantees the video, which is motion-/mobile-/network-gated, is
+          never left as an empty band when it is suppressed; a video configured
+          with no image anywhere simply shows no banner and the hero header's
+          own starfield carries the page. */}
+      {(resolved.heroPosterUrl || resolved.heroImageUrl) && (
         <div className="relative h-64 w-full overflow-hidden bg-gray-900 sm:h-80 md:h-96">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={resolved.heroImageUrl}
-            alt=""
-            className="h-full w-full object-cover"
+          <HeroBackgroundMedia
+            imageUrl={resolved.heroImageUrl}
+            videoUrl={resolved.heroVideoUrl}
+            posterUrl={resolved.heroPosterUrl}
+            overlayClassName="bg-black/40"
           />
-          <div className="absolute inset-0 bg-black/40" aria-hidden="true" />
         </div>
       )}
 

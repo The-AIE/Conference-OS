@@ -35,6 +35,9 @@ export const ORGANIZATION_TEXT_FIELDS = [
   'heroSubhead',
   'sizzleVideoUrl',
   'sizzlePosterUrl',
+  'heroBackgroundImageUrl',
+  'heroBackgroundVideoUrl',
+  'heroBackgroundPosterUrl',
   'contactEmail',
   'newsletterUrl',
   'linkedinUrl',
@@ -59,6 +62,9 @@ export const ORGANIZATION_URL_FIELDS: readonly OrganizationTextField[] = [
   'faviconUrl',
   'sizzleVideoUrl',
   'sizzlePosterUrl',
+  'heroBackgroundImageUrl',
+  'heroBackgroundVideoUrl',
+  'heroBackgroundPosterUrl',
   'newsletterUrl',
   'linkedinUrl',
   'youtubeUrl',
@@ -78,6 +84,8 @@ export const ORGANIZATION_IMAGE_URL_FIELDS: readonly OrganizationTextField[] = [
   'logoUrl',
   'faviconUrl',
   'sizzlePosterUrl',
+  'heroBackgroundImageUrl',
+  'heroBackgroundPosterUrl',
 ];
 
 /**

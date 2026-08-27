@@ -32,6 +32,13 @@ export type EventPageConfigUpdateInput = {
   aboutBody: string | null;
   logoUrl: string | null;
   heroImageUrl: string | null;
+  /**
+   * #1182: optional hero background video + poster (site-path or https).
+   * Optional on the wire so older callers that predate these columns compile;
+   * when omitted they normalize to null (image-only hero).
+   */
+  heroVideoUrl?: string | null;
+  heroPosterUrl?: string | null;
   accentColor: string | null;
   /**
    * #917: per-event sizzle reel. Stored on Event (not EventPageConfig) so the
@@ -88,6 +95,8 @@ type EventPageConfigFieldData = {
   aboutBody: string | null;
   logoUrl: string | null;
   heroImageUrl: string | null;
+  heroVideoUrl: string | null;
+  heroPosterUrl: string | null;
   accentColor: string | null;
 };
 
@@ -123,6 +132,8 @@ async function writeEventPageSectionsAtomically(args: {
     aboutBody: string | null;
     logoUrl: string | null;
     heroImageUrl: string | null;
+    heroVideoUrl: string | null;
+    heroPosterUrl: string | null;
     accentColor: string | null;
     createdAt: Date;
     updatedAt: Date;
@@ -169,6 +180,8 @@ async function writeEventPageSectionsAtomically(args: {
       aboutBody: string | null;
       logoUrl: string | null;
       heroImageUrl: string | null;
+      heroVideoUrl: string | null;
+      heroPosterUrl: string | null;
       accentColor: string | null;
       createdAt: Date;
       updatedAt: Date;
@@ -331,6 +344,19 @@ export async function updateEventPageConfig(
     label: 'Hero image URL',
     kind: 'image',
   });
+  // #1182: hero background video + poster. Allow site-relative asset paths
+  // (e.g. /events/slug/hero.mp4) the same way the sizzle fields do, so seeded
+  // assets are saveable; absolute values go through the SSRF-safe normalizer.
+  const heroVideoUrl = normalizeOptionalUrlOrSitePath(
+    data.heroVideoUrl,
+    'Hero background video URL',
+    'image'
+  );
+  const heroPosterUrl = normalizeOptionalUrlOrSitePath(
+    data.heroPosterUrl,
+    'Hero background poster URL',
+    'image'
+  );
 
   // #917: only touch Event sizzle columns the client actually sent.
   const sizzleUpdate: {
@@ -364,6 +390,8 @@ export async function updateEventPageConfig(
       aboutBody: emptyToNull(data.aboutBody),
       logoUrl,
       heroImageUrl,
+      heroVideoUrl,
+      heroPosterUrl,
       accentColor,
     },
     eventFields: sizzleUpdate,
