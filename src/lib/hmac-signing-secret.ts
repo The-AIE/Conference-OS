@@ -183,10 +183,18 @@ export function verifySignature(input: VerifySignatureInput): boolean {
   } = input;
 
   // Fail closed: an unconfigured secret or absent signature can never verify.
-  // A whitespace-only secret counts as unconfigured — `resolveSigningSecret`
-  // treats it as unset, so accepting it here would turn a blank config into a
-  // predictable HMAC key and let forged signatures verify.
-  if (!signature || !secret || secret.trim().length === 0) return false;
+  // Require real strings (so a non-string secret can't throw on `.trim()`
+  // below), reject an empty signature, and reject a whitespace-only secret —
+  // `resolveSigningSecret` treats blank as unset, so accepting it here would
+  // turn a blank config into a predictable HMAC key that verifies forgeries.
+  if (
+    typeof signature !== "string" ||
+    typeof secret !== "string" ||
+    signature.length === 0 ||
+    secret.trim().length === 0
+  ) {
+    return false;
+  }
 
   try {
     const expected = computeSignature(payload, secret, algorithm, encoding);

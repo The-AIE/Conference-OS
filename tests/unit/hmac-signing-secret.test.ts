@@ -297,6 +297,42 @@ describe("verifySignature (#1329, Batch D)", () => {
     }
   });
 
+  it("fails closed — without throwing — on a non-string secret or signature", () => {
+    const signature = reference(PAYLOAD, SECRET, "sha256", "hex");
+    for (const badSecret of [7, {}, [], true]) {
+      expect(() =>
+        verifySignature({
+          payload: PAYLOAD,
+          signature,
+          secret: badSecret as unknown as string,
+        }),
+      ).not.toThrow();
+      expect(
+        verifySignature({
+          payload: PAYLOAD,
+          signature,
+          secret: badSecret as unknown as string,
+        }),
+      ).toBe(false);
+    }
+    for (const badSig of [7, {}, [], true]) {
+      expect(() =>
+        verifySignature({
+          payload: PAYLOAD,
+          signature: badSig as unknown as string,
+          secret: SECRET,
+        }),
+      ).not.toThrow();
+      expect(
+        verifySignature({
+          payload: PAYLOAD,
+          signature: badSig as unknown as string,
+          secret: SECRET,
+        }),
+      ).toBe(false);
+    }
+  });
+
   it("fails closed — without throwing — on a null/non-object input", () => {
     for (const bad of [null, undefined, "not-an-object", 42]) {
       expect(() =>
