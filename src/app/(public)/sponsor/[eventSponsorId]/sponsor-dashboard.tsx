@@ -21,6 +21,7 @@ import type {
   VirtualBoothOffer,
   VirtualBoothAsset,
 } from '@prisma/client';
+import { boothStatusLabel } from '@/lib/booth-display-labels';
 import {
   CheckSquare,
   Square,
@@ -741,6 +742,24 @@ function PassStatusBadge({ status }: { status: string }) {
   );
 }
 
+function BoothStatusBadge({ status }: { status: string }) {
+  const styles: Record<string, string> = {
+    AVAILABLE: 'bg-emerald-100 text-emerald-800',
+    HELD: 'bg-amber-100 text-amber-800',
+    ASSIGNED: 'bg-amber-100 text-amber-800',
+    BLOCKED: 'bg-gray-200 text-gray-600',
+  };
+  return (
+    <span
+      className={`mt-1 block rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-tight ${
+        styles[status] ?? 'bg-gray-100 text-gray-700'
+      }`}
+    >
+      {boothStatusLabel(status)}
+    </span>
+  );
+}
+
 // ─── Booth picker grid ─────────────────────────────────────
 
 function BoothPicker({
@@ -776,7 +795,7 @@ function BoothPicker({
                     key={b.id}
                     disabled={!free || isPending}
                     onClick={() => onPick(b.id)}
-                    title={free ? `Hold booth ${b.boothNumber}` : `Booth ${b.boothNumber} taken`}
+                    title={free ? `Hold booth ${b.boothNumber} (${boothStatusLabel(b.status)})` : `Booth ${b.boothNumber} (${boothStatusLabel(b.status)})`}
                     className={`rounded-md border px-1 py-2 text-center text-xs font-medium transition-colors ${
                       free
                         ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:border-[#0055FF] hover:bg-blue-50'
@@ -784,6 +803,7 @@ function BoothPicker({
                     }`}
                   >
                     {b.boothNumber}
+                    <BoothStatusBadge status={b.status} />
                     {b.price ? <span className="block text-[10px]">+{dollars(b.price)}</span> : null}
                   </button>
                 );
