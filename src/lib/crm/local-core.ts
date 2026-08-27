@@ -189,6 +189,13 @@ export function crmCollisionSnapshotFingerprint(input: {
    * the compare-and-set or a concurrent phone-only refresh commits stale
    * data under a fingerprint that still "matches". */
   incomingPhone?: string | null;
+  /** #1598 self-audit ahead of review round 5: unlike incomingSubjectKind /
+   * incomingSubjectId (both baked into sourceFingerprint, so they cannot
+   * drift for a given collision row), incomingEventId is NOT part of that
+   * key and recordCrmContactCollision's upsert CAN update it on a re-run.
+   * accept reads it after the claim for ensureCrmContactLink's eventId and
+   * for PARTNER subjectId derivation — same class of gap as incomingPhone. */
+  incomingEventId?: string | null;
   incomingTags: string[];
   incomingRoleHints: string[];
   existingFirstName?: string | null;
@@ -204,6 +211,7 @@ export function crmCollisionSnapshotFingerprint(input: {
     input.incomingCompanyName ?? "",
     input.incomingJobTitle ?? "",
     input.incomingPhone ?? "",
+    input.incomingEventId ?? "",
     [...input.incomingTags].sort().join(","),
     [...input.incomingRoleHints].sort().join(","),
     input.existingFirstName ?? "",

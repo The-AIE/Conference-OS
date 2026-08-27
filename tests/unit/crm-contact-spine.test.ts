@@ -769,6 +769,30 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   );
 
   it(
+    'rejects a stale accept when only incomingEventId changed — not baked into sourceFingerprint like subjectKind/subjectId are, and reachable via a re-run upsert (#1598 self-audit ahead of review round 5)',
+    async () => {
+      const { collisionId } = await seedOpenCollision();
+      const fingerprintWithEvent = crmCollisionSnapshotFingerprint(store.collisions[0]);
+      expect(store.collisions[0].incomingEventId).toBe('evt-1');
+
+      // A concurrent re-run of the same source (same source+subjectKind+
+      // subjectId, so same sourceFingerprint) changes ONLY the event.
+      store.collisions[0].incomingEventId = 'evt-2';
+
+      const result = await acceptCrmContactCollision({
+        collisionId,
+        resolvedByUserId: 'user-1',
+        expectedSnapshotFingerprint: fingerprintWithEvent,
+      });
+
+      expect(result.ok).toBe(false);
+      expect(store.links).toHaveLength(0);
+      expect(store.collisions[0].status).toBe('open');
+      expect(store.collisions[0].incomingEventId).toBe('evt-2');
+    },
+  );
+
+  it(
     'refuses accept/reject/skip outright when no snapshot fingerprint is supplied at all (#1598 review round 3, Codex High #1)',
     async () => {
       const { collisionId } = await seedOpenCollision();

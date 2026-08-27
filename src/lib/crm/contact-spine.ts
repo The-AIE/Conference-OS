@@ -576,6 +576,11 @@ type CollisionSnapshotRow = {
   /** #1598 review round 4 (Codex, High): must be in the claim predicate —
    * accept reads this field AFTER the claim to build the CrmContact upsert. */
   incomingPhone: string | null;
+  /** #1598 self-audit ahead of review round 5: not part of sourceFingerprint,
+   * and recordCrmContactCollision's upsert can update it on a re-run — same
+   * gap class as incomingPhone. Accept reads it after the claim for the
+   * link's eventId and PARTNER subjectId derivation. */
+  incomingEventId: string | null;
   incomingTags: string[];
   incomingRoleHints: string[];
   existingFirstName: string | null;
@@ -646,6 +651,7 @@ function resolvableClaimWhere(row: CollisionSnapshotRow): Prisma.CrmContactColli
     incomingCompanyName: row.incomingCompanyName,
     incomingJobTitle: row.incomingJobTitle,
     incomingPhone: row.incomingPhone,
+    incomingEventId: row.incomingEventId,
     incomingTags: { equals: row.incomingTags },
     incomingRoleHints: { equals: row.incomingRoleHints },
     existingFirstName: row.existingFirstName,
