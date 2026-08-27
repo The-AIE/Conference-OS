@@ -2747,6 +2747,40 @@ test("inventory: only allowlisted workflows read NEON_API_KEY or call the callee
   );
 });
 
+test("neon-rehearsal-baseline-sync.yml earns its NEON_API_KEY entry: dispatch-only, never PR code", () => {
+  const doc =
+    /** @type {{ on?: Record<string, unknown>, jobs?: Record<string, { steps?: Array<Record<string, unknown>> }> }} */ (
+      realWorkflows["neon-rehearsal-baseline-sync.yml"]
+    );
+  assert.ok(doc, "neon-rehearsal-baseline-sync.yml must exist on disk");
+  assert.deepEqual(
+    Object.keys(doc.on ?? {}),
+    ["workflow_dispatch"],
+    "only workflow_dispatch may trigger it; a PR-driven trigger would run PR code beside NEON_API_KEY"
+  );
+  for (const [id, job] of Object.entries(doc.jobs ?? {})) {
+    for (const step of job.steps ?? []) {
+      if (!/actions\/checkout/.test(String(step.uses ?? ""))) continue;
+      const inputs =
+        /** @type {{ with?: Record<string, unknown> }} */ (step).with ?? {};
+      assert.ok(
+        !Object.hasOwn(inputs, "ref") && !Object.hasOwn(inputs, "repository"),
+        `job ${id} must check out the default branch, never a PR ref or another repository`
+      );
+    }
+  }
+  const prControlled = collectStrings(doc)
+    .filter(([, value]) =>
+      /github\.event\.pull_request|refs\/pull\/|github\.head_ref/.test(value)
+    )
+    .map(([path]) => path);
+  assert.deepEqual(
+    prControlled,
+    [],
+    `must not reference PR-controlled values; got ${JSON.stringify(prControlled)}`
+  );
+});
+
 test("SHA pin on the real caller resolves to this tree's neon-rehearsal-cow.yml", () => {
   const realCaller = loadRealCaller();
   const uses = String(
