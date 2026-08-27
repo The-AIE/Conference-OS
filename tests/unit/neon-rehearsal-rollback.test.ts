@@ -395,6 +395,7 @@ describe("neon-rehearsal-rollback (#1417)", () => {
       expect(parseArgs(["capture"])).toEqual({
         command: "capture",
         dir: "/tmp/rehearsal-rollback",
+        postApplyDir: "",
         help: false,
       });
       expect(parseArgs(["rollback", "--dir", "/tmp/x"]).dir).toBe("/tmp/x");
@@ -406,10 +407,23 @@ describe("neon-rehearsal-rollback (#1417)", () => {
       );
     });
 
+    it("reads --post-apply-dir in both --flag value and --flag=value form", () => {
+      expect(
+        parseArgs(["rollback", "--dir", "/tmp/x", "--post-apply-dir", "/tmp/y"])
+          .postApplyDir,
+      ).toBe("/tmp/y");
+      expect(
+        parseArgs(["rollback", "--dir=/tmp/x", "--post-apply-dir=/tmp/y"])
+          .postApplyDir,
+      ).toBe("/tmp/y");
+      expect(parseArgs(["rollback", "--dir", "/tmp/x"]).postApplyDir).toBe("");
+    });
+
     it("reads assert-live-matches", () => {
       expect(parseArgs(["assert-live-matches", "--dir", "/tmp/post"])).toEqual({
         command: "assert-live-matches",
         dir: "/tmp/post",
+        postApplyDir: "",
         help: false,
       });
     });
@@ -1386,6 +1400,138 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       );
       expect(evidence).toMatch(
         /RESULT=SKIP is not a verified undo when the _prisma_migrations delta is non-empty/,
+      );
+    });
+
+    it("rollback SKIPs a genuinely empty migration (comment-only schema.prisma change) when --post-apply-dir proves apply caused no drift", async () => {
+      // A schema.prisma doc-comment-only PR still needs a migration file
+      // (schema-migration-guard), so it exists with intentionally no SQL.
+      // Prisma still records it as applied, so the observed delta is
+      // non-empty even though nothing is reversible. --post-apply-dir lets
+      // this be told apart from a real, masked change (the #1438 case above)
+      // by independently comparing the pre-apply and post-apply captures
+      // from two DIFFERENT trusted jobs, rather than re-deriving the same
+      // information from this function's own reverse-diff.
+      const dir = tempDir();
+      const postApplyDir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(
+        join(dir, "applied-migrations.json"),
+        JSON.stringify(["20260717023105_baseline"]),
+      );
+      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify([]));
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify(EMPTY_CATALOG),
+      );
+      // Same content as the pre-apply capture: apply's migrate deploy made
+      // no net schema change.
+      writeFileSync(join(postApplyDir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+
+      const executed: string[] = [];
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "migrate" && args.includes("--to-schema")) {
+          return { stdout: "-- This is an empty migration.\n", stderr: "", status: 0 };
+        }
+        if (args[0] === "db" && args[1] === "execute") {
+          executed.push(args[3]);
+          return { stdout: "", stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args.includes("--from-empty")) {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      const code = await main(
+        ["rollback", "--dir", dir, "--post-apply-dir", postApplyDir],
+        {
+          env,
+          runPrisma,
+          connect: async () => ({
+            query: rehearsalQuery({
+              exists: true,
+              appliedRows: [
+                prismaMigrationRow("20260717023105_baseline", 0),
+                prismaMigrationRow("20260827130000_crm_collision_status_skipped_doc_1598", 1),
+              ],
+            }),
+            end: async () => {},
+          }),
+          log: () => {},
+        },
+      );
+      expect(code).toBe(0);
+      expect(executed).toHaveLength(0);
+      const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=SKIP$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=FAIL$/m);
+    });
+
+    it("rollback still FAILS when --post-apply-dir shows apply's migrate deploy DID change the schema (masked real change, not an empty migration)", async () => {
+      // Non-vacuity for the SKIP path above: --post-apply-dir must not become
+      // a blanket escape hatch. If apply's own capture shows real drift, the
+      // #1438 protection must still fire even though it is now being checked
+      // via applyCausedNoDrift rather than unconditionally.
+      const dir = tempDir();
+      const postApplyDir = tempDir();
+      writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+      writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+      writeFileSync(
+        join(dir, "applied-migrations.json"),
+        JSON.stringify(["20260717023105_baseline"]),
+      );
+      writeFileSync(join(dir, "pending-migrations.json"), JSON.stringify([]));
+      writeFileSync(
+        join(dir, "pre-apply-catalog.json"),
+        JSON.stringify(EMPTY_CATALOG),
+      );
+      // Different content from the pre-apply capture: apply's migrate
+      // deploy DID change the schema (e.g. a real column add).
+      writeFileSync(
+        join(postApplyDir, "pre-apply-schema.sql"),
+        `${PRE_APPLY_SQL}\nALTER TABLE "Widget" ADD COLUMN "extra" TEXT;\n`,
+      );
+
+      const executed: string[] = [];
+      const runPrisma = (args: string[]) => {
+        if (args[0] === "migrate" && args.includes("--to-schema")) {
+          return { stdout: "-- This is an empty migration.\n", stderr: "", status: 0 };
+        }
+        if (args[0] === "db" && args[1] === "execute") {
+          executed.push(args[3]);
+          return { stdout: "", stderr: "", status: 0 };
+        }
+        if (args[0] === "migrate" && args.includes("--from-empty")) {
+          return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+        }
+        throw new Error(`unexpected prisma ${args.join(" ")}`);
+      };
+
+      await expect(
+        main(["rollback", "--dir", dir, "--post-apply-dir", postApplyDir], {
+          env,
+          runPrisma,
+          connect: async () => ({
+            query: rehearsalQuery({
+              exists: true,
+              appliedRows: [
+                prismaMigrationRow("20260717023105_baseline", 0),
+                prismaMigrationRow("20260819120000_applied_but_unlisted", 1),
+              ],
+            }),
+            end: async () => {},
+          }),
+          log: () => {},
+        }),
+      ).rejects.toThrow(/_prisma_migrations delta is non-empty \(1\)/);
+      expect(executed).toHaveLength(0);
+      const evidence = readFileSync(join(dir, "evidence.txt"), "utf8");
+      expect(evidence).toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=FAIL$/m);
+      expect(evidence).not.toMatch(/^NEON_REHEARSAL_ROLLBACK_RESULT=SKIP$/m);
+      expect(evidence).toMatch(
+        /not the intentionally-empty-migration case/,
       );
     });
 
