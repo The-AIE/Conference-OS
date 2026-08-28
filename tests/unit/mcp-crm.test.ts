@@ -13,6 +13,7 @@ const {
   mockCrmContactFindMany,
   mockCrmContactFindFirst,
   mockCrmContactLinkFindMany,
+  mockCrmContactLinkFindFirst,
   mockCrmNoteCreate,
   mockCrmActivityCreate,
   mockAuditLogCreate,
@@ -24,6 +25,7 @@ const {
   mockCrmContactFindMany: vi.fn(),
   mockCrmContactFindFirst: vi.fn(),
   mockCrmContactLinkFindMany: vi.fn(),
+  mockCrmContactLinkFindFirst: vi.fn(),
   mockCrmNoteCreate: vi.fn(),
   mockCrmActivityCreate: vi.fn(),
   mockAuditLogCreate: vi.fn(),
@@ -46,6 +48,7 @@ vi.mock("../../src/lib/db", () => ({
     },
     crmContactLink: {
       findMany: mockCrmContactLinkFindMany,
+      findFirst: mockCrmContactLinkFindFirst,
     },
     crmNote: { create: mockCrmNoteCreate, findMany: vi.fn() },
     crmTask: { create: vi.fn(), findMany: vi.fn(), groupBy: vi.fn() },
@@ -144,6 +147,61 @@ describe("MCP CRM registry + ACL", () => {
       expect(w.inputSchema.properties.dryRun).toBeDefined();
       expect(w.description.toLowerCase()).toMatch(/dry.?run/);
     }
+  });
+});
+
+describe("crm_get_contact_history event scope", () => {
+  const contactHistoryTool = MCP_CRM_TOOLS.find(
+    (tool) => tool.name === "crm_get_contact_history",
+  )!;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("denies an unlinked contact before running the org-scoped history query", async () => {
+    mockCrmContactLinkFindFirst.mockResolvedValue(null);
+
+    await expect(
+      contactHistoryTool.handler(
+        { contactId: "contact-foreign" },
+        eventAdmin,
+        "evt_2026",
+      ),
+    ).rejects.toThrow("Contact is not associated with this event");
+
+    expect(mockCrmContactLinkFindFirst).toHaveBeenCalledWith({
+      where: { contactId: "contact-foreign", eventId: "evt_2026" },
+      select: { id: true },
+    });
+    expect(mockCrmContactFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("queries org-scoped history only after the event link is proven", async () => {
+    mockCrmContactLinkFindFirst.mockResolvedValue({ id: "link-1" });
+    mockCrmContactFindFirst.mockResolvedValue(null);
+
+    await expect(
+      contactHistoryTool.handler(
+        { contactId: "contact-1" },
+        eventAdmin,
+        "evt_2026",
+      ),
+    ).resolves.toEqual({
+      available: true,
+      contact: null,
+      roles: [],
+      reason: "Contact not found",
+    });
+
+    expect(mockCrmContactFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "contact-1", organizationId: "org_1" },
+      }),
+    );
+    expect(mockCrmContactLinkFindFirst.mock.invocationCallOrder[0]).toBeLessThan(
+      mockCrmContactFindFirst.mock.invocationCallOrder[0],
+    );
   });
 });
 

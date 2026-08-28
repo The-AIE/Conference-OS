@@ -47,6 +47,13 @@ import {
   primaryFromSponsor,
 } from "@/lib/org-partner-contacts";
 
+export {
+  getCrmContactRoleHistory,
+  type CrmContactRoleHistoryContactDto,
+  type CrmContactRoleHistoryResult,
+  type CrmContactRoleHistoryRoleDto,
+} from "@/lib/crm/contact-history";
+
 const log = createLogger("crm-local-people");
 
 export interface CrmPersonRow {
@@ -1594,88 +1601,6 @@ export async function getCrmSubjectBundle(
       summary: t.summary,
       at: t.at.toISOString(),
       source: t.source,
-    })),
-  };
-}
-
-/**
- * Cross-event role history for a contact spine id (or subject→contact resolve).
- */
-export async function getCrmContactRoleHistory(contactId: string) {
-  const organizationId = await getSiteOrganizationId();
-  if (!organizationId) {
-    return {
-      available: false as const,
-      contact: null,
-      roles: [] as const,
-      reason: "Organization / contact spine not configured",
-    };
-  }
-
-  const contact = await prisma.crmContact.findFirst({
-    where: { id: contactId, organizationId },
-    select: {
-      id: true,
-      email: true,
-      firstName: true,
-      lastName: true,
-      companyName: true,
-      isProspect: true,
-      tags: true,
-      roleHints: true,
-      links: {
-        select: {
-          id: true,
-          eventId: true,
-          subjectKind: true,
-          subjectId: true,
-          createdAt: true,
-          event: {
-            select: {
-              id: true,
-              name: true,
-              slug: true,
-              startDate: true,
-              endDate: true,
-            },
-          },
-        },
-        orderBy: { createdAt: "desc" },
-      },
-    },
-  });
-
-  if (!contact) {
-    return {
-      available: true as const,
-      contact: null,
-      roles: [] as const,
-      reason: "Contact not found",
-    };
-  }
-
-  return {
-    available: true as const,
-    contact: {
-      id: contact.id,
-      email: contact.email,
-      name: personDisplayName(contact),
-      companyName: contact.companyName,
-      isProspect: contact.isProspect,
-      tags: contact.tags,
-      roleHints: contact.roleHints,
-    },
-    roles: contact.links.map((l) => ({
-      linkId: l.id,
-      subjectKind: l.subjectKind,
-      subjectId: l.subjectId,
-      roleLabel: CRM_ROLE_LABELS[l.subjectKind as CrmSubjectKindValue] ?? l.subjectKind,
-      eventId: l.eventId,
-      eventName: l.event?.name ?? null,
-      eventSlug: l.event?.slug ?? null,
-      eventStart: l.event?.startDate?.toISOString() ?? null,
-      eventEnd: l.event?.endDate?.toISOString() ?? null,
-      linkedAt: l.createdAt.toISOString(),
     })),
   };
 }

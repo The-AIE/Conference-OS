@@ -5,8 +5,8 @@
  */
 
 /**
- * MCP CRM tool handlers (#880). Thin wrappers over src/lib/crm/local.ts —
- * no parallel query logic. ACL (role tier + event scope) is enforced by
+ * MCP CRM tool handlers (#880). Thin wrappers over focused CRM services — no
+ * parallel query logic. ACL (role tier + event scope) is enforced by
  * handleMcpRequest before these run.
  *
  * Write tools default to dryRun=true (F-25). Pass dryRun=false (or confirm=true)
@@ -15,13 +15,13 @@
 
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db";
+import { getCrmContactRoleHistory } from "./crm/contact-history";
 import type { McpAuthContext } from "./mcp-acl";
 import { mcpAuditActor } from "./mcp-acl";
 import {
   addCrmNote,
   addCrmTask,
   assignCrmTag,
-  getCrmContactRoleHistory,
   getCrmSubjectBundle,
   listCrmPeople,
   listCrmPipelineDeals,
