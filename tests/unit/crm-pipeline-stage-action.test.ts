@@ -32,10 +32,10 @@ vi.mock('@/lib/db', () => ({
 
 vi.mock('@/lib/crm/local', () => ({
   resolveCrmSubject: vi.fn(),
-  recordCrmActivity: vi.fn(),
   setCrmPipelineStage: (...args: unknown[]) =>
     mocks.setCrmPipelineStage(...args),
 }));
+vi.mock('@/lib/crm/activity', () => ({ recordCrmActivity: vi.fn() }));
 
 vi.mock('@/lib/crm/local-core', () => ({
   isValidCrmNoteBody: () => true,
