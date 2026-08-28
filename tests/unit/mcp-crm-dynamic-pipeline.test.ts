@@ -35,6 +35,9 @@ vi.mock('@/lib/crm/local', () => ({
     mocks.listCrmPipelineDeals(...args),
   listSupportCases: vi.fn(),
   listUnrenewedSponsors: vi.fn(),
+}));
+
+vi.mock('@/lib/crm/pipeline-command', () => ({
   setCrmPipelineStage: (...args: unknown[]) =>
     mocks.setCrmPipelineStage(...args),
 }));

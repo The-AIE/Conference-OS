@@ -7,7 +7,6 @@
 import "server-only";
 
 import { prisma } from "@/lib/db";
-import { createLogger } from "@/lib/logger";
 import type { CrmPipelineStage, CrmSubjectKind } from "@prisma/client";
 import {
   buildRegistrationSystemTimeline,
@@ -39,9 +38,7 @@ import {
 } from "@/lib/crm/people-query";
 import { subjectKindWriteFields } from "@/lib/crm/registry";
 import {
-  isSponsorPipelineUserError,
   loadSponsorPipeline,
-  persistSponsorPipelineStage,
   resolveSponsorDealStageKey,
   type SponsorPipelineStageDto,
 } from "@/lib/crm/sponsor-pipeline";
@@ -60,8 +57,12 @@ export {
   recordCrmActivity,
   type RecordCrmActivityInput,
 } from "@/lib/crm/activity";
-
-const log = createLogger("crm-local-people");
+export {
+  setCrmPipelineStage,
+  type CrmPipelineStageResult,
+  type CrmPipelineStageResultData,
+  type SetCrmPipelineStageInput,
+} from "@/lib/crm/pipeline-command";
 
 export interface CrmPersonRow {
   kind: CrmPersonKind;
@@ -1100,111 +1101,6 @@ export async function assignCrmTag(input: {
       subjectKind: subject.kind,
       subjectId: input.subjectId,
     },
-  };
-}
-
-/**
- * Set pipeline stage on an EVENT_SPONSOR deal. dryRun previews side effects.
- */
-export async function setCrmPipelineStage(input: {
-  eventId: string;
-  eventSponsorId: string;
-  stage: string;
-  amountCents?: number | null;
-  expectedCloseAtIso?: string | null;
-  actorClerkId?: string | null;
-  dryRun?: boolean;
-}): Promise<
-  CrmMutationResult<{
-    eventSponsorId: string;
-    stage: string;
-    stageDefinitionId: string;
-    paid: boolean;
-    previousStage: string;
-    amountCents?: number | null;
-    expectedCloseAt?: string | null;
-  }>
-> {
-  let amountCents: number | null | undefined = undefined;
-  if (input.amountCents !== undefined) {
-    if (
-      input.amountCents != null &&
-      (!Number.isFinite(input.amountCents) || input.amountCents < 0)
-    ) {
-      return { ok: false, error: "Invalid pipeline amount" };
-    }
-    amountCents =
-      input.amountCents == null ? null : Math.floor(input.amountCents);
-  }
-
-  let expectedCloseAt: Date | null | undefined = undefined;
-  if (input.expectedCloseAtIso !== undefined) {
-    if (input.expectedCloseAtIso == null || input.expectedCloseAtIso === "") {
-      expectedCloseAt = null;
-    } else {
-      const d = new Date(input.expectedCloseAtIso);
-      if (Number.isNaN(d.getTime())) {
-        return { ok: false, error: "Invalid expected close date" };
-      }
-      expectedCloseAt = d;
-    }
-  }
-
-  const dryRun = input.dryRun !== false;
-  let mutation: Awaited<ReturnType<typeof persistSponsorPipelineStage>>;
-  try {
-    mutation = await persistSponsorPipelineStage({
-      eventId: input.eventId,
-      eventSponsorId: input.eventSponsorId,
-      stage: input.stage,
-      amountCents,
-      expectedCloseAt,
-      dryRun,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "";
-    if (isSponsorPipelineUserError(message)) {
-      return { ok: false, error: message };
-    }
-    log.error("setCrmPipelineStage failed", error, {
-      eventId: input.eventId,
-      eventSponsorId: input.eventSponsorId,
-    });
-    return { ok: false, error: "Failed to update pipeline stage" };
-  }
-
-  const result = {
-    eventSponsorId: mutation.eventSponsorId,
-    stage: mutation.stage,
-    stageDefinitionId: mutation.stageDefinitionId,
-    paid: mutation.paid,
-    previousStage: mutation.previousStage,
-    amountCents: mutation.amountCents,
-    expectedCloseAt: mutation.expectedCloseAt?.toISOString() ?? null,
-  };
-
-  if (dryRun) {
-    return {
-      ok: true,
-      dryRun: true,
-      preview: result,
-    };
-  }
-
-  await recordCrmActivity({
-    eventId: input.eventId,
-    subjectKind: "EVENT_SPONSOR",
-    subjectId: mutation.eventSponsorId,
-    kind: "stage_changed",
-    summary: `Pipeline stage → ${mutation.stage}`,
-    actorClerkId: input.actorClerkId ?? null,
-    payload: { stage: mutation.stage, paid: mutation.paid },
-  });
-
-  return {
-    ok: true,
-    dryRun: false,
-    applied: result,
   };
 }
 
