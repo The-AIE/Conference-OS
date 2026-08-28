@@ -168,7 +168,8 @@ describe('All Things AI de-branding stays de-branded', () => {
     const directory = source('src/components/events-directory.tsx');
 
     expect(directory).not.toContain('ATA_LOGO_URL');
-    expect(directory).toContain('event.bannerUrl ?');
+    expect(directory).toContain('eventCardFeatureImageUrl');
+    expect(directory).toContain('featureImageUrl ?');
   });
 });
 

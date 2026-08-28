@@ -1,0 +1,20 @@
+{
+  "$comment": "Event feature-image briefs for the AI Space Jam demo shop window (issue #918). Extends the locked portrait styleSpec in scripts/space-jam-portrait-briefs.json — do not retype that render block. FULL WORKFLOW: docs/runbooks/space-jam-demo-assets.md. Print prompts with `node scripts/space-jam-feature-prompt.mjs --missing`, then `node scripts/process-space-jam-feature-images.mjs <dir>` to write the committed webp. Seed Event.bannerUrl (operator-run only) from the public path this processor writes.",
+  "styleSpec": {
+    "name": "Painted heroic realism (Alex Ross / Marvel Masterpieces) — event feature art",
+    "approvedBy": "Mark, 2026-07-25 portrait spec; #918 extends the same render to landscape event-card art",
+    "framing": "Cinematic 16:9 conference feature painting, wide establishing shot of a live gathering, not a character portrait. Architecture and atmosphere fill the frame. Any figures are small and distant — none large enough to read as a face, none resembling a real person. Subject fills the canvas and bleeds toward the edges.",
+    "aspectRatio": "16:9",
+    "resolution": "2K",
+    "model": "nano-banana-2",
+    "renderSource": "scripts/space-jam-portrait-briefs.json styleSpec.render"
+  },
+  "features": [
+    {
+      "slug": "ai-space-jam",
+      "eventSlug": "ai-space-jam",
+      "publicPath": "/events/ai-space-jam/feature.webp",
+      "subject": "A vast orbital conference hall in low Earth orbit during a keynote: curved viewport showing Earth's luminous blue limb and a deep violet nebula starfield beyond, warm gold interior light mixing with cool cyan rim light on brushed metal and glass, a small distant stage and seated audience too far away to read as portraits."
+    }
+  ]
+}

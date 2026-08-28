@@ -65,9 +65,9 @@ function describeTarget(databaseUrl: string | undefined): string {
  * The Space Jam identity.
  *
  * logoUrl points at the lockup — the animated planet mark with the
- * letterspaced caps treatment. The event keeps its own dated logo at
- * /events/ai-space-jam/logo.svg; this is the standing brand mark, which is
- * why it carries no date.
+ * letterspaced caps treatment. The Space Jam event (#918) seeds the same
+ * lockup as Event.logoUrl so the public event page matches the org mark.
+ * The lockup carries no date, so it cannot go stale.
  */
 const ORGANIZATION = {
   name: "AI Space Jam",

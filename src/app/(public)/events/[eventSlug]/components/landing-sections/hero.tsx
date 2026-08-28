@@ -221,15 +221,16 @@ export function HeroSection(props: EventLandingSectionsProps) {
         />
         <div className="relative z-10 mx-auto max-w-4xl px-4 py-16 text-center sm:px-6 sm:py-24 lg:px-8 lg:py-28">
           {resolved.logoUrl && (
-            <div className="mb-6 flex justify-center">
+            <div className="mb-8 flex justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={resolved.logoUrl}
                 alt=""
-                width={200}
-                height={48}
+                width={620}
+                height={150}
                 decoding="async"
-                className="h-10 w-auto max-w-[200px] object-contain sm:h-12"
+                className="h-16 w-auto max-w-[min(100%,22rem)] object-contain sm:h-20 sm:max-w-[32rem]"
+                data-testid="event-hero-lockup"
               />
             </div>
           )}

@@ -4,11 +4,12 @@ The AI Space Jam demo event (`/events/ai-space-jam`) is the product's shop
 window, so its art is real work product, not filler. This runbook is how you add
 to it without the roster drifting off-style.
 
-Two asset families, generated two different ways:
+Three asset families, generated two different ways:
 
 | Asset | Lives in | Made by |
 |---|---|---|
 | Character portraits | `public/avatars/space-jam/<slug>.webp` | An image model, from a brief in a JSON file |
+| Event feature art | `public/events/<eventSlug>/feature.webp` | Same image model + portrait `styleSpec.render`, landscape briefs |
 | Sponsor logos | `public/sponsors/space-jam/<slug>.svg` | A deterministic Node generator |
 
 **One hard boundary up front:** `scripts/seed-ai-space-jam.ts` is operator-run.
@@ -202,11 +203,34 @@ edge, which is the only reliable way to catch it. If it reports a clip, raise
 
 ---
 
+## Adding event feature art
+
+Homepage event cards read `Event.bannerUrl`. Space Jam feature paintings are
+generated from `scripts/space-jam-feature-briefs.json`, which **reuses** the
+locked portrait `styleSpec.render` rather than copying it.
+
+```bash
+node scripts/space-jam-feature-prompt.mjs --missing
+# generate each printed prompt at 16:9, 2K, then:
+node scripts/process-space-jam-feature-images.mjs /path/to/scratch-dir
+```
+
+Wire the resulting `/events/<slug>/feature.webp` into `bannerUrl` (and keep
+`logoUrl` on `/brand/space-jam-lockup.svg`) in `scripts/seed-ai-space-jam.ts`.
+Do not execute the seed.
+
+No text, logos, or recognizable likenesses — same constraints as portraits.
+
+---
+
 ## Related
 
 - `scripts/space-jam-portrait-briefs.json` — locked style spec and every brief
 - `scripts/space-jam-portrait-prompt.mjs` — prompt assembly
 - `scripts/process-space-jam-portraits.mjs` — raw render → committed webp
+- `scripts/space-jam-feature-briefs.json` — landscape feature-art briefs (#918)
+- `scripts/space-jam-feature-prompt.mjs` — feature prompt assembly (imports portrait render)
+- `scripts/process-space-jam-feature-images.mjs` — raw render → committed 16:9 webp
 - `scripts/check-space-jam-logos.mjs` — logo edge-clipping check
 - `scripts/generate-space-jam-sponsor-logos.mjs` — logo generator
 - `scripts/seed-ai-space-jam.ts` — the demo event seed (operator-run only)

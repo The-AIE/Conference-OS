@@ -88,3 +88,15 @@ export function eventCardHasReplays(input: {
 }): boolean {
   return (input.replaySessionCount ?? 0) > 0;
 }
+
+/**
+ * #918 — homepage / directory cards render Event.bannerUrl as the per-event
+ * feature image. Blank or whitespace-only values fall through to the
+ * typographic placeholder in the card.
+ */
+export function eventCardFeatureImageUrl(event: {
+  bannerUrl?: string | null;
+}): string | null {
+  const url = event.bannerUrl?.trim();
+  return url ? url : null;
+}

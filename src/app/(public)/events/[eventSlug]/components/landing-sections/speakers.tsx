@@ -5,6 +5,9 @@
  */
 import Link from "next/link";
 import { PersonAvatar } from "@/components/person-avatar";
+import { SpeakerTradingCardFace } from "@/components/speaker-portrait-frame";
+import { slugify } from "@/lib/slug";
+import { speakerProfileHref } from "@/lib/speaker-session-href";
 import { type EventLandingSectionsProps } from "./_shared";
 
 export function SpeakersSection(props: EventLandingSectionsProps) {
@@ -14,7 +17,7 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
   return (
     <section
       className={
-        isBroadside ? 'bg-[#faf9f7] py-20' : 'bg-gray-50 py-16'
+        isBroadside ? 'bg-[#faf9f7] py-20' : 'bg-[#0B1426] py-16'
       }
       aria-labelledby="featured-speakers-heading"
       data-speaker-variant={
@@ -28,7 +31,7 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
             className={
               isBroadside
                 ? 'vt-hero-display text-3xl text-stone-950 sm:text-4xl'
-                : 'text-3xl font-bold text-gray-900'
+                : 'text-3xl font-bold text-white'
             }
           >
             Featured Speakers
@@ -38,7 +41,7 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
             className={
               isBroadside
                 ? 'inline-flex min-h-11 items-center text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700'
-                : 'inline-flex min-h-11 items-center text-sm font-semibold text-nebula-600 hover:text-nebula-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600'
+                : 'inline-flex min-h-11 items-center text-sm font-semibold text-[#66AAFF] hover:text-[#8fc2ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF]'
             }
           >
             See all speakers →
@@ -55,47 +58,52 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
             const subtitle = [speaker.title, speaker.company]
               .filter(Boolean)
               .join(' · ');
+            const profileHref = speakerProfileHref(
+              eventSlug,
+              slugify(speaker.name),
+            );
             return (
               <li key={speaker.name}>
-                <article
-                  className={
-                    isBroadside
-                      ? 'vt-speaker-card flex h-full flex-col gap-4 border-b border-stone-200 pb-8 sm:flex-row sm:items-start'
-                      : 'vt-speaker-card flex h-full flex-col items-center rounded-xl border border-gray-200 bg-white p-5 text-center shadow-sm'
-                  }
-                >
-                  <PersonAvatar
-                    name={speaker.name}
-                    uploadedAvatarUrl={speaker.photo}
-                    className={
-                      isBroadside
-                        ? 'h-28 w-28 shrink-0 text-2xl ring-1 ring-stone-200 sm:h-32 sm:w-32 sm:text-3xl'
-                        : 'mb-3 h-20 w-20 text-xl ring-2 ring-nebula-100 sm:h-24 sm:w-24 sm:text-2xl'
-                    }
-                  />
-                  <div className={isBroadside ? 'min-w-0 flex-1' : ''}>
-                    <h3
-                      className={
-                        isBroadside
-                          ? 'vt-hero-display text-xl text-stone-950'
-                          : 'text-sm font-semibold text-gray-900 sm:text-base'
+                {isBroadside ? (
+                  <article className="vt-speaker-card flex h-full flex-col gap-4 border-b border-stone-200 pb-8 sm:flex-row sm:items-start">
+                    <PersonAvatar
+                      name={speaker.name}
+                      uploadedAvatarUrl={speaker.photo}
+                      className="h-28 w-28 shrink-0 text-2xl ring-1 ring-stone-200 sm:h-32 sm:w-32 sm:text-3xl"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <h3 className="vt-hero-display text-xl text-stone-950">
+                        <Link
+                          href={profileHref}
+                          className="underline-offset-4 hover:underline"
+                        >
+                          {speaker.name}
+                        </Link>
+                      </h3>
+                      {subtitle ? (
+                        <p className="mt-2 text-sm leading-relaxed text-stone-600">
+                          {subtitle}
+                        </p>
+                      ) : null}
+                    </div>
+                  </article>
+                ) : (
+                  <Link
+                    href={profileHref}
+                    className="vt-speaker-card block focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+                  >
+                    <SpeakerTradingCardFace
+                      name={speaker.name}
+                      photo={speaker.photo}
+                      subtitle={subtitle || null}
+                      heading={
+                        <h3 className="text-sm font-semibold leading-tight text-white sm:text-base">
+                          {speaker.name}
+                        </h3>
                       }
-                    >
-                      {speaker.name}
-                    </h3>
-                    {subtitle ? (
-                      <p
-                        className={
-                          isBroadside
-                            ? 'mt-2 text-sm leading-relaxed text-stone-600'
-                            : 'mt-1 line-clamp-2 text-xs text-gray-600 sm:text-sm'
-                        }
-                      >
-                        {subtitle}
-                      </p>
-                    ) : null}
-                  </div>
-                </article>
+                    />
+                  </Link>
+                )}
               </li>
             );
           })}

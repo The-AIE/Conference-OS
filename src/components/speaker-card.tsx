@@ -9,6 +9,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { PersonAvatar } from "@/components/person-avatar";
+import { SpeakerTradingCardFace } from "@/components/speaker-portrait-frame";
 import { slugify } from "@/lib/slug";
 import {
   speakerProfileHref,
@@ -167,7 +168,7 @@ export function SpeakerCard({
   return (
     <div
       id={speakerAnchor}
-      className="vt-speaker-card group mx-auto w-full max-w-[200px] scroll-mt-24 sm:max-w-[250px]"
+      className="vt-speaker-card group mx-auto w-full max-w-[220px] scroll-mt-24 sm:max-w-[260px]"
       style={{ perspective: "1000px" }}
       data-speaker-variant="flip-dense"
       data-testid="speaker-card"
@@ -182,71 +183,80 @@ export function SpeakerCard({
           transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)",
         }}
       >
-        {/* Front — name → profile; primary talk title → session (#833) */}
+        {/* Front — painted portrait bleeds the card; name → profile; primary talk title → session (#833) */}
         <div
-          className="absolute inset-0 rounded-xl bg-card ring-1 ring-foreground/10 overflow-hidden flex flex-col items-center justify-center p-5 text-center"
+          className="absolute inset-0 overflow-hidden"
           style={{ backfaceVisibility: "hidden" }}
         >
-          <PersonAvatar
+          <SpeakerTradingCardFace
             name={speakerName}
-            uploadedAvatarUrl={speakerPhoto}
-            className="mb-4 h-20 w-20 text-2xl ring-2 ring-primary/20 sm:h-28 sm:w-28 sm:text-3xl"
-          />
-          <h3 className="font-semibold text-sm leading-tight mb-1">
-            <Link
-              href={profileHref}
-              className="hover:text-primary hover:underline"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {speakerName}
-            </Link>
-          </h3>
-          {subtitle && (
-            <p className="text-xs text-muted-foreground line-clamp-2">{subtitle}</p>
-          )}
-          {primary && primarySessionHref ? (
-            <Link
-              href={primarySessionHref}
-              className="mt-2 line-clamp-2 text-xs font-medium leading-snug text-foreground underline-offset-2 hover:text-primary hover:underline"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {primary.title}
-            </Link>
-          ) : null}
-          <Badge variant="secondary" className="mt-3 text-xs">
-            {badgeType.replace(/_/g, " ")}
-          </Badge>
-          {talks.length > 1 && (
-            <button
-              type="button"
-              className="mt-2 inline-flex items-center rounded-full border border-foreground/15 bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground hover:border-primary/40 hover:text-foreground"
-              aria-pressed={flipped}
-              aria-label={`Show all ${talks.length} talks`}
-              onClick={(e) => {
-                e.stopPropagation();
-                setFlipped(true);
-              }}
-            >
-              {talks.length} talks
-            </button>
-          )}
-          {appearances && appearances > 1 && (
-            <Badge variant="outline" className="mt-2 text-xs">
-              {appearances}x Speaker
-              {years && years.length > 0 && ` (${years.join(", ")})`}
-            </Badge>
-          )}
+            photo={speakerPhoto}
+            subtitle={subtitle || null}
+            className="h-full aspect-auto"
+            heading={
+              <h3 className="text-sm font-semibold leading-tight text-white sm:text-base">
+                <Link
+                  href={profileHref}
+                  className="underline-offset-2 hover:underline"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {speakerName}
+                </Link>
+              </h3>
+            }
+          >
+            {primary && primarySessionHref ? (
+              <Link
+                href={primarySessionHref}
+                className="mt-2 line-clamp-2 text-xs font-medium leading-snug text-white/90 underline-offset-2 hover:underline"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {primary.title}
+              </Link>
+            ) : null}
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <Badge
+                variant="secondary"
+                className="border-0 bg-white/15 text-[10px] text-white"
+              >
+                {badgeType.replace(/_/g, " ")}
+              </Badge>
+              {talks.length > 1 && (
+                <button
+                  type="button"
+                  className="inline-flex items-center rounded-full border border-white/25 bg-white/10 px-2 py-0.5 text-[10px] font-medium text-white/85 hover:bg-white/20"
+                  aria-pressed={flipped}
+                  aria-label={`Show all ${talks.length} talks`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFlipped(true);
+                  }}
+                >
+                  {talks.length} talks
+                </button>
+              )}
+              {appearances && appearances > 1 && (
+                <Badge
+                  variant="outline"
+                  className="border-white/30 text-[10px] text-white/85"
+                >
+                  {appearances}x Speaker
+                  {years && years.length > 0 && ` (${years.join(", ")})`}
+                </Badge>
+              )}
+            </div>
+          </SpeakerTradingCardFace>
         </div>
 
         {/* Back — talk titles are body links, not sibling headings */}
         <div
-          className="absolute inset-0 rounded-xl bg-card ring-1 ring-foreground/10 overflow-hidden flex flex-col justify-center p-5"
+          className="absolute inset-0 flex flex-col justify-center overflow-hidden rounded-xl bg-[#0B1426] p-5 ring-1 ring-white/15"
           style={{
             backfaceVisibility: "hidden",
             transform: "rotateY(180deg)",
           }}
         >
-          <p className="text-xs uppercase tracking-wider text-muted-foreground mb-2 font-medium">
+          <p className="mb-2 text-xs font-medium tracking-wider text-white/70 uppercase">
             {talks.length > 1 ? "Talks" : "Talk"}
           </p>
           <ul className="mb-4 space-y-2">
@@ -254,12 +264,12 @@ export function SpeakerCard({
               <li key={talk.sessionId}>
                 <Link
                   href={speakerSessionHref(eventSlug, talk.sessionId)}
-                  className="font-semibold text-sm leading-snug line-clamp-3 text-foreground underline-offset-2 hover:underline"
+                  className="line-clamp-3 text-sm font-semibold leading-snug text-white underline-offset-2 hover:underline"
                   onClick={(e) => e.stopPropagation()}
                 >
                   {talk.title}
                 </Link>
-                <div className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                <div className="mt-1 space-y-0.5 text-xs text-white/65">
                   <div className="flex items-center gap-1.5">
                     <svg
                       xmlns="http://www.w3.org/2000/svg"
@@ -302,7 +312,7 @@ export function SpeakerCard({
           <div className="flex flex-col gap-2">
             <Link
               href={profileHref}
-              className="inline-flex items-center justify-center rounded-lg border border-primary/30 bg-primary/5 text-primary text-xs font-medium h-7 px-3 hover:bg-primary/10 transition-colors"
+              className="inline-flex h-7 items-center justify-center rounded-lg border border-[#66AAFF]/40 bg-[#66AAFF]/10 px-3 text-xs font-medium text-[#66AAFF] transition-colors hover:bg-[#66AAFF]/20"
               onClick={(e) => e.stopPropagation()}
             >
               Speaker profile
@@ -310,7 +320,7 @@ export function SpeakerCard({
             {primary && primarySessionHref && (
               <Link
                 href={primarySessionHref}
-                className="inline-flex items-center justify-center rounded-lg bg-primary text-primary-foreground text-xs font-medium h-7 px-3 hover:bg-primary/90 transition-colors"
+                className="inline-flex h-7 items-center justify-center rounded-lg bg-[#307FE2] px-3 text-xs font-medium text-white transition-colors hover:bg-[#307FE2]/90"
                 onClick={(e) => e.stopPropagation()}
               >
                 View in Schedule
@@ -318,7 +328,7 @@ export function SpeakerCard({
             )}
             <button
               type="button"
-              className="inline-flex items-center justify-center rounded-lg border border-foreground/15 text-xs font-medium h-7 px-3 text-muted-foreground hover:text-foreground hover:border-foreground/30 transition-colors"
+              className="inline-flex h-7 items-center justify-center rounded-lg border border-white/20 px-3 text-xs font-medium text-white/70 transition-colors hover:border-white/40 hover:text-white"
               aria-label="Show speaker portrait"
               onClick={(e) => {
                 e.stopPropagation();

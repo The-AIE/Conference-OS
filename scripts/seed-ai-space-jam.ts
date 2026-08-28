@@ -120,6 +120,11 @@ const EVENT_SLUG = "ai-space-jam" as const;
 // Slug stays `ai-space-jam` — it is linked from docs, tests and prod URLs, and
 // the year belongs in the display name, not the permalink.
 const EVENT_NAME = "AI Space Jam 2027";
+// #918: event public surfaces use the standing brand lockup (not the
+// generated /events/ai-space-jam/logo.svg route). Homepage cards read
+// Event.bannerUrl as the per-event feature image.
+const EVENT_LOGO_URL = "/brand/space-jam-lockup.svg";
+const EVENT_FEATURE_IMAGE_URL = "/events/ai-space-jam/feature.webp";
 
 // Jun 15–16 2027 (America/New_York; EDT = UTC-4)
 const DAY1 = "2027-06-15";
@@ -3024,9 +3029,9 @@ async function main() {
           startDate: et(DAY1, "08:00"),
           endDate: et(DAY2, "18:00"),
           venueId: venue.id,
-          // On-dark mark; both render sites (public header, event hero)
-          // sit on dark. See public/events/ai-space-jam/logo.svg.
-          logoUrl: "/events/ai-space-jam/logo.svg",
+          // Standing brand lockup on the event public page (#918).
+          logoUrl: EVENT_LOGO_URL,
+          bannerUrl: EVENT_FEATURE_IMAGE_URL,
           status: "PUBLISHED",
           scheduleStatus: "PUBLISHED",
           schedulePublishedAt: new Date(),
@@ -3081,9 +3086,9 @@ async function main() {
           startDate: et(DAY1, "08:00"),
           endDate: et(DAY2, "18:00"),
           venueId: venue.id,
-          // On-dark mark; both render sites (public header, event hero)
-          // sit on dark. See public/events/ai-space-jam/logo.svg.
-          logoUrl: "/events/ai-space-jam/logo.svg",
+          // Standing brand lockup on the event public page (#918).
+          logoUrl: EVENT_LOGO_URL,
+          bannerUrl: EVENT_FEATURE_IMAGE_URL,
           hashtag: "#AISpaceJam",
           themePrimaryColor: "#307FE2",
           themeAccentColor: "#EF8B39",

@@ -15,9 +15,8 @@
  * deeper schedule#session-* links for in-event surfaces (#833).
  */
 
-import Image from 'next/image';
 import Link from 'next/link';
-import { personInitials } from '@/lib/person-avatar';
+import { SpeakerTradingCardFace } from '@/components/speaker-portrait-frame';
 
 export interface PastSpeaker {
   name: string;
@@ -30,10 +29,10 @@ export interface PastSpeaker {
 }
 
 /**
- * Same-origin paths can go through next/image. Absolute URLs may come from
- * any organizer-controlled host; keep them on a plain <img> so we do not need
+ * Same-origin and remote portraits share one <img> path so we do not need
  * a per-tenant remotePatterns allowlist (and do not special-case legacy
- * conference brand hosts).
+ * conference brand hosts). #918: homepage tiles use the bleed trading-card
+ * frame, not circular crops.
  */
 function isSameOriginPhoto(photo: string): boolean {
   return photo.startsWith('/') && !photo.startsWith('//');
@@ -68,48 +67,6 @@ export function isUsableSpeakerPhoto(photo: string): boolean {
   }
 }
 
-function SpeakerPortrait({
-  name,
-  photo,
-}: {
-  name: string;
-  photo: string | null;
-}) {
-  if (photo && isSameOriginPhoto(photo)) {
-    return (
-      <Image
-        src={photo}
-        alt={name}
-        width={80}
-        height={80}
-        sizes="(min-width: 640px) 80px, 64px"
-        quality={70}
-        loading="lazy"
-        className="mb-3 h-16 w-16 rounded-full object-cover ring-2 ring-white/10 sm:h-20 sm:w-20"
-      />
-    );
-  }
-  if (photo) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={photo}
-        alt={name}
-        width={80}
-        height={80}
-        loading="lazy"
-        decoding="async"
-        className="mb-3 h-16 w-16 rounded-full object-cover ring-2 ring-white/10 sm:h-20 sm:w-20"
-      />
-    );
-  }
-  return (
-    <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-[#0055FF]/15 text-lg font-bold text-[#66AAFF] ring-2 ring-white/10 sm:h-20 sm:w-20">
-      {personInitials(name)}
-    </div>
-  );
-}
-
 export function PastSpeakers({ speakers }: { speakers: PastSpeaker[] }) {
   if (speakers.length === 0) return null;
 
@@ -128,36 +85,37 @@ export function PastSpeakers({ speakers }: { speakers: PastSpeaker[] }) {
           ? `/events/${speaker.eventSlug}/schedule`
           : null;
 
-        const body = (
-          <>
-            <SpeakerPortrait name={speaker.name} photo={photo} />
-            <h3 className="text-sm font-semibold text-white">{speaker.name}</h3>
-            {(speaker.title || speaker.company) && (
-              <p className="mt-1 line-clamp-2 text-xs text-white/50">
-                {[speaker.title, speaker.company].filter(Boolean).join(' at ')}
-              </p>
-            )}
-          </>
+        const subtitle = [speaker.title, speaker.company]
+          .filter(Boolean)
+          .join(' at ');
+
+        const card = (
+          <SpeakerTradingCardFace
+            name={speaker.name}
+            photo={photo}
+            subtitle={subtitle || null}
+            heading={
+              <h3 className="text-sm font-semibold leading-tight text-white">
+                {speaker.name}
+              </h3>
+            }
+          />
         );
 
         const shellClass =
-          'group flex flex-col items-center rounded-lg border border-white/10 bg-white/[0.03] p-4 text-center transition-all duration-150 hover:border-[#66AAFF]/30';
+          'group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#66AAFF]/60';
 
         if (href) {
           return (
-            <Link
-              key={speaker.name}
-              href={href}
-              className={`${shellClass} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#66AAFF]/60`}
-            >
-              {body}
+            <Link key={speaker.name} href={href} className={shellClass}>
+              {card}
             </Link>
           );
         }
 
         return (
           <div key={speaker.name} className={shellClass}>
-            {body}
+            {card}
           </div>
         );
       })}

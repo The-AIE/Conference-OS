@@ -21,6 +21,7 @@ import { Calendar, MapPin, Users, ArrowRight, Archive, ExternalLink, PlayCircle 
 import { fetchDisplayMeetupEvents, MEETUP_GROUP_URL } from '@/lib/meetup';
 import { formatEventCardStatsLine } from '@/lib/public-availability-messaging';
 import {
+  eventCardFeatureImageUrl,
   eventCardHasReplays,
   eventCardLocationLabel,
   eventCardPrimaryActionLabel,
@@ -109,6 +110,7 @@ export async function EventsDirectory() {
       hasReplays,
     });
     const actionLabel = `${primaryCta}: ${event.name}`;
+    const featureImageUrl = eventCardFeatureImageUrl(event);
 
     return (
       <Link
@@ -117,10 +119,15 @@ export async function EventsDirectory() {
         aria-label={actionLabel}
         className="group relative flex flex-col rounded-xl border border-white/10 bg-space-800 p-6 shadow-sm transition-all hover:border-nebula-400/60 hover:shadow-lg hover:shadow-nebula-900/40"
       >
-        <div className="mb-4 h-40 w-full overflow-hidden rounded-lg bg-space-700">
-          {event.bannerUrl ? (
+        <div className="mb-4 aspect-[16/9] w-full overflow-hidden rounded-lg bg-space-700">
+          {featureImageUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={event.bannerUrl} alt={event.name} className="h-full w-full object-cover" />
+            <img
+              src={featureImageUrl}
+              alt=""
+              className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transform-none motion-reduce:transition-none"
+              data-testid="event-card-feature"
+            />
           ) : (
             /*
              * Banner fallback. This was the All Things AI wordmark, which put one
