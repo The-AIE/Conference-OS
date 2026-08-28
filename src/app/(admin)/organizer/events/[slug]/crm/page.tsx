@@ -3,15 +3,15 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-export const dynamic = 'force-dynamic';
+export const dynamic = "force-dynamic";
 
-import Link from 'next/link';
-import { notFound } from 'next/navigation';
-import { requireAdminOrDemoEvent } from '@/lib/auth';
-import { prisma } from '@/lib/db';
-import { listCrmPeople } from '@/lib/crm/local';
-import { CRM_PERSON_KINDS, CRM_ROLE_LABELS } from '@/lib/crm/local-core';
-import CrmNav from './crm-nav';
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { requireAdminOrDemoEvent } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+import { listCrmPeople } from "@/lib/crm/local";
+import { CRM_PERSON_KINDS, CRM_ROLE_LABELS } from "@/lib/crm/local-core";
+import CrmNav from "./crm-nav";
 
 interface CrmPeoplePageProps {
   params: Promise<{ slug: string }>;
@@ -31,14 +31,11 @@ export default async function CrmPeoplePage({
   });
   if (!event) notFound();
 
-  const q = query.q?.trim() ?? '';
-  const kind = query.kind?.trim() || 'all';
+  const q = query.q?.trim() ?? "";
+  const kind = query.kind?.trim() || "all";
   const cursor = query.cursor?.trim() || undefined;
-  const { people, nextCursor, pageSize, truncated } = await listCrmPeople(
-    event.id,
-    event.slug,
-    { q, kind, cursor },
-  );
+  const { people, nextCursor, pageSize, legacyFallbackSources } =
+    await listCrmPeople(event.id, event.slug, { q, kind, cursor });
 
   return (
     <div className="min-h-screen bg-gray-900 p-6 text-white">
@@ -92,8 +89,8 @@ export default async function CrmPeoplePage({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-gray-400">
             {people.length} on this page (page size {pageSize})
-            {q ? ` matching “${q}”` : ''}
-            {cursor ? ' · continued' : ''}
+            {q ? ` matching “${q}”` : ""}
+            {cursor ? " · continued" : ""}
           </p>
           <div className="flex flex-wrap gap-4">
             <Link
@@ -111,23 +108,23 @@ export default async function CrmPeoplePage({
           </div>
         </div>
 
-        {truncated ? (
+        {legacyFallbackSources.length > 0 ? (
           <div
-            role="alert"
+            role="status"
             className="mb-4 rounded-md border border-amber-700 bg-amber-950/50 p-3 text-sm text-amber-200"
           >
-            Some legacy (pre-contact-spine) records for this event were not
-            shown — a source table exceeded the safety limit for this list.
-            Run the CRM contact-spine backfill for this organization to move
-            every record onto the durable, uncapped contact path.
+            This page includes complete, pageable pre-contact-spine records
+            from: {legacyFallbackSources.join(", ")}. The CRM contact-spine
+            backfill will move them onto durable contact records without
+            changing their visibility here.
           </div>
         ) : null}
 
         {people.length === 0 ? (
           <div className="rounded-lg border border-gray-700 bg-gray-950/60 p-8 text-center text-gray-400">
-            No people yet. Contacts appear from the contact spine after backfill,
-            CSV prospect import, or when someone registers, speaks, sponsors,
-            vendors, or volunteers.
+            No people yet. Contacts appear from the contact spine after
+            backfill, CSV prospect import, or when someone registers, speaks,
+            sponsors, vendors, or volunteers.
           </div>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-gray-700">
@@ -162,10 +159,10 @@ export default async function CrmPeoplePage({
                       ) : null}
                     </td>
                     <td className="px-4 py-3 text-gray-300">
-                      {person.email ?? '—'}
+                      {person.email ?? "—"}
                     </td>
                     <td className="px-4 py-3 text-gray-300">
-                      {person.organization ?? '—'}
+                      {person.organization ?? "—"}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1">
@@ -196,7 +193,7 @@ export default async function CrmPeoplePage({
                       </div>
                     </td>
                     <td className="px-4 py-3 text-gray-300">
-                      {person.openTaskCount > 0 ? person.openTaskCount : '—'}
+                      {person.openTaskCount > 0 ? person.openTaskCount : "—"}
                     </td>
                   </tr>
                 ))}
@@ -210,7 +207,7 @@ export default async function CrmPeoplePage({
             <Link
               href={`/organizer/events/${event.slug}/crm?${new URLSearchParams({
                 ...(q ? { q } : {}),
-                ...(kind && kind !== 'all' ? { kind } : {}),
+                ...(kind && kind !== "all" ? { kind } : {}),
                 cursor: nextCursor,
               }).toString()}`}
               className="text-sm font-medium text-blue-400 hover:text-blue-300"
