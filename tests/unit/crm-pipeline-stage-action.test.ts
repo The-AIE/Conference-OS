@@ -32,6 +32,8 @@ vi.mock('@/lib/db', () => ({
 
 vi.mock('@/lib/crm/local', () => ({
   resolveCrmSubject: vi.fn(),
+}));
+vi.mock('@/lib/crm/pipeline-command', () => ({
   setCrmPipelineStage: (...args: unknown[]) =>
     mocks.setCrmPipelineStage(...args),
 }));

@@ -21,9 +21,9 @@ import {
 } from '@/lib/crm/local-core';
 import {
   resolveCrmSubject,
-  setCrmPipelineStage,
 } from '@/lib/crm/local';
 import { recordCrmActivity } from '@/lib/crm/activity';
+import { setCrmPipelineStage } from '@/lib/crm/pipeline-command';
 import {
   resolveSubjectKindKey,
   subjectKindWriteFields,
