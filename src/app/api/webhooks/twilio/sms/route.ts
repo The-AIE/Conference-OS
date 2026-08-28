@@ -138,19 +138,22 @@ export async function POST(request: NextRequest) {
     }
 
     if (result.emailsUpdated.length === 0) {
-      // Phone normalized, but no email-keyed CommPreference/Registration row
-      // was written. Reply copy stays the existing confirmation (STOP intent
-      // is honored once we know the email); the durability gap is #1608.
+      // Phone normalized, but no CommPreference/Registration row is linked
+      // to it — nothing was durably recorded, and no phone-keyed suppression
+      // exists. Do not claim the sender is unsubscribed.
       logWarn(
-        'Twilio STOP: no linked email found for phone, opt-out not durably recorded — tracked in cos#1608',
+        'Twilio STOP: no linked email found for phone, opt-out not durably recorded (no phone-keyed suppression exists)',
         { phone: redactPhone(result.phone ?? '') }
       );
-    } else {
-      log.info('Twilio STOP applied', {
-        phone: redactPhone(result.phone ?? ''),
-        emailCount: result.emailsUpdated.length,
-      });
+      return twimlOk(
+        'We could not process that request. Contact the event organizer if you continue to receive messages you did not request.'
+      );
     }
+
+    log.info('Twilio STOP applied', {
+      phone: redactPhone(result.phone ?? ''),
+      emailCount: result.emailsUpdated.length,
+    });
 
     return twimlOk(
       'You are unsubscribed from SMS marketing and event updates. Transactional messages may still be sent when required.'

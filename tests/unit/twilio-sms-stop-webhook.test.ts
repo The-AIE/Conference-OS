@@ -168,12 +168,13 @@ describe('Twilio SMS STOP webhook', () => {
     );
     expect(res.status).toBe(200);
     const text = await res.text();
+    expect(text.toLowerCase()).not.toContain('unsubscribed');
     expect(text).toContain(
-      'You are unsubscribed from SMS marketing and event updates. Transactional messages may still be sent when required.'
+      'We could not process that request. Contact the event organizer if you continue to receive messages you did not request.'
     );
     expect(mocks.logWarn).toHaveBeenCalledTimes(1);
     expect(mocks.logWarn).toHaveBeenCalledWith(
-      'Twilio STOP: no linked email found for phone, opt-out not durably recorded — tracked in cos#1608',
+      'Twilio STOP: no linked email found for phone, opt-out not durably recorded (no phone-keyed suppression exists)',
       { phone: '***-***-0123' }
     );
   });
