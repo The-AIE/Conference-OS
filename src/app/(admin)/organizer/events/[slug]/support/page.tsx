@@ -13,36 +13,29 @@ import { prisma } from '@/lib/db';
 import { PRESENCE_STALE_MS } from '@/lib/support/presence';
 import { loadCsatRollup } from '@/lib/support/csat';
 import {
-  parseSupportSort,
-  supportCaseOrderBy,
+  describeSupportListFilters,
+  hasActiveSupportListFilters,
+  normalizeSupportListQueryValue,
+  resolveSupportListState,
+  supportListHref,
+  supportListSearchParams,
   toggleSortHref,
+  type SupportListQueryParams,
 } from '@/lib/support/queue-query';
+import { loadSupportCaseList } from '@/lib/support/case-list-query';
+import { loadSupportQueueOverview } from '@/lib/support/queue-summary';
 import { ensureDefaultSupportQueues } from '@/lib/support/queues';
-import {
-  SUPPORT_CASE_STATUS_LABELS,
-  isSupportCaseStatus,
-  type SupportCaseStatusValue,
-} from '@/lib/support/status';
+import { SUPPORT_CASE_STATUS_LABELS, type SupportCaseStatusValue } from '@/lib/support/status';
 import SupportNav from './support-nav';
 import SupportQueueToolbar from './queue-toolbar';
+import { SupportFilteredEmptyState, SupportPriorityBadge, SupportQueueOverviewPanel } from './support-ui';
 
 const log = createLogger("slug-support-page");
 
 interface SupportPageProps {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{
-    queue?: string;
-    status?: string;
-    assignee?: string;
-    tag?: string;
-    snoozed?: string;
-    sort?: string;
-    dir?: string;
-    view?: string;
-  }>;
+  searchParams: Promise<SupportListQueryParams>;
 }
-
-const OPEN_STATUSES = ['OPEN', 'PENDING'] as const;
 
 /** Cap list fetch so a large shared-view set cannot unbounded-load the desk. */
 export const SUPPORT_SAVED_VIEW_FETCH_LIMIT = 50;
@@ -53,6 +46,8 @@ const SAVED_VIEW_FILTER_KEYS = [
   'assignee',
   'tag',
   'snoozed',
+  'priority',
+  'sla',
 ] as const;
 
 export type SupportSavedViewFilters = {
@@ -61,6 +56,8 @@ export type SupportSavedViewFilters = {
   assignee?: string;
   tag?: string;
   snoozed?: string;
+  priority?: string;
+  sla?: string;
 };
 
 export type SupportSavedViewSort = {
@@ -134,15 +131,11 @@ export default async function SupportDeskPage({
 
   await ensureDefaultSupportQueues(event.id, { eventSlug: event.slug });
 
-  let queueFilter = query.queue?.trim() || 'all';
-  let statusFilter = query.status?.trim() || 'open';
-  let assigneeFilter = query.assignee?.trim() || 'all';
-  let tagFilter = query.tag?.trim() || '';
-  let snoozedFilter = query.snoozed?.trim() || 'hide'; // hide | only | all
-  let { field: sortField, dir: sortDir } = parseSupportSort(query.sort, query.dir);
-
   // Apply saved view if requested
-  let currentViewId: string | null = query.view?.trim() || null;
+  let currentViewId: string | null =
+    normalizeSupportListQueryValue(query.view)?.trim() || null;
+  let savedViewFilters: SupportSavedViewFilters = {};
+  let savedViewSort: SupportSavedViewSort = {};
   let clerkUserId: string | null = null;
   try {
     clerkUserId = await getCurrentSubject();
@@ -180,119 +173,61 @@ export default async function SupportDeskPage({
         log.warn('[support] ignoring malformed saved view filtersJson/sortJson', { arg0: { viewId: view.id, eventId: event.id } });
         currentViewId = null;
       } else {
-        if (f.queue) queueFilter = f.queue;
-        if (f.status) statusFilter = f.status;
-        if (f.assignee) assigneeFilter = f.assignee;
-        if (f.tag) tagFilter = f.tag;
-        if (f.snoozed) snoozedFilter = f.snoozed;
-        const parsed = parseSupportSort(s.field, s.dir);
-        sortField = parsed.field;
-        sortDir = parsed.dir;
+        savedViewFilters = f;
+        savedViewSort = s;
       }
     } else {
       currentViewId = null;
     }
   }
 
-  const queues = await prisma.supportQueue.findMany({
+  const state = resolveSupportListState(
+    query,
+    savedViewFilters,
+    savedViewSort,
+  );
+  const now = new Date();
+  const membersPromise = prisma.eventMember.findMany({
+    where: { eventId: event.id, status: 'ACTIVE', userId: { not: null } },
+    orderBy: { email: 'asc' },
+    select: { userId: true, email: true, role: true },
+  });
+  const totalCasesPromise = prisma.supportCase.count({
     where: { eventId: event.id },
-    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-    select: {
-      id: true,
-      name: true,
-      slug: true,
-      isDefault: true,
-      slaMinutes: true,
-      inboundAddress: true,
-    },
   });
-
-  const openCounts = await prisma.supportCase.groupBy({
-    by: ['queueId'],
-    where: {
-      eventId: event.id,
-      status: { in: [...OPEN_STATUSES] },
-    },
-    _count: { _all: true },
-  });
-  const openByQueue = new Map(
-    openCounts.map((row) => [row.queueId, row._count._all])
+  const csatRollupPromise = loadCsatRollup(event.id);
+  const [overview, members, totalCases, csatRollup] = await Promise.all([
+    loadSupportQueueOverview(event.id, now),
+    membersPromise,
+    totalCasesPromise,
+    csatRollupPromise,
+  ]);
+  const queues = overview.queues;
+  const selectedQueue = queues.find(
+    (queue) => queue.slug === state.queue || queue.id === state.queue,
   );
 
-  const now = new Date();
-  const caseWhere: Record<string, unknown> = { eventId: event.id };
-
-  if (queueFilter !== 'all') {
-    const q = queues.find((x) => x.slug === queueFilter || x.id === queueFilter);
-    if (q) caseWhere.queueId = q.id;
-  }
-
-  if (statusFilter === 'open') {
-    caseWhere.status = { in: ['OPEN', 'PENDING'] };
-  } else if (statusFilter === 'all') {
-    // no status filter
-  } else if (isSupportCaseStatus(statusFilter)) {
-    caseWhere.status = statusFilter;
-  }
-
-  if (assigneeFilter === 'unassigned') {
-    caseWhere.assigneeClerkId = null;
-  } else if (assigneeFilter !== 'all') {
-    caseWhere.assigneeClerkId = assigneeFilter;
-  }
-
-  if (tagFilter) {
-    caseWhere.tags = { has: tagFilter.toLowerCase() };
-  }
-
-  // Snooze filter: hide snoozed by default
-  if (snoozedFilter === 'hide') {
-    caseWhere.OR = [
-      { snoozedUntil: null },
-      { snoozedUntil: { lte: now } },
-    ];
-  } else if (snoozedFilter === 'only') {
-    caseWhere.snoozedUntil = { gt: now };
-  }
-
-  const orderBy = supportCaseOrderBy(sortField, sortDir);
-
-  const [cases, members, totalOpen, csatRollup] = await Promise.all([
-    prisma.supportCase.findMany({
-      where: caseWhere,
-      orderBy: Array.isArray(orderBy) ? orderBy : [orderBy],
-      take: 100,
-      select: {
-        id: true,
-        number: true,
-        subject: true,
-        status: true,
-        priority: true,
-        fromEmail: true,
-        fromName: true,
-        assigneeClerkId: true,
-        firstResponseAt: true,
-        updatedAt: true,
-        createdAt: true,
-        tags: true,
-        snoozedUntil: true,
-        queue: { select: { id: true, name: true, slug: true } },
-        _count: { select: { messages: true } },
-      },
-    }),
-    prisma.eventMember.findMany({
-      where: { eventId: event.id, status: 'ACTIVE', userId: { not: null } },
-      orderBy: { email: 'asc' },
-      select: { userId: true, email: true, role: true },
-    }),
-    prisma.supportCase.count({
-      where: {
+  const queueFilterUnresolved = state.queue !== 'all' && !selectedQueue;
+  const cases = queueFilterUnresolved
+    ? []
+    : await loadSupportCaseList({
         eventId: event.id,
-        status: { in: [...OPEN_STATUSES] },
-      },
-    }),
-    loadCsatRollup(event.id),
-  ]);
+        queueId: selectedQueue?.id,
+        state,
+        now,
+      });
+  const totalOpen = queues.reduce((sum, queue) => sum + queue.openCount, 0);
+  const {
+    queue: queueFilter,
+    status: statusFilter,
+    assignee: assigneeFilter,
+    tag: tagFilter,
+    snoozed: snoozedFilter,
+    priority: priorityFilter,
+    sla: slaFilter,
+    sort: sortField,
+    dir: sortDir,
+  } = state;
 
   // suppress unused if demo-only
   void gate;
@@ -302,6 +237,16 @@ export default async function SupportDeskPage({
       .filter((m): m is typeof m & { userId: string } => Boolean(m.userId))
       .map((m) => [m.userId, m])
   );
+
+  const hasNonDefaultFilters = hasActiveSupportListFilters(state);
+  const activeFilterLabels = describeSupportListFilters(state, {
+    queue:
+      state.queue === 'all' ? undefined : (selectedQueue?.name ?? state.queue),
+    assignee:
+      assigneeFilter !== 'all' && assigneeFilter !== 'unassigned'
+        ? memberByUserId.get(assigneeFilter)?.email
+        : undefined,
+  });
 
   // #894 subtle presence: case ids with a fresh viewer (any clerk)
   const caseIds = cases.map((c) => c.id);
@@ -399,73 +344,12 @@ export default async function SupportDeskPage({
           </section>
         ) : null}
 
-        <section aria-labelledby="queues-heading" className="mb-8">
-          <h2 id="queues-heading" className="mb-3 text-lg font-semibold">
-            Queues
-          </h2>
-          {queues.length === 0 ? (
-            <div className="rounded-lg border border-gray-700 bg-gray-950/60 p-6 text-center text-gray-400">
-              No queues yet. Open Settings to seed Sponsors, Tickets, Partners,
-              General, and Speakers.
-            </div>
-          ) : (
-            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-              {queues.map((q) => {
-                const open = openByQueue.get(q.id) ?? 0;
-                const active =
-                  queueFilter === q.slug || queueFilter === q.id;
-                const href = `/organizer/events/${event.slug}/support?queue=${encodeURIComponent(q.slug)}&status=${encodeURIComponent(statusFilter)}&assignee=${encodeURIComponent(assigneeFilter)}`;
-                return (
-                  <li key={q.id}>
-                    <Link
-                      href={href}
-                      className={
-                        active
-                          ? 'block rounded-lg border border-blue-500 bg-blue-950/40 p-4 hover:border-blue-400'
-                          : 'block rounded-lg border border-gray-700 bg-gray-950/40 p-4 hover:border-gray-500'
-                      }
-                      aria-current={active ? 'true' : undefined}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="font-medium">{q.name}</span>
-                        <span
-                          className={
-                            open > 0
-                              ? 'rounded-full bg-amber-600/80 px-2 py-0.5 text-xs font-semibold text-white'
-                              : 'rounded-full bg-gray-700 px-2 py-0.5 text-xs text-gray-300'
-                          }
-                          aria-label={`${open} open cases`}
-                        >
-                          {open}
-                        </span>
-                      </div>
-                      <p className="mt-1 truncate text-xs text-gray-500">
-                        {q.inboundAddress ?? 'No inbound address'}
-                        {q.isDefault ? ' · default' : ''}
-                      </p>
-                      {q.slaMinutes != null ? (
-                        <p className="mt-1 text-xs text-gray-500">
-                          SLA {q.slaMinutes} min
-                        </p>
-                      ) : null}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {queueFilter !== 'all' ? (
-            <p className="mt-2 text-sm text-gray-400">
-              Filtering by queue.{' '}
-              <Link
-                href={`/organizer/events/${event.slug}/support?status=${encodeURIComponent(statusFilter)}&assignee=${encodeURIComponent(assigneeFilter)}`}
-                className="text-blue-400 hover:text-blue-300"
-              >
-                Show all queues
-              </Link>
-            </p>
-          ) : null}
-        </section>
+        <SupportQueueOverviewPanel
+          slug={event.slug}
+          queues={queues}
+          highPriorityCases={overview.highPriorityCases}
+          state={state}
+        />
 
         <section aria-labelledby="cases-heading">
           <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
@@ -479,6 +363,8 @@ export default async function SupportDeskPage({
               assigneeFilter={assigneeFilter}
               tagFilter={tagFilter}
               snoozedFilter={snoozedFilter}
+              priorityFilter={priorityFilter}
+              slaFilter={slaFilter}
               sortField={sortField}
               sortDir={sortDir}
               members={members
@@ -495,7 +381,9 @@ export default async function SupportDeskPage({
             />
           </div>
 
-          {cases.length === 0 ? (
+          {cases.length === 0 && (totalCases > 0 || hasNonDefaultFilters) ? (
+            <SupportFilteredEmptyState filters={activeFilterLabels} />
+          ) : cases.length === 0 ? (
             <div className="rounded-lg border border-gray-700 bg-gray-950/60 p-8 text-center text-gray-400">
               <p className="text-base text-gray-300">No cases yet</p>
               <p className="mt-2 text-sm">
@@ -520,15 +408,7 @@ export default async function SupportDeskPage({
                   <tr>
                     {(() => {
                       const base = `/organizer/events/${event.slug}/support`;
-                      const params = new URLSearchParams();
-                      if (queueFilter !== 'all') params.set('queue', queueFilter);
-                      if (statusFilter) params.set('status', statusFilter);
-                      if (assigneeFilter !== 'all')
-                        params.set('assignee', assigneeFilter);
-                      if (tagFilter) params.set('tag', tagFilter);
-                      if (snoozedFilter !== 'hide')
-                        params.set('snoozed', snoozedFilter);
-                      if (currentViewId) params.set('view', currentViewId);
+                      const params = supportListSearchParams(state);
                       const sortLink = (field: typeof sortField, label: string) => {
                         const href = toggleSortHref({
                           base,
@@ -563,6 +443,7 @@ export default async function SupportDeskPage({
                             Queue
                           </th>
                           {sortLink('status', 'Status')}
+                          {sortLink('priority', 'Priority')}
                           <th scope="col" className="px-4 py-3 font-medium">
                             Tags
                           </th>
@@ -626,9 +507,6 @@ export default async function SupportDeskPage({
                           >
                             {c.subject}
                           </Link>
-                          <span className="ml-2 text-xs uppercase text-gray-500">
-                            {c.priority}
-                          </span>
                         </td>
                         <td className="px-4 py-3 text-gray-300">
                           <span className="block truncate">
@@ -666,6 +544,9 @@ export default async function SupportDeskPage({
                           ) : null}
                         </td>
                         <td className="px-4 py-3">
+                          <SupportPriorityBadge priority={c.priority} />
+                        </td>
+                        <td className="px-4 py-3">
                           <div className="flex max-w-[10rem] flex-wrap gap-1">
                             {c.tags.length === 0 ? (
                               <span className="text-gray-600">—</span>
@@ -673,7 +554,9 @@ export default async function SupportDeskPage({
                               c.tags.map((tag) => (
                                 <Link
                                   key={tag}
-                                  href={`/organizer/events/${event.slug}/support?tag=${encodeURIComponent(tag)}&status=${encodeURIComponent(statusFilter)}`}
+                                  href={supportListHref(event.slug, state, {
+                                    tag,
+                                  })}
                                   className="rounded bg-indigo-900/50 px-1.5 py-0.5 text-[10px] text-indigo-100 hover:bg-indigo-800/60"
                                 >
                                   {tag}

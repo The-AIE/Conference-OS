@@ -28,11 +28,10 @@ import {
  * its own — an older app instance still writing during a zero-downtime
  * deploy (or a restored rollback) creates the row with the pre-#1601
  * `create` call, which omits defaultPriority entirely, leaving it NULL
- * even after the migration has already run its backfill. Safe to do
- * unconditionally because no organizer-facing action can set or clear
- * SupportQueue.defaultPriority (see actions/queues.ts — that's Phase 3/
- * #1602 UI, not yet built), so NULL here can only mean "not yet seeded,"
- * never a deliberate opt-out.
+ * even after the migration has already run its backfill. Slice B persists
+ * every organizer selection explicitly, including NORMAL, so a NULL Sponsors
+ * value remains a legacy/unseeded marker and a non-null organizer value is
+ * never eligible for reconciliation.
  */
 export async function ensureDefaultSupportQueues(
   eventId: string,
@@ -88,8 +87,8 @@ export async function ensureDefaultSupportQueues(
         slaMinutes: def.slaMinutes,
         inboundAddress,
         // #1601: seed the queue-level initial-priority default (e.g. Sponsors
-        // → HIGH). Existing rows are never overwritten here — the migration's
-        // one-time backfill covers queues that already existed pre-#1601.
+        // → HIGH). Existing non-null organizer values are never overwritten;
+        // only the guarded legacy-null reconciliation above may update a row.
         defaultPriority: def.defaultPriority ?? null,
       },
       select: { id: true, slug: true },

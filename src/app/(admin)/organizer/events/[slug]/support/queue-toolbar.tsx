@@ -13,6 +13,11 @@ import {
   saveSupportViewAction,
 } from './actions';
 import { SUPPORT_CASE_STATUS_LABELS } from '@/lib/support/status';
+import {
+  SUPPORT_PRIORITY_FILTERS,
+  supportListSearchParams,
+  type SupportListState,
+} from '@/lib/support/queue-query';
 
 export default function SupportQueueToolbar({
   slug,
@@ -21,6 +26,8 @@ export default function SupportQueueToolbar({
   assigneeFilter,
   tagFilter,
   snoozedFilter,
+  priorityFilter,
+  slaFilter,
   sortField,
   sortDir,
   members,
@@ -29,12 +36,14 @@ export default function SupportQueueToolbar({
 }: {
   slug: string;
   queueFilter: string;
-  statusFilter: string;
+  statusFilter: SupportListState['status'];
   assigneeFilter: string;
   tagFilter: string;
-  snoozedFilter: string;
-  sortField: string;
-  sortDir: string;
+  snoozedFilter: SupportListState['snoozed'];
+  priorityFilter: SupportListState['priority'];
+  slaFilter: SupportListState['sla'];
+  sortField: SupportListState['sort'];
+  sortDir: SupportListState['dir'];
   members: Array<{ userId: string; email: string; role: string }>;
   savedViews: Array<{ id: string; name: string; shared: boolean }>;
   currentViewId: string | null;
@@ -44,6 +53,18 @@ export default function SupportQueueToolbar({
   const [viewName, setViewName] = useState('');
   const [shared, setShared] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const hydratedState: SupportListState = {
+    queue: queueFilter,
+    status: statusFilter,
+    assignee: assigneeFilter,
+    tag: tagFilter,
+    snoozed: snoozedFilter,
+    priority: priorityFilter,
+    sla: slaFilter,
+    sort: sortField,
+    dir: sortDir,
+  };
+  const hydratedFormKey = supportListSearchParams(hydratedState).toString();
 
   const saveView = () => {
     if (!viewName.trim()) return;
@@ -56,6 +77,8 @@ export default function SupportQueueToolbar({
           assignee: assigneeFilter,
           tag: tagFilter,
           snoozed: snoozedFilter,
+          priority: priorityFilter,
+          sla: slaFilter,
         },
         sortJson: { field: sortField, dir: sortDir },
         shared,
@@ -71,14 +94,13 @@ export default function SupportQueueToolbar({
   return (
     <div className="flex w-full flex-col gap-3">
       <form
+        key={hydratedFormKey}
         method="get"
         className="flex flex-wrap items-end gap-3"
         role="search"
         aria-label="Filter cases"
       >
-        {queueFilter !== 'all' ? (
-          <input type="hidden" name="queue" value={queueFilter} />
-        ) : null}
+        <input type="hidden" name="queue" value={queueFilter} />
         <input type="hidden" name="sort" value={sortField} />
         <input type="hidden" name="dir" value={sortDir} />
         <label className="flex flex-col text-sm text-gray-300">
@@ -134,6 +156,36 @@ export default function SupportQueueToolbar({
             <option value="all">Include snoozed</option>
           </select>
         </label>
+        <label className="flex flex-col text-sm text-gray-300">
+          Priority
+          <select
+            name="priority"
+            defaultValue={priorityFilter}
+            className="mt-1 rounded-md border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-white"
+          >
+            {SUPPORT_PRIORITY_FILTERS.map((priority) => (
+              <option key={priority} value={priority}>
+                {priority === 'all'
+                  ? 'All priorities'
+                  : priority === 'HIGH_OR_URGENT'
+                    ? 'HIGH + URGENT'
+                    : priority}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col text-sm text-gray-300">
+          SLA
+          <select
+            name="sla"
+            defaultValue={slaFilter}
+            className="mt-1 rounded-md border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-white"
+          >
+            <option value="all">All SLA states</option>
+            <option value="breached">Breached</option>
+            <option value="not_breached">Not breached</option>
+          </select>
+        </label>
         <button
           type="submit"
           className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
@@ -150,12 +202,10 @@ export default function SupportQueueToolbar({
             value={currentViewId ?? ''}
             onChange={(e) => {
               const id = e.target.value;
-              const params = new URLSearchParams(window.location.search);
-              if (id) params.set('view', id);
-              else params.delete('view');
-              router.push(
-                `/organizer/events/${slug}/support?${params.toString()}`,
-              );
+              const params = id
+                ? new URLSearchParams({ view: id })
+                : supportListSearchParams(hydratedState);
+              router.push(`/organizer/events/${slug}/support?${params.toString()}`);
             }}
           >
             <option value="">— Current filters —</option>

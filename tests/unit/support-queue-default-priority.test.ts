@@ -76,6 +76,24 @@ describe('#1601 ensureDefaultSupportQueues seeds queue-level defaultPriority', (
     expect(supportQueue.updateMany).not.toHaveBeenCalled();
   });
 
+  it('preserves an organizer-selected explicit NORMAL on Sponsors', async () => {
+    supportQueue.findUnique.mockImplementation(
+      ({ where }: { where: { eventId_slug: { slug: string } } }) =>
+        Promise.resolve({
+          id: `existing-${where.eventId_slug.slug}`,
+          slug: where.eventId_slug.slug,
+          defaultPriority:
+            where.eventId_slug.slug === 'sponsors' ? 'NORMAL' : null,
+        }),
+    );
+
+    const result = await ensureDefaultSupportQueues('event-1');
+
+    expect(result.created).toBe(0);
+    expect(supportQueue.create).not.toHaveBeenCalled();
+    expect(supportQueue.updateMany).not.toHaveBeenCalled();
+  });
+
   it('#1601 self-heals a NULL Sponsors default on an existing queue (deploy/rollback race)', async () => {
     // Regression for the rollout-window gap: an older app instance (still
     // serving mid-deploy, or restored during a rollback) can create the

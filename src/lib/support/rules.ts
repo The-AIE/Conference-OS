@@ -16,6 +16,7 @@ import {
   type KeywordTriggerRule,
   type SupportCasePriorityName,
 } from '@/lib/support/workflow-config';
+import { evaluateSupportSlaState } from '@/lib/support/sla';
 
 // ─── Auto-ack loop guards ────────────────────────────────────────────────────
 
@@ -261,38 +262,15 @@ export type SlaBreachDecision =
  * Idempotency is the caller's job (`alreadyAlerted` / delivery key).
  */
 export function evaluateSlaBreach(input: SlaBreachInput): SlaBreachDecision {
-  if (input.status !== 'OPEN') {
-    return { breach: false, reason: 'status_not_open' };
-  }
-  if (input.firstResponseAt) {
-    return { breach: false, reason: 'already_responded' };
-  }
-  if (
-    input.slaMinutes == null ||
-    !Number.isFinite(input.slaMinutes) ||
-    input.slaMinutes <= 0
-  ) {
-    return { breach: false, reason: 'no_sla' };
-  }
+  const state = evaluateSupportSlaState(input);
+  if (!state.breached) return { breach: false, reason: state.reason };
   if (input.alreadyAlerted) {
     return { breach: false, reason: 'already_alerted' };
   }
 
-  const createdAt = new Date(input.createdAt);
-  const now = new Date(input.now ?? Date.now());
-  if (Number.isNaN(createdAt.getTime()) || Number.isNaN(now.getTime())) {
-    return { breach: false, reason: 'invalid_time' };
-  }
-
-  const elapsedMs = now.getTime() - createdAt.getTime();
-  const windowMs = input.slaMinutes * 60_000;
-  if (elapsedMs < windowMs) {
-    return { breach: false, reason: 'within_sla' };
-  }
-
   return {
     breach: true,
-    overdueMinutes: Math.floor((elapsedMs - windowMs) / 60_000),
+    overdueMinutes: state.overdueMinutes,
   };
 }
 

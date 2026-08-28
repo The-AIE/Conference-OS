@@ -6,7 +6,12 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  normalizeSupportListQueryValue,
+  parseSupportPriorityFilter,
+  parseSupportSlaFilter,
   parseSupportSort,
+  resolveSupportListState,
+  supportListHref,
   supportCaseOrderBy,
   toggleSortHref,
 } from '@/lib/support/queue-query';
@@ -118,6 +123,84 @@ describe('support queue query (#891)', () => {
     expect(href).toContain('sort=subject');
     expect(href).toContain('dir=desc');
   });
+
+  it('parses every priority and SLA filter with safe invalid fallbacks', () => {
+    for (const value of [
+      'all',
+      'LOW',
+      'NORMAL',
+      'HIGH',
+      'URGENT',
+      'HIGH_OR_URGENT',
+    ]) {
+      expect(parseSupportPriorityFilter(value)).toBe(value);
+    }
+    for (const value of ['all', 'breached', 'not_breached']) {
+      expect(parseSupportSlaFilter(value)).toBe(value);
+    }
+    expect(parseSupportPriorityFilter('high')).toBe('all');
+    expect(parseSupportSlaFilter('late')).toBe('all');
+  });
+
+  it('hydrates a saved view, then applies URL overrides per key', () => {
+    const state = resolveSupportListState(
+      { priority: 'URGENT', dir: 'asc' },
+      {
+        queue: 'sponsors',
+        status: 'open',
+        assignee: 'unassigned',
+        priority: 'HIGH',
+        sla: 'breached',
+      },
+      { field: 'createdAt', dir: 'desc' },
+    );
+
+    expect(state).toEqual({
+      queue: 'sponsors',
+      status: 'open',
+      assignee: 'unassigned',
+      tag: '',
+      snoozed: 'hide',
+      priority: 'URGENT',
+      sla: 'breached',
+      sort: 'createdAt',
+      dir: 'asc',
+    });
+  });
+
+  it('uses the first value for repeated priority, SLA, sort, and direction keys', () => {
+    const state = resolveSupportListState({
+      priority: ['URGENT', 'LOW'],
+      sla: ['breached', 'all'],
+      sort: ['priority', 'subject'],
+      dir: ['asc', 'desc'],
+    });
+
+    expect(state.priority).toBe('URGENT');
+    expect(state.sla).toBe('breached');
+    expect(state.sort).toBe('priority');
+    expect(state.dir).toBe('asc');
+    expect(normalizeSupportListQueryValue(['view-1', 'view-2'])).toBe(
+      'view-1',
+    );
+    expect(normalizeSupportListQueryValue([])).toBeUndefined();
+  });
+
+  it('materializes hydrated filters in links without retaining a saved view id', () => {
+    const state = resolveSupportListState(
+      {},
+      { queue: 'sponsors', priority: 'HIGH_OR_URGENT', sla: 'breached' },
+      { field: 'priority', dir: 'desc' },
+    );
+    const href = supportListHref('ata', state, { queue: 'all' });
+    const params = new URL(href, 'https://example.test').searchParams;
+
+    expect(params.get('queue')).toBe('all');
+    expect(params.get('priority')).toBe('HIGH_OR_URGENT');
+    expect(params.get('sla')).toBe('breached');
+    expect(params.get('sort')).toBe('priority');
+    expect(params.has('view')).toBe(false);
+  });
 });
 
 describe('support saved-view hardening (#924)', () => {
@@ -137,8 +220,16 @@ describe('support saved-view hardening (#924)', () => {
         queue: 'sponsors',
         status: 'open',
         tag: 'vip',
+        priority: 'HIGH_OR_URGENT',
+        sla: 'breached',
       }),
-    ).toEqual({ queue: 'sponsors', status: 'open', tag: 'vip' });
+    ).toEqual({
+      queue: 'sponsors',
+      status: 'open',
+      tag: 'vip',
+      priority: 'HIGH_OR_URGENT',
+      sla: 'breached',
+    });
 
     // The crash path from the retro-review: { tag: {} } must not coerce to string.
     expect(parseSupportSavedViewFilters({ tag: {} })).toBeNull();
@@ -210,7 +301,12 @@ describe('support saved-view hardening (#924)', () => {
     } as never);
     const result = await saveSupportViewAction('demo', {
       name: 'VIP open',
-      filtersJson: { status: 'open', tag: 'vip' },
+      filtersJson: {
+        status: 'open',
+        tag: 'vip',
+        priority: 'HIGH_OR_URGENT',
+        sla: 'breached',
+      },
       sortJson: { field: 'updatedAt', dir: 'desc' },
       shared: true,
     });
@@ -226,6 +322,10 @@ describe('support saved-view hardening (#924)', () => {
           eventId: 'event_1',
           ownerClerkId: 'owner_clerk_1',
           name: 'VIP open',
+          filtersJson: expect.objectContaining({
+            priority: 'HIGH_OR_URGENT',
+            sla: 'breached',
+          }),
           shared: true,
         }),
       }),

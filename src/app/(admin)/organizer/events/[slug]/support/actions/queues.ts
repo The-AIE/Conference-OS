@@ -6,12 +6,14 @@
  * via any medium, is strictly prohibited.
  */
 
+import type { SupportCasePriority } from '@prisma/client';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { normalizeEmail } from '@/lib/support/parse';
 import { slugifySupportQueueName } from '@/lib/support/queue-slug';
 import {
   log,
+  isSupportCasePriority,
   refreshSupport,
   resolveEvent,
   type SupportActionResult,
@@ -26,6 +28,7 @@ export async function createSupportQueueAction(
     inboundAddress?: string | null;
     slaMinutes?: number | null;
     isDefault?: boolean;
+    defaultPriority?: string;
   }
 ): Promise<SupportActionResult> {
   try {
@@ -36,6 +39,11 @@ export async function createSupportQueueAction(
     const name = (input.name ?? '').trim();
     if (name.length < 1 || name.length > 80) {
       return { success: false, error: 'Name must be 1–80 characters' };
+    }
+    const defaultPriority =
+      input.defaultPriority === undefined ? 'NORMAL' : input.defaultPriority;
+    if (!isSupportCasePriority(defaultPriority)) {
+      return { success: false, error: 'Invalid default priority' };
     }
 
     const baseSlug = slugifySupportQueueName(name);
@@ -84,6 +92,9 @@ export async function createSupportQueueAction(
         slaMinutes: sla,
         isDefault: Boolean(input.isDefault),
         sortOrder,
+        // Organizer-created queues always persist an explicit value, including
+        // NORMAL. Null remains a legacy read fallback only.
+        defaultPriority,
       },
       select: { id: true },
     });
@@ -105,12 +116,19 @@ export async function updateSupportQueueAction(
     slaMinutes?: number | null;
     isDefault?: boolean;
     sortOrder?: number;
+    defaultPriority?: string;
   }
 ): Promise<SupportActionResult> {
   try {
     await requireAdmin();
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
+    if (
+      input.defaultPriority !== undefined &&
+      !isSupportCasePriority(input.defaultPriority)
+    ) {
+      return { success: false, error: 'Invalid default priority' };
+    }
 
     const existing = await prisma.supportQueue.findFirst({
       where: { id: queueId, eventId: event.id },
@@ -124,6 +142,7 @@ export async function updateSupportQueueAction(
       slaMinutes?: number | null;
       isDefault?: boolean;
       sortOrder?: number;
+      defaultPriority?: SupportCasePriority;
     } = {};
 
     if (input.name != null) {
@@ -149,6 +168,11 @@ export async function updateSupportQueueAction(
     }
     if (input.sortOrder != null && Number.isFinite(input.sortOrder)) {
       data.sortOrder = Math.floor(input.sortOrder);
+    }
+    if (input.defaultPriority !== undefined) {
+      // This changes only the default read by future case creation. Existing
+      // SupportCase rows are deliberately never rewritten here.
+      data.defaultPriority = input.defaultPriority;
     }
     if (input.isDefault === true) {
       await prisma.supportQueue.updateMany({

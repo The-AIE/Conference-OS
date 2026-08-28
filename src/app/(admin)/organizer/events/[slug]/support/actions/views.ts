@@ -36,7 +36,15 @@ function isPlainStringRecord(value: unknown): value is Record<string, unknown> {
 
 function savedViewFiltersShapeOk(raw: unknown): boolean {
   if (!isPlainStringRecord(raw)) return false;
-  for (const key of ['queue', 'status', 'assignee', 'tag', 'snoozed'] as const) {
+  for (const key of [
+    'queue',
+    'status',
+    'assignee',
+    'tag',
+    'snoozed',
+    'priority',
+    'sla',
+  ] as const) {
     if (!(key in raw) || raw[key] == null) continue;
     if (typeof raw[key] !== 'string') return false;
   }

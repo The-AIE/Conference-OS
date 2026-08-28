@@ -6,7 +6,6 @@
  * via any medium, is strictly prohibited.
  */
 
-import type { SupportCasePriority } from '@prisma/client';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { sendSupportCaseReply } from '@/lib/support/outbound';
@@ -18,9 +17,9 @@ import {
 } from '@/lib/support/status';
 import {
   log,
+  isSupportCasePriority,
   refreshSupport,
   resolveEvent,
-  PRIORITIES,
   type SupportActionResult,
 } from './_shared';
 
@@ -461,7 +460,7 @@ export async function updateSupportCasePriorityAction(
     await requireAdmin();
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
-    if (!(PRIORITIES as readonly string[]).includes(priority)) {
+    if (!isSupportCasePriority(priority)) {
       return { success: false, error: 'Invalid priority' };
     }
 
@@ -473,7 +472,7 @@ export async function updateSupportCasePriorityAction(
 
     await prisma.supportCase.update({
       where: { id: existing.id },
-      data: { priority: priority as SupportCasePriority },
+      data: { priority },
     });
 
     refreshSupport(slug, caseId);

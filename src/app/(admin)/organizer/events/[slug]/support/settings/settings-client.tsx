@@ -9,6 +9,9 @@
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
+import type { SupportCasePriorityName } from '@/lib/support/workflow-config';
+import SupportDefaultPrioritySelect from './default-priority-select';
+import { MATCH_KINDS, type QueueRow, type RuleRow } from './settings-types';
 import {
   createRoutingRuleAction,
   createSupportQueueAction,
@@ -20,37 +23,6 @@ import {
   updateRoutingRuleAction,
   updateSupportQueueAction,
 } from '../actions';
-
-export type QueueRow = {
-  id: string;
-  name: string;
-  slug: string;
-  inboundAddress: string | null;
-  slaMinutes: number | null;
-  isDefault: boolean;
-  sortOrder: number;
-  caseCount: number;
-  csatEnabled: boolean;
-  autoAckEnabled: boolean;
-  autoAckTemplate: string;
-};
-
-export type RuleRow = {
-  id: string;
-  queueId: string;
-  queueName: string;
-  matchKind: string;
-  matchValue: string;
-  priority: number;
-  enabled: boolean;
-};
-
-const MATCH_KINDS = [
-  { value: 'TO_ADDRESS', label: 'To address' },
-  { value: 'FROM_DOMAIN', label: 'From domain' },
-  { value: 'FROM_EMAIL', label: 'From email' },
-  { value: 'SUBJECT_KEYWORD', label: 'Subject keyword' },
-] as const;
 
 export default function SupportSettingsClient({
   slug,
@@ -69,6 +41,8 @@ export default function SupportSettingsClient({
   const [newQueueName, setNewQueueName] = useState('');
   const [newQueueInbound, setNewQueueInbound] = useState('');
   const [newQueueSla, setNewQueueSla] = useState('');
+  const [newQueuePriority, setNewQueuePriority] =
+    useState<SupportCasePriorityName>('NORMAL');
 
   const [ruleQueueId, setRuleQueueId] = useState(queues[0]?.id ?? '');
   const [ruleKind, setRuleKind] = useState<string>('TO_ADDRESS');
@@ -89,6 +63,7 @@ export default function SupportSettingsClient({
         setNewQueueName('');
         setNewQueueInbound('');
         setNewQueueSla('');
+        setNewQueuePriority('NORMAL');
         setRuleValue('');
         router.refresh();
       }
@@ -220,7 +195,7 @@ export default function SupportSettingsClient({
                   </form>
                 </div>
                 <form
-                  className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+                  className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5"
                   onSubmit={(e) => {
                     e.preventDefault();
                     const fd = new FormData(e.currentTarget);
@@ -236,6 +211,9 @@ export default function SupportSettingsClient({
                           const n = Number(raw);
                           return Number.isFinite(n) ? n : null;
                         })(),
+                        defaultPriority: String(
+                          fd.get('defaultPriority') ?? '',
+                        ),
                         isDefault: fd.get('isDefault') === 'on',
                         sortOrder: Number(fd.get('sortOrder') ?? q.sortOrder),
                       })
@@ -284,6 +262,13 @@ export default function SupportSettingsClient({
                       className="mt-1 rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-sm text-white"
                     />
                   </label>
+                  <SupportDefaultPrioritySelect
+                    name="defaultPriority"
+                    priority={q.defaultPriority}
+                    disabled={isPending}
+                    ariaLabel={`Default priority for ${q.name}`}
+                    description="Future cases only; existing priorities stay unchanged."
+                  />
                   <div className="flex flex-col gap-2 text-xs text-gray-400">
                     <label className="inline-flex items-center gap-2">
                       Sort
@@ -337,7 +322,7 @@ export default function SupportSettingsClient({
         )}
 
         <form
-          className="mt-6 grid gap-3 border-t border-gray-800 pt-4 sm:grid-cols-4"
+          className="mt-6 grid gap-3 border-t border-gray-800 pt-4 sm:grid-cols-5"
           onSubmit={(e) => {
             e.preventDefault();
             run(() =>
@@ -345,11 +330,12 @@ export default function SupportSettingsClient({
                 name: newQueueName,
                 inboundAddress: newQueueInbound || null,
                 slaMinutes: newQueueSla ? Number(newQueueSla) : null,
+                defaultPriority: newQueuePriority,
               })
             );
           }}
         >
-          <h3 className="sm:col-span-4 text-sm font-medium text-gray-300">
+          <h3 className="sm:col-span-5 text-sm font-medium text-gray-300">
             Add queue
           </h3>
           <label className="flex flex-col text-xs text-gray-400">
@@ -385,6 +371,13 @@ export default function SupportSettingsClient({
               className="mt-1 rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-sm text-white"
             />
           </label>
+          <SupportDefaultPrioritySelect
+            priority={newQueuePriority}
+            disabled={isPending}
+            ariaLabel="Default priority for new queue"
+            description="Initial priority for future cases."
+            onPriorityChange={setNewQueuePriority}
+          />
           <div className="flex items-end">
             <button
               type="submit"

@@ -29,6 +29,15 @@ export const PRIORITIES: readonly SupportCasePriority[] = [
   'URGENT',
 ];
 
+export function isSupportCasePriority(
+  value: unknown,
+): value is SupportCasePriority {
+  return (
+    typeof value === 'string' &&
+    (PRIORITIES as readonly string[]).includes(value)
+  );
+}
+
 export function refreshSupport(slug: string, caseId?: string) {
   revalidatePath(`/organizer/events/${slug}/support`);
   revalidatePath(`/organizer/events/${slug}/support/settings`);

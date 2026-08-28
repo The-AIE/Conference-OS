@@ -10,7 +10,10 @@ import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { ensureDefaultSupportQueues } from '@/lib/support/queues';
 import { loadWorkflowConfig } from '@/lib/support/workflows';
-import { resolveQueueWorkflowConfig } from '@/lib/support/workflow-config';
+import {
+  applyQueueDefaultPriority,
+  resolveQueueWorkflowConfig,
+} from '@/lib/support/workflow-config';
 import SupportNav from '../support-nav';
 import SupportSettingsClient from './settings-client';
 
@@ -42,6 +45,7 @@ export default async function SupportSettingsPage({
         slug: true,
         inboundAddress: true,
         slaMinutes: true,
+        defaultPriority: true,
         isDefault: true,
         sortOrder: true,
         _count: { select: { cases: true } },
@@ -94,6 +98,7 @@ export default async function SupportSettingsPage({
             }).autoAckTemplate,
             inboundAddress: q.inboundAddress,
             slaMinutes: q.slaMinutes,
+            defaultPriority: applyQueueDefaultPriority(q.defaultPriority),
             isDefault: q.isDefault,
             sortOrder: q.sortOrder,
             caseCount: q._count.cases,
