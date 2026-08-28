@@ -16,8 +16,8 @@ interface TrackModalProps {
   track?: Track;
   rooms: Room[];
   onClose: () => void;
-  onCreate: (data: Omit<Track, 'id' | 'eventId'>) => Promise<void>;
-  onUpdate: (trackId: string, data: Partial<Omit<Track, 'id' | 'eventId'>>) => Promise<void>;
+  onCreate: (data: Omit<Track, 'id' | 'eventId' | 'seedBatch'>) => Promise<void>;
+  onUpdate: (trackId: string, data: Partial<Omit<Track, 'id' | 'eventId' | 'seedBatch'>>) => Promise<void>;
 }
 
 const TRACK_COLORS = [

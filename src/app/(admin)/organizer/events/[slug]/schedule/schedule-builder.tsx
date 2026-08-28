@@ -354,7 +354,7 @@ export default function ScheduleBuilder({
   };
 
   // Handle track operations
-  const handleCreateTrack = async (data: Omit<Track, 'id' | 'eventId'>) => {
+  const handleCreateTrack = async (data: Omit<Track, 'id' | 'eventId' | 'seedBatch'>) => {
     try {
       const newTrack = await createTrack(event.id, data);
       setTracks((current) => [...current, newTrack]);
@@ -371,7 +371,7 @@ export default function ScheduleBuilder({
     }
   };
 
-  const handleUpdateTrack = async (trackId: string, data: Partial<Omit<Track, 'id' | 'eventId'>>) => {
+  const handleUpdateTrack = async (trackId: string, data: Partial<Omit<Track, 'id' | 'eventId' | 'seedBatch'>>) => {
     try {
       const updated = await updateTrack(event.id, trackId, data);
       setTracks((current) => current.map((track) => (track.id === trackId ? updated : track)));

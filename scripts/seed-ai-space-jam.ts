@@ -3187,6 +3187,7 @@ async function main() {
           description: t.description,
           color: t.color,
           roomId: roomId ?? null,
+          seedBatch,
         },
       });
       trackByName.set(t.name, created.id);
@@ -3549,6 +3550,7 @@ async function main() {
           emailMailings: tier.emailMailings,
           displayOrder: tier.displayOrder,
           isPublished: true,
+          seedBatch,
         },
       });
       tierByName.set(tier.name, created.id);
@@ -3562,6 +3564,7 @@ async function main() {
             description: b.description,
             quantity: b.quantity ?? null,
             displayOrder: i,
+            seedBatch,
           },
         });
       }
@@ -3621,6 +3624,7 @@ async function main() {
           // #735: explicit stage so deal board + public wall stay in sync rules
           pipelineStage: s.pipelineStage ?? null,
           notes: "AI Space Jam sample seed — fictional sponsor for site review.",
+          seedBatch,
         },
       });
       console.log(
@@ -3654,6 +3658,7 @@ async function main() {
           emailMailings: 0,
           displayOrder: tier.displayOrder,
           isPublished: true,
+          seedBatch,
         },
       });
       tierByName.set(tier.name, created.id);
@@ -3691,6 +3696,7 @@ async function main() {
           logoUrl,
           paid: true,
           notes: "AI Space Jam sample seed — fictional partner for site review.",
+          seedBatch,
         },
       });
       console.log(`   + ${p.companyName} → ${p.tierName}`);
@@ -3864,6 +3870,7 @@ async function main() {
           endTime: et(v.day, v.end),
           displayOrder: i,
           isPublished: true,
+          seedBatch,
         },
       });
       if (i === 0) {
