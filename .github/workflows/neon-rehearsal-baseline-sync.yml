@@ -2,7 +2,8 @@ name: neon-rehearsal-baseline-sync
 
 # Bring the schema-rehearsal-baseline Neon branch's migration history up to
 # date with main's prisma/migrations/**, automatically on every merge that
-# adds one, plus workflow_dispatch for manual/backfill runs.
+# adds one, again on a periodic sweep that heals any drift the merge trigger
+# missed, plus workflow_dispatch for manual/backfill runs.
 #
 # WHY THIS EXISTS
 # ----------------
@@ -18,13 +19,30 @@ name: neon-rehearsal-baseline-sync
 # "extra" ones already on the baseline's ledger - this bit #1605 three
 # separate times in one evening (2026-08-27) as other, unrelated schema PRs
 # kept merging while it waited on review. The `push` trigger below closes
-# that gap; workflow_dispatch stays for a manual/backfill run (e.g. after
-# provisioning a brand-new baseline branch).
+# the common case; workflow_dispatch stays for a manual/backfill run (e.g.
+# after provisioning a brand-new baseline branch).
 #
-# WHY workflow_dispatch and push, but never pull_request(_target)
-# -----------------------------------------------------------------
+# WHY A SCHEDULE TOO
+# ------------------
+# `push` only heals drift caused by a merge that happens while the trigger
+# is already in place, so any drift already present when it lands - or
+# introduced by anything other than a migration merge (a failed sync run, a
+# reprovisioned baseline branch, a migration folder renamed in a later
+# merge) - still needs a human dispatch, and reds `apply` on every open
+# schema-touching PR until someone notices. That happened immediately:
+# #1605 merged its migration 3 seconds before the `push` trigger itself
+# merged (2026-08-27 23:02:35Z vs 23:02:38Z), so the trigger never saw it
+# and #1632's rehearsal failed with `extra
+# 20260827210000_crm_collision_status_skipped_doc_1598`. The schedule makes
+# drift self-healing without a human in the loop; because the job is a
+# no-op when already in sync, a sweep that finds nothing costs one short
+# runner and no database writes.
+#
+# WHY workflow_dispatch, push and schedule, but never pull_request(_target)
+# ------------------------------------------------------------------------
 # No PR code is ever checked out or executed here - only main, on a push to
-# main (i.e. after a PR has already merged) or a workflow_dispatch a human
+# main (i.e. after a PR has already merged), a scheduled run (which GitHub
+# always runs from the default branch), or a workflow_dispatch a human
 # explicitly triggers. That is a materially different trust shape from
 # neon-schema-rehearsal.yml's pull_request_target path (which exists
 # specifically to keep NEON_API_KEY away from PR-authored code); this job
@@ -43,8 +61,8 @@ name: neon-rehearsal-baseline-sync
 # not already recorded, so a push that does not touch prisma/migrations/**
 # never triggers this, and re-running it after it is already in sync is a
 # no-op. Prisma's own advisory lock during migrate deploy makes two
-# concurrent runs (e.g. two merges landing close together) safe without an
-# explicit concurrency group here.
+# concurrent runs (e.g. a merge landing during a scheduled sweep) safe
+# without an explicit concurrency group here.
 #
 # REQUIRED SECRETS: NEON_API_KEY, NEON_PROJECT_ID (same ones
 # neon-schema-rehearsal.yml uses; see docs/release-architecture/neon-rehearsal.md)
@@ -55,6 +73,10 @@ on:
     branches: [main]
     paths:
       - "prisma/migrations/**"
+  schedule:
+    # Every 2 hours: bounds how long a drifted baseline can red every open
+    # schema-touching PR's rehearsal without anyone dispatching this by hand.
+    - cron: "17 */2 * * *"
 
 permissions:
   contents: read
