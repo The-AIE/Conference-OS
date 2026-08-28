@@ -135,16 +135,18 @@ async function auditCrmWrite(
  */
 async function crmSearchContacts(
   params: Record<string, unknown>,
-  _ctx: McpAuthContext,
+  ctx: McpAuthContext,
   eventId: string | null,
 ) {
   const eid = requireAuthorizedEventId(eventId);
   const slug = await resolveEventSlug(eid);
+  const isEventScoped = ctx.eventId != null;
   const result = await listCrmPeople(eid, slug, {
     q: str(params.q) ?? str(params.query),
     kind: str(params.kind) ?? null,
     cursor: str(params.cursor) ?? null,
     limit: optNum(params.limit) ?? null,
+    includeOrganizationProspects: !isEventScoped,
   });
 
   const includeHistory = optBool(params.includeHistory) === true;
@@ -153,6 +155,9 @@ async function crmSearchContacts(
     people = await Promise.all(
       result.people.map(async (p) => {
         if (!p.contactId) return { ...p, roleHistory: null };
+        if (isEventScoped) {
+          await requireContactEventLink(p.contactId, eid);
+        }
         const hist = await getCrmContactRoleHistory(p.contactId);
         return {
           ...p,
@@ -170,6 +175,19 @@ async function crmSearchContacts(
   };
 }
 
+async function requireContactEventLink(
+  contactId: string,
+  eventId: string,
+): Promise<void> {
+  const link = await prisma.crmContactLink.findFirst({
+    where: { contactId, eventId },
+    select: { id: true },
+  });
+  if (!link) {
+    throw new Error("Contact is not associated with this event");
+  }
+}
+
 /**
  * Contact-spine role history.
  * Event-scoped keys may only read history when the contact appears on that event.
@@ -184,13 +202,7 @@ async function crmGetContactHistory(
   // Event-scoped keys must prove the contact is linked to their event.
   if (ctx.eventId) {
     const eid = requireAuthorizedEventId(eventId ?? ctx.eventId);
-    const link = await prisma.crmContactLink.findFirst({
-      where: { contactId, eventId: eid },
-      select: { id: true },
-    });
-    if (!link) {
-      throw new Error("Contact is not associated with this event");
-    }
+    await requireContactEventLink(contactId, eid);
   }
   return getCrmContactRoleHistory(contactId);
 }

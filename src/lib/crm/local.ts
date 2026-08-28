@@ -90,6 +90,19 @@ export interface ListCrmPeopleResult {
   truncated: boolean;
 }
 
+export interface ListCrmPeopleOptions {
+  q?: string;
+  kind?: string | null;
+  cursor?: string | null;
+  limit?: number | null;
+  /**
+   * Include organization-wide outreach prospects that are not linked to this
+   * event. Organizer and system-wide callers preserve the historical default;
+   * event-scoped MCP callers disable it to enforce event-link membership.
+   */
+  includeOrganizationProspects?: boolean;
+}
+
 export interface CrmOrgRow {
   kind: "EVENT_SPONSOR";
   id: string;
@@ -194,34 +207,38 @@ async function loadOpenTaskCounts(
 export async function listCrmPeople(
   eventId: string,
   slug: string,
-  opts?: {
-    q?: string;
-    kind?: string | null;
-    cursor?: string | null;
-    limit?: number | null;
-  },
+  opts?: ListCrmPeopleOptions,
 ): Promise<ListCrmPeopleResult> {
   const pageSize = clampCrmPeoplePageSize(opts?.limit);
   const kindFilter = opts?.kind ?? null;
   const q = opts?.q ?? "";
   const cursor = opts?.cursor?.trim() || null;
+  const includeOrganizationProspects =
+    opts?.includeOrganizationProspects !== false;
 
   const organizationId = await getSiteOrganizationId();
   const people: CrmPersonRow[] = [];
 
   if (organizationId) {
-    // Contacts with a link to this event, plus unlinked prospects for outreach.
+    // Event-scoped MCP requests use the strict branch so membership is
+    // enforced by the database before filtering and pagination. Organizer and
+    // system-wide callers retain organization-wide outreach prospects.
     const contacts = await prisma.crmContact.findMany({
-      where: {
-        organizationId,
-        OR: [
-          { links: { some: { eventId } } },
-          {
-            isProspect: true,
-            links: { none: { subjectKind: "REGISTRATION" } },
+      where: includeOrganizationProspects
+        ? {
+            organizationId,
+            OR: [
+              { links: { some: { eventId } } },
+              {
+                isProspect: true,
+                links: { none: { subjectKind: "REGISTRATION" } },
+              },
+            ],
+          }
+        : {
+            organizationId,
+            links: { some: { eventId } },
           },
-        ],
-      },
       select: {
         id: true,
         email: true,
