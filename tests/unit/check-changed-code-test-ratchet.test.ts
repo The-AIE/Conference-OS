@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 import {
@@ -24,6 +24,10 @@ const BASE = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 const WORKFLOW_PATH = new URL(
+  "../../.github/workflows/agent-quality-sensors.yml",
+  import.meta.url
+);
+const RETIRED_WORKFLOW_PATH = new URL(
   "../../.github/workflows/changed-code-test-ratchet.yml",
   import.meta.url
 );
@@ -243,38 +247,130 @@ describe("report-only CI wiring", () => {
       "node scripts/check-changed-code-test-ratchet.mjs"
     );
     expect(workflow).toContain("persist-credentials: false");
-    expect(workflow).toMatch(/http\.https:\/\/github\.com\/\.extraheader/);
   });
 
   it("installs node_modules before invoking the ratchet (typescript import)", () => {
     const doc = load(workflow) as {
       jobs?: {
-        "changed-code-test-ratchet"?: {
+        "spec-and-test-integrity"?: {
+          name?: string;
+          if?: string;
+          needs?: unknown;
+          strategy?: unknown;
+          "timeout-minutes"?: number;
           steps?: Array<{
             name?: string;
             run?: string;
             uses?: string;
+            if?: string;
+            env?: Record<string, string>;
+            "working-directory"?: string;
             "continue-on-error"?: boolean;
+            "timeout-minutes"?: number;
           }>;
         };
       };
     };
-    const steps = doc.jobs?.["changed-code-test-ratchet"]?.steps ?? [];
+    const job = doc.jobs?.["spec-and-test-integrity"];
+    const steps = job?.steps ?? [];
     const setupIdx = steps.findIndex((step) =>
       String(step.uses ?? "").startsWith("actions/setup-node@")
     );
-    const installIdx = steps.findIndex((step) =>
+    const installIndexes = steps.flatMap((step, index) =>
       /^npm ci\b/.test(String(step.run ?? "").trim())
+        ? [index]
+        : []
+    );
+    const installIdx = installIndexes[0] ?? -1;
+    const importIdx = steps.findIndex(
+      (step) => step.name === "Verify and import immutable comparison commits"
     );
     const ratchetIdx = steps.findIndex((step) =>
       String(step.run ?? "").includes(
         "node scripts/check-changed-code-test-ratchet.mjs"
       )
     );
+    const ratchet = steps[ratchetIdx];
+
+    expect(job?.name).toBe(
+      "Agent quality sensors (spec todo + test integrity)"
+    );
+    expect(job?.if).toBeUndefined();
+    expect(job?.needs).toBeUndefined();
+    expect(job?.strategy).toBeUndefined();
+    expect(job?.["timeout-minutes"]).toBe(10);
     expect(setupIdx).toBeGreaterThanOrEqual(0);
+    expect(importIdx).toBeGreaterThan(setupIdx);
     expect(installIdx).toBeGreaterThan(setupIdx);
+    expect(installIdx).toBeGreaterThan(importIdx);
     expect(ratchetIdx).toBeGreaterThan(installIdx);
+    expect(installIndexes).toHaveLength(1);
+    expect(steps[installIdx]?.run).toBe("npm ci --ignore-scripts");
     expect(steps[installIdx]?.["continue-on-error"]).toBeFalsy();
-    expect(steps[ratchetIdx]?.["continue-on-error"]).toBe(true);
+    expect(ratchet?.["continue-on-error"]).toBe(true);
+    expect(ratchet?.["working-directory"]).toBe("trusted-base");
+    expect(ratchet?.env).toEqual({
+      BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+      HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+    });
+    expect(ratchet?.run).toBe(
+      'timeout 120s node scripts/check-changed-code-test-ratchet.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"'
+    );
+    expect(ratchet?.["timeout-minutes"]).toBeUndefined();
+
+    expect(
+      steps.filter((step) =>
+        String(step.uses ?? "").startsWith("actions/checkout@")
+      )
+    ).toHaveLength(2);
+    expect(
+      steps.filter((step) =>
+        String(step.uses ?? "").startsWith("actions/setup-node@")
+      )
+    ).toHaveLength(1);
+
+    for (const name of [
+      "Executable spec todo delta",
+      "Test integrity",
+      "Mutation-proof claim",
+      "Archive-data claim",
+    ]) {
+      const blockingSensor = steps.find((step) => step.name === name);
+      expect(blockingSensor, `missing blocking sensor step ${name}`).toBeDefined();
+      expect(blockingSensor?.if).toBeUndefined();
+      expect(blockingSensor?.["continue-on-error"]).toBeFalsy();
+    }
+  });
+
+  it("preserves the retired workflow's exact base and action scope", () => {
+    const doc = load(workflow) as {
+      jobs?: {
+        "spec-and-test-integrity"?: {
+          steps?: Array<{ name?: string; if?: string }>;
+        };
+      };
+    };
+    const ratchet = doc.jobs?.["spec-and-test-integrity"]?.steps?.find(
+      (step) => step.name === "Changed-code test ratchet (report)"
+    );
+    const condition = String(ratchet?.if ?? "");
+    const normalized = condition.replace(/\s+/g, " ").trim();
+
+    expect(normalized).toBe(
+      "(github.base_ref == 'main' || github.base_ref == 'release') && " +
+        "(github.event.action == 'opened' || " +
+        "github.event.action == 'reopened' || " +
+        "github.event.action == 'synchronize' || " +
+        "github.event.action == 'edited')"
+    );
+    for (const action of ["opened", "reopened", "synchronize", "edited"]) {
+      expect(condition).toContain(`github.event.action == '${action}'`);
+    }
+    expect(condition).not.toContain("ready_for_review");
+    expect(condition).not.toMatch(/github\.event\.action\s*!=/);
+  });
+
+  it("keeps the standalone workflow retired", () => {
+    expect(existsSync(RETIRED_WORKFLOW_PATH)).toBe(false);
   });
 });

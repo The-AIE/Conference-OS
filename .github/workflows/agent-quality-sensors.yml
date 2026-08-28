@@ -81,6 +81,20 @@ jobs:
         working-directory: trusted-base
         run: npm ci --ignore-scripts
 
+      - name: Changed-code test ratchet (report)
+        if: >-
+          (github.base_ref == 'main' || github.base_ref == 'release') &&
+          (github.event.action == 'opened' ||
+          github.event.action == 'reopened' ||
+          github.event.action == 'synchronize' ||
+          github.event.action == 'edited')
+        continue-on-error: true
+        working-directory: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: timeout 120s node scripts/check-changed-code-test-ratchet.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"
+
       - name: Executable spec todo delta
         working-directory: trusted-base
         env:
