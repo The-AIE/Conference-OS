@@ -1,6 +1,6 @@
 # Launch checklist — All Things AI
 
-**Hard date: 2026-09-15.** Standing as of **2026-08-17**.
+**Hard date: 2026-09-15.** Standing as of **2026-08-28**.
 
 This file is the checklist for **owner-gated launch work**: the things that only
 get done by a person in a dashboard — keys, DNS, env vars, workflow dispatches,
@@ -18,7 +18,28 @@ lives here.
 [`runbooks/`](./runbooks/) and version with the code that references them; this
 file links to them and tracks only *whether the step is done*.
 
-Decision of record: Mark, 2026-08-17. Related epic: **#1348**.
+Decisions of record: Mark, 2026-08-17 and 2026-08-28. Related epic: **#1348**.
+
+## September scope and current live evidence
+
+September 15 is the ATA content/operations launch, not the ticket-sales cutover.
+Per Mark's 2026-08-28 decision, Stripe is not required in either TEST or LIVE
+mode for this date. Registration-payment-refund rehearsal, Stripe keys, webhook
+configuration, Tax, and real-money exercises are October ticket-sales gates.
+Green payment code and historical smoke tests do not change that separation.
+
+Read-only verification on 2026-08-28 found:
+
+- `events.allthingsai.org` returns HTTP 200.
+- Vercel reports the latest `conference-os-ata` production deployment READY
+  from `ata/release` at `4a7963a585e38cb43086b9f8f60bd13e22da9270`.
+- `dev.conferenceos.io` returns HTTP 200, and Vercel reports
+  `conference-os-vercel` READY from exact `main`
+  `ede2036eec5e000e1d6b875a65124aab51bb0a33`.
+
+These checks prove only deployment availability and provenance. They do not
+prove provider configuration, database currency, content approval, legal
+approval, or completion of the final owner cutover.
 
 ## How to read a row
 
@@ -34,34 +55,23 @@ disagree, believe the citation and fix this file.
 
 ---
 
-## This week — 2026-08-18 to 08-22
+## Cleared infrastructure rehearsal
 
-### 1. Rehearse the never-run production migration — *owner then agents*
+### 1. Rehearse the production-migration path for ATA — *cleared*
 
-`production-migrate.yml` is `workflow_dispatch`-only and **has zero runs, ever**.
-The first real run of this path should not happen on launch weekend.
+The path is no longer untested. Workflow-dispatch run
+[`33116351363`](https://github.com/The-AIE/conference-os/actions/runs/33116351363)
+completed successfully on 2026-08-27 against the ATA install's guarded shadow
+target. #1375 is closed on that evidence. The earlier failed rehearsal remains
+useful negative-path evidence; neither run authorizes a later live production
+apply.
 
-- Owner: click **Run workflow** from the default branch. Choose `install`
-  (`conference-os-vercel` or `conference-os-ata`). For rehearsal, set
-  `rehearsal_target` to a Neon branch cloned from that install's production
-  branch — the trusted script refuses a target that resolves to the
-  production branch id. An empty `rehearsal_target` is the live production
-  apply. Manual dispatch *is* the gate until per-install environment
-  required-reviewers are configured by the owner (GitHub billing API still
-  rejects the protection rule; see the workflow header).
-- Agents: prepare the promotion PR and the dispatch checklist.
-- Tracking: **#1375**. PR **#1380** is superseded (closed, DO NOT MERGE): it
-  ran the pinned branch's apply script. The redesign takes only
-  `*/migration.sql` from the pin and resolves the target from the trusted
-  default-branch map.
-
-> **ATA is now a selectable install**, not a hardcoded canonical lookup.
-> `conference-os-ata` is pinned to `ata/release` against Neon
-> `flat-wind-42132327` and has its own backlog of **20 migrations**. Dispatch
-> it as its own `install` (and its own `production-migrate-conference-os-ata`
-> environment). An approval to migrate ATA must not be reusable as an
-> approval to migrate canonical production — the owner still has to attach
-> required-reviewers to each environment in repo settings.
+- Rehearsal evidence: run `33116351363`, default-branch head
+  `c62a05f60d6e73b73580497bb0fee0b8b59a0463`.
+- A live apply still requires a separate owner dispatch with the exact install,
+  release SHA, target, and migration log verified afterward.
+- Approval for `conference-os-ata` must not be reused for
+  `conference-os-vercel` or any other install.
 
 ### 2. Declare the database binding on three Vercel projects — *owner only*
 
@@ -89,9 +99,11 @@ The demo value is the map's **declared** target. If demo's actual
 instead, the check will fail on its next production build — which is the drift
 this guard exists to surface, not a misconfiguration of the guard.
 
-### 3. Confirm the demo project's database host — *owner only*
+### 3. Confirm the demo project's database host on its next release — *owner only; not a September ATA gate*
 
-One answer; unblocks row 2 and therefore PR #1381.
+The expected binding is declared, but the live demo `DATABASE_URL` remains an
+owner-visible provider fact. Reverify it before the next demo production
+release. It does not block the ATA content launch.
 
 ---
 
@@ -124,12 +136,14 @@ used for anything real, but it does not gate 2026-09-15.
 - Done when: `pk_live_`/`sk_live_` installed, `ALLOW_CLERK_TEST_KEYS` removed,
   and a clean production deploy on live keys only.
 
-### 5. Decide what legal documents launch requires — *owner decides, agents draft*
+### 5. Decide what legal documents the September content launch requires — *owner decides, agents draft from sources*
 
-Only a Privacy Policy exists at allthingsai.org. The clickwrap acceptance flow
-ships and binds acceptance to a document snapshot, so it needs real content
-before anything is sold. Recommendation: Terms of Sale including the refund
-policy — it is also the chargeback defense.
+Only a Privacy Policy exists at allthingsai.org. #1112 was closed as an
+operations/content task rather than a new generic template system; the existing
+`OrganizationLegalDocument` store is the implementation path. Purchase
+clickwrap documents must be complete before October ticket sales, but that does
+not make Stripe or Terms of Sale a September 15 engineering gate. Mark still
+decides what public legal content the content/operations launch itself needs.
 
 - Runbook: [`runbooks/legal-documents.md`](./runbooks/legal-documents.md)
 - Agents may draft from owner-supplied sources. **Agents must not invent legal
@@ -146,11 +160,14 @@ subdomain choice, not a deliverability project. No weeks-long lead time.
 
 ## At T-2 — 2026-09-05 to 09-12
 
-### 7. Promote to production and rehearse end to end — *owner only (the gate)*
+### 7. Select and verify the ATA freeze candidate — *owner only (the gate)*
 
-Promote via the `release` branch, then run a full registration and payment
-rehearsal on production infrastructure in **Stripe TEST mode**. If row 1 has been
-done in August, this is no longer a first-time operation.
+`conference-os-ata` already serves production from `ata/release`; the 2026-08-28
+read-only snapshot is READY at `4a7963a585e38cb43086b9f8f60bd13e22da9270`.
+Before the freeze, the owner selects the blessed `ata/release` SHA. Agents may
+then verify the exact deployment, public HTTP behavior, approved launch content,
+authentication/admin access, and support intake. No payment or refund exercise
+is part of this September gate.
 
 - Runbook: [`RELEASING.md`](./RELEASING.md),
   [`runbooks/release-manager-protocol.md`](./runbooks/release-manager-protocol.md)
@@ -161,13 +178,14 @@ done in August, this is no longer a first-time operation.
 
 ## October — ticket-sales cutover
 
-Deferred deliberately (owner, 2026-08-17): **tickets do not go on sale on
-2026-09-15**, so Stripe live mode is not launch-blocking.
+Deferred deliberately (owner, reaffirmed 2026-08-28): **tickets do not go on
+sale on 2026-09-15**, so no Stripe mode is launch-blocking.
 
-### 8. Stripe live mode, tax, and the real-card round trip — *owner only*
+### 8. Stripe TEST and LIVE readiness, tax, and the real-card round trip — *owner only*
 
-Live keys, the live webhook plus signing secret, Stripe Tax with the North
-Carolina registration (checkout runs `automatic_tax: { enabled: true }`), and one
+First prove the intended ticket ladder in TEST mode. Then configure live keys,
+the live webhook plus signing secret, Stripe Tax with the North Carolina
+registration (checkout runs `automatic_tax: { enabled: true }`), and one
 real-card charge-and-refund. External refund and dispute handling merged in
 **#1293**, which is what makes selling under this safe.
 
@@ -207,7 +225,8 @@ for 2026-09-15**.
 
 **A green production deploy is not proof the production database is current.**
 A database that is merely *behind* emits only additive statements, which the
-schema guard approves. Row 1 is what actually closes that gap.
+schema guard approves. Row 1 proves the guarded rehearsal path; a live apply
+still needs its own owner dispatch and post-apply read-back.
 
 ## Open decisions
 
