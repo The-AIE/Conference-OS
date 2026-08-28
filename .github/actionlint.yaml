@@ -1,22 +1,19 @@
 # actionlint configuration for the required `quality` gate (#1502).
 #
-# WHY THIS FILE EXISTS, AND WHY THE WAIVER IS NOT A `-ignore` FLAG
+# WHY THIS FILE EXISTS, AND WHY A WAIVER IS NOT A `-ignore` FLAG
 #   actionlint's `-ignore` flag matches error MESSAGES across every workflow in
-#   the repository — it has no notion of a path. Waiving the one known
-#   production-migrate.yml finding with `-ignore` therefore pre-waived that
-#   diagnostic everywhere, so every future `'$VAR'` mistake in any workflow
-#   would arrive already suppressed. `paths:` scopes the waiver to the single
-#   file it was reasoned about; anywhere else the finding still fails the gate.
-#   scripts/lint-workflows.test.mjs proves both halves of that behaviourally.
+#   the repository — it has no notion of a path. Waiving a finding with
+#   `-ignore` would therefore pre-waive that diagnostic everywhere, so a
+#   future `'$VAR'` mistake in any workflow would arrive already suppressed.
+#   `paths:` scopes a waiver to the single file it was reasoned about;
+#   anywhere else the finding still fails the gate.
+#   scripts/lint-workflows.test.mjs proves this behaviourally.
 #
-# Adding a waiver here is a gate-narrowing change: scope it to one path, state
-# why the finding is not a defect, and link the issue that removes it.
-paths:
-  # production-migrate.yml:169 runs `node --input-type=module -e '… ${sym} …'`.
-  # The `${sym}` is a JS template literal that happens to sit inside single
-  # quotes; double-quoting would make the shell expand it under `set -u` and
-  # break the #1375 trusted-script gate. The quotes are correct as written.
-  # Deferred as #1505.
-  .github/workflows/production-migrate.yml:
-    ignore:
-      - "SC2016:.*Expressions don't expand in single quotes"
+# No active waivers. The one that lived here (production-migrate.yml's
+# SC2016 finding) was removed by #1505 — the inline `node -e '...'` script
+# it was scoped to moved into a committed .mjs file, which has no
+# bash-quoted JS template literal for shellcheck to misread.
+#
+# Adding a waiver here is a gate-narrowing change: scope it to one path,
+# state why the finding is not a defect, and link the issue that removes it.
+paths: {}

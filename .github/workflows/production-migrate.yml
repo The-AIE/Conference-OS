@@ -166,26 +166,12 @@ jobs:
           node-version: 22
 
       - name: Require trusted script to implement the #1375 CLI
-        run: |
-          set -euo pipefail
-          # Import the TRUSTED default-branch script, never a pinned copy.
-          # A pre-#1375 script ignores argv and would enter main() / apply.
-          node --input-type=module -e '
-            import("./scripts/apply-production-migrations.mjs").then((mod) => {
-              for (const sym of [
-                "dispatchTrustedCli",
-                "assertPinnedMigrationsAreTrustedPrefix",
-                "stagePinnedMigrationSql",
-                "assertCommittedWorkflowInstallChoices",
-              ]) {
-                if (typeof mod[sym] !== "function") {
-                  console.error(`::error::Trusted default-branch script is missing ${sym}. The default branch must contain #1375 before this workflow can run; a pre-redesign script would ignore CLI flags and apply.`);
-                  process.exit(1);
-                }
-              }
-              console.log("Trusted script exports the #1375 control-plane CLI.");
-            });
-          '
+        # Import the TRUSTED default-branch script, never a pinned copy. A
+        # pre-#1375 script ignores argv and would enter main() / apply.
+        # Committed helper (#1505) rather than an inline `node -e` string,
+        # so there's no bash-quoted JS template literal for shellcheck to
+        # misread as an unexpanded shell variable.
+        run: node scripts/assert-production-migrate-trusted-cli.mjs
 
       - name: Assert install choice list matches the trusted map
         run: node scripts/apply-production-migrations.mjs --assert-install-choices

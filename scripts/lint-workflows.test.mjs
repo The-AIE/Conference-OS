@@ -45,20 +45,6 @@ const ciYaml = readFileSync(ciYamlPath, "utf8");
 const configPath = join(repoRoot, ACTIONLINT_CONFIG_PATH);
 const actionlintConfig = load(readFileSync(configPath, "utf8"));
 
-/** A `run:` an author wrote expecting expansion, silently getting a literal. */
-const SC2016_FIXTURE = `name: sc2016-fixture
-on: push
-jobs:
-  probe:
-    runs-on: ubuntu-latest
-    steps:
-      - name: literal
-        run: echo 'commit is \$GITHUB_SHA'
-`;
-
-const SC2016_DIAGNOSTIC =
-  "shellcheck reported issue in this script: SC2016:info:4:29: Expressions don't expand in single quotes, use double quotes for that [shellcheck]";
-
 /** Build a throwaway project so no-arg discovery has a root to walk. */
 function makeProject(files) {
   const dir = mkdtempSync(join(tmpdir(), "actionlint-project-"));
@@ -293,13 +279,10 @@ test("waivers are path-scoped config entries, never a repo-wide -ignore flag", (
 
   const paths = actionlintConfig?.paths;
   assert.ok(paths && typeof paths === "object", "config must declare paths:");
-  const scoped = Object.keys(paths);
-  assert.deepEqual(
-    scoped,
-    [".github/workflows/production-migrate.yml"],
-    "the only waived path should still be the documented production-migrate one"
-  );
-
+  // No active waivers as of #1505 (the last one, production-migrate.yml's
+  // SC2016, was resolved rather than kept waived). The loop below holds for
+  // zero or more scoped entries, so it doesn't need updating the next time
+  // a waiver is added or removed.
   const sampleDiagnostic = `${CANCELLED_NOT_ALLOWED_DIAGNOSTIC}. "cancelled" is only available in "jobs.<job_id>.if", "jobs.<job_id>.steps.if". see https://docs.github.com/en/actions/learn-github-actions/contexts#context-availability for more details [expression]`;
 
   for (const [path, entry] of Object.entries(paths)) {
@@ -321,42 +304,22 @@ test("waivers are path-scoped config entries, never a repo-wide -ignore flag", (
       );
     }
   }
-
-  // The deferred production-migrate finding must still be covered.
-  const migrate = paths[".github/workflows/production-migrate.yml"].ignore;
-  assert.ok(
-    migrate.some((pattern) => new RegExp(pattern).test(SC2016_DIAGNOSTIC)),
-    "the scoped waiver must still cover the production-migrate.yml SC2016 info finding"
-  );
 });
 
-test("the SC2016 waiver applies to production-migrate.yml and to nothing else", () => {
-  // Same offending content under two names: only the waived path may pass.
-  const project = makeProject({
-    "production-migrate.yml": SC2016_FIXTURE,
-    "unrelated-probe.yml": SC2016_FIXTURE,
-  });
-
-  const waived = runActionlint({
+test("production-migrate.yml's trusted-CLI check no longer trips shellcheck (#1505)", () => {
+  // The finding this used to be waived for: an inline `node -e '...'` whose
+  // JS template literals sat inside a single-quoted bash string. Proves the
+  // committed-helper rewrite actually cleared it, not just that the waiver
+  // was deleted.
+  const result = runActionlint({
     files: [".github/workflows/production-migrate.yml"],
-    cwd: project,
   });
   assert.equal(
-    waived.status,
+    result.status,
     0,
-    `documented waiver stopped working: ${waived.stdout}${waived.stderr}`
+    `production-migrate.yml should be clean with no waiver needed: ${result.stdout}${result.stderr}`
   );
-
-  const caught = runActionlint({
-    files: [".github/workflows/unrelated-probe.yml"],
-    cwd: project,
-  });
-  assert.notEqual(
-    caught.status,
-    0,
-    "an unrelated workflow's SC2016 was suppressed — the waiver has gone repo-wide again"
-  );
-  assert.match(`${caught.stdout}${caught.stderr}`, /SC2016/);
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, /SC2016/);
 });
 
 test("the shipping no-argument invocation really scans .github/workflows", () => {
