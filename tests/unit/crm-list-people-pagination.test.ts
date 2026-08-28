@@ -51,6 +51,7 @@ describe("listCrmPeople bounded query integration (#1611)", () => {
       kind: "SPEAKER",
       cursor: "opaque",
       pageSize: 200,
+      includeOrganizationProspects: true,
     });
     expect(mocks.hydrateCandidates).toHaveBeenCalledWith("evt-1", []);
     expect(result).toEqual({
@@ -134,6 +135,7 @@ describe("listCrmPeople bounded query integration (#1611)", () => {
       kind: null,
       cursor: null,
       pageSize: 50,
+      includeOrganizationProspects: true,
     });
     expect(mocks.hydrateCandidates).toHaveBeenCalledWith("evt-1", candidates);
     expect(result.nextCursor).toBe("next");
@@ -154,5 +156,26 @@ describe("listCrmPeople bounded query integration (#1611)", () => {
       contactId: null,
       href: "/organizer/events/event-one/crm/people/VENDOR/v-1",
     });
+  });
+
+  it("propagates strict event membership into the SQL query seam", async () => {
+    mocks.queryCandidates.mockResolvedValue({
+      candidates: [],
+      nextCursor: null,
+      legacyFallbackSources: [],
+    });
+    mocks.hydrateCandidates.mockResolvedValue(new Map());
+
+    await listCrmPeople("evt-1", "event-one", {
+      includeOrganizationProspects: false,
+    });
+
+    expect(mocks.queryCandidates).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: "evt-1",
+        organizationId: "org-1",
+        includeOrganizationProspects: false,
+      }),
+    );
   });
 });

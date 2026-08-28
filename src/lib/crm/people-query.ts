@@ -121,6 +121,12 @@ export interface CrmPeopleCandidateQueryInput {
   kind: string | null;
   cursor: string | null;
   pageSize: number;
+  /**
+   * Preserve organization-wide outreach prospects by default. Event-scoped
+   * MCP callers set this to false so event membership is enforced in SQL
+   * before filtering and keyset pagination.
+   */
+  includeOrganizationProspects: boolean;
 }
 
 interface SourceQueryInput extends CrmPeopleCandidateQueryInput {
@@ -216,6 +222,20 @@ function eligibleContactsSql(input: SourceQueryInput): Prisma.Sql {
     `;
   }
 
+  const prospectEligibility = !input.includeOrganizationProspects
+    ? Prisma.empty
+    : Prisma.sql`
+        OR (
+          c."isProspect" = TRUE
+          AND NOT EXISTS (
+            SELECT 1
+            FROM "CrmContactLink" registration_link
+            WHERE registration_link."contactId" = c.id
+              AND registration_link."subjectKind"::text = 'REGISTRATION'
+          )
+        )
+      `;
+
   return Prisma.sql`
     SELECT
       c.id,
@@ -229,15 +249,7 @@ function eligibleContactsSql(input: SourceQueryInput): Prisma.Sql {
           WHERE eligible_link."contactId" = c.id
             AND eligible_link."eventId" = ${input.eventId}
         )
-        OR (
-          c."isProspect" = TRUE
-          AND NOT EXISTS (
-            SELECT 1
-            FROM "CrmContactLink" registration_link
-            WHERE registration_link."contactId" = c.id
-              AND registration_link."subjectKind"::text = 'REGISTRATION'
-          )
-        )
+        ${prospectEligibility}
       )
   `;
 }

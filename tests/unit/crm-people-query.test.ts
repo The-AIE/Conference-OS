@@ -102,6 +102,7 @@ describe("CRM people six-source keyset query (#1611)", () => {
           kind: null,
           cursor,
           pageSize: 100,
+          includeOrganizationProspects: true,
         },
         loader,
       );
@@ -146,6 +147,7 @@ describe("CRM people six-source keyset query (#1611)", () => {
         kind: null,
         cursor: null,
         pageSize: 6,
+        includeOrganizationProspects: true,
       },
       loader,
     );
@@ -183,6 +185,7 @@ describe("CRM people six-source keyset query (#1611)", () => {
         kind: "REGISTRATION",
         cursor: null,
         pageSize: 2,
+        includeOrganizationProspects: true,
       },
       loader,
     );
@@ -203,6 +206,7 @@ describe("CRM people six-source keyset query (#1611)", () => {
         kind: "REGISTRATION",
         cursor: first.nextCursor,
         pageSize: 2,
+        includeOrganizationProspects: true,
       },
       loader,
     );
@@ -234,6 +238,7 @@ describe("CRM people six-source keyset query (#1611)", () => {
           kind: "REGISTRATION",
           cursor,
           pageSize: 1,
+          includeOrganizationProspects: true,
         },
         loader,
       );
@@ -294,6 +299,7 @@ describe("CRM people six-source keyset query (#1611)", () => {
           kind: "REGISTRATION",
           cursor: null,
           pageSize: 1,
+          includeOrganizationProspects: true,
         },
         loader,
       );
@@ -315,6 +321,7 @@ describe("CRM people six-source keyset query (#1611)", () => {
           kind: "REGISTRATION",
           cursor: first.nextCursor,
           pageSize: 1,
+          includeOrganizationProspects: true,
         },
         loader,
       );
@@ -338,6 +345,7 @@ describe("CRM people six-source keyset query (#1611)", () => {
           kind: "REGISTRATION",
           cursor: null,
           pageSize: 50,
+          includeOrganizationProspects: true,
         },
         async (source, input) =>
           Array.from({ length: input.limit + 1 }, (_, index) =>
@@ -361,6 +369,7 @@ describe("CRM people six-source keyset query (#1611)", () => {
         kind: null,
         cursor: null,
         pageSize: 200,
+        includeOrganizationProspects: true,
       },
       loader,
     );
@@ -381,6 +390,7 @@ describe("CRM people six-source keyset query (#1611)", () => {
       kind: null,
       cursor: null,
       pageSize: 50,
+      includeOrganizationProspects: true,
       after: { v: "ada", id: "contact:c-1" },
       limit: 51,
     };
@@ -409,6 +419,33 @@ describe("CRM people six-source keyset query (#1611)", () => {
     expect(volunteer.sql).toContain('FROM "Vendor"');
   });
 
+  it("removes the organization-wide prospect branch in strict event mode", () => {
+    const base = {
+      eventId: "evt-a",
+      organizationId: "org-a",
+      q: "",
+      kind: "PARTNER",
+      cursor: null,
+      pageSize: 50,
+      after: null,
+      limit: 51,
+    };
+    const broad = buildCrmPeopleSourceQuery("contact", {
+      ...base,
+      includeOrganizationProspects: true,
+    });
+    const strict = buildCrmPeopleSourceQuery("contact", {
+      ...base,
+      includeOrganizationProspects: false,
+    });
+
+    expect(broad.sql).toContain('c."isProspect" = TRUE');
+    expect(strict.sql).not.toContain('c."isProspect" = TRUE');
+    expect(strict.sql).toContain('eligible_link."eventId" = ?');
+    expect(strict.values).toContain("evt-a");
+    expect(strict.values).toContain("org-a");
+  });
+
   it("applies kind filtering before querying unrelated legacy sources", async () => {
     const loader = boundedLoader(new Map());
     await queryCrmPeopleCandidates(
@@ -419,6 +456,7 @@ describe("CRM people six-source keyset query (#1611)", () => {
         kind: "SPEAKER",
         cursor: null,
         pageSize: 50,
+        includeOrganizationProspects: true,
       },
       loader,
     );
@@ -478,6 +516,7 @@ describe("CRM people six-source keyset query (#1611)", () => {
         kind: "REGISTRATION",
         cursor: null,
         pageSize: 1,
+        includeOrganizationProspects: true,
       },
       loader,
     );

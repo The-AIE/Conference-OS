@@ -268,6 +268,7 @@ describe.runIf(Boolean(POSTGRES_BIN))(
           kind: null,
           cursor: null,
           pageSize: 100,
+          includeOrganizationProspects: true,
         },
         postgresLoader(),
       );
@@ -332,6 +333,7 @@ describe.runIf(Boolean(POSTGRES_BIN))(
           kind: "REGISTRATION",
           cursor: null,
           pageSize: 1,
+          includeOrganizationProspects: true,
         },
         postgresLoader(),
       );
@@ -347,6 +349,7 @@ describe.runIf(Boolean(POSTGRES_BIN))(
           kind: null,
           cursor: null,
           pageSize: 10,
+          includeOrganizationProspects: true,
         },
         postgresLoader(),
       );
@@ -360,6 +363,7 @@ describe.runIf(Boolean(POSTGRES_BIN))(
           kind: "REGISTRATION",
           cursor: null,
           pageSize: 1,
+          includeOrganizationProspects: true,
         },
         postgresLoader(),
       );
@@ -410,6 +414,7 @@ describe.runIf(Boolean(POSTGRES_BIN))(
             kind: "REGISTRATION",
             cursor: null,
             pageSize: 1,
+            includeOrganizationProspects: true,
           },
           postgresLoader(),
         );
@@ -431,6 +436,7 @@ describe.runIf(Boolean(POSTGRES_BIN))(
             kind: "REGISTRATION",
             cursor: first.nextCursor,
             pageSize: 1,
+            includeOrganizationProspects: true,
           },
           postgresLoader(),
         );
@@ -522,6 +528,7 @@ describe.runIf(Boolean(POSTGRES_BIN))(
             kind: null,
             cursor,
             pageSize: 100,
+            includeOrganizationProspects: true,
           },
           postgresLoader(),
         );

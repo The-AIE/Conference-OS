@@ -68,6 +68,7 @@ describe("crm_search_contacts fallback metadata (#1611)", () => {
       kind: null,
       cursor: null,
       limit: null,
+      includeOrganizationProspects: false,
     });
     expect(result).toMatchObject({
       eventId: "evt-1",

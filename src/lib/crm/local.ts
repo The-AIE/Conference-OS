@@ -90,6 +90,19 @@ export interface ListCrmPeopleResult {
   legacyFallbackSources: CrmLegacyPeopleSource[];
 }
 
+export interface ListCrmPeopleOptions {
+  q?: string;
+  kind?: string | null;
+  cursor?: string | null;
+  limit?: number | null;
+  /**
+   * Include organization-wide outreach prospects that are not linked to this
+   * event. Organizer and system-wide callers preserve the historical default;
+   * event-scoped MCP callers disable it to enforce event-link membership.
+   */
+  includeOrganizationProspects?: boolean;
+}
+
 export interface CrmOrgRow {
   kind: "EVENT_SPONSOR";
   id: string;
@@ -190,12 +203,7 @@ async function loadOpenTaskCounts(
 export async function listCrmPeople(
   eventId: string,
   slug: string,
-  opts?: {
-    q?: string;
-    kind?: string | null;
-    cursor?: string | null;
-    limit?: number | null;
-  },
+  opts?: ListCrmPeopleOptions,
 ): Promise<ListCrmPeopleResult> {
   const pageSize = clampCrmPeoplePageSize(opts?.limit);
   const organizationId = await getSiteOrganizationId();
@@ -206,6 +214,7 @@ export async function listCrmPeople(
     kind: opts?.kind ?? null,
     cursor: opts?.cursor?.trim() || null,
     pageSize,
+    includeOrganizationProspects: opts?.includeOrganizationProspects !== false,
   });
   const hydration = await hydrateCrmPeopleCandidates(
     eventId,
