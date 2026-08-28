@@ -96,3 +96,19 @@ d264d657ca5be2ea2b94fabb6bc2450aed491c09:tests/spec/auth-matrix.spec.ts:stripe-a
 # re-added.
 39fbea2bf6beae63ed94999b335df32959807c88:src/lib/ata-2027-plan-import-core.ts:generic-api-key:28
 39fbea2bf6beae63ed94999b335df32959807c88:src/lib/ata-2027-playbook.json:generic-api-key:1
+
+# Same finding as the entry directly above, different commit: 39fbea2b was the
+# feature-branch commit; 6a932a39 is that same content after PR #1632 squash-
+# merged it onto main (#1649). gitleaks fingerprints the literal commit SHA,
+# so the pre-merge and post-merge SHAs need separate entries even though the
+# content is identical -- this is what was still reding the `secrets` job on
+# every PR based on main after #1632 merged.
+6a932a39a0ddb33d74ee797ab12ccc2072fde987:src/lib/ata-2027-plan-import-core.ts:generic-api-key:28
+6a932a39a0ddb33d74ee797ab12ccc2072fde987:src/lib/ata-2027-playbook.json:generic-api-key:1
+
+# Same recurring false positive as the two entries in this file's earlier
+# "fourteen findings" block: the historical line is a plain component
+# parameter default, not a credential. This is a third commit touching the
+# same line (verified with git show), needing its own fingerprint because
+# gitleaks fingerprints each commit separately.
+6d81253e6a722fe73fa562c3243a548364b4938a:src/app/(admin)/organizer/events/[slug]/promotions/promotions-client.tsx:linkedin-client-secret:105

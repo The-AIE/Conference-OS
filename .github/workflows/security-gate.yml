@@ -156,3 +156,4 @@ jobs:
           chmod +x gitleaks
           cd "$GITHUB_WORKSPACE"
           /tmp/gitleaks detect --source . --redact -v
+          bash scripts/verify-gitleaks-negative-control.sh /tmp/gitleaks
