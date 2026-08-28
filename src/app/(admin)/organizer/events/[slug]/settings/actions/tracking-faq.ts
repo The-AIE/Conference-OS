@@ -9,6 +9,7 @@ import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { normalizeAnalyticsId } from "@/lib/analytics-ids";
+import { validateCustomHeadScripts } from "@/lib/security-headers";
 
 export async function updateTracking(
   eventId: string,
@@ -18,8 +19,13 @@ export async function updateTracking(
     linkedinPartnerId: string | null;
     customHeadScripts: string | null;
   }
-) {
+): Promise<{ ok: true } | { ok: false; error: string }> {
   await requireAdmin();
+
+  const customCheck = validateCustomHeadScripts(data.customHeadScripts);
+  if (!customCheck.ok) {
+    return customCheck;
+  }
 
   const updated = await prisma.event.update({
     where: { id: eventId },
@@ -41,7 +47,7 @@ export async function updateTracking(
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   revalidatePath(`/${updated.slug}`);
-  return updated;
+  return { ok: true };
 }
 
 // ─── KNOWLEDGE BASE (FAQ) ──────────────────────────────────

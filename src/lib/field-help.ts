@@ -415,7 +415,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-readiness',
   },
   'tracking.customHeadScripts': {
-    hint: 'Optional HTML from tools you trust (TikTok, X, Reddit). Runs on every public page of this event.',
+    hint: 'Only <script src> tags from approved hosts (Google, Meta, LinkedIn, Stripe). Contact support to add a provider.',
     learnMoreKey: 'event-readiness',
   },
 

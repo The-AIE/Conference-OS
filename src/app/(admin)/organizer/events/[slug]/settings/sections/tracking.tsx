@@ -80,12 +80,16 @@ export default function TrackingSection({ event }: TrackingSectionProps) {
     }
     setIsLoading(true);
     try {
-      await updateTracking(event.id, {
+      const result = await updateTracking(event.id, {
         gaMeasurementId: ga.trim() || null,
         metaPixelId: pixel.trim() || null,
         linkedinPartnerId: li.trim() || null,
         customHeadScripts: custom.trim() || null,
       });
+      if (result.ok === false) {
+        toast.error(result.error);
+        return;
+      }
       toast.success('Tracking configuration updated');
     } catch (error) {
       toast.error('Failed to update tracking configuration');
@@ -150,7 +154,7 @@ export default function TrackingSection({ event }: TrackingSectionProps) {
           value={custom}
           onChange={(e) => setCustom(e.target.value)}
           rows={6}
-          placeholder={'/* Paste a trusted snippet from TikTok, X, Reddit, etc. */'}
+          placeholder={'<script src="https://www.googletagmanager.com/..." async></script>'}
           aria-describedby={fieldHelpDescribedById('tracking.customHeadScripts')}
           className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 font-mono text-xs text-white"
         />

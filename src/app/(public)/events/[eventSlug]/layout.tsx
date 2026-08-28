@@ -23,9 +23,10 @@ import {
 import { EventPublicFooter } from '@/components/event-public-footer';
 import { getEventFooterOverride } from '@/lib/nav-items-query';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
+import { logWarn } from '@/lib/logger';
 import {
   CSP_NONCE_HEADER,
-  injectScriptNonces,
+  sanitizeAndNonceCustomHeadScripts,
 } from '@/lib/security-headers';
 import { isPrivateVisibility } from '@/lib/event-access';
 import {
@@ -152,11 +153,25 @@ export default async function EventPublicLayout({
   // script-src 'nonce-…' (Next also stamps its own boot scripts from the
   // request CSP header).
   const nonce = (await headers()).get(CSP_NONCE_HEADER) ?? undefined;
-  const customHeadHtml = event.customHeadScripts
-    ? nonce
-      ? injectScriptNonces(event.customHeadScripts, nonce)
-      : event.customHeadScripts
-    : null;
+  // Always sanitize: pre-fix DB rows may contain arbitrary HTML, and a
+  // missing nonce must not passthrough untrusted markup (the previous
+  // injectScriptNonces path did). Dedicated GA4 / Meta / LinkedIn fields
+  // below are unaffected — they never go through customHeadScripts.
+  let customHeadHtml: string | null = null;
+  if (event.customHeadScripts) {
+    const { safe, droppedCount } = sanitizeAndNonceCustomHeadScripts(
+      event.customHeadScripts,
+      nonce ?? '',
+    );
+    if (droppedCount > 0) {
+      logWarn('Dropped untrusted custom head scripts', {
+        scope: 'csp-custom-head',
+        eventSlug,
+        droppedCount,
+      });
+    }
+    customHeadHtml = safe.length > 0 ? safe : null;
+  }
 
   // Broadside prefers a serif display face when no organizer font is in effect.
   // #1451: keyed off the RESOLVED font, so an org-level font (inherited by an
@@ -225,9 +240,10 @@ s.parentNode.insertBefore(b,s)})(window.lintrk);`}
         </Script>
       )}
 
-      {/* Custom snippets for other platforms (admin-provided). Script tags
-          get the page nonce when possible; residual gap: inline handlers /
-          non-script widgets still need organizer review under CSP. */}
+      {/* Custom snippets for other platforms (admin-provided). Only
+          allowlisted <script src> hosts are rendered and nonce-stamped.
+          Inline bodies, on*= handlers, javascript: URLs, and unknown hosts
+          are dropped — including content saved before this sanitizer. */}
       {customHeadHtml && (
         <div
           suppressHydrationWarning

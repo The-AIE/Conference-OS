@@ -46,7 +46,7 @@ function isIPv4Literal(host: string): boolean {
 }
 
 /** Hosts allowed to load scripts (fallback for browsers without strict-dynamic). */
-const SCRIPT_SRC_HOSTS = [
+export const SCRIPT_SRC_HOSTS = [
   "https://*.clerk.accounts.dev",
   "https://*.clerk.com",
   "https://clerk.com",
@@ -166,6 +166,292 @@ export function injectScriptNonces(html: string, nonce: string): string {
         ? `<script nonce="${safe}">`
         : `<script nonce="${safe}" `,
   );
+}
+
+/**
+ * Organizer-facing rejection when customHeadScripts is not an allowlisted
+ * `<script src>` list. Render-time sanitizing is the security boundary;
+ * this string is save-path UX only.
+ */
+export const CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR =
+  "Custom snippets must be <script src> tags from an approved host. Contact support to add a new provider.";
+
+const ALLOWED_CUSTOM_SCRIPT_ATTRS = new Set(["src", "async", "defer"]);
+
+type AllowedExternalScript = {
+  src: string;
+  async: boolean;
+  defer: boolean;
+};
+
+const GENERIC_TAG_RE =
+  /^<[a-zA-Z][a-zA-Z0-9:-]*(?:\s+[^\s"'>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]*))?)*\s*\/?>/;
+const CLOSING_TAG_RE = /^<\/[a-zA-Z][a-zA-Z0-9:-]*\s*>/;
+
+// Elements whose content a real browser never parses as markup at all — raw
+// text (textarea, title, style) or RCDATA/inert-by-mode (noscript, when
+// scripting is enabled; template, always). Anything that looks like a
+// "<script>" tag inside one of these is just text, never a sibling element.
+const RAWTEXT_INERT_TAGS = ["template", "textarea", "title", "style", "noscript"];
+const RAWTEXT_OPEN_RES = RAWTEXT_INERT_TAGS.map(
+  (tag) => new RegExp(`^<${tag}\\b`, "i"),
+);
+const RAWTEXT_CLOSE_RES = RAWTEXT_INERT_TAGS.map(
+  (tag) => new RegExp(`<\\/${tag}\\s*>`, "i"),
+);
+
+/**
+ * Top-level `<script…>` fragments only, closed or not — never one found
+ * inside an HTML comment, inside another tag's attribute value, or inside
+ * a raw-text/inert element's content. A naive substring scan for "<script"
+ * would reconstruct executable script tags out of text that was never a
+ * real element in the source: an organizer's descriptive attribute value
+ * (`data-note="<script src=...>"`), a comment they wrote assuming it was
+ * inert, or a legacy value inside `<textarea>`/`<title>`/`<style>`/
+ * `<noscript>`/`<plaintext>` all contain the literal text without ever
+ * being a script element a browser would execute.
+ * Used so droppedCount is not silently swallowed for unmatched junk.
+ */
+function collectScriptFragments(html: string): string[] {
+  const fragments: string[] = [];
+  let i = 0;
+  const n = html.length;
+  while (i < n) {
+    if (html.startsWith("<!--", i)) {
+      const end = html.indexOf("-->", i + 4);
+      i = end === -1 ? n : end + 3;
+      continue;
+    }
+    // No closing tag reactivates parsing after this — everything remaining
+    // is inert text to a real browser.
+    if (/^<plaintext\b/i.test(html.slice(i))) break;
+    if (/^<script\b/i.test(html.slice(i))) {
+      const fromStart = html.slice(i);
+      const closed = /^<script\b[^>]*>([\s\S]*?)<\/script\s*>/i.exec(fromStart);
+      if (closed) {
+        fragments.push(closed[0]);
+        i += closed[0].length;
+        continue;
+      }
+      const selfClosing = /^<script\b[^>]*\/>/i.exec(fromStart);
+      if (selfClosing) {
+        fragments.push(selfClosing[0]);
+        i += selfClosing[0].length;
+        continue;
+      }
+      const openOnly = /^<script\b[^>]*>/i.exec(fromStart);
+      const taken = openOnly ? openOnly[0] : "<script";
+      fragments.push(taken);
+      i += taken.length;
+      continue;
+    }
+    const rawtextIdx = RAWTEXT_OPEN_RES.findIndex((re) => re.test(html.slice(i)));
+    if (rawtextIdx !== -1) {
+      const fromStart = html.slice(i);
+      const closeMatch = RAWTEXT_CLOSE_RES[rawtextIdx]!.exec(fromStart);
+      i += closeMatch ? closeMatch.index + closeMatch[0].length : fromStart.length;
+      continue;
+    }
+    if (html[i] === "<") {
+      const fromStart = html.slice(i);
+      const generic = GENERIC_TAG_RE.exec(fromStart) ?? CLOSING_TAG_RE.exec(fromStart);
+      if (generic) {
+        // Consume the whole tag, including any quoted attribute value, so
+        // literal "<script" text inside one is never reached as if it
+        // were a sibling element.
+        i += generic[0].length;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return fragments;
+}
+
+function parseScriptAttributes(attrStr: string): Record<string, string> | null {
+  const attrs: Record<string, string> = {};
+  let i = 0;
+  const isSpace = (c: string | undefined) => !!c && /\s/.test(c);
+
+  while (i < attrStr.length) {
+    while (isSpace(attrStr[i])) i++;
+    if (i >= attrStr.length) break;
+
+    const nameStart = i;
+    while (i < attrStr.length && /[A-Za-z0-9:_-]/.test(attrStr[i]!)) i++;
+    if (i === nameStart) return null;
+    const name = attrStr.slice(nameStart, i).toLowerCase();
+    if (Object.hasOwn(attrs, name)) return null;
+
+    while (isSpace(attrStr[i])) i++;
+    if (attrStr[i] === "=") {
+      i++;
+      while (isSpace(attrStr[i])) i++;
+      if (i >= attrStr.length) return null;
+      const quote = attrStr[i];
+      if (quote === '"' || quote === "'") {
+        i++;
+        const valueEnd = attrStr.indexOf(quote, i);
+        if (valueEnd === -1) return null;
+        attrs[name] = attrStr.slice(i, valueEnd);
+        i = valueEnd + 1;
+      } else {
+        // Unquoted src is an evasion surface; only boolean async/defer.
+        if (name === "src") return null;
+        const valueStart = i;
+        while (i < attrStr.length && !isSpace(attrStr[i])) i++;
+        attrs[name] = attrStr.slice(valueStart, i);
+      }
+    } else {
+      attrs[name] = "";
+    }
+  }
+  return attrs;
+}
+
+function hostPatternMatches(hostname: string, entry: string): boolean {
+  const prefix = "https://";
+  if (!entry.startsWith(prefix)) return false;
+  const pattern = entry.slice(prefix.length).toLowerCase();
+  if (pattern.startsWith("*.")) {
+    const suffix = pattern.slice(1);
+    return hostname.endsWith(suffix) && hostname.length > suffix.length;
+  }
+  return hostname === pattern;
+}
+
+function isAllowedHttpsSrc(
+  src: string,
+  allowedHosts: readonly string[],
+): boolean {
+  if (!src || /[\s<>"'\\]/.test(src) || /[\u0000-\u001F]/.test(src)) {
+    return false;
+  }
+  let url: URL;
+  try {
+    url = new URL(src);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:") return false;
+  if (url.username !== "" || url.password !== "") return false;
+  if (url.port !== "" && url.port !== "443") return false;
+  const hostname = url.hostname.toLowerCase();
+  if (!hostname || isIPv4Literal(hostname) || hostname.includes(":")) {
+    return false;
+  }
+  return allowedHosts.some((entry) => hostPatternMatches(hostname, entry));
+}
+
+function parseAllowedExternalScript(
+  fragment: string,
+  allowedHosts: readonly string[],
+): AllowedExternalScript | null {
+  const closed =
+    /^<script(\s[^>]*)?>([\s\S]*)<\/script\s*>$/i.exec(fragment.trim());
+  if (!closed) return null;
+  const body = closed[2] ?? "";
+  if (body.trim() !== "") return null;
+
+  const attrs = parseScriptAttributes(closed[1] ?? "");
+  if (!attrs) return null;
+
+  for (const name of Object.keys(attrs)) {
+    if (!ALLOWED_CUSTOM_SCRIPT_ATTRS.has(name)) return null;
+  }
+
+  const src = attrs.src;
+  if (!src) return null;
+
+  if ("async" in attrs) {
+    const value = attrs.async!.trim().toLowerCase();
+    if (value !== "" && value !== "async") return null;
+  }
+  if ("defer" in attrs) {
+    const value = attrs.defer!.trim().toLowerCase();
+    if (value !== "" && value !== "defer") return null;
+  }
+
+  if (!isAllowedHttpsSrc(src, allowedHosts)) return null;
+  return {
+    src,
+    async: Object.hasOwn(attrs, "async"),
+    defer: Object.hasOwn(attrs, "defer"),
+  };
+}
+
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+}
+
+function renderAllowedScript(
+  parsed: AllowedExternalScript,
+  nonce: string,
+): string {
+  const asyncAttr = parsed.async ? " async" : "";
+  const deferAttr = parsed.defer ? " defer" : "";
+  const nonceAttr = nonce ? ` nonce="${nonce}"` : "";
+  return `<script src="${escapeAttr(parsed.src)}"${asyncAttr}${deferAttr}${nonceAttr}></script>`;
+}
+
+/**
+ * Allowlist reconstruction for organizer-provided custom head HTML.
+ *
+ * Only `<script src="https://ALLOWED-HOST/…" async? defer?></script>`
+ * (empty body) from `allowedHosts` (default: SCRIPT_SRC_HOSTS) is kept and
+ * stamped with the page nonce. Inline bodies, extra attributes (including
+ * a pre-existing nonce=), event handlers, javascript: URLs, unknown hosts,
+ * and any other tags are dropped — not passed through unnonced.
+ *
+ * `injectScriptNonces` is intentionally unchanged (other callers / tests).
+ */
+export function sanitizeAndNonceCustomHeadScripts(
+  html: string,
+  nonce: string,
+  allowedHosts: readonly string[] = SCRIPT_SRC_HOSTS,
+): { safe: string; droppedCount: number } {
+  if (!html) return { safe: "", droppedCount: 0 };
+  const safeNonce = nonce.replace(/[^A-Za-z0-9+/=_-]/g, "");
+  const fragments = collectScriptFragments(html);
+  const kept: string[] = [];
+  let droppedCount = 0;
+  for (const fragment of fragments) {
+    const parsed = parseAllowedExternalScript(fragment, allowedHosts);
+    if (!parsed) {
+      droppedCount += 1;
+      continue;
+    }
+    kept.push(renderAllowedScript(parsed, safeNonce));
+  }
+  return { safe: kept.join("\n"), droppedCount };
+}
+
+/**
+ * Save-path check: the whole string must be allowlisted `<script src>`
+ * tags (plus whitespace). Mixed or unsafe content is rejected outright —
+ * never silently truncated. Null/empty is allowed (clears the field).
+ */
+export function validateCustomHeadScripts(
+  html: string | null | undefined,
+  allowedHosts: readonly string[] = SCRIPT_SRC_HOSTS,
+): { ok: true } | { ok: false; error: string } {
+  if (html == null || html.trim() === "") return { ok: true };
+  const fail = {
+    ok: false as const,
+    error: CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR,
+  };
+  if (/javascript\s*:/i.test(html)) return fail;
+  if (/\son[a-z]+\s*=/i.test(html)) return fail;
+
+  const fragments = collectScriptFragments(html);
+  let remainder = html;
+  for (const fragment of fragments) {
+    if (!parseAllowedExternalScript(fragment, allowedHosts)) return fail;
+    remainder = remainder.replace(fragment, " ");
+  }
+  if (/<[a-z!/?]/i.test(remainder)) return fail;
+  if (remainder.trim() !== "") return fail;
+  return { ok: true };
 }
 
 /** Content-Security-Policy value for HTML/document responses (nonce required). */
