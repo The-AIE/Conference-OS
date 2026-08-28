@@ -2929,7 +2929,7 @@ test("inventory: only allowlisted workflows read NEON_API_KEY or call the callee
   );
 });
 
-test("neon-rehearsal-baseline-sync.yml earns its NEON_API_KEY entry: dispatch/push-to-main only, never PR code", () => {
+test("neon-rehearsal-baseline-sync.yml earns its NEON_API_KEY entry: dispatch/push-to-main/schedule only, never PR code", () => {
   const doc =
     /** @type {{ on?: Record<string, unknown>, jobs?: Record<string, { steps?: Array<Record<string, unknown>> }> }} */ (
       realWorkflows["neon-rehearsal-baseline-sync.yml"]
@@ -2937,8 +2937,8 @@ test("neon-rehearsal-baseline-sync.yml earns its NEON_API_KEY entry: dispatch/pu
   assert.ok(doc, "neon-rehearsal-baseline-sync.yml must exist on disk");
   assert.deepEqual(
     Object.keys(doc.on ?? {}).sort(),
-    ["push", "workflow_dispatch"],
-    "only workflow_dispatch or a push to main may trigger it; a PR-driven trigger would run PR code beside NEON_API_KEY"
+    ["push", "schedule", "workflow_dispatch"],
+    "only workflow_dispatch, a push to main, or a schedule may trigger it; a PR-driven trigger would run PR code beside NEON_API_KEY"
   );
   const pushOn =
     /** @type {{ branches?: unknown }} */ (doc.on ?? {})["push"];
@@ -2947,6 +2947,18 @@ test("neon-rehearsal-baseline-sync.yml earns its NEON_API_KEY entry: dispatch/pu
     ["main"],
     "push trigger must be scoped to main only - push runs already-merged code, but a broader branch filter would defeat that guarantee"
   );
+  const scheduleOn = /** @type {unknown} */ ((doc.on ?? {})["schedule"]);
+  assert.ok(
+    Array.isArray(scheduleOn) && scheduleOn.length > 0,
+    "schedule trigger must be a non-empty list of cron entries"
+  );
+  for (const entry of scheduleOn) {
+    assert.deepEqual(
+      Object.keys(/** @type {Record<string, unknown>} */ (entry)),
+      ["cron"],
+      "a schedule entry carries only a cron expression - GitHub always runs it from the default branch, so it can never reach PR code"
+    );
+  }
   for (const [id, job] of Object.entries(doc.jobs ?? {})) {
     for (const step of job.steps ?? []) {
       if (!/actions\/checkout/.test(String(step.uses ?? ""))) continue;
