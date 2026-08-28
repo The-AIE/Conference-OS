@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { listCrmPipelineDeals } from '@/lib/crm/local';
+import { listCrmPipelineDeals } from '@/lib/crm/pipeline-read';
 import { groupSponsorPipelineDeals } from '@/lib/crm/sponsor-pipeline';
 import CrmNav from '../crm-nav';
 import PipelineBoard from './pipeline-board';

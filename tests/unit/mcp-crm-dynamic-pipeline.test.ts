@@ -31,8 +31,6 @@ vi.mock('@/lib/crm/local', () => ({
   getCrmContactRoleHistory: vi.fn(),
   getCrmSubjectBundle: vi.fn(),
   listCrmPeople: vi.fn(),
-  listCrmPipelineDeals: (...args: unknown[]) =>
-    mocks.listCrmPipelineDeals(...args),
   listSupportCases: vi.fn(),
   listUnrenewedSponsors: vi.fn(),
 }));
@@ -40,6 +38,11 @@ vi.mock('@/lib/crm/local', () => ({
 vi.mock('@/lib/crm/pipeline-command', () => ({
   setCrmPipelineStage: (...args: unknown[]) =>
     mocks.setCrmPipelineStage(...args),
+}));
+
+vi.mock('@/lib/crm/pipeline-read', () => ({
+  listCrmPipelineDeals: (...args: unknown[]) =>
+    mocks.listCrmPipelineDeals(...args),
 }));
 
 import type { McpAuthContext } from '../../src/lib/mcp-acl';

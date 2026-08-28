@@ -9,7 +9,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { listCrmOrgs } from '@/lib/crm/local';
+import { listCrmOrgs } from '@/lib/crm/pipeline-read';
 import { countOpenSupportCasesForOrgs } from '@/lib/support/crm-history';
 import CrmNav from '../crm-nav';
 

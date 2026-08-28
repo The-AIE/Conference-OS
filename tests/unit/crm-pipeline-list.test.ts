@@ -38,7 +38,7 @@ vi.mock('@/lib/crm/ensure-sponsor-pipeline', () => ({
   ensureSponsorDealPipeline: vi.fn(),
 }));
 
-import { listCrmPipelineDeals } from '../../src/lib/crm/local';
+import { listCrmPipelineDeals } from '../../src/lib/crm/pipeline-read';
 import { groupSponsorPipelineDeals } from '../../src/lib/crm/sponsor-pipeline';
 
 const stages = [

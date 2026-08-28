@@ -31,13 +31,16 @@ vi.mock("@/lib/crm/local", () => ({
   assignCrmTag: vi.fn(),
   getCrmSubjectBundle: vi.fn(),
   listCrmPeople: mocks.listCrmPeople,
-  listCrmPipelineDeals: vi.fn(),
   listSupportCases: vi.fn(),
   listUnrenewedSponsors: vi.fn(),
 }));
 
 vi.mock("@/lib/crm/pipeline-command", () => ({
   setCrmPipelineStage: vi.fn(),
+}));
+
+vi.mock("@/lib/crm/pipeline-read", () => ({
+  listCrmPipelineDeals: vi.fn(),
 }));
 
 import { authorizeToolCall, type McpAuthContext } from "@/lib/mcp-acl";
