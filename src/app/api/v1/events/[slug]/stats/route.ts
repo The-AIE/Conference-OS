@@ -33,35 +33,31 @@ export async function GET(
 
     // Fetch all stats in parallel
     const [
-      registrations,
-      scholarships,
-      sessions,
+      paidRegistrationCount,
+      scholarshipsByStatus,
+      cfpByStatus,
       venue,
       ticketTypes,
       registrationsByStatus,
       registrationsByTicketType,
       checkedInCount,
     ] = await Promise.all([
-      prisma.registration.findMany({
-        where: { eventId: event.id },
-        select: {
-          id: true,
-          stripePaymentId: true,
+      prisma.registration.count({
+        where: {
+          eventId: event.id,
+          stripePaymentId: { not: null },
+          NOT: { stripePaymentId: "" },
         },
       }),
-      prisma.scholarshipApplication.findMany({
+      prisma.scholarshipApplication.groupBy({
+        by: ["status"],
         where: { eventId: event.id },
-        select: {
-          id: true,
-          status: true,
-        },
+        _count: { id: true },
       }),
-      prisma.cfpSubmission.findMany({
+      prisma.cfpSubmission.groupBy({
+        by: ["status"],
         where: { eventId: event.id },
-        select: {
-          id: true,
-          status: true,
-        },
+        _count: { id: true },
       }),
       prisma.event.findUnique({
         where: { id: event.id },
@@ -109,26 +105,40 @@ export async function GET(
     ]);
 
     // Calculate stats
-    const totalRegistrations = registrations.length;
-    const totalRevenue = registrations.filter((r) => r.stripePaymentId).length;
+    const totalRegistrations = registrationsByStatus.reduce(
+      (total, row) => total + row._count.id,
+      0
+    );
+    const scholarshipCounts = new Map(
+      scholarshipsByStatus.map((row) => [row.status, row._count.id])
+    );
+    const cfpCounts = new Map(
+      cfpByStatus.map((row) => [row.status, row._count.id])
+    );
 
     const scholarshipStats = {
-      total: scholarships.length,
+      total: scholarshipsByStatus.reduce(
+        (total, row) => total + row._count.id,
+        0
+      ),
       approved:
-        scholarships.filter((s) => s.status === "APPROVED").length +
-        scholarships.filter((s) => s.status === "CODE_SENT").length +
-        scholarships.filter((s) => s.status === "REGISTERED").length,
-      pending: scholarships.filter((s) => s.status === "PENDING").length,
-      denied: scholarships.filter((s) => s.status === "DENIED").length,
+        (scholarshipCounts.get("APPROVED") ?? 0) +
+        (scholarshipCounts.get("CODE_SENT") ?? 0) +
+        (scholarshipCounts.get("REGISTERED") ?? 0),
+      pending: scholarshipCounts.get("PENDING") ?? 0,
+      denied: scholarshipCounts.get("DENIED") ?? 0,
     };
 
     const cfpStats = {
-      total: sessions.length,
-      submitted: sessions.filter((s) => s.status === "SUBMITTED").length,
-      underReview: sessions.filter((s) => s.status === "UNDER_REVIEW").length,
-      accepted: sessions.filter((s) => s.status === "ACCEPTED").length,
-      declined: sessions.filter((s) => s.status === "DECLINED").length,
-      confirmed: sessions.filter((s) => s.status === "CONFIRMED").length,
+      total: cfpByStatus.reduce(
+        (total, row) => total + row._count.id,
+        0
+      ),
+      submitted: cfpCounts.get("SUBMITTED") ?? 0,
+      underReview: cfpCounts.get("UNDER_REVIEW") ?? 0,
+      accepted: cfpCounts.get("ACCEPTED") ?? 0,
+      declined: cfpCounts.get("DECLINED") ?? 0,
+      confirmed: cfpCounts.get("CONFIRMED") ?? 0,
     };
 
     const checkInRate =
@@ -159,7 +169,7 @@ export async function GET(
       eventName: event.name,
       registrationCount: totalRegistrations,
       revenue: {
-        paidRegistrations: totalRevenue,
+        paidRegistrations: paidRegistrationCount,
         estimatedRevenue: ticketStats.reduce((sum, t) => sum + t.price * t.sold, 0),
       },
       scholarshipFunnel: scholarshipStats,
