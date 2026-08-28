@@ -55,10 +55,10 @@ next-env.d.ts
 _to_delete/
 
 # lane dispatch/review scratch that belongs in docs/ if it is ever meant to be durable
-SPEC-*.md
-spec-review-*/
-*-dispatch.log
-DONE-REPORT.md
+/SPEC-*.md
+/spec-review-*/
+/*-dispatch.log
+/DONE-REPORT.md
 
 # FUSE mount artifacts from cloud Cowork sessions
 .fuse_hidden*
