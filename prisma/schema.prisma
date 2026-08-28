@@ -333,6 +333,17 @@ model Organization {
   sizzleVideoUrl    String?
   sizzlePosterUrl   String?
 
+  /// #1182: homepage hero BACKGROUND media (distinct from the click-to-play
+  /// sizzle reel above). When set, the media renders full-bleed behind the
+  /// hero content in place of the default animated starfield; when all three
+  /// are null the hero keeps its current SpaceHeroBg (no behavior change).
+  /// The video autoplays muted/looped only when the viewer has not requested
+  /// reduced motion (else the poster/image shows); the poster is the required
+  /// still fallback. Image-only is a valid configuration on its own.
+  heroBackgroundImageUrl  String?
+  heroBackgroundVideoUrl  String?
+  heroBackgroundPosterUrl String?
+
   // ─── Contact and social ──────────────────────────────────────────────
   contactEmail      String?
   newsletterUrl     String?
@@ -2389,6 +2400,13 @@ model EventPageConfig {
   aboutBody    String? // rich-text/markdown intro block
   logoUrl      String?
   heroImageUrl String?
+  /// #1182: optional hero BACKGROUND video for the event page, sibling to
+  /// heroImageUrl (which stays the image case). Renders in the same hero
+  /// banner strip, autoplaying muted/looped only when reduced motion is not
+  /// requested; heroPosterUrl is the still fallback (falls back to
+  /// heroImageUrl when unset). Null = image-only / current behavior.
+  heroVideoUrl  String?
+  heroPosterUrl String?
   accentColor  String? // organizer-chosen accent; run through getReadableTextColor for AA
   /// #9: hotel blocks (rate/deadline/booking link) + transit info for the
   /// public Travel section. Shape: { hotels: [{ id, name, rate, bookingDeadline,
@@ -3101,7 +3119,8 @@ model CrmContactCollision {
   existingFirstName String?
   existingLastName  String?
 
-  /// open | accepted | rejected
+  /// open | accepted | rejected | skipped (#1598 explicit "skip for now"
+  /// choice on the merge/collision modal — never a silent no-op)
   status           String    @default("open")
   resolvedByUserId String?
   resolvedAt       DateTime?

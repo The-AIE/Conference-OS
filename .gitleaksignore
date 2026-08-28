@@ -82,3 +82,17 @@ d264d657ca5be2ea2b94fabb6bc2450aed491c09:tests/spec/auth-matrix.spec.ts:stripe-a
 9c86f046552a4fb7c61a478ce27d89d4b3a26cbf:.gitleaksignore:linkedin-client-secret:36
 9c86f046552a4fb7c61a478ce27d89d4b3a26cbf:.gitleaksignore:generic-api-key:44
 9c86f046552a4fb7c61a478ce27d89d4b3a26cbf:.gitleaksignore:stripe-access-token:47
+
+# 2026-08-27, #1363 (PR #1632, commit 39fbea2b): the generic-api-key rule
+# matched a Playbook source-identifier constant — a lowercase kebab slug
+# naming the ATA 2027 organizer-plan import source — because the surrounding
+# identifier ends in KEY (and the JSON field is named sourceKey) and the slug
+# clears the rule's entropy floor. Hand-verified by reading the actual matched
+# text on that branch: a stable content identifier persisted as plan data, not
+# credential material. Described rather than quoted, per the #1249 entry above.
+# Because the workflow scans every fetched ref, this one branch's finding reds
+# the `secrets` job on EVERY open PR until it is suppressed here; if #1632's
+# head is rewritten (rebase/amend), the fingerprints change and must be
+# re-added.
+39fbea2bf6beae63ed94999b335df32959807c88:src/lib/ata-2027-plan-import-core.ts:generic-api-key:28
+39fbea2bf6beae63ed94999b335df32959807c88:src/lib/ata-2027-playbook.json:generic-api-key:1

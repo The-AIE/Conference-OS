@@ -48,6 +48,8 @@ const RESOLVED = {
   aboutBody: null,
   logoUrl: null,
   heroImageUrl: null,
+  heroVideoUrl: null,
+  heroPosterUrl: null,
   accentColor: null,
   accentTextColor: '#ffffff' as const,
 };

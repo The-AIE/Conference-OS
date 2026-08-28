@@ -1,0 +1,174 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+'use client';
+
+/*
+ * HeroBackgroundMedia (#1182): a full-bleed, decorative hero BACKGROUND —
+ * either a still image or an autoplaying muted/looped video — that fills its
+ * nearest positioned ancestor and sits behind the hero content.
+ *
+ * Design posture (matches the existing sizzle-reel handling, extended to a
+ * true background):
+ *  - Progressive enhancement. The server and the first client paint render
+ *    the STILL (poster ?? image) as a plain <img>, so a legible frame exists
+ *    with no JavaScript, before hydration, and while the video is still
+ *    fetching. The video is only mounted afterwards, on top, when it is safe.
+ *  - Reduced motion wins. If the viewer requests `prefers-reduced-motion:
+ *    reduce`, the video is never mounted — they keep the still. This is
+ *    re-checked live, so toggling the OS setting updates the hero.
+ *  - Mobile bandwidth. On narrow viewports, or when the browser advertises a
+ *    data-saver / very slow connection, the video is not mounted either — a
+ *    hero video is never forced down a phone's data plan. The still carries
+ *    those viewers.
+ *  - Decorative + inert. The whole layer is aria-hidden and non-focusable, so
+ *    it adds nothing to the accessibility tree or the tab order; hero text
+ *    stays the page's first real content. A legibility scrim keeps that text
+ *    readable over any media.
+ *
+ * Renders null when nothing is configured, so callers can drop it in
+ * unconditionally and keep their own default background when it is empty.
+ */
+
+import { useCallback, useSyncExternalStore } from 'react';
+
+export type HeroBackgroundMediaProps = {
+  /** Static background image (shown on its own, and as the video's still). */
+  imageUrl?: string | null;
+  /** Background video; autoplays muted/looped only when motion + network allow. */
+  videoUrl?: string | null;
+  /** Explicit video still; falls back to `imageUrl` when unset. */
+  posterUrl?: string | null;
+  /**
+   * Below this viewport width (px) the video is suppressed and the still is
+   * shown, so phones are never sent a hero-sized video. Default 768.
+   */
+  videoMinWidth?: number;
+  /** Extra classes on the object-cover media elements. */
+  className?: string;
+  /**
+   * Legibility scrim over the media. Override per surface; the default is a
+   * dark top-and-bottom gradient tuned for white hero text on a dark ground.
+   */
+  overlayClassName?: string;
+};
+
+/** True only in a browser that has explicitly asked to reduce motion. */
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** Conservative "don't autoplay a heavy video here" check for constrained links. */
+function isConstrainedNetwork(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const conn = (
+    navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string };
+    }
+  ).connection;
+  if (!conn) return false;
+  if (conn.saveData) return true;
+  return conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g';
+}
+
+/**
+ * Whether the autoplay video may mount right now. Read from the browser via
+ * useSyncExternalStore rather than an effect-driven setState, so it is correct
+ * on the first client render, re-evaluates when the motion preference or the
+ * viewport changes, and renders the still (never the video) during SSR.
+ */
+function useVideoAllowed(hasVideo: boolean, minWidth: number): boolean {
+  const subscribe = useCallback((onChange: () => void) => {
+    if (typeof window === 'undefined') return () => {};
+    const motionQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    // Also react to the connection degrading mid-session (e.g. fast → 2g /
+    // data-saver toggled on): getSnapshot re-reads navigator.connection, so we
+    // must be woken when it fires 'change' or the video keeps downloading.
+    const connection = (
+      navigator as Navigator & {
+        connection?: {
+          addEventListener?: (t: string, l: () => void) => void;
+          removeEventListener?: (t: string, l: () => void) => void;
+        };
+      }
+    ).connection;
+    motionQuery?.addEventListener('change', onChange);
+    window.addEventListener('resize', onChange);
+    connection?.addEventListener?.('change', onChange);
+    return () => {
+      motionQuery?.removeEventListener('change', onChange);
+      window.removeEventListener('resize', onChange);
+      connection?.removeEventListener?.('change', onChange);
+    };
+  }, []);
+
+  const getSnapshot = useCallback(() => {
+    if (!hasVideo) return false;
+    return (
+      !prefersReducedMotion() &&
+      !isConstrainedNetwork() &&
+      (typeof window === 'undefined' || window.innerWidth >= minWidth)
+    );
+  }, [hasVideo, minWidth]);
+
+  // Server (and the hydration pass) always start on the still.
+  return useSyncExternalStore(subscribe, getSnapshot, () => false);
+}
+
+export function HeroBackgroundMedia({
+  imageUrl,
+  videoUrl,
+  posterUrl,
+  videoMinWidth = 768,
+  className = '',
+  overlayClassName = 'bg-gradient-to-b from-black/40 via-black/10 to-black/60',
+}: HeroBackgroundMediaProps) {
+  const still = (posterUrl?.trim() || imageUrl?.trim()) || null;
+  const video = videoUrl?.trim() || null;
+
+  const playVideo = useVideoAllowed(Boolean(video), videoMinWidth);
+
+  if (!still && !video) return null;
+
+  const mediaClass =
+    `absolute inset-0 h-full w-full object-cover ${className}`.trim();
+
+  return (
+    <div className="absolute inset-0 overflow-hidden" aria-hidden="true">
+      {still ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={still} alt="" className={mediaClass} />
+      ) : null}
+      {playVideo && video ? (
+        <video
+          className={mediaClass}
+          autoPlay
+          muted
+          loop
+          playsInline
+          // preload metadata only: the file is not fully fetched until it plays,
+          // and it is never mounted at all under reduced motion / small screens.
+          preload="metadata"
+          poster={still ?? undefined}
+          tabIndex={-1}
+          // Belt and braces for browsers that ignore the muted attribute.
+          ref={(el) => {
+            if (el) el.muted = true;
+          }}
+        >
+          <source src={video} />
+        </video>
+      ) : null}
+      <div className={`absolute inset-0 ${overlayClassName}`.trim()} />
+    </div>
+  );
+}

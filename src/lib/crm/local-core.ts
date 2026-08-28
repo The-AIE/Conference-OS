@@ -168,6 +168,61 @@ export function crmCollisionSourceFingerprint(input: {
 }
 
 /**
+ * #1598 review round 1 (Codex, High): the collision review modal reads a
+ * snapshot the client may hold onto for a while. If a re-run of the same
+ * source (backfill/import) refreshes an open collision's incoming payload
+ * in between, an admin approving what they SAW must not silently approve
+ * whatever the row now contains. Not cryptographic — just a deterministic
+ * fingerprint over every field the modal actually displays, so a decision
+ * action can require it to still match at write time and fail closed
+ * (asking the admin to refresh) instead of resolving a payload nobody
+ * reviewed.
+ */
+export function crmCollisionSnapshotFingerprint(input: {
+  incomingEmail: string;
+  incomingFirstName?: string | null;
+  incomingLastName?: string | null;
+  incomingCompanyName?: string | null;
+  incomingJobTitle?: string | null;
+  /** #1598 review round 4 (Codex, High): accept applies this AFTER the
+   * claim (ensureCrmContact reads row.incomingPhone) — it must be part of
+   * the compare-and-set or a concurrent phone-only refresh commits stale
+   * data under a fingerprint that still "matches". */
+  incomingPhone?: string | null;
+  /** #1598 self-audit ahead of review round 5: unlike incomingSubjectKind /
+   * incomingSubjectId (both baked into sourceFingerprint, so they cannot
+   * drift for a given collision row), incomingEventId is NOT part of that
+   * key and recordCrmContactCollision's upsert CAN update it on a re-run.
+   * accept reads it after the claim for ensureCrmContactLink's eventId and
+   * for PARTNER subjectId derivation — same class of gap as incomingPhone. */
+  incomingEventId?: string | null;
+  incomingTags: string[];
+  incomingRoleHints: string[];
+  existingFirstName?: string | null;
+  existingLastName?: string | null;
+  /** #1598 review round 2 (Codex note): both are shown in the modal too. */
+  source?: string;
+  sourceLabel?: string | null;
+}): string {
+  const parts = [
+    input.incomingEmail,
+    input.incomingFirstName ?? "",
+    input.incomingLastName ?? "",
+    input.incomingCompanyName ?? "",
+    input.incomingJobTitle ?? "",
+    input.incomingPhone ?? "",
+    input.incomingEventId ?? "",
+    [...input.incomingTags].sort().join(","),
+    [...input.incomingRoleHints].sort().join(","),
+    input.existingFirstName ?? "",
+    input.existingLastName ?? "",
+    input.source ?? "",
+    input.sourceLabel ?? "",
+  ];
+  return parts.join("␟");
+}
+
+/**
  * PARTNER self-link identity. Encodes eventId so the same prospect can
  * exist on two events without collapsing under
  * @@unique([contactId, subjectKind, subjectId]).

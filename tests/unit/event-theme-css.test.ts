@@ -82,4 +82,19 @@ describe('resolveEventThemeCss (#1451)', () => {
     const { css } = resolveEventThemeCss(null, { themeAccentColor: '#00ff00' });
     expect(css).toContain('--color-rocket-500: #00ff00');
   });
+
+  // #1463: pick() used to accept an invalid event hex as present, so
+  // resolveEventThemeCss labelled it `event` and handed the typo to
+  // buildThemeCss, which dropped it and left the page on global CSS
+  // defaults. Validity-aware pick() now takes the valid org hex instead.
+  it('emits the organization color when the event hex is invalid (#1463)', () => {
+    const { css, identity } = resolveEventThemeCss(
+      { themePrimaryColor: '#8b0000' },
+      { themePrimaryColor: 'not-a-hex' }
+    );
+    expect(identity.sources.primaryColor).toBe('organization');
+    expect(identity.invalidLevels.primaryColor).toEqual(['event']);
+    expect(css).toContain('--color-nebula-500: #8b0000');
+    expect(css).not.toContain('not-a-hex');
+  });
 });

@@ -544,3 +544,150 @@ describe('eraseDataSubject', () => {
     );
   });
 });
+
+function parseCsvLine(line: string): string[] {
+  const fields: string[] = [];
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === '"') {
+      let field = '';
+      i += 1;
+      while (i < line.length) {
+        if (line[i] === '"') {
+          if (line[i + 1] === '"') {
+            field += '"';
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        field += line[i];
+        i += 1;
+      }
+      fields.push(field);
+      if (line[i] === ',') i += 1;
+    } else {
+      const comma = line.indexOf(',', i);
+      if (comma === -1) {
+        fields.push(line.slice(i));
+        break;
+      }
+      fields.push(line.slice(i, comma));
+      i = comma + 1;
+    }
+  }
+  return fields;
+}
+
+function parseExportCsvRow(csv: string): Record<string, string> {
+  const [headerLine, dataLine] = csv.split('\n');
+  const headers = parseCsvLine(headerLine ?? '');
+  const values = parseCsvLine(dataLine ?? '');
+  const row: Record<string, string> = {};
+  for (let i = 0; i < headers.length; i += 1) {
+    row[headers[i]!] = values[i] ?? '';
+  }
+  return row;
+}
+
+async function exportCsvFor(overrides: Record<string, unknown> = {}) {
+  const db = createMockDb({
+    registrations: [makeReg(overrides)],
+  });
+  const result = await exportDataSubject(db, {
+    subjectEmail: 'ada@example.com',
+    requestedByClerkId: 'admin_1',
+  });
+  return result.csv;
+}
+
+describe('DSAR CSV formula injection', () => {
+  it('prefixes a firstName starting with =', async () => {
+    const payload = '=HYPERLINK("http://evil","click")';
+    const csv = await exportCsvFor({ firstName: payload });
+    const row = parseExportCsvRow(csv);
+    expect(row.firstName).toBe(`'${payload}`);
+  });
+
+  it('prefixes a firstName starting with +', async () => {
+    const payload = "+cmd|'/c calc'!A1";
+    const csv = await exportCsvFor({ firstName: payload });
+    const row = parseExportCsvRow(csv);
+    expect(row.firstName).toBe(`'${payload}`);
+  });
+
+  it('prefixes a jobTitle starting with - even when it looks like -1 IQ', async () => {
+    const payload = '-1 IQ';
+    const csv = await exportCsvFor({ jobTitle: payload });
+    const row = parseExportCsvRow(csv);
+    expect(row.jobTitle).toBe(`'${payload}`);
+  });
+
+  it('prefixes a firstName starting with @', async () => {
+    const payload = '@SUM(A1)';
+    const csv = await exportCsvFor({ firstName: payload });
+    const row = parseExportCsvRow(csv);
+    expect(row.firstName).toBe(`'${payload}`);
+  });
+
+  it('prefixes a firstName starting with tab', async () => {
+    const payload = '\tSUM(A1)';
+    const csv = await exportCsvFor({ firstName: payload });
+    const row = parseExportCsvRow(csv);
+    expect(row.firstName).toBe(`'${payload}`);
+  });
+
+  it('prefixes a firstName starting with CR', async () => {
+    const payload = '\rHYPERLINK("http://evil")';
+    const csv = await exportCsvFor({ firstName: payload });
+    const row = parseExportCsvRow(csv);
+    expect(row.firstName).toBe(`'${payload}`);
+  });
+
+  it('leaves a firstName with no trigger character byte-for-byte unchanged', async () => {
+    const csv = await exportCsvFor({
+      firstName: 'Ada',
+      phone: '555-1212',
+    });
+    expect(csv).toBe(
+      [
+        'registrationId,eventSlug,eventName,firstName,lastName,email,phone,organization,jobTitle,status,clerkUserId,createdAt',
+        'reg_subject,demo,Demo Conf,Ada,Lovelace,ada@example.com,555-1212,Analytical Engines,Mathematician,CONFIRMED,user_subject,2026-01-01T00:00:00.000Z',
+      ].join('\n')
+    );
+  });
+
+  it('applies formula prefix then CSV quoting when a value starts with = and contains a comma', async () => {
+    const payload = '=1,2';
+    const csv = await exportCsvFor({ firstName: payload });
+    const row = parseExportCsvRow(csv);
+    expect(row.firstName).toBe(`'${payload}`);
+    expect(csv).toContain(`"'=1,2"`);
+  });
+
+  it('applies formula prefix then CSV quoting when a value starts with = and contains a quote', async () => {
+    const payload = '="x"';
+    const csv = await exportCsvFor({ firstName: payload });
+    const row = parseExportCsvRow(csv);
+    expect(row.firstName).toBe(`'${payload}`);
+    expect(csv).toContain(`"'=""x"""`);
+  });
+
+  it('neutralizes trigger values in organization, jobTitle, phone, lastName, and eventName', async () => {
+    const payload = '=HYPERLINK("http://evil","click")';
+    const csv = await exportCsvFor({
+      lastName: payload,
+      phone: payload,
+      organization: payload,
+      jobTitle: payload,
+      event: { id: 'evt_1', name: payload, slug: 'demo' },
+    });
+    const row = parseExportCsvRow(csv);
+    expect(row.lastName).toBe(`'${payload}`);
+    expect(row.phone).toBe(`'${payload}`);
+    expect(row.organization).toBe(`'${payload}`);
+    expect(row.jobTitle).toBe(`'${payload}`);
+    expect(row.eventName).toBe(`'${payload}`);
+  });
+});

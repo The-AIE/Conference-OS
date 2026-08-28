@@ -770,7 +770,10 @@ export const ourFileRouter = {
   organizationImage: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
     .input(
       z.object({
-        kind: z.enum(['logo', 'favicon', 'poster']),
+        // #1182: 'hero' covers the homepage hero background image + video poster
+        // (same image allowlist and logo-sized 4MB cap; larger assets can be
+        // hosted elsewhere and pasted as a URL).
+        kind: z.enum(['logo', 'favicon', 'poster', 'hero']),
       })
     )
     .middleware(async ({ input, files }) => {
@@ -798,7 +801,7 @@ export const ourFileRouter = {
 
       return {
         userId: user.id,
-        kind: input.kind as 'logo' | 'favicon' | 'poster',
+        kind: input.kind as 'logo' | 'favicon' | 'poster' | 'hero',
       };
     })
     .onUploadComplete(async ({ metadata, file }) => {

@@ -12,7 +12,7 @@
  * Twilio does not retry-storm; no crash if env is missing.
  */
 
-import { createLogger } from "@/lib/logger";
+import { createLogger, logWarn } from "@/lib/logger";
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
@@ -131,12 +131,23 @@ export async function POST(request: NextRequest) {
 
     if (!result.ok) {
       log.info('Twilio STOP received but phone could not be normalized', { arg0: isTwilioConfigured() ? '' : '(Twilio outbound unconfigured)' });
+      // Honest copy: nothing was recorded. Do not claim the sender is unsubscribed.
       return twimlOk(
-        'You are unsubscribed from SMS updates. Reply START only if your organizer supports re-subscribe.'
+        'We could not process that request. Contact the event organizer if you continue to receive messages you did not request.'
       );
     }
 
-    log.info(`Twilio STOP applied for ${result.phone}: ${result.emailsUpdated.length} email(s)`);
+    if (result.emailsUpdated.length === 0) {
+      // Phone normalized, but no email-keyed CommPreference/Registration row
+      // was written. Reply copy stays the existing confirmation (STOP intent
+      // is honored once we know the email); the durability gap is #1608.
+      logWarn(
+        'Twilio STOP: no linked email found for phone, opt-out not durably recorded — tracked in cos#1608',
+        { phone: result.phone }
+      );
+    } else {
+      log.info(`Twilio STOP applied for ${result.phone}: ${result.emailsUpdated.length} email(s)`);
+    }
 
     return twimlOk(
       'You are unsubscribed from SMS marketing and event updates. Transactional messages may still be sent when required.'

@@ -43,6 +43,7 @@ import Link from 'next/link';
 import { format } from 'date-fns';
 import { Calendar, MapPin, ArrowUpRight, Play } from 'lucide-react';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
+import { HeroBackgroundMedia } from '@/components/hero-background-media';
 import { CountdownTimer } from '@/components/countdown-timer';
 import { CompanyMarquee, type MarqueeEntry } from '@/components/company-marquee';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
@@ -158,6 +159,16 @@ export default async function Home({
 
   const reelUrl = org?.sizzleVideoUrl ?? null;
 
+  // #1182: optional organizer-configured hero BACKGROUND media. When set it
+  // replaces the default animated starfield behind the hero content; when all
+  // three are null the hero renders exactly as before (SpaceHeroBg).
+  const heroBgImageUrl = org?.heroBackgroundImageUrl ?? null;
+  const heroBgVideoUrl = org?.heroBackgroundVideoUrl ?? null;
+  const heroBgPosterUrl = org?.heroBackgroundPosterUrl ?? null;
+  const hasHeroBackgroundMedia = Boolean(
+    heroBgImageUrl || heroBgVideoUrl || heroBgPosterUrl
+  );
+
   return (
     <div className="min-h-screen bg-space-900">
       {/* No skip link and no <main> here — the (public) layout owns both
@@ -179,7 +190,20 @@ export default async function Home({
               header sits above, so the hero fills the remaining viewport
               rather than layering its own nav on top. ─────────────────── */}
       <section className="relative flex min-h-[calc(100vh-4rem)] items-center justify-center overflow-hidden" style={{ backgroundColor: '#0B1426' }}>
+        {/* The animated starfield is always the base layer, so the hero is
+            never empty. Configured media layers on top: an image/video covers
+            it, and a video that is suppressed (reduced motion / mobile / slow
+            network) with no still simply lets the starfield show through the
+            scrim rather than leaving a blank hero. */}
         <SpaceHeroBg seed={42} starCount={45} shootingStarCount={2} preload />
+        {hasHeroBackgroundMedia && (
+          <HeroBackgroundMedia
+            imageUrl={heroBgImageUrl}
+            videoUrl={heroBgVideoUrl}
+            posterUrl={heroBgPosterUrl}
+            overlayClassName="bg-gradient-to-b from-[#0B1426]/70 via-[#0B1426]/25 to-[#0B1426]/85"
+          />
+        )}
 
         <div className="relative z-10 mx-auto max-w-4xl px-4 pb-16 pt-24 text-center sm:px-6 sm:pb-20 sm:pt-28">
           {featured ? (

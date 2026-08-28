@@ -42,8 +42,12 @@ import {
   partnerSelfLinkSubjectId,
   recordCrmContactCollision,
   rejectCrmContactCollision,
+  skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
-import { crmCollisionSourceFingerprint } from '@/lib/crm/local-core';
+import {
+  crmCollisionSnapshotFingerprint,
+  crmCollisionSourceFingerprint,
+} from '@/lib/crm/local-core';
 import {
   planProspectCsvImport,
   type ProspectCsvColumnMapping,
@@ -565,10 +569,16 @@ export async function setPipelineStageAction(
  */
 const MAX_PROSPECT_CSV_CHARS = 2_000_000;
 
+export type ProspectCsvImportDefaults = {
+  roleHint?: string | null;
+  tags?: string[];
+};
+
 export async function previewProspectCsvAction(
   slug: string,
   csvText: string,
   mappingJson?: string | null,
+  defaults?: ProspectCsvImportDefaults | null,
 ): Promise<
   | { success: true; plan: ProspectCsvImportPlan }
   | { success: false; error: string }
@@ -614,6 +624,8 @@ export async function previewProspectCsvAction(
       csvText,
       mapping,
       existingByEmail,
+      defaultRoleHint: defaults?.roleHint,
+      defaultTags: defaults?.tags,
     });
     if ('ok' in plan && plan.ok === false) {
       return { success: false, error: plan.error };
@@ -637,6 +649,7 @@ export async function applyProspectCsvAction(
   slug: string,
   csvText: string,
   mappingJson?: string | null,
+  defaults?: ProspectCsvImportDefaults | null,
 ): Promise<
   | {
       success: true;
@@ -690,6 +703,8 @@ export async function applyProspectCsvAction(
       csvText,
       mapping,
       existingByEmail,
+      defaultRoleHint: defaults?.roleHint,
+      defaultTags: defaults?.tags,
     });
     if ('ok' in planResult && planResult.ok === false) {
       return { success: false, error: planResult.error };
@@ -834,6 +849,7 @@ export async function applyProspectCsvAction(
 export async function acceptCrmContactCollisionAction(
   slug: string,
   collisionId: string,
+  expectedSnapshotFingerprint?: string | null,
 ): Promise<ActionResult> {
   try {
     const userId = await requireAdmin();
@@ -842,9 +858,19 @@ export async function acceptCrmContactCollisionAction(
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
+    // #1598 review round 3 (Codex, High #1): required at this boundary too —
+    // a client that omits it must not silently fall through to a decision
+    // made on whatever the server happens to read right now.
+    if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
+      return {
+        success: false,
+        error: 'Missing snapshot fingerprint — refresh and try again.',
+      };
+    }
     const result = await acceptCrmContactCollision({
       collisionId,
       resolvedByUserId: userId,
+      expectedSnapshotFingerprint,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -872,6 +898,7 @@ export async function acceptCrmContactCollisionAction(
 export async function rejectCrmContactCollisionAction(
   slug: string,
   collisionId: string,
+  expectedSnapshotFingerprint?: string | null,
 ): Promise<ActionResult> {
   try {
     const userId = await requireAdmin();
@@ -880,9 +907,16 @@ export async function rejectCrmContactCollisionAction(
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
+    if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
+      return {
+        success: false,
+        error: 'Missing snapshot fingerprint — refresh and try again.',
+      };
+    }
     const result = await rejectCrmContactCollision({
       collisionId,
       resolvedByUserId: userId,
+      expectedSnapshotFingerprint,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -892,6 +926,148 @@ export async function rejectCrmContactCollisionAction(
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Reject failed',
+    };
+  }
+}
+
+/**
+ * #1598 Third explicit choice on the merge/collision modal: defer. Never
+ * merges or splits identity — only records who deferred and when, so a
+ * click here is never confused with a silently-ignored collision.
+ */
+export async function skipCrmContactCollisionAction(
+  slug: string,
+  collisionId: string,
+  expectedSnapshotFingerprint?: string | null,
+): Promise<ActionResult> {
+  try {
+    const userId = await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    if (!collisionId || typeof collisionId !== 'string') {
+      return { success: false, error: 'Collision id required' };
+    }
+    if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
+      return {
+        success: false,
+        error: 'Missing snapshot fingerprint — refresh and try again.',
+      };
+    }
+    const result = await skipCrmContactCollision({
+      collisionId,
+      resolvedByUserId: userId,
+      expectedSnapshotFingerprint,
+    });
+    if (!result.ok) return { success: false, error: result.error };
+    refreshCrm(slug);
+    return { success: true, message: 'Collision skipped for now' };
+  } catch (error) {
+    log.error('skipCrmContactCollisionAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Skip failed',
+    };
+  }
+}
+
+export type CrmCollisionReviewRow = {
+  id: string;
+  status: string;
+  source: string;
+  sourceLabel: string | null;
+  incomingEmail: string;
+  incomingFirstName: string | null;
+  incomingLastName: string | null;
+  incomingCompanyName: string | null;
+  incomingJobTitle: string | null;
+  /** #1598 review round 4: shown in the modal since accept applies it. */
+  incomingPhone: string | null;
+  incomingTags: string[];
+  incomingRoleHints: string[];
+  existingFirstName: string | null;
+  existingLastName: string | null;
+  createdAt: string;
+  /** #1598 review round 1: pass back unchanged on accept/reject/skip so the
+   * server can refuse to act on a payload the admin never actually saw. */
+  snapshotFingerprint: string;
+};
+
+const CRM_COLLISION_QUEUE_CEILING = 5_000;
+
+/**
+ * #1598 Merge/Collision Resolution screen data. Org-scoped (contact spine is
+ * one-org-per-deployment), not event-scoped — a collision recorded against
+ * one event's registration still belongs to the same review queue.
+ *
+ * #1598 review round 1 (Codex, Medium #4): the original `take: 500` with no
+ * signal meant a >500-row backlog could resolve down to "No collisions
+ * waiting for review" while unresolved rows remained. Raised the ceiling and
+ * added a loud `truncated` flag (same pattern as listCrmPeople) instead.
+ */
+export async function listCrmContactCollisionsAction(
+  slug: string,
+): Promise<
+  | { success: true; rows: CrmCollisionReviewRow[]; truncated: boolean }
+  | { success: false; error: string }
+> {
+  try {
+    await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    const organizationId = await getSiteOrganizationId();
+    if (!organizationId) return { success: true, rows: [], truncated: false };
+
+    // #1598 review round 2 (Codex note): take ceiling+1 and slice, so a
+    // queue that lands EXACTLY at the ceiling doesn't produce a false
+    // "truncated" banner — only a queue that genuinely exceeds it does.
+    const fetched = await prisma.crmContactCollision.findMany({
+      where: {
+        organizationId,
+        status: { in: ['open', 'skipped'] },
+      },
+      orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+      take: CRM_COLLISION_QUEUE_CEILING + 1,
+      select: {
+        id: true,
+        status: true,
+        source: true,
+        sourceLabel: true,
+        incomingEmail: true,
+        incomingFirstName: true,
+        incomingLastName: true,
+        incomingCompanyName: true,
+        incomingJobTitle: true,
+        incomingPhone: true,
+        incomingTags: true,
+        incomingRoleHints: true,
+        existingFirstName: true,
+        existingLastName: true,
+        createdAt: true,
+      },
+    });
+    const truncated = fetched.length > CRM_COLLISION_QUEUE_CEILING;
+    const rows = truncated ? fetched.slice(0, CRM_COLLISION_QUEUE_CEILING) : fetched;
+    if (truncated) {
+      log.error(
+        `listCrmContactCollisionsAction: hit the ${CRM_COLLISION_QUEUE_CEILING}-row ` +
+          `ceiling for org ${organizationId} — unresolved collisions beyond this ` +
+          `page are not shown.`,
+      );
+    }
+    return {
+      success: true,
+      truncated,
+      rows: rows.map((r) => ({
+        ...r,
+        createdAt: r.createdAt.toISOString(),
+        snapshotFingerprint: crmCollisionSnapshotFingerprint(r),
+      })),
+    };
+  } catch (error) {
+    log.error('listCrmContactCollisionsAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to load collisions',
     };
   }
 }

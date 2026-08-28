@@ -1,0 +1,10 @@
+# https://docs.coderabbit.ai/reference/configuration
+#
+# review-evidence's trustedReviewProviders only recognizes a coderabbitai[bot]
+# review whose GitHub review state is "approved" or "changes_requested" — a
+# plain COMMENTED review (CodeRabbit's default) is never evaluated, so it can
+# never satisfy or contribute evidence to the gate regardless of its content.
+# request_changes_workflow makes CodeRabbit submit a real Request Changes
+# review when it has unresolved actionable findings, and Approve otherwise.
+reviews:
+  request_changes_workflow: true
