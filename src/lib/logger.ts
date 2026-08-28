@@ -50,6 +50,42 @@ export type LogEntry = {
   };
 };
 
+/**
+ * Mask an email so logs keep only the domain.
+ * Empty / malformed input returns `[invalid]` and never throws.
+ */
+export function redactEmail(email: string): string {
+  try {
+    if (typeof email !== "string") return "[invalid]";
+    const trimmed = email.trim();
+    const at = trimmed.lastIndexOf("@");
+    if (at <= 0 || at === trimmed.length - 1) return "[invalid]";
+    const local = trimmed.slice(0, at);
+    const domain = trimmed.slice(at + 1);
+    if (!local || !domain || /\s/.test(domain) || /\s/.test(local)) {
+      return "[invalid]";
+    }
+    return `***@${domain}`;
+  } catch {
+    return "[invalid]";
+  }
+}
+
+/**
+ * Mask a phone so logs keep only the last four digits (`***-***-1234`).
+ * Empty / malformed input never throws.
+ */
+export function redactPhone(phone: string): string {
+  try {
+    if (typeof phone !== "string") return "[invalid]";
+    const digits = phone.replace(/\D/g, "");
+    if (!digits) return "[invalid]";
+    return `***-***-${digits.slice(-4)}`;
+  } catch {
+    return "[invalid]";
+  }
+}
+
 const SERVICE = "conference-os";
 
 function resolveEnv(): string {

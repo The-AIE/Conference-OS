@@ -28,7 +28,7 @@
  * Cancelled by `session-signup/reminder.cancelled` matching data.signupId.
  */
 
-import { createLogger } from "@/lib/logger";
+import { createLogger, redactEmail } from "@/lib/logger";
 import { inngest } from '@/inngest/client';
 import {
   canSend,
@@ -146,17 +146,20 @@ export async function sendReminderEmailLeg(
     prisma as unknown as CommPreferenceDb
   );
   if (!allowed) {
-    log.info('[session-reminders] skipped — CommPreference opt-out', { arg0: JSON.stringify({ signupId: signup.id, email }) });
+    log.info('[session-reminders] skipped — CommPreference opt-out', {
+      signupId: signup.id,
+      email: redactEmail(email),
+    });
     return { sent: false, reason: 'opted_out' };
   }
 
   if (!isResendConfigured()) {
-    log.info('[session-reminders] Resend not configured; logging only', { arg0: JSON.stringify({
-              signupId: signup.id,
-              sessionId: signup.session.id,
-              email,
-              sessionTitle: signup.session.title,
-            }) });
+    log.info('[session-reminders] Resend not configured; logging only', {
+      signupId: signup.id,
+      sessionId: signup.session.id,
+      email: redactEmail(email),
+      sessionTitle: signup.session.title,
+    });
     return { sent: false, reason: 'resend_unconfigured' };
   }
 
@@ -391,7 +394,10 @@ export async function sendReminderPushLeg(
     });
 
     if (result.skippedPreference) {
-      log.info('[session-reminders] push skipped — CommPreference opt-out', { arg0: JSON.stringify({ signupId: signup.id, email }) });
+      log.info('[session-reminders] push skipped — CommPreference opt-out', {
+        signupId: signup.id,
+        email: redactEmail(email),
+      });
       return { attempted: 0, sent: 0, reason: 'opted_out' };
     }
 

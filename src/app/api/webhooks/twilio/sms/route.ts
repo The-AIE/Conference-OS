@@ -12,7 +12,7 @@
  * Twilio does not retry-storm; no crash if env is missing.
  */
 
-import { createLogger, logWarn } from "@/lib/logger";
+import { createLogger, logWarn, redactPhone } from "@/lib/logger";
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
@@ -143,10 +143,13 @@ export async function POST(request: NextRequest) {
       // is honored once we know the email); the durability gap is #1608.
       logWarn(
         'Twilio STOP: no linked email found for phone, opt-out not durably recorded — tracked in cos#1608',
-        { phone: result.phone }
+        { phone: redactPhone(result.phone ?? '') }
       );
     } else {
-      log.info(`Twilio STOP applied for ${result.phone}: ${result.emailsUpdated.length} email(s)`);
+      log.info('Twilio STOP applied', {
+        phone: redactPhone(result.phone ?? ''),
+        emailCount: result.emailsUpdated.length,
+      });
     }
 
     return twimlOk(

@@ -14,8 +14,6 @@ const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
   findMany: vi.fn(),
   logWarn: vi.fn(),
-  logInfo: vi.fn(),
-  logError: vi.fn(),
 }));
 
 vi.mock('@/lib/comm-preferences', async () => {
@@ -51,19 +49,19 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-vi.mock('@/lib/logger', () => ({
-  logWarn: mocks.logWarn,
-  logInfo: mocks.logInfo,
-  logError: mocks.logError,
-  createLogger: () => ({
-    scope: 'twilio-sms-route',
-    debug: vi.fn(),
-    info: mocks.logInfo,
-    warn: mocks.logWarn,
-    error: mocks.logError,
-    appError: vi.fn(),
-  }),
-}));
+vi.mock('@/lib/logger', async () => {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- import() type in test mock
+  const actual = await vi.importActual<typeof import('@/lib/logger')>(
+    '@/lib/logger'
+  );
+  return {
+    ...actual,
+    // Bare `logWarn` is asserted on directly (the #1608 no-linked-email
+    // case); `createLogger` stays real so `log.info(...)` still writes the
+    // console.info JSON payload the redaction test spies on.
+    logWarn: mocks.logWarn,
+  };
+});
 
 import { GET, POST } from '@/app/api/webhooks/twilio/sms/route';
 
@@ -176,8 +174,42 @@ describe('Twilio SMS STOP webhook', () => {
     expect(mocks.logWarn).toHaveBeenCalledTimes(1);
     expect(mocks.logWarn).toHaveBeenCalledWith(
       'Twilio STOP: no linked email found for phone, opt-out not durably recorded — tracked in cos#1608',
-      { phone: '+19195550123' }
+      { phone: '***-***-0123' }
     );
+  });
+
+  it('redacts the attendee phone on the STOP-applied log line', async () => {
+    const rawPhone = '+19195550123';
+    const spy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      mocks.applySmsStop.mockResolvedValue({
+        ok: true,
+        phone: rawPhone,
+        emailsUpdated: ['ada@example.com'],
+      });
+      const res = await POST(
+        formRequest(rawPhone, 'STOP') as unknown as Parameters<typeof POST>[0]
+      );
+      expect(res.status).toBe(200);
+
+      const payloads = spy.mock.calls.map((args) =>
+        args.map((value) => String(value)).join(' ')
+      );
+      const stopLine = payloads.find((line) => line.includes('Twilio STOP applied'));
+      expect(stopLine).toBeDefined();
+      const entry = JSON.parse(stopLine as string) as {
+        message: string;
+        context?: { phone?: string; emailCount?: number };
+      };
+      expect(entry.message).toBe('Twilio STOP applied');
+      expect(entry.context?.phone).toBe('***-***-0123');
+      expect(entry.context?.emailCount).toBe(1);
+      expect(stopLine).not.toContain(rawPhone);
+      expect(stopLine).not.toContain('ada@example.com');
+      expect(payloads.join('\n')).not.toContain(rawPhone);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('non-STOP inbound does not call applySmsStop', async () => {

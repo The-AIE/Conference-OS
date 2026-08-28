@@ -6,7 +6,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { prisma } from '@/lib/db';
-import { sendEmail } from '@/lib/resend';
+import { isResendConfigured, sendEmail } from '@/lib/resend';
 import { sendPushToEmail } from '@/lib/push-subscriptions';
 import { sendSms } from '@/lib/twilio';
 import {
@@ -106,8 +106,15 @@ const registrationFindFirstMock = vi.mocked(
 );
 const commPrefFindUniqueMock = vi.mocked(mockedPrisma.commPreference.findUnique);
 const sendEmailMock = vi.mocked(sendEmail);
+const isResendConfiguredMock = vi.mocked(isResendConfigured);
 const sendPushToEmailMock = vi.mocked(sendPushToEmail);
 const sendSmsMock = vi.mocked(sendSms);
+
+function loggedText(spy: { mock: { calls: unknown[][] } }): string {
+  return spy.mock.calls
+    .map((args) => args.map((value) => String(value)).join(' '))
+    .join('\n');
+}
 
 const SIGNUP: SignupRow = {
   id: 'signup-1',
@@ -153,6 +160,7 @@ describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () =
     registrationFindFirstMock.mockReset().mockResolvedValue(null);
     commPrefFindUniqueMock.mockReset().mockResolvedValue(null);
     sendEmailMock.mockReset().mockResolvedValue({ success: true } as never);
+    isResendConfiguredMock.mockReset().mockReturnValue(true);
     sendPushToEmailMock.mockReset().mockResolvedValue({
       attempted: 1,
       sent: 1,
@@ -398,4 +406,97 @@ describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () =
       expect(sendPushToEmailMock).toHaveBeenCalledTimes(1);
     }
   );
+
+  it('redacts attendee email when logging an email CommPreference opt-out', async () => {
+    const rawEmail = 'ada@example.com';
+    commPrefFindUniqueMock.mockImplementation(async (args: unknown) => {
+      const a = args as {
+        where: {
+          email_channel_category: {
+            email: string;
+            channel: string;
+            category: string;
+          };
+        };
+      };
+      const key = a.where.email_channel_category;
+      if (key.channel === 'email' && key.category === 'event_updates') {
+        return { optedIn: false };
+      }
+      return null;
+    });
+    const spy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const result = await sendReminderEmailLeg(DATA, 15);
+      expect(result).toEqual({ sent: false, reason: 'opted_out' });
+      const payloads = spy.mock.calls.map((args) =>
+        args.map((value) => String(value)).join(' ')
+      );
+      const line = payloads.find((entry) =>
+        entry.includes('skipped — CommPreference opt-out')
+      );
+      expect(line).toBeDefined();
+      const parsed = JSON.parse(line as string) as {
+        context?: { email?: string; signupId?: string };
+      };
+      expect(parsed.context?.email).toBe('***@example.com');
+      expect(parsed.context?.signupId).toBe('signup-1');
+      expect(loggedText(spy)).not.toContain(rawEmail);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('redacts attendee email when logging Resend-unconfigured', async () => {
+    const rawEmail = 'ada@example.com';
+    isResendConfiguredMock.mockReturnValue(false);
+    const spy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const result = await sendReminderEmailLeg(DATA, 15);
+      expect(result).toEqual({ sent: false, reason: 'resend_unconfigured' });
+      const payloads = spy.mock.calls.map((args) =>
+        args.map((value) => String(value)).join(' ')
+      );
+      const line = payloads.find((entry) =>
+        entry.includes('Resend not configured')
+      );
+      expect(line).toBeDefined();
+      const parsed = JSON.parse(line as string) as {
+        context?: { email?: string };
+      };
+      expect(parsed.context?.email).toBe('***@example.com');
+      expect(loggedText(spy)).not.toContain(rawEmail);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('redacts attendee email when logging a push CommPreference opt-out', async () => {
+    const rawEmail = 'ada@example.com';
+    sendPushToEmailMock.mockResolvedValue({
+      attempted: 0,
+      sent: 0,
+      results: [],
+      skippedPreference: true,
+    });
+    const spy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const result = await sendReminderPushLeg(DATA, 15);
+      expect(result).toEqual({ attempted: 0, sent: 0, reason: 'opted_out' });
+      const payloads = spy.mock.calls.map((args) =>
+        args.map((value) => String(value)).join(' ')
+      );
+      const line = payloads.find((entry) =>
+        entry.includes('push skipped — CommPreference opt-out')
+      );
+      expect(line).toBeDefined();
+      const parsed = JSON.parse(line as string) as {
+        context?: { email?: string };
+      };
+      expect(parsed.context?.email).toBe('***@example.com');
+      expect(loggedText(spy)).not.toContain(rawEmail);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
