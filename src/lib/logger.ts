@@ -51,7 +51,7 @@ export type LogEntry = {
 };
 
 /**
- * Mask an email so logs keep the first local character and the domain.
+ * Mask an email so logs keep only the domain.
  * Empty / malformed input returns `[invalid]` and never throws.
  */
 export function redactEmail(email: string): string {
@@ -65,7 +65,7 @@ export function redactEmail(email: string): string {
     if (!local || !domain || /\s/.test(domain) || /\s/.test(local)) {
       return "[invalid]";
     }
-    return `${local.charAt(0)}***@${domain}`;
+    return `***@${domain}`;
   } catch {
     return "[invalid]";
   }

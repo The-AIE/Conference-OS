@@ -439,7 +439,7 @@ describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () =
       const parsed = JSON.parse(line as string) as {
         context?: { email?: string; signupId?: string };
       };
-      expect(parsed.context?.email).toBe('a***@example.com');
+      expect(parsed.context?.email).toBe('***@example.com');
       expect(parsed.context?.signupId).toBe('signup-1');
       expect(loggedText(spy)).not.toContain(rawEmail);
     } finally {
@@ -464,7 +464,7 @@ describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () =
       const parsed = JSON.parse(line as string) as {
         context?: { email?: string };
       };
-      expect(parsed.context?.email).toBe('a***@example.com');
+      expect(parsed.context?.email).toBe('***@example.com');
       expect(loggedText(spy)).not.toContain(rawEmail);
     } finally {
       spy.mockRestore();
@@ -493,7 +493,7 @@ describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () =
       const parsed = JSON.parse(line as string) as {
         context?: { email?: string };
       };
-      expect(parsed.context?.email).toBe('a***@example.com');
+      expect(parsed.context?.email).toBe('***@example.com');
       expect(loggedText(spy)).not.toContain(rawEmail);
     } finally {
       spy.mockRestore();

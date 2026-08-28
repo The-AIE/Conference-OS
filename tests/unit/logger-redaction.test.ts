@@ -8,9 +8,9 @@ import { describe, expect, it } from "vitest";
 import { redactEmail, redactPhone } from "@/lib/logger";
 
 describe("redactEmail", () => {
-  it("keeps the first local character and the domain", () => {
-    expect(redactEmail("jane.doe@example.com")).toBe("j***@example.com");
-    expect(redactEmail("Ada@Example.COM")).toBe("A***@Example.COM");
+  it("fully masks the local part, keeping only the domain", () => {
+    expect(redactEmail("jane.doe@example.com")).toBe("***@example.com");
+    expect(redactEmail("Ada@Example.COM")).toBe("***@Example.COM");
   });
 
   it("returns [invalid] for empty or malformed input", () => {
@@ -23,8 +23,8 @@ describe("redactEmail", () => {
   });
 
   it("does not throw on already-redacted, short, or non-string input", () => {
-    expect(redactEmail("j***@example.com")).toBe("j***@example.com");
-    expect(redactEmail("a@b.c")).toBe("a***@b.c");
+    expect(redactEmail("j***@example.com")).toBe("***@example.com");
+    expect(redactEmail("a@b.c")).toBe("***@b.c");
     expect(redactEmail(undefined as unknown as string)).toBe("[invalid]");
     expect(redactEmail(null as unknown as string)).toBe("[invalid]");
     expect(() => redactEmail("")).not.toThrow();
@@ -34,7 +34,7 @@ describe("redactEmail", () => {
   it("does not leave a reconstructable original address", () => {
     const original = "ada.lovelace+tag@example.com";
     const redacted = redactEmail(original);
-    expect(redacted).toBe("a***@example.com");
+    expect(redacted).toBe("***@example.com");
     expect(redacted).not.toContain(original);
     expect(redacted.toLowerCase()).not.toBe(original.toLowerCase());
     expect(redacted.replace(/\*/g, "")).not.toBe(original);
