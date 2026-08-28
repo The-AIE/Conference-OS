@@ -476,6 +476,9 @@ model EventPolicy {
   body         String
   isPublished  Boolean  @default(true)
   displayOrder Int      @default(0)
+  /// #1364/#1575: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
+  /// No current seeder creates EventPolicy rows; this column is forward-looking only.
+  seedBatch    String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -1116,6 +1119,8 @@ model Track {
   description String?
   color       String?
   sessions    Session[]
+  /// #1364/#1575: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
+  seedBatch   String?
 }
 
 model Session {
@@ -1238,6 +1243,8 @@ model SponsorTier {
   eventSponsors    EventSponsor[]
   /// #1248: public applications targeting this MEDIA tier.
   mediaPartnerApplications MediaPartnerApplication[]
+  /// #1364/#1575: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
+  seedBatch        String?
 }
 
 enum SponsorTierKind {
@@ -1266,6 +1273,8 @@ model SponsorBenefit {
   deliverableTemplates  CrmDeliverableTemplate[]
   /// #889: generated deliverables linked to this benefit (status is independent of fulfillments).
   deliverables          CrmDeliverable[]
+  /// #1364/#1575: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
+  seedBatch             String?
 }
 
 /// Per-sponsor checklist row: has this sponsor taken advantage of this
@@ -1467,6 +1476,8 @@ model EventSponsor {
   pipelineAmountCents  Int?
   /// When the organizer expects the deal to close (forecast only).
   expectedCloseAt      DateTime?
+  /// #1364/#1575: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
+  seedBatch       String?
   createdAt       DateTime               @default(now())
   benefitStatuses SponsorBenefitStatus[]
   addOns          EventSponsorAddOn[]
@@ -2075,6 +2086,8 @@ model VolunteerNeed {
   endTime      DateTime?
   displayOrder Int               @default(0)
   isPublished  Boolean           @default(true)
+  /// #1364/#1575: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
+  seedBatch    String?
   createdAt    DateTime          @default(now())
   updatedAt    DateTime          @updatedAt
   signups      VolunteerSignup[]
@@ -2246,6 +2259,8 @@ model WorkshopMaterial {
   kind         String? // "handout" | "prereq" | "slides" | "dataset" | "link"
   isGated      Boolean  @default(true) // true = ticket holders only; false = public
   displayOrder Int      @default(0)
+  /// #1364/#1575: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
+  seedBatch    String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

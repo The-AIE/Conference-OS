@@ -172,6 +172,7 @@ async function crmSearchContacts(
     people,
     nextCursor: result.nextCursor,
     pageSize: result.pageSize,
+    legacyFallbackSources: result.legacyFallbackSources,
   };
 }
 
@@ -274,7 +275,7 @@ export async function crmUnrenewedSponsors(
   const priorEventId = isEventScoped ? undefined : str(params.priorEventId);
   const targetEventId = isEventScoped
     ? requireAuthorizedEventId(eventId ?? ctx.eventId)
-    : str(params.targetEventId) ?? eventId ?? undefined;
+    : (str(params.targetEventId) ?? eventId ?? undefined);
 
   if (priorYear == null && !priorEventId) {
     throw new Error(
@@ -314,10 +315,16 @@ export async function crmAddNote(
   });
   if (!result.ok) throw new Error(result.error);
   if (!result.dryRun) {
-    await auditCrmWrite(ctx, "CRM_NOTE_ADDED", "crm_note", result.applied.noteId ?? "unknown", {
-      eventId: eid,
-      ...result.applied,
-    });
+    await auditCrmWrite(
+      ctx,
+      "CRM_NOTE_ADDED",
+      "crm_note",
+      result.applied.noteId ?? "unknown",
+      {
+        eventId: eid,
+        ...result.applied,
+      },
+    );
   }
   return result;
 }
@@ -340,10 +347,16 @@ async function crmCreateTask(
   });
   if (!result.ok) throw new Error(result.error);
   if (!result.dryRun) {
-    await auditCrmWrite(ctx, "CRM_TASK_CREATED", "crm_task", result.applied.taskId ?? "unknown", {
-      eventId: eid,
-      ...result.applied,
-    });
+    await auditCrmWrite(
+      ctx,
+      "CRM_TASK_CREATED",
+      "crm_task",
+      result.applied.taskId ?? "unknown",
+      {
+        eventId: eid,
+        ...result.applied,
+      },
+    );
   }
   return result;
 }
@@ -395,10 +408,16 @@ async function crmAddTag(
   });
   if (!result.ok) throw new Error(result.error);
   if (!result.dryRun) {
-    await auditCrmWrite(ctx, "CRM_TAG_ADDED", "crm_tag", result.applied.tagId ?? "unknown", {
-      eventId: eid,
-      ...result.applied,
-    });
+    await auditCrmWrite(
+      ctx,
+      "CRM_TAG_ADDED",
+      "crm_tag",
+      result.applied.tagId ?? "unknown",
+      {
+        eventId: eid,
+        ...result.applied,
+      },
+    );
   }
   return result;
 }
@@ -450,23 +469,36 @@ export const MCP_CRM_TOOLS: readonly McpCrmToolFragment[] = [
     inputSchema: {
       type: "object",
       properties: {
-        eventId: { type: "string", description: "Event ID (inherited from event-scoped keys)" },
-        q: { type: "string", description: "Search query (name, email, org, tags)" },
+        eventId: {
+          type: "string",
+          description: "Event ID (inherited from event-scoped keys)",
+        },
+        q: {
+          type: "string",
+          description: "Search query (name, email, org, tags)",
+        },
         kind: {
           type: "string",
           description: `Optional person kind filter: ${SUBJECT_KIND_HELP}`,
         },
-        cursor: { type: "string", description: "Pagination cursor from previous page" },
-        limit: { type: "number", description: "Page size (clamped by CRM defaults)" },
+        cursor: {
+          type: "string",
+          description: "Pagination cursor from previous page",
+        },
+        limit: {
+          type: "number",
+          description: "Page size (clamped by CRM defaults)",
+        },
         includeHistory: {
           type: "boolean",
-          description: "When true, attach cross-event roleHistory via contact spine",
+          description:
+            "When true, attach cross-event roleHistory via contact spine",
         },
       },
       required: ["eventId"],
     },
     behaviorSummary:
-      "Delegates to listCrmPeople (+ optional getCrmContactRoleHistory). Returns people rows with kinds/roles/tags/contactId, nextCursor. Event-scoped.",
+      "Delegates to listCrmPeople (+ optional getCrmContactRoleHistory). Returns people rows with kinds/roles/tags/contactId, nextCursor, and page-local legacyFallbackSources. Event-scoped.",
     tier: "event",
     write: false,
     handler: crmSearchContacts,
@@ -478,10 +510,14 @@ export const MCP_CRM_TOOLS: readonly McpCrmToolFragment[] = [
     inputSchema: {
       type: "object",
       properties: {
-        contactId: { type: "string", description: "CrmContact id from crm_search_contacts" },
+        contactId: {
+          type: "string",
+          description: "CrmContact id from crm_search_contacts",
+        },
         eventId: {
           type: "string",
-          description: "Optional; used only for event-scope authorization of the calling key",
+          description:
+            "Optional; used only for event-scope authorization of the calling key",
         },
       },
       required: ["contactId"],
@@ -521,7 +557,10 @@ export const MCP_CRM_TOOLS: readonly McpCrmToolFragment[] = [
           type: "string",
           description: SUBJECT_KIND_HELP,
         },
-        subjectId: { type: "string", description: "Subject row id for that kind" },
+        subjectId: {
+          type: "string",
+          description: "Subject row id for that kind",
+        },
       },
       required: ["eventId", "subjectKind", "subjectId"],
     },
@@ -556,7 +595,7 @@ export const MCP_CRM_TOOLS: readonly McpCrmToolFragment[] = [
   {
     name: "crm_unrenewed_sponsors",
     description:
-      'Which prior-year sponsors have not renewed for a target year/event. Example: priorYear=2025, targetYear=2026. Uses contact spine when available. Requires Event Administrator.',
+      "Which prior-year sponsors have not renewed for a target year/event. Example: priorYear=2025, targetYear=2026. Uses contact spine when available. Requires Event Administrator.",
     inputSchema: {
       type: "object",
       properties: {
@@ -566,11 +605,13 @@ export const MCP_CRM_TOOLS: readonly McpCrmToolFragment[] = [
         },
         targetYear: {
           type: "number",
-          description: "Renewal year (e.g. 2026). Defaults to priorYear+1 when omitted.",
+          description:
+            "Renewal year (e.g. 2026). Defaults to priorYear+1 when omitted.",
         },
         priorEventId: {
           type: "string",
-          description: "Optional explicit prior event id (overrides year match)",
+          description:
+            "Optional explicit prior event id (overrides year match)",
         },
         targetEventId: {
           type: "string",
@@ -579,7 +620,8 @@ export const MCP_CRM_TOOLS: readonly McpCrmToolFragment[] = [
         },
         eventId: {
           type: "string",
-          description: "Alias for targetEventId for ACL inheritance on scoped keys",
+          description:
+            "Alias for targetEventId for ACL inheritance on scoped keys",
         },
       },
     },
@@ -634,8 +676,7 @@ export const MCP_CRM_TOOLS: readonly McpCrmToolFragment[] = [
   },
   {
     name: "crm_set_pipeline_stage",
-    description:
-      `Set sponsorship pipeline stage on an EVENT_SPONSOR deal (${STAGE_HELP}). PAID sets paid=true. Default dryRun=true. Requires Event Administrator.`,
+    description: `Set sponsorship pipeline stage on an EVENT_SPONSOR deal (${STAGE_HELP}). PAID sets paid=true. Default dryRun=true. Requires Event Administrator.`,
     inputSchema: {
       type: "object",
       properties: {

@@ -696,6 +696,7 @@ async function seedDatabase(prisma: PrismaClient) {
       name: 'AI Engineering',
       description: 'Technical deep dives into AI infrastructure, models, and deployment',
       color: '#3B82F6',
+      seedBatch,
     },
   });
 
@@ -706,6 +707,7 @@ async function seedDatabase(prisma: PrismaClient) {
       name: 'AI for Business',
       description: 'Strategy, ROI, adoption, and organizational transformation',
       color: '#10B981',
+      seedBatch,
     },
   });
 
@@ -716,6 +718,7 @@ async function seedDatabase(prisma: PrismaClient) {
       name: 'Hands-On Workshops',
       description: 'Interactive coding sessions and hands-on labs',
       color: '#F59E0B',
+      seedBatch,
     },
   });
 
@@ -824,6 +827,7 @@ async function seedDatabase(prisma: PrismaClient) {
       name: 'Platinum', price: 2500000, logoSize: 'large',
       benefits: { booth: true, keynoteSlot: true, tickets: 10, logoOnStage: true, emailBlast: true },
       maxSponsors: 5, boothIncluded: true, ticketsIncluded: 10, displayOrder: 1,
+      seedBatch,
     },
   });
 
@@ -832,6 +836,7 @@ async function seedDatabase(prisma: PrismaClient) {
       name: 'Gold', price: 1000000, logoSize: 'medium',
       benefits: { booth: true, tickets: 5, logoOnScreen: true },
       maxSponsors: 10, boothIncluded: true, ticketsIncluded: 5, displayOrder: 2,
+      seedBatch,
     },
   });
 
@@ -840,6 +845,7 @@ async function seedDatabase(prisma: PrismaClient) {
       name: 'Silver', price: 500000, logoSize: 'small',
       benefits: { tickets: 2, logoOnWebsite: true },
       maxSponsors: 20, boothIncluded: false, ticketsIncluded: 2, displayOrder: 3,
+      seedBatch,
     },
   });
 
@@ -877,9 +883,9 @@ async function seedDatabase(prisma: PrismaClient) {
   // ─── EVENT SPONSORS ────────────────────────────────────
   await prisma.eventSponsor.createMany({
     data: [
-      { eventId: event.id, sponsorId: openai.id, tierId: platinum.id, boothNumber: 'A-1', paid: true },
-      { eventId: event.id, sponsorId: anthropic.id, tierId: gold.id, boothNumber: 'B-1', paid: true },
-      { eventId: event.id, sponsorId: databricks.id, tierId: silver.id, paid: true },
+      { eventId: event.id, sponsorId: openai.id, tierId: platinum.id, boothNumber: 'A-1', paid: true, seedBatch },
+      { eventId: event.id, sponsorId: anthropic.id, tierId: gold.id, boothNumber: 'B-1', paid: true, seedBatch },
+      { eventId: event.id, sponsorId: databricks.id, tierId: silver.id, paid: true, seedBatch },
     ],
   });
 

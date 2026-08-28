@@ -305,6 +305,7 @@ export async function seedDemoVirtualReplays(prisma: PrismaClient): Promise<{
       name: "Main Stage (Virtual)",
       description: "Single virtual track for the ConferenceOS replay demo.",
       color: "#307FE2",
+      seedBatch,
     },
   });
 

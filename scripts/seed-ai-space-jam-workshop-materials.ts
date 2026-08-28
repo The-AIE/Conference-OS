@@ -150,7 +150,7 @@ async function main() {
     })
     cleared += del.count
     for (const m of mats) {
-      await prisma.workshopMaterial.create({ data: { sessionId: s.id, ...m } })
+      await prisma.workshopMaterial.create({ data: { sessionId: s.id, seedBatch, ...m } })
       inserted++
     }
   }

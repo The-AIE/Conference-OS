@@ -4,127 +4,178 @@
  * via any medium, is strictly prohibited.
  */
 
-/**
- * #1598: listCrmPeople's fallback (pre-contact-spine) path silently dropped
- * rows beyond a hardcoded per-table cap (2,000, later 5,000) when unioning
- * Registration/CfpSubmission/Sponsor/Vendor/VolunteerSignup. This suite
- * proves two things the review flagged as unresolved:
- *   1. Paging past that old cap loses zero rows and never repeats one.
- *   2. If a source table ever does hit the (much larger) safety ceiling,
- *      the result says so via `truncated` instead of staying silent.
- */
-
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-type RegRow = {
-  id: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  organization: string | null;
-};
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  registrations: [] as RegRow[],
+  getOrganizationId: vi.fn(),
+  queryCandidates: vi.fn(),
+  hydrateCandidates: vi.fn(),
 }));
 
-vi.mock('@/lib/crm/contact-spine', () => ({
-  // No organization configured — forces the fallback-only path so this
-  // suite can isolate the fallback pagination/truncation behavior without
-  // also having to model the contact-spine tables.
-  getSiteOrganizationId: vi.fn(async () => null),
+vi.mock("@/lib/db", () => ({ prisma: {} }));
+vi.mock("@/lib/crm/contact-spine", () => ({
+  getSiteOrganizationId: mocks.getOrganizationId,
+}));
+vi.mock("@/lib/crm/people-query", () => ({
+  queryCrmPeopleCandidates: mocks.queryCandidates,
+  hydrateCrmPeopleCandidates: mocks.hydrateCandidates,
 }));
 
-vi.mock('@/lib/db', () => ({
-  prisma: {
-    registration: {
-      findMany: vi.fn(async () => mocks.registrations),
-    },
-    cfpSubmission: { findMany: vi.fn(async () => []) },
-    eventSponsor: { findMany: vi.fn(async () => []) },
-    vendor: { findMany: vi.fn(async () => []) },
-    volunteerSignup: { findMany: vi.fn(async () => []) },
-    crmTagAssignment: { findMany: vi.fn(async () => []) },
-    crmTask: { groupBy: vi.fn(async () => []) },
-  },
-}));
+import { listCrmPeople } from "@/lib/crm/local";
 
-import { listCrmPeople } from '@/lib/crm/local';
-
-function makeRegistrations(count: number): RegRow[] {
-  const rows: RegRow[] = [];
-  for (let i = 0; i < count; i++) {
-    const padded = String(i).padStart(6, '0');
-    rows.push({
-      id: `reg-${padded}`,
-      firstName: 'Attendee',
-      lastName: padded,
-      email: `attendee-${padded}@example.com`,
-      organization: null,
-    });
-  }
-  return rows;
-}
-
-describe('listCrmPeople fallback pagination (#1598)', () => {
+describe("listCrmPeople bounded query integration (#1611)", () => {
   beforeEach(() => {
-    mocks.registrations = [];
+    vi.clearAllMocks();
+    mocks.getOrganizationId.mockResolvedValue("org-1");
   });
 
-  it('walks every row past the old 2,000-row cap exactly once, with no silent drop', async () => {
-    const total = 2_600;
-    mocks.registrations = makeRegistrations(total);
+  it("passes immutable event/org filters into the bounded query seam", async () => {
+    mocks.queryCandidates.mockResolvedValue({
+      candidates: [],
+      nextCursor: null,
+      legacyFallbackSources: [],
+    });
+    mocks.hydrateCandidates.mockResolvedValue(new Map());
 
-    const seen = new Set<string>();
-    let cursor: string | null | undefined = undefined;
-    let pages = 0;
-    do {
-      const result = await listCrmPeople('evt-1', 'evt-slug', {
-        cursor,
-        limit: 100,
-      });
-      expect(result.truncated).toBe(false);
-      for (const person of result.people) {
-        expect(seen.has(person.id)).toBe(false); // no row repeated across pages
-        seen.add(person.id);
-      }
-      cursor = result.nextCursor;
-      pages += 1;
-      expect(pages).toBeLessThan(100); // guard against an infinite loop bug
-    } while (cursor);
+    const result = await listCrmPeople("evt-1", "event-one", {
+      q: "vip",
+      kind: "SPEAKER",
+      cursor: "opaque",
+      limit: 999,
+    });
 
-    expect(seen.size).toBe(total); // no row silently dropped
+    expect(mocks.queryCandidates).toHaveBeenCalledWith({
+      eventId: "evt-1",
+      organizationId: "org-1",
+      q: "vip",
+      kind: "SPEAKER",
+      cursor: "opaque",
+      pageSize: 200,
+      includeOrganizationProspects: true,
+    });
+    expect(mocks.hydrateCandidates).toHaveBeenCalledWith("evt-1", []);
+    expect(result).toEqual({
+      people: [],
+      nextCursor: null,
+      pageSize: 200,
+      truncated: false,
+      legacyFallbackSources: [],
+    });
   });
 
-  it('sets truncated=true and never throws when a source table exceeds the safety ceiling', async () => {
-    // One over the ceiling used inside listCrmPeople's fallback guard.
-    mocks.registrations = makeRegistrations(25_001);
+  it("maps page-only hydration and exposes legacy fallback metadata", async () => {
+    const candidates = [
+      {
+        source: "contact",
+        sourceKey: "contact:c-1",
+        contactId: "c-1",
+        subjectKind: null,
+        subjectId: "c-1",
+        name: "Ada Lovelace",
+        email: "ada@example.com",
+        organization: "Analytical Engines",
+        isProspect: false,
+        sortName: "ada lovelace",
+      },
+      {
+        source: "vendor",
+        sourceKey: "vendor:v-1",
+        contactId: null,
+        subjectKind: "VENDOR",
+        subjectId: "v-1",
+        name: "Grace Hopper",
+        email: "grace@example.com",
+        organization: "Compilers Inc",
+        isProspect: false,
+        sortName: "grace hopper",
+      },
+    ];
+    mocks.queryCandidates.mockResolvedValue({
+      candidates,
+      nextCursor: "next",
+      legacyFallbackSources: ["vendor"],
+    });
+    mocks.hydrateCandidates.mockResolvedValue(
+      new Map([
+        [
+          "contact:c-1",
+          {
+            candidateKey: "contact:c-1",
+            kinds: ["REGISTRATION", "SPEAKER"],
+            roles: ["Attendee", "Speaker", "Speaker"],
+            contactTags: ["imported"],
+            assignedTags: ["vip", "imported"],
+            openTaskCount: 2,
+            primaryKind: "REGISTRATION",
+            primaryId: "reg-1",
+          },
+        ],
+        [
+          "vendor:v-1",
+          {
+            candidateKey: "vendor:v-1",
+            kinds: ["VENDOR"],
+            roles: ["Vendor"],
+            contactTags: [],
+            assignedTags: ["expo"],
+            openTaskCount: 1,
+            primaryKind: "VENDOR",
+            primaryId: "v-1",
+          },
+        ],
+      ]),
+    );
 
-    const result = await listCrmPeople('evt-1', 'evt-slug', { limit: 50 });
+    const result = await listCrmPeople("evt-1", "event-one");
 
-    expect(result.truncated).toBe(true);
-    // Still returns a valid, usable page — truncation is reported, not fatal.
-    expect(result.people.length).toBeGreaterThan(0);
+    expect(mocks.queryCandidates).toHaveBeenCalledWith({
+      eventId: "evt-1",
+      organizationId: "org-1",
+      q: "",
+      kind: null,
+      cursor: null,
+      pageSize: 50,
+      includeOrganizationProspects: true,
+    });
+    expect(mocks.hydrateCandidates).toHaveBeenCalledWith("evt-1", candidates);
+    expect(result.nextCursor).toBe("next");
+    expect(result.pageSize).toBe(50);
+    expect(result.legacyFallbackSources).toEqual(["vendor"]);
+    expect(result.people[0]).toMatchObject({
+      kind: "REGISTRATION",
+      kinds: ["REGISTRATION", "SPEAKER"],
+      id: "reg-1",
+      contactId: "c-1",
+      roles: ["Attendee", "Speaker"],
+      tags: ["imported", "vip"],
+      href: "/organizer/events/event-one/crm/people/REGISTRATION/reg-1",
+    });
+    expect(result.people[1]).toMatchObject({
+      kind: "VENDOR",
+      id: "v-1",
+      contactId: null,
+      href: "/organizer/events/event-one/crm/people/VENDOR/v-1",
+    });
   });
 
-  it(
-    'does not flag truncated for a source table landing EXACTLY on the ceiling (#1598 review round 2, Codex note: off-by-one false positive)',
-    async () => {
-      mocks.registrations = makeRegistrations(25_000);
+  it("propagates strict event membership into the SQL query seam", async () => {
+    mocks.queryCandidates.mockResolvedValue({
+      candidates: [],
+      nextCursor: null,
+      legacyFallbackSources: [],
+    });
+    mocks.hydrateCandidates.mockResolvedValue(new Map());
 
-      const result = await listCrmPeople('evt-1', 'evt-slug', { limit: 50 });
+    await listCrmPeople("evt-1", "event-one", {
+      includeOrganizationProspects: false,
+    });
 
-      expect(result.truncated).toBe(false);
-    },
-  );
-
-  it('does not flag truncated for an ordinary, well-under-ceiling event', async () => {
-    mocks.registrations = makeRegistrations(25);
-
-    const result = await listCrmPeople('evt-1', 'evt-slug', { limit: 50 });
-
-    expect(result.truncated).toBe(false);
-    expect(result.people).toHaveLength(25);
-    expect(result.nextCursor).toBeNull();
+    expect(mocks.queryCandidates).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: "evt-1",
+        organizationId: "org-1",
+        includeOrganizationProspects: false,
+      }),
+    );
   });
 });

@@ -1492,6 +1492,7 @@ async function main() {
           description: t.description,
           color: t.color,
           roomId,
+          seedBatch,
         },
       });
       trackByName.set(t.name, created.id);
@@ -1761,6 +1762,7 @@ async function main() {
           emailMailings: tier.emailMailings,
           displayOrder: tier.displayOrder,
           isPublished: true,
+          seedBatch,
         },
       });
       tierByName.set(tier.name, created.id);
@@ -1774,6 +1776,7 @@ async function main() {
             description: b.description,
             quantity: b.quantity ?? null,
             displayOrder: i,
+            seedBatch,
           },
         });
       }
@@ -1830,6 +1833,7 @@ async function main() {
           logoUrl,
           paid: s.paid,
           notes: "Orbital Summit 2026 sample seed — fictional sponsor.",
+          seedBatch,
         },
       });
       console.log(`   + ${s.companyName} → ${s.tierName}`);

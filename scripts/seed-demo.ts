@@ -712,6 +712,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
       name: "Demo Track",
       description: "Single track for the ConferenceOS demo dataset.",
       color: "#307FE2",
+      seedBatch,
     },
   });
 
@@ -901,6 +902,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
       emailMailings: 1,
       displayOrder: 0,
       isPublished: true,
+      seedBatch,
     },
   });
   await prisma.sponsorBenefit.create({
@@ -909,6 +911,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
       name: "Logo on website",
       description: "Company logo on the public sponsors page.",
       displayOrder: 0,
+      seedBatch,
     },
   });
 
@@ -944,6 +947,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
       boothNumber: "D-01",
       paid: true,
       notes: "ConferenceOS demo seed — fictional EventSponsor.",
+      seedBatch,
     },
   });
   console.log(`   + ${sponsor.companyName} → ${tier.name}`);
@@ -984,6 +988,7 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
       endTime: et(DAY1, "11:00"),
       displayOrder: 0,
       isPublished: true,
+      seedBatch,
     },
   });
   await prisma.volunteerSignup.create({

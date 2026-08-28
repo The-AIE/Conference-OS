@@ -12,39 +12,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-const database = vi.hoisted(() => ({ client: null as PrismaClient | null }));
-
-const emptyFindMany = vi.fn(async () => []);
-const emptyGroupBy = vi.fn(async () => []);
-
-vi.mock("@/lib/crm/contact-spine", () => ({
-  getSiteOrganizationId: vi.fn(async () => "org-1"),
-}));
-
-vi.mock("@/lib/db", () => ({
-  prisma: new Proxy({} as PrismaClient, {
-    get(_target, property) {
-      if (!database.client) {
-        throw new Error("PostgreSQL test client is not ready");
-      }
-      if (property === "crmContact") return database.client.crmContact;
-      const emptyDelegates: Record<PropertyKey, unknown> = {
-        registration: { findMany: emptyFindMany },
-        cfpSubmission: { findMany: emptyFindMany },
-        eventSponsor: { findMany: emptyFindMany },
-        vendor: { findMany: emptyFindMany },
-        volunteerSignup: { findMany: emptyFindMany },
-        crmTagAssignment: { findMany: emptyFindMany },
-        crmTask: { groupBy: emptyGroupBy },
-      };
-      return emptyDelegates[property];
-    },
-  }),
-}));
-
-import { listCrmPeople } from "@/lib/crm/local";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  buildCrmPeopleSourceQuery,
+  queryCrmPeopleCandidates,
+  type CrmPeopleSourceLoader,
+} from "@/lib/crm/people-query";
 
 function postgresBinDir(): string | null {
   try {
@@ -85,6 +58,9 @@ describe.runIf(Boolean(POSTGRES_BIN))(
     let dataDirectory = "";
     let serverStarted = false;
     let client: PrismaClient;
+
+    const postgresLoader: CrmPeopleSourceLoader = async (source, input) =>
+      client.$queryRaw(buildCrmPeopleSourceQuery(source, input));
 
     beforeAll(async () => {
       directory = await mkdtemp(join(tmpdir(), "cos-crm-event-scope-"));
@@ -133,8 +109,6 @@ describe.runIf(Boolean(POSTGRES_BIN))(
           connectionString: `postgresql://postgres@127.0.0.1:${port}/postgres`,
         }),
       });
-      database.client = client;
-
       for (const statement of [
         `CREATE TYPE "CrmSubjectKind" AS ENUM (
           'REGISTRATION', 'SPEAKER', 'SPONSOR_CONTACT', 'EVENT_SPONSOR',
@@ -160,6 +134,16 @@ describe.runIf(Boolean(POSTGRES_BIN))(
           "subjectId" text NOT NULL,
           "createdAt" timestamp(3) NOT NULL DEFAULT now(),
           FOREIGN KEY ("contactId") REFERENCES "CrmContact"(id) ON DELETE CASCADE
+        )`,
+        `CREATE TABLE "CrmTag" (
+          id text PRIMARY KEY,
+          name text NOT NULL
+        )`,
+        `CREATE TABLE "CrmTagAssignment" (
+          "eventId" text NOT NULL,
+          "subjectKind" "CrmSubjectKind" NOT NULL,
+          "subjectId" text NOT NULL,
+          "tagId" text NOT NULL
         )`,
       ]) {
         await client.$executeRawUnsafe(statement);
@@ -208,7 +192,6 @@ describe.runIf(Boolean(POSTGRES_BIN))(
     }, 30_000);
 
     afterAll(async () => {
-      database.client = null;
       await client?.$disconnect();
       if (dataDirectory && serverStarted) {
         execFileSync(
@@ -223,18 +206,25 @@ describe.runIf(Boolean(POSTGRES_BIN))(
     it("keeps mixed-event pages full and stable with strict SQL membership", async () => {
       const seen: string[] = [];
       const pageSizes: number[] = [];
-      let cursor: string | null | undefined;
+      let cursor: string | null = null;
       do {
-        const result = await listCrmPeople("event-a", "event-a", {
-          includeOrganizationProspects: false,
-          limit: 2,
-          cursor,
-        });
-        pageSizes.push(result.people.length);
-        for (const person of result.people) {
-          expect(person.contactId).toMatch(/^contact-a-/);
-          expect(seen).not.toContain(person.contactId);
-          seen.push(person.contactId as string);
+        const result = await queryCrmPeopleCandidates(
+          {
+            eventId: "event-a",
+            organizationId: "org-1",
+            q: "",
+            cursor,
+            pageSize: 2,
+            includeOrganizationProspects: false,
+            kind: "PARTNER",
+          },
+          postgresLoader,
+        );
+        pageSizes.push(result.candidates.length);
+        for (const candidate of result.candidates) {
+          expect(candidate.contactId).toMatch(/^contact-a-/);
+          expect(seen).not.toContain(candidate.contactId);
+          seen.push(candidate.contactId as string);
         }
         cursor = result.nextCursor;
       } while (cursor);
@@ -248,25 +238,49 @@ describe.runIf(Boolean(POSTGRES_BIN))(
       expect(pageSizes).toEqual([2, 2]);
 
       await expect(
-        listCrmPeople("event-a", "event-a", {
-          includeOrganizationProspects: false,
-          q: "foreign-0@example.com",
-          limit: 1,
-        }),
-      ).resolves.toMatchObject({ people: [], nextCursor: null });
+        queryCrmPeopleCandidates(
+          {
+            eventId: "event-a",
+            organizationId: "org-1",
+            cursor: null,
+            pageSize: 1,
+            includeOrganizationProspects: false,
+            kind: "PARTNER",
+            q: "foreign-0@example.com",
+          },
+          postgresLoader,
+        ),
+      ).resolves.toMatchObject({ candidates: [], nextCursor: null });
       await expect(
-        listCrmPeople("event-a", "event-a", {
-          includeOrganizationProspects: false,
-          q: "null-event@example.com",
-        }),
-      ).resolves.toMatchObject({ people: [], nextCursor: null });
+        queryCrmPeopleCandidates(
+          {
+            eventId: "event-a",
+            organizationId: "org-1",
+            cursor: null,
+            pageSize: 50,
+            includeOrganizationProspects: false,
+            kind: "PARTNER",
+            q: "null-event@example.com",
+          },
+          postgresLoader,
+        ),
+      ).resolves.toMatchObject({ candidates: [], nextCursor: null });
     });
 
     it("preserves the default organization-wide prospect path", async () => {
-      const result = await listCrmPeople("event-a", "event-a", {
-        q: "foreign-0@example.com",
-      });
-      expect(result.people).toEqual([
+      const result = await queryCrmPeopleCandidates(
+        {
+          eventId: "event-a",
+          organizationId: "org-1",
+          cursor: null,
+          pageSize: 50,
+          includeOrganizationProspects: true,
+          kind: "PARTNER",
+          q: "foreign-0@example.com",
+        },
+        postgresLoader,
+      );
+      expect(result.candidates).toEqual([
         expect.objectContaining({
           contactId: "contact-b-00",
           email: "foreign-0@example.com",
