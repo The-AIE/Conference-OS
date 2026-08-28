@@ -24,12 +24,12 @@ import {
   assignCrmTag,
   getCrmSubjectBundle,
   listCrmPeople,
-  listCrmPipelineDeals,
   listSupportCases,
   listUnrenewedSponsors,
 } from "./crm/local";
 import { CRM_SUBJECT_KINDS } from "./crm/local-core";
 import { setCrmPipelineStage } from "./crm/pipeline-command";
+import { listCrmPipelineDeals } from "./crm/pipeline-read";
 
 type ToolHandler = (
   params: Record<string, unknown>,
