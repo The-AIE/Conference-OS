@@ -39,13 +39,58 @@ jobs:
     # check-run display name distinct from the custom PR-head commit status
     # context `review-evidence`, which is the branch-protection target.
     name: Evaluate review evidence (trusted base)
+    # Narrowed per event family to what scripts/pr-review-evidence.mjs can
+    # actually change its verdict on (#1340). Read that script end-to-end
+    # before touching any branch here — each one below is load-bearing, and
+    # two branches below are narrower than a first pass at this got them
+    # (an independent Codex review on this same issue caught both, verified
+    # against the live evaluator, before this landed):
+    #
+    # - pull_request_target: left FULLY unconditional for every type,
+    #   including `edited`. `edited` fires on a pure title/body text change
+    #   as well as a base-branch retarget (`baseRef` feeds
+    #   resolveEquivalentHeads) — but a body edit is ALSO verdict-relevant on
+    #   its own: fetchPullRequestRiskContext reads `closingIssuesReferences`
+    #   (GitHub's "Closes #N" parsing of the PR body) to collect
+    #   `linkedIssueLabels`, and classifyPullRequestRisk uses those labels to
+    #   set `ownerRequired`. Editing the body to add/remove a "Closes #N"
+    #   pointing at an `owner-gate-*` issue changes the required-evidence
+    #   type on an UNCHANGED head with no base-branch change at all — a
+    #   `changes.base`-only guard here misses it and leaves a stale success
+    #   in place. There is no cheaper, still-correct narrowing of `edited`
+    #   available; leave the whole type unconditional.
+    # - pull_request_review: only a Bot-type reviewer can ever satisfy
+    #   `authenticatedReview` (latestTrustedDevinReview requires
+    #   review.user.type === "Bot") — a human's own review submission cannot
+    #   change this gate's verdict under current trust-provider logic.
+    # - pull_request_review_comment: only an App-authored comment can ever
+    #   satisfy `authenticatedComment` (requires
+    #   performed_via_github_app.id/.slug) — an ordinary human inline review
+    #   comment cannot change the verdict.
+    # - issue_comment: left FULLY unconditional for both `deleted` AND
+    #   `edited` (matching the pre-#1340 behavior exactly). `deleted` cannot
+    #   be narrowed to a marker check without trusting an unverified
+    #   payload-shape assumption. `edited` cannot be narrowed to "new body
+    #   contains a marker" either: an evidence comment that already turned
+    #   the status green can be EDITED to retract it or corrupt its marker,
+    #   and the new (marker-free) body would then skip evaluation entirely,
+    #   leaving the prior success stale on an unchanged head — the exact
+    #   scenario `deleted` is protected against, reachable via `edited`
+    #   instead. `created` alone stays marker-gated (pre-existing, unrelated
+    #   to this issue): a brand-new comment either carries a marker or it
+    #   cannot possibly be evidence yet.
     if: >-
-      (github.event_name != 'issue_comment' ||
-      (github.event.issue.pull_request &&
+      (github.event_name == 'pull_request_target') ||
+      (github.event_name == 'pull_request_review' &&
+      github.event.review.user.type == 'Bot') ||
+      (github.event_name == 'pull_request_review_comment' &&
+      github.event.comment.performed_via_github_app) ||
+      (github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
       (github.event.action == 'deleted' ||
       github.event.action == 'edited' ||
       contains(github.event.comment.body, 'review-evidence:v1') ||
-      contains(github.event.comment.body, 'owner-review-attestation:v1'))))
+      contains(github.event.comment.body, 'owner-review-attestation:v1')))
     runs-on: ubuntu-latest
     env:
       GH_REPO: ${{ github.repository }}

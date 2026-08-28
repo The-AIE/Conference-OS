@@ -10,6 +10,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { dump, load } from "js-yaml";
 import { githubIfRuns, publishedCommitState } from "./github-if-runs.mjs";
+import { evaluateReviewEvidence } from "./pr-review-evidence.mjs";
+import { classifyPullRequestRisk } from "./pr-risk-classifier.mjs";
 import {
   DIFFERENTLY_NAMED_COPY_FIXTURE,
   DUPLICATE_BINDING_PROOF_FIXTURE,
@@ -283,6 +285,12 @@ test("trusted-base job name cannot be confused with PR-head status context", asy
 test("comment edits and deletes always re-evaluate prior evidence", async () => {
   const reviewWorkflow = await readFile(REVIEW_WORKFLOW_PATH, "utf8");
 
+  // Both stay unconditional (#1340: an earlier draft of this narrowing tried
+  // gating `edited` on a marker match and was caught, before merge, by an
+  // independent Codex review that found a live evaluator regression —
+  // editing an existing evidence comment to retract/corrupt its marker
+  // would have skipped re-evaluation and left the prior success stale on
+  // an unchanged head. See the two regression tests below.
   assert.match(reviewWorkflow, /github\.event\.action == 'deleted'/);
   assert.match(reviewWorkflow, /github\.event\.action == 'edited'/);
   assert.match(
@@ -301,6 +309,138 @@ test("comment edits and deletes always re-evaluate prior evidence", async () => 
   assert.match(
     reviewWorkflow,
     /--expected-head "\$\{\{ steps\.pull\.outputs\.head_sha \}\}"/
+  );
+});
+
+test("#1340: job if narrows pull_request_review and pull_request_review_comment to trust-eligible actors only", async () => {
+  const reviewWorkflow = await readFile(REVIEW_WORKFLOW_PATH, "utf8");
+  const doc = load(reviewWorkflow);
+  const jobIf = doc.jobs["review-evidence"].if;
+
+  // pull_request_review: only a Bot-type reviewer can ever satisfy
+  // latestTrustedDevinReview's authenticatedReview check. Confirmed safe by
+  // an independent Codex review of every `reviews` consumer in
+  // pr-review-evidence.mjs (no human-review acceptance path exists).
+  assert.match(jobIf, /github\.event_name == 'pull_request_review'/);
+  assert.match(jobIf, /github\.event\.review\.user\.type == 'Bot'/);
+
+  // pull_request_review_comment: only an App-authored comment can ever
+  // satisfy authenticatedComment (performed_via_github_app.id/.slug).
+  // Confirmed safe the same way; the workflow condition only checks that
+  // performed_via_github_app is present (broader than the exact id/slug
+  // match), which fails closed, never open.
+  assert.match(jobIf, /github\.event_name == 'pull_request_review_comment'/);
+  assert.match(jobIf, /github\.event\.comment\.performed_via_github_app/);
+
+  // pull_request_target and issue_comment are NOT narrowed by this issue
+  // beyond their pre-existing shape — see the two regression tests below
+  // for why (#1340, Codex review). Confirm pull_request_target has no
+  // per-action guard at all (the whole event name is one unconditional
+  // disjunct), and every declared type is unchanged.
+  assert.match(jobIf, /\(github\.event_name == 'pull_request_target'\) \|\|/);
+  const onTypes = doc.on.pull_request_target.types;
+  for (const type of [
+    "opened",
+    "reopened",
+    "synchronize",
+    "edited",
+    "ready_for_review",
+    "labeled",
+    "unlabeled",
+  ]) {
+    assert.ok(
+      onTypes.includes(type),
+      `pull_request_target must still declare ${type}`
+    );
+  }
+});
+
+test("#1340 regression: a PR-body edit that adds an owner-gated closing issue must still be evaluated", async () => {
+  // Reproduces the exact live-evaluator probe an independent Codex review
+  // used to reject a `changes.base`-only guard on pull_request_target's
+  // `edited` action: fetchPullRequestRiskContext reads the PR body's
+  // "Closes #N" references, and their labels can flip `ownerRequired` with
+  // no base-branch change and no new head commit at all.
+  const routine = classifyPullRequestRisk(["docs/readme.md"]);
+  const strengthened = classifyPullRequestRisk(["docs/readme.md"], {
+    linkedIssueLabels: ["owner-gate-sensitive"],
+  });
+  assert.equal(routine.ownerRequired, false);
+  assert.equal(
+    strengthened.ownerRequired,
+    true,
+    "a body edit linking an owner-gate-sensitive issue must be able to flip ownerRequired"
+  );
+
+  const headSha = "a".repeat(40);
+  const provider = {
+    actor: "review-bot[bot]",
+    appId: 84,
+    appSlug: "trusted-comment-reviewer",
+  };
+  const trustConfig = { trustedCommentProviders: [provider] };
+  const passingComment = {
+    id: 1,
+    user: { login: provider.actor },
+    performed_via_github_app: { id: provider.appId, slug: provider.appSlug },
+    body: `<!-- review-evidence:v1\nhead-sha: ${headSha}\nresult: pass\n-->`,
+  };
+  const common = {
+    headSha,
+    ownerLogin: "owner",
+    trustConfig,
+    headCommitActors: ["author"],
+    pullRequestAuthor: "author",
+    comments: [passingComment],
+  };
+
+  const before = evaluateReviewEvidence({ ...common, classification: routine });
+  const after = evaluateReviewEvidence({ ...common, classification: strengthened });
+  assert.equal(before.status, "success");
+  assert.equal(
+    after.status,
+    "pending",
+    "the same head/evidence must stop being sufficient once the linked issue makes it owner-required — this is exactly what a changes.base-only guard on `edited` would miss"
+  );
+});
+
+test("#1340 regression: editing an evidence comment to retract its marker must still be evaluated", async () => {
+  // Reproduces the second live-evaluator probe from the same Codex review:
+  // a marker-gated `edited` condition looks only at the NEW comment body,
+  // so an edit that removes/corrupts the marker would never re-trigger
+  // evaluation, leaving the prior success stale on an unchanged head.
+  const headSha = "a".repeat(40);
+  const provider = {
+    actor: "review-bot[bot]",
+    appId: 84,
+    appSlug: "trusted-comment-reviewer",
+  };
+  const trustConfig = { trustedCommentProviders: [provider] };
+  const evidenceComment = {
+    id: 1,
+    user: { login: provider.actor },
+    performed_via_github_app: { id: provider.appId, slug: provider.appSlug },
+    body: `<!-- review-evidence:v1\nhead-sha: ${headSha}\nresult: pass\n-->`,
+  };
+  const common = {
+    headSha,
+    ownerLogin: "owner",
+    trustConfig,
+    headCommitActors: ["author"],
+    pullRequestAuthor: "author",
+    classification: classifyPullRequestRisk(["docs/readme.md"]),
+  };
+
+  const before = evaluateReviewEvidence({ ...common, comments: [evidenceComment] });
+  const after = evaluateReviewEvidence({
+    ...common,
+    comments: [{ ...evidenceComment, body: "evidence retracted" }],
+  });
+  assert.equal(before.status, "success");
+  assert.equal(
+    after.status,
+    "pending",
+    "retracting the only evidence comment must be visible to a re-evaluation — a marker-gated `edited` condition would never re-run the job to see it"
   );
 });
 
