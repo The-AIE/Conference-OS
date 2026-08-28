@@ -8,11 +8,13 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
-import {
-  CRM_PIPELINE_STAGES,
-  type CrmPipelineStageValue,
-} from '@/lib/crm/local-core';
 import { setPipelineStageAction } from '../actions';
+
+interface PipelineStageDto {
+  id: string;
+  key: string;
+  name: string;
+}
 
 export interface PipelineDealCard {
   id: string;
@@ -20,26 +22,97 @@ export interface PipelineDealCard {
   contactName: string | null;
   contactEmail: string | null;
   tierName: string;
-  stage: CrmPipelineStageValue;
+  stage: string;
   href: string;
   openTaskCount: number;
 }
 
+interface UnmatchedPipelineDeals {
+  key: string;
+  name: string;
+  deals: PipelineDealCard[];
+}
+
+/** Shared card renderer for configured and unmatched pipeline buckets. */
+function DealCard({
+  deal,
+  currentStage,
+  stages,
+  isPending,
+  onMove,
+}: {
+  deal: PipelineDealCard;
+  currentStage: string;
+  stages: PipelineStageDto[];
+  isPending: boolean;
+  onMove: (dealId: string, stage: string) => void;
+}) {
+  return (
+    <li className="rounded-md border border-gray-700 bg-gray-900 p-3">
+      <Link
+        href={deal.href}
+        className="font-medium text-blue-400 hover:text-blue-300"
+      >
+        {deal.name}
+      </Link>
+      <p className="mt-1 text-xs text-gray-400">{deal.tierName}</p>
+      {deal.contactName || deal.contactEmail ? (
+        <p className="mt-1 text-xs text-gray-500">
+          {[deal.contactName, deal.contactEmail].filter(Boolean).join(' · ')}
+        </p>
+      ) : null}
+      {deal.openTaskCount > 0 ? (
+        <p className="mt-1 text-xs text-amber-300">
+          {deal.openTaskCount} open task
+          {deal.openTaskCount === 1 ? '' : 's'}
+        </p>
+      ) : null}
+      <div className="mt-3 flex flex-wrap gap-1">
+        {stages
+          .filter((next) => next.key !== currentStage)
+          .map((next) => (
+            <button
+              key={next.id}
+              type="button"
+              disabled={isPending}
+              onClick={() => onMove(deal.id, next.key)}
+              className="rounded border border-gray-600 px-2 py-0.5 text-xs text-gray-300 hover:border-blue-500 hover:text-white disabled:opacity-50"
+            >
+              → {next.name}
+            </button>
+          ))}
+      </div>
+    </li>
+  );
+}
+
 export default function PipelineBoard({
   slug,
+  stages,
   columns,
+  unmatched,
 }: {
   slug: string;
-  columns: Record<CrmPipelineStageValue, PipelineDealCard[]>;
+  stages: PipelineStageDto[];
+  columns: Record<string, PipelineDealCard[]>;
+  unmatched: UnmatchedPipelineDeals;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const move = (dealId: string, stage: CrmPipelineStageValue) => {
+  const move = (dealId: string, stage: string) => {
     setError(null);
+    const transitionRequestId = crypto.randomUUID();
     startTransition(async () => {
-      const result = await setPipelineStageAction(slug, dealId, stage);
+      const result = await setPipelineStageAction(
+        slug,
+        dealId,
+        stage,
+        undefined,
+        undefined,
+        transitionRequestId,
+      );
       if (!result.success) {
         setError(result.error || 'Failed to update stage');
       } else {
@@ -60,72 +133,69 @@ export default function PipelineBoard({
       ) : null}
 
       <div className="grid gap-4 lg:grid-cols-3">
-        {CRM_PIPELINE_STAGES.map((stage) => (
+        {stages.map((stage) => (
           <section
-            key={stage}
+            key={stage.id}
             className="rounded-lg border border-gray-700 bg-gray-950/40"
-            aria-label={`${stage} column`}
+            aria-label={`${stage.name} column`}
           >
             <header className="border-b border-gray-700 px-4 py-3">
               <h2 className="text-sm font-semibold tracking-wide text-gray-200">
-                {stage}
+                {stage.name}
                 <span className="ml-2 text-gray-500">
-                  ({columns[stage].length})
+                  ({columns[stage.key].length})
                 </span>
               </h2>
             </header>
             <ul className="space-y-3 p-3">
-              {columns[stage].length === 0 ? (
+              {columns[stage.key].length === 0 ? (
                 <li className="px-2 py-6 text-center text-sm text-gray-500">
                   No deals
                 </li>
               ) : (
-                columns[stage].map((deal) => (
-                  <li
+                columns[stage.key].map((deal) => (
+                  <DealCard
                     key={deal.id}
-                    className="rounded-md border border-gray-700 bg-gray-900 p-3"
-                  >
-                    <Link
-                      href={deal.href}
-                      className="font-medium text-blue-400 hover:text-blue-300"
-                    >
-                      {deal.name}
-                    </Link>
-                    <p className="mt-1 text-xs text-gray-400">{deal.tierName}</p>
-                    {deal.contactName || deal.contactEmail ? (
-                      <p className="mt-1 text-xs text-gray-500">
-                        {[deal.contactName, deal.contactEmail]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </p>
-                    ) : null}
-                    {deal.openTaskCount > 0 ? (
-                      <p className="mt-1 text-xs text-amber-300">
-                        {deal.openTaskCount} open task
-                        {deal.openTaskCount === 1 ? '' : 's'}
-                      </p>
-                    ) : null}
-                    <div className="mt-3 flex flex-wrap gap-1">
-                      {CRM_PIPELINE_STAGES.filter((s) => s !== stage).map(
-                        (next) => (
-                          <button
-                            key={next}
-                            type="button"
-                            disabled={isPending}
-                            onClick={() => move(deal.id, next)}
-                            className="rounded border border-gray-600 px-2 py-0.5 text-xs text-gray-300 hover:border-blue-500 hover:text-white disabled:opacity-50"
-                          >
-                            → {next}
-                          </button>
-                        ),
-                      )}
-                    </div>
-                  </li>
+                    deal={deal}
+                    currentStage={stage.key}
+                    stages={stages}
+                    isPending={isPending}
+                    onMove={move}
+                  />
                 ))
               )}
             </ul>
           </section>
         ))}
+
+        {unmatched.deals.length > 0 ? (
+          <section
+            className="rounded-lg border border-amber-700 bg-amber-950/20"
+            aria-label={`${unmatched.name} bucket`}
+            data-bucket-key={unmatched.key}
+          >
+            <header className="border-b border-amber-700 px-4 py-3">
+              <h2 className="text-sm font-semibold tracking-wide text-amber-200">
+                {unmatched.name}
+                <span className="ml-2 text-amber-400">
+                  ({unmatched.deals.length})
+                </span>
+              </h2>
+            </header>
+            <ul className="space-y-3 p-3">
+              {unmatched.deals.map((deal) => (
+                <DealCard
+                  key={deal.id}
+                  deal={deal}
+                  currentStage={deal.stage}
+                  stages={stages}
+                  isPending={isPending}
+                  onMove={move}
+                />
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </div>
     </div>
   );

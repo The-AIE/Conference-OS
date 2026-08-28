@@ -25,7 +25,6 @@ import {
   normalizeCrmTagName,
   normalizeCrmTaskTitle,
   personDisplayName,
-  pipelineStageWriteSideEffects,
   resolvePipelineStage,
   type CrmPersonKind,
   type CrmPipelineStageValue,
@@ -34,10 +33,15 @@ import {
 } from "@/lib/crm/local-core";
 import { getSiteOrganizationId } from "@/lib/crm/contact-spine";
 import {
-  defaultSponsorStageDefId,
   subjectKindWriteFields,
-  toPipelineStageKey,
 } from "@/lib/crm/registry";
+import {
+  isSponsorPipelineUserError,
+  loadSponsorPipeline,
+  persistSponsorPipelineStage,
+  resolveSponsorDealStageKey,
+  type SponsorPipelineStageDto,
+} from "@/lib/crm/sponsor-pipeline";
 import {
   PRIMARY_CONTACTS_SELECT,
   primaryFromSponsor,
@@ -94,6 +98,18 @@ export interface CrmOrgRow {
   tags: string[];
   openTaskCount: number;
   href: string;
+}
+
+export interface CrmPipelineDealRow extends Omit<CrmOrgRow, "stage"> {
+  /** Dynamic CrmPipelineStageDef.key. */
+  stage: string;
+  /** False when a legacy fallback key has no configured board column. */
+  stageConfigured: boolean;
+}
+
+export interface CrmPipelineBoardData {
+  stages: SponsorPipelineStageDto[];
+  deals: CrmPipelineDealRow[];
 }
 
 export interface CrmSubjectDetail {
@@ -596,17 +612,17 @@ export async function listCrmPeople(
   return { people: page, nextCursor, pageSize, truncated };
 }
 
-export async function listCrmOrgs(
-  eventId: string,
-  slug: string,
-  opts?: { q?: string },
-): Promise<CrmOrgRow[]> {
+async function loadCrmOrgDealRows(eventId: string) {
   const deals = await prisma.eventSponsor.findMany({
     where: { eventId },
     select: {
       id: true,
       paid: true,
       pipelineStage: true,
+      pipelineStageId: true,
+      pipelineStageDef: {
+        select: { id: true, key: true, pipelineId: true },
+      },
       pipelineAmountCents: true,
       expectedCloseAt: true,
       sponsor: {
@@ -627,6 +643,16 @@ export async function listCrmOrgs(
     loadTagMap(eventId, "EVENT_SPONSOR", ids),
     loadOpenTaskCounts(eventId, "EVENT_SPONSOR", ids),
   ]);
+
+  return { deals, tags, tasks };
+}
+
+export async function listCrmOrgs(
+  eventId: string,
+  slug: string,
+  opts?: { q?: string },
+): Promise<CrmOrgRow[]> {
+  const { deals, tags, tasks } = await loadCrmOrgDealRows(eventId);
 
   const q = opts?.q?.trim().toLowerCase() ?? "";
   return deals
@@ -667,8 +693,39 @@ export async function listCrmOrgs(
     });
 }
 
-export async function listCrmPipelineDeals(eventId: string, slug: string) {
-  return listCrmOrgs(eventId, slug);
+export async function listCrmPipelineDeals(
+  eventId: string,
+  slug: string,
+): Promise<CrmPipelineBoardData> {
+  const [pipeline, loaded] = await Promise.all([
+    loadSponsorPipeline(),
+    loadCrmOrgDealRows(eventId),
+  ]);
+  const configuredStageKeys = new Set(
+    pipeline.stages.map((stage) => stage.key),
+  );
+  const deals = loaded.deals.map((deal): CrmPipelineDealRow => {
+    const primary = primaryFromSponsor(deal.sponsor);
+    const stage = resolveSponsorDealStageKey(deal, pipeline);
+    return {
+      kind: "EVENT_SPONSOR",
+      id: deal.id,
+      name: deal.sponsor.companyName,
+      contactName: primary.name,
+      contactEmail: primary.email,
+      tierName: deal.tier.name,
+      stage,
+      stageConfigured: configuredStageKeys.has(stage),
+      paid: deal.paid,
+      amountCents: deal.pipelineAmountCents,
+      expectedCloseAt: deal.expectedCloseAt?.toISOString() ?? null,
+      tags: loaded.tags.get(deal.id) ?? [],
+      openTaskCount: loaded.tasks.get(deal.id) ?? 0,
+      href: orgHref(slug, deal.id),
+    };
+  });
+
+  return { stages: pipeline.stages, deals };
 }
 
 export async function resolveCrmSubject(
@@ -1129,20 +1186,6 @@ export async function recordCrmActivity(input: {
   });
 }
 
-/** Resolve the seeded sponsor_deal stage row for dual-write, or null. */
-export async function resolveDefaultSponsorStageDefId(
-  stage: CrmPipelineStageValue,
-): Promise<string | null> {
-  const orgId = await getSiteOrganizationId();
-  if (!orgId) return null;
-  const id = defaultSponsorStageDefId(orgId, toPipelineStageKey(stage));
-  const row = await prisma.crmPipelineStageDef.findUnique({
-    where: { id },
-    select: { id: true },
-  });
-  return row?.id ?? null;
-}
-
 // ─── MCP / agent write path (F-25 dry-run) ───────────────────────────────
 // Auth is enforced by MCP ACL before these run. No parallel query surface.
 
@@ -1429,30 +1472,14 @@ export async function setCrmPipelineStage(input: {
 }): Promise<
   CrmMutationResult<{
     eventSponsorId: string;
-    stage: CrmPipelineStageValue;
+    stage: string;
+    stageDefinitionId: string;
     paid: boolean;
-    previousStage: string | null;
+    previousStage: string;
     amountCents?: number | null;
     expectedCloseAt?: string | null;
   }>
 > {
-  if (!isCrmPipelineStage(input.stage)) {
-    return { ok: false, error: "Invalid pipeline stage" };
-  }
-
-  const deal = await prisma.eventSponsor.findFirst({
-    where: { id: input.eventSponsorId, eventId: input.eventId },
-    select: {
-      id: true,
-      pipelineStage: true,
-      paid: true,
-      pipelineAmountCents: true,
-      expectedCloseAt: true,
-    },
-  });
-  if (!deal) return { ok: false, error: "Sponsor deal not found" };
-
-  const side = pipelineStageWriteSideEffects(input.stage);
   let amountCents: number | null | undefined = undefined;
   if (input.amountCents !== undefined) {
     if (
@@ -1478,75 +1505,61 @@ export async function setCrmPipelineStage(input: {
     }
   }
 
-  const previousStage =
-    resolvePipelineStage({
-      paid: deal.paid,
-      pipelineStage: deal.pipelineStage,
-    }) ?? deal.pipelineStage;
-
   const dryRun = input.dryRun !== false;
+  let mutation: Awaited<ReturnType<typeof persistSponsorPipelineStage>>;
+  try {
+    mutation = await persistSponsorPipelineStage({
+      eventId: input.eventId,
+      eventSponsorId: input.eventSponsorId,
+      stage: input.stage,
+      amountCents,
+      expectedCloseAt,
+      dryRun,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (isSponsorPipelineUserError(message)) {
+      return { ok: false, error: message };
+    }
+    log.error("setCrmPipelineStage failed", error, {
+      eventId: input.eventId,
+      eventSponsorId: input.eventSponsorId,
+    });
+    return { ok: false, error: "Failed to update pipeline stage" };
+  }
+
+  const result = {
+    eventSponsorId: mutation.eventSponsorId,
+    stage: mutation.stage,
+    stageDefinitionId: mutation.stageDefinitionId,
+    paid: mutation.paid,
+    previousStage: mutation.previousStage,
+    amountCents: mutation.amountCents,
+    expectedCloseAt: mutation.expectedCloseAt?.toISOString() ?? null,
+  };
+
   if (dryRun) {
     return {
       ok: true,
       dryRun: true,
-      preview: {
-        eventSponsorId: deal.id,
-        stage: side.pipelineStage,
-        paid: side.paid,
-        previousStage: previousStage ?? null,
-        amountCents:
-          amountCents !== undefined ? amountCents : deal.pipelineAmountCents,
-        expectedCloseAt:
-          expectedCloseAt !== undefined
-            ? (expectedCloseAt?.toISOString() ?? null)
-            : (deal.expectedCloseAt?.toISOString() ?? null),
-      },
+      preview: result,
     };
   }
-
-  const pipelineStageId = await resolveDefaultSponsorStageDefId(
-    side.pipelineStage,
-  );
-  await prisma.eventSponsor.update({
-    where: { id: deal.id },
-    data: {
-      pipelineStage: side.pipelineStage,
-      pipelineStageId,
-      paid: side.paid,
-      ...(amountCents !== undefined
-        ? { pipelineAmountCents: amountCents }
-        : {}),
-      ...(expectedCloseAt !== undefined
-        ? { expectedCloseAt }
-        : {}),
-    },
-  });
 
   await recordCrmActivity({
     eventId: input.eventId,
     subjectKind: "EVENT_SPONSOR",
-    subjectId: deal.id,
+    subjectId: mutation.eventSponsorId,
     kind: "stage_changed",
-    summary: `Pipeline stage → ${side.pipelineStage}`,
+    summary: `Pipeline stage → ${mutation.stage}`,
     actorClerkId: input.actorClerkId ?? null,
-    payload: { stage: side.pipelineStage, paid: side.paid },
+    payload: { stage: mutation.stage, paid: mutation.paid },
   });
 
   return {
     ok: true,
     dryRun: false,
-    applied: {
-      eventSponsorId: deal.id,
-      stage: side.pipelineStage,
-      paid: side.paid,
-      previousStage: previousStage ?? null,
-      amountCents:
-        amountCents !== undefined ? amountCents : deal.pipelineAmountCents,
-      expectedCloseAt:
-        expectedCloseAt !== undefined
-          ? (expectedCloseAt?.toISOString() ?? null)
-          : (deal.expectedCloseAt?.toISOString() ?? null),
-    },
+    applied: result,
   };
 }
 

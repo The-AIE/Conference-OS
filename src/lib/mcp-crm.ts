@@ -29,7 +29,7 @@ import {
   listUnrenewedSponsors,
   setCrmPipelineStage,
 } from "./crm/local";
-import { CRM_PIPELINE_STAGES, CRM_SUBJECT_KINDS } from "./crm/local-core";
+import { CRM_SUBJECT_KINDS } from "./crm/local-core";
 
 type ToolHandler = (
   params: Record<string, unknown>,
@@ -205,8 +205,8 @@ async function crmListPipeline(
 ) {
   const eid = requireAuthorizedEventId(eventId);
   const slug = await resolveEventSlug(eid);
-  const deals = await listCrmPipelineDeals(eid, slug);
-  return { eventId: eid, deals, stages: [...CRM_PIPELINE_STAGES] };
+  const pipeline = await listCrmPipelineDeals(eid, slug);
+  return { eventId: eid, ...pipeline };
 }
 
 /**
@@ -411,7 +411,8 @@ export interface McpCrmToolFragment {
 }
 
 const SUBJECT_KIND_HELP = CRM_SUBJECT_KINDS.join(", ");
-const STAGE_HELP = CRM_PIPELINE_STAGES.join(", ");
+const STAGE_HELP =
+  "Lowercase stage key returned by crm_list_pipeline.stages (seeded uppercase enum aliases remain accepted)";
 
 const DRY_RUN_PROPS = {
   dryRun: {
@@ -491,7 +492,7 @@ export const MCP_CRM_TOOLS: readonly McpCrmToolFragment[] = [
       required: ["eventId"],
     },
     behaviorSummary:
-      "Delegates to listCrmPipelineDeals / listCrmOrgs. Returns deals with stage/amount plus allowed CRM_PIPELINE_STAGES.",
+      "Delegates to listCrmPipelineDeals. Returns ordered sponsor_deal stage definitions plus a flat deals array; each deal carries its stage key and whether that key is configured.",
     tier: "event",
     write: false,
     handler: crmListPipeline,
@@ -645,7 +646,7 @@ export const MCP_CRM_TOOLS: readonly McpCrmToolFragment[] = [
       required: ["eventId", "eventSponsorId", "stage"],
     },
     behaviorSummary:
-      "Delegates to setCrmPipelineStage (pipelineStageWriteSideEffects). dryRun default true. Audits CRM_PIPELINE_STAGE on apply.",
+      "Delegates to the shared dynamic sponsor-pipeline stage service. dryRun default true. Audits CRM_PIPELINE_STAGE on apply.",
     tier: "event",
     write: true,
     handler: crmSetPipelineStage,

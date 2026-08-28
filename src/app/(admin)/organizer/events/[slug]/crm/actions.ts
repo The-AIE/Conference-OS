@@ -14,17 +14,15 @@ import {
   isValidCrmNoteBody,
   isValidCrmTagName,
   isValidCrmTaskTitle,
-  isCrmPipelineStage,
   isCrmSubjectKind,
   normalizeCrmNoteBody,
   normalizeCrmTagName,
   normalizeCrmTaskTitle,
-  pipelineStageWriteSideEffects,
 } from '@/lib/crm/local-core';
 import {
   recordCrmActivity,
   resolveCrmSubject,
-  resolveDefaultSponsorStageDefId,
+  setCrmPipelineStage,
 } from '@/lib/crm/local';
 import {
   resolveSubjectKindKey,
@@ -78,6 +76,14 @@ function refreshCrm(slug: string, kind?: string, id?: string) {
   if (kind && id) {
     revalidatePath(`/organizer/events/${slug}/crm/people/${kind}/${id}`);
   }
+}
+
+/** Keep one activity key stable for a retried client transition request. */
+function sponsorStageTransitionRequestId(value?: string): string {
+  const candidate = value?.trim();
+  return candidate && candidate.length <= 64
+    ? candidate
+    : crypto.randomUUID();
 }
 
 async function assertSubject(
@@ -467,92 +473,50 @@ export async function setPipelineStageAction(
   stage: string,
   amountCents?: number | null,
   expectedCloseAtIso?: string | null,
+  transitionRequestId?: string,
 ): Promise<ActionResult> {
   try {
     const clerkUserId = await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
-    if (!isCrmPipelineStage(stage)) {
-      return { success: false, error: 'Invalid pipeline stage' };
-    }
-
-    const deal = await prisma.eventSponsor.findFirst({
-      where: { id: eventSponsorId, eventId: event.id },
-      select: { id: true, pipelineStage: true, paid: true },
-    });
-    if (!deal) return { success: false, error: 'Sponsor deal not found' };
-
-    const side = pipelineStageWriteSideEffects(stage);
-    const pipelineStageId = await resolveDefaultSponsorStageDefId(
-      side.pipelineStage,
-    );
-    const data: {
-      pipelineStage: typeof side.pipelineStage;
-      pipelineStageId: string | null;
-      paid: boolean;
-      pipelineAmountCents?: number | null;
-      expectedCloseAt?: Date | null;
-    } = {
-      pipelineStage: side.pipelineStage,
-      pipelineStageId,
-      paid: side.paid,
-    };
-    if (amountCents !== undefined) {
-      if (
-        amountCents != null &&
-        (!Number.isFinite(amountCents) || amountCents < 0)
-      ) {
-        return { success: false, error: 'Invalid pipeline amount' };
-      }
-      data.pipelineAmountCents =
-        amountCents == null ? null : Math.floor(amountCents);
-    }
-    if (expectedCloseAtIso !== undefined) {
-      if (expectedCloseAtIso == null || expectedCloseAtIso === '') {
-        data.expectedCloseAt = null;
-      } else {
-        const d = new Date(expectedCloseAtIso);
-        if (Number.isNaN(d.getTime())) {
-          return { success: false, error: 'Invalid expected close date' };
-        }
-        data.expectedCloseAt = d;
-      }
-    }
-
-    await prisma.eventSponsor.update({
-      where: { id: deal.id },
-      data,
-    });
-
-    await recordCrmActivity({
+    const result = await setCrmPipelineStage({
       eventId: event.id,
-      subjectKind: 'EVENT_SPONSOR',
-      subjectId: deal.id,
-      kind: 'stage_changed',
-      summary: `Pipeline stage → ${stage}`,
+      eventSponsorId,
+      stage,
+      amountCents,
+      expectedCloseAtIso,
       actorClerkId: clerkUserId,
-      payload: { stage, paid: side.paid },
+      dryRun: false,
     });
+    if (!result.ok) return { success: false, error: result.error };
+    if (result.dryRun) {
+      return { success: false, error: 'Pipeline stage update was not applied' };
+    }
+    const applied = result.applied;
+    const transitionId = sponsorStageTransitionRequestId(
+      transitionRequestId,
+    );
 
     // #789: organizer feed (DomainEvent). Separate from CrmActivity subject timeline.
     await recordActivity({
       eventId: event.id,
       name: ACTIVITY_EVENT_NAMES.sponsorStageChanged,
-      summary: `Sponsor pipeline → ${stage}`,
-      subject: { kind: 'event_sponsor', id: deal.id },
+      summary: `Sponsor pipeline → ${applied.stage}`,
+      subject: { kind: 'event_sponsor', id: applied.eventSponsorId },
       fields: {
-        stage,
-        paid: side.paid,
-        previousStage: deal.pipelineStage,
+        stage: applied.stage,
+        paid: applied.paid,
+        previousStage: applied.previousStage,
       },
       actorType: 'HUMAN',
       actorId: clerkUserId,
-      // One row per (deal, from→to) transition so retries do not duplicate.
-      idempotencyKey: `${ACTIVITY_EVENT_NAMES.sponsorStageChanged}:${deal.id}:${deal.pipelineStage ?? 'none'}->${stage}`,
+      // Only immutable request identity belongs in the key. A retry can observe
+      // a different previousStage after the first write has already applied.
+      idempotencyKey: `${ACTIVITY_EVENT_NAMES.sponsorStageChanged}:${applied.eventSponsorId}:${transitionId}`,
     });
 
-    refreshCrm(slug, 'EVENT_SPONSOR', deal.id);
+    refreshCrm(slug, 'EVENT_SPONSOR', applied.eventSponsorId);
     return { success: true };
   } catch (error) {
     log.error('setPipelineStageAction failed:', error);

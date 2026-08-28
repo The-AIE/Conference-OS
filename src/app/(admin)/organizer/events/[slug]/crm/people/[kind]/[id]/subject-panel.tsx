@@ -95,6 +95,20 @@ export default function CrmSubjectPanel({
     });
   };
 
+  const movePipelineStage = (stage: string) => {
+    const transitionRequestId = crypto.randomUUID();
+    run(() =>
+      setPipelineStageAction(
+        slug,
+        subjectId,
+        stage,
+        undefined,
+        undefined,
+        transitionRequestId,
+      ),
+    );
+  };
+
   return (
     <div className="space-y-8">
       {error ? (
@@ -118,9 +132,7 @@ export default function CrmSubjectPanel({
                 key={stage}
                 type="button"
                 disabled={isPending || stage === currentStage}
-                onClick={() =>
-                  run(() => setPipelineStageAction(slug, subjectId, stage))
-                }
+                onClick={() => movePipelineStage(stage)}
                 className={
                   stage === currentStage
                     ? 'rounded-md bg-blue-600 px-3 py-1.5 text-sm text-white'

@@ -9,7 +9,7 @@ import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { listCrmPipelineDeals } from '@/lib/crm/local';
-import { CRM_PIPELINE_STAGES, groupDealsByStage } from '@/lib/crm/local-core';
+import { groupSponsorPipelineDeals } from '@/lib/crm/sponsor-pipeline';
 import CrmNav from '../crm-nav';
 import PipelineBoard from './pipeline-board';
 
@@ -27,8 +27,16 @@ export default async function CrmPipelinePage({ params }: CrmPipelinePageProps) 
   });
   if (!event) notFound();
 
-  const deals = await listCrmPipelineDeals(event.id, event.slug);
-  const columns = groupDealsByStage(deals);
+  const pipeline = await listCrmPipelineDeals(event.id, event.slug);
+  const groupedDeals = groupSponsorPipelineDeals(
+    pipeline.stages,
+    pipeline.deals,
+  );
+  const boardStages = pipeline.stages.map(({ id, key, name }) => ({
+    id,
+    key,
+    name,
+  }));
 
   return (
     <div className="min-h-screen bg-gray-900 p-6 text-white">
@@ -43,15 +51,20 @@ export default async function CrmPipelinePage({ params }: CrmPipelinePageProps) 
         <CrmNav slug={event.slug} active="pipeline" />
 
         <div className="mb-4 flex flex-wrap gap-4 text-sm text-gray-400">
-          {CRM_PIPELINE_STAGES.map((stage) => (
-            <span key={stage}>
-              <span className="font-medium text-gray-200">{stage}</span>:{' '}
-              {columns[stage].length}
+          {pipeline.stages.map((stage) => (
+            <span key={stage.id}>
+              <span className="font-medium text-gray-200">{stage.name}</span>:{' '}
+              {groupedDeals.columns[stage.key].length}
             </span>
           ))}
         </div>
 
-        <PipelineBoard slug={event.slug} columns={columns} />
+        <PipelineBoard
+          slug={event.slug}
+          stages={boardStages}
+          columns={groupedDeals.columns}
+          unmatched={groupedDeals.unmatched}
+        />
       </div>
     </div>
   );
