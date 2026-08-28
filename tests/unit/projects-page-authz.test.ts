@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   taskGroupBy: vi.fn(),
   templateUpsert: vi.fn(),
   templateFindMany: vi.fn(),
+  eventPlanFindUnique: vi.fn(),
   notFound: vi.fn(() => {
     throw new Error('NEXT_NOT_FOUND');
   }),
@@ -55,6 +56,7 @@ vi.mock('@/lib/db', () => ({
     projectTask: { findMany: mocks.taskFindMany, groupBy: mocks.taskGroupBy },
     projectMilestone: { findMany: mocks.milestoneFindMany },
     projectTemplate: { upsert: mocks.templateUpsert, findMany: mocks.templateFindMany },
+    eventPlan: { findUnique: mocks.eventPlanFindUnique },
   },
 }));
 
@@ -105,6 +107,11 @@ beforeEach(() => {
   mocks.taskGroupBy.mockResolvedValue([]);
   mocks.templateUpsert.mockResolvedValue({});
   mocks.templateFindMany.mockResolvedValue([]);
+  // #1363: ProjectPage now also loads the event's Playbook plan (if any) to
+  // render alongside the board. These authz tests are indifferent to plan
+  // content - no plan exists for the test event, matching
+  // loadResolvedEventPlan's real not-found behavior.
+  mocks.eventPlanFindUnique.mockResolvedValue(null);
 });
 
 describe('projects/[projectId]/page.tsx — event-scoped gate (round 2 HIGH finding)', () => {

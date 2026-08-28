@@ -11,13 +11,28 @@
  * duplicates across deploys. itemsJson matches {@link ProjectTemplateItem}.
  */
 
+import type { FigureBinding } from './event-plan-figure-core';
+import type { PlanSectionPayload } from './event-plan-core';
 import type { ProjectTemplateItem } from './project-template-core';
+import ata2027Playbook from './ata-2027-playbook.json';
+import { parseProjectTemplateItems } from './project-template-core';
+import { parsePlanSectionsJson } from './event-plan-core';
+import { parseFigureBinding } from './event-plan-figure-core';
 
 export type DefaultProjectTemplate = {
   id: string;
   name: string;
   description: string;
   items: ProjectTemplateItem[];
+  sections?: PlanSectionPayload[];
+  figures?: Array<{
+    key: string;
+    label: string;
+    binding: FigureBinding;
+    sectionNumbers: string[];
+  }>;
+  sourceKey?: string;
+  derivedFromAnchorDate?: string;
 };
 
 /** Single-track conference · ~200 attendees — classic CFP → show → recap arc. */
@@ -221,7 +236,48 @@ const PLAYBOOK_MULTI_DAY: DefaultProjectTemplate = {
   ],
 };
 
+function loadAta2027Playbook(): DefaultProjectTemplate {
+  const items = parseProjectTemplateItems(ata2027Playbook.items);
+  const sections = parsePlanSectionsJson(ata2027Playbook.sections);
+  const figures: DefaultProjectTemplate['figures'] = [];
+  if (Array.isArray(ata2027Playbook.figures)) {
+    for (const spec of ata2027Playbook.figures) {
+      const parsed = parseFigureBinding(spec.binding);
+      if (!parsed.ok) continue;
+      figures.push({
+        key: spec.key,
+        label: spec.label,
+        binding: parsed.binding,
+        sectionNumbers: spec.sectionNumbers,
+      });
+    }
+  }
+  return {
+    id: ata2027Playbook.id,
+    name: ata2027Playbook.name,
+    description: ata2027Playbook.description,
+    items: items.ok ? items.items : [],
+    sections: sections.ok ? sections.sections : [],
+    figures,
+    sourceKey: ata2027Playbook.sourceKey,
+    derivedFromAnchorDate: ata2027Playbook.derivedFromAnchorDate,
+  };
+}
+
+/** First live Playbook (#1363): ATA 2027 organizer plan, T-offsets from 18 April 2027. */
+export const PLAYBOOK_ATA_2027: DefaultProjectTemplate = loadAta2027Playbook();
+
 export const DEFAULT_PROJECT_TEMPLATES: readonly DefaultProjectTemplate[] = [
   PLAYBOOK_SINGLE_TRACK_200,
   PLAYBOOK_MULTI_DAY,
+];
+
+/** Plan-of-record Playbooks (narrative sections + live-data figures). */
+export const PLAN_OF_RECORD_TEMPLATES: readonly DefaultProjectTemplate[] = [
+  PLAYBOOK_ATA_2027,
+];
+
+export const ALL_CURATED_PROJECT_TEMPLATES: readonly DefaultProjectTemplate[] = [
+  ...DEFAULT_PROJECT_TEMPLATES,
+  ...PLAN_OF_RECORD_TEMPLATES,
 ];

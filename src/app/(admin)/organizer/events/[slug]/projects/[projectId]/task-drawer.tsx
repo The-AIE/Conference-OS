@@ -16,6 +16,7 @@ import {
   type ProjectTaskStatusValue,
 } from '@/lib/project-task-core';
 import { createTaskAction, deleteTaskAction, updateTaskAction } from '../actions';
+import { supersedeTaskAction } from '../plan-actions';
 import { shouldCloseDrawerOnEscape } from '@/lib/project-collab-core';
 import type { MilestoneRow, TaskRow, TeamMemberOption } from './project-board-manager';
 import TaskCollabPanel from './task-collab-panel';
@@ -34,6 +35,7 @@ export default function TaskDrawer({
   readOnly,
   members,
   milestones,
+  siblingTasks = [],
   onClose,
   onSaved,
   onDeleted,
@@ -46,6 +48,7 @@ export default function TaskDrawer({
   readOnly: boolean;
   members: TeamMemberOption[];
   milestones: MilestoneRow[];
+  siblingTasks?: TaskRow[];
   onClose: () => void;
   onSaved: () => void;
   onDeleted: (taskId: string) => void;
@@ -60,6 +63,7 @@ export default function TaskDrawer({
   const [dueAt, setDueAt] = useState(toDateInputValue(task?.dueAt ?? null));
   const [blockedReason, setBlockedReason] = useState(task?.blockedReason ?? '');
   const [error, setError] = useState<string | null>(null);
+  const [successorId, setSuccessorId] = useState('');
   const [isPending, startTransition] = useTransition();
 
   const isEditing = Boolean(task);
@@ -276,6 +280,65 @@ export default function TaskDrawer({
           )}
         </div>
 
+        {task?.sectionNumber && (
+          <p className="text-xs text-blue-300">
+            Plan section §{task.sectionNumber}
+            {task.sectionTitle ? ` · ${task.sectionTitle}` : ''}
+          </p>
+        )}
+        {task?.supersededById && (
+          <p className="text-xs text-gray-500">
+            This task is superseded and hidden from open work. It stays readable here.
+          </p>
+        )}
+        {!readOnly && task && !task.supersededById && siblingTasks.length > 0 && (
+          <div>
+            <label className="text-xs font-medium text-gray-400" htmlFor="task-supersede">
+              Supersede with
+            </label>
+            <div className="mt-1 flex gap-2">
+              <select
+                id="task-supersede"
+                value={successorId}
+                onChange={(e) => setSuccessorId(e.target.value)}
+                className="w-full rounded-md border border-gray-600 bg-gray-950 px-2 py-2 text-sm text-gray-100"
+              >
+                <option value="">Choose the live successor…</option>
+                {siblingTasks
+                  .filter((t) => !t.supersededById && t.id !== task.id)
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.title}
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                disabled={!successorId || isPending}
+                onClick={() => {
+                  startTransition(async () => {
+                    const result = await supersedeTaskAction(
+                      slug,
+                      eventId,
+                      projectId,
+                      task.id,
+                      successorId
+                    );
+                    if (!result.success) {
+                      setError(result.error ?? 'Failed to supersede');
+                      return;
+                    }
+                    onSaved();
+                    onClose();
+                  });
+                }}
+                className="rounded-md border border-gray-600 px-2 text-xs text-gray-300"
+              >
+                Hide from open work
+              </button>
+            </div>
+          </div>
+        )}
         {milestones.length > 0 && (
           <div>
             <label className="text-xs font-medium text-gray-400" htmlFor="task-milestone">

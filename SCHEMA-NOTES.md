@@ -1,3 +1,48 @@
+# SCHEMA-NOTES — #1363 Event plan of record
+
+Additive models so a Production Hub plan can carry narrative sections and
+live-data figure bindings, and so one version is of record per event.
+
+## `EventPlan`
+
+Versioned organizer plan. `isOfRecord` plus `ofRecordAt` / `ofRecordByClerkId`.
+Exactly one of-record row per event is enforced by the partial unique index
+`EventPlan_one_of_record_per_event` (`WHERE "isOfRecord" = true`) and by the
+mark-of-record transaction. `anchorAt` is the T+0 calendar day offsets were
+derived against. `sourceKey` (nullable unique per event) is the import
+idempotency key (`ata-2027-organizer-plan`). `projectId` is an optional 1:1
+to the Production Hub project that materializes the tasks.
+
+## `EventPlanSection`
+
+Ordered titled sections (`sectionNumber`, `title`, `prose`, `tablesJson`).
+`ProjectTask.sectionId` is the §NN cross-reference (nullable, `ON DELETE SET NULL`).
+
+## `EventPlanFigure` + `EventPlanFigureRef`
+
+Derived-figure bindings (`bindingJson`) resolved at read time against Room,
+TicketType, and Event. `acknowledgedValue` is the last organizer-acked live
+value — a change is flagged, never silently overwritten. Refs record which
+sections and tasks cite the figure so a change lists dependants.
+
+## `EventPlanDocument`
+
+Outbound artifacts (prospectus, letter, quote) stamped with this plan version.
+
+## `ProjectTask` additive columns
+
+`sectionId`, `supersededById` (self-FK, hidden from open work), `sourceNumber`.
+
+## `ProjectTemplate` additive columns
+
+`sectionsJson`, `figuresJson` — null on the toy Playbooks.
+
+## Migration
+
+`prisma/migrations/20260828010000_event_plan_of_record_1363/migration.sql`
+
+---
+
 # SCHEMA-NOTES — #973 Playbook re-anchor provenance
 
 Additive columns so re-anchor drift is an event-date change on

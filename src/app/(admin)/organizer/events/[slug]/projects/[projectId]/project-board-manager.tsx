@@ -26,6 +26,7 @@ import {
   LayoutGrid,
   List,
   Plus,
+  ScrollText,
   User,
   X,
 } from 'lucide-react';
@@ -45,8 +46,11 @@ import {
   type ProjectTaskPriorityValue,
   type ProjectTaskStatusValue,
 } from '@/lib/project-task-core';
+import { filterOpenPlanTasks } from '@/lib/event-plan-core';
+import type { EventPlanViewModel } from '@/lib/event-plan-core';
 import { moveTaskAction } from '../actions';
 import { saveProjectAsTemplateAction } from '../playbook-actions';
+import EventPlanView from './event-plan-view';
 import MilestoneModal from './milestone-modal';
 import MilestoneSummaryStrip from './milestone-summary-strip';
 import ProjectTimeline from './project-timeline';
@@ -67,6 +71,11 @@ export interface TaskRow {
   sortOrder: number;
   tags: string[];
   createdAt: string;
+  sectionId: string | null;
+  sectionNumber: string | null;
+  sectionTitle: string | null;
+  supersededById: string | null;
+  sourceNumber: number | null;
 }
 
 export interface MilestoneRow {
@@ -144,6 +153,16 @@ function TaskCard({
             <span className="mt-1 inline-flex items-center gap-1 rounded-full border border-orange-700/50 bg-orange-500/10 px-1.5 py-0.5 text-[10px] text-orange-300">
               <Flag className="h-2.5 w-2.5" aria-hidden={true} />
               {milestone.name}
+            </span>
+          )}
+          {task.sectionNumber && (
+            <span className="mt-1 ml-1 inline-flex items-center rounded-full border border-blue-800/60 bg-blue-500/10 px-1.5 py-0.5 text-[10px] text-blue-300">
+              §{task.sectionNumber}
+            </span>
+          )}
+          {task.supersededById && (
+            <span className="mt-1 ml-1 inline-flex items-center rounded-full border border-gray-700 px-1.5 py-0.5 text-[10px] text-gray-500">
+              superseded
             </span>
           )}
           <div className="mt-1.5 flex items-center gap-2 text-xs text-gray-400">
@@ -232,6 +251,7 @@ export default function ProjectBoardManager({
   tasks: initialTasks,
   milestones: initialMilestones,
   members,
+  plan,
 }: {
   eventId: string;
   slug: string;
@@ -247,6 +267,7 @@ export default function ProjectBoardManager({
   tasks: TaskRow[];
   milestones: MilestoneRow[];
   members: TeamMemberOption[];
+  plan: EventPlanViewModel | null;
 }) {
   const router = useRouter();
   const [tasks, setTasks] = useState(initialTasks);
@@ -260,8 +281,9 @@ export default function ProjectBoardManager({
     setMilestones(initialMilestones);
   }, [initialMilestones]);
 
-  const [view, setView] = useState<'board' | 'list' | 'timeline'>('board');
+  const [view, setView] = useState<'board' | 'list' | 'timeline' | 'plan'>('board');
   const [myTasksOnly, setMyTasksOnly] = useState(false);
+  const [showSuperseded, setShowSuperseded] = useState(false);
   const [filterMilestoneId, setFilterMilestoneId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(initialTaskId);
   const [creatingForStatus, setCreatingForStatus] = useState<ProjectTaskStatusValue | null>(null);
@@ -337,9 +359,10 @@ export default function ProjectBoardManager({
     [milestones]
   );
 
+  const openTasks = showSuperseded ? tasks : filterOpenPlanTasks(tasks);
   const afterMyFilter = myTasksOnly
-    ? filterMyProjectTasks(tasks, viewerClerkUserId)
-    : tasks;
+    ? filterMyProjectTasks(openTasks, viewerClerkUserId)
+    : openTasks;
   const visibleTasks =
     filterMilestoneId != null
       ? filterTasksByMilestone(afterMyFilter, filterMilestoneId)
@@ -382,12 +405,29 @@ export default function ProjectBoardManager({
   function moveWithinColumn(taskId: string, direction: 'up' | 'down') {
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return;
-    const column = fullGrouped[task.status].map((t) => t.id);
-    const idx = column.indexOf(taskId);
-    const swapWith = direction === 'up' ? idx - 1 : idx + 1;
-    if (swapWith < 0 || swapWith >= column.length) return;
-    const reordered = [...column];
-    [reordered[idx], reordered[swapWith]] = [reordered[swapWith], reordered[idx]];
+    // The swap target must come from what the user can actually see — a
+    // filter (superseded/"My tasks"/milestone) can put a hidden task
+    // immediately adjacent in fullGrouped, and swapping with it would move
+    // the task in the persisted order while looking like a no-op on screen.
+    const visibleColumn = grouped[task.status].map((t) => t.id);
+    const visibleIdx = visibleColumn.indexOf(taskId);
+    if (visibleIdx === -1) return;
+    const siblingVisibleIdx = direction === 'up' ? visibleIdx - 1 : visibleIdx + 1;
+    if (siblingVisibleIdx < 0 || siblingVisibleIdx >= visibleColumn.length) return;
+    const siblingId = visibleColumn[siblingVisibleIdx];
+
+    // moveTaskAction validates the complete server-side column order, so the
+    // persisted order still has to be the full list — reinsert the active
+    // task next to its visible sibling within that full list.
+    const fullColumn = fullGrouped[task.status].map((t) => t.id);
+    const withoutActive = fullColumn.filter((id) => id !== taskId);
+    const siblingFullIdx = withoutActive.indexOf(siblingId);
+    const insertAt = direction === 'up' ? siblingFullIdx : siblingFullIdx + 1;
+    const reordered = [
+      ...withoutActive.slice(0, insertAt),
+      taskId,
+      ...withoutActive.slice(insertAt),
+    ];
     persistMove(taskId, task.status, reordered);
   }
 
@@ -413,6 +453,15 @@ export default function ProjectBoardManager({
               className="rounded border-gray-600 bg-gray-900"
             />
             My tasks
+          </label>
+          <label className="flex items-center gap-2 text-xs text-gray-400">
+            <input
+              type="checkbox"
+              checked={showSuperseded}
+              onChange={(e) => setShowSuperseded(e.target.checked)}
+              className="rounded border-gray-600 bg-gray-900"
+            />
+            Show superseded
           </label>
           <div className="flex rounded-lg border border-gray-700 p-0.5">
             <button
@@ -445,6 +494,18 @@ export default function ProjectBoardManager({
             >
               <CalendarRange className="h-3.5 w-3.5" aria-hidden={true} /> Timeline
             </button>
+            {plan && (
+              <button
+                type="button"
+                onClick={() => setView('plan')}
+                aria-pressed={view === 'plan'}
+                className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs ${
+                  view === 'plan' ? 'bg-gray-700 text-white' : 'text-gray-400'
+                }`}
+              >
+                <ScrollText className="h-3.5 w-3.5" aria-hidden={true} /> Plan
+              </button>
+            )}
           </div>
           {!readOnly && (
             <>
@@ -636,6 +697,15 @@ export default function ProjectBoardManager({
         />
       )}
 
+      {view === 'plan' && plan && (
+        <EventPlanView
+          slug={slug}
+          eventId={eventId}
+          plan={plan}
+          readOnly={readOnly}
+        />
+      )}
+
       {(selectedTask || creatingForStatus) && (
         <TaskDrawer
           // #972 round 10 review, MEDIUM finding: without a key tied to the
@@ -660,6 +730,7 @@ export default function ProjectBoardManager({
           readOnly={readOnly}
           members={members}
           milestones={milestones}
+          siblingTasks={openTasks}
           onClose={() => {
             setSelectedTaskId(null);
             setCreatingForStatus(null);

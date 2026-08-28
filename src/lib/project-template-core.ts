@@ -40,14 +40,21 @@ export type ProjectTemplateItem = {
   /** Optional bar start offset (timeline). Defaults to dueOffsetDays when omitted. */
   startOffsetDays?: number;
   priority?: ProjectTaskPriorityValue;
+  /** #1363 plan section number ("01") when this item was imported from a plan. */
+  sectionNumber?: string;
+  /** #1363 source row number from an imported organizer plan. */
+  sourceNumber?: number;
 };
 
 export type ProjectTemplateItemsJson = ProjectTemplateItem[];
 
-const MAX_ITEMS = 200;
+/** Raised from 200 in #1363 so the ATA 2027 Playbook (~400 tasks) validates. */
+export const MAX_PROJECT_TEMPLATE_ITEMS = 500;
+const MAX_ITEMS = MAX_PROJECT_TEMPLATE_ITEMS;
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 4000;
 const MAX_MILESTONE = 160;
+const MAX_SECTION_NUMBER = 8;
 const MIN_OFFSET = -3650;
 const MAX_OFFSET = 3650;
 
@@ -166,6 +173,35 @@ export function parseProjectTemplateItems(
       priority = row.priority as ProjectTaskPriorityValue;
     }
 
+    let sectionNumber: string | undefined;
+    if (row.sectionNumber !== undefined && row.sectionNumber !== null) {
+      if (typeof row.sectionNumber !== 'string') {
+        return {
+          ok: false,
+          error: `Item ${i + 1}: sectionNumber must be a string`,
+        };
+      }
+      const sn = row.sectionNumber.trim();
+      if (sn.length > MAX_SECTION_NUMBER) {
+        return {
+          ok: false,
+          error: `Item ${i + 1}: sectionNumber too long`,
+        };
+      }
+      if (sn) sectionNumber = sn;
+    }
+
+    let sourceNumber: number | undefined;
+    if (row.sourceNumber !== undefined && row.sourceNumber !== null) {
+      if (!isFiniteInt(row.sourceNumber) || row.sourceNumber < 1) {
+        return {
+          ok: false,
+          error: `Item ${i + 1}: sourceNumber must be a positive integer`,
+        };
+      }
+      sourceNumber = row.sourceNumber;
+    }
+
     items.push({
       title,
       dueOffsetDays: row.dueOffsetDays,
@@ -173,6 +209,8 @@ export function parseProjectTemplateItems(
       ...(milestone ? { milestone } : {}),
       ...(startOffsetDays !== undefined ? { startOffsetDays } : {}),
       ...(priority ? { priority } : {}),
+      ...(sectionNumber ? { sectionNumber } : {}),
+      ...(sourceNumber ? { sourceNumber } : {}),
     });
   }
 
@@ -259,6 +297,8 @@ export type AnchoredTaskPlan = {
   startOffsetDays: number;
   dueAt: Date;
   startAt: Date;
+  sectionNumber: string | null;
+  sourceNumber: number | null;
 };
 
 export type AnchoredPlaybookPlan = {
@@ -296,6 +336,8 @@ export function buildAnchoredPlaybookPlan(
       startOffsetDays: startOffset,
       dueAt,
       startAt,
+      sectionNumber: item.sectionNumber ?? null,
+      sourceNumber: item.sourceNumber ?? null,
     };
   });
 

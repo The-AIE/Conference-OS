@@ -284,6 +284,8 @@ model Event {
   /// Mirrors Organization.sizzleVideoUrl / sizzlePosterUrl — no org fallback.
   sizzleVideoUrl         String?
   sizzlePosterUrl        String?
+  /// #1363: versioned organizer plan of record (sections + bound figures).
+  eventPlans             EventPlan[]
 }
 
 /// Site-wide identity for a single ConferenceOS deployment.
@@ -4242,6 +4244,8 @@ model Project {
   updatedAt        DateTime      @updatedAt
   milestones       ProjectMilestone[]
   tasks            ProjectTask[]
+  /// #1363 optional 1:1 plan-of-record document for this project.
+  eventPlan        EventPlan?
 
   @@index([eventId, status])
 }
@@ -4299,6 +4303,16 @@ model ProjectTask {
   updatedAt        DateTime            @updatedAt
   notes            ProjectTaskNote[]
   attachments      ProjectTaskAttachment[]
+  /// #1363 plan section this task belongs to (the §NN cross-reference).
+  sectionId        String?
+  section          EventPlanSection? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  /// #1363 when set, this task is superseded and hidden from open work.
+  supersededById   String?
+  supersededBy     ProjectTask?  @relation("ProjectTaskSupersession", fields: [supersededById], references: [id], onDelete: SetNull)
+  supersedes       ProjectTask[] @relation("ProjectTaskSupersession")
+  /// #1363 source row number from an imported organizer plan, if any.
+  sourceNumber     Int?
+  figureRefs       EventPlanFigureRef[]
 
   @@index([eventId, completedAt, dueAt])
   @@index([eventId, assigneeClerkId, status])
@@ -4312,6 +4326,8 @@ model ProjectTask {
   /// (eventId-led) can't serve it. This leading `completedAt, dueAt` pair
   /// matches that scan's filter + sort directly.
   @@index([completedAt, dueAt])
+  @@index([sectionId])
+  @@index([supersededById])
 }
 
 /// #969 Markdown note on a task; @mentions fan out via mentionedClerkIds
@@ -4369,6 +4385,114 @@ model ProjectTemplate {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   projects         Project[]
+  /// #1363 narrative sections for plan-of-record Playbooks. Null on toy templates.
+  sectionsJson     Json?
+  /// #1363 derived-figure binding specs. Null on toy templates.
+  figuresJson      Json?
+}
+
+// ─── EVENT PLAN OF RECORD (#1363) ──────────────────────────────────────────
+// Versioned organizer plan: narrative sections, live-data figure bindings,
+// and outbound documents. Exactly one row per event may be isOfRecord
+// (enforced by a partial unique index in the migration SQL plus the
+// mark-of-record transaction). Drafts and superseded revisions stay readable.
+
+model EventPlan {
+  id                 String   @id @default(cuid())
+  eventId            String
+  event              Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// Optional Production Hub project that materializes this plan's tasks.
+  projectId          String?  @unique
+  project            Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  name               String
+  revision           Int      @default(1)
+  isOfRecord         Boolean  @default(false)
+  ofRecordAt         DateTime?
+  ofRecordByClerkId  String?
+  /// T+0 calendar day this plan's offsets were derived against.
+  anchorAt           DateTime?
+  /// Stable import key (e.g. ata-2027-organizer-plan). Null on hand-built plans.
+  sourceKey          String?
+  createdByClerkId   String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  sections           EventPlanSection[]
+  figures            EventPlanFigure[]
+  documents          EventPlanDocument[]
+
+  @@index([eventId, isOfRecord])
+  @@unique([eventId, sourceKey])
+}
+
+model EventPlanSection {
+  id            String    @id @default(cuid())
+  planId        String
+  plan          EventPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  sortOrder     Int       @default(0)
+  /// Display number as in the source document ("01", "14").
+  sectionNumber String
+  title         String
+  /// Plain-text prose (tags stripped at import). Empty string when tables-only.
+  prose         String    @default("")
+  /// Array of { headers: string[], rows: string[][] }.
+  tablesJson    Json      @default("[]")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  tasks         ProjectTask[]
+  figureRefs    EventPlanFigureRef[]
+
+  @@unique([planId, sectionNumber])
+  @@index([planId, sortOrder])
+}
+
+model EventPlanFigure {
+  id                    String    @id @default(cuid())
+  planId                String
+  plan                  EventPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  /// Stable key inside the plan (ticket_revenue, headroom_tuesday, …).
+  key                   String
+  label                 String
+  /// Discriminated binding — parsed by event-plan-figure-core.ts.
+  bindingJson           Json
+  /// Last organizer-acknowledged resolved value (cents or count). Null = never acked.
+  acknowledgedValue     Int?
+  acknowledgedAt        DateTime?
+  acknowledgedByClerkId String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  refs                  EventPlanFigureRef[]
+
+  @@unique([planId, key])
+}
+
+/// Which sections / tasks cite a bound figure, so a change lists dependants.
+model EventPlanFigureRef {
+  id        String           @id @default(cuid())
+  figureId  String
+  figure    EventPlanFigure  @relation(fields: [figureId], references: [id], onDelete: Cascade)
+  sectionId String?
+  section   EventPlanSection? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  taskId    String?
+  task      ProjectTask?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@index([figureId])
+  @@index([sectionId])
+  @@index([taskId])
+}
+
+/// Outbound artifact (prospectus, nonprofit letter, …) stamped with this plan version.
+model EventPlanDocument {
+  id                 String    @id @default(cuid())
+  planId             String
+  plan               EventPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  title              String
+  kind               String
+  url                String?
+  notes              String?
+  generatedAt        DateTime  @default(now())
+  generatedByClerkId String?
+
+  @@index([planId, generatedAt])
 }
 
 // ─── PUBLIC NAVIGATION (#832) ─────────────────────────────────────────────

@@ -10,7 +10,8 @@
  */
 
 import { prisma } from '@/lib/db';
-import { DEFAULT_PROJECT_TEMPLATES } from '@/lib/project-template-defaults';
+import { ALL_CURATED_PROJECT_TEMPLATES } from '@/lib/project-template-defaults';
+import { Prisma } from '@prisma/client';
 
 export type ProjectTemplateListRow = {
   id: string;
@@ -29,7 +30,13 @@ export async function ensureAndListProjectTemplates(): Promise<
   ProjectTemplateListRow[]
 > {
   if (!seeded) {
-    for (const tpl of DEFAULT_PROJECT_TEMPLATES) {
+    for (const tpl of ALL_CURATED_PROJECT_TEMPLATES) {
+      const sectionsJson = tpl.sections
+        ? (tpl.sections as Prisma.InputJsonValue)
+        : Prisma.DbNull;
+      const figuresJson = tpl.figures
+        ? (tpl.figures as Prisma.InputJsonValue)
+        : Prisma.DbNull;
       await prisma.projectTemplate.upsert({
         where: { id: tpl.id },
         create: {
@@ -37,6 +44,8 @@ export async function ensureAndListProjectTemplates(): Promise<
           name: tpl.name,
           description: tpl.description,
           itemsJson: tpl.items,
+          sectionsJson,
+          figuresJson,
           createdByClerkId: null,
         },
         update: {
@@ -46,6 +55,8 @@ export async function ensureAndListProjectTemplates(): Promise<
           name: tpl.name,
           description: tpl.description,
           itemsJson: tpl.items,
+          sectionsJson,
+          figuresJson,
         },
       });
     }

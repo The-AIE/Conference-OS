@@ -18,6 +18,19 @@ import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import {
+  ATA_2027_EVENT_START,
+  ATA_2027_PLAYBOOK_ID,
+  ATA_2027_SOURCE_KEY,
+} from '@/lib/ata-2027-plan-import-core';
+import {
+  loadLiveFigureSnapshot,
+  materializeEventPlan,
+  parseFigureSpecs,
+  parsePlanSectionsJson,
+  sectionIdForTask,
+} from '@/lib/event-plan-server';
+import {
+  anchorUtcMidnight,
   buildAnchoredPlaybookPlan,
   deriveTemplateItemsFromProject,
   parseProjectTemplateItems,
@@ -31,6 +44,7 @@ import {
   type ReanchorProposal,
 } from '@/lib/project-reanchor-core';
 import { toUtcDateOnly } from '@/lib/project-template-core';
+import ata2027Playbook from '@/lib/ata-2027-playbook.json';
 
 const log = createLogger("slug-projects-playbook-actions");
 
@@ -87,7 +101,14 @@ export async function createProjectFromPlaybookAction(
 
     const template = await prisma.projectTemplate.findUnique({
       where: { id: templateId },
-      select: { id: true, name: true, description: true, itemsJson: true },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        itemsJson: true,
+        sectionsJson: true,
+        figuresJson: true,
+      },
     });
     if (!template) {
       return { success: false, error: 'Playbook template not found' };
@@ -98,7 +119,29 @@ export async function createProjectFromPlaybookAction(
       return { success: false, error: parsed.error };
     }
 
-    const plan = buildAnchoredPlaybookPlan(parsed.items, event.startDate);
+    const sourceKey =
+      template.id === ATA_2027_PLAYBOOK_ID ? ATA_2027_SOURCE_KEY : null;
+    if (sourceKey) {
+      const existingPlan = await prisma.eventPlan.findUnique({
+        where: {
+          eventId_sourceKey: { eventId: event.id, sourceKey },
+        },
+        select: { id: true },
+      });
+      if (existingPlan) {
+        return {
+          success: false,
+          error:
+            'The ATA 2027 plan of record is already imported for this event. Open that project instead of importing again.',
+        };
+      }
+    }
+
+    const planAnchor =
+      template.id === ATA_2027_PLAYBOOK_ID
+        ? ATA_2027_EVENT_START
+        : event.startDate;
+    const plan = buildAnchoredPlaybookPlan(parsed.items, planAnchor);
     if (!plan) {
       return {
         success: false,
@@ -115,6 +158,14 @@ export async function createProjectFromPlaybookAction(
       null;
     const color = input.color?.trim() || null;
 
+    const sectionsParsed = parsePlanSectionsJson(template.sectionsJson);
+    const figureSpecs = parseFigureSpecs(template.figuresJson);
+    const snapshot =
+      sectionsParsed.ok && sectionsParsed.sections.length > 0
+        ? await loadLiveFigureSnapshot(event.id)
+        : null;
+    const appliedAnchor = anchorUtcMidnight(planAnchor) ?? event.startDate;
+
     const result = await withSerializableRetry(async (tx) => {
       const project = await tx.project.create({
         data: {
@@ -123,11 +174,39 @@ export async function createProjectFromPlaybookAction(
           description: projectDescription,
           color,
           templateId: template.id,
-          playbookAppliedAnchorAt: event.startDate,
+          playbookAppliedAnchorAt: appliedAnchor,
           createdByClerkId: actorId,
         },
         select: { id: true },
       });
+
+      let sectionIdByNumber = new Map<string, string>();
+      if (
+        sectionsParsed.ok &&
+        sectionsParsed.sections.length > 0 &&
+        snapshot
+      ) {
+        // Counted inside the transaction so serializable isolation covers
+        // it - two concurrent imports for the same event must not both
+        // observe 0 and both mark themselves as the plan of record.
+        const ofRecordCount = await tx.eventPlan.count({
+          where: { eventId: event.id, isOfRecord: true },
+        });
+        const materialized = await materializeEventPlan({
+          tx,
+          eventId: event.id,
+          projectId: project.id,
+          name: projectName,
+          actorId,
+          sourceKey,
+          anchorAt: appliedAnchor,
+          markOfRecord: ofRecordCount === 0,
+          sections: sectionsParsed.sections,
+          figures: figureSpecs,
+          snapshot,
+        });
+        sectionIdByNumber = materialized.sectionIdByNumber;
+      }
 
       const milestoneIdByName = new Map<string, string>();
       for (const m of plan.milestones) {
@@ -146,11 +225,12 @@ export async function createProjectFromPlaybookAction(
       }
 
       let sortOrder = 0;
+      const taskIdBySourceNumber = new Map<number, string>();
       for (const task of plan.tasks) {
         const milestoneId = task.milestone
           ? milestoneIdByName.get(task.milestone) ?? null
           : null;
-        await tx.projectTask.create({
+        const row = await tx.projectTask.create({
           data: {
             eventId: event.id,
             projectId: project.id,
@@ -165,9 +245,47 @@ export async function createProjectFromPlaybookAction(
             sortOrder,
             tags: [],
             playbookGenerated: true,
+            sectionId: sectionIdForTask(task, sectionIdByNumber),
+            sourceNumber: task.sourceNumber,
           },
+          select: { id: true, sourceNumber: true },
         });
+        if (row.sourceNumber != null) {
+          taskIdBySourceNumber.set(row.sourceNumber, row.id);
+        }
         sortOrder += 1;
+      }
+
+      if (template.id === ATA_2027_PLAYBOOK_ID) {
+        for (const pair of ata2027Playbook.supersededPairs) {
+          const successorId = taskIdBySourceNumber.get(pair.sourceNumber);
+          if (!successorId) continue;
+          await tx.projectTask.create({
+            data: {
+              eventId: event.id,
+              projectId: project.id,
+              milestoneId: pair.milestone
+                ? milestoneIdByName.get(pair.milestone) ?? null
+                : null,
+              title: pair.title,
+              description: pair.description || null,
+              status: 'TODO',
+              priority: pair.priority === 'HIGH' || pair.priority === 'LOW'
+                ? pair.priority
+                : 'MEDIUM',
+              createdByClerkId: actorId,
+              sortOrder,
+              tags: ['superseded'],
+              playbookGenerated: true,
+              sectionId: pair.sectionNumber
+                ? sectionIdByNumber.get(pair.sectionNumber) ?? null
+                : null,
+              sourceNumber: pair.sourceNumber,
+              supersededById: successorId,
+            },
+          });
+          sortOrder += 1;
+        }
       }
 
       return project;
@@ -559,6 +677,7 @@ async function computeReanchorProposal(
       projectName: string;
       projectId: string;
       hasPlaybookProvenance: boolean;
+      reanchorEventStart: string | Date;
     }
   | { ok: false; error: string }
 > {
@@ -625,9 +744,17 @@ async function computeReanchorProposal(
     }),
   ]);
 
+  // Mirror the anchor import used: an ATA-2027-imported project was pinned
+  // to the fixed ATA_2027_EVENT_START calendar date, not this event's own
+  // startDate, so comparing drift against event.startDate here would flag
+  // it as permanently drifted the moment the two differ.
+  const reanchorEventStart =
+    project.templateId === ATA_2027_PLAYBOOK_ID
+      ? ATA_2027_EVENT_START
+      : event.startDate;
   const proposal = buildReanchorProposal(
     parsed.items,
-    event.startDate,
+    reanchorEventStart,
     tasks,
     milestones,
     project.playbookAppliedAnchorAt
@@ -647,6 +774,7 @@ async function computeReanchorProposal(
     projectName: project.name,
     projectId: project.id,
     hasPlaybookProvenance,
+    reanchorEventStart,
   };
 }
 
@@ -735,9 +863,15 @@ export async function applyPlaybookReanchorAction(
       if (!computed.ok) {
         return { kind: 'error' as const, error: computed.error };
       }
-      const { proposal, event, projectName, hasPlaybookProvenance } = computed;
+      const { proposal, event, projectName, hasPlaybookProvenance, reanchorEventStart } =
+        computed;
+      // reanchorEventStart is a Date only for the live-event-start case
+      // (non-ATA); an ATA project's fixed string anchor can never race
+      // with a concurrent event-date write, so this specific staleness
+      // check doesn't apply to it - the hash comparison below still fully
+      // covers a stale preview for every project.
       const lockedDay = utcDayOf(locked.startDate);
-      if (lockedDay !== proposal.eventStartDay) {
+      if (reanchorEventStart instanceof Date && lockedDay !== proposal.eventStartDay) {
         return { kind: 'error' as const, error: STALE_REANCHOR_PLAN_ERROR };
       }
       const currentHash = hashReanchorProposal(proposal);
@@ -773,16 +907,24 @@ export async function applyPlaybookReanchorAction(
           data: { dueAt: change.newDueAt },
         });
       }
+      // ATA-2027 projects stay pinned to their fixed anchor here too -
+      // writing event.startDate instead would make the next preview/apply
+      // cycle see permanent drift again (see computeReanchorProposal).
+      const appliedAnchor = anchorUtcMidnight(reanchorEventStart) ?? event.startDate;
       await tx.project.update({
         where: { id: projectId },
-        data: { playbookAppliedAnchorAt: event.startDate },
+        data: { playbookAppliedAnchorAt: appliedAnchor },
       });
 
+      // reanchorEventStart is a Date only when this project tracks the live
+      // event start; an ATA project's fixed anchor isn't "event start" and
+      // saying so would persist a false audit record.
+      const anchorLabel = reanchorEventStart instanceof Date ? 'event start' : 'Playbook anchor';
       const recorded = await recordActivity(
         {
           eventId: event.id,
           name: ACTIVITY_EVENT_NAMES.projectReanchored,
-          summary: `Project "${projectName}" re-anchored to event start ${event.startDate
+          summary: `Project "${projectName}" re-anchored to ${anchorLabel} ${appliedAnchor
             .toISOString()
             .slice(0, 10)}`,
           subject: { kind: 'project', id: projectId },

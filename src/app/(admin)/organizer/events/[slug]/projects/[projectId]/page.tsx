@@ -13,6 +13,7 @@ import {
   buildReanchorProposal,
   hashReanchorProposal,
 } from '@/lib/project-reanchor-core';
+import { loadResolvedEventPlan } from '@/lib/event-plan-server';
 import { parseProjectTemplateItems } from '@/lib/project-template-core';
 import ProjectBoardManager from './project-board-manager';
 import ReanchorBanner from './reanchor-banner';
@@ -58,7 +59,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
   });
   if (!project) notFound();
 
-  const [tasks, milestones, members, viewer] = await Promise.all([
+  const [tasks, milestones, members, viewer, plan] = await Promise.all([
     prisma.projectTask.findMany({
       where: { projectId },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
@@ -78,6 +79,10 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         tags: true,
         createdAt: true,
         playbookGenerated: true,
+        sectionId: true,
+        supersededById: true,
+        sourceNumber: true,
+        section: { select: { sectionNumber: true, title: true } },
       },
     }),
     prisma.projectMilestone.findMany({
@@ -94,6 +99,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
     }),
     listEventMembers(event.id),
     getCurrentUser(),
+    loadResolvedEventPlan({ eventId: event.id, projectId: project.id }),
   ]);
 
   // #973 re-anchoring: for a Playbook-generated project, detect incomplete
@@ -175,6 +181,11 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         sortOrder: t.sortOrder,
         tags: t.tags,
         createdAt: t.createdAt.toISOString(),
+        sectionId: t.sectionId,
+        sectionNumber: t.section?.sectionNumber ?? null,
+        sectionTitle: t.section?.title ?? null,
+        supersededById: t.supersededById,
+        sourceNumber: t.sourceNumber,
       }))}
       milestones={milestones.map((m) => ({
         id: m.id,
@@ -186,6 +197,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
       members={members
         .filter((m) => m.userId)
         .map((m) => ({ clerkUserId: m.userId as string, email: m.email, role: m.role }))}
+      plan={plan}
       />
     </>
   );
