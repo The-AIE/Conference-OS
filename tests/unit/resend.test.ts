@@ -6,12 +6,19 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ send: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  send: vi.fn(),
+  waitForResendSendSlot: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock('resend', () => ({
   Resend: class {
     emails = { send: mocks.send };
   },
+}));
+
+vi.mock('@/lib/resend-rate-limit', () => ({
+  waitForResendSendSlot: mocks.waitForResendSendSlot,
 }));
 
 import { isResendConfigured, sendEmail } from '@/lib/resend';
@@ -20,6 +27,8 @@ const originalApiKey = process.env.RESEND_API_KEY;
 
 beforeEach(() => {
   mocks.send.mockReset();
+  mocks.waitForResendSendSlot.mockReset();
+  mocks.waitForResendSendSlot.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -97,5 +106,39 @@ describe('Resend email adapter', () => {
     });
     const payload = mocks.send.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(payload).not.toHaveProperty('replyTo');
+  });
+
+  it('waits for a shared send slot before calling Resend.emails.send', async () => {
+    process.env.RESEND_API_KEY = 'test-key';
+    const order: string[] = [];
+    mocks.waitForResendSendSlot.mockImplementation(async () => {
+      order.push('pacer');
+    });
+    mocks.send.mockImplementation(async () => {
+      order.push('send');
+      return { data: { id: 'email-3' }, error: null };
+    });
+
+    await sendEmail({
+      to: 'attendee@example.com',
+      subject: 'Event update',
+      html: '<p>Update</p>',
+    });
+
+    expect(order).toEqual(['pacer', 'send']);
+    expect(mocks.waitForResendSendSlot).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not wait for a send slot when the API key is missing', async () => {
+    delete process.env.RESEND_API_KEY;
+
+    await sendEmail({
+      to: 'attendee@example.com',
+      subject: 'Event update',
+      html: '<p>Update</p>',
+    });
+
+    expect(mocks.waitForResendSendSlot).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 });

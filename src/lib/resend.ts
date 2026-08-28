@@ -6,6 +6,7 @@
 import { Resend } from 'resend';
 import { ERROR_CODES } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
+import { waitForResendSendSlot } from '@/lib/resend-rate-limit';
 
 const log = createLogger('resend');
 
@@ -71,6 +72,9 @@ export async function sendEmail({
     );
 
   try {
+    // Shared team-wide pacer (#1607). After the !apiKey no-op so we do not
+    // spend a slot on a send that will not go out.
+    await waitForResendSendSlot();
     const result = await new Resend(apiKey).emails.send(
       {
         from: from || 'Conference OS <noreply@conferenceos.app>',

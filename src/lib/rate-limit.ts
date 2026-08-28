@@ -382,8 +382,13 @@ function memoryHit(
  * Atomic fixed-window increment in Postgres.
  * Window starts on first hit (resetAt = now + windowMs); concurrent first hits
  * serialize via ON CONFLICT so multi-instance counters stay consistent.
+ *
+ * Exported so other pacers (the Resend send slot in `resend-rate-limit.ts`)
+ * can reuse this primitive without duplicating the SQL. Not part of the
+ * reject/429 API — callers that want "deny with 429" still go through
+ * `checkRateLimit`.
  */
-async function dbHit(
+export async function dbHit(
   id: string,
   windowMs: number,
   now: number

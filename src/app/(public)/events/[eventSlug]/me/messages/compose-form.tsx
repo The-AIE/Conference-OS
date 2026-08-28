@@ -8,7 +8,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
-import { ATTENDEE_MESSAGE_MAX_BODY } from '@/lib/attendee-messages';
+import { ATTENDEE_MESSAGE_MAX_BODY } from '@/lib/attendee-messages-constants';
 import { sendAttendeeMessageAction } from './actions';
 
 type ComposeFormProps = {

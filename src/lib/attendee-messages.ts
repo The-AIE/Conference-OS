@@ -14,6 +14,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
+import { ATTENDEE_MESSAGE_MAX_BODY } from './attendee-messages-constants';
 import {
   canSend,
   type CommPreferenceDb,
@@ -33,7 +34,7 @@ import { isTwilioConfigured, sendSms } from '@/lib/twilio';
 
 const log = createLogger("lib-attendee-messages");
 
-export const ATTENDEE_MESSAGE_MAX_BODY = 2_000;
+export { ATTENDEE_MESSAGE_MAX_BODY } from './attendee-messages-constants';
 const ATTENDEE_MESSAGE_PREVIEW_CHARS = 180;
 const PEER_MESSAGE_COMM_CATEGORY = 'community' as const;
 
