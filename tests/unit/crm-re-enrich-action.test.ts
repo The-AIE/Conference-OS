@@ -49,8 +49,8 @@ vi.mock('@/lib/crm/enrichment', () => ({
 // Other action imports pull optional modules; keep them inert.
 vi.mock('@/lib/crm/local', () => ({
   resolveCrmSubject: vi.fn(),
-  recordCrmActivity: vi.fn(),
 }));
+vi.mock('@/lib/crm/activity', () => ({ recordCrmActivity: vi.fn() }));
 vi.mock('@/lib/crm/local-core', () => ({
   isValidCrmNoteBody: () => true,
   isValidCrmTagName: () => true,

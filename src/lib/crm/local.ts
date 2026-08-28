@@ -30,6 +30,7 @@ import {
   type CrmSubjectKindValue,
   type CrmTimelineItem,
 } from "@/lib/crm/local-core";
+import { recordCrmActivity } from "@/lib/crm/activity";
 import { getSiteOrganizationId } from "@/lib/crm/contact-spine";
 import {
   hydrateCrmPeopleCandidates,
@@ -55,6 +56,10 @@ export {
   type CrmContactRoleHistoryResult,
   type CrmContactRoleHistoryRoleDto,
 } from "@/lib/crm/contact-history";
+export {
+  recordCrmActivity,
+  type RecordCrmActivityInput,
+} from "@/lib/crm/activity";
 
 const log = createLogger("crm-local-people");
 
@@ -814,28 +819,6 @@ export async function listEventCrmTags(eventId: string) {
     where: { eventId },
     orderBy: { name: "asc" },
     select: { id: true, name: true, color: true },
-  });
-}
-
-export async function recordCrmActivity(input: {
-  eventId: string;
-  subjectKind: CrmSubjectKind;
-  subjectId: string;
-  kind: string;
-  summary: string;
-  actorClerkId?: string | null;
-  payload?: Record<string, string | number | boolean | null>;
-}) {
-  return prisma.crmActivity.create({
-    data: {
-      eventId: input.eventId,
-      ...subjectKindWriteFields(input.subjectKind),
-      subjectId: input.subjectId,
-      kind: input.kind,
-      summary: input.summary,
-      actorClerkId: input.actorClerkId ?? null,
-      payload: input.payload ?? undefined,
-    },
   });
 }
 

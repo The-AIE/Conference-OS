@@ -40,8 +40,8 @@ vi.mock('@/lib/auth', () => ({
 
 vi.mock('@/lib/crm/local', () => ({
   resolveCrmSubject: (...args: unknown[]) => mocks.resolveCrmSubject(...args),
-  recordCrmActivity: vi.fn(),
 }));
+vi.mock('@/lib/crm/activity', () => ({ recordCrmActivity: vi.fn() }));
 
 vi.mock('next/cache', () => ({
   revalidatePath: (...args: unknown[]) => mocks.revalidatePath(...args),

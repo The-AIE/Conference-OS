@@ -20,10 +20,10 @@ import {
   normalizeCrmTaskTitle,
 } from '@/lib/crm/local-core';
 import {
-  recordCrmActivity,
   resolveCrmSubject,
   setCrmPipelineStage,
 } from '@/lib/crm/local';
+import { recordCrmActivity } from '@/lib/crm/activity';
 import {
   resolveSubjectKindKey,
   subjectKindWriteFields,
