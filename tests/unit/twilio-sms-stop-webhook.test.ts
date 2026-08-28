@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   validateTwilioSignature: vi.fn(),
   upsert: vi.fn(),
   findMany: vi.fn(),
+  logWarn: vi.fn(),
 }));
 
 vi.mock('@/lib/comm-preferences', async () => {
@@ -47,6 +48,20 @@ vi.mock('@/lib/db', () => ({
     registration: { findMany: mocks.findMany },
   },
 }));
+
+vi.mock('@/lib/logger', async () => {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- import() type in test mock
+  const actual = await vi.importActual<typeof import('@/lib/logger')>(
+    '@/lib/logger'
+  );
+  return {
+    ...actual,
+    // Bare `logWarn` is asserted on directly (the #1608 no-linked-email
+    // case); `createLogger` stays real so `log.info(...)` still writes the
+    // console.info JSON payload the redaction test spies on.
+    logWarn: mocks.logWarn,
+  };
+});
 
 import { GET, POST } from '@/app/api/webhooks/twilio/sms/route';
 
@@ -86,6 +101,7 @@ beforeEach(() => {
     phone: '+19195550123',
     emailsUpdated: ['ada@example.com'],
   });
+  mocks.logWarn.mockReset();
 });
 
 describe('Twilio SMS STOP webhook', () => {
@@ -113,7 +129,53 @@ describe('Twilio SMS STOP webhook', () => {
       expect.anything()
     );
     const text = await res.text();
-    expect(text).toContain('unsubscribed');
+    expect(text).toContain(
+      'You are unsubscribed from SMS marketing and event updates. Transactional messages may still be sent when required.'
+    );
+    expect(mocks.logWarn).not.toHaveBeenCalled();
+  });
+
+  it('does not claim unsubscribe when the phone cannot be normalized', async () => {
+    mocks.applySmsStop.mockResolvedValue({
+      ok: false,
+      phone: null,
+      emailsUpdated: [],
+      error: 'Invalid phone number',
+    });
+    const res = await POST(
+      formRequest('not-a-phone', 'STOP') as unknown as Parameters<
+        typeof POST
+      >[0]
+    );
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text.toLowerCase()).not.toContain('unsubscribed');
+    expect(text).toContain(
+      'We could not process that request. Contact the event organizer if you continue to receive messages you did not request.'
+    );
+  });
+
+  it('logs a distinct #1608 warning when STOP matches a phone with no linked email', async () => {
+    mocks.applySmsStop.mockResolvedValue({
+      ok: true,
+      phone: '+19195550123',
+      emailsUpdated: [],
+    });
+    const res = await POST(
+      formRequest('+19195550123', 'STOP') as unknown as Parameters<
+        typeof POST
+      >[0]
+    );
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain(
+      'You are unsubscribed from SMS marketing and event updates. Transactional messages may still be sent when required.'
+    );
+    expect(mocks.logWarn).toHaveBeenCalledTimes(1);
+    expect(mocks.logWarn).toHaveBeenCalledWith(
+      'Twilio STOP: no linked email found for phone, opt-out not durably recorded — tracked in cos#1608',
+      { phone: '***-***-0123' }
+    );
   });
 
   it('redacts the attendee phone on the STOP-applied log line', async () => {
@@ -169,6 +231,8 @@ describe('Twilio SMS STOP webhook', () => {
       >[0]
     );
     expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text.toLowerCase()).not.toContain('unsubscribed');
   });
 
   it('rejects a STOP with an invalid signature without mutating anything', async () => {
