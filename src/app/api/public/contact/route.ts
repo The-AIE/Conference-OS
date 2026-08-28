@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 import { assertNotBot } from '@/lib/bot-protection';
 import {
-  buildContactEmailBodies,
+  buildContactOrganizerNotification,
   CONTACT_MESSAGE_MAX,
   CONTACT_NAME_MAX,
   isContactCategory,
@@ -23,12 +23,14 @@ import {
   stripControlChars,
 } from '@/lib/input-security';
 import { createLogger } from '@/lib/logger';
+import { publicAppUrl } from '@/lib/public-app-url';
 import {
   checkRateLimitPreset,
   clientIpFromRequest,
   rateLimitResponse,
 } from '@/lib/rate-limit';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
+import { persistContactFormIntake } from '@/lib/support/form-intake';
 
 const contactBodySchema = z
   .object({
@@ -37,6 +39,7 @@ const contactBodySchema = z
     category: z.unknown().optional(),
     name: z.unknown().optional(),
     message: z.unknown().optional(),
+    submissionId: z.unknown().optional(),
   })
   .passthrough();
 
@@ -45,8 +48,8 @@ const log = createLogger('public-contact');
 /**
  * POST /api/public/contact
  *
- * Public contact form (#1123). Email-send-only: no ContactSubmission model.
- * Routes to Organization.contactEmail, subject-tagged by category.
+ * Public contact form (#1123/#1216). Persists into the featured event's
+ * support desk before attempting a best-effort organizer notification.
  *
  * Protection mirrors /api/subscribe conventions:
  * - publicSensitive rate limit (5/min)
@@ -73,7 +76,7 @@ export async function POST(request: NextRequest) {
     // Honeypot — bots fill this; humans never see it. Fake success.
     const website = typeof body.website === 'string' ? body.website : '';
     if (website.length > 0) {
-      return NextResponse.json({ success: true });
+      return NextResponse.json({ success: true, saved: true });
     }
 
     const bot = await assertNotBot();
@@ -121,31 +124,81 @@ export async function POST(request: NextRequest) {
         .slice(0, CONTACT_MESSAGE_MAX);
     }
 
+    const submissionIdResult = z.string().uuid().safeParse(body.submissionId);
+    if (!submissionIdResult.success) {
+      return errorResponse('ERR_API_001', {
+        message: 'A valid submission identifier is required.',
+      });
+    }
+    const submissionId = submissionIdResult.data.toLowerCase();
+
     const org = await prisma.organization.findFirst({
-      select: { contactEmail: true, name: true },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        contactEmail: true,
+        name: true,
+        featuredEvent: { select: { id: true, slug: true } },
+      },
     });
-    const to = org?.contactEmail?.trim();
-    if (!to) {
+    const featuredEvent = org?.featuredEvent;
+    if (!featuredEvent) {
       return errorResponse('ERR_EMAIL_001', {
         message:
-          'Contact is not configured for this site. Please try again later.',
+          'Contact is not configured for a featured event. Please try again later.',
       });
     }
 
-    if (!isResendConfigured()) {
-      log.warn('contact form: resend unconfigured');
-      return errorResponse('ERR_EMAIL_001', {
-        message:
-          'Email delivery is temporarily unavailable. Please try again later.',
-      });
-    }
-
-    const { subject, html, text } = buildContactEmailBodies({
+    const persisted = await persistContactFormIntake({
+      eventId: featuredEvent.id,
+      eventSlug: featuredEvent.slug,
+      orgName: org.name,
+      submissionId,
       category,
       visitorEmail,
       visitorName,
       message,
-      orgName: org?.name ?? null,
+    });
+    if (!persisted.ok) {
+      if (persisted.reason === 'idempotency_conflict') {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'This submission identifier was already used.',
+          },
+          { status: 409 },
+        );
+      }
+      return errorResponse('ERR_EMAIL_001', {
+        message:
+          'Contact support is not configured for this event. Please try again later.',
+      });
+    }
+
+    const to = org.contactEmail?.trim();
+    if (!to) {
+      log.warn('contact form saved without organizer contact email', {
+        caseId: persisted.caseId,
+      });
+      return NextResponse.json({ success: true, saved: true });
+    }
+    if (!isResendConfigured()) {
+      log.warn('contact form saved while resend unconfigured', {
+        caseId: persisted.caseId,
+      });
+      return NextResponse.json({ success: true, saved: true });
+    }
+
+    const caseUrl = publicAppUrl(
+      `/organizer/events/${encodeURIComponent(featuredEvent.slug)}/support/cases/${encodeURIComponent(persisted.caseId)}`,
+    );
+    const { subject, html, text } = buildContactOrganizerNotification({
+      category,
+      visitorEmail,
+      visitorName,
+      message,
+      orgName: org.name,
+      caseNumber: persisted.caseNumber,
+      caseUrl,
     });
 
     const delivery = await sendEmail({
@@ -154,20 +207,24 @@ export async function POST(request: NextRequest) {
       html,
       text,
       replyTo: visitorEmail,
+      idempotencyKey: `contact-form-notify-${submissionId}`,
     });
 
     if (!delivery.success) {
       log.error('contact form: send failed', undefined, {
         code: 'code' in delivery ? delivery.code : 'ERR_EMAIL_002',
       });
-      return errorResponse('ERR_EMAIL_002', {
-        message:
-          'Could not send your message. Please try again in a few minutes.',
+      log.warn('contact form submission remains saved after send failure', {
+        caseId: persisted.caseId,
       });
     }
 
-    log.info('contact form submitted', { category });
-    return NextResponse.json({ success: true });
+    log.info('contact form submitted', {
+      category,
+      caseId: persisted.caseId,
+      created: persisted.created,
+    });
+    return NextResponse.json({ success: true, saved: true });
   } catch (err) {
     if (isNextControlFlowError(err)) throw err;
     log.error('contact form: unexpected error', err);

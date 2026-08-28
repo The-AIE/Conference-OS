@@ -528,7 +528,7 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
       {
         method: "POST",
         summary:
-          "Public contact form — email to org.contactEmail, tagged by category (#1123)",
+          "Public contact form — durable featured-event support case plus best-effort organizer notification (#1123/#1216)",
         auth: "rate_limited_public",
       },
     ],

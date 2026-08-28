@@ -11,7 +11,7 @@
  * conventions (public-form-contract a11y, double-submit guard, rate-limit UX).
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowRight, CheckCircle, Loader2, AlertCircle } from 'lucide-react';
 import {
   CONTACT_CATEGORIES,
@@ -47,6 +47,7 @@ export function ContactForm({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [emailInvalid, setEmailInvalid] = useState(false);
   const [categoryInvalid, setCategoryInvalid] = useState(false);
+  const submissionIdsRef = useRef<Map<string, string>>(new Map());
 
   const idPrefix = 'contact';
   const emailErrId = fieldErrorId(idPrefix, 'email');
@@ -58,6 +59,9 @@ export function ContactForm({
     e.preventDefault();
     if (!canSubmitForm({ loading, submitted })) return;
 
+    const website = String(
+      new FormData(e.currentTarget as HTMLFormElement).get('website') ?? '',
+    );
     const trimmedEmail = email.trim();
     let hasClientError = false;
 
@@ -90,30 +94,44 @@ export function ContactForm({
     setCategoryInvalid(false);
 
     try {
+      const payload = {
+        email: trimmedEmail,
+        category,
+        name: name.trim() || undefined,
+        message: showMessage && message.trim() ? message.trim() : undefined,
+        website,
+      };
+      const payloadFingerprint = JSON.stringify(payload);
+      let submissionId = submissionIdsRef.current.get(payloadFingerprint);
+      if (!submissionId) {
+        submissionId = crypto.randomUUID();
+        submissionIdsRef.current.set(payloadFingerprint, submissionId);
+      }
       const response = await fetch('/api/public/contact', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: trimmedEmail,
-          category,
-          name: name.trim() || undefined,
-          message: showMessage && message.trim() ? message.trim() : undefined,
-          website: '',
+          ...payload,
+          submissionId,
         }),
       });
-      let result: { error?: string; success?: boolean } = {};
+      let result: { error?: string; success?: boolean; saved?: boolean } = {};
       try {
         result = (await response.json()) as {
           error?: string;
           success?: boolean;
+          saved?: boolean;
         };
       } catch {
         result = {};
       }
-      if (!response.ok) {
+      if (!response.ok || result.success !== true) {
         throw new Error(
           result.error || 'Failed to send your message. Please try again.',
         );
+      }
+      if (result.saved === true) {
+        submissionIdsRef.current.clear();
       }
       setSubmitted(true);
       setEmail('');
