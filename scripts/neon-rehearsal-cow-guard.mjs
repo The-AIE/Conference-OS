@@ -62,10 +62,9 @@ export const NEON_API_KEY_WORKFLOW_ALLOWLIST = Object.freeze([
   "neon-schema-rehearsal.yml",
   "neon-preview-cleanup.yml",
   "production-migrate.yml",
-  // Maintenance job triggered only by workflow_dispatch, a push to main, or
-  // a schedule; never checks out or executes PR code, so it does not share
-  // the pull_request_target callee's threat model and does not need to go
-  // through it.
+  // workflow_dispatch-only maintenance job; never checks out or executes PR
+  // code, so it does not share the pull_request_target callee's threat
+  // model and does not need to go through it.
   "neon-rehearsal-baseline-sync.yml",
 ]);
 
