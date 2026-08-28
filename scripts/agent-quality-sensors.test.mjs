@@ -413,6 +413,7 @@ test("GitHub PR event supplies exact base/head inputs without reading the networ
     head,
     body: "- New-spec: #695",
     repository: REPOSITORY,
+    prNumber: null,
   });
   assert.throws(
     () => comparisonInputFromEvent({ push: true }),
@@ -1401,6 +1402,10 @@ test("enforcement-chain lists the analyzer, workflow, and tests that police the 
       "scripts/agent-mutation-proof-execute.test.mjs",
       "tests/unit/agent-mutation-proof-execute.test.ts",
       "tests/unit/agent-mutation-proof-execute-kill.test.ts",
+      ".github/workflows/agent-mutation-proof-verify.yml",
+      "scripts/agent-mutation-proof-verify.mjs",
+      "scripts/agent-mutation-proof-verify-lib.mjs",
+      "scripts/agent-mutation-proof-verify.test.mjs",
     ]
   );
 });
@@ -1424,6 +1429,7 @@ test("enforcement-chain test files remain valid named proofs", () => {
     "scripts/agent-mutation-proof-execute.test.mjs",
     "tests/unit/agent-mutation-proof-execute.test.ts",
     "tests/unit/agent-mutation-proof-execute-kill.test.ts",
+    "scripts/agent-mutation-proof-verify.test.mjs",
   ]) {
     const selfNamed = mutationProof(
       `- Mutation-proof: inverted the continue-on-error assertion -> ${path} #1485`,

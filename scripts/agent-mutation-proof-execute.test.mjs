@@ -18,6 +18,7 @@ import {
   EXECUTE_JOB_NAME,
   EXECUTE_WORKFLOW_PATH,
   OPERATOR_BOOLEAN_LITERAL_INVERSION,
+  RESULT_JSON_NAME,
   capRunnableMutants,
   formatExecuteResult,
   parseVerdictOutput,
@@ -534,4 +535,94 @@ test("cap: more mutants than the cap stops execution and emits MUTATION_PROOF_TR
   } finally {
     rmSync(fixture.dir, { recursive: true, force: true });
   }
+});
+
+function readResultJson(fixture) {
+  const path = join(fixture.dir, RESULT_JSON_NAME);
+  assert.equal(existsSync(path), true, `expected ${RESULT_JSON_NAME}`);
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+function assertVerifiableEnvelope(json, fixture, verdict) {
+  assert.equal(json.verdict, verdict);
+  assert.equal(json.baseSha, fixture.base);
+  assert.equal(json.headSha, fixture.head);
+  assert.equal(json.prNumber, 1);
+  assert.equal(Array.isArray(json.mutants), true);
+  assert.equal(typeof json.truncated, "number");
+  for (const mutant of json.mutants) {
+    assert.equal("start" in mutant, true);
+    assert.equal("operator" in mutant, true);
+    assert.equal("path" in mutant, true);
+    assert.equal("line" in mutant, true);
+    assert.equal("status" in mutant, true);
+  }
+}
+
+test("execute CLI writes mutation-proof-result.json for KILLED", () => {
+  const fixture = createMutationProofFixture(BOOLEAN_KILL);
+  try {
+    const result = runExecuteCli(fixture);
+    assert.equal(result.verdict, "KILLED");
+    const json = readResultJson(fixture);
+    assertVerifiableEnvelope(json, fixture, "KILLED");
+    assert.ok(json.mutants.length >= 1);
+  } finally {
+    rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test("execute CLI writes mutation-proof-result.json for SURVIVED", () => {
+  const fixture = vacuousFixture();
+  try {
+    const result = runExecuteCli(fixture);
+    assert.equal(result.verdict, "SURVIVED");
+    const json = readResultJson(fixture);
+    assertVerifiableEnvelope(json, fixture, "SURVIVED");
+    assert.ok(json.mutants.length >= 1);
+  } finally {
+    rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test("execute CLI writes mutation-proof-result.json for SKIP", () => {
+  const fixture = createMutationProofFixture({
+    ...BOOLEAN_KILL,
+    body: null,
+  });
+  try {
+    const result = runExecuteCli(fixture);
+    assert.equal(result.verdict, "SKIP");
+    const json = readResultJson(fixture);
+    assertVerifiableEnvelope(json, fixture, "SKIP");
+    assert.equal(json.mutants.length, 0);
+  } finally {
+    rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test("execute CLI writes mutation-proof-result.json for ERROR", () => {
+  const fixture = redBaselineFixture();
+  try {
+    const result = runExecuteCli(fixture);
+    assert.equal(result.verdict, "ERROR");
+    const json = readResultJson(fixture);
+    assertVerifiableEnvelope(json, fixture, "ERROR");
+  } finally {
+    rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test("execute workflow uploads mutation-proof-result.json on always()", () => {
+  const yaml = readExecuteWorkflow();
+  const doc = load(yaml);
+  const job = doc.jobs["mutation-proof-execute"];
+  const upload = (job.steps ?? []).find(
+    (step) => step?.name === "Upload result for trusted verification"
+  );
+  assert.ok(upload, "missing upload-artifact step");
+  assert.equal(upload.if, "always()");
+  assert.equal(String(upload.uses).startsWith("actions/upload-artifact@v4"), true);
+  assert.equal(upload.with.name, "mutation-proof-result");
+  assert.equal(upload.with.path, RESULT_JSON_NAME);
 });

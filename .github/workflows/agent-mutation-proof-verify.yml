@@ -1,0 +1,95 @@
+name: Mutation-proof verify (trusted)
+
+# Trusted counterpart to "Mutation-proof execute (advisory)" (#1487, #1519).
+#
+# The execute workflow is intentionally unprivileged and runs PR-authored code
+# on a pull_request rail — it has no secrets to protect and nothing to
+# corrupt. But that also means it can report a neutered or fabricated result,
+# which would corrupt the false-block-rate measurement blocking mode depends
+# on (Mark's decision, not made here). This workflow re-derives, from trusted
+# base-side code only, what mutant set SHOULD have been produced for the PR's
+# actual diff, and checks the artifact the execute job uploaded covers that
+# set exactly — no dropped mutants, no invented ones. It does NOT re-verify
+# each mutant's kill/survive result (that would require executing
+# PR-authored code in a privileged context) — only that the reported set is
+# complete and honest, that a non-empty expected set was not reported away as
+# SKIP/ERROR, and that the artifact belongs to the run, commit, and PR it
+# claims to.
+#
+# workflow_run always runs the version of THIS file that is on main, with
+# main's permissions, regardless of which PR/fork triggered the upstream run
+# — that is what makes it safe to give this job `statuses: write` while the
+# upstream job stays unprivileged. GitHub matches workflow_run by workflow
+# NAME, not path, so this job independently pins
+# github.event.workflow_run.path to the real execute workflow's file path
+# before trusting anything else about the triggering run — a PR that adds a
+# same-named workflow file must not be able to feed this job a forged result.
+#
+# It never checks out, npm-installs, or executes anything from the PR head.
+# Only `git fetch`/`git show`/`git diff` are used against the PR's head SHA,
+# to read blob text as data.
+
+on:
+  workflow_run:
+    workflows: ["Mutation-proof execute (advisory)"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+
+jobs:
+  mutation-proof-verify:
+    name: Mutation-proof verify (trusted)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: >
+      github.event.workflow_run.path == '.github/workflows/agent-mutation-proof-execute.yml' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    steps:
+      - name: Check out trusted base
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Resolve PR number for this run
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PR_NUMBER=$(gh api "repos/${{ github.repository }}/commits/${{ github.event.workflow_run.head_sha }}/pulls" \
+            --jq '.[0].number')
+          echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+
+      - name: Download execute-job artifact
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: mutation-proof-result
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ./artifact
+
+      - name: Verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+        run: |
+          node scripts/agent-mutation-proof-verify.mjs \
+            --pr "${{ steps.pr.outputs.number }}" \
+            --workflow-run-id "${{ github.event.workflow_run.id }}" \
+            --workflow-head-sha "${{ github.event.workflow_run.head_sha }}" \
+            --workflow-path "${{ github.event.workflow_run.path }}" \
+            --artifact-path ./artifact/mutation-proof-result.json

@@ -110,6 +110,7 @@ export function createMutationProofFixture({
     eventPath,
     `${JSON.stringify({
       pull_request: {
+        number: 1,
         base: { sha: base },
         head: { sha: head },
         body: eventBody,

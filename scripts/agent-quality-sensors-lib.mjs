@@ -55,6 +55,10 @@ export const MUTATION_PROOF_ENFORCEMENT_PATHS = new Set([
   "scripts/agent-mutation-proof-execute.test.mjs",
   "tests/unit/agent-mutation-proof-execute.test.ts",
   "tests/unit/agent-mutation-proof-execute-kill.test.ts",
+  ".github/workflows/agent-mutation-proof-verify.yml",
+  "scripts/agent-mutation-proof-verify.mjs",
+  "scripts/agent-mutation-proof-verify-lib.mjs",
+  "scripts/agent-mutation-proof-verify.test.mjs",
 ]);
 const TEST_FILENAME = /\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/i;
 const MUTATION_PROOF_VALUE = /^(.+?)\s*->\s+(\S+)(?:\s+(.+))?$/;
@@ -1128,6 +1132,7 @@ export function comparisonInputFromEvent(event) {
     head: event.pull_request.head.sha,
     body: event.pull_request.body ?? "",
     repository: event.repository?.full_name ?? "",
+    prNumber: event.pull_request.number ?? null,
   };
 }
 
@@ -1278,6 +1283,7 @@ export function loadComparison(argv, env = process.env) {
     ...revisions,
     body,
     repository,
+    prNumber: eventInput.prNumber ?? null,
     baseTestFiles: readRevisionFiles(revisions.base, "tests"),
     headTestFiles: readRevisionFiles(revisions.head, "tests"),
     changedFiles: readChangedFiles(revisions.base, revisions.head),

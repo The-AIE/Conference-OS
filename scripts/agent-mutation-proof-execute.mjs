@@ -14,6 +14,6 @@ import { executeMutationProofMain } from "./agent-mutation-proof-execute-lib.mjs
 import { isMainModule } from "./lib/is-main.mjs";
 
 if (isMainModule(import.meta.url)) {
-  const result = executeMutationProofMain(process.argv.slice(2));
-  process.exitCode = result.exitCode;
+  const outcome = executeMutationProofMain(process.argv.slice(2));
+  process.exitCode = outcome.exitCode;
 }

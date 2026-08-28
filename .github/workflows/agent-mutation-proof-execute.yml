@@ -70,3 +70,11 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/agent-mutation-proof-execute.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"
+
+      - name: Upload result for trusted verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-proof-result
+          path: mutation-proof-result.json
+          retention-days: 14

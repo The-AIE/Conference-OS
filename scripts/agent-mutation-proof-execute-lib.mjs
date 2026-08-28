@@ -32,6 +32,7 @@ import {
   isGuardSensorFile,
   loadComparison,
   parseQualityMetadata,
+  pathsFromDiffNameStatus,
 } from "./agent-quality-sensors-lib.mjs";
 
 export const EXECUTE_CLI_PATH = "scripts/agent-mutation-proof-execute.mjs";
@@ -39,6 +40,7 @@ export const EXECUTE_LIB_PATH = "scripts/agent-mutation-proof-execute-lib.mjs";
 export const EXECUTE_WORKFLOW_PATH =
   ".github/workflows/agent-mutation-proof-execute.yml";
 export const EXECUTE_JOB_NAME = "Mutation-proof execute (advisory)";
+export const RESULT_JSON_NAME = "mutation-proof-result.json";
 
 export const OPERATOR_BOOLEAN_LITERAL_INVERSION =
   "boolean-literal-inversion";
@@ -141,7 +143,7 @@ export function nodeInChangedRanges(line, ranges) {
   );
 }
 
-function sourceHasParseErrors(source, filePath) {
+export function sourceHasParseErrors(source, filePath) {
   const result = ts.transpileModule(source, {
     compilerOptions: {
       target: ts.ScriptTarget.ESNext,
@@ -374,15 +376,28 @@ function gitText(args, cwd) {
   });
 }
 
-function readUnifiedDiff(base, head, cwd) {
+export function readUnifiedDiff(base, head, cwd) {
   return gitText(
     ["diff", "-U0", "-M", "--end-of-options", base, head],
     cwd
   );
 }
 
-function gitShow(revision, path, cwd) {
+export function gitShow(revision, path, cwd) {
   return gitText(["show", `${revision}:${path}`], cwd);
+}
+
+/**
+ * Same `git diff --name-status -M -z` enumeration loadComparison uses,
+ * with an explicit cwd so trusted verify can reuse it against fetched
+ * objects without depending on process.cwd().
+ */
+export function listChangedFiles(base, head, cwd) {
+  const output = gitText(
+    ["diff", "--name-status", "-M", "-z", "--end-of-options", base, head],
+    cwd
+  );
+  return pathsFromDiffNameStatus(output);
 }
 
 function porcelainPath(line) {
@@ -455,6 +470,143 @@ export function capRunnableMutants(runnable, cap) {
   return {
     runnable: runnable.slice(0, bound),
     truncated: runnable.length - bound,
+  };
+}
+
+/**
+ * Pure mutant-plan derivation shared by the untrusted executor and the
+ * trusted verifier. `runnable` is the post-parse-filter, post-cap set
+ * that execute would actually run — never the raw generateMutants()
+ * candidate list.
+ *
+ * `readSource(path)` returns HEAD-side text for that repo-relative path.
+ * Execute and verify pass the same `gitShow` against different repo
+ * state so the plan cannot drift.
+ *
+ * @param {{
+ *   changedFiles: string[],
+ *   diffText: string,
+ *   cap?: number,
+ * }} input
+ * @param {(path: string) => string} readSource
+ */
+export function deriveMutantPlan(
+  { changedFiles, diffText, cap = DEFAULT_MUTANT_CAP },
+  readSource
+) {
+  const subjectPaths = [
+    ...new Set(
+      changedFiles
+        .map((path) => normalizeRepoPath(path))
+        .filter((path) => isMutationSubjectFile(path))
+    ),
+  ];
+
+  if (subjectPaths.length === 0) {
+    return { kind: "skip", reason: "no-subject" };
+  }
+
+  const diffFiles = changedLineRangesFromUnifiedDiff(diffText);
+  const diffByPath = new Map();
+  for (const file of diffFiles) {
+    if (file.newPath) diffByPath.set(normalizeRepoPath(file.newPath), file);
+    if (file.path) diffByPath.set(normalizeRepoPath(file.path), file);
+  }
+
+  const subjects = [];
+  let sawPureRenameOnly = true;
+  for (const path of subjectPaths) {
+    const fileDiff = diffByPath.get(path);
+    if (!fileDiff) {
+      sawPureRenameOnly = false;
+      continue;
+    }
+    const destination = fileDiff.newPath
+      ? normalizeRepoPath(fileDiff.newPath)
+      : path;
+    if (fileDiff.renamed && fileDiff.ranges.length === 0) {
+      continue;
+    }
+    sawPureRenameOnly = false;
+    if (fileDiff.ranges.length === 0) {
+      continue;
+    }
+    subjects.push({
+      path: destination,
+      ranges: fileDiff.ranges,
+    });
+  }
+
+  if (subjects.length === 0) {
+    return {
+      kind: "skip",
+      reason: sawPureRenameOnly ? "pure-rename" : "no-subject",
+    };
+  }
+
+  const generatedMutants = [];
+  for (const subject of subjects) {
+    let source;
+    try {
+      source = readSource(subject.path);
+    } catch (error) {
+      return {
+        kind: "error",
+        reason: "parse-failed",
+        message: `Could not read head bytes for ${subject.path}: ${error.message}`,
+      };
+    }
+    if (sourceHasParseErrors(source, subject.path)) {
+      return {
+        kind: "error",
+        reason: "parse-failed",
+        message: `Unparseable guard: ${subject.path}`,
+      };
+    }
+    generatedMutants.push(
+      ...generateMutants(source, subject.path, subject.ranges)
+    );
+  }
+
+  let runnable = [];
+  for (const mutant of generatedMutants) {
+    if (sourceHasParseErrors(mutant.source, mutant.path)) continue;
+    runnable.push(mutant);
+  }
+
+  if (runnable.length === 0) {
+    return { kind: "error", reason: "no-mutants", message: "" };
+  }
+
+  const capped = capRunnableMutants(runnable, cap);
+  return {
+    kind: "ok",
+    subjects,
+    runnable: capped.runnable,
+    truncated: capped.truncated,
+  };
+}
+
+/**
+ * JSON-only artifact schema for the trusted verifier. Additive — does
+ * not change formatExecuteResult's stdout text format. `start` is
+ * included so two same-operator mutants on one line stay distinct.
+ */
+export function toVerifiableResult(result, { baseSha, headSha, prNumber }) {
+  return {
+    verdict: result.verdict,
+    reason: result.reason ?? null,
+    baseSha,
+    headSha,
+    prNumber,
+    mutants: (result.mutants ?? []).map((m) => ({
+      operator: m.operator,
+      path: m.path,
+      line: m.line,
+      start: m.start,
+      status: m.status,
+    })),
+    truncated: result.truncated ?? 0,
   };
 }
 
@@ -977,46 +1129,24 @@ export function executeMutationProof({
     });
   }
 
-  const diffFiles = changedLineRangesFromUnifiedDiff(diffText);
-  const diffByPath = new Map();
-  for (const file of diffFiles) {
-    if (file.newPath) diffByPath.set(normalizeRepoPath(file.newPath), file);
-    if (file.path) diffByPath.set(normalizeRepoPath(file.path), file);
-  }
+  const cap = mutantCap(env);
+  const plan = deriveMutantPlan(
+    { changedFiles, diffText, cap },
+    (path) => gitShow(comparison.head, path, cwd)
+  );
 
-  const subjects = [];
-  let sawPureRenameOnly = true;
-  for (const path of subjectPaths) {
-    const fileDiff = diffByPath.get(path);
-    if (!fileDiff) {
-      sawPureRenameOnly = false;
-      continue;
-    }
-    const destination = fileDiff.newPath
-      ? normalizeRepoPath(fileDiff.newPath)
-      : path;
-    if (fileDiff.renamed && fileDiff.ranges.length === 0) {
-      continue;
-    }
-    sawPureRenameOnly = false;
-    if (fileDiff.ranges.length === 0) {
-      continue;
-    }
-    subjects.push({
-      path: destination,
-      ranges: fileDiff.ranges,
-    });
-  }
-
-  if (subjects.length === 0) {
-    return sawPureRenameOnly
+  if (plan.kind === "skip") {
+    return plan.reason === "pure-rename"
       ? makeSkip("Pure rename with no hunks.")
       : makeSkip("No parseable subject source changed.");
+  }
+  if (plan.kind === "error") {
+    return makeError(plan.reason, { message: plan.message ?? "" });
   }
 
   const dirty = inspectSubjectWorkingTree(
     cwd,
-    subjects.map((subject) => subject.path)
+    plan.subjects.map((subject) => subject.path)
   );
   if (dirty.error) {
     return makeError("dirty-working-tree", {
@@ -1031,9 +1161,8 @@ export function executeMutationProof({
     });
   }
 
-  const generatedMutants = [];
   const originals = new Map();
-  for (const subject of subjects) {
+  for (const subject of plan.subjects) {
     let source;
     try {
       source = gitShow(comparison.head, subject.path, cwd);
@@ -1042,29 +1171,19 @@ export function executeMutationProof({
         message: `Could not read head bytes for ${subject.path}: ${error.message}`,
       });
     }
-    if (sourceHasParseErrors(source, subject.path)) {
-      return makeError("parse-failed", {
-        message: `Unparseable guard: ${subject.path}`,
-      });
-    }
-    const absPath = join(cwd, subject.path);
-    originals.set(absPath, source);
-    generatedMutants.push(
-      ...generateMutants(source, subject.path, subject.ranges).map(
-        (mutant) => ({ ...mutant, absPath, originalBytes: source })
-      )
-    );
+    originals.set(join(cwd, subject.path), source);
   }
 
-  let runnable = [];
-  for (const mutant of generatedMutants) {
-    if (sourceHasParseErrors(mutant.source, mutant.path)) continue;
-    runnable.push(mutant);
-  }
-
-  if (runnable.length === 0) {
-    return makeError("no-mutants");
-  }
+  let runnable = plan.runnable.map((mutant) => ({
+    ...mutant,
+    absPath: join(cwd, mutant.path),
+    originalBytes: originals.get(join(cwd, mutant.path)),
+  }));
+  const truncated = plan.truncated;
+  const truncationExtras = {
+    truncated,
+    message: truncationNote(truncated, cap),
+  };
 
   const timeoutMs = mutantTimeoutMs(env);
   const baseline = runNamedTestFile(namedTestPath, cwd, env);
@@ -1074,15 +1193,6 @@ export function executeMutationProof({
   if (baseline.kind !== "passed") {
     return makeError("red-baseline");
   }
-
-  const cap = mutantCap(env);
-  const capped = capRunnableMutants(runnable, cap);
-  runnable = capped.runnable;
-  const truncated = capped.truncated;
-  const truncationExtras = {
-    truncated,
-    message: truncationNote(truncated, cap),
-  };
 
   const results = [];
   try {
@@ -1119,6 +1229,7 @@ export function executeMutationProof({
                 operator: mutant.operator,
                 path: mutant.path,
                 line: mutant.line,
+                start: mutant.start,
                 status: "flake-disagreement",
               },
             ],
@@ -1157,6 +1268,7 @@ export function executeMutationProof({
       operator: result.mutant.operator,
       path: result.mutant.path,
       line: result.mutant.line,
+      start: result.mutant.start,
       status: result.status,
     }));
 
@@ -1179,12 +1291,43 @@ export function executeMutationProof({
   return makeSurvived(reported, truncationExtras);
 }
 
-export function executeMutationProofMain(argv = process.argv.slice(2)) {
+function comparisonMetaFromArgv(argv, env) {
+  try {
+    const comparison = loadComparison(argv, env);
+    return {
+      baseSha: comparison.eventBase ?? null,
+      headSha: comparison.head ?? null,
+      prNumber:
+        comparison.prNumber === undefined || comparison.prNumber === null
+          ? null
+          : Number(comparison.prNumber),
+    };
+  } catch {
+    return { baseSha: null, headSha: null, prNumber: null };
+  }
+}
+
+export function executeMutationProofMain(
+  argv = process.argv.slice(2),
+  { env = process.env, cwd = process.cwd() } = {}
+) {
   const result = executeMutationProof({
     argv,
-    env: process.env,
-    cwd: process.cwd(),
+    env,
+    cwd,
   });
   process.stdout.write(formatExecuteResult(result));
-  return result;
+  const meta = comparisonMetaFromArgv(argv, env);
+  const payload = toVerifiableResult(result, meta);
+  writeFileSync(
+    join(cwd, RESULT_JSON_NAME),
+    `${JSON.stringify(payload, null, 2)}\n`
+  );
+  return {
+    result,
+    baseSha: payload.baseSha,
+    headSha: payload.headSha,
+    prNumber: payload.prNumber,
+    exitCode: result.exitCode,
+  };
 }
