@@ -38,7 +38,7 @@ vi.mock('@/lib/auth', () => ({
   requireAdmin: (...args: unknown[]) => mocks.requireAdmin(...args),
 }));
 
-vi.mock('@/lib/crm/local', () => ({
+vi.mock('@/lib/crm/subject', () => ({
   resolveCrmSubject: (...args: unknown[]) => mocks.resolveCrmSubject(...args),
 }));
 vi.mock('@/lib/crm/activity', () => ({ recordCrmActivity: vi.fn() }));

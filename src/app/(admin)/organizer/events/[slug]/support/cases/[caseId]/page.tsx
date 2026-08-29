@@ -9,7 +9,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getCurrentSubject, requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { resolveCrmSubject } from '@/lib/crm/local';
+import { resolveCrmSubject } from '@/lib/crm/subject';
 import { CRM_ROLE_LABELS, isCrmSubjectKind } from '@/lib/crm/local-core';
 import {
   SUPPORT_CASE_STATUS_LABELS,

@@ -47,7 +47,7 @@ vi.mock('@/lib/crm/enrichment', () => ({
 }));
 
 // Other action imports pull optional modules; keep them inert.
-vi.mock('@/lib/crm/local', () => ({
+vi.mock('@/lib/crm/subject', () => ({
   resolveCrmSubject: vi.fn(),
 }));
 vi.mock('@/lib/crm/activity', () => ({ recordCrmActivity: vi.fn() }));

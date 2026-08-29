@@ -12,8 +12,8 @@ import { prisma } from '@/lib/db';
 import {
   buildSubjectTimeline,
   loadCrmSubjectEnrichment,
-  resolveCrmSubject,
 } from '@/lib/crm/local';
+import { resolveCrmSubject } from '@/lib/crm/subject';
 import { CRM_PIPELINE_STAGES, CRM_ROLE_LABELS } from '@/lib/crm/local-core';
 import {
   deliverableProgress,
