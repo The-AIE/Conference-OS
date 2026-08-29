@@ -96,12 +96,44 @@ doctrine item 9 (`docs/process/fleet-doctrine-2026-08-10.md`). This verifies
 API shape, not domain logic — it would not have caught the shared-PaymentIntent
 bug above, which was a logic error, not a wrong parameter name.
 
+## Reject-and-refund reconciliation (#1583 / #1584)
+
+The reject-and-refund path (`refundCapturedPayment`,
+`src/app/api/webhooks/stripe/route.ts`) refunds a captured payment when a
+checkout is rejected (demo-mode event, or an already-cancelled/expired
+order) — never keeps money for a ticket that won't be fulfilled. It cannot
+confirm a `pending` refund's eventual outcome synchronously, so:
+
+- A `PendingRefund` row (keyed by the Stripe refund id) is created whenever
+  the outcome isn't `'succeeded'` immediately.
+- `refund.updated` / `refund.failed` (already wired for #1293's external-
+  refund handling, `registration-payment-state.ts`) close it out: a new
+  `resolvePendingRefundIfNeeded` branch runs BEFORE #1293's own
+  `LIVE_PAID`-status logic, because the registration here is already
+  `CANCELLED` by the time the webhook arrives and would otherwise be
+  invisible to that logic entirely. **If you're debugging why an external
+  refund/dispute event seems to have "done nothing," check for a matching
+  `PendingRefund` row first** — this path returns before #1293's logic
+  ever runs.
+- A stuck `PendingRefund` (still `PENDING` past 48h) is surfaced by the
+  `pending-refund-reconcile` Inngest sweep
+  (`src/inngest/pending-refund-reconciliation.ts`) as a
+  `ERR_PAY_LOG_PENDING_REFUND_STUCK`-coded log line — it does not
+  auto-resolve; that needs a human to check Stripe directly (the webhook
+  delivery may simply have been lost) and, once the true state is known,
+  update the `PendingRefund` row's `status` by hand.
+- A `PendingRefund.status = 'FAILED'` row (`ERR_PAY_LOG_CAPTURED_PAYMENT_
+  REFUND_FAILED`, same code #1583 uses for its own synchronous failure) is
+  the durable "manual refund required" signal — the charge was never
+  refunded and the registrant is out that money until someone in Stripe's
+  dashboard resolves it (retry the refund, or a manual payout/adjustment).
+
 ## Related
 
 - `docs/process/fleet-doctrine-2026-08-10.md` — review-process doctrine this
   runbook's "caught by review" claims trace back to.
-- Issue #1293 — external refund/dispute webhook handling (design locked, not
-  yet built).
+- Issue #1293 — external refund/dispute webhook handling
+  (`registration-payment-state.ts`; implemented, not just designed).
 - Issue #92 (closed) — the original "Stripe is test-mode, rotate the key at
   go-live" tracking issue; this runbook is what to read *when* that happens,
   not a substitute for it.

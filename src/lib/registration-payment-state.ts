@@ -82,6 +82,8 @@ export type CanonicalRefund = {
   payment_intent: string | { id: string } | null;
   charge: string | { id: string } | null;
   metadata?: Record<string, string> | null;
+  /** #1584: surfaced on the durable "manual refund required" signal. */
+  failure_reason?: string | null;
 };
 
 export type CanonicalCharge = {
@@ -148,6 +150,30 @@ export type PaymentStateStore = {
     stripeRefundId?: string;
     stripeDisputeId?: string;
   }): Promise<PaymentAuditRecord[]>;
+  /** #1584: the reject-and-refund (#1583) reconciliation record, if any. */
+  findPendingRefund(
+    stripeRefundId: string
+  ): Promise<PendingRefundRecord | null>;
+  /**
+   * Idempotent: a caller must check `PendingRefundRecord.status ===
+   * 'PENDING'` before calling this (see `resolvePendingRefundIfNeeded`) --
+   * this does not itself guard against re-resolving an already-terminal row.
+   */
+  resolvePendingRefund(input: {
+    stripeRefundId: string;
+    status: 'SUCCEEDED' | 'FAILED';
+    lastError?: string | null;
+  }): Promise<void>;
+};
+
+/** #1584: mirrors the `PendingRefund` Prisma model's shape. */
+export type PendingRefundRecord = {
+  stripeRefundId: string;
+  subjectKind: 'REGISTRATION' | 'GROUP_ORDER';
+  subjectId: string;
+  eventId: string;
+  status: 'PENDING' | 'SUCCEEDED' | 'FAILED';
+  lastError?: string | null;
 };
 
 export type StripeCanonicalReader = {
@@ -217,13 +243,34 @@ function refundIsSucceeded(refund: CanonicalRefund): boolean {
 }
 
 export function createMemoryPaymentStateStore(
-  initial: LiveRegistration[]
-): PaymentStateStore & { registrations: LiveRegistration[]; audits: PaymentAuditRecord[] } {
+  initial: LiveRegistration[],
+  initialPendingRefunds: PendingRefundRecord[] = []
+): PaymentStateStore & {
+  registrations: LiveRegistration[];
+  audits: PaymentAuditRecord[];
+  pendingRefunds: PendingRefundRecord[];
+} {
   const registrations = initial.map((row) => ({ ...row }));
   const audits: PaymentAuditRecord[] = [];
+  const pendingRefunds = initialPendingRefunds.map((row) => ({ ...row }));
   return {
     registrations,
     audits,
+    pendingRefunds,
+    async findPendingRefund(stripeRefundId) {
+      const row = pendingRefunds.find(
+        (item) => item.stripeRefundId === stripeRefundId
+      );
+      return row ? { ...row } : null;
+    },
+    async resolvePendingRefund({ stripeRefundId, status, lastError }) {
+      const row = pendingRefunds.find(
+        (item) => item.stripeRefundId === stripeRefundId
+      );
+      if (!row) return;
+      row.status = status;
+      if (lastError !== undefined) row.lastError = lastError;
+    },
     async findByPaymentIntent(paymentIntentId) {
       return registrations.filter((row) => row.stripePaymentId === paymentIntentId);
     },
@@ -276,6 +323,7 @@ function asCanonicalRefund(refund: {
   payment_intent?: string | { id: string } | null;
   charge?: string | { id: string } | null;
   metadata?: Record<string, string> | null;
+  failure_reason?: string | null;
 }): CanonicalRefund {
   return {
     id: refund.id,
@@ -284,6 +332,7 @@ function asCanonicalRefund(refund: {
     payment_intent: refund.payment_intent ?? null,
     charge: refund.charge ?? null,
     metadata: refund.metadata ?? null,
+    failure_reason: refund.failure_reason ?? null,
   };
 }
 
@@ -300,6 +349,33 @@ function auditLogCreateData(entry: PaymentAuditRecord) {
 
 export function createPrismaPaymentStateStore(): PaymentStateStore {
   return {
+    async findPendingRefund(stripeRefundId) {
+      const row = await prisma.pendingRefund.findUnique({
+        where: { stripeRefundId },
+        select: {
+          stripeRefundId: true,
+          subjectKind: true,
+          subjectId: true,
+          eventId: true,
+          status: true,
+        },
+      });
+      return row;
+    },
+    async resolvePendingRefund({ stripeRefundId, status, lastError }) {
+      // Only advance a still-PENDING row -- the caller (applyRefundState /
+      // resolvePendingRefundIfNeeded) already checks this before calling,
+      // but guarding here too means a redelivered event can never move an
+      // already-terminal row backward or re-fire a side effect.
+      await prisma.pendingRefund.updateMany({
+        where: { stripeRefundId, status: 'PENDING' },
+        data: {
+          status,
+          lastError: lastError ?? null,
+          resolvedAt: new Date(),
+        },
+      });
+    },
     async findByPaymentIntent(paymentIntentId) {
       return prisma.registration.findMany({
         where: { stripePaymentId: paymentIntentId },
@@ -556,11 +632,73 @@ async function restoreIfThisRefundCancelled(
   }
 }
 
+/**
+ * #1584: close out a reject-and-refund (#1583) reconciliation record.
+ * This is a clean, independent addition -- it returns before ANY of
+ * applyRefundState's existing LIVE_PAID / restoreIfThisRefundCancelled
+ * logic (I1-I7) ever runs, because a #1583-initiated refund's registration
+ * is already CANCELLED by the time this event arrives and would otherwise
+ * be invisible to all of that logic (see the #1584 schema comment).
+ */
+async function resolvePendingRefundIfNeeded(
+  ctx: ApplyContext,
+  refund: CanonicalRefund
+): Promise<boolean> {
+  const pending = await ctx.store.findPendingRefund(refund.id);
+  if (!pending) return false;
+  if (pending.status !== 'PENDING') {
+    // Already resolved by an earlier delivery of this or another event --
+    // redelivery-safe no-op, on top of the outer withIdempotency(event.id).
+    return true;
+  }
+  if (refundIsSucceeded(refund)) {
+    await ctx.store.resolvePendingRefund({
+      stripeRefundId: refund.id,
+      status: 'SUCCEEDED',
+    });
+    log.info('Pending refund resolved: succeeded', {
+      code: 'PAY_PENDING_REFUND_RESOLVED',
+      stripeEventId: ctx.event.id,
+      stripeRefundId: refund.id,
+      subjectKind: pending.subjectKind,
+      subjectId: pending.subjectId,
+      eventId: pending.eventId,
+    });
+    return true;
+  }
+  if (refundIsFailed(refund)) {
+    await ctx.store.resolvePendingRefund({
+      stripeRefundId: refund.id,
+      status: 'FAILED',
+      lastError: refund.failure_reason ?? null,
+    });
+    log.error(
+      'Pending refund resolved: FAILED — manual reconciliation required',
+      undefined,
+      {
+        code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
+        stripeEventId: ctx.event.id,
+        stripeRefundId: refund.id,
+        subjectKind: pending.subjectKind,
+        subjectId: pending.subjectId,
+        eventId: pending.eventId,
+        failureReason: refund.failure_reason ?? undefined,
+      }
+    );
+    return true;
+  }
+  // Still pending/requires_action -- nothing to resolve yet; wait for the
+  // next refund.updated delivery.
+  return true;
+}
+
 async function applyRefundState(
   ctx: ApplyContext,
   charge: CanonicalCharge | null,
   refund: CanonicalRefund | null
 ): Promise<void> {
+  if (refund && (await resolvePendingRefundIfNeeded(ctx, refund))) return;
+
   const paymentIntentId =
     stripeObjectId(charge?.payment_intent) ??
     stripeObjectId(refund?.payment_intent);

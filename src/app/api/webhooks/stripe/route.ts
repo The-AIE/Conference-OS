@@ -159,9 +159,143 @@ function capturedPaymentRejectedSummary(
   return `${base} (REFUND FAILED — manual reconciliation required)`;
 }
 
+/** #1584: reconciliation subject for a reject-and-refund call. */
+type RefundReconciliationSubject = {
+  kind: 'REGISTRATION' | 'GROUP_ORDER';
+  id: string;
+  eventId: string;
+};
+
+/**
+ * #1584: durable, idempotent tracking row for a refund that did not resolve
+ * to 'succeeded' synchronously. `stripeRefundId` is the natural key --
+ * `refunds.create`'s own idempotency key (below) guarantees a redelivered
+ * webhook gets back the SAME Stripe refund id, so `update: {}` here means
+ * "first write wins," never re-downgrading a row a fast-arriving
+ * refund.updated may have already advanced past PENDING. Failures are
+ * retried, then swallowed (logged at max severity) rather than thrown --
+ * NOT because losing this row is harmless: for a 'PENDING' outcome only
+ * the refund REQUEST has been accepted by Stripe, funds have not
+ * necessarily moved yet, and for a 'FAILED' outcome the refund explicitly
+ * did not happen at all. Losing the row after retries exhausted is a real,
+ * now-logged-loudly degradation of the durable reconciliation record, not
+ * something to shrug off -- it's swallowed here only because throwing
+ * would surface as a 5xx and cause Stripe to redeliver the ORIGINAL
+ * webhook, replaying a cached response rather than retrying this insert.
+ */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Round-2 review finding: the original version of this function swallowed
+ * EVERY upsert failure on the first attempt, permanently losing the
+ * reconciliation record with no trace at all (not even a row for the 48h
+ * sweep to flag) on a transient DB blip. Bounded retry closes the common
+ * "transient write failure" trigger the review described; if all attempts
+ * still fail, this logs at maximum severity with every field a human would
+ * need to hand-create the row from the raw Stripe refund -- a sustained/
+ * total DB outage during this exact window is a residual, now-honestly-
+ * documented risk, not silently pretended away.
+ */
+async function persistPendingRefund(input: {
+  stripeRefundId: string;
+  paymentIntentId: string;
+  subject: RefundReconciliationSubject;
+  status: 'PENDING' | 'FAILED';
+  lastError?: string | null;
+}): Promise<void> {
+  const attempts = 3;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      await prisma.pendingRefund.upsert({
+        where: { stripeRefundId: input.stripeRefundId },
+        create: {
+          stripeRefundId: input.stripeRefundId,
+          paymentIntentId: input.paymentIntentId,
+          subjectKind: input.subject.kind,
+          subjectId: input.subject.id,
+          eventId: input.subject.eventId,
+          status: input.status,
+          lastError: input.lastError ?? null,
+        },
+        update: {},
+      });
+      return;
+    } catch (err) {
+      if (attempt < attempts) {
+        await sleep(200 * attempt);
+        continue;
+      }
+      log.error(
+        'Failed to persist pending-refund reconciliation row after retries -- reconciliation for this refund is now LOST unless manually recreated',
+        err,
+        {
+          code: 'ERR_PAY_LOG_PENDING_REFUND_PERSIST_FAILED',
+          stripeRefundId: input.stripeRefundId,
+          paymentIntent: input.paymentIntentId,
+          subjectKind: input.subject.kind,
+          subjectId: input.subject.id,
+          eventId: input.subject.eventId,
+          status: input.status,
+          lastError: input.lastError ?? undefined,
+          attempts,
+        }
+      );
+    }
+  }
+}
+
+/**
+ * Round-2 review finding: Stripe does not guarantee webhook ordering. The
+ * refund.updated/refund.failed webhook for THIS SAME refund could already
+ * have been delivered and processed (registration-payment-state.ts,
+ * resolvePendingRefundIfNeeded) BEFORE persistPendingRefund's insert above
+ * lands -- that delivery would find no PendingRefund row yet, fall through
+ * as an ordinary external refund against an already-cancelled subject, and
+ * do nothing, leaving a stale PENDING row that only the 48h sweep would
+ * ever catch. Immediately re-checking the refund's CURRENT status right
+ * after our own insert narrows that race window to the gap between these
+ * two Stripe API calls (create, then retrieve, with no application logic
+ * in between) instead of the full, unbounded window up to the next webhook
+ * delivery. If this re-check itself fails, the row is still correctly
+ * PENDING and the 48h sweep remains the backstop, exactly as before.
+ */
+async function closeOutIfAlreadyResolved(
+  refund: Stripe.Response<Stripe.Refund>
+): Promise<void> {
+  try {
+    const fresh = await stripe.refunds.retrieve(refund.id);
+    if (fresh.status === 'succeeded') {
+      await prisma.pendingRefund.updateMany({
+        where: { stripeRefundId: refund.id, status: 'PENDING' },
+        data: { status: 'SUCCEEDED', resolvedAt: new Date() },
+      });
+    } else if (fresh.status === 'failed' || fresh.status === 'canceled') {
+      await prisma.pendingRefund.updateMany({
+        where: { stripeRefundId: refund.id, status: 'PENDING' },
+        data: {
+          status: 'FAILED',
+          lastError: fresh.failure_reason ?? null,
+          resolvedAt: new Date(),
+        },
+      });
+    }
+    // Still pending/requires_action -- nothing to do; the ordinary
+    // refund.updated webhook path closes it out from here.
+  } catch (err) {
+    log.error(
+      'Failed to re-check refund status immediately after persisting PendingRefund',
+      err,
+      { code: 'ERR_PAY_LOG_PENDING_REFUND_RECHECK_FAILED', stripeRefundId: refund.id }
+    );
+  }
+}
+
 async function refundCapturedPayment(
   session: Stripe.Checkout.Session,
-  idempotencyScope: string
+  idempotencyScope: string,
+  subject: RefundReconciliationSubject
 ): Promise<RefundOutcome> {
   const paymentIntent = paymentIntentId(session);
   if (!paymentIntent) {
@@ -187,6 +321,13 @@ async function refundCapturedPayment(
         refundId: refund.id,
         refundStatus: refund.status,
       });
+      await persistPendingRefund({
+        stripeRefundId: refund.id,
+        paymentIntentId: paymentIntent,
+        subject,
+        status: 'FAILED',
+        lastError: refund.failure_reason ?? null,
+      });
       return 'failed';
     }
     const outcome: RefundOutcome =
@@ -198,6 +339,18 @@ async function refundCapturedPayment(
       refundId: refund.id,
       refundStatus: refund.status,
     });
+    if (outcome === 'pending') {
+      // A 'succeeded' outcome here needs no tracking row -- nothing left to
+      // reconcile. See docs/runbooks or #1584 for the refund.updated
+      // handler (registration-payment-state.ts) that closes this out.
+      await persistPendingRefund({
+        stripeRefundId: refund.id,
+        paymentIntentId: paymentIntent,
+        subject,
+        status: 'PENDING',
+      });
+      await closeOutIfAlreadyResolved(refund);
+    }
     return outcome;
   } catch (err) {
     log.error('Failed to create refund for a captured payment', err, {
@@ -205,6 +358,11 @@ async function refundCapturedPayment(
       sessionId: session.id,
       paymentIntent,
     });
+    // stripe.refunds.create itself threw -- no refund object/id exists to
+    // track. There is nothing for a future refund.updated/refund.failed
+    // event to ever match against, so there is no PendingRefund row to
+    // create; the log line above (and #1583's existing activity-log entry)
+    // is the durable record of this terminal failure.
     return 'failed';
   }
 }
@@ -527,7 +685,12 @@ export async function POST(request: NextRequest) {
           // refunded, never kept. Same money-safety contract as the single path.
           const refundStatus = await refundCapturedPayment(
             session,
-            `group-order-${confirmation.order.id}`
+            `group-order-${confirmation.order.id}`,
+            {
+              kind: 'GROUP_ORDER',
+              id: confirmation.order.id,
+              eventId: confirmation.order.eventId,
+            }
           );
           const capturedPaymentRejectedFields = {
             code:
@@ -621,7 +784,12 @@ export async function POST(request: NextRequest) {
           // must come back. Idempotent per registration id under webhook retries.
           const refundStatus = await refundCapturedPayment(
             session,
-            `registration-${confirmation.registration.id}`
+            `registration-${confirmation.registration.id}`,
+            {
+              kind: 'REGISTRATION',
+              id: confirmation.registration.id,
+              eventId: confirmation.registration.eventId,
+            }
           );
           // Cause-neutral code/activity name (round-3 review finding): this
           // path fires both for a genuine demo-mode reject AND for an
