@@ -45,7 +45,12 @@ export type PushGoogleAdsCampaignResult =
       externalAdGroupId?: string;
       landingUrls: string[];
     }
-  | { success: false; error: string; credentialError?: boolean };
+  | {
+      success: false;
+      error: string;
+      credentialError?: boolean;
+      budgetMismatch?: boolean;
+    };
 
 /**
  * Create a Google Ads Search campaign + ad group + RSA ads from a stored
@@ -57,6 +62,8 @@ export async function pushAssetSetToGoogleAds(input: {
   slug: string;
   assetSetId: string;
   dailyBudgetAmount?: string;
+  /** Amount the operator saw and confirmed. Compared only — never submitted. */
+  confirmedBudget: string;
   status?: 'DRAFT' | 'ACTIVE' | 'PAUSED';
 }): Promise<PushGoogleAdsCampaignResult> {
   const access = await requireOrganizerEventAccess({
@@ -68,6 +75,15 @@ export async function pushAssetSetToGoogleAds(input: {
   }
   if (!(await isAdsChannelEnabledForSite('google'))) {
     return { success: false, error: channelDisabledMessage('google') };
+  }
+  const submittedBudget = input.dailyBudgetAmount ?? '25.00';
+  if (input.confirmedBudget !== submittedBudget) {
+    return {
+      success: false,
+      error:
+        'Spend confirmation does not match the daily budget about to be submitted.',
+      budgetMismatch: true,
+    };
   }
   const userId = access.userId;
 
@@ -137,7 +153,7 @@ export async function pushAssetSetToGoogleAds(input: {
     event: set.event,
     package: pkg,
     assetSetId: set.id,
-    dailyBudgetAmount: input.dailyBudgetAmount,
+    dailyBudgetAmount: submittedBudget,
     status: input.status ?? 'DRAFT',
   });
 
@@ -162,7 +178,7 @@ export async function pushAssetSetToGoogleAds(input: {
       name: `${set.event.name} — ${set.intent}`,
       status: localStatus,
       landingUrl: primaryLanding,
-      dailyBudgetAmount: input.dailyBudgetAmount ?? '25.00',
+      dailyBudgetAmount: submittedBudget,
       currencyCode: 'USD',
       packageSnapshot: pkg as object,
       createdByClerkId: userId,
@@ -200,13 +216,15 @@ export async function pushAssetSetToGoogleAds(input: {
 
 export type UpdateGoogleAdsCampaignResult =
   | { success: true; status: string }
-  | { success: false; error: string; credentialError?: boolean };
+  | { success: false; error: string; credentialError?: boolean; budgetMismatch?: boolean };
 
 export async function updateGoogleAdsCampaignStatus(input: {
   eventId: string;
   slug: string;
   campaignId: string;
   status: 'ACTIVE' | 'PAUSED' | 'ARCHIVED' | 'DRAFT';
+  /** Amount the operator saw and confirmed. Required, and compared, only when activating spend. */
+  confirmedBudget?: string;
 }): Promise<UpdateGoogleAdsCampaignResult> {
   await requireAdmin();
 
@@ -224,6 +242,18 @@ export async function updateGoogleAdsCampaignStatus(input: {
   });
   if (!row) {
     return { success: false, error: 'Campaign not found.' };
+  }
+
+  if (input.status === 'ACTIVE') {
+    const liveBudget = row.dailyBudgetAmount ?? '25.00';
+    if (input.confirmedBudget !== liveBudget) {
+      return {
+        success: false,
+        error:
+          'Spend confirmation does not match the campaign daily budget.',
+        budgetMismatch: true,
+      };
+    }
   }
 
   const adapter = createGoogleAdsAdapter();

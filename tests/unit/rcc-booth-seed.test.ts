@@ -5,11 +5,17 @@
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   activeRccBoothRows,
+  applyBoothSpaceRetirementWrite,
+  boothSpaceRetireCasWhere,
+  boothSpaceRetireConflictReason,
+  desiredRccBooth,
   groupRccBoothsByFloor,
   parseRccBoothCsv,
+  planBoothSpaceSeedWrite,
+  planVenueBoothSeedWrite,
   rccBoothNotes,
   retiredRccBoothRows,
 } from '@/lib/rcc-booth-seed';
@@ -219,6 +225,250 @@ describe('groupRccBoothsByFloor', () => {
     expect([...byFloor.keys()].sort()).toEqual([3, 4]);
     expect(byFloor.get(3)!.map((r) => r.boothNumber)).toEqual(['1', '3']);
     expect(byFloor.get(4)!.map((r) => r.boothNumber)).toEqual(['2']);
+  });
+});
+
+describe('desiredRccBooth + seed write plans (#992)', () => {
+  it('maps retired-prior-vintage rows to archived VenueBooth + RETIRED BoothSpace', () => {
+    const csv = `${HEADER}\n89,4,Zone,retired-prior-vintage,gone`;
+    const [row] = parseRccBoothCsv(csv).rows;
+    expect(desiredRccBooth(row!)).toEqual({
+      boothNumber: '89',
+      floor: 4,
+      archived: true,
+      boothSpaceStatus: 'RETIRED',
+      notes: 'Zone — gone',
+      sizeLabel: '10x10',
+    });
+  });
+
+  it('maps active rows to unarchived VenueBooth + AVAILABLE BoothSpace', () => {
+    const csv = `${HEADER}\n1,3,Zone,active,`;
+    const [row] = parseRccBoothCsv(csv).rows;
+    expect(desiredRccBooth(row!).archived).toBe(false);
+    expect(desiredRccBooth(row!).boothSpaceStatus).toBe('AVAILABLE');
+  });
+
+  it('plans create / reuse / archived-flag update for VenueBooth without touching sizeLabel', () => {
+    expect(
+      planVenueBoothSeedWrite({
+        existing: null,
+        desired: { archived: true },
+      })
+    ).toEqual({ action: 'create', archived: true });
+
+    expect(
+      planVenueBoothSeedWrite({
+        existing: { archived: true, geometry: null },
+        desired: { archived: true },
+      })
+    ).toEqual({ action: 'reuse' });
+
+    expect(
+      planVenueBoothSeedWrite({
+        existing: { archived: false, geometry: null },
+        desired: { archived: true },
+      })
+    ).toEqual({ action: 'update', archived: true });
+  });
+
+  it('updates VenueBooth geometry on re-run only when geometry is supplied', () => {
+    const geom = { x: 1, y: 2, w: 3, h: 4 };
+    expect(
+      planVenueBoothSeedWrite({
+        existing: { archived: false, geometry: null },
+        desired: { archived: false, geometry: geom },
+      })
+    ).toEqual({ action: 'update', archived: false, geometry: geom });
+
+    expect(
+      planVenueBoothSeedWrite({
+        existing: { archived: false, geometry: geom },
+        desired: { archived: false },
+      })
+    ).toEqual({ action: 'reuse' });
+  });
+
+  it('never unarchives an organizer-archived template when the CSV row is still active', () => {
+    // Trigger: seed created active booth → organizer archived it → seed re-run
+    // with unchanged active CSV must not write archived=false.
+    expect(
+      planVenueBoothSeedWrite({
+        existing: { archived: true, geometry: null },
+        desired: { archived: false },
+      })
+    ).toEqual({ action: 'reuse' });
+  });
+
+  it('may still update geometry on an archived booth without unarchiving it', () => {
+    const geom = { x: 1, y: 2, w: 3, h: 4 };
+    expect(
+      planVenueBoothSeedWrite({
+        existing: { archived: true, geometry: null },
+        desired: { archived: false, geometry: geom },
+      })
+    ).toEqual({ action: 'update', archived: true, geometry: geom });
+  });
+
+  it('creates RETIRED BoothSpace rows and does not clobber a live assignment', () => {
+    expect(
+      planBoothSpaceSeedWrite({
+        existing: null,
+        desired: { status: 'RETIRED' },
+      })
+    ).toEqual({ action: 'create', status: 'RETIRED' });
+
+    expect(
+      planBoothSpaceSeedWrite({
+        existing: { status: 'AVAILABLE', geometry: null },
+        desired: { status: 'RETIRED' },
+      })
+    ).toEqual({ action: 'update', status: 'RETIRED' });
+
+    expect(
+      planBoothSpaceSeedWrite({
+        existing: { status: 'ASSIGNED', geometry: null },
+        desired: { status: 'AVAILABLE' },
+      })
+    ).toEqual({ action: 'reuse' });
+
+    expect(
+      planBoothSpaceSeedWrite({
+        existing: { status: 'RETIRED', geometry: null },
+        desired: { status: 'RETIRED' },
+      })
+    ).toEqual({ action: 'reuse' });
+  });
+
+  it('refuses to retire an ASSIGNED booth with a sponsor link (conflict, no change)', () => {
+    // Trigger: booth 89 is ASSIGNED with eventSponsorId → seed desired RETIRED
+    // must not write RETIRED (or geometry); surface a conflict instead.
+    const decision = planBoothSpaceSeedWrite({
+      existing: {
+        status: 'ASSIGNED',
+        geometry: null,
+        eventSponsorId: 'es_sponsor_1',
+      },
+      desired: { status: 'RETIRED' },
+    });
+    expect(decision).toEqual({
+      action: 'conflict',
+      reason: expect.stringMatching(/ASSIGNED/i),
+    });
+    expect(decision).not.toMatchObject({ status: 'RETIRED' });
+  });
+
+  it('refuses to retire a HELD booth or any row with a remaining sponsor link', () => {
+    expect(
+      planBoothSpaceSeedWrite({
+        existing: { status: 'HELD', geometry: null, eventSponsorId: 'es_hold_1' },
+        desired: { status: 'RETIRED' },
+      })
+    ).toMatchObject({ action: 'conflict' });
+
+    expect(
+      planBoothSpaceSeedWrite({
+        existing: { status: 'AVAILABLE', geometry: null, eventSponsorId: 'es_stale_1' },
+        desired: { status: 'RETIRED' },
+      })
+    ).toMatchObject({ action: 'conflict' });
+
+    expect(
+      planBoothSpaceSeedWrite({
+        existing: { status: 'BLOCKED', geometry: null },
+        desired: { status: 'RETIRED' },
+      })
+    ).toEqual({ action: 'update', status: 'RETIRED' });
+  });
+
+  it('CAS race: pre-check passes, updateMany count 0, conflict surfaced, not counted, exit 1 under --apply', async () => {
+    // Trigger: AVAILABLE + unlinked at the static read, then a sponsor
+    // holds/assigns before the write so the CAS matches 0 rows.
+    const existing = {
+      status: 'AVAILABLE',
+      geometry: null,
+      eventSponsorId: null,
+    };
+    const plan = planBoothSpaceSeedWrite({
+      existing,
+      desired: { status: 'RETIRED' },
+    });
+    expect(plan).toEqual({ action: 'update', status: 'RETIRED' });
+
+    const raced = {
+      status: 'ASSIGNED',
+      geometry: null,
+      eventSponsorId: 'es_sponsor_1',
+    };
+    const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+    const findUnique = vi.fn().mockResolvedValue(raced);
+
+    const result = await applyBoothSpaceRetirementWrite({
+      db: { updateMany, findUnique },
+      id: 'booth_89',
+      boothNumber: '89',
+    });
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: boothSpaceRetireCasWhere('booth_89'),
+      data: { status: 'RETIRED' },
+    });
+    expect(findUnique).toHaveBeenCalledWith({ where: { id: 'booth_89' } });
+    expect(result.action).toBe('conflict');
+    expect(result.updated).toBe(0);
+    expect(result.conflicts).toEqual([
+      { boothNumber: '89', reason: boothSpaceRetireConflictReason(raced) },
+    ]);
+    expect(result.exitCode).toBe(1);
+  });
+
+  it('positive: AVAILABLE unlinked row genuinely retires when updateMany count is 1', async () => {
+    const existing = {
+      status: 'AVAILABLE',
+      geometry: null,
+      eventSponsorId: null,
+    };
+    const plan = planBoothSpaceSeedWrite({
+      existing,
+      desired: { status: 'RETIRED' },
+    });
+    expect(plan).toEqual({ action: 'update', status: 'RETIRED' });
+
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const findUnique = vi.fn();
+
+    const result = await applyBoothSpaceRetirementWrite({
+      db: { updateMany, findUnique },
+      id: 'booth_89',
+      boothNumber: '89',
+    });
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: boothSpaceRetireCasWhere('booth_89'),
+      data: { status: 'RETIRED' },
+    });
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      action: 'updated',
+      updated: 1,
+      conflicts: [],
+      exitCode: undefined,
+    });
+  });
+
+  it('records booths 89-92 from the committed CSV as RETIRED desired rows', () => {
+    const csvPath = path.join(
+      process.cwd(),
+      'prisma',
+      'seed-data',
+      'rcc-booth-inventory.csv'
+    );
+    const { rows } = parseRccBoothCsv(readFileSync(csvPath, 'utf-8'));
+    const retired = retiredRccBoothRows(rows).map(desiredRccBooth);
+    expect(retired.map((r) => r.boothNumber).sort()).toEqual(['89', '90', '91', '92']);
+    expect(retired.every((r) => r.archived && r.boothSpaceStatus === 'RETIRED')).toBe(
+      true
+    );
   });
 });
 

@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { Copy, Download, ExternalLink, Trash2 } from "lucide-react";
+import { Copy, Download, ExternalLink, Megaphone, Trash2 } from "lucide-react";
 import { intentLabel } from "@/lib/promotions/types";
 import type { AssetSetRow } from "../promotions-client-types";
 
@@ -25,18 +25,28 @@ export function PromotionAssetBrowser({
   assetSets,
   selected,
   isPending,
+  launchChannels,
+  defaultDailyBudget,
   onSelect,
   onExport,
   onDelete,
   onCopyText,
+  onLaunch,
 }: {
   assetSets: AssetSetRow[];
   selected: AssetSetRow | null;
   isPending: boolean;
+  /** Channels whose toggle is on AND connection is live (#1684). */
+  launchChannels: { meta: boolean; linkedin: boolean; google: boolean };
+  defaultDailyBudget: string;
   onSelect: (assetSetId: string) => void;
   onExport: (assetSetId: string) => void;
   onDelete: (assetSetId: string) => void;
   onCopyText: (text: string, label: string) => Promise<void>;
+  onLaunch: (
+    channel: "meta" | "linkedin" | "google",
+    assetSetId: string,
+  ) => void;
 }) {
   return (
     <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
@@ -96,6 +106,40 @@ export function PromotionAssetBrowser({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {selected.channelHint === "meta" && launchChannels.meta && (
+                  <button
+                    type="button"
+                    onClick={() => onLaunch("meta", selected.id)}
+                    disabled={isPending}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+                  >
+                    <Megaphone className="size-3.5" aria-hidden />
+                    Launch on Meta (${defaultDailyBudget}/day)
+                  </button>
+                )}
+                {selected.channelHint === "linkedin" &&
+                  launchChannels.linkedin && (
+                    <button
+                      type="button"
+                      onClick={() => onLaunch("linkedin", selected.id)}
+                      disabled={isPending}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+                    >
+                      <Megaphone className="size-3.5" aria-hidden />
+                      Launch on LinkedIn (${defaultDailyBudget}/day)
+                    </button>
+                  )}
+                {selected.channelHint === "google" && launchChannels.google && (
+                  <button
+                    type="button"
+                    onClick={() => onLaunch("google", selected.id)}
+                    disabled={isPending}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+                  >
+                    <Megaphone className="size-3.5" aria-hidden />
+                    Launch on Google Ads (${defaultDailyBudget}/day)
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onExport(selected.id)}

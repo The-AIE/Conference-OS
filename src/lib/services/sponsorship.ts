@@ -56,6 +56,23 @@ import {
 
 const log = createLogger("lib-services-sponsorship");
 
+/** Structured failure when a mutation targets a terminal RETIRED BoothSpace. */
+export const BOOTH_RETIRED_ERROR_MESSAGE = "Booth is retired and read-only";
+
+export class BoothRetiredError extends Error {
+  readonly code = "BOOTH_RETIRED" as const;
+  constructor() {
+    super(BOOTH_RETIRED_ERROR_MESSAGE);
+    this.name = "BoothRetiredError";
+  }
+}
+
+function throwIfBoothRetired(status: string): void {
+  if (status === "RETIRED") {
+    throw new BoothRetiredError();
+  }
+}
+
 export {
   openEventSponsorContractUrl,
   sealEventSponsorContractUrl,
@@ -711,15 +728,37 @@ export async function updateBooth(
   boothId: string,
   data: Partial<{ sizeLabel: string; price: number | null; tierIds: string[]; notes: string | null; status: "AVAILABLE" | "BLOCKED" }>
 ) {
-  return prisma.boothSpace.update({ where: { id: boothId }, data });
+  const updated = await prisma.boothSpace.updateMany({
+    where: { id: boothId, status: { not: "RETIRED" } },
+    data,
+  });
+  if (updated.count === 0) {
+    const booth = await prisma.boothSpace.findUniqueOrThrow({ where: { id: boothId } });
+    throwIfBoothRetired(booth.status);
+    throw new Error("Booth could not be updated.");
+  }
+  return prisma.boothSpace.findUniqueOrThrow({ where: { id: boothId } });
 }
 
 export async function deleteBooth(boothId: string) {
   const booth = await prisma.boothSpace.findUniqueOrThrow({ where: { id: boothId } });
+  throwIfBoothRetired(booth.status);
   if (booth.status === "ASSIGNED") {
     throw new Error("Cannot delete an assigned booth. Release it first.");
   }
-  return prisma.boothSpace.delete({ where: { id: boothId } });
+  const deleted = await prisma.boothSpace.deleteMany({
+    where: { id: boothId, status: { not: "RETIRED" } },
+  });
+  if (deleted.count === 0) {
+    const current = await prisma.boothSpace.findUnique({ where: { id: boothId } });
+    if (!current) throw new Error("Booth not found.");
+    throwIfBoothRetired(current.status);
+    if (current.status === "ASSIGNED") {
+      throw new Error("Cannot delete an assigned booth. Release it first.");
+    }
+    throw new Error("Booth could not be deleted.");
+  }
+  return booth;
 }
 
 function boothIsClaimable(booth: { status: string; heldUntil: Date | null; eventSponsorId: string | null }, eventSponsorId: string) {
@@ -743,7 +782,7 @@ export async function listBoothsForSponsor(eventSponsorId: string) {
   const now = new Date();
   return booths
     .filter((b) => {
-      if (b.status === "BLOCKED") return false;
+      if (b.status === "BLOCKED" || b.status === "RETIRED") return false;
       if (sizeOptions.length > 0 && !sizeOptions.includes(b.sizeLabel)) return false;
       if (b.tierIds.length > 0 && !b.tierIds.includes(es.tierId)) return false;
       return true;
@@ -786,6 +825,7 @@ export async function holdBooth(eventSponsorId: string, boothId: string) {
     }
 
     const booth = await tx.boothSpace.findUniqueOrThrow({ where: { id: boothId } });
+    throwIfBoothRetired(booth.status);
     if (booth.eventId !== es.eventId) throw new Error("Booth belongs to a different event.");
     if (es.tier.boothSizeOptions.length > 0 && !es.tier.boothSizeOptions.includes(booth.sizeLabel)) {
       throw new Error(`Your level allows ${es.tier.boothSizeOptions.join(" or ")} booths only.`);
@@ -816,6 +856,8 @@ export async function holdBooth(eventSponsorId: string, boothId: string) {
       data: { status: "HELD", eventSponsorId, heldUntil },
     });
     if (updated.count === 0) {
+      const current = await tx.boothSpace.findUniqueOrThrow({ where: { id: boothId } });
+      throwIfBoothRetired(current.status);
       throw new Error(`Booth ${booth.boothNumber} was just taken. Pick another.`);
     }
     return tx.boothSpace.findUniqueOrThrow({ where: { id: boothId } });
@@ -830,6 +872,8 @@ export async function confirmBooth(eventSponsorId: string, boothId: string) {
       data: { status: "ASSIGNED", heldUntil: null },
     });
     if (updated.count === 0) {
+      const current = await tx.boothSpace.findUniqueOrThrow({ where: { id: boothId } });
+      throwIfBoothRetired(current.status);
       throw new Error("Your hold expired or the booth was released. Pick again.");
     }
     const booth = await tx.boothSpace.findUniqueOrThrow({ where: { id: boothId } });
@@ -844,16 +888,23 @@ export async function confirmBooth(eventSponsorId: string, boothId: string) {
 export async function releaseBooth(boothId: string) {
   return prisma.$transaction(async (tx) => {
     const booth = await tx.boothSpace.findUniqueOrThrow({ where: { id: boothId } });
+    throwIfBoothRetired(booth.status);
+    const updated = await tx.boothSpace.updateMany({
+      where: { id: boothId, status: { not: "RETIRED" } },
+      data: { status: "AVAILABLE", eventSponsorId: null, heldUntil: null },
+    });
+    if (updated.count === 0) {
+      const current = await tx.boothSpace.findUniqueOrThrow({ where: { id: boothId } });
+      throwIfBoothRetired(current.status);
+      throw new Error("Booth could not be released.");
+    }
     if (booth.eventSponsorId) {
       await tx.eventSponsor.update({
         where: { id: booth.eventSponsorId },
         data: { boothNumber: null, boothLocation: null },
       });
     }
-    return tx.boothSpace.update({
-      where: { id: boothId },
-      data: { status: "AVAILABLE", eventSponsorId: null, heldUntil: null },
-    });
+    return tx.boothSpace.findUniqueOrThrow({ where: { id: boothId } });
   });
 }
 
@@ -863,7 +914,7 @@ export async function boothAvailability(eventId: string) {
   const now = new Date();
   const summary: Record<string, { total: number; available: number }> = {};
   for (const b of booths) {
-    if (b.status === "BLOCKED") continue;
+    if (b.status === "BLOCKED" || b.status === "RETIRED") continue;
     summary[b.sizeLabel] ??= { total: 0, available: 0 };
     summary[b.sizeLabel].total += 1;
     const free =

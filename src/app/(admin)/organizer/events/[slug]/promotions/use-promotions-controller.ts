@@ -18,6 +18,9 @@ import {
   deletePromotionAssetSet,
   exportPromotionAssetSet,
   generatePromotionAssets,
+  pushAssetSetToGoogleAds,
+  pushAssetSetToLinkedIn,
+  pushAssetSetToMeta,
   runPromotionPlaybook,
   setPromotionAdsChannelToggle,
   syncPromoChannelSpend,
@@ -28,6 +31,9 @@ import {
   updateLinkedInCampaignStatus,
   updateMetaCampaignStatus,
 } from "./actions";
+
+/** Matches the server-side launch/reactivation fallback exactly (#1684). */
+export const DEFAULT_DAILY_BUDGET = "25.00";
 import type {
   AssetSetRow,
   CampaignStatus,
@@ -350,6 +356,52 @@ export function usePromotionsController({
     });
   };
 
+  // #1684: launching a paid campaign from a generated asset set. Restored
+  // after the #1688 refactor dropped the launch flow entirely (round-3
+  // review finding on #1690) — confirmation names the budget before the
+  // transition starts, and confirmedBudget must equal what the server
+  // resolves or the launch is rejected.
+  const handleLaunchPaidCampaign = (
+    channel: "meta" | "linkedin" | "google",
+    assetSetId: string,
+  ) => {
+    const dailyBudget = DEFAULT_DAILY_BUDGET;
+    const label =
+      channel === "meta"
+        ? "Meta"
+        : channel === "linkedin"
+          ? "LinkedIn"
+          : "Google Ads";
+    if (
+      !confirm(
+        `Launch this ${label} campaign with a daily budget of $${dailyBudget}? This will create a paid campaign.`,
+      )
+    ) {
+      return;
+    }
+    startTransition(async () => {
+      const payload = {
+        eventId: event.id,
+        slug: event.slug,
+        assetSetId,
+        dailyBudgetAmount: dailyBudget,
+        confirmedBudget: dailyBudget,
+      };
+      const result =
+        channel === "meta"
+          ? await pushAssetSetToMeta(payload)
+          : channel === "linkedin"
+            ? await pushAssetSetToLinkedIn(payload)
+            : await pushAssetSetToGoogleAds(payload);
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(`${label} campaign created.`);
+      router.refresh();
+    });
+  };
+
   const copyText = async (text: string, label: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -370,13 +422,42 @@ export function usePromotionsController({
     });
   };
 
+  // #1684: activating spend requires a per-launch confirmation naming the
+  // budget; the server compares confirmedBudget to the campaign row and
+  // rejects on mismatch, so this value must be what the operator saw.
+  // Fallback mirrors the server's ('25.00') exactly.
+  const confirmSpend = (
+    dailyBudgetAmount: string | null | undefined,
+    channelLabel: string,
+  ): string | null => {
+    const budget = dailyBudgetAmount ?? "25.00";
+    if (
+      !confirm(
+        `Resume ${channelLabel} paid delivery at $${budget}/day? This spends real ad budget.`,
+      )
+    ) {
+      return null;
+    }
+    return budget;
+  };
+
   const handleLinkedInStatus = (campaignId: string, status: CampaignStatus) => {
+    let confirmedBudget: string | undefined;
+    if (status === "ACTIVE") {
+      const budget = confirmSpend(
+        linkedInCampaigns.find((c) => c.id === campaignId)?.dailyBudgetAmount,
+        "LinkedIn",
+      );
+      if (budget === null) return;
+      confirmedBudget = budget;
+    }
     startTransition(async () => {
       const result = await updateLinkedInCampaignStatus({
         eventId: event.id,
         slug: event.slug,
         campaignId,
         status,
+        confirmedBudget,
       });
       if (!result.success) {
         toast.error(result.error);
@@ -413,12 +494,22 @@ export function usePromotionsController({
   };
 
   const handleMetaStatus = (campaignId: string, status: CampaignStatus) => {
+    let confirmedBudget: string | undefined;
+    if (status === "ACTIVE") {
+      const budget = confirmSpend(
+        metaCampaigns.find((c) => c.id === campaignId)?.dailyBudgetAmount,
+        "Meta",
+      );
+      if (budget === null) return;
+      confirmedBudget = budget;
+    }
     startTransition(async () => {
       const result = await updateMetaCampaignStatus({
         eventId: event.id,
         slug: event.slug,
         campaignId,
         status,
+        confirmedBudget,
       });
       if (!result.success) {
         toast.error(result.error);
@@ -436,12 +527,22 @@ export function usePromotionsController({
     campaignId: string,
     status: CampaignStatus,
   ) => {
+    let confirmedBudget: string | undefined;
+    if (status === "ACTIVE") {
+      const budget = confirmSpend(
+        googleAdsCampaigns.find((c) => c.id === campaignId)?.dailyBudgetAmount,
+        "Google Ads",
+      );
+      if (budget === null) return;
+      confirmedBudget = budget;
+    }
     startTransition(async () => {
       const result = await updateGoogleAdsCampaignStatus({
         eventId: event.id,
         slug: event.slug,
         campaignId,
         status,
+        confirmedBudget,
       });
       if (!result.success) {
         toast.error(result.error);
@@ -524,6 +625,15 @@ export function usePromotionsController({
         ? "text-red-400"
         : "text-amber-300";
 
+  // Which channels can launch a paid campaign right now (#1684): the
+  // channel toggle is on AND the connection is live. Drives the launch
+  // buttons in PromotionAssetBrowser.
+  const launchChannels = {
+    meta: Boolean(adsToggles.metaAdsEnabled && metaState?.connected),
+    linkedin: Boolean(adsToggles.linkedInAdsEnabled && linkedInState?.connected),
+    google: Boolean(adsToggles.googleAdsEnabled && googleAdsState?.connected),
+  };
+
   return {
     adsToggles,
     assetSets,
@@ -533,6 +643,8 @@ export function usePromotionsController({
     copyText,
     count,
     googleAdsCampaigns,
+    handleLaunchPaidCampaign,
+    launchChannels,
     googleAdsState,
     googleAdsStatusColor,
     handleAdsChannelToggle,

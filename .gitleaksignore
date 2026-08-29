@@ -112,3 +112,14 @@ d264d657ca5be2ea2b94fabb6bc2450aed491c09:tests/spec/auth-matrix.spec.ts:stripe-a
 # same line (verified with git show), needing its own fingerprint because
 # gitleaks fingerprints each commit separately.
 6d81253e6a722fe73fa562c3243a548364b4938a:src/app/(admin)/organizer/events/[slug]/promotions/promotions-client.tsx:linkedin-client-secret:105
+
+# The first explanatory comment for the entry above quoted the matched
+# parameter declaration and became a historical finding itself. The current
+# prose no longer quotes it; this suppresses only that exact comment commit.
+14c2d23e9305b560e972e3a070e0f46568967480:.gitleaksignore:linkedin-client-secret:111
+
+# 2026-08-29, #1701: the same recurring LinkedIn-rule false positive appeared
+# on the typed campaigns parameter default after the promotions controller was
+# extracted. Hand-verified at the exact historical commit: this is an ordinary
+# TypeScript declaration with an empty-array default, not credential material.
+f96c2e5ed5425b94f793eb52d34f24c264542f98:src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts:linkedin-client-secret:45

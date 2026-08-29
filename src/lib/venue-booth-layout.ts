@@ -30,6 +30,8 @@ export type VenueBoothTemplate = {
   sizeLabel: string;
   geometry: unknown;
   displayOrder: number;
+  /** Venue-template lifecycle (#992). Archived templates never instantiate. */
+  archived?: boolean;
 };
 
 export type PlannedBoothSpaceCreate = {
@@ -46,6 +48,8 @@ export type InstantiationPlan = {
   skippedAlreadyInstantiated: string[];
   /** Selected venue booth ids that were not in the layout template set. */
   skippedMissing: string[];
+  /** Selected archived templates — hard-excluded, never instantiated (#992). */
+  skippedArchived: string[];
 };
 
 function isFiniteNumber(value: unknown): value is number {
@@ -154,6 +158,7 @@ export function normalizeOptionalFloorPlanUrl(
  * Plan which venue template booths should become event BoothSpace rows.
  * Skips booth numbers already on the event (unique constraint safe).
  * Dedupes selected ids while preserving first-seen order.
+ * Archived templates are hard-excluded (#992): never instantiated, even if selected.
  */
 export function planVenueBoothInstantiation(args: {
   selectedVenueBoothIds: string[];
@@ -169,6 +174,7 @@ export function planVenueBoothInstantiation(args: {
   const toCreate: PlannedBoothSpaceCreate[] = [];
   const skippedAlreadyInstantiated: string[] = [];
   const skippedMissing: string[] = [];
+  const skippedArchived: string[] = [];
   const mapUrl = args.floorPlanUrl ?? null;
 
   for (const rawId of args.selectedVenueBoothIds) {
@@ -185,6 +191,11 @@ export function planVenueBoothInstantiation(args: {
     const boothNumber = booth.boothNumber.trim();
     if (!boothNumber) {
       skippedMissing.push(id);
+      continue;
+    }
+
+    if (booth.archived) {
+      skippedArchived.push(boothNumber);
       continue;
     }
 
@@ -205,7 +216,7 @@ export function planVenueBoothInstantiation(args: {
     });
   }
 
-  return { toCreate, skippedAlreadyInstantiated, skippedMissing };
+  return { toCreate, skippedAlreadyInstantiated, skippedMissing, skippedArchived };
 }
 
 /** Sort key for layout lists (displayOrder, then name). */

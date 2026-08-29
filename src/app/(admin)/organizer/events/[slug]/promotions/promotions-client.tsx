@@ -14,7 +14,10 @@ import { PromotionGeneratorSection } from "./components/promotion-generator-sect
 import { PromotionPlaybooksSection } from "./components/promotion-playbooks-section";
 import { PromotionsOverviewSection } from "./components/promotions-overview-section";
 import type { PromotionsClientProps } from "./promotions-client-types";
-import { usePromotionsController } from "./use-promotions-controller";
+import {
+  DEFAULT_DAILY_BUDGET,
+  usePromotionsController,
+} from "./use-promotions-controller";
 
 export function PromotionsClient(props: PromotionsClientProps) {
   const controller = usePromotionsController(props);
@@ -100,10 +103,13 @@ export function PromotionsClient(props: PromotionsClientProps) {
         assetSets={controller.assetSets}
         selected={controller.selected}
         isPending={controller.isPending}
+        launchChannels={controller.launchChannels}
+        defaultDailyBudget={DEFAULT_DAILY_BUDGET}
         onSelect={controller.setSelectedId}
         onExport={controller.handleExport}
         onDelete={controller.handleDelete}
         onCopyText={controller.copyText}
+        onLaunch={controller.handleLaunchPaidCampaign}
       />
     </div>
   );

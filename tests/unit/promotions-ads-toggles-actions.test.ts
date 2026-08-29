@@ -223,6 +223,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
       eventId: 'evt_1',
       slug: 'all-things-ai',
       assetSetId: 'set_1',
+      confirmedBudget: '25.00',
     });
 
     expect(result.success).toBe(false);
@@ -240,6 +241,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
       eventId: 'evt_1',
       slug: 'all-things-ai',
       assetSetId: 'set_1',
+      confirmedBudget: '25.00',
     });
 
     expect(result.success).toBe(false);
@@ -257,6 +259,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
       eventId: 'evt_1',
       slug: 'all-things-ai',
       assetSetId: 'set_1',
+      confirmedBudget: '25.00',
     });
 
     expect(result.success).toBe(false);
@@ -273,6 +276,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
       eventId: 'evt_x',
       slug: 'nope',
       assetSetId: 'set_1',
+      confirmedBudget: '25.00',
     });
     expect(result).toEqual({ success: false, error: 'Event not found.' });
     expect(mocks.isAdsChannelEnabledForSite).not.toHaveBeenCalled();
