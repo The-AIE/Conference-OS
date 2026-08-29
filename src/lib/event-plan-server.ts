@@ -129,12 +129,19 @@ export async function materializeEventPlan(args: {
   now?: Date;
 }): Promise<{ planId: string; sectionIdByNumber: Map<string, string> }> {
   const now = args.now ?? new Date();
+  // Revisions are per-event and monotonic. Computed inside the caller's
+  // serializable transaction; @@unique([eventId, revision]) backstops any
+  // concurrent create that slips past isolation.
+  const latest = await args.tx.eventPlan.aggregate({
+    where: { eventId: args.eventId },
+    _max: { revision: true },
+  });
   const plan = await args.tx.eventPlan.create({
     data: {
       eventId: args.eventId,
       projectId: args.projectId,
       name: args.name,
-      revision: 1,
+      revision: (latest._max.revision ?? 0) + 1,
       isOfRecord: args.markOfRecord,
       ofRecordAt: args.markOfRecord ? now : null,
       ofRecordByClerkId: args.markOfRecord ? args.actorId : null,

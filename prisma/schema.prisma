@@ -4437,6 +4437,7 @@ model EventPlan {
 
   @@index([eventId, isOfRecord])
   @@unique([eventId, sourceKey])
+  @@unique([eventId, revision])
 }
 
 model EventPlanSection {
