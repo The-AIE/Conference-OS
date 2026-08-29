@@ -4945,6 +4945,47 @@ enum IdempotencyClaimStatus {
   FAILED
 }
 
+/// #1584: durable reconciliation for a refund initiated by the reject-and-
+/// refund path (#1583) on an already-cancelled registration/group order.
+/// That path's target is not in LIVE_PAID by the time refund.updated/
+/// refund.failed arrives, so the existing #1293 payment-state machine
+/// (registration-payment-state.ts) never observes it -- this table is the
+/// durable, queryable signal that closes that gap. One row per Stripe
+/// refund id (natural key); subjectKind/subjectId is intentionally NOT a
+/// Prisma relation since it can point to either a Registration or a
+/// GroupOrder (same polymorphic-subject pattern DomainEvent already uses).
+model PendingRefund {
+  id              String              @id @default(cuid())
+  stripeRefundId  String              @unique
+  paymentIntentId String
+  subjectKind     PendingRefundSubject
+  subjectId       String
+  eventId         String
+  status          PendingRefundStatus @default(PENDING)
+  lastError       String?
+  createdAt       DateTime            @default(now())
+  resolvedAt      DateTime?
+
+  /// The reconciliation sweep's exact query shape: find PENDING rows older
+  /// than a threshold.
+  @@index([status, createdAt])
+}
+
+enum PendingRefundSubject {
+  REGISTRATION
+  GROUP_ORDER
+}
+
+enum PendingRefundStatus {
+  /// Refund created but not yet confirmed succeeded or failed by Stripe.
+  PENDING
+  /// refund.updated observed status: succeeded. Terminal.
+  SUCCEEDED
+  /// refund.failed, or refund.updated observed status: failed/canceled.
+  /// Terminal -- a durable "manual refund required" signal.
+  FAILED
+}
+
 /// #1221 role on a sponsor or community-partner contact. Independent of
 /// `isPrimary` — a billing contact may or may not be the primary.
 enum OrgPartnerContactRole {

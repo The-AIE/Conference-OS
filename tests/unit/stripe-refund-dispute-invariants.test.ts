@@ -28,6 +28,7 @@ import {
   type CanonicalDispute,
   type CanonicalRefund,
   type LiveRegistration,
+  type PendingRefundRecord,
   type StripeCanonicalReader,
   type StripeEventLike,
 } from '@/lib/registration-payment-state';
@@ -44,6 +45,15 @@ vi.mock('@/lib/db', () => ({
   prisma: {
     registration: {},
     auditLog: {},
+    // #1584: every applyRefundState call checks for a matching PendingRefund
+    // row first. Defaulting to "none found" here means every EXISTING test
+    // in this file (none of which are about #1584) falls straight through
+    // to its original code path, unaffected.
+    pendingRefund: {
+      findUnique: vi.fn(async () => null),
+      updateMany: vi.fn(),
+      upsert: vi.fn(),
+    },
     $transaction: vi.fn(),
   },
 }));
@@ -205,9 +215,10 @@ async function apply(
   event: StripeEventLike,
   regs: LiveRegistration[],
   stripe: StripeCanonicalReader,
-  idempotency = createMemoryIdempotencyStore()
+  idempotency = createMemoryIdempotencyStore(),
+  pendingRefunds: PendingRefundRecord[] = []
 ) {
-  const store = createMemoryPaymentStateStore(regs);
+  const store = createMemoryPaymentStateStore(regs, pendingRefunds);
   const result = await handlePaymentLifecycleEvent({
     event,
     store,
@@ -874,5 +885,134 @@ describe('I7 — audit trail carries the Stripe event id', () => {
     expect(committed.audits).toHaveLength(0);
     expect(db.$transaction).toHaveBeenCalledTimes(1);
     expect(db.$transaction.mock.calls[0][0]).toHaveLength(2);
+  });
+});
+
+describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-refund (#1583) refund', () => {
+  function pendingRefundFixture(
+    overrides: Partial<PendingRefundRecord> = {}
+  ): PendingRefundRecord {
+    return {
+      stripeRefundId: 're_1',
+      subjectKind: 'REGISTRATION',
+      subjectId: 'reg_solo',
+      eventId: 'evt_1',
+      status: 'PENDING',
+      ...overrides,
+    };
+  }
+
+  it('resolves a matching PendingRefund to SUCCEEDED on refund.updated, and does NOT touch the LIVE_PAID path (the registration stays CANCELLED, no audit written)', async () => {
+    // The registration is already CANCELLED by #1583 -- not in LIVE_PAID --
+    // so without the #1584 branch this event would be silently ignored by
+    // the existing `live.length === 0 return`. This proves i8 catches it
+    // via PendingRefund instead, and proves it's a CLEAN addition: no
+    // registration status change, no AuditLog row (that machinery is
+    // untouched).
+    const cancelledReg: LiveRegistration = {
+      id: 'reg_solo',
+      eventId: 'evt_1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_solo',
+      paidAmountCents: 12000,
+    };
+    const { store } = await apply(
+      eventFixture('refund.updated', { id: 're_1' }, 'evt_i8_resolved'),
+      [cancelledReg],
+      reader({
+        charges: { ch_1: chargeFixture() },
+        refunds: { re_1: refundFixture({ status: 'succeeded' }) },
+      }),
+      createMemoryIdempotencyStore(),
+      [pendingRefundFixture()]
+    );
+    const resolved = await store.findPendingRefund('re_1');
+    expect(resolved?.status).toBe('SUCCEEDED');
+    expect(store.registrations[0].status).toBe('CANCELLED');
+    expect(store.audits).toHaveLength(0);
+  });
+
+  it('resolves a matching PendingRefund to FAILED (with the failure reason) on refund.failed', async () => {
+    const cancelledReg: LiveRegistration = {
+      id: 'reg_solo',
+      eventId: 'evt_1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_solo',
+      paidAmountCents: 12000,
+    };
+    const { store } = await apply(
+      eventFixture('refund.failed', { id: 're_1' }, 'evt_i8_failed'),
+      [cancelledReg],
+      reader({
+        charges: { ch_1: chargeFixture() },
+        refunds: {
+          re_1: refundFixture({
+            status: 'failed',
+            failure_reason: 'insufficient_funds',
+          }),
+        },
+      }),
+      createMemoryIdempotencyStore(),
+      [pendingRefundFixture()]
+    );
+    const resolved = await store.findPendingRefund('re_1');
+    expect(resolved?.status).toBe('FAILED');
+    expect(resolved?.lastError).toBe('insufficient_funds');
+  });
+
+  it('is a clean no-op redelivery once already resolved -- does not re-fire or flip status back', async () => {
+    const cancelledReg: LiveRegistration = {
+      id: 'reg_solo',
+      eventId: 'evt_1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_solo',
+      paidAmountCents: 12000,
+    };
+    // Deliver the SAME resolving event twice (different Stripe event ids --
+    // Stripe does not guarantee it will reuse the same event id for a
+    // logically-repeated notification, so this deliberately does not rely
+    // on the outer withIdempotency(event.id) layer to prove the point).
+    const store = createMemoryPaymentStateStore([cancelledReg], [
+      pendingRefundFixture(),
+    ]);
+    const stripeReader = reader({
+      charges: { ch_1: chargeFixture() },
+      refunds: { re_1: refundFixture({ status: 'succeeded' }) },
+    });
+    await handlePaymentLifecycleEvent({
+      event: eventFixture('refund.updated', { id: 're_1' }, 'evt_first'),
+      store,
+      stripe: stripeReader,
+      idempotencyStore: createMemoryIdempotencyStore(),
+    });
+    await handlePaymentLifecycleEvent({
+      event: eventFixture('refund.updated', { id: 're_1' }, 'evt_second'),
+      store,
+      stripe: stripeReader,
+      idempotencyStore: createMemoryIdempotencyStore(),
+    });
+    const resolved = await store.findPendingRefund('re_1');
+    expect(resolved?.status).toBe('SUCCEEDED');
+    // No side effect beyond the (idempotent) status field -- still nothing
+    // touched the registration/audit machinery on either delivery.
+    expect(store.registrations[0].status).toBe('CANCELLED');
+    expect(store.audits).toHaveLength(0);
+  });
+
+  it('does not disturb an UNRELATED external refund on a LIVE_PAID registration -- I1-I7 still run when no PendingRefund matches', async () => {
+    // No PendingRefund row for 're_1' at all -- this must fall straight
+    // through to the pre-existing external-refund path untouched.
+    const full = chargeFixture({
+      amount_refunded: 12000,
+      refunded: true,
+      refunds: { data: [refundFixture()] },
+    });
+    const { store, result } = await apply(
+      eventFixture('charge.refunded', { id: 'ch_1' }, 'evt_i8_unrelated'),
+      [soloReg()],
+      reader({ charges: { ch_1: full } })
+    );
+    expect(result.transitions).toHaveLength(1);
+    expect(store.audits).toHaveLength(1);
   });
 });

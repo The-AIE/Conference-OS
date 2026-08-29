@@ -16,11 +16,14 @@ const mocks = vi.hoisted(() => ({
   groupOrderFindUnique: vi.fn(),
   groupOrderUpdate: vi.fn(),
   refundsCreate: vi.fn(),
+  refundsRetrieve: vi.fn(),
   notifySlackRegistrationConfirmed: vi.fn(),
   retryFailedSlackRegistrationConfirmation: vi.fn(),
   notifyDiscordRegistrationConfirmed: vi.fn(),
   retryFailedDiscordRegistrationConfirmation: vi.fn(),
   recordActivity: vi.fn(),
+  pendingRefundUpsert: vi.fn(),
+  pendingRefundUpdateMany: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -29,13 +32,19 @@ vi.mock('@/lib/db', () => ({
     registration: {
       updateMany: mocks.registrationUpdateMany,
     },
+    // #1584: persistPendingRefund upserts here whenever a refund doesn't
+    // resolve to 'succeeded' synchronously.
+    pendingRefund: {
+      upsert: mocks.pendingRefundUpsert,
+      updateMany: mocks.pendingRefundUpdateMany,
+    },
   },
 }));
 
 vi.mock('@/lib/stripe', () => ({
   stripe: {
     webhooks: { constructEvent: mocks.constructEvent },
-    refunds: { create: mocks.refundsCreate },
+    refunds: { create: mocks.refundsCreate, retrieve: mocks.refundsRetrieve },
   },
 }));
 
@@ -66,6 +75,11 @@ beforeEach(() => {
   // tests that assert pending/failed outcomes override this per case. Stripe's
   // Refund carries a lifecycle `status` the handler must read (Codex #1583).
   mocks.refundsCreate.mockResolvedValue({ id: 're_test_1', status: 'succeeded' });
+  // #1584 round-2: closeOutIfAlreadyResolved re-checks a 'pending' outcome
+  // immediately. Default to "still pending, nothing changed" so existing
+  // tests reflect realistic no-op behavior; the dedicated race tests below
+  // override this per-case to prove the fix actually closes the race.
+  mocks.refundsRetrieve.mockResolvedValue({ status: 'pending' });
   mocks.transaction.mockImplementation(
     async (operation: (tx: unknown) => Promise<unknown>) =>
       operation({
@@ -695,6 +709,189 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
     expect(activity?.fields?.refundStatus).toBe('pending');
     expect(activity?.summary).toContain('refund pending');
     expect(activity?.summary).not.toContain('(refunded)');
+  });
+
+  it('#1584: persists a PendingRefund tracking row when the refund is pending', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ event: { totalCapacity: 1, demoMode: true } })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+    mocks.refundsCreate.mockResolvedValue({ id: 're_p', status: 'pending' });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.pendingRefundUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { stripeRefundId: 're_p' },
+        create: expect.objectContaining({
+          stripeRefundId: 're_p',
+          paymentIntentId: 'pi_test_1',
+          subjectKind: 'REGISTRATION',
+          subjectId: 'registration-1',
+          eventId: 'event-1',
+          status: 'PENDING',
+        }),
+        update: {},
+      })
+    );
+  });
+
+  it('#1584: persists a FAILED PendingRefund row (with the failure reason) when Stripe rejects the refund', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ event: { totalCapacity: 1, demoMode: true } })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+    mocks.refundsCreate.mockResolvedValue({
+      id: 're_f',
+      status: 'failed',
+      failure_reason: 'insufficient_funds',
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.pendingRefundUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { stripeRefundId: 're_f' },
+        create: expect.objectContaining({
+          stripeRefundId: 're_f',
+          status: 'FAILED',
+          lastError: 'insufficient_funds',
+        }),
+      })
+    );
+  });
+
+  it('#1584: does NOT persist a PendingRefund row when the refund succeeds immediately -- nothing to reconcile', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ event: { totalCapacity: 1, demoMode: true } })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+    // beforeEach's default: refundsCreate resolves { status: 'succeeded' }.
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.pendingRefundUpsert).not.toHaveBeenCalled();
+  });
+
+  it('#1584 round-2 finding: immediately closes out a PendingRefund row if the refund has ALREADY resolved to succeeded by the time this request finishes (Stripe does not guarantee webhook ordering)', async () => {
+    // Concrete race the review demonstrated: a refund.updated webhook for
+    // this SAME refund could be delivered and processed before this
+    // handler's own PendingRefund insert lands -- that delivery would find
+    // no row yet and silently do nothing (the registration is already
+    // CANCELLED). Without a re-check, the row would stay stuck PENDING
+    // until the 48h sweep. closeOutIfAlreadyResolved narrows that window
+    // by re-fetching the refund's CURRENT status right after the insert.
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ event: { totalCapacity: 1, demoMode: true } })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+    mocks.refundsCreate.mockResolvedValue({ id: 're_race', status: 'pending' });
+    // The re-check sees it has ALREADY resolved by the time we look again.
+    mocks.refundsRetrieve.mockResolvedValue({ id: 're_race', status: 'succeeded' });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.pendingRefundUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ stripeRefundId: 're_race', status: 'PENDING' }),
+      })
+    );
+    expect(mocks.refundsRetrieve).toHaveBeenCalledWith('re_race');
+    expect(mocks.pendingRefundUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { stripeRefundId: 're_race', status: 'PENDING' },
+        data: expect.objectContaining({ status: 'SUCCEEDED' }),
+      })
+    );
+  });
+
+  it('#1584 round-2 finding: immediately closes out a PendingRefund row as FAILED if it has already resolved that way (with the failure reason)', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ event: { totalCapacity: 1, demoMode: true } })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+    mocks.refundsCreate.mockResolvedValue({ id: 're_race2', status: 'pending' });
+    mocks.refundsRetrieve.mockResolvedValue({
+      id: 're_race2',
+      status: 'failed',
+      failure_reason: 'expired_or_canceled_card',
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.pendingRefundUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { stripeRefundId: 're_race2', status: 'PENDING' },
+        data: expect.objectContaining({
+          status: 'FAILED',
+          lastError: 'expired_or_canceled_card',
+        }),
+      })
+    );
+  });
+
+  it('#1584 round-2 finding: retries a transient PendingRefund upsert failure instead of silently losing the reconciliation record', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ event: { totalCapacity: 1, demoMode: true } })
+    );
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+    mocks.refundsCreate.mockResolvedValue({ id: 're_flaky', status: 'pending' });
+    // Fails once (a transient write error), then succeeds on retry.
+    mocks.pendingRefundUpsert
+      .mockRejectedValueOnce(new Error('transient write failure'))
+      .mockResolvedValueOnce(undefined);
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.pendingRefundUpsert).toHaveBeenCalledTimes(2);
   });
 
   it('refunds and cancels a PENDING group order paid on a demoMode event', async () => {

@@ -29,6 +29,10 @@ import {
 import { mcpSyntheticCheck } from "./mcp-synthetic-check";
 import { meetupMemberDailySync } from "./meetup-member-sync";
 import {
+  pendingRefundDailyReconcile,
+  pendingRefundReconcile,
+} from "./pending-refund-reconciliation";
+import {
   supportCaseInboundWorkflows,
   supportIdleCaseCron,
   supportSlaBreachCron,
@@ -99,6 +103,9 @@ export const functions = [
   webinarRegistrantPush,
   webinarRegistrantReconcile,
   webinarRegistrantDailyReconcile,
+  // #1584 durable refund reconciliation sweep
+  pendingRefundReconcile,
+  pendingRefundDailyReconcile,
   outboundLinkCheckWeekly,
   notFoundSpikeHourly,
   // #1265 MCP authenticated tools/list synthetic probe
