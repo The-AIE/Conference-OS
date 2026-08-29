@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   idempotencyClaimCreate: vi.fn(),
+  idempotencyClaimCreateMany: vi.fn(),
   idempotencyClaimUpdateMany: vi.fn(),
   idempotencyClaimDeleteMany: vi.fn(),
   idempotencyClaimFindUnique: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     idempotencyClaim: {
       create: mocks.idempotencyClaimCreate,
+      createMany: mocks.idempotencyClaimCreateMany,
       updateMany: mocks.idempotencyClaimUpdateMany,
       deleteMany: mocks.idempotencyClaimDeleteMany,
       findUnique: mocks.idempotencyClaimFindUnique,
@@ -1108,6 +1110,32 @@ describe("prismaIdempotencyStore (production query shape)", () => {
           { status: "CLAIMED", claimedAt: { lt: olderThan } },
         ],
       },
+    });
+  });
+
+  it("createClaim() on a duplicate (scope, key) does not call create() (no P2002 log)", async () => {
+    mocks.idempotencyClaimCreateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      prismaIdempotencyStore.createClaim({
+        scope: "payment.charge",
+        idempotencyKey: "dup-key",
+        requestHash: "hash1",
+        claimedAt: new Date("2026-08-10T00:00:00.000Z"),
+      })
+    ).rejects.toMatchObject({ code: "P2002" });
+
+    expect(mocks.idempotencyClaimCreate).not.toHaveBeenCalled();
+    expect(mocks.idempotencyClaimCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          scope: "payment.charge",
+          idempotencyKey: "dup-key",
+          requestHash: "hash1",
+          status: "CLAIMED",
+        }),
+      ],
+      skipDuplicates: true,
     });
   });
 });
