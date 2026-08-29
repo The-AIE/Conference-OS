@@ -17,12 +17,16 @@ import {
 import { categoryForEventName } from '@/lib/activity-feed';
 
 const mocks = vi.hoisted(() => ({
+  findUnique: vi.fn(),
+  update: vi.fn(),
   create: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
   prisma: {
     domainEvent: {
+      findUnique: mocks.findUnique,
+      update: mocks.update,
       create: mocks.create,
     },
   },
@@ -38,10 +42,12 @@ vi.mock('@/lib/logger', () => ({
   }),
 }));
 
-import { recordActivity } from '@/lib/activity-write-server';
+import { reconcileActivityRow, recordActivity } from '@/lib/activity-write-server';
 
 describe('activity write path (#789 / C1)', () => {
   beforeEach(() => {
+    mocks.findUnique.mockReset();
+    mocks.update.mockReset();
     mocks.create.mockReset();
   });
 
@@ -174,6 +180,43 @@ describe('activity write path (#789 / C1)', () => {
     });
     expect(second).toEqual({ ok: true, id, created: false });
     expect(mocks.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('terminalizes a row that races the reconciliation fallback create', async () => {
+    const findUnique = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ payload: { reason: 'demo_mode' } });
+    const createMany = vi.fn().mockResolvedValueOnce({ count: 0 });
+    const update = vi.fn().mockResolvedValueOnce({ id: 'act_refund' });
+
+    const result = await reconcileActivityRow(
+      {
+        id: 'act_refund',
+        eventId: 'evt_1',
+        name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
+        payload: { refundStatus: 'succeeded', summary: 'Refunded' },
+        actorType: 'SYSTEM',
+        dispatchedAt: new Date('2026-08-29T12:00:00.000Z'),
+      },
+      { domainEvent: { findUnique, createMany, update } }
+    );
+
+    expect(result).toEqual({ id: 'act_refund', created: false });
+    expect(createMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skipDuplicates: true })
+    );
+    expect(findUnique).toHaveBeenCalledTimes(2);
+    expect(update).toHaveBeenCalledWith({
+      where: { id: 'act_refund' },
+      data: {
+        payload: {
+          reason: 'demo_mode',
+          refundStatus: 'succeeded',
+          summary: 'Refunded',
+        },
+      },
+    });
   });
 
   it('writes through the supplied store, not global prisma', async () => {

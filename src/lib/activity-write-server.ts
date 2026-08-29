@@ -11,6 +11,7 @@ import { createLogger } from '@/lib/logger';
 import {
   buildVirtualRegistrationActivityInput,
   normalizeActivityWrite,
+  type ActivityActorType,
   type RecordActivityInput,
   type RecordActivityResult,
   type VirtualRegistrationActivityParams,
@@ -44,6 +45,96 @@ function isUniqueViolation(error: unknown): boolean {
 export type ActivityWriteStore = {
   domainEvent: Pick<Prisma.TransactionClient['domainEvent'], 'create'>;
 };
+
+export type ActivityReconcileStore = {
+  domainEvent: Pick<
+    Prisma.TransactionClient['domainEvent'],
+    'findUnique' | 'update' | 'createMany'
+  >;
+};
+
+export type ReconcileActivityRowInput = {
+  id: string;
+  eventId: string;
+  name: string;
+  payload: Record<string, unknown>;
+  actorType: ActivityActorType;
+  actorId?: string | null;
+  dispatchedAt: Date;
+};
+
+function jsonObject(value: Prisma.JsonValue | null | undefined) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return value as Prisma.JsonObject;
+}
+
+/**
+ * Update one deterministic activity row, or create its truthful current state
+ * when the originating fail-soft write was absent. Unlike `recordActivity`,
+ * this helper throws so a caller can include it in a larger atomic transaction.
+ */
+export async function reconcileActivityRow(
+  input: ReconcileActivityRowInput,
+  db: ActivityReconcileStore
+): Promise<{ id: string; created: boolean }> {
+  const current = await db.domainEvent.findUnique({
+    where: { id: input.id },
+    select: { payload: true },
+  });
+  const payload = {
+    ...jsonObject(current?.payload),
+    ...input.payload,
+  } as Prisma.InputJsonValue;
+
+  if (current) {
+    await db.domainEvent.update({
+      where: { id: input.id },
+      data: { payload },
+    });
+    return { id: input.id, created: false };
+  }
+
+  // Do not use create()+catch(P2002) here. In PostgreSQL, the unique
+  // violation aborts the surrounding interactive transaction, so no query in
+  // the catch block can recover it. createMany(skipDuplicates) maps the race
+  // to count=0 without poisoning the transaction.
+  const inserted = await db.domainEvent.createMany({
+    data: {
+      id: input.id,
+      eventId: input.eventId,
+      name: input.name,
+      payload,
+      actorType: input.actorType,
+      actorId: input.actorId ?? null,
+      dispatchedAt: input.dispatchedAt,
+    },
+    skipDuplicates: true,
+  });
+  if (inserted.count === 1) {
+    return { id: input.id, created: true };
+  }
+
+  // The originating fail-soft write won the deterministic-id race. Under
+  // READ COMMITTED this statement sees that committed row, and the terminal
+  // payload is merged without leaving the transaction in an aborted state.
+  const raced = await db.domainEvent.findUnique({
+    where: { id: input.id },
+    select: { payload: true },
+  });
+  if (!raced) {
+    throw new Error(`DomainEvent ${input.id} lost create race but was not found`);
+  }
+  await db.domainEvent.update({
+    where: { id: input.id },
+    data: {
+      payload: {
+        ...jsonObject(raced.payload),
+        ...input.payload,
+      } as Prisma.InputJsonValue,
+    },
+  });
+  return { id: input.id, created: false };
+}
 
 export async function recordActivity(
   input: RecordActivityInput,

@@ -26,11 +26,15 @@ import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
 import { isNextControlFlowError } from '@/lib/api-validation';
 import { createLogger } from '@/lib/logger';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
-import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
+import {
+  ACTIVITY_EVENT_NAMES,
+  capturedPaymentRejectedSummary,
+} from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
 import { checkAllInPricingInvariant } from '@/lib/all-in-pricing';
 import { sendRegistrationConfirmationEmail } from '@/lib/registration-confirmation-email';
 import {
+  createPrismaPaymentStateStore,
   handlePaymentLifecycleEvent,
   isKnownStripeWebhookEventType,
   isPaymentLifecycleEventType,
@@ -148,17 +152,6 @@ function paidAmountCents(session: Stripe.Checkout.Session): number {
  */
 type RefundOutcome = 'succeeded' | 'pending' | 'failed';
 
-/** Honest, status-specific audit summary for a rejected captured payment. */
-function capturedPaymentRejectedSummary(
-  subject: 'registration' | 'group order',
-  refundStatus: RefundOutcome
-): string {
-  const base = `Captured payment not confirmed: ${subject} is CANCELLED`;
-  if (refundStatus === 'succeeded') return `${base} (refunded)`;
-  if (refundStatus === 'pending') return `${base} (refund pending)`;
-  return `${base} (REFUND FAILED — manual reconciliation required)`;
-}
-
 /** #1584: reconciliation subject for a reject-and-refund call. */
 type RefundReconciliationSubject = {
   kind: 'REGISTRATION' | 'GROUP_ORDER';
@@ -263,32 +256,33 @@ async function persistPendingRefund(input: {
  */
 async function closeOutIfAlreadyResolved(
   refund: Stripe.Response<Stripe.Refund>
-): Promise<void> {
+): Promise<RefundOutcome | null> {
   try {
     const fresh = await stripe.refunds.retrieve(refund.id);
     if (fresh.status === 'succeeded') {
-      await prisma.pendingRefund.updateMany({
-        where: { stripeRefundId: refund.id, status: 'PENDING' },
-        data: { status: 'SUCCEEDED', resolvedAt: new Date() },
+      await createPrismaPaymentStateStore().resolvePendingRefund({
+        stripeRefundId: refund.id,
+        status: 'SUCCEEDED',
       });
+      return 'succeeded';
     } else if (fresh.status === 'failed' || fresh.status === 'canceled') {
-      await prisma.pendingRefund.updateMany({
-        where: { stripeRefundId: refund.id, status: 'PENDING' },
-        data: {
-          status: 'FAILED',
-          lastError: fresh.failure_reason ?? null,
-          resolvedAt: new Date(),
-        },
+      await createPrismaPaymentStateStore().resolvePendingRefund({
+        stripeRefundId: refund.id,
+        status: 'FAILED',
+        lastError: fresh.failure_reason ?? null,
       });
+      return 'failed';
     }
     // Still pending/requires_action -- nothing to do; the ordinary
     // refund.updated webhook path closes it out from here.
+    return null;
   } catch (err) {
     log.error(
       'Failed to re-check refund status immediately after persisting PendingRefund',
       err,
       { code: 'ERR_PAY_LOG_PENDING_REFUND_RECHECK_FAILED', stripeRefundId: refund.id }
     );
+    return null;
   }
 }
 
@@ -349,7 +343,8 @@ async function refundCapturedPayment(
         subject,
         status: 'PENDING',
       });
-      await closeOutIfAlreadyResolved(refund);
+      const resolvedOutcome = await closeOutIfAlreadyResolved(refund);
+      if (resolvedOutcome) return resolvedOutcome;
     }
     return outcome;
   } catch (err) {

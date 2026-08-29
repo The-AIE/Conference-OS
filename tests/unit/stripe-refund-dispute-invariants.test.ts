@@ -54,6 +54,11 @@ vi.mock('@/lib/db', () => ({
       updateMany: vi.fn(),
       upsert: vi.fn(),
     },
+    domainEvent: {
+      findUnique: vi.fn(async () => null),
+      update: vi.fn(),
+      create: vi.fn(),
+    },
     $transaction: vi.fn(),
   },
 }));
@@ -930,6 +935,13 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
     expect(resolved?.status).toBe('SUCCEEDED');
     expect(store.registrations[0].status).toBe('CANCELLED');
     expect(store.audits).toHaveLength(0);
+    expect(store.refundActivities).toHaveLength(1);
+    expect(store.refundActivities[0].payload).toMatchObject({
+      summary: 'Captured payment not confirmed: registration is CANCELLED (refunded)',
+      refundStatus: 'succeeded',
+      stripeRefundId: 're_1',
+      registrationId: 'reg_solo',
+    });
   });
 
   it('resolves a matching PendingRefund to FAILED (with the failure reason) on refund.failed', async () => {
@@ -958,6 +970,12 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
     const resolved = await store.findPendingRefund('re_1');
     expect(resolved?.status).toBe('FAILED');
     expect(resolved?.lastError).toBe('insufficient_funds');
+    expect(store.refundActivities).toHaveLength(1);
+    expect(store.refundActivities[0].payload).toMatchObject({
+      refundStatus: 'failed',
+      stripeRefundId: 're_1',
+      refundFailureReason: 'insufficient_funds',
+    });
   });
 
   it('is a clean no-op redelivery once already resolved -- does not re-fire or flip status back', async () => {
@@ -993,10 +1011,186 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
     });
     const resolved = await store.findPendingRefund('re_1');
     expect(resolved?.status).toBe('SUCCEEDED');
-    // No side effect beyond the (idempotent) status field -- still nothing
-    // touched the registration/audit machinery on either delivery.
+    // The terminal feed activity is written exactly once; neither delivery
+    // touches the registration/AuditLog transition machinery.
     expect(store.registrations[0].status).toBe('CANCELLED');
     expect(store.audits).toHaveLength(0);
+    expect(store.refundActivities).toHaveLength(1);
+  });
+
+  it('uses the existing group-order activity identity and terminalizes the group feed row', async () => {
+    const { store } = await apply(
+      eventFixture('refund.updated', { id: 're_1' }, 'evt_i8_group'),
+      [],
+      reader({
+        charges: { ch_1: chargeFixture() },
+        refunds: { re_1: refundFixture({ status: 'succeeded' }) },
+      }),
+      createMemoryIdempotencyStore(),
+      [
+        pendingRefundFixture({
+          subjectKind: 'GROUP_ORDER',
+          subjectId: 'order_1',
+        }),
+      ]
+    );
+
+    expect(store.refundActivities).toHaveLength(1);
+    expect(store.refundActivities[0].payload).toMatchObject({
+      summary: 'Captured payment not confirmed: group order is CANCELLED (refunded)',
+      subjectKind: 'group_order',
+      subjectId: 'order_1',
+      idempotencyKey:
+        'registration.captured_payment_rejected:group:order_1',
+      refundStatus: 'succeeded',
+    });
+  });
+
+  it('updates the existing feed payload in the same guarded transaction as terminal status', async () => {
+    const existingPayload = {
+      summary:
+        'Captured payment not confirmed: registration is CANCELLED (refund pending)',
+      reason: 'already_cancelled',
+      refundStatus: 'pending',
+    };
+    const tx = {
+      pendingRefund: {
+        findUnique: vi.fn(async () => pendingRefundFixture()),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      domainEvent: {
+        findUnique: vi.fn(async () => ({ payload: existingPayload })),
+        update: vi.fn(async () => ({ id: 'activity_1' })),
+        createMany: vi.fn(),
+      },
+    };
+    const db = prisma as unknown as {
+      $transaction: {
+        mockImplementationOnce(
+          implementation: (
+            callback: (client: typeof tx) => Promise<unknown>
+          ) => Promise<unknown>
+        ): void;
+      };
+    };
+    db.$transaction.mockImplementationOnce(
+      async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)
+    );
+
+    const resolved = await createPrismaPaymentStateStore().resolvePendingRefund({
+      stripeRefundId: 're_1',
+      status: 'SUCCEEDED',
+    });
+
+    expect(resolved).toBe(true);
+    expect(tx.pendingRefund.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { stripeRefundId: 're_1', status: 'PENDING' },
+        data: expect.objectContaining({ status: 'SUCCEEDED', lastError: null }),
+      })
+    );
+    expect(tx.domainEvent.update).toHaveBeenCalledWith({
+      where: { id: expect.stringMatching(/^act_/) },
+      data: {
+        payload: expect.objectContaining({
+          reason: 'already_cancelled',
+          refundStatus: 'succeeded',
+          stripeRefundId: 're_1',
+        }),
+      },
+    });
+    expect(tx.domainEvent.createMany).not.toHaveBeenCalled();
+  });
+
+  it('creates a terminal feed row when the initial fail-soft activity write is absent', async () => {
+    const tx = {
+      pendingRefund: {
+        findUnique: vi.fn(async () =>
+          pendingRefundFixture({
+            subjectKind: 'GROUP_ORDER',
+            subjectId: 'order_1',
+          })
+        ),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      domainEvent: {
+        findUnique: vi.fn(async () => null),
+        update: vi.fn(),
+        createMany: vi.fn(async () => ({ count: 1 })),
+      },
+    };
+    const db = prisma as unknown as {
+      $transaction: {
+        mockImplementationOnce(
+          implementation: (
+            callback: (client: typeof tx) => Promise<unknown>
+          ) => Promise<unknown>
+        ): void;
+      };
+    };
+    db.$transaction.mockImplementationOnce(
+      async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)
+    );
+
+    const resolved = await createPrismaPaymentStateStore().resolvePendingRefund({
+      stripeRefundId: 're_1',
+      status: 'FAILED',
+      lastError: 'insufficient_funds',
+    });
+
+    expect(resolved).toBe(true);
+    expect(tx.domainEvent.createMany).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        id: expect.stringMatching(/^act_/),
+        eventId: 'evt_1',
+        name: 'registration.captured_payment_rejected',
+        actorType: 'SYSTEM',
+        payload: expect.objectContaining({
+          subjectKind: 'group_order',
+          subjectId: 'order_1',
+          refundStatus: 'failed',
+          refundFailureReason: 'insufficient_funds',
+        }),
+      }),
+      skipDuplicates: true,
+    });
+    expect(tx.domainEvent.update).not.toHaveBeenCalled();
+  });
+
+  it('does not write activity when another delivery wins the guarded transition', async () => {
+    const tx = {
+      pendingRefund: {
+        findUnique: vi.fn(async () => pendingRefundFixture()),
+        updateMany: vi.fn(async () => ({ count: 0 })),
+      },
+      domainEvent: {
+        findUnique: vi.fn(),
+        update: vi.fn(),
+        createMany: vi.fn(),
+      },
+    };
+    const db = prisma as unknown as {
+      $transaction: {
+        mockImplementationOnce(
+          implementation: (
+            callback: (client: typeof tx) => Promise<unknown>
+          ) => Promise<unknown>
+        ): void;
+      };
+    };
+    db.$transaction.mockImplementationOnce(
+      async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)
+    );
+
+    await expect(
+      createPrismaPaymentStateStore().resolvePendingRefund({
+        stripeRefundId: 're_1',
+        status: 'SUCCEEDED',
+      })
+    ).resolves.toBe(false);
+    expect(tx.domainEvent.findUnique).not.toHaveBeenCalled();
+    expect(tx.domainEvent.update).not.toHaveBeenCalled();
+    expect(tx.domainEvent.createMany).not.toHaveBeenCalled();
   });
 
   it('does not disturb an UNRELATED external refund on a LIVE_PAID registration -- I1-I7 still run when no PendingRefund matches', async () => {
