@@ -6,7 +6,10 @@
  * via any medium, is strictly prohibited.
  */
 import type { SponsorTier, SponsorBenefit, SponsorAddOn, EventSponsorAddOn, BoothSpace, EventSponsor, OrgPartnerContact, Sponsor, SponsorBenefitStatus, VirtualBooth, VirtualBoothOffer, VirtualBoothAsset } from "@prisma/client";
-import type { InventoryItem, InventoryKpis } from "@/lib/services/sponsorship";
+import type {
+  InventoryItem,
+  InventoryKpis,
+} from "@/lib/services/sponsorship-read";
 
 export type TierFull = SponsorTier & {
   benefitItems: SponsorBenefit[];

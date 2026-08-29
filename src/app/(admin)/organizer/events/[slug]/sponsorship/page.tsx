@@ -10,7 +10,7 @@ import { prisma } from '@/lib/db';
 import {
   getSponsorshipInventory,
   getCompTicketUsageByEvent,
-} from '@/lib/services/sponsorship';
+} from '@/lib/services/sponsorship-read';
 import { notFound } from 'next/navigation';
 import SponsorshipManager from './sponsorship-manager';
 

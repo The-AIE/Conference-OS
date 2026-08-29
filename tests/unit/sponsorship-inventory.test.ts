@@ -9,10 +9,21 @@ import {
   computeInventoryItem,
   computeInventoryKpis,
   type InventoryItemSource,
+} from '@/lib/services/sponsorship-read';
+import {
+  buildInventorySnapshot as buildInventorySnapshotCompat,
+  computeInventoryItem as computeInventoryItemCompat,
+  computeInventoryKpis as computeInventoryKpisCompat,
 } from '@/lib/services/sponsorship';
 import { buildBenefitMatrix, renderProspectusPdf } from '@/lib/prospectus-pdf';
 
 describe('computeInventoryItem', () => {
+  it('preserves compatibility export identity for inventory reads', () => {
+    expect(buildInventorySnapshotCompat).toBe(buildInventorySnapshot);
+    expect(computeInventoryItemCompat).toBe(computeInventoryItem);
+    expect(computeInventoryKpisCompat).toBe(computeInventoryKpis);
+  });
+
   it('computes remaining, revenue, and % sold for a capped paid tier', () => {
     const item = computeInventoryItem({
       itemKind: 'TIER',

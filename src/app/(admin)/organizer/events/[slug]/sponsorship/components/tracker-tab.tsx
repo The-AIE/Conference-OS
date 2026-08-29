@@ -6,7 +6,10 @@
  * via any medium, is strictly prohibited.
  */
 import { useEffect, useState } from "react";
-import type { InventoryItem, InventoryKpis } from "@/lib/services/sponsorship";
+import type {
+  InventoryItem,
+  InventoryKpis,
+} from "@/lib/services/sponsorship-read";
 import { setInventoryCommitmentAction, setProspectusAvailabilityAction } from "../actions";
 import { dollars, type RunFn } from "./_shared";
 
