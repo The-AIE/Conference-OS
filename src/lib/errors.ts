@@ -263,6 +263,14 @@ export const ERROR_CODES = {
     area: "job",
     summary: "Job could not deliver email/SMS to a recipient",
   },
+  ERR_JOB_004: {
+    code: "ERR_JOB_004",
+    message: "Data-subject request stuck in PROCESSING",
+    httpStatus: 500,
+    area: "job",
+    summary:
+      "Watchdog found a DataSubjectRequest still PROCESSING past the stale threshold; marked FAILED for admin re-trigger",
+  },
 
   // ── Generic API ─────────────────────────────────────────────────────
   ERR_API_001: {

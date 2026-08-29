@@ -39,6 +39,7 @@ import {
 } from "./support-workflows";
 import { projectTaskDueReminderCron } from "./project-task-reminders";
 import { hotelDeadlineReminderCron } from "./hotel-deadline-reminders";
+import { dataSubjectRequestWatchdog } from "./data-subject-request-watchdog";
 
 const jobLog = createLogger("inngest");
 
@@ -118,4 +119,6 @@ export const functions = [
   projectTaskDueReminderCron,
   // #9 hotel booking-deadline reminders
   hotelDeadlineReminderCron,
+  // #1608 stale DataSubjectRequest PROCESSING watchdog
+  dataSubjectRequestWatchdog,
 ];

@@ -17,6 +17,9 @@ import {
   registrationErasureUpdate,
   subjectEmailLookupValues,
   type DataSubjectDb,
+  type DataSubjectTransactionalDb,
+  ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
+  ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
 } from '../../src/lib/data-subject-rights';
 
 function makeReg(overrides: Record<string, unknown> = {}) {
@@ -318,8 +321,35 @@ function createMockDb(seed: {
         return row;
       }),
     },
-    $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
-      fn(db)
+    $transaction: vi.fn(
+      async (
+        fn: (tx: unknown) => Promise<unknown>,
+        _options?: { timeout?: number; maxWait?: number }
+      ) => {
+        const snapRegs = registrations.map((r) => ({ ...r }));
+        const snapScholarships = scholarships.map((r) => ({ ...r }));
+        const snapVirtuals = virtuals.map((r) => ({ ...r }));
+        const snapOrders = orders.map((r) => ({ ...r }));
+        const snapSeats = seats.map((r) => ({ ...r }));
+        const snapCfps = cfps.map((r) => ({ ...r }));
+        const snapComms = comms.map((r) => ({ ...r }));
+        const snapRequests = requests.map((r) => ({ ...r }));
+        const snapAudits = audits.map((r) => ({ ...r }));
+        try {
+          return await fn(db);
+        } catch (error) {
+          registrations.splice(0, registrations.length, ...snapRegs);
+          scholarships.splice(0, scholarships.length, ...snapScholarships);
+          virtuals.splice(0, virtuals.length, ...snapVirtuals);
+          orders.splice(0, orders.length, ...snapOrders);
+          seats.splice(0, seats.length, ...snapSeats);
+          cfps.splice(0, cfps.length, ...snapCfps);
+          comms.splice(0, comms.length, ...snapComms);
+          requests.splice(0, requests.length, ...snapRequests);
+          audits.splice(0, audits.length, ...snapAudits);
+          throw error;
+        }
+      }
     ),
     _state: {
       get registrations() {
@@ -333,14 +363,15 @@ function createMockDb(seed: {
     },
   };
 
-  return db as unknown as DataSubjectDb & {
-    _state: {
-      registrations: ReturnType<typeof makeReg>[];
-      setRegistrations: (next: ReturnType<typeof makeReg>[]) => void;
-      requests: Array<Record<string, unknown>>;
-      audits: Array<Record<string, unknown>>;
+  return db as unknown as DataSubjectTransactionalDb &
+    DataSubjectDb & {
+      _state: {
+        registrations: ReturnType<typeof makeReg>[];
+        setRegistrations: (next: ReturnType<typeof makeReg>[]) => void;
+        requests: Array<Record<string, unknown>>;
+        audits: Array<Record<string, unknown>>;
+      };
     };
-  };
 }
 
 describe('data-subject pure helpers', () => {
@@ -542,6 +573,114 @@ describe('eraseDataSubject', () => {
     expect(db._state.audits.filter((a) => a.action === 'data_subject.erasure')).toHaveLength(
       2
     );
+  });
+
+  it('commits COMPLETED receipt and audit inside the same transaction as erasure', async () => {
+    const db = createMockDb({ registrations: [makeReg()] });
+    let statusInsideTx: unknown;
+    let auditCountInsideTx = 0;
+    let txOptions: { timeout?: number; maxWait?: number } | undefined;
+    const innerTx = vi.mocked(db.$transaction).getMockImplementation()!;
+    vi.mocked(db.$transaction).mockImplementation(async (fn, options) => {
+      txOptions = options as { timeout?: number; maxWait?: number };
+      const result = await innerTx(fn, options);
+      statusInsideTx = db._state.requests[0]?.status;
+      auditCountInsideTx = db._state.audits.length;
+      return result;
+    });
+
+    const result = await eraseDataSubject(db, {
+      subjectEmail: 'ada@example.com',
+      requestedByClerkId: 'admin_1',
+      confirm: true,
+    });
+
+    expect(result.status).toBe('COMPLETED');
+    expect(txOptions).toEqual({
+      timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
+      maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
+    });
+    expect(statusInsideTx).toBe('COMPLETED');
+    expect(auditCountInsideTx).toBe(1);
+    expect(db._state.requests[0]?.status).toBe('COMPLETED');
+    expect(db._state.audits[0]?.action).toBe('data_subject.erasure');
+  });
+
+  // Round-2 review: the original version of this test threw on the FIRST
+  // mutation, so nothing had been written yet and the "rolled back"
+  // assertions passed vacuously even against a $transaction mock with no
+  // rollback behavior. The failure is now injected AFTER the registration
+  // mutation has really applied, and the test first proves the earlier
+  // write was visible mid-tx, then proves rollback restored it.
+  it('rolls back the already-applied registration redaction when a LATER erasure step throws', async () => {
+    const db = createMockDb({ registrations: [makeReg()] });
+    const answersUpdate = db.registrationAnswer.updateMany as unknown as ReturnType<
+      typeof vi.fn
+    >;
+    let regRedactedWhenLaterStepRan: boolean | undefined;
+    answersUpdate.mockImplementationOnce(() => {
+      // Prove the earlier registration mutation genuinely applied before
+      // the failure -- the rollback assertion below is only meaningful if
+      // there was something to roll back.
+      const reg = db._state.registrations.find((r) => r.id === 'reg_subject');
+      regRedactedWhenLaterStepRan = reg?.email !== 'ada@example.com';
+      throw new Error('mid-erasure boom');
+    });
+
+    await expect(
+      eraseDataSubject(db, {
+        subjectEmail: 'ada@example.com',
+        requestedByClerkId: 'admin_1',
+        confirm: true,
+      })
+    ).rejects.toThrow('mid-erasure boom');
+
+    expect(regRedactedWhenLaterStepRan).toBe(true);
+
+    const rolledBack = db._state.registrations.find(
+      (r) => r.id === 'reg_subject'
+    )!;
+    expect(rolledBack.firstName).toBe('Ada');
+    expect(rolledBack.email).toBe('ada@example.com');
+    expect(rolledBack.phone).toBe('+15551212');
+
+    const request = db._state.requests[0];
+    expect(request.status).toBe('FAILED');
+    expect(request.notes).toMatch(/mid-erasure boom/);
+
+    const requestUpdate = db.dataSubjectRequest.update as unknown as ReturnType<
+      typeof vi.fn
+    >;
+    const completedWrites = requestUpdate.mock.calls.filter((call) => {
+      const arg = call[0] as { data?: { status?: string } } | undefined;
+      return arg?.data?.status === 'COMPLETED';
+    });
+    expect(completedWrites).toHaveLength(0);
+    expect(db._state.audits).toHaveLength(0);
+  });
+
+  it('an audit-insert failure rolls back the COMPLETED receipt and every erasure write', async () => {
+    const db = createMockDb({ registrations: [makeReg()] });
+    const auditCreate = db.auditLog.create as unknown as ReturnType<typeof vi.fn>;
+    auditCreate.mockImplementationOnce(() => {
+      throw new Error('audit boom');
+    });
+
+    await expect(
+      eraseDataSubject(db, {
+        subjectEmail: 'ada@example.com',
+        requestedByClerkId: 'admin_1',
+        confirm: true,
+      })
+    ).rejects.toThrow('audit boom');
+
+    // An attempted COMPLETED receipt must not survive the rollback: the
+    // subject's data is restored and the request lands FAILED, never
+    // COMPLETED-without-audit.
+    const reg = db._state.registrations.find((r) => r.id === 'reg_subject')!;
+    expect(reg.email).toBe('ada@example.com');
+    expect(db._state.requests[0]?.status).toBe('FAILED');
+    expect(db._state.audits).toHaveLength(0);
   });
 });
 

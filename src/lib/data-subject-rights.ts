@@ -26,6 +26,13 @@ export type DataSubjectRequestStatus =
   | 'COMPLETED'
   | 'FAILED';
 
+/**
+ * Delegate surface used inside export/erase. Intentionally omits
+ * `$transaction`: Prisma's interactive `TransactionClient` is the same
+ * model delegates without `$transaction` / `$connect` / `$extends`, so
+ * `tx` is a structural match for this Pick (verified against
+ * `Prisma.TransactionClient`, not assumed).
+ */
 export type DataSubjectDb = Pick<
   PrismaClient,
   | 'registration'
@@ -38,8 +45,27 @@ export type DataSubjectDb = Pick<
   | 'speakerComm'
   | 'dataSubjectRequest'
   | 'auditLog'
-  | '$transaction'
 >;
+
+/**
+ * Outer client for `eraseDataSubject`. `$transaction` lives only here so
+ * the inner `tx` remains assignable to `DataSubjectDb`.
+ */
+export type DataSubjectTransactionalDb = DataSubjectDb &
+  Pick<PrismaClient, '$transaction'>;
+
+/**
+ * Interactive-transaction budget for one subject's erasure.
+ *
+ * Prisma's default interactive-transaction `timeout` is 5s. A subject with
+ * many registrations (plus answers, scholarships, orders, seats, CFP rows,
+ * and speaker comms) runs seven sequential per-row read/update loops; 5s
+ * is tight at that volume. 30s / 10s maxWait is a measured judgment for
+ * current per-event subject scale — revisit (and escalate to the #1608 1b
+ * step-machine) if real subjects exceed it.
+ */
+export const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000;
+export const ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS = 10_000;
 
 export function normalizeSubjectEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -534,7 +560,7 @@ export async function exportDataSubject(
  * field changes (still records a COMPLETED request + audit note).
  */
 export async function eraseDataSubject(
-  db: DataSubjectDb,
+  db: DataSubjectTransactionalDb,
   input: {
     subjectEmail: string;
     requestedByClerkId: string | null;
@@ -566,332 +592,344 @@ export async function eraseDataSubject(
   });
 
   try {
-    const { registrations } = await findSubjectRegistrations(db, subjectEmail);
-    const emails = subjectEmailLookupValues(subjectEmail);
-    const emailOr = emails.map((email) => ({
-      email: { equals: email, mode: 'insensitive' as const },
-    }));
+    // PROCESSING row is created OUTSIDE the transaction so a crash still
+    // leaves a watchdog-visible request. Erasure writes, the COMPLETED
+    // receipt, and the audit trail commit together on `tx`; the catch-path
+    // FAILED write stays on `db` so it can run after a rollback.
+    return await db.$transaction(
+      async (tx) => {
+        const { registrations } = await findSubjectRegistrations(tx, subjectEmail);
+        const emails = subjectEmailLookupValues(subjectEmail);
+        const emailOr = emails.map((email) => ({
+          email: { equals: email, mode: 'insensitive' as const },
+        }));
 
-    const liveRegs = registrations.filter((r) => !isRegistrationErased(r));
-    // Empty subject (never had data) is still a successful COMPLETED erasure
-    // for the ledger; "alreadyErased" when every matched reg is already redacted.
-    const allMatchedAlreadyErased =
-      registrations.length > 0 && liveRegs.length === 0;
+        const liveRegs = registrations.filter((r) => !isRegistrationErased(r));
+        // Empty subject (never had data) is still a successful COMPLETED erasure
+        // for the ledger; "alreadyErased" when every matched reg is already redacted.
+        const allMatchedAlreadyErased =
+          registrations.length > 0 && liveRegs.length === 0;
 
-    let registrationsUpdated = 0;
-    let scholarshipApplicationsUpdated = 0;
-    let virtualRegistrationsUpdated = 0;
-    let ticketOrdersUpdated = 0;
-    let groupSeatsUpdated = 0;
-    let cfpSubmissionsUpdated = 0;
-    let speakerCommsUpdated = 0;
+        let registrationsUpdated = 0;
+        let scholarshipApplicationsUpdated = 0;
+        let virtualRegistrationsUpdated = 0;
+        let ticketOrdersUpdated = 0;
+        let groupSeatsUpdated = 0;
+        let cfpSubmissionsUpdated = 0;
+        let speakerCommsUpdated = 0;
 
-    if (liveRegs.length > 0 || !allMatchedAlreadyErased) {
-      // Anonymize each live registration using its own current email.
-      for (const reg of liveRegs) {
-        await db.registration.update({
-          where: { id: reg.id },
-          data: registrationErasureUpdate(reg.email),
-        });
-        // Clear free-text answers that may contain residual PII.
-        await db.registrationAnswer.updateMany({
-          where: { registrationId: reg.id },
-          data: { value: '[redacted]' },
-        });
-        registrationsUpdated += 1;
-      }
+        if (liveRegs.length > 0 || !allMatchedAlreadyErased) {
+          // Anonymize each live registration using its own current email.
+          for (const reg of liveRegs) {
+            await tx.registration.update({
+              where: { id: reg.id },
+              data: registrationErasureUpdate(reg.email),
+            });
+            // Clear free-text answers that may contain residual PII.
+            await tx.registrationAnswer.updateMany({
+              where: { registrationId: reg.id },
+              data: { value: '[redacted]' },
+            });
+            registrationsUpdated += 1;
+          }
 
-      // Scholarship apps by subject email (not already erased).
-      const scholarships = await db.scholarshipApplication.findMany({
-        where: { OR: emailOr },
-      });
-      for (const row of scholarships) {
-        if (
-          row.firstName === REDACTED_NAME &&
-          row.lastName === REDACTED_NAME &&
-          isAnonymizedEmail(row.email) &&
-          row.phone == null
-        ) {
-          continue;
-        }
-        await db.scholarshipApplication.update({
-          where: { id: row.id },
-          data: {
-            firstName: REDACTED_NAME,
-            lastName: REDACTED_NAME,
-            email: isAnonymizedEmail(row.email)
-              ? row.email
-              : anonymizeEmail(row.email),
-            phone: null,
-            organization: null,
-            linkedinUrl: null,
-            xHandle: null,
-            referredBy: null,
-            categoryDetail: null,
-            careerSituation: '[redacted]',
-            whyAttending: '[redacted]',
-          },
-        });
-        scholarshipApplicationsUpdated += 1;
-      }
-
-      const virtuals = await db.virtualRegistration.findMany({
-        where: {
-          OR: [
-            ...emailOr,
-            ...(registrations.length
-              ? [{ registrationId: { in: registrations.map((r) => r.id) } }]
-              : []),
-          ],
-        },
-      });
-      for (const row of virtuals) {
-        if (
-          row.firstName === REDACTED_NAME &&
-          row.lastName === REDACTED_NAME &&
-          isAnonymizedEmail(row.email)
-        ) {
-          continue;
-        }
-        await db.virtualRegistration.update({
-          where: { id: row.id },
-          data: {
-            firstName: REDACTED_NAME,
-            lastName: REDACTED_NAME,
-            email: isAnonymizedEmail(row.email)
-              ? row.email
-              : anonymizeEmail(row.email),
-            organization: null,
-          },
-        });
-        virtualRegistrationsUpdated += 1;
-      }
-
-      const orders = await db.ticketOrder.findMany({
-        where: {
-          OR: emails.flatMap((email) => [
-            {
-              purchaserEmail: {
-                equals: email,
-                mode: 'insensitive' as const,
+          // Scholarship apps by subject email (not already erased).
+          const scholarships = await tx.scholarshipApplication.findMany({
+            where: { OR: emailOr },
+          });
+          for (const row of scholarships) {
+            if (
+              row.firstName === REDACTED_NAME &&
+              row.lastName === REDACTED_NAME &&
+              isAnonymizedEmail(row.email) &&
+              row.phone == null
+            ) {
+              continue;
+            }
+            await tx.scholarshipApplication.update({
+              where: { id: row.id },
+              data: {
+                firstName: REDACTED_NAME,
+                lastName: REDACTED_NAME,
+                email: isAnonymizedEmail(row.email)
+                  ? row.email
+                  : anonymizeEmail(row.email),
+                phone: null,
+                organization: null,
+                linkedinUrl: null,
+                xHandle: null,
+                referredBy: null,
+                categoryDetail: null,
+                careerSituation: '[redacted]',
+                whyAttending: '[redacted]',
               },
-            },
-            {
-              billingEmail: { equals: email, mode: 'insensitive' as const },
-            },
-          ]),
-        },
-      });
-      for (const order of orders) {
-        const purchaserDone =
-          order.purchaserFirstName === REDACTED_NAME &&
-          isAnonymizedEmail(order.purchaserEmail);
-        const billingDone =
-          order.billingContactName === REDACTED_NAME &&
-          isAnonymizedEmail(order.billingEmail);
-        if (purchaserDone && billingDone) continue;
-        await db.ticketOrder.update({
-          where: { id: order.id },
-          data: {
-            purchaserFirstName: REDACTED_NAME,
-            purchaserLastName: REDACTED_NAME,
-            purchaserEmail: isAnonymizedEmail(order.purchaserEmail)
-              ? order.purchaserEmail
-              : anonymizeEmail(order.purchaserEmail),
-            billingCompany: order.billingCompany ? REDACTED_NAME : order.billingCompany,
-            billingContactName: REDACTED_NAME,
-            billingEmail: isAnonymizedEmail(order.billingEmail)
-              ? order.billingEmail
-              : anonymizeEmail(order.billingEmail),
-            billingAddress: '[redacted]',
-            taxId: null,
-          },
-        });
-        ticketOrdersUpdated += 1;
-      }
+            });
+            scholarshipApplicationsUpdated += 1;
+          }
 
-      const seats = await db.groupSeat.findMany({
-        where: {
-          OR: [
-            ...emails.map((email) => ({
-              inviteEmail: { equals: email, mode: 'insensitive' as const },
-            })),
-            ...(registrations.length
-              ? [{ registrationId: { in: registrations.map((r) => r.id) } }]
-              : []),
-          ],
-        },
-      });
-      for (const seat of seats) {
-        if (seat.inviteEmail == null || isAnonymizedEmail(seat.inviteEmail)) {
-          continue;
-        }
-        await db.groupSeat.update({
-          where: { id: seat.id },
-          data: { inviteEmail: anonymizeEmail(seat.inviteEmail) },
-        });
-        groupSeatsUpdated += 1;
-      }
+          const virtuals = await tx.virtualRegistration.findMany({
+            where: {
+              OR: [
+                ...emailOr,
+                ...(registrations.length
+                  ? [{ registrationId: { in: registrations.map((r) => r.id) } }]
+                  : []),
+              ],
+            },
+          });
+          for (const row of virtuals) {
+            if (
+              row.firstName === REDACTED_NAME &&
+              row.lastName === REDACTED_NAME &&
+              isAnonymizedEmail(row.email)
+            ) {
+              continue;
+            }
+            await tx.virtualRegistration.update({
+              where: { id: row.id },
+              data: {
+                firstName: REDACTED_NAME,
+                lastName: REDACTED_NAME,
+                email: isAnonymizedEmail(row.email)
+                  ? row.email
+                  : anonymizeEmail(row.email),
+                organization: null,
+              },
+            });
+            virtualRegistrationsUpdated += 1;
+          }
 
-      const clerkUserIds = [
-        ...new Set(
-          registrations
-            .map((r) => r.clerkUserId)
-            .filter(
-              (id): id is string => typeof id === "string" && id.length > 0,
+          const orders = await tx.ticketOrder.findMany({
+            where: {
+              OR: emails.flatMap((email) => [
+                {
+                  purchaserEmail: {
+                    equals: email,
+                    mode: 'insensitive' as const,
+                  },
+                },
+                {
+                  billingEmail: { equals: email, mode: 'insensitive' as const },
+                },
+              ]),
+            },
+          });
+          for (const order of orders) {
+            const purchaserDone =
+              order.purchaserFirstName === REDACTED_NAME &&
+              isAnonymizedEmail(order.purchaserEmail);
+            const billingDone =
+              order.billingContactName === REDACTED_NAME &&
+              isAnonymizedEmail(order.billingEmail);
+            if (purchaserDone && billingDone) continue;
+            await tx.ticketOrder.update({
+              where: { id: order.id },
+              data: {
+                purchaserFirstName: REDACTED_NAME,
+                purchaserLastName: REDACTED_NAME,
+                purchaserEmail: isAnonymizedEmail(order.purchaserEmail)
+                  ? order.purchaserEmail
+                  : anonymizeEmail(order.purchaserEmail),
+                billingCompany: order.billingCompany ? REDACTED_NAME : order.billingCompany,
+                billingContactName: REDACTED_NAME,
+                billingEmail: isAnonymizedEmail(order.billingEmail)
+                  ? order.billingEmail
+                  : anonymizeEmail(order.billingEmail),
+                billingAddress: '[redacted]',
+                taxId: null,
+              },
+            });
+            ticketOrdersUpdated += 1;
+          }
+
+          const seats = await tx.groupSeat.findMany({
+            where: {
+              OR: [
+                ...emails.map((email) => ({
+                  inviteEmail: { equals: email, mode: 'insensitive' as const },
+                })),
+                ...(registrations.length
+                  ? [{ registrationId: { in: registrations.map((r) => r.id) } }]
+                  : []),
+              ],
+            },
+          });
+          for (const seat of seats) {
+            if (seat.inviteEmail == null || isAnonymizedEmail(seat.inviteEmail)) {
+              continue;
+            }
+            await tx.groupSeat.update({
+              where: { id: seat.id },
+              data: { inviteEmail: anonymizeEmail(seat.inviteEmail) },
+            });
+            groupSeatsUpdated += 1;
+          }
+
+          const clerkUserIds = [
+            ...new Set(
+              registrations
+                .map((r) => r.clerkUserId)
+                .filter(
+                  (id): id is string => typeof id === "string" && id.length > 0,
+                ),
             ),
-        ),
-      ];
-      const cfps = await db.cfpSubmission.findMany({
-        where: {
-          OR: [
-            ...emailOr,
-            ...(clerkUserIds.length
-              ? [{ clerkUserId: { in: clerkUserIds } }]
-              : []),
-          ],
-        },
-      });
-      for (const row of cfps) {
-        if (
-          row.firstName === REDACTED_NAME &&
-          row.lastName === REDACTED_NAME &&
-          isAnonymizedEmail(row.email)
-        ) {
-          continue;
-        }
-        await db.cfpSubmission.update({
-          where: { id: row.id },
-          data: {
-            firstName: REDACTED_NAME,
-            lastName: REDACTED_NAME,
-            email: isAnonymizedEmail(row.email)
-              ? row.email
-              : anonymizeEmail(row.email),
-            bio: '[redacted]',
-            photoUrl: null,
-            organization: null,
-            jobTitle: null,
-            linkedinUrl: null,
-            xHandle: null,
-            youtubeUrl: null,
-            websiteUrl: null,
-            speakerNotes: null,
-            travelDetails: null,
-            avNeeds: null,
-            shirtSize: null,
-          },
-        });
-        cfpSubmissionsUpdated += 1;
-      }
-
-      const comms = await db.speakerComm.findMany({
-        where: {
-          OR: emails.map((email) => ({
-            recipientEmail: {
-              equals: email,
-              mode: 'insensitive' as const,
+          ];
+          const cfps = await tx.cfpSubmission.findMany({
+            where: {
+              OR: [
+                ...emailOr,
+                ...(clerkUserIds.length
+                  ? [{ clerkUserId: { in: clerkUserIds } }]
+                  : []),
+              ],
             },
-          })),
-        },
-      });
-      for (const row of comms) {
-        if (
-          row.recipientName === REDACTED_NAME &&
-          isAnonymizedEmail(row.recipientEmail)
-        ) {
-          continue;
+          });
+          for (const row of cfps) {
+            if (
+              row.firstName === REDACTED_NAME &&
+              row.lastName === REDACTED_NAME &&
+              isAnonymizedEmail(row.email)
+            ) {
+              continue;
+            }
+            await tx.cfpSubmission.update({
+              where: { id: row.id },
+              data: {
+                firstName: REDACTED_NAME,
+                lastName: REDACTED_NAME,
+                email: isAnonymizedEmail(row.email)
+                  ? row.email
+                  : anonymizeEmail(row.email),
+                bio: '[redacted]',
+                photoUrl: null,
+                organization: null,
+                jobTitle: null,
+                linkedinUrl: null,
+                xHandle: null,
+                youtubeUrl: null,
+                websiteUrl: null,
+                speakerNotes: null,
+                travelDetails: null,
+                avNeeds: null,
+                shirtSize: null,
+              },
+            });
+            cfpSubmissionsUpdated += 1;
+          }
+
+          const comms = await tx.speakerComm.findMany({
+            where: {
+              OR: emails.map((email) => ({
+                recipientEmail: {
+                  equals: email,
+                  mode: 'insensitive' as const,
+                },
+              })),
+            },
+          });
+          for (const row of comms) {
+            if (
+              row.recipientName === REDACTED_NAME &&
+              isAnonymizedEmail(row.recipientEmail)
+            ) {
+              continue;
+            }
+            await tx.speakerComm.update({
+              where: { id: row.id },
+              data: {
+                recipientName: REDACTED_NAME,
+                recipientEmail: isAnonymizedEmail(row.recipientEmail)
+                  ? row.recipientEmail
+                  : anonymizeEmail(row.recipientEmail),
+                body: '[redacted]',
+                subject: row.subject ? '[redacted]' : row.subject,
+              },
+            });
+            speakerCommsUpdated += 1;
+          }
         }
-        await db.speakerComm.update({
-          where: { id: row.id },
+
+        const alreadyErasedFinal =
+          allMatchedAlreadyErased ||
+          (registrationsUpdated === 0 &&
+            scholarshipApplicationsUpdated === 0 &&
+            virtualRegistrationsUpdated === 0 &&
+            ticketOrdersUpdated === 0 &&
+            groupSeatsUpdated === 0 &&
+            cfpSubmissionsUpdated === 0 &&
+            speakerCommsUpdated === 0 &&
+            (allMatchedAlreadyErased ||
+              isAnonymizedEmail(subjectEmail) ||
+              registrations.some((r) => isRegistrationErased(r))));
+
+        // Clarify: if we found nothing at all, still COMPLETED (no-op success).
+        const noopSuccess =
+          registrations.length === 0 &&
+          registrationsUpdated === 0 &&
+          scholarshipApplicationsUpdated === 0 &&
+          virtualRegistrationsUpdated === 0 &&
+          ticketOrdersUpdated === 0 &&
+          groupSeatsUpdated === 0 &&
+          cfpSubmissionsUpdated === 0 &&
+          speakerCommsUpdated === 0;
+
+        const completedAt = new Date();
+        await tx.dataSubjectRequest.update({
+          where: { id: request.id },
           data: {
-            recipientName: REDACTED_NAME,
-            recipientEmail: isAnonymizedEmail(row.recipientEmail)
-              ? row.recipientEmail
-              : anonymizeEmail(row.recipientEmail),
-            body: '[redacted]',
-            subject: row.subject ? '[redacted]' : row.subject,
+            status: 'COMPLETED',
+            completedAt,
+            notes: noopSuccess
+              ? 'Erasure completed (no matching records; no-op).'
+              : alreadyErasedFinal || allMatchedAlreadyErased
+                ? 'Erasure completed (already anonymized; idempotent no-op).'
+                : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s).`,
           },
         });
-        speakerCommsUpdated += 1;
-      }
-    }
 
-    const alreadyErasedFinal =
-      allMatchedAlreadyErased ||
-      (registrationsUpdated === 0 &&
-        scholarshipApplicationsUpdated === 0 &&
-        virtualRegistrationsUpdated === 0 &&
-        ticketOrdersUpdated === 0 &&
-        groupSeatsUpdated === 0 &&
-        cfpSubmissionsUpdated === 0 &&
-        speakerCommsUpdated === 0 &&
-        (allMatchedAlreadyErased ||
-          isAnonymizedEmail(subjectEmail) ||
-          registrations.some((r) => isRegistrationErased(r))));
+        await tx.auditLog.create({
+          data: {
+            actorType: 'HUMAN',
+            actorId: input.requestedByClerkId ?? 'unknown',
+            action: 'data_subject.erasure',
+            entityType: 'DataSubjectRequest',
+            entityId: request.id,
+            diff: {
+              subjectEmail,
+              anonymizedEmail,
+              alreadyErased: alreadyErasedFinal || allMatchedAlreadyErased || noopSuccess,
+              registrationsUpdated,
+              registrationIds: registrations.map((r) => r.id),
+              scholarshipApplicationsUpdated,
+              virtualRegistrationsUpdated,
+              ticketOrdersUpdated,
+              groupSeatsUpdated,
+              cfpSubmissionsUpdated,
+              speakerCommsUpdated,
+            },
+          },
+        });
 
-    // Clarify: if we found nothing at all, still COMPLETED (no-op success).
-    const noopSuccess =
-      registrations.length === 0 &&
-      registrationsUpdated === 0 &&
-      scholarshipApplicationsUpdated === 0 &&
-      virtualRegistrationsUpdated === 0 &&
-      ticketOrdersUpdated === 0 &&
-      groupSeatsUpdated === 0 &&
-      cfpSubmissionsUpdated === 0 &&
-      speakerCommsUpdated === 0;
-
-    const completedAt = new Date();
-    await db.dataSubjectRequest.update({
-      where: { id: request.id },
-      data: {
-        status: 'COMPLETED',
-        completedAt,
-        notes: noopSuccess
-          ? 'Erasure completed (no matching records; no-op).'
-          : alreadyErasedFinal || allMatchedAlreadyErased
-            ? 'Erasure completed (already anonymized; idempotent no-op).'
-            : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s).`,
-      },
-    });
-
-    await db.auditLog.create({
-      data: {
-        actorType: 'HUMAN',
-        actorId: input.requestedByClerkId ?? 'unknown',
-        action: 'data_subject.erasure',
-        entityType: 'DataSubjectRequest',
-        entityId: request.id,
-        diff: {
-          subjectEmail,
-          anonymizedEmail,
-          alreadyErased: alreadyErasedFinal || allMatchedAlreadyErased || noopSuccess,
+        return {
+          requestId: request.id,
+          status: 'COMPLETED',
+          alreadyErased:
+            alreadyErasedFinal || allMatchedAlreadyErased || noopSuccess,
           registrationsUpdated,
-          registrationIds: registrations.map((r) => r.id),
           scholarshipApplicationsUpdated,
           virtualRegistrationsUpdated,
           ticketOrdersUpdated,
           groupSeatsUpdated,
           cfpSubmissionsUpdated,
           speakerCommsUpdated,
-        },
+          anonymizedEmail,
+        };
       },
-    });
-
-    return {
-      requestId: request.id,
-      status: 'COMPLETED',
-      alreadyErased:
-        alreadyErasedFinal || allMatchedAlreadyErased || noopSuccess,
-      registrationsUpdated,
-      scholarshipApplicationsUpdated,
-      virtualRegistrationsUpdated,
-      ticketOrdersUpdated,
-      groupSeatsUpdated,
-      cfpSubmissionsUpdated,
-      speakerCommsUpdated,
-      anonymizedEmail,
-    };
+      {
+        timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
+        maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
+      }
+    );
   } catch (err) {
     await db.dataSubjectRequest.update({
       where: { id: request.id },

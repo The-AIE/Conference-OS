@@ -81,6 +81,7 @@ Those products should consume the same codes.
 | `ERR_JOB_001` | Job failed | Step exception; bad data | Open Inngest run; inspect step error + `code` in logs |
 | `ERR_JOB_002` | Dependency unavailable | Resend/Twilio unconfigured during job | Expected degrade — configure provider or accept skip |
 | `ERR_JOB_003` | Job delivery failed | Email/SMS send failed inside a job | Fix provider errors; job may retry per Inngest config |
+| `ERR_JOB_004` | DSAR request stuck PROCESSING | Erasure/export crashed mid-run; request never reached COMPLETED/FAILED | Watchdog marks it FAILED (never COMPLETED). Re-trigger erasure from Compliance → Data requests; skip-if-redacted is idempotent |
 
 ## API generic (`ERR_API_*`)
 
