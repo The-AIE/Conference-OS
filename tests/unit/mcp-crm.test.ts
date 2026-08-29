@@ -17,6 +17,7 @@ const {
   mockCrmNoteCreate,
   mockCrmActivityCreate,
   mockAuditLogCreate,
+  mockGetCrmSubjectBundle,
 } = vi.hoisted(() => ({
   mockEventFindUnique: vi.fn(),
   mockEventFindMany: vi.fn(),
@@ -29,6 +30,7 @@ const {
   mockCrmNoteCreate: vi.fn(),
   mockCrmActivityCreate: vi.fn(),
   mockAuditLogCreate: vi.fn(),
+  mockGetCrmSubjectBundle: vi.fn(),
 }));
 
 vi.mock("../../src/lib/db", () => ({
@@ -63,6 +65,10 @@ vi.mock("../../src/lib/db", () => ({
     vendor: { findMany: vi.fn(), findFirst: vi.fn() },
     volunteerSignup: { findMany: vi.fn(), findFirst: vi.fn() },
   },
+}));
+
+vi.mock("../../src/lib/crm/subject-bundle", () => ({
+  getCrmSubjectBundle: mockGetCrmSubjectBundle,
 }));
 
 import {
@@ -147,6 +153,79 @@ describe("MCP CRM registry + ACL", () => {
       expect(w.inputSchema.properties.dryRun).toBeDefined();
       expect(w.description.toLowerCase()).toMatch(/dry.?run/);
     }
+  });
+});
+
+describe("crm_get_subject focused bundle boundary", () => {
+  const subjectTool = MCP_CRM_TOOLS.find(
+    (tool) => tool.name === "crm_get_subject",
+  )!;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("uses authorized event scope, delegates exact arguments, and preserves the response shape", async () => {
+    const bundle = {
+      subject: {
+        kind: "SPEAKER",
+        id: "speaker-1",
+        name: "Ada",
+        email: "ada@example.test",
+        organization: "Analytical Engines",
+        roles: ["Speaker"],
+        extra: {},
+      },
+      notes: [],
+      tasks: [],
+      tags: [],
+      activities: [],
+      timeline: [
+        {
+          id: "activity-1",
+          kind: "note_added",
+          summary: "Note added",
+          at: "2026-08-29T12:00:00.000Z",
+          source: "crm",
+        },
+      ],
+    };
+    mockGetCrmSubjectBundle.mockResolvedValue(bundle);
+
+    await expect(
+      subjectTool.handler(
+        {
+          eventId: "attacker-controlled-event",
+          subjectKind: "SPEAKER",
+          subjectId: "speaker-1",
+        },
+        eventAdmin,
+        "evt_2026",
+      ),
+    ).resolves.toEqual({ eventId: "evt_2026", ...bundle });
+    expect(mockGetCrmSubjectBundle).toHaveBeenCalledTimes(1);
+    expect(mockGetCrmSubjectBundle).toHaveBeenCalledWith(
+      "evt_2026",
+      "SPEAKER",
+      "speaker-1",
+    );
+  });
+
+  it("preserves the stable not-found error", async () => {
+    mockGetCrmSubjectBundle.mockResolvedValue(null);
+
+    await expect(
+      subjectTool.handler(
+        { subjectKind: "SPEAKER", subjectId: "missing" },
+        eventAdmin,
+        "evt_2026",
+      ),
+    ).rejects.toThrow("Subject not found for this event");
+    expect(mockGetCrmSubjectBundle).toHaveBeenCalledWith(
+      "evt_2026",
+      "SPEAKER",
+      "missing",
+    );
   });
 });
 

@@ -29,10 +29,13 @@ vi.mock("@/lib/crm/local", () => ({
   addCrmNote: vi.fn(),
   addCrmTask: vi.fn(),
   assignCrmTag: vi.fn(),
-  getCrmSubjectBundle: vi.fn(),
   listCrmPeople: mocks.listCrmPeople,
   listSupportCases: vi.fn(),
   listUnrenewedSponsors: vi.fn(),
+}));
+
+vi.mock("@/lib/crm/subject-bundle", () => ({
+  getCrmSubjectBundle: vi.fn(),
 }));
 
 vi.mock("@/lib/crm/pipeline-command", () => ({

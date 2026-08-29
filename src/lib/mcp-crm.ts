@@ -22,7 +22,6 @@ import {
   addCrmNote,
   addCrmTask,
   assignCrmTag,
-  getCrmSubjectBundle,
   listCrmPeople,
   listSupportCases,
   listUnrenewedSponsors,
@@ -30,6 +29,7 @@ import {
 import { CRM_SUBJECT_KINDS } from "./crm/local-core";
 import { setCrmPipelineStage } from "./crm/pipeline-command";
 import { listCrmPipelineDeals } from "./crm/pipeline-read";
+import { getCrmSubjectBundle } from "./crm/subject-bundle";
 
 type ToolHandler = (
   params: Record<string, unknown>,
