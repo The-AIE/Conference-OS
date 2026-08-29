@@ -11,6 +11,7 @@ import { createLogger } from '@/lib/logger';
 import {
   buildVirtualRegistrationActivityInput,
   normalizeActivityWrite,
+  type ActivityActorType,
   type RecordActivityInput,
   type RecordActivityResult,
   type VirtualRegistrationActivityParams,
@@ -44,6 +45,68 @@ function isUniqueViolation(error: unknown): boolean {
 export type ActivityWriteStore = {
   domainEvent: Pick<Prisma.TransactionClient['domainEvent'], 'create'>;
 };
+
+export type ActivityReconcileStore = {
+  domainEvent: Pick<
+    Prisma.TransactionClient['domainEvent'],
+    'findUnique' | 'update' | 'create'
+  >;
+};
+
+export type ReconcileActivityRowInput = {
+  id: string;
+  eventId: string;
+  name: string;
+  payload: Record<string, unknown>;
+  actorType: ActivityActorType;
+  actorId?: string | null;
+  dispatchedAt: Date;
+};
+
+function jsonObject(value: Prisma.JsonValue | null | undefined) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return value as Prisma.JsonObject;
+}
+
+/**
+ * Update one deterministic activity row, or create its truthful current state
+ * when the originating fail-soft write was absent. Unlike `recordActivity`,
+ * this helper throws so a caller can include it in a larger atomic transaction.
+ */
+export async function reconcileActivityRow(
+  input: ReconcileActivityRowInput,
+  db: ActivityReconcileStore
+): Promise<{ id: string; created: boolean }> {
+  const current = await db.domainEvent.findUnique({
+    where: { id: input.id },
+    select: { payload: true },
+  });
+  const payload = {
+    ...jsonObject(current?.payload),
+    ...input.payload,
+  } as Prisma.InputJsonValue;
+
+  if (current) {
+    await db.domainEvent.update({
+      where: { id: input.id },
+      data: { payload },
+    });
+    return { id: input.id, created: false };
+  }
+
+  await db.domainEvent.create({
+    data: {
+      id: input.id,
+      eventId: input.eventId,
+      name: input.name,
+      payload,
+      actorType: input.actorType,
+      actorId: input.actorId ?? null,
+      dispatchedAt: input.dispatchedAt,
+    },
+  });
+  return { id: input.id, created: true };
+}
 
 export async function recordActivity(
   input: RecordActivityInput,

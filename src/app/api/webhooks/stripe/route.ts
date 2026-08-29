@@ -26,7 +26,10 @@ import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
 import { isNextControlFlowError } from '@/lib/api-validation';
 import { createLogger } from '@/lib/logger';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
-import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
+import {
+  ACTIVITY_EVENT_NAMES,
+  capturedPaymentRejectedSummary,
+} from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
 import { checkAllInPricingInvariant } from '@/lib/all-in-pricing';
 import { sendRegistrationConfirmationEmail } from '@/lib/registration-confirmation-email';
@@ -147,17 +150,6 @@ function paidAmountCents(session: Stripe.Checkout.Session): number {
  * (which Stripe's idempotency cache can turn into a replayed failure).
  */
 type RefundOutcome = 'succeeded' | 'pending' | 'failed';
-
-/** Honest, status-specific audit summary for a rejected captured payment. */
-function capturedPaymentRejectedSummary(
-  subject: 'registration' | 'group order',
-  refundStatus: RefundOutcome
-): string {
-  const base = `Captured payment not confirmed: ${subject} is CANCELLED`;
-  if (refundStatus === 'succeeded') return `${base} (refunded)`;
-  if (refundStatus === 'pending') return `${base} (refund pending)`;
-  return `${base} (REFUND FAILED — manual reconciliation required)`;
-}
 
 /** #1584: reconciliation subject for a reject-and-refund call. */
 type RefundReconciliationSubject = {

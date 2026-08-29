@@ -23,6 +23,13 @@
  */
 
 import type { Prisma, RegistrationStatus } from '@prisma/client';
+import {
+  ACTIVITY_EVENT_NAMES,
+  activityRowId,
+  buildActivityPayload,
+  capturedPaymentRejectedSummary,
+} from '@/lib/activity-write';
+import { reconcileActivityRow } from '@/lib/activity-write-server';
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
 import { withIdempotency, type IdempotencyStore } from '@/lib/idempotency';
@@ -155,15 +162,15 @@ export type PaymentStateStore = {
     stripeRefundId: string
   ): Promise<PendingRefundRecord | null>;
   /**
-   * Idempotent: a caller must check `PendingRefundRecord.status ===
-   * 'PENDING'` before calling this (see `resolvePendingRefundIfNeeded`) --
-   * this does not itself guard against re-resolving an already-terminal row.
+   * Atomically advances one still-PENDING record and terminalizes its
+   * organizer-visible activity. Returns false when another delivery already
+   * won the guarded transition.
    */
   resolvePendingRefund(input: {
     stripeRefundId: string;
     status: 'SUCCEEDED' | 'FAILED';
     lastError?: string | null;
-  }): Promise<void>;
+  }): Promise<boolean>;
 };
 
 /** #1584: mirrors the `PendingRefund` Prisma model's shape. */
@@ -174,6 +181,13 @@ export type PendingRefundRecord = {
   eventId: string;
   status: 'PENDING' | 'SUCCEEDED' | 'FAILED';
   lastError?: string | null;
+};
+
+export type PendingRefundActivityRecord = {
+  id: string;
+  eventId: string;
+  name: string;
+  payload: Record<string, unknown>;
 };
 
 export type StripeCanonicalReader = {
@@ -242,6 +256,49 @@ function refundIsSucceeded(refund: CanonicalRefund): boolean {
   return refund.status === 'succeeded';
 }
 
+function buildPendingRefundTerminalActivity(
+  pending: PendingRefundRecord,
+  status: 'SUCCEEDED' | 'FAILED',
+  lastError: string | null,
+  resolvedAt: Date
+): PendingRefundActivityRecord {
+  const isGroup = pending.subjectKind === 'GROUP_ORDER';
+  const subjectLabel = isGroup ? 'group order' : 'registration';
+  const refundStatus = status === 'SUCCEEDED' ? 'succeeded' : 'failed';
+  const name = ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected;
+  const idempotencyKey = isGroup
+    ? `${name}:group:${pending.subjectId}`
+    : `${name}:${pending.subjectId}`;
+  const payload = buildActivityPayload({
+    summary: capturedPaymentRejectedSummary(subjectLabel, refundStatus),
+    subject: {
+      kind: isGroup ? 'group_order' : 'registration',
+      id: pending.subjectId,
+    },
+    idempotencyKey,
+    fields: {
+      eventId: pending.eventId,
+      ...(isGroup
+        ? { groupOrderId: pending.subjectId }
+        : { registrationId: pending.subjectId }),
+      refundStatus,
+      stripeRefundId: pending.stripeRefundId,
+      refundFailureReason: status === 'FAILED' ? lastError : null,
+      reconciledAt: resolvedAt.toISOString(),
+      code:
+        status === 'FAILED'
+          ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED'
+          : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+    },
+  });
+  return {
+    id: activityRowId(pending.eventId, name, idempotencyKey),
+    eventId: pending.eventId,
+    name,
+    payload,
+  };
+}
+
 export function createMemoryPaymentStateStore(
   initial: LiveRegistration[],
   initialPendingRefunds: PendingRefundRecord[] = []
@@ -249,14 +306,17 @@ export function createMemoryPaymentStateStore(
   registrations: LiveRegistration[];
   audits: PaymentAuditRecord[];
   pendingRefunds: PendingRefundRecord[];
+  refundActivities: PendingRefundActivityRecord[];
 } {
   const registrations = initial.map((row) => ({ ...row }));
   const audits: PaymentAuditRecord[] = [];
   const pendingRefunds = initialPendingRefunds.map((row) => ({ ...row }));
+  const refundActivities: PendingRefundActivityRecord[] = [];
   return {
     registrations,
     audits,
     pendingRefunds,
+    refundActivities,
     async findPendingRefund(stripeRefundId) {
       const row = pendingRefunds.find(
         (item) => item.stripeRefundId === stripeRefundId
@@ -267,9 +327,18 @@ export function createMemoryPaymentStateStore(
       const row = pendingRefunds.find(
         (item) => item.stripeRefundId === stripeRefundId
       );
-      if (!row) return;
+      if (!row || row.status !== 'PENDING') return false;
       row.status = status;
       if (lastError !== undefined) row.lastError = lastError;
+      refundActivities.push(
+        buildPendingRefundTerminalActivity(
+          row,
+          status,
+          lastError ?? null,
+          new Date()
+        )
+      );
+      return true;
     },
     async findByPaymentIntent(paymentIntentId) {
       return registrations.filter((row) => row.stripePaymentId === paymentIntentId);
@@ -363,17 +432,48 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       return row;
     },
     async resolvePendingRefund({ stripeRefundId, status, lastError }) {
-      // Only advance a still-PENDING row -- the caller (applyRefundState /
-      // resolvePendingRefundIfNeeded) already checks this before calling,
-      // but guarding here too means a redelivered event can never move an
-      // already-terminal row backward or re-fire a side effect.
-      await prisma.pendingRefund.updateMany({
-        where: { stripeRefundId, status: 'PENDING' },
-        data: {
+      const resolvedAt = new Date();
+      return prisma.$transaction(async (tx) => {
+        const pending = await tx.pendingRefund.findUnique({
+          where: { stripeRefundId },
+          select: {
+            stripeRefundId: true,
+            subjectKind: true,
+            subjectId: true,
+            eventId: true,
+            status: true,
+          },
+        });
+        if (!pending || pending.status !== 'PENDING') return false;
+
+        // The status transition and feed activity are one durable unit. The
+        // guarded update elects exactly one concurrent webhook delivery to
+        // perform the terminal activity write.
+        const advanced = await tx.pendingRefund.updateMany({
+          where: { stripeRefundId, status: 'PENDING' },
+          data: {
+            status,
+            lastError: lastError ?? null,
+            resolvedAt,
+          },
+        });
+        if (advanced.count !== 1) return false;
+
+        const terminal = buildPendingRefundTerminalActivity(
+          pending,
           status,
-          lastError: lastError ?? null,
-          resolvedAt: new Date(),
-        },
+          lastError ?? null,
+          resolvedAt
+        );
+        await reconcileActivityRow(
+          {
+            ...terminal,
+            actorType: 'SYSTEM',
+            dispatchedAt: resolvedAt,
+          },
+          tx
+        );
+        return true;
       });
     },
     async findByPaymentIntent(paymentIntentId) {
@@ -652,10 +752,11 @@ async function resolvePendingRefundIfNeeded(
     return true;
   }
   if (refundIsSucceeded(refund)) {
-    await ctx.store.resolvePendingRefund({
+    const resolved = await ctx.store.resolvePendingRefund({
       stripeRefundId: refund.id,
       status: 'SUCCEEDED',
     });
+    if (!resolved) return true;
     log.info('Pending refund resolved: succeeded', {
       code: 'PAY_PENDING_REFUND_RESOLVED',
       stripeEventId: ctx.event.id,
@@ -667,11 +768,12 @@ async function resolvePendingRefundIfNeeded(
     return true;
   }
   if (refundIsFailed(refund)) {
-    await ctx.store.resolvePendingRefund({
+    const resolved = await ctx.store.resolvePendingRefund({
       stripeRefundId: refund.id,
       status: 'FAILED',
       lastError: refund.failure_reason ?? null,
     });
+    if (!resolved) return true;
     log.error(
       'Pending refund resolved: FAILED — manual reconciliation required',
       undefined,

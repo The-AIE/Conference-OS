@@ -72,6 +72,22 @@ export const ACTIVITY_EVENT_NAMES = {
 export type ActivityEventName =
   (typeof ACTIVITY_EVENT_NAMES)[keyof typeof ACTIVITY_EVENT_NAMES];
 
+export type CapturedPaymentRefundStatus =
+  | 'succeeded'
+  | 'pending'
+  | 'failed';
+
+/** Honest, status-specific summary for a rejected captured payment. */
+export function capturedPaymentRejectedSummary(
+  subject: 'registration' | 'group order',
+  refundStatus: CapturedPaymentRefundStatus
+): string {
+  const base = `Captured payment not confirmed: ${subject} is CANCELLED`;
+  if (refundStatus === 'succeeded') return `${base} (refunded)`;
+  if (refundStatus === 'pending') return `${base} (refund pending)`;
+  return `${base} (REFUND FAILED — manual reconciliation required)`;
+}
+
 /** Subject kinds stored on the activity payload for feed deep-links. */
 export const ACTIVITY_SUBJECT_KINDS = [
   'registration',
