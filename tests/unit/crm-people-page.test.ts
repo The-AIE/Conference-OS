@@ -23,7 +23,7 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/db", () => ({
   prisma: { event: { findUnique: mocks.eventFindUnique } },
 }));
-vi.mock("@/lib/crm/local", () => ({
+vi.mock("@/lib/crm/people-read", () => ({
   listCrmPeople: mocks.listCrmPeople,
 }));
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));

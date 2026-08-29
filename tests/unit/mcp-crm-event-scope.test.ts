@@ -25,12 +25,21 @@ vi.mock("@/lib/crm/contact-history", () => ({
   getCrmContactRoleHistory: mocks.getCrmContactRoleHistory,
 }));
 
-vi.mock("@/lib/crm/local", () => ({
+vi.mock("@/lib/crm/subject-commands", () => ({
   addCrmNote: vi.fn(),
   addCrmTask: vi.fn(),
   assignCrmTag: vi.fn(),
+}));
+
+vi.mock("@/lib/crm/people-read", () => ({
   listCrmPeople: mocks.listCrmPeople,
+}));
+
+vi.mock("@/lib/crm/support-case-read", () => ({
   listSupportCases: vi.fn(),
+}));
+
+vi.mock("@/lib/crm/renewal-read", () => ({
   listUnrenewedSponsors: vi.fn(),
 }));
 
