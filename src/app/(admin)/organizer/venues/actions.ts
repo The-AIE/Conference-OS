@@ -508,3 +508,21 @@ export async function deleteVenueBoothAction(boothId: string): Promise<ActionRes
     };
   }
 }
+
+export async function setVenueBoothArchivedAction(
+  boothId: string,
+  archived: boolean
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    if (!boothId) return { success: false, error: 'Booth ID is required' };
+    await venueBoothLayouts.setVenueBoothArchived(boothId, archived);
+    return { success: true };
+  } catch (error) {
+    log.error('Failed to archive booth:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to archive booth',
+    };
+  }
+}

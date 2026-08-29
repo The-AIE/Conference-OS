@@ -10,6 +10,7 @@ import { Plus, Trash2, X, Ban, Unlock, Map as MapIcon } from "lucide-react";
 import { createBoothsAction, deleteBoothAction, releaseBoothAction, blockBoothAction, getVenueLayoutsForEventAction, instantiateVenueBoothsAction } from "../actions";
 import { EmptyState } from "@/components/organizer";
 import { boothStatusLabel } from "@/lib/booth-display-labels";
+import { countAvailableForAssignment, effectiveBoothStatus } from "@/lib/booth-availability";
 import { emptyBoothForm, type BoothFull, type RunFn, type VenueLayoutOption } from "./_shared";
 
 export function BoothsTab({
@@ -144,10 +145,7 @@ export function BoothsTab({
   };
 
   const now = new Date();
-  const statusFor = (b: BoothFull) => {
-    if (b.status === 'HELD' && b.heldUntil && new Date(b.heldUntil) < now) return 'AVAILABLE';
-    return b.status;
-  };
+  const statusFor = (b: BoothFull) => effectiveBoothStatus(b, now);
 
   const sizes = [...new Set(booths.map((b) => b.sizeLabel))];
 
@@ -156,6 +154,7 @@ export function BoothsTab({
     HELD: 'border-yellow-500/40 bg-yellow-500/10 text-yellow-300',
     ASSIGNED: 'border-blue-500/40 bg-blue-500/10 text-blue-300',
     BLOCKED: 'border-gray-600 bg-gray-800 text-gray-500',
+    RETIRED: 'border-gray-700 bg-gray-900 text-gray-500',
   };
 
   return (
@@ -384,20 +383,20 @@ export function BoothsTab({
 
       {sizes.map((size) => {
         const group = booths.filter((b) => b.sizeLabel === size);
-        const available = group.filter((b) => statusFor(b) === 'AVAILABLE').length;
+        const { available, total } = countAvailableForAssignment(group, now);
         return (
           <div key={size} className="rounded-xl border border-gray-700 bg-gray-800/60 p-4">
             <h3 className="font-semibold text-white mb-3">
-              {size} booths <span className="text-sm font-normal text-gray-400">— {available} of {group.length} available</span>
+              {size} booths <span className="text-sm font-normal text-gray-400">— {available} of {total} available</span>
             </h3>
             <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10 gap-2">
               {group.map((b) => {
                 const st = statusFor(b);
                 return (
-                  <div key={b.id} className={`relative rounded-lg border px-2 py-2 text-center text-xs group ${statusStyles[st]}`} title={b.eventSponsor ? `${b.boothNumber}: ${b.eventSponsor.sponsor.companyName} (${boothStatusLabel(st)})` : `${b.boothNumber}: ${boothStatusLabel(st)}`}>
+                  <div key={b.id} className={`relative rounded-lg border px-2 py-2 text-center text-xs group ${statusStyles[st] ?? statusStyles.BLOCKED}`} title={b.eventSponsor ? `${b.boothNumber}: ${b.eventSponsor.sponsor.companyName} (${boothStatusLabel(st)})` : `${b.boothNumber}: ${boothStatusLabel(st)}`}>
                     <div className="font-semibold">{b.boothNumber}</div>
                     <span
-                      className={`mt-0.5 inline-block rounded-full border px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wide ${statusStyles[st]}`}
+                      className={`mt-0.5 inline-block rounded-full border px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wide ${statusStyles[st] ?? statusStyles.BLOCKED}`}
                     >
                       {boothStatusLabel(st)}
                     </span>
@@ -406,6 +405,7 @@ export function BoothsTab({
                         {b.eventSponsor.sponsor.companyName}
                       </div>
                     )}
+                    {st !== 'RETIRED' && (
                     <div className="absolute inset-0 hidden group-hover:flex items-center justify-center gap-1 rounded-lg bg-gray-900/90 group-focus-within:flex">
                       {st === 'ASSIGNED' || st === 'HELD' ? (
                         <button
@@ -444,6 +444,7 @@ export function BoothsTab({
                         </>
                       )}
                     </div>
+                    )}
                   </div>
                 );
               })}

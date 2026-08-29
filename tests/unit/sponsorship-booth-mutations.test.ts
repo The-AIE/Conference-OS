@@ -1,0 +1,208 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * #992 — RETIRED is a terminal BoothSpace state in the service layer.
+ * Organizer delete/release/block (and sponsor hold/confirm) must fail
+ * closed against a retired row, including the stale-page CAS race
+ * where updateMany/deleteMany matches 0 rows.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => {
+  const findUnique = vi.fn();
+  const findUniqueOrThrow = vi.fn();
+  const findFirst = vi.fn();
+  const findMany = vi.fn();
+  const update = vi.fn();
+  const updateMany = vi.fn();
+  const deleteFn = vi.fn();
+  const deleteMany = vi.fn();
+  const eventSponsorFindUniqueOrThrow = vi.fn();
+  const eventSponsorUpdate = vi.fn();
+  const boothSpace = () => ({
+    findUnique,
+    findUniqueOrThrow,
+    findFirst,
+    findMany,
+    update,
+    updateMany,
+    delete: deleteFn,
+    deleteMany,
+  });
+  return {
+    findUnique,
+    findUniqueOrThrow,
+    findFirst,
+    findMany,
+    update,
+    updateMany,
+    delete: deleteFn,
+    deleteMany,
+    eventSponsorFindUniqueOrThrow,
+    eventSponsorUpdate,
+    boothSpace,
+  };
+});
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    boothSpace: mocks.boothSpace(),
+    eventSponsor: {
+      findUniqueOrThrow: mocks.eventSponsorFindUniqueOrThrow,
+      update: mocks.eventSponsorUpdate,
+    },
+    $transaction: vi.fn(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        boothSpace: mocks.boothSpace(),
+        eventSponsor: {
+          findUniqueOrThrow: mocks.eventSponsorFindUniqueOrThrow,
+          update: mocks.eventSponsorUpdate,
+        },
+      })
+    ),
+  },
+}));
+
+vi.mock('@/lib/logger', () => ({
+  createLogger: () => ({
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    debug: vi.fn(),
+  }),
+}));
+
+import {
+  BOOTH_RETIRED_ERROR_MESSAGE,
+  BoothRetiredError,
+  confirmBooth,
+  deleteBooth,
+  holdBooth,
+  releaseBooth,
+  updateBooth,
+} from '@/lib/services/sponsorship';
+
+const RETIRED = {
+  id: 'booth_89',
+  boothNumber: '89',
+  status: 'RETIRED',
+  eventSponsorId: null,
+  heldUntil: null,
+  eventId: 'event_1',
+  sizeLabel: '10x10',
+  tierIds: [] as string[],
+  notes: null,
+};
+
+const retiredFailure = {
+  name: 'BoothRetiredError',
+  code: 'BOOTH_RETIRED',
+  message: BOOTH_RETIRED_ERROR_MESSAGE,
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('RETIRED is terminal (#992 service mutations)', () => {
+  it('deleteBooth refuses a RETIRED row and does not delete it', async () => {
+    mocks.findUniqueOrThrow.mockResolvedValue({ ...RETIRED });
+    await expect(deleteBooth('booth_89')).rejects.toBeInstanceOf(BoothRetiredError);
+    await expect(deleteBooth('booth_89')).rejects.toMatchObject(retiredFailure);
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.delete).not.toHaveBeenCalled();
+  });
+
+  it('releaseBooth refuses a RETIRED row and does not set AVAILABLE', async () => {
+    mocks.findUniqueOrThrow.mockResolvedValue({ ...RETIRED });
+    await expect(releaseBooth('booth_89')).rejects.toMatchObject(retiredFailure);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+
+  it('updateBooth (block) refuses a RETIRED row', async () => {
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    mocks.findUniqueOrThrow.mockResolvedValue({ ...RETIRED });
+    await expect(updateBooth('booth_89', { status: 'BLOCKED' })).rejects.toMatchObject(
+      retiredFailure
+    );
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: 'booth_89', status: { not: 'RETIRED' } },
+      data: { status: 'BLOCKED' },
+    });
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('updateBooth (unblock) refuses a RETIRED row', async () => {
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    mocks.findUniqueOrThrow.mockResolvedValue({ ...RETIRED });
+    await expect(updateBooth('booth_89', { status: 'AVAILABLE' })).rejects.toMatchObject(
+      retiredFailure
+    );
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: 'booth_89', status: { not: 'RETIRED' } },
+      data: { status: 'AVAILABLE' },
+    });
+  });
+
+  it('updateBooth refuses non-status writes against a RETIRED row', async () => {
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    mocks.findUniqueOrThrow.mockResolvedValue({ ...RETIRED });
+    await expect(updateBooth('booth_89', { notes: 'stale page' })).rejects.toMatchObject(
+      retiredFailure
+    );
+  });
+
+  it('holdBooth refuses a RETIRED row', async () => {
+    mocks.eventSponsorFindUniqueOrThrow.mockResolvedValue({
+      id: 'es_1',
+      eventId: 'event_1',
+      tierId: 'tier_1',
+      tier: { boothSizeOptions: [] as string[] },
+    });
+    mocks.findFirst.mockResolvedValue(null);
+    mocks.findUniqueOrThrow.mockResolvedValue({ ...RETIRED });
+    await expect(holdBooth('es_1', 'booth_89')).rejects.toMatchObject(retiredFailure);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('confirmBooth refuses a RETIRED row (stale hold confirm)', async () => {
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    mocks.findUniqueOrThrow.mockResolvedValue({ ...RETIRED });
+    await expect(confirmBooth('es_1', 'booth_89')).rejects.toMatchObject(retiredFailure);
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+
+  it('deleteBooth CAS race: stale AVAILABLE read, deleteMany count 0, row now RETIRED', async () => {
+    mocks.findUniqueOrThrow.mockResolvedValueOnce({
+      ...RETIRED,
+      status: 'AVAILABLE',
+    });
+    mocks.deleteMany.mockResolvedValue({ count: 0 });
+    mocks.findUnique.mockResolvedValue({ ...RETIRED });
+    await expect(deleteBooth('booth_89')).rejects.toMatchObject(retiredFailure);
+    expect(mocks.deleteMany).toHaveBeenCalledWith({
+      where: { id: 'booth_89', status: { not: 'RETIRED' } },
+    });
+    expect(mocks.delete).not.toHaveBeenCalled();
+  });
+
+  it('releaseBooth CAS race: stale AVAILABLE read, updateMany count 0, row now RETIRED', async () => {
+    mocks.findUniqueOrThrow
+      .mockResolvedValueOnce({ ...RETIRED, status: 'AVAILABLE', eventSponsorId: 'es_1' })
+      .mockResolvedValueOnce({ ...RETIRED });
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    await expect(releaseBooth('booth_89')).rejects.toMatchObject(retiredFailure);
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: 'booth_89', status: { not: 'RETIRED' } },
+      data: { status: 'AVAILABLE', eventSponsorId: null, heldUntil: null },
+    });
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+});

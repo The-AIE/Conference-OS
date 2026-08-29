@@ -18,6 +18,7 @@ const booth = (
   sizeLabel: partial.sizeLabel ?? '10x10',
   geometry: partial.geometry ?? { x: 10, y: 20, w: 5, h: 5 },
   displayOrder: partial.displayOrder ?? 0,
+  archived: partial.archived ?? false,
   ...partial,
 });
 
@@ -162,5 +163,34 @@ describe('planVenueBoothInstantiation', () => {
     });
     expect(plan.toCreate).toHaveLength(1);
     expect(plan.skippedAlreadyInstantiated).toEqual(['101']);
+  });
+
+  it('hard-excludes archived templates even when they are selected (#992)', () => {
+    const withArchived: VenueBoothTemplate[] = [
+      booth({ id: 'vb-1', boothNumber: 'A-1', archived: true }),
+      booth({ id: 'vb-2', boothNumber: 'A-2' }),
+    ];
+    const plan = planVenueBoothInstantiation({
+      selectedVenueBoothIds: ['vb-1', 'vb-2'],
+      venueBooths: withArchived,
+      floorPlanUrl: '/map.webp',
+      existingEventBoothNumbers: [],
+    });
+
+    expect(plan.toCreate.map((r) => r.boothNumber)).toEqual(['A-2']);
+    expect(plan.skippedArchived).toEqual(['A-1']);
+    expect(plan.skippedMissing).toEqual([]);
+    expect(plan.skippedAlreadyInstantiated).toEqual([]);
+  });
+
+  it('does not instantiate an archived template even if its number is not yet on the event', () => {
+    const plan = planVenueBoothInstantiation({
+      selectedVenueBoothIds: ['vb-retired'],
+      venueBooths: [booth({ id: 'vb-retired', boothNumber: '91', archived: true })],
+      floorPlanUrl: null,
+      existingEventBoothNumbers: [],
+    });
+    expect(plan.toCreate).toEqual([]);
+    expect(plan.skippedArchived).toEqual(['91']);
   });
 });

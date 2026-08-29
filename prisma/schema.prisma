@@ -1375,6 +1375,7 @@ enum BoothStatus {
   HELD
   ASSIGNED
   BLOCKED
+  RETIRED
 }
 
 /// Virtual tradeshow booth — the sponsor-editable content block rendered on
@@ -2146,6 +2147,7 @@ model VenueBooth {
   sizeLabel    String // "10x10" | "10x12"
   geometry     Json? // {x,y,w,h} percentage coords on the floor-plan image
   displayOrder Int              @default(0)
+  archived     Boolean          @default(false)
 
   @@unique([layoutId, boothNumber])
   @@index([layoutId])
