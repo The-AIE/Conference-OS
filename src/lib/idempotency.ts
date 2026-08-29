@@ -364,16 +364,43 @@ function errorMessage(error: unknown): string {
 
 export const prismaIdempotencyStore: IdempotencyStore = {
   async createClaim(input) {
-    const row = await prisma.idempotencyClaim.create({
-      data: {
-        scope: input.scope,
-        idempotencyKey: input.idempotencyKey,
-        requestHash: input.requestHash,
-        status: "CLAIMED",
-        claimedAt: input.claimedAt,
+    // skipDuplicates → ON CONFLICT DO NOTHING, so a duplicate
+    // (scope, idempotencyKey) returns count 0 instead of raising P2002
+    // (which Prisma logs as prisma:error on every legitimate retry).
+    // skipDuplicates skips on ANY unique constraint; this model has the
+    // PK (`id`) plus one compound unique @@unique([scope, idempotencyKey]).
+    const inserted = await prisma.idempotencyClaim.createMany({
+      data: [
+        {
+          scope: input.scope,
+          idempotencyKey: input.idempotencyKey,
+          requestHash: input.requestHash,
+          status: "CLAIMED",
+          claimedAt: input.claimedAt,
+        },
+      ],
+      skipDuplicates: true,
+    });
+    if (inserted.count === 0) {
+      const err = Object.assign(new Error("Unique constraint failed"), {
+        code: "P2002",
+      });
+      throw err;
+    }
+    const row = await prisma.idempotencyClaim.findUnique({
+      where: {
+        scope_idempotencyKey: {
+          scope: input.scope,
+          idempotencyKey: input.idempotencyKey,
+        },
       },
       select: { id: true, claimedAt: true },
     });
+    if (!row) {
+      throw new Error(
+        "idempotency claim insert succeeded but row was not readable"
+      );
+    }
     return { id: row.id, claimedAt: row.claimedAt };
   },
 
