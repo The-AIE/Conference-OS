@@ -51,10 +51,14 @@ vi.mock('@/lib/media-partner-tiers', () => ({
 }));
 
 vi.mock('@/lib/resend', () => ({ sendEmail: mocks.sendEmail }));
-vi.mock('@/lib/demo-mode-guard', () => ({
-  assertNotDemoEventBySlug: mocks.assertNotDemoEventBySlug,
-  assertNotDemoEvent: vi.fn(),
-}));
+vi.mock('@/lib/demo-mode-guard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/demo-mode-guard')>();
+  return {
+    ...actual,
+    assertNotDemoEventBySlug: mocks.assertNotDemoEventBySlug,
+    assertNotDemoEvent: vi.fn(),
+  };
+});
 vi.mock('@/lib/auth', () => ({
   requireAdmin: vi.fn(),
 }));
@@ -162,6 +166,16 @@ describe('submitMediaPartnerApplication (#1248)', () => {
         }),
       })
     );
+  });
+
+  it('#1666: returns a real error instead of a raw throw on a demo-enabled event', async () => {
+    const { DemoModeMutationError } = await import('@/lib/demo-mode-guard');
+    mockIp('10.0.20.2');
+    mocks.assertNotDemoEventBySlug.mockRejectedValueOnce(new DemoModeMutationError());
+    const result = await submitMediaPartnerApplication('test-event', VALID_FORM);
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Demo Mode/i);
+    expect(mocks.applicationCreate).not.toHaveBeenCalled();
   });
 
   it('rejects invalid email (validation)', async () => {

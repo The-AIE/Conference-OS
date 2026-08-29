@@ -9,7 +9,7 @@ import { createLogger } from "@/lib/logger";
 import { randomBytes } from 'node:crypto';
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
-import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
+import { assertNotDemoEventBySlug, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { assertNotBot } from '@/lib/bot-protection';
 import { sendEmail } from '@/lib/resend';
 import { nanoid } from 'nanoid';
@@ -94,8 +94,17 @@ export async function submitScholarshipApplication(
   }
 
   // Demo Mode: reject all mutations against demo-enabled events.
-  // Placed before the try/catch so the DemoModeMutationError propagates directly.
-  await assertNotDemoEventBySlug(eventSlug);
+  // #1666: return the normal action-result shape rather than letting the
+  // error propagate — a Server Action masks an uncaught throw to a generic
+  // 500 with no useful message for the caller.
+  try {
+    await assertNotDemoEventBySlug(eventSlug);
+  } catch (error) {
+    if (error instanceof DemoModeMutationError) {
+      return { success: false, error: error.message };
+    }
+    throw error;
+  }
 
   try {
     const event = await prisma.event.findUnique({

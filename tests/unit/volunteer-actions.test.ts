@@ -33,10 +33,14 @@ vi.mock('@/lib/bot-protection', () => ({
   assertNotBot: mocks.assertNotBot,
 }));
 
-vi.mock('@/lib/demo-mode-guard', () => ({
-  assertNotDemoEvent: mocks.assertNotDemoEvent,
-  assertNotDemoEventBySlug: mocks.assertNotDemoEventBySlug,
-}));
+vi.mock('@/lib/demo-mode-guard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/demo-mode-guard')>();
+  return {
+    ...actual,
+    assertNotDemoEvent: mocks.assertNotDemoEvent,
+    assertNotDemoEventBySlug: mocks.assertNotDemoEventBySlug,
+  };
+});
 
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -210,6 +214,22 @@ describe('submitVolunteerSignup', () => {
       },
       select: { id: true },
     });
+  });
+
+  it('#1666: returns a real error instead of the generic fallback on a demo-enabled event', async () => {
+    const { DemoModeMutationError } = await import('@/lib/demo-mode-guard');
+    mocks.assertNotDemoEventBySlug.mockRejectedValueOnce(new DemoModeMutationError());
+    const result = await submitVolunteerSignup('acme-2027', {
+      needId: 'need_1',
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+      phone: '555-0100',
+      notes: 'Mornings',
+      recordingRelease: true,
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Demo Mode/i);
+    expect(mocks.signupCreate).not.toHaveBeenCalled();
   });
 
   it('rejects a bot-classified request before any read or write (#960)', async () => {

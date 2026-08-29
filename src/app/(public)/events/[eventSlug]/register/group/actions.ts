@@ -38,7 +38,7 @@ import { generateAccessToken } from "@/lib/access-token";
 import { assertNotBot } from "@/lib/bot-protection";
 import { assertPublicActionRateLimit } from "@/lib/rate-limit";
 import { nativePaidCheckoutBlockedReason } from "@/lib/external-ticket";
-import { assertNotDemoEvent } from "@/lib/demo-mode-guard";
+import { assertNotDemoEvent, DemoModeMutationError } from "@/lib/demo-mode-guard";
 import { headers } from "next/headers";
 import { resolveConsentSourceIp } from "@/lib/sponsor-consent-server";
 import {
@@ -112,9 +112,18 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
 
   // Demo Mode: reject group purchases against demo-enabled events before
   // any inventory write or Stripe Checkout Session. Reads the server-side
-  // `demoMode` flag — not a client-supplied parameter. Placed before the
-  // try/catch so DemoModeMutationError propagates directly (#1425).
-  await assertNotDemoEvent(input.eventId);
+  // `demoMode` flag — not a client-supplied parameter.
+  // #1666: return the normal action-result shape rather than letting the
+  // error propagate — a Server Action masks an uncaught throw to a generic
+  // 500 with no useful message for the caller.
+  try {
+    await assertNotDemoEvent(input.eventId);
+  } catch (error) {
+    if (error instanceof DemoModeMutationError) {
+      return { error: error.message };
+    }
+    throw error;
+  }
 
   try {
     const firstName = input.purchaserFirstName.trim();

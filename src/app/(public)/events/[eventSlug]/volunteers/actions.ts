@@ -10,7 +10,7 @@ import { revalidatePath } from 'next/cache';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { assertNotBot } from '@/lib/bot-protection';
 import { prisma } from '@/lib/db';
-import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
+import { assertNotDemoEventBySlug, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import {
   countActiveSignups,
   isNeedFull,
@@ -150,6 +150,12 @@ export async function submitVolunteerSignup(
 
     return { success: true, id: signup.id };
   } catch (error) {
+    // #1666: surface the real Demo Mode reason instead of the generic
+    // fallback message below — this path already resolves rather than
+    // throwing, but was masking the useful error.
+    if (error instanceof DemoModeMutationError) {
+      return { success: false, error: error.message };
+    }
     log.error('submitVolunteerSignup failed:', error);
     return {
       success: false,

@@ -307,8 +307,10 @@ describe('Demo Mode Guard — wired into createRegistration', () => {
     const { createRegistration } = await import(
       '../../src/app/(public)/events/[eventSlug]/register/actions'
     );
-    // The guard throws DemoModeMutationError before any DB write.
-    await expect(createRegistration({
+    // #1666: the guard rejects before any DB write, and the action returns
+    // the normal result shape (a Server Action can't carry a custom HTTP
+    // status for a thrown error) rather than throwing.
+    const result = await createRegistration({
       eventId: DEMO_EVENT_ID,
       ticketTypeId: 'tt-1',
       firstName: 'Attacker',
@@ -316,7 +318,8 @@ describe('Demo Mode Guard — wired into createRegistration', () => {
       email: 'attacker@evil.com',
       termsAccepted: true,
       termsDocumentUpdatedAt: 'template',
-    })).rejects.toThrow('Demo Mode');
+    });
+    expect(result.error).toMatch(/Demo Mode/i);
     expect(mocks.registrationCreate).not.toHaveBeenCalled();
   });
 
@@ -344,7 +347,7 @@ describe('Demo Mode Guard — wired into requestInvoiceRegistration', () => {
     const { requestInvoiceRegistration } = await import(
       '../../src/app/(public)/events/[eventSlug]/register/actions'
     );
-    await expect(requestInvoiceRegistration({
+    const result = await requestInvoiceRegistration({
       eventId: DEMO_EVENT_ID,
       ticketTypeId: 'tt-1',
       firstName: 'Attacker',
@@ -357,7 +360,8 @@ describe('Demo Mode Guard — wired into requestInvoiceRegistration', () => {
       billingAddress: '123 St',
       termsAccepted: true,
       termsDocumentUpdatedAt: 'template',
-    })).rejects.toThrow('Demo Mode');
+    });
+    expect(result.error).toMatch(/Demo Mode/i);
   });
 });
 
@@ -369,7 +373,7 @@ describe('Demo Mode Guard — wired into submitCfpProposal', () => {
     const { submitCfpProposal } = await import(
       '../../src/app/(public)/events/[eventSlug]/cfp/actions'
     );
-    await expect(submitCfpProposal(DEMO_EVENT_ID, 'req-1', {
+    const result = await submitCfpProposal(DEMO_EVENT_ID, 'req-1', {
       firstName: 'A',
       lastName: 'B',
       email: 'a@b.com',
@@ -378,7 +382,9 @@ describe('Demo Mode Guard — wired into submitCfpProposal', () => {
       talkAbstract: 'D'.repeat(100),
       talkFormat: 'SESSION',
       talkLevel: 'ALL_LEVELS',
-    })).rejects.toThrow('Demo Mode');
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Demo Mode/i);
     expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
   });
 });
@@ -388,7 +394,7 @@ describe('Demo Mode Guard — wired into submitScholarshipApplication', () => {
     const { submitScholarshipApplication } = await import(
       '../../src/app/(public)/events/[eventSlug]/scholarships/actions'
     );
-    await expect(submitScholarshipApplication(DEMO_SLUG, {
+    const result = await submitScholarshipApplication(DEMO_SLUG, {
       firstName: 'Jane',
       lastName: 'Doe',
       email: 'jane@example.com',
@@ -397,7 +403,9 @@ describe('Demo Mode Guard — wired into submitScholarshipApplication', () => {
       category: 'STUDENT',
       careerSituation: 'Transition',
       whyAttending: 'Learn',
-    })).rejects.toThrow('Demo Mode');
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Demo Mode/i);
     expect(mocks.scholarshipApplicationCreate).not.toHaveBeenCalled();
   });
 
@@ -455,11 +463,13 @@ describe('Demo Mode Guard — wired into registerForVirtualSession', () => {
     const { registerForVirtualSession } = await import(
       '../../src/app/(public)/events/[eventSlug]/virtual/[sessionId]/actions'
     );
-    await expect(registerForVirtualSession('vs-1', {
+    const result = await registerForVirtualSession('vs-1', {
       firstName: 'A',
       lastName: 'B',
       email: 'a@b.com',
-    })).rejects.toThrow('Demo Mode');
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Demo Mode/i);
     expect(mocks.virtualRegistrationCreate).not.toHaveBeenCalled();
   });
 
@@ -522,13 +532,14 @@ describe('Demo Mode Guard — wired into transferTicket', () => {
     const { transferTicket } = await import(
       '../../src/app/(public)/events/[eventSlug]/register/transfer/actions'
     );
-    await expect(transferTicket({
+    const result = await transferTicket({
       eventSlug: DEMO_SLUG,
       token: 'valid-transfer-token-123456',
       firstName: 'A',
       lastName: 'B',
       email: 'a@b.com',
-    })).rejects.toThrow('Demo Mode');
+    });
+    expect(result.error).toMatch(/Demo Mode/i);
   });
 
   it('does not reject on non-demo event (proceeds to other validation)', async () => {
@@ -552,10 +563,11 @@ describe('Demo Mode Guard — wired into requestTicketTransferLink', () => {
     const { requestTicketTransferLink } = await import(
       '../../src/app/(public)/events/[eventSlug]/register/transfer/actions'
     );
-    await expect(requestTicketTransferLink({
+    const result = await requestTicketTransferLink({
       eventSlug: DEMO_SLUG,
       registrationId: 'reg-1',
-    })).rejects.toThrow('Demo Mode');
+    });
+    expect(result.error).toMatch(/Demo Mode/i);
   });
 });
 
