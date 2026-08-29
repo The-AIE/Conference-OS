@@ -758,6 +758,14 @@ describe('agent/API writes', () => {
       const out: string[] = [];
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const p = join(dir, entry.name);
+        // prisma-client JSDoc examples live under src/generated; skip only that tree.
+        if (
+          entry.isDirectory() &&
+          entry.name === 'generated' &&
+          dir === join(repoRoot, 'src')
+        ) {
+          continue;
+        }
         if (entry.isDirectory()) out.push(...walk(p));
         else if (/\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith('.test.ts')) {
           out.push(p);

@@ -27,12 +27,22 @@ process.env.TZ = 'UTC';
 
 export default defineConfig({
   resolve: {
-    alias: {
-      '@': path.resolve(__dirname, 'src'),
+    alias: [
+      // Exact match only — a string alias would also swallow
+      // `@prisma/client/runtime/client`, which the generated client imports
+      // from the real npm package.
+      {
+        find: /^@prisma\/client$/,
+        replacement: path.resolve(__dirname, 'src/shims/prisma-client.ts'),
+      },
+      { find: '@', replacement: path.resolve(__dirname, 'src') },
       // Next resolves this marker to an empty module for Server Components.
       // Vitest runs server modules in Node, so mirror that condition here.
-      'server-only': path.resolve(__dirname, 'node_modules/server-only/empty.js'),
-    },
+      {
+        find: 'server-only',
+        replacement: path.resolve(__dirname, 'node_modules/server-only/empty.js'),
+      },
+    ],
   },
   test: {
     env: {
@@ -62,6 +72,7 @@ export default defineConfig({
         'src/**/*.d.ts',
         'src/app/**/generated.ts',
         'src/lib/reports/generated/**',
+        'src/generated/prisma/**',
       ],
     },
   },

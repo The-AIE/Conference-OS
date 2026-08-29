@@ -436,7 +436,7 @@ export function assertCascadeMethodsAgree(
 }
 
 export function assertClosureModelsExistInDmmf(models: readonly string[]): void {
-  const names = new Set(Prisma.dmmf.datamodel.models.map((m) => m.name));
+  const names = new Set<string>(Object.values(Prisma.ModelName));
   const missing = models.filter((m) => !names.has(m));
   if (missing.length > 0) {
     throw new Error(
