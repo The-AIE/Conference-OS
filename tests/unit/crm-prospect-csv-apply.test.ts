@@ -58,7 +58,7 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-vi.mock('@/lib/crm/local', () => ({
+vi.mock('@/lib/crm/subject', () => ({
   resolveCrmSubject: vi.fn(),
 }));
 vi.mock('@/lib/crm/activity', () => ({ recordCrmActivity: vi.fn() }));

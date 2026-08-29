@@ -49,9 +49,12 @@ vi.mock('@/lib/db', () => ({
 }));
 
 vi.mock('@/lib/crm/local', () => ({
-  resolveCrmSubject: mocks.resolveCrmSubject,
   loadCrmSubjectEnrichment: mocks.loadCrmSubjectEnrichment,
   buildSubjectTimeline: mocks.buildSubjectTimeline,
+}));
+
+vi.mock('@/lib/crm/subject', () => ({
+  resolveCrmSubject: mocks.resolveCrmSubject,
 }));
 
 vi.mock('@/lib/crm/local-core', () => ({

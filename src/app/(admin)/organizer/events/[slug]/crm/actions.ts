@@ -19,9 +19,7 @@ import {
   normalizeCrmTagName,
   normalizeCrmTaskTitle,
 } from '@/lib/crm/local-core';
-import {
-  resolveCrmSubject,
-} from '@/lib/crm/local';
+import { resolveCrmSubject } from '@/lib/crm/subject';
 import { recordCrmActivity } from '@/lib/crm/activity';
 import { setCrmPipelineStage } from '@/lib/crm/pipeline-command';
 import {
