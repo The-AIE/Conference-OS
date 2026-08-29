@@ -22,9 +22,13 @@ import {
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
 import { isTwilioConfigured, validateTwilioSignature } from '@/lib/twilio';
+import { IdempotencyInProgressError, withIdempotency } from '@/lib/idempotency';
 import { publicAppUrl } from '@/lib/public-app-url';
 import { isNextControlFlowError } from '@/lib/api-validation';
 import { errorResponseFromUnknown } from '@/lib/errors';
+
+/** Idempotency scope for inbound STOP processing keyed by Twilio MessageSid. */
+export const TWILIO_SMS_STOP_IDEMPOTENCY_SCOPE = 'twilio.sms.stop';
 
 const log = createLogger("twilio-sms-route");
 
@@ -126,38 +130,76 @@ export async function POST(request: NextRequest) {
       return twimlOk();
     }
 
-    const db = prisma as unknown as CommPreferenceDb;
-    const result = await applySmsStop(from, db);
+    const messageSid =
+      typeof params?.MessageSid === 'string' ? params.MessageSid.trim() : '';
 
-    if (!result.ok) {
-      log.info('Twilio STOP received but phone could not be normalized', { arg0: isTwilioConfigured() ? '' : '(Twilio outbound unconfigured)' });
-      // Honest copy: nothing was recorded. Do not claim the sender is unsubscribed.
-      return twimlOk(
-        'We could not process that request. Contact the event organizer if you continue to receive messages you did not request.'
-      );
-    }
+    const applyStop = async (): Promise<{ reply: string | null }> => {
+      const db = prisma as unknown as CommPreferenceDb;
+      const result = await applySmsStop(from, db);
 
-    if (result.emailsUpdated.length === 0) {
-      // Phone normalized, but no CommPreference/Registration row is linked
-      // to it — nothing was durably recorded, and no phone-keyed suppression
-      // exists. Do not claim the sender is unsubscribed.
-      logWarn(
-        'Twilio STOP: no linked email found for phone, opt-out not durably recorded (no phone-keyed suppression exists)',
-        { phone: redactPhone(result.phone ?? '') }
-      );
-      return twimlOk(
-        'We could not process that request. Contact the event organizer if you continue to receive messages you did not request.'
-      );
-    }
+      if (!result.ok) {
+        log.info('Twilio STOP received but phone could not be normalized', { arg0: isTwilioConfigured() ? '' : '(Twilio outbound unconfigured)' });
+        // Honest copy: nothing was recorded. Do not claim the sender is unsubscribed.
+        return {
+          reply:
+            'We could not process that request. Contact the event organizer if you continue to receive messages you did not request.',
+        };
+      }
 
-    log.info('Twilio STOP applied', {
-      phone: redactPhone(result.phone ?? ''),
-      emailCount: result.emailsUpdated.length,
-    });
+      if (result.emailsUpdated.length === 0) {
+        // Phone normalized, but no CommPreference/Registration row is linked
+        // to it — nothing was durably recorded, and no phone-keyed suppression
+        // exists. Do not claim the sender is unsubscribed.
+        logWarn(
+          'Twilio STOP: no linked email found for phone, opt-out not durably recorded (no phone-keyed suppression exists)',
+          { phone: redactPhone(result.phone ?? '') }
+        );
+        return {
+          reply:
+            'We could not process that request. Contact the event organizer if you continue to receive messages you did not request.',
+        };
+      }
 
-    return twimlOk(
-      'You are unsubscribed from SMS marketing and event updates. Transactional messages may still be sent when required.'
-    );
+      log.info('Twilio STOP applied', {
+        phone: redactPhone(result.phone ?? ''),
+        emailCount: result.emailsUpdated.length,
+      });
+
+      return {
+        reply:
+          'You are unsubscribed from SMS marketing and event updates. Transactional messages may still be sent when required.',
+      };
+    };
+
+    // Twilio retries reuse MessageSid. Dedup so applySmsStop (and the TwiML
+    // confirmation) run once. Missing SID skips the ledger (cannot key a claim).
+    const outcome = messageSid
+      ? await withIdempotency(
+          {
+            scope: TWILIO_SMS_STOP_IDEMPOTENCY_SCOPE,
+            key: messageSid,
+            payload: { messageSid },
+          },
+          applyStop
+        ).catch(async (error) => {
+          if (!(error instanceof IdempotencyInProgressError)) throw error;
+          // The claim+effect pair is not transactional: a peer can crash
+          // after claiming but before running applyStop, leaving a CLAIMED
+          // row that will not go stale for 15 minutes — far longer than
+          // this wait (30s) or Twilio's own retry window. Silently giving
+          // up here would permanently drop a genuine STOP. applyStop is
+          // fully idempotent (it only upserts CommPreference rows to
+          // optedIn=false; no other side effects), so it is always safe to
+          // run directly rather than leave the request unprocessed.
+          log.warn(
+            'Twilio STOP: idempotency claim in-flight past wait window, applying directly',
+            { messageSid }
+          );
+          return applyStop();
+        })
+      : await applyStop();
+
+    return twimlOk(outcome.reply ?? undefined);
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
     log.error('Twilio SMS webhook failed:', error instanceof Error ? error.name : 'unknown');

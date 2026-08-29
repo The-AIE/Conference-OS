@@ -487,6 +487,57 @@ describe("captureBoothLead — idempotent offline replay", () => {
     );
   });
 
+  it("attributes the created lead to the TOKEN's sponsor, never a caller-supplied one -- proven with two different sponsors' tokens", async () => {
+    // CaptureLeadInput has no eventSponsorId field at all, so this is IDOR-
+    // safe by construction (there is no attacker-controlled input to spoof).
+    // This test still proves the invariant behaviorally, at the actual
+    // prisma.lead.create call boundary, rather than only by source-text
+    // grep: two different tokens, bound to two different sponsors, must
+    // each produce a lead connected to ITS OWN token's sponsor.
+    for (const sponsorId of ["sponsor_1", "sponsor_2"]) {
+      mocks.leadCreate.mockClear();
+      mocks.boothStaffTokenFindUnique.mockResolvedValue(
+        baseTokenRow({ eventSponsorId: sponsorId })
+      );
+      mocks.boothStaffTokenUpdateMany.mockResolvedValue({ count: 1 });
+      mocks.leadCreate.mockResolvedValue({
+        id: `lead_${sponsorId}`,
+        eventSponsorId: sponsorId,
+        source: "BOOTH_SCAN",
+        capturedAt: NOW,
+        firstName: "Ada",
+        lastName: "Lovelace",
+        email: "ada@example.com",
+        companyName: "Analytical Engines",
+        jobTitle: "Engineer",
+      });
+
+      const result = await captureBoothLead({
+        rawToken: RAW_TOKEN,
+        deviceFingerprint: DEVICE_A,
+        idempotencyKey: IDEMPOTENCY_KEY,
+        contact: {
+          firstName: "Ada",
+          lastName: "Lovelace",
+          email: "ada@example.com",
+          companyName: "Analytical Engines",
+          jobTitle: "Engineer",
+        },
+        now: NOW,
+      });
+
+      expect(result).toEqual(expect.objectContaining({ ok: true }));
+      if (result.ok) expect(result.lead.eventSponsorId).toBe(sponsorId);
+      expect(mocks.leadCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            eventSponsor: { connect: { id: sponsorId } },
+          }),
+        })
+      );
+    }
+  });
+
   it("replaying the same (token, idempotencyKey) after a P2002 conflict returns the existing row, not a duplicate or an error", async () => {
     mocks.boothStaffTokenFindUnique.mockResolvedValue(baseTokenRow());
     mocks.boothStaffTokenUpdateMany.mockResolvedValue({ count: 1 });
