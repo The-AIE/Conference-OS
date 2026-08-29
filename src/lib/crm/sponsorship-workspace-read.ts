@@ -31,6 +31,8 @@ export const SPONSOR_PORTFOLIO_DEFAULT_PAGE_SIZE = 50;
 export const SPONSOR_PORTFOLIO_MAX_PAGE_SIZE = 200;
 export const SPONSOR_UNQUALIFIED_DEFAULT_PAGE_SIZE = 25;
 export const SPONSOR_UNQUALIFIED_MAX_PAGE_SIZE = 50;
+export const SPONSOR_LINKED_CASE_DEFAULT_PAGE_SIZE = 25;
+export const SPONSOR_LINKED_CASE_MAX_PAGE_SIZE = 50;
 export const SPONSOR_SUPPORT_CANDIDATE_LIMIT = 500;
 export const SPONSOR_JOIN_CANDIDATE_LIMIT = 2_000;
 export const SPONSOR_WORKSPACE_MAX_DB_OPERATIONS = 9;
@@ -97,6 +99,8 @@ export type SponsorCandidateDeal = {
 export type UnqualifiedSponsorCaseRow = SponsorSupportCandidate & {
   resolution: UnlinkedSponsorCase["resolution"];
 };
+
+export type LinkedSponsorCaseRow = SponsorSupportCandidate;
 
 export type SponsorshipWorkspaceProvider = "tags" | "tasks" | "support";
 
@@ -259,6 +263,16 @@ function clampUnqualifiedPageSize(pageSize: number | undefined): number {
   );
 }
 
+function clampLinkedCasePageSize(pageSize: number | undefined): number {
+  if (pageSize == null || !Number.isFinite(pageSize)) {
+    return SPONSOR_LINKED_CASE_DEFAULT_PAGE_SIZE;
+  }
+  return Math.min(
+    SPONSOR_LINKED_CASE_MAX_PAGE_SIZE,
+    Math.max(1, Math.trunc(pageSize)),
+  );
+}
+
 function encodeCursor(cursor: SponsorPortfolioCursor | SponsorCandidateCursor) {
   return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
 }
@@ -357,20 +371,23 @@ function resolvedSubjectKindSql(alias: Prisma.Sql): Prisma.Sql {
   `;
 }
 
-/**
- * Resolve and page only unqualified sponsor cases in PostgreSQL.
- *
- * The resolution must happen before LIMIT: fetching a candidate page and then
- * filtering linked cases in application code can under-fill pages, skip rows,
- * and derive a continuation cursor from the wrong boundary.
- */
-export function buildUnqualifiedSponsorCasesQuery(input: {
+type ResolvedSponsorCasesQueryInput = {
   eventId: string;
   organizationId: string | null;
   pageSize: number;
   cursor: SponsorCandidateCursor | null;
-}): Prisma.Sql {
-  const pageSize = clampUnqualifiedPageSize(input.pageSize);
+  linkedDealId: string | null;
+  openOnly: boolean;
+};
+
+/**
+ * Shared deterministic sponsor-case resolver used by both the portfolio's
+ * needs-linking page and one deal's linked-case page. Resolution must happen
+ * before LIMIT so either surface gets exact tuple pagination.
+ */
+function buildResolvedSponsorCasesQuery(
+  input: ResolvedSponsorCasesQueryInput,
+): Prisma.Sql {
   const cursorClause = input.cursor
     ? Prisma.sql`
         AND (
@@ -384,6 +401,12 @@ export function buildUnqualifiedSponsorCasesQuery(input: {
     : Prisma.empty;
   const caseKind = resolvedSubjectKindSql(Prisma.sql`c`);
   const linkKind = resolvedSubjectKindSql(Prisma.sql`contact_link`);
+  const statusClause = input.openOnly
+    ? Prisma.sql`AND c.status IN ('OPEN', 'PENDING')`
+    : Prisma.empty;
+  const resolvedDealClause = input.linkedDealId
+    ? Prisma.sql`"resolvedDealId" = ${input.linkedDealId}`
+    : Prisma.sql`"resolvedDealId" IS NULL`;
 
   return Prisma.sql`
     WITH base_cases AS (
@@ -404,7 +427,7 @@ export function buildUnqualifiedSponsorCasesQuery(input: {
       INNER JOIN "SupportQueue" q ON q.id = c."queueId"
       WHERE c."eventId" = ${input.eventId}
         AND q."eventId" = ${input.eventId}
-        AND c.status IN ('OPEN', 'PENDING')
+        ${statusClause}
         ${cursorClause}
     ),
     candidates AS (
@@ -509,10 +532,47 @@ export function buildUnqualifiedSponsorCasesQuery(input: {
       jsonb_build_object('slug', "queueSlug") AS queue,
       resolution
     FROM resolved
-    WHERE "resolvedDealId" IS NULL
+    WHERE ${resolvedDealClause}
     ORDER BY "updatedAt" DESC, id DESC
-    LIMIT ${pageSize + 1}
+    LIMIT ${input.pageSize + 1}
   `;
+}
+
+/**
+ * Resolve and page only unqualified sponsor cases in PostgreSQL.
+ */
+export function buildUnqualifiedSponsorCasesQuery(input: {
+  eventId: string;
+  organizationId: string | null;
+  pageSize: number;
+  cursor: SponsorCandidateCursor | null;
+}): Prisma.Sql {
+  return buildResolvedSponsorCasesQuery({
+    ...input,
+    pageSize: clampUnqualifiedPageSize(input.pageSize),
+    linkedDealId: null,
+    openOnly: true,
+  });
+}
+
+/**
+ * Resolve and page cases that deterministically belong to one EventSponsor.
+ */
+export function buildLinkedSponsorCasesQuery(input: {
+  eventId: string;
+  organizationId: string | null;
+  eventSponsorId: string;
+  pageSize: number;
+  cursor: SponsorCandidateCursor | null;
+}): Prisma.Sql {
+  return buildResolvedSponsorCasesQuery({
+    eventId: input.eventId,
+    organizationId: input.organizationId,
+    pageSize: clampLinkedCasePageSize(input.pageSize),
+    cursor: input.cursor,
+    linkedDealId: input.eventSponsorId,
+    openOnly: false,
+  });
 }
 
 export function buildSponsorDealHref(
@@ -544,17 +604,17 @@ export function sponsorSupportCandidateWhere(input: {
   const statuses: SupportCaseStatus[] = input.statuses
     ? [...input.statuses]
     : ["OPEN", "PENDING"];
+  const eventDealPredicates = input.eventSponsor
+    ? sponsorEventDealSubjectPredicates(input.eventSponsor.id)
+    : null;
   const explicitSponsorPredicates = input.eventSponsor
     ? [
-        {
-          subjectKindKey: "event_sponsor",
-          subjectId: input.eventSponsor.id,
-        },
+        eventDealPredicates![0],
         {
           subjectKindKey: "sponsor_contact",
           subjectId: input.eventSponsor.sponsorId,
         },
-        legacySubjectKindFallbackWhere("EVENT_SPONSOR", input.eventSponsor.id),
+        eventDealPredicates![1],
         legacySubjectKindFallbackWhere(
           "SPONSOR_CONTACT",
           input.eventSponsor.sponsorId,
@@ -579,6 +639,13 @@ export function sponsorSupportCandidateWhere(input: {
       ...(cursorPredicate ? [cursorPredicate] : []),
     ],
   };
+}
+
+export function sponsorEventDealSubjectPredicates(eventSponsorId: string) {
+  return [
+    { subjectKindKey: "event_sponsor", subjectId: eventSponsorId },
+    legacySubjectKindFallbackWhere("EVENT_SPONSOR", eventSponsorId),
+  ] as const;
 }
 
 function legacySubjectKindFallbackWhere(
