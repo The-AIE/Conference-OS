@@ -1061,7 +1061,7 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
       domainEvent: {
         findUnique: vi.fn(async () => ({ payload: existingPayload })),
         update: vi.fn(async () => ({ id: 'activity_1' })),
-        create: vi.fn(),
+        createMany: vi.fn(),
       },
     };
     const db = prisma as unknown as {
@@ -1099,7 +1099,7 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
         }),
       },
     });
-    expect(tx.domainEvent.create).not.toHaveBeenCalled();
+    expect(tx.domainEvent.createMany).not.toHaveBeenCalled();
   });
 
   it('creates a terminal feed row when the initial fail-soft activity write is absent', async () => {
@@ -1116,7 +1116,7 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
       domainEvent: {
         findUnique: vi.fn(async () => null),
         update: vi.fn(),
-        create: vi.fn(async () => ({ id: 'activity_1' })),
+        createMany: vi.fn(async () => ({ count: 1 })),
       },
     };
     const db = prisma as unknown as {
@@ -1139,7 +1139,7 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
     });
 
     expect(resolved).toBe(true);
-    expect(tx.domainEvent.create).toHaveBeenCalledWith({
+    expect(tx.domainEvent.createMany).toHaveBeenCalledWith({
       data: expect.objectContaining({
         id: expect.stringMatching(/^act_/),
         eventId: 'evt_1',
@@ -1152,6 +1152,7 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
           refundFailureReason: 'insufficient_funds',
         }),
       }),
+      skipDuplicates: true,
     });
     expect(tx.domainEvent.update).not.toHaveBeenCalled();
   });
@@ -1165,7 +1166,7 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
       domainEvent: {
         findUnique: vi.fn(),
         update: vi.fn(),
-        create: vi.fn(),
+        createMany: vi.fn(),
       },
     };
     const db = prisma as unknown as {
@@ -1189,7 +1190,7 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
     ).resolves.toBe(false);
     expect(tx.domainEvent.findUnique).not.toHaveBeenCalled();
     expect(tx.domainEvent.update).not.toHaveBeenCalled();
-    expect(tx.domainEvent.create).not.toHaveBeenCalled();
+    expect(tx.domainEvent.createMany).not.toHaveBeenCalled();
   });
 
   it('does not disturb an UNRELATED external refund on a LIVE_PAID registration -- I1-I7 still run when no PendingRefund matches', async () => {

@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
   pendingRefundUpdateMany: vi.fn(),
   domainEventFindUnique: vi.fn(),
   domainEventUpdate: vi.fn(),
-  domainEventCreate: vi.fn(),
+  domainEventCreateMany: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -46,7 +46,7 @@ vi.mock('@/lib/db', () => ({
     domainEvent: {
       findUnique: mocks.domainEventFindUnique,
       update: mocks.domainEventUpdate,
-      create: mocks.domainEventCreate,
+      createMany: mocks.domainEventCreateMany,
     },
   },
 }));
@@ -101,7 +101,7 @@ beforeEach(() => {
   mocks.pendingRefundUpdateMany.mockResolvedValue({ count: 1 });
   mocks.domainEventFindUnique.mockResolvedValue(null);
   mocks.domainEventUpdate.mockResolvedValue({ id: 'activity-1' });
-  mocks.domainEventCreate.mockResolvedValue({ id: 'activity-1' });
+  mocks.domainEventCreateMany.mockResolvedValue({ count: 1 });
   mocks.transaction.mockImplementation(
     async (operation: (tx: unknown) => Promise<unknown>) =>
       operation({
@@ -122,7 +122,7 @@ beforeEach(() => {
         domainEvent: {
           findUnique: mocks.domainEventFindUnique,
           update: mocks.domainEventUpdate,
-          create: mocks.domainEventCreate,
+          createMany: mocks.domainEventCreateMany,
         },
       })
   );
@@ -873,11 +873,12 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
         data: expect.objectContaining({ status: 'SUCCEEDED' }),
       })
     );
-    expect(mocks.domainEventCreate).toHaveBeenCalledWith({
+    expect(mocks.domainEventCreateMany).toHaveBeenCalledWith({
       data: expect.objectContaining({
         name: 'registration.captured_payment_rejected',
         payload: expect.objectContaining({ refundStatus: 'succeeded' }),
       }),
+      skipDuplicates: true,
     });
     expect(mocks.recordActivity).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -924,7 +925,7 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
         }),
       })
     );
-    expect(mocks.domainEventCreate).toHaveBeenCalledWith({
+    expect(mocks.domainEventCreateMany).toHaveBeenCalledWith({
       data: expect.objectContaining({
         name: 'registration.captured_payment_rejected',
         payload: expect.objectContaining({
@@ -932,6 +933,7 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
           refundFailureReason: 'expired_or_canceled_card',
         }),
       }),
+      skipDuplicates: true,
     });
     expect(mocks.recordActivity).toHaveBeenCalledWith(
       expect.objectContaining({

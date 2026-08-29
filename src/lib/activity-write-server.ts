@@ -49,7 +49,7 @@ export type ActivityWriteStore = {
 export type ActivityReconcileStore = {
   domainEvent: Pick<
     Prisma.TransactionClient['domainEvent'],
-    'findUnique' | 'update' | 'create'
+    'findUnique' | 'update' | 'createMany'
   >;
 };
 
@@ -94,42 +94,46 @@ export async function reconcileActivityRow(
     return { id: input.id, created: false };
   }
 
-  try {
-    await db.domainEvent.create({
-      data: {
-        id: input.id,
-        eventId: input.eventId,
-        name: input.name,
-        payload,
-        actorType: input.actorType,
-        actorId: input.actorId ?? null,
-        dispatchedAt: input.dispatchedAt,
-      },
-    });
+  // Do not use create()+catch(P2002) here. In PostgreSQL, the unique
+  // violation aborts the surrounding interactive transaction, so no query in
+  // the catch block can recover it. createMany(skipDuplicates) maps the race
+  // to count=0 without poisoning the transaction.
+  const inserted = await db.domainEvent.createMany({
+    data: {
+      id: input.id,
+      eventId: input.eventId,
+      name: input.name,
+      payload,
+      actorType: input.actorType,
+      actorId: input.actorId ?? null,
+      dispatchedAt: input.dispatchedAt,
+    },
+    skipDuplicates: true,
+  });
+  if (inserted.count === 1) {
     return { id: input.id, created: true };
-  } catch (error) {
-    if (!isUniqueViolation(error)) throw error;
-
-    // The originating fail-soft write can race this fallback create. A P2002
-    // means that row committed while we waited on the unique constraint; read
-    // it back and apply the terminal payload instead of rolling back the
-    // caller's larger reconciliation transaction.
-    const raced = await db.domainEvent.findUnique({
-      where: { id: input.id },
-      select: { payload: true },
-    });
-    if (!raced) throw error;
-    await db.domainEvent.update({
-      where: { id: input.id },
-      data: {
-        payload: {
-          ...jsonObject(raced.payload),
-          ...input.payload,
-        } as Prisma.InputJsonValue,
-      },
-    });
-    return { id: input.id, created: false };
   }
+
+  // The originating fail-soft write won the deterministic-id race. Under
+  // READ COMMITTED this statement sees that committed row, and the terminal
+  // payload is merged without leaving the transaction in an aborted state.
+  const raced = await db.domainEvent.findUnique({
+    where: { id: input.id },
+    select: { payload: true },
+  });
+  if (!raced) {
+    throw new Error(`DomainEvent ${input.id} lost create race but was not found`);
+  }
+  await db.domainEvent.update({
+    where: { id: input.id },
+    data: {
+      payload: {
+        ...jsonObject(raced.payload),
+        ...input.payload,
+      } as Prisma.InputJsonValue,
+    },
+  });
+  return { id: input.id, created: false };
 }
 
 export async function recordActivity(

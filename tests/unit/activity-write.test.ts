@@ -187,7 +187,7 @@ describe('activity write path (#789 / C1)', () => {
       .fn()
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ payload: { reason: 'demo_mode' } });
-    const create = vi.fn().mockRejectedValueOnce({ code: 'P2002' });
+    const createMany = vi.fn().mockResolvedValueOnce({ count: 0 });
     const update = vi.fn().mockResolvedValueOnce({ id: 'act_refund' });
 
     const result = await reconcileActivityRow(
@@ -199,10 +199,13 @@ describe('activity write path (#789 / C1)', () => {
         actorType: 'SYSTEM',
         dispatchedAt: new Date('2026-08-29T12:00:00.000Z'),
       },
-      { domainEvent: { findUnique, create, update } }
+      { domainEvent: { findUnique, createMany, update } }
     );
 
     expect(result).toEqual({ id: 'act_refund', created: false });
+    expect(createMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skipDuplicates: true })
+    );
     expect(findUnique).toHaveBeenCalledTimes(2);
     expect(update).toHaveBeenCalledWith({
       where: { id: 'act_refund' },
