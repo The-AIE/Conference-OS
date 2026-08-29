@@ -133,8 +133,35 @@ jobs:
       # the required `quality` gate. Exact-key-only caching would never hit.
       - name: Lint
         run: npm run lint
+      # Fast lane (#1686): docs/markdown/non-quality-workflow diffs skip only
+      # this vitest step (~12 min of the job); tests/**-only diffs run the
+      # changed files plus a fixed smoke set. Every sensor, lint, typecheck,
+      # and the repository-script tests above/below still run on every lane —
+      # those are the checks that can actually fail for docs/workflow diffs.
+      # The classifier answers `full` to every doubt (non-PR events, missing
+      # merge base, classification error) and hard-forces `full` when this
+      # workflow or the classifier itself changed (self-guard).
+      - name: Quality fast-lane decision
+        id: fast_lane
+        env:
+          FAST_LANE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FAST_LANE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/quality-fast-lane.mjs
       - name: Unit + spec tests
+        if: steps.fast_lane.outputs.lane == 'full' || steps.fast_lane.outputs.lane == ''
         run: npx vitest run --reporter=verbose
+      - name: Unit + spec tests (tests-only lane)
+        if: steps.fast_lane.outputs.lane == 'tests-only'
+        # File list arrives as env DATA, never expression-interpolated into
+        # the command text: a hostile filename can't rewrite this script.
+        # Belt and suspenders — the classifier already demotes any path
+        # outside [A-Za-z0-9._/-] to the full lane before it gets here, so
+        # plain word-splitting on $VITEST_ARGS is safe (no spaces possible).
+        env:
+          VITEST_ARGS: ${{ steps.fast_lane.outputs.vitest_args }}
+        run: |
+          read -ra FILES <<< "$VITEST_ARGS"
+          npx vitest run --reporter=verbose "${FILES[@]}"
       - name: Repository script tests
         run: node --test scripts/*.test.mjs
       - name: Dependency audit (fail on high, documented allowlist)
