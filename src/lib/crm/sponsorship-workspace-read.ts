@@ -6,25 +6,34 @@
 
 import "server-only";
 
-import type {
-  CrmPipelineStage,
-  CrmSubjectKind,
-  SupportCasePriority,
-  SupportCaseStatus,
+import {
+  Prisma,
+  type CrmPipelineStage,
+  type CrmSubjectKind,
+  type SupportCasePriority,
+  type SupportCaseStatus,
 } from "@prisma/client";
+/*
+ * Keep the Prisma value import above: the independently paged unqualified-case
+ * query needs a parameterized SQL CTE because Prisma's object query API cannot
+ * paginate after the correlated sender/deal cardinality decision.
+ */
 import { requireAdminOrDemoEvent } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { resolvePipelineStage } from "@/lib/crm/local-core";
 import {
   CRM_SUBJECT_KIND_KEYS,
   resolveSubjectKindKey,
+  SUBJECT_KIND_ENUM_TO_KEY,
 } from "@/lib/crm/registry";
 
 export const SPONSOR_PORTFOLIO_DEFAULT_PAGE_SIZE = 50;
 export const SPONSOR_PORTFOLIO_MAX_PAGE_SIZE = 200;
+export const SPONSOR_UNQUALIFIED_DEFAULT_PAGE_SIZE = 25;
+export const SPONSOR_UNQUALIFIED_MAX_PAGE_SIZE = 50;
 export const SPONSOR_SUPPORT_CANDIDATE_LIMIT = 500;
 export const SPONSOR_JOIN_CANDIDATE_LIMIT = 2_000;
-export const SPONSOR_WORKSPACE_MAX_DB_OPERATIONS = 8;
+export const SPONSOR_WORKSPACE_MAX_DB_OPERATIONS = 9;
 
 type AccessMode = Awaited<ReturnType<typeof requireAdminOrDemoEvent>>;
 
@@ -85,6 +94,10 @@ export type SponsorCandidateDeal = {
   sponsorId: string;
 };
 
+export type UnqualifiedSponsorCaseRow = SponsorSupportCandidate & {
+  resolution: UnlinkedSponsorCase["resolution"];
+};
+
 export type SponsorshipWorkspaceProvider = "tags" | "tasks" | "support";
 
 export type SponsorshipWorkspaceProviderError = {
@@ -111,6 +124,8 @@ export type SponsorPortfolioInput = {
   pageSize?: number;
   portfolioCursor?: string | null;
   candidateCursor?: string | null;
+  unqualifiedPageSize?: number;
+  unqualifiedCursor?: string | null;
 };
 
 export type SponsorCaseSummary = {
@@ -161,10 +176,17 @@ export type SponsorshipWorkspaceDto = {
     rows: SponsorPortfolioRow[];
     hasMore: boolean;
     nextPortfolioCursor: string | null;
+    cursor: string | null;
     pageSize: number;
   };
   supportCandidates: ProviderValue<{
     unlinked: UnlinkedSponsorCase[];
+    hasMore: boolean;
+    nextUnqualifiedCursor: string | null;
+    cursor: string | null;
+    unqualifiedPageSize: number;
+  }>;
+  supportCandidateScan: ProviderValue<{
     truncated: boolean;
     nextCandidateCursor: string | null;
     scanned: number;
@@ -201,6 +223,12 @@ export type SponsorshipWorkspaceReadDependencies = {
     dealIds: string[],
     sponsorIds: string[],
   ): Promise<SponsorCandidateDeal[]>;
+  findUnqualifiedCases(
+    eventId: string,
+    organizationId: string | null,
+    pageSize: number,
+    cursor: SponsorCandidateCursor | null,
+  ): Promise<UnqualifiedSponsorCaseRow[]>;
 };
 
 export type ResolvedSponsorSupportCandidates = {
@@ -217,6 +245,16 @@ function clampPageSize(pageSize: number | undefined): number {
   }
   return Math.min(
     SPONSOR_PORTFOLIO_MAX_PAGE_SIZE,
+    Math.max(1, Math.trunc(pageSize)),
+  );
+}
+
+function clampUnqualifiedPageSize(pageSize: number | undefined): number {
+  if (pageSize == null || !Number.isFinite(pageSize)) {
+    return SPONSOR_UNQUALIFIED_DEFAULT_PAGE_SIZE;
+  }
+  return Math.min(
+    SPONSOR_UNQUALIFIED_MAX_PAGE_SIZE,
     Math.max(1, Math.trunc(pageSize)),
   );
 }
@@ -301,6 +339,180 @@ export function sponsorCandidateCursorPredicate(
         ],
       }
     : null;
+}
+
+function resolvedSubjectKindSql(alias: Prisma.Sql): Prisma.Sql {
+  const legacyBranches = Object.entries(SUBJECT_KIND_ENUM_TO_KEY).map(
+    ([legacyKind, key]) => Prisma.sql`WHEN ${legacyKind} THEN ${key}`,
+  );
+  return Prisma.sql`
+    CASE
+      WHEN ${alias}."subjectKindKey" IN (${Prisma.join(CRM_SUBJECT_KIND_KEYS)})
+        THEN ${alias}."subjectKindKey"
+      ELSE CASE ${alias}."subjectKind"::text
+        ${Prisma.join(legacyBranches, " ")}
+        ELSE NULL
+      END
+    END
+  `;
+}
+
+/**
+ * Resolve and page only unqualified sponsor cases in PostgreSQL.
+ *
+ * The resolution must happen before LIMIT: fetching a candidate page and then
+ * filtering linked cases in application code can under-fill pages, skip rows,
+ * and derive a continuation cursor from the wrong boundary.
+ */
+export function buildUnqualifiedSponsorCasesQuery(input: {
+  eventId: string;
+  organizationId: string | null;
+  pageSize: number;
+  cursor: SponsorCandidateCursor | null;
+}): Prisma.Sql {
+  const pageSize = clampUnqualifiedPageSize(input.pageSize);
+  const cursorClause = input.cursor
+    ? Prisma.sql`
+        AND (
+          c."updatedAt" < ${new Date(input.cursor.updatedAt)}
+          OR (
+            c."updatedAt" = ${new Date(input.cursor.updatedAt)}
+            AND c.id < ${input.cursor.id}
+          )
+        )
+      `
+    : Prisma.empty;
+  const caseKind = resolvedSubjectKindSql(Prisma.sql`c`);
+  const linkKind = resolvedSubjectKindSql(Prisma.sql`contact_link`);
+
+  return Prisma.sql`
+    WITH base_cases AS (
+      SELECT
+        c.id,
+        c.number,
+        c.priority,
+        c.subject,
+        c."subjectId",
+        c."fromEmail",
+        c."fromName",
+        c."subjectKind",
+        c."subjectKindKey",
+        c."updatedAt",
+        q.slug AS "queueSlug",
+        ${caseKind} AS "resolvedKind"
+      FROM "SupportCase" c
+      INNER JOIN "SupportQueue" q ON q.id = c."queueId"
+      WHERE c."eventId" = ${input.eventId}
+        AND q."eventId" = ${input.eventId}
+        AND c.status IN ('OPEN', 'PENDING')
+        ${cursorClause}
+    ),
+    candidates AS (
+      SELECT *
+      FROM base_cases
+      WHERE "queueSlug" = 'sponsors'
+        OR "resolvedKind" IN ('event_sponsor', 'sponsor_contact')
+    ),
+    sender_cardinality AS (
+      SELECT
+        candidate.id AS "caseId",
+        COUNT(DISTINCT deal.id)::integer AS count,
+        MIN(deal.id) AS "onlyDealId"
+      FROM candidates candidate
+      INNER JOIN "CrmContact" contact
+        ON contact."organizationId" = ${input.organizationId}
+        AND POSITION('@' IN TRIM(candidate."fromEmail")) > 0
+        AND LOWER(LEFT(TRIM(contact.email), 320)) =
+            LOWER(LEFT(TRIM(candidate."fromEmail"), 320))
+      INNER JOIN "CrmContactLink" contact_link
+        ON contact_link."contactId" = contact.id
+        AND contact_link."eventId" = ${input.eventId}
+      INNER JOIN "EventSponsor" deal
+        ON deal.id = contact_link."subjectId"
+        AND deal."eventId" = ${input.eventId}
+      WHERE ${linkKind} = 'event_sponsor'
+      GROUP BY candidate.id
+    ),
+    sponsor_cardinality AS (
+      SELECT
+        candidate.id AS "caseId",
+        COUNT(DISTINCT deal.id)::integer AS count,
+        MIN(deal.id) AS "onlyDealId"
+      FROM candidates candidate
+      INNER JOIN "EventSponsor" deal
+        ON deal."sponsorId" = candidate."subjectId"
+        AND deal."eventId" = ${input.eventId}
+      WHERE candidate."resolvedKind" = 'sponsor_contact'
+      GROUP BY candidate.id
+    ),
+    resolved AS (
+      SELECT
+        candidate.*,
+        CASE
+          WHEN candidate."resolvedKind" = 'event_sponsor'
+            THEN direct_deal.id
+          WHEN candidate."resolvedKind" = 'sponsor_contact'
+            AND COALESCE(sponsor_match.count, 0) = 1
+            AND (
+              COALESCE(sender_match.count, 0) = 0
+              OR (
+                sender_match.count = 1
+                AND sender_match."onlyDealId" = sponsor_match."onlyDealId"
+              )
+            )
+            THEN sponsor_match."onlyDealId"
+          WHEN candidate."resolvedKind" NOT IN (
+            'event_sponsor', 'sponsor_contact'
+          ) OR candidate."resolvedKind" IS NULL
+            THEN CASE WHEN sender_match.count = 1
+              THEN sender_match."onlyDealId"
+              ELSE NULL
+            END
+          ELSE NULL
+        END AS "resolvedDealId",
+        CASE
+          WHEN candidate."resolvedKind" = 'event_sponsor'
+            THEN 'invalid_explicit_subject'
+          WHEN candidate."resolvedKind" = 'sponsor_contact'
+            AND COALESCE(sponsor_match.count, 0) = 0
+            THEN 'no_current_event_deal'
+          WHEN candidate."resolvedKind" = 'sponsor_contact'
+            AND sponsor_match.count > 1
+            THEN 'ambiguous_current_event_deals'
+          WHEN candidate."resolvedKind" = 'sponsor_contact'
+            THEN 'conflicting_sender_link'
+          WHEN COALESCE(sender_match.count, 0) = 0
+            THEN 'no_sender_match'
+          ELSE 'ambiguous_sender_matches'
+        END AS resolution
+      FROM candidates candidate
+      LEFT JOIN "EventSponsor" direct_deal
+        ON direct_deal.id = candidate."subjectId"
+        AND direct_deal."eventId" = ${input.eventId}
+        AND candidate."resolvedKind" = 'event_sponsor'
+      LEFT JOIN sponsor_cardinality sponsor_match
+        ON sponsor_match."caseId" = candidate.id
+      LEFT JOIN sender_cardinality sender_match
+        ON sender_match."caseId" = candidate.id
+    )
+    SELECT
+      id,
+      number,
+      priority,
+      subject,
+      "fromEmail",
+      "fromName",
+      "subjectKind",
+      "subjectKindKey",
+      "subjectId",
+      "updatedAt",
+      jsonb_build_object('slug', "queueSlug") AS queue,
+      resolution
+    FROM resolved
+    WHERE "resolvedDealId" IS NULL
+    ORDER BY "updatedAt" DESC, id DESC
+    LIMIT ${pageSize + 1}
+  `;
 }
 
 export function buildSponsorDealHref(
@@ -608,6 +820,54 @@ async function loadSupport(
   });
 }
 
+type UnqualifiedSponsorCasePage = {
+  unlinked: UnlinkedSponsorCase[];
+  hasMore: boolean;
+  nextUnqualifiedCursor: string | null;
+  cursor: string | null;
+  unqualifiedPageSize: number;
+};
+
+async function loadUnqualifiedSponsorCases(
+  deps: SponsorshipWorkspaceReadDependencies,
+  dbOperation: <T>(operation: () => Promise<T>) => Promise<T>,
+  input: {
+    eventId: string;
+    eventSlug: string;
+    organizationId: string | null;
+    pageSize: number;
+    cursor: SponsorCandidateCursor | null;
+  },
+): Promise<UnqualifiedSponsorCasePage> {
+  const rowsWithLookahead = await dbOperation(() =>
+    deps.findUnqualifiedCases(
+      input.eventId,
+      input.organizationId,
+      input.pageSize,
+      input.cursor,
+    ),
+  );
+  const hasMore = rowsWithLookahead.length > input.pageSize;
+  const exposed = rowsWithLookahead.slice(0, input.pageSize);
+  const last = exposed.at(-1);
+  return {
+    unlinked: exposed.map((row) => ({
+      ...caseSummary(input.eventSlug, row),
+      resolution: row.resolution,
+    })),
+    hasMore,
+    nextUnqualifiedCursor:
+      hasMore && last
+        ? encodeSponsorCandidateCursor({
+            updatedAt: last.updatedAt.toISOString(),
+            id: last.id,
+          })
+        : null,
+    cursor: input.cursor ? encodeSponsorCandidateCursor(input.cursor) : null,
+    unqualifiedPageSize: input.pageSize,
+  };
+}
+
 export function createSponsorshipWorkspaceReader(
   deps: SponsorshipWorkspaceReadDependencies,
 ) {
@@ -631,8 +891,14 @@ export function createSponsorshipWorkspaceReader(
     if (!event) return null;
     const organization = await dbOperation(() => deps.findSiteOrganization());
     const pageSize = clampPageSize(input.pageSize);
+    const unqualifiedPageSize = clampUnqualifiedPageSize(
+      input.unqualifiedPageSize,
+    );
     const portfolioCursor = decodeSponsorPortfolioCursor(input.portfolioCursor);
     const candidateCursor = decodeSponsorCandidateCursor(input.candidateCursor);
+    const unqualifiedCursor = decodeSponsorCandidateCursor(
+      input.unqualifiedCursor,
+    );
     const portfolioWithLookahead = await dbOperation(() =>
       deps.findPortfolio(event.id, pageSize, portfolioCursor),
     );
@@ -640,20 +906,28 @@ export function createSponsorshipWorkspaceReader(
     const portfolioRows = portfolioWithLookahead.slice(0, pageSize);
     const dealIds = portfolioRows.map((row) => row.id);
 
-    const [tagsResult, tasksResult, supportResult] = await Promise.allSettled([
-      dealIds.length > 0
-        ? dbOperation(() => deps.findTags(event.id, dealIds))
-        : Promise.resolve([] as TagSourceRow[]),
-      dealIds.length > 0
-        ? dbOperation(() => deps.countOpenTasks(event.id, dealIds))
-        : Promise.resolve([] as TaskCountSourceRow[]),
-      loadSupport(deps, dbOperation, {
-        eventId: event.id,
-        eventSlug: event.slug,
-        organizationId: organization?.id ?? null,
-        candidateCursor,
-      }),
-    ]);
+    const [tagsResult, tasksResult, supportResult, unqualifiedResult] =
+      await Promise.allSettled([
+        dealIds.length > 0
+          ? dbOperation(() => deps.findTags(event.id, dealIds))
+          : Promise.resolve([] as TagSourceRow[]),
+        dealIds.length > 0
+          ? dbOperation(() => deps.countOpenTasks(event.id, dealIds))
+          : Promise.resolve([] as TaskCountSourceRow[]),
+        loadSupport(deps, dbOperation, {
+          eventId: event.id,
+          eventSlug: event.slug,
+          organizationId: organization?.id ?? null,
+          candidateCursor,
+        }),
+        loadUnqualifiedSponsorCases(deps, dbOperation, {
+          eventId: event.id,
+          eventSlug: event.slug,
+          organizationId: organization?.id ?? null,
+          pageSize: unqualifiedPageSize,
+          cursor: unqualifiedCursor,
+        }),
+      ]);
 
     const errors: SponsorshipWorkspaceProviderError[] = [];
     const tags =
@@ -666,7 +940,9 @@ export function createSponsorshipWorkspaceReader(
     if (!tasks) errors.push(providerError("tasks"));
     const support =
       supportResult.status === "fulfilled" ? supportResult.value : null;
-    if (!support) errors.push(providerError("support"));
+    const unqualified =
+      unqualifiedResult.status === "fulfilled" ? unqualifiedResult.value : null;
+    if (!support || !unqualified) errors.push(providerError("support"));
 
     const rows = portfolioRows.map((row): SponsorPortfolioRow => {
       const primary = row.sponsor.contacts[0];
@@ -721,13 +997,21 @@ export function createSponsorshipWorkspaceReader(
                 id: lastPortfolioRow.id,
               })
             : null,
+        cursor: portfolioCursor
+          ? encodeSponsorPortfolioCursor(portfolioCursor)
+          : null,
         pageSize,
       },
-      supportCandidates: support
+      supportCandidates: unqualified
+        ? {
+            status: "available",
+            value: unqualified,
+          }
+        : { status: "unavailable" },
+      supportCandidateScan: support
         ? {
             status: "available",
             value: {
-              unlinked: support.unlinked,
               truncated: support.truncated,
               nextCandidateCursor: support.nextCandidateCursor,
               scanned: support.scanned,
@@ -865,6 +1149,16 @@ const defaultDependencies: SponsorshipWorkspaceReadDependencies = {
       select: { id: true, sponsorId: true },
       take: SPONSOR_JOIN_CANDIDATE_LIMIT + 1,
     });
+  },
+  findUnqualifiedCases(eventId, organizationId, pageSize, cursor) {
+    return prisma.$queryRaw<UnqualifiedSponsorCaseRow[]>(
+      buildUnqualifiedSponsorCasesQuery({
+        eventId,
+        organizationId,
+        pageSize,
+        cursor,
+      }),
+    );
   },
 };
 

@@ -10,8 +10,6 @@ import type {
   SponsorshipWorkspaceDto,
 } from "@/lib/crm/sponsorship-workspace-read";
 
-const UNQUALIFIED_PREVIEW_LIMIT = 25;
-
 function formatAmount(cents: number | null): string | null {
   if (cents == null) return null;
   return new Intl.NumberFormat("en-US", {
@@ -133,26 +131,39 @@ export default function SponsorshipPortfolio({
 }: {
   workspace: SponsorshipWorkspaceDto;
 }) {
-  const nextPortfolioHref = workspace.portfolio.nextPortfolioCursor
-    ? `/organizer/events/${workspace.event.slug}/crm/pipeline?${new URLSearchParams(
-        {
-          pageSize: String(workspace.portfolio.pageSize),
-          portfolioCursor: workspace.portfolio.nextPortfolioCursor,
-        },
-      ).toString()}`
-    : null;
-  const unlinkedCases =
+  const pipelinePath = `/organizer/events/${workspace.event.slug}/crm/pipeline`;
+  const unqualified =
     workspace.supportCandidates.status === "available"
-      ? workspace.supportCandidates.value.unlinked.slice(
-          0,
-          UNQUALIFIED_PREVIEW_LIMIT,
-        )
-      : [];
-  const moreUnlinkedCases =
-    workspace.supportCandidates.status === "available" &&
-    (workspace.supportCandidates.value.unlinked.length >
-      UNQUALIFIED_PREVIEW_LIMIT ||
-      workspace.supportCandidates.value.truncated);
+      ? workspace.supportCandidates.value
+      : null;
+  const nextPortfolioParams = new URLSearchParams({
+    pageSize: String(workspace.portfolio.pageSize),
+    portfolioCursor: workspace.portfolio.nextPortfolioCursor ?? "",
+    ...(unqualified
+      ? {
+          unqualifiedPageSize: String(unqualified.unqualifiedPageSize),
+          ...(unqualified.cursor
+            ? { unqualifiedCursor: unqualified.cursor }
+            : {}),
+        }
+      : {}),
+  });
+  const nextPortfolioHref = workspace.portfolio.nextPortfolioCursor
+    ? `${pipelinePath}?${nextPortfolioParams.toString()}`
+    : null;
+  const nextUnqualifiedParams = unqualified
+    ? new URLSearchParams({
+        unqualifiedPageSize: String(unqualified.unqualifiedPageSize),
+        unqualifiedCursor: unqualified.nextUnqualifiedCursor ?? "",
+        pageSize: String(workspace.portfolio.pageSize),
+        ...(workspace.portfolio.cursor
+          ? { portfolioCursor: workspace.portfolio.cursor }
+          : {}),
+      })
+    : null;
+  const nextUnqualifiedHref = unqualified?.nextUnqualifiedCursor
+    ? `${pipelinePath}?${nextUnqualifiedParams?.toString()}`
+    : null;
 
   return (
     <div className="space-y-6">
@@ -166,8 +177,7 @@ export default function SponsorshipPortfolio({
         </div>
       ) : null}
 
-      {workspace.supportCandidates.status === "available" &&
-      unlinkedCases.length > 0 ? (
+      {unqualified && unqualified.unlinked.length > 0 ? (
         <section
           className="rounded-lg border border-amber-700 bg-amber-950/20 p-4"
           aria-labelledby="unlinked-sponsor-cases"
@@ -183,7 +193,7 @@ export default function SponsorshipPortfolio({
             match was missing, invalid, conflicting, or ambiguous.
           </p>
           <ul className="mt-3 space-y-2">
-            {unlinkedCases.map((supportCase) => (
+            {unqualified.unlinked.map((supportCase) => (
               <li key={supportCase.id} className="text-sm text-gray-300">
                 <Link
                   href={supportCase.href}
@@ -198,18 +208,18 @@ export default function SponsorshipPortfolio({
               </li>
             ))}
           </ul>
-          {moreUnlinkedCases ? (
-            <p className="mt-3 text-xs text-amber-300">
-              This bounded preview shows the first {UNQUALIFIED_PREVIEW_LIMIT}{" "}
-              matching inquiries. Continue triage in the{" "}
+          {unqualified.hasMore && nextUnqualifiedHref ? (
+            <div className="mt-3 flex items-center justify-between gap-3 text-xs text-amber-300">
+              <span>
+                Showing {unqualified.unlinked.length} inquiries on this page.
+              </span>
               <Link
-                href={`/organizer/events/${workspace.event.slug}/support`}
-                className="text-blue-300 hover:text-blue-200"
+                href={nextUnqualifiedHref}
+                className="rounded border border-amber-700 px-2 py-1 text-amber-100 hover:border-amber-500"
               >
-                support desk
+                Next inquiries
               </Link>
-              .
-            </p>
+            </div>
           ) : null}
         </section>
       ) : null}

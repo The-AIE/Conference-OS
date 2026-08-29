@@ -16,6 +16,8 @@ interface CrmPipelinePageProps {
     pageSize?: string | string[];
     portfolioCursor?: string | string[];
     candidateCursor?: string | string[];
+    unqualifiedPageSize?: string | string[];
+    unqualifiedCursor?: string | string[];
   }>;
 }
 
@@ -33,6 +35,11 @@ export default async function CrmPipelinePage({
     pageSize: pageSizeRaw == null ? undefined : Number(pageSizeRaw),
     portfolioCursor: first(query.portfolioCursor),
     candidateCursor: first(query.candidateCursor),
+    unqualifiedPageSize:
+      first(query.unqualifiedPageSize) == null
+        ? undefined
+        : Number(first(query.unqualifiedPageSize)),
+    unqualifiedCursor: first(query.unqualifiedCursor),
   });
   if (!workspace) notFound();
 

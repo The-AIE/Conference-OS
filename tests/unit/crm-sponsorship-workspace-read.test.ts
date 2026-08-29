@@ -15,6 +15,7 @@ const dbMocks = vi.hoisted(() => ({
   taskGroupBy: vi.fn(),
   supportCaseFindMany: vi.fn(),
   contactLinkFindMany: vi.fn(),
+  queryRaw: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -44,6 +45,7 @@ vi.mock("@/lib/db", () => ({
     crmContactLink: {
       findMany: (...args: unknown[]) => dbMocks.contactLinkFindMany(...args),
     },
+    $queryRaw: (...args: unknown[]) => dbMocks.queryRaw(...args),
   },
 }));
 
@@ -52,9 +54,12 @@ import {
   SPONSOR_PORTFOLIO_MAX_PAGE_SIZE,
   SPONSOR_JOIN_CANDIDATE_LIMIT,
   SPONSOR_SUPPORT_CANDIDATE_LIMIT,
+  SPONSOR_UNQUALIFIED_DEFAULT_PAGE_SIZE,
+  SPONSOR_UNQUALIFIED_MAX_PAGE_SIZE,
   SPONSOR_WORKSPACE_MAX_DB_OPERATIONS,
   buildSponsorDealHref,
   buildSponsorSupportCaseHref,
+  buildUnqualifiedSponsorCasesQuery,
   createSponsorshipWorkspaceReader,
   decodeSponsorCandidateCursor,
   decodeSponsorPortfolioCursor,
@@ -62,6 +67,10 @@ import {
   sponsorSupportCandidateWhere,
   type SponsorshipWorkspaceReadDependencies,
 } from "../../src/lib/crm/sponsorship-workspace-read";
+
+function sqlText(sql: { strings: readonly string[] }): string {
+  return sql.strings.join("?").replace(/\s+/g, " ").trim();
+}
 
 function deal(id: string, createdAt: Date, sponsorId = `sponsor-${id}`) {
   return {
@@ -120,6 +129,7 @@ function dependencies(
     findSupportCandidates: vi.fn(async () => []),
     findSenderLinks: vi.fn(async () => []),
     findCandidateDeals: vi.fn(async () => []),
+    findUnqualifiedCases: vi.fn(async () => []),
     ...overrides,
   };
 }
@@ -138,6 +148,7 @@ beforeEach(() => {
   dbMocks.taskGroupBy.mockResolvedValue([]);
   dbMocks.supportCaseFindMany.mockResolvedValue([]);
   dbMocks.contactLinkFindMany.mockResolvedValue([]);
+  dbMocks.queryRaw.mockResolvedValue([]);
 });
 
 describe("CRM sponsorship workspace read model", () => {
@@ -211,6 +222,72 @@ describe("CRM sponsorship workspace read model", () => {
     );
   });
 
+  it("pages unqualified cases independently at 25 by default and cursors from the last exposed row", async () => {
+    const unqualifiedRows = Array.from({ length: 26 }, (_, index) => ({
+      ...supportCase(`case-${index + 1}`, {
+        updatedAt: new Date(Date.UTC(2026, 7, 29, 12, 0, 26 - index)),
+      }),
+      resolution: "no_sender_match" as const,
+    }));
+    const deps = dependencies({
+      findUnqualifiedCases: vi.fn(async () => unqualifiedRows),
+    });
+
+    const result = await createSponsorshipWorkspaceReader(deps)("summit");
+
+    expect(deps.findUnqualifiedCases).toHaveBeenCalledWith(
+      "event-1",
+      "org-1",
+      SPONSOR_UNQUALIFIED_DEFAULT_PAGE_SIZE,
+      null,
+    );
+    expect(result?.supportCandidates).toMatchObject({
+      status: "available",
+      value: {
+        hasMore: true,
+        unqualifiedPageSize: SPONSOR_UNQUALIFIED_DEFAULT_PAGE_SIZE,
+      },
+    });
+    if (result?.supportCandidates.status !== "available") {
+      throw new Error("unqualified support page unexpectedly unavailable");
+    }
+    expect(result.supportCandidates.value.unlinked).toHaveLength(25);
+    expect(result.supportCandidates.value.unlinked.at(-1)?.id).toBe("case-25");
+    expect(
+      decodeSponsorCandidateCursor(
+        result.supportCandidates.value.nextUnqualifiedCursor,
+      ),
+    ).toEqual({
+      updatedAt: unqualifiedRows[24].updatedAt.toISOString(),
+      id: "case-25",
+    });
+  });
+
+  it("builds the exact event-scoped SQL resolution before ordering and the bounded lookahead", () => {
+    const query = buildUnqualifiedSponsorCasesQuery({
+      eventId: "event-1",
+      organizationId: "org-1",
+      pageSize: 999,
+      cursor: {
+        updatedAt: "2026-08-20T10:00:00.000Z",
+        id: "case-boundary",
+      },
+    });
+    const text = sqlText(query);
+
+    expect(text).toContain('c."eventId" = ?');
+    expect(text).toContain('q."eventId" = ?');
+    expect(text).toContain("c.status IN ('OPEN', 'PENDING')");
+    expect(text).toContain("\"queueSlug\" = 'sponsors'");
+    expect(text).toContain('contact_link."eventId" = ?');
+    expect(text).toContain('deal."eventId" = ?');
+    expect(text).toContain('direct_deal."eventId" = ?');
+    expect(text).toContain('WHERE "resolvedDealId" IS NULL');
+    expect(text).toContain('ORDER BY "updatedAt" DESC, id DESC');
+    expect(query.values).toContain(SPONSOR_UNQUALIFIED_MAX_PAGE_SIZE + 1);
+    expect(query.values).toContain("case-boundary");
+  });
+
   it("resolves explicit subjects before sender fallback and leaves invalid, conflicting, and ambiguous cases unlinked", async () => {
     const candidates = [
       supportCase("case-1", {
@@ -268,6 +345,25 @@ describe("CRM sponsorship workspace read model", () => {
         { id: "deal-2", sponsorId: "sponsor-many" },
         { id: "deal-3", sponsorId: "sponsor-many" },
       ]),
+      findUnqualifiedCases: vi.fn(async () => [
+        {
+          ...candidates[1],
+          resolution: "invalid_explicit_subject" as const,
+        },
+        {
+          ...candidates[3],
+          resolution: "ambiguous_current_event_deals" as const,
+        },
+        {
+          ...candidates[4],
+          resolution: "conflicting_sender_link" as const,
+        },
+        {
+          ...candidates[6],
+          resolution: "ambiguous_sender_matches" as const,
+        },
+        { ...candidates[7], resolution: "no_sender_match" as const },
+      ]),
     });
 
     const result = await createSponsorshipWorkspaceReader(deps)("summit");
@@ -302,26 +398,24 @@ describe("CRM sponsorship workspace read model", () => {
     });
     const result = await createSponsorshipWorkspaceReader(deps)("summit");
 
-    expect(result?.supportCandidates).toMatchObject({
+    expect(result?.supportCandidateScan).toMatchObject({
       status: "available",
       value: {
         scanned: SPONSOR_SUPPORT_CANDIDATE_LIMIT,
         truncated: true,
       },
     });
-    if (result?.supportCandidates.status !== "available") {
+    if (result?.supportCandidateScan.status !== "available") {
       throw new Error("support provider unexpectedly unavailable");
     }
-    expect(result.supportCandidates.value.unlinked).toHaveLength(500);
     expect(
       decodeSponsorCandidateCursor(
-        result.supportCandidates.value.nextCandidateCursor,
+        result.supportCandidateScan.value.nextCandidateCursor,
       ),
     ).toEqual({
       updatedAt: candidates[499].updatedAt.toISOString(),
       id: candidates[499].id,
     });
-    expect(result.supportCandidates.value.unlinked.at(-1)?.id).toBe("case-500");
   });
 
   it("fails the support provider closed when sender-link cardinality exceeds its explicit bound", async () => {
@@ -346,7 +440,11 @@ describe("CRM sponsorship workspace read model", () => {
     expect(result?.portfolio.rows[0].conversation).toEqual({
       status: "unavailable",
     });
-    expect(result?.supportCandidates).toEqual({ status: "unavailable" });
+    expect(result?.supportCandidateScan).toEqual({ status: "unavailable" });
+    expect(result?.supportCandidates).toMatchObject({
+      status: "available",
+      value: { unlinked: [] },
+    });
     expect(result?.providerErrors).toContainEqual(
       expect.objectContaining({ provider: "support" }),
     );
@@ -378,14 +476,18 @@ describe("CRM sponsorship workspace read model", () => {
     expect(result?.portfolio.rows[0].conversation).toEqual({
       status: "unavailable",
     });
-    expect(result?.supportCandidates).toEqual({ status: "unavailable" });
+    expect(result?.supportCandidateScan).toEqual({ status: "unavailable" });
+    expect(result?.supportCandidates).toMatchObject({
+      status: "available",
+      value: { unlinked: [] },
+    });
     expect(result?.providerErrors.map((error) => error.provider)).toEqual([
       "tags",
       "support",
     ]);
   });
 
-  it("holds the worst-case read to eight post-authorization database operations", async () => {
+  it("holds the worst-case read below the ten-operation ceiling", async () => {
     const deps = dependencies({
       findPortfolio: vi.fn(async () => [deal("deal-1", new Date())]),
       findSupportCandidates: vi.fn(async () => [
@@ -404,8 +506,8 @@ describe("CRM sponsorship workspace read model", () => {
     });
     const result = await createSponsorshipWorkspaceReader(deps)("summit");
 
-    expect(result?.observedDbOperations).toBe(8);
-    expect(SPONSOR_WORKSPACE_MAX_DB_OPERATIONS).toBe(8);
+    expect(result?.observedDbOperations).toBe(9);
+    expect(SPONSOR_WORKSPACE_MAX_DB_OPERATIONS).toBe(9);
     expect(SPONSOR_WORKSPACE_MAX_DB_OPERATIONS).toBeLessThanOrEqual(10);
   });
 
@@ -427,6 +529,8 @@ describe("CRM sponsorship workspace read model", () => {
       pageSize: 200,
       portfolioCursor,
       candidateCursor,
+      unqualifiedPageSize: 999,
+      unqualifiedCursor: candidateCursor,
     });
 
     expect(dbMocks.authorize).toHaveBeenCalledWith("summit");
@@ -468,6 +572,17 @@ describe("CRM sponsorship workspace read model", () => {
         take: 501,
       }),
     );
+    const unqualifiedSql = dbMocks.queryRaw.mock.calls[0][0] as {
+      strings: readonly string[];
+      values: unknown[];
+    };
+    expect(sqlText(unqualifiedSql)).toContain(
+      'ORDER BY "updatedAt" DESC, id DESC',
+    );
+    expect(unqualifiedSql.values).toContain(
+      SPONSOR_UNQUALIFIED_MAX_PAGE_SIZE + 1,
+    );
+    expect(unqualifiedSql.values).toContain("case-boundary");
   });
 
   it("exports reusable event/deal/status candidate predicates and canonical detail hrefs", () => {
