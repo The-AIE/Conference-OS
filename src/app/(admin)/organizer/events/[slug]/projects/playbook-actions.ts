@@ -25,10 +25,10 @@ import {
 import {
   loadLiveFigureSnapshot,
   materializeEventPlan,
-  parseFigureSpecs,
   parsePlanSectionsJson,
   sectionIdForTask,
 } from '@/lib/event-plan-server';
+import { parsePlaybookFigures } from '@/lib/project-template-defaults';
 import {
   anchorUtcMidnight,
   buildAnchoredPlaybookPlan,
@@ -159,7 +159,31 @@ export async function createProjectFromPlaybookAction(
     const color = input.color?.trim() || null;
 
     const sectionsParsed = parsePlanSectionsJson(template.sectionsJson);
-    const figureSpecs = parseFigureSpecs(template.figuresJson);
+    const figuresParsed = parsePlaybookFigures(template.figuresJson);
+    const sectionsDeclared =
+      template.sectionsJson != null &&
+      !(
+        Array.isArray(template.sectionsJson) &&
+        template.sectionsJson.length === 0
+      );
+    const figuresDeclared =
+      template.figuresJson != null &&
+      !(
+        Array.isArray(template.figuresJson) && template.figuresJson.length === 0
+      );
+    if (sectionsDeclared && !sectionsParsed.ok) {
+      return {
+        success: false,
+        error: `Playbook plan sections are invalid: ${sectionsParsed.error}`,
+      };
+    }
+    if (figuresDeclared && !figuresParsed.ok) {
+      return {
+        success: false,
+        error: `Playbook plan figures are invalid: ${figuresParsed.error}`,
+      };
+    }
+    const figureSpecs = figuresParsed.ok ? figuresParsed.figures : [];
     const snapshot =
       sectionsParsed.ok && sectionsParsed.sections.length > 0
         ? await loadLiveFigureSnapshot(event.id)

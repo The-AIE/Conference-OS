@@ -181,7 +181,10 @@ function extractTables(html: string): PlanSectionTable[] {
 function extractProse(html: string): string {
   const withoutTables = html.replace(/<table\b[\s\S]*?<\/table>/gi, '');
   const chunks: string[] = [];
-  const blockRe = /<(p|h3|li|div class="note")\b[^>]*>([\s\S]*?)<\/\1>/gi;
+  // `div class="note"` cannot go in this alternation: `\1` would require a
+  // closing tag of `</div class="note">`, which never matches. Note-div
+  // prose is picked up via the inner `<p>` (or h3/li) instead.
+  const blockRe = /<(p|h3|li)\b[^>]*>([\s\S]*?)<\/\1>/gi;
   let m: RegExpExecArray | null;
   while ((m = blockRe.exec(withoutTables))) {
     const text = stripTags(m[2] ?? '');
@@ -310,8 +313,16 @@ export function dueOffsetFromGate(
         : month <= 3
           ? 2027
           : 2026;
-      const dayMatch = raw.match(/\b(\d{1,2})\b/);
-      const day = dayMatch ? Number(dayMatch[1]) : 15;
+      const monthStart = monthYear.index ?? 0;
+      const monthToken = monthYear[1] ?? '';
+      const before = raw.slice(0, monthStart);
+      const after = raw.slice(monthStart + monthToken.length);
+      const dayBefore = before.match(/(?:^|[\s,])(\d{1,2})\s*$/);
+      // Optional period after an abbreviated month ("Oct. 15"), then a day.
+      // `(?!\\d)` keeps "October 2026" from contributing day 20.
+      const dayAfter = after.match(/^\.?\s+(\d{1,2})(?!\d)/);
+      const dayToken = dayBefore?.[1] ?? dayAfter?.[1];
+      const day = dayToken ? Number(dayToken) : 15;
       const clamped = Math.min(Math.max(day, 1), lastDayOfMonth(year, month));
       return offsetFromAnchor(utcDay(year, month, clamped), eventStart);
     }
@@ -445,12 +456,21 @@ export function parseAta2027OrganizerPlan(
 
   const sections: PlanSectionPayload[] = [];
   let tasks: ImportedPlanTask[] = [];
+  let sawMasterTaskSection = false;
 
   for (const body of splitSections(html)) {
     const meta = parseSectionMeta(body);
     if (!meta) continue;
     const master = isMasterTaskSection(meta);
     if (master) {
+      if (sawMasterTaskSection) {
+        return {
+          ok: false,
+          error:
+            'Multiple master-task sections found; the organizer plan must have exactly one',
+        };
+      }
+      sawMasterTaskSection = true;
       tasks = parseMasterTaskTable(body, anchor);
     }
     const tables = master ? [] : extractTables(body);

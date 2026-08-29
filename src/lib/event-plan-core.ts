@@ -141,9 +141,9 @@ export function validateTaskSupersession(input: {
 }
 
 /**
- * Exactly one of-record plan per event. Marking `markingId` of-record is
- * allowed when no other live of-record row exists, or when it is replacing
- * the current one (the write path unsets the others in the same transaction).
+ * Membership-only check: `markingId` must refer to a plan in `plans`.
+ * Does not enforce of-record uniqueness — the write path unsets other
+ * of-record rows in the same transaction.
  */
 export function ofRecordMarkIsLegal(
   plans: readonly { id: string; isOfRecord: boolean }[],
@@ -188,6 +188,9 @@ export function parsePlanSectionTables(
     for (const r of row.rows) {
       if (!Array.isArray(r)) {
         return { ok: false, error: `Table ${i + 1}: each row must be an array` };
+      }
+      if (r.length > MAX_TABLE_COLS) {
+        return { ok: false, error: `Table ${i + 1}: too many columns` };
       }
       rows.push(r.map((c) => String(c ?? '').slice(0, MAX_CELL)));
     }

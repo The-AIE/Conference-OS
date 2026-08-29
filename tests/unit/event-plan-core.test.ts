@@ -81,12 +81,15 @@ describe('validateTaskSupersession', () => {
 });
 
 describe('ofRecordMarkIsLegal', () => {
-  it('allows marking a plan that belongs to the event', () => {
+  it('allows marking a plan that belongs to the event (membership only)', () => {
     const plans = [
       { id: 'draft', isOfRecord: false },
       { id: 'live', isOfRecord: true },
     ];
+    // Another live of-record row does not make this illegal; uniqueness is
+    // the write path's job. This helper only checks the id is in `plans`.
     expect(ofRecordMarkIsLegal(plans, 'draft').ok).toBe(true);
+    expect(ofRecordMarkIsLegal(plans, 'live').ok).toBe(true);
     expect(ofRecordMarkIsLegal(plans, 'missing').ok).toBe(false);
   });
 });
@@ -117,5 +120,31 @@ describe('parsePlanSectionsJson', () => {
     expect(
       parsePlanSectionsJson([{ sectionNumber: '', title: 'x' }]).ok
     ).toBe(false);
+  });
+
+  it('rejects a table row that exceeds the column cap', () => {
+    const tooMany = Array.from({ length: 13 }, (_, i) => `c${i}`);
+    const r = parsePlanSectionsJson([
+      {
+        sectionNumber: '01',
+        title: 'Executive summary',
+        tables: [{ headers: ['a', 'b'], rows: [tooMany] }],
+      },
+    ]);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error).toMatch(/too many columns/);
+  });
+
+  it('accepts a table row at the column cap', () => {
+    const cols = Array.from({ length: 12 }, (_, i) => `c${i}`);
+    const r = parsePlanSectionsJson([
+      {
+        sectionNumber: '01',
+        title: 'Executive summary',
+        tables: [{ headers: cols, rows: [cols] }],
+      },
+    ]);
+    expect(r.ok).toBe(true);
   });
 });

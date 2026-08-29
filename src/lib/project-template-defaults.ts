@@ -236,32 +236,100 @@ const PLAYBOOK_MULTI_DAY: DefaultProjectTemplate = {
   ],
 };
 
-function loadAta2027Playbook(): DefaultProjectTemplate {
-  const items = parseProjectTemplateItems(ata2027Playbook.items);
-  const sections = parsePlanSectionsJson(ata2027Playbook.sections);
-  const figures: DefaultProjectTemplate['figures'] = [];
-  if (Array.isArray(ata2027Playbook.figures)) {
-    for (const spec of ata2027Playbook.figures) {
-      const parsed = parseFigureBinding(spec.binding);
-      if (!parsed.ok) continue;
-      figures.push({
-        key: spec.key,
-        label: spec.label,
-        binding: parsed.binding,
-        sectionNumbers: spec.sectionNumbers,
-      });
+export type PlaybookFigureSpec = NonNullable<DefaultProjectTemplate['figures']>[number];
+
+/**
+ * Fail-closed parser for Playbook figure specs (catalog JSON or
+ * `ProjectTemplate.figuresJson`). Null / empty array is "nothing declared"
+ * and succeeds with no figures; any declared entry that cannot parse fails.
+ */
+export function parsePlaybookFigures(
+  value: unknown
+): { ok: true; figures: PlaybookFigureSpec[] } | { ok: false; error: string } {
+  if (value == null) return { ok: true, figures: [] };
+  if (!Array.isArray(value)) {
+    return { ok: false, error: 'Plan figures must be an array' };
+  }
+  const figures: PlaybookFigureSpec[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const raw = value[i];
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, error: `Figure ${i + 1}: expected an object` };
     }
+    const row = raw as Record<string, unknown>;
+    const key = typeof row.key === 'string' ? row.key.trim() : '';
+    const label = typeof row.label === 'string' ? row.label.trim() : key;
+    if (!key) {
+      return { ok: false, error: `Figure ${i + 1}: key is required` };
+    }
+    const parsed = parseFigureBinding(row.binding);
+    if (!parsed.ok) {
+      return { ok: false, error: `Figure ${i + 1}: ${parsed.error}` };
+    }
+    const sectionNumbers = Array.isArray(row.sectionNumbers)
+      ? row.sectionNumbers
+          .filter((n): n is string => typeof n === 'string')
+          .map((n) => n.trim())
+          .filter(Boolean)
+      : [];
+    figures.push({
+      key,
+      label,
+      binding: parsed.binding,
+      sectionNumbers,
+    });
+  }
+  return { ok: true, figures };
+}
+
+type CuratedPlaybookCatalog = {
+  id: string;
+  name: string;
+  description: string;
+  items: unknown;
+  sections?: unknown;
+  figures?: unknown;
+  sourceKey?: string;
+  derivedFromAnchorDate?: string;
+};
+
+/**
+ * Build a curated Playbook from catalog JSON. Throws when declared items,
+ * sections, or figures fail to parse — callers must not persist a partial
+ * template. Absent sections/figures (null / omitted / empty) are fine.
+ */
+export function parseCuratedPlaybookCatalog(
+  raw: CuratedPlaybookCatalog
+): DefaultProjectTemplate {
+  const items = parseProjectTemplateItems(raw.items);
+  if (!items.ok) {
+    throw new Error(`Playbook catalog items are invalid: ${items.error}`);
+  }
+  const sectionsDeclared =
+    raw.sections != null &&
+    !(Array.isArray(raw.sections) && raw.sections.length === 0);
+  const sections = parsePlanSectionsJson(raw.sections);
+  if (sectionsDeclared && !sections.ok) {
+    throw new Error(`Playbook catalog sections are invalid: ${sections.error}`);
+  }
+  const figures = parsePlaybookFigures(raw.figures);
+  if (!figures.ok) {
+    throw new Error(`Playbook catalog figures are invalid: ${figures.error}`);
   }
   return {
-    id: ata2027Playbook.id,
-    name: ata2027Playbook.name,
-    description: ata2027Playbook.description,
-    items: items.ok ? items.items : [],
+    id: raw.id,
+    name: raw.name,
+    description: raw.description,
+    items: items.items,
     sections: sections.ok ? sections.sections : [],
-    figures,
-    sourceKey: ata2027Playbook.sourceKey,
-    derivedFromAnchorDate: ata2027Playbook.derivedFromAnchorDate,
+    figures: figures.figures,
+    sourceKey: raw.sourceKey,
+    derivedFromAnchorDate: raw.derivedFromAnchorDate,
   };
+}
+
+function loadAta2027Playbook(): DefaultProjectTemplate {
+  return parseCuratedPlaybookCatalog(ata2027Playbook);
 }
 
 /** First live Playbook (#1363): ATA 2027 organizer plan, T-offsets from 18 April 2027. */
