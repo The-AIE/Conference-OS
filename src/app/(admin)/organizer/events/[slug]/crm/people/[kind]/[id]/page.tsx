@@ -12,7 +12,7 @@ import { prisma } from '@/lib/db';
 import {
   buildSubjectTimeline,
   loadCrmSubjectEnrichment,
-} from '@/lib/crm/local';
+} from '@/lib/crm/subject-bundle';
 import { resolveCrmSubject } from '@/lib/crm/subject';
 import { CRM_PIPELINE_STAGES, CRM_ROLE_LABELS } from '@/lib/crm/local-core';
 import {
