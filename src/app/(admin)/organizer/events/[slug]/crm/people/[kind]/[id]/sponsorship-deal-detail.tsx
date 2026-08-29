@@ -29,7 +29,7 @@ function detailHref(
   workspace: SponsorDealDetailDto,
   values: Record<string, string | null | undefined>,
 ): string {
-  const path = `/organizer/events/${workspace.event.slug}/crm/people/EVENT_SPONSOR/${workspace.deal.id}`;
+  const path = `/organizer/events/${workspace.event.slug}/crm/pipeline/deals/${workspace.deal.id}`;
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(values)) {
     if (value) params.set(key, value);

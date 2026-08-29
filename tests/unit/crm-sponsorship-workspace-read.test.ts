@@ -647,7 +647,7 @@ describe("CRM sponsorship workspace read model", () => {
       ],
     });
     expect(buildSponsorDealHref("summit", "deal-1")).toBe(
-      "/organizer/events/summit/crm/people/EVENT_SPONSOR/deal-1",
+      "/organizer/events/summit/crm/pipeline/deals/deal-1",
     );
     expect(buildSponsorSupportCaseHref("summit", "case-1")).toBe(
       "/organizer/events/summit/support/cases/case-1",

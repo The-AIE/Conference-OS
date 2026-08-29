@@ -579,7 +579,7 @@ export function buildSponsorDealHref(
   eventSlug: string,
   eventSponsorId: string,
 ): string {
-  return `/organizer/events/${eventSlug}/crm/people/EVENT_SPONSOR/${eventSponsorId}`;
+  return `/organizer/events/${eventSlug}/crm/pipeline/deals/${eventSponsorId}`;
 }
 
 export function buildSponsorSupportCaseHref(

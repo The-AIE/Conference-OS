@@ -55,6 +55,10 @@ function orgHref(slug: string, id: string): string {
   return `/organizer/events/${slug}/crm/people/EVENT_SPONSOR/${id}`;
 }
 
+function dealHref(slug: string, id: string): string {
+  return `/organizer/events/${slug}/crm/pipeline/deals/${id}`;
+}
+
 async function loadTagMap(
   eventId: string,
   subjectKind: CrmSubjectKind,
@@ -209,7 +213,7 @@ export async function listCrmPipelineDeals(
       expectedCloseAt: deal.expectedCloseAt?.toISOString() ?? null,
       tags: loaded.tags.get(deal.id) ?? [],
       openTaskCount: loaded.tasks.get(deal.id) ?? 0,
-      href: orgHref(slug, deal.id),
+      href: dealHref(slug, deal.id),
     };
   });
 

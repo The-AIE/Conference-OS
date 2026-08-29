@@ -8,8 +8,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const readModelPath = "src/lib/crm/sponsorship-deal-detail-read.ts";
-const routePath =
+const legacySubjectRoutePath =
   "src/app/(admin)/organizer/events/[slug]/crm/people/[kind]/[id]/page.tsx";
+const premiumDealRoutePath =
+  "src/app/(admin)/organizer/events/[slug]/crm/pipeline/deals/[eventSponsorId]/page.tsx";
 const presentationPath =
   "src/app/(admin)/organizer/events/[slug]/crm/people/[kind]/[id]/sponsorship-deal-detail.tsx";
 
@@ -52,18 +54,26 @@ describe("CRM sponsorship deal-detail architecture boundary (#1695)", () => {
     }
   });
 
-  it("dispatches EventSponsor requests to the bounded reader before legacy subject loaders", () => {
-    const route = readFileSync(routePath, "utf8");
-    const dealBranch = route.indexOf("if (kind === 'EVENT_SPONSOR')");
-    const legacyAuthorization = route.indexOf(
-      "const access = await requireAdminOrDemoEvent(slug)",
-    );
+  it("mounts the bounded detail separately without replacing the sponsor subject workspace", () => {
+    const legacyRoute = readFileSync(legacySubjectRoutePath, "utf8");
+    const premiumRoute = readFileSync(premiumDealRoutePath, "utf8");
 
-    expect(route).toContain(
-      "readSponsorshipDealDetail(slug, id",
+    expect(premiumRoute).toContain(
+      "readSponsorshipDealDetail(slug, eventSponsorId",
     );
-    expect(route).toContain("selectedCaseId: query.selectedCaseId");
-    expect(dealBranch).toBeGreaterThan(-1);
-    expect(legacyAuthorization).toBeGreaterThan(dealBranch);
+    expect(premiumRoute).toContain("selectedCaseId: query.selectedCaseId");
+    expect(legacyRoute).not.toContain("readSponsorshipDealDetail");
+    expect(legacyRoute).not.toContain("return <SponsorshipDealDetail");
+    for (const retainedCapability of [
+      "buildSubjectTimeline",
+      "loadCrmSubjectEnrichment",
+      "CrmEnrichmentPanel",
+      "CrmSupportHistorySection",
+      "CrmDeliverablesPanel",
+      "CrmSubjectPanel",
+      "showPipeline={detail.kind === 'EVENT_SPONSOR'}",
+    ]) {
+      expect(legacyRoute).toContain(retainedCapability);
+    }
   });
 });
