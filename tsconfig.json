@@ -19,6 +19,7 @@
       }
     ],
     "paths": {
+      "@prisma/client": ["./src/shims/prisma-client.ts"],
       "@/*": ["./src/*"]
     }
   },

@@ -23,8 +23,7 @@
  * straight into your password manager or the `claude mcp add` command — do not
  * paste it into chat, a ticket, or a commit.
  */
-import { PrismaClient } from "@prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPrismaClient } from "./lib/prisma-client.mjs";
 import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { parseArgs } from "node:util";
@@ -60,9 +59,7 @@ if (!process.env.DATABASE_URL) {
   console.error("DATABASE_URL is not set.");
   process.exit(1);
 }
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
-});
+const prisma = createPrismaClient();
 
 try {
   let eventId = null;

@@ -14,8 +14,7 @@
  *     node scripts/verify-rate-limit-key.mjs
  */
 
-import { PrismaClient } from "@prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPrismaClient } from "./lib/prisma-client.mjs";
 import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 
 // Executable guard, not just a comment (#1257 review). Three independent
@@ -49,9 +48,7 @@ if (isProductionDatabaseHost(process.env.DATABASE_URL)) {
   process.exit(1);
 }
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
-});
+const prisma = createPrismaClient();
 
 /**
  * Last line of defence, independent of any host list: a database holding

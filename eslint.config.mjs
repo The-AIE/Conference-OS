@@ -124,6 +124,7 @@ const eslintConfig = defineConfig([
     "test-results/**",
     "playwright-report/**",
     "node_modules/**",
+    "src/generated/prisma/**",
     // Skill marketplaces ship sample apps outside the app tsconfig
     ".agents/**",
     "plugins/**",

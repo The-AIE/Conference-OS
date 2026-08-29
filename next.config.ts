@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import path from "node:path";
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
 import { withBotId } from "botid/next/config";
@@ -8,6 +9,48 @@ import {
   PUBLIC_MARKETING_ASSET_CACHE,
 } from "./src/lib/security-headers";
 
+/**
+ * Prisma 7 emits the client as TypeScript under src/generated/prisma.
+ * `@prisma/client` stays the import specifier (201+ call sites); only the
+ * package-root specifier is remapped. Subpaths (`/runtime/client`) must
+ * keep resolving to the npm package — the generated client imports them.
+ *
+ * Next lists `@prisma/client` in its default serverExternalPackages, which
+ * would Node-require the npm stub that still looks in `.prisma/client`.
+ * transpilePackages opts that out so the alias is bundled instead.
+ */
+const prismaClientShim = path.resolve(process.cwd(), "src/shims/prisma-client.ts");
+const prismaClientBrowserShim = path.resolve(
+  process.cwd(),
+  "src/shims/prisma-client-browser.ts"
+);
+
+function applyPrismaClientAlias(
+  config: { resolve?: { alias?: unknown } },
+  isServer: boolean
+) {
+  const target = isServer ? prismaClientShim : prismaClientBrowserShim;
+  const alias = config.resolve?.alias;
+  if (Array.isArray(alias)) {
+    config.resolve!.alias = [
+      ...alias.filter((entry) => {
+        if (!entry || typeof entry !== "object") return true;
+        const name = (entry as { name?: string }).name;
+        return name !== "@prisma/client" && name !== "@prisma/client$";
+      }),
+      // Array-form aliases take exact-match via onlyModule, not the
+      // object-form "$" suffix (Codex review, #1713).
+      { name: "@prisma/client", onlyModule: true, alias: target },
+    ];
+    return;
+  }
+  if (alias && typeof alias === "object") {
+    const map = alias as Record<string, unknown>;
+    delete map["@prisma/client"];
+    map["@prisma/client$"] = target;
+  }
+}
+
 const sentryDsn =
   process.env.SENTRY_DSN?.trim() ||
   process.env.NEXT_PUBLIC_SENTRY_DSN?.trim() ||
@@ -15,6 +58,20 @@ const sentryDsn =
 
 const nextConfig: NextConfig = {
   /* config options here */
+
+  transpilePackages: ["@prisma/client"],
+  turbopack: {
+    resolveAlias: {
+      "@prisma/client": {
+        browser: "./src/shims/prisma-client-browser.ts",
+        default: "./src/shims/prisma-client.ts",
+      },
+    },
+  },
+  webpack: (config, { isServer }) => {
+    applyPrismaClientAlias(config, isServer);
+    return config;
+  },
 
   // Forward server DSN to the browser build only when set. The DSN is public
   // by design (it only authorizes event *ingest*, not project admin).

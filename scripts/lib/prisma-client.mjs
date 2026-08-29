@@ -3,8 +3,16 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { PrismaClient } from "@prisma/client";
+import { require as loadTypeScript } from "tsx/cjs/api";
 import { PrismaPg } from "@prisma/adapter-pg";
+
+// Bare `node` cannot load the prisma-client TypeScript output, and the
+// `@prisma/client` npm stub is CJS (`module.exports = { ...require(...) }`)
+// so ESM named imports fail (`Named export 'PrismaClient' not found`).
+const { PrismaClient } = loadTypeScript(
+  "../../src/generated/prisma/client.ts",
+  import.meta.url
+);
 
 /**
  * Build a PrismaClient for plain-Node (.mjs) scripts.

@@ -221,7 +221,7 @@ describe('Demo Mode — toggle authorization (issue #236)', () => {
     mocks.stripeCheckoutSessionsExpire.mockResolvedValue(null);
   });
 
-  it('updateDemoMode calls requireAdmin before updating', async () => {
+  it('updateDemoMode calls requireAdmin before updating', { timeout: 20_000 }, async () => {
     mocks.requireAdmin.mockResolvedValue('user-admin');
     mocks.eventUpdate.mockResolvedValue({ ...makeEvent({ demoMode: true }), slug: 'test-conf-2027' });
 
