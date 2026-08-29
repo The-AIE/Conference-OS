@@ -12,6 +12,7 @@ import {
   type LandingTarget,
 } from "@/lib/promotions/types";
 import type { AdChannelConnectionState } from "@/lib/promotions/channels/types";
+import type { CampaignLandingSections } from "@/lib/campaign-landing-page";
 
 export type PromotionsEvent = {
   id: string;
@@ -52,9 +53,31 @@ export type AttributionCampaignRow = {
   registrationsLabel: string;
 };
 
+export type CampaignPageRollupRow = {
+  pageId: string;
+  slug: string;
+  title: string;
+  utmCampaignDefault: string | null;
+  registrations: number;
+  clickIdRegistrations: number;
+};
+
+export type CampaignLandingPageRow = {
+  id: string;
+  slug: string;
+  title: string;
+  audienceLabel: string;
+  status: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+  utmCampaignDefault: string | null;
+  adAssetSetId: string | null;
+  sections: CampaignLandingSections;
+  updatedAt: string;
+};
+
 export type AttributionSummary = {
   byChannel: AttributionChannelRow[];
   rows: AttributionCampaignRow[];
+  campaignPages: CampaignPageRollupRow[];
   notes: string[];
   totals: {
     spendCents: number;
@@ -201,6 +224,7 @@ export type PromotionsClientProps = {
   googleAdsFlash?: string;
   googleAdsMessage?: string;
   attribution: AttributionSummary;
+  campaignPages: CampaignLandingPageRow[];
 };
 
 export type CampaignStatus = "ACTIVE" | "PAUSED" | "ARCHIVED" | "DRAFT";

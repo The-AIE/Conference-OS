@@ -228,6 +228,7 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/events/:eventSlug/register",
   "/events/:eventSlug/register/group(.*)",
   "/events/:eventSlug/register/transfer(.*)",
+  "/events/:eventSlug/c/:pageSlug",
   "/events/:eventSlug/confirmation",
   "/events/:eventSlug/sponsors(.*)",
   // Tokenized / guest flows that must keep tokens through optional sign-in (#384)
@@ -495,7 +496,13 @@ export function applyPublicCacheHeaders(
     params.has("ref") ||
     params.has("utm_source") ||
     params.has("utm_medium") ||
-    params.has("utm_campaign")
+    params.has("utm_campaign") ||
+    params.has("gclid") ||
+    params.has("gbraid") ||
+    params.has("wbraid") ||
+    params.has("fbclid") ||
+    params.has("msclkid") ||
+    params.has("keyword")
   ) {
     response.headers.set("Cache-Control", "private, no-store");
     return response;

@@ -13,11 +13,16 @@ import {
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_LAST_COOKIE,
   ATTRIBUTION_VISITOR_COOKIE,
+  CLICK_ID_KEYS,
   decodeUtmTouch,
   encodeUtmTouch,
+  hasClickIds,
   hasUtmTouch,
+  normalizeClickIds,
   normalizeUtmTouch,
+  pageViewClickIdData,
   pageViewUtmData,
+  type ClickIdTouchInput,
 } from '@/lib/marketing-attribution';
 import {
   checkRateLimitPreset,
@@ -34,8 +39,24 @@ const trackBodySchema = z
     eventSlug: z.unknown().optional(),
     referrer: z.unknown().optional(),
     utm: z.any().optional(),
+    clickIds: z.any().optional(),
   })
   .passthrough();
+
+function clickIdsFromTrackBody(body: {
+  clickIds?: unknown;
+  [key: string]: unknown;
+}) {
+  const fromBag =
+    body.clickIds && typeof body.clickIds === 'object' && !Array.isArray(body.clickIds)
+      ? (body.clickIds as ClickIdTouchInput)
+      : {};
+  const fromKeys: ClickIdTouchInput = {};
+  for (const key of CLICK_ID_KEYS) {
+    if (typeof body[key] === 'string') fromKeys[key] = body[key];
+  }
+  return normalizeClickIds({ ...fromBag, ...fromKeys });
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -94,6 +115,13 @@ export async function POST(request: NextRequest) {
       : decodeUtmTouch(request.cookies.get(ATTRIBUTION_LAST_COOKIE)?.value) ??
         {};
 
+    const bodyClickIds = clickIdsFromTrackBody(
+      body as { clickIds?: unknown; [key: string]: unknown },
+    );
+    const clickIdData = hasClickIds(bodyClickIds)
+      ? pageViewClickIdData(bodyClickIds)
+      : {};
+
     await prisma.pageView.create({
       data: {
         eventId,
@@ -102,6 +130,7 @@ export async function POST(request: NextRequest) {
         referrerHost,
         visitorId,
         ...pageViewUtmData(currentTouch),
+        ...clickIdData,
         userAgent: userAgent.slice(0, 300) || null,
       },
     });

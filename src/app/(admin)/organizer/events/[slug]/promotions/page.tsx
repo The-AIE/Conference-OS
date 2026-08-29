@@ -19,6 +19,8 @@ import {
   formatCentsUsd,
   formatRoas,
 } from '@/lib/promotions/attribution';
+import { runCampaignLandingPageRollupWithClient } from '@/lib/marketing-attribution-report';
+import { parseCampaignLandingSections } from '@/lib/campaign-landing-page';
 import { PromotionsClient } from './promotions-client';
 
 interface PromotionsPageProps {
@@ -255,6 +257,14 @@ export default async function PromotionsPage({
       cprLabel: string;
       registrationsLabel: string;
     }>,
+    campaignPages: [] as Array<{
+      pageId: string;
+      slug: string;
+      title: string;
+      utmCampaignDefault: string | null;
+      registrations: number;
+      clickIdRegistrations: number;
+    }>,
     notes: [] as string[],
     totals: {
       spendCents: 0,
@@ -267,12 +277,37 @@ export default async function PromotionsPage({
     },
   };
 
+  const campaignPageRows = await prisma.campaignLandingPage.findMany({
+    where: { eventId: event.id },
+    orderBy: { updatedAt: 'desc' },
+    select: {
+      id: true,
+      slug: true,
+      title: true,
+      audienceLabel: true,
+      status: true,
+      sections: true,
+      utmCampaignDefault: true,
+      adAssetSetId: true,
+      updatedAt: true,
+    },
+  });
+
   try {
-    const roi = await computePaidPromoRoi({
-      eventId: event.id,
-      timezone: event.timezone || 'America/New_York',
-      touch: 'last',
-    });
+    const [roi, campaignPageRollup] = await Promise.all([
+      computePaidPromoRoi({
+        eventId: event.id,
+        timezone: event.timezone || 'America/New_York',
+        touch: 'last',
+      }),
+      runCampaignLandingPageRollupWithClient(prisma, {
+        eventId: event.id,
+        timezone: event.timezone || 'America/New_York',
+        filters: {},
+        lastTouch: true,
+        eventSlug: event.slug,
+      }),
+    ]);
     attribution = {
       byChannel: roi.byChannel.map((row) => ({
         channel: row.channel,
@@ -307,6 +342,7 @@ export default async function PromotionsPage({
           : '—',
         registrationsLabel: String(row.registrations),
       })),
+      campaignPages: campaignPageRollup,
       notes: roi.notes,
       totals: {
         spendCents: roi.totals.spendCents,
@@ -444,6 +480,17 @@ export default async function PromotionsPage({
       googleAdsFlash={googleAdsFlash}
       googleAdsMessage={googleAdsMessage}
       attribution={attribution}
+      campaignPages={campaignPageRows.map((row) => ({
+        id: row.id,
+        slug: row.slug,
+        title: row.title,
+        audienceLabel: row.audienceLabel,
+        status: row.status,
+        utmCampaignDefault: row.utmCampaignDefault,
+        adAssetSetId: row.adAssetSetId,
+        sections: parseCampaignLandingSections(row.sections),
+        updatedAt: row.updatedAt.toISOString(),
+      }))}
     />
   );
 }

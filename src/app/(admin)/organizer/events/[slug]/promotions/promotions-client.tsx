@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { CampaignLandingPagesSection } from "./components/campaign-landing-pages-section";
 import { GoogleAdsSection } from "./components/google-ads-section";
 import { LinkedInAdsSection } from "./components/linkedin-ads-section";
 import { MetaAdsSection } from "./components/meta-ads-section";
@@ -30,6 +31,17 @@ export function PromotionsClient(props: PromotionsClientProps) {
         attribution={controller.attribution}
         isPending={controller.isPending}
         onSyncSpend={controller.handleSyncSpend}
+      />
+
+      <CampaignLandingPagesSection
+        eventId={props.event.id}
+        eventSlug={props.event.slug}
+        pages={props.campaignPages}
+        assetSets={controller.assetSets.map((set) => ({
+          id: set.id,
+          utmCampaign: set.utmCampaign,
+          intent: set.intent,
+        }))}
       />
 
       <MetaAdsSection

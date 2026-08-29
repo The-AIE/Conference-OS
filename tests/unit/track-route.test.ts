@@ -92,4 +92,28 @@ describe("page-view attribution tracking", () => {
       }),
     });
   });
+
+  it("persists allowlisted click-ID keys from the track body", async () => {
+    const response = await POST(
+      request(
+        {
+          path: "/events/demo/c/ops",
+          eventSlug: "demo",
+          clickIds: { gclid: "Cjw123", fbclid: "IwAR456", keyword: "ai+conf" },
+        },
+        [`${ATTRIBUTION_VISITOR_COOKIE}=visitor-1`],
+      ),
+    );
+
+    expect(response.status).toBe(204);
+    expect(mocks.pageViewCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        visitorId: "visitor-1",
+        path: "/events/demo/c/ops",
+        gclid: "Cjw123",
+        fbclid: "IwAR456",
+        keyword: "ai+conf",
+      }),
+    });
+  });
 });

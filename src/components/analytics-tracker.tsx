@@ -7,6 +7,10 @@
 
 import { useEffect, useRef } from 'react';
 import { useParams, usePathname } from 'next/navigation';
+import {
+  clickIdsFromSearchParams,
+  hasClickIds,
+} from '@/lib/marketing-attribution';
 
 export function AnalyticsTracker() {
   const pathname = usePathname();
@@ -18,10 +22,14 @@ export function AnalyticsTracker() {
     lastTracked.current = pathname;
 
     const eventSlug = (params?.eventSlug as string) || null;
+    const clickIds = clickIdsFromSearchParams(
+      new URLSearchParams(window.location.search),
+    );
     const payload = JSON.stringify({
       path: pathname,
       eventSlug,
       referrer: document.referrer || null,
+      ...(hasClickIds(clickIds) ? { clickIds } : {}),
     });
 
     fetch('/api/track', {

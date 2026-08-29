@@ -1,0 +1,161 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ATTRIBUTION_FIRST_COOKIE,
+  ATTRIBUTION_LAST_COOKIE,
+  ATTRIBUTION_VISITOR_COOKIE,
+  encodeUtmTouch,
+  mergeClickIdsOntoAttribution,
+  pageViewClickIdData,
+  pageViewUtmData,
+  registrationAttributionDataFromCookies,
+} from "@/lib/marketing-attribution";
+
+const mocks = vi.hoisted(() => ({
+  cookieGet: vi.fn(),
+  pageViewFindMany: vi.fn(),
+}));
+
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: mocks.cookieGet }),
+}));
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    pageView: { findMany: mocks.pageViewFindMany },
+  },
+}));
+
+const { registrationAttributionData } = await import(
+  "@/lib/marketing-attribution-server"
+);
+
+describe("campaign landing click-ID attribution round-trip (#979)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("copies first/last-touch UTMs and click IDs onto the registration write payload", async () => {
+    const visitorId = "visitor-campaign-1";
+    mocks.cookieGet.mockImplementation((name: string) => {
+      if (name === ATTRIBUTION_VISITOR_COOKIE) return { value: visitorId };
+      if (name === ATTRIBUTION_FIRST_COOKIE) {
+        return {
+          value: encodeUtmTouch({
+            source: "google",
+            medium: "cpc",
+            campaign: "ops-track",
+          }),
+        };
+      }
+      if (name === ATTRIBUTION_LAST_COOKIE) {
+        return {
+          value: encodeUtmTouch({
+            source: "google",
+            medium: "cpc",
+            campaign: "ops-track",
+            content: "hero",
+          }),
+        };
+      }
+      return undefined;
+    });
+    mocks.pageViewFindMany.mockResolvedValue([
+      {
+        createdAt: new Date("2026-08-01T12:00:00.000Z"),
+        ...pageViewUtmData({
+          source: "google",
+          medium: "cpc",
+          campaign: "ops-track",
+        }),
+        ...pageViewClickIdData({ gclid: "CjwFIRST", keyword: "ai+conference" }),
+      },
+      {
+        createdAt: new Date("2026-08-02T12:00:00.000Z"),
+        ...pageViewUtmData({
+          source: "google",
+          medium: "cpc",
+          campaign: "ops-track",
+        }),
+        ...pageViewClickIdData({ gclid: "CjwLAST" }),
+      },
+    ]);
+
+    const attribution = await registrationAttributionData(undefined, "evt_1");
+    expect(mocks.pageViewFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { visitorId, eventId: "evt_1" },
+      }),
+    );
+    expect(attribution).toMatchObject({
+      attributionVisitorId: visitorId,
+      firstTouchUtmSource: "google",
+      firstTouchUtmMedium: "cpc",
+      firstTouchUtmCampaign: "ops-track",
+      lastTouchUtmSource: "google",
+      lastTouchUtmMedium: "cpc",
+      lastTouchUtmCampaign: "ops-track",
+      firstTouchClickIds: { gclid: "CjwFIRST", keyword: "ai+conference" },
+      lastTouchClickIds: { gclid: "CjwLAST" },
+    });
+
+    const registrationRow = {
+      eventId: "evt_1",
+      ...attribution,
+    };
+    expect(registrationRow.firstTouchUtmCampaign).toBe("ops-track");
+    expect(registrationRow.lastTouchUtmCampaign).toBe("ops-track");
+    expect(registrationRow.firstTouchClickIds).toEqual({
+      gclid: "CjwFIRST",
+      keyword: "ai+conference",
+    });
+    expect(registrationRow.lastTouchClickIds).toEqual({ gclid: "CjwLAST" });
+  });
+
+  it("bounds click IDs with the same sanitizer as UTM fields", () => {
+    const fromCookies = registrationAttributionDataFromCookies(() => null);
+    const merged = mergeClickIdsOntoAttribution(fromCookies, [
+      {
+        gclid: `  ${"x".repeat(200)}\u0000  `,
+        fbclid: "  keep-me  ",
+        keyword: 12 as unknown as string,
+      },
+    ]);
+    expect(merged.firstTouchClickIds?.gclid).toHaveLength(120);
+    expect(merged.firstTouchClickIds?.fbclid).toBe("keep-me");
+    expect(merged.firstTouchClickIds?.keyword).toBeUndefined();
+  });
+
+  it("does not copy event A's click IDs onto a registration for event B", async () => {
+    const visitorId = "visitor-shared-cookie";
+    mocks.cookieGet.mockImplementation((name: string) => {
+      if (name === ATTRIBUTION_VISITOR_COOKIE) return { value: visitorId };
+      return undefined;
+    });
+    const eventAView = {
+      createdAt: new Date("2026-08-01T12:00:00.000Z"),
+      ...pageViewClickIdData({ gclid: "CjwFROM_EVENT_A" }),
+    };
+    mocks.pageViewFindMany.mockImplementation(
+      async (args: { where?: { visitorId?: string; eventId?: string } }) => {
+        // Simulate Prisma: an eventId filter excludes the other event's rows.
+        // An unscoped visitorId query would leak event A's click ID.
+        if (args.where?.eventId && args.where.eventId !== "event-a") return [];
+        return [eventAView];
+      },
+    );
+
+    const attribution = await registrationAttributionData(undefined, "event-b");
+
+    expect(mocks.pageViewFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { visitorId, eventId: "event-b" },
+      }),
+    );
+    expect(attribution.firstTouchClickIds).toBeUndefined();
+    expect(attribution.lastTouchClickIds).toBeUndefined();
+  });
+});

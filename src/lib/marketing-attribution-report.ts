@@ -20,6 +20,47 @@ interface AttributionAggregate {
 export interface AttributionReportResult {
   rows: ReportRow[];
   truncated: boolean;
+  campaignPages?: CampaignPageRollupRow[];
+}
+
+export interface CampaignPageRollupRow {
+  pageId: string;
+  slug: string;
+  title: string;
+  utmCampaignDefault: string | null;
+  registrations: number;
+  clickIdRegistrations: number;
+}
+
+export interface CampaignPageRollupPage {
+  id: string;
+  slug: string;
+  title: string;
+  utmCampaignDefault: string | null;
+}
+
+export interface CampaignPageRollupRegistration {
+  id: string;
+  createdAt?: Date;
+  firstTouchUtmCampaign: string | null;
+  lastTouchUtmCampaign: string | null;
+  firstTouchClickIds: unknown;
+  lastTouchClickIds: unknown;
+  attributionVisitorId: string | null;
+}
+
+export interface CampaignPageRollupView {
+  id?: string;
+  visitorId: string | null;
+  path: string;
+  createdAt?: Date;
+  utmCampaign?: string | null;
+  gclid?: string | null;
+  gbraid?: string | null;
+  wbraid?: string | null;
+  fbclid?: string | null;
+  msclkid?: string | null;
+  keyword?: string | null;
 }
 
 const QUERY_LIMIT = REPORT_EXPORT_LIMIT + 1;
@@ -177,8 +218,286 @@ export async function runMarketingAttributionReportWithClient(
     };
   });
 
+  const campaignPages = await runCampaignLandingPageRollupWithClient(client, {
+    eventId,
+    timezone,
+    filters,
+    lastTouch,
+  });
+
   return {
     rows,
     truncated: aggregates.length > REPORT_EXPORT_LIMIT,
+    campaignPages,
   };
+}
+
+function campaignPathMatches(
+  path: string,
+  eventSlug: string | undefined,
+  pageSlug: string,
+): boolean {
+  const bare = path.split("?")[0] ?? path;
+  if (bare.endsWith(`/c/${pageSlug}`)) return true;
+  if (eventSlug && bare === `/events/${eventSlug}/c/${pageSlug}`) return true;
+  return false;
+}
+
+function viewHasClickId(view: CampaignPageRollupView): boolean {
+  return Boolean(
+    view.gclid ||
+      view.gbraid ||
+      view.wbraid ||
+      view.fbclid ||
+      view.msclkid ||
+      view.keyword,
+  );
+}
+
+function instantMs(value: Date | string | undefined): number | null {
+  if (value == null) return null;
+  const ms = value instanceof Date ? value.getTime() : Date.parse(String(value));
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function viewIsOnOrBeforeRegistration(
+  view: CampaignPageRollupView,
+  registration: CampaignPageRollupRegistration,
+): boolean {
+  const viewAt = instantMs(view.createdAt);
+  const registeredAt = instantMs(registration.createdAt);
+  if (viewAt == null || registeredAt == null) return true;
+  return viewAt <= registeredAt;
+}
+
+function viewQualifiesForPage(
+  view: CampaignPageRollupView,
+  page: CampaignPageRollupPage,
+  eventSlug: string | undefined,
+): { qualifies: boolean; viaClickId: boolean } {
+  if (!campaignPathMatches(view.path, eventSlug, page.slug)) {
+    return { qualifies: false, viaClickId: false };
+  }
+  const viaClickId = viewHasClickId(view);
+  const campaign = page.utmCampaignDefault?.trim() || null;
+  const viewCampaign = view.utmCampaign?.trim() || null;
+  const viaUtm = Boolean(campaign && viewCampaign && campaign === viewCampaign);
+  if (viaClickId || viaUtm) return { qualifies: true, viaClickId };
+  return { qualifies: false, viaClickId: false };
+}
+
+function compareViewIds(
+  left: string | undefined,
+  right: string | undefined,
+): number {
+  if (left == null || right == null) return 0;
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+function winningCampaignPageForRegistration(
+  registration: CampaignPageRollupRegistration,
+  pages: CampaignPageRollupPage[],
+  visitorViews: CampaignPageRollupView[],
+  options: { lastTouch: boolean; eventSlug?: string },
+): { page: CampaignPageRollupPage; viaClickId: boolean } | null {
+  const candidates: {
+    page: CampaignPageRollupPage;
+    viaClickId: boolean;
+    at: number;
+    id: string | undefined;
+    index: number;
+  }[] = [];
+
+  for (const [index, view] of visitorViews.entries()) {
+    if (!viewIsOnOrBeforeRegistration(view, registration)) continue;
+    const at = instantMs(view.createdAt) ?? index;
+    for (const page of pages) {
+      const match = viewQualifiesForPage(view, page, options.eventSlug);
+      if (!match.qualifies) continue;
+      candidates.push({
+        page,
+        viaClickId: match.viaClickId,
+        at,
+        id: view.id,
+        index,
+      });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+
+  candidates.sort((left, right) => {
+    if (left.at !== right.at) return left.at - right.at;
+    const byId = compareViewIds(left.id, right.id);
+    if (byId !== 0) return byId;
+    return left.index - right.index;
+  });
+  // Same first/last-touch convention as clickIdsFromPageViews: ordered
+  // PageViews, earliest qualifying row is first-touch, latest is last-touch.
+  // Equal timestamps break ties by PageView id (then input index).
+  const winner = options.lastTouch
+    ? candidates[candidates.length - 1]
+    : candidates[0];
+  return { page: winner.page, viaClickId: winner.viaClickId };
+}
+
+/**
+ * Attribute each registration to at most one CampaignLandingPage.
+ *
+ * A registration attributes only via a qualifying PageView: the view
+ * happened at or before registration, and the same row both matches the
+ * page path and carries a click ID (or, with no click ID, that row's
+ * utmCampaign matches the page default). No PageView → no campaign-page
+ * credit, even if the registration's stored UTM campaign matches a page
+ * default. When several pages qualify, first/last-touch follows createdAt
+ * then PageView id — the same convention as lastTouchUtm* /
+ * clickIdsFromPageViews.
+ */
+export function attributeRegistrationsToCampaignPages(
+  pages: CampaignPageRollupPage[],
+  registrations: CampaignPageRollupRegistration[],
+  views: CampaignPageRollupView[],
+  options: { lastTouch?: boolean; eventSlug?: string } = {},
+): CampaignPageRollupRow[] {
+  const lastTouch = Boolean(options.lastTouch);
+  const viewsByVisitor = new Map<string, CampaignPageRollupView[]>();
+  for (const view of views) {
+    if (!view.visitorId) continue;
+    const list = viewsByVisitor.get(view.visitorId) ?? [];
+    list.push(view);
+    viewsByVisitor.set(view.visitorId, list);
+  }
+
+  const countsByPageId = new Map<
+    string,
+    { registrations: number; clickIdRegistrations: number }
+  >();
+  for (const page of pages) {
+    countsByPageId.set(page.id, { registrations: 0, clickIdRegistrations: 0 });
+  }
+
+  for (const registration of registrations) {
+    const visitorViews = registration.attributionVisitorId
+      ? (viewsByVisitor.get(registration.attributionVisitorId) ?? [])
+      : [];
+    const winner = winningCampaignPageForRegistration(
+      registration,
+      pages,
+      visitorViews,
+      { lastTouch, eventSlug: options.eventSlug },
+    );
+    if (!winner) continue;
+    const counts = countsByPageId.get(winner.page.id);
+    if (!counts) continue;
+    counts.registrations += 1;
+    if (winner.viaClickId) counts.clickIdRegistrations += 1;
+  }
+
+  return pages.map((page) => {
+    const campaign = page.utmCampaignDefault?.trim() || null;
+    const counts = countsByPageId.get(page.id) ?? {
+      registrations: 0,
+      clickIdRegistrations: 0,
+    };
+    return {
+      pageId: page.id,
+      slug: page.slug,
+      title: page.title,
+      utmCampaignDefault: campaign,
+      registrations: counts.registrations,
+      clickIdRegistrations: counts.clickIdRegistrations,
+    };
+  });
+}
+
+export async function runCampaignLandingPageRollupWithClient(
+  client: PrismaClient,
+  {
+    eventId,
+    timezone,
+    filters,
+    lastTouch,
+    eventSlug,
+  }: {
+    eventId: string;
+    timezone: string;
+    filters: Record<string, string>;
+    lastTouch?: boolean;
+    eventSlug?: string;
+  },
+): Promise<CampaignPageRollupRow[]> {
+  const range = attributionRegistrationRange(filters, timezone);
+  const [pages, registrations, event] = await Promise.all([
+    client.campaignLandingPage.findMany({
+      where: { eventId },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        slug: true,
+        title: true,
+        utmCampaignDefault: true,
+      },
+    }),
+    client.registration.findMany({
+      where: {
+        eventId,
+        status: { in: ["GROUP_RESERVED", "CONFIRMED", "CHECKED_IN"] },
+        ...(range.from || range.through
+          ? {
+              createdAt: {
+                ...(range.from ? { gte: range.from } : {}),
+                ...(range.through ? { lt: range.through } : {}),
+              },
+            }
+          : {}),
+      },
+      select: {
+        id: true,
+        createdAt: true,
+        firstTouchUtmCampaign: true,
+        lastTouchUtmCampaign: true,
+        firstTouchClickIds: true,
+        lastTouchClickIds: true,
+        attributionVisitorId: true,
+      },
+    }),
+    eventSlug
+      ? Promise.resolve({ slug: eventSlug })
+      : client.event.findUnique({
+          where: { id: eventId },
+          select: { slug: true },
+        }),
+  ]);
+
+  if (pages.length === 0) return [];
+
+  const visitorIds = registrations
+    .map((row) => row.attributionVisitorId)
+    .filter((id): id is string => Boolean(id));
+  const views =
+    visitorIds.length === 0
+      ? []
+      : await client.pageView.findMany({
+          where: { eventId, visitorId: { in: visitorIds } },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          select: {
+            id: true,
+            visitorId: true,
+            path: true,
+            createdAt: true,
+            utmCampaign: true,
+            gclid: true,
+            gbraid: true,
+            wbraid: true,
+            fbclid: true,
+            msclkid: true,
+            keyword: true,
+          },
+        });
+
+  return attributeRegistrationsToCampaignPages(pages, registrations, views, {
+    lastTouch,
+    eventSlug: event?.slug ?? eventSlug,
+  });
 }

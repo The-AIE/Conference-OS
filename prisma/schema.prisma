@@ -288,6 +288,7 @@ model Event {
   sizzlePosterUrl        String?
   /// #1363: versioned organizer plan of record (sections + bound figures).
   eventPlans             EventPlan[]
+  campaignLandingPages   CampaignLandingPage[] // #979
 }
 
 /// Site-wide identity for a single ConferenceOS deployment.
@@ -582,6 +583,12 @@ model Registration {
   lastTouchUtmCampaign    String?
   lastTouchUtmContent     String?
   lastTouchUtmTerm        String?
+  // #979: first/last-touch click IDs mirrored from PageView history.
+  // Json bag { gclid, gbraid, wbraid, fbclid, msclkid, keyword } — bounded
+  // before storage. Json pair (not 12 scalar columns) because these keys are
+  // a vendor param bag, not GROUP BY dimensions like UTM source/medium/campaign.
+  firstTouchClickIds      Json?
+  lastTouchClickIds       Json?
   stripePaymentId         String?
   // Immutable gross amount confirmed by Stripe for a paid single-ticket
   // Checkout Session. Nullable for registrations created before capture.
@@ -1896,12 +1903,19 @@ model PageView {
   utmContent   String?
   utmTerm      String?
   userAgent    String?
+  gclid        String?
+  gbraid       String?
+  wbraid       String?
+  fbclid       String?
+  msclkid      String?
+  keyword      String?
   createdAt    DateTime @default(now())
 
   @@index([eventId, createdAt])
   @@index([eventId, utmSource, createdAt])
   @@index([path])
   @@index([referrerHost])
+  @@index([eventId, gclid])
 }
 
 // ─── USER PROFILES ────────────────────────────────────────
@@ -2922,6 +2936,7 @@ model AdAssetSet {
   linkedInCampaigns LinkedInAdCampaign[] // #440
   metaCampaigns MetaAdCampaign[] // #438
   googleAdsCampaigns GoogleAdsCampaign[] // #439
+  campaignLandingPages CampaignLandingPage[] // #979
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 
@@ -2952,6 +2967,34 @@ model AdAssetVariant {
 
   @@unique([assetSetId, variantIndex])
   @@index([assetSetId])
+}
+
+enum CampaignLandingPageStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+/// #979: per-event campaign landing page (many per event). `sections` holds
+/// the fixed capped anatomy (hero, proof strip, value prop, FAQ, CTA band);
+/// every section is optional — the public renderer emits only populated ones.
+model CampaignLandingPage {
+  id                 String                     @id @default(cuid())
+  eventId            String
+  event              Event                      @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  slug               String
+  title              String
+  audienceLabel      String
+  status             CampaignLandingPageStatus  @default(DRAFT)
+  sections           Json
+  utmCampaignDefault String?
+  adAssetSetId       String?
+  adAssetSet         AdAssetSet?                @relation(fields: [adAssetSetId], references: [id], onDelete: SetNull)
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+
+  @@unique([eventId, slug])
+  @@index([eventId, status])
 }
 
 // ─── #83 B42 LOCAL CRM (layer over existing people/org data) ──────────

@@ -168,7 +168,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
         ? { data: { accessToken: existing.accessToken } }
         : { error: "Request key already used" };
 
-    const attribution = await registrationAttributionData(input.attribution);
+    const attribution = await registrationAttributionData(input.attribution, input.eventId);
     const termsRequestMeta = await resolveTermsRequestMeta();
     const now = new Date();
     const ticket = await prisma.ticketType.findFirst({

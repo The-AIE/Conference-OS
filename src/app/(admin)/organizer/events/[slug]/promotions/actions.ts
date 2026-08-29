@@ -11,3 +11,4 @@ export * from "./actions/linkedin";
 export * from "./actions/meta";
 export * from "./actions/google";
 export * from "./actions/spend";
+export * from "./actions/campaign-pages";

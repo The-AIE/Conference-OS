@@ -29,6 +29,9 @@ const mocks = vi.hoisted(() => ({
   updateGoogleAdsCampaignStatus: vi.fn(),
   updateLinkedInCampaignStatus: vi.fn(),
   updateMetaCampaignStatus: vi.fn(),
+  createCampaignLandingPage: vi.fn(),
+  updateCampaignLandingPage: vi.fn(),
+  setCampaignLandingPageStatus: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -68,6 +71,12 @@ vi.mock("@/app/(admin)/organizer/events/[slug]/promotions/actions", () => ({
     mocks.updateLinkedInCampaignStatus(...args),
   updateMetaCampaignStatus: (...args: unknown[]) =>
     mocks.updateMetaCampaignStatus(...args),
+  createCampaignLandingPage: (...args: unknown[]) =>
+    mocks.createCampaignLandingPage(...args),
+  updateCampaignLandingPage: (...args: unknown[]) =>
+    mocks.updateCampaignLandingPage(...args),
+  setCampaignLandingPageStatus: (...args: unknown[]) =>
+    mocks.setCampaignLandingPageStatus(...args),
 }));
 
 const { PromotionsClient } =
@@ -204,6 +213,7 @@ function props(): PromotionsClientProps {
     attribution: {
       byChannel: [],
       rows: [],
+      campaignPages: [],
       notes: [],
       totals: {
         spendCents: 1000,
@@ -215,6 +225,7 @@ function props(): PromotionsClientProps {
         registrationsLabel: "2",
       },
     },
+    campaignPages: [],
   };
 }
 

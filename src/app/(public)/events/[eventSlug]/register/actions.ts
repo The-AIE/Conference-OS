@@ -376,7 +376,7 @@ export async function createRegistration(
       currentUser,
       `anon_${nanoid()}`
     );
-    const attribution = await registrationAttributionData(input.attribution);
+    const attribution = await registrationAttributionData(input.attribution, input.eventId);
     const termsRequestMeta = await resolveTermsRequestMeta();
     let registration: Registration;
     try {
@@ -691,7 +691,7 @@ export async function requestInvoiceRegistration(
       };
     }
 
-    const attribution = await registrationAttributionData(input.attribution);
+    const attribution = await registrationAttributionData(input.attribution, input.eventId);
     const termsRequestMeta = await resolveTermsRequestMeta();
 
     const create = () => runInventoryTransaction(async (tx) => {

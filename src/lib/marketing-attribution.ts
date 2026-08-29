@@ -27,6 +27,29 @@ export interface SearchParamReader {
   get(name: string): string | null;
 }
 
+export const CLICK_ID_KEYS = [
+  "gclid",
+  "gbraid",
+  "wbraid",
+  "fbclid",
+  "msclkid",
+  "keyword",
+] as const;
+
+export type ClickIdKey = (typeof CLICK_ID_KEYS)[number];
+export type ClickIdTouch = Partial<Record<ClickIdKey, string>>;
+export type ClickIdTouchInput = Partial<Record<ClickIdKey, unknown>>;
+
+/** URL query keys the first-party /api/track pipeline is allowed to persist. */
+export const TRACKED_PARAM_KEYS = [
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_content",
+  "utm_term",
+  ...CLICK_ID_KEYS,
+] as const;
+
 export interface RegistrationAttributionData {
   attributionVisitorId: string | null;
   firstTouchUtmSource: string | null;
@@ -39,6 +62,8 @@ export interface RegistrationAttributionData {
   lastTouchUtmCampaign: string | null;
   lastTouchUtmContent: string | null;
   lastTouchUtmTerm: string | null;
+  firstTouchClickIds?: ClickIdTouch;
+  lastTouchClickIds?: ClickIdTouch;
 }
 
 function cleanValue(value: unknown): string | undefined {
@@ -172,6 +197,9 @@ export function registrationAttributionDataFromCookies(
     lastTouchUtmCampaign: field(last, "campaign"),
     lastTouchUtmContent: field(last, "content"),
     lastTouchUtmTerm: field(last, "term"),
+    // Click IDs are not cookie-backed; the server write path fills these
+    // from PageView history (same bounded-before-storage discipline).
+    // Omit rather than JSON-null: Prisma Json? rejects JS `null`.
   };
 }
 
@@ -183,5 +211,97 @@ export function pageViewUtmData(input: UtmTouchInput | null | undefined) {
     utmCampaign: touch.campaign ?? null,
     utmContent: touch.content ?? null,
     utmTerm: touch.term ?? null,
+  };
+}
+
+/** Normalize vendor click-ID / keyword labels before PageView or Registration writes. */
+export function normalizeClickIds(
+  input: ClickIdTouchInput | null | undefined,
+): ClickIdTouch {
+  const normalized: ClickIdTouch = {};
+  if (!input || typeof input !== "object") return normalized;
+  for (const key of CLICK_ID_KEYS) {
+    const value = cleanValue(input[key]);
+    if (value) normalized[key] = value;
+  }
+  return normalized;
+}
+
+export function hasClickIds(
+  touch: ClickIdTouch | null | undefined,
+): touch is ClickIdTouch {
+  return Boolean(touch && CLICK_ID_KEYS.some((key) => Boolean(touch[key])));
+}
+
+export function clickIdsFromSearchParams(params: SearchParamReader): ClickIdTouch {
+  return normalizeClickIds(
+    Object.fromEntries(
+      CLICK_ID_KEYS.map((key) => [key, params.get(key)]),
+    ) as ClickIdTouchInput,
+  );
+}
+
+export function pageViewClickIdData(input: ClickIdTouchInput | null | undefined) {
+  const touch = normalizeClickIds(input);
+  return {
+    gclid: touch.gclid ?? null,
+    gbraid: touch.gbraid ?? null,
+    wbraid: touch.wbraid ?? null,
+    fbclid: touch.fbclid ?? null,
+    msclkid: touch.msclkid ?? null,
+    keyword: touch.keyword ?? null,
+  };
+}
+
+export type PageViewClickIdRow = {
+  createdAt?: Date;
+  gclid?: string | null;
+  gbraid?: string | null;
+  wbraid?: string | null;
+  fbclid?: string | null;
+  msclkid?: string | null;
+  keyword?: string | null;
+};
+
+function clickIdsFromRow(row: PageViewClickIdRow): ClickIdTouch | null {
+  const touch = normalizeClickIds({
+    gclid: row.gclid,
+    gbraid: row.gbraid,
+    wbraid: row.wbraid,
+    fbclid: row.fbclid,
+    msclkid: row.msclkid,
+    keyword: row.keyword,
+  });
+  return hasClickIds(touch) ? touch : null;
+}
+
+/**
+ * First PageView that carries any click ID is first-touch; the last such
+ * row is last-touch. Views without click IDs are ignored so a later organic
+ * hit does not wipe a paid click.
+ */
+export function clickIdsFromPageViews(
+  views: readonly PageViewClickIdRow[],
+): Pick<RegistrationAttributionData, "firstTouchClickIds" | "lastTouchClickIds"> {
+  const touches = views
+    .map((row) => clickIdsFromRow(row))
+    .filter((touch): touch is ClickIdTouch => touch != null);
+  if (touches.length === 0) {
+    return {};
+  }
+  return {
+    firstTouchClickIds: touches[0],
+    lastTouchClickIds: touches[touches.length - 1],
+  };
+}
+
+export function mergeClickIdsOntoAttribution(
+  attribution: RegistrationAttributionData,
+  views: readonly PageViewClickIdRow[],
+): RegistrationAttributionData {
+  const fromViews = clickIdsFromPageViews(views);
+  return {
+    ...attribution,
+    ...fromViews,
   };
 }

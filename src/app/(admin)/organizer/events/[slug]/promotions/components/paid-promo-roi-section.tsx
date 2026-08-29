@@ -142,7 +142,39 @@ export function PaidPromoRoiSection({
         </div>
       )}
 
-      {attribution.byChannel.length === 0 && attribution.rows.length === 0 && (
+      {attribution.campaignPages.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border border-gray-700">
+          <table className="min-w-full text-left text-xs text-gray-300">
+            <thead className="bg-gray-900/80 text-gray-400">
+              <tr>
+                <th className="px-3 py-2 font-medium">Campaign page</th>
+                <th className="px-3 py-2 font-medium">UTM campaign</th>
+                <th className="px-3 py-2 font-medium">Regs</th>
+                <th className="px-3 py-2 font-medium">With click ID</th>
+              </tr>
+            </thead>
+            <tbody>
+              {attribution.campaignPages.map((row) => (
+                <tr key={row.pageId} className="border-t border-gray-800">
+                  <td className="px-3 py-2">
+                    <div className="font-medium text-white">{row.title}</div>
+                    <div className="text-[10px] text-gray-500">/{row.slug}</div>
+                  </td>
+                  <td className="px-3 py-2">
+                    {row.utmCampaignDefault ?? "—"}
+                  </td>
+                  <td className="px-3 py-2">{row.registrations}</td>
+                  <td className="px-3 py-2">{row.clickIdRegistrations}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {attribution.byChannel.length === 0 &&
+        attribution.rows.length === 0 &&
+        attribution.campaignPages.length === 0 && (
         <p className="text-sm text-gray-400">
           No paid-promo attributed registrations yet. Generate assets with
           consistent UTMs and drive traffic — this table fills as people
