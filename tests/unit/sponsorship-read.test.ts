@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   sponsorInventoryCommitmentFindMany: vi.fn(),
   eventSponsorFindUnique: vi.fn(),
   eventSponsorFindUniqueOrThrow: vi.fn(),
+  eventSponsorFindMany: vi.fn(),
   boothSpaceFindMany: vi.fn(),
   sponsorCompTicketFindUnique: vi.fn(),
   openContractUrl: vi.fn(),
@@ -27,7 +28,7 @@ vi.mock("@/lib/db", () => ({
     eventSponsor: {
       findUnique: mocks.eventSponsorFindUnique,
       findUniqueOrThrow: mocks.eventSponsorFindUniqueOrThrow,
-      findMany: vi.fn(),
+      findMany: mocks.eventSponsorFindMany,
     },
     boothSpace: { findMany: mocks.boothSpaceFindMany },
     sponsorCompTicket: { findUnique: mocks.sponsorCompTicketFindUnique },
@@ -40,9 +41,11 @@ vi.mock("@/lib/event-sponsor-contract-encryption", () => ({
 
 import { hashCompClaimToken } from "@/lib/sponsor-comp-tickets";
 import {
+  activeBoothFor,
   boothAvailability,
   findCompTicketByClaimToken,
   getCompTicketUsage,
+  getCompTicketUsageByEvent,
   getEventSponsorWithContractUrl,
   getSponsorshipInventory,
   listBoothsForSponsor,
@@ -188,6 +191,31 @@ describe("sponsorship read boundary queries", () => {
     });
   });
 
+  it("selects an assigned or unexpired held booth as active", () => {
+    const booths = [
+      {
+        id: "expired",
+        status: "HELD",
+        heldUntil: new Date("2026-08-29T11:00:00Z"),
+      },
+      { id: "available", status: "AVAILABLE", heldUntil: null },
+      {
+        id: "active-hold",
+        status: "HELD",
+        heldUntil: new Date("2026-08-29T13:00:00Z"),
+      },
+      { id: "assigned", status: "ASSIGNED", heldUntil: null },
+    ];
+
+    expect(activeBoothFor(booths)?.id).toBe("active-hold");
+    expect(
+      activeBoothFor([
+        { id: "available", status: "AVAILABLE", heldUntil: null },
+        { id: "assigned", status: "ASSIGNED", heldUntil: null },
+      ])?.id,
+    ).toBe("assigned");
+  });
+
   it("opens the contract URL only after the read and preserves null", async () => {
     const stored = { id: "event_sponsor_1", contractUrl: "sealed:v1:payload" };
     const opened = { ...stored, contractUrl: "https://example.test/contract" };
@@ -245,5 +273,51 @@ describe("sponsorship read boundary queries", () => {
         where: { claimTokenHash: hashCompClaimToken(token) },
       }),
     );
+  });
+
+  it("batches comp usage by event with tier defaults and sponsor overrides", async () => {
+    mocks.eventSponsorFindMany.mockResolvedValue([
+      {
+        id: "default",
+        customBenefits: null,
+        tier: { ticketsIncluded: 3 },
+        compTickets: [{ status: "CLAIMED" }],
+      },
+      {
+        id: "override",
+        customBenefits: { compTicketAllotment: 5.9 },
+        tier: { ticketsIncluded: 2 },
+        compTickets: [{ status: "SENT" }, { status: "REVOKED" }],
+      },
+    ]);
+
+    const result = await getCompTicketUsageByEvent("event_1");
+
+    expect(mocks.eventSponsorFindMany).toHaveBeenCalledWith({
+      where: { eventId: "event_1" },
+      select: {
+        id: true,
+        customBenefits: true,
+        tier: { select: { ticketsIncluded: true } },
+        compTickets: { select: { status: true } },
+      },
+    });
+    expect(result.get("default")).toMatchObject({
+      allotment: 3,
+      used: 1,
+      claimed: 1,
+      remaining: 2,
+      tierTicketsIncluded: 3,
+      overrideAllotment: null,
+    });
+    expect(result.get("override")).toMatchObject({
+      allotment: 5,
+      used: 1,
+      open: 1,
+      revoked: 1,
+      remaining: 4,
+      tierTicketsIncluded: 2,
+      overrideAllotment: 5,
+    });
   });
 });

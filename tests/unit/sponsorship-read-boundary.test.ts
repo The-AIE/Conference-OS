@@ -41,8 +41,7 @@ describe("sponsorship read/command boundary", () => {
 
     expect(source).toContain('import "server-only"');
     expect(source).not.toContain('from "zod"');
-    expect(source).not.toContain("sponsorship.ts");
-    expect(source).not.toContain("sponsorship-read.ts");
+    expect(source).not.toMatch(/from\s+["']@\/lib\/services\/sponsorship["']/);
   });
 
   it("removes read implementations from the compatibility command service", () => {

@@ -215,7 +215,7 @@ export async function listBoothsForSponsor(eventSponsorId: string) {
 
 /**
  * The sponsor's currently-active booth: assigned, or held with an
- * unexpired hold. Pure helper so client components don't need Date.now().
+ * unexpired hold. Pure helper so callers share the same lifecycle rule.
  */
 export function activeBoothFor<
   T extends { status: string; heldUntil: Date | null },
