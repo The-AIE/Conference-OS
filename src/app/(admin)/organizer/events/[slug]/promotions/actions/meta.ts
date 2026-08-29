@@ -41,7 +41,12 @@ export type PushMetaCampaignResult =
       externalCampaignId: string;
       landingUrls: string[];
     }
-  | { success: false; error: string; credentialError?: boolean };
+  | {
+      success: false;
+      error: string;
+      credentialError?: boolean;
+      budgetMismatch?: boolean;
+    };
 
 /**
  * Create a Meta Marketing API campaign (+ ad set + link creatives/ads) from a
@@ -53,6 +58,8 @@ export async function pushAssetSetToMeta(input: {
   slug: string;
   assetSetId: string;
   dailyBudgetAmount?: string;
+  /** Amount the operator saw and confirmed. Compared only — never submitted. */
+  confirmedBudget: string;
   status?: 'DRAFT' | 'ACTIVE' | 'PAUSED';
 }): Promise<PushMetaCampaignResult> {
   const access = await requireOrganizerEventAccess({
@@ -64,6 +71,15 @@ export async function pushAssetSetToMeta(input: {
   }
   if (!(await isAdsChannelEnabledForSite('meta'))) {
     return { success: false, error: channelDisabledMessage('meta') };
+  }
+  const submittedBudget = input.dailyBudgetAmount ?? '25.00';
+  if (input.confirmedBudget !== submittedBudget) {
+    return {
+      success: false,
+      error:
+        'Spend confirmation does not match the daily budget about to be submitted.',
+      budgetMismatch: true,
+    };
   }
   const userId = access.userId;
 
@@ -133,7 +149,7 @@ export async function pushAssetSetToMeta(input: {
     event: set.event,
     package: pkg,
     assetSetId: set.id,
-    dailyBudgetAmount: input.dailyBudgetAmount,
+    dailyBudgetAmount: submittedBudget,
     status: input.status ?? 'DRAFT',
   });
 
@@ -157,7 +173,7 @@ export async function pushAssetSetToMeta(input: {
       name: `${set.event.name} — ${set.intent}`,
       status: input.status ?? 'DRAFT',
       landingUrl: primaryLanding,
-      dailyBudgetAmount: input.dailyBudgetAmount ?? '25.00',
+      dailyBudgetAmount: submittedBudget,
       currencyCode: 'USD',
       creativeIdsJson: (result.creatives ?? []) as object[],
       packageSnapshot: pkg as object,
@@ -177,13 +193,15 @@ export async function pushAssetSetToMeta(input: {
 
 export type UpdateMetaCampaignResult =
   | { success: true; status: string }
-  | { success: false; error: string; credentialError?: boolean };
+  | { success: false; error: string; credentialError?: boolean; budgetMismatch?: boolean };
 
 export async function updateMetaCampaignStatus(input: {
   eventId: string;
   slug: string;
   campaignId: string;
   status: 'ACTIVE' | 'PAUSED' | 'ARCHIVED' | 'DRAFT';
+  /** Amount the operator saw and confirmed. Required, and compared, only when activating spend. */
+  confirmedBudget?: string;
 }): Promise<UpdateMetaCampaignResult> {
   await requireAdmin();
 
@@ -201,6 +219,18 @@ export async function updateMetaCampaignStatus(input: {
   });
   if (!row) {
     return { success: false, error: 'Campaign not found.' };
+  }
+
+  if (input.status === 'ACTIVE') {
+    const liveBudget = row.dailyBudgetAmount ?? '25.00';
+    if (input.confirmedBudget !== liveBudget) {
+      return {
+        success: false,
+        error:
+          'Spend confirmation does not match the campaign daily budget.',
+        budgetMismatch: true,
+      };
+    }
   }
 
   const adapter = createMetaAdapter();
