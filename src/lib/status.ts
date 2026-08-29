@@ -74,6 +74,7 @@ export type StatusEnv = {
   INNGEST_SIGNING_KEY?: string;
   VERCEL_GIT_COMMIT_SHA?: string;
   VERCEL_GIT_COMMIT_REF?: string;
+  VERCEL_PROJECT_NAME?: string;
   VERCEL_ENV?: string;
   npm_package_version?: string;
 };

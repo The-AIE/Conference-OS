@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
 import { requireAuthorized } from '@/lib/authz';
-import { Award, Building2, Calendar, ClipboardCheck, Eye, FileText, FlaskConical, Globe, KeyRound, Mail, MapPin, Palette, Plug, Server, ShieldCheck, Signpost, Sparkles, Users } from 'lucide-react';
+import { Award, Building2, Calendar, ClipboardCheck, Eye, FileText, FlaskConical, Globe, KeyRound, Mail, MapPin, Palette, Plug, RefreshCw, Server, ShieldCheck, Signpost, Sparkles, Users } from 'lucide-react';
 
 /**
  * Whole-site Administration landing (#274).
@@ -263,6 +263,19 @@ export default async function SiteAdminPage() {
               <p className="mt-1 text-sm text-gray-400">
                 This deployment&apos;s version/build SHA and environment — read-only
                 identity of what is running now (#1125).
+              </p>
+            </div>
+          </Link>
+          <Link
+            href="/organizer/admin/updates"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <RefreshCw className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">Updates</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                Running vs blessed release, skew, and one-button Update for
+                pinned customer installs (#1096).
               </p>
             </div>
           </Link>

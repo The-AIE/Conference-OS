@@ -26,9 +26,8 @@ function displayValue(value: string | null | undefined, empty = "Not available")
  * Read-only System / About surface for site admins (#1125).
  *
  * Shows what *this* install is currently running — short version/SHA,
- * environment, and git ref when Vercel supplies them. No upstream comparison
- * and no update trigger (those are out of scope; promotion is a deliberate
- * git operation per docs/runbooks/pinned-install-promotion.md).
+ * environment, and git ref when Vercel supplies them. Upstream comparison
+ * and the one-button Update action live on /organizer/admin/updates (#1096).
  */
 export default async function AdminSystemPage() {
   await requireAuthorized("organizer:admin");
@@ -129,7 +128,14 @@ export default async function AdminSystemPage() {
         Version resolution prefers the short git SHA on Vercel, then falls back
         to the process package version. Package version alone can lag behind
         hotfix tags — the commit SHA is the accurate runtime identity when
-        present.
+        present. To compare against the blessed release and apply it, open{" "}
+        <Link
+          href="/organizer/admin/updates"
+          className="text-blue-400 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
+          Updates
+        </Link>
+        .
       </p>
     </div>
   );

@@ -98,6 +98,8 @@ describe("Clerk content-only MCP principal", () => {
     expect(names).not.toContain("create_api_key");
     expect(names).not.toContain("create_event");
     expect(names).not.toContain("list_all_events");
+    expect(names).not.toContain("install_status");
+    expect(names).not.toContain("promote_install");
   });
 
   it("requires eventId for content writes when system-wide (Clerk)", () => {

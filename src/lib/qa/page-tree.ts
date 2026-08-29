@@ -498,6 +498,7 @@ export const QA_PAGE_TREE: readonly QaPageGroup[] = [
       { key: 'admin.mcp-access', label: 'MCP admin access', path: '/organizer/admin/mcp-access' },
       { key: 'admin.navigation', label: 'Site navigation editor', path: '/organizer/admin/navigation' },
       { key: 'admin.system', label: 'System / deployment identity', path: '/organizer/admin/system' },
+      { key: 'admin.updates', label: 'Updates (pinned-install promote)', path: '/organizer/admin/updates' },
       // #742 persona-impersonation — distinct from QA walkthrough mode below.
       { key: 'admin.test-mode', label: 'Test Mode hub (persona impersonation, #742)', path: '/organizer/admin/test-mode' },
       // #1059 cos-qa-mode cookie / this walkthrough panel's own admin hub.
