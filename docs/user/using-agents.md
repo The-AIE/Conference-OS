@@ -46,8 +46,10 @@ deployed), and cross-year unrenewed sponsors via the contact spine.
 **Writes (when role allows):** speaker fields, CFP status (may email the
 speaker), event settings, create/update sessions, upsert FAQ; CRM note/task/
 pipeline-stage/tag writes default to **dry-run** until you confirm. System tools
-(`create_event`, `list_all_events`, `create_api_key`) require a **cos_admin API
-key** — Clerk humans are hard-blocked from system tier even with site admin.
+(`create_event`, `list_all_events`, `create_api_key`, `install_status`,
+`promote_install`) require a **cos_admin API key** — Clerk humans are
+hard-blocked from system tier even with site admin. Use **Administration →
+Updates** in the UI for the novice install-update path.
 
 Example prompts:
 

@@ -8,6 +8,7 @@ import { MCP_CRM_TOOLS } from "../mcp-crm";
 import { MCP_EXPENSE_TOOLS } from "../mcp-expenses";
 import { MCP_KARMA_TOOLS } from "../mcp-karma";
 import { MCP_DESIGN_TOOLS } from "../mcp-design";
+import { MCP_INSTALL_TOOLS } from "../mcp-install-updates";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
 import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, upsertFaq, listAllEvents, createEvent, createApiKeyTool } from "./handlers";
 
@@ -521,6 +522,21 @@ const REGISTRY: ToolDescriptor[] = [
 
   // ── Tenant design contract (#1152) — read-only resolved identity ──
   ...MCP_DESIGN_TOOLS.map((t) => ({
+    tier: t.tier,
+    write: t.write,
+    handler: t.handler,
+    def: makeDef(
+      t.name,
+      t.description,
+      t.inputSchema,
+      t.behaviorSummary,
+      t.tier,
+      t.write
+    ),
+  })),
+
+  // ── Pinned-install updates (#1096) — status + promote, cos_admin only ──
+  ...MCP_INSTALL_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
     handler: t.handler,

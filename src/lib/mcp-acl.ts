@@ -370,6 +370,18 @@ export function describeMcpAcl(acl: McpToolAcl): string {
  * Tools whose names appear here must never be exposed via MCP, even if
  * someone registers a handler. Content-admin surface only (FEATURE-BACKLOG B17 / #59).
  * Covers shell/file/deploy/secret/schema/billing/role/config — never code or infra.
+ *
+ * `promote_install` (#1096, mcp-install-updates.ts) is a deliberate, narrow
+ * exception to "never deploy" — it does not fast-forward the canonical
+ * `release` branch or touch `main` (the thing "deploy"/"trigger_deploy"
+ * exist to block); it advances only a customer install's own
+ * `{slug}/release` pin, gated at `tier: "system"` (cos_admin API keys
+ * only — Clerk humans stay content-only per `isContentOnlyPrincipal`
+ * below), refuses any schema-changing migration, respects the freeze
+ * window with no override, requires a strict-forward blessed-ancestor
+ * target, and audits every attempt. This is the one place a "deploy"-
+ * shaped write is intentionally reachable via MCP; do not widen it by
+ * analogy for anything that touches `release`/`main` or a live schema.
  */
 export const MCP_TOOL_DENYLIST = [
   "run_shell",

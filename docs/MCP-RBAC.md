@@ -36,7 +36,8 @@ Clerk `publicMetadata.mcpAdmin` to `true`:
 
 Humans with `mcpAdmin` get **content-only** tools (speaker + event tiers). They
 never receive `cos_admin` system tools (`create_event`, `list_all_events`,
-`create_api_key`), even if their site role is `admin`.
+`create_api_key`, `install_status`, `promote_install`), even if their site
+role is `admin`.
 
 ```bash
 # Machine client
@@ -61,7 +62,7 @@ Roles are cumulative — each higher tier can do everything the tier below it ca
 | Read-only | *(none / null)* | Read event, schedule, speakers, venue, sponsors, FAQ, registration status. API-key default. |
 | **Speaker Administrator** | `speaker_admin` | All reads, plus **change and update speakers**: `update_speaker`, and manage the CFP pipeline (`list_cfp_submissions`, `set_cfp_status`). |
 | **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `upsert_faq`. **Also the role for Clerk `mcpAdmin` humans.** |
-| **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`. **API keys only.** |
+| **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`, `install_status`, `promote_install`. **API keys only.** |
 
 `tools/list` only advertises the tools the calling principal's role is allowed
 to call, so an agent never sees a tool it can't use.
@@ -94,7 +95,14 @@ When an event-scoped key omits `eventId`, it is inherited from the key.
 `upsert_faq`, plus **CRM** (below).
 
 **Conference OS Admin (API keys only):** `list_all_events`, `create_event`,
-`create_api_key`.
+`create_api_key`, plus **pinned-install updates** (#1096): `install_status`
+(read-only; safe to call by mistake) and `promote_install` (same gates as
+the organizer Updates button — this Production install only, blessed
+`release` ancestor that is a strict forward of current, any
+`prisma/migrations` delta refused, customer `<install>/release` pin only;
+`confirm` defaults false / dry-run with `state=planned`). Freeze override
+is not accepted on MCP; a caller-supplied authorizer string is not
+authorization.
 
 ### CRM tools (Event Admin+) — #880
 
@@ -128,15 +136,22 @@ confirm.
 
 ## Content-only scope & denylist (non-goal)
 
-MCP tools are Prisma-backed **content** mutations only: schedule, sessions,
-speakers, CFP status, FAQ, event metadata. The denylist in
-`src/lib/mcp-acl.ts` (`MCP_TOOL_DENYLIST`) blocks shell/file/deploy/secret/
-schema/billing/user-role tools even if someone registers a handler. Clerk
-principals are additionally hard-blocked from `system` tier tools in
-`handleMcpRequest`.
+MCP tools are Prisma-backed **content** mutations only, with **one**
+documented exception: pinned-install promotion (#1096) exposes
+`install_status` / `promote_install` as **system-tier, cos_admin API key**
+tools. They are not generic deploy/shell: they only fast-forward a customer
+`<install>/release` pin to a blessed `release` ancestor under the same
+gates as `/organizer/admin/updates` (this Production install only; any
+schema delta refused; no freeze override). Generic names (`deploy`,
+`trigger_deploy`, `migrate_schema`, …) stay on the denylist.
 
-Never expose via MCP: source code edits, deploy triggers, env/secret access,
-schema migrations, billing, or user-role changes.
+The denylist in `src/lib/mcp-acl.ts` (`MCP_TOOL_DENYLIST`) blocks
+shell/file/deploy/secret/schema/billing/user-role tools even if someone
+registers a handler. Clerk principals are additionally hard-blocked from
+`system` tier tools in `handleMcpRequest`.
+
+Never expose via MCP: source code edits, generic deploy triggers, env/secret
+access, schema migrations, billing, or user-role changes.
 
 ## Minting keys
 
