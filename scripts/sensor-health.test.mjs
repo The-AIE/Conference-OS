@@ -1,0 +1,620 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  BLIND_STREAK_ABSENT,
+  BLIND_STREAK_CORRUPT,
+  BLIND_STREAK_VALID,
+  ESCALATION_LABELS,
+  ISSUE_LIST_MAX_PAGES,
+  ISSUE_LIST_PAGE_SIZE,
+  ISSUE_TITLE,
+  blindIssueTitle,
+  main,
+  parseBlindStreaks,
+  run,
+  sensorKey,
+} from "./sensor-health.mjs";
+
+const REPO = "The-AIE/conference-os";
+const TOKEN = "test-token";
+const SENSOR_NAME = "Quality";
+const SENSOR_PATH = ".github/workflows/ci.yml";
+const WORKFLOW_ID = 11;
+const SENSOR = { name: SENSOR_NAME, path: SENSOR_PATH, id: WORKFLOW_ID };
+const STREAK_KEY = sensorKey(SENSOR);
+// Finding 2: same-day reruns no longer increment, so consecutive days must
+// be simulated by advancing utcDate (replaces immediate audit(mock, N)).
+const THREE_DAYS = ["2026-08-27", "2026-08-28", "2026-08-29"];
+const TWO_DAYS = ["2026-08-28", "2026-08-29"];
+const TODAY = "2026-08-29";
+
+function jsonResponse(status, body) {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    async text() {
+      return text;
+    },
+    async json() {
+      return typeof body === "string" ? JSON.parse(body) : body;
+    },
+  };
+}
+
+function failedRuns(count = 5) {
+  return Array.from({ length: count }, (_, i) => ({
+    status: "completed",
+    conclusion: "failure",
+    created_at: new Date(Date.now() - i * 86400_000).toISOString(),
+  }));
+}
+
+function createGitHubMock({
+  failCreateTitles = [],
+  failLabels = false,
+  reportBody = `<!-- sensor-health-fingerprint: clean -->`,
+  workflows: workflowList,
+  seedStandingReport = true,
+} = {}) {
+  const calls = [];
+  const issues = [];
+  let nextNumber = 1343;
+  const failCreate = new Set(failCreateTitles);
+  const runsByWorkflow = new Map([[String(WORKFLOW_ID), failedRuns()]]);
+  const workflows = workflowList ?? [
+    {
+      id: WORKFLOW_ID,
+      name: SENSOR_NAME,
+      path: SENSOR_PATH,
+      state: "active",
+    },
+  ];
+
+  function addIssue({ number, title, body = "", labels = [], state = "open" }) {
+    const issue = {
+      number: number ?? nextNumber++,
+      title,
+      body,
+      state,
+      labels: labels.map((name) => (typeof name === "string" ? { name } : name)),
+      comments: [],
+    };
+    if (issue.number >= nextNumber) nextNumber = issue.number + 1;
+    issues.push(issue);
+    return issue;
+  }
+
+  if (seedStandingReport) {
+    addIssue({
+      number: 1343,
+      title: ISSUE_TITLE,
+      body: reportBody,
+      labels: ["sensor-health"],
+    });
+  }
+
+  async function fetchImpl(url, init = {}) {
+    const parsed = new URL(url);
+    const method = (init.method || "GET").toUpperCase();
+    const payload = init.body ? JSON.parse(init.body) : null;
+    const path = parsed.pathname + parsed.search;
+    calls.push({ method, path, pathname: parsed.pathname, body: payload });
+
+    const runsMatch = parsed.pathname.match(/\/actions\/workflows\/(\d+)\/runs$/);
+    const issueMatch = parsed.pathname.match(/\/issues\/(\d+)$/);
+    const commentMatch = parsed.pathname.match(/\/issues\/(\d+)\/comments$/);
+
+    if (method === "GET" && parsed.pathname.endsWith("/actions/workflows")) {
+      return jsonResponse(200, { workflows });
+    }
+    if (method === "GET" && runsMatch) {
+      return jsonResponse(200, {
+        workflow_runs: runsByWorkflow.get(runsMatch[1]) ?? [],
+      });
+    }
+    if (method === "GET" && parsed.pathname.endsWith("/issues")) {
+      const state = parsed.searchParams.get("state") || "open";
+      const labels = (parsed.searchParams.get("labels") || "")
+        .split(",")
+        .filter(Boolean);
+      const perPage = Number(parsed.searchParams.get("per_page") || 30) || 30;
+      const page = Number(parsed.searchParams.get("page") || 1) || 1;
+      const filtered = issues.filter((issue) => {
+        if (state !== "all" && issue.state !== state) return false;
+        return labels.every((label) =>
+          issue.labels.some((entry) => entry.name === label)
+        );
+      });
+      const start = (page - 1) * perPage;
+      return jsonResponse(200, filtered.slice(start, start + perPage));
+    }
+    if (method === "POST" && parsed.pathname.endsWith("/labels")) {
+      if (failLabels) return jsonResponse(500, { message: "labels API exploded" });
+      return jsonResponse(201, payload);
+    }
+    if (method === "POST" && parsed.pathname.endsWith("/issues")) {
+      if (failCreate.has(payload.title)) {
+        return jsonResponse(500, { message: "issues API exploded" });
+      }
+      const created = addIssue({
+        title: payload.title,
+        body: payload.body,
+        labels: payload.labels || [],
+      });
+      return jsonResponse(201, created);
+    }
+    if (method === "PATCH" && issueMatch) {
+      const issue = issues.find((entry) => entry.number === Number(issueMatch[1]));
+      if (!issue) return jsonResponse(404, { message: "Not Found" });
+      if (payload.body !== undefined) issue.body = payload.body;
+      if (payload.state !== undefined) issue.state = payload.state;
+      return jsonResponse(200, issue);
+    }
+    if (method === "POST" && commentMatch) {
+      const issue = issues.find((entry) => entry.number === Number(commentMatch[1]));
+      if (!issue) return jsonResponse(404, { message: "Not Found" });
+      const comment = { id: issue.comments.length + 1, body: payload.body };
+      issue.comments.push(comment);
+      return jsonResponse(201, comment);
+    }
+
+    throw new Error(`unmocked ${method} ${path}`);
+  }
+
+  return { fetchImpl, calls, issues, addIssue };
+}
+
+async function audit(mock, { times = 1, utcDate, dates } = {}) {
+  let last;
+  const schedule = dates ?? Array.from({ length: times }, () => utcDate);
+  for (const day of schedule) {
+    last = await run({
+      token: TOKEN,
+      repo: REPO,
+      post: true,
+      fetchImpl: mock.fetchImpl,
+      utcDate: day,
+    });
+  }
+  return last;
+}
+
+function createdIssues(mock, title) {
+  return mock.calls.filter(
+    (call) =>
+      call.method === "POST" &&
+      call.pathname.endsWith("/issues") &&
+      call.body?.title === title
+  );
+}
+
+function reportIssue(mock) {
+  return mock.issues.find((issue) => issue.title === ISSUE_TITLE);
+}
+
+test("3 consecutive BLIND → files issue with expected title/labels", async () => {
+  const mock = createGitHubMock();
+  const title = blindIssueTitle(SENSOR_NAME);
+
+  await audit(mock, { dates: THREE_DAYS });
+
+  const filed = createdIssues(mock, title);
+  assert.equal(filed.length, 1);
+  assert.equal(filed[0].body.title, title);
+  assert.deepEqual(filed[0].body.labels, ESCALATION_LABELS);
+  assert.match(filed[0].body.body, /3 consecutive/);
+  assert.ok(filed[0].body.body.includes(SENSOR_PATH));
+});
+
+test("2 consecutive BLIND → no issue", async () => {
+  const mock = createGitHubMock();
+  const title = blindIssueTitle(SENSOR_NAME);
+
+  await audit(mock, { dates: TWO_DAYS });
+
+  assert.equal(createdIssues(mock, title).length, 0);
+  assert.equal(
+    mock.issues.filter((issue) => issue.title === title).length,
+    0
+  );
+});
+
+test("existing open issue with the stable title → comments, does not file", async () => {
+  const mock = createGitHubMock();
+  const title = blindIssueTitle(SENSOR_NAME);
+  const existing = mock.addIssue({
+    title,
+    body: "previously filed",
+    labels: ESCALATION_LABELS,
+  });
+
+  await audit(mock, { dates: THREE_DAYS });
+
+  assert.equal(createdIssues(mock, title).length, 0);
+  assert.equal(mock.issues.filter((issue) => issue.title === title).length, 1);
+  assert.equal(existing.comments.length, 1);
+  assert.match(existing.comments[0].body, /3 consecutive/);
+  assert.match(existing.comments[0].body, /Latest evidence/);
+});
+
+test("auto-file API error → report still posted, process exits non-zero", async () => {
+  const title = blindIssueTitle(SENSOR_NAME);
+  const mock = createGitHubMock({
+    failCreateTitles: [title],
+    reportBody: [
+      `<!-- sensor-health-fingerprint: BLIND:${SENSOR_PATH} -->`,
+      `<!-- sensor-health-blind-streak: ${JSON.stringify({
+        date: "2026-08-28",
+        streaks: { [STREAK_KEY]: 2 },
+      })} -->`,
+    ].join("\n"),
+  });
+  const exits = [];
+
+  await main({
+    argv: ["--post"],
+    env: { GITHUB_TOKEN: TOKEN, GITHUB_REPOSITORY: REPO },
+    fetchImpl: mock.fetchImpl,
+    utcDate: TODAY,
+    exit: (code) => {
+      exits.push(code);
+    },
+  });
+
+  assert.deepEqual(exits, [1]);
+
+  const reportPatch = mock.calls.find(
+    (call) => call.method === "PATCH" && call.pathname.endsWith("/issues/1343")
+  );
+  assert.ok(reportPatch, "daily report must be posted before escalation");
+  // Written state is the dated envelope keyed by name@@path, not the legacy map.
+  assert.match(
+    reportPatch.body.body,
+    /<!-- sensor-health-blind-streak: \{"date":"2026-08-29","streaks":\{"Quality@@\.github\/workflows\/ci\.yml":3\}\} -->/
+  );
+
+  const escalateAttempt = mock.calls.findIndex(
+    (call) =>
+      call.method === "POST" &&
+      call.pathname.endsWith("/issues") &&
+      call.body?.title === title
+  );
+  const patchIndex = mock.calls.findIndex(
+    (call) => call.method === "PATCH" && call.pathname.endsWith("/issues/1343")
+  );
+  assert.ok(escalateAttempt >= 0, "escalation must be attempted");
+  assert.ok(
+    patchIndex < escalateAttempt,
+    "report PATCH must precede the escalation attempt"
+  );
+  assert.equal(
+    mock.issues.filter((issue) => issue.title === title).length,
+    0,
+    "failed auto-file must not leave a created issue"
+  );
+});
+
+test("corrupt streak state → report posts, exits 1, comment not overwritten", async () => {
+  const title = blindIssueTitle(SENSOR_NAME);
+  const corruptComment = "<!-- sensor-health-blind-streak: NOT_JSON -->";
+  const mock = createGitHubMock({
+    reportBody: [
+      `<!-- sensor-health-fingerprint: BLIND:${SENSOR_PATH} -->`,
+      corruptComment,
+    ].join("\n"),
+  });
+  const exits = [];
+
+  await main({
+    argv: ["--post"],
+    env: { GITHUB_TOKEN: TOKEN, GITHUB_REPOSITORY: REPO },
+    fetchImpl: mock.fetchImpl,
+    utcDate: TODAY,
+    exit: (code) => {
+      exits.push(code);
+    },
+  });
+
+  assert.deepEqual(exits, [1]);
+  assert.equal(parseBlindStreaks(corruptComment).status, BLIND_STREAK_CORRUPT);
+
+  const reportPatch = mock.calls.find(
+    (call) => call.method === "PATCH" && call.pathname.endsWith("/issues/1343")
+  );
+  assert.ok(reportPatch, "daily report must be posted before the corrupt-state failure");
+  assert.match(reportPatch.body.body, /sensor-health-blind-streak: NOT_JSON/);
+  assert.doesNotMatch(reportPatch.body.body, /"date":/);
+  assert.doesNotMatch(reportPatch.body.body, /"streaks":/);
+  assert.equal(createdIssues(mock, title).length, 0);
+
+  const patchIndex = mock.calls.findIndex(
+    (call) => call.method === "PATCH" && call.pathname.endsWith("/issues/1343")
+  );
+  const escalateAttempt = mock.calls.findIndex(
+    (call) =>
+      call.method === "POST" &&
+      call.pathname.endsWith("/issues") &&
+      call.body?.title === title
+  );
+  assert.ok(patchIndex >= 0, "report PATCH must run");
+  assert.equal(escalateAttempt, -1, "corrupt state must not reset streaks and escalate");
+});
+
+test("same-day reruns do not increment the streak or file", async () => {
+  const mock = createGitHubMock();
+  const title = blindIssueTitle(SENSOR_NAME);
+
+  await audit(mock, { times: 3, utcDate: TODAY });
+
+  assert.equal(createdIssues(mock, title).length, 0);
+  const parsed = parseBlindStreaks(reportIssue(mock).body);
+  assert.equal(parsed.status, BLIND_STREAK_VALID);
+  assert.equal(parsed.date, TODAY);
+  assert.equal(parsed.streaks[STREAK_KEY], 1);
+});
+
+test("__proto__ sensor name is an own streak key, not prototype pollution", async () => {
+  const protoName = "__proto__";
+  const mock = createGitHubMock({
+    workflows: [
+      {
+        id: WORKFLOW_ID,
+        name: protoName,
+        path: SENSOR_PATH,
+        state: "active",
+      },
+    ],
+  });
+
+  await audit(mock, { utcDate: TODAY });
+
+  assert.equal(Object.prototype.polluted, undefined);
+  const parsed = parseBlindStreaks(reportIssue(mock).body);
+  assert.equal(parsed.status, BLIND_STREAK_VALID);
+  assert.equal(Object.getPrototypeOf(parsed.streaks), null);
+  assert.equal(parsed.streaks[sensorKey({ name: protoName, path: SENSOR_PATH })], 1);
+  assert.equal(Object.hasOwn(parsed.streaks, sensorKey({ name: protoName, path: SENSOR_PATH })), true);
+  assert.match(
+    reportIssue(mock).body,
+    /"__proto__@@\.github\/workflows\/ci\.yml":1/
+  );
+});
+
+test("dedup finds an unlabeled exact-title open issue on page 2", async () => {
+  const title = blindIssueTitle(SENSOR_NAME);
+  const mock = createGitHubMock({
+    reportBody: [
+      `<!-- sensor-health-fingerprint: BLIND:${SENSOR_PATH} -->`,
+      `<!-- sensor-health-blind-streak: ${JSON.stringify({
+        date: "2026-08-28",
+        streaks: { [STREAK_KEY]: 2 },
+      })} -->`,
+    ].join("\n"),
+  });
+  for (let i = 0; i < ISSUE_LIST_PAGE_SIZE - 1; i += 1) {
+    mock.addIssue({ title: `filler-${i}`, body: "noise" });
+  }
+  const existing = mock.addIssue({
+    title,
+    body: "previously filed",
+    labels: [],
+  });
+
+  await audit(mock, { utcDate: TODAY });
+
+  const openIssueLists = mock.calls.filter(
+    (call) =>
+      call.method === "GET" &&
+      call.pathname.endsWith("/issues") &&
+      call.path.includes("state=open")
+  );
+  assert.ok(
+    openIssueLists.every((call) => !call.path.includes("labels=")),
+    "dedup must list open issues without a label filter"
+  );
+  assert.ok(
+    openIssueLists.some((call) => /[?&]page=2(?:&|$)/.test(call.path)),
+    "dedup must paginate to page 2"
+  );
+  assert.equal(createdIssues(mock, title).length, 0);
+  assert.equal(existing.comments.length, 1);
+  assert.match(existing.comments[0].body, /3 consecutive/);
+});
+
+test("ensureLabels non-benign error → report posted, exit non-zero", async () => {
+  const mock = createGitHubMock({ failLabels: true });
+  const exits = [];
+
+  await main({
+    argv: ["--post"],
+    env: { GITHUB_TOKEN: TOKEN, GITHUB_REPOSITORY: REPO },
+    fetchImpl: mock.fetchImpl,
+    utcDate: TODAY,
+    exit: (code) => {
+      exits.push(code);
+    },
+  });
+
+  assert.deepEqual(exits, [1]);
+  const reportPatch = mock.calls.find(
+    (call) => call.method === "PATCH" && call.pathname.endsWith("/issues/1343")
+  );
+  assert.ok(reportPatch, "daily report must be posted even when ensureLabels fails");
+});
+
+async function runPosted(mock, { utcDate = TODAY } = {}) {
+  const exits = [];
+  await main({
+    argv: ["--post"],
+    env: { GITHUB_TOKEN: TOKEN, GITHUB_REPOSITORY: REPO },
+    fetchImpl: mock.fetchImpl,
+    utcDate,
+    exit: (code) => {
+      exits.push(code);
+    },
+  });
+  return exits;
+}
+
+function streakComment(payload) {
+  return `<!-- sensor-health-blind-streak: ${JSON.stringify(payload)} -->`;
+}
+
+async function assertCorruptPreserved(corruptComment) {
+  const title = blindIssueTitle(SENSOR_NAME);
+  const mock = createGitHubMock({
+    reportBody: [
+      `<!-- sensor-health-fingerprint: BLIND:${SENSOR_PATH} -->`,
+      corruptComment,
+    ].join("\n"),
+  });
+
+  const exits = await runPosted(mock);
+
+  assert.deepEqual(exits, [1]);
+  assert.equal(parseBlindStreaks(corruptComment).status, BLIND_STREAK_CORRUPT);
+  assert.notEqual(parseBlindStreaks(corruptComment).status, BLIND_STREAK_VALID);
+  assert.notEqual(parseBlindStreaks(corruptComment).status, BLIND_STREAK_ABSENT);
+
+  const reportPatch = mock.calls.find(
+    (call) => call.method === "PATCH" && call.pathname.endsWith("/issues/1343")
+  );
+  assert.ok(reportPatch, "daily report must be posted before the corrupt-state failure");
+  assert.ok(
+    reportPatch.body.body.includes(corruptComment),
+    "corrupt comment must be preserved verbatim"
+  );
+  assert.equal(
+    (reportPatch.body.body.match(/<!-- sensor-health-blind-streak:/g) || []).length,
+    1,
+    "must not write a replacement envelope alongside the preserved comment"
+  );
+  assert.equal(createdIssues(mock, title).length, 0);
+
+  const patchIndex = mock.calls.findIndex(
+    (call) => call.method === "PATCH" && call.pathname.endsWith("/issues/1343")
+  );
+  const escalateAttempt = mock.calls.findIndex(
+    (call) =>
+      call.method === "POST" &&
+      call.pathname.endsWith("/issues") &&
+      call.body?.title === title
+  );
+  assert.ok(patchIndex >= 0, "report PATCH must run");
+  assert.equal(escalateAttempt, -1, "corrupt state must not reset streaks and escalate");
+}
+
+test("string streak value → corrupt, report posts, comment preserved", async () => {
+  await assertCorruptPreserved(
+    streakComment({ date: TODAY, streaks: { [STREAK_KEY]: "2" } })
+  );
+});
+
+test("envelope missing streaks → corrupt, report posts, comment preserved", async () => {
+  await assertCorruptPreserved(streakComment({ date: TODAY }));
+});
+
+test("bare legacy map → corrupt, report posts, comment preserved", async () => {
+  await assertCorruptPreserved(streakComment({ Quality: 2 }));
+});
+
+test("standing-report listing hits page cap → no create, no writes, exit 1", async () => {
+  const mock = createGitHubMock({ seedStandingReport: false });
+  const fillerCount = ISSUE_LIST_MAX_PAGES * ISSUE_LIST_PAGE_SIZE;
+  for (let i = 0; i < fillerCount; i += 1) {
+    mock.addIssue({
+      title: `filler-report-${i}`,
+      labels: ["sensor-health"],
+    });
+  }
+  const exits = await runPosted(mock);
+
+  assert.deepEqual(exits, [1]);
+  assert.equal(createdIssues(mock, ISSUE_TITLE).length, 0);
+  assert.equal(
+    mock.calls.filter((call) => call.method === "POST" && call.pathname.endsWith("/issues"))
+      .length,
+    0,
+    "incomplete standing-report listing must not create any issue"
+  );
+  assert.equal(
+    mock.calls.filter((call) => call.method === "PATCH").length,
+    0,
+    "incomplete standing-report listing must not PATCH state"
+  );
+  assert.equal(
+    mock.calls.filter((call) => call.method === "POST" && call.pathname.endsWith("/labels"))
+      .length,
+    0,
+    "incomplete standing-report listing must not write labels"
+  );
+
+  const reportLists = mock.calls.filter(
+    (call) =>
+      call.method === "GET" &&
+      call.pathname.endsWith("/issues") &&
+      call.path.includes("state=all") &&
+      call.path.includes("labels=sensor-health")
+  );
+  assert.ok(
+    reportLists.some((call) => /[?&]page=50(?:&|$)/.test(call.path)),
+    "standing-report lookup must page through the cap"
+  );
+});
+
+test("escalation listing hits page cap → nothing filed, report posts, exit 1", async () => {
+  const title = blindIssueTitle(SENSOR_NAME);
+  const mock = createGitHubMock({
+    reportBody: [
+      `<!-- sensor-health-fingerprint: BLIND:${SENSOR_PATH} -->`,
+      streakComment({
+        date: "2026-08-28",
+        streaks: { [STREAK_KEY]: 2 },
+      }),
+    ].join("\n"),
+  });
+  const fillerCount = ISSUE_LIST_MAX_PAGES * ISSUE_LIST_PAGE_SIZE;
+  for (let i = 0; i < fillerCount; i += 1) {
+    mock.addIssue({ title: `filler-open-${i}`, body: "noise" });
+  }
+
+  const exits = await runPosted(mock);
+
+  assert.deepEqual(exits, [1]);
+  assert.equal(createdIssues(mock, title).length, 0);
+  assert.equal(
+    mock.issues.filter((issue) => issue.title === title).length,
+    0,
+    "incomplete escalation listing must not file the BLIND issue"
+  );
+
+  const reportPatch = mock.calls.find(
+    (call) => call.method === "PATCH" && call.pathname.endsWith("/issues/1343")
+  );
+  assert.ok(reportPatch, "standing report can still be posted when only escalation listing is incomplete");
+
+  const openIssueLists = mock.calls.filter(
+    (call) =>
+      call.method === "GET" &&
+      call.pathname.endsWith("/issues") &&
+      call.path.includes("state=open")
+  );
+  assert.ok(
+    openIssueLists.every((call) => !call.path.includes("labels=")),
+    "dedup must list open issues without a label filter"
+  );
+  assert.ok(
+    openIssueLists.some((call) => /[?&]page=50(?:&|$)/.test(call.path)),
+    "escalation dedup must page through the cap"
+  );
+});
+
+// Mutation-proof: see PR body marker -> this file, tracked by #1687.

@@ -19,56 +19,130 @@
 //   IDLE    — no completed runs in the window (informational only).
 //   OK      — everything else.
 //
-// Advisory first, per doctrine: the job itself stays green; findings land in
-// a standing issue that is updated in place, with a comment (=notification)
-// only when the finding set actually changes.
+// Advisory first, per doctrine: findings land in a standing issue that is
+// updated in place, with a comment (=notification) only when the finding set
+// actually changes. Persistently BLIND sensors (≥3 consecutive daily runs)
+// additionally get a dedicated issue so the finding cannot sit unread.
+// Auto-file failure must not swallow the digest: post the report first,
+// escalate second, and only then fail the run (a silent watchdog is the
+// disease this treats).
+//
+// Consecutive BLIND-run counts live on the standing report issue — an HTML
+// comment next to the existing fingerprint, the durable artifact this script
+// already reads/writes. The only valid persisted shape is the complete
+// envelope:
+//   <!-- sensor-health-blind-streak: {"date":"YYYY-MM-DD","streaks":{...}} -->
+// Anything else (bare maps, extra keys, non-integer values, missing
+// fields) is corrupt. If the stored UTC date equals today, do not
+// increment — reuse counts so a same-day rerun can still escalate an
+// already-≥3 sensor via the open-issue comment path without inflating.
+// Daily digest comments fire only when the finding set changes, so they
+// cannot represent consecutive unchanged-BLIND days.
+//
+// ABSENT (no streak comment) is a fresh start. CORRUPT (unparseable JSON
+// or wrong shape) is not treated as empty: post the daily report first,
+// preserve the corrupt comment (do not write a reset map — that is the
+// evidence), then fail the run like an auto-file error. A fresh valid map
+// is written only after a run that started from absent-or-valid state.
+//
+// Streak maps are null-prototype objects so names like `__proto__` and
+// `constructor` are own keys. Keys are `name@@path` (workflow path, else
+// id). Escalation issue titles still use the display name; two workflows
+// that share a name can therefore share one escalation issue — documented
+// limit, non-blocking.
+//
+// Listings paginate per_page=100 up to 50 pages and are exhaustive-or-loud:
+// a short page with no title match is an exhaustive miss (create is
+// allowed); a full page at the cap with no match is incomplete — refuse to
+// create, and for the standing-report lookup refuse all state writes.
+// Escalation dedup lists OPEN issues with no label filter. Closed
+// escalation issues stay closed; a later ≥3-run streak files a fresh issue.
 //
 // Env: GITHUB_TOKEN, GITHUB_REPOSITORY. Flags: --post (upsert issue; without
 // it, prints the report and exits), SENSOR_WINDOW_DAYS (default 14).
 
+import { isMainModule } from "./lib/is-main.mjs";
+
 const KNOWN_FLAGS = new Set(["--post"]);
-const unknown = process.argv.slice(2).filter((a) => !KNOWN_FLAGS.has(a));
-if (unknown.length > 0) {
-  console.error(
-    `sensor-health: unknown flag: ${unknown.join(" ")}\nusage: node scripts/sensor-health.mjs [--post]`
-  );
-  process.exit(2);
+export const ISSUE_TITLE = "🩺 Sensor health (daily)";
+export const RUN_SAMPLE = 100;
+export const MIN_RUNS_FOR_BLIND = 3;
+export const MIN_CONSECUTIVE_BLIND = 3;
+export const WINDOW_DAYS_DEFAULT = 14;
+export const ESCALATION_LABELS = ["bug", "sensor-health"];
+export const ISSUE_LIST_PAGE_SIZE = 100;
+export const ISSUE_LIST_MAX_PAGES = 50;
+export const STREAK_KEY_SEP = "@@";
+export const BLIND_STREAK_ABSENT = "absent";
+export const BLIND_STREAK_VALID = "valid";
+export const BLIND_STREAK_CORRUPT = "corrupt";
+
+const UTC_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const STREAK_COMMENT_RE = /<!-- sensor-health-blind-streak: (.*) -->/;
+
+export function blindIssueTitle(sensorName) {
+  return `🩺 Sensor BLIND ≥3 days: ${sensorName}`;
 }
 
-const TOKEN = process.env.GITHUB_TOKEN;
-const REPO = process.env.GITHUB_REPOSITORY;
-const WINDOW_DAYS = Number(process.env.SENSOR_WINDOW_DAYS || 14);
-const POST = process.argv.includes("--post");
-const ISSUE_TITLE = "🩺 Sensor health (daily)";
-const RUN_SAMPLE = 100;
-const MIN_RUNS_FOR_BLIND = 3;
-
-if (!TOKEN || !REPO) {
-  console.error("sensor-health: GITHUB_TOKEN and GITHUB_REPOSITORY are required");
-  process.exit(1);
+export function utcDateString(now = new Date()) {
+  return new Date(now).toISOString().slice(0, 10);
 }
 
-async function gh(path, init = {}) {
-  const res = await fetch(`https://api.github.com${path}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${TOKEN}`,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-      ...(init.headers || {}),
-    },
-  });
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`GET ${path} -> ${res.status}: ${body.slice(0, 200)}`);
+export function sensorKey(row) {
+  const stable = row.path || (row.id != null ? String(row.id) : "");
+  if (!stable) return row.name;
+  return `${row.name}${STREAK_KEY_SEP}${stable}`;
+}
+
+function emptyStreakMap() {
+  return Object.create(null);
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function copyStreakMap(source) {
+  const streaks = emptyStreakMap();
+  for (const [key, value] of Object.entries(source)) {
+    streaks[key] = value;
   }
-  return res.json();
+  return streaks;
 }
 
-function classify(runs) {
+function isValidStreakValue(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function extractStreakComment(body) {
+  const match = (body || "").match(STREAK_COMMENT_RE);
+  return match ? match[0] : null;
+}
+
+function createGh({ token, fetchImpl = globalThis.fetch }) {
+  return async function gh(path, init = {}) {
+    const method = init.method || "GET";
+    const res = await fetchImpl(`https://api.github.com${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...(init.headers || {}),
+      },
+    });
+    if (!res.ok) {
+      const body = await res.text();
+      throw new Error(`${method} ${path} -> ${res.status}: ${body.slice(0, 200)}`);
+    }
+    return res.json();
+  };
+}
+
+export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT) {
   const completed = runs.filter((r) => r.status === "completed");
   const successes = completed.filter((r) => r.conclusion === "success");
-  const cutoff = Date.now() - WINDOW_DAYS * 86400_000;
+  const cutoff = Date.now() - windowDays * 86400_000;
   const inWindow = completed.filter((r) => new Date(r.created_at).getTime() >= cutoff);
   const successInWindow = successes.some(
     (r) => new Date(r.created_at).getTime() >= cutoff
@@ -93,35 +167,108 @@ function classify(runs) {
       ? `; latest ever: ${latest.conclusion} ${latest.created_at?.slice(0, 10)}`
       : "";
     const warn = latest && latest.conclusion !== "success" ? " ⚠️" : "";
-    return { state: "IDLE", detail: `no completed runs in ${WINDOW_DAYS}d${last}${warn}` };
+    return { state: "IDLE", detail: `no completed runs in ${windowDays}d${last}${warn}` };
   }
   const lastGreen = successes[0]?.created_at?.slice(0, 10) ?? "n/a";
   return { state: "OK", detail: `last green ${lastGreen}` };
 }
 
-async function main() {
-  const { workflows } = await gh(`/repos/${REPO}/actions/workflows?per_page=100`);
-  const active = workflows.filter((w) => w.state === "active");
-  const rows = [];
-  for (const wf of active) {
-    const { workflow_runs } = await gh(
-      `/repos/${REPO}/actions/workflows/${wf.id}/runs?per_page=${RUN_SAMPLE}`
-    );
-    rows.push({ name: wf.name, path: wf.path, ...classify(workflow_runs) });
+export function parseBlindStreaks(body) {
+  const match = (body || "").match(STREAK_COMMENT_RE);
+  if (!match) {
+    return {
+      status: BLIND_STREAK_ABSENT,
+      date: null,
+      streaks: emptyStreakMap(),
+    };
   }
+  try {
+    const parsed = JSON.parse(match[1]);
+    if (!isPlainObject(parsed)) {
+      return {
+        status: BLIND_STREAK_CORRUPT,
+        date: null,
+        streaks: emptyStreakMap(),
+      };
+    }
+    const keys = Object.keys(parsed);
+    if (
+      keys.length !== 2 ||
+      !Object.hasOwn(parsed, "date") ||
+      !Object.hasOwn(parsed, "streaks")
+    ) {
+      return {
+        status: BLIND_STREAK_CORRUPT,
+        date: null,
+        streaks: emptyStreakMap(),
+      };
+    }
+    if (
+      typeof parsed.date !== "string" ||
+      !UTC_DATE_RE.test(parsed.date) ||
+      !isPlainObject(parsed.streaks)
+    ) {
+      return {
+        status: BLIND_STREAK_CORRUPT,
+        date: null,
+        streaks: emptyStreakMap(),
+      };
+    }
+    for (const value of Object.values(parsed.streaks)) {
+      if (!isValidStreakValue(value)) {
+        return {
+          status: BLIND_STREAK_CORRUPT,
+          date: null,
+          streaks: emptyStreakMap(),
+        };
+      }
+    }
+    return {
+      status: BLIND_STREAK_VALID,
+      date: parsed.date,
+      streaks: copyStreakMap(parsed.streaks),
+    };
+  } catch {
+    return {
+      status: BLIND_STREAK_CORRUPT,
+      date: null,
+      streaks: emptyStreakMap(),
+    };
+  }
+}
 
-  const order = { BLIND: 0, FAILING: 1, IDLE: 2, OK: 3 };
-  rows.sort((a, b) => order[a.state] - order[b.state] || a.name.localeCompare(b.name));
+function readStreakCount(previous, row) {
+  const key = sensorKey(row);
+  if (!Object.hasOwn(previous, key)) return 0;
+  return previous[key];
+}
 
+export function nextBlindStreaks(previous, blindRows, { previousDate = null, utcDate } = {}) {
+  const next = emptyStreakMap();
+  const sameDay =
+    typeof previousDate === "string" &&
+    typeof utcDate === "string" &&
+    previousDate === utcDate;
+  const rows = [...blindRows].sort((a, b) => sensorKey(a).localeCompare(sensorKey(b)));
+  for (const row of rows) {
+    const prior = readStreakCount(previous, row);
+    next[sensorKey(row)] = sameDay ? prior || 1 : prior + 1;
+  }
+  return next;
+}
+
+function renderReport({
+  repo,
+  windowDays,
+  rows,
+  fingerprint,
+  streakState = null,
+  preservedStreakComment = null,
+}) {
   const findings = rows.filter((r) => r.state === "BLIND" || r.state === "FAILING");
-  const fingerprint = findings
-    .map((f) => `${f.state}:${f.path}`)
-    .sort()
-    .join("|") || "clean";
-
   const icon = { BLIND: "🔴", FAILING: "🟠", IDLE: "⚪", OK: "🟢" };
   const lines = [
-    `Daily sensor-health audit for \`${REPO}\` — window ${WINDOW_DAYS}d, sample ${RUN_SAMPLE} runs/workflow.`,
+    `Daily sensor-health audit for \`${repo}\` — window ${windowDays}d, sample ${RUN_SAMPLE} runs/workflow.`,
     "",
     "A **BLIND** sensor has never been green: its failures carry no information and whatever it guards is unverified. Doctrine: The-AIE/the-gibson#210.",
     "",
@@ -135,49 +282,139 @@ async function main() {
     "",
     `<!-- sensor-health-fingerprint: ${fingerprint} -->`,
   ];
-  const body = lines.join("\n");
-
-  if (!POST) {
-    console.log(body);
-    return;
+  if (streakState) {
+    lines.push(`<!-- sensor-health-blind-streak: ${JSON.stringify(streakState)} -->`);
+  } else if (preservedStreakComment) {
+    lines.push(preservedStreakComment);
   }
+  return { body: lines.join("\n"), findings };
+}
 
-  const issues = await gh(
-    `/repos/${REPO}/issues?state=all&per_page=100&labels=sensor-health`
-  );
-  let issue = issues.find((i) => i.title === ISSUE_TITLE && !i.pull_request);
+function escalationBody(row, streak, reportNumber) {
+  return [
+    `This sensor has been classified **BLIND** for **${streak} consecutive** daily sensor-health runs.`,
+    "",
+    "A BLIND sensor has never been green: its failures carry no information and whatever it guards is unverified.",
+    "",
+    "| Sensor | Path | Detail | Consecutive BLIND runs |",
+    "| --- | --- | --- | --- |",
+    `| ${row.name} | \`${row.path}\` | ${row.detail} | ${streak} |`,
+    "",
+    `Latest evidence from the daily digest: #${reportNumber}.`,
+    "",
+    `<!-- sensor-health-escalation: ${row.name} -->`,
+  ].join("\n");
+}
+
+function isBenignLabelCreateError(err) {
+  const text = err instanceof Error ? err.message : String(err);
+  return /-> 422:/.test(text) && /already_exists/.test(text);
+}
+
+async function ensureLabels(gh, repo) {
+  const labels = [
+    {
+      name: "sensor-health",
+      color: "d93f0b",
+      description: "Daily CI sensor-health audit (gibson#210)",
+    },
+    {
+      name: "bug",
+      color: "d73a4a",
+      description: "Something isn't working",
+    },
+  ];
+  const errors = [];
+  for (const label of labels) {
+    try {
+      await gh(`/repos/${repo}/labels`, {
+        method: "POST",
+        body: JSON.stringify(label),
+      });
+    } catch (err) {
+      if (!isBenignLabelCreateError(err)) errors.push(err);
+    }
+  }
+  return errors;
+}
+
+async function findIssueByTitlePaged(gh, repo, title, { state, labels } = {}) {
+  const labelQuery = labels ? `&labels=${labels}` : "";
+  for (let page = 1; page <= ISSUE_LIST_MAX_PAGES; page += 1) {
+    const batch = await gh(
+      `/repos/${repo}/issues?state=${state}&per_page=${ISSUE_LIST_PAGE_SIZE}${labelQuery}&page=${page}`
+    );
+    if (!Array.isArray(batch)) {
+      throw new Error(
+        `sensor-health: issue listing returned non-array (state=${state} page=${page})`
+      );
+    }
+    const found = batch.find((issue) => issue.title === title && !issue.pull_request);
+    if (found) {
+      return { issue: found, exhaustive: true };
+    }
+    if (batch.length < ISSUE_LIST_PAGE_SIZE) {
+      return { issue: null, exhaustive: true };
+    }
+  }
+  return { issue: null, exhaustive: false };
+}
+
+async function findOpenIssueByTitle(gh, repo, title) {
+  const result = await findIssueByTitlePaged(gh, repo, title, { state: "open" });
+  if (result.issue) return result.issue;
+  if (!result.exhaustive) {
+    throw new Error(
+      `sensor-health: open-issue listing incomplete (hit ${ISSUE_LIST_MAX_PAGES} full pages without finding ${title}); refusing to file a duplicate`
+    );
+  }
+  return null;
+}
+
+async function escalateBlindSensor(gh, repo, row, streak, reportNumber) {
+  const title = blindIssueTitle(row.name);
+  const body = escalationBody(row, streak, reportNumber);
+  const existing = await findOpenIssueByTitle(gh, repo, title);
+  if (existing) {
+    await gh(`/repos/${repo}/issues/${existing.number}/comments`, {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    });
+    console.log(`commented on existing BLIND escalation #${existing.number} for ${row.name}`);
+    return { action: "comment", number: existing.number };
+  }
+  const issue = await gh(`/repos/${repo}/issues`, {
+    method: "POST",
+    body: JSON.stringify({ title, body, labels: ESCALATION_LABELS }),
+  });
+  console.log(`filed BLIND escalation #${issue.number} for ${row.name}`);
+  return { action: "create", number: issue.number };
+}
+
+async function postReport(gh, repo, body, fingerprint, findings, existingIssue) {
+  let issue = existingIssue ?? null;
+
   if (issue && issue.state === "closed") {
-    await gh(`/repos/${REPO}/issues/${issue.number}`, {
+    await gh(`/repos/${repo}/issues/${issue.number}`, {
       method: "PATCH",
       body: JSON.stringify({ state: "open" }),
     });
   }
 
-  try {
-    await gh(`/repos/${REPO}/labels`, {
-      method: "POST",
-      body: JSON.stringify({
-        name: "sensor-health",
-        color: "d93f0b",
-        description: "Daily CI sensor-health audit (gibson#210)",
-      }),
-    });
-  } catch {
-    /* label already exists */
-  }
+  const labelErrors = await ensureLabels(gh, repo);
 
   if (!issue) {
-    issue = await gh(`/repos/${REPO}/issues`, {
+    issue = await gh(`/repos/${repo}/issues`, {
       method: "POST",
       body: JSON.stringify({ title: ISSUE_TITLE, body, labels: ["sensor-health"] }),
     });
     console.log(`created issue #${issue.number}`);
-    return;
+    return { issue, labelErrors };
   }
 
   const prev = (issue.body || "").match(/<!-- sensor-health-fingerprint: (.*) -->/);
   const changed = !prev || prev[1] !== fingerprint;
-  await gh(`/repos/${REPO}/issues/${issue.number}`, {
+  await gh(`/repos/${repo}/issues/${issue.number}`, {
     method: "PATCH",
     body: JSON.stringify({ body }),
   });
@@ -186,7 +423,7 @@ async function main() {
       findings.length === 0
         ? "All previously reported sensors are healthy again. ✅"
         : `Finding set changed. Current: ${findings.map((f) => `${f.state} ${f.name}`).join("; ")}.`;
-    await gh(`/repos/${REPO}/issues/${issue.number}/comments`, {
+    await gh(`/repos/${repo}/issues/${issue.number}/comments`, {
       method: "POST",
       body: JSON.stringify({ body: delta }),
     });
@@ -194,9 +431,167 @@ async function main() {
   } else {
     console.log(`updated issue #${issue.number} (no change)`);
   }
+  return { issue, labelErrors };
 }
 
-main().catch((err) => {
-  console.error(String(err));
-  process.exit(1);
-});
+export async function run({
+  token,
+  repo,
+  post = false,
+  windowDays = WINDOW_DAYS_DEFAULT,
+  fetchImpl = globalThis.fetch,
+  utcDate,
+} = {}) {
+  if (!token || !repo) {
+    throw new Error("sensor-health: GITHUB_TOKEN and GITHUB_REPOSITORY are required");
+  }
+
+  const gh = createGh({ token, fetchImpl });
+  const { workflows } = await gh(`/repos/${repo}/actions/workflows?per_page=100`);
+  const active = workflows.filter((w) => w.state === "active");
+  const rows = [];
+  for (const wf of active) {
+    const { workflow_runs } = await gh(
+      `/repos/${repo}/actions/workflows/${wf.id}/runs?per_page=${RUN_SAMPLE}`
+    );
+    rows.push({
+      name: wf.name,
+      path: wf.path,
+      id: wf.id,
+      ...classify(workflow_runs, windowDays),
+    });
+  }
+
+  const order = { BLIND: 0, FAILING: 1, IDLE: 2, OK: 3 };
+  rows.sort((a, b) => order[a.state] - order[b.state] || a.name.localeCompare(b.name));
+
+  const fingerprint = rows
+    .filter((r) => r.state === "BLIND" || r.state === "FAILING")
+    .map((f) => `${f.state}:${f.path}`)
+    .sort()
+    .join("|") || "clean";
+
+  if (!post) {
+    const { body } = renderReport({ repo, windowDays, rows, fingerprint });
+    console.log(body);
+    return { rows, fingerprint, posted: false };
+  }
+
+  // Streaks come from the standing report issue body (existing durable
+  // state). Fetch it first so the digest we post already carries the
+  // updated counts; escalation then uses those same counts.
+  const today = utcDate || utcDateString();
+  const reportLookup = await findIssueByTitlePaged(gh, repo, ISSUE_TITLE, {
+    state: "all",
+    labels: "sensor-health",
+  });
+  if (!reportLookup.issue && !reportLookup.exhaustive) {
+    throw new Error(
+      `sensor-health: standing-report listing incomplete (hit ${ISSUE_LIST_MAX_PAGES} full pages without finding ${ISSUE_TITLE}); refusing to create a duplicate or write state`
+    );
+  }
+  const existingReport = reportLookup.issue;
+  const previousState = parseBlindStreaks(existingReport?.body || "");
+  const corrupt = previousState.status === BLIND_STREAK_CORRUPT;
+  const streaks = corrupt
+    ? emptyStreakMap()
+    : nextBlindStreaks(
+        previousState.streaks,
+        rows.filter((r) => r.state === "BLIND"),
+        { previousDate: previousState.date, utcDate: today }
+      );
+  const { body, findings } = renderReport({
+    repo,
+    windowDays,
+    rows,
+    fingerprint,
+    streakState: corrupt ? null : { date: today, streaks },
+    preservedStreakComment: corrupt
+      ? extractStreakComment(existingReport?.body || "")
+      : null,
+  });
+
+  const { issue, labelErrors } = await postReport(
+    gh,
+    repo,
+    body,
+    fingerprint,
+    findings,
+    existingReport
+  );
+
+  const errors = [...labelErrors];
+  if (corrupt) {
+    errors.push(
+      new Error(
+        "corrupt blind-streak state (unparseable JSON or wrong shape); refusing to reset stored comment"
+      )
+    );
+  } else {
+    const toEscalate = rows.filter(
+      (r) => r.state === "BLIND" && (streaks[sensorKey(r)] || 0) >= MIN_CONSECUTIVE_BLIND
+    );
+    for (const row of toEscalate) {
+      try {
+        await escalateBlindSensor(gh, repo, row, streaks[sensorKey(row)], issue.number);
+      } catch (err) {
+        errors.push(err);
+      }
+    }
+  }
+  if (errors.length > 0) {
+    throw new Error(
+      `sensor-health: auto-file failed for ${errors.length} sensor(s): ${errors
+        .map((e) => (e instanceof Error ? e.message : String(e)))
+        .join("; ")}`
+    );
+  }
+
+  return { rows, fingerprint, streaks, posted: true, issue };
+}
+
+export async function main({
+  argv = process.argv.slice(2),
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  exit = (code) => process.exit(code),
+  utcDate,
+} = {}) {
+  const unknown = argv.filter((a) => !KNOWN_FLAGS.has(a));
+  if (unknown.length > 0) {
+    console.error(
+      `sensor-health: unknown flag: ${unknown.join(" ")}\nusage: node scripts/sensor-health.mjs [--post]`
+    );
+    exit(2);
+    return;
+  }
+
+  const token = env.GITHUB_TOKEN;
+  const repo = env.GITHUB_REPOSITORY;
+  if (!token || !repo) {
+    console.error("sensor-health: GITHUB_TOKEN and GITHUB_REPOSITORY are required");
+    exit(1);
+    return;
+  }
+
+  try {
+    await run({
+      token,
+      repo,
+      post: argv.includes("--post"),
+      windowDays: Number(env.SENSOR_WINDOW_DAYS || WINDOW_DAYS_DEFAULT),
+      fetchImpl,
+      utcDate,
+    });
+  } catch (err) {
+    console.error(String(err));
+    exit(1);
+  }
+}
+
+if (isMainModule(import.meta.url)) {
+  main().catch((err) => {
+    console.error(String(err));
+    process.exit(1);
+  });
+}
