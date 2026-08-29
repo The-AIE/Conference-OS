@@ -21,12 +21,17 @@ vi.mock("@/lib/crm/people-query", () => ({
   hydrateCrmPeopleCandidates: mocks.hydrateCandidates,
 }));
 
-import { listCrmPeople } from "@/lib/crm/local";
+import { listCrmPeople } from "@/lib/crm/people-read";
+import { listCrmPeople as listCrmPeopleCompat } from "@/lib/crm/local";
 
 describe("listCrmPeople bounded query integration (#1611)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getOrganizationId.mockResolvedValue("org-1");
+  });
+
+  it("keeps the compatibility barrel wired to the focused boundary", () => {
+    expect(listCrmPeopleCompat).toBe(listCrmPeople);
   });
 
   it("passes immutable event/org filters into the bounded query seam", async () => {

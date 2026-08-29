@@ -16,18 +16,12 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { getCrmContactRoleHistory } from "./crm/contact-history";
-import {
-  addCrmNote,
-  addCrmTask,
-  assignCrmTag,
-} from "./crm/subject-commands";
+import { addCrmNote, addCrmTask, assignCrmTag } from "./crm/subject-commands";
+import { listCrmPeople } from "./crm/people-read";
+import { listUnrenewedSponsors } from "./crm/renewal-read";
+import { listSupportCases } from "./crm/support-case-read";
 import type { McpAuthContext } from "./mcp-acl";
 import { mcpAuditActor } from "./mcp-acl";
-import {
-  listCrmPeople,
-  listSupportCases,
-  listUnrenewedSponsors,
-} from "./crm/local";
 import { CRM_SUBJECT_KINDS } from "./crm/local-core";
 import { setCrmPipelineStage } from "./crm/pipeline-command";
 import { listCrmPipelineDeals } from "./crm/pipeline-read";
