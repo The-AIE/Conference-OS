@@ -48,7 +48,7 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-vi.mock('@/lib/crm/local', () => ({
+vi.mock('@/lib/crm/subject-bundle', () => ({
   loadCrmSubjectEnrichment: mocks.loadCrmSubjectEnrichment,
   buildSubjectTimeline: mocks.buildSubjectTimeline,
 }));

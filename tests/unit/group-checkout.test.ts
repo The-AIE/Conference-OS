@@ -188,8 +188,36 @@ describe("Group Stripe checkout", () => {
           groupOrderId: "group-order-1",
           eventId: "event-1",
         },
+        line_items: [
+          expect.objectContaining({
+            price_data: expect.objectContaining({
+              tax_behavior: "exclusive",
+              product_data: expect.objectContaining({
+                tax_code: "txcd_20030000",
+              }),
+            }),
+          }),
+        ],
       }),
       { idempotencyKey: "conference-os-group-group-order-1" },
+    );
+  });
+
+  it("sends exclusive tax_behavior and the event-ticket tax code on price_data", async () => {
+    mocks.groupOrderFindUnique.mockResolvedValue(pendingGroupOrder());
+    mocks.sessionCreate.mockResolvedValue({
+      id: "cs_group_new",
+      url: "https://checkout.stripe.test/group-new",
+    });
+    mocks.groupOrderUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 3 });
+
+    await GET(checkoutRequest());
+
+    const [params] = mocks.sessionCreate.mock.calls[0];
+    expect(params.line_items[0].price_data.tax_behavior).toBe("exclusive");
+    expect(params.line_items[0].price_data.product_data.tax_code).toBe(
+      "txcd_20030000",
     );
   });
 
@@ -208,5 +236,84 @@ describe("Group Stripe checkout", () => {
     const location = response.headers.get("location") ?? "";
     expect(location).toContain("/events/my-event/register/group");
     expect(decodeURIComponent(location)).toMatch(/Demo Mode/i);
+  });
+});
+
+describe("Group Stripe checkout idempotency recovery (#1703)", () => {
+  function stripeIdempotencyError() {
+    return {
+      type: "StripeIdempotencyError",
+      rawType: "idempotency_error",
+      raw: { type: "idempotency_error" },
+    };
+  }
+
+  it("redirects to the twin-won session and does not retry create", async () => {
+    mocks.groupOrderFindUnique
+      .mockResolvedValueOnce(pendingGroupOrder())
+      .mockResolvedValueOnce(
+        pendingGroupOrder({ stripeCheckoutSessionId: "cs_group_twin" }),
+      );
+    mocks.sessionCreate.mockRejectedValueOnce(stripeIdempotencyError());
+    mocks.sessionRetrieve.mockResolvedValue({
+      id: "cs_group_twin",
+      status: "open",
+      payment_status: "unpaid",
+      url: "https://checkout.stripe.test/group-twin",
+    });
+
+    const response = await GET(checkoutRequest());
+
+    expect(response.headers.get("location")).toBe(
+      "https://checkout.stripe.test/group-twin",
+    );
+    expect(mocks.sessionCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.sessionRetrieve).toHaveBeenCalledWith("cs_group_twin");
+  });
+
+  it("retries create once with a fresh key when nothing is linked", async () => {
+    mocks.groupOrderFindUnique.mockResolvedValue(pendingGroupOrder());
+    mocks.sessionCreate
+      .mockRejectedValueOnce(stripeIdempotencyError())
+      .mockResolvedValueOnce({
+        id: "cs_group_retry",
+        url: "https://checkout.stripe.test/group-retry",
+      });
+    mocks.groupOrderUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 3 });
+
+    const response = await GET(checkoutRequest());
+
+    expect(response.headers.get("location")).toBe(
+      "https://checkout.stripe.test/group-retry",
+    );
+    expect(mocks.sessionCreate).toHaveBeenCalledTimes(2);
+    expect(mocks.sessionCreate.mock.calls[0][1]).toEqual({
+      idempotencyKey: "conference-os-group-group-order-1",
+    });
+    const retryKey = mocks.sessionCreate.mock.calls[1][1].idempotencyKey;
+    expect(retryKey).toMatch(/^conference-os-group-group-order-1-r\d+$/);
+    expect(retryKey).not.toBe("conference-os-group-group-order-1");
+    expect(mocks.sessionCreate.mock.calls[1][0]).toEqual(
+      mocks.sessionCreate.mock.calls[0][0],
+    );
+  });
+
+  it("returns the checkout error when the retry also fails", async () => {
+    mocks.groupOrderFindUnique.mockResolvedValue(pendingGroupOrder());
+    mocks.sessionCreate
+      .mockRejectedValueOnce(stripeIdempotencyError())
+      .mockRejectedValueOnce(new Error("retry failed"));
+
+    const response = await GET(checkoutRequest());
+    const location = response.headers.get("location") ?? "";
+
+    expect(new URL(location).pathname).toBe(
+      "/events/my-event/register/group",
+    );
+    expect(new URL(location).searchParams.get("error")).toMatch(
+      /Could not start group checkout/i,
+    );
+    expect(mocks.sessionCreate).toHaveBeenCalledTimes(2);
   });
 });
