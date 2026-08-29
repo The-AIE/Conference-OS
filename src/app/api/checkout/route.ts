@@ -30,6 +30,21 @@ import { buildConfirmationUrl } from '@/lib/confirmation-token';
 
 const log = createLogger('checkout');
 const STRIPE_MINIMUM_EXPIRY_MS = 30 * 60 * 1000;
+const EVENT_TICKET_TAX_CODE = 'txcd_20030000'; // General admission — event tickets
+
+function isStripeIdempotencyError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as {
+    type?: unknown;
+    rawType?: unknown;
+    raw?: { type?: unknown };
+  };
+  return (
+    candidate.type === 'StripeIdempotencyError' ||
+    candidate.rawType === 'idempotency_error' ||
+    candidate.raw?.type === 'idempotency_error'
+  );
+}
 
 const checkoutQuerySchema = z.object({
   registrationId: z.string().min(1),
@@ -172,9 +187,11 @@ export async function GET(request: NextRequest) {
       return fail('ERR_REG_003');
     }
 
-    // A stable expiration and idempotency key make retries return the same
-    // Checkout Session instead of opening a double-charge path.
-    const session = await stripe.checkout.sessions.create({
+    // First attempt uses a stable idempotency key so a true concurrent
+    // double-fire collapses to one session. A burned key (params changed
+    // after a failed attempt) is recovered below with a single retry.
+    const stableIdempotencyKey = `conference-os-registration-${registration.id}`;
+    const sessionParams = {
       payment_method_types: ['card'],
       mode: 'payment',
       customer_email: registration.email,
@@ -188,8 +205,10 @@ export async function GET(request: NextRequest) {
             product_data: {
               name: registration.ticketType.name,
               description: registration.ticketType.description || undefined,
+              tax_code: EVENT_TICKET_TAX_CODE,
             },
             unit_amount: finalPrice,
+            tax_behavior: 'exclusive' as const,
           },
           quantity: 1,
         },
@@ -210,9 +229,48 @@ export async function GET(request: NextRequest) {
         baseUrl: appUrl,
       }),
       cancel_url: `${appUrl}/events/${eventSlug}/register?error=${encodeURIComponent('Checkout was cancelled. Your spot stays held until the checkout timer expires.')}`,
-    }, {
-      idempotencyKey: `conference-os-registration-${registration.id}`,
-    });
+    };
+    let session;
+    try {
+      session = await stripe.checkout.sessions.create(sessionParams, {
+        idempotencyKey: stableIdempotencyKey,
+      });
+    } catch (error) {
+      if (!isStripeIdempotencyError(error)) throw error;
+      const latest = await prisma.registration.findUnique({
+        where: { id: registration.id },
+        select: { stripeCheckoutSessionId: true },
+      });
+      if (latest?.stripeCheckoutSessionId) {
+        const existingSession = await stripe.checkout.sessions.retrieve(
+          latest.stripeCheckoutSessionId
+        );
+        if (existingSession.status === 'open' && existingSession.url) {
+          return NextResponse.redirect(existingSession.url);
+        }
+        if (
+          existingSession.status === 'complete' &&
+          existingSession.payment_status === 'paid'
+        ) {
+          return NextResponse.redirect(
+            buildConfirmationUrl(eventSlug, registration.id, {
+              baseUrl: appUrl,
+            })
+          );
+        }
+        await prisma.registration.updateMany({
+          where: { id: registration.id, status: 'PENDING' },
+          data: { status: 'CANCELLED' },
+        });
+        return fail(
+          'ERR_REG_002',
+          'Your checkout session expired. Please register again.'
+        );
+      }
+      session = await stripe.checkout.sessions.create(sessionParams, {
+        idempotencyKey: `${stableIdempotencyKey}-r${Date.now()}`,
+      });
+    }
 
     if (!session.url) {
       return fail(

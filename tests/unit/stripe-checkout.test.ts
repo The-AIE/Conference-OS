@@ -99,6 +99,14 @@ function pendingRegistration(
  * guards that the checkout route keeps routing price through
  * `applyDiscountCents` and never drifts from the quote/receipt value.
  */
+function stripeIdempotencyError() {
+  return {
+    type: 'StripeIdempotencyError',
+    rawType: 'idempotency_error',
+    raw: { type: 'idempotency_error' },
+  };
+}
+
 function expectSessionUnitAmount(expectedUnitAmount: number) {
   expect(mocks.sessionCreate).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -107,6 +115,10 @@ function expectSessionUnitAmount(expectedUnitAmount: number) {
           price_data: expect.objectContaining({
             currency: 'usd',
             unit_amount: expectedUnitAmount,
+            tax_behavior: 'exclusive',
+            product_data: expect.objectContaining({
+              tax_code: 'txcd_20030000',
+            }),
           }),
           quantity: 1,
         }),
@@ -172,6 +184,23 @@ describe('Stripe checkout inventory handoff', () => {
       expect.objectContaining({
         data: { stripeCheckoutSessionId: 'cs_test_1' },
       })
+    );
+  });
+
+  it('sends exclusive tax_behavior and the event-ticket tax code on price_data', async () => {
+    mocks.registrationFindUnique.mockResolvedValue(pendingRegistration());
+    mocks.sessionCreate.mockResolvedValue({
+      id: 'cs_test_1',
+      url: 'https://checkout.stripe.test/session-1',
+    });
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
+
+    await GET(checkoutRequest());
+
+    const [params] = mocks.sessionCreate.mock.calls[0];
+    expect(params.line_items[0].price_data.tax_behavior).toBe('exclusive');
+    expect(params.line_items[0].price_data.product_data.tax_code).toBe(
+      'txcd_20030000'
     );
   });
 
@@ -327,5 +356,77 @@ describe('Stripe checkout unit_amount is applyDiscountCents (#1329)', () => {
       pendingRegistration({ price, discountCode })
     );
     await expectCheckoutSessionCreated(expected);
+  });
+});
+
+describe('Stripe checkout idempotency recovery (#1703)', () => {
+  it('redirects to the twin-won session and does not retry create', async () => {
+    mocks.registrationFindUnique
+      .mockResolvedValueOnce(pendingRegistration())
+      .mockResolvedValueOnce(
+        pendingRegistration({ stripeCheckoutSessionId: 'cs_twin' })
+      );
+    mocks.sessionCreate.mockRejectedValueOnce(stripeIdempotencyError());
+    mocks.sessionRetrieve.mockResolvedValue({
+      id: 'cs_twin',
+      status: 'open',
+      payment_status: 'unpaid',
+      url: 'https://checkout.stripe.test/twin',
+    });
+
+    const response = await GET(checkoutRequest());
+
+    expect(response.headers.get('location')).toBe(
+      'https://checkout.stripe.test/twin'
+    );
+    expect(mocks.sessionCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.sessionRetrieve).toHaveBeenCalledWith('cs_twin');
+  });
+
+  it('retries create once with a fresh key when nothing is linked', async () => {
+    mocks.registrationFindUnique.mockResolvedValue(pendingRegistration());
+    mocks.sessionCreate
+      .mockRejectedValueOnce(stripeIdempotencyError())
+      .mockResolvedValueOnce({
+        id: 'cs_retry',
+        url: 'https://checkout.stripe.test/retry',
+      });
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
+
+    const response = await GET(checkoutRequest());
+
+    expect(response.headers.get('location')).toBe(
+      'https://checkout.stripe.test/retry'
+    );
+    expect(mocks.sessionCreate).toHaveBeenCalledTimes(2);
+    expect(mocks.sessionCreate.mock.calls[0][1]).toEqual({
+      idempotencyKey: 'conference-os-registration-registration-1',
+    });
+    const retryKey = mocks.sessionCreate.mock.calls[1][1].idempotencyKey;
+    expect(retryKey).toMatch(
+      /^conference-os-registration-registration-1-r\d+$/
+    );
+    expect(retryKey).not.toBe(
+      'conference-os-registration-registration-1'
+    );
+    expect(mocks.sessionCreate.mock.calls[1][0]).toEqual(
+      mocks.sessionCreate.mock.calls[0][0]
+    );
+  });
+
+  it('returns the checkout error when the retry also fails', async () => {
+    mocks.registrationFindUnique.mockResolvedValue(pendingRegistration());
+    mocks.sessionCreate
+      .mockRejectedValueOnce(stripeIdempotencyError())
+      .mockRejectedValueOnce(new Error('retry failed'));
+
+    const response = await GET(checkoutRequest());
+    const location = response.headers.get('location') ?? '';
+
+    expect(new URL(location).pathname).toBe('/events/my-event/register');
+    expect(new URL(location).searchParams.get('error')).toMatch(
+      /Could not start checkout/i
+    );
+    expect(mocks.sessionCreate).toHaveBeenCalledTimes(2);
   });
 });

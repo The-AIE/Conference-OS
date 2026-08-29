@@ -17,6 +17,21 @@ import {
 } from "@/lib/external-ticket";
 
 const log = createLogger("checkout-group-route");
+const EVENT_TICKET_TAX_CODE = "txcd_20030000"; // General admission — event tickets
+
+function isStripeIdempotencyError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as {
+    type?: unknown;
+    rawType?: unknown;
+    raw?: { type?: unknown };
+  };
+  return (
+    candidate.type === "StripeIdempotencyError" ||
+    candidate.rawType === "idempotency_error" ||
+    candidate.raw?.type === "idempotency_error"
+  );
+}
 
 const groupCheckoutQuerySchema = z.object({
   eventSlug: z.string().optional(),
@@ -138,37 +153,67 @@ export async function GET(request: NextRequest) {
       }
     }
     const expiresAt = Math.floor(reservationDeadline.getTime() / 1000);
-    const session = await stripe.checkout.sessions.create(
-      {
-        mode: "payment",
-        payment_method_types: ["card"],
-        customer_email: order.purchaserEmail,
-        // #20: Stripe Tax capability. Jurisdiction registration is a per-organizer
-        // go-live action (same pattern as #92), not configured in application code.
-        automatic_tax: { enabled: true },
-        line_items: [
-          {
-            price_data: {
-              currency: order.currency,
-              product_data: {
-                name: `${order.quantity} × ${order.ticketType.name}`,
-              },
-              unit_amount: order.unitPriceCents,
+    const stableIdempotencyKey = `conference-os-group-${order.id}`;
+    const sessionParams = {
+      mode: "payment",
+      payment_method_types: ["card"],
+      customer_email: order.purchaserEmail,
+      // #20: Stripe Tax capability. Jurisdiction registration is a per-organizer
+      // go-live action (same pattern as #92), not configured in application code.
+      automatic_tax: { enabled: true },
+      line_items: [
+        {
+          price_data: {
+            currency: order.currency,
+            product_data: {
+              name: `${order.quantity} × ${order.ticketType.name}`,
+              tax_code: EVENT_TICKET_TAX_CODE,
             },
-            quantity: order.quantity,
+            unit_amount: order.unitPriceCents,
+            tax_behavior: "exclusive" as const,
           },
-        ],
-        metadata: { groupOrderId: order.id, eventId: order.eventId },
-        payment_intent_data: {
-          // TODO(#20): set statement_descriptor from Organization.statementDescriptor once that field lands
-          metadata: { groupOrderId: order.id, eventId: order.eventId },
+          quantity: order.quantity,
         },
-        expires_at: expiresAt,
-        success_url: `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
-        cancel_url: `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
+      ],
+      metadata: { groupOrderId: order.id, eventId: order.eventId },
+      payment_intent_data: {
+        // TODO(#20): set statement_descriptor from Organization.statementDescriptor once that field lands
+        metadata: { groupOrderId: order.id, eventId: order.eventId },
       },
-      { idempotencyKey: `conference-os-group-${order.id}` },
-    );
+      expires_at: expiresAt,
+      success_url: `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
+      cancel_url: `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
+    };
+    let session;
+    try {
+      session = await stripe.checkout.sessions.create(sessionParams, {
+        idempotencyKey: stableIdempotencyKey,
+      });
+    } catch (error) {
+      if (!isStripeIdempotencyError(error)) throw error;
+      const latest = await prisma.groupOrder.findUnique({
+        where: { id: order.id },
+        select: { stripeCheckoutSessionId: true },
+      });
+      if (latest?.stripeCheckoutSessionId) {
+        const existing = await stripe.checkout.sessions.retrieve(
+          latest.stripeCheckoutSessionId,
+        );
+        if (existing.status === "open" && existing.url)
+          return NextResponse.redirect(existing.url);
+        if (
+          existing.status === "complete" &&
+          existing.payment_status === "paid"
+        ) {
+          return NextResponse.redirect(
+            `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
+          );
+        }
+      }
+      session = await stripe.checkout.sessions.create(sessionParams, {
+        idempotencyKey: `${stableIdempotencyKey}-r${Date.now()}`,
+      });
+    }
     if (!session.url) return fail("Could not start group checkout");
     const linked = await prisma.groupOrder.updateMany({
       where: { id: order.id, status: "PENDING", stripeCheckoutSessionId: null },
