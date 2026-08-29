@@ -76,7 +76,7 @@ export async function findStuckPendingRefunds(
 
   for (const row of stuck) {
     log.error(
-      'PendingRefund stuck non-succeeded past threshold — needs manual reconciliation',
+      'PendingRefund stuck PENDING past threshold — needs manual reconciliation',
       undefined,
       {
         code: 'ERR_PAY_LOG_PENDING_REFUND_STUCK',

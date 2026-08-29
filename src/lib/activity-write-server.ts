@@ -94,18 +94,42 @@ export async function reconcileActivityRow(
     return { id: input.id, created: false };
   }
 
-  await db.domainEvent.create({
-    data: {
-      id: input.id,
-      eventId: input.eventId,
-      name: input.name,
-      payload,
-      actorType: input.actorType,
-      actorId: input.actorId ?? null,
-      dispatchedAt: input.dispatchedAt,
-    },
-  });
-  return { id: input.id, created: true };
+  try {
+    await db.domainEvent.create({
+      data: {
+        id: input.id,
+        eventId: input.eventId,
+        name: input.name,
+        payload,
+        actorType: input.actorType,
+        actorId: input.actorId ?? null,
+        dispatchedAt: input.dispatchedAt,
+      },
+    });
+    return { id: input.id, created: true };
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+
+    // The originating fail-soft write can race this fallback create. A P2002
+    // means that row committed while we waited on the unique constraint; read
+    // it back and apply the terminal payload instead of rolling back the
+    // caller's larger reconciliation transaction.
+    const raced = await db.domainEvent.findUnique({
+      where: { id: input.id },
+      select: { payload: true },
+    });
+    if (!raced) throw error;
+    await db.domainEvent.update({
+      where: { id: input.id },
+      data: {
+        payload: {
+          ...jsonObject(raced.payload),
+          ...input.payload,
+        } as Prisma.InputJsonValue,
+      },
+    });
+    return { id: input.id, created: false };
+  }
 }
 
 export async function recordActivity(

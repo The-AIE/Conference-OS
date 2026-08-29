@@ -87,7 +87,7 @@ describe('#1584 pending-refund reconciliation sweep', () => {
       },
     ]);
     expect(sweepMocks.logError).toHaveBeenCalledWith(
-      'PendingRefund stuck non-succeeded past threshold — needs manual reconciliation',
+      'PendingRefund stuck PENDING past threshold — needs manual reconciliation',
       undefined,
       expect.objectContaining({
         code: 'ERR_PAY_LOG_PENDING_REFUND_STUCK',

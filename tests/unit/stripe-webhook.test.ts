@@ -23,7 +23,11 @@ const mocks = vi.hoisted(() => ({
   retryFailedDiscordRegistrationConfirmation: vi.fn(),
   recordActivity: vi.fn(),
   pendingRefundUpsert: vi.fn(),
+  pendingRefundFindUnique: vi.fn(),
   pendingRefundUpdateMany: vi.fn(),
+  domainEventFindUnique: vi.fn(),
+  domainEventUpdate: vi.fn(),
+  domainEventCreate: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -36,7 +40,13 @@ vi.mock('@/lib/db', () => ({
     // resolve to 'succeeded' synchronously.
     pendingRefund: {
       upsert: mocks.pendingRefundUpsert,
+      findUnique: mocks.pendingRefundFindUnique,
       updateMany: mocks.pendingRefundUpdateMany,
+    },
+    domainEvent: {
+      findUnique: mocks.domainEventFindUnique,
+      update: mocks.domainEventUpdate,
+      create: mocks.domainEventCreate,
     },
   },
 }));
@@ -60,9 +70,16 @@ vi.mock('@/lib/integrations/discord-notifications', () => ({
   retryFailedDiscordRegistrationConfirmation:
     mocks.retryFailedDiscordRegistrationConfirmation,
 }));
-vi.mock('@/lib/activity-write-server', () => ({
-  recordActivity: mocks.recordActivity,
-}));
+vi.mock('@/lib/activity-write-server', async (importOriginal) => {
+  const actual = await importOriginal<
+    // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- Vitest's documented partial-mock type pattern requires a module import type here.
+    typeof import('@/lib/activity-write-server')
+  >();
+  return {
+    ...actual,
+    recordActivity: mocks.recordActivity,
+  };
+});
 
 import { POST } from '@/app/api/webhooks/stripe/route';
 
@@ -80,6 +97,11 @@ beforeEach(() => {
   // tests reflect realistic no-op behavior; the dedicated race tests below
   // override this per-case to prove the fix actually closes the race.
   mocks.refundsRetrieve.mockResolvedValue({ status: 'pending' });
+  mocks.pendingRefundFindUnique.mockResolvedValue(null);
+  mocks.pendingRefundUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.domainEventFindUnique.mockResolvedValue(null);
+  mocks.domainEventUpdate.mockResolvedValue({ id: 'activity-1' });
+  mocks.domainEventCreate.mockResolvedValue({ id: 'activity-1' });
   mocks.transaction.mockImplementation(
     async (operation: (tx: unknown) => Promise<unknown>) =>
       operation({
@@ -92,6 +114,15 @@ beforeEach(() => {
         groupOrder: {
           findUnique: mocks.groupOrderFindUnique,
           update: mocks.groupOrderUpdate,
+        },
+        pendingRefund: {
+          findUnique: mocks.pendingRefundFindUnique,
+          updateMany: mocks.pendingRefundUpdateMany,
+        },
+        domainEvent: {
+          findUnique: mocks.domainEventFindUnique,
+          update: mocks.domainEventUpdate,
+          create: mocks.domainEventCreate,
         },
       })
   );
@@ -819,6 +850,13 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
     mocks.refundsCreate.mockResolvedValue({ id: 're_race', status: 'pending' });
     // The re-check sees it has ALREADY resolved by the time we look again.
     mocks.refundsRetrieve.mockResolvedValue({ id: 're_race', status: 'succeeded' });
+    mocks.pendingRefundFindUnique.mockResolvedValue({
+      stripeRefundId: 're_race',
+      subjectKind: 'REGISTRATION',
+      subjectId: 'registration-1',
+      eventId: 'event-1',
+      status: 'PENDING',
+    });
 
     const response = await POST(webhookRequest());
 
@@ -833,6 +871,17 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
       expect.objectContaining({
         where: { stripeRefundId: 're_race', status: 'PENDING' },
         data: expect.objectContaining({ status: 'SUCCEEDED' }),
+      })
+    );
+    expect(mocks.domainEventCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        name: 'registration.captured_payment_rejected',
+        payload: expect.objectContaining({ refundStatus: 'succeeded' }),
+      }),
+    });
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fields: expect.objectContaining({ refundStatus: 'succeeded' }),
       })
     );
   });
@@ -855,6 +904,13 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
       status: 'failed',
       failure_reason: 'expired_or_canceled_card',
     });
+    mocks.pendingRefundFindUnique.mockResolvedValue({
+      stripeRefundId: 're_race2',
+      subjectKind: 'REGISTRATION',
+      subjectId: 'registration-1',
+      eventId: 'event-1',
+      status: 'PENDING',
+    });
 
     const response = await POST(webhookRequest());
 
@@ -866,6 +922,20 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
           status: 'FAILED',
           lastError: 'expired_or_canceled_card',
         }),
+      })
+    );
+    expect(mocks.domainEventCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        name: 'registration.captured_payment_rejected',
+        payload: expect.objectContaining({
+          refundStatus: 'failed',
+          refundFailureReason: 'expired_or_canceled_card',
+        }),
+      }),
+    });
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fields: expect.objectContaining({ refundStatus: 'failed' }),
       })
     );
   });
