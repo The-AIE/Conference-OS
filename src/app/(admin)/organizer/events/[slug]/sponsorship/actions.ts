@@ -342,7 +342,15 @@ export async function getVenueLayoutsForEventAction(
       };
     }
     const layouts = await venueBoothLayouts.listLayoutsForVenue(event.venueId);
-    return { success: true, layouts, venueName: event.venue.name };
+    // Archived templates are never offered for event instantiation (#992).
+    return {
+      success: true,
+      layouts: layouts.map((layout) => ({
+        ...layout,
+        booths: layout.booths.filter((b) => !b.archived),
+      })),
+      venueName: event.venue.name,
+    };
   } catch (error) {
     return fail(error);
   }

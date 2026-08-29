@@ -22,6 +22,10 @@ describe('booth display labels (#1600)', () => {
       expect(boothStatusLabel('BLOCKED')).toBe('Blocked');
     });
 
+    it('maps RETIRED to "Retired"', () => {
+      expect(boothStatusLabel('RETIRED')).toBe('Retired');
+    });
+
     it('falls back to a readable form for unmapped values', () => {
       expect(boothStatusLabel('SOME_NEW_STATUS')).toBe('Some new status');
       expect(boothStatusLabel('')).toBe('Unknown');

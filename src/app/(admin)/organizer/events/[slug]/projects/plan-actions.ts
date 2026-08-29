@@ -20,8 +20,12 @@ import {
   validateTaskSupersession,
 } from '@/lib/event-plan-core';
 import {
+  FIGURE_ACK_UNAVAILABLE,
+  FIGURE_ACK_VALUE_MOVED,
+  figureIsUnavailable,
   parseFigureBinding,
   resolveFigureBinding,
+  type FigureAckFailureCode,
 } from '@/lib/event-plan-figure-core';
 import { loadLiveFigureSnapshot } from '@/lib/event-plan-server';
 import { withSerializableRetry } from '@/lib/prisma-retry';
@@ -32,6 +36,22 @@ interface ActionResult<T = undefined> {
   success: boolean;
   error?: string;
   data?: T;
+}
+
+export type AcknowledgePlanFigureResult =
+  | { success: true; data: { value: number | null } }
+  | {
+      success: false;
+      error: string;
+      code?: FigureAckFailureCode;
+      data?: { liveValue: number | null };
+    };
+
+function isDisplayedFigureValue(
+  value: unknown
+): value is number | null {
+  if (value === null) return true;
+  return typeof value === 'number' && Number.isFinite(value);
 }
 
 // Mutations below revalidate the project-scoped page (matching
@@ -69,11 +89,16 @@ export async function acknowledgePlanFigureAction(
   slug: string,
   eventId: string,
   planId: string,
-  figureId: string
-): Promise<ActionResult<{ value: number | null }>> {
+  figureId: string,
+  displayedValue: number | null
+): Promise<AcknowledgePlanFigureResult> {
   try {
     const gate = await gatedEvent(slug, eventId, 'tasks:manage');
     if (!gate.ok) return { success: false, error: gate.error };
+
+    if (!isDisplayedFigureValue(displayedValue)) {
+      return { success: false, error: 'Displayed value is required' };
+    }
 
     const figure = await prisma.eventPlanFigure.findFirst({
       where: { id: figureId, plan: { id: planId, eventId: gate.event.id } },
@@ -86,6 +111,40 @@ export async function acknowledgePlanFigureAction(
 
     const snapshot = await loadLiveFigureSnapshot(gate.event.id);
     const resolved = resolveFigureBinding(parsed.binding, snapshot);
+
+    if (figureIsUnavailable(resolved)) {
+      return {
+        success: false,
+        error: 'Figure is unavailable and cannot be acknowledged',
+        code: FIGURE_ACK_UNAVAILABLE,
+        data: { liveValue: null },
+      };
+    }
+
+    // Round-2 review: event_capacity resolves to null when
+    // Event.totalCapacity is unset WITHOUT being "unavailable". Storing a
+    // null acknowledgement can never stick (figureStaleState(null, null)
+    // stays 'unacked' forever), so a null live value is unacknowledgeable
+    // -- checked BEFORE the moved comparison so null === null cannot
+    // slip through as a match.
+    if (resolved.value === null) {
+      return {
+        success: false,
+        error: 'Figure has no live value to acknowledge',
+        code: FIGURE_ACK_UNAVAILABLE,
+        data: { liveValue: null },
+      };
+    }
+
+    if (resolved.value !== displayedValue) {
+      return {
+        success: false,
+        error: 'Figure value changed while you were reviewing',
+        code: FIGURE_ACK_VALUE_MOVED,
+        data: { liveValue: resolved.value },
+      };
+    }
+
     await prisma.eventPlanFigure.update({
       where: { id: figure.id },
       data: {

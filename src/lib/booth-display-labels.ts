@@ -28,6 +28,7 @@ const BOOTH_STATUS_LABELS = {
   HELD: 'Claimed',
   ASSIGNED: 'Claimed',
   BLOCKED: 'Blocked',
+  RETIRED: 'Retired',
 } as const satisfies Record<string, string>;
 
 export type BoothStatusValue = keyof typeof BOOTH_STATUS_LABELS;

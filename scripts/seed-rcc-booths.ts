@@ -19,31 +19,29 @@
  *      /public/venues/raleigh-convention-center/*.webp map images) on the
  *      venue this repo already has configured for the Raleigh Convention
  *      Center (see configure-all-things-ai-2027-venue.mjs).
- *   2. BoothSpace — instantiated onto the all-things-ai-2027 event's
- *      sellable inventory, one row per active booth, provenance-linked back
- *      to its VenueBooth via sourceVenueBoothId (the field #276 added for
- *      exactly this purpose).
+ *   2. BoothSpace — instantiated onto the all-things-ai-2027 event,
+ *      provenance-linked back to its VenueBooth via sourceVenueBoothId.
+ *      Active CSV rows become AVAILABLE; retired-prior-vintage rows
+ *      (booths 89-92) become RETIRED so the numbering exists in the DB.
  *
  * SIZE DATA: the source CSV has no booth dimensions (booth/floor/zone/
  * status/note only — the cleaned floor-plan PDF is a visual reference, not
  * itself parsed for geometry this pass). sizeLabel uses '10x10', this
  * repo's own existing fallback for an unknown booth size (see
  * src/lib/venue-booth-layout.ts's planVenueBoothInstantiation, which already
- * falls back to the same value) — not a real measurement. Fine for a
- * structural reference seed; correct once real dimensions exist. No
- * geometry (x/y/w/h) is set for the same reason.
+ * falls back to the same value) — not a real measurement. Gap 1 (real
+ * size data) is out of scope for #992; re-runs do not rewrite sizeLabel.
  *
- * RETIRED BOOTHS (89-92, status "retired-prior-vintage" in the CSV): NEITHER
- * VenueBooth NOR BoothSpace has a retired/archived concept today (BoothStatus
- * is AVAILABLE | HELD | ASSIGNED | BLOCKED — none of those mean "doesn't
- * exist"), so this script deliberately does not create rows for them at
- * either layer. Their numbering is preserved only in the source CSV and in
- * this file's own log output. See the #287 follow-up issue this PR files.
+ * RETIRED BOOTHS (89-92, status "retired-prior-vintage" in the CSV): seeded
+ * as VenueBooth.archived = true and BoothSpace.status = RETIRED. Archived
+ * templates are hard-excluded from future event instantiation.
  *
- * IDEMPOTENT / NON-DESTRUCTIVE: every write is create-only (no update, no
- * delete) — a layout, venue booth, or booth space that already exists by its
- * natural key is left untouched and reported as "reused"/"skipped". Safe to
- * re-run any number of times.
+ * IDEMPOTENT: re-runs create missing rows and may archive / set RETIRED
+ * plus geometry when a geometry payload is supplied. Archive is monotonic
+ * (seed never unarchives an organizer-archived template). Live assignment
+ * status on an active booth is never clobbered. Retiring a HELD/ASSIGNED
+ * or sponsor-linked BoothSpace is a reported conflict: that row is left
+ * unchanged, other rows still apply, and --apply exits non-zero.
  *
  * Dry-run by default (house convention — see docs/runbooks/
  * release-manager-protocol.md: "All mutating scripts default to dry-run
@@ -74,14 +72,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Prisma } from '@prisma/client';
 import { createPrismaClient } from '@/lib/prisma-factory';
 import { isProductionDatabaseHost } from './database-env-guard.mjs';
 import { makeSeedBatch } from './seed-batch';
 import {
   activeRccBoothRows,
+  applyBoothSpaceRetirementWrite,
+  desiredRccBooth,
   groupRccBoothsByFloor,
   parseRccBoothCsv,
+  planBoothSpaceSeedWrite,
+  planVenueBoothSeedWrite,
   rccBoothNotes,
+  RCC_UNKNOWN_SIZE_LABEL,
   retiredRccBoothRows,
 } from '@/lib/rcc-booth-seed';
 
@@ -90,14 +94,17 @@ const CSV_PATH = path.join(__dirname, '..', 'prisma', 'seed-data', 'rcc-booth-in
 
 const DEFAULT_EVENT_SLUG = 'all-things-ai-2027';
 const DEFAULT_VENUE_NAME = 'Raleigh Convention Center';
-/** Real dimensions unknown for this pass — see file header. */
-const UNKNOWN_SIZE_LABEL = '10x10';
 
 /** Floor -> venue-level layout. Matches the two map images already committed. */
 const FLOOR_LAYOUTS: Record<number, { name: string; floorPlanUrl: string }> = {
   3: { name: 'Main Level', floorPlanUrl: '/venues/raleigh-convention-center/main-level.webp' },
   4: { name: 'Ballroom Level', floorPlanUrl: '/venues/raleigh-convention-center/ballroom-level.webp' },
 };
+
+function jsonWrite(value: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
+  if (value === null || value === undefined) return Prisma.JsonNull;
+  return value as Prisma.InputJsonValue;
+}
 
 function parseArgs(argv: string[]) {
   const apply = argv.includes('--apply');
@@ -157,12 +164,11 @@ async function main() {
   console.log(`Parsed ${rows.length} booths from CSV: ${active.length} active, ${retired.length} retired.`);
   if (retired.length > 0) {
     console.log(
-      `  Retired (not seeded at either layer — no retired/archived concept exists on ` +
-        `VenueBooth/BoothSpace yet): ${retired.map((r) => r.boothNumber).join(', ')}`
+      `  Retired (VenueBooth.archived + BoothSpace RETIRED): ${retired.map((r) => r.boothNumber).join(', ')}`
     );
   }
 
-  const byFloor = groupRccBoothsByFloor(active);
+  const byFloor = groupRccBoothsByFloor(rows);
   for (const floor of byFloor.keys()) {
     if (!FLOOR_LAYOUTS[floor]) {
       console.error(`🛑 No known layout mapping for floor ${floor}. Aborting.`);
@@ -212,13 +218,20 @@ async function main() {
     let layoutsCreated = 0;
     let layoutsReused = 0;
     let venueBoothsCreated = 0;
+    let venueBoothsUpdated = 0;
     let venueBoothsReused = 0;
     let boothSpacesCreated = 0;
-    let boothSpacesSkipped = 0;
+    let boothSpacesUpdated = 0;
+    let boothSpacesReused = 0;
+    const boothSpaceConflicts: Array<{ boothNumber: string; reason: string }> = [];
 
     for (const [floor, floorRows] of [...byFloor.entries()].sort((a, b) => a[0] - b[0])) {
       const layoutSpec = FLOOR_LAYOUTS[floor]!;
-      console.log(`Floor ${floor} -> layout "${layoutSpec.name}" (${floorRows.length} active booths)`);
+      const activeOnFloor = floorRows.filter((r) => r.status === 'active').length;
+      const retiredOnFloor = floorRows.length - activeOnFloor;
+      console.log(
+        `Floor ${floor} -> layout "${layoutSpec.name}" (${activeOnFloor} active, ${retiredOnFloor} retired)`
+      );
 
       let layout = await prisma.venueBoothLayout.findFirst({
         where: { venueId: venue.id, name: layoutSpec.name },
@@ -267,6 +280,7 @@ async function main() {
 
       let displayOrder = 0;
       for (const row of floorRows) {
+        const desired = desiredRccBooth(row);
         const layoutId = layout?.id ?? null;
 
         let venueBooth = layoutId
@@ -275,47 +289,141 @@ async function main() {
             })
           : null;
 
-        if (venueBooth) {
-          venueBoothsReused += 1;
-        } else {
+        const venueDecision = planVenueBoothSeedWrite({
+          existing: venueBooth
+            ? { archived: venueBooth.archived, geometry: venueBooth.geometry }
+            : null,
+          desired: { archived: desired.archived },
+        });
+
+        if (venueDecision.action === 'create') {
           venueBoothsCreated += 1;
           if (apply && layoutId) {
             venueBooth = await prisma.venueBooth.create({
               data: {
                 layoutId,
                 boothNumber: row.boothNumber,
-                sizeLabel: UNKNOWN_SIZE_LABEL,
+                sizeLabel: RCC_UNKNOWN_SIZE_LABEL,
                 displayOrder,
+                archived: desired.archived,
               },
             });
           } else {
-            console.log(`    Would create VenueBooth #${row.boothNumber} (displayOrder ${displayOrder}).`);
+            console.log(
+              `    Would create VenueBooth #${row.boothNumber} (displayOrder ${displayOrder}` +
+                `${desired.archived ? ', archived' : ''}).`
+            );
           }
+        } else if (venueDecision.action === 'update') {
+          venueBoothsUpdated += 1;
+          if (apply && venueBooth) {
+            venueBooth = await prisma.venueBooth.update({
+              where: { id: venueBooth.id },
+              data: {
+                archived: venueDecision.archived,
+                ...(venueDecision.geometry !== undefined
+                  ? { geometry: jsonWrite(venueDecision.geometry) }
+                  : {}),
+              },
+            });
+          } else {
+            console.log(
+              `    Would update VenueBooth #${row.boothNumber}` +
+                `${desired.archived ? ' (archived)' : ''}.`
+            );
+          }
+        } else {
+          venueBoothsReused += 1;
         }
         displayOrder += 1;
 
         const existingBoothSpace = await prisma.boothSpace.findUnique({
           where: { eventId_boothNumber: { eventId: event.id, boothNumber: row.boothNumber } },
         });
-        if (existingBoothSpace) {
-          boothSpacesSkipped += 1;
-          continue;
-        }
+        const spaceDecision = planBoothSpaceSeedWrite({
+          existing: existingBoothSpace
+            ? {
+                status: existingBoothSpace.status,
+                geometry: existingBoothSpace.geometry,
+                eventSponsorId: existingBoothSpace.eventSponsorId,
+              }
+            : null,
+          desired: { status: desired.boothSpaceStatus },
+        });
 
-        boothSpacesCreated += 1;
-        if (apply && venueBooth) {
-          await prisma.boothSpace.create({
-            data: {
-              eventId: event.id,
+        if (spaceDecision.action === 'create') {
+          boothSpacesCreated += 1;
+          if (apply && venueBooth) {
+            await prisma.boothSpace.create({
+              data: {
+                eventId: event.id,
+                boothNumber: row.boothNumber,
+                sizeLabel: RCC_UNKNOWN_SIZE_LABEL,
+                mapUrl: layoutSpec.floorPlanUrl,
+                notes: rccBoothNotes(row),
+                sourceVenueBoothId: venueBooth.id,
+                status: desired.boothSpaceStatus,
+              },
+            });
+          } else if (!apply) {
+            console.log(
+              `    Would create BoothSpace #${row.boothNumber} on ${eventSlug}` +
+                ` (${desired.boothSpaceStatus}).`
+            );
+          }
+        } else if (spaceDecision.action === 'update') {
+          if (apply && existingBoothSpace && spaceDecision.status === 'RETIRED') {
+            // Static pre-check already allowed this retirement (UX). The
+            // count-checked updateMany is the correctness guarantee: a
+            // concurrent hold/assign must miss the write and conflict.
+            const retirement = await applyBoothSpaceRetirementWrite({
+              db: {
+                updateMany: (casArgs) => prisma.boothSpace.updateMany(casArgs),
+                findUnique: (casArgs) => prisma.boothSpace.findUnique(casArgs),
+              },
+              id: existingBoothSpace.id,
               boothNumber: row.boothNumber,
-              sizeLabel: UNKNOWN_SIZE_LABEL,
-              mapUrl: layoutSpec.floorPlanUrl,
-              notes: rccBoothNotes(row),
-              sourceVenueBoothId: venueBooth.id,
-            },
+            });
+            boothSpacesUpdated += retirement.updated;
+            for (const conflict of retirement.conflicts) {
+              boothSpaceConflicts.push(conflict);
+              console.error(
+                `    🛑 CONFLICT: BoothSpace #${conflict.boothNumber} left unchanged — ${conflict.reason}`
+              );
+            }
+            if (retirement.exitCode) {
+              process.exitCode = retirement.exitCode;
+            }
+          } else if (apply && existingBoothSpace) {
+            boothSpacesUpdated += 1;
+            await prisma.boothSpace.update({
+              where: { id: existingBoothSpace.id },
+              data: {
+                ...(spaceDecision.status ? { status: spaceDecision.status } : {}),
+                ...(spaceDecision.geometry !== undefined
+                  ? { geometry: jsonWrite(spaceDecision.geometry) }
+                  : {}),
+              },
+            });
+          } else {
+            boothSpacesUpdated += 1;
+            if (!apply) {
+              console.log(
+                `    Would update BoothSpace #${row.boothNumber}` +
+                  `${spaceDecision.status ? ` → ${spaceDecision.status}` : ''}.`
+              );
+            }
+          }
+        } else if (spaceDecision.action === 'conflict') {
+          boothSpaceConflicts.push({
+            boothNumber: row.boothNumber,
+            reason: spaceDecision.reason,
           });
-        } else if (!apply) {
-          console.log(`    Would create BoothSpace #${row.boothNumber} on ${eventSlug}.`);
+          console.error(
+            `    🛑 CONFLICT: BoothSpace #${row.boothNumber} left unchanged — ${spaceDecision.reason}`
+          );
+        } else {
+          boothSpacesReused += 1;
         }
       }
     }
@@ -323,12 +431,36 @@ async function main() {
     console.log('');
     console.log('Summary:');
     console.log(`  VenueBoothLayout: ${layoutsCreated} ${apply ? 'created' : 'to create'}, ${layoutsReused} reused`);
-    console.log(`  VenueBooth:       ${venueBoothsCreated} ${apply ? 'created' : 'to create'}, ${venueBoothsReused} reused`);
-    console.log(`  BoothSpace:       ${boothSpacesCreated} ${apply ? 'created' : 'to create'}, ${boothSpacesSkipped} already present (skipped)`);
+    console.log(
+      `  VenueBooth:       ${venueBoothsCreated} ${apply ? 'created' : 'to create'}, ` +
+        `${venueBoothsUpdated} ${apply ? 'updated' : 'to update'}, ${venueBoothsReused} reused`
+    );
+    console.log(
+      `  BoothSpace:       ${boothSpacesCreated} ${apply ? 'created' : 'to create'}, ` +
+        `${boothSpacesUpdated} ${apply ? 'updated' : 'to update'}, ${boothSpacesReused} reused` +
+        (boothSpaceConflicts.length > 0
+          ? `, ${boothSpaceConflicts.length} conflict(s) left unchanged`
+          : '')
+    );
+    if (boothSpaceConflicts.length > 0) {
+      console.error('');
+      console.error(
+        `🛑 ${boothSpaceConflicts.length} BoothSpace row(s) were not changed because they are ` +
+          'HELD/ASSIGNED or still linked to a sponsor. Resolve those assignments manually, then re-run:'
+      );
+      for (const conflict of boothSpaceConflicts) {
+        console.error(`   #${conflict.boothNumber}: ${conflict.reason}`);
+      }
+      if (apply) {
+        process.exitCode = 1;
+      }
+    }
     if (!apply) {
       console.log('\nDry run only — re-run with --apply to write.');
-    } else {
+    } else if (boothSpaceConflicts.length === 0) {
       console.log('\n✅ Done.');
+    } else {
+      console.error('\nApplied non-conflicted rows; conflicted rows were left unchanged.');
     }
   } finally {
     await prisma.$disconnect();

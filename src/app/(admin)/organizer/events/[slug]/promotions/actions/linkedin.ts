@@ -41,7 +41,12 @@ export type PushLinkedInCampaignResult =
       externalCampaignId: string;
       landingUrls: string[];
     }
-  | { success: false; error: string; credentialError?: boolean };
+  | {
+      success: false;
+      error: string;
+      credentialError?: boolean;
+      budgetMismatch?: boolean;
+    };
 
 /**
  * Create a LinkedIn Campaign Manager campaign (+ text creatives) from a
@@ -53,6 +58,8 @@ export async function pushAssetSetToLinkedIn(input: {
   slug: string;
   assetSetId: string;
   dailyBudgetAmount?: string;
+  /** Amount the operator saw and confirmed. Compared only — never submitted. */
+  confirmedBudget: string;
   status?: 'DRAFT' | 'ACTIVE' | 'PAUSED';
 }): Promise<PushLinkedInCampaignResult> {
   const access = await requireOrganizerEventAccess({
@@ -64,6 +71,15 @@ export async function pushAssetSetToLinkedIn(input: {
   }
   if (!(await isAdsChannelEnabledForSite('linkedin'))) {
     return { success: false, error: channelDisabledMessage('linkedin') };
+  }
+  const submittedBudget = input.dailyBudgetAmount ?? '25.00';
+  if (input.confirmedBudget !== submittedBudget) {
+    return {
+      success: false,
+      error:
+        'Spend confirmation does not match the daily budget about to be submitted.',
+      budgetMismatch: true,
+    };
   }
   const userId = access.userId;
 
@@ -136,7 +152,7 @@ export async function pushAssetSetToLinkedIn(input: {
     event: set.event,
     package: pkg,
     assetSetId: set.id,
-    dailyBudgetAmount: input.dailyBudgetAmount,
+    dailyBudgetAmount: submittedBudget,
     status: input.status ?? 'DRAFT',
   });
 
@@ -160,7 +176,7 @@ export async function pushAssetSetToLinkedIn(input: {
       name: `${set.event.name} — ${set.intent}`,
       status: input.status ?? 'DRAFT',
       landingUrl: primaryLanding,
-      dailyBudgetAmount: input.dailyBudgetAmount ?? '25.00',
+      dailyBudgetAmount: submittedBudget,
       currencyCode: 'USD',
       creativeIdsJson: (result.creatives ?? []) as object[],
       packageSnapshot: pkg as object,
@@ -180,13 +196,15 @@ export async function pushAssetSetToLinkedIn(input: {
 
 export type UpdateLinkedInCampaignResult =
   | { success: true; status: string }
-  | { success: false; error: string; credentialError?: boolean };
+  | { success: false; error: string; credentialError?: boolean; budgetMismatch?: boolean };
 
 export async function updateLinkedInCampaignStatus(input: {
   eventId: string;
   slug: string;
   campaignId: string;
   status: 'ACTIVE' | 'PAUSED' | 'ARCHIVED' | 'DRAFT';
+  /** Amount the operator saw and confirmed. Required, and compared, only when activating spend. */
+  confirmedBudget?: string;
 }): Promise<UpdateLinkedInCampaignResult> {
   await requireAdmin();
 
@@ -204,6 +222,18 @@ export async function updateLinkedInCampaignStatus(input: {
   });
   if (!row) {
     return { success: false, error: 'Campaign not found.' };
+  }
+
+  if (input.status === 'ACTIVE') {
+    const liveBudget = row.dailyBudgetAmount ?? '25.00';
+    if (input.confirmedBudget !== liveBudget) {
+      return {
+        success: false,
+        error:
+          'Spend confirmation does not match the campaign daily budget.',
+        budgetMismatch: true,
+      };
+    }
   }
 
   const adapter = createLinkedInAdapter();

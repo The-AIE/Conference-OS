@@ -20,9 +20,11 @@ import {
   type PlanSectionPayload,
 } from '@/lib/event-plan-core';
 import {
+  figureIsUnavailable,
   figureStaleState,
   formatFigureValue,
   parseFigureBinding,
+  presentFigureCard,
   resolveFigureBinding,
   type FigureBinding,
   type FigureDependant,
@@ -232,6 +234,8 @@ export async function loadResolvedEventPlan(args: {
       continue;
     }
     const resolved = resolveFigureBinding(parsed.binding, snapshot);
+    const unavailable = figureIsUnavailable(resolved);
+    const card = presentFigureCard(parsed.binding, resolved, figure.label);
     const dependants: FigureDependant[] = [];
     for (const ref of figure.refs) {
       if (ref.section) {
@@ -249,21 +253,27 @@ export async function loadResolvedEventPlan(args: {
         });
       }
     }
-    figures.push({
+    const row = {
       id: figure.id,
       key: figure.key,
-      label: figure.label,
+      label: card.displayLabel,
       value: resolved.value,
       unit: resolved.unit,
-      display: formatFigureValue(resolved.value, resolved.unit),
-      staleState: figureStaleState(resolved.value, figure.acknowledgedValue),
+      display: card.display,
+      staleState: figureStaleState(resolved.value, figure.acknowledgedValue, {
+        unavailable,
+      }),
       acknowledgedValue: figure.acknowledgedValue,
       acknowledgedDisplay: formatFigureValue(
         figure.acknowledgedValue,
         resolved.unit
       ),
       dependants,
-    });
+      meta: card.meta,
+      unavailable: card.unavailable,
+      unavailableRoomSet: card.unavailableRoomSet,
+    };
+    figures.push(row);
   }
 
   return {

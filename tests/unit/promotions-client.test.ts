@@ -481,6 +481,18 @@ describe("PromotionsClient orchestration boundary", () => {
     await waitFor(() => {
       expect(activateLinkedIn.disabled).toBe(false);
     });
+
+    // #1684: activating spend prompts a per-launch confirmation naming the
+    // budget. Declining aborts before the action fires.
+    const spendConfirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(activateLinkedIn);
+    expect(spendConfirm).toHaveBeenCalledWith(
+      expect.stringContaining("$25.00/day"),
+    );
+    expect(mocks.updateLinkedInCampaignStatus).not.toHaveBeenCalled();
+
+    // Accepting sends the confirmed budget the operator saw.
+    spendConfirm.mockReturnValue(true);
     fireEvent.click(activateLinkedIn);
     await waitFor(() => {
       expect(mocks.updateLinkedInCampaignStatus).toHaveBeenCalledWith({
@@ -488,8 +500,10 @@ describe("PromotionsClient orchestration boundary", () => {
         slug: "demo-conf",
         campaignId: "li_1",
         status: "ACTIVE",
+        confirmedBudget: "25.00",
       });
     });
+    spendConfirm.mockRestore();
     expect(within(linkedIn).getByText("ACTIVE")).toBeTruthy();
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Campaign set to ACTIVE");
     expect(mocks.refresh).toHaveBeenCalledTimes(2);

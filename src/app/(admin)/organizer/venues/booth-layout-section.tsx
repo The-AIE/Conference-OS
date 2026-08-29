@@ -6,7 +6,7 @@
  */
 
 import { useId, useState } from 'react';
-import { Plus, Edit2, Trash2, X, Map, ChevronDown, ChevronUp } from 'lucide-react';
+import { Plus, Edit2, Trash2, X, Map, ChevronDown, ChevronUp, Archive, ArchiveRestore } from 'lucide-react';
 import type { VenueBooth, VenueBoothLayout } from '@prisma/client';
 import { parseBoothGeometry } from '@/lib/venue-booth-layout';
 import {
@@ -16,6 +16,7 @@ import {
   createVenueBoothAction,
   updateVenueBoothAction,
   deleteVenueBoothAction,
+  setVenueBoothArchivedAction,
   type VenueLayoutWithBooths,
 } from './actions';
 
@@ -56,6 +57,7 @@ export function BoothLayoutSection({
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
 
   const toggleLayout = (id: string) => {
     setExpandedLayoutIds((prev) => {
@@ -99,6 +101,10 @@ export function BoothLayoutSection({
   const handleDeleteBooth = async (boothId: string, number: string) => {
     if (!window.confirm(`Delete template booth ${number}?`)) return;
     await run(() => deleteVenueBoothAction(boothId));
+  };
+
+  const handleArchiveBooth = async (boothId: string, archived: boolean) => {
+    await run(() => setVenueBoothArchivedAction(boothId, archived));
   };
 
   return (
@@ -155,6 +161,10 @@ export function BoothLayoutSection({
         <ul className="space-y-3">
           {layouts.map((layout) => {
             const open = expandedLayoutIds.has(layout.id);
+            const archivedCount = layout.booths.filter((b) => b.archived).length;
+            const visibleBooths = showArchived
+              ? layout.booths
+              : layout.booths.filter((b) => !b.archived);
             return (
               <li
                 key={layout.id}
@@ -221,27 +231,42 @@ export function BoothLayoutSection({
                           alt={`Floor plan for ${layout.name}`}
                           className="w-full max-h-64 object-contain bg-gray-950"
                         />
-                        <BoothMapPreview layout={layout} />
+                        <BoothMapPreview layout={layout} booths={visibleBooths} />
                       </div>
                     )}
 
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <h5 className="text-xs font-semibold uppercase tracking-wide text-gray-400">
                         Template booths
+                        {archivedCount > 0 && !showArchived
+                          ? ` · ${archivedCount} archived`
+                          : ''}
                       </h5>
-                      <button
-                        type="button"
-                        onClick={() => setEditingBooth({ layoutId: layout.id })}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-gray-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      >
-                        <Plus className="h-3.5 w-3.5" aria-hidden />
-                        Add booth
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowArchived((v) => !v)}
+                          aria-pressed={showArchived}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-gray-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          {showArchived ? 'Hide archived' : 'Show archived'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingBooth({ layoutId: layout.id })}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-gray-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          <Plus className="h-3.5 w-3.5" aria-hidden />
+                          Add booth
+                        </button>
+                      </div>
                     </div>
 
-                    {layout.booths.length === 0 ? (
+                    {visibleBooths.length === 0 ? (
                       <p className="text-sm text-gray-500">
-                        No booths on this layout yet.
+                        {layout.booths.length === 0
+                          ? 'No booths on this layout yet.'
+                          : 'No active booths on this layout. Show archived to view retired templates.'}
                       </p>
                     ) : (
                       <div className="overflow-x-auto -mx-1">
@@ -266,15 +291,20 @@ export function BoothLayoutSection({
                             </tr>
                           </thead>
                           <tbody>
-                            {layout.booths.map((b) => {
+                            {visibleBooths.map((b) => {
                               const g = parseBoothGeometry(b.geometry);
                               return (
                                 <tr
                                   key={b.id}
-                                  className="border-b border-gray-800 last:border-0"
+                                  className={`border-b border-gray-800 last:border-0${b.archived ? ' opacity-60' : ''}`}
                                 >
                                   <td className="py-2 pr-3 font-medium text-white">
                                     {b.boothNumber}
+                                    {b.archived && (
+                                      <span className="ml-2 text-[10px] uppercase tracking-wide text-gray-500">
+                                        Archived
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="py-2 pr-3 text-gray-300">{b.sizeLabel}</td>
                                   <td className="py-2 pr-3 text-gray-400 hidden sm:table-cell font-mono text-xs">
@@ -283,6 +313,25 @@ export function BoothLayoutSection({
                                       : '—'}
                                   </td>
                                   <td className="py-2 text-right whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleArchiveBooth(b.id, !b.archived)
+                                      }
+                                      disabled={pending}
+                                      className="inline-flex rounded-lg p-1.5 text-gray-400 hover:bg-gray-700 hover:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                                      aria-label={
+                                        b.archived
+                                          ? `Unarchive booth ${b.boothNumber}`
+                                          : `Archive booth ${b.boothNumber}`
+                                      }
+                                    >
+                                      {b.archived ? (
+                                        <ArchiveRestore className="h-3.5 w-3.5" />
+                                      ) : (
+                                        <Archive className="h-3.5 w-3.5" />
+                                      )}
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -382,8 +431,14 @@ export function BoothLayoutSection({
   );
 }
 
-function BoothMapPreview({ layout }: { layout: LayoutFull }) {
-  const withGeom = layout.booths
+function BoothMapPreview({
+  layout,
+  booths,
+}: {
+  layout: LayoutFull;
+  booths: VenueBooth[];
+}) {
+  const withGeom = booths
     .map((b) => ({ booth: b, g: parseBoothGeometry(b.geometry) }))
     .filter((x): x is { booth: VenueBooth; g: NonNullable<ReturnType<typeof parseBoothGeometry>> } =>
       x.g !== null

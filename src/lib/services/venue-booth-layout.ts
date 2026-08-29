@@ -154,6 +154,13 @@ export async function deleteVenueBooth(boothId: string) {
   return prisma.venueBooth.delete({ where: { id: boothId } });
 }
 
+export async function setVenueBoothArchived(boothId: string, archived: boolean) {
+  return prisma.venueBooth.update({
+    where: { id: boothId },
+    data: { archived },
+  });
+}
+
 export type InstantiateResult = InstantiationPlan & {
   createdCount: number;
 };
@@ -198,6 +205,7 @@ export async function instantiateVenueBoothsForEvent(args: {
       sizeLabel: b.sizeLabel,
       geometry: b.geometry,
       displayOrder: b.displayOrder,
+      archived: b.archived,
     })),
     floorPlanUrl: layout.floorPlanUrl,
     existingEventBoothNumbers: existing.map((b) => b.boothNumber),

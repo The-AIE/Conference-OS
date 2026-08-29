@@ -11,10 +11,26 @@ import { AlertTriangle, BookMarked, FileText } from 'lucide-react';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import type { EventPlanViewModel } from '@/lib/event-plan-core';
 import {
+  FIGURE_ACK_UNAVAILABLE,
+  FIGURE_ACK_VALUE_MOVED,
+  effectiveFigureRejection,
+  formatFigureValue,
+  withoutExpiredFigureRejections,
+  type FigureCardExtras,
+} from '@/lib/event-plan-figure-core';
+import {
   acknowledgePlanFigureAction,
   markPlanOfRecordAction,
   recordPlanDocumentAction,
 } from '../plan-actions';
+
+type FigureCard = EventPlanViewModel['figures'][number] &
+  Partial<FigureCardExtras>;
+
+type FigureRejection = {
+  wasValue: number | null;
+  liveValue: number | null;
+};
 
 export default function EventPlanView({
   slug,
@@ -33,7 +49,29 @@ export default function EventPlanView({
   const [docTitle, setDocTitle] = useState('');
   const [docKind, setDocKind] = useState('prospectus');
   const [docUrl, setDocUrl] = useState('');
+  const [rejections, setRejections] = useState<Record<string, FigureRejection>>(
+    {}
+  );
   const [isPending, startTransition] = useTransition();
+
+  // Sticky expiry for stored rejections (round-2/round-3 review): merely
+  // gating a stale rejection at render is not enough -- if the value
+  // later cycles back to wasValue/liveValue (room deactivated then
+  // reactivated at old capacity), a suppressed-but-retained entry would
+  // resurrect. Delete it the first render it is observed invalid. This is
+  // the React-docs "adjust state while rendering" pattern (a guarded
+  // same-component setState during render, which React applies before
+  // committing), deliberately NOT an effect -- repo lint forbids
+  // setState-in-effect, and the docs pattern avoids the cascading render.
+  // withoutExpiredFigureRejections returns the same object when nothing
+  // expired, so this setState is self-terminating.
+  const nextRejections = withoutExpiredFigureRejections(
+    plan.figures as FigureCard[],
+    rejections
+  );
+  if (nextRejections !== rejections) {
+    setRejections(nextRejections);
+  }
 
   function refresh(fn: () => Promise<{ success: boolean; error?: string }>) {
     startTransition(async () => {
@@ -105,32 +143,82 @@ export default function EventPlanView({
           does not silently rewrite the number.
         </p>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {plan.figures.map((figure) => {
-            const flagged = figure.staleState !== 'ok';
+          {plan.figures.map((raw) => {
+            const figure = raw as FigureCard;
+            const unavailable = Boolean(figure.unavailable);
+            const rejection = effectiveFigureRejection(
+              { unavailable, value: figure.value },
+              rejections[figure.id]
+            );
+            const flagged =
+              figure.staleState !== 'ok' || unavailable || Boolean(rejection);
+            const shownValue = rejection ? rejection.liveValue : figure.value;
+            const shownDisplay = rejection
+              ? formatFigureValue(rejection.liveValue, figure.unit)
+              : figure.display;
+            const badge = rejection
+              ? 'changed'
+              : unavailable
+                ? 'unavailable'
+                : figure.staleState === 'unacked'
+                  ? 'unacked'
+                  : 'moved';
+            const cardClass = rejection
+              ? 'border-red-700/70 bg-red-500/10'
+              : unavailable
+                ? 'border-dashed border-amber-700/70 bg-amber-500/10'
+                : flagged
+                  ? 'border-amber-700/70 bg-amber-500/10'
+                  : 'border-gray-800 bg-gray-900/40';
+            const badgeClass = rejection
+              ? 'text-red-300'
+              : 'text-amber-300';
+            const ackLabel = rejection
+              ? `Review & acknowledge ${shownDisplay}`
+              : `Acknowledge ${shownDisplay}`;
+
             return (
               <article
                 key={figure.id}
-                className={`rounded-lg border p-3 ${
-                  flagged
-                    ? 'border-amber-700/70 bg-amber-500/10'
-                    : 'border-gray-800 bg-gray-900/40'
-                }`}
+                className={`rounded-lg border p-3 ${cardClass}`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <p className="text-xs uppercase tracking-wide text-gray-400">
                     {figure.label}
                   </p>
                   {flagged && (
-                    <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wide text-amber-300">
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] uppercase tracking-wide ${badgeClass}`}
+                    >
                       <AlertTriangle className="h-3 w-3" aria-hidden={true} />
-                      {figure.staleState === 'unacked' ? 'unacked' : 'moved'}
+                      {badge}
                     </span>
                   )}
                 </div>
                 <p className="mt-1 font-mono text-xl text-white">
-                  {figure.display}
+                  {shownDisplay}
                 </p>
-                {flagged && (
+                {figure.meta && (
+                  <p
+                    className={`mt-1 text-[11px] ${
+                      unavailable || flagged
+                        ? rejection
+                          ? 'text-red-200/80'
+                          : 'text-amber-200/80'
+                        : 'text-gray-400'
+                    }`}
+                  >
+                    {figure.meta}
+                  </p>
+                )}
+                {rejection && (
+                  <p className="mt-1 text-xs text-red-200" aria-live="polite">
+                    Moved while you were reviewing (was{' '}
+                    {formatFigureValue(rejection.wasValue, figure.unit)}).
+                    Nothing was acknowledged.
+                  </p>
+                )}
+                {!rejection && flagged && !unavailable && (
                   <p className="mt-1 text-xs text-amber-200/80">
                     Last acked {figure.acknowledgedDisplay}
                   </p>
@@ -142,23 +230,62 @@ export default function EventPlanView({
                     ))}
                   </ul>
                 )}
-                {!readOnly && flagged && (
+                {/* shownValue === null: nothing to acknowledge (e.g.
+                    event_capacity with totalCapacity unset) — the server
+                    rejects null acks, so don't offer the button. */}
+                {!readOnly && flagged && !unavailable && shownValue !== null && (
                   <button
                     type="button"
                     disabled={isPending}
                     onClick={() =>
-                      refresh(() =>
-                        acknowledgePlanFigureAction(
+                      startTransition(async () => {
+                        const result = await acknowledgePlanFigureAction(
                           slug,
                           eventId,
                           plan.id,
-                          figure.id
-                        )
-                      )
+                          figure.id,
+                          shownValue
+                        );
+                        if (result.success) {
+                          setRejections((prev) => {
+                            const next = { ...prev };
+                            delete next[figure.id];
+                            return next;
+                          });
+                          setError(null);
+                          router.refresh();
+                          return;
+                        }
+                        if (result.code === FIGURE_ACK_VALUE_MOVED) {
+                          setRejections((prev) => ({
+                            ...prev,
+                            [figure.id]: {
+                              wasValue: shownValue,
+                              liveValue: result.data?.liveValue ?? null,
+                            },
+                          }));
+                          setError(null);
+                          router.refresh();
+                          return;
+                        }
+                        if (result.code === FIGURE_ACK_UNAVAILABLE) {
+                          setRejections((prev) => {
+                            const next = { ...prev };
+                            delete next[figure.id];
+                            return next;
+                          });
+                          setError(null);
+                          router.refresh();
+                          return;
+                        }
+                        setError(result.error ?? 'Request failed');
+                      })
                     }
-                    className="mt-2 text-xs text-amber-200 underline-offset-2 hover:underline"
+                    className={`mt-2 text-xs underline-offset-2 hover:underline ${
+                      rejection ? 'text-red-200' : 'text-amber-200'
+                    }`}
                   >
-                    Acknowledge current value
+                    {ackLabel}
                   </button>
                 )}
               </article>
