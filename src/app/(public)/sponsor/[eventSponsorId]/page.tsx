@@ -13,12 +13,14 @@ import { buildSignInUrl } from "@/lib/auth-redirect";
 import { prisma } from "@/lib/db";
 import {
   sponsorForUser,
-  listBoothsForSponsor,
-  activeBoothFor,
   getEffectiveBenefitsForEventSponsor,
-  getCompTicketUsage,
   resolveCompAllotment,
 } from "@/lib/services/sponsorship";
+import {
+  activeBoothFor,
+  getCompTicketUsage,
+  listBoothsForSponsor,
+} from "@/lib/services/sponsorship-read";
 import { shapeCompPasses } from "@/lib/sponsor-comp-passes";
 import { buildSponsorSuccessChecklist } from "@/lib/success-checklists";
 import {

@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import { prisma } from "@/lib/db";
-import { boothAvailability } from "@/lib/services/sponsorship";
+import { boothAvailability } from "@/lib/services/sponsorship-read";
 import {
   buildBenefitMatrix,
   isMatrixIncluded,

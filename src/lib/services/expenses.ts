@@ -25,7 +25,7 @@ import {
   paidOrderCashAsOfWhere,
   singleRegistrationCashAsOfWhere,
 } from "@/lib/revenue-dashboard-core";
-import { getSponsorshipInventory } from "@/lib/services/sponsorship";
+import { getSponsorshipInventory } from "@/lib/services/sponsorship-read";
 
 // ─── Zod schemas ──────────────────────────────────────────
 

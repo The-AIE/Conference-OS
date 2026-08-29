@@ -4,10 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 import { prisma } from "@/lib/db";
-import {
-  findCompTicketByClaimToken,
-  compClaimUnavailableReason,
-} from "@/lib/services/sponsorship";
+import { findCompTicketByClaimToken } from "@/lib/services/sponsorship-read";
+import { compClaimUnavailableReason } from "@/lib/services/sponsorship";
 import { TokenFlowState } from "@/components/token-flow-state";
 import { buildSignInUrl } from "@/lib/auth-redirect";
 import SponsorClaimClient from "./claim-client";
