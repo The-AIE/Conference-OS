@@ -14,6 +14,14 @@ export function isResendConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY?.trim());
 }
 
+/** Default From, resolved at call time so tests and serverless env mutation apply. */
+export function resolveDefaultFrom(): string {
+  return (
+    process.env.RESEND_FROM_EMAIL?.trim() ||
+    'Conference OS <noreply@conferenceos.app>'
+  );
+}
+
 export async function sendEmail({
   to,
   subject,
@@ -77,7 +85,7 @@ export async function sendEmail({
     await waitForResendSendSlot();
     const result = await new Resend(apiKey).emails.send(
       {
-        from: from || 'Conference OS <noreply@conferenceos.app>',
+        from: from || resolveDefaultFrom(),
         to,
         subject,
         html,
