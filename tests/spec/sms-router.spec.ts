@@ -8,9 +8,11 @@
  * ================================================================
  * Executable contract for the single most safety-critical module.
  * Wave 1 (#1610): convert todos that map to the real STOP-only webhook
- * into passing tests. Wave 2 (conversational SMS) stays as todos —
- * those features are not implemented (no awaitingContext, SmsContact,
- * Incident, START/UNSTOP, HELP, ratings, or testimonials).
+ * into passing tests. Wave 2 re-checked the conversational SMS todos
+ * against src/app/api/webhooks/twilio/sms/route.ts + comm-preferences.ts
+ * + CommPreference schema — still unimplemented (no awaitingContext,
+ * SmsContact, Incident, START/UNSTOP, HELP, ratings, or testimonials),
+ * so those stay as todos rather than invented passing tests.
  * See docs/testing-strategy.md ("tests-from-spec").
  */
 import { readFileSync } from 'node:fs';
@@ -196,10 +198,20 @@ describe('keyword priority (always wins over awaiting_context)', () => {
     expect(isSmsStopBody('STOP please')).toBe(false);
   });
 
-  // Wave 2 — no START/UNSTOP handling exists on the inbound route.
+  // Wave 2 (#1610): inbound POST only branches on isSmsStopBody(); anything
+  // else returns empty TwiML (route.ts). comm-preferences.ts has applySmsStop
+  // + STOP_KEYWORDS (stop, stopall, unsubscribe, cancel, end, quit) and no
+  // applySmsStart / START_KEYWORDS. CommPreference stores optedIn boolean —
+  // no optInStatus / CONFIRMED enum. Cannot assert re-subscribe until built.
   test.todo('START/UNSTOP re-subscribes a previously stopped contact and restores optInStatus=CONFIRMED');
+  // Wave 2: no HELP keyword handler, no org-name/support-contact SMS copy,
+  // and no awaitingContext field to consume or preserve (checked route.ts).
   test.todo('HELP returns help text with org name + support contact, does not consume awaiting_context');
+  // Wave 2: no awaitingContext / consentConfirmedAt / welcome-SMS path.
+  // YES is unrecognized inbound (empty TwiML); nothing to confirm.
   test.todo('YES with awaiting_context=opt_in confirms consent, stamps consentConfirmedAt, sends welcome');
+  // Wave 2: no YES handler and no "nothing pending" copy — same silent
+  // TwiML as any other non-STOP body.
   test.todo('YES with no awaiting context replies with gentle "nothing pending" message');
 });
 
@@ -221,6 +233,9 @@ describe('opt-in flow (double opt-in, TCPA)', () => {
     expect(text.toLowerCase()).not.toContain('ticket');
   });
 
+  // Wave 2: no awaitingContext column, no opt-in-request SMS, no 72h
+  // expiry. CommPreference has neither consentConfirmedAt nor a kind/ref
+  // context blob. Double opt-in is not on the inbound webhook.
   test.todo('opt-in request sets awaitingContext={kind:opt_in} with 72h expiry');
   test.todo('expired opt-in context: YES after expiry re-sends opt-in request instead of confirming');
 

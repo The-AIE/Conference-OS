@@ -10,17 +10,20 @@
  * handlers/services with mocked Clerk sessions. Every mutation must also
  * assert an AuditLog row. IDOR cases at the bottom are the Phase 9 sweep seed.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test, expect, afterEach, vi } from 'vitest';
 import type { NextRequest as NextRequestType } from 'next/server';
 import {
+  AUTH_ACTIONS,
   EVENT_MEMBER_PERMISSION_MATRIX,
   EVENT_MEMBER_ROLES,
   PERMISSION_MATRIX,
   ROLE_HOME_PATHS,
   authorize,
   authorizeEventMember,
+  isEventMemberRole,
+  isUserRole,
 } from '../../src/lib/authz';
 import { isReviewerAllowedOrganizerPath } from '../../src/lib/event-member';
 import {
@@ -70,6 +73,39 @@ async function freshMiddleware() {
 async function freshAuth() {
   vi.resetModules();
   return import('../../src/lib/auth');
+}
+
+/**
+ * Splits a source file into { name, body } per top-level
+ * `export async function NAME(` — each body runs from that function's
+ * signature to the next top-level export (or EOF). A whole-file regex
+ * (e.g. `expect(source).toMatch(/requireAdmin/)`) is satisfied by ONE
+ * matching function anywhere in the file, so it stays green if the guard
+ * is removed from every other exported action. This asserts per-function.
+ */
+function exportedFunctionBodies(source: string): { name: string; body: string }[] {
+  const starts = [
+    ...source.matchAll(/^export (?:async )?function (\w+)/gm),
+  ].map((m) => ({ name: m[1]!, index: m.index! }));
+  return starts.map((s, i) => ({
+    name: s.name,
+    body: source.slice(s.index, starts[i + 1]?.index ?? source.length),
+  }));
+}
+
+/** Every exported function in `body` must call one of `guards` somewhere in its own body. */
+function assertEveryExportGuarded(
+  source: string,
+  guards: RegExp[],
+  opts?: { skip?: string[] }
+): void {
+  const fns = exportedFunctionBodies(source);
+  const skip = new Set(opts?.skip ?? []);
+  const unguarded = fns
+    .filter((f) => !skip.has(f.name))
+    .filter((f) => !guards.some((g) => g.test(f.body)))
+    .map((f) => f.name);
+  expect(unguarded, `unguarded exported function(s): ${unguarded.join(', ')}`).toEqual([]);
 }
 
 describe('fail-closed authentication (BACKLOG B-1)', () => {
@@ -245,9 +281,108 @@ describe('role matrix on /organizer', () => {
     );
   });
 
-  // Wave 2 — READ_ONLY is not a UserRole or EventMemberRole.
-  test.todo('READ_ONLY: can GET every organizer page/report; every mutation returns 403');
-  test.todo('STAFF: read + moderation queues (photos, testimonials, reviews) only');
+  // READ_ONLY is not a UserRole (auth.ts) or EventMemberRole (authz.ts /
+  // Prisma). There is no GET-allow / mutate-403 split in the matrix —
+  // unknown roles fail closed on every action, including organizer:view
+  // and reports:view. Demo-session readOnly is a different gate.
+  test('READ_ONLY is not a role; authorize and authorizeEventMember fail closed', () => {
+    expect(EVENT_MEMBER_ROLES).not.toContain('READ_ONLY');
+    expect(isUserRole('READ_ONLY')).toBe(false);
+    expect(isEventMemberRole('READ_ONLY')).toBe(false);
+    expect(Object.keys(PERMISSION_MATRIX)).not.toContain('READ_ONLY');
+    for (const action of AUTH_ACTIONS) {
+      expect(authorize('READ_ONLY', action)).toBe(false);
+      expect(authorizeEventMember('READ_ONLY', action)).toBe(false);
+    }
+    expect(authorize('READ_ONLY', 'organizer:view')).toBe(false);
+    expect(authorize('READ_ONLY', 'reports:view')).toBe(false);
+    expect(authorize('READ_ONLY', 'reports:export')).toBe(false);
+    expect(authorizeEventMember('READ_ONLY', 'event:manage')).toBe(false);
+  });
+
+  // STAFF is not a UserRole or EventMemberRole (checkin is the onsite
+  // kiosk role, not this). Photo/testimonial/review queues are admin-gated;
+  // AUTH_ACTIONS has no STAFF-scoped moderation permission.
+  test('STAFF is not a role; moderation queues are admin-gated, not STAFF-scoped', () => {
+    expect(EVENT_MEMBER_ROLES).not.toContain('STAFF');
+    expect(isUserRole('STAFF')).toBe(false);
+    expect(isEventMemberRole('STAFF')).toBe(false);
+    expect(Object.keys(PERMISSION_MATRIX)).not.toContain('STAFF');
+    for (const action of AUTH_ACTIONS) {
+      expect(authorize('STAFF', action)).toBe(false);
+      expect(authorizeEventMember('STAFF', action)).toBe(false);
+    }
+
+    // Page guards: one exported page component per file, so a single
+    // whole-file match is a real per-function check here (not the
+    // multi-export gap the actions.ts files have below).
+    const moderationPage = readFileSync(
+      join(
+        repoRoot,
+        'src/app/(admin)/organizer/events/[slug]/moderation/page.tsx'
+      ),
+      'utf8'
+    );
+    expect(moderationPage).toMatch(/requireAdminOrDemoEvent\s*\(/);
+
+    const reviewsPage = readFileSync(
+      join(repoRoot, 'src/app/(admin)/organizer/reviews/page.tsx'),
+      'utf8'
+    );
+    expect(reviewsPage).toMatch(/requireAdmin\s*\(/);
+
+    // Actions files export multiple Server Actions each — a whole-file
+    // match here would stay green if the guard were removed from every
+    // action but one. Check each exported function individually.
+    const moderationActions = readFileSync(
+      join(
+        repoRoot,
+        'src/app/(admin)/organizer/events/[slug]/moderation/actions.ts'
+      ),
+      'utf8'
+    );
+    assertEveryExportGuarded(moderationActions, [/requireAdmin\s*\(/]);
+
+    const reviewsActions = readFileSync(
+      join(repoRoot, 'src/app/(admin)/organizer/reviews/actions.ts'),
+      'utf8'
+    );
+    assertEveryExportGuarded(reviewsActions, [/requireAdmin\s*\(/]);
+
+    const eventReviewsPage = readFileSync(
+      join(
+        repoRoot,
+        'src/app/(admin)/organizer/events/[slug]/reviews/page.tsx'
+      ),
+      'utf8'
+    );
+    expect(eventReviewsPage).toMatch(/requireAdminOrDemoEvent/);
+  });
+
+  // Positive control for assertEveryExportGuarded: proves it actually
+  // fails when a guard is dropped from one specific action among many —
+  // the exact regression a whole-file toMatch missed (round-2 review).
+  test('assertEveryExportGuarded catches a guard dropped from one action among many', () => {
+    const reviewsActions = readFileSync(
+      join(repoRoot, 'src/app/(admin)/organizer/reviews/actions.ts'),
+      'utf8'
+    );
+    // Sanity: the real file passes today.
+    expect(() =>
+      assertEveryExportGuarded(reviewsActions, [/requireAdmin\s*\(/])
+    ).not.toThrow();
+
+    // Simulate the exact regression cited in review: strip the guard call
+    // from deleteConferenceReview only, leaving every other export intact.
+    const withDroppedGuard = reviewsActions.replace(
+      /(export async function deleteConferenceReview\([^)]*\)\s*\{\s*)await requireAdmin\(\);\s*/,
+      '$1'
+    );
+    expect(withDroppedGuard).not.toBe(reviewsActions); // the replace actually matched
+    expect(() =>
+      assertEveryExportGuarded(withDroppedGuard, [/requireAdmin\s*\(/])
+    ).toThrow(/deleteConferenceReview/);
+  });
 
   test('REVIEWER: CFP review surfaces only', () => {
     expect(authorizeEventMember('REVIEWER', 'cfp:review')).toBe(true);
@@ -603,7 +738,204 @@ describe('agent/API writes', () => {
     );
   });
 
-  // Wave 2 — not every mutation writes AuditLog (only a handful of call sites).
-  test.todo('every mutation writes AuditLog with correct actorType');
+  // Not every mutation writes AuditLog (most organizer Server Actions
+  // still do not). The sites that DO call *.auditLog.create must pass
+  // actorType from the Prisma ActorType enum. Round-2 review found the
+  // original version of this test gave false completeness (a hardcoded
+  // file list silently misses new call sites) AND false correctness (a
+  // fixed 600-char text window doesn't prove `actorType` belongs to that
+  // call's own `data` object, and accepts a raw literal even where the
+  // call must forward a caller-supplied actor). Rewritten to discover
+  // sites at runtime and parse each call's actual data object.
+  test('every discovered AuditLog write passes actorType from the ActorType enum', () => {
+    const schema = readFileSync(join(repoRoot, 'prisma/schema.prisma'), 'utf8');
+    expect(schema).toMatch(
+      /enum ActorType \{\s*HUMAN\s*API_KEY\s*AGENT\s*SYSTEM\s*\}/
+    );
+    const actorTypes = ['HUMAN', 'API_KEY', 'AGENT', 'SYSTEM'] as const;
+
+    function walk(dir: string): string[] {
+      const out: string[] = [];
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...walk(p));
+        else if (/\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith('.test.ts')) {
+          out.push(p);
+        }
+      }
+      return out;
+    }
+
+    // Extracts the balanced parenthesized argument list starting at the
+    // "(" immediately after a "<x>.auditLog.create" match, so the check
+    // is scoped to THIS call's own arguments, not a fixed-width guess.
+    function extractCallArgs(src: string, matchEnd: number): string {
+      const open = src.indexOf('(', matchEnd);
+      let depth = 0;
+      for (let i = open; i < src.length; i++) {
+        if (src[i] === '(') depth++;
+        else if (src[i] === ')') {
+          depth--;
+          if (depth === 0) return src.slice(open, i + 1);
+        }
+      }
+      throw new Error(`unbalanced auditLog.create( in call starting at ${open}`);
+    }
+
+    const callRe = /\b[a-zA-Z0-9_]*\.auditLog\.create\s*/g;
+    const sitesChecked: { file: string; count: number }[] = [];
+
+    for (const file of walk(join(repoRoot, 'src'))) {
+      const src = readFileSync(file, 'utf8');
+      callRe.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      let count = 0;
+      while ((match = callRe.exec(src))) {
+        const args = extractCallArgs(src, match.index + match[0].length);
+        count++;
+        const viaHelper = /data\s*:\s*auditLogCreateData\s*\(/.test(args);
+        expect(
+          viaHelper || /actorType\s*:/.test(args),
+          `${file}: auditLog.create call has no actorType and no auditLogCreateData(...) helper`
+        ).toBe(true);
+        // Any string-literal actorType must be a real enum member.
+        for (const lit of [...args.matchAll(/actorType\s*:\s*['"]([A-Z_]+)['"]/g)].map((m) => m[1])) {
+          expect(actorTypes, `${file} actorType="${lit}"`).toContain(lit);
+        }
+      }
+      if (count > 0) sitesChecked.push({ file, count });
+    }
+
+    // Sanity floor: fails loudly if the AST-lite scan regresses to
+    // matching nothing (e.g. a refactor changes the call shape) rather
+    // than silently passing on zero sites.
+    const totalCalls = sitesChecked.reduce((n, s) => n + s.count, 0);
+    expect(totalCalls, 'expected to discover multiple auditLog.create call sites under src/').toBeGreaterThan(15);
+
+    // MCP tool call sites must forward the caller-supplied actor's own
+    // actorType, never a hardcoded literal — a literal there silently
+    // misattributes every call through that path to one actor type.
+    // (Round-2 review's specific example: swapping `actor.actorType` for
+    // a raw "HUMAN" string would have passed the old text-window check.)
+    // mcp-oauth.ts is deliberately excluded: its one auditLog.create call
+    // is CREATE_API_KEY, a HUMAN clerk-user action (verified by reading
+    // the call site), not a generic MCP tool-invocation audit path.
+    const mcpForwardingSites = [
+      'src/lib/mcp-crm.ts',
+      'src/lib/mcp-expenses.ts',
+      'src/lib/mcp-karma.ts',
+      'src/lib/mcp-tools/_shared.ts',
+    ];
+    for (const rel of mcpForwardingSites) {
+      const abs = join(repoRoot, rel);
+      expect(sitesChecked.map((s) => s.file), `${rel} should have an auditLog.create call`).toContain(abs);
+      const src = readFileSync(abs, 'utf8');
+      callRe.lastIndex = 0;
+      // Round-2 review: checking only the FIRST match per file left a
+      // second call in the same file (e.g. a later hardcoded-literal
+      // audit write) undetected. Check every call in the file.
+      const matches: RegExpExecArray[] = [];
+      let m: RegExpExecArray | null;
+      while ((m = callRe.exec(src))) matches.push(m);
+      expect(matches.length, `${rel}: expected at least one auditLog.create call`).toBeGreaterThan(0);
+      for (const match of matches) {
+        const args = extractCallArgs(src, match.index + match[0].length);
+        expect(args, `${rel} (call at offset ${match.index}) must forward actor.actorType, not a literal`).toMatch(
+          /actorType\s*:\s*actor\.actorType\b/
+        );
+        expect(args, `${rel} (call at offset ${match.index}) must not use a literal actorType`).not.toMatch(
+          /actorType\s*:\s*['"][A-Z_]+['"]/
+        );
+      }
+    }
+
+    const paymentSrc = readFileSync(
+      join(repoRoot, 'src/lib/registration-payment-state.ts'),
+      'utf8'
+    );
+    expect(paymentSrc).toMatch(
+      /function auditLogCreateData\([\s\S]*?actorType:\s*'SYSTEM'/
+    );
+
+    const mcpAcl = readFileSync(join(repoRoot, 'src/lib/mcp-acl.ts'), 'utf8');
+    expect(mcpAcl).toMatch(/actorType:\s*"API_KEY"\s*\|\s*"HUMAN"/);
+    expect(mcpAcl).toMatch(/actorType:\s*"HUMAN"/);
+    expect(mcpAcl).toMatch(/actorType:\s*"API_KEY"/);
+  });
+
+  // Positive control: proves the discovery scan actually fails when a
+  // NEW call site is added with no actorType and no helper — the exact
+  // "silently passes" gap named in round-2 review of the hardcoded list.
+  test('a new auditLog.create call with no actorType fails the discovery scan', () => {
+    function extractCallArgs(src: string, matchEnd: number): string {
+      const open = src.indexOf('(', matchEnd);
+      let depth = 0;
+      for (let i = open; i < src.length; i++) {
+        if (src[i] === '(') depth++;
+        else if (src[i] === ')') {
+          depth--;
+          if (depth === 0) return src.slice(open, i + 1);
+        }
+      }
+      throw new Error('unbalanced');
+    }
+    const fakeSite = `
+      export async function newFeature() {
+        await prisma.auditLog.create({
+          data: { action: 'did_a_thing', entityType: 'Widget', entityId: id },
+        });
+      }
+    `;
+    const callRe = /\b[a-zA-Z0-9_]*\.auditLog\.create\s*/g;
+    const match = callRe.exec(fakeSite);
+    const args = extractCallArgs(fakeSite, match!.index + match![0].length);
+    const viaHelper = /data\s*:\s*auditLogCreateData\s*\(/.test(args);
+    expect(viaHelper || /actorType\s*:/.test(args)).toBe(false);
+  });
+
+  // Positive control: proves the MCP-forwarding check inspects EVERY
+  // call in a forwarding file, not just the first. Round-2 review found
+  // checking a single match per file left a second, hardcoded-literal
+  // call in the same file undetected — this simulates exactly that.
+  test('a second hardcoded-literal auditLog.create in an MCP file fails the forwarding check', () => {
+    function extractCallArgs(src: string, matchEnd: number): string {
+      const open = src.indexOf('(', matchEnd);
+      let depth = 0;
+      for (let i = open; i < src.length; i++) {
+        if (src[i] === '(') depth++;
+        else if (src[i] === ')') {
+          depth--;
+          if (depth === 0) return src.slice(open, i + 1);
+        }
+      }
+      throw new Error('unbalanced');
+    }
+    const fakeMcpFile = `
+      export async function toolOne(actor: McpActor) {
+        await prisma.auditLog.create({
+          data: { actorType: actor.actorType, actorId: actor.actorId, action: 'a' },
+        });
+      }
+      export async function toolTwo() {
+        await prisma.auditLog.create({
+          data: { actorType: "HUMAN", actorId: 'x', action: 'b' },
+        });
+      }
+    `;
+    const callRe = /\b[a-zA-Z0-9_]*\.auditLog\.create\s*/g;
+    const matches: RegExpExecArray[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = callRe.exec(fakeMcpFile))) matches.push(m);
+    expect(matches.length).toBe(2);
+
+    const results = matches.map((match) => {
+      const args = extractCallArgs(fakeMcpFile, match.index + match[0].length);
+      return /actorType\s*:\s*actor\.actorType\b/.test(args);
+    });
+    // The real check requires ALL calls to forward — the second call
+    // (a hardcoded literal) must make that requirement fail overall.
+    expect(results).toEqual([true, false]);
+    expect(results.every(Boolean)).toBe(false);
+  });
 });
 
