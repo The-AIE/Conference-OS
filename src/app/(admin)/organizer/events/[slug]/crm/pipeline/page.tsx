@@ -3,68 +3,57 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-export const dynamic = 'force-dynamic';
+export const dynamic = "force-dynamic";
 
-import { notFound } from 'next/navigation';
-import { requireAdminOrDemoEvent } from '@/lib/auth';
-import { prisma } from '@/lib/db';
-import { listCrmPipelineDeals } from '@/lib/crm/pipeline-read';
-import { groupSponsorPipelineDeals } from '@/lib/crm/sponsor-pipeline';
-import CrmNav from '../crm-nav';
-import PipelineBoard from './pipeline-board';
+import { notFound } from "next/navigation";
+import { readSponsorshipWorkspace } from "@/lib/crm/sponsorship-workspace-read";
+import CrmNav from "../crm-nav";
+import SponsorshipPortfolio from "./sponsorship-portfolio";
 
 interface CrmPipelinePageProps {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{
+    pageSize?: string | string[];
+    portfolioCursor?: string | string[];
+    candidateCursor?: string | string[];
+    unqualifiedPageSize?: string | string[];
+    unqualifiedCursor?: string | string[];
+  }>;
 }
 
-export default async function CrmPipelinePage({ params }: CrmPipelinePageProps) {
-  const { slug } = await params;
-  await requireAdminOrDemoEvent(slug);
+function first(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
 
-  const event = await prisma.event.findUnique({
-    where: { slug },
-    select: { id: true, slug: true, name: true },
+export default async function CrmPipelinePage({
+  params,
+  searchParams,
+}: CrmPipelinePageProps) {
+  const [{ slug }, query] = await Promise.all([params, searchParams]);
+  const pageSizeRaw = first(query.pageSize);
+  const workspace = await readSponsorshipWorkspace(slug, {
+    pageSize: pageSizeRaw == null ? undefined : Number(pageSizeRaw),
+    portfolioCursor: first(query.portfolioCursor),
+    candidateCursor: first(query.candidateCursor),
+    unqualifiedPageSize:
+      first(query.unqualifiedPageSize) == null
+        ? undefined
+        : Number(first(query.unqualifiedPageSize)),
+    unqualifiedCursor: first(query.unqualifiedCursor),
   });
-  if (!event) notFound();
-
-  const pipeline = await listCrmPipelineDeals(event.id, event.slug);
-  const groupedDeals = groupSponsorPipelineDeals(
-    pipeline.stages,
-    pipeline.deals,
-  );
-  const boardStages = pipeline.stages.map(({ id, key, name }) => ({
-    id,
-    key,
-    name,
-  }));
+  if (!workspace) notFound();
 
   return (
     <div className="min-h-screen bg-gray-900 p-6 text-white">
       <div className="mx-auto max-w-7xl">
         <header className="mb-2">
-          <h1 className="text-4xl font-bold">{event.name}</h1>
+          <h1 className="text-4xl font-bold">{workspace.event.name}</h1>
           <p className="text-gray-400">
-            Sponsor pipeline — Prospect → Committed → Paid. Moves update the
-            deal stage (and paid flag when set to Paid).
+            Event sponsorships with deal, work, and conversation context.
           </p>
         </header>
-        <CrmNav slug={event.slug} active="pipeline" />
-
-        <div className="mb-4 flex flex-wrap gap-4 text-sm text-gray-400">
-          {pipeline.stages.map((stage) => (
-            <span key={stage.id}>
-              <span className="font-medium text-gray-200">{stage.name}</span>:{' '}
-              {groupedDeals.columns[stage.key].length}
-            </span>
-          ))}
-        </div>
-
-        <PipelineBoard
-          slug={event.slug}
-          stages={boardStages}
-          columns={groupedDeals.columns}
-          unmatched={groupedDeals.unmatched}
-        />
+        <CrmNav slug={workspace.event.slug} active="pipeline" />
+        <SponsorshipPortfolio workspace={workspace} />
       </div>
     </div>
   );
