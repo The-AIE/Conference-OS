@@ -16,12 +16,14 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { getCrmContactRoleHistory } from "./crm/contact-history";
-import type { McpAuthContext } from "./mcp-acl";
-import { mcpAuditActor } from "./mcp-acl";
 import {
   addCrmNote,
   addCrmTask,
   assignCrmTag,
+} from "./crm/subject-commands";
+import type { McpAuthContext } from "./mcp-acl";
+import { mcpAuditActor } from "./mcp-acl";
+import {
   listCrmPeople,
   listSupportCases,
   listUnrenewedSponsors,
