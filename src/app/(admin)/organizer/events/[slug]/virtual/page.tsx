@@ -15,6 +15,10 @@ import {
 } from '@/lib/esp/beehiiv-webinars';
 import VirtualManager from './virtual-manager';
 import { isVirtualLinkOnlyMode } from '@/lib/virtual-link-only';
+import {
+  toVirtualManagerEvent,
+  VIRTUAL_MANAGER_EVENT_SELECT,
+} from './virtual-manager-types';
 
 interface VirtualPageProps {
   params: Promise<{
@@ -28,18 +32,7 @@ export default async function VirtualPage({ params }: VirtualPageProps) {
 
   const event = await prisma.event.findUnique({
     where: { slug },
-    include: {
-      // Include drafts/unpublished so organizers can configure virtual
-      // sessions before publishing the schedule entry.
-      sessions: {
-        include: {
-          virtualSession: true,
-          room: true,
-          track: true,
-        },
-        orderBy: { startTime: 'asc' },
-      },
-    },
+    select: VIRTUAL_MANAGER_EVENT_SELECT,
   });
 
   if (!event) {
@@ -48,27 +41,7 @@ export default async function VirtualPage({ params }: VirtualPageProps) {
 
   const linkOnly = isVirtualLinkOnlyMode(event);
 
-  // Serialize dates for client component
-  const serializedEvent = {
-    ...event,
-    startDate: event.startDate.toISOString(),
-    endDate: event.endDate.toISOString(),
-    createdAt: event.createdAt.toISOString(),
-    updatedAt: event.updatedAt.toISOString(),
-    sessions: event.sessions.map((session) => ({
-      ...session,
-      startTime: session.startTime.toISOString(),
-      endTime: session.endTime.toISOString(),
-      createdAt: session.createdAt.toISOString(),
-      virtualSession: session.virtualSession
-        ? {
-            ...session.virtualSession,
-            createdAt: session.virtualSession.createdAt.toISOString(),
-            updatedAt: session.virtualSession.updatedAt.toISOString(),
-          }
-        : null,
-    })),
-  };
+  const clientEvent = toVirtualManagerEvent(event);
 
   // Passive Beehiiv status for create/link UI (#468) — never includes secrets.
   const beehiivStatus = {
@@ -94,7 +67,7 @@ export default async function VirtualPage({ params }: VirtualPageProps) {
       </div>
 
       <VirtualManager
-        event={serializedEvent}
+        event={clientEvent}
         beehiivStatus={beehiivStatus}
         linkOnly={linkOnly}
       />

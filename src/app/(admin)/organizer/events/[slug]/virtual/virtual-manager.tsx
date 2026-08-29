@@ -39,52 +39,14 @@ import WebinarCsvImportPanel from './webinar-csv-import-panel';
 import type { WebinarProvider, VirtualSessionStatus } from '@prisma/client';
 import { getWebinarProviderLabel } from '@/lib/webinar-providers';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
+import type { VirtualManagerEvent } from './virtual-manager-types';
 
 type VirtualRegistrationRow = Awaited<
   ReturnType<typeof getVirtualRegistrations>
 >['registrations'][number];
 
 interface VirtualManager {
-  event: {
-    id: string;
-    name: string;
-    slug: string;
-    eventFormat: string;
-    webinarProvider?: WebinarProvider | null;
-    webinarAccountId?: string | null;
-    webinarApiKey?: string | null;
-    sessions: Array<{
-      id: string;
-      title: string;
-      speakerName?: string | null;
-      startTime: string;
-      endTime: string;
-      description?: string | null;
-      isPublished?: boolean;
-      room?: { name: string } | null;
-      track?: { name: string; color?: string | null } | null;
-      virtualSession?: {
-        id: string;
-        sessionId: string;
-        provider: string;
-        externalId?: string | null;
-        joinUrl?: string | null;
-        hostUrl?: string | null;
-        registrationUrl?: string | null;
-        streamKey?: string | null;
-        streamUrl?: string | null;
-        youtubeVideoId?: string | null;
-        youtubeStreamKey?: string | null;
-        recordingUrl?: string | null;
-        status: string;
-        attendeeCount?: number | null;
-        peakConcurrent?: number | null;
-        avgWatchTime?: number | null;
-        createdAt: string;
-        updatedAt: string;
-      } | null;
-    }>;
-  };
+  event: VirtualManagerEvent;
   beehiivStatus: BeehiivWebinarUiStatus;
   /** #786: event-level link-only (default on). */
   linkOnly: boolean;
