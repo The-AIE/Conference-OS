@@ -95,3 +95,32 @@ branch have zero effect on an install until someone advances its pin branch.
    `config/protected-database-hosts.json` / `PROTECTED_DATABASE_HOSTS`.
    Preview/branch builds refuse to apply migrations against any protected
    host (#1097), but they should not be pointed at that host at all.
+
+## Install-owned imagery (#1106)
+
+A healthy install serves speaker photos, sponsor logos, event banners, org
+marquee logos, and slide decks from **its own storage** (UploadThing, via
+the same provider as the #1099 `eventImage` route). `IMAGE_REMOTE_HOSTS`
+(#1100) is a bridge for legacy/CDN hosts so `next/image` will still render
+them — it is not the destination. A database dump plus install-owned
+storage should be enough to stand the site up; URLs that still point at a
+third-party deployment (historically `allthingsai-org.vercel.app`) or the
+dying Vercel Blob store are a portability risk.
+
+Audit (no fetches, no writes):
+
+```
+node scripts/ingest-external-images.mjs --dry-run
+```
+
+Re-host and rewrite URL columns after the new upload is confirmed durable
+(never deletes the source; re-running is a no-op for already-migrated
+rows). `--live` against a protected DATABASE_URL is owner-gated:
+
+```
+node scripts/ingest-external-images.mjs --live
+node scripts/ingest-external-images.mjs --live --allow-protected-db
+```
+
+After a successful ATA run, zero image URLs should point at
+`allthingsai-org.vercel.app`.
