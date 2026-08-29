@@ -11,7 +11,7 @@ import { nanoid } from 'nanoid';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { assertNotBot } from '@/lib/bot-protection';
-import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
+import { assertNotDemoEventBySlug, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { sendEmail } from '@/lib/resend';
 import {
   auditFingerprint,
@@ -98,8 +98,17 @@ export async function requestTicketTransferLink(
   }
 
   // Demo Mode: reject all mutations against demo-enabled events.
-  // Placed before the try/catch so the DemoModeMutationError propagates directly.
-  await assertNotDemoEventBySlug(input.eventSlug);
+  // #1666: return the normal action-result shape rather than letting the
+  // error propagate — a Server Action masks an uncaught throw to a generic
+  // 500 with no useful message for the caller.
+  try {
+    await assertNotDemoEventBySlug(input.eventSlug);
+  } catch (error) {
+    if (error instanceof DemoModeMutationError) {
+      return { error: error.message };
+    }
+    throw error;
+  }
 
   try {
     const now = new Date();
@@ -353,8 +362,17 @@ export async function transferTicket(
   }
 
   // Demo Mode: reject all mutations against demo-enabled events.
-  // Placed before the try/catch so the DemoModeMutationError propagates directly.
-  await assertNotDemoEventBySlug(input.eventSlug);
+  // #1666: return the normal action-result shape rather than letting the
+  // error propagate — a Server Action masks an uncaught throw to a generic
+  // 500 with no useful message for the caller.
+  try {
+    await assertNotDemoEventBySlug(input.eventSlug);
+  } catch (error) {
+    if (error instanceof DemoModeMutationError) {
+      return { error: error.message };
+    }
+    throw error;
+  }
 
   try {
     const origin = await getRequestOrigin();

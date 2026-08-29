@@ -8,7 +8,7 @@
 import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { assertNotBot } from '@/lib/bot-protection';
-import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
+import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { enqueueBeehiivRegistrantPush } from '@/lib/esp/webinar-registrant-dispatch';
 import { recordVirtualRegistrationActivity } from '@/lib/activity-write-server';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
@@ -39,7 +39,6 @@ export async function registerForVirtualSession(
 
   // Demo Mode: resolve the event for this virtual session and reject if
   // demo-enabled. Uses the server-side DB flag, not any client-supplied param.
-  // Placed before the try/catch so the DemoModeMutationError propagates directly.
   const virtualSession = await prisma.virtualSession.findUnique({
     where: { id: virtualSessionId },
     select: {
@@ -52,7 +51,17 @@ export async function registerForVirtualSession(
     },
   });
   if (virtualSession?.session?.eventId) {
-    await assertNotDemoEvent(virtualSession.session.eventId);
+    // #1666: return the normal action-result shape rather than letting the
+    // error propagate — a Server Action masks an uncaught throw to a
+    // generic 500 with no useful message for the caller.
+    try {
+      await assertNotDemoEvent(virtualSession.session.eventId);
+    } catch (error) {
+      if (error instanceof DemoModeMutationError) {
+        return { success: false, error: error.message };
+      }
+      throw error;
+    }
   }
 
   // #786: link-only events have no in-app registration path.

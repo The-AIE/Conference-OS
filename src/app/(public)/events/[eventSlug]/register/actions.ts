@@ -10,7 +10,7 @@ import { applyDiscountCents } from '@/lib/ticket-price';
 import { prisma } from '@/lib/db';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { assertNotBot } from '@/lib/bot-protection';
-import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
+import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { snapshotRegistrationIdentity } from '@/lib/person-avatar';
 import { parseRegistrationSmsPreferences } from '@/lib/registration-contact';
 import type { DiscountCode, Registration } from '@prisma/client';
@@ -261,9 +261,19 @@ export async function createRegistration(
 
   // Demo Mode: reject all mutations against demo-enabled events before any
   // DB write. The check reads the server-side `demoMode` flag — not any
-  // client-supplied parameter — so it cannot be forged. Placed before the
-  // try/catch so the DemoModeMutationError propagates directly.
-  await assertNotDemoEvent(input.eventId);
+  // client-supplied parameter — so it cannot be forged.
+  // #1666: a Server Action cannot carry a custom HTTP status for a thrown
+  // error — Next.js masks an uncaught throw to a generic 500 that never
+  // reaches the caller with a useful message, so this returns the normal
+  // action-result shape instead of letting it propagate.
+  try {
+    await assertNotDemoEvent(input.eventId);
+  } catch (error) {
+    if (error instanceof DemoModeMutationError) {
+      return { error: error.message };
+    }
+    throw error;
+  }
 
   try {
     const firstName = input.firstName?.trim();
@@ -571,7 +581,17 @@ export async function requestInvoiceRegistration(
   if (!bot.ok) return { error: bot.error };
 
   // Demo Mode: reject all mutations against demo-enabled events.
-  await assertNotDemoEvent(input.eventId);
+  // #1666: return the normal action-result shape rather than letting the
+  // error propagate — a Server Action masks an uncaught throw to a generic
+  // 500 with no useful message for the caller.
+  try {
+    await assertNotDemoEvent(input.eventId);
+  } catch (error) {
+    if (error instanceof DemoModeMutationError) {
+      return { error: error.message };
+    }
+    throw error;
+  }
 
   try {
     const firstName = input.firstName?.trim();

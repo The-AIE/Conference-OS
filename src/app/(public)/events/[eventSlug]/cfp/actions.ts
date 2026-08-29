@@ -409,8 +409,13 @@ export async function submitCfpProposal(
       },
     };
   } catch (error) {
-    // Let Demo Mode rejection propagate — callers need the 403, not a generic error.
-    if (error instanceof DemoModeMutationError) throw error;
+    // #1666: a Server Action cannot carry a custom HTTP status for a thrown
+    // error — Next.js masks it to a generic 500, so the caller never sees the
+    // real reason. Return the normal action-result shape instead, matching
+    // schedule/actions.ts's existing pattern for this same guard.
+    if (error instanceof DemoModeMutationError) {
+      return { success: false, error: error.message };
+    }
     log.error('Error submitting CFP proposal:', error);
     return {
       success: false,

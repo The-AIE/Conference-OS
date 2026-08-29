@@ -44,9 +44,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/bot-protection', () => ({
   assertNotBot: mocks.assertNotBot,
 }));
-vi.mock('@/lib/demo-mode-guard', () => ({
-  assertNotDemoEvent: mocks.assertNotDemoEvent,
-}));
+vi.mock('@/lib/demo-mode-guard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/demo-mode-guard')>();
+  return {
+    ...actual,
+    assertNotDemoEvent: mocks.assertNotDemoEvent,
+  };
+});
 vi.mock('@/lib/rate-limit', () => ({
   assertPublicActionRateLimit: vi.fn().mockResolvedValue({ ok: true }),
 }));
@@ -371,22 +375,23 @@ describe('createGroupOrder termsAccepted gate (#20)', () => {
   });
 
   it('refuses a demoMode paid group order before inventory or Stripe (#1425)', async () => {
-    mocks.assertNotDemoEvent.mockRejectedValueOnce(
-      new Error('Mutations are not permitted in Demo Mode.'),
-    );
+    const { DemoModeMutationError } = await import('@/lib/demo-mode-guard');
+    mocks.assertNotDemoEvent.mockRejectedValueOnce(new DemoModeMutationError());
     mocks.ticketTypeFindFirst.mockResolvedValue({
       price: 19900,
       name: 'Demo GA',
     });
 
-    await expect(
-      createGroupOrder({
-        ...GROUP_INPUT,
-        paymentMethod: 'STRIPE',
-        termsAccepted: true,
-        quantity: 5,
-      }),
-    ).rejects.toThrow('Demo Mode');
+    // #1666: a Server Action can't carry a custom HTTP status for a thrown
+    // error, so the guard rejection now returns the normal result shape
+    // instead of propagating as an uncaught throw.
+    const result = await createGroupOrder({
+      ...GROUP_INPUT,
+      paymentMethod: 'STRIPE',
+      termsAccepted: true,
+      quantity: 5,
+    });
+    expect(result.error).toMatch(/Demo Mode/i);
 
     expect(mocks.assertNotDemoEvent).toHaveBeenCalledWith('evt-1');
     expect(mocks.runInventoryTransaction).not.toHaveBeenCalled();

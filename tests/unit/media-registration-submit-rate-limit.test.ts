@@ -40,10 +40,14 @@ vi.mock('@/lib/db', () => ({
 }));
 
 vi.mock('@/lib/resend', () => ({ sendEmail: mocks.sendEmail }));
-vi.mock('@/lib/demo-mode-guard', () => ({
-  assertNotDemoEventBySlug: mocks.assertNotDemoEventBySlug,
-  assertNotDemoEvent: vi.fn(),
-}));
+vi.mock('@/lib/demo-mode-guard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/demo-mode-guard')>();
+  return {
+    ...actual,
+    assertNotDemoEventBySlug: mocks.assertNotDemoEventBySlug,
+    assertNotDemoEvent: vi.fn(),
+  };
+});
 vi.mock('@/lib/auth', () => ({
   requireAdmin: vi.fn(),
 }));
@@ -120,6 +124,16 @@ describe('submitMediaRegistration rate limit + honeypot (#791)', () => {
         fields: expect.not.objectContaining({ email: expect.anything() }),
       })
     );
+  });
+
+  it('#1666: returns a real error instead of a raw throw on a demo-enabled event', async () => {
+    const { DemoModeMutationError } = await import('@/lib/demo-mode-guard');
+    mockIp('10.0.10.2');
+    mocks.assertNotDemoEventBySlug.mockRejectedValueOnce(new DemoModeMutationError());
+    const result = await submitMediaRegistration('test-event', VALID_FORM);
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Demo Mode/i);
+    expect(mocks.mediaCreate).not.toHaveBeenCalled();
   });
 
   it('rate-limits the 11th submission from the same IP within one minute', async () => {
