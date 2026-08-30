@@ -17,6 +17,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   DEMO_CFP_SUBMISSIONS,
   DEMO_EMAIL_DOMAIN,
+  DEMO_EVENT_MEMBERS,
+  DEMO_EVENT_REVIEWS,
   DEMO_EVENT_SLUG,
   DEMO_PERSONAS,
   DEMO_SCHOLARSHIPS,
@@ -185,6 +187,9 @@ describe("seed-demo non-admin role fixtures", () => {
     for (const s of DEMO_SCHOLARSHIPS) {
       expect(s.email.endsWith(`@${DEMO_EMAIL_DOMAIN}`)).toBe(true);
     }
+    for (const m of DEMO_EVENT_MEMBERS) {
+      expect(m.email.endsWith(`@${DEMO_EMAIL_DOMAIN}`)).toBe(true);
+    }
   });
 
   it("uses a stable demo event slug", () => {
@@ -245,5 +250,47 @@ describe("seed-demo non-admin role fixtures", () => {
     // Compile-time contract; runtime mirrors the constant.
     const sample: TicketTier = "free";
     expect(TICKET_TIERS.includes(sample)).toBe(true);
+  });
+});
+
+describe("seed-demo EventReview fixtures (#1730)", () => {
+  it("seeds a non-uniform rating mix including scores below 5", () => {
+    const ratings = new Set(DEMO_EVENT_REVIEWS.map((r) => r.rating));
+    expect(ratings.has(5)).toBe(true);
+    expect(ratings.has(4)).toBe(true);
+    expect(ratings.has(3)).toBe(true);
+    expect(ratings.has(2)).toBe(true);
+  });
+
+  it("highlights at least one review and leaves one PENDING for the queue", () => {
+    expect(DEMO_EVENT_REVIEWS.some((r) => r.isHighlighted === true)).toBe(true);
+    const pending = DEMO_EVENT_REVIEWS.filter((r) => r.status === "PENDING");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.isHighlighted).toBeFalsy();
+  });
+});
+
+describe("seed-demo EventMember fixtures (#1730)", () => {
+  it("seeds OWNER, ADMIN, and REVIEWER grants with unique demo emails", () => {
+    const roles = new Set(DEMO_EVENT_MEMBERS.map((m) => m.role));
+    expect(roles.has("OWNER")).toBe(true);
+    expect(roles.has("ADMIN")).toBe(true);
+    expect(roles.has("REVIEWER")).toBe(true);
+    expect(DEMO_EVENT_MEMBERS.length).toBeGreaterThanOrEqual(2);
+    expect(DEMO_EVENT_MEMBERS.length).toBeLessThanOrEqual(4);
+
+    const emails = DEMO_EVENT_MEMBERS.map((m) => m.email);
+    expect(new Set(emails).size).toBe(emails.length);
+
+    const occupied = new Set([
+      ...DEMO_PERSONAS.map((p) => p.email),
+      ...DEMO_CFP_SUBMISSIONS.map((c) => c.email),
+      ...DEMO_SCHOLARSHIPS.map((s) => s.email),
+    ]);
+    for (const email of emails) {
+      expect(occupied.has(email), `EventMember email collides: ${email}`).toBe(
+        false,
+      );
+    }
   });
 });

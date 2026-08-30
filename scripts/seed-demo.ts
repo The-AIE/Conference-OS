@@ -14,7 +14,9 @@ import { makeSeedBatch } from "./seed-batch";
  * - Users/roles across ALL non-admin roles: attendee, speaker, sponsor,
  *   reviewer, promoter, volunteer/staff — as DB-side records (Clerk
  *   metadata is not seedable). Representative registrations, CFP
- *   submissions, scholarship applications, sponsorships, sessions.
+ *   submissions, scholarship applications, sponsorships, sessions,
+ *   conference-level EventReview social proof, and event-scoped EventMember
+ *   ACL (OWNER/ADMIN/REVIEWER). EventMember ADMIN is not a site administrator.
  *
  * Administrator is NEVER created here. Admin is set via first-run setup
  * (#28 / bootstrap). Do not seed admin credentials.
@@ -433,6 +435,120 @@ export const DEMO_SCHOLARSHIPS: DemoScholarshipFixture[] = [
   },
 ];
 
+export type DemoEventReviewFixture = {
+  rating: number;
+  npsScore?: number;
+  comment: string;
+  attendeeName: string;
+  isHighlighted?: boolean;
+  status?: "PENDING" | "APPROVED" | "REJECTED";
+};
+
+/**
+ * Conference-level reviews for the recap page and public social proof.
+ *
+ * Ratings run 5 down to 2 on purpose. Seeding all fives would leave the
+ * average, the sort, the filter, and the moderation queue untested, and it
+ * would make the public rollup read as fabricated. The low scores complain
+ * about capacity, queueing, and an overrunning workshop — the things that
+ * actually go wrong at a sold-out event — rather than being hostile.
+ *
+ * One entry is left PENDING so the organizer moderation queue has something
+ * in it on first run.
+ */
+export const DEMO_EVENT_REVIEWS: DemoEventReviewFixture[] = [
+  {
+    rating: 5,
+    npsScore: 10,
+    comment:
+      "The bounded-autonomy keynote was the first time I have heard an organizer admit what the agents actually decide versus what a human still has to. I rewrote our check-in runbook on the flight home.",
+    attendeeName: "Nora Pell",
+    isHighlighted: true,
+  },
+  {
+    rating: 5,
+    npsScore: 9,
+    comment:
+      "Scholarship intake that does not feel like a lottery is rare. The demo of the review queue, denials with consolation codes, and the approved-comp path was worth the ticket by itself.",
+    attendeeName: "Dev Rahman",
+    isHighlighted: true,
+  },
+  {
+    rating: 5,
+    npsScore: 9,
+    comment:
+      "Small venue, sharp program. I spent the hallway track arguing about badge-printer kill switches and left with three people I will keep working with.",
+    attendeeName: "Marisol Vega",
+  },
+  {
+    rating: 4,
+    npsScore: 8,
+    comment:
+      "Excellent ops content. Docking a point because the popular workshop filled before I could transfer off the waitlist — please stream the overflow next year.",
+    attendeeName: "Owen Blake",
+  },
+  {
+    rating: 4,
+    npsScore: 8,
+    comment:
+      "Strong signal-to-noise. Ten minutes between sessions is not enough when everyone is trying to reprint a badge that jammed at lunch.",
+    attendeeName: "Sable Truong",
+  },
+  {
+    rating: 4,
+    npsScore: 7,
+    comment:
+      "Good value and genuinely practitioner-led. The pre-read for the autonomy lab went out late, so the first hour was environment setup instead of the actual material.",
+    attendeeName: "Micah Dorn",
+  },
+  {
+    rating: 3,
+    npsScore: 6,
+    comment:
+      "Talks were solid but registration backed into the lobby people were trying to leave. Worth fixing before you sell this many tickets again.",
+    attendeeName: "Helena Cho",
+  },
+  {
+    rating: 3,
+    npsScore: 6,
+    comment:
+      "Content held up. Calling the breakout a keynote hall is a stretch — I watched the opening from the doorway on a phone screen.",
+    attendeeName: "Rafi Mendel",
+  },
+  {
+    rating: 2,
+    npsScore: 4,
+    comment:
+      "The check-in crew workshop ran forty minutes over and I missed the session I actually flew in for. If a block is ninety minutes, end it at ninety minutes.",
+    attendeeName: "Quinn Adler",
+  },
+  {
+    rating: 5,
+    npsScore: 9,
+    comment:
+      "Second year at this demo summit and I still leave with something I ship the following week rather than a tote bag.",
+    attendeeName: "Talia Nguyen",
+    status: "PENDING",
+  },
+];
+
+export type DemoEventMemberFixture = {
+  email: string;
+  role: "OWNER" | "ADMIN" | "REVIEWER";
+};
+
+/**
+ * Organizer-workspace ACL grants for the demo event. EventMemberRole is
+ * OWNER | ADMIN | REVIEWER — not a public-facing job title. userId stays
+ * null: assignment may predate sign-in (schema comment on EventMember).
+ * Emails are distinct from DEMO_PERSONAS / CFP / scholarship fixtures.
+ */
+export const DEMO_EVENT_MEMBERS: DemoEventMemberFixture[] = [
+  { email: "morgan.helm@example.com", role: "OWNER" },
+  { email: "alex.ops@example.com", role: "ADMIN" },
+  { email: "jordan.panel@example.com", role: "REVIEWER" },
+];
+
 // ─── Time helpers ──────────────────────────────────────────
 
 /** Demo event dates: 2027-09-14–15 (America/New_York, EDT = UTC-4). */
@@ -477,6 +593,16 @@ export async function clearDemoEventChildren(
     where: { eventId },
   });
   console.log(`   cfpReviewer: ${delReviewers.count}`);
+
+  const delEventReviews = await prisma.eventReview.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   eventReview: ${delEventReviews.count}`);
+
+  const delEventMembers = await prisma.eventMember.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   eventMember: ${delEventMembers.count}`);
 
   await prisma.scholarshipApplication.updateMany({
     where: { eventId },
@@ -1032,6 +1158,60 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
     console.log(`   + [${s.status}] ${s.firstName} ${s.lastName}`);
   }
 
+  // ── Event reviews (conference-level social proof) ────────
+  // Deliberately NOT all fives. A test dataset where every rating is
+  // perfect never exercises averaging, sorting, filtering, or the
+  // moderation queue — and it makes the public rollup look fake.
+  console.log("\n🌟 Event reviews…");
+  let eventReviewCount = 0;
+  for (const r of DEMO_EVENT_REVIEWS) {
+    await prisma.eventReview.create({
+      data: {
+        eventId,
+        rating: r.rating,
+        npsScore: r.npsScore,
+        comment: r.comment,
+        attendeeName: r.attendeeName,
+        status: r.status ?? "APPROVED",
+        isHighlighted: r.isHighlighted ?? false,
+        source: "WEB",
+        // Spread across the fortnight after the event so "recent first"
+        // ordering has something real to sort.
+        createdAt: new Date(
+          `2027-09-${String(16 + (eventReviewCount % 14)).padStart(2, "0")}T12:00:00Z`,
+        ),
+      },
+    });
+    eventReviewCount += 1;
+  }
+  const ratingSpread = DEMO_EVENT_REVIEWS.reduce<Record<number, number>>(
+    (acc, r) => {
+      acc[r.rating] = (acc[r.rating] ?? 0) + 1;
+      return acc;
+    },
+    {},
+  );
+  console.log(`   event reviews: ${eventReviewCount}`);
+  console.log(`   rating spread: ${JSON.stringify(ratingSpread)}`);
+
+  // ── Event members (organizer workspace ACL) ──────────────
+  console.log("\n👥 Event members…");
+  let eventMemberCount = 0;
+  for (const m of DEMO_EVENT_MEMBERS) {
+    await prisma.eventMember.create({
+      data: {
+        eventId,
+        userId: null,
+        email: m.email,
+        role: m.role,
+        status: "ACTIVE",
+      },
+    });
+    eventMemberCount += 1;
+    console.log(`   + ${m.email} [${m.role}]`);
+  }
+  console.log(`   event members: ${eventMemberCount}`);
+
   // ── Summary ──────────────────────────────────────────────
   const counts = {
     tickets: await prisma.ticketType.count({ where: { eventId } }),
@@ -1045,6 +1225,8 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
       where: { eventId },
     }),
     sessions: await prisma.session.count({ where: { eventId } }),
+    eventReviews: await prisma.eventReview.count({ where: { eventId } }),
+    eventMembers: await prisma.eventMember.count({ where: { eventId } }),
   };
 
   console.log("\n════════════════════════════════════════");
@@ -1059,6 +1241,8 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
   console.log(`   volunteer signups: ${counts.volunteers}`);
   console.log(`   scholarships: ${counts.scholarships}`);
   console.log(`   sessions: ${counts.sessions}`);
+  console.log(`   event reviews: ${counts.eventReviews}`);
+  console.log(`   event members: ${counts.eventMembers}`);
   console.log(
     "   admin: NOT seeded (use first-run setup / bootstrap — issue #28)"
   );

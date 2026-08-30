@@ -19,7 +19,8 @@ import { createPrismaClient } from "@/lib/prisma-factory";
  * Populates: tracks, sessions/speakers, tickets, iconic 14-sponsor lineup,
  * structured vendors (#738 / #362) linked to expense items, expenses,
  * registrations, scholarships, volunteers, session signups, CFP submissions
- * (+ scores on UNDER_REVIEW), and session reviews.
+ * (+ scores on UNDER_REVIEW), session reviews, conference-level EventReview
+ * social proof, and event-scoped EventMember ACL (OWNER/ADMIN/REVIEWER).
  *
  * HARD SAFETY
  * ───────────
@@ -1743,6 +1744,154 @@ const REVIEW_ATTENDEES = [
   "Tessa Quark",
 ];
 
+/**
+ * Conference-level reviews for the recap page and public social proof.
+ *
+ * Ratings run 5 down to 2 on purpose. Seeding all fives would leave the
+ * average, the sort, the filter, and the moderation queue untested, and it
+ * would make the public rollup read as fabricated. The low scores complain
+ * about capacity, queueing, and an overrunning workshop — the things that
+ * actually go wrong at a sold-out event — rather than being hostile.
+ *
+ * One entry is left PENDING so the organizer moderation queue has something
+ * in it on first run.
+ */
+type EventReviewBlueprint = {
+  rating: number;
+  npsScore?: number;
+  comment: string;
+  attendeeName: string;
+  isHighlighted?: boolean;
+  status?: "PENDING" | "APPROVED" | "REJECTED";
+};
+
+const EVENT_REVIEWS: EventReviewBlueprint[] = [
+  {
+    rating: 5,
+    npsScore: 10,
+    comment:
+      "Best-run conference I have attended in years. Check-in took under a minute, every room started on time, and nobody tried to sell me a platform. Whatever the ops crew bottled, I want it.",
+    attendeeName: "Nova Brightwater",
+    isHighlighted: true,
+  },
+  {
+    rating: 5,
+    npsScore: 10,
+    comment:
+      "I came skeptical about agents running an event and left convinced. Mission Control for Agent Swarms was the first ops talk that treated kill switches as a feature, not a footnote.",
+    attendeeName: "Emin Castellan",
+    isHighlighted: true,
+  },
+  {
+    rating: 5,
+    npsScore: 9,
+    comment:
+      "The concierge recommendations actually matched my interests. I met three people I will keep working with, which has never happened at a conference this size.",
+    attendeeName: "Priya Solavant",
+  },
+  {
+    rating: 5,
+    npsScore: 9,
+    comment:
+      "Two days that respected my time. Deep content, an electric hallway track, and I left with a concrete plan instead of a tote bag of flyers.",
+    attendeeName: "Dario Fenn",
+  },
+  {
+    rating: 4,
+    npsScore: 9,
+    comment:
+      "Fantastic speakers and a genuinely useful workshop track. Only wish there were more seats in the popular labs — a good problem to have, but still a problem if you flew in for one of them.",
+    attendeeName: "Yuki Marlowe",
+  },
+  {
+    rating: 4,
+    npsScore: 8,
+    comment:
+      "Really strong overall. Venue was easy to navigate and the food lines moved fast. A couple of sessions ran dense, and ten minutes in a single-file corridor is not a break.",
+    attendeeName: "Grace Odiambo",
+  },
+  {
+    rating: 4,
+    npsScore: 8,
+    comment:
+      "Loved the depth of the Mission Control track. Practical, honest about failure modes, no hype. Docking a point because the schedule app lagged a room swap until after it had already happened.",
+    attendeeName: "Tomas Vireo",
+  },
+  {
+    rating: 4,
+    npsScore: 8,
+    comment:
+      "Excellent value. Hard engineering talks and strategy sessions were well balanced. Would love an even bigger expo floor next time — the community-partner row felt squeezed.",
+    attendeeName: "Selin Aritz",
+  },
+  {
+    rating: 4,
+    npsScore: 7,
+    comment:
+      "Good event with real substance. The swarm-ops pre-read went out late, so a chunk of the first lab hour was environment setup instead of the actual material.",
+    attendeeName: "Ravi Chandrasar",
+  },
+  {
+    rating: 3,
+    npsScore: 6,
+    comment:
+      "Content was strong but logistics were rough. Registration backed into the room people were trying to leave. Worth fixing before you sell this many tickets again.",
+    attendeeName: "Hale Bergström",
+  },
+  {
+    rating: 3,
+    npsScore: 6,
+    comment:
+      "Solid talks, but calling that breakout a keynote hall is a stretch. I watched the opening from a corridor on a phone screen.",
+    attendeeName: "Bruno Kessler",
+  },
+  {
+    rating: 3,
+    npsScore: 7,
+    comment:
+      "Enjoyed it overall. Wifi dropped during the afternoon block on day one, which was awkward for a workshop that needed package installs.",
+    attendeeName: "Aiko Tanager",
+  },
+  {
+    rating: 2,
+    npsScore: 4,
+    comment:
+      "The agent-coordination workshop ran forty minutes over and I missed the session I actually flew in for. If a lab is ninety minutes, end it at ninety minutes — some of us cannot simply catch the next one.",
+    attendeeName: "Cormac Wren",
+  },
+  {
+    rating: 2,
+    npsScore: 3,
+    comment:
+      "Sold out means sold out. Selling standing room for a lab that seats thirty is not a capacity strategy, it is an apology in advance. The content deserved a better room.",
+    attendeeName: "Lucia Fernandes",
+  },
+  {
+    rating: 5,
+    npsScore: 10,
+    comment:
+      "The scholarship program got me in the door and the experience exceeded every expectation. Inclusive, well-run, and I am already planning to bring my team next year.",
+    attendeeName: "Imani Okafor",
+    status: "PENDING",
+  },
+];
+
+/**
+ * Organizer-workspace ACL grants for the demo event. EventMemberRole is
+ * OWNER | ADMIN | REVIEWER — not a public-facing job title. userId stays
+ * null: assignment may predate sign-in (schema comment on EventMember).
+ */
+type EventMemberBlueprint = {
+  email: string;
+  role: "OWNER" | "ADMIN" | "REVIEWER";
+};
+
+const EVENT_MEMBERS: EventMemberBlueprint[] = [
+  { email: "mira.helm@demo.space", role: "OWNER" },
+  { email: "cade.ops@demo.space", role: "ADMIN" },
+  { email: "lina.panel@demo.space", role: "REVIEWER" },
+];
+
 // ─── Tickets ───────────────────────────────────────────────
 
 const TICKET_TYPES: Array<{
@@ -2849,6 +2998,16 @@ async function clearEventChildren(
   });
   console.log(`   volunteerNeed: ${delVolNeeds.count}`);
 
+  const delEventReviews = await prisma.eventReview.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   eventReview: ${delEventReviews.count}`);
+
+  const delEventMembers = await prisma.eventMember.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   eventMember: ${delEventMembers.count}`);
+
   await prisma.scholarshipApplication.updateMany({
     where: { eventId },
     data: {
@@ -3472,6 +3631,67 @@ async function main() {
     );
 
     // ═══════════════════════════════════════════════════════
+    // INSERT — event reviews (conference-level social proof)
+    // ═══════════════════════════════════════════════════════
+    // Deliberately NOT all fives. A test dataset where every rating is
+    // perfect never exercises averaging, sorting, filtering, or the
+    // moderation queue — and it makes the public rollup look fake. The
+    // spread below is 5/4/3/2 with two genuinely critical entries, and the
+    // complaints are operational (capacity, queueing, overrun) rather than
+    // hostile, which is what real post-event feedback actually looks like.
+    console.log("\n🌟 Event reviews…");
+    let eventReviewCount = 0;
+    for (const r of EVENT_REVIEWS) {
+      await prisma.eventReview.create({
+        data: {
+          eventId,
+          rating: r.rating,
+          npsScore: r.npsScore,
+          comment: r.comment,
+          attendeeName: r.attendeeName,
+          status: r.status ?? "APPROVED",
+          isHighlighted: r.isHighlighted ?? false,
+          source: "WEB",
+          // Spread across the fortnight after the event so "recent first"
+          // ordering has something real to sort.
+          createdAt: new Date(
+            `2027-06-${String(17 + (eventReviewCount % 14)).padStart(2, "0")}T12:00:00Z`,
+          ),
+        },
+      });
+      eventReviewCount += 1;
+    }
+    const ratingSpread = EVENT_REVIEWS.reduce<Record<number, number>>(
+      (acc, r) => {
+        acc[r.rating] = (acc[r.rating] ?? 0) + 1;
+        return acc;
+      },
+      {},
+    );
+    console.log(`   event reviews: ${eventReviewCount}`);
+    console.log(`   rating spread: ${JSON.stringify(ratingSpread)}`);
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — event members (organizer workspace ACL)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n👥 Event members…");
+    let eventMemberCount = 0;
+    for (const m of EVENT_MEMBERS) {
+      await prisma.eventMember.create({
+        data: {
+          eventId,
+          userId: null,
+          email: m.email,
+          role: m.role,
+          status: "ACTIVE",
+        },
+      });
+      eventMemberCount += 1;
+      console.log(`   + ${m.email} [${m.role}]`);
+    }
+    console.log(`   event members: ${eventMemberCount}`);
+
+    // ═══════════════════════════════════════════════════════
     // INSERT — ticket types + discount codes
     // ═══════════════════════════════════════════════════════
     console.log("\n🎫 Ticket types…");
@@ -3943,6 +4163,8 @@ async function main() {
     console.log(`   sponsors: ${SPONSORS.length}`);
     console.log(`   cfp submissions: ${cfpCount} (scores: ${cfpScoreTotal})`);
     console.log(`   session reviews: ${reviewTotal}`);
+    console.log(`   event reviews: ${EVENT_REVIEWS.length}`);
+    console.log(`   event members: ${EVENT_MEMBERS.length}`);
     console.log(`   vendors: ${VENDORS.length}`);
     console.log(`   expense categories: ${EXPENSES.length}`);
     console.log(`   registrations: ${REGISTRATIONS.length}`);

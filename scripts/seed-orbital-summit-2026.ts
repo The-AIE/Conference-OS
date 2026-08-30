@@ -19,7 +19,9 @@
  * Populates: ISS venue (resolve-or-create) + 11 rooms, 6 tracks, ~14 published
  * sessions with SessionSpeakers, ticket types (sold-out story), event-scoped
  * sponsor tiers + EventSponsors, a few session recaps/reviews for the recap page,
- * and one published OffsiteEvent (Cupola reception aboard the ISS — no mapsUrl).
+ * conference-level EventReview social proof, event-scoped EventMember ACL
+ * (OWNER/ADMIN/REVIEWER), and one published OffsiteEvent (Cupola reception
+ * aboard the ISS — no mapsUrl).
  *
  * HARD SAFETY
  * ───────────
@@ -571,6 +573,22 @@ const EVENT_REVIEWS: EventReviewBlueprint[] = [
     attendeeName: "Nikolai Brandt",
     status: "PENDING",
   },
+];
+
+/**
+ * Organizer-workspace ACL grants for the demo event. EventMemberRole is
+ * OWNER | ADMIN | REVIEWER — not a public-facing job title. userId stays
+ * null: assignment may predate sign-in (schema comment on EventMember).
+ */
+type EventMemberBlueprint = {
+  email: string;
+  role: "OWNER" | "ADMIN" | "REVIEWER";
+};
+
+const EVENT_MEMBERS: EventMemberBlueprint[] = [
+  { email: "nora.helm@orbital-summit.demo", role: "OWNER" },
+  { email: "kit.ops@orbital-summit.demo", role: "ADMIN" },
+  { email: "juno.panel@orbital-summit.demo", role: "REVIEWER" },
 ];
 
 const SESSIONS: SessionBlueprint[] = [
@@ -1235,6 +1253,11 @@ async function clearEventChildren(
   });
   console.log(`   eventReview: ${delEventReviews.count}`);
 
+  const delEventMembers = await prisma.eventMember.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   eventMember: ${delEventMembers.count}`);
+
   const delRegs = await prisma.registration.deleteMany({ where: { eventId } });
   console.log(`   registration: ${delRegs.count}`);
 
@@ -1705,6 +1728,26 @@ async function main() {
     console.log(`   rating spread: ${JSON.stringify(ratingSpread)}`);
 
     // ═══════════════════════════════════════════════════════
+    // INSERT — event members (organizer workspace ACL)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n👥 Event members…");
+    let eventMemberCount = 0;
+    for (const m of EVENT_MEMBERS) {
+      await prisma.eventMember.create({
+        data: {
+          eventId,
+          userId: null,
+          email: m.email,
+          role: m.role,
+          status: "ACTIVE",
+        },
+      });
+      eventMemberCount += 1;
+      console.log(`   + ${m.email} [${m.role}]`);
+    }
+    console.log(`   event members: ${eventMemberCount}`);
+
+    // ═══════════════════════════════════════════════════════
     // INSERT — ticket types (sold-out story)
     // ═══════════════════════════════════════════════════════
     console.log("\n🎫 Ticket types…");
@@ -1887,6 +1930,8 @@ async function main() {
     console.log(`   ticket sold total: ${soldTotal}`);
     console.log(`   sponsors: ${SPONSORS.length}`);
     console.log(`   session reviews: ${reviewCount}`);
+    console.log(`   event reviews: ${EVENT_REVIEWS.length}`);
+    console.log(`   event members: ${EVENT_MEMBERS.length}`);
     console.log(`   offsite events: ${offsiteCount}`);
     console.log("════════════════════════════════════════\n");
   } finally {
