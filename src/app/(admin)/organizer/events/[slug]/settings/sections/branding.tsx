@@ -24,6 +24,7 @@ import {
   resolveVisualTemplate,
   type VisualTemplateId,
 } from '@/lib/visual-templates';
+import { buildEventSegmentIcons } from '@/lib/event-favicon';
 
 interface BrandingSectionProps {
   event: Event;
@@ -185,8 +186,10 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
     }
   };
 
-  // Multi-size generateImageMetadata routes require the size id (#843 / #746).
-  const iconPreviewSrc = `/events/${event.slug}/icon/32`;
+  // Same URLs the public event <head> uses — never hand-roll a second path (#1752).
+  const segmentIcons = buildEventSegmentIcons(event.slug);
+  const iconPreviewSrc = segmentIcons.shortcut[0].url;
+  const applePreviewSrc = segmentIcons.apple[0].url;
   const effectiveLogo = logoUrl.trim();
 
   return (
@@ -306,7 +309,7 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
             <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl border border-gray-600 bg-gray-900">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={`/events/${event.slug}/apple-icon`}
+                src={applePreviewSrc}
                 alt="Apple touch icon preview"
                 width={48}
                 height={48}

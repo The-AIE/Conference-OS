@@ -5,7 +5,7 @@
  */
 
 /**
- * Per-event favicon (#746 / #389 / #843).
+ * Per-event favicon (#746 / #389 / #843 / #1752).
  *
  * Generates 32 / 192 / 512 PNGs from Event.logoUrl when set (square crop via
  * object-fit cover). Falls back to a letter mark from the event name.
@@ -13,6 +13,12 @@
  *
  * Head `<link rel="icon">` for event pages is set by the event layout via
  * buildEventSegmentIcons — root Organization.faviconUrl would otherwise win.
+ *
+ * Lives at `src/app/events/[eventSlug]/` — **outside** the `(public)` route
+ * group on purpose. Next hashes metadata-file URLs when a parent segment is a
+ * route group (`icon-9d2qa4/[id]`), but Branding & Theme and
+ * `buildEventSegmentIcons` emit `/events/{slug}/icon/32`. Putting this file
+ * under `(public)` 404s those URLs (`x-matched-path: /_not-found`).
  *
  * Node, not Edge: this route queries Postgres for the event name, and since
  * Prisma 7 that query goes through the `pg` driver adapter, which needs Node
