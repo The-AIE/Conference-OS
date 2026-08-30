@@ -15,7 +15,10 @@ import {
   ISSUE_LIST_MAX_PAGES,
   ISSUE_LIST_PAGE_SIZE,
   ISSUE_TITLE,
+  MIN_RUNS_FOR_BLIND,
+  TARGET_ACTORS_BY_WORKFLOW,
   blindIssueTitle,
+  classify,
   main,
   parseBlindStreaks,
   run,
@@ -617,4 +620,108 @@ test("escalation listing hits page cap → nothing filed, report posts, exit 1",
   );
 });
 
-// Mutation-proof: see PR body marker -> this file, tracked by #1687.
+const DEPENDABOT_PATH = ".github/workflows/dependabot-risk-triage.yml";
+const DEPENDABOT_WORKFLOW = {
+  path: DEPENDABOT_PATH,
+  name: "Dependabot risk triage",
+};
+const UNDECLARED_WORKFLOW = {
+  path: ".github/workflows/never-declared-always-skip.yml",
+  name: "Never declared always skip",
+};
+
+function actorRuns({ count, conclusion, login, status = "completed" }) {
+  return Array.from({ length: count }, (_, i) => ({
+    status,
+    conclusion,
+    actor: { login },
+    created_at: new Date(Date.now() - i * 60_000).toISOString(),
+  }));
+}
+
+test("non-target skips don't cause false BLIND", () => {
+  // Mutation-proof (#1742): emptying TARGET_ACTORS_BY_WORKFLOW (or
+  // removing this path's entry) classifies this fixture BLIND, not IDLE.
+  assert.ok(
+    Object.hasOwn(TARGET_ACTORS_BY_WORKFLOW, DEPENDABOT_PATH),
+    "exemption requires an explicit map entry for dependabot-risk-triage.yml"
+  );
+  assert.ok(
+    TARGET_ACTORS_BY_WORKFLOW[DEPENDABOT_PATH].includes("dependabot[bot]"),
+    "declared target actor is dependabot[bot]"
+  );
+  const runs = actorRuns({
+    count: 100,
+    conclusion: "skipped",
+    login: "mrhinkle",
+  });
+  const result = classify(runs, 14, DEPENDABOT_WORKFLOW);
+  assert.equal(result.state, "IDLE");
+  assert.notEqual(result.state, "BLIND");
+});
+
+test("target skip still counts", () => {
+  // Mutation-proof (#1742): treating every skip on a mapped workflow as
+  // non-target (ignoring actor) classifies this fixture IDLE, not BLIND.
+  assert.ok(MIN_RUNS_FOR_BLIND >= 3);
+  const runs = actorRuns({
+    count: MIN_RUNS_FOR_BLIND,
+    conclusion: "skipped",
+    login: "dependabot[bot]",
+  });
+  const result = classify(runs, 14, DEPENDABOT_WORKFLOW);
+  assert.ok(
+    result.state === "BLIND" || result.state === "FAILING",
+    `expected BLIND or FAILING, got ${result.state}`
+  );
+  assert.notEqual(result.state, "IDLE");
+  assert.notEqual(result.state, "OK");
+});
+
+test("target failure still fires", () => {
+  // Mutation-proof (#1742): classifying BLIND from evidence.length after
+  // stripping non-target skips (instead of the full completed sample)
+  // makes one target failure OK, which this fixture forbids.
+  const runs = [
+    ...actorRuns({
+      count: 1,
+      conclusion: "failure",
+      login: "dependabot[bot]",
+    }),
+    ...actorRuns({
+      count: 99,
+      conclusion: "skipped",
+      login: "mrhinkle",
+    }),
+  ];
+  const result = classify(runs, 14, DEPENDABOT_WORKFLOW);
+  assert.ok(
+    result.state === "BLIND" || result.state === "FAILING",
+    `expected BLIND or FAILING, got ${result.state}`
+  );
+  assert.notEqual(result.state, "OK");
+  assert.notEqual(result.state, "IDLE");
+});
+
+test("undeclared always-skip workflow is unaffected", () => {
+  // Mutation-proof (#1742): treating undeclared workflows as mapped
+  // (isNonTargetSkip true when declaredTargetActors is null) classifies
+  // this fixture IDLE, not BLIND.
+  assert.equal(
+    Object.hasOwn(TARGET_ACTORS_BY_WORKFLOW, UNDECLARED_WORKFLOW.path),
+    false
+  );
+  assert.equal(
+    Object.hasOwn(TARGET_ACTORS_BY_WORKFLOW, UNDECLARED_WORKFLOW.name),
+    false
+  );
+  const runs = actorRuns({
+    count: 100,
+    conclusion: "skipped",
+    login: "mrhinkle",
+  });
+  const result = classify(runs, 14, UNDECLARED_WORKFLOW);
+  assert.equal(result.state, "BLIND");
+});
+
+// Mutation-proof: see PR body marker -> this file, tracked by #1687 / #1742.
