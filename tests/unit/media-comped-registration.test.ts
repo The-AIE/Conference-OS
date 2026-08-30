@@ -71,7 +71,10 @@ vi.mock(
   }
 );
 
-import { updateMediaRegistrationStatus } from '@/app/(public)/events/[eventSlug]/media/actions';
+import {
+  bulkUpdateMediaRegistrationStatus,
+  updateMediaRegistrationStatus,
+} from '@/app/(public)/events/[eventSlug]/media/actions';
 import { TicketInventoryError } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import { mediaResourcesPath } from '@/lib/media-resources';
 
@@ -326,4 +329,122 @@ describe('media approval — comped registration (#792)', () => {
     expect(html).toMatch(/not able to approve/i);
     expect(html).not.toContain(ACCESS_TOKEN);
   });
+
+  it('does not undo the committed registration when the approval email fails', async () => {
+    mocks.sendEmail.mockResolvedValueOnce({
+      success: false,
+      error: 'Email delivery failed',
+      code: 'ERR_EMAIL_002',
+    });
+
+    const result = await updateMediaRegistrationStatus(
+      'media_1',
+      'APPROVED',
+      null,
+      'ticket-media'
+    );
+
+    expect(result).toEqual({ success: true, emailSent: false });
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+    expect(mocks.sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'ada@outlet.example',
+        subject: 'Media credentials approved: Test Conf',
+      })
+    );
+    expect(fakeTx.mediaRegistration.updateMany).toHaveBeenCalledWith({
+      where: { id: 'media_1', status: 'SUBMITTED' },
+      data: expect.objectContaining({
+        status: 'APPROVED',
+        registrationId: 'reg-1',
+      }),
+    });
+    expect(mocks.createRegistrationInInventoryTransaction).toHaveBeenCalled();
+    expect(mocks.applicationUpdateMany).not.toHaveBeenCalled();
+    expect(fakeTx.mediaRegistration.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('bulk approve reports emailFailedCount honestly on the real approve path', async () => {
+    stubTwoSubmittedApplications();
+    mocks.sendEmail
+      .mockResolvedValueOnce({ success: true })
+      .mockResolvedValueOnce({
+        success: false,
+        error: 'boom',
+        code: 'ERR_EMAIL_002',
+      });
+
+    const result = await bulkUpdateMediaRegistrationStatus(
+      ['media_1', 'media_2'],
+      'APPROVED',
+      null,
+      'ticket-media'
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.updatedCount).toBe(2);
+    expect(result.emailFailedCount).toBe(1);
+    expect(mocks.createRegistrationInInventoryTransaction).toHaveBeenCalledTimes(
+      2
+    );
+    expect(fakeTx.mediaRegistration.updateMany).toHaveBeenCalledTimes(2);
+    expect(fakeTx.mediaRegistration.updateMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: { id: 'media_1', status: 'SUBMITTED' },
+        data: expect.objectContaining({
+          status: 'APPROVED',
+          registrationId: 'reg-1',
+        }),
+      })
+    );
+    expect(fakeTx.mediaRegistration.updateMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: { id: 'media_2', status: 'SUBMITTED' },
+        data: expect.objectContaining({ status: 'APPROVED' }),
+      })
+    );
+  });
+
+  it('bulk approve reports emailFailedCount 0 when every approval email succeeds', async () => {
+    stubTwoSubmittedApplications();
+    mocks.sendEmail.mockResolvedValue({ success: true });
+
+    const result = await bulkUpdateMediaRegistrationStatus(
+      ['media_1', 'media_2'],
+      'APPROVED',
+      null,
+      'ticket-media'
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.updatedCount).toBe(2);
+    expect(result.emailFailedCount).toBe(0);
+    expect(mocks.createRegistrationInInventoryTransaction).toHaveBeenCalledTimes(
+      2
+    );
+    expect(fakeTx.mediaRegistration.updateMany).toHaveBeenCalledTimes(2);
+  });
 });
+
+type ApplicationRow = typeof application;
+
+function stubTwoSubmittedApplications() {
+  const byId: Record<string, ApplicationRow> = {
+    media_1: application,
+    media_2: {
+      ...application,
+      id: 'media_2',
+      email: 'grace@outlet.example',
+    },
+  };
+  mocks.applicationFindUnique.mockImplementation(
+    (args: { where: { id: string } }) =>
+      Promise.resolve(byId[args.where.id] ?? null)
+  );
+  fakeTx.mediaRegistration.findUnique.mockImplementation(
+    (args: { where: { id: string } }) =>
+      Promise.resolve(byId[args.where.id] ? { status: 'SUBMITTED' } : null)
+  );
+}
