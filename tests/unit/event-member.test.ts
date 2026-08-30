@@ -171,24 +171,33 @@ describe("isReviewerAllowedOrganizerPath (#446)", () => {
 });
 
 describe("organizer nav reachability for EventMember (#446)", () => {
-  it("hides all organizer segments for every EventMember role (page gates are admin|demo only)", async () => {
+  it("shows OWNER/ADMIN only pages with event-scoped guards and keeps REVIEWER fail-closed (#233)", async () => {
     const {
       isOrganizerNavReachableForEventMember,
       filterOrganizerNavForWorkspaceAccess,
     } = await import("../../src/lib/event-member-nav");
 
-    for (const role of ["OWNER", "ADMIN", "REVIEWER"] as const) {
+    for (const role of ["OWNER", "ADMIN"] as const) {
+      expect(isOrganizerNavReachableForEventMember(role, "projects")).toBe(true);
+      expect(isOrganizerNavReachableForEventMember(role, "speaker-cards")).toBe(true);
       for (const segment of ["", "overview", "cfp", "tickets", "settings"]) {
         expect(
           isOrganizerNavReachableForEventMember(role, segment)
         ).toBe(false);
       }
     }
+    for (const segment of ["projects", "speaker-cards", "cfp"]) {
+      expect(isOrganizerNavReachableForEventMember("REVIEWER", segment)).toBe(false);
+    }
+    expect(isOrganizerNavReachableForEventMember(null, "projects")).toBe(false);
+    expect(isOrganizerNavReachableForEventMember(undefined, "projects")).toBe(false);
 
     const regs = [
       { segment: "overview", name: "Overview" },
       { segment: "cfp", name: "CFP" },
       { segment: "tickets", name: "Tickets" },
+      { segment: "projects", name: "Projects" },
+      { segment: "speaker-cards", name: "Speaker Cards" },
     ];
     expect(
       filterOrganizerNavForWorkspaceAccess(regs, {
@@ -201,7 +210,10 @@ describe("organizer nav reachability for EventMember (#446)", () => {
         mode: "member",
         eventMemberRole: "OWNER",
       })
-    ).toEqual([]);
+    ).toEqual([
+      { segment: "projects", name: "Projects" },
+      { segment: "speaker-cards", name: "Speaker Cards" },
+    ]);
     expect(
       filterOrganizerNavForWorkspaceAccess(regs, {
         mode: "admin",

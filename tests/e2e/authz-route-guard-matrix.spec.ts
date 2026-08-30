@@ -809,7 +809,8 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     }
 
     // ── EventMember REVIEWER: if layout ever admits them onto a CFP shell,
-    // nav must not advertise pages that 403. Today nav is empty for members.
+    // nav must not advertise pages that 403. Reviewer nav stays empty; their
+    // bounded workflow remains the public /reviewer portal.
     await clearBrowserSession(context);
     await signInWithClerkUser(page, users.event_reviewer!, '/');
 
@@ -834,31 +835,34 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       ).toContain(outcome);
     }
 
-    // ── EventMember ADMIN: same nav reachability contract ──
+    // ── EventMember ADMIN: only event-scoped guarded pages are advertised ──
     await clearBrowserSession(context);
     await signInWithClerkUser(page, users.event_admin!, '/');
-    // Dashboard will unauthorized at page level; still check any rendered nav.
-    await page.goto(`/organizer/events/${slug}`, {
+    await page.goto(`/organizer/events/${slug}/projects`, {
       waitUntil: 'domcontentloaded',
     });
     await page
       .waitForLoadState('networkidle', { timeout: 5_000 })
       .catch(() => undefined);
     const memberAdminNav = await collectEventNavHrefs(page);
+    expect(memberAdminNav).toEqual([
+      `/organizer/events/${slug}/speaker-cards`,
+      `/organizer/events/${slug}/projects`,
+    ]);
     for (const href of memberAdminNav) {
       const outcome = await classifyRouteOutcome(page, href);
       expect(
         outcome,
         `EventMember ADMIN nav dead-end: ${href} → ${outcome}`
-      ).not.toBe('unauthorized');
+      ).toBe('allow');
     }
   });
 });
 
 /**
  * Collect hrefs from the event workspace sidebar nav (desktop + mobile
- * share the same link list via NavContent). Empty when mode is member and
- * isOrganizerNavReachableForEventMember returns false for every segment.
+ * share the same link list via NavContent). REVIEWER stays empty; OWNER/ADMIN
+ * only receive segments with matching event-scoped page guards.
  */
 async function collectEventNavHrefs(page: Page): Promise<string[]> {
   const nav = page.locator(

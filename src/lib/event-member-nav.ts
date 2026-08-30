@@ -18,10 +18,9 @@ export type EventWorkspaceNavMode = "admin" | "demo" | "member";
 /**
  * Whether an EventMember may be shown a given organizer shell nav segment.
  *
- * Must stay aligned with page-level gates: every organizer child `page.tsx`
- * still uses requireAdminOrDemoEvent, which only admits global admin or
- * demoMode — never EventMember. Returning false for every segment
- * (including `cfp`) prevents dead-end tabs. Pure REVIEWER workflow is the
+ * Must stay aligned with page-level gates. Only pages that use
+ * `requireEventScopedPageAccess` may appear here; all other organizer pages
+ * still use the global-admin/demo gate. Pure REVIEWER workflow remains the
  * public `/reviewer` portal via getEventCfpReviewerAccess.
  *
  * When a future PR extends page guards for OWNER/ADMIN (or a CFP-only page
@@ -29,10 +28,19 @@ export type EventWorkspaceNavMode = "admin" | "demo" | "member";
  * cannot drift.
  */
 export function isOrganizerNavReachableForEventMember(
-  _role: EventMemberNavRole | null | undefined,
-  _segment: string
+  role: EventMemberNavRole | null | undefined,
+  segment: string
 ): boolean {
-  return false;
+  if (role !== "OWNER" && role !== "ADMIN") {
+    return false;
+  }
+
+  // These pages already enforce event-scoped permissions server-side:
+  // - projects → tasks:view / tasks:manage
+  // - speaker-cards → event:manage
+  // Keep this explicit and fail-closed; adding a nav registration alone must
+  // never expose a new EventMember route.
+  return segment === "projects" || segment === "speaker-cards";
 }
 
 /**

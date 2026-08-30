@@ -233,6 +233,36 @@ describe('event navigation', () => {
     expect(replaceMock).toHaveBeenCalledWith('/reviewer');
   });
 
+  it('shows EventMember admins only event-scoped pages and no sitewide events link (#233)', async () => {
+    await act(async () => {
+      root.render(
+        createElement(
+          EventWorkspaceShell,
+          {
+            eventName: 'Member Event',
+            eventSlug: 'member-event',
+            workspaceMode: 'member',
+            eventMemberRole: 'ADMIN',
+          } as ComponentProps<typeof EventWorkspaceShell>,
+          createElement('p', null, 'Event content')
+        )
+      );
+    });
+
+    const desktopHrefs = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('#event-desktop-navigation a')
+    ).map((link) => link.getAttribute('href'));
+    expect(desktopHrefs).toEqual([
+      '/organizer/events/member-event/speaker-cards',
+      '/organizer/events/member-event/projects',
+    ]);
+    expect(container.querySelector('a[href="/organizer/events"]')).toBeNull();
+    expect(container.textContent).toContain('Event admin');
+    expect(container.textContent).not.toContain('All events');
+    expect(container.textContent).not.toContain('Tickets');
+    expect(container.textContent).not.toContain('Revenue');
+  });
+
   it('keeps organizer nav for admin workspace mode', async () => {
     await act(async () => {
       root.render(

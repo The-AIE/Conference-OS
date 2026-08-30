@@ -197,8 +197,7 @@ interface EventWorkspaceShellProps {
   readOnly?: boolean;
   /**
    * Workspace access mode from requireEventWorkspaceAccess.
-   * mode:'member' hides nav segments the page-level requireAdminOrDemoEvent
-   * gate still cannot admit (no dead-end tabs, including CFP).
+   * mode:'member' keeps only nav segments with event-scoped page guards.
    */
   workspaceMode?: EventWorkspaceNavMode;
   /** EventMember role when workspaceMode is 'member' (nav reachability). */
@@ -300,9 +299,9 @@ export default function EventWorkspaceShell({
   // Overview tab, on an exact base match) plus any declared matchSegments.
   // #117: filter/relabel tabs by eventType (e.g. Dinner hides CFP/Sponsors;
   // Cohort renames Schedule → Meetings).
-  // #446: mode:'member' only keeps segments page gates can actually admit
-  // (currently none — requireAdminOrDemoEvent is admin|demo only). Prevents
-  // CFP and other tabs from dead-ending at /unauthorized for EventMembers.
+  // #446/#233: mode:'member' only keeps segments whose page gates admit
+  // EventMembers. Prevents role-specific navigation from advertising a
+  // route that will dead-end at /unauthorized.
   const navItems: NavItem[] = filterOrganizerNavForWorkspaceAccess(
     filterOrganizerNavForEventType(
       [...ORGANIZER_NAV_REGISTRATIONS].sort((a, b) => a.order - b.order),
@@ -327,6 +326,27 @@ export default function EventWorkspaceShell({
     };
   });
 
+  const canNavigateToAllEvents = workspaceMode === 'admin' && !readOnly;
+  const memberScopeLabel =
+    eventMemberRole === 'OWNER'
+      ? 'Event owner'
+      : eventMemberRole === 'ADMIN'
+        ? 'Event admin'
+        : eventMemberRole === 'REVIEWER'
+          ? 'Event reviewer'
+          : 'Event member';
+  const scopeLabel = workspaceMode === 'member' ? memberScopeLabel : 'Demo — read only';
+  const collapsedScopeLabel =
+    workspaceMode === 'member'
+      ? eventMemberRole === 'OWNER'
+        ? 'Owner'
+        : eventMemberRole === 'ADMIN'
+          ? 'Admin'
+          : eventMemberRole === 'REVIEWER'
+            ? 'Reviewer'
+            : 'Member'
+      : 'Demo';
+
   const scopeHeader = (opts: { collapsed: boolean; onNavigate?: () => void }) => (
     <div
       className={`border-b border-gray-700 px-3 py-3 ${
@@ -335,7 +355,7 @@ export default function EventWorkspaceShell({
     >
       {!opts.collapsed ? (
         <>
-          {!readOnly ? (
+          {canNavigateToAllEvents ? (
             <Link
               href="/organizer/events"
               onClick={opts.onNavigate}
@@ -345,14 +365,20 @@ export default function EventWorkspaceShell({
               All events
             </Link>
           ) : (
-            <p className="text-xs font-medium text-yellow-400/90">Demo — read only</p>
+            <p
+              className={`text-xs font-medium ${
+                workspaceMode === 'member' ? 'text-blue-400/90' : 'text-yellow-400/90'
+              }`}
+            >
+              {scopeLabel}
+            </p>
           )}
           <p className="mt-1 truncate text-sm font-semibold text-white" title={eventName}>
             {eventName}
           </p>
           <p className="mt-0.5 text-xs text-gray-500">Event workspace</p>
         </>
-      ) : !readOnly ? (
+      ) : canNavigateToAllEvents ? (
         <Link
           href="/organizer/events"
           onClick={opts.onNavigate}
@@ -363,8 +389,13 @@ export default function EventWorkspaceShell({
           <ChevronLeft className="h-4 w-4" aria-hidden={true} />
         </Link>
       ) : (
-        <p className="px-1 text-center text-[10px] font-medium text-yellow-400/90" title="Demo — read only">
-          Demo
+        <p
+          className={`px-1 text-center text-[10px] font-medium ${
+            workspaceMode === 'member' ? 'text-blue-400/90' : 'text-yellow-400/90'
+          }`}
+          title={scopeLabel}
+        >
+          {collapsedScopeLabel}
         </p>
       )}
     </div>
