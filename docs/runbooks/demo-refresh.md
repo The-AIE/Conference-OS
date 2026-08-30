@@ -99,16 +99,28 @@ Do not deploy, migrate, or seed an ambiguous target.
    ```
 
 5. Inspect the build log. It must log only the demo database hostname (never a
-   secret), pass the non-Production database isolation check, scan committed
-   migrations, and complete `prisma migrate deploy` when additive drift is
-   pending. Do **not** expect the shared-production skip line
-   (`skipping migrate deploy in the Vercel build (#1290)`): that applies only
-   when `DATABASE_URL` fingerprints as `ep-noisy-wildflower-amb4t05z` (#1365).
-   The checked-in `scripts/build.mjs` is the demo migration path.
+   secret), pass the non-Production database isolation check, and scan committed
+   migrations. The demo **Production** build does **not** apply migrations — it
+   never has, per #1420 Option A, same as canonical and ATA. Expect the refuse
+   line (`matches protected install production marker <marker>; refusing
+   build-time migrate deploy (#1097 / #1375)`). Do **not** expect the
+   shared-production skip line (`skipping migrate deploy in the Vercel build
+   (#1290)`): that applies only when `DATABASE_URL` fingerprints as
+   `ep-noisy-wildflower-amb4t05z` (#1365). If additive drift is pending, the
+   build also logs `<N> pending additive change(s) deferred to the
+   post-release production-migrate workflow (#1290)`. That line is
+   informational, not proof that `production-migrate` will succeed against
+   demo. Dispatching `production-migrate` with `install: conference-os-demo`
+   does **not** currently close drift: the apply script refuses demo
+   (`pinBranch: null`) before touching Neon. That gap is tracked as #1759.
    `db push` is no longer the apply path and must never be reintroduced (#89).
 6. Confirm the new deployment is `READY` and that
    `https://demo.conferenceos.io/api/status` reports database + auth
-   **operational** before treating the refresh as complete.
+   **operational** before treating the refresh as complete. A READY
+   deployment with those two services operational does **not** prove schema
+   parity: #1756 was exactly this case (Ready deployment, Prisma P2022 on
+   render, homepage falling back to a static page that masked the error).
+   Schema drift is a separate, unverified dimension of completeness.
 
 ## Credential rotation (Neon role password)
 
@@ -190,7 +202,10 @@ Prisma migrations, or `scripts/seed-ai-space-jam.ts`. Pure internal changes do
 not require a reseed. The order is always:
 
 1. select and record the exact known-good SHA;
-2. redeploy it so guarded migrations finish on the dedicated demo database;
+2. redeploy it so the Production alias serves the selected SHA (this does
+   not apply or finish migrations on the demo Production database — pick a
+   SHA whose migration set is already applied, per step 1 of "Choose and
+   deploy an exact revision");
 3. obtain Owner/Release-Manager authorization before alias promotion;
 4. re-seed only from a claimed worktree when fixture content or schema
    expectations changed; and
