@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import {
   isEventWorkspacePath,
+  isSiteAdminWorkspacePath,
   isSiteNavItemActive,
   SITE_ADMIN_NAV,
 } from '../../src/lib/admin-site-nav';
@@ -64,6 +65,16 @@ describe('sitewide admin nav (#274)', () => {
     expect(isEventWorkspacePath('/organizer/events/demo/schedule')).toBe(true);
     expect(isEventWorkspacePath('/organizer/venues')).toBe(false);
     expect(isEventWorkspacePath('/organizer/admin')).toBe(false);
+  });
+
+  it('detects Site Admin workspace paths so the nested sidebar can sit flush (#1729)', () => {
+    expect(isSiteAdminWorkspacePath('/organizer/admin')).toBe(true);
+    expect(isSiteAdminWorkspacePath('/organizer/admin/')).toBe(true);
+    expect(isSiteAdminWorkspacePath('/organizer/admin/karma')).toBe(true);
+    expect(isSiteAdminWorkspacePath('/organizer/admin/updates')).toBe(true);
+    expect(isSiteAdminWorkspacePath('/organizer/events')).toBe(false);
+    expect(isSiteAdminWorkspacePath('/organizer/organization')).toBe(false);
+    expect(isSiteAdminWorkspacePath('/organizer/venues')).toBe(false);
   });
 
   it('keeps the horizontal top-nav chrome in admin-layout-client', async () => {

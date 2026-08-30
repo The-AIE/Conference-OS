@@ -14,6 +14,7 @@ import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
 import {
   isEventWorkspacePath,
+  isSiteAdminWorkspacePath,
   isSiteNavItemActive,
   SITE_ADMIN_NAV,
 } from '@/lib/admin-site-nav';
@@ -58,6 +59,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
   const pathname = usePathname() ?? '';
   const [mobileOpen, setMobileOpen] = useState(false);
   const inEventWorkspace = isEventWorkspacePath(pathname);
+  const inSiteAdminWorkspace = isSiteAdminWorkspacePath(pathname);
   const eventSlug = eventSlugFromPath(pathname);
   const searchAction = eventSlug
     ? `/organizer/events/${eventSlug}/search`
@@ -215,7 +217,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
         ) : null}
       </header>
 
-      {/* Page content — event workspaces bring their own sidebar via events/[slug]/layout */}
+      {/* Page content — event workspaces and Site Admin bring their own sidebar */}
       <main
         id="main-content"
         tabIndex={-1}
@@ -223,7 +225,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
       >
         <div
           className={
-            inEventWorkspace
+            inEventWorkspace || inSiteAdminWorkspace
               ? 'flex min-h-full flex-1 flex-col'
               : 'flex-1 px-4 py-8 sm:px-6'
           }
