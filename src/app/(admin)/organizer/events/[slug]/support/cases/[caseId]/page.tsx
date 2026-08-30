@@ -25,7 +25,8 @@ interface CasePageProps {
 
 export default async function SupportCaseDetailPage({ params }: CasePageProps) {
   const { slug, caseId } = await params;
-  await requireAdminOrDemoEvent(slug);
+  const gate = await requireAdminOrDemoEvent(slug);
+  const canTransfer = gate.mode === 'admin';
 
   let currentClerkId: string | null = null;
   try {
@@ -106,7 +107,7 @@ export default async function SupportCaseDetailPage({ params }: CasePageProps) {
   });
   if (!supportCase) notFound();
 
-  const [members, queues, crmDetail] = await Promise.all([
+  const [members, queues, crmDetail, transferEventRows] = await Promise.all([
     prisma.eventMember.findMany({
       where: { eventId: event.id, status: 'ACTIVE', userId: { not: null } },
       orderBy: { email: 'asc' },
@@ -126,7 +127,36 @@ export default async function SupportCaseDetailPage({ params }: CasePageProps) {
           supportCase.subjectId
         )
       : Promise.resolve(null),
+    canTransfer
+      ? prisma.event.findMany({
+          where: { id: { not: event.id } },
+          select: {
+            id: true,
+            slug: true,
+            name: true,
+            supportQueues: {
+              where: { slug: 'sponsors' },
+              select: { name: true },
+              take: 1,
+            },
+          },
+          orderBy: { startDate: 'desc' },
+        })
+      : Promise.resolve(
+          [] as Array<{
+            id: string;
+            slug: string;
+            name: string;
+            supportQueues: Array<{ name: string }>;
+          }>,
+        ),
   ]);
+  const transferEvents = transferEventRows.map((row) => ({
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    sponsorsQueueName: row.supportQueues[0]?.name ?? 'Sponsors',
+  }));
 
   const status: SupportCaseStatusValue = isSupportCaseStatus(
     supportCase.status
@@ -240,6 +270,8 @@ export default async function SupportCaseDetailPage({ params }: CasePageProps) {
                 role: m.role,
               }))}
             queues={queues}
+            transferEvents={transferEvents}
+            canTransfer={canTransfer}
             currentClerkId={currentClerkId}
             tags={supportCase.tags}
             snoozedUntil={

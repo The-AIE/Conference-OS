@@ -38,13 +38,25 @@ export const CRM_PIPELINE_STAGES = [
 export type CrmPipelineStageValue = (typeof CRM_PIPELINE_STAGES)[number];
 
 /** Stages that count toward sponsorship pipeline forecast (not LOST or PAID). */
-const CRM_PIPELINE_FORECAST_STAGES: readonly CrmPipelineStageValue[] = [
+export const CRM_PIPELINE_FORECAST_STAGES: readonly CrmPipelineStageValue[] = [
   "LEAD",
   "PROSPECT",
   "QUALIFIED",
   "PROPOSAL",
   "COMMITTED",
 ];
+
+/**
+ * #1745 "open sponsorship deal" = forecast stages, not closed-won (PAID) or
+ * closed-lost (LOST). Same exclusion list expenses.ts / sumPipelineForecastCents
+ * already use for plan-vs-actuals. Effective stage via resolvePipelineStage.
+ */
+export function isOpenSponsorshipDeal(input: {
+  paid: boolean;
+  pipelineStage: string | null | undefined;
+}): boolean {
+  return CRM_PIPELINE_FORECAST_STAGES.includes(resolvePipelineStage(input));
+}
 
 export const CRM_PERSON_KINDS = [
   "REGISTRATION",

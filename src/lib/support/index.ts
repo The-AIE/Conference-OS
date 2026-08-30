@@ -12,6 +12,7 @@
 export {
   DEFAULT_SUPPORT_QUEUES,
   DEFAULT_SUPPORT_QUEUE_SLUG,
+  SPONSORS_QUEUE_SLUG,
   type DefaultSupportQueueDef,
 } from '@/lib/support/defaults';
 export {
@@ -36,6 +37,28 @@ export {
   type RoutingMailInput,
   type RoutingDecision,
 } from '@/lib/support/routing';
+export {
+  parseSponsorsPlusEventSlug,
+  firstSponsorsPlusEventSlug,
+} from '@/lib/support/plus-tag';
+export {
+  eligibleCurrentUpcomingWhere,
+  resolveOpenSponsorshipDealsForSender,
+  resolveEventAndQueue,
+  suggestEventIdFromSubject,
+  SPONSORS_LOCKED_ROUTE_VIAS,
+  type NewMailRouteVia,
+} from '@/lib/support/cross-event-routing';
+export {
+  SUPPORT_CASE_TRANSFER_EVENT_ACTION,
+  transferSupportCaseToEvent,
+  type SupportCaseTransferDiff,
+} from '@/lib/support/transfer-event';
+export {
+  holdUnroutedInboundEmail,
+  resolveUnroutedInboundToEvent,
+  sponsorsInboxEventAccessWhere,
+} from '@/lib/support/unrouted-inbound';
 export {
   sanitizeInboundEmailHtml,
   clampInboundText,

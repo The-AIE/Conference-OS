@@ -98,6 +98,8 @@ export const ORGANIZATION_URL_MAX_LENGTH = URL_FIELD_MAX_LENGTH;
 
 export type OrganizationFormInput = Partial<Record<OrganizationTextField, string>> & {
   featuredEventId?: string | null;
+  /** #1745: distinct from featuredEventId. Empty string means unset. */
+  sponsorshipInboxEventId?: string | null;
 };
 
 export type OrganizationFieldErrors = Partial<Record<OrganizationTextField, string>>;

@@ -27,6 +27,7 @@ vi.mock(
     ensureDefaultQueuesAction: vi.fn(),
     heartbeatSupportCasePresenceAction: vi.fn(),
     moveSupportCaseQueueAction: vi.fn(),
+    transferSupportCaseEventAction: vi.fn(),
     removeSupportCaseParticipantAction: vi.fn(),
     replyToSupportCaseAction: vi.fn(),
     setQueueAutoAckAction: vi.fn(),
@@ -113,5 +114,40 @@ describe('support default and case priority controls (#1602)', () => {
     for (const priority of ['LOW', 'NORMAL', 'HIGH', 'URGENT']) {
       expect(html).toContain(`value="${priority}"`);
     }
+  });
+
+  it('renders a two-step Move to event selector targeting the destination Sponsors queue', () => {
+    const html = renderToStaticMarkup(
+      createElement(CaseDetailClient, {
+        slug: 'ata-2025',
+        caseId: 'case-1',
+        status: 'OPEN',
+        priority: 'HIGH',
+        assigneeClerkId: null,
+        queueId: 'queue-1',
+        messages: [],
+        notes: [],
+        participants: [],
+        members: [],
+        queues: [{ id: 'queue-1', name: 'Sponsors' }],
+        transferEvents: [
+          {
+            id: 'evt-2026',
+            slug: 'ata-2026',
+            name: 'All Things AI 2026',
+            sponsorsQueueName: 'Sponsors',
+          },
+        ],
+        canTransfer: true,
+        currentClerkId: null,
+        tags: [],
+        snoozedUntil: null,
+      }),
+    );
+
+    expect(html).toContain('Move to event');
+    expect(html).toContain('aria-label="Destination event"');
+    expect(html).toContain('aria-label="Destination Sponsors queue"');
+    expect(html).toContain('All Things AI 2026');
   });
 });

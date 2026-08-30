@@ -75,3 +75,6 @@ export const DEFAULT_SUPPORT_QUEUES: readonly DefaultSupportQueueDef[] = [
 ] as const;
 
 export const DEFAULT_SUPPORT_QUEUE_SLUG = 'general';
+
+/** Stable slug for the per-event Sponsors queue (#1601 / #1745). */
+export const SPONSORS_QUEUE_SLUG = 'sponsors';

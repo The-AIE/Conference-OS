@@ -273,6 +273,8 @@ model Event {
   /// Back-relation for Organization.featuredEvent — the one event the public
   /// homepage leads with. At most one Organization can point at a given Event.
   featuredByOrganization Organization?
+  /// #1745: back-relation for Organization.sponsorshipInboxEvent.
+  sponsorshipInboxByOrganization Organization? @relation("OrganizationSponsorshipInboxEvent")
   /// #832: organizer-configurable event header nav overrides.
   navItems               NavItem[]
   /// #322: curated attendee-organization logos for the public hero marquee.
@@ -326,6 +328,11 @@ model Organization {
   /// cascades into deleting the organization.
   featuredEventId   String?   @unique
   featuredEvent     Event?    @relation(fields: [featuredEventId], references: [id], onDelete: SetNull)
+  /// #1745: event that receives organization-wide Sponsors-inbox mail when
+  /// no +event-slug alias, unique open deal, or inboundAddress match wins.
+  /// Distinct from featuredEventId (homepage hero). SetNull on event delete.
+  sponsorshipInboxEventId String?   @unique
+  sponsorshipInboxEvent   Event?    @relation("OrganizationSponsorshipInboxEvent", fields: [sponsorshipInboxEventId], references: [id], onDelete: SetNull)
   heroHeadline      String?
   heroSubhead       String?
   /// Curated past speakers for the homepage grid, by speakerName.
@@ -4227,6 +4234,28 @@ model SupportCaseViewer {
 
   @@unique([caseId, clerkId])
   @@index([caseId, lastSeenAt])
+}
+
+/// #1745 Fail-closed holding row for inbound mail that could not be assigned
+/// a SupportCase.eventId. SupportCase.eventId is NOT NULL, so unroutable
+/// sponsors mail cannot become a real case without picking some event
+/// (which the product forbids). Organizers triage these from the all-events
+/// Sponsors inbox into a real SupportCase.
+model UnroutedInboundEmail {
+  id             String    @id @default(cuid())
+  fromEmail      String
+  toEmail        String
+  subject        String
+  /// RFC 5322 Message-ID, unique so webhook replays stay idempotent.
+  messageId      String    @unique
+  rawPayload     Json
+  reason         String
+  createdAt      DateTime  @default(now())
+  resolvedAt     DateTime?
+  resolvedCaseId String?
+
+  @@index([resolvedAt])
+  @@index([createdAt])
 }
 
 /// #889 Reusable deliverable checklist template for an event.

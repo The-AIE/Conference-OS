@@ -284,6 +284,13 @@ export default async function SupportDeskPage({
           <p className="text-gray-400">
             {event.name} — email cases (SupportCase), not ticket orders. Open:{' '}
             <span className="font-medium text-white">{totalOpen}</span>
+            {' · '}
+            <Link
+              href="/organizer/support/sponsors"
+              className="text-blue-400 hover:text-blue-300"
+            >
+              All events — Sponsors
+            </Link>
           </p>
         </header>
         <SupportNav slug={event.slug} active="queues" />

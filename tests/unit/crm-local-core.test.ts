@@ -17,6 +17,7 @@ import {
   mergeCrmTimeline,
   normalizeCrmTagName,
   personDisplayName,
+  isOpenSponsorshipDeal,
   pipelineStageWriteSideEffects,
   resolvePipelineStage,
 } from '../../src/lib/crm/local-core';
@@ -61,6 +62,26 @@ describe('resolvePipelineStage', () => {
     expect(resolvePipelineStage({ paid: false, pipelineStage: null })).toBe(
       'COMMITTED',
     );
+  });
+});
+
+describe('isOpenSponsorshipDeal (#1745)', () => {
+  it('treats forecast stages as open and PAID/LOST as closed', () => {
+    expect(
+      isOpenSponsorshipDeal({ paid: false, pipelineStage: 'LEAD' }),
+    ).toBe(true);
+    expect(
+      isOpenSponsorshipDeal({ paid: false, pipelineStage: 'COMMITTED' }),
+    ).toBe(true);
+    expect(
+      isOpenSponsorshipDeal({ paid: false, pipelineStage: null }),
+    ).toBe(true);
+    expect(
+      isOpenSponsorshipDeal({ paid: true, pipelineStage: 'COMMITTED' }),
+    ).toBe(false);
+    expect(
+      isOpenSponsorshipDeal({ paid: false, pipelineStage: 'LOST' }),
+    ).toBe(false);
   });
 });
 

@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   requireAdminOrDemoEvent: vi.fn(),
   getCurrentSubject: vi.fn(),
   eventFindUnique: vi.fn(),
+  eventFindMany: vi.fn(),
   supportCaseFindFirst: vi.fn(),
   eventMemberFindMany: vi.fn(),
   supportQueueFindMany: vi.fn(),
@@ -27,7 +28,10 @@ vi.mock("@/lib/auth", () => ({
 
 vi.mock("@/lib/db", () => ({
   prisma: {
-    event: { findUnique: mocks.eventFindUnique },
+    event: {
+      findUnique: mocks.eventFindUnique,
+      findMany: mocks.eventFindMany,
+    },
     supportCase: { findFirst: mocks.supportCaseFindFirst },
     eventMember: { findMany: mocks.eventMemberFindMany },
     supportQueue: { findMany: mocks.supportQueueFindMany },
@@ -88,6 +92,7 @@ beforeEach(() => {
   mocks.requireAdminOrDemoEvent.mockResolvedValue({ mode: "admin", readOnly: false });
   mocks.getCurrentSubject.mockResolvedValue("clerk-admin");
   mocks.eventFindUnique.mockResolvedValue({ id: "event-1", slug: "summit", name: "Summit" });
+  mocks.eventFindMany.mockResolvedValue([]);
   mocks.supportCaseFindFirst.mockResolvedValue(supportCase());
   mocks.eventMemberFindMany.mockResolvedValue([]);
   mocks.supportQueueFindMany.mockResolvedValue([]);
