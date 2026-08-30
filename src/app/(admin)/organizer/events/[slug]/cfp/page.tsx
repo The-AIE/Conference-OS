@@ -7,6 +7,7 @@ import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { scoresExcludingRecusedReviewers } from '@/lib/cfp-recusal';
+import { DEFAULT_CFP_COMMUNICATION_SETTINGS } from '@/lib/cfp-templates';
 import CfpManagementClient from './cfp-management-client';
 
 interface CfpManagementPageProps {
@@ -46,7 +47,7 @@ export default async function CfpManagementPage({
   // (including notes + reviewer id) for organizer aggregate — organizers
   // only; reviewers never see this surface.
   // #450: bounded take + offset via searchParams (never unbounded findMany).
-  const [submissionTotal, submissions, reviewers] = await Promise.all([
+  const [submissionTotal, submissions, reviewers, communicationSettings] = await Promise.all([
     prisma.cfpSubmission.count({ where: { eventId: event.id } }),
     prisma.cfpSubmission.findMany({
       where: { eventId: event.id },
@@ -98,6 +99,17 @@ export default async function CfpManagementPage({
           },
           orderBy: { recusedAt: 'desc' },
         },
+        organizerNotes: {
+          select: {
+            id: true,
+            authorClerkId: true,
+            authorName: true,
+            stage: true,
+            body: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: 'asc' },
+        },
       },
       orderBy: { createdAt: 'desc' },
       take: CFP_PAGE_SIZE,
@@ -115,6 +127,20 @@ export default async function CfpManagementPage({
       },
       orderBy: { createdAt: 'desc' },
       take: 200,
+    }),
+    prisma.cfpCommunicationSettings.findUnique({
+      where: { eventId: event.id },
+      select: {
+        receivedSubject: true,
+        receivedBody: true,
+        acceptedSubject: true,
+        acceptedBody: true,
+        declinedSubject: true,
+        declinedBody: true,
+        reviewWindowText: true,
+        decisionDateText: true,
+        acceptedNextStepsText: true,
+      },
     }),
   ]);
   const serializedSubmissions = submissions.map((s) => {
@@ -160,6 +186,10 @@ export default async function CfpManagementPage({
         reason: r.reason ?? null,
         recusedAt: r.recusedAt.toISOString(),
       })),
+      organizerNotes: s.organizerNotes.map((note) => ({
+        ...note,
+        createdAt: note.createdAt.toISOString(),
+      })),
     };
   });
 
@@ -174,6 +204,9 @@ export default async function CfpManagementPage({
       eventId={event.id}
       submissions={serializedSubmissions}
       reviewers={serializedReviewers}
+      communicationSettings={
+        communicationSettings ?? DEFAULT_CFP_COMMUNICATION_SETTINGS
+      }
       readOnly={access.readOnly}
       page={page}
       pageSize={CFP_PAGE_SIZE}
