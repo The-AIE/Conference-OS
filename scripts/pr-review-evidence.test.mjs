@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
+  evaluateOwnerAttestationPrerequisites,
   evaluateReviewEvidence,
   priorReviewedHeads,
   requireExpectedHead,
@@ -46,6 +47,13 @@ const OWNER_REQUIRED = {
   ...MAJOR_BUMP,
   ownerRequired: true,
 };
+const NEON_REHEARSAL_JOB_NAMES = [
+  "Neon COW provision",
+  "Neon COW apply",
+  "Neon COW rehearse",
+  "Neon COW verify",
+  "Neon COW cleanup",
+];
 const TRUST_CONFIG_PATH = new URL(
   "../.github/review-evidence-trust.json",
   import.meta.url
@@ -121,6 +129,33 @@ function providerCheck(overrides = {}) {
     app: { id: 42, slug: "trusted-reviewer" },
     ...overrides,
   };
+}
+
+function prerequisiteCheck(name, overrides = {}) {
+  return {
+    id: 1,
+    name,
+    head_sha: HEAD_SHA,
+    status: "completed",
+    conclusion: "success",
+    app: { id: 15368, slug: "github-actions" },
+    ...overrides,
+  };
+}
+
+function greenOwnerPrerequisiteChecks({ schema = false } = {}) {
+  return [
+    prerequisiteCheck("quality", { id: 10 }),
+    prerequisiteCheck("build-e2e-required", { id: 11 }),
+    prerequisiteCheck("DCO", { id: 12 }),
+    ...(schema
+      ? NEON_REHEARSAL_JOB_NAMES.map((name, index) =>
+          prerequisiteCheck(`Neon schema rehearsal / ${name}`, {
+            id: 13 + index,
+          })
+        )
+      : []),
+  ];
 }
 
 function evidenceComment({
@@ -1148,6 +1183,188 @@ test("refuses to evaluate a head that changed after status invalidation", () => 
     () => requireExpectedHead(HEAD_SHA, "abc1234"),
     /resolved review head is not a full 40-character SHA/
   );
+});
+
+test("#1743: routine owner attestations require green exact-head quality, build-e2e-required, and DCO", () => {
+  const result = evaluateOwnerAttestationPrerequisites({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    checks: greenOwnerPrerequisiteChecks(),
+  });
+  assert.equal(result.pass, true);
+});
+
+test("#1743: missing, pending, failed, skipped, stale, and spoofed prerequisites fail closed", async (t) => {
+  const green = greenOwnerPrerequisiteChecks();
+  const replace = (name, replacement) =>
+    green.map((check) => (check.name === name ? { ...check, ...replacement } : check));
+  const cases = [
+    ["missing", green.filter((check) => check.name !== "quality"), /quality=missing/],
+    ["pending", replace("quality", { status: "in_progress", conclusion: null }), /quality=in_progress/],
+    ["failed", replace("quality", { conclusion: "failure" }), /quality=failure/],
+    ["skipped", replace("build-e2e-required", { conclusion: "skipped" }), /build-e2e-required=skipped/],
+    ["stale", replace("DCO", { head_sha: STALE_SHA }), /DCO=missing/],
+    ["spoofed", replace("quality", { app: { id: 999, slug: "look-alike" } }), /quality=missing/],
+  ];
+
+  for (const [name, checks, reason] of cases) {
+    await t.test(name, () => {
+      const result = evaluateOwnerAttestationPrerequisites({
+        headSha: HEAD_SHA,
+        classification: ROUTINE,
+        checks,
+      });
+      assert.equal(result.pass, false);
+      assert.equal(result.status, "failure");
+      assert.match(result.reason, reason);
+    });
+  }
+});
+
+test("#1743: schema-classified owner attestations additionally require a successful Neon rehearsal", () => {
+  const classification = {
+    ...TIER_C,
+    schema: true,
+    schemaFiles: ["prisma/schema.prisma"],
+  };
+  const missing = evaluateOwnerAttestationPrerequisites({
+    headSha: HEAD_SHA,
+    classification,
+    checks: greenOwnerPrerequisiteChecks(),
+  });
+  const skipped = evaluateOwnerAttestationPrerequisites({
+    headSha: HEAD_SHA,
+    classification,
+    checks: greenOwnerPrerequisiteChecks({ schema: true }).map((check) =>
+      check.name.endsWith("Neon COW rehearse")
+        ? { ...check, conclusion: "skipped" }
+        : check
+    ),
+  });
+  const green = evaluateOwnerAttestationPrerequisites({
+    headSha: HEAD_SHA,
+    classification,
+    checks: greenOwnerPrerequisiteChecks({ schema: true }),
+  });
+  assert.match(missing.reason, /Neon schema rehearsal=missing/);
+  assert.match(skipped.reason, /Neon schema rehearsal \/ Neon COW rehearse=skipped/);
+  assert.equal(green.pass, true);
+});
+
+test("#1743: a schema gate label without schema paths does not require an impossible skipped rehearsal", () => {
+  const result = evaluateOwnerAttestationPrerequisites({
+    headSha: HEAD_SHA,
+    classification: { ...TIER_C, schema: true, schemaFiles: [] },
+    checks: greenOwnerPrerequisiteChecks(),
+  });
+  assert.equal(result.pass, true);
+});
+
+test("#1743: the Neon prerequisite fixture is bound to the reusable workflow job names", async () => {
+  const [caller, callee, reviewerWorkflow] = await Promise.all([
+    readFile(new URL("../.github/workflows/neon-schema-rehearsal.yml", import.meta.url), "utf8"),
+    readFile(new URL("../.github/workflows/neon-rehearsal-cow.yml", import.meta.url), "utf8"),
+    readFile(new URL("../.github/workflows/pr-review-evidence.yml", import.meta.url), "utf8"),
+  ]);
+  assert.match(
+    caller,
+    /neon-schema-rehearsal:\s*\n\s+name: Neon schema rehearsal[\s\S]*?\n\s+uses:/
+  );
+  for (const name of NEON_REHEARSAL_JOB_NAMES) {
+    assert.match(callee, new RegExp(`\\n\\s+name: ${name.replaceAll(" ", "\\s+")}`));
+  }
+  assert.match(reviewerWorkflow, /permissions:\s*\n(?:\s+[^\n]+\n)*?\s+checks:\s*read\s*$/m);
+});
+
+test("#1743: prefixed Neon subjobs supersede a bare skipped caller check", () => {
+  const result = evaluateOwnerAttestationPrerequisites({
+    headSha: HEAD_SHA,
+    classification: {
+      ...TIER_C,
+      schema: true,
+      schemaFiles: ["prisma/schema.prisma"],
+    },
+    checks: [
+      ...greenOwnerPrerequisiteChecks({ schema: true }),
+      prerequisiteCheck("Neon schema rehearsal", {
+        id: 99,
+        conclusion: "skipped",
+      }),
+    ],
+  });
+  assert.equal(result.pass, true);
+});
+
+test("#1743: the newest authenticated exact-head check run is authoritative", () => {
+  const base = greenOwnerPrerequisiteChecks().filter(
+    (check) => check.name !== "quality"
+  );
+  const recovered = evaluateOwnerAttestationPrerequisites({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    checks: [
+      ...base,
+      prerequisiteCheck("quality", { id: 20, conclusion: "failure" }),
+      prerequisiteCheck("quality", { id: 21 }),
+    ],
+  });
+  const regressed = evaluateOwnerAttestationPrerequisites({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    checks: [
+      ...base,
+      prerequisiteCheck("quality", { id: 30 }),
+      prerequisiteCheck("quality", { id: 31, status: "in_progress", conclusion: null }),
+    ],
+  });
+  assert.equal(recovered.pass, true);
+  assert.match(regressed.reason, /quality=in_progress/);
+});
+
+test("#1743: an early owner PASS cannot satisfy review-evidence", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "OWNER",
+        app: null,
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    ownerAttestationPrerequisites: {
+      pass: false,
+      reason: "quality=missing",
+    },
+  });
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "owner-prerequisites-not-green");
+});
+
+test("#1743: an early owner PASS does not veto an independent provider PASS on routine work", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    checks: [providerCheck()],
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "OWNER",
+        app: null,
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    ownerAttestationPrerequisites: { pass: false, reason: "quality=missing" },
+  });
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "trusted-check");
 });
 
 // #925 regression coverage: an owner-attestation comment can no longer be

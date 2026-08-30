@@ -13,6 +13,7 @@ import { load } from "js-yaml";
 
 import {
   decideMerge,
+  evaluateMergeReviewEvidence,
   manifestMajorBumps,
   ownerLoginFromRequiredCheckWorkflow,
   REQUIRED_CHECK_NAMES,
@@ -335,6 +336,57 @@ test("owner-gated auto-merge recognizes a mrhinkle attestation on The-AIE/confer
     evidence: recognized,
   });
   assert.equal(decision.merge, true);
+});
+
+test("#1743: merge captain enforces exact-head prerequisites on owner evidence", () => {
+  const classification = routineClassification({
+    risk: "schema",
+    schema: true,
+    schemaFiles: ["prisma/schema.prisma"],
+    ownerGated: true,
+    delegated: true,
+  });
+  const check = (name, id) => ({
+    id,
+    name,
+    head_sha: HEAD_SHA,
+    status: "completed",
+    conclusion: "success",
+    app: { id: 15368, slug: "github-actions" },
+  });
+  const baseChecks = [
+    check("quality", 1),
+    check("build-e2e-required", 2),
+    check("DCO", 3),
+  ];
+  const args = {
+    headSha: HEAD_SHA,
+    classification,
+    checks: baseChecks,
+    comments: [ownerAttestationComment()],
+    ownerLogin: "mrhinkle",
+    trustConfig: {},
+    headCommitActors: ["cos-agent-lanes[bot]"],
+  };
+  const missingRehearsal = evaluateMergeReviewEvidence(args);
+  const greenRehearsal = evaluateMergeReviewEvidence({
+    ...args,
+    checks: [
+      ...baseChecks,
+      ...["provision", "apply", "rehearse", "verify", "cleanup"].map(
+        (name, index) =>
+          check(`Neon schema rehearsal / Neon COW ${name}`, 10 + index)
+      ),
+    ],
+  });
+
+  assert.equal(missingRehearsal.pass, false);
+  assert.equal(
+    missingRehearsal.evidenceType,
+    "owner-prerequisites-not-green"
+  );
+  assert.equal(greenRehearsal.pass, true);
+  assert.equal(greenRehearsal.evidenceType, "owner-attestation");
 });
 
 test("a major dependency bump is owner-gated even when nothing is labelled", () => {

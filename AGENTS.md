@@ -82,6 +82,12 @@ A PR merges when, and only when:
    is **not the PR's implementer** — a trusted provider or a human,
    machine-verified. Any push invalidates prior review.
 
+An owner fallback PASS is accepted only after the exact-head `quality`,
+`build-e2e-required`, and `DCO` checks are green; a schema-path change also
+requires every latest exact-head Neon schema-rehearsal subjob to succeed.
+Posting the marker early fails closed; after the prerequisites pass, trigger a
+fresh evaluation before treating the marker as evidence.
+
 The implementer never reviews, attests, or merges their own PR; implementer,
 independent reviewer, and merge captain are **three different agents**
 (`docs/runbooks/three-role-pr-workflow.md`). Routine review evidence comes

@@ -24,6 +24,18 @@ import {
 // oldest reviews are not worth an API round trip.
 const CARRYOVER_CANDIDATE_LIMIT = 5;
 
+const GITHUB_ACTIONS_APP = Object.freeze({ id: 15368, slug: "github-actions" });
+const OWNER_ATTESTATION_BASE_PREREQUISITES = Object.freeze([
+  Object.freeze({ name: "quality", app: GITHUB_ACTIONS_APP }),
+  Object.freeze({ name: "build-e2e-required", app: GITHUB_ACTIONS_APP }),
+  Object.freeze({ name: "DCO", app: GITHUB_ACTIONS_APP }),
+]);
+const OWNER_ATTESTATION_SCHEMA_PREREQUISITE = Object.freeze({
+  name: "Neon schema rehearsal",
+  prefix: "Neon schema rehearsal / ",
+  app: GITHUB_ACTIONS_APP,
+});
+
 const execFileAsync = promisify(execFile);
 
 function normalize(value) {
@@ -87,6 +99,107 @@ function newest(items) {
       Number(right.item?.id ?? 0) - Number(left.item?.id ?? 0)
     );
   })[0];
+}
+
+function newestCheckRun(checks) {
+  return [...checks].sort((left, right) => {
+    const leftId = Number(left?.id);
+    const rightId = Number(right?.id);
+    if (
+      Number.isFinite(leftId) &&
+      Number.isFinite(rightId) &&
+      leftId !== rightId
+    ) {
+      return rightId - leftId;
+    }
+    for (const field of [
+      "started_at",
+      "created_at",
+      "completed_at",
+      "updated_at",
+    ]) {
+      const leftTimestamp = Date.parse(left?.[field] ?? "");
+      const rightTimestamp = Date.parse(right?.[field] ?? "");
+      if (
+        Number.isFinite(leftTimestamp) &&
+        Number.isFinite(rightTimestamp) &&
+        leftTimestamp !== rightTimestamp
+      ) {
+        return rightTimestamp - leftTimestamp;
+      }
+    }
+    return 0;
+  })[0];
+}
+
+export function evaluateOwnerAttestationPrerequisites({
+  headSha,
+  classification,
+  checks = [],
+}) {
+  const normalizedHead = normalize(headSha);
+  if (!FULL_SHA_PATTERN.test(normalizedHead)) {
+    return {
+      pass: false,
+      status: "failure",
+      reason:
+        "owner-attestation prerequisite evaluation requires a full exact-head SHA",
+    };
+  }
+
+  const prerequisites = [
+    ...OWNER_ATTESTATION_BASE_PREREQUISITES,
+    ...(Array.isArray(classification?.schemaFiles) &&
+    classification.schemaFiles.length > 0
+      ? [OWNER_ATTESTATION_SCHEMA_PREREQUISITE]
+      : []),
+  ];
+  const blockers = prerequisites.flatMap((prerequisite) => {
+    let matching = checks.filter(
+      (check) =>
+        (check?.name === prerequisite.name ||
+          (prerequisite.prefix && check?.name?.startsWith(prerequisite.prefix))) &&
+        normalize(check?.head_sha) === normalizedHead &&
+        Number(check?.app?.id) === prerequisite.app.id &&
+        check?.app?.slug === prerequisite.app.slug
+    );
+    if (
+      prerequisite.prefix &&
+      matching.some((check) => check.name?.startsWith(prerequisite.prefix))
+    ) {
+      matching = matching.filter((check) =>
+        check.name?.startsWith(prerequisite.prefix)
+      );
+    }
+    if (matching.length === 0) return [`${prerequisite.name}=missing`];
+    const latestByName = new Map();
+    for (const check of matching) {
+      const current = latestByName.get(check.name);
+      latestByName.set(check.name, newestCheckRun([current, check].filter(Boolean)));
+    }
+    return [...latestByName.values()].flatMap((latest) => {
+      const status = normalize(latest.status);
+      const conclusion = normalize(latest.conclusion);
+      if (status !== "completed") {
+        return [`${latest.name}=${status || "pending"}`];
+      }
+      return conclusion === "success"
+        ? []
+        : [`${latest.name}=${conclusion || "unknown"}`];
+    });
+  });
+
+  return blockers.length > 0
+    ? {
+        pass: false,
+        status: "failure",
+        reason: `owner attestation cannot apply to ${normalizedHead}: exact-head prerequisites are not green (${blockers.join(", ")})`,
+      }
+    : {
+        pass: true,
+        status: "success",
+        reason: `owner-attestation prerequisites are green for ${normalizedHead}`,
+      };
 }
 
 function latestTrustedCheck(checks, provider, acceptedHeads, headSha) {
@@ -341,6 +454,10 @@ export function evaluateReviewEvidence({
   // from this map resolves to `null` (unresolved) and cannot carry that
   // provider's evidence.
   equivalentHeadActors = {},
+  // The trusted-base CLI computes this from authenticated GitHub Actions
+  // check runs on the exact current head. `null` preserves historical behavior
+  // for pure-function callers that do not wire this signal.
+  ownerAttestationPrerequisites = null,
 }) {
   const normalizedHead = normalize(headSha);
   if (!FULL_SHA_PATTERN.test(normalizedHead)) {
@@ -485,39 +602,50 @@ export function evaluateReviewEvidence({
   // `cos-agent-lanes[bot]`, which never matches `ownerLogin`.
   let ownerSelfPushRejected = false;
   let ownerSelfPushUnresolved = false;
+  let ownerPrerequisitesRejected = false;
   if (ownerEvidence?.result === "pass") {
     if (headCommitActors === null) {
       // Caller did not wire commit-identity data at all; unchanged prior
       // behavior for every pre-existing call site of this pure function.
-      return {
-        pass: true,
-        status: "success",
-        required: true,
-        evidenceType: "owner-attestation",
-        evidenceId: String(ownerEvidence.item.id),
-        capabilities: null,
-        authorizedBy: "owner",
-        reason: `owner attestation applies to ${normalizedHead}`,
-      };
+      if (ownerAttestationPrerequisites?.pass === false) {
+        ownerPrerequisitesRejected = true;
+      } else {
+        return {
+          pass: true,
+          status: "success",
+          required: true,
+          evidenceType: "owner-attestation",
+          evidenceId: String(ownerEvidence.item.id),
+          capabilities: null,
+          authorizedBy: "owner",
+          reason: `owner attestation applies to ${normalizedHead}`,
+        };
+      }
+    } else {
+      const commenterLogin = normalize(ownerEvidence.item?.user?.login);
+      const normalizedActors = headCommitActors.map(normalize);
+      const selfPushed = normalizedActors.includes(commenterLogin);
+      const unresolved = normalizedActors.length === 0;
+      if (!selfPushed && !unresolved) {
+        if (ownerAttestationPrerequisites?.pass === false) {
+          ownerPrerequisitesRejected = true;
+        } else {
+          return {
+            pass: true,
+            status: "success",
+            required: true,
+            evidenceType: "owner-attestation",
+            evidenceId: String(ownerEvidence.item.id),
+            capabilities: null,
+            authorizedBy: "owner",
+            reason: `owner attestation applies to ${normalizedHead}`,
+          };
+        }
+      } else {
+        ownerSelfPushRejected = true;
+        ownerSelfPushUnresolved = unresolved;
+      }
     }
-    const commenterLogin = normalize(ownerEvidence.item?.user?.login);
-    const normalizedActors = headCommitActors.map(normalize);
-    const selfPushed = normalizedActors.includes(commenterLogin);
-    const unresolved = normalizedActors.length === 0;
-    if (!selfPushed && !unresolved) {
-      return {
-        pass: true,
-        status: "success",
-        required: true,
-        evidenceType: "owner-attestation",
-        evidenceId: String(ownerEvidence.item.id),
-        capabilities: null,
-        authorizedBy: "owner",
-        reason: `owner attestation applies to ${normalizedHead}`,
-      };
-    }
-    ownerSelfPushRejected = true;
-    ownerSelfPushUnresolved = unresolved;
   }
 
   const trustedCheck = trustedEvidence.find(
@@ -597,6 +725,17 @@ export function evaluateReviewEvidence({
       reason: ownerSelfPushUnresolved
         ? `owner attestation for ${normalizedHead} cannot be trusted: GitHub could not resolve the current head commit's author/committer to any account, so this attestation's independence from whoever pushed it cannot be confirmed (#925)${ownerOnlyReason}`
         : `owner attestation for ${normalizedHead} was posted by ${normalize(ownerEvidence.item?.user?.login)}, an account GitHub also attributes this head commit to (author or committer) — a worker cannot attest its own push under the shared owner credential (#925)${ownerOnlyReason}`,
+    };
+  }
+
+  if (ownerPrerequisitesRejected) {
+    return {
+      pass: false,
+      status: "failure",
+      required: true,
+      evidenceType: "owner-prerequisites-not-green",
+      evidenceId: String(ownerEvidence.item.id),
+      reason: ownerAttestationPrerequisites.reason,
     };
   }
 
@@ -777,11 +916,9 @@ async function main(argv) {
     args.expectedHead
   );
   const [checks, headCommit] = await Promise.all([
-    (trustConfig.trustedCheckProviders ?? []).length > 0
-      ? ghPages(
-          `repos/${args.repo}/commits/${headSha}/check-runs?per_page=100`
-        ).then((pages) => pages.flatMap((page) => page.check_runs ?? [page]))
-      : [],
+    ghPages(
+      `repos/${args.repo}/commits/${headSha}/check-runs?per_page=100`
+    ).then((pages) => pages.flatMap((page) => page.check_runs ?? [page])),
     ghJson([`repos/${args.repo}/commits/${headSha}`]),
   ]);
   // GitHub resolves `.author.login` / `.committer.login` on a commit object
@@ -798,6 +935,11 @@ async function main(argv) {
     riskContext.files,
     riskContext
   );
+  const ownerAttestationPrerequisites = evaluateOwnerAttestationPrerequisites({
+    headSha,
+    classification,
+    checks,
+  });
   const { equivalentHeads, decisions } = await resolveEquivalentHeads({
     baseRef: pullRequest?.base?.ref ?? null,
     headSha,
@@ -850,6 +992,7 @@ async function main(argv) {
     pullRequestAuthor: pullRequest?.user?.login ?? null,
     equivalentHeads,
     equivalentHeadActors,
+    ownerAttestationPrerequisites,
   });
 
   if (args.githubOutput) {

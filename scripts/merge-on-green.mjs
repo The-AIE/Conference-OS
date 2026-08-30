@@ -14,6 +14,7 @@ import {
   treeModeIndex,
 } from "./pr-review-carryover.mjs";
 import {
+  evaluateOwnerAttestationPrerequisites,
   evaluateReviewEvidence,
   priorReviewedHeads,
 } from "./pr-review-evidence.mjs";
@@ -61,6 +62,19 @@ export const REQUIRED_CHECK_WORKFLOW_PATH = new URL(
   "../.github/workflows/pr-review-evidence.yml",
   import.meta.url
 );
+
+export function evaluateMergeReviewEvidence(args) {
+  const checks = Array.isArray(args.checks) ? args.checks : [];
+  return evaluateReviewEvidence({
+    ...args,
+    checks,
+    ownerAttestationPrerequisites: evaluateOwnerAttestationPrerequisites({
+      headSha: args.headSha,
+      classification: args.classification,
+      checks,
+    }),
+  });
+}
 
 export function ownerLoginFromRequiredCheckWorkflow(workflowText) {
   const match = /^\s*OWNER_LOGIN:\s*([A-Za-z0-9-]+)\s*$/m.exec(
@@ -669,7 +683,7 @@ async function evaluatePullRequestEvidence({
         )
       );
     }
-    return evaluateReviewEvidence({
+    return evaluateMergeReviewEvidence({
       headSha,
       classification,
       checks,

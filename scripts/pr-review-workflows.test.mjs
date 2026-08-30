@@ -180,7 +180,11 @@ test("review workflow enforces evidence for every PR class", async () => {
   assert.match(reviewWorkflow, /^\s*pull_request_review:/m);
   assert.match(reviewWorkflow, /^\s*pull_request_review_comment:/m);
   assert.doesNotMatch(reviewWorkflow, /^\s*check_run:/m);
-  assert.doesNotMatch(reviewWorkflow, /^\s+checks:\s*(?:read|write)\s*$/m);
+  // #1743 reads authenticated exact-head prerequisite check runs before an
+  // owner PASS can satisfy review evidence. Read is the least privilege; this
+  // workflow never creates or mutates check runs.
+  assert.match(reviewWorkflow, /^\s+checks:\s*read\s*$/m);
+  assert.doesNotMatch(reviewWorkflow, /^\s+checks:\s*write\s*$/m);
   // Flipped 2026-08-11 (#1303, Actions-cost audit): this job re-evaluates
   // the full current PR state on every run, not incrementally, so a
   // superseded run's result is always subsumed by the run that follows it -
