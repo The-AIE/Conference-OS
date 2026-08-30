@@ -6,7 +6,8 @@
 
 /**
  * Twilio inbound SMS webhook — honors STOP (and common variants) by flipping
- * CommPreference sms marketing + event_updates to optedIn=false.
+ * CommPreference sms marketing + event_updates to optedIn=false, and START/
+ * UNSTOP by restoring optedIn=true (the CONFIRMED re-subscribe state).
  *
  * Graceful when Twilio is unconfigured: endpoint always responds 200 so
  * Twilio does not retry-storm; no crash if env is missing.
@@ -17,7 +18,9 @@ import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import {
+  applySmsStart,
   applySmsStop,
+  isSmsStartBody,
   isSmsStopBody,
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
@@ -29,6 +32,8 @@ import { errorResponseFromUnknown } from '@/lib/errors';
 
 /** Idempotency scope for inbound STOP processing keyed by Twilio MessageSid. */
 export const TWILIO_SMS_STOP_IDEMPOTENCY_SCOPE = 'twilio.sms.stop';
+/** Idempotency scope for inbound START/UNSTOP processing keyed by MessageSid. */
+export const TWILIO_SMS_START_IDEMPOTENCY_SCOPE = 'twilio.sms.start';
 
 const log = createLogger("twilio-sms-route");
 
@@ -113,8 +118,10 @@ export async function POST(request: NextRequest) {
     // endpoint never 500s on missing env.
     const { from, body, params } = await parseTwilioForm(request);
 
-    if (!isSmsStopBody(body)) {
-      // Non-STOP inbound: acknowledge quietly (no auto-reply bot here).
+    const isStop = isSmsStopBody(body);
+    const isStart = isSmsStartBody(body);
+    if (!isStop && !isStart) {
+      // Neither STOP nor START: acknowledge quietly (no auto-reply bot here).
       return twimlOk();
     }
 
@@ -133,6 +140,9 @@ export async function POST(request: NextRequest) {
     const messageSid =
       typeof params?.MessageSid === 'string' ? params.MessageSid.trim() : '';
 
+    const cannotProcessReply =
+      'We could not process that request. Contact the event organizer if you continue to receive messages you did not request.';
+
     const applyStop = async (): Promise<{ reply: string | null }> => {
       const db = prisma as unknown as CommPreferenceDb;
       const result = await applySmsStop(from, db);
@@ -141,8 +151,7 @@ export async function POST(request: NextRequest) {
         log.info('Twilio STOP received but phone could not be normalized', { arg0: isTwilioConfigured() ? '' : '(Twilio outbound unconfigured)' });
         // Honest copy: nothing was recorded. Do not claim the sender is unsubscribed.
         return {
-          reply:
-            'We could not process that request. Contact the event organizer if you continue to receive messages you did not request.',
+          reply: cannotProcessReply,
         };
       }
 
@@ -155,8 +164,7 @@ export async function POST(request: NextRequest) {
           { phone: redactPhone(result.phone ?? '') }
         );
         return {
-          reply:
-            'We could not process that request. Contact the event organizer if you continue to receive messages you did not request.',
+          reply: cannotProcessReply,
         };
       }
 
@@ -171,33 +179,75 @@ export async function POST(request: NextRequest) {
       };
     };
 
-    // Twilio retries reuse MessageSid. Dedup so applySmsStop (and the TwiML
-    // confirmation) run once. Missing SID skips the ledger (cannot key a claim).
-    const outcome = messageSid
-      ? await withIdempotency(
-          {
-            scope: TWILIO_SMS_STOP_IDEMPOTENCY_SCOPE,
-            key: messageSid,
-            payload: { messageSid },
-          },
-          applyStop
-        ).catch(async (error) => {
-          if (!(error instanceof IdempotencyInProgressError)) throw error;
-          // The claim+effect pair is not transactional: a peer can crash
-          // after claiming but before running applyStop, leaving a CLAIMED
-          // row that will not go stale for 15 minutes — far longer than
-          // this wait (30s) or Twilio's own retry window. Silently giving
-          // up here would permanently drop a genuine STOP. applyStop is
-          // fully idempotent (it only upserts CommPreference rows to
-          // optedIn=false; no other side effects), so it is always safe to
-          // run directly rather than leave the request unprocessed.
-          log.warn(
-            'Twilio STOP: idempotency claim in-flight past wait window, applying directly',
-            { messageSid }
-          );
-          return applyStop();
-        })
-      : await applyStop();
+    const applyStart = async (): Promise<{ reply: string | null }> => {
+      const db = prisma as unknown as CommPreferenceDb;
+      const result = await applySmsStart(from, db);
+
+      if (!result.ok) {
+        log.info('Twilio START received but phone could not be normalized', { arg0: isTwilioConfigured() ? '' : '(Twilio outbound unconfigured)' });
+        return { reply: cannotProcessReply };
+      }
+
+      if (result.emailsUpdated.length === 0) {
+        logWarn(
+          'Twilio START: no linked email found for phone, opt-in not durably recorded',
+          { phone: redactPhone(result.phone ?? '') }
+        );
+        return { reply: cannotProcessReply };
+      }
+
+      log.info('Twilio START applied', {
+        phone: redactPhone(result.phone ?? ''),
+        emailCount: result.emailsUpdated.length,
+      });
+
+      return {
+        reply:
+          'You are re-subscribed to SMS marketing and event updates. Reply STOP to unsubscribe.',
+      };
+    };
+
+    const runIdempotent = async (
+      scope: string,
+      apply: () => Promise<{ reply: string | null }>,
+      inFlightLog: string
+    ): Promise<{ reply: string | null }> => {
+      if (!messageSid) return apply();
+      return withIdempotency(
+        {
+          scope,
+          key: messageSid,
+          payload: { messageSid },
+        },
+        apply
+      ).catch(async (error) => {
+        if (!(error instanceof IdempotencyInProgressError)) throw error;
+        // The claim+effect pair is not transactional: a peer can crash
+        // after claiming but before running the effect, leaving a CLAIMED
+        // row that will not go stale for 15 minutes — far longer than
+        // this wait (30s) or Twilio's own retry window. Silently giving
+        // up here would permanently drop a genuine STOP/START. Both
+        // applyStop and applyStart are fully idempotent (they only upsert
+        // CommPreference rows; no other side effects), so it is always
+        // safe to run directly rather than leave the request unprocessed.
+        log.warn(inFlightLog, { messageSid });
+        return apply();
+      });
+    };
+
+    // STOP always wins over START when both would match (they never do on
+    // a single-token body, but keep the priority explicit).
+    const outcome = isStop
+      ? await runIdempotent(
+          TWILIO_SMS_STOP_IDEMPOTENCY_SCOPE,
+          applyStop,
+          'Twilio STOP: idempotency claim in-flight past wait window, applying directly'
+        )
+      : await runIdempotent(
+          TWILIO_SMS_START_IDEMPOTENCY_SCOPE,
+          applyStart,
+          'Twilio START: idempotency claim in-flight past wait window, applying directly'
+        );
 
     return twimlOk(outcome.reply ?? undefined);
   } catch (error) {

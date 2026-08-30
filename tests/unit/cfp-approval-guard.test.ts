@@ -17,10 +17,14 @@ const mocks = vi.hoisted(() => ({
   cfpReviewRecusalFindUnique: vi.fn(),
   cfpReviewRecusalUpsert: vi.fn(),
   cfpReviewRecusalUpdate: vi.fn(),
+  cfpSubmissionNoteCreate: vi.fn(),
+  cfpCommunicationSettingsUpsert: vi.fn(),
+  eventFindUnique: vi.fn(),
   assertNotDemoEvent: vi.fn(),
   revalidatePath: vi.fn(),
   sendEmail: vi.fn(),
   speakerCommCreate: vi.fn(),
+  notifyCfpStatusChange: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -47,6 +51,11 @@ vi.mock('@/lib/db', () => ({
       upsert: mocks.cfpReviewRecusalUpsert,
       update: mocks.cfpReviewRecusalUpdate,
     },
+    cfpSubmissionNote: { create: mocks.cfpSubmissionNoteCreate },
+    cfpCommunicationSettings: {
+      upsert: mocks.cfpCommunicationSettingsUpsert,
+    },
+    event: { findUnique: mocks.eventFindUnique },
     speakerComm: {
       create: mocks.speakerCommCreate,
     },
@@ -54,6 +63,10 @@ vi.mock('@/lib/db', () => ({
 }));
 
 vi.mock('@/lib/resend', () => ({ sendEmail: mocks.sendEmail }));
+vi.mock('@/lib/cfp-comms', () => ({
+  notifyCfpReceived: vi.fn(),
+  notifyCfpStatusChange: mocks.notifyCfpStatusChange,
+}));
 vi.mock('@/lib/demo-mode-guard', () => ({
   assertNotDemoEvent: mocks.assertNotDemoEvent,
   DemoModeMutationError: class DemoModeMutationError extends Error {
@@ -82,18 +95,38 @@ vi.mock('@/lib/activity-write-server', () => ({
 }));
 
 import {
+  addCfpSubmissionNote,
   clearCfpRecusal,
   recuseCfpSubmission,
   scoreCfpSubmission,
   updateCfpSubmissionStatus,
   bulkUpdateCfpSubmissionStatus,
+  saveCfpCommunicationSettings,
 } from '../../src/app/(public)/events/[eventSlug]/cfp/actions';
+import { DEFAULT_CFP_COMMUNICATION_SETTINGS } from '@/lib/cfp-templates';
 
 describe('CFP approval guard — only organizers change status', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.assertNotDemoEvent.mockResolvedValue(undefined);
     mocks.sendEmail.mockResolvedValue({ success: true });
     mocks.speakerCommCreate.mockResolvedValue({ id: 'comm_1' });
+    mocks.notifyCfpStatusChange.mockResolvedValue({
+      emailed: true,
+      commType: 'CFP_ACCEPTED',
+    });
+    mocks.cfpSubmissionFindUnique.mockResolvedValue({
+      id: 'sub_1',
+      eventId: 'event_1',
+      email: 'speaker@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      talkTitle: 'Analytical Engine',
+      talkFormat: 'SESSION',
+      talkLevel: 'ALL_LEVELS',
+      status: 'SUBMITTED',
+      event: { name: 'Cosmic 2027', slug: 'cosmic-2027' },
+    });
   });
 
   it('rejects a non-admin (reviewer) calling updateCfpSubmissionStatus', async () => {
@@ -132,7 +165,10 @@ describe('CFP approval guard — only organizers change status', () => {
       firstName: 'Ada',
       lastName: 'Lovelace',
       talkTitle: 'Analytical Engine',
-      event: { name: 'Cosmic 2027' },
+      talkFormat: 'SESSION',
+      talkLevel: 'ALL_LEVELS',
+      status: 'ACCEPTED',
+      updatedAt: new Date(),
     });
 
     const result = await updateCfpSubmissionStatus('sub_1', 'ACCEPTED');
@@ -155,7 +191,10 @@ describe('CFP approval guard — only organizers change status', () => {
       firstName: 'Ada',
       lastName: 'Lovelace',
       talkTitle: 'Analytical Engine',
-      event: { name: 'Cosmic 2027' },
+      talkFormat: 'SESSION',
+      talkLevel: 'ALL_LEVELS',
+      status: 'DECLINED',
+      updatedAt: new Date(),
     });
 
     const result = await updateCfpSubmissionStatus('sub_1', 'DECLINED');
@@ -165,6 +204,205 @@ describe('CFP approval guard — only organizers change status', () => {
         data: expect.objectContaining({ status: 'DECLINED' }),
       })
     );
+  });
+
+  it('keeps the committed status successful when email delivery fails', async () => {
+    mocks.requireAdmin.mockResolvedValue('admin_1');
+    mocks.cfpSubmissionUpdate.mockResolvedValue({
+      id: 'sub_1',
+      eventId: 'event_1',
+      email: 'speaker@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      talkTitle: 'Analytical Engine',
+      talkFormat: 'SESSION',
+      talkLevel: 'ALL_LEVELS',
+      status: 'ACCEPTED',
+      updatedAt: new Date(),
+    });
+    mocks.notifyCfpStatusChange.mockResolvedValue({
+      emailed: false,
+      commType: 'CFP_ACCEPTED',
+      error: 'Email provider unavailable',
+    });
+
+    const result = await updateCfpSubmissionStatus('sub_1', 'ACCEPTED');
+
+    expect(result).toMatchObject({
+      success: true,
+      emailSent: false,
+      emailApplicable: true,
+      emailError: 'Email provider unavailable',
+    });
+    expect(mocks.cfpSubmissionUpdate).toHaveBeenCalledOnce();
+  });
+
+  it('reports bulk email failures separately from successful status commits', async () => {
+    mocks.requireAdmin.mockResolvedValue('admin_1');
+    mocks.cfpSubmissionUpdate.mockResolvedValue({
+      id: 'sub_1',
+      eventId: 'event_1',
+      email: 'speaker@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      talkTitle: 'Analytical Engine',
+      talkFormat: 'SESSION',
+      talkLevel: 'ALL_LEVELS',
+      status: 'DECLINED',
+      updatedAt: new Date(),
+    });
+    mocks.notifyCfpStatusChange.mockResolvedValue({
+      emailed: false,
+      commType: 'CFP_DECLINED',
+      error: 'Email provider unavailable',
+    });
+
+    await expect(
+      bulkUpdateCfpSubmissionStatus(['sub_1', 'sub_2'], 'DECLINED')
+    ).resolves.toMatchObject({
+      success: true,
+      updatedCount: 2,
+      emailFailedCount: 2,
+    });
+    expect(mocks.cfpSubmissionUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts bulk preparation failures even before a communication type is returned', async () => {
+    mocks.requireAdmin.mockResolvedValue('admin_1');
+    mocks.cfpSubmissionUpdate.mockResolvedValue({
+      id: 'sub_1',
+      eventId: 'event_1',
+      email: 'speaker@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      talkTitle: 'Analytical Engine',
+      talkFormat: 'SESSION',
+      talkLevel: 'ALL_LEVELS',
+      status: 'DECLINED',
+      updatedAt: new Date(),
+    });
+    mocks.notifyCfpStatusChange.mockResolvedValue({
+      emailed: false,
+      error: 'Email preparation failed',
+    });
+
+    await expect(
+      bulkUpdateCfpSubmissionStatus(['sub_1', 'sub_2'], 'DECLINED')
+    ).resolves.toMatchObject({
+      success: true,
+      updatedCount: 2,
+      emailFailedCount: 2,
+    });
+  });
+});
+
+describe('CFP organizer notes and event-scoped communication settings', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireAdmin.mockResolvedValue('admin_1');
+    mocks.assertNotDemoEvent.mockResolvedValue(undefined);
+    mocks.getCurrentUser.mockResolvedValue({
+      id: 'admin_1',
+      email: 'admin@example.com',
+      firstName: 'Grace',
+      lastName: 'Hopper',
+    });
+  });
+
+  it('appends an author-attributed note at the current stage', async () => {
+    mocks.cfpSubmissionFindUnique.mockResolvedValue({
+      id: 'sub_1',
+      eventId: 'event_a',
+      status: 'UNDER_REVIEW',
+      event: { slug: 'cosmic-2027' },
+    });
+    mocks.cfpSubmissionNoteCreate.mockResolvedValue({
+      id: 'note_1',
+      authorClerkId: 'admin_1',
+      authorName: 'Grace Hopper',
+      stage: 'UNDER_REVIEW',
+      body: 'Strong fit for the applied AI track.',
+      createdAt: new Date('2026-08-30T12:00:00.000Z'),
+    });
+
+    const result = await addCfpSubmissionNote(
+      'sub_1',
+      '  Strong fit for the applied AI track.  '
+    );
+
+    expect(result).toEqual({
+      success: true,
+      data: {
+        id: 'note_1',
+        authorClerkId: 'admin_1',
+        authorName: 'Grace Hopper',
+        stage: 'UNDER_REVIEW',
+        body: 'Strong fit for the applied AI track.',
+        createdAt: '2026-08-30T12:00:00.000Z',
+      },
+    });
+    expect(mocks.cfpSubmissionNoteCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          submissionId: 'sub_1',
+          authorClerkId: 'admin_1',
+          authorName: 'Grace Hopper',
+          stage: 'UNDER_REVIEW',
+          body: 'Strong fit for the applied AI track.',
+        },
+      })
+    );
+  });
+
+  it('rejects organizer note writes for a non-admin', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
+
+    await expect(addCfpSubmissionNote('sub_1', 'A note')).resolves.toEqual({
+      success: false,
+      error: 'Unauthorized',
+    });
+    expect(mocks.cfpSubmissionNoteCreate).not.toHaveBeenCalled();
+  });
+
+  it('upserts validated communication settings only under the target event id', async () => {
+    mocks.eventFindUnique.mockResolvedValue({ id: 'event_a', slug: 'cosmic-2027' });
+    mocks.cfpCommunicationSettingsUpsert.mockResolvedValue(
+      DEFAULT_CFP_COMMUNICATION_SETTINGS
+    );
+
+    const result = await saveCfpCommunicationSettings(
+      'event_a',
+      DEFAULT_CFP_COMMUNICATION_SETTINGS
+    );
+
+    expect(result.success).toBe(true);
+    expect(mocks.cfpCommunicationSettingsUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { eventId: 'event_a' },
+        create: expect.objectContaining({
+          eventId: 'event_a',
+          updatedByClerkId: 'admin_1',
+        }),
+        update: expect.objectContaining({ updatedByClerkId: 'admin_1' }),
+      })
+    );
+  });
+
+  it('rejects templates missing required received status details before writing', async () => {
+    const result = await saveCfpCommunicationSettings('event_a', {
+      ...DEFAULT_CFP_COMMUNICATION_SETTINGS,
+      receivedBody: DEFAULT_CFP_COMMUNICATION_SETTINGS.receivedBody.replace(
+        '{{decisionDate}}',
+        'later'
+      ),
+    });
+
+    expect(result).toEqual({
+      success: false,
+      error: 'received body must include {{decisionDate}}',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.cfpCommunicationSettingsUpsert).not.toHaveBeenCalled();
   });
 });
 

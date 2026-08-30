@@ -518,7 +518,9 @@ export async function setCfpStatus(params: Record<string, unknown>, ctx: McpAuth
       email: true,
       firstName: true,
       lastName: true,
-      event: { select: { name: true } },
+      talkFormat: true,
+      talkLevel: true,
+      event: { select: { name: true, slug: true } },
     },
   });
   if (!existing) throw new Error("CFP submission not found");
@@ -538,10 +540,13 @@ export async function setCfpStatus(params: Record<string, unknown>, ctx: McpAuth
       {
         submissionId,
         eventId: existing.eventId,
+        eventSlug: existing.event.slug,
         email: existing.email,
         firstName: existing.firstName,
         lastName: existing.lastName,
         talkTitle: existing.talkTitle,
+        talkFormat: existing.talkFormat,
+        talkLevel: existing.talkLevel,
         eventName: existing.event.name,
       },
       status,

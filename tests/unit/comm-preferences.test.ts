@@ -6,11 +6,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  applySmsStart,
   applySmsStop,
   canSend,
   evaluateCanSend,
   getOptedOutEmails,
   getPreferenceMatrix,
+  isSmsStartBody,
   isSmsStopBody,
   issuePreferenceToken,
   normalizeCommEmail,
@@ -388,6 +390,38 @@ describe('SMS STOP handler', () => {
     const result = await applySmsStop('not-a-phone', db);
     expect(result.ok).toBe(false);
     expect(result.emailsUpdated).toEqual([]);
+  });
+});
+
+describe('SMS START/UNSTOP handler', () => {
+  it('recognizes START and UNSTOP, not YES or STOP', () => {
+    expect(isSmsStartBody('START')).toBe(true);
+    expect(isSmsStartBody(' start ')).toBe(true);
+    expect(isSmsStartBody('UNSTOP')).toBe(true);
+    expect(isSmsStartBody('unstop!')).toBe(true);
+    expect(isSmsStartBody('YES')).toBe(false);
+    expect(isSmsStartBody('STOP')).toBe(false);
+    expect(isSmsStartBody('hello')).toBe(false);
+  });
+
+  it('restores sms marketing and event_updates optedIn=true after STOP', async () => {
+    const store = makeDb();
+    store.seedReg('ada@example.com', '+19195550123');
+
+    await applySmsStop('+1 (919) 555-0123', store.db);
+    await expect(
+      canSend('ada@example.com', 'sms', 'marketing', store.db)
+    ).resolves.toBe(false);
+
+    const result = await applySmsStart('+1 (919) 555-0123', store.db);
+    expect(result.ok).toBe(true);
+    expect(result.emailsUpdated).toContain('ada@example.com');
+    await expect(
+      canSend('ada@example.com', 'sms', 'marketing', store.db)
+    ).resolves.toBe(true);
+    await expect(
+      canSend('ada@example.com', 'sms', 'event_updates', store.db)
+    ).resolves.toBe(true);
   });
 });
 

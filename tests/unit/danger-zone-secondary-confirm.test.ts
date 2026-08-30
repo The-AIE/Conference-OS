@@ -1,0 +1,155 @@
+/** @vitest-environment jsdom */
+
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * #1751 — Permanently Delete Event must open a second, distinct
+ * confirmation dialog before deleteEvent() runs. Canceling that dialog
+ * keeps the already-typed event name (the retype step stays satisfied).
+ */
+
+import { createElement } from 'react';
+import { fireEvent, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Event } from '@prisma/client';
+import { render, screen, within } from '../helpers/component-render';
+
+const deleteEvent = vi.hoisted(() => vi.fn(async () => undefined));
+const push = vi.hoisted(() => vi.fn());
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push, refresh: vi.fn() }),
+}));
+
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock('@/lib/client-errors', () => ({
+  captureClientError: vi.fn(),
+}));
+
+vi.mock('@/app/(admin)/organizer/events/[slug]/settings/actions', () => ({
+  deleteEvent,
+}));
+
+const { default: DangerZoneSection } = await import(
+  '@/app/(admin)/organizer/events/[slug]/settings/sections/danger-zone'
+);
+
+const EVENT_NAME = 'Orbital Summit 2026';
+
+function eventFixture(): Event {
+  return { id: 'evt_orbital', name: EVENT_NAME } as Event;
+}
+
+function expandRetypePanel() {
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Event' }));
+}
+
+function typeEventName() {
+  fireEvent.change(screen.getByPlaceholderText(/Type the event name/), {
+    target: { value: EVENT_NAME },
+  });
+}
+
+async function openSecondaryDialog() {
+  expandRetypePanel();
+  typeEventName();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Permanently Delete Event' })
+  );
+  await waitFor(() => {
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+}
+
+describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
+  beforeEach(() => {
+    deleteEvent.mockReset();
+    deleteEvent.mockResolvedValue(undefined);
+    push.mockReset();
+  });
+
+  it('opens a dialog after a valid retype and does not call deleteEvent', async () => {
+    render(createElement(DangerZoneSection, { event: eventFixture() }));
+    await openSecondaryDialog();
+
+    expect(
+      screen.getByRole('dialog', {
+        name: 'Last chance — this delete is irreversible',
+      })
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/no undo, no trash, and no recovery/i)
+    ).toBeTruthy();
+    expect(deleteEvent).not.toHaveBeenCalled();
+  });
+
+  it('calls deleteEvent exactly once when the dialog is confirmed', async () => {
+    render(createElement(DangerZoneSection, { event: eventFixture() }));
+    await openSecondaryDialog();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Yes, delete this event forever' })
+    );
+
+    await waitFor(() => {
+      expect(deleteEvent).toHaveBeenCalledTimes(1);
+    });
+    expect(deleteEvent).toHaveBeenCalledWith('evt_orbital');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('does not call deleteEvent on cancel and keeps the retyped name valid', async () => {
+    render(createElement(DangerZoneSection, { event: eventFixture() }));
+    await openSecondaryDialog();
+
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' })
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(deleteEvent).not.toHaveBeenCalled();
+
+    const retypeInput = screen.getByPlaceholderText(
+      /Type the event name/
+    ) as HTMLInputElement;
+    expect(retypeInput.value).toBe(EVENT_NAME);
+
+    const commitButton = screen.getByRole('button', {
+      name: 'Permanently Delete Event',
+    }) as HTMLButtonElement;
+    expect(commitButton.disabled).toBe(false);
+  });
+
+  it('is reachable as a dialog and dismissible via Escape without deleting', async () => {
+    render(createElement(DangerZoneSection, { event: eventFixture() }));
+    await openSecondaryDialog();
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.getAttribute('aria-labelledby')).toBeTruthy();
+    expect(dialog.getAttribute('aria-describedby')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Yes, delete this event forever' })
+    ).toBeTruthy();
+
+    fireEvent.keyDown(dialog, { key: 'Escape', bubbles: true });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(deleteEvent).not.toHaveBeenCalled();
+
+    const retypeInput = screen.getByPlaceholderText(
+      /Type the event name/
+    ) as HTMLInputElement;
+    expect(retypeInput.value).toBe(EVENT_NAME);
+  });
+});

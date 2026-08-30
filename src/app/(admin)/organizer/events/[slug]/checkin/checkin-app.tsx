@@ -23,9 +23,11 @@ import {
   listQueuedScans,
   markScansSyncing,
   nextPendingSyncBatch,
+  purgeAllQueuedScans,
   removeQueuedScan,
   resetScansToPending,
   retryQueuedScan,
+  shouldPurgeOfflineQueueOnAuthFailure,
   type QueueScanInput,
   type QueuedCheckInScan,
 } from '@/lib/offline-checkin-queue';
@@ -185,6 +187,14 @@ export default function CheckInApp({ event }: CheckInAppProps) {
             }),
           }
         );
+        if (shouldPurgeOfflineQueueOnAuthFailure(response.status)) {
+          await purgeAllQueuedScans();
+          await refreshQueue();
+          toast.error(
+            'You are no longer authorized. Queued scans were cleared. Sign in again to continue.'
+          );
+          return;
+        }
         const body = (await response.json()) as BatchCheckInResponse;
         if (!response.ok || !body.success || !body.data) {
           throw new Error(body.message ?? `Sync failed (${response.status})`);

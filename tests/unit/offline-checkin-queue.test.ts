@@ -9,6 +9,7 @@ import {
   createQueuedScan,
   mergeQueuedScan,
   nextPendingSyncBatch,
+  shouldPurgeOfflineQueueOnAuthFailure,
   type QueuedCheckInScan,
 } from '@/lib/offline-checkin-queue';
 
@@ -53,6 +54,14 @@ describe('offline check-in queue planning', () => {
 
     expect(firstBatch).toHaveLength(MAX_CHECK_IN_BATCH_SIZE);
     expect(secondBatch).toHaveLength(1);
+  });
+
+  it('purges the local queue only on 401, not other HTTP failures', () => {
+    expect(shouldPurgeOfflineQueueOnAuthFailure(401)).toBe(true);
+    expect(shouldPurgeOfflineQueueOnAuthFailure(403)).toBe(false);
+    expect(shouldPurgeOfflineQueueOnAuthFailure(429)).toBe(false);
+    expect(shouldPurgeOfflineQueueOnAuthFailure(500)).toBe(false);
+    expect(shouldPurgeOfflineQueueOnAuthFailure(200)).toBe(false);
   });
 
   it('never retries conflicts until staff explicitly returns them to pending', () => {

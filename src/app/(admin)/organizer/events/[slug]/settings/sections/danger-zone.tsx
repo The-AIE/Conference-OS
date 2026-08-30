@@ -12,6 +12,12 @@ import { deleteEvent } from '../actions';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle } from 'lucide-react';
+// Reused destructive-action confirmation (#1751): ConfirmDialog is the
+// existing structured confirm primitive (schedule-builder, settings
+// attendee-organizations / event-details, Production Hub). Importing it
+// here is reuse so the second delete step gets Radix focus-trap, Escape,
+// and labelled title/description without a new dialog.
+import ConfirmDialog from '../../schedule/components/confirm-dialog';
 
 interface DangerZoneSectionProps {
   event: Event;
@@ -22,8 +28,16 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [confirmationInput, setConfirmationInput] = useState('');
+  const [showFinalConfirm, setShowFinalConfirm] = useState(false);
+  const isConfirmationValid = confirmationInput === event.name;
+
+  const requestDeleteEvent = () => {
+    if (!isConfirmationValid || isLoading) return;
+    setShowFinalConfirm(true);
+  };
 
   const handleDeleteEvent = async () => {
+    setShowFinalConfirm(false);
     setIsLoading(true);
     try {
       await deleteEvent(event.id);
@@ -41,7 +55,11 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
     }
   };
 
-  const isConfirmationValid = confirmationInput === event.name;
+  const dismissFinalConfirm = () => {
+    // Keep the already-typed event name. Canceling the second step aborts
+    // only the commit; it must not re-trigger the retype requirement (#1751).
+    setShowFinalConfirm(false);
+  };
 
   return (
     <div className="max-w-2xl">
@@ -90,15 +108,20 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
 
             <div className="flex gap-2">
               <button
-                onClick={handleDeleteEvent}
+                type="button"
+                onClick={requestDeleteEvent}
                 disabled={!isConfirmationValid || isLoading}
+                aria-haspopup="dialog"
+                aria-expanded={showFinalConfirm}
                 className="flex-1 rounded-lg bg-red-600 px-4 py-2 font-medium text-white hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {isLoading ? 'Deleting...' : 'Permanently Delete Event'}
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setShowDeleteConfirm(false);
+                  setShowFinalConfirm(false);
                   setConfirmationInput('');
                 }}
                 disabled={isLoading}
@@ -110,6 +133,18 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={showFinalConfirm}
+        title="Last chance — this delete is irreversible"
+        description={`You verified the event name. Confirming now permanently destroys "${event.name}" and every associated record — talks, attendees, registrations, projects, tasks, files, and notes. There is no undo, no trash, and no recovery. If you are not certain, cancel.`}
+        confirmLabel="Yes, delete this event forever"
+        isDangerous
+        onConfirm={() => {
+          void handleDeleteEvent();
+        }}
+        onCancel={dismissFinalConfirm}
+      />
     </div>
   );
 }

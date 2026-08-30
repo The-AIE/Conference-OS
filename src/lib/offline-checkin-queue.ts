@@ -113,6 +113,16 @@ export function nextPendingSyncBatch(
     .slice(0, MAX_CHECK_IN_BATCH_SIZE);
 }
 
+/**
+ * A 401 means the local credential is no longer valid. Queued scans must
+ * not keep retrying with a dead session (and must not keep attendee PII
+ * in IndexedDB under that credential). 403/429/5xx are not auth-expiry
+ * and must leave the queue intact.
+ */
+export function shouldPurgeOfflineQueueOnAuthFailure(status: number): boolean {
+  return status === 401;
+}
+
 export async function listQueuedScans(
   eventSlug: string
 ): Promise<QueuedCheckInScan[]> {
@@ -223,6 +233,18 @@ export async function removeQueuedScan(scanId: string): Promise<void> {
   try {
     const transaction = database.transaction(STORE_NAME, 'readwrite');
     transaction.objectStore(STORE_NAME).delete(scanId);
+    await transactionComplete(transaction);
+  } finally {
+    database.close();
+  }
+}
+
+/** Drop every locally queued scan (the IndexedDB offline-queue store). */
+export async function purgeAllQueuedScans(): Promise<void> {
+  const database = await openDatabase();
+  try {
+    const transaction = database.transaction(STORE_NAME, 'readwrite');
+    transaction.objectStore(STORE_NAME).clear();
     await transactionComplete(transaction);
   } finally {
     database.close();

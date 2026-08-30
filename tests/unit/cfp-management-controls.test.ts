@@ -47,6 +47,8 @@ vi.mock('sonner', () => ({
 }));
 
 vi.mock('@/app/(public)/events/[eventSlug]/cfp/actions', () => ({
+  addCfpSubmissionNote: vi.fn(),
+  saveCfpCommunicationSettings: vi.fn(),
   updateCfpSubmissionStatus: vi.fn(),
   bulkUpdateCfpSubmissionStatus: vi.fn(),
   scoreCfpSubmission: vi.fn(),
@@ -192,6 +194,31 @@ describe('CfpSubmissionDetail', () => {
       container.querySelector('[data-testid="cfp-score-aggregate-sub_1"]')
     ).not.toBeNull();
   });
+
+  it('renders persistent organizer notes with author, stage, and timestamp', async () => {
+    const submission = sampleSubmission({
+      organizerNotes: [
+        {
+          id: 'note_1',
+          authorClerkId: 'admin_1',
+          authorName: 'Grace Hopper',
+          stage: 'UNDER_REVIEW',
+          body: 'Strong fit for this track.',
+          createdAt: '2026-08-30T12:00:00.000Z',
+        },
+      ],
+    });
+
+    await act(async () => {
+      root.render(createElement(CfpSubmissionDetail, { submission }));
+    });
+
+    const text = container.textContent || '';
+    expect(text).toContain('Organizer notes');
+    expect(text).toContain('Grace Hopper');
+    expect(text).toContain('UNDER REVIEW');
+    expect(text).toContain('Strong fit for this track.');
+  });
 });
 
 describe('hydrateReviewForm', () => {
@@ -275,12 +302,17 @@ describe('CFP control wiring (source contracts)', () => {
     expect(source).toContain('cfpReviewer.findMany');
     expect(source).toContain('videoUrl: true');
     expect(source).toContain('slidesUrl: true');
+    expect(source).toContain('organizerNotes');
+    expect(source).toContain('cfpCommunicationSettings.findUnique');
   });
 
   it('management client mounts Reviewers section', () => {
     const source = readFileSync(join(root, CLIENT_PATH), 'utf8');
     expect(source).toContain('ReviewersSection');
     expect(source).toContain('cfp-score-aggregate');
+    expect(source).toContain('CfpCommunicationSettings');
+    expect(source).toContain('cfp-organizer-notes');
+    expect(source).toContain('emailFailedCount');
   });
 
   it('review page filters scores to the current reviewer', () => {

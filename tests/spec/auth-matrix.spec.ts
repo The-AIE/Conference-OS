@@ -12,8 +12,14 @@
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { createElement, type ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, test, expect, afterEach, vi } from 'vitest';
 import type { NextRequest as NextRequestType } from 'next/server';
+import {
+  actAsClerkSession,
+  installClerkServerEnv,
+} from '../helpers/clerk-session';
 import {
   AUTH_ACTIONS,
   EVENT_MEMBER_PERMISSION_MATRIX,
@@ -571,8 +577,195 @@ describe('portal boundaries (IDOR seeds)', () => {
     expect(schema).toMatch(/model Invitee[\s\S]*@@unique\(\[inviteListId, email\]\)/);
   });
 
-  // Wave 2 — no ReportToken / report-share model exists.
-  test.todo('report share tokens grant exactly one report, read-only');
+  test('report share tokens grant exactly one report, read-only', async () => {
+    const restoreClerkEnv = installClerkServerEnv();
+    const prismaMocks = {
+      eventFindUnique: vi.fn(),
+      registrationFindMany: vi.fn(),
+      promoterReportCreate: vi.fn(),
+      promoterReportFindUnique: vi.fn(),
+      promoterReportFindMany: vi.fn(),
+      registrationGroupBy: vi.fn(),
+      ticketTypeFindMany: vi.fn(),
+      savedSegmentFindMany: vi.fn(),
+    };
+    const notFound = vi.fn(() => {
+      const err = new Error('NEXT_NOT_FOUND');
+      (err as { digest?: string }).digest = 'NEXT_NOT_FOUND';
+      throw err;
+    });
+    const EVENT = {
+      id: 'evt_1',
+      name: 'ATA 2026',
+      slug: 'ata-2026',
+      startDate: new Date('2026-09-01T00:00:00.000Z'),
+      endDate: new Date('2026-09-02T00:00:00.000Z'),
+      timezone: 'UTC',
+    };
+
+    try {
+      vi.doMock('@/lib/db', () => ({
+        prisma: {
+          event: { findUnique: prismaMocks.eventFindUnique },
+          registration: {
+            findMany: prismaMocks.registrationFindMany,
+            groupBy: prismaMocks.registrationGroupBy,
+          },
+          promoterReport: {
+            create: prismaMocks.promoterReportCreate,
+            findUnique: prismaMocks.promoterReportFindUnique,
+            findMany: prismaMocks.promoterReportFindMany,
+          },
+          ticketType: { findMany: prismaMocks.ticketTypeFindMany },
+          savedSegment: { findMany: prismaMocks.savedSegmentFindMany },
+        },
+      }));
+      vi.doMock('next/navigation', () => ({
+        redirect: (url: string) => {
+          const err = new Error(`NEXT_REDIRECT:${url}`);
+          (err as { digest?: string }).digest = `NEXT_REDIRECT;${url}`;
+          throw err;
+        },
+        notFound,
+      }));
+      vi.doMock(
+        '../../src/app/(admin)/organizer/events/[slug]/reports/reports-dashboard',
+        () => ({
+          default: () =>
+            createElement('div', { 'data-testid': 'reports-dashboard' }),
+        })
+      );
+      vi.doMock(
+        '../../src/app/(admin)/organizer/events/[slug]/reports/report-library',
+        () => ({
+          default: () =>
+            createElement('div', { 'data-testid': 'report-library' }),
+        })
+      );
+      vi.resetModules();
+
+      const { generateReportAction } = await import(
+        '../../src/app/(admin)/organizer/events/[slug]/reports/actions'
+      );
+      const ReportsPage = (
+        await import(
+          '../../src/app/(admin)/organizer/events/[slug]/reports/page'
+        )
+      ).default;
+      const ReportPage = (
+        await import('../../src/app/(public)/reports/[token]/page')
+      ).default;
+
+      const formData = new FormData();
+      formData.set('promoterName', 'Pat Promoter');
+      formData.set('promoterEmail', 'pat@example.com');
+      formData.set('reportType', 'REGISTRATION_SUMMARY');
+
+      // Denied: a non-admin Clerk session is rejected before any report query.
+      await actAsClerkSession({ userId: 'user_reviewer', role: 'reviewer' });
+      const denied = await generateReportAction(formData, EVENT.slug);
+      expect(denied).toEqual({ success: false, error: 'Unauthorized' });
+      expect(prismaMocks.eventFindUnique).not.toHaveBeenCalled();
+      expect(prismaMocks.registrationFindMany).not.toHaveBeenCalled();
+      expect(prismaMocks.promoterReportCreate).not.toHaveBeenCalled();
+      expect(prismaMocks.promoterReportFindMany).not.toHaveBeenCalled();
+
+      prismaMocks.eventFindUnique.mockResolvedValue({ demoMode: false });
+      await expect(
+        ReportsPage({ params: Promise.resolve({ slug: EVENT.slug }) })
+      ).rejects.toMatchObject({
+        digest: expect.stringContaining('NEXT_REDIRECT'),
+      });
+      expect(prismaMocks.promoterReportFindMany).not.toHaveBeenCalled();
+      expect(prismaMocks.registrationGroupBy).not.toHaveBeenCalled();
+      expect(prismaMocks.ticketTypeFindMany).not.toHaveBeenCalled();
+
+      // Allowed: site-admin Clerk session issues exactly one unguessable token.
+      await actAsClerkSession({ userId: 'user_admin', role: 'admin' });
+      prismaMocks.eventFindUnique.mockClear();
+      prismaMocks.eventFindUnique.mockResolvedValue(EVENT);
+      prismaMocks.registrationFindMany.mockResolvedValue([]);
+      prismaMocks.promoterReportCreate.mockImplementation(
+        async ({ data }: { data: { token: string } }) => {
+          expect(data.token).toMatch(/^[0-9a-f]{64}$/);
+          return { id: 'rep_1' };
+        }
+      );
+
+      const allowed = await generateReportAction(formData, EVENT.slug);
+      expect(allowed).toEqual({ success: true, reportId: 'rep_1' });
+      expect(prismaMocks.promoterReportCreate).toHaveBeenCalledTimes(1);
+      expect(
+        prismaMocks.eventFindUnique.mock.invocationCallOrder[0]
+      ).toBeLessThan(prismaMocks.promoterReportCreate.mock.invocationCallOrder[0]!);
+
+      prismaMocks.eventFindUnique.mockClear();
+      prismaMocks.promoterReportFindMany.mockClear();
+      prismaMocks.promoterReportFindMany.mockResolvedValue([]);
+      prismaMocks.registrationGroupBy.mockResolvedValue([]);
+      prismaMocks.ticketTypeFindMany.mockResolvedValue([]);
+      prismaMocks.savedSegmentFindMany.mockResolvedValue([]);
+
+      const organizerTree = await ReportsPage({
+        params: Promise.resolve({ slug: EVENT.slug }),
+      });
+      const organizerMarkup = renderToStaticMarkup(
+        organizerTree as ReactElement
+      );
+      expect(organizerMarkup).toContain('reports-dashboard');
+      expect(prismaMocks.promoterReportFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { eventId: EVENT.id } })
+      );
+      expect(
+        prismaMocks.eventFindUnique.mock.invocationCallOrder[0]
+      ).toBeLessThan(
+        prismaMocks.promoterReportFindMany.mock.invocationCallOrder[0]!
+      );
+
+      // Public share token: findUnique by token loads exactly one report.
+      const shareToken = 'a'.repeat(64);
+      prismaMocks.promoterReportFindUnique.mockResolvedValue({
+        token: shareToken,
+        reportType: 'REGISTRATION_SUMMARY',
+        generatedAt: new Date('2026-08-01T12:00:00.000Z'),
+        periodStart: null,
+        periodEnd: null,
+        promoterName: 'Pat Promoter',
+        promoterEmail: 'pat@example.com',
+        reportData: { eventName: EVENT.name },
+        event: { name: EVENT.name },
+      });
+      const publicTree = await ReportPage({
+        params: Promise.resolve({ token: shareToken }),
+      });
+      const publicMarkup = renderToStaticMarkup(publicTree as ReactElement);
+      expect(publicMarkup).toContain('Pat Promoter');
+      expect(publicMarkup).toContain(EVENT.name);
+      expect(prismaMocks.promoterReportFindUnique).toHaveBeenCalledWith({
+        where: { token: shareToken },
+        include: { event: true },
+      });
+
+      // Unknown token: notFound, still no findMany / mutation.
+      prismaMocks.promoterReportFindMany.mockClear();
+      prismaMocks.promoterReportCreate.mockClear();
+      prismaMocks.promoterReportFindUnique.mockResolvedValue(null);
+      await expect(
+        ReportPage({ params: Promise.resolve({ token: 'missing-token' }) })
+      ).rejects.toMatchObject({
+        digest: expect.stringContaining('NEXT_NOT_FOUND'),
+      });
+      expect(prismaMocks.promoterReportFindMany).not.toHaveBeenCalled();
+      expect(prismaMocks.promoterReportCreate).not.toHaveBeenCalled();
+      expect(notFound).toHaveBeenCalled();
+    } finally {
+      await actAsClerkSession(null);
+      restoreClerkEnv();
+      vi.doUnmock('@/lib/db');
+      vi.doUnmock('next/navigation');
+      vi.resetModules();
+    }
+  });
 });
 
 describe('lead capture auth (/scan, F-39)', () => {
@@ -639,9 +832,8 @@ describe('lead capture auth (/scan, F-39)', () => {
     expect(captureSrc).toMatch(/BOOTH_AUTH_FAILURE/);
   });
 
-  // No offline-queue client exists yet (checked: no queue-key/purge code
-  // anywhere under src/app). Do not claim this is covered until it's built.
-  test.todo('client purges its local offline-queue key on a 401 response');
+  // Behavioral IndexedDB purge (401 clears, non-401 retains) is in
+  // tests/spec/auth-matrix-offline-queue.spec.ts — this file stays node.
 
   test('token for sponsor A cannot attribute leads to sponsor B', () => {
     const captureSrc = readFileSync(
@@ -689,6 +881,12 @@ describe('lead capture auth (/scan, F-39)', () => {
     expect(routeSrc).toMatch(/Too many scans for this booth token/);
   });
 
+  // Gap, not a passing log-line test: crossing BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD
+  // only emits log.warn("booth_lead_capture_rate_anomaly") in
+  // src/app/api/booth/leads/route.ts. Repo-wide search found no email, SMS,
+  // Inngest, or other organizer-notification delivery path for this condition.
+  // Inventing one is product work beyond #1610; a human should decide whether
+  // to file a follow-up.
   test.todo(
     'rate-limit anomaly actually notifies an organizer (no delivery path exists yet -- only a log line)'
   );
