@@ -6,10 +6,10 @@
 export const dynamic = "force-dynamic";
 
 import { notFound } from "next/navigation";
-import Link from "next/link";
 import { readSponsorshipRevenueCockpit } from "@/lib/crm/sponsorship-revenue-cockpit-read";
 import { readSponsorshipWorkspace } from "@/lib/crm/sponsorship-workspace-read";
 import CrmNav from "../crm-nav";
+import SponsorshipModeNav from "./sponsorship-mode-nav";
 import SponsorshipPortfolio from "./sponsorship-portfolio";
 import SponsorshipRevenueCockpit from "./sponsorship-revenue-cockpit";
 
@@ -58,47 +58,35 @@ export default async function CrmPipelinePage({
   if (!workspace) notFound();
 
   return (
-    <div className="min-h-screen bg-gray-900 p-6 text-white">
+    <div className="min-h-screen bg-gray-900 p-4 text-white sm:p-6">
+      <a
+        href="#sponsorship-workspace-content"
+        className="sr-only z-50 rounded bg-white px-3 py-2 text-gray-950 focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+      >
+        Skip to sponsorship workspace
+      </a>
       <div className="mx-auto max-w-7xl">
         <header className="mb-2">
-          <h1 className="text-4xl font-bold">{workspace.event.name}</h1>
+          <h1 className="break-words text-2xl font-bold sm:text-4xl">
+            {workspace.event.name}
+          </h1>
           <p className="text-gray-400">
             Event sponsorships with deal, work, and conversation context.
           </p>
         </header>
         <CrmNav slug={workspace.event.slug} active="pipeline" />
-        <nav
-          aria-label="Sponsorship workspace mode"
-          className="mb-6 flex gap-2"
+        <SponsorshipModeNav slug={workspace.event.slug} activeMode={mode} />
+        <div
+          id="sponsorship-workspace-content"
+          tabIndex={-1}
+          className="min-w-0 focus:outline-none"
         >
-          <Link
-            href={`/organizer/events/${workspace.event.slug}/crm/pipeline`}
-            aria-current={mode === "portfolio" ? "page" : undefined}
-            className={`rounded-md px-3 py-2 text-sm ${
-              mode === "portfolio"
-                ? "bg-blue-600 text-white"
-                : "bg-gray-800 text-gray-300 hover:bg-gray-700"
-            }`}
-          >
-            Portfolio
-          </Link>
-          <Link
-            href={`/organizer/events/${workspace.event.slug}/crm/pipeline?mode=revenue`}
-            aria-current={mode === "revenue" ? "page" : undefined}
-            className={`rounded-md px-3 py-2 text-sm ${
-              mode === "revenue"
-                ? "bg-blue-600 text-white"
-                : "bg-gray-800 text-gray-300 hover:bg-gray-700"
-            }`}
-          >
-            Revenue cockpit
-          </Link>
-        </nav>
-        {cockpit ? (
-          <SponsorshipRevenueCockpit cockpit={cockpit} />
-        ) : (
-          <SponsorshipPortfolio workspace={workspace} />
-        )}
+          {cockpit ? (
+            <SponsorshipRevenueCockpit cockpit={cockpit} />
+          ) : (
+            <SponsorshipPortfolio workspace={workspace} />
+          )}
+        </div>
       </div>
     </div>
   );

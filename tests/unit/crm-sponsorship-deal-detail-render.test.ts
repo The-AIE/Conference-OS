@@ -153,6 +153,8 @@ describe("CRM sponsorship deal detail presentation", () => {
       "/organizer/events/summit/crm/pipeline/deals/deal-1?",
     );
     expect(markup).toContain("Can we confirm the next step?");
+    expect(markup).toContain("sm:flex-row");
+    expect(markup).toContain("focus-visible:ring-2");
   });
 
   it("renders only section-scoped unavailable and denied states while retaining the deal", () => {
@@ -189,5 +191,28 @@ describe("CRM sponsorship deal detail presentation", () => {
       "That case is not available in this deal&#x27;s current case page.",
     );
     expect(markup).not.toContain("No linked sponsor cases on this page.");
+  });
+
+  it("wraps long notes, contacts, subjects, and message bodies on narrow screens", () => {
+    const long = workspace();
+    long.deal.companyName = `Northstar-${"global-partnership".repeat(20)}`;
+    long.deal.website = `https://northstar.example/${"unbroken-path".repeat(20)}`;
+    long.deal.notes = `Contract notes ${"continuation".repeat(80)}`;
+    if (long.dealContacts.status === "available") {
+      long.dealContacts.value.contacts[0].email = `${"partnerships".repeat(20)}@northstar.example`;
+    }
+    if (long.selectedConversation.status === "available") {
+      long.selectedConversation.value.messages[0].subject = `Subject ${"follow-up".repeat(60)}`;
+      long.selectedConversation.value.messages[0].bodyText = `Body ${"unbroken".repeat(100)}`;
+    }
+
+    const markup = renderToStaticMarkup(
+      createElement(SponsorshipDealDetail, { workspace: long }),
+    );
+
+    expect(markup).toContain("break-words");
+    expect(markup).toContain("break-all");
+    expect(markup).toContain("overflow-wrap:anywhere");
+    expect(markup).toContain("global-partnership");
   });
 });

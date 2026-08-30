@@ -5,10 +5,10 @@
  */
 
 import Link from "next/link";
-import type { CrmPipelineStage } from "@prisma/client";
 import type { SponsorshipRevenueCockpitDto } from "@/lib/crm/sponsorship-revenue-cockpit-read";
+import type { SponsorPortfolioRow } from "@/lib/crm/sponsorship-workspace-read";
 
-const STAGE_ORDER: CrmPipelineStage[] = [
+const STAGE_ORDER: SponsorPortfolioRow["stage"][] = [
   "LEAD",
   "PROSPECT",
   "QUALIFIED",
@@ -45,7 +45,7 @@ function Kpi({
   hint?: string;
 }) {
   return (
-    <div className="rounded-lg border border-gray-700 bg-gray-950/40 p-4">
+    <div className="min-w-0 rounded-lg border border-gray-700 bg-gray-950/40 p-4">
       <dt className="text-xs text-gray-400">{label}</dt>
       <dd className="mt-1 text-xl font-semibold tabular-nums text-white">
         {value}
@@ -94,13 +94,17 @@ export default function SponsorshipRevenueCockpit({
         <div
           className="rounded-md border border-amber-700 bg-amber-950/30 px-4 py-3 text-sm text-amber-200"
           role="status"
+          aria-live="polite"
         >
           Some revenue data is temporarily unavailable. Available sponsorship
           context remains visible.
         </div>
       ) : null}
 
-      <section aria-labelledby="sponsorship-revenue-heading">
+      <section
+        aria-labelledby="sponsorship-revenue-heading"
+        className="scroll-mt-6"
+      >
         <div className="mb-3">
           <h2
             id="sponsorship-revenue-heading"
@@ -152,8 +156,11 @@ export default function SponsorshipRevenueCockpit({
         </dl>
       </section>
 
-      <section aria-labelledby="sponsorship-stage-heading">
-        <div className="mb-3 flex items-end justify-between gap-4">
+      <section
+        aria-labelledby="sponsorship-stage-heading"
+        className="scroll-mt-6"
+      >
+        <div className="mb-3 flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-end sm:gap-4">
           <div>
             <h2
               id="sponsorship-stage-heading"
@@ -182,7 +189,7 @@ export default function SponsorshipRevenueCockpit({
                 className="rounded-lg border border-gray-700 bg-gray-950/40 p-4"
                 aria-labelledby={`sponsorship-stage-${stage.toLowerCase()}`}
               >
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <h3
                     id={`sponsorship-stage-${stage.toLowerCase()}`}
                     className="font-semibold text-gray-100"
@@ -199,12 +206,12 @@ export default function SponsorshipRevenueCockpit({
                     return (
                       <li
                         key={deal.id}
-                        className="flex flex-wrap items-center justify-between gap-3 py-3"
+                        className="flex min-w-0 flex-col items-start justify-between gap-3 py-3 sm:flex-row sm:items-center"
                       >
-                        <div>
+                        <div className="min-w-0">
                           <Link
                             href={deal.href}
-                            className="font-medium text-blue-400 hover:text-blue-300"
+                            className="break-words font-medium text-blue-400 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                           >
                             {deal.companyName}
                           </Link>
@@ -217,7 +224,7 @@ export default function SponsorshipRevenueCockpit({
                               : ""}
                           </p>
                         </div>
-                        <div className="text-right">
+                        <div className="text-left sm:text-right">
                           <p className="font-medium tabular-nums text-gray-100">
                             {deal.amountCents == null
                               ? "Amount not set"
@@ -240,7 +247,7 @@ export default function SponsorshipRevenueCockpit({
           <div className="mt-4 flex justify-end">
             <Link
               href={nextHref}
-              className="rounded-md border border-gray-600 px-3 py-2 text-sm text-gray-200 hover:border-blue-500 hover:text-white"
+              className="inline-flex min-h-11 items-center rounded-md border border-gray-600 px-3 py-2 text-sm text-gray-200 hover:border-blue-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             >
               Next sponsorships
             </Link>

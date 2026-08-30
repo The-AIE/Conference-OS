@@ -104,6 +104,9 @@ describe("CRM sponsorship revenue cockpit presentation", () => {
     expect(markup).toContain("Expected close Oct 15, 2026");
     expect(markup).toContain("mode=revenue");
     expect(markup).toContain("portfolioCursor=next-portfolio-cursor");
+    expect(markup).toContain("sm:flex-row");
+    expect(markup).toContain("min-h-11");
+    expect(markup).toContain("focus-visible:ring-2");
     expect(markup).not.toContain("Weighted probability");
     expect(markup).not.toContain("Deal target");
   });
@@ -140,5 +143,18 @@ describe("CRM sponsorship revenue cockpit presentation", () => {
       createElement(SponsorshipRevenueCockpit, { cockpit: missing }),
     );
     expect(missingMarkup).toContain("Not set");
+  });
+
+  it("keeps long deal identity inside the responsive stage row", () => {
+    const long = cockpit();
+    long.workspace.portfolio.rows[0].companyName = `Northstar-${"global-partnership".repeat(20)}`;
+
+    const markup = renderToStaticMarkup(
+      createElement(SponsorshipRevenueCockpit, { cockpit: long }),
+    );
+
+    expect(markup).toContain("break-words");
+    expect(markup).toContain("sm:text-right");
+    expect(markup).toContain("global-partnership");
   });
 });

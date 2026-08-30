@@ -58,12 +58,12 @@ export default function SponsorshipDealDetail({
   const selected = workspace.selectedConversation;
 
   return (
-    <div className="min-h-screen bg-gray-900 p-6 text-white">
+    <div className="min-h-screen bg-gray-900 p-4 text-white sm:p-6">
       <div className="mx-auto max-w-6xl">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-4 flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
           <Link
             href={`/organizer/events/${workspace.event.slug}/crm/pipeline`}
-            className="text-sm text-blue-400 hover:text-blue-300"
+            className="inline-flex min-h-11 items-center text-sm text-blue-400 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
           >
             ← Back to sponsorship portfolio
           </Link>
@@ -77,7 +77,7 @@ export default function SponsorshipDealDetail({
             {workspace.event.name} · Sponsor deal
           </p>
           <div className="mt-1">
-            <h1 className="text-3xl font-bold">
+            <h1 className="break-words text-2xl font-bold sm:text-3xl">
               {workspace.deal.companyName}
             </h1>
             <p className="mt-1 text-gray-400">
@@ -99,13 +99,13 @@ export default function SponsorshipDealDetail({
             </div>
             <div>
               <dt className="text-gray-500">Website</dt>
-              <dd className="text-gray-100">
+              <dd className="break-all text-gray-100">
                 {workspace.deal.website ?? "Not set"}
               </dd>
             </div>
           </dl>
           {workspace.deal.notes ? (
-            <p className="mt-4 whitespace-pre-wrap text-sm text-gray-300">
+            <p className="mt-4 whitespace-pre-wrap break-words text-sm text-gray-300 [overflow-wrap:anywhere]">
               {workspace.deal.notes}
             </p>
           ) : null}
@@ -115,6 +115,7 @@ export default function SponsorshipDealDetail({
           <div
             className="mb-6 rounded-md border border-amber-700 bg-amber-950/30 px-4 py-3 text-sm text-amber-200"
             role="status"
+            aria-live="polite"
           >
             Some deal sections are temporarily unavailable. Available deal
             context remains visible.
@@ -126,7 +127,10 @@ export default function SponsorshipDealDetail({
             className="rounded-lg border border-gray-700 bg-gray-950/40 p-4"
             aria-labelledby="deal-relationship-heading"
           >
-            <h2 id="deal-relationship-heading" className="text-lg font-semibold">
+            <h2
+              id="deal-relationship-heading"
+              className="text-lg font-semibold"
+            >
               Relationship
             </h2>
             <h3 className="mt-3 text-xs font-medium uppercase tracking-wide text-gray-500">
@@ -141,7 +145,10 @@ export default function SponsorshipDealDetail({
             ) : (
               <ul className="mt-2 space-y-2 text-sm">
                 {workspace.dealContacts.value.contacts.map((contact) => (
-                  <li key={contact.id ?? contact.email}>
+                  <li
+                    key={contact.id ?? contact.email}
+                    className="break-words [overflow-wrap:anywhere]"
+                  >
                     <span className="text-gray-100">
                       {contact.name ?? contact.email}
                     </span>
@@ -150,7 +157,8 @@ export default function SponsorshipDealDetail({
                     ) : null}
                     {contact.jobTitle ? (
                       <span className="text-gray-500">
-                        {" "}· {contact.jobTitle}
+                        {" "}
+                        · {contact.jobTitle}
                       </span>
                     ) : null}
                   </li>
@@ -178,9 +186,7 @@ export default function SponsorshipDealDetail({
                 </p>
               </div>
             ) : (
-              <p className="mt-3 text-sm text-gray-500">
-                No open deal task.
-              </p>
+              <p className="mt-3 text-sm text-gray-500">No open deal task.</p>
             )}
           </section>
 
@@ -197,7 +203,7 @@ export default function SponsorshipDealDetail({
               </h2>
               <Link
                 href={`/organizer/events/${workspace.event.slug}/support`}
-                className="text-sm text-blue-400 hover:text-blue-300"
+                className="inline-flex min-h-11 items-center text-sm text-blue-400 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
               >
                 Open support desk →
               </Link>
@@ -214,18 +220,18 @@ export default function SponsorshipDealDetail({
                 {linkedCasePage.cases.map((supportCase) => (
                   <li
                     key={supportCase.id}
-                    className="flex flex-wrap items-center justify-between gap-3 py-3"
+                    className="flex min-w-0 flex-col items-start justify-between gap-3 py-3 sm:flex-row sm:items-center"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <Link
                         href={supportCase.href}
-                        className="font-medium text-blue-400 hover:text-blue-300"
+                        className="break-words font-medium text-blue-400 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                       >
                         Case #{supportCase.number} — {supportCase.subject}
                       </Link>
                       <p className="mt-1 text-xs text-gray-500">
-                        {supportCase.fromName ?? supportCase.fromEmail} · Updated{" "}
-                        {formatDate(supportCase.updatedAt)}
+                        {supportCase.fromName ?? supportCase.fromEmail} ·
+                        Updated {formatDate(supportCase.updatedAt)}
                       </p>
                     </div>
                     <Link
@@ -234,7 +240,7 @@ export default function SponsorshipDealDetail({
                         caseCursor: linkedCasePage.cursor,
                         selectedCaseId: supportCase.id,
                       })}
-                      className="rounded border border-gray-600 px-2 py-1 text-xs text-gray-200 hover:border-blue-500"
+                      className="inline-flex min-h-11 shrink-0 items-center rounded border border-gray-600 px-3 py-2 text-xs text-gray-200 hover:border-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       Preview messages
                     </Link>
@@ -250,7 +256,7 @@ export default function SponsorshipDealDetail({
                     casePageSize: String(linkedCasePage.casePageSize),
                     caseCursor: linkedCasePage.nextCaseCursor,
                   })}
-                  className="rounded border border-gray-600 px-3 py-2 text-sm text-gray-200 hover:border-blue-500"
+                  className="inline-flex min-h-11 items-center rounded border border-gray-600 px-3 py-2 text-sm text-gray-200 hover:border-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                 >
                   Next linked cases
                 </Link>
@@ -261,6 +267,7 @@ export default function SponsorshipDealDetail({
               <div
                 className="mt-4 rounded border border-amber-800 bg-amber-950/30 p-3 text-sm text-amber-200"
                 role="status"
+                aria-live="polite"
               >
                 {selected.reason === "MULTIPLE_SELECTED_CASES"
                   ? "Choose one linked case at a time."
@@ -269,7 +276,9 @@ export default function SponsorshipDealDetail({
                     : "That case is not available in this deal's current case page. Choose one of the linked cases above."}
               </div>
             ) : selected.status === "unavailable" ? (
-              <Unavailable>The selected conversation is unavailable.</Unavailable>
+              <Unavailable>
+                The selected conversation is unavailable.
+              </Unavailable>
             ) : selected.status === "available" ? (
               <div className="mt-5 rounded-lg border border-gray-700 bg-gray-900/70 p-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -278,7 +287,7 @@ export default function SponsorshipDealDetail({
                   </h3>
                   <Link
                     href={selected.value.supportCase.href}
-                    className="text-sm text-blue-400 hover:text-blue-300"
+                    className="inline-flex min-h-11 items-center text-sm text-blue-400 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                   >
                     Open full case →
                   </Link>
@@ -294,8 +303,8 @@ export default function SponsorshipDealDetail({
                         key={message.id}
                         className="rounded border border-gray-800 bg-gray-950/50 p-3 text-sm"
                       >
-                        <div className="flex flex-wrap justify-between gap-2 text-xs text-gray-500">
-                          <span>
+                        <div className="flex min-w-0 flex-wrap justify-between gap-2 text-xs text-gray-500">
+                          <span className="break-words [overflow-wrap:anywhere]">
                             {message.direction} · {message.fromEmail}
                           </span>
                           <time dateTime={message.createdAt}>
@@ -303,31 +312,30 @@ export default function SponsorshipDealDetail({
                           </time>
                         </div>
                         {message.subject ? (
-                          <p className="mt-2 font-medium text-gray-200">
+                          <p className="mt-2 break-words font-medium text-gray-200">
                             {message.subject}
                           </p>
                         ) : null}
-                        <p className="mt-2 whitespace-pre-wrap text-gray-300">
+                        <p className="mt-2 whitespace-pre-wrap break-words text-gray-300 [overflow-wrap:anywhere]">
                           {message.bodyText ?? "Message body unavailable."}
                         </p>
                       </li>
                     ))}
                   </ol>
                 )}
-                {selected.value.hasMore &&
-                selected.value.nextMessageCursor ? (
+                {selected.value.hasMore && selected.value.nextMessageCursor ? (
                   <div className="mt-3 flex justify-end">
                     <Link
                       href={detailHref(workspace, {
-                        casePageSize: String(linkedCasePage?.casePageSize ?? 25),
+                        casePageSize: String(
+                          linkedCasePage?.casePageSize ?? 25,
+                        ),
                         caseCursor: linkedCasePage?.cursor,
                         selectedCaseId: selected.value.supportCase.id,
-                        messagePageSize: String(
-                          selected.value.messagePageSize,
-                        ),
+                        messagePageSize: String(selected.value.messagePageSize),
                         messageCursor: selected.value.nextMessageCursor,
                       })}
-                      className="rounded border border-gray-600 px-3 py-2 text-sm text-gray-200 hover:border-blue-500"
+                      className="inline-flex min-h-11 items-center rounded border border-gray-600 px-3 py-2 text-sm text-gray-200 hover:border-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                       Older messages
                     </Link>
@@ -357,8 +365,8 @@ export default function SponsorshipDealDetail({
                     key={item.id}
                     className="rounded border border-gray-800 bg-gray-900/60 p-3 text-sm"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <span className="font-medium text-gray-100">
+                    <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+                      <span className="break-words font-medium text-gray-100">
                         {item.name}
                       </span>
                       <span className="text-xs text-gray-400">
@@ -371,7 +379,7 @@ export default function SponsorshipDealDetail({
                     {item.supportCaseHref ? (
                       <Link
                         href={item.supportCaseHref}
-                        className="mt-2 inline-block text-xs text-blue-400 hover:text-blue-300"
+                        className="mt-2 inline-flex min-h-11 items-center text-xs text-blue-400 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                       >
                         Open chaser case →
                       </Link>

@@ -61,6 +61,7 @@ import {
 /** Representative routes from the issue (slug filled at runtime). */
 type RouteKey =
   | 'event_dashboard'
+  | 'crm_pipeline'
   | 'event_cfp'
   | 'site_admin'
   | 'reviewer'
@@ -110,6 +111,7 @@ type RouteKey =
 const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
   anonymous: {
     event_dashboard: 'fail_closed',
+    crm_pipeline: 'fail_closed',
     event_cfp: 'fail_closed',
     site_admin: 'fail_closed',
     reviewer: 'fail_closed',
@@ -123,6 +125,7 @@ const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
   },
   global_admin: {
     event_dashboard: 'allow',
+    crm_pipeline: 'allow',
     event_cfp: 'allow',
     site_admin: 'allow',
     reviewer: 'allow',
@@ -139,6 +142,7 @@ const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
   },
   event_reviewer: {
     event_dashboard: 'redirect_reviewer',
+    crm_pipeline: 'redirect_reviewer',
     event_cfp: 'unauthorized',
     site_admin: 'unauthorized',
     reviewer: 'allow',
@@ -156,6 +160,7 @@ const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
   },
   event_admin: {
     event_dashboard: 'unauthorized',
+    crm_pipeline: 'unauthorized',
     event_cfp: 'unauthorized',
     site_admin: 'unauthorized',
     reviewer: 'allow',
@@ -169,6 +174,7 @@ const MATRIX: Record<AuthzPersona, Record<RouteKey, RouteOutcome>> = {
   },
   event_owner: {
     event_dashboard: 'unauthorized',
+    crm_pipeline: 'unauthorized',
     event_cfp: 'unauthorized',
     site_admin: 'unauthorized',
     reviewer: 'allow',
@@ -188,6 +194,7 @@ function routesForSlug(
 ): Record<RouteKey, string> {
   return {
     event_dashboard: `/organizer/events/${slug}`,
+    crm_pipeline: `/organizer/events/${slug}/crm/pipeline`,
     event_cfp: `/organizer/events/${slug}/cfp`,
     site_admin: '/organizer/admin',
     reviewer: '/reviewer',
@@ -211,6 +218,17 @@ const PERSONA_LABEL: Record<AuthzPersona, string> = {
   event_owner: 'EventMember OWNER',
 };
 
+async function expectNoHorizontalOverflow(page: Page) {
+  const widths = await page.evaluate(() => ({
+    viewport: window.innerWidth,
+    document: Math.max(
+      document.documentElement.scrollWidth,
+      document.body.scrollWidth
+    ),
+  }));
+  expect(widths.document).toBeLessThanOrEqual(widths.viewport + 1);
+}
+
 test.describe('authz route-guard matrix (#588 / #690)', () => {
   test.describe.configure({ mode: 'serial', timeout: 180_000 });
 
@@ -218,6 +236,8 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
   let fixture: AuthzEventFixture | undefined;
   /** Second event with no memberships — cross-event denial target (#690). */
   let otherEvent: AuthzEventFixture | undefined;
+  /** Sponsor-free event for responsive CRM empty-state coverage (#1697). */
+  let crmEvent: AuthzEventFixture | undefined;
   /** Redeemed invite bound to the partner persona on event A (#1358). */
   let partnerInvite: AuthzPartnerInviteFixture | undefined;
   /** Redeemed invite bound to a different email on event B (#1358 M4). */
@@ -249,6 +269,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       .slice(2, 8)}`;
     fixture = await createAuthzEventFixture(unique, 'a');
     otherEvent = await createAuthzEventFixture(unique, 'b');
+    crmEvent = await createAuthzEventFixture(unique, 'crm-responsive');
 
     if (isClerkConfiguredForE2e()) {
       partnerUser = await createClerkPersonaUser({
@@ -328,6 +349,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     }
     await destroyAuthzEventFixture(fixture?.eventId);
     await destroyAuthzEventFixture(otherEvent?.eventId);
+    await destroyAuthzEventFixture(crmEvent?.eventId);
     await destroyAuthzSponsors([
       partnerInvite?.sponsorId,
       foreignPartnerInvite?.sponsorId,
@@ -551,11 +573,21 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     }> = [
       {
         key: 'event_admin',
-        privileged: ['event_dashboard', 'event_cfp', 'site_admin'],
+        privileged: [
+          'event_dashboard',
+          'crm_pipeline',
+          'event_cfp',
+          'site_admin',
+        ],
       },
       {
         key: 'event_reviewer',
-        privileged: ['event_dashboard', 'event_cfp', 'site_admin'],
+        privileged: [
+          'event_dashboard',
+          'crm_pipeline',
+          'event_cfp',
+          'site_admin',
+        ],
       },
     ];
 
@@ -586,6 +618,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     await signInWithClerkUser(page, users.global_admin!, '/');
     for (const routeKey of [
       'event_dashboard',
+      'crm_pipeline',
       'event_cfp',
       'site_admin',
     ] as RouteKey[]) {
@@ -594,6 +627,121 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
         outcome,
         `global admin should allow ${routeKey} on event B (got ${outcome})`
       ).toBe('allow');
+    }
+  });
+
+  test('CRM sponsorship workspace remains keyboard-safe across responsive viewports (#1697)', async ({
+    page,
+    context,
+  }, testInfo) => {
+    test.skip(
+      testInfo.project.name !== 'desktop-chrome',
+      'Protected authz lane exercises all responsive viewports in one browser'
+    );
+    enforceAuthzClerkOrSkip(test.skip.bind(test));
+    if (isAuthzRequireRealClerk()) {
+      if (!isLocalDatabaseUrl(process.env.DATABASE_URL)) {
+        throw new Error(localDatabaseSkipReason());
+      }
+      if (!crmEvent || !users.global_admin) {
+        throw new Error(
+          'Sponsor-free CRM event fixture and global admin are required under AUTHZ_REQUIRE_REAL_CLERK=1'
+        );
+      }
+    } else {
+      test.skip(
+        !isLocalDatabaseUrl(process.env.DATABASE_URL),
+        localDatabaseSkipReason()
+      );
+      test.skip(!crmEvent, 'CRM responsive event fixture was not created');
+      test.skip(!users.global_admin, 'global admin user missing');
+    }
+
+    await clearBrowserSession(context);
+    await setupAuthzClerkTestingToken(page);
+    await signInWithClerkUser(page, users.global_admin!, '/');
+
+    const pipelinePath = `/organizer/events/${crmEvent!.slug}/crm/pipeline`;
+    const viewports = [
+      { name: 'desktop', width: 1280, height: 800 },
+      { name: 'tablet', width: 820, height: 1180 },
+      { name: 'mobile', width: 390, height: 844 },
+    ] as const;
+
+    for (const viewport of viewports) {
+      await page.setViewportSize(viewport);
+      await page.goto(pipelinePath, { waitUntil: 'domcontentloaded' });
+
+      await expect(
+        page.getByRole('heading', { name: crmEvent!.name })
+      ).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: 'Sponsorship portfolio' })
+      ).toBeVisible();
+      await expect(
+        page.getByText('No event sponsorship deals yet.')
+      ).toBeVisible();
+
+      const modeNav = page.getByRole('navigation', {
+        name: 'Sponsorship workspace mode',
+      });
+      const portfolioLink = modeNav.getByRole('link', { name: 'Portfolio' });
+      const revenueLink = modeNav.getByRole('link', {
+        name: 'Revenue cockpit',
+      });
+      await expect(portfolioLink).toHaveAttribute('aria-current', 'page');
+
+      await revenueLink.focus();
+      await expect(revenueLink).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect.poll(() => new URL(page.url()).searchParams.get('mode')).toBe(
+        'revenue'
+      );
+      await expect(
+        page.getByRole('heading', { name: 'Revenue cockpit' })
+      ).toBeVisible();
+      await expect(
+        page.getByText('No qualified sponsorship deals yet.')
+      ).toBeVisible();
+
+      const revenueModeNav = page.getByRole('navigation', {
+        name: 'Sponsorship workspace mode',
+      });
+      const revenuePortfolioLink = revenueModeNav.getByRole('link', {
+        name: 'Portfolio',
+      });
+      const activeRevenueLink = revenueModeNav.getByRole('link', {
+        name: 'Revenue cockpit',
+      });
+      await expect(activeRevenueLink).toHaveAttribute('aria-current', 'page');
+      await revenuePortfolioLink.focus();
+      await expect(revenuePortfolioLink).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect.poll(() => new URL(page.url()).searchParams.get('mode')).toBe(
+        null
+      );
+      await expect(
+        page.getByRole('heading', { name: 'Sponsorship portfolio' })
+      ).toBeVisible();
+
+      await expectNoHorizontalOverflow(page);
+      const currentModeNav = page.getByRole('navigation', {
+        name: 'Sponsorship workspace mode',
+      });
+      for (const link of [
+        currentModeNav.getByRole('link', { name: 'Portfolio' }),
+        currentModeNav.getByRole('link', { name: 'Revenue cockpit' }),
+      ]) {
+        const box = await link.boundingBox();
+        expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+        expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
+      }
+
+      const screenshot = await page.screenshot({ fullPage: true });
+      await testInfo.attach(`crm-workspace-${viewport.name}`, {
+        body: screenshot,
+        contentType: 'image/png',
+      });
     }
   });
 
