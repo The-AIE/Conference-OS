@@ -18,11 +18,14 @@ const mocks = vi.hoisted(() => ({
   broadcastCreate: vi.fn(),
   broadcastFindFirst: vi.fn(),
   broadcastUpdate: vi.fn(),
+  broadcastUpdateMany: vi.fn(),
   broadcastRecipientCreateMany: vi.fn(),
   broadcastRecipientUpdateMany: vi.fn(),
+  broadcastRecipientCount: vi.fn(),
   commPreferenceFindMany: vi.fn(),
   sendEmail: vi.fn(),
   notifySlackAnnouncement: vi.fn(),
+  inngestSend: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -44,14 +47,27 @@ vi.mock('@/lib/db', () => ({
       create: mocks.broadcastCreate,
       findFirst: mocks.broadcastFindFirst,
       update: mocks.broadcastUpdate,
+      updateMany: mocks.broadcastUpdateMany,
     },
     broadcastRecipient: {
       createMany: mocks.broadcastRecipientCreateMany,
       updateMany: mocks.broadcastRecipientUpdateMany,
+      count: mocks.broadcastRecipientCount,
     },
     commPreference: {
       findMany: mocks.commPreferenceFindMany,
     },
+    $transaction: vi.fn(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        broadcast: {
+          create: mocks.broadcastCreate,
+          update: mocks.broadcastUpdate,
+        },
+        broadcastRecipient: {
+          createMany: mocks.broadcastRecipientCreateMany,
+        },
+      })
+    ),
   },
 }));
 
@@ -77,10 +93,18 @@ vi.mock('@/lib/integrations/discord-notifications', () => ({
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
+vi.mock('@/inngest/client', () => ({
+  inngest: {
+    send: mocks.inngestSend,
+    createFunction: vi.fn(),
+  },
+}));
+
 import {
   sendBroadcast,
   sendTestBroadcast,
 } from '@/app/(admin)/organizer/events/[slug]/messaging/actions';
+import { BROADCAST_EMPTY_RECIPIENTS_ERROR } from '@/lib/broadcast-delivery';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -101,12 +125,15 @@ beforeEach(() => {
   mocks.broadcastCreate.mockResolvedValue({ id: 'broadcast_1' });
   mocks.broadcastFindFirst.mockResolvedValue(null);
   mocks.broadcastUpdate.mockResolvedValue({});
+  mocks.broadcastUpdateMany.mockResolvedValue({ count: 1 });
   mocks.broadcastRecipientCreateMany.mockResolvedValue({ count: 0 });
   mocks.broadcastRecipientUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.broadcastRecipientCount.mockResolvedValue(1);
   mocks.commPreferenceFindMany.mockResolvedValue([]);
   mocks.eventIntegrationFindUnique.mockResolvedValue(null);
   mocks.notifySlackAnnouncement.mockResolvedValue({ success: true });
   mocks.sendEmail.mockResolvedValue({ success: true });
+  mocks.inngestSend.mockResolvedValue({ ids: ['evt'] });
 });
 
 describe('messaging test delivery', () => {
@@ -204,7 +231,10 @@ describe('rich broadcast delivery', () => {
       expect.objectContaining({
         success: true,
         recipientCount: 1,
-        emailSent: 1,
+        emailSent: 0,
+        smsSent: 0,
+        failed: 0,
+        queued: true,
       })
     );
 
@@ -212,24 +242,17 @@ describe('rich broadcast delivery', () => {
     expect(stored).toBe(
       '<h2>Doors open</h2><p>Hello <strong>Ada</strong></p>'
     );
-    expect(mocks.sendEmail).toHaveBeenCalledWith(
-      expect.objectContaining({
-        to: 'ada@example.com',
-        text: 'Doors open\n\nHello Ada',
-      })
-    );
-    expect(mocks.notifySlackAnnouncement).toHaveBeenCalledWith(
-      expect.objectContaining({ body: 'Doors open\n\nHello Ada' })
-    );
+    // Enqueue instead of send: the worker reconstructs and sends.
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+    expect(mocks.notifySlackAnnouncement).not.toHaveBeenCalled();
+    expect(mocks.inngestSend).toHaveBeenCalledWith({
+      name: 'broadcast/send.requested',
+      data: { broadcastId: 'broadcast_1', eventId: 'event_1' },
+      id: 'broadcast-send-broadcast_1',
+    });
   });
 
-  it('routes reply-to from recipient ticket roleKind (#48)', async () => {
-    mocks.eventIntegrationFindUnique.mockResolvedValue({
-      config: {
-        replyTo: 'support@example.com',
-        replyToVendor: 'vendors@example.com',
-      },
-    });
+  it('does not send from the action when enqueueing a vendor audience', async () => {
     mocks.registrationFindMany.mockResolvedValue([
       {
         id: 'registration_vendor',
@@ -256,16 +279,17 @@ describe('rich broadcast delivery', () => {
     ).resolves.toEqual(
       expect.objectContaining({
         success: true,
-        emailSent: 1,
+        emailSent: 0,
+        queued: true,
       })
     );
 
-    expect(mocks.sendEmail).toHaveBeenCalledWith(
-      expect.objectContaining({
-        to: 'vendor@example.com',
-        replyTo: 'vendors@example.com',
-      })
-    );
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+    expect(mocks.inngestSend).toHaveBeenCalledWith({
+      name: 'broadcast/send.requested',
+      data: { broadcastId: 'broadcast_1', eventId: 'event_1' },
+      id: 'broadcast-send-broadcast_1',
+    });
   });
 
   it('skips recipients who opted out of email event_updates (#50)', async () => {
@@ -305,14 +329,12 @@ describe('rich broadcast delivery', () => {
     ).resolves.toEqual(
       expect.objectContaining({
         success: true,
-        emailSent: 1,
+        emailSent: 0,
+        queued: true,
       })
     );
 
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
-    expect(mocks.sendEmail).toHaveBeenCalledWith(
-      expect.objectContaining({ to: 'grace@example.com' })
-    );
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
     expect(mocks.broadcastRecipientCreateMany).toHaveBeenCalledWith({
       data: [
         expect.objectContaining({
@@ -321,6 +343,353 @@ describe('rich broadcast delivery', () => {
         }),
       ],
     });
+    expect(mocks.inngestSend).toHaveBeenCalledOnce();
+  });
+
+  it('fails closed when inngest.send throws after recipients persist', async () => {
+    mocks.registrationFindMany.mockResolvedValue([
+      {
+        id: 'registration_1',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        phone: null,
+        smsConsent: false,
+      },
+    ]);
+    mocks.inngestSend.mockRejectedValueOnce(new Error('inngest down'));
+
+    await expect(
+      sendBroadcast({
+        requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
+        eventId: 'event_1',
+        slug: 'all-things-ai',
+        channel: 'EMAIL',
+        subject: 'Event update',
+        body: 'Hello',
+        bodyFormat: 'plain',
+        audience: { mode: 'segment' },
+      })
+    ).resolves.toEqual({
+      success: false,
+      error: 'Could not queue this broadcast for delivery. Try again.',
+      recipientCount: 1,
+      emailSent: 0,
+      smsSent: 0,
+      failed: 0,
+      reuseRequestId: true,
+    });
+    expect(mocks.broadcastRecipientCreateMany).toHaveBeenCalledOnce();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('P2002 on SENDING re-enqueues with the same deterministic event id', async () => {
+    mocks.registrationFindMany.mockResolvedValue([
+      {
+        id: 'registration_1',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        phone: null,
+        smsConsent: false,
+      },
+    ]);
+    mocks.broadcastCreate.mockRejectedValueOnce({ code: 'P2002' });
+    mocks.broadcastFindFirst.mockResolvedValueOnce({
+      id: 'broadcast_1',
+      status: 'SENDING',
+      recipientCount: 4,
+      emailSent: 1,
+      smsSent: 0,
+      failedCount: 0,
+    });
+
+    await expect(
+      sendBroadcast({
+        requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
+        eventId: 'event_1',
+        slug: 'all-things-ai',
+        channel: 'EMAIL',
+        subject: 'Event update',
+        body: 'Hello',
+        bodyFormat: 'plain',
+        audience: { mode: 'segment' },
+      })
+    ).resolves.toEqual({
+      success: false,
+      error: 'This broadcast is already being processed',
+      recipientCount: 4,
+      emailSent: 1,
+      smsSent: 0,
+      failed: 0,
+      reuseRequestId: true,
+    });
+    expect(mocks.inngestSend).toHaveBeenCalledOnce();
+    expect(mocks.inngestSend).toHaveBeenCalledWith({
+      name: 'broadcast/send.requested',
+      data: { broadcastId: 'broadcast_1', eventId: 'event_1' },
+      id: 'broadcast-send-broadcast_1',
+    });
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('enqueue-failure-then-retry: P2002 re-sends the same deterministic event id', async () => {
+    mocks.registrationFindMany.mockResolvedValue([
+      {
+        id: 'registration_1',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        phone: null,
+        smsConsent: false,
+      },
+    ]);
+    mocks.inngestSend.mockRejectedValueOnce(new Error('inngest down'));
+
+    const input = {
+      requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
+      eventId: 'event_1',
+      slug: 'all-things-ai',
+      channel: 'EMAIL' as const,
+      subject: 'Event update',
+      body: 'Hello',
+      bodyFormat: 'plain' as const,
+      audience: { mode: 'segment' },
+    };
+
+    await expect(sendBroadcast(input)).resolves.toEqual(
+      expect.objectContaining({
+        success: false,
+        reuseRequestId: true,
+      })
+    );
+    expect(mocks.inngestSend).toHaveBeenCalledTimes(1);
+    expect(mocks.inngestSend).toHaveBeenCalledWith({
+      name: 'broadcast/send.requested',
+      data: { broadcastId: 'broadcast_1', eventId: 'event_1' },
+      id: 'broadcast-send-broadcast_1',
+    });
+
+    mocks.broadcastCreate.mockRejectedValueOnce({ code: 'P2002' });
+    mocks.broadcastFindFirst.mockResolvedValueOnce({
+      id: 'broadcast_1',
+      status: 'SENDING',
+      recipientCount: 1,
+      emailSent: 0,
+      smsSent: 0,
+      failedCount: 0,
+    });
+    mocks.inngestSend.mockResolvedValueOnce({ ids: ['evt'] });
+
+    await expect(sendBroadcast(input)).resolves.toEqual(
+      expect.objectContaining({
+        success: false,
+        error: 'This broadcast is already being processed',
+        reuseRequestId: true,
+      })
+    );
+    expect(mocks.inngestSend).toHaveBeenCalledTimes(2);
+    expect(mocks.inngestSend.mock.calls[1]?.[0]).toEqual({
+      name: 'broadcast/send.requested',
+      data: { broadcastId: 'broadcast_1', eventId: 'event_1' },
+      id: 'broadcast-send-broadcast_1',
+    });
+    expect(mocks.inngestSend.mock.calls[0]?.[0].id).toBe(
+      mocks.inngestSend.mock.calls[1]?.[0].id
+    );
+  });
+
+  it('createMany failure then P2002 retry marks FAILED instead of enqueueing an empty send', async () => {
+    mocks.registrationFindMany.mockResolvedValue([
+      {
+        id: 'registration_1',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        phone: null,
+        smsConsent: false,
+      },
+    ]);
+    mocks.broadcastRecipientCreateMany.mockRejectedValueOnce(
+      new Error('db down during createMany')
+    );
+
+    const input = {
+      requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
+      eventId: 'event_1',
+      slug: 'all-things-ai',
+      channel: 'EMAIL' as const,
+      subject: 'Event update',
+      body: 'Hello',
+      bodyFormat: 'plain' as const,
+      audience: { mode: 'segment' },
+    };
+
+    await expect(sendBroadcast(input)).rejects.toThrow(
+      'db down during createMany'
+    );
+    expect(mocks.broadcastCreate).toHaveBeenCalledOnce();
+    expect(mocks.inngestSend).not.toHaveBeenCalled();
+
+    mocks.broadcastCreate.mockRejectedValueOnce({ code: 'P2002' });
+    mocks.broadcastFindFirst.mockResolvedValueOnce({
+      id: 'broadcast_1',
+      status: 'SENDING',
+      recipientCount: 1,
+      emailSent: 0,
+      smsSent: 0,
+      failedCount: 0,
+    });
+    mocks.broadcastRecipientCount.mockResolvedValueOnce(0);
+
+    await expect(sendBroadcast(input)).resolves.toEqual({
+      success: false,
+      error: BROADCAST_EMPTY_RECIPIENTS_ERROR,
+      recipientCount: 1,
+      emailSent: 0,
+      smsSent: 0,
+      failed: 1,
+    });
+    expect(mocks.inngestSend).not.toHaveBeenCalled();
+    expect(mocks.broadcastUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'broadcast_1', status: 'SENDING' },
+      data: expect.objectContaining({
+        status: 'FAILED',
+        emailSent: 0,
+        smsSent: 0,
+        failedCount: 1,
+      }),
+    });
+  });
+
+  it('P2002 on SENT/PARTIAL returns success with the existing counts', async () => {
+    mocks.registrationFindMany.mockResolvedValue([
+      {
+        id: 'registration_1',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        phone: null,
+        smsConsent: false,
+      },
+    ]);
+    mocks.broadcastCreate.mockRejectedValueOnce({ code: 'P2002' });
+    mocks.broadcastFindFirst.mockResolvedValueOnce({
+      status: 'SENT',
+      recipientCount: 3,
+      emailSent: 3,
+      smsSent: 0,
+      failedCount: 0,
+    });
+
+    await expect(
+      sendBroadcast({
+        requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
+        eventId: 'event_1',
+        slug: 'all-things-ai',
+        channel: 'EMAIL',
+        subject: 'Event update',
+        body: 'Hello',
+        bodyFormat: 'plain',
+        audience: { mode: 'segment' },
+      })
+    ).resolves.toEqual({
+      success: true,
+      error: undefined,
+      recipientCount: 3,
+      emailSent: 3,
+      smsSent: 0,
+      failed: 0,
+    });
+    expect(mocks.inngestSend).not.toHaveBeenCalled();
+  });
+
+  it('P2002 on PARTIAL returns success with the existing counts', async () => {
+    mocks.registrationFindMany.mockResolvedValue([
+      {
+        id: 'registration_1',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        phone: null,
+        smsConsent: false,
+      },
+    ]);
+    mocks.broadcastCreate.mockRejectedValueOnce({ code: 'P2002' });
+    mocks.broadcastFindFirst.mockResolvedValueOnce({
+      status: 'PARTIAL',
+      recipientCount: 3,
+      emailSent: 2,
+      smsSent: 0,
+      failedCount: 1,
+    });
+
+    await expect(
+      sendBroadcast({
+        requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
+        eventId: 'event_1',
+        slug: 'all-things-ai',
+        channel: 'EMAIL',
+        subject: 'Event update',
+        body: 'Hello',
+        bodyFormat: 'plain',
+        audience: { mode: 'segment' },
+      })
+    ).resolves.toEqual({
+      success: true,
+      error: undefined,
+      recipientCount: 3,
+      emailSent: 2,
+      smsSent: 0,
+      failed: 1,
+    });
+  });
+
+  it('P2002 on FAILED returns a retryable error and does not reuse the requestId', async () => {
+    mocks.registrationFindMany.mockResolvedValue([
+      {
+        id: 'registration_1',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        phone: null,
+        smsConsent: false,
+      },
+    ]);
+    mocks.broadcastCreate.mockRejectedValueOnce({ code: 'P2002' });
+    mocks.broadcastFindFirst.mockResolvedValueOnce({
+      id: 'broadcast_1',
+      status: 'FAILED',
+      recipientCount: 4,
+      emailSent: 0,
+      smsSent: 0,
+      failedCount: 4,
+    });
+
+    const result = await sendBroadcast({
+      requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
+      eventId: 'event_1',
+      slug: 'all-things-ai',
+      channel: 'EMAIL',
+      subject: 'Event update',
+      body: 'Hello',
+      bodyFormat: 'plain',
+      audience: { mode: 'segment' },
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe('This broadcast failed to send. Try again.');
+    expect(result.error).not.toMatch(/already being processed/i);
+    expect(result.reuseRequestId).toBeFalsy();
+    expect(result).toEqual({
+      success: false,
+      error: 'This broadcast failed to send. Try again.',
+      recipientCount: 4,
+      emailSent: 0,
+      smsSent: 0,
+      failed: 4,
+    });
+    expect(mocks.inngestSend).not.toHaveBeenCalled();
   });
 });
 
@@ -388,7 +757,8 @@ describe('saved segment audience (#472)', () => {
       expect.objectContaining({
         success: true,
         recipientCount: 1,
-        emailSent: 1,
+        emailSent: 0,
+        queued: true,
       })
     );
 

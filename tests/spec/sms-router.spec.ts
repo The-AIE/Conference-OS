@@ -340,7 +340,7 @@ describe('opt-in flow (double opt-in, TCPA)', () => {
     // is the transactional OTP path (canSend would allow it anyway).
     const repoRoot = process.cwd();
     const gatedSites = [
-      'src/app/(admin)/organizer/events/[slug]/messaging/actions.ts',
+      'src/lib/broadcast-delivery.ts',
       'src/lib/attendee-messages.ts',
       'src/lib/morning-brief-dispatch.ts',
       'src/inngest/session-reminders.ts',

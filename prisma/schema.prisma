@@ -2001,6 +2001,7 @@ model BroadcastRecipient {
   channel        BroadcastChannel
   status         CommStatus       @default(PENDING)
   error          String?
+  claimedByStepId String?
   createdAt      DateTime         @default(now())
 
   @@unique([broadcastId, registrationId, channel])

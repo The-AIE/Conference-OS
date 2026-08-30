@@ -315,6 +315,107 @@ describe('messaging client controller', () => {
     );
   });
 
+  it('reuses requestId when sendBroadcast returns Could not queue (ambiguous enqueue)', async () => {
+    const requestId = '550e8400-e29b-41d4-a716-446655440000';
+    const randomUuid = vi
+      .spyOn(globalThis.crypto, 'randomUUID')
+      .mockReturnValueOnce(requestId)
+      .mockReturnValueOnce('11111111-2222-4333-8444-555555555555');
+    mocks.sendBroadcast
+      .mockResolvedValueOnce({
+        success: false,
+        error: 'Could not queue this broadcast for delivery. Try again.',
+        reuseRequestId: true,
+        recipientCount: 3,
+        emailSent: 0,
+        smsSent: 0,
+        failed: 0,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        queued: true,
+        recipientCount: 3,
+        emailSent: 0,
+        smsSent: 0,
+        failed: 0,
+      });
+    const { result } = renderHook(() => useMessagingClient(controllerInput));
+    await advance(150);
+    act(() => {
+      result.current.setSubject('Event update');
+      result.current.setEmailBody('<p>Hello team</p>', 'Hello team');
+    });
+
+    await act(async () => result.current.handleSend());
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      'Could not queue this broadcast for delivery. Try again.'
+    );
+    await act(async () => result.current.handleSend());
+
+    expect(randomUuid).toHaveBeenCalledTimes(1);
+    expect(mocks.sendBroadcast).toHaveBeenCalledTimes(2);
+    expect(mocks.sendBroadcast.mock.calls[0]?.[0].requestId).toBe(requestId);
+    expect(mocks.sendBroadcast.mock.calls[1]?.[0].requestId).toBe(requestId);
+  });
+
+  it('mints a fresh requestId after a validation success:false that never created a broadcast', async () => {
+    const firstId = '550e8400-e29b-41d4-a716-446655440000';
+    const secondId = '11111111-2222-4333-8444-555555555555';
+    vi.spyOn(globalThis.crypto, 'randomUUID')
+      .mockReturnValueOnce(firstId)
+      .mockReturnValueOnce(secondId);
+    mocks.sendBroadcast
+      .mockResolvedValueOnce({
+        success: false,
+        error: 'No recipients match this audience',
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        queued: true,
+        recipientCount: 3,
+        emailSent: 0,
+        smsSent: 0,
+        failed: 0,
+      });
+    const { result } = renderHook(() => useMessagingClient(controllerInput));
+    await advance(150);
+    act(() => {
+      result.current.setSubject('Event update');
+      result.current.setEmailBody('<p>Hello team</p>', 'Hello team');
+    });
+
+    await act(async () => result.current.handleSend());
+    await act(async () => result.current.handleSend());
+
+    expect(mocks.sendBroadcast.mock.calls[0]?.[0].requestId).toBe(firstId);
+    expect(mocks.sendBroadcast.mock.calls[1]?.[0].requestId).toBe(secondId);
+  });
+
+  it('toasts queued language when the action returns queued: true', async () => {
+    mocks.sendBroadcast.mockResolvedValue({
+      success: true,
+      queued: true,
+      recipientCount: 5,
+      emailSent: 0,
+      smsSent: 0,
+      failed: 0,
+    });
+    const { result } = renderHook(() => useMessagingClient(controllerInput));
+    await advance(150);
+    act(() => {
+      result.current.setSubject('Event update');
+      result.current.setEmailBody('<p>Hello team</p>', 'Hello team');
+    });
+
+    await act(async () => result.current.handleSend());
+
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      'Queued — sending to 5 recipient(s)'
+    );
+    expect(result.current.subject).toBe('');
+    expect(result.current.emailBodyHtml).toBe('');
+  });
+
   it('keeps send and test delivery single-flight and validates empty content locally', async () => {
     let releaseSend:
       | ((value: { success: true; emailSent: number; smsSent: number }) => void)

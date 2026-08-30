@@ -421,11 +421,13 @@ export function useMessagingClient({
               : undefined,
         },
       });
-      requestIdRef.current = null;
       if (result.success) {
+        requestIdRef.current = null;
         toast.success(
-          `Sent — ${result.emailSent ?? 0} email, ${result.smsSent ?? 0} SMS` +
-            (result.failed ? `, ${result.failed} failed` : '')
+          result.queued
+            ? `Queued — sending to ${result.recipientCount ?? 0} recipient(s)`
+            : `Sent — ${result.emailSent ?? 0} email, ${result.smsSent ?? 0} SMS` +
+                (result.failed ? `, ${result.failed} failed` : '')
         );
         if (result.smsSkippedUnconfigured) {
           toast.error('SMS was requested but Twilio is not configured.');
@@ -435,6 +437,12 @@ export function useMessagingClient({
         setEmailBodyText('');
         setSmsBody('');
       } else {
+        // Ambiguous enqueue / in-flight P2002: keep the requestId so a retry
+        // hits the unique constraint instead of creating a second Broadcast.
+        // Validation errors never reached create — mint a fresh id next time.
+        if (!result.reuseRequestId) {
+          requestIdRef.current = null;
+        }
         toast.error(result.error || 'Send failed');
       }
     } catch {

@@ -1,4 +1,9 @@
 /**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+/**
  * DESIGN.md contract sensors — the design spec stays in sync with the live
  * stylesheet.
  *

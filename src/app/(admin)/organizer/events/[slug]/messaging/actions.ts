@@ -21,13 +21,19 @@ import {
   formatSmsMessage,
   parseAudienceSelector,
   safeEmailFromName,
-  summarizeDeliveryOutcomes,
   validateAudienceOwnership,
   type AudienceSelector,
   type BroadcastChannel,
-  type DeliveryOutcome,
 } from '@/lib/broadcasts';
+import {
+  BROADCAST_EMPTY_RECIPIENTS_ERROR,
+  BROADCAST_SEND_REQUESTED,
+  broadcastSendEventId,
+  failSendingBroadcastWithoutRecipients,
+  persistBroadcastWithRecipients,
+} from '@/lib/broadcast-delivery';
 import { prisma } from '@/lib/db';
+import { inngest } from '@/inngest/client';
 import {
   PRIMARY_CONTACTS_SELECT,
   primaryFromSponsor,
@@ -43,19 +49,13 @@ import {
   detectDisallowedContent,
 } from '@/lib/moderation';
 import { sendEmail } from '@/lib/resend';
-import { isTwilioConfigured, normalizePhone, sendSms } from '@/lib/twilio';
-import { notifySlackAnnouncement } from '@/lib/integrations/slack-notifications';
-import { notifyDiscordAnnouncement } from '@/lib/integrations/discord-notifications';
+import { isTwilioConfigured, normalizePhone } from '@/lib/twilio';
 import {
   BROADCAST_COMM_CATEGORY,
   getOptedOutEmails,
   normalizeCommEmail,
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
-import { parseStoredIntegrationConfig } from '@/lib/integrations/config-fields';
-import {
-  resolveReplyToFromIntegration,
-} from '@/lib/reply-to';
 import {
   normalizeTicketRoleKind,
   type TicketRoleKind,
@@ -94,6 +94,29 @@ export interface SendBroadcastResult {
   smsSent?: number;
   failed?: number;
   smsSkippedUnconfigured?: boolean;
+  /** True when the worker was queued; counts are pending (typically 0). */
+  queued?: boolean;
+  /**
+   * True when a Broadcast row for this requestId may already exist (enqueue
+   * failed after create, or P2002 on an in-flight send). The client must
+   * retry with the same requestId so the unique constraint dedupes instead
+   * of creating a second fan-out. Unset on validation errors that never
+   * reached create — those may mint a fresh requestId.
+   */
+  reuseRequestId?: boolean;
+}
+
+/**
+ * Enqueue `broadcast/send.requested` with a deterministic event `id`.
+ * Inngest deduplicates matching ids for 24 hours, so a P2002 retry is a
+ * no-op if the original send was accepted and the recovery path if it was not.
+ */
+async function enqueueBroadcastSend(broadcastId: string, eventId: string) {
+  await inngest.send({
+    name: BROADCAST_SEND_REQUESTED,
+    data: { broadcastId, eventId },
+    id: broadcastSendEventId(broadcastId),
+  });
 }
 
 /**
@@ -114,8 +137,6 @@ interface ResolvedRecipient {
   roleKind: TicketRoleKind;
   source: 'attendee' | 'sponsor' | 'volunteer';
 }
-
-const CHUNK_SIZE = 20;
 
 const recipientSelect = {
   id: true,
@@ -308,40 +329,6 @@ async function resolveRecipients(
   }
 
   return dedupeRecipientsByEmail(collected);
-}
-
-async function markRecipient(
-  broadcastId: string,
-  recipient: Pick<ResolvedRecipient, 'registrationId' | 'email'>,
-  channel: 'EMAIL' | 'SMS',
-  success: boolean,
-  error?: string
-) {
-  const data = {
-    status: success ? ('SENT' as const) : ('FAILED' as const),
-    error: success ? null : error?.slice(0, 200) || 'Delivery failed',
-  };
-  if (recipient.registrationId) {
-    await prisma.broadcastRecipient.updateMany({
-      where: {
-        broadcastId,
-        registrationId: recipient.registrationId,
-        channel,
-      },
-      data,
-    });
-    return;
-  }
-  // Non-registration recipients: match denormalized email (registrationId null).
-  await prisma.broadcastRecipient.updateMany({
-    where: {
-      broadcastId,
-      registrationId: null,
-      email: recipient.email,
-      channel,
-    },
-    data,
-  });
 }
 
 export async function sendBroadcast(
@@ -550,10 +537,37 @@ export async function sendBroadcast(
     ownedSegments[0]?.name ?? null,
     new Map(ownedSponsorTiers.map((tier) => [tier.id, tier.name]))
   );
+  const pendingRows: Array<{
+    registrationId: string | null;
+    name: string;
+    email: string;
+    phone?: string | null;
+    channel: 'EMAIL' | 'SMS';
+  }> = [];
+  for (const recipient of recipients) {
+    if (wantsEmail && emailAllowed(recipient.email)) {
+      pendingRows.push({
+        registrationId: recipient.registrationId,
+        name: recipient.name,
+        email: recipient.email,
+        channel: 'EMAIL',
+      });
+    }
+    if (wantsSms && smsAllowed(recipient)) {
+      pendingRows.push({
+        registrationId: recipient.registrationId,
+        name: recipient.name,
+        email: recipient.email,
+        phone: recipient.phone,
+        channel: 'SMS',
+      });
+    }
+  }
+
   let broadcast: { id: string };
   try {
-    broadcast = await prisma.broadcast.create({
-      data: {
+    broadcast = await persistBroadcastWithRecipients(
+      {
         requestId: input.requestId,
         eventId: event.id,
         channel: input.channel,
@@ -563,11 +577,10 @@ export async function sendBroadcast(
         audience: audience as unknown as Prisma.InputJsonValue,
         audienceLabel,
         recipientCount: recipients.length,
-        status: 'SENDING',
         createdBy: user?.email || user?.id || adminId,
       },
-      select: { id: true },
-    });
+      pendingRows
+    );
   } catch (error) {
     const code =
       error && typeof error === 'object' && 'code' in error
@@ -578,6 +591,7 @@ export async function sendBroadcast(
     const existing = await prisma.broadcast.findFirst({
       where: { requestId: input.requestId, eventId: event.id },
       select: {
+        id: true,
         status: true,
         recipientCount: true,
         emailSent: true,
@@ -586,7 +600,50 @@ export async function sendBroadcast(
       },
     });
     if (!existing) throw error;
+    // FAILED is terminal: release the requestId so the client mints a fresh
+    // one. Reusing it would P2002-loop on this dead row forever.
+    if (existing.status === 'FAILED') {
+      return {
+        success: false,
+        error: 'This broadcast failed to send. Try again.',
+        recipientCount: existing.recipientCount,
+        emailSent: existing.emailSent,
+        smsSent: existing.smsSent,
+        failed: existing.failedCount,
+      };
+    }
     const complete = existing.status === 'SENT' || existing.status === 'PARTIAL';
+    // SENDING: re-enqueue (Inngest dedupes). Zero recipient rows: fail loud.
+    if (!complete && existing.status === 'SENDING') {
+      if (
+        await failSendingBroadcastWithoutRecipients(
+          existing.id,
+          existing.recipientCount
+        )
+      ) {
+        return {
+          success: false,
+          error: BROADCAST_EMPTY_RECIPIENTS_ERROR,
+          recipientCount: existing.recipientCount,
+          emailSent: 0,
+          smsSent: 0,
+          failed: existing.recipientCount,
+        };
+      }
+      try {
+        await enqueueBroadcastSend(existing.id, event.id);
+      } catch {
+        return {
+          success: false,
+          error: 'Could not queue this broadcast for delivery. Try again.',
+          recipientCount: existing.recipientCount,
+          emailSent: existing.emailSent,
+          smsSent: existing.smsSent,
+          failed: existing.failedCount,
+          reuseRequestId: true,
+        };
+      }
+    }
     return {
       success: complete,
       error: complete ? undefined : 'This broadcast is already being processed',
@@ -594,42 +651,11 @@ export async function sendBroadcast(
       emailSent: existing.emailSent,
       smsSent: existing.smsSent,
       failed: existing.failedCount,
+      ...(complete ? {} : { reuseRequestId: true as const }),
     };
   }
 
-  const pendingRows: Prisma.BroadcastRecipientCreateManyInput[] = [];
-  for (const recipient of recipients) {
-    if (wantsEmail && emailAllowed(recipient.email)) {
-      pendingRows.push({
-        broadcastId: broadcast.id,
-        registrationId: recipient.registrationId,
-        name: recipient.name,
-        email: recipient.email,
-        channel: 'EMAIL',
-      });
-    }
-    if (wantsSms && smsAllowed(recipient)) {
-      pendingRows.push({
-        broadcastId: broadcast.id,
-        registrationId: recipient.registrationId,
-        name: recipient.name,
-        email: recipient.email,
-        phone: recipient.phone,
-        channel: 'SMS',
-      });
-    }
-  }
   if (pendingRows.length === 0) {
-    await prisma.broadcast.update({
-      where: { id: broadcast.id },
-      data: {
-        status: 'FAILED',
-        failedCount: 0,
-        emailSent: 0,
-        smsSent: 0,
-        sentAt: new Date(),
-      },
-    });
     return {
       success: false,
       error: 'No recipients remain after messaging preference opt-outs',
@@ -639,126 +665,31 @@ export async function sendBroadcast(
       failed: 0,
     };
   }
-  await prisma.broadcastRecipient.createMany({ data: pendingRows });
 
-  const fromName = safeEmailFromName(event.name) || 'Conference OS';
-  const from = `"${fromName}" <noreply@conferenceos.app>`;
-  const outcomes: DeliveryOutcome[] = [];
-
-  // #48: per-audience reply-to from Resend event integration config + env defaults.
-  let resendConfig: Record<string, string> = {};
   try {
-    const resendIntegration = await prisma.eventIntegration.findUnique({
-      where: {
-        eventId_integrationId: {
-          eventId: event.id,
-          integrationId: 'resend',
-        },
-      },
-      select: { config: true },
-    });
-    resendConfig = parseStoredIntegrationConfig(
-      resendIntegration?.config,
-      'resend'
-    );
+    await enqueueBroadcastSend(broadcast.id, event.id);
   } catch {
-    resendConfig = {};
-  }
-
-  for (let index = 0; index < recipients.length; index += CHUNK_SIZE) {
-    const batch = recipients.slice(index, index + CHUNK_SIZE);
-    const batchOutcomes = await Promise.all(
-      batch.flatMap((recipient) => {
-        const deliveries: Promise<DeliveryOutcome>[] = [];
-        if (wantsEmail && emailAllowed(recipient.email)) {
-          deliveries.push(
-            (async () => {
-              const replyTo = resolveReplyToFromIntegration(
-                recipient.roleKind,
-                resendConfig
-              );
-              const result = await sendEmail({
-                to: recipient.email,
-                subject,
-                html: content.html,
-                text: content.text,
-                from,
-                ...(replyTo ? { replyTo } : {}),
-              });
-              await markRecipient(
-                broadcast.id,
-                recipient,
-                'EMAIL',
-                result.success,
-                result.error
-              );
-              return { channel: 'EMAIL', success: result.success };
-            })()
-          );
-        }
-        if (wantsSms && smsAllowed(recipient)) {
-          deliveries.push(
-            (async () => {
-              const result = await sendSms({ to: recipient.phone!, body: smsText });
-              await markRecipient(
-                broadcast.id,
-                recipient,
-                'SMS',
-                result.success,
-                result.error
-              );
-              return { channel: 'SMS', success: result.success };
-            })()
-          );
-        }
-        return deliveries;
-      })
-    );
-    outcomes.push(...batchOutcomes);
-  }
-
-  const summary = summarizeDeliveryOutcomes(outcomes);
-  await prisma.broadcast.update({
-    where: { id: broadcast.id },
-    data: {
-      emailSent: summary.emailSent,
-      smsSent: summary.smsSent,
-      failedCount: summary.failed,
-      status: summary.status,
-      sentAt: new Date(),
-    },
-  });
-
-  if (summary.emailSent + summary.smsSent > 0) {
-    await notifySlackAnnouncement({
-      eventId: event.id,
-      eventName: event.name,
-      broadcastId: broadcast.id,
-      subject,
-      body: content.text,
-      audienceLabel,
-    });
-    await notifyDiscordAnnouncement({
-      eventId: event.id,
-      eventName: event.name,
-      broadcastId: broadcast.id,
-      subject,
-      body: content.text,
-      audienceLabel,
-    });
+    // Fail closed: do not claim the send is in flight. Leave status SENDING
+    // for the stuck-SENDING watchdog; do not auto-FAIL.
+    return {
+      success: false,
+      error: 'Could not queue this broadcast for delivery. Try again.',
+      recipientCount: recipients.length,
+      emailSent: 0,
+      smsSent: 0,
+      failed: 0,
+      reuseRequestId: true,
+    };
   }
 
   revalidatePath(`/organizer/events/${event.slug}/messaging`);
   return {
-    success: summary.emailSent + summary.smsSent > 0,
-    error:
-      summary.emailSent + summary.smsSent > 0
-        ? undefined
-        : 'No messages could be sent',
+    success: true,
     recipientCount: recipients.length,
-    emailSent: summary.emailSent,
-    smsSent: summary.smsSent,
-    failed: summary.failed,
+    emailSent: 0,
+    smsSent: 0,
+    failed: 0,
+    queued: true,
     smsSkippedUnconfigured: wantsSms && !isTwilioConfigured(),
   };
 }

@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 /**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+/**
  * mint-mcp-key.mjs — issue the first ConferenceOS MCP API key.
  *
  * There is a bootstrap gap: `create_api_key` is an MCP tool, but it is

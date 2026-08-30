@@ -40,6 +40,12 @@ import {
 import { projectTaskDueReminderCron } from "./project-task-reminders";
 import { hotelDeadlineReminderCron } from "./hotel-deadline-reminders";
 import { dataSubjectRequestWatchdog } from "./data-subject-request-watchdog";
+import {
+  broadcastChunkDelivery,
+  broadcastDelivery,
+  broadcastStuckSendingCron,
+  broadcastStuckSendingReconcile,
+} from "./broadcast-delivery";
 
 const jobLog = createLogger("inngest");
 
@@ -121,4 +127,9 @@ export const functions = [
   hotelDeadlineReminderCron,
   // #1608 stale DataSubjectRequest PROCESSING watchdog
   dataSubjectRequestWatchdog,
+  // #1608 Finding 1 organizer broadcast delivery + stuck-SENDING watchdog
+  broadcastDelivery,
+  broadcastChunkDelivery,
+  broadcastStuckSendingReconcile,
+  broadcastStuckSendingCron,
 ];
