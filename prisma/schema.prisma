@@ -957,6 +957,33 @@ enum ScholarshipStatus {
 
 // ─── CFP ──────────────────────────────────────────────────
 
+/// Person-level CFP identity across years (#1352). Join key is `emailNorm`
+/// (`lower(trim(email))`). Existing CfpSubmission identity columns stay.
+/// `outreachOptIn` defaults false — a CFP email is not outreach consent.
+model SpeakerApplicant {
+  id            String   @id @default(cuid())
+  emailNorm     String   @unique
+  firstName     String
+  lastName      String
+  organization  String?
+  jobTitle      String?
+  linkedinUrl   String?
+
+  submissions   CfpSubmission[]
+  mergedIntoId  String?
+  mergedInto    SpeakerApplicant?  @relation("SpeakerApplicantMerge", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  mergedFrom    SpeakerApplicant[] @relation("SpeakerApplicantMerge")
+
+  outreachOptIn Boolean  @default(false)
+  /// nurture | invited_meetup | invited_agentday | do_not_contact
+  disposition   String?
+  notes         String?
+  firstSeenAt   DateTime
+  lastSeenAt    DateTime
+
+  @@index([mergedIntoId])
+}
+
 model CfpSubmission {
   id              String        @id @default(cuid())
   eventId         String
@@ -990,9 +1017,13 @@ model CfpSubmission {
   recusals        CfpReviewRecusal[]
   sessionId       String?       @unique
   session         Session?      @relation(fields: [sessionId], references: [id])
+  applicantId     String?
+  applicant       SpeakerApplicant? @relation(fields: [applicantId], references: [id], onDelete: SetNull)
   commsLog        SpeakerComm[]
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
+
+  @@index([applicantId])
 }
 
 enum TalkFormat {

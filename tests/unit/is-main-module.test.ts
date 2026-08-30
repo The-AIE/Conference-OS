@@ -74,6 +74,7 @@ const ADOPTED = [
   "scripts/backfill-org-partner-contacts.ts",
   "scripts/seed-demo-virtual-replays.ts",
   "scripts/backfill-site-integration-settings.ts",
+  "scripts/backfill-speaker-applicant.ts",
 ] as const;
 
 const CLI_HELP = [
