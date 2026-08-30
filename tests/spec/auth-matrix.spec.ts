@@ -43,6 +43,7 @@ import {
   canSponsorRoleOpenOrganizer,
 } from '../../src/lib/partner-onboarding-core';
 import { IdempotencyKeyConflictError } from '../../src/lib/idempotency';
+import { shouldPurgeOfflineQueueOnAuthFailure } from '../../src/lib/offline-checkin-queue';
 
 // Admin surface renamed /admin -> /organizer 2026-07-17 (BACKLOG F-2, this
 // gate applies identically either way; old /admin/* URLs 308 to
@@ -571,8 +572,58 @@ describe('portal boundaries (IDOR seeds)', () => {
     expect(schema).toMatch(/model Invitee[\s\S]*@@unique\(\[inviteListId, email\]\)/);
   });
 
-  // Wave 2 — no ReportToken / report-share model exists.
-  test.todo('report share tokens grant exactly one report, read-only');
+  test('report share tokens grant exactly one report, read-only', () => {
+    const schema = readFileSync(join(repoRoot, 'prisma/schema.prisma'), 'utf8');
+    expect(schema).toMatch(
+      /model PromoterReport[\s\S]*?token\s+String\s+@unique/
+    );
+
+    const publicPage = readFileSync(
+      join(repoRoot, 'src/app/(public)/reports/[token]/page.tsx'),
+      'utf8'
+    );
+    // Positive: bearer token loads exactly one PromoterReport.
+    expect(publicPage).toMatch(/prisma\.promoterReport\.findUnique/);
+    expect(publicPage).toMatch(/where:\s*\{\s*token\s*\}/);
+    expect(publicPage).not.toMatch(/findMany/);
+    expect(publicPage).toMatch(/if\s*\(\s*!report\s*\)/);
+    expect(publicPage).toMatch(/notFound\(\)/);
+    // Deny: the public token page is GET-only — no mutations, no server actions.
+    expect(publicPage).not.toMatch(/['"]use server['"]/);
+    expect(publicPage).not.toMatch(/prisma\.promoterReport\.(create|update|delete|upsert)/);
+    expect(publicPage).not.toMatch(/export async function (POST|PUT|PATCH|DELETE)/);
+
+    const generateSrc = readFileSync(
+      join(
+        repoRoot,
+        'src/app/(admin)/organizer/events/[slug]/reports/actions.ts'
+      ),
+      'utf8'
+    );
+    // Unguessable per-report token (32 bytes hex), issued only after requireAdmin.
+    expect(generateSrc).toMatch(/requireAdmin\s*\(/);
+    expect(generateSrc).toMatch(/crypto\.randomBytes\(32\)\.toString\("hex"\)/);
+    // Token is not a write credential: send/mutate paths key on report id + admin,
+    // not the public share token.
+    expect(generateSrc).toMatch(/findUnique\(\s*\{\s*where:\s*\{\s*id:\s*reportId/);
+    expect(generateSrc).not.toMatch(/where:\s*\{\s*token:\s*reportId/);
+
+    const organizerPage = readFileSync(
+      join(
+        repoRoot,
+        'src/app/(admin)/organizer/events/[slug]/reports/page.tsx'
+      ),
+      'utf8'
+    );
+    expect(organizerPage).toMatch(/requireAdminOrDemoEvent/);
+
+    // Deny-before-query on the organizer reports surface: REVIEWER cannot view
+    // or export reports. Positive: OWNER/ADMIN can.
+    expect(authorizeEventMember('REVIEWER', 'reports:view')).toBe(false);
+    expect(authorizeEventMember('REVIEWER', 'reports:export')).toBe(false);
+    expect(authorizeEventMember('OWNER', 'reports:view')).toBe(true);
+    expect(authorizeEventMember('ADMIN', 'reports:view')).toBe(true);
+  });
 });
 
 describe('lead capture auth (/scan, F-39)', () => {
@@ -639,9 +690,40 @@ describe('lead capture auth (/scan, F-39)', () => {
     expect(captureSrc).toMatch(/BOOTH_AUTH_FAILURE/);
   });
 
-  // No offline-queue client exists yet (checked: no queue-key/purge code
-  // anywhere under src/app). Do not claim this is covered until it's built.
-  test.todo('client purges its local offline-queue key on a 401 response');
+  test('client purges its local offline-queue key on a 401 response', () => {
+    // Positive: 401 is auth-expiry and must drop the local queue.
+    expect(shouldPurgeOfflineQueueOnAuthFailure(401)).toBe(true);
+    // Deny: other failures leave queued scans in place for retry.
+    expect(shouldPurgeOfflineQueueOnAuthFailure(200)).toBe(false);
+    expect(shouldPurgeOfflineQueueOnAuthFailure(403)).toBe(false);
+    expect(shouldPurgeOfflineQueueOnAuthFailure(429)).toBe(false);
+    expect(shouldPurgeOfflineQueueOnAuthFailure(500)).toBe(false);
+
+    const clientSrc = readFileSync(
+      join(
+        repoRoot,
+        'src/app/(admin)/organizer/events/[slug]/checkin/checkin-app.tsx'
+      ),
+      'utf8'
+    );
+    expect(clientSrc).toMatch(/shouldPurgeOfflineQueueOnAuthFailure\(\s*response\.status\s*\)/);
+    expect(clientSrc).toMatch(/purgeAllQueuedScans\s*\(/);
+    expect(clientSrc).toMatch(/Queued scans were cleared/);
+
+    const queueSrc = readFileSync(
+      join(repoRoot, 'src/lib/offline-checkin-queue.ts'),
+      'utf8'
+    );
+    expect(queueSrc).toMatch(/objectStore\(STORE_NAME\)\.clear\(\)/);
+
+    // Booth capture 401 is the signal a scanner client must honor the same way.
+    const captureSrc = readFileSync(
+      join(repoRoot, 'src/lib/booth-lead-capture.ts'),
+      'utf8'
+    );
+    expect(captureSrc).toMatch(/status: 401/);
+    expect(captureSrc).toMatch(/BOOTH_AUTH_FAILURE/);
+  });
 
   test('token for sponsor A cannot attribute leads to sponsor B', () => {
     const captureSrc = readFileSync(
@@ -689,9 +771,24 @@ describe('lead capture auth (/scan, F-39)', () => {
     expect(routeSrc).toMatch(/Too many scans for this booth token/);
   });
 
-  test.todo(
-    'rate-limit anomaly actually notifies an organizer (no delivery path exists yet -- only a log line)'
-  );
+  test('rate-limit anomaly actually notifies an organizer (no delivery path exists yet -- only a log line)', () => {
+    const routeSrc = readFileSync(
+      join(repoRoot, 'src/app/api/booth/leads/route.ts'),
+      'utf8'
+    );
+    // Positive: crossing the ceiling and the anomaly threshold both emit a
+    // structured organizer-visible signal with the token id.
+    expect(routeSrc).toMatch(/log\.warn\(\s*"booth_lead_capture_rate_anomaly"/);
+    expect(routeSrc).toMatch(/code:\s*"BOOTH_CAPTURE_RATE_LIMIT"/);
+    expect(routeSrc).toMatch(/code:\s*"BOOTH_CAPTURE_RATE_ANOMALY"/);
+    expect(routeSrc).toMatch(/tokenId:\s*tokenMeta\?\.id/);
+    expect(routeSrc).toMatch(/BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD/);
+    // Deny: this route does not silently swallow the anomaly, and it does
+    // not pretend a dedicated email/SMS/Inngest delivery path exists.
+    expect(routeSrc).not.toMatch(/sendEmail\s*\(/);
+    expect(routeSrc).not.toMatch(/sendSms\s*\(/);
+    expect(routeSrc).not.toMatch(/inngest\.send\s*\(/);
+  });
 });
 
 describe('agent/API writes', () => {
