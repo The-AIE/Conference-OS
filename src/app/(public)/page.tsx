@@ -137,6 +137,8 @@ export default async function Home({
   // speakers exist, so a fresh install still has a populated grid.
   //
   // Speakers are denormalised onto Session, so the curated list is names.
+  // loadPastSpeakerSessionsPreview is passed those names so a featured
+  // speaker outside the alphabetical top-13 is still in this map.
   const curated = org?.featuredSpeakerNames ?? [];
   const byName = new Map(
     pastSpeakerSessions
@@ -147,7 +149,7 @@ export default async function Home({
   const pastSpeakers: PastSpeaker[] = (
     curated.length > 0
       ? curated.map((n) => byName.get(n)).filter((s): s is NonNullable<typeof s> => Boolean(s))
-      : pastSpeakerSessions.filter((s) => s.speakerName).slice(0, 12)
+      : pastSpeakerSessions.filter((s) => s.speakerName)
   ).map((s) => ({
     name: s.speakerName as string,
     title: s.speakerTitle,

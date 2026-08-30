@@ -6,6 +6,12 @@
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/db";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
+import {
+  loadPastEventsPage,
+  loadPastSpeakerSessionsPreview,
+  loadSitewideSponsorsPreview,
+  loadUpcomingEventsPage,
+} from "@/lib/public-preview-queries";
 
 const log = createLogger("lib-homepage-data");
 
@@ -20,26 +26,13 @@ function databaseErrorCode(error: unknown) {
 export async function loadHomepageData() {
   try {
     const [
-      events,
+      upcomingPage,
       nextEvent,
       latestEventWithSessions,
-      sponsors,
+      sponsorsPage,
       speakerCompanyRows,
     ] = await Promise.all([
-      prisma.event.findMany({
-        where: {
-          status: "PUBLISHED",
-          // #116: private events are unlisted.
-          OR: [{ visibility: null }, { visibility: "PUBLIC" }],
-        },
-        include: {
-          venue: true,
-          _count: {
-            select: { registrations: true, sessions: true, tracks: true },
-          },
-        },
-        orderBy: { startDate: "asc" },
-      }),
+      loadUpcomingEventsPage(),
       prisma.event.findFirst({
         where: {
           status: "PUBLISHED",
@@ -62,9 +55,7 @@ export async function loadHomepageData() {
         },
         orderBy: { startDate: "desc" },
       }),
-      prisma.sponsor.findMany({
-        select: { companyName: true, logoUrl: true },
-      }),
+      loadSitewideSponsorsPreview(),
       prisma.session.findMany({
         where: {
           isPublished: true,
@@ -78,57 +69,38 @@ export async function loadHomepageData() {
     ]);
 
 
-    // The four queries below are deliberately NOT in the batch above.
+    // Organization, past events, past speakers, and posts are deliberately
+    // NOT in the batch above. Organization and Post ship in a migration that
+    // may not be applied yet, and a shared Promise.all fails as a unit: one
+    // missing table would blank the events, the speakers and the sponsors
+    // along with it. Each of these now degrades on its own, so a
+    // half-migrated database still renders everything it actually has.
     //
-    // Organization and Post ship in a migration that may not be applied yet,
-    // and a shared Promise.all fails as a unit: one missing table would blank
-    // the events, the speakers and the sponsors along with it. Each of these
-    // now degrades on its own, so a half-migrated database still renders
-    // everything it actually has.
-    const [organization, pastEvents, pastSpeakerSessions, posts] = await Promise.all([
-      prisma.organization
-        .findFirst({ include: { featuredEvent: { include: { venue: true } } } })
-        .catch((error: unknown) => {
-          log.warn(`[homepage] organization unavailable (${databaseErrorCode(error)}); using defaults.`);
-          return null;
-        }),
+    // Organization is loaded first so curated speaker names can be passed
+    // into the past-speakers preview. A featured speaker who sorts after
+    // the alphabetical top-13 must still be in the homepage byName map.
+    // The catch stays on this query so a missing Organization table cannot
+    // blank past events, speakers, or posts.
+    const organization = await prisma.organization
+      .findFirst({ include: { featuredEvent: { include: { venue: true } } } })
+      .catch((error: unknown) => {
+        log.warn(`[homepage] organization unavailable (${databaseErrorCode(error)}); using defaults.`);
+        return null;
+      });
 
-      prisma.event
-        .findMany({
-          where: { status: "COMPLETED" },
-          include: {
-            venue: true,
-            _count: { select: { sessions: true, registrations: true } },
-          },
-          orderBy: { startDate: "desc" },
-          take: 12,
-        })
-        .catch(() => []),
+    const [pastEventsPage, pastSpeakerSessions, posts] = await Promise.all([
+      loadPastEventsPage().catch(() => ({
+        items: [],
+        nextCursor: null,
+        truncated: false,
+      })),
 
       // Past speakers, from the database rather than a hardcoded roster.
       // Only speakers with a photo — a grid of blank tiles reads as broken.
-      prisma.session
-        .findMany({
-          where: {
-            isPublished: true,
-            speakerName: { not: null },
-            speakerPhoto: { not: null },
-            event: { status: "COMPLETED" },
-          },
-          select: {
-            id: true,
-            speakerName: true,
-            speakerTitle: true,
-            speakerCompany: true,
-            speakerPhoto: true,
-            event: { select: { slug: true } },
-          },
-          distinct: ["speakerName"],
-          // Wide enough that a curated pick is not silently missing because it
-          // fell outside the default window.
-          take: 500,
-        })
-        .catch(() => []),
+      // Bound at 12/13 (#1698); the homepage consumer must not .slice() again.
+      loadPastSpeakerSessionsPreview(
+        organization?.featuredSpeakerNames ?? []
+      ).catch(() => []),
 
       prisma.post
         .findMany({
@@ -142,36 +114,23 @@ export async function loadHomepageData() {
         }),
     ]);
 
-    const speakerSessions = nextEvent && isSchedulePublished(nextEvent.scheduleStatus)
-      ? await prisma.session.findMany({
-          where: {
-            eventId: nextEvent.id,
-            isPublished: true,
-            speakerName: { not: null },
-          },
-          select: {
-            speakerName: true,
-            speakerTitle: true,
-            speakerCompany: true,
-            speakerPhoto: true,
-            sessionType: true,
-          },
-        })
-      : [];
-
+    // TODO(#1698 follow-up): wire a load-more control on the homepage
+    // upcoming/archive lists using upcomingPage.nextCursor / pastEventsPage.nextCursor.
     return {
-      events: events.map((event) =>
+      events: upcomingPage.items.map((event) =>
         isSchedulePublished(event.scheduleStatus)
           ? event
           : { ...event, _count: { ...event._count, sessions: 0 } }
       ),
+      upcomingPage,
       nextEvent,
       latestEventWithSessions,
-      sponsors,
+      sponsors: sponsorsPage.items,
+      sponsorsTruncated: sponsorsPage.truncated,
       speakerCompanyRows,
-      speakerSessions,
       organization,
-      pastEvents,
+      pastEvents: pastEventsPage.items,
+      pastEventsPage,
       pastSpeakerSessions,
       posts,
     };
@@ -183,13 +142,15 @@ export async function loadHomepageData() {
 
     return {
       events: [],
+      upcomingPage: { items: [], nextCursor: null, truncated: false },
       nextEvent: null,
       latestEventWithSessions: null,
       sponsors: [],
+      sponsorsTruncated: false,
       speakerCompanyRows: [],
-      speakerSessions: [],
       organization: null,
       pastEvents: [],
+      pastEventsPage: { items: [], nextCursor: null, truncated: false },
       pastSpeakerSessions: [],
       posts: [],
     };
