@@ -40,6 +40,8 @@ export interface RegistrationListRow {
   phoneVerifiedAt: Date | null;
   phone: string | null;
   smsConsent: boolean | null;
+  /** #792: true when this row was created by media-credential approval. */
+  isMediaCredential: boolean;
 }
 
 export interface DiscountCodeListRow {
@@ -149,6 +151,7 @@ function registrationKeysetFilter(query: RegistrationQuery): Prisma.Sql {
 const registrationAmountSql = Prisma.sql`
   CASE
     WHEN r."isScholarship" = TRUE THEN 0
+    WHEN r."isMediaCredential" = TRUE THEN 0
     WHEN gs.id IS NOT NULL AND go."paymentStatus"::text = 'PAID'
       THEN go."unitPriceCents"
     WHEN tor.id IS NOT NULL AND tor."paymentStatus"::text = 'PAID'
@@ -310,7 +313,8 @@ export async function getRegistrationPageWithClient(
         r."emailVerifiedAt",
         r."phoneVerifiedAt",
         r.phone,
-        r."smsConsent"
+        r."smsConsent",
+        r."isMediaCredential"
       FROM "Registration" r
       INNER JOIN "TicketType" tt ON tt.id = r."ticketTypeId"
       LEFT JOIN "DiscountCode" dc ON dc.id = r."discountCodeId"

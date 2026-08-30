@@ -24,7 +24,7 @@ export type MediaRegistrationStatus = (typeof MEDIA_REGISTRATION_STATUSES)[numbe
 
 /**
  * Allowed transitions. Terminal states (APPROVED, DENIED) cannot move
- * further in this issue; re-open / conversion work is out of scope (#792).
+ * further; conversion to a comped Registration happens on APPROVED (#792).
  */
 const ALLOWED_TRANSITIONS: Record<
   MediaRegistrationStatus,
@@ -143,3 +143,33 @@ export const mediaRegistrationDecisionSchema = z.object({
 export type MediaRegistrationDecision = z.infer<
   typeof mediaRegistrationDecisionSchema
 >;
+
+/**
+ * #792: the ticket type a media approval draws from must be a $0, comped
+ * type belonging to the same event. Revenue reports exclude by
+ * `TicketType.isComped` (not a per-registration flag), so approving against
+ * a paid type would silently count as revenue.
+ */
+export function assertEligibleMediaTicketType(
+  ticket: {
+    eventId: string;
+    isComped: boolean;
+    price: number;
+  } | null,
+  eventId: string
+): { ok: true } | { ok: false; error: string } {
+  if (!ticket || ticket.eventId !== eventId) {
+    return {
+      ok: false,
+      error: 'Selected ticket type is invalid for this event',
+    };
+  }
+  if (!ticket.isComped || ticket.price !== 0) {
+    return {
+      ok: false,
+      error:
+        'Media approvals require a $0, comped ticket type. Pick a media ticket type with isComped and price 0.',
+    };
+  }
+  return { ok: true };
+}

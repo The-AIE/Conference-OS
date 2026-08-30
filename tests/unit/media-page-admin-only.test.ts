@@ -51,6 +51,8 @@ vi.mock('@/lib/db', () => ({
       findMany: mocks.mediaFindMany,
       groupBy: mocks.mediaGroupBy,
     },
+    ticketType: { findMany: vi.fn().mockResolvedValue([]) },
+    registration: { groupBy: vi.fn().mockResolvedValue([]) },
   },
 }));
 

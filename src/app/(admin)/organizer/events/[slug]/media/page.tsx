@@ -10,6 +10,7 @@ import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import type { Prisma } from '@prisma/client';
 import { isMediaRegistrationStatus } from '@/lib/media-registration';
+import { getTicketInventoryCounts } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import MediaManagementClient from './media-client';
 
 interface MediaPageProps {
@@ -144,6 +145,23 @@ export default async function MediaRegistrationsPage({
     0
   );
 
+  // #792: only $0 / isComped ticket types are valid approval pools.
+  // Remaining uses the same occupied-inventory count as ticketing.
+  const ticketTypeRows = await prisma.ticketType.findMany({
+    where: { eventId: event.id, isComped: true, price: 0 },
+    select: { id: true, name: true, quantity: true },
+    orderBy: { name: 'asc' },
+  });
+  const inventory = await getTicketInventoryCounts(ticketTypeRows, {
+    eventId: event.id,
+  });
+  const ticketTypes = ticketTypeRows.map((t) => ({
+    id: t.id,
+    name: t.name,
+    quantity: t.quantity,
+    available: inventory.get(t.id)?.remaining ?? t.quantity,
+  }));
+
   return (
     <MediaManagementClient
       eventId={event.id}
@@ -165,6 +183,7 @@ export default async function MediaRegistrationsPage({
       }}
       pressKitBoilerplate={event.pressKitBoilerplate ?? null}
       pressKitFiles={event.mediaResourceFiles ?? []}
+      ticketTypes={ticketTypes}
     />
   );
 }

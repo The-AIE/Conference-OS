@@ -24,6 +24,10 @@ import {
   type MediaRegistrationStatus,
 } from '@/lib/media-registration';
 import { claimSponsoredPressSlot } from '@/lib/media-partner-press-quota';
+import {
+  approveMediaApplication,
+  denyMediaApplication,
+} from '@/lib/media-comped-approval';
 import { revalidatePath } from 'next/cache';
 import type { MediaRegistration, Prisma } from '@prisma/client';
 
@@ -237,7 +241,8 @@ async function decideMediaRegistration(
   applicationId: string,
   status: 'APPROVED' | 'DENIED',
   actorId: string,
-  reviewNotes?: string | null
+  reviewNotes?: string | null,
+  approvedTicketTypeId?: string
 ): Promise<{ success: boolean; error?: string; emailSent?: boolean }> {
   const application = await prisma.mediaRegistration.findUnique({
     where: { id: applicationId },
@@ -257,8 +262,8 @@ async function decideMediaRegistration(
   if (!transition.ok) {
     // Optimistic pre-check only — a friendlier message for the common,
     // non-concurrent case (re-clicking an already-decided row). It is NOT
-    // the actual authority: the atomic `updateMany` below re-asserts
-    // SUBMITTED at write time regardless of what this read saw.
+    // the actual authority: approve re-checks inside the Serializable
+    // transaction; deny re-asserts SUBMITTED on updateMany.
     return { success: false, error: transition.error };
   }
 
@@ -267,112 +272,22 @@ async function decideMediaRegistration(
       ? reviewNotes.trim().slice(0, 2000)
       : null;
 
-  // Atomic compare-and-set (#791 round 2 BLOCKER finding): the earlier
-  // read-then-write let two near-simultaneous decisions (an approve and a
-  // deny racing, or a double-click) both pass the `fromStatus === SUBMITTED`
-  // check above before either had written, so both could succeed with
-  // last-writer-wins and contradictory applicant emails. Re-asserting
-  // `status: 'SUBMITTED'` in the `where` — not just the `id` — makes the
-  // transition itself the gate: only the request whose `updateMany`
-  // actually flips a still-SUBMITTED row wins, exactly one writer, ever.
-  // Same claim-and-check shape as `src/inngest/project-task-reminders.ts`
-  // (#972 round 10).
-  const claim = await prisma.mediaRegistration.updateMany({
-    where: { id: applicationId, status: 'SUBMITTED' },
-    data: {
-      status,
-      reviewedBy: actorId,
-      reviewNotes: notes ?? application.reviewNotes,
-    },
-  });
-
-  if (claim.count !== 1) {
-    // Someone else's decision (or another tab/click from this same admin)
-    // already won the transition between our read above and this write.
-    // A clear error instead of a silent no-op — the caller must not record
-    // activity or send an email for a decision that didn't actually happen.
-    return {
-      success: false,
-      error: 'This application has already been decided.',
-    };
+  if (status === 'APPROVED') {
+    if (!approvedTicketTypeId) {
+      return {
+        success: false,
+        error: 'Pick a ticket type to approve this media application against',
+      };
+    }
+    return await approveMediaApplication(
+      application,
+      approvedTicketTypeId,
+      actorId,
+      notes
+    );
   }
 
-  const eventName = ACTIVITY_EVENT_NAMES[
-    status === 'APPROVED' ? 'mediaApplicationApproved' : 'mediaApplicationDenied'
-  ];
-  const fullName = `${application.firstName} ${application.lastName}`.trim();
-
-  await recordActivity({
-    eventId: application.eventId,
-    name: eventName,
-    summary:
-      status === 'APPROVED'
-        ? `Media credentials approved: ${fullName} (${application.outlet})`
-        : `Media credentials denied: ${fullName} (${application.outlet})`,
-    subject: { kind: 'media_application', id: application.id },
-    fields: {
-      firstName: application.firstName,
-      lastName: application.lastName,
-      outlet: application.outlet,
-      status,
-      mediaRegistrationId: application.id,
-      // Email intentionally omitted from activity payload (PII #95).
-    },
-    actorType: 'HUMAN',
-    actorId,
-    idempotencyKey: `${eventName}:${application.id}`,
-  });
-
-  const safeFirst = escapeHtml(application.firstName);
-  const safeEvent = escapeHtml(application.event.name);
-  const safeOutlet = escapeHtml(application.outlet);
-
-  const emailResult =
-    status === 'APPROVED'
-      ? await sendEmail({
-          to: application.email,
-          subject: `Media credentials approved: ${application.event.name}`,
-          html: `
-        <h2>You're approved</h2>
-        <p>Dear ${safeFirst},</p>
-        <p>Your media credentials request for <strong>${safeEvent}</strong>
-        (${safeOutlet}) has been approved. We will follow up with access details
-        and resources when they are ready.</p>
-        <p>Best regards,<br/>The ${safeEvent} Team</p>
-      `,
-        })
-      : await sendEmail({
-          to: application.email,
-          subject: `Media application update: ${application.event.name}`,
-          html: `
-        <h2>Media application update</h2>
-        <p>Dear ${safeFirst},</p>
-        <p>Thank you for applying for media credentials for
-        <strong>${safeEvent}</strong>. After review, we are not able to approve
-        this request at this time.</p>
-        <p>Best regards,<br/>The ${safeEvent} Team</p>
-      `,
-        });
-
-  // The DB transition already committed above and must stay terminal even
-  // if the notification fails — but a failure must not be silent (#791
-  // round 2 HIGH finding). Log loudly with the application id only, never
-  // the email address (PII #95), and hand `emailSent` back to the caller so
-  // the organizer UI can say so instead of implying delivery succeeded.
-  if (!emailResult.success) {
-    log.warn('Media decision notification email failed to send', {
-      code: emailResult.code,
-      mediaRegistrationId: application.id,
-      eventId: application.eventId,
-      status,
-    });
-  }
-
-  if (application.event.slug) {
-    revalidatePath(`/organizer/events/${application.event.slug}/media`);
-  }
-
-  return { success: true, emailSent: emailResult.success };
+  return await denyMediaApplication(application, actorId, notes);
 }
 
 /**
@@ -468,12 +383,14 @@ export async function revokeMediaRegistrationAccess(
 
 /**
  * Organizer/admin only: approve or deny a media application.
- * Conversion to a comped Registration is intentionally out of scope (#792).
+ * Approval creates a comped Registration on the chosen $0 / isComped
+ * ticket type (#792).
  */
 export async function updateMediaRegistrationStatus(
   applicationId: string,
   status: 'APPROVED' | 'DENIED',
-  reviewNotes?: string | null
+  reviewNotes?: string | null,
+  approvedTicketTypeId?: string
 ): Promise<{ success: boolean; error?: string; emailSent?: boolean }> {
   try {
     let actorId: string;
@@ -487,11 +404,19 @@ export async function updateMediaRegistrationStatus(
       return { success: false, error: 'Invalid status' };
     }
 
+    if (status === 'APPROVED' && !approvedTicketTypeId) {
+      return {
+        success: false,
+        error: 'Pick a ticket type to approve this media application against',
+      };
+    }
+
     return await decideMediaRegistration(
       applicationId,
       status,
       actorId,
-      reviewNotes
+      reviewNotes,
+      approvedTicketTypeId
     );
   } catch (_error) {
     log.error('Error updating media registration status');
@@ -505,7 +430,8 @@ export async function updateMediaRegistrationStatus(
 export async function bulkUpdateMediaRegistrationStatus(
   applicationIds: string[],
   status: 'APPROVED' | 'DENIED',
-  reviewNotes?: string | null
+  reviewNotes?: string | null,
+  approvedTicketTypeId?: string
 ): Promise<{
   success: boolean;
   error?: string;
@@ -534,6 +460,13 @@ export async function bulkUpdateMediaRegistrationStatus(
       return { success: false, error: 'No applications selected' };
     }
 
+    if (status === 'APPROVED' && !approvedTicketTypeId) {
+      return {
+        success: false,
+        error: 'Pick a ticket type to approve these media applications against',
+      };
+    }
+
     let updatedCount = 0;
     let emailFailedCount = 0;
     const succeededIds: string[] = [];
@@ -543,7 +476,8 @@ export async function bulkUpdateMediaRegistrationStatus(
         id,
         status,
         actorId,
-        reviewNotes
+        reviewNotes,
+        approvedTicketTypeId
       );
       if (result.success) {
         updatedCount++;
