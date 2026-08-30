@@ -15,7 +15,6 @@ import { format } from 'date-fns';
 import { tzDateTime } from '@/lib/format-time';
 import { EventWrapper } from './event-wrapper';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
-import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import { parseDemoRole, projectEventForDemoRole } from '@/lib/demo-mode';
 import { getCapacityAvailabilityMessage } from '@/lib/public-availability-messaging';
 import {
@@ -29,8 +28,6 @@ import {
 import { loadPublicEventReviewSocialProof } from '@/lib/event-reviews-data';
 import { TestimonialsSection } from '@/components/testimonials-section';
 import { ConferenceReviewsSection } from '@/components/conference-reviews-section';
-import { isCommunityPartnerTier } from '@/lib/community-partners-core';
-import { filterPublicEventSponsors } from '@/lib/public-sponsors';
 import {
   buildEventPageDataAvailability,
   resolveEventPageConfig,
@@ -39,10 +36,16 @@ import {
   hasTravelSectionData,
   parseTravelContent,
 } from '@/lib/event-travel-content';
+import { resolveHighlightVideoUrl } from '@/lib/featured-session';
 import {
-  resolveHighlightVideoUrl,
-  selectFeaturedSessions,
-} from '@/lib/featured-session';
+  countEventPublishedSessions,
+  loadEventAttendeeOrganizationsPage,
+  loadEventCommunityPartners,
+  loadEventFeaturedKeynotes,
+  loadEventFeaturedSessions,
+  loadEventFeaturedSpeakers,
+  loadEventPaidSponsors,
+} from '@/lib/public-preview-queries';
 import { EventLandingSections } from './components/event-landing-sections';
 import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
 import { buildEventMetadata } from '@/lib/event-metadata';
@@ -63,55 +66,6 @@ import {
   getTicketInventoryCounts,
   type TicketInventoryCount,
 } from './register/inventory';
-
-const FEATURED_SPEAKER_LIMIT = 8;
-const NON_SPEAKER_SESSION_TYPES = new Set(['BREAK', 'LUNCH', 'NETWORKING']);
-
-type SpeakerSourceSession = {
-  speakerName: string | null;
-  speakerPhoto: string | null;
-  speakerTitle: string | null;
-  speakerCompany: string | null;
-  sessionType: string;
-};
-
-/** Prefer keynotes, dedupe by speaker name, fill to ~6–8 cards. */
-function pickFeaturedSpeakers(
-  sessions: SpeakerSourceSession[],
-  limit = FEATURED_SPEAKER_LIMIT
-) {
-  const ranked = [...sessions].sort((a, b) => {
-    const aKey = a.sessionType === 'KEYNOTE' ? 0 : 1;
-    const bKey = b.sessionType === 'KEYNOTE' ? 0 : 1;
-    return aKey - bKey;
-  });
-
-  const seen = new Set<string>();
-  const featured: {
-    name: string;
-    photo: string | null;
-    title: string | null;
-    company: string | null;
-  }[] = [];
-
-  for (const session of ranked) {
-    const name = session.speakerName?.trim();
-    if (!name) continue;
-    if (NON_SPEAKER_SESSION_TYPES.has(session.sessionType)) continue;
-    const key = name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    featured.push({
-      name,
-      photo: session.speakerPhoto,
-      title: session.speakerTitle,
-      company: session.speakerCompany,
-    });
-    if (featured.length >= limit) break;
-  }
-
-  return featured;
-}
 
 interface EventPageProps {
   params: Promise<{
@@ -182,11 +136,6 @@ export default async function EventPage({ params, searchParams }: EventPageProps
         orderBy: [{ position: 'asc' }, { sectionKey: 'asc' }],
         select: { sectionKey: true, position: true, isVisible: true },
       },
-      // #322: curated attendee orgs for the hero marquee (ordered).
-      attendeeOrganizations: {
-        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
-        select: { name: true, logoUrl: true },
-      },
       tracks: {
         where: { sessions: { some: { isPublished: true } } },
         include: {
@@ -194,21 +143,6 @@ export default async function EventPage({ params, searchParams }: EventPageProps
             where: { isPublished: true },
             take: 1,
           },
-        },
-      },
-      sessions: {
-        where: { isPublished: true },
-        include: {
-          track: true,
-          room: true,
-          virtualSession: { select: { id: true } },
-        },
-        orderBy: { startTime: 'asc' },
-      },
-      sponsors: {
-        include: {
-          sponsor: true,
-          tier: true,
         },
       },
       // #322 fix: raw rows (not just a count) so the hero CTA can reuse the
@@ -260,11 +194,24 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     endDate: event.endDate,
   });
 
+  const scheduleIsPublished = isSchedulePublished(event.scheduleStatus);
+
+  // Demo Mode: role is validated server-side for landing-page projection.
+  // The sticky Demo Mode bar is rendered by the event layout (site-wide).
+  const validDemoRole = event.demoMode ? parseDemoRole(demoRole) : null;
+
   const [
     localTestimonials,
     crossEventTestimonials,
     conferenceSocialProof,
     ticketInventory,
+    featuredSessions,
+    featuredSpeakers,
+    keynoteSessions,
+    sponsorsByTier,
+    communityPartnerRows,
+    attendeeOrgsPage,
+    demoPublishedSessionCount,
   ] = await Promise.all([
     loadEventApprovedTestimonials(event.id),
     loadCrossEventHighlightedTestimonials({ excludeEventId: event.id }),
@@ -272,7 +219,29 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     ticketCta.kind === 'native'
       ? getTicketInventoryCounts(event.ticketTypes, { eventId: event.id }, now)
       : Promise.resolve(new Map<string, TicketInventoryCount>()),
+    loadEventFeaturedSessions({
+      eventId: event.id,
+      startDate: event.startDate,
+      endDate: event.endDate,
+      scheduleStatus: event.scheduleStatus,
+    }),
+    loadEventFeaturedSpeakers({
+      eventId: event.id,
+      scheduleStatus: event.scheduleStatus,
+    }),
+    loadEventFeaturedKeynotes({
+      eventId: event.id,
+      scheduleStatus: event.scheduleStatus,
+    }),
+    loadEventPaidSponsors(event.id),
+    loadEventCommunityPartners(event.id),
+    loadEventAttendeeOrganizationsPage({ eventId: event.id }),
+    validDemoRole
+      ? countEventPublishedSessions(event.id)
+      : Promise.resolve(0),
   ]);
+  // TODO(#1698 follow-up): wire a load-more control on the attendee-orgs
+  // marquee using attendeeOrgsPage.nextCursor.
 
   // #322 fix: same purchasable-inventory gate used by /register
   // (getRegistrationAvailability / annotatePublicTicketsWithLadders) so the
@@ -295,7 +264,6 @@ export default async function EventPage({ params, searchParams }: EventPageProps
 
   const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
-  const scheduleIsPublished = isSchedulePublished(event.scheduleStatus);
   const typePresentation = getEventTypePresentation(event.eventType);
   const typeCapabilities = getEventTypeCapabilities(event.eventType);
   const hasPublishedVolunteerNeeds = event._count.volunteerNeeds > 0;
@@ -314,26 +282,6 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           registrationClosed,
         })
       : null;
-  // Hide sessions that fall outside the event window so public visitors never
-  // see a featured talk dated the day before (or after) the event.
-  const featuredSessions = event.sessions
-    .filter((session) =>
-      isSessionWithinEventWindow(
-        session.startTime,
-        session.endTime,
-        event.startDate,
-        event.endDate
-      )
-    )
-    .slice(0, 6);
-  const featuredSpeakers = scheduleIsPublished
-    ? pickFeaturedSpeakers(event.sessions)
-    : [];
-
-  // #917 keynotes section: isFeatured + featuredOrder (published only).
-  const keynoteSessions = scheduleIsPublished
-    ? selectFeaturedSessions(event.sessions)
-    : [];
   // #917 reviews section: APPROVED + isHighlighted EventTestimonial.
   const highlightedTestimonials = localTestimonials.filter(
     (t) => t.isHighlighted
@@ -344,25 +292,6 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     posterUrl: event.sizzlePosterUrl,
   };
 
-  // #735: COMMITTED + PAID only on public surfaces; PROSPECTs are organizer-only.
-  // Paid / organizing sponsors only — community partners (free tier) render separately.
-  const publicSponsors = filterPublicEventSponsors(event.sponsors);
-  const paidSponsors = publicSponsors.filter(
-    (es) => !isCommunityPartnerTier(es.tier)
-  );
-  const communityPartnerRows = publicSponsors.filter((es) =>
-    isCommunityPartnerTier(es.tier)
-  );
-  // Sponsors ordered by tier (ORGANIZING first, then displayOrder), then company.
-  const sponsorsByTier = [...paidSponsors].sort((a, b) => {
-    if (a.tier.kind !== b.tier.kind) {
-      return a.tier.kind === 'ORGANIZING' ? -1 : 1;
-    }
-    if (a.tier.displayOrder !== b.tier.displayOrder) {
-      return a.tier.displayOrder - b.tier.displayOrder;
-    }
-    return a.sponsor.companyName.localeCompare(b.sponsor.companyName);
-  });
   const dateRange =
     eventStartDate === eventEndDate
       ? eventStartDate
@@ -426,14 +355,15 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     event.pageSections
   );
 
-  // Demo Mode: role is validated server-side for landing-page projection.
-  // The sticky Demo Mode bar is rendered by the event layout (site-wide).
-  const validDemoRole = event.demoMode ? parseDemoRole(demoRole) : null;
-
   // When a demo role is active, project the event through the allowlist.
   // This ensures only redacted, safe fields are used for demo rendering.
+  // featuredSessions is the teaser array (unrelated to the banner count);
+  // the published-session total comes from countEventPublishedSessions.
   const demoProjection = validDemoRole
-    ? projectEventForDemoRole(event, validDemoRole)
+    ? projectEventForDemoRole(
+        { ...event, sessions: featuredSessions },
+        validDemoRole
+      )
     : null;
 
   return (
@@ -471,7 +401,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           ticketCtaExternal={ticketCta.kind === 'external'}
           ticketCtaKind={ticketCta.kind}
           hasTicketTypes={hasPurchasableTicketTypes}
-          attendeeOrganizations={event.attendeeOrganizations.map((org) => ({
+          attendeeOrganizations={attendeeOrgsPage.items.map((org) => ({
             name: org.name,
             imageUrl: org.logoUrl,
             kind: 'company' as const,
@@ -604,7 +534,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
                 ))}
               </div>
               <div className="mt-4 text-xs text-yellow-100/40">
-                Showing {demoProjection.sessions.length} published sessions.
+                Showing {demoPublishedSessionCount} published sessions.
                 Sensitive data (PII, credentials, integrations, billing) is
                 redacted from this preview.
               </div>

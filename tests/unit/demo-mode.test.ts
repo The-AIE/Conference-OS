@@ -4,6 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEMO_ROLES,
@@ -826,6 +828,24 @@ describe('Demo Mode — no real-role/session changes', () => {
     expect(projection).not.toHaveProperty('clerkId');
     expect(projection).not.toHaveProperty('publicMetadata');
     expect(projection).not.toHaveProperty('sessionToken');
+  });
+
+  it('event landing banner uses a gated published-session count, not the teaser length', () => {
+    const source = readFileSync(
+      join(process.cwd(), 'src/app/(public)/events/[eventSlug]/page.tsx'),
+      'utf8'
+    );
+    expect(source).toContain('countEventPublishedSessions');
+    expect(source).toMatch(
+      /validDemoRole\s*\n\s*\? countEventPublishedSessions\(event\.id\)/
+    );
+    expect(source).toContain(
+      'Showing {demoPublishedSessionCount} published sessions.'
+    );
+    expect(source).not.toContain('demoProjection.sessions.length');
+    expect(source).not.toMatch(
+      /Showing \{featuredSessions\.length\} published sessions/
+    );
   });
 });
 

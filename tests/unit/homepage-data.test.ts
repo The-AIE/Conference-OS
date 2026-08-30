@@ -34,13 +34,15 @@ import { loadHomepageData } from "@/lib/homepage-data";
 
 const emptyHomepageData = {
   events: [],
+  upcomingPage: { items: [], nextCursor: null, truncated: false },
   nextEvent: null,
   latestEventWithSessions: null,
   sponsors: [],
+  sponsorsTruncated: false,
   speakerCompanyRows: [],
-  speakerSessions: [],
   organization: null,
   pastEvents: [],
+  pastEventsPage: { items: [], nextCursor: null, truncated: false },
   pastSpeakerSessions: [],
   posts: [],
 };
@@ -60,28 +62,18 @@ describe("loadHomepageData", () => {
     const nextEvent = { id: "event-2027", name: "All Things AI 2027" };
     const events = [nextEvent];
     const latestEventWithSessions = { id: "event-2026" };
-    const sponsors = [{ companyName: "Acme", logoUrl: null }];
+    const sponsors = [{ id: "sp-1", companyName: "Acme", logoUrl: null }];
     const speakerCompanyRows = [{ speakerCompany: "Acme" }];
-    const speakerSessions = [
-      {
-        speakerName: "Ada Lovelace",
-        speakerTitle: "Engineer",
-        speakerCompany: "Acme",
-        speakerPhoto: null,
-        sessionType: "KEYNOTE",
-      },
-    ];
 
     mocks.eventFindMany.mockResolvedValue(events);
     mocks.eventFindFirst
       .mockResolvedValueOnce(nextEvent)
       .mockResolvedValueOnce(latestEventWithSessions);
     mocks.sponsorFindMany.mockResolvedValue(sponsors);
-    // session.findMany is called three times now, and this mock is positional,
-    // so the order matters:
+    // session.findMany is called twice:
     //   1. speaker-company roll-up (in the main batch)
     //   2. past speakers (the query that replaced the hardcoded roster)
-    //   3. speakers for the upcoming event
+    // The upcoming-event speaker query was a dead read (#1698) and is gone.
     const pastSpeakerRows = [
       {
         speakerName: "Grace Hopper",
@@ -92,21 +84,19 @@ describe("loadHomepageData", () => {
     ];
     mocks.sessionFindMany
       .mockResolvedValueOnce(speakerCompanyRows)
-      .mockResolvedValueOnce(pastSpeakerRows)
-      .mockResolvedValueOnce(speakerSessions);
+      .mockResolvedValueOnce(pastSpeakerRows);
 
-    // pastEvents shares the eventFindMany mock, so it resolves to the same
-    // fixture; pastSpeakerSessions shares sessionFindMany and lands after the
-    // two mockResolvedValueOnce values are consumed, hence the default [].
     await expect(loadHomepageData()).resolves.toEqual({
       events,
+      upcomingPage: { items: events, nextCursor: null, truncated: false },
       nextEvent,
       latestEventWithSessions,
       sponsors,
+      sponsorsTruncated: false,
       speakerCompanyRows,
-      speakerSessions,
       organization: null,
       pastEvents: events,
+      pastEventsPage: { items: events, nextCursor: null, truncated: false },
       pastSpeakerSessions: pastSpeakerRows,
       posts: [],
     });
@@ -124,7 +114,7 @@ describe("loadHomepageData", () => {
     errorSpy.mockRestore();
   });
 
-  it("does not expose schedule counts or speakers for a draft schedule", async () => {
+  it("does not expose schedule counts for a draft schedule", async () => {
     const draftEvent = {
       id: "event-draft",
       name: "Draft Event",
@@ -138,33 +128,50 @@ describe("loadHomepageData", () => {
     const result = await loadHomepageData();
 
     expect(result.events[0]._count.sessions).toBe(0);
-    expect(result.speakerSessions).toEqual([]);
-    // Two calls now: the speaker-company roll-up, plus the past-speakers query
-    // that replaced the hardcoded roster. The draft schedule still contributes
-    // nothing, which is what this test actually guards.
+    expect(result).not.toHaveProperty("speakerSessions");
+    // Speaker-company roll-up plus the past-speakers preview. The removed
+    // upcoming-speaker query no longer contributes a third call.
     expect(mocks.sessionFindMany).toHaveBeenCalledTimes(2);
   });
 
-  it("renders the static fallback when the upcoming-speaker query fails", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  it("does not fetch upcoming-event speakers (dead read removed, #1698)", async () => {
     mocks.eventFindFirst
-      .mockResolvedValueOnce({ id: "event-2027" })
+      .mockResolvedValueOnce({ id: "event-2027", scheduleStatus: "PUBLISHED" })
       .mockResolvedValueOnce(null);
-    // Reject on the THIRD call — the upcoming-speaker query this test names.
-    // Calls 1 and 2 are the speaker-company roll-up and the past-speakers
-    // query; the latter now has its own .catch, so failing it would be
-    // absorbed rather than falling back, and this test would silently stop
-    // testing what it claims to.
+
+    const result = await loadHomepageData();
+
+    expect(result).not.toHaveProperty("speakerSessions");
+    expect(mocks.sessionFindMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("forwards organization featuredSpeakerNames into the past-speakers preview", async () => {
+    mocks.organizationFindFirst.mockResolvedValue({
+      featuredSpeakerNames: ["Zed Curated"],
+    });
     mocks.sessionFindMany
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockRejectedValueOnce(new Error("temporary outage"));
+      .mockResolvedValueOnce([
+        {
+          id: "zed-curated",
+          speakerName: "Zed Curated",
+          speakerTitle: "Keynote",
+          speakerCompany: "Zeta",
+          speakerPhoto: "https://example.com/zed.jpg",
+          event: { slug: "past-event" },
+        },
+      ])
+      .mockResolvedValueOnce([]);
 
-    await expect(loadHomepageData()).resolves.toEqual(emptyHomepageData);
-    expect(errorSpy).toHaveBeenCalledWith(
-      "[homepage] Database query failed (unknown); rendering static fallback."
+    await loadHomepageData();
+
+    const pastSpeakerCalls = mocks.sessionFindMany.mock.calls.slice(1);
+    expect(pastSpeakerCalls[0]?.[0]).toEqual(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          speakerName: { in: ["Zed Curated"] },
+        }),
+      })
     );
-
-    errorSpy.mockRestore();
   });
 });

@@ -1,0 +1,604 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  eventFindMany: vi.fn(),
+  sessionFindMany: vi.fn(),
+  sessionCount: vi.fn(),
+  sponsorFindMany: vi.fn(),
+  eventSponsorFindMany: vi.fn(),
+  eventAttendeeOrganizationFindMany: vi.fn(),
+  transaction: vi.fn(),
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    event: { findMany: mocks.eventFindMany },
+    session: { findMany: mocks.sessionFindMany, count: mocks.sessionCount },
+    sponsor: { findMany: mocks.sponsorFindMany },
+    eventSponsor: { findMany: mocks.eventSponsorFindMany },
+    eventAttendeeOrganization: {
+      findMany: mocks.eventAttendeeOrganizationFindMany,
+    },
+    $transaction: mocks.transaction,
+  },
+}));
+
+import { publicEventSponsorWhere } from '@/lib/public-sponsors';
+import {
+  PUBLIC_PREVIEW_BUDGETS,
+  attendeeOrganizationsOrderBy,
+  communityPartnerTierWhere,
+  decodePreviewCursor,
+  encodePreviewCursor,
+  loadEventAttendeeOrganizationsPage,
+  loadEventCommunityPartners,
+  countEventPublishedSessions,
+  loadEventFeaturedKeynotes,
+  loadEventFeaturedSessions,
+  loadEventFeaturedSpeakers,
+  loadEventPaidSponsors,
+  loadPastEventsPage,
+  loadPastSpeakerSessionsPreview,
+  loadSitewideSponsorsPreview,
+  loadUpcomingEventsPage,
+  paginateAttendeeOrgsInMemory,
+  paidSponsorsOrderBy,
+  pastEventsOrderBy,
+  sitewideSponsorsOrderBy,
+  upcomingEventsOrderBy,
+} from '@/lib/public-preview-queries';
+
+describe('public preview query shapes (#1698)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.eventFindMany.mockResolvedValue([]);
+    mocks.sessionFindMany.mockResolvedValue([]);
+    mocks.sessionCount.mockResolvedValue(0);
+    mocks.sponsorFindMany.mockResolvedValue([]);
+    mocks.eventSponsorFindMany.mockResolvedValue([]);
+    mocks.eventAttendeeOrganizationFindMany.mockResolvedValue([]);
+    mocks.transaction.mockImplementation(
+      async (
+        fn: (tx: {
+          eventSponsor: { findMany: typeof mocks.eventSponsorFindMany };
+        }) => Promise<unknown>
+      ) => fn({ eventSponsor: { findMany: mocks.eventSponsorFindMany } })
+    );
+  });
+
+  it('bounds upcoming events at 7 fetched, ordered by (startDate, id)', async () => {
+    await loadUpcomingEventsPage({ now: new Date('2026-08-29T00:00:00.000Z') });
+    expect(mocks.eventFindMany).toHaveBeenCalledTimes(1);
+    expect(mocks.eventFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        take: PUBLIC_PREVIEW_BUDGETS.upcomingEvents.fetched,
+        orderBy: upcomingEventsOrderBy(),
+        where: expect.objectContaining({
+          status: 'PUBLISHED',
+          endDate: { gte: new Date('2026-08-29T00:00:00.000Z') },
+        }),
+      })
+    );
+    expect(PUBLIC_PREVIEW_BUDGETS.upcomingEvents).toEqual({
+      shown: 6,
+      fetched: 7,
+    });
+  });
+
+  it('bounds archive events at 7 fetched, ordered by (startDate DESC, id DESC)', async () => {
+    await loadPastEventsPage();
+    expect(mocks.eventFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        take: PUBLIC_PREVIEW_BUDGETS.pastEvents.fetched,
+        orderBy: pastEventsOrderBy(),
+        where: { status: 'COMPLETED' },
+      })
+    );
+  });
+
+  it('bounds sitewide sponsor logos at 25 fetched, ordered by (companyName, id)', async () => {
+    await loadSitewideSponsorsPreview();
+    expect(mocks.sponsorFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        take: PUBLIC_PREVIEW_BUDGETS.sitewideSponsors.fetched,
+        orderBy: sitewideSponsorsOrderBy(),
+      })
+    );
+  });
+
+  it('bounds past speakers at 13 fetched', async () => {
+    await loadPastSpeakerSessionsPreview();
+    expect(mocks.sessionFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        take: PUBLIC_PREVIEW_BUDGETS.pastSpeakers.fetched,
+        distinct: ['speakerName'],
+      })
+    );
+  });
+
+  it('skips session/speaker/keynote queries when the schedule is draft', async () => {
+    const input = {
+      eventId: 'evt-1',
+      startDate: new Date('2026-09-01T00:00:00.000Z'),
+      endDate: new Date('2026-09-02T00:00:00.000Z'),
+      scheduleStatus: 'DRAFT' as const,
+    };
+    await expect(loadEventFeaturedSessions(input)).resolves.toEqual([]);
+    await expect(
+      loadEventFeaturedSpeakers({
+        eventId: input.eventId,
+        scheduleStatus: input.scheduleStatus,
+      })
+    ).resolves.toEqual([]);
+    await expect(
+      loadEventFeaturedKeynotes({
+        eventId: input.eventId,
+        scheduleStatus: input.scheduleStatus,
+      })
+    ).resolves.toEqual([]);
+    expect(mocks.sessionFindMany).not.toHaveBeenCalled();
+  });
+
+  it('bounds featured sessions/keynotes/speakers at 6/6/8 and gates the window in where', async () => {
+    const startDate = new Date('2026-09-01T00:00:00.000Z');
+    const endDate = new Date('2026-09-03T00:00:00.000Z');
+    await loadEventFeaturedSessions({
+      eventId: 'evt-1',
+      startDate,
+      endDate,
+      scheduleStatus: 'PUBLISHED',
+    });
+    await loadEventFeaturedKeynotes({
+      eventId: 'evt-1',
+      scheduleStatus: 'PUBLISHED',
+    });
+    await loadEventFeaturedSpeakers({
+      eventId: 'evt-1',
+      scheduleStatus: 'PUBLISHED',
+    });
+
+    expect(mocks.sessionFindMany.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        take: 6,
+        where: {
+          eventId: 'evt-1',
+          isPublished: true,
+          startTime: { gte: startDate },
+          endTime: { lte: endDate },
+        },
+        orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
+      })
+    );
+    expect(mocks.sessionFindMany.mock.calls[1][0]).toEqual(
+      expect.objectContaining({
+        take: 6,
+        where: {
+          eventId: 'evt-1',
+          isPublished: true,
+          isFeatured: true,
+        },
+      })
+    );
+    expect(mocks.sessionFindMany.mock.calls[2][0]).toEqual(
+      expect.objectContaining({
+        take: 16,
+        distinct: ['speakerName'],
+        where: expect.objectContaining({
+          eventId: 'evt-1',
+          isPublished: true,
+          speakerName: { not: null },
+        }),
+      })
+    );
+  });
+
+  it('counts published sessions with prisma.session.count, not a row fetch', async () => {
+    mocks.sessionCount.mockResolvedValue(42);
+    await expect(countEventPublishedSessions('evt-1')).resolves.toBe(42);
+    expect(mocks.sessionCount).toHaveBeenCalledTimes(1);
+    expect(mocks.sessionCount).toHaveBeenCalledWith({
+      where: { eventId: 'evt-1', isPublished: true },
+    });
+    expect(mocks.sessionFindMany).not.toHaveBeenCalled();
+  });
+
+  it('reuses publicEventSponsorWhere for paid and community-partner reads', async () => {
+    await loadEventPaidSponsors('evt-1');
+    await loadEventCommunityPartners('evt-1');
+    const publicWhere = publicEventSponsorWhere();
+    expect(mocks.eventSponsorFindMany).toHaveBeenCalledTimes(3);
+    expect(mocks.eventSponsorFindMany.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        take: 12,
+        orderBy: paidSponsorsOrderBy(),
+        where: {
+          AND: [
+            publicWhere,
+            {
+              eventId: 'evt-1',
+              NOT: { tier: communityPartnerTierWhere() },
+              tier: { kind: 'ORGANIZING' },
+            },
+          ],
+        },
+      })
+    );
+    expect(mocks.eventSponsorFindMany.mock.calls[1][0]).toEqual(
+      expect.objectContaining({
+        take: 12,
+        orderBy: paidSponsorsOrderBy(),
+        where: {
+          AND: [
+            publicWhere,
+            {
+              eventId: 'evt-1',
+              NOT: { tier: communityPartnerTierWhere() },
+              tier: { kind: { not: 'ORGANIZING' } },
+            },
+          ],
+        },
+      })
+    );
+    expect(mocks.eventSponsorFindMany.mock.calls[2][0]).toEqual(
+      expect.objectContaining({
+        take: 12,
+        where: {
+          AND: [
+            publicWhere,
+            {
+              eventId: 'evt-1',
+              tier: communityPartnerTierWhere(),
+            },
+          ],
+        },
+      })
+    );
+  });
+
+  it('never excludes ORGANIZING sponsors behind later displayOrder LEVEL rows at take:12', async () => {
+    const organizing = [
+      {
+        id: 'org-late',
+        tier: { kind: 'ORGANIZING', displayOrder: 50 },
+        sponsor: { companyName: 'Zeta Organizing' },
+      },
+    ];
+    const levels = Array.from({ length: 15 }, (_, i) => ({
+      id: `level-${String(i).padStart(2, '0')}`,
+      tier: { kind: 'LEVEL', displayOrder: i },
+      sponsor: { companyName: `Alpha ${String(i).padStart(2, '0')}` },
+    }));
+
+    type PaidFindManyArgs = {
+      take?: number;
+      where?: { AND?: Array<{ tier?: { kind?: unknown } }> };
+    };
+    mocks.eventSponsorFindMany.mockImplementation(
+      async (args: PaidFindManyArgs) => {
+        const kind = args.where?.AND?.[1]?.tier?.kind;
+        const take = args.take ?? 0;
+        expect(take).toBeLessThanOrEqual(
+          PUBLIC_PREVIEW_BUDGETS.paidSponsors.fetched
+        );
+        if (kind === 'ORGANIZING') {
+          return organizing.slice(0, take);
+        }
+        if (
+          typeof kind === 'object' &&
+          kind !== null &&
+          'not' in kind &&
+          (kind as { not: unknown }).not === 'ORGANIZING'
+        ) {
+          return levels.slice(0, take);
+        }
+        throw new Error(
+          `unexpected paid-sponsor kind filter: ${JSON.stringify(kind)}`
+        );
+      }
+    );
+
+    const result = await loadEventPaidSponsors('evt-1');
+
+    expect(mocks.eventSponsorFindMany).toHaveBeenCalledTimes(2);
+    expect(mocks.eventSponsorFindMany.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        take: PUBLIC_PREVIEW_BUDGETS.paidSponsors.fetched,
+        orderBy: paidSponsorsOrderBy(),
+        where: expect.objectContaining({
+          AND: expect.arrayContaining([
+            expect.objectContaining({
+              eventId: 'evt-1',
+              tier: { kind: 'ORGANIZING' },
+            }),
+          ]),
+        }),
+      })
+    );
+    expect(mocks.eventSponsorFindMany.mock.calls[1][0]).toEqual(
+      expect.objectContaining({
+        take: 11,
+        orderBy: paidSponsorsOrderBy(),
+        where: expect.objectContaining({
+          AND: expect.arrayContaining([
+            expect.objectContaining({
+              eventId: 'evt-1',
+              tier: { kind: { not: 'ORGANIZING' } },
+            }),
+          ]),
+        }),
+      })
+    );
+    expect(result).toHaveLength(12);
+    expect(result.map((row) => row.id)).toEqual([
+      'org-late',
+      ...levels.slice(0, 11).map((row) => row.id),
+    ]);
+    expect(result.some((row) => row.tier.kind === 'ORGANIZING')).toBe(true);
+  });
+
+  it('bounds attendee orgs at 17 fetched, ordered by (displayOrder, createdAt, id)', async () => {
+    await loadEventAttendeeOrganizationsPage({ eventId: 'evt-1' });
+    expect(mocks.eventAttendeeOrganizationFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        take: PUBLIC_PREVIEW_BUDGETS.attendeeOrganizations.fetched,
+        orderBy: attendeeOrganizationsOrderBy(),
+        where: { eventId: 'evt-1' },
+      })
+    );
+  });
+
+  it('treats a malformed attendee-org cursor as the first page', async () => {
+    await loadEventAttendeeOrganizationsPage({
+      eventId: 'evt-1',
+      cursor: 'not-valid!!!',
+    });
+    expect(mocks.eventAttendeeOrganizationFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { eventId: 'evt-1' },
+      })
+    );
+  });
+
+  it('keeps a curated past speaker who sorts after the alphabetical top-N', async () => {
+    const budget = PUBLIC_PREVIEW_BUDGETS.pastSpeakers.fetched;
+    const alpha = Array.from({ length: budget }, (_, i) => ({
+      id: `alpha-${String(i).padStart(2, '0')}`,
+      speakerName: `Alpha ${String(i).padStart(2, '0')}`,
+      speakerTitle: 'Speaker',
+      speakerCompany: 'Acme',
+      speakerPhoto: `https://example.com/a${i}.jpg`,
+      event: { slug: 'past-event' },
+    }));
+    const zed = {
+      id: 'zed-curated',
+      speakerName: 'Zed Curated',
+      speakerTitle: 'Keynote',
+      speakerCompany: 'Zeta',
+      speakerPhoto: 'https://example.com/zed.jpg',
+      event: { slug: 'past-event' },
+    };
+
+    type SpeakerFindManyArgs = {
+      take?: number;
+      where?: { speakerName?: { in?: string[]; notIn?: string[] } };
+    };
+    mocks.sessionFindMany.mockImplementation(
+      async (args: SpeakerFindManyArgs) => {
+        const take = args.take ?? 0;
+        const filter = args.where?.speakerName;
+        if (filter?.in?.includes('Zed Curated')) {
+          return [zed].slice(0, take);
+        }
+        if (Array.isArray(filter?.notIn) && filter.notIn.includes('Zed Curated')) {
+          return alpha.slice(0, take);
+        }
+        throw new Error(
+          `unexpected past-speaker filter: ${JSON.stringify(filter)}`
+        );
+      }
+    );
+
+    const result = await loadPastSpeakerSessionsPreview(['Zed Curated']);
+
+    expect(mocks.sessionFindMany).toHaveBeenCalledTimes(2);
+    expect(mocks.sessionFindMany.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        take: budget,
+        distinct: ['speakerName'],
+        where: expect.objectContaining({
+          speakerName: { in: ['Zed Curated'] },
+        }),
+      })
+    );
+    expect(mocks.sessionFindMany.mock.calls[1][0]).toEqual(
+      expect.objectContaining({
+        take: budget - 1,
+        where: expect.objectContaining({
+          speakerName: expect.objectContaining({
+            notIn: ['Zed Curated'],
+          }),
+        }),
+      })
+    );
+    expect(result.some((row) => row.speakerName === 'Zed Curated')).toBe(true);
+    expect(result[0]?.speakerName).toBe('Zed Curated');
+  });
+
+  it('dedupes featured speakers case/whitespace-insensitively and backfills the budget', async () => {
+    const budget = PUBLIC_PREVIEW_BUDGETS.featuredSpeakers.fetched;
+    function session(name: string) {
+      return {
+        speakerName: name,
+        speakerPhoto: `https://example.com/${name.trim()}.jpg`,
+        speakerTitle: 'Speaker',
+        speakerCompany: 'Acme',
+        sessionType: 'KEYNOTE',
+      };
+    }
+    // 9 raw distinct names, 8 unique after trim+case. Naive take:budget
+    // would keep " Ada " as a slot, drop Hal (the 8th unique / 9th raw),
+    // and never see Zoe. The buffer must keep Hal.
+    const rows = [
+      session('Ada'),
+      session(' Ada '),
+      session('Bob'),
+      session('Cara'),
+      session('Dan'),
+      session('Eve'),
+      session('Fay'),
+      session('Gus'),
+      session('Hal'),
+      session('Zoe'),
+    ];
+    mocks.sessionFindMany.mockResolvedValue(rows);
+
+    const result = await loadEventFeaturedSpeakers({
+      eventId: 'evt-1',
+      scheduleStatus: 'PUBLISHED',
+    });
+
+    expect(mocks.sessionFindMany.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        take: 16,
+        distinct: ['speakerName'],
+      })
+    );
+    expect(result).toHaveLength(budget);
+    expect(result.filter((row) => row.name.toLowerCase() === 'ada')).toHaveLength(
+      1
+    );
+    expect(result.map((row) => row.name)).toEqual([
+      'Ada',
+      'Bob',
+      'Cara',
+      'Dan',
+      'Eve',
+      'Fay',
+      'Gus',
+      'Hal',
+    ]);
+    expect(result.some((row) => row.name === 'Zoe')).toBe(false);
+  });
+
+  it('reads ORGANIZING and remainder paid sponsors inside one RepeatableRead transaction', async () => {
+    const organizingOnly = [
+      {
+        id: 's-moving',
+        tier: { kind: 'ORGANIZING', displayOrder: 1 },
+        sponsor: { companyName: 'Acme' },
+      },
+    ];
+    const remainderOnly = [
+      {
+        id: 's-level',
+        tier: { kind: 'LEVEL', displayOrder: 2 },
+        sponsor: { companyName: 'Beta' },
+      },
+    ];
+    // Bare-client sequential reads (the old bug): the moving sponsor
+    // appears in BOTH result sets after a mid-request tier change.
+    mocks.eventSponsorFindMany
+      .mockResolvedValueOnce(organizingOnly)
+      .mockResolvedValueOnce([
+        {
+          id: 's-moving',
+          tier: { kind: 'LEVEL', displayOrder: 2 },
+          sponsor: { companyName: 'Acme' },
+        },
+        ...remainderOnly,
+      ]);
+
+    const txFindMany = vi.fn()
+      .mockResolvedValueOnce(organizingOnly)
+      .mockResolvedValueOnce(remainderOnly);
+
+    mocks.transaction.mockImplementation(
+      async (
+        fn: (tx: { eventSponsor: { findMany: typeof txFindMany } }) => Promise<unknown>,
+        options?: { isolationLevel?: string }
+      ) => {
+        expect(options?.isolationLevel).toBe('RepeatableRead');
+        return fn({ eventSponsor: { findMany: txFindMany } });
+      }
+    );
+
+    const result = await loadEventPaidSponsors('evt-1');
+
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ isolationLevel: 'RepeatableRead' })
+    );
+    expect(mocks.eventSponsorFindMany).not.toHaveBeenCalled();
+    expect(txFindMany).toHaveBeenCalledTimes(2);
+    expect(result.map((row) => row.id)).toEqual(['s-moving', 's-level']);
+    expect(result.filter((row) => row.id === 's-moving')).toHaveLength(1);
+  });
+});
+
+describe('10,000-row attendee-org cursor walk (#1698)', () => {
+  const pageSize = PUBLIC_PREVIEW_BUDGETS.attendeeOrganizations.shown;
+
+  function makeRows(count: number) {
+    return Array.from({ length: count }, (_, i) => ({
+      id: `org-${String(i).padStart(5, '0')}`,
+      displayOrder: Math.floor(i / 7),
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 0) + i * 1000),
+    }));
+  }
+
+  it('returns every eligible id exactly once across pages', () => {
+    const rows = makeRows(10_000);
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const page = paginateAttendeeOrgsInMemory(rows, pageSize, cursor);
+      expect(page.items.length).toBeLessThanOrEqual(pageSize);
+      expect(page.truncated).toBe(page.nextCursor !== null);
+      for (const item of page.items) {
+        expect(seen.has(item.id)).toBe(false);
+        seen.add(item.id);
+      }
+      cursor = page.nextCursor;
+      pages += 1;
+    } while (cursor);
+
+    expect(seen.size).toBe(10_000);
+    expect(pages).toBe(Math.ceil(10_000 / pageSize));
+  });
+
+  it('continues past a deleted cursor row instead of restarting', () => {
+    const rows = makeRows(100);
+    const first = paginateAttendeeOrgsInMemory(rows, pageSize, null);
+    expect(first.nextCursor).toBeTruthy();
+    const remaining = rows.filter((row) => row.id !== first.items.at(-1)?.id);
+    const second = paginateAttendeeOrgsInMemory(
+      remaining,
+      pageSize,
+      first.nextCursor
+    );
+    const firstIds = new Set(first.items.map((row) => row.id));
+    for (const item of second.items) {
+      expect(firstIds.has(item.id)).toBe(false);
+    }
+    expect(second.items[0]?.id).not.toBe(rows[0]?.id);
+  });
+
+  it('round-trips the ordering-key tuple on the cursor', () => {
+    const token = encodePreviewCursor({
+      values: ['3', '2026-01-01T00:00:03.000Z'],
+      id: 'org-00003',
+    });
+    expect(decodePreviewCursor(token)).toEqual({
+      values: ['3', '2026-01-01T00:00:03.000Z'],
+      id: 'org-00003',
+    });
+    expect(decodePreviewCursor('%%%')).toBeNull();
+  });
+});
