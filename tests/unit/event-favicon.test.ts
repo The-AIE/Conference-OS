@@ -4,6 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   EVENT_ICON_SIZES,
@@ -22,6 +24,12 @@ import {
   parseEventIconSizeId,
   resolveEventFaviconSource,
 } from '@/lib/event-favicon';
+
+const REPO_ROOT = path.resolve(__dirname, '../..');
+
+function eventIconRoutePath(file: 'icon.tsx' | 'apple-icon.tsx'): string {
+  return path.join(REPO_ROOT, 'src/app/events/[eventSlug]', file);
+}
 
 describe('eventFaviconLetter', () => {
   it('uses the first character uppercased', () => {
@@ -195,5 +203,55 @@ describe('buildEventSegmentIcons (#843)', () => {
     expect(() => buildEventSegmentIcons('  ')).toThrow(/invalid eventSlug/);
     expect(() => buildEventSegmentIcons('../evil')).toThrow(/invalid eventSlug/);
     expect(() => buildEventSegmentIcons('a/b')).toThrow(/invalid eventSlug/);
+  });
+
+  it('does not emit Next route-group hashed metadata paths (#1752)', () => {
+    const icons = buildEventSegmentIcons('orbital-summit-2026');
+    for (const entry of [...icons.icon, ...icons.apple, ...icons.shortcut]) {
+      expect(entry.url).not.toMatch(/icon-[0-9a-z]{6}/);
+      expect(entry.url).not.toMatch(/apple-icon-[0-9a-z]{6}/);
+    }
+  });
+});
+
+describe('event icon metadata file placement (#1752)', () => {
+  it('keeps icon.tsx and apple-icon.tsx outside any route group', () => {
+    const files = ['icon.tsx', 'apple-icon.tsx'] as const;
+    for (const file of files) {
+      const abs = eventIconRoutePath(file);
+      expect(existsSync(abs), abs).toBe(true);
+      const rel = path.relative(REPO_ROOT, abs);
+      const grouped = rel.split(path.sep).some((seg) => /^\(.*\)$/.test(seg));
+      expect(grouped, rel).toBe(false);
+      const body = readFileSync(abs, 'utf8');
+      expect(body).toMatch(/export const runtime = 'nodejs'/);
+    }
+
+    expect(
+      existsSync(
+        path.join(REPO_ROOT, 'src/app/(public)/events/[eventSlug]/icon.tsx')
+      )
+    ).toBe(false);
+    expect(
+      existsSync(
+        path.join(
+          REPO_ROOT,
+          'src/app/(public)/events/[eventSlug]/apple-icon.tsx'
+        )
+      )
+    ).toBe(false);
+  });
+
+  it('Branding preview uses buildEventSegmentIcons instead of a second URL', () => {
+    const branding = readFileSync(
+      path.join(
+        REPO_ROOT,
+        'src/app/(admin)/organizer/events/[slug]/settings/sections/branding.tsx'
+      ),
+      'utf8'
+    );
+    expect(branding).toContain('buildEventSegmentIcons');
+    expect(branding).not.toMatch(/`\/events\/\$\{event\.slug\}\/icon\/32`/);
+    expect(branding).not.toMatch(/`\/events\/\$\{event\.slug\}\/apple-icon`/);
   });
 });

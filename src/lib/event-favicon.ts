@@ -43,7 +43,13 @@ export type EventIconDescriptor = {
  *
  * Points at the segment's dynamic ImageResponse routes so event pages do not
  * inherit Organization.faviconUrl from the root layout. Paths follow Next's
- * generateImageMetadata convention: `/events/{slug}/icon/{id}`.
+ * generateImageMetadata convention: `/events/{slug}/icon/{id}` and
+ * `/events/{slug}/apple-icon`.
+ *
+ * Those files live at `src/app/events/[eventSlug]/`, outside any `(group)`,
+ * because Next suffixes metadata routes with a parent-path hash when a route
+ * group is in the tree (`icon-9d2qa4`). The Branding preview and this helper
+ * both emit the unhashed URLs; keep the files where those URLs resolve (#1752).
  */
 export function buildEventSegmentIcons(eventSlug: string): {
   icon: EventIconDescriptor[];
