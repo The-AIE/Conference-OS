@@ -146,6 +146,5 @@ describe("site admin landing surfaces Updates (#1096)", () => {
     );
     expect(source).toContain('href="/organizer/admin/updates"');
     expect(source).toContain("Updates");
-    expect(source).toContain("#1096");
   });
 });

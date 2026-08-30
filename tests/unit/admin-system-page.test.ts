@@ -89,6 +89,5 @@ describe("site admin landing surfaces System (#1125)", () => {
     );
     expect(source).toContain('href="/organizer/admin/system"');
     expect(source).toContain("System");
-    expect(source).toContain("#1125");
   });
 });

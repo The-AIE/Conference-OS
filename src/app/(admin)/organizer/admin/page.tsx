@@ -29,7 +29,7 @@ export default async function SiteAdminPage() {
       title: 'Users & roles',
       description: 'Invite organizers and assign site vs event privileges.',
       icon: Users,
-      status: 'Follow-up · #233',
+      status: 'Planned',
     },
     {
       title: 'Default branding',
@@ -169,7 +169,7 @@ export default async function SiteAdminPage() {
               <h3 className="font-semibold text-white">Site hardening</h3>
               <p className="mt-1 text-sm text-gray-400">
                 Run the install security posture check and get actionable
-                remediation (issue #667). CLI: npm run harden.
+                remediation. CLI: npm run harden.
               </p>
             </div>
           </Link>
@@ -182,7 +182,7 @@ export default async function SiteAdminPage() {
               <h3 className="font-semibold text-white">Integrations</h3>
               <p className="mt-1 text-sm text-gray-400">
                 Platform connection inventory and per-event enablement. Moved
-                off the event Operations nav (#730); site admins only.
+                off the event Operations nav; site admins only.
               </p>
             </div>
           </Link>
@@ -195,7 +195,7 @@ export default async function SiteAdminPage() {
               <h3 className="font-semibold text-white">ESP</h3>
               <p className="mt-1 text-sm text-gray-400">
                 Email service providers (Beehiiv, etc.): deployment-wide binding
-                and sealed webinar key. Admin-only (#728 / #658).
+                and sealed webinar key. Admin-only.
               </p>
             </div>
           </Link>
@@ -208,7 +208,7 @@ export default async function SiteAdminPage() {
               <h3 className="font-semibold text-white">Navigation</h3>
               <p className="mt-1 text-sm text-gray-400">
                 Choose the links in the site header and homepage footer
-                columns, no deploy required (#832).
+                columns, no deploy required.
               </p>
             </div>
           </Link>
@@ -221,8 +221,7 @@ export default async function SiteAdminPage() {
               <h3 className="font-semibold text-white">Demo Mode</h3>
               <p className="mt-1 text-sm text-gray-400">
                 Enable product demos per event and open default persona profiles
-                (organizer, staff, volunteer, sponsor, attendee). Admin-only
-                (#741).
+                (organizer, staff, volunteer, sponsor, attendee). Admin-only.
               </p>
             </div>
           </Link>
@@ -235,7 +234,7 @@ export default async function SiteAdminPage() {
               <h3 className="font-semibold text-white">QA walkthrough</h3>
               <p className="mt-1 text-sm text-gray-400">
                 Turn on the top-drop feedback panel for product walkthroughs.
-                Checklist + BugReport export; admin-gated (#1059).
+                Checklist + BugReport export; admin-gated.
               </p>
             </div>
           </Link>
@@ -249,7 +248,7 @@ export default async function SiteAdminPage() {
               <p className="mt-1 text-sm text-gray-400">
                 Switch your effective login to a fabricated test identity to
                 submit registration/CFP/sponsor/volunteer forms. Admin-only,
-                disabled in production (#742).
+                disabled in production.
               </p>
             </div>
           </Link>
@@ -262,7 +261,7 @@ export default async function SiteAdminPage() {
               <h3 className="font-semibold text-white">System</h3>
               <p className="mt-1 text-sm text-gray-400">
                 This deployment&apos;s version/build SHA and environment — read-only
-                identity of what is running now (#1125).
+                identity of what is running now.
               </p>
             </div>
           </Link>
@@ -275,7 +274,7 @@ export default async function SiteAdminPage() {
               <h3 className="font-semibold text-white">Updates</h3>
               <p className="mt-1 text-sm text-gray-400">
                 Running vs blessed release, skew, and one-button Update for
-                pinned customer installs (#1096).
+                pinned customer installs.
               </p>
             </div>
           </Link>
