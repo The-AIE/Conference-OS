@@ -10,8 +10,10 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { resolveCrmLinkForSender } from '@/lib/support/crm-link';
 import {
-  createCaseWithNumberRetry,
+  createCaseAtNumber,
   isPrismaUniqueConflict,
+  nextCaseNumber,
+  type CreateCaseWithNumberInput,
 } from '@/lib/support/case-number';
 import { getSponsorsQueueId } from '@/lib/support/cross-event-routing';
 import { SPONSORS_QUEUE_SLUG } from '@/lib/support/defaults';
@@ -115,9 +117,22 @@ function asPayload(raw: unknown): UnroutedInboundPayload | null {
   };
 }
 
+class PromotionRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PromotionRejectedError';
+  }
+}
+
 /**
  * Promote a held inbound into a real SupportCase on the chosen event's
  * Sponsors queue. Uses the normal case-number allocator.
+ *
+ * Claim + case-create + resolvedCaseId-link are one interactive transaction
+ * per attempt. A P2002 unique violation aborts the whole Postgres
+ * transaction (including the claim), so the retry is a FRESH transaction —
+ * never createCaseWithNumberRetry inside a still-open txn (that loop cannot
+ * survive a P2002 that already aborted the transaction).
  */
 export async function resolveUnroutedInboundToEvent(input: {
   unroutedId: string;
@@ -152,64 +167,88 @@ export async function resolveUnroutedInboundToEvent(input: {
   });
   const priority = await getNewCasePriorityForQueue(queueId);
 
-  // Claim the held row first (CAS). Number allocation then uses
-  // createCaseWithNumberRetry against prisma — not inside one interactive
-  // transaction that a P2002 would abort. Same pattern as inbound create.
-  const claimed = await prisma.unroutedInboundEmail.updateMany({
-    where: {
-      id: held.id,
-      resolvedAt: null,
-      resolvedCaseId: null,
-    },
-    data: { resolvedAt: new Date() },
-  });
-  if (claimed.count !== 1) {
-    return { ok: false, error: 'Already assigned to an event' };
-  }
-
-  try {
-    const created = await createCaseWithNumberRetry({
-      eventId: event.id,
-      queueId,
-      subject: payload.subject,
+  const caseInput: CreateCaseWithNumberInput = {
+    eventId: event.id,
+    queueId,
+    subject: payload.subject,
+    fromEmail: payload.fromEmail,
+    fromName: payload.fromName,
+    priority,
+    subjectKind: crm?.subjectKind ?? null,
+    subjectId: crm?.subjectId ?? null,
+    message: {
+      messageId: payload.messageId,
+      inReplyTo: payload.inReplyTo,
+      referencesHeader: payload.referencesHeader,
       fromEmail: payload.fromEmail,
-      fromName: payload.fromName,
-      priority,
-      subjectKind: crm?.subjectKind ?? null,
-      subjectId: crm?.subjectId ?? null,
-      message: {
-        messageId: payload.messageId,
-        inReplyTo: payload.inReplyTo,
-        referencesHeader: payload.referencesHeader,
-        fromEmail: payload.fromEmail,
-        toEmails: payload.toEmails,
-        subject: payload.subject,
-        bodyText: payload.bodyText,
-        bodyHtmlSanitized: payload.bodyHtmlSanitized,
-        attachmentsJson: payload.attachmentsJson,
-        resendEmailId: payload.resendEmailId,
-      },
-    });
-    await prisma.unroutedInboundEmail.update({
-      where: { id: held.id },
-      data: { resolvedCaseId: created.id },
-    });
-    return {
-      ok: true,
-      caseId: created.id,
-      caseNumber: created.number,
-      eventSlug: event.slug,
-    };
-  } catch (err) {
-    await prisma.unroutedInboundEmail.updateMany({
-      where: { id: held.id, resolvedCaseId: null },
-      data: { resolvedAt: null },
-    });
-    if (isPrismaUniqueConflict(err)) {
-      return { ok: false, error: 'Duplicate message already stored as a case' };
+      toEmails: payload.toEmails,
+      subject: payload.subject,
+      bodyText: payload.bodyText,
+      bodyHtmlSanitized: payload.bodyHtmlSanitized,
+      attachmentsJson: payload.attachmentsJson,
+      resendEmailId: payload.resendEmailId,
+    },
+  };
+
+  const maxAttempts = 5;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const created = await prisma.$transaction(async (tx) => {
+        const claimed = await tx.unroutedInboundEmail.updateMany({
+          where: {
+            id: held.id,
+            resolvedAt: null,
+            resolvedCaseId: null,
+          },
+          data: { resolvedAt: new Date() },
+        });
+        if (claimed.count !== 1) {
+          throw new PromotionRejectedError('Already assigned to an event');
+        }
+
+        const caseNumber = await nextCaseNumber(event.id, tx);
+        const createdCase = await createCaseAtNumber(
+          caseInput,
+          caseNumber,
+          tx,
+        );
+        await tx.unroutedInboundEmail.update({
+          where: { id: held.id },
+          data: { resolvedCaseId: createdCase.id },
+        });
+        return createdCase;
+      });
+      return {
+        ok: true,
+        caseId: created.id,
+        caseNumber: created.number,
+        eventSlug: event.slug,
+      };
+    } catch (err) {
+      if (err instanceof PromotionRejectedError) {
+        return { ok: false, error: err.message };
+      }
+      if (isPrismaUniqueConflict(err)) {
+        // Number-collision P2002 rolled the whole attempt (claim included)
+        // back. A committed message-id row is a real duplicate, not a
+        // retryable allocator race.
+        const existingMessage = await prisma.supportCaseMessage.findUnique({
+          where: { messageId: payload.messageId },
+          select: { id: true },
+        });
+        if (existingMessage) {
+          return {
+            ok: false,
+            error: 'Duplicate message already stored as a case',
+          };
+        }
+        if (attempt < maxAttempts - 1) continue;
+        return { ok: false, error: 'failed to allocate support case number' };
+      }
+      throw err;
     }
-    throw err;
   }
+  return { ok: false, error: 'failed to allocate support case number' };
 }
 
 /** Demo-mode access filter — same boundary as /organizer/events. */

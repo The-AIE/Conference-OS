@@ -60,6 +60,49 @@ export type CreateCaseWithNumberInput = {
 };
 
 /**
+ * Single-attempt case insert at an already-chosen number. Callers that
+ * need the insert to share a transaction with other writes (claim + link)
+ * use this inside that transaction and retry the *entire* transaction on
+ * P2002 — never this insert's retry loop against an aborted txn.
+ */
+export async function createCaseAtNumber(
+  input: CreateCaseWithNumberInput,
+  caseNumber: number,
+  db: DbClient = prisma,
+): Promise<{ id: string; number: number }> {
+  return db.supportCase.create({
+    data: {
+      eventId: input.eventId,
+      queueId: input.queueId,
+      number: caseNumber,
+      status: 'OPEN',
+      priority: input.priority,
+      subject: input.subject,
+      fromEmail: input.fromEmail,
+      fromName: input.fromName,
+      ...optionalSubjectKindWriteFields(input.subjectKind),
+      subjectId: input.subjectId,
+      messages: {
+        create: {
+          direction: 'INBOUND',
+          messageId: input.message.messageId,
+          inReplyTo: input.message.inReplyTo,
+          referencesHeader: input.message.referencesHeader,
+          fromEmail: input.message.fromEmail,
+          toEmails: input.message.toEmails,
+          subject: input.message.subject,
+          bodyText: input.message.bodyText,
+          bodyHtmlSanitized: input.message.bodyHtmlSanitized,
+          attachmentsJson: input.message.attachmentsJson,
+          resendEmailId: input.message.resendEmailId,
+        },
+      },
+    },
+    select: { id: true, number: true },
+  });
+}
+
+/**
  * Create a new case with retry on concurrent number collision (unique
  * eventId+number). Avoids TOCTOU gap between max()+1 and insert.
  *
@@ -77,36 +120,7 @@ export async function createCaseWithNumberRetry(
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const caseNumber = await nextCaseNumber(input.eventId, db);
     try {
-      return await db.supportCase.create({
-        data: {
-          eventId: input.eventId,
-          queueId: input.queueId,
-          number: caseNumber,
-          status: 'OPEN',
-          priority: input.priority,
-          subject: input.subject,
-          fromEmail: input.fromEmail,
-          fromName: input.fromName,
-          ...optionalSubjectKindWriteFields(input.subjectKind),
-          subjectId: input.subjectId,
-          messages: {
-            create: {
-              direction: 'INBOUND',
-              messageId: input.message.messageId,
-              inReplyTo: input.message.inReplyTo,
-              referencesHeader: input.message.referencesHeader,
-              fromEmail: input.message.fromEmail,
-              toEmails: input.message.toEmails,
-              subject: input.message.subject,
-              bodyText: input.message.bodyText,
-              bodyHtmlSanitized: input.message.bodyHtmlSanitized,
-              attachmentsJson: input.message.attachmentsJson,
-              resendEmailId: input.message.resendEmailId,
-            },
-          },
-        },
-        select: { id: true, number: true },
-      });
+      return await createCaseAtNumber(input, caseNumber, db);
     } catch (err) {
       if (isPrismaUniqueConflict(err) && attempt < maxAttempts - 1) continue;
       throw err;

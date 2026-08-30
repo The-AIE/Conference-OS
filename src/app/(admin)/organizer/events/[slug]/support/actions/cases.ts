@@ -496,7 +496,7 @@ export async function transferSupportCaseEventAction(
 
     const existing = await prisma.supportCase.findFirst({
       where: { id: caseId, eventId: event.id },
-      select: { id: true },
+      select: { id: true, eventId: true, queueId: true, number: true },
     });
     if (!existing) return { success: false, error: 'Case not found' };
 
@@ -514,6 +514,9 @@ export async function transferSupportCaseEventAction(
       destinationEventId: dest.id,
       actorId,
       reason,
+      expectedEventId: existing.eventId,
+      expectedQueueId: existing.queueId,
+      expectedNumber: existing.number,
     });
     if (!result.ok) return { success: false, error: result.error };
 

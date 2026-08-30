@@ -43,6 +43,12 @@ const SOURCE = {
   event: { id: 'evt-src', slug: 'ata-2025' },
 };
 
+const EXPECTED = {
+  expectedEventId: SOURCE.eventId,
+  expectedQueueId: SOURCE.queueId,
+  expectedNumber: SOURCE.number,
+};
+
 function txClient() {
   return {
     supportCase: {
@@ -59,12 +65,18 @@ describe('transferSupportCaseToEvent (#1745)', () => {
     vi.resetAllMocks();
     mocks.caseFindUnique.mockResolvedValue({
       id: SOURCE.id,
-      eventId: SOURCE.eventId,
     });
-    mocks.eventFindUnique.mockResolvedValue({
-      id: 'evt-dst',
-      slug: 'ata-2026',
-    });
+    mocks.eventFindUnique.mockImplementation(
+      async (args: { where: { id: string } }) => {
+        if (args.where.id === 'evt-dst') {
+          return { id: 'evt-dst', slug: 'ata-2026' };
+        }
+        if (args.where.id === 'evt-src') {
+          return { id: 'evt-src', slug: 'ata-2025' };
+        }
+        return null;
+      },
+    );
     mocks.queueFindUnique.mockResolvedValue({ id: 'q-sponsors-dst' });
     mocks.txCaseFindUnique.mockResolvedValue(SOURCE);
     mocks.txAggregate.mockResolvedValue({ _max: { number: 40 } });
@@ -76,11 +88,11 @@ describe('transferSupportCaseToEvent (#1745)', () => {
   });
 
   it('rejects when the destination event does not exist (dual-event auth)', async () => {
-    mocks.eventFindUnique.mockResolvedValue(null);
     const result = await transferSupportCaseToEvent({
       caseId: 'case-1',
       destinationEventId: 'missing',
       actorId: 'admin-1',
+      ...EXPECTED,
     });
     expect(result).toEqual({
       ok: false,
@@ -95,6 +107,7 @@ describe('transferSupportCaseToEvent (#1745)', () => {
       caseId: 'missing',
       destinationEventId: 'evt-dst',
       actorId: 'admin-1',
+      ...EXPECTED,
     });
     expect(result.ok).toBe(false);
     expect(mocks.transaction).not.toHaveBeenCalled();
@@ -113,6 +126,7 @@ describe('transferSupportCaseToEvent (#1745)', () => {
       destinationEventId: 'evt-dst',
       actorId: 'admin-1',
       reason: 'Wrong year',
+      ...EXPECTED,
     });
     expect(result).toEqual({
       ok: true,
@@ -123,7 +137,6 @@ describe('transferSupportCaseToEvent (#1745)', () => {
     });
     // P2002 aborts the first transaction; retry starts a second one.
     expect(mocks.transaction).toHaveBeenCalledTimes(2);
-    expect(mocks.txCaseFindUnique).toHaveBeenCalledTimes(2);
     expect(mocks.txCaseUpdateMany).toHaveBeenLastCalledWith({
       where: {
         id: 'case-1',
@@ -166,6 +179,7 @@ describe('transferSupportCaseToEvent (#1745)', () => {
       caseId: 'case-1',
       destinationEventId: 'evt-dst',
       actorId: 'admin-1',
+      ...EXPECTED,
     });
     expect(result).toEqual({
       ok: false,
@@ -174,11 +188,51 @@ describe('transferSupportCaseToEvent (#1745)', () => {
     expect(mocks.txAuditCreate).not.toHaveBeenCalled();
   });
 
+  it('CAS uses the caller expected source even if a concurrent transfer already landed', async () => {
+    // Fresh state is now event B (another request already moved S → B).
+    // The CAS must still target the caller's originally observed S, so it
+    // fails closed instead of adopting B as the new expected source and
+    // transferring B → C.
+    mocks.caseFindUnique.mockResolvedValue({ id: 'case-1' });
+    mocks.txCaseFindUnique.mockResolvedValue({
+      id: 'case-1',
+      eventId: 'evt-B',
+      queueId: 'q-B',
+      number: 99,
+      event: { id: 'evt-B', slug: 'ata-other' },
+    });
+    mocks.txCaseUpdateMany.mockResolvedValue({ count: 0 });
+
+    const result = await transferSupportCaseToEvent({
+      caseId: 'case-1',
+      destinationEventId: 'evt-dst',
+      actorId: 'admin-1',
+      expectedEventId: 'evt-src',
+      expectedQueueId: 'q-src',
+      expectedNumber: 12,
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: 'Case was transferred by another request',
+    });
+    expect(mocks.txCaseUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'case-1',
+        eventId: 'evt-src',
+        queueId: 'q-src',
+        number: 12,
+      },
+      data: expect.anything(),
+    });
+    expect(mocks.txCaseFindUnique).not.toHaveBeenCalled();
+  });
+
   it('does not write CrmDeliverable.eventId (deliverables stay on the source event)', async () => {
     await transferSupportCaseToEvent({
       caseId: 'case-1',
       destinationEventId: 'evt-dst',
       actorId: 'admin-1',
+      ...EXPECTED,
     });
     const updateArg = mocks.txCaseUpdateMany.mock.calls[0][0] as {
       data: Record<string, unknown>;
@@ -255,6 +309,7 @@ describe('transferSupportCaseToEvent (#1745)', () => {
         caseId: 'case-1',
         destinationEventId: 'evt-dst',
         actorId: 'admin-1',
+        ...EXPECTED,
       }),
     ).rejects.toThrow('audit boom');
     expect(caseRow).toMatchObject({

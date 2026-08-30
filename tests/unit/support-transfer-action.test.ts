@@ -43,7 +43,12 @@ describe('transferSupportCaseEventAction (#1745)', () => {
     mocks.eventFindUnique
       .mockResolvedValueOnce({ id: 'evt-src', slug: 'ata-2025', name: '2025' })
       .mockResolvedValueOnce({ id: 'evt-dst', slug: 'ata-2026' });
-    mocks.caseFindFirst.mockResolvedValue({ id: 'case-1' });
+    mocks.caseFindFirst.mockResolvedValue({
+      id: 'case-1',
+      eventId: 'evt-src',
+      queueId: 'q-src',
+      number: 12,
+    });
     mocks.transfer.mockResolvedValue({
       ok: true,
       caseId: 'case-1',
@@ -94,6 +99,9 @@ describe('transferSupportCaseEventAction (#1745)', () => {
       destinationEventId: 'evt-dst',
       actorId: 'admin-1',
       reason: 'Wrong year',
+      expectedEventId: 'evt-src',
+      expectedQueueId: 'q-src',
+      expectedNumber: 12,
     });
     expect(mocks.revalidatePath).toHaveBeenCalledWith(
       '/organizer/events/ata-2025/support',

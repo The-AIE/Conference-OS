@@ -64,12 +64,20 @@ export async function transferSupportCaseToEvent(input: {
   destinationEventId: string;
   actorId: string;
   reason?: string | null;
+  /**
+   * Source event/queue/number the caller observed when the organizer
+   * clicked transfer — captured BEFORE this function (and its transaction)
+   * opens. The compare-and-set WHERE clause uses these values, not a
+   * freshly-read row, so a concurrent transfer cannot be adopted as the
+   * new expected source.
+   */
+  expectedEventId: string;
+  expectedQueueId: string;
+  expectedNumber: number;
 }): Promise<TransferEventResult> {
-  // Cheap existence / dest checks stay outside the txn. The source-state
-  // used for the move and the audit log is always re-read inside it.
   const existing = await prisma.supportCase.findUnique({
     where: { id: input.caseId },
-    select: { id: true, eventId: true },
+    select: { id: true },
   });
   if (!existing) return { ok: false, error: 'Case not found' };
 
@@ -78,9 +86,15 @@ export async function transferSupportCaseToEvent(input: {
     select: { id: true, slug: true },
   });
   if (!destination) return { ok: false, error: 'Destination event not found' };
-  if (destination.id === existing.eventId) {
+  if (destination.id === input.expectedEventId) {
     return { ok: false, error: 'Case is already on that event' };
   }
+
+  const sourceEvent = await prisma.event.findUnique({
+    where: { id: input.expectedEventId },
+    select: { slug: true },
+  });
+  if (!sourceEvent) return { ok: false, error: 'Source event not found' };
 
   const destinationQueueId = await getSponsorsQueueId(
     destination.id,
@@ -99,31 +113,17 @@ export async function transferSupportCaseToEvent(input: {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       const transferred = await prisma.$transaction(async (tx) => {
-        const source = await tx.supportCase.findUnique({
-          where: { id: input.caseId },
-          select: {
-            id: true,
-            eventId: true,
-            queueId: true,
-            number: true,
-            event: { select: { id: true, slug: true } },
-          },
-        });
-        if (!source) throw new TransferRejectedError('Case not found');
-        if (!source.event) {
-          throw new TransferRejectedError('Source event not found');
-        }
-        if (destination.id === source.eventId) {
-          throw new TransferRejectedError('Case is already on that event');
-        }
-
         const destinationNumber = await nextCaseNumber(destination.id, tx);
+        // CAS against the CALLER's originally observed source, not a value
+        // this transaction just read. A fresh read would match whatever the
+        // case is NOW — including a concurrent transfer that already landed
+        // — and the update would succeed against the wrong source.
         const updated = await tx.supportCase.updateMany({
           where: {
-            id: source.id,
-            eventId: source.eventId,
-            queueId: source.queueId,
-            number: source.number,
+            id: input.caseId,
+            eventId: input.expectedEventId,
+            queueId: input.expectedQueueId,
+            number: input.expectedNumber,
           },
           data: {
             eventId: destination.id,
@@ -140,9 +140,9 @@ export async function transferSupportCaseToEvent(input: {
         }
 
         const diff: SupportCaseTransferDiff = {
-          sourceEventId: source.eventId,
-          sourceQueueId: source.queueId,
-          sourceNumber: source.number,
+          sourceEventId: input.expectedEventId,
+          sourceQueueId: input.expectedQueueId,
+          sourceNumber: input.expectedNumber,
           destinationEventId: destination.id,
           destinationQueueId: destinationQueueId,
           destinationNumber,
@@ -155,21 +155,18 @@ export async function transferSupportCaseToEvent(input: {
             actorId: input.actorId,
             action: SUPPORT_CASE_TRANSFER_EVENT_ACTION,
             entityType: 'SupportCase',
-            entityId: source.id,
+            entityId: input.caseId,
             diff,
           },
         });
 
-        return {
-          destinationNumber,
-          sourceEventSlug: source.event.slug,
-        };
+        return { destinationNumber };
       });
 
       return {
         ok: true,
         caseId: input.caseId,
-        sourceEventSlug: transferred.sourceEventSlug,
+        sourceEventSlug: sourceEvent.slug,
         destinationEventSlug: destination.slug,
         destinationNumber: transferred.destinationNumber,
       };
