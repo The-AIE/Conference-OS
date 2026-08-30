@@ -146,6 +146,7 @@ function dependencies(
         caseId: "case-chaser",
       },
     ]),
+    findSiteOrganization: vi.fn(async () => ({ id: "site-org" })),
     findLinkedCases: vi.fn(async () => []),
     findMessages: vi.fn(async () => []),
     ...overrides,
@@ -213,7 +214,7 @@ describe("CRM sponsorship deal detail read model", () => {
     const first = await reader("summit", "deal-1");
     expect(findLinkedCases).toHaveBeenCalledWith(
       "event-1",
-      "org-1",
+      "site-org",
       "deal-1",
       SPONSOR_LINKED_CASE_DEFAULT_PAGE_SIZE,
       null,
@@ -240,7 +241,7 @@ describe("CRM sponsorship deal detail read model", () => {
     const capped = await reader("summit", "deal-1", { casePageSize: 999 });
     expect(findLinkedCases).toHaveBeenLastCalledWith(
       "event-1",
-      "org-1",
+      "site-org",
       "deal-1",
       SPONSOR_LINKED_CASE_MAX_PAGE_SIZE,
       null,
@@ -359,6 +360,9 @@ describe("CRM sponsorship deal detail read model", () => {
           throw new Error("tasks offline");
         }),
         findFulfillment: vi.fn(async () => []),
+        findSiteOrganization: vi.fn(async () => {
+          throw new Error("organization offline");
+        }),
       }),
     )("summit", "deal-1", { selectedCaseId: "case-001" });
 
@@ -375,6 +379,61 @@ describe("CRM sponsorship deal detail read model", () => {
       "people",
       "tasks",
       "support",
+    ]);
+  });
+
+  it("uses the canonical site organization for sender conflict resolution even without deal people", async () => {
+    const findLinkedCases = vi.fn(async () => [supportCase(1)]);
+    const result = await createSponsorshipDealDetailReader(
+      dependencies({
+        findDealPeople: vi.fn(async () => []),
+        findSiteOrganization: vi.fn(async () => ({ id: "canonical-org" })),
+        findLinkedCases,
+      }),
+    )("summit", "deal-1");
+
+    expect(findLinkedCases).toHaveBeenCalledWith(
+      "event-1",
+      "canonical-org",
+      "deal-1",
+      SPONSOR_LINKED_CASE_DEFAULT_PAGE_SIZE,
+      null,
+    );
+    expect(result?.linkedCases).toMatchObject({
+      status: "available",
+      value: { cases: [{ id: "case-001" }] },
+    });
+    expect(result?.dealContacts).toMatchObject({
+      status: "available",
+      value: { contacts: [] },
+    });
+  });
+
+  it("keeps support resolution available when only the deal-people provider fails", async () => {
+    const findLinkedCases = vi.fn(async () => [supportCase(1)]);
+    const result = await createSponsorshipDealDetailReader(
+      dependencies({
+        findDealPeople: vi.fn(async () => {
+          throw new Error("people offline");
+        }),
+        findSiteOrganization: vi.fn(async () => ({ id: "canonical-org" })),
+        findLinkedCases,
+      }),
+    )("summit", "deal-1");
+
+    expect(findLinkedCases).toHaveBeenCalledWith(
+      "event-1",
+      "canonical-org",
+      "deal-1",
+      SPONSOR_LINKED_CASE_DEFAULT_PAGE_SIZE,
+      null,
+    );
+    expect(result?.linkedCases).toMatchObject({
+      status: "available",
+      value: { cases: [{ id: "case-001" }] },
+    });
+    expect(result?.providerErrors.map((error) => error.provider)).toEqual([
+      "people",
     ]);
   });
 
@@ -431,7 +490,10 @@ describe("CRM sponsorship deal detail read model", () => {
 
     const result = await readSponsorshipDealDetail("summit", "deal-1");
 
-    expect(dbMocks.organizationFindFirst).not.toHaveBeenCalled();
+    expect(dbMocks.organizationFindFirst).toHaveBeenCalledWith({
+      select: { id: true },
+      orderBy: { createdAt: "asc" },
+    });
     expect(dbMocks.crmContactFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -517,6 +579,10 @@ describe("CRM sponsorship deal detail read model", () => {
         where: expect.objectContaining({ eventId: "event-1" }),
       }),
     );
+    expect(dbMocks.organizationFindFirst).toHaveBeenCalledWith({
+      select: { id: true },
+      orderBy: { createdAt: "asc" },
+    });
 
     const linkedSql = dbMocks.queryRaw.mock.calls[0][0] as {
       strings: readonly string[];
@@ -562,16 +628,17 @@ describe("CRM sponsorship deal detail read model", () => {
       dbMocks.crmContactFindMany.mock.calls.length +
       dbMocks.taskFindFirst.mock.calls.length +
       dbMocks.deliverableFindMany.mock.calls.length +
+      dbMocks.organizationFindFirst.mock.calls.length +
       dbMocks.queryRaw.mock.calls.length +
       dbMocks.messageFindMany.mock.calls.length;
-    expect(prismaCallCount).toBe(6);
+    expect(prismaCallCount).toBe(7);
     expect(prismaCallCount).toBeLessThanOrEqual(
       SPONSOR_DEAL_DETAIL_MAX_DB_OPERATIONS,
     );
     expect(result?.observedDbOperations).toEqual({
       dealContext: 4,
-      conversation: 2,
-      total: 6,
+      conversation: 3,
+      total: 7,
     });
     expect(result?.observedDbOperations.dealContext).toBeLessThanOrEqual(
       SPONSOR_DEAL_CONTEXT_MAX_DB_OPERATIONS,

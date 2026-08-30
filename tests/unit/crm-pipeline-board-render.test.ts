@@ -56,7 +56,7 @@ describe("PipelineBoard unmatched legacy deals", () => {
               contactEmail: "pat@legacy.test",
               tierName: "Bronze",
               stage: "qualified",
-              href: "/organizer/events/event/crm/people/EVENT_SPONSOR/deal-unmatched",
+              href: "/organizer/events/event/crm/pipeline/deals/deal-unmatched",
               openTaskCount: 0,
             },
           ],

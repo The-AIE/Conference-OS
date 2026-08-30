@@ -238,6 +238,7 @@ export type SponsorshipDealDetailReadDependencies = {
     eventId: string,
     eventSponsorId: string,
   ): Promise<SponsorDealFulfillmentSource[]>;
+  findSiteOrganization(): Promise<{ id: string } | null>;
   findLinkedCases(
     eventId: string,
     organizationId: string | null,
@@ -436,15 +437,25 @@ export function createSponsorshipDealDetailReader(
           ? selection
           : { status: "unavailable" };
 
-    if (peopleResult.status === "rejected") {
+    let organization: { id: string } | null;
+    try {
+      organization = await dbOperation("conversation", () =>
+        deps.findSiteOrganization(),
+      );
+    } catch {
+      organization = null;
       linkedCases = { status: "unavailable" };
       addError("support");
+    }
+
+    if (errors.some((error) => error.provider === "support")) {
+      linkedCases = { status: "unavailable" };
     } else {
       try {
         const caseRowsWithLookahead = await dbOperation("conversation", () =>
           deps.findLinkedCases(
             deal.event.id,
-            people?.[0]?.organizationId ?? null,
+            organization?.id ?? null,
             deal.id,
             casePageSize,
             caseCursor,
@@ -721,6 +732,12 @@ const defaultDependencies: SponsorshipDealDetailReadDependencies = {
         dueAt: true,
         caseId: true,
       },
+    });
+  },
+  findSiteOrganization() {
+    return prisma.organization.findFirst({
+      select: { id: true },
+      orderBy: { createdAt: "asc" },
     });
   },
   findLinkedCases(

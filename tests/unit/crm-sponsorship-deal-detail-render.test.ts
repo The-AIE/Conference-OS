@@ -128,7 +128,7 @@ function workspace(): SponsorDealDetailDto {
       },
     },
     providerErrors: [],
-    observedDbOperations: { dealContext: 4, conversation: 2, total: 6 },
+    observedDbOperations: { dealContext: 4, conversation: 3, total: 7 },
   };
 }
 
@@ -149,6 +149,9 @@ describe("CRM sponsorship deal detail presentation", () => {
     expect(markup).toContain("selectedCaseId=case-1");
     expect(markup).toContain("caseCursor=next-case-cursor");
     expect(markup).toContain("messageCursor=next-message-cursor");
+    expect(markup).toContain(
+      "/organizer/events/summit/crm/pipeline/deals/deal-1?",
+    );
     expect(markup).toContain("Can we confirm the next step?");
   });
 

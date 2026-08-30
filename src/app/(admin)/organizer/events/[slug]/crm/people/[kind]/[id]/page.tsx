@@ -27,54 +27,17 @@ import {
   getContactEnrichmentView,
   resolveContactIdForSubjectEmail,
 } from '@/lib/crm/enrichment';
-import { readSponsorshipDealDetail } from '@/lib/crm/sponsorship-deal-detail-read';
 import CrmSubjectPanel from './subject-panel';
 import CrmSupportHistorySection from './support-history';
 import CrmDeliverablesPanel from './deliverables-panel';
 import CrmEnrichmentPanel from './enrichment-panel';
-import SponsorshipDealDetail from './sponsorship-deal-detail';
-
-type CrmSubjectSearchParams = {
-  casePageSize?: string | string[];
-  caseCursor?: string | string[];
-  selectedCaseId?: string | string[];
-  messagePageSize?: string | string[];
-  messageCursor?: string | string[];
-};
 
 interface CrmSubjectPageProps {
   params: Promise<{ slug: string; kind: string; id: string }>;
-  searchParams?: Promise<CrmSubjectSearchParams>;
 }
 
-function first(value: string | string[] | undefined): string | undefined {
-  return Array.isArray(value) ? value[0] : value;
-}
-
-export default async function CrmSubjectPage({
-  params,
-  searchParams,
-}: CrmSubjectPageProps) {
-  const [{ slug, kind, id }, query] = await Promise.all([
-    params,
-    searchParams ?? Promise.resolve<CrmSubjectSearchParams>({}),
-  ]);
-
-  if (kind === 'EVENT_SPONSOR') {
-    const casePageSize = first(query.casePageSize);
-    const messagePageSize = first(query.messagePageSize);
-    const workspace = await readSponsorshipDealDetail(slug, id, {
-      casePageSize: casePageSize == null ? undefined : Number(casePageSize),
-      caseCursor: first(query.caseCursor),
-      selectedCaseId: query.selectedCaseId,
-      messagePageSize:
-        messagePageSize == null ? undefined : Number(messagePageSize),
-      messageCursor: first(query.messageCursor),
-    });
-    if (!workspace) notFound();
-    return <SponsorshipDealDetail workspace={workspace} />;
-  }
-
+export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
+  const { slug, kind, id } = await params;
   // Demo Mode may open this page without a Clerk admin session when the
   // event is demoMode (#1116). That is fine for the CRM UI shell, but
   // contact enrichment is derived personal data (company, title, LinkedIn)

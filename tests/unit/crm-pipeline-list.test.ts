@@ -170,6 +170,14 @@ describe('listCrmPipelineDeals dynamic board read path', () => {
       stageConfigured: false,
     });
     expect(result.deals.filter((row) => row.stageConfigured)).toHaveLength(3);
+    expect(result.deals.map((row) => row.href)).toEqual(
+      expect.arrayContaining([
+        "/organizer/events/event/crm/pipeline/deals/deal-custom",
+        "/organizer/events/event/crm/pipeline/deals/deal-foreign",
+        "/organizer/events/event/crm/pipeline/deals/deal-paid",
+        "/organizer/events/event/crm/pipeline/deals/deal-unmatched",
+      ]),
+    );
     expect([
       ...Object.values(grouped.columns).flat(),
       ...grouped.unmatched.deals,
