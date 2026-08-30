@@ -20,9 +20,10 @@ env:
 jobs:
   # quality is intentionally NOT path-filtered. Typecheck/lint/unit still matter
   # for docs/scripts/workflow changes that touch repo scripts or config. The
-  # active-work isolation check is advisory because its live claim lookup can
-  # be unavailable without making the real quality checks meaningless. Only
-  # the expensive build-e2e job is gated by detect-e2e-paths (issue #648).
+  # The active-work isolation check is blocking: a PR without the required
+  # claim/worktree metadata can collide with another live lane even when the
+  # remaining code-quality checks pass (#1739). Only the expensive build-e2e
+  # job is gated by detect-e2e-paths (issue #648).
   # Do not "simplify" by adding paths-ignore at the workflow level — that would
   # skip quality on doc PRs.
   quality:
@@ -71,7 +72,6 @@ jobs:
         with: { node-version: 22, cache: npm }
       - name: Active-work isolation gate
         if: github.event_name == 'pull_request'
-        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/check-active-work.mjs

@@ -5,6 +5,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -93,6 +94,35 @@ test("a PR with no claim fails the quality gate", () => {
 
   assert.equal(result.valid, false);
   assert.match(result.errors.join("\n"), /exactly one "- Active-work claim:"/i);
+});
+
+test("a PR with no isolation attestation fails the quality gate", () => {
+  const result = validate(
+    pullRequest({
+      body: `
+## Risk and overlap
+
+- Active-work claim: issue-1739-active-work-body-gate
+`,
+    })
+  );
+
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join("\n"), /exactly one "- Isolation:"/i);
+});
+
+test("#1739: the CI active-work step is blocking", async () => {
+  const workflow = await readFile(
+    new URL("../.github/workflows/ci.yml", import.meta.url),
+    "utf8"
+  );
+  const step = workflow.match(
+    /- name: Active-work isolation gate\n(?<body>[\s\S]*?)\n\s+- run: npm ci/
+  )?.groups?.body;
+
+  assert.ok(step, "CI must contain the active-work isolation step");
+  assert.match(step, /run: node scripts\/check-active-work\.mjs/);
+  assert.doesNotMatch(step, /continue-on-error\s*:\s*true/);
 });
 
 test("a stale GitHub-native claim is treated as absent and fails", () => {
