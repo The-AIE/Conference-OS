@@ -16,8 +16,24 @@
 //   BLIND   — >=3 completed runs, zero successes ever in the sample.
 //   FAILING — was green once, but latest completed run failed and no
 //             success within the last SENSOR_WINDOW_DAYS days.
-//   IDLE    — no completed runs in the window (informational only).
+//   IDLE    — no completed runs in the window, OR every completed run
+//             in the sample is a non-target skip on a workflow declared
+//             in TARGET_ACTORS_BY_WORKFLOW (informational only).
 //   OK      — everything else.
+//
+// Actor-filtered workflows: TARGET_ACTORS_BY_WORKFLOW is a static,
+// hand-maintained map from workflow path (or name) to the login(s) that
+// workflow's job `if:` actually admits. It is not inferred by parsing
+// the workflow YAML. A completed `skipped` run is a non-target skip
+// (exempt from making the sensor BLIND) only when that map has an entry
+// AND the run's actor is not in the entry's target set. Undeclared
+// workflows keep today's classification — every skip counts.
+//
+// Approximation: GitHub's workflow_run.actor (and triggering_actor) is
+// the account that triggered THAT event (e.g. whoever applied a label).
+// That is not always pull_request.user.login, which is what the
+// workflow's `if:` filters on. The discriminator uses actor.login
+// because that is what the runs API returns.
 //
 // Advisory first, per doctrine: findings land in a standing issue that is
 // updated in place, with a comment (=notification) only when the finding set
@@ -76,6 +92,14 @@ export const STREAK_KEY_SEP = "@@";
 export const BLIND_STREAK_ABSENT = "absent";
 export const BLIND_STREAK_VALID = "valid";
 export const BLIND_STREAK_CORRUPT = "corrupt";
+
+// Static declaration of actor-filtered workflows. Keyed by workflow
+// path (preferred) or name. Values are the login(s) the workflow admits.
+// Only these workflows get any skip exemption; every other workflow's
+// classification is unchanged.
+export const TARGET_ACTORS_BY_WORKFLOW = Object.freeze({
+  ".github/workflows/dependabot-risk-triage.yml": Object.freeze(["dependabot[bot]"]),
+});
 
 const UTC_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STREAK_COMMENT_RE = /<!-- sensor-health-blind-streak: (.*) -->/;
@@ -139,8 +163,41 @@ function createGh({ token, fetchImpl = globalThis.fetch }) {
   };
 }
 
-export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT) {
+export function runActorLogin(run) {
+  const actor = run?.actor;
+  if (typeof actor === "string" && actor.length > 0) return actor;
+  if (actor && typeof actor.login === "string") return actor.login;
+  return "";
+}
+
+export function declaredTargetActors(workflow) {
+  if (!workflow || typeof workflow !== "object") return null;
+  for (const key of [workflow.path, workflow.name]) {
+    if (typeof key === "string" && Object.hasOwn(TARGET_ACTORS_BY_WORKFLOW, key)) {
+      return TARGET_ACTORS_BY_WORKFLOW[key];
+    }
+  }
+  return null;
+}
+
+// A completed `skipped` run is non-target only when the workflow is in
+// TARGET_ACTORS_BY_WORKFLOW and the run's actor is not in that entry's
+// target set. Missing actor is not a target login, so a skip with no
+// actor on a declared workflow is non-target. Failures never qualify.
+// Approximation: actor.login is not always pull_request.user.login.
+export function isNonTargetSkip(run, workflow) {
+  if (run?.status !== "completed" || run?.conclusion !== "skipped") {
+    return false;
+  }
+  const targets = declaredTargetActors(workflow);
+  if (targets == null) return false;
+  const actor = runActorLogin(run);
+  return !targets.includes(actor);
+}
+
+export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT, workflow = null) {
   const completed = runs.filter((r) => r.status === "completed");
+  const evidence = completed.filter((r) => !isNonTargetSkip(r, workflow));
   const successes = completed.filter((r) => r.conclusion === "success");
   const cutoff = Date.now() - windowDays * 86400_000;
   const inWindow = completed.filter((r) => new Date(r.created_at).getTime() >= cutoff);
@@ -148,6 +205,15 @@ export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT) {
     (r) => new Date(r.created_at).getTime() >= cutoff
   );
   const latest = completed[0] ?? null;
+
+  // Declared workflow, every completed run is a non-target skip: IDLE,
+  // not BLIND. Empty completed still falls through to the existing IDLE.
+  if (completed.length > 0 && evidence.length === 0) {
+    return {
+      state: "IDLE",
+      detail: `${completed.length} completed runs sampled, all non-target skips`,
+    };
+  }
 
   if (completed.length >= MIN_RUNS_FOR_BLIND && successes.length === 0) {
     return { state: "BLIND", detail: `${completed.length} completed runs sampled, never green` };
@@ -458,7 +524,7 @@ export async function run({
       name: wf.name,
       path: wf.path,
       id: wf.id,
-      ...classify(workflow_runs, windowDays),
+      ...classify(workflow_runs, windowDays, wf),
     });
   }
 
