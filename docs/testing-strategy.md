@@ -186,3 +186,70 @@ See `docs/runbooks/agent-qa-playbook.md` for the full loop. Short version:
   capture auth tickets, cookies, credentials, or customer/Production data.
 - **Continuous:** GitHub Actions runs the whole ladder on every PR; Lighthouse budgets stop CWV/a11y/SEO regressions (the About page and all public pages ride these budgets); `npm audit` (via `scripts/audit-check.mjs`) **blocks on critical only** — high advisories are reported as informational by a dated owner decision, not enforced; ZAP baseline scheduled weekly in Phase 9+.
 - **Runtime:** `/organizer/health` (F-42) is the deployed twin of `npm run bootstrap` — connectivity + queue depth + webhook failure rates, with alerting so "bulletproof" survives contact with production.
+
+## Durable job crash-resume proof
+
+For a durable job made of more than one external-effect write, a passing unit
+suite on the happy path does not prove the job is safe. A crash (process
+death, thrown step, or a catch-path write that itself fails) must leave
+readers with a consistent world, and a retry must not double-apply effects.
+
+**What the pattern proves**
+
+1. A crash partway through never leaves partial / inconsistent state visible
+   to readers (rolled back, uncommitted, or skipped — not half-applied).
+2. The job's own tracking record (if any) is still discoverable by a
+   stale-job watchdog when one exists — never silently missing, and never
+   auto-promoted to a success state the job did not actually reach.
+3. Re-running the job after a crash is safe: idempotent, exactly-once
+   effects, no silent `"unknown"`-to-`"succeeded"` downgrade.
+
+**When it applies**
+
+Any Inngest function that performs more than one external-effect write
+(DB writes across multiple tables/rows, or a DB write plus an external
+call) where a partial failure would be observable. A function that is a
+single atomic write, or is naturally idempotent with no multi-step side
+effects, does not need a dedicated test — document it as N/A with a
+one-line reason instead of writing a trivial test.
+
+**The template shape**
+
+Canonical example: `tests/unit/broadcast-delivery.test.ts` (#1720). The
+fixture injects a mid-run interruption (half the recipient rows already
+`SENT`, or a throw partway through the job's steps), asserts that nothing
+beyond that point applied (already-`SENT` rows are never re-sent; later
+writes are not visible), then resumes and asserts exactly-once completion
+(remaining `PENDING` rows send once; rollup / terminal state is computed
+from all rows, not from this-run only). A watchdog, when one exists, is
+shown the stuck tracking row (`SENDING` / `PROCESSING`) and must not
+manufacture success. Copy that shape; do not invent a new one.
+
+The DSAR erasure job (`eraseDataSubject` in `src/lib/data-subject-rights.ts`,
+recovered by `src/inngest/data-subject-request-watchdog.ts`) applies the
+same proof at job level: mid-transaction throw → one atomic `$transaction`
+rolls back every erasure write (not sequential per-entity transactions) →
+the out-of-transaction `PROCESSING` row remains watchdog-visible → the
+watchdog flips it to `FAILED` (never `COMPLETED`) → a retry erases exactly
+once. That coverage landed in #1725.
+
+**Inventory** (`src/inngest/`, verified with
+`git ls-tree -r --name-only origin/main -- src/inngest/`)
+
+| File | Conforming crash-resume test | If no: one-line reason |
+|---|---|---|
+| `src/inngest/client.ts` | N/A | Inngest client factory — no job, no writes. |
+| `src/inngest/functions.ts` | N/A | Function registry. `heartbeat` is a single atomic `DomainEvent.create`; `meetupDailySync` is a one-step wrapper around `syncMeetupEvents`. |
+| `src/inngest/broadcast-delivery.ts` | yes — `tests/unit/broadcast-delivery.test.ts` (canonical #1720 fixture) and `tests/unit/broadcast-delivery-inngest.test.ts` | — |
+| `src/inngest/data-subject-request-watchdog.ts` | yes — stale `PROCESSING`→`FAILED` flip is `tests/unit/data-subject-request-watchdog.test.ts` (never auto-`COMPLETED`). The erasure *job* this watchdog recovers is `eraseDataSubject` in `src/lib/data-subject-rights.ts`; its crash-resume proof is `tests/unit/data-subject-rights.test.ts` (`eraseDataSubject crash-resume (#1725)`). This issue closes that gap. Do not add a second test of the watchdog's own flip logic. | — |
+| `src/inngest/beehiiv-attendance.ts` | N/A | Attendance metric upserts are last-write-wins; a retry overwrites the same session/registration fields. |
+| `src/inngest/link-check.ts` | N/A | Crawl / 404-spike reporters; a retry rewrites the same report snapshot. |
+| `src/inngest/mcp-synthetic-check.ts` | N/A | Read-only availability probe; no durable multi-write side effects. |
+| `src/inngest/meetup-member-sync.ts` | N/A | Idempotent member-link + karma refresh; skip-if-unchanged. |
+| `src/inngest/webinar-registrant-sync.ts` | yes — `tests/unit/webinar-registrant-sync.test.ts` (push crash after Beehiiv `addRegistrant`, before `espSynced` persist; resume retries the same `webinarId` + normalized email and persists the identical Beehiiv registrant id from the fake). Pull/daily remains upsert-idempotent. | — |
+| `src/inngest/morning-brief.ts` | N/A | Fan-out uses per-recipient Inngest `idempotency` (`event+email+day`); one send per recipient run. |
+| `src/inngest/pending-refund-reconciliation.ts` | N/A | Read-only stuck-`PENDING` scan; performs no writes and never auto-resolves. |
+| `src/inngest/support-workflows.ts` | N/A | Side effects are claim-keyed (`DomainEvent` + delivery keys); `tests/unit/support-workflows.test.ts` covers idempotent re-alert. |
+| `src/inngest/hotel-deadline-reminders.ts` | N/A | One calendar-day match plus per-recipient `sendEmail` idempotency key; naturally no double-send. |
+| `src/inngest/session-reminders.ts` | N/A | One signup per function run; Inngest memoizes completed channel steps. |
+| `src/inngest/project-task-reminders.ts` | partial — catch-path release yes; process-death-before-catch no | Catch-path (`notify` throw restores `lastRemindedAt` from the stateful row; a retry sends once) is `tests/unit/project-task-reminders-scan.test.ts`. A true process death between the claim commit (~197–213) and the try/catch (~223–255) is not released. Inngest memoizes `stamp-now` (~271), so a retry with the same `now` is skipped by `maySendProjectReminder` until the next classification window. Tracked as #1755. |

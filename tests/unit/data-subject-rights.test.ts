@@ -5,6 +5,25 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/lib/db', () => ({ prisma: {} }));
+vi.mock('@/inngest/client', () => ({
+  inngest: { createFunction: () => ({}) },
+}));
+vi.mock('@/lib/logger', () => ({
+  createLogger: () => ({
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    appError: vi.fn(),
+  }),
+  redactEmail: (email: string) => {
+    const at = email.lastIndexOf('@');
+    return at > 0 ? `***@${email.slice(at + 1)}` : '[invalid]';
+  },
+}));
+
 import {
   anonymizeEmail,
   eraseDataSubject,
@@ -21,6 +40,12 @@ import {
   ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
   ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
 } from '../../src/lib/data-subject-rights';
+import {
+  DSAR_STALE_PROCESSING_MS,
+  flagStaleProcessingDataSubjectRequests,
+  type DsarWatchdogDb,
+  type DsarWatchdogTx,
+} from '../../src/inngest/data-subject-request-watchdog';
 
 function makeReg(overrides: Record<string, unknown> = {}) {
   return {
@@ -105,6 +130,113 @@ function makeOtherReg() {
     phoneVerifyCodeHash: 'other_phone',
     answers: [],
   });
+}
+
+function piiSnapshot(reg: {
+  firstName: unknown;
+  lastName: unknown;
+  email: unknown;
+  phone: unknown;
+  emailVerifyTokenHash: unknown;
+  phoneVerifyCodeHash: unknown;
+  transferTokenHash?: unknown;
+}) {
+  return {
+    firstName: String(reg.firstName),
+    lastName: String(reg.lastName),
+    email: String(reg.email),
+    phone: (reg.phone as string | null) ?? null,
+    emailVerifyTokenHash: (reg.emailVerifyTokenHash as string | null) ?? null,
+    phoneVerifyCodeHash: (reg.phoneVerifyCodeHash as string | null) ?? null,
+    transferTokenHash: (reg.transferTokenHash as string | null) ?? null,
+  };
+}
+
+const ERASE_INPUT = {
+  subjectEmail: 'ada@example.com',
+  requestedByClerkId: 'admin_1',
+  confirm: true as const,
+};
+
+function makeScholarship(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'sch_subject',
+    firstName: 'Ada',
+    lastName: 'Lovelace',
+    email: 'ada@example.com',
+    phone: '+15551212',
+    organization: 'Analytical Engines',
+    linkedinUrl: 'https://linkedin.com/in/ada',
+    xHandle: '@ada',
+    referredBy: 'Babbage',
+    categoryDetail: 'student',
+    careerSituation: 'between roles',
+    whyAttending: 'to learn',
+    ...overrides,
+  };
+}
+
+/**
+ * Watchdog adapter over the same in-memory DataSubjectRequest rows the
+ * erasure mock owns. Reuses flagStaleProcessingDataSubjectRequests (the
+ * same entry the watchdog test file calls) rather than re-deriving the
+ * PROCESSING / requestedAt predicate.
+ */
+function watchdogDbFromRequests(
+  requests: Array<Record<string, unknown>>
+): DsarWatchdogDb {
+  return {
+    dataSubjectRequest: {
+      findMany: async (args) => {
+        const where = args.where as {
+          status?: string;
+          requestedAt?: { lt?: Date };
+        };
+        const cutoff = where.requestedAt?.lt;
+        return requests
+          .filter((row) => {
+            if (where.status !== undefined && row.status !== where.status) {
+              return false;
+            }
+            if (
+              cutoff instanceof Date &&
+              row.requestedAt instanceof Date &&
+              !(row.requestedAt < cutoff)
+            ) {
+              return false;
+            }
+            return true;
+          })
+          .map((row) => ({
+            id: String(row.id),
+            type: String(row.type),
+            status: String(row.status),
+            subjectEmail: String(row.subjectEmail),
+            requestedAt: row.requestedAt as Date,
+            updatedAt: row.updatedAt as Date,
+          }));
+      },
+    },
+    $transaction: async <T,>(fn: (tx: DsarWatchdogTx) => Promise<T>) => {
+      return fn({
+        dataSubjectRequest: {
+          updateMany: async (args) => {
+            const where = args.where as { id?: string; status?: string };
+            const data = args.data as Record<string, unknown>;
+            const idx = requests.findIndex(
+              (row) => row.id === where.id && row.status === where.status
+            );
+            if (idx < 0) return { count: 0 };
+            requests[idx] = { ...requests[idx], ...data };
+            return { count: 1 };
+          },
+        },
+        auditLog: {
+          create: async () => ({ id: 'watchdog_audit' }),
+        },
+      });
+    },
+  };
 }
 
 function createMockDb(seed: {
@@ -360,6 +492,7 @@ function createMockDb(seed: {
       },
       requests,
       audits,
+      scholarships,
     },
   };
 
@@ -370,6 +503,7 @@ function createMockDb(seed: {
         setRegistrations: (next: ReturnType<typeof makeReg>[]) => void;
         requests: Array<Record<string, unknown>>;
         audits: Array<Record<string, unknown>>;
+        scholarships: Array<Record<string, unknown>>;
       };
     };
 }
@@ -681,6 +815,187 @@ describe('eraseDataSubject', () => {
     expect(reg.email).toBe('ada@example.com');
     expect(db._state.requests[0]?.status).toBe('FAILED');
     expect(db._state.audits).toHaveLength(0);
+  });
+});
+
+describe('eraseDataSubject crash-resume (#1725)', () => {
+  const WATCHDOG_NOW = new Date('2026-08-30T12:00:00.000Z');
+
+  it('mid-transaction crash rolls back fully, leaves PROCESSING for the watchdog, and resume erases exactly once', async () => {
+    const db = createMockDb({
+      registrations: [makeReg()],
+      scholarships: [makeScholarship()],
+    });
+
+    // Crash = catch-path FAILED write never reaches durable storage
+    // (process death, or the catch-write itself fails). The watchdog
+    // exists for exactly this leftover PROCESSING row — a handled throw
+    // whose catch succeeds already lands FAILED and does not need it.
+    type RequestUpdateArgs = {
+      where: { id: string };
+      data: Record<string, unknown>;
+    };
+    type RequestUpdateFn = (
+      args: RequestUpdateArgs
+    ) => Promise<Record<string, unknown>>;
+    const requestUpdate = db.dataSubjectRequest.update as unknown as {
+      mockImplementation: (fn: RequestUpdateFn) => void;
+      getMockImplementation: () => RequestUpdateFn | undefined;
+    };
+    const innerRequestUpdate = requestUpdate.getMockImplementation()!;
+    requestUpdate.mockImplementation(async (args) => {
+      if (args.data?.status === 'FAILED') {
+        return (
+          db._state.requests.find((row) => row.id === args.where.id) ?? {
+            id: args.where.id,
+            status: 'PROCESSING',
+          }
+        );
+      }
+      return innerRequestUpdate(args);
+    });
+
+    const scholarshipUpdate = db.scholarshipApplication.update as unknown as ReturnType<
+      typeof vi.fn
+    >;
+    let registrationRedactedWhenScholarshipThrew: boolean | undefined;
+    scholarshipUpdate.mockImplementationOnce(() => {
+      const live = db._state.registrations.find((r) => r.id === 'reg_subject');
+      // Key difference vs a naive multi-transaction job: this earlier
+      // registration.update has already been issued inside the SAME
+      // atomic $transaction, so it must NOT be visible after rollback.
+      registrationRedactedWhenScholarshipThrew = live
+        ? isRegistrationErased(piiSnapshot(live))
+        : false;
+      throw new Error('simulated mid-transaction crash');
+    });
+
+    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(
+      'simulated mid-transaction crash'
+    );
+
+    expect(registrationRedactedWhenScholarshipThrew).toBe(true);
+
+    const rolledBackReg = db._state.registrations.find(
+      (r) => r.id === 'reg_subject'
+    )!;
+    expect(isRegistrationErased(piiSnapshot(rolledBackReg))).toBe(false);
+    expect(rolledBackReg.firstName).toBe('Ada');
+    expect(rolledBackReg.email).toBe('ada@example.com');
+    expect(rolledBackReg.phone).toBe('+15551212');
+
+    const rolledBackScholarship = db._state.scholarships.find(
+      (row) => row.id === 'sch_subject'
+    )!;
+    expect(rolledBackScholarship.firstName).toBe('Ada');
+    expect(rolledBackScholarship.email).toBe('ada@example.com');
+
+    // PROCESSING was created OUTSIDE the transaction, so rollback does
+    // not remove it. Catch-write did not persist FAILED.
+    expect(db._state.requests).toHaveLength(1);
+    const crashed = db._state.requests[0]!;
+    expect(crashed.status).toBe('PROCESSING');
+    expect(crashed.type).toBe('ERASURE');
+    expect(crashed.subjectEmail).toBe('ada@example.com');
+    expect(crashed.requestedAt).toBeInstanceOf(Date);
+    expect(db._state.audits).toHaveLength(0);
+
+    // Age past DSAR_STALE_PROCESSING_MS so the row matches the watchdog
+    // query (status PROCESSING, requestedAt < cutoff). Then call the
+    // same flagStaleProcessingDataSubjectRequests entry the watchdog
+    // test file uses — do not re-implement the flip.
+    crashed.requestedAt = new Date(
+      WATCHDOG_NOW.getTime() - DSAR_STALE_PROCESSING_MS - 60_000
+    );
+    const watchdogResult = await flagStaleProcessingDataSubjectRequests(
+      WATCHDOG_NOW,
+      { db: watchdogDbFromRequests(db._state.requests) }
+    );
+    expect(watchdogResult).toEqual({ scanned: 1, flagged: 1 });
+    expect(db._state.requests[0]?.status).toBe('FAILED');
+    expect(String(db._state.requests[0]?.notes)).toMatch(/ERR_JOB_004/);
+    expect(String(db._state.requests[0]?.notes)).toMatch(
+      /never marks COMPLETED/i
+    );
+
+    const expectedErasedEmail = anonymizeEmail('ada@example.com');
+    const resumed = await eraseDataSubject(db, ERASE_INPUT);
+    expect(resumed.status).toBe('COMPLETED');
+    expect(resumed.alreadyErased).toBe(false);
+    expect(resumed.registrationsUpdated).toBe(1);
+    expect(resumed.anonymizedEmail).toBe(expectedErasedEmail);
+
+    const erased = db._state.registrations.find((r) => r.id === 'reg_subject')!;
+    expect(isRegistrationErased(piiSnapshot(erased))).toBe(true);
+    expect(erased.email).toBe(expectedErasedEmail);
+
+    const erasedScholarship = db._state.scholarships.find(
+      (row) => row.id === 'sch_subject'
+    )!;
+    expect(erasedScholarship.firstName).toBe(REDACTED_NAME);
+    expect(erasedScholarship.email).toBe(expectedErasedEmail);
+
+    const ledger = db._state.requests.filter((row) => row.type === 'ERASURE');
+    expect(ledger).toHaveLength(2);
+    expect(ledger[0]?.status).toBe('FAILED');
+    expect(ledger[1]?.status).toBe('COMPLETED');
+
+    // Third call: already-erased is a no-op; anonymized email stays
+    // stable (not re-hashed into a different erased+… mailbox).
+    const retry = await eraseDataSubject(db, ERASE_INPUT);
+    expect(retry.status).toBe('COMPLETED');
+    expect(retry.alreadyErased).toBe(true);
+    expect(retry.registrationsUpdated).toBe(0);
+    expect(
+      db._state.registrations.find((r) => r.id === 'reg_subject')!.email
+    ).toBe(expectedErasedEmail);
+    expect(
+      db._state.scholarships.find((row) => row.id === 'sch_subject')!.email
+    ).toBe(expectedErasedEmail);
+  });
+
+  it('empty-subject erasure is a COMPLETED no-op with no partial writes', async () => {
+    const db = createMockDb({ registrations: [] });
+
+    const result = await eraseDataSubject(db, {
+      subjectEmail: 'nobody@example.com',
+      requestedByClerkId: 'admin_1',
+      confirm: true,
+    });
+
+    expect(result.status).toBe('COMPLETED');
+    expect(result.registrationsUpdated).toBe(0);
+    expect(result.scholarshipApplicationsUpdated).toBe(0);
+    expect(db._state.registrations).toHaveLength(0);
+    expect(db._state.requests).toHaveLength(1);
+    expect(db._state.requests[0]?.status).toBe('COMPLETED');
+    expect(String(db._state.requests[0]?.notes)).toMatch(/no matching records/i);
+  });
+
+  it('already-erased matching registrations complete without rewriting the anonymized email', async () => {
+    const erasedEmail = anonymizeEmail('ada@example.com');
+    const db = createMockDb({
+      registrations: [
+        makeReg({
+          firstName: REDACTED_NAME,
+          lastName: REDACTED_NAME,
+          email: erasedEmail,
+          phone: null,
+          emailVerifyTokenHash: null,
+          phoneVerifyCodeHash: null,
+          transferTokenHash: null,
+        }),
+      ],
+    });
+
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+
+    expect(result.status).toBe('COMPLETED');
+    expect(result.alreadyErased).toBe(true);
+    expect(result.registrationsUpdated).toBe(0);
+    const reg = db._state.registrations.find((r) => r.id === 'reg_subject')!;
+    expect(isRegistrationErased(piiSnapshot(reg))).toBe(true);
+    expect(reg.email).toBe(erasedEmail);
   });
 });
 

@@ -354,6 +354,83 @@ describe("pushVirtualRegistrationToBeehiiv", () => {
     });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
+
+  it("crash after Beehiiv addRegistrant before espSynced persist: resume retries same webinarId+email", async () => {
+    // One mutable row; findUnique always reflects current state (not two canned mocks).
+    let row = {
+      ...baseVr,
+      espSynced: false,
+      externalId: null as string | null,
+    };
+    mocks.virtualRegistrationFindUnique.mockImplementation(async () => ({
+      ...row,
+    }));
+
+    let updateCalls = 0;
+    mocks.virtualRegistrationUpdate.mockImplementation(
+      async (args: { data: { externalId?: string; espSynced?: boolean } }) => {
+        updateCalls += 1;
+        if (updateCalls === 1) {
+          // Simulated crash: Beehiiv HTTP already succeeded; DB write does not land.
+          throw new Error("simulated crash after Beehiiv addRegistrant");
+        }
+        row = { ...row, ...args.data };
+        return row;
+      },
+    );
+
+    // Same successful Beehiiv body on every HTTP call (upsert-by-email on Beehiiv's side
+    // is an external guarantee this test does not observe).
+    const fetchImpl = vi.fn().mockResolvedValue(
+      jsonResponse(200, { id: "beehiiv_reg_1" }),
+    );
+    const client = new BeehiivWebinarsClient({
+      env: CONFIGURED_ENV,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      capabilities: enabled("add_registrant"),
+    });
+
+    await expect(
+      pushVirtualRegistrationToBeehiiv("vr_1", {
+        client,
+        canSendFn: async () => true,
+      }),
+    ).rejects.toThrow("simulated crash after Beehiiv addRegistrant");
+
+    expect(row.espSynced).toBe(false);
+    expect(row.externalId).toBeNull();
+    expect(mocks.espSyncCreate).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "SUCCESS" }),
+      }),
+    );
+    expect(mocks.recordVirtualRegistrationActivity).not.toHaveBeenCalledWith(
+      expect.objectContaining({ espSynced: true }),
+    );
+
+    const resumed = await pushVirtualRegistrationToBeehiiv("vr_1", {
+      client,
+      canSendFn: async () => true,
+    });
+
+    expect(resumed).toMatchObject({
+      status: "ok",
+      beehiivRegistrantId: "beehiiv_reg_1",
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(row.espSynced).toBe(true);
+    expect(row.externalId).toBe("beehiiv_reg_1");
+
+    for (const call of fetchImpl.mock.calls) {
+      const url = String(call[0]);
+      const init = call[1] as { body?: string } | undefined;
+      const payload = JSON.parse(String(init?.body ?? "{}")) as {
+        email?: string;
+      };
+      expect(url).toContain("/webinars/webinar_abc/");
+      expect(payload.email).toBe("ada@example.com");
+    }
+  });
 });
 
 describe("pullBeehiivRegistrantsForSession", () => {
