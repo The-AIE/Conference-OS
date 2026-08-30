@@ -289,6 +289,10 @@ model Event {
   /// #1363: versioned organizer plan of record (sections + bound figures).
   eventPlans             EventPlan[]
   campaignLandingPages   CampaignLandingPage[] // #979
+  /// #793: organizer-editable press-kit boilerplate on the tokenized resources page.
+  pressKitBoilerplate    String?
+  /// #793: organizer-uploaded press-kit files (press releases, fact sheet, imagery).
+  mediaResourceFiles     MediaResourceFile[]
 }
 
 /// Site-wide identity for a single ConferenceOS deployment.
@@ -4707,11 +4711,37 @@ model MediaRegistration {
   sponsoringEventSponsor   EventSponsor? @relation(fields: [sponsoringEventSponsorId], references: [id], onDelete: SetNull)
   createdAt      DateTime                @default(now())
   updatedAt      DateTime                @updatedAt
+  /// #793: per-registrant press-kit URL secret. DB-generated (not Prisma
+  /// cuid()) so the migration's volatile-default backfill for pre-existing
+  /// rows and this declaration match exactly -- zero schema drift.
+  accessToken    String                  @unique @default(dbgenerated("(gen_random_uuid())::text"))
+  /// #793: organizer revocation. Null = token still valid.
+  revokedAt      DateTime?
 
   @@index([eventId, status])
   @@index([eventId, createdAt])
   @@index([eventId, email])
   @@index([sponsoringEventSponsorId])
+}
+
+/// #793: event-scoped press-kit file (press release, fact sheet, imagery).
+/// Organizer create is the curation step — this app has no pending-review
+/// pipeline for uploaded files; `isPublished` is the Session.isPublished
+/// analogue so a file can be hidden without deleting it.
+model MediaResourceFile {
+  id          String   @id @default(cuid())
+  eventId     String
+  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  url         String
+  filename    String
+  /// press_release | fact_sheet | image | other
+  kind        String   @default("other")
+  isPublished Boolean  @default(true)
+  uploadedAt  DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([eventId, isPublished])
 }
 
 /// #1248: public "become a media partner" application (org-level, not #791

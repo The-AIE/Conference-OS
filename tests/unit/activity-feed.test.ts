@@ -40,6 +40,8 @@ describe('activity feed taxonomy (#790)', () => {
     ['webinar.registration.imported', 'webinar'],
     ['virtual_registration.created', 'webinar'],
     ['media.application.submitted', 'media'],
+    ['media.asset.downloaded', 'media'],
+    ['media.access.revoked', 'media'],
     ['announcement.published', 'media'],
     ['sponsor.stage_changed', 'sponsor'],
     ['sponsorship.created', 'sponsor'],

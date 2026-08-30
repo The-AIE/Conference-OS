@@ -10,9 +10,12 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import {
   bulkUpdateMediaRegistrationStatus,
+  revokeMediaRegistrationAccess,
   searchMediaRegistrations,
   updateMediaRegistrationStatus,
 } from '@/app/(public)/events/[eventSlug]/media/actions';
+import MediaKitPanel, { type MediaKitFileRow } from './media-kit-panel';
+import { mediaResourcesPath } from '@/lib/media-resources';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { EmptyState, ErrorBanner, StatusBanner } from '@/components/organizer';
 import ConfirmDialog from '@/app/(admin)/organizer/events/[slug]/schedule/components/confirm-dialog';
@@ -30,6 +33,8 @@ export interface MediaRegistrationRow {
   status: 'SUBMITTED' | 'APPROVED' | 'DENIED';
   reviewedBy: string | null;
   reviewNotes: string | null;
+  accessToken?: string | null;
+  revokedAt?: Date | string | null;
   createdAt: Date | string;
   updatedAt: Date | string;
 }
@@ -89,6 +94,8 @@ interface MediaManagementClientProps {
     status: string;
     sort: string;
   };
+  pressKitBoilerplate: string | null;
+  pressKitFiles: MediaKitFileRow[];
 }
 
 const STATUS_COLORS = {
@@ -196,12 +203,15 @@ function MediaRegistrationDetail({ app }: { app: MediaRegistrationRow }) {
 export default function MediaManagementClient({
   eventId,
   eventName,
+  eventSlug,
   applications,
   totalCount,
   pageSize,
   currentPage,
   stats,
   currentFilters,
+  pressKitBoilerplate,
+  pressKitFiles,
 }: MediaManagementClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -215,11 +225,12 @@ export default function MediaManagementClient({
   // Confirmation before a terminal, email-triggering decision (#791 round 2
   // HIGH finding) — single-row and bulk share one dialog.
   const [pendingDecision, setPendingDecision] = useState<{
-    kind: 'single' | 'bulk';
+    kind: 'single' | 'bulk' | 'revoke';
     id?: string;
-    status: 'APPROVED' | 'DENIED';
+    status?: 'APPROVED' | 'DENIED';
     count: number;
   } | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Search results live in local state and are fetched via a POST-based
   // Server Action rather than a `?q=` URL param, so an applicant email
@@ -479,13 +490,49 @@ export default function MediaManagementClient({
     setPendingDecision({ kind: 'bulk', status, count: selectedIds.size });
   };
 
+  const copyResourcesLink = async (app: MediaRegistrationRow) => {
+    if (!app.accessToken) return;
+    const path = mediaResourcesPath(eventSlug, app.accessToken);
+    const href =
+      typeof window === 'undefined' ? path : `${window.location.origin}${path}`;
+    try {
+      await navigator.clipboard.writeText(href);
+      setCopiedId(app.id);
+    } catch {
+      setError('Could not copy the resources link.');
+    }
+  };
+
+  const performRevoke = async (id: string) => {
+    setIsLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const result = await revokeMediaRegistrationAccess(id);
+      if (result.success) {
+        setSuccess('Press-kit token revoked. The resources page now 404s.');
+        await refreshAfterMutation();
+      } else {
+        setError(result.error || 'Failed to revoke access');
+      }
+    } catch {
+      setError('Failed to revoke access. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const confirmPendingDecision = async () => {
     if (!pendingDecision) return;
     const decision = pendingDecision;
     setPendingDecision(null);
-    if (decision.kind === 'single' && decision.id) {
+    if (decision.kind === 'revoke' && decision.id) {
+      await performRevoke(decision.id);
+      return;
+    }
+    if (decision.kind === 'single' && decision.id && decision.status) {
       await performStatusUpdate(decision.id, decision.status);
-    } else if (decision.kind === 'bulk') {
+    } else if (decision.kind === 'bulk' && decision.status) {
       await performBulk(decision.status);
     }
   };
@@ -505,6 +552,12 @@ export default function MediaManagementClient({
             ticket yet — that is a separate step.
           </p>
         </header>
+
+        <MediaKitPanel
+          eventSlug={eventSlug}
+          boilerplate={pressKitBoilerplate}
+          files={pressKitFiles}
+        />
 
         <div className="grid md:grid-cols-4 gap-4 mb-8">
           {[
@@ -835,6 +888,41 @@ export default function MediaManagementClient({
                                   </button>
                                 </div>
                               </div>
+                            ) : app.status === 'APPROVED' ? (
+                              <div className="flex flex-col gap-2 min-w-[10rem]">
+                                {app.revokedAt ? (
+                                  <span className="text-xs font-medium text-red-700 dark:text-red-300">
+                                    Token revoked
+                                  </span>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={isLoading || !app.accessToken}
+                                      onClick={() => void copyResourcesLink(app)}
+                                      className="px-2 py-1 text-xs font-medium rounded border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                                    >
+                                      {copiedId === app.id
+                                        ? 'Link copied'
+                                        : 'Copy resources link'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isLoading}
+                                      onClick={() =>
+                                        setPendingDecision({
+                                          kind: 'revoke',
+                                          id: app.id,
+                                          count: 1,
+                                        })
+                                      }
+                                      className="px-2 py-1 text-xs font-medium rounded bg-red-600 hover:bg-red-700 disabled:bg-slate-400 text-white"
+                                    >
+                                      Revoke token
+                                    </button>
+                                  </>
+                                )}
+                              </div>
                             ) : (
                               <span className="text-xs text-slate-500 dark:text-slate-400">
                                 —
@@ -892,22 +980,27 @@ export default function MediaManagementClient({
         open={pendingDecision !== null}
         title={
           pendingDecision
-            ? pendingDecision.count > 1
-              ? `${pendingDecision.status === 'APPROVED' ? 'Approve' : 'Deny'} ${pendingDecision.count} applications?`
-              : `${pendingDecision.status === 'APPROVED' ? 'Approve' : 'Deny'} this application?`
+            ? pendingDecision.kind === 'revoke'
+              ? 'Revoke this press-kit token?'
+              : pendingDecision.count > 1
+                ? `${pendingDecision.status === 'APPROVED' ? 'Approve' : 'Deny'} ${pendingDecision.count} applications?`
+                : `${pendingDecision.status === 'APPROVED' ? 'Approve' : 'Deny'} this application?`
             : ''
         }
         description={
           pendingDecision
-            ? `This ${pendingDecision.count > 1 ? 'decision applies to every selected application and is' : 'decision is'} terminal — it cannot be changed afterward, and each applicant will receive a notification email.`
+            ? pendingDecision.kind === 'revoke'
+              ? 'The journalist will immediately get a not-found page. This cannot be undone from here.'
+              : `This ${pendingDecision.count > 1 ? 'decision applies to every selected application and is' : 'decision is'} terminal — it cannot be changed afterward, and each applicant will receive a notification email.`
             : ''
         }
-        // Neither decision is a delete — ConfirmDialog's "Delete" label
+        // Neither approve/deny is a delete — ConfirmDialog's "Delete" label
         // only fits isDangerous's red/destructive styling, which doesn't
         // describe an approval. Keep the shared component's default
         // "Confirm" wording for both outcomes; the terminal/email warning
         // is carried in the description text above instead.
-        isDangerous={false}
+        isDangerous={pendingDecision?.kind === 'revoke'}
+        confirmLabel={pendingDecision?.kind === 'revoke' ? 'Revoke' : undefined}
         onConfirm={() => void confirmPendingDecision()}
         onCancel={() => setPendingDecision(null)}
       />

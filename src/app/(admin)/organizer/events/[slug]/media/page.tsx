@@ -42,7 +42,23 @@ export default async function MediaRegistrationsPage({
 
   const event = await prisma.event.findUnique({
     where: { slug },
-    select: { id: true, name: true, slug: true },
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      pressKitBoilerplate: true,
+      mediaResourceFiles: {
+        orderBy: { uploadedAt: 'desc' },
+        select: {
+          id: true,
+          url: true,
+          filename: true,
+          kind: true,
+          isPublished: true,
+          uploadedAt: true,
+        },
+      },
+    },
   });
 
   if (!event) {
@@ -147,6 +163,8 @@ export default async function MediaRegistrationsPage({
         status: statusFilter,
         sort: sortBy,
       }}
+      pressKitBoilerplate={event.pressKitBoilerplate ?? null}
+      pressKitFiles={event.mediaResourceFiles ?? []}
     />
   );
 }

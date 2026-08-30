@@ -376,6 +376,97 @@ async function decideMediaRegistration(
 }
 
 /**
+ * Organizer/admin only: revoke a press-kit token (#793).
+ * Atomic compare-and-set: only an APPROVED, not-yet-revoked row flips.
+ * The public resources page 404s the moment `revokedAt` is set.
+ */
+export async function revokeMediaRegistrationAccess(
+  applicationId: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    let actorId: string;
+    try {
+      actorId = await requireAdmin();
+    } catch {
+      return { success: false, error: 'Unauthorized' };
+    }
+
+    if (typeof applicationId !== 'string' || applicationId.length === 0) {
+      return { success: false, error: 'Application not found' };
+    }
+
+    const application = await prisma.mediaRegistration.findUnique({
+      where: { id: applicationId },
+      include: {
+        event: { select: { id: true, name: true, slug: true } },
+      },
+    });
+
+    if (!application) {
+      return { success: false, error: 'Application not found' };
+    }
+
+    await assertNotDemoEvent(application.eventId);
+
+    if (application.status !== 'APPROVED') {
+      return {
+        success: false,
+        error: 'Only approved media credentials can be revoked.',
+      };
+    }
+
+    if (application.revokedAt) {
+      return { success: false, error: 'This press-kit token is already revoked.' };
+    }
+
+    const claim = await prisma.mediaRegistration.updateMany({
+      where: {
+        id: applicationId,
+        status: 'APPROVED',
+        revokedAt: null,
+      },
+      data: { revokedAt: new Date() },
+    });
+
+    if (claim.count !== 1) {
+      return {
+        success: false,
+        error: 'This press-kit token is already revoked.',
+      };
+    }
+
+    const fullName = `${application.firstName} ${application.lastName}`.trim();
+    await recordActivity({
+      eventId: application.eventId,
+      name: ACTIVITY_EVENT_NAMES.mediaAccessRevoked,
+      summary: `Media press-kit access revoked: ${fullName} (${application.outlet})`,
+      subject: { kind: 'media_application', id: application.id },
+      fields: {
+        firstName: application.firstName,
+        lastName: application.lastName,
+        outlet: application.outlet,
+        mediaRegistrationId: application.id,
+        revoked: true,
+      },
+      actorType: 'HUMAN',
+      actorId,
+    });
+
+    if (application.event.slug) {
+      revalidatePath(`/organizer/events/${application.event.slug}/media`);
+      revalidatePath(
+        `/events/${application.event.slug}/media/resources/${application.accessToken}`
+      );
+    }
+
+    return { success: true };
+  } catch (_error) {
+    log.error('Error revoking media registration access');
+    return { success: false, error: 'Failed to revoke access. Please try again.' };
+  }
+}
+
+/**
  * Organizer/admin only: approve or deny a media application.
  * Conversion to a comped Registration is intentionally out of scope (#792).
  */

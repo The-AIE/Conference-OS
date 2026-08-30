@@ -164,6 +164,7 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     // #917 per-event sizzle reel
     sizzleVideoUrl: null,
     sizzlePosterUrl: null,
+    pressKitBoilerplate: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,

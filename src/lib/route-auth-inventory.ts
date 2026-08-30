@@ -81,6 +81,10 @@ export const ROUTE_AUTH_GUARD_MARKERS: Record<
     { text: "embedConfig.findUnique", call: true },
     { text: "ticketInvoice.findUnique", call: true },
     { text: "groupOrder.findUnique", call: true },
+    // #793: the real check lives in resolveMediaResourcesAccess (token
+    // shape + existence + event match + APPROVED + not revoked), called
+    // directly in the route file, not inlined as a raw Prisma call here.
+    { text: "resolveMediaResourcesAccess", call: true },
   ],
   event_password: [{ text: "requirePublicEventAccess", call: true }],
 };
@@ -124,6 +128,8 @@ export const ROUTE_AUTH_INVENTORY: Record<string, RouteAuthGuardType> = {
   "src/app/api/checkout/group/route.ts": "capability_token",
   "src/app/api/checkout/route.ts": "public",
   "src/app/api/docs/route.ts": "public",
+  "src/app/api/events/[eventSlug]/media/resources/[accessToken]/download/route.ts":
+    "capability_token",
   "src/app/api/events/[eventSlug]/notify/route.ts": "public",
   "src/app/api/events/[eventSlug]/tickets/validate-discount/route.ts":
     "public",

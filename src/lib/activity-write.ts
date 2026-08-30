@@ -44,6 +44,7 @@ export const ACTIVITY_EVENT_NAMES = {
   mediaApplicationApproved: 'media.application.approved',
   mediaApplicationDenied: 'media.application.denied',
   mediaAssetDownloaded: 'media.asset.downloaded',
+  mediaAccessRevoked: 'media.access.revoked',
   /** #1248 media partner org applications + thank-you send. */
   mediaPartnerApplicationSubmitted: 'media_partner.application.submitted',
   mediaPartnerApplicationApproved: 'media_partner.application.approved',

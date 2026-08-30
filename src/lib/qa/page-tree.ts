@@ -272,6 +272,7 @@ export const QA_PAGE_TREE: readonly QaPageGroup[] = [
     children: [
       { key: 'media.apply', label: 'Media accreditation apply', path: '/events/:eventSlug/media/apply' },
       { key: 'media.confirm', label: 'Media accreditation confirm', path: '/events/:eventSlug/media/confirm' },
+      { key: 'media.resources', label: 'Media resources press kit', path: '/events/:eventSlug/media/resources/:accessToken' },
       { key: 'media.partners.apply', label: 'Media partner apply', path: '/events/:eventSlug/media-partners/apply' },
       { key: 'media.partners.confirm', label: 'Media partner confirm', path: '/events/:eventSlug/media-partners/confirm' },
     ],

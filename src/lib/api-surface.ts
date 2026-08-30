@@ -179,6 +179,20 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
 
   // ── Event helpers (product) ─────────────────────────────────────────
   {
+    path: "/api/events/{eventSlug}/media/resources/{accessToken}/download",
+    source:
+      "src/app/api/events/[eventSlug]/media/resources/[accessToken]/download/route.ts",
+    audience: "public",
+    operations: [
+      {
+        method: "GET",
+        summary:
+          "Tokenized press-kit asset download (#793); re-validates access and redirects to the curated asset URL",
+        auth: "rate_limited_public",
+      },
+    ],
+  },
+  {
     path: "/api/events/{eventSlug}/notify",
     source: "src/app/api/events/[eventSlug]/notify/route.ts",
     audience: "public",
