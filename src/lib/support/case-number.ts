@@ -62,6 +62,12 @@ export type CreateCaseWithNumberInput = {
 /**
  * Create a new case with retry on concurrent number collision (unique
  * eventId+number). Avoids TOCTOU gap between max()+1 and insert.
+ *
+ * Each attempt is its own statement against `db`. Do not wrap this retry
+ * loop inside one interactive transaction that must also survive a P2002 —
+ * a unique-constraint violation aborts the whole Postgres transaction, so
+ * the next attempt in that same transaction can never succeed. Callers that
+ * need atomicity around the create should retry the *entire* transaction.
  */
 export async function createCaseWithNumberRetry(
   input: CreateCaseWithNumberInput,

@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getSiteOrganizationId: vi.fn(),
@@ -81,8 +81,11 @@ describe('suggestEventIdFromSubject (#1745)', () => {
 });
 
 describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
+  const originalInboundDomain = process.env.SUPPORT_INBOUND_DOMAIN;
+
   beforeEach(() => {
     vi.resetAllMocks();
+    process.env.SUPPORT_INBOUND_DOMAIN = 'support.allthingsai.org';
     mocks.queueFindMany.mockResolvedValue([]);
     mocks.queueFindUnique.mockResolvedValue(SPONSORS_Q);
     mocks.ruleFindMany.mockResolvedValue([]);
@@ -94,17 +97,25 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
     mocks.ensureDefaultSupportQueues.mockResolvedValue({ created: 0, queues: [] });
   });
 
+  afterEach(() => {
+    if (originalInboundDomain === undefined) {
+      delete process.env.SUPPORT_INBOUND_DOMAIN;
+    } else {
+      process.env.SUPPORT_INBOUND_DOMAIN = originalInboundDomain;
+    }
+  });
+
   it('generic ATA alias: exact inboundAddress match wins', async () => {
     mocks.queueFindMany.mockResolvedValue([
       {
         id: 'q-ata',
         eventId: 'evt-ata',
-        inboundAddress: 'sponsors+ata@support.allthingsai.org',
+        inboundAddress: 'sponsors@support.allthingsai.org',
       },
     ]);
     const routed = await resolveEventAndQueue({
-      toAddresses: ['sponsors+ata@support.allthingsai.org'],
-      fromEmail: 'rep@sponsor.com',
+      toAddresses: ['sponsors@support.allthingsai.org'],
+      fromEmail: 'unknown@example.com',
       subject: 'Hello',
     });
     expect(routed).toEqual({
@@ -134,7 +145,116 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
     });
   });
 
+  it('plus-tag alias beats a generic inboundAddress match', async () => {
+    mocks.queueFindMany.mockResolvedValue([
+      {
+        id: 'q-generic',
+        eventId: 'evt-generic',
+        inboundAddress: 'sponsors@support.allthingsai.org',
+      },
+    ]);
+    mocks.eventFindUnique.mockResolvedValue({ id: 'evt-2026', slug: 'ata-2026' });
+    mocks.queueFindUnique.mockResolvedValue({ id: 'q-sp', eventId: 'evt-2026' });
+    const routed = await resolveEventAndQueue({
+      toAddresses: [
+        'sponsors@support.allthingsai.org',
+        'sponsors+ata-2026@support.allthingsai.org',
+      ],
+      fromEmail: 'rep@sponsor.com',
+      subject: 'Hello',
+    });
+    expect(routed).toEqual({
+      eventId: 'evt-2026',
+      queueId: 'q-sp',
+      via: 'sponsors_plus_slug',
+    });
+  });
+
+  it('rejects a plus-tag on an attacker-controlled domain', async () => {
+    mocks.queueFindMany.mockResolvedValue([
+      {
+        id: 'q-generic',
+        eventId: 'evt-generic',
+        inboundAddress: 'sponsors@support.allthingsai.org',
+      },
+    ]);
+    const routed = await resolveEventAndQueue({
+      toAddresses: [
+        'sponsors@support.allthingsai.org',
+        'sponsors+ata-2026@attacker.example',
+      ],
+      fromEmail: 'unknown@example.com',
+      subject: 'Hello',
+    });
+    expect(routed).toEqual({
+      eventId: 'evt-generic',
+      queueId: 'q-generic',
+      via: 'inbound_address',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  });
+
   it('unique open deal routes to that deal\'s event', async () => {
+    mocks.contactFindUnique.mockResolvedValue({
+      id: 'c1',
+      links: [{ subjectId: 'es-1', eventId: 'evt-deal' }],
+    });
+    mocks.eventSponsorFindMany.mockResolvedValue([
+      { id: 'es-1', eventId: 'evt-deal', paid: false, pipelineStage: 'COMMITTED' },
+    ]);
+    mocks.queueFindUnique.mockResolvedValue({ id: 'q-sp', eventId: 'evt-deal' });
+    const routed = await resolveEventAndQueue({
+      toAddresses: ['sponsors@allthingsai.org'],
+      fromEmail: 'rep@sponsor.com',
+      subject: 'Hello',
+    });
+    expect(routed).toEqual({
+      eventId: 'evt-deal',
+      queueId: 'q-sp',
+      via: 'unique_open_deal',
+    });
+  });
+
+  it('unique open deal beats a generic inboundAddress match', async () => {
+    mocks.queueFindMany.mockResolvedValue([
+      {
+        id: 'q-generic',
+        eventId: 'evt-generic',
+        inboundAddress: 'sponsors@support.allthingsai.org',
+      },
+    ]);
+    mocks.contactFindUnique.mockResolvedValue({
+      id: 'c1',
+      links: [{ subjectId: 'es-1', eventId: 'evt-deal' }],
+    });
+    mocks.eventSponsorFindMany.mockResolvedValue([
+      { id: 'es-1', eventId: 'evt-deal', paid: false, pipelineStage: 'COMMITTED' },
+    ]);
+    mocks.queueFindUnique.mockResolvedValue({ id: 'q-sp', eventId: 'evt-deal' });
+    const routed = await resolveEventAndQueue({
+      toAddresses: ['sponsors@support.allthingsai.org'],
+      fromEmail: 'rep@sponsor.com',
+      subject: 'Hello',
+    });
+    expect(routed).toEqual({
+      eventId: 'evt-deal',
+      queueId: 'q-sp',
+      via: 'unique_open_deal',
+    });
+  });
+
+  it('unique open deal beats a cross-event TO_ADDRESS rule', async () => {
+    mocks.ruleFindMany.mockResolvedValue([
+      {
+        id: 'rule-1',
+        eventId: 'evt-rule',
+        queueId: 'q-rule',
+        matchKind: 'TO_ADDRESS',
+        matchValue: 'sponsors@allthingsai.org',
+        priority: 1,
+        enabled: true,
+      },
+    ]);
     mocks.contactFindUnique.mockResolvedValue({
       id: 'c1',
       links: [{ subjectId: 'es-1', eventId: 'evt-deal' }],

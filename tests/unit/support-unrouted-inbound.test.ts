@@ -10,17 +10,15 @@ const mocks = vi.hoisted(() => ({
   unroutedCreate: vi.fn(),
   unroutedFindUnique: vi.fn(),
   unroutedUpdate: vi.fn(),
+  unroutedUpdateMany: vi.fn(),
   eventFindUnique: vi.fn(),
   queueFindUnique: vi.fn(),
   ensureDefaultSupportQueues: vi.fn(),
   getNewCasePriorityForQueue: vi.fn(),
   resolveCrmLinkForSender: vi.fn(),
   getSiteOrganizationId: vi.fn(),
-  transaction: vi.fn(),
-  txUnroutedFindUnique: vi.fn(),
-  txUnroutedUpdate: vi.fn(),
-  txCaseCreate: vi.fn(),
-  txAggregate: vi.fn(),
+  aggregate: vi.fn(),
+  caseCreate: vi.fn(),
 }));
 
 vi.mock('@/lib/support/queues', () => ({
@@ -39,10 +37,14 @@ vi.mock('@/lib/db', () => ({
       create: mocks.unroutedCreate,
       findUnique: mocks.unroutedFindUnique,
       update: mocks.unroutedUpdate,
+      updateMany: mocks.unroutedUpdateMany,
     },
     event: { findUnique: mocks.eventFindUnique },
     supportQueue: { findUnique: mocks.queueFindUnique },
-    $transaction: mocks.transaction,
+    supportCase: {
+      aggregate: mocks.aggregate,
+      create: mocks.caseCreate,
+    },
   },
 }));
 
@@ -129,35 +131,10 @@ describe('resolveUnroutedInboundToEvent (#1745)', () => {
     mocks.queueFindUnique.mockResolvedValue({ id: 'q-sp' });
     mocks.getNewCasePriorityForQueue.mockResolvedValue('HIGH');
     mocks.resolveCrmLinkForSender.mockResolvedValue(null);
-    mocks.txUnroutedFindUnique.mockResolvedValue({
-      resolvedAt: null,
-      resolvedCaseId: null,
-    });
-    mocks.txAggregate.mockResolvedValue({ _max: { number: 3 } });
-    mocks.txCaseCreate.mockResolvedValue({ id: 'case-new', number: 4 });
-    mocks.txUnroutedUpdate.mockResolvedValue({});
-    mocks.transaction.mockImplementation(
-      async (fn: (tx: {
-        unroutedInboundEmail: {
-          findUnique: typeof mocks.txUnroutedFindUnique;
-          update: typeof mocks.txUnroutedUpdate;
-        };
-        supportCase: {
-          aggregate: typeof mocks.txAggregate;
-          create: typeof mocks.txCaseCreate;
-        };
-      }) => Promise<unknown>) =>
-        fn({
-          unroutedInboundEmail: {
-            findUnique: mocks.txUnroutedFindUnique,
-            update: mocks.txUnroutedUpdate,
-          },
-          supportCase: {
-            aggregate: mocks.txAggregate,
-            create: mocks.txCaseCreate,
-          },
-        }),
-    );
+    mocks.unroutedUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.aggregate.mockResolvedValue({ _max: { number: 3 } });
+    mocks.caseCreate.mockResolvedValue({ id: 'case-new', number: 4 });
+    mocks.unroutedUpdate.mockResolvedValue({});
   });
 
   it('creates a real SupportCase via nextCaseNumber and stamps resolvedCaseId', async () => {
@@ -171,13 +148,52 @@ describe('resolveUnroutedInboundToEvent (#1745)', () => {
       caseNumber: 4,
       eventSlug: 'ata',
     });
-    expect(mocks.txCaseCreate).toHaveBeenCalled();
-    expect(mocks.txUnroutedUpdate).toHaveBeenCalledWith({
+    expect(mocks.unroutedUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'u1', resolvedAt: null, resolvedCaseId: null },
+      data: { resolvedAt: expect.any(Date) },
+    });
+    expect(mocks.caseCreate).toHaveBeenCalled();
+    expect(mocks.unroutedUpdate).toHaveBeenCalledWith({
       where: { id: 'u1' },
       data: expect.objectContaining({
         resolvedCaseId: 'case-new',
       }),
     });
+  });
+
+  it('retries number allocation on P2002 without wrapping the loop in one transaction', async () => {
+    mocks.aggregate
+      .mockResolvedValueOnce({ _max: { number: 3 } })
+      .mockResolvedValueOnce({ _max: { number: 4 } });
+    mocks.caseCreate
+      .mockRejectedValueOnce({ code: 'P2002' })
+      .mockResolvedValueOnce({ id: 'case-new', number: 5 });
+
+    const result = await resolveUnroutedInboundToEvent({
+      unroutedId: 'u1',
+      destinationEventId: 'evt-1',
+    });
+    expect(result).toEqual({
+      ok: true,
+      caseId: 'case-new',
+      caseNumber: 5,
+      eventSlug: 'ata',
+    });
+    expect(mocks.caseCreate).toHaveBeenCalledTimes(2);
+    expect(mocks.unroutedUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects when another promotion already claimed the held row', async () => {
+    mocks.unroutedUpdateMany.mockResolvedValue({ count: 0 });
+    const result = await resolveUnroutedInboundToEvent({
+      unroutedId: 'u1',
+      destinationEventId: 'evt-1',
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: 'Already assigned to an event',
+    });
+    expect(mocks.caseCreate).not.toHaveBeenCalled();
   });
 });
 

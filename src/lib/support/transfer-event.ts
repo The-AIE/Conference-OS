@@ -52,31 +52,33 @@ export type SupportCaseTransferDiff = {
   reason: string;
 };
 
+class TransferRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TransferRejectedError';
+  }
+}
+
 export async function transferSupportCaseToEvent(input: {
   caseId: string;
   destinationEventId: string;
   actorId: string;
   reason?: string | null;
 }): Promise<TransferEventResult> {
-  const source = await prisma.supportCase.findUnique({
+  // Cheap existence / dest checks stay outside the txn. The source-state
+  // used for the move and the audit log is always re-read inside it.
+  const existing = await prisma.supportCase.findUnique({
     where: { id: input.caseId },
-    select: {
-      id: true,
-      eventId: true,
-      queueId: true,
-      number: true,
-      event: { select: { id: true, slug: true } },
-    },
+    select: { id: true, eventId: true },
   });
-  if (!source) return { ok: false, error: 'Case not found' };
+  if (!existing) return { ok: false, error: 'Case not found' };
 
   const destination = await prisma.event.findUnique({
     where: { id: input.destinationEventId },
     select: { id: true, slug: true },
   });
   if (!destination) return { ok: false, error: 'Destination event not found' };
-  if (!source.event) return { ok: false, error: 'Source event not found' };
-  if (destination.id === source.eventId) {
+  if (destination.id === existing.eventId) {
     return { ok: false, error: 'Case is already on that event' };
   }
 
@@ -90,70 +92,102 @@ export async function transferSupportCaseToEvent(input: {
 
   const reason = (input.reason ?? '').trim().slice(0, 500) || 'Organizer transfer';
 
+  // Number allocation retries as SEPARATE transactions. A P2002 unique
+  // violation aborts the whole Postgres transaction, so retrying nextCaseNumber
+  // inside the same interactive transaction can never succeed.
   const maxAttempts = 5;
-  try {
-    const transferred = await prisma.$transaction(async (tx) => {
-      let destinationNumber = 0;
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        destinationNumber = await nextCaseNumber(destination.id, tx);
-        try {
-          await tx.supportCase.update({
-            where: { id: source.id },
-            data: {
-              eventId: destination.id,
-              queueId: destinationQueueId,
-              number: destinationNumber,
-              ...optionalSubjectKindWriteFields(null),
-              subjectId: null,
-            },
-          });
-          break;
-        } catch (err) {
-          if (isPrismaUniqueConflict(err) && attempt < maxAttempts - 1) {
-            continue;
-          }
-          throw err;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const transferred = await prisma.$transaction(async (tx) => {
+        const source = await tx.supportCase.findUnique({
+          where: { id: input.caseId },
+          select: {
+            id: true,
+            eventId: true,
+            queueId: true,
+            number: true,
+            event: { select: { id: true, slug: true } },
+          },
+        });
+        if (!source) throw new TransferRejectedError('Case not found');
+        if (!source.event) {
+          throw new TransferRejectedError('Source event not found');
         }
-      }
-      if (!destinationNumber) {
-        throw new Error('failed to allocate support case number');
-      }
+        if (destination.id === source.eventId) {
+          throw new TransferRejectedError('Case is already on that event');
+        }
 
-      const diff: SupportCaseTransferDiff = {
-        sourceEventId: source.eventId,
-        sourceQueueId: source.queueId,
-        sourceNumber: source.number,
-        destinationEventId: destination.id,
-        destinationQueueId: destinationQueueId,
-        destinationNumber,
-        reason,
-      };
+        const destinationNumber = await nextCaseNumber(destination.id, tx);
+        const updated = await tx.supportCase.updateMany({
+          where: {
+            id: source.id,
+            eventId: source.eventId,
+            queueId: source.queueId,
+            number: source.number,
+          },
+          data: {
+            eventId: destination.id,
+            queueId: destinationQueueId,
+            number: destinationNumber,
+            ...optionalSubjectKindWriteFields(null),
+            subjectId: null,
+          },
+        });
+        if (updated.count !== 1) {
+          throw new TransferRejectedError(
+            'Case was transferred by another request',
+          );
+        }
 
-      await tx.auditLog.create({
-        data: {
-          actorType: 'HUMAN',
-          actorId: input.actorId,
-          action: SUPPORT_CASE_TRANSFER_EVENT_ACTION,
-          entityType: 'SupportCase',
-          entityId: source.id,
-          diff,
-        },
+        const diff: SupportCaseTransferDiff = {
+          sourceEventId: source.eventId,
+          sourceQueueId: source.queueId,
+          sourceNumber: source.number,
+          destinationEventId: destination.id,
+          destinationQueueId: destinationQueueId,
+          destinationNumber,
+          reason,
+        };
+
+        await tx.auditLog.create({
+          data: {
+            actorType: 'HUMAN',
+            actorId: input.actorId,
+            action: SUPPORT_CASE_TRANSFER_EVENT_ACTION,
+            entityType: 'SupportCase',
+            entityId: source.id,
+            diff,
+          },
+        });
+
+        return {
+          destinationNumber,
+          sourceEventSlug: source.event.slug,
+        };
       });
 
-      return { destinationNumber };
-    });
-
-    return {
-      ok: true,
-      caseId: source.id,
-      sourceEventSlug: source.event.slug,
-      destinationEventSlug: destination.slug,
-      destinationNumber: transferred.destinationNumber,
-    };
-  } catch (err) {
-    if (err instanceof Error && err.message === 'failed to allocate support case number') {
-      return { ok: false, error: err.message };
+      return {
+        ok: true,
+        caseId: input.caseId,
+        sourceEventSlug: transferred.sourceEventSlug,
+        destinationEventSlug: destination.slug,
+        destinationNumber: transferred.destinationNumber,
+      };
+    } catch (err) {
+      if (err instanceof TransferRejectedError) {
+        return { ok: false, error: err.message };
+      }
+      if (isPrismaUniqueConflict(err) && attempt < maxAttempts - 1) {
+        continue;
+      }
+      if (
+        err instanceof Error &&
+        err.message === 'failed to allocate support case number'
+      ) {
+        return { ok: false, error: err.message };
+      }
+      throw err;
     }
-    throw err;
   }
+  return { ok: false, error: 'failed to allocate support case number' };
 }

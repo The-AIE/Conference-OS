@@ -152,48 +152,47 @@ export async function resolveUnroutedInboundToEvent(input: {
   });
   const priority = await getNewCasePriorityForQueue(queueId);
 
+  // Claim the held row first (CAS). Number allocation then uses
+  // createCaseWithNumberRetry against prisma — not inside one interactive
+  // transaction that a P2002 would abort. Same pattern as inbound create.
+  const claimed = await prisma.unroutedInboundEmail.updateMany({
+    where: {
+      id: held.id,
+      resolvedAt: null,
+      resolvedCaseId: null,
+    },
+    data: { resolvedAt: new Date() },
+  });
+  if (claimed.count !== 1) {
+    return { ok: false, error: 'Already assigned to an event' };
+  }
+
   try {
-    const created = await prisma.$transaction(async (tx) => {
-      const fresh = await tx.unroutedInboundEmail.findUnique({
-        where: { id: held.id },
-        select: { resolvedAt: true, resolvedCaseId: true },
-      });
-      if (fresh?.resolvedAt || fresh?.resolvedCaseId) {
-        throw new Error('ALREADY_RESOLVED');
-      }
-      const caseRow = await createCaseWithNumberRetry(
-        {
-          eventId: event.id,
-          queueId,
-          subject: payload.subject,
-          fromEmail: payload.fromEmail,
-          fromName: payload.fromName,
-          priority,
-          subjectKind: crm?.subjectKind ?? null,
-          subjectId: crm?.subjectId ?? null,
-          message: {
-            messageId: payload.messageId,
-            inReplyTo: payload.inReplyTo,
-            referencesHeader: payload.referencesHeader,
-            fromEmail: payload.fromEmail,
-            toEmails: payload.toEmails,
-            subject: payload.subject,
-            bodyText: payload.bodyText,
-            bodyHtmlSanitized: payload.bodyHtmlSanitized,
-            attachmentsJson: payload.attachmentsJson,
-            resendEmailId: payload.resendEmailId,
-          },
-        },
-        tx,
-      );
-      await tx.unroutedInboundEmail.update({
-        where: { id: held.id },
-        data: {
-          resolvedAt: new Date(),
-          resolvedCaseId: caseRow.id,
-        },
-      });
-      return caseRow;
+    const created = await createCaseWithNumberRetry({
+      eventId: event.id,
+      queueId,
+      subject: payload.subject,
+      fromEmail: payload.fromEmail,
+      fromName: payload.fromName,
+      priority,
+      subjectKind: crm?.subjectKind ?? null,
+      subjectId: crm?.subjectId ?? null,
+      message: {
+        messageId: payload.messageId,
+        inReplyTo: payload.inReplyTo,
+        referencesHeader: payload.referencesHeader,
+        fromEmail: payload.fromEmail,
+        toEmails: payload.toEmails,
+        subject: payload.subject,
+        bodyText: payload.bodyText,
+        bodyHtmlSanitized: payload.bodyHtmlSanitized,
+        attachmentsJson: payload.attachmentsJson,
+        resendEmailId: payload.resendEmailId,
+      },
+    });
+    await prisma.unroutedInboundEmail.update({
+      where: { id: held.id },
+      data: { resolvedCaseId: created.id },
     });
     return {
       ok: true,
@@ -202,9 +201,10 @@ export async function resolveUnroutedInboundToEvent(input: {
       eventSlug: event.slug,
     };
   } catch (err) {
-    if (err instanceof Error && err.message === 'ALREADY_RESOLVED') {
-      return { ok: false, error: 'Already assigned to an event' };
-    }
+    await prisma.unroutedInboundEmail.updateMany({
+      where: { id: held.id, resolvedCaseId: null },
+      data: { resolvedAt: null },
+    });
     if (isPrismaUniqueConflict(err)) {
       return { ok: false, error: 'Duplicate message already stored as a case' };
     }

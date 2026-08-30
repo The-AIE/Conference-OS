@@ -12,15 +12,17 @@ import 'server-only';
  * Thread-match is checked by the inbound pipeline BEFORE this module runs
  * and always wins. This file is the ordered list of new-mail tiers:
  *
- *   1. Exact SupportQueue.inboundAddress (generic ATA alias)
- *   2. `sponsors+<event-slug>@<receiving-domain>` recipient
- *   3. QueueRoutingRule TO_ADDRESS across events
- *   4. Sender → exactly one open sponsorship deal
+ *   1. `sponsors+<event-slug>@<receiving-domain>` recipient
+ *   2. Sender → exactly one open sponsorship deal
+ *   3. Exact SupportQueue.inboundAddress (generic ATA alias)
+ *   4. QueueRoutingRule TO_ADDRESS across events
  *   5. Organization.sponsorshipInboxEventId
  *   6. Exactly one eligible current/upcoming Event
  *   7. Fail closed (caller holds as UnroutedInboundEmail)
  *
- * The previous sole-default-event shortcut is intentionally NOT a catch-all.
+ * Generic inboundAddress / TO_ADDRESS matches must never beat a plus-tag
+ * alias or a unique-open-deal match. The previous sole-default-event
+ * shortcut is intentionally NOT a catch-all.
  */
 
 import type { Prisma } from '@prisma/client';
@@ -31,7 +33,10 @@ import {
   normalizeCrmEmail,
 } from '@/lib/crm/local-core';
 import { SPONSORS_QUEUE_SLUG } from '@/lib/support/defaults';
-import { firstSponsorsPlusEventSlug } from '@/lib/support/plus-tag';
+import {
+  firstSponsorsPlusEventSlug,
+  receivingDomainsFromInboundAddresses,
+} from '@/lib/support/plus-tag';
 import {
   matchQueueByInboundAddress,
   selectRoutingQueue,
@@ -145,22 +150,20 @@ export async function resolveEventAndQueue(input: {
   subject: string | null;
   now?: Date;
 }): Promise<{ eventId: string; queueId: string; via: NewMailRouteVia } | null> {
-  // 1) Exact queue inboundAddress match (generic ATA alias).
   const queues = await prisma.supportQueue.findMany({
     where: { inboundAddress: { not: null } },
     select: { id: true, eventId: true, inboundAddress: true },
   });
-  const byAddr = matchQueueByInboundAddress(queues, input.toAddresses);
-  if (byAddr) {
-    return {
-      eventId: byAddr.eventId,
-      queueId: byAddr.id,
-      via: 'inbound_address',
-    };
-  }
+  const allowedDomains = receivingDomainsFromInboundAddresses(
+    queues.map((q) => q.inboundAddress),
+    [process.env.SUPPORT_INBOUND_DOMAIN],
+  );
 
-  // 2) sponsors+<event-slug> recipient.
-  const plusSlug = firstSponsorsPlusEventSlug(input.toAddresses);
+  // 1) sponsors+<event-slug>@<receiving-domain> recipient.
+  const plusSlug = firstSponsorsPlusEventSlug(
+    input.toAddresses,
+    allowedDomains,
+  );
   if (plusSlug) {
     const event = await prisma.event.findUnique({
       where: { slug: plusSlug },
@@ -178,7 +181,34 @@ export async function resolveEventAndQueue(input: {
     }
   }
 
-  // 3) TO_ADDRESS routing rules across events (first match by priority).
+  // 2) Sender maps to exactly one open sponsorship deal.
+  if (input.fromEmail) {
+    const deals = await resolveOpenSponsorshipDealsForSender(input.fromEmail);
+    if (deals.length === 1) {
+      const deal = deals[0];
+      const queueId = await getSponsorsQueueId(deal.eventId);
+      if (queueId) {
+        return {
+          eventId: deal.eventId,
+          queueId,
+          via: 'unique_open_deal',
+        };
+      }
+    }
+  }
+
+  // 3) Exact queue inboundAddress match (generic ATA alias). After plus-tag
+  // and unique-deal so a generic mailbox cannot steal a more specific match.
+  const byAddr = matchQueueByInboundAddress(queues, input.toAddresses);
+  if (byAddr) {
+    return {
+      eventId: byAddr.eventId,
+      queueId: byAddr.id,
+      via: 'inbound_address',
+    };
+  }
+
+  // 4) TO_ADDRESS routing rules across events (first match by priority).
   const toRules = await prisma.queueRoutingRule.findMany({
     where: { enabled: true, matchKind: 'TO_ADDRESS' },
     orderBy: [{ priority: 'asc' }, { id: 'asc' }],
@@ -208,22 +238,6 @@ export async function resolveEventAndQueue(input: {
         queueId: decision.queueId,
         via: 'to_address_rule',
       };
-    }
-  }
-
-  // 4) Sender maps to exactly one open sponsorship deal.
-  if (input.fromEmail) {
-    const deals = await resolveOpenSponsorshipDealsForSender(input.fromEmail);
-    if (deals.length === 1) {
-      const deal = deals[0];
-      const queueId = await getSponsorsQueueId(deal.eventId);
-      if (queueId) {
-        return {
-          eventId: deal.eventId,
-          queueId,
-          via: 'unique_open_deal',
-        };
-      }
     }
   }
 

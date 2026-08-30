@@ -12,8 +12,9 @@ const mocks = vi.hoisted(() => ({
   queueFindUnique: vi.fn(),
   ensureDefaultSupportQueues: vi.fn(),
   transaction: vi.fn(),
+  txCaseFindUnique: vi.fn(),
   txAggregate: vi.fn(),
-  txCaseUpdate: vi.fn(),
+  txCaseUpdateMany: vi.fn(),
   txAuditCreate: vi.fn(),
 }));
 
@@ -34,39 +35,43 @@ import {
   transferSupportCaseToEvent,
 } from '@/lib/support/transfer-event';
 
+const SOURCE = {
+  id: 'case-1',
+  eventId: 'evt-src',
+  queueId: 'q-src',
+  number: 12,
+  event: { id: 'evt-src', slug: 'ata-2025' },
+};
+
+function txClient() {
+  return {
+    supportCase: {
+      findUnique: mocks.txCaseFindUnique,
+      aggregate: mocks.txAggregate,
+      updateMany: mocks.txCaseUpdateMany,
+    },
+    auditLog: { create: mocks.txAuditCreate },
+  };
+}
+
 describe('transferSupportCaseToEvent (#1745)', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.caseFindUnique.mockResolvedValue({
-      id: 'case-1',
-      eventId: 'evt-src',
-      queueId: 'q-src',
-      number: 12,
-      event: { id: 'evt-src', slug: 'ata-2025' },
+      id: SOURCE.id,
+      eventId: SOURCE.eventId,
     });
     mocks.eventFindUnique.mockResolvedValue({
       id: 'evt-dst',
       slug: 'ata-2026',
     });
     mocks.queueFindUnique.mockResolvedValue({ id: 'q-sponsors-dst' });
+    mocks.txCaseFindUnique.mockResolvedValue(SOURCE);
     mocks.txAggregate.mockResolvedValue({ _max: { number: 40 } });
-    mocks.txCaseUpdate.mockResolvedValue({ id: 'case-1' });
+    mocks.txCaseUpdateMany.mockResolvedValue({ count: 1 });
     mocks.txAuditCreate.mockResolvedValue({ id: 'audit-1' });
-    mocks.transaction.mockImplementation(
-      async (fn: (tx: {
-        supportCase: {
-          aggregate: typeof mocks.txAggregate;
-          update: typeof mocks.txCaseUpdate;
-        };
-        auditLog: { create: typeof mocks.txAuditCreate };
-      }) => Promise<unknown>) =>
-        fn({
-          supportCase: {
-            aggregate: mocks.txAggregate,
-            update: mocks.txCaseUpdate,
-          },
-          auditLog: { create: mocks.txAuditCreate },
-        }),
+    mocks.transaction.mockImplementation(async (fn: (tx: ReturnType<typeof txClient>) => Promise<unknown>) =>
+      fn(txClient()),
     );
   });
 
@@ -95,13 +100,13 @@ describe('transferSupportCaseToEvent (#1745)', () => {
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
-  it('retries destination number allocation on P2002 and writes AuditLog', async () => {
+  it('retries destination number allocation as a new transaction on P2002', async () => {
     mocks.txAggregate
       .mockResolvedValueOnce({ _max: { number: 40 } })
       .mockResolvedValueOnce({ _max: { number: 41 } });
-    mocks.txCaseUpdate
+    mocks.txCaseUpdateMany
       .mockRejectedValueOnce({ code: 'P2002' })
-      .mockResolvedValueOnce({ id: 'case-1' });
+      .mockResolvedValueOnce({ count: 1 });
 
     const result = await transferSupportCaseToEvent({
       caseId: 'case-1',
@@ -116,8 +121,16 @@ describe('transferSupportCaseToEvent (#1745)', () => {
       destinationEventSlug: 'ata-2026',
       destinationNumber: 42,
     });
-    expect(mocks.txCaseUpdate).toHaveBeenLastCalledWith({
-      where: { id: 'case-1' },
+    // P2002 aborts the first transaction; retry starts a second one.
+    expect(mocks.transaction).toHaveBeenCalledTimes(2);
+    expect(mocks.txCaseFindUnique).toHaveBeenCalledTimes(2);
+    expect(mocks.txCaseUpdateMany).toHaveBeenLastCalledWith({
+      where: {
+        id: 'case-1',
+        eventId: 'evt-src',
+        queueId: 'q-src',
+        number: 12,
+      },
       data: expect.objectContaining({
         eventId: 'evt-dst',
         queueId: 'q-sponsors-dst',
@@ -147,13 +160,27 @@ describe('transferSupportCaseToEvent (#1745)', () => {
     });
   });
 
+  it('rejects when a concurrent transfer already won the compare-and-set', async () => {
+    mocks.txCaseUpdateMany.mockResolvedValue({ count: 0 });
+    const result = await transferSupportCaseToEvent({
+      caseId: 'case-1',
+      destinationEventId: 'evt-dst',
+      actorId: 'admin-1',
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: 'Case was transferred by another request',
+    });
+    expect(mocks.txAuditCreate).not.toHaveBeenCalled();
+  });
+
   it('does not write CrmDeliverable.eventId (deliverables stay on the source event)', async () => {
     await transferSupportCaseToEvent({
       caseId: 'case-1',
       destinationEventId: 'evt-dst',
       actorId: 'admin-1',
     });
-    const updateArg = mocks.txCaseUpdate.mock.calls[0][0] as {
+    const updateArg = mocks.txCaseUpdateMany.mock.calls[0][0] as {
       data: Record<string, unknown>;
     };
     expect(updateArg.data).not.toHaveProperty('deliverables');
@@ -162,8 +189,67 @@ describe('transferSupportCaseToEvent (#1745)', () => {
     );
   });
 
-  it('rolls back when the audit write fails mid-transaction', async () => {
-    mocks.txAuditCreate.mockRejectedValue(new Error('audit boom'));
+  it('rolls back the case row when the audit write fails mid-transaction', async () => {
+    const caseRow = {
+      id: 'case-1',
+      eventId: 'evt-src',
+      queueId: 'q-src',
+      number: 12,
+      event: { id: 'evt-src', slug: 'ata-2025' },
+    };
+    mocks.transaction.mockImplementation(async (fn: (tx: {
+      supportCase: {
+        findUnique: (args: unknown) => Promise<typeof caseRow>;
+        aggregate: typeof mocks.txAggregate;
+        updateMany: (args: {
+          where: {
+            id: string;
+            eventId: string;
+            queueId: string;
+            number: number;
+          };
+          data: Record<string, unknown>;
+        }) => Promise<{ count: number }>;
+      };
+      auditLog: { create: () => Promise<never> };
+    }) => Promise<unknown>) => {
+      const snapshot = {
+        eventId: caseRow.eventId,
+        queueId: caseRow.queueId,
+        number: caseRow.number,
+      };
+      try {
+        return await fn({
+          supportCase: {
+            findUnique: async () => caseRow,
+            aggregate: mocks.txAggregate,
+            updateMany: async (args) => {
+              if (
+                caseRow.id === args.where.id &&
+                caseRow.eventId === args.where.eventId &&
+                caseRow.queueId === args.where.queueId &&
+                caseRow.number === args.where.number
+              ) {
+                Object.assign(caseRow, args.data);
+                return { count: 1 };
+              }
+              return { count: 0 };
+            },
+          },
+          auditLog: {
+            create: async () => {
+              throw new Error('audit boom');
+            },
+          },
+        });
+      } catch (err) {
+        caseRow.eventId = snapshot.eventId;
+        caseRow.queueId = snapshot.queueId;
+        caseRow.number = snapshot.number;
+        throw err;
+      }
+    });
+
     await expect(
       transferSupportCaseToEvent({
         caseId: 'case-1',
@@ -171,7 +257,10 @@ describe('transferSupportCaseToEvent (#1745)', () => {
         actorId: 'admin-1',
       }),
     ).rejects.toThrow('audit boom');
-    expect(mocks.txCaseUpdate).toHaveBeenCalled();
-    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(caseRow).toMatchObject({
+      eventId: 'evt-src',
+      queueId: 'q-src',
+      number: 12,
+    });
   });
 });

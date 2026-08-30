@@ -19,8 +19,8 @@ import 'server-only';
  *     → thread-match (In-Reply-To / References message-id; existing thread
  *       always wins, including after a cross-event transfer);
  *       reopen RESOLVED → OPEN on reply
- *     → if new case: #1745 ordered routing (inboundAddress, plus-tag,
- *       TO_ADDRESS rules, unique open deal, org sponsorship-inbox event,
+ *     → if new case: #1745 ordered routing (plus-tag, unique open deal,
+ *       inboundAddress, TO_ADDRESS rules, org sponsorship-inbox event,
  *       single current/upcoming) else fail-closed UnroutedInboundEmail
  *     → CRM auto-link (fromEmail → CrmContact → subject)
  *     → attachments → UploadThing by URL (no blobs in Postgres)
@@ -54,6 +54,7 @@ import {
 } from '@/lib/support/queues';
 import {
   getHeader,
+  inboundRoutingAddresses,
   normalizeAddressList,
   normalizeEmail,
   normalizeMessageId,
@@ -201,11 +202,12 @@ export async function processInboundEmail(
   // Prefer webhook message_id; body fetch may refine headers.
   let rawMessageId = data.message_id ?? null;
   const fromParsed = parseFromHeader(data.from);
-  const toAddresses = normalizeAddressList([
-    ...(data.to ?? []),
-    ...(data.received_for ?? []),
-    ...(data.cc ?? []),
-  ]);
+  // Routing uses To + received_for only. CC is attacker-controlled and must
+  // not participate in plus-tag / inboundAddress / TO_ADDRESS matching.
+  const toAddresses = inboundRoutingAddresses({
+    to: data.to,
+    received_for: data.received_for,
+  });
 
   // Early dedupe when message_id present on webhook (most common).
   if (rawMessageId) {
@@ -293,10 +295,13 @@ export async function processInboundEmail(
     return { ok: false, error: 'missing from email', status: 400 };
   }
   const fromName = fromParsed.name;
-  const allTo = normalizeAddressList([
-    ...toAddresses,
-    ...(received.to ?? []),
-    ...(received.received_for ?? []),
+  const allTo = inboundRoutingAddresses({
+    to: [...toAddresses, ...(received.to ?? [])],
+    received_for: received.received_for,
+  });
+  const storedToEmails = normalizeAddressList([
+    ...allTo,
+    ...(data.cc ?? []),
   ]);
 
   // #1745: existing-thread evidence always wins, by In-Reply-To / References
@@ -421,7 +426,7 @@ export async function processInboundEmail(
       payload: {
         fromEmail,
         fromName,
-        toEmails: allTo,
+        toEmails: storedToEmails,
         subject,
         bodyText,
         bodyHtmlSanitized,
@@ -459,7 +464,7 @@ export async function processInboundEmail(
         inReplyTo: inReplyTo ? normalizeMessageId(inReplyTo) : null,
         referencesHeader: references?.slice(0, 4000) ?? null,
         fromEmail,
-        toEmails: allTo,
+        toEmails: storedToEmails,
         subject,
         bodyText,
         bodyHtmlSanitized,
@@ -488,8 +493,8 @@ export async function processInboundEmail(
     // #1601: resolve INITIAL priority from the final routed queue's
     // defaultPriority (e.g. Sponsors → HIGH). Single read at the point of
     // creation — deliberately not threaded through every routing branch
-    // above (inbound-address match / plus-tag / unique-deal / org default /
-    // single upcoming / to_address rule / full rule re-run) since they all
+    // above (plus-tag / unique-deal / inbound-address match / to_address
+    // rule / org default / single upcoming / full rule re-run) since they all
     // converge on this one `queueId` before a case is ever created; one
     // read here is simpler and cannot drift from whichever path actually won.
     const priority = await getNewCasePriorityForQueue(queueId);
@@ -507,7 +512,7 @@ export async function processInboundEmail(
         inReplyTo: inReplyTo ? normalizeMessageId(inReplyTo) : null,
         referencesHeader: references?.slice(0, 4000) ?? null,
         fromEmail,
-        toEmails: allTo,
+        toEmails: storedToEmails,
         subject,
         bodyText,
         bodyHtmlSanitized,

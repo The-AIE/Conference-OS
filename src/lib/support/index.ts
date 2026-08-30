@@ -26,6 +26,7 @@ export {
   extractMessageIdsFromHeader,
   emailDomain,
   normalizeAddressList,
+  inboundRoutingAddresses,
   getHeader,
 } from '@/lib/support/parse';
 export {
@@ -40,6 +41,7 @@ export {
 export {
   parseSponsorsPlusEventSlug,
   firstSponsorsPlusEventSlug,
+  receivingDomainsFromInboundAddresses,
 } from '@/lib/support/plus-tag';
 export {
   eligibleCurrentUpcomingWhere,
