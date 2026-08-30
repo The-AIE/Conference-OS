@@ -355,10 +355,26 @@ const STOP_KEYWORDS = new Set([
   'quit',
 ]);
 
+/**
+ * START / UNSTOP re-subscribe keywords. YES is intentionally excluded:
+ * owner decision on #1610 cut the "text YES to confirm" opt-in flow, and
+ * treating YES as START would reintroduce that confirmation path.
+ */
+const START_KEYWORDS = new Set(['start', 'unstop']);
+
+function normalizeSmsKeyword(body: string | null | undefined): string | null {
+  if (!body) return null;
+  return body.trim().toLowerCase().replace(/[!.,]+$/g, '');
+}
+
 export function isSmsStopBody(body: string | null | undefined): boolean {
-  if (!body) return false;
-  const token = body.trim().toLowerCase().replace(/[!.,]+$/g, '');
-  return STOP_KEYWORDS.has(token);
+  const token = normalizeSmsKeyword(body);
+  return token !== null && STOP_KEYWORDS.has(token);
+}
+
+export function isSmsStartBody(body: string | null | undefined): boolean {
+  const token = normalizeSmsKeyword(body);
+  return token !== null && START_KEYWORDS.has(token);
 }
 
 export type SmsStopResult = {
@@ -368,24 +384,10 @@ export type SmsStopResult = {
   error?: string;
 };
 
-/**
- * Apply SMS STOP: set optedIn=false for marketing + event_updates on channel sms
- * for every email known for this phone (preference rows + registrations).
- */
-export async function applySmsStop(
-  rawPhone: string,
+async function resolveEmailsForSmsPhone(
+  phone: string,
   db: CommPreferenceDb
-): Promise<SmsStopResult> {
-  const phone = normalizePhone(rawPhone);
-  if (!phone) {
-    return {
-      ok: false,
-      phone: null,
-      emailsUpdated: [],
-      error: 'Invalid phone number',
-    };
-  }
-
+): Promise<string[]> {
   const emails = new Set<string>();
 
   const prefRows = await db.commPreference.findMany({
@@ -431,9 +433,29 @@ export async function applySmsStop(
     }
   }
 
-  // If we only know the phone, still create a phone-keyed placeholder using
-  // a synthetic email is wrong — unique key needs email. Without an email we
-  // can only update existing rows that already store this phone.
+  return [...emails];
+}
+
+async function applySmsKeywordOptIn(
+  rawPhone: string,
+  optedIn: boolean,
+  db: CommPreferenceDb
+): Promise<SmsStopResult> {
+  const phone = normalizePhone(rawPhone);
+  if (!phone) {
+    return {
+      ok: false,
+      phone: null,
+      emailsUpdated: [],
+      error: 'Invalid phone number',
+    };
+  }
+
+  const emails = await resolveEmailsForSmsPhone(phone, db);
+
+  // If we only know the phone, inventing a synthetic email is wrong — unique
+  // key needs email. Without an email we can only update existing rows that
+  // already store this phone.
   const emailsUpdated: string[] = [];
 
   for (const email of emails) {
@@ -443,7 +465,7 @@ export async function applySmsStop(
           email,
           channel: 'sms',
           category,
-          optedIn: false,
+          optedIn,
           phone,
         },
         db
@@ -452,15 +474,36 @@ export async function applySmsStop(
     emailsUpdated.push(email);
   }
 
-  // Also force-update any leftover rows by phone (email already covered above).
-  // Covered by upserts when emails found; when none found, nothing to write
-  // without inventing an email — return ok with empty list (graceful).
-
   return {
     ok: true,
     phone,
     emailsUpdated,
   };
+}
+
+/**
+ * Apply SMS STOP: set optedIn=false for marketing + event_updates on channel sms
+ * for every email known for this phone (preference rows + registrations).
+ */
+export async function applySmsStop(
+  rawPhone: string,
+  db: CommPreferenceDb
+): Promise<SmsStopResult> {
+  return applySmsKeywordOptIn(rawPhone, false, db);
+}
+
+/**
+ * Apply SMS START/UNSTOP: restore optedIn=true for marketing + event_updates
+ * on channel sms for every email known for this phone.
+ *
+ * CommPreference has no optInStatus enum; optedIn=true is the CONFIRMED
+ * re-subscribe state the inbound router contract names.
+ */
+export async function applySmsStart(
+  rawPhone: string,
+  db: CommPreferenceDb
+): Promise<SmsStopResult> {
+  return applySmsKeywordOptIn(rawPhone, true, db);
 }
 
 function preferenceTokenSecret(): string | null {

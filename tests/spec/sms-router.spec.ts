@@ -7,13 +7,12 @@
  * SPEC SUITE — Inbound SMS Router State Machine (Phase 1, Tier C)
  * ================================================================
  * Executable contract for the single most safety-critical module.
- * Wave 1 (#1610): convert todos that map to the real STOP-only webhook
- * into passing tests. Wave 2 re-checked the conversational SMS todos
- * against src/app/api/webhooks/twilio/sms/route.ts + comm-preferences.ts
- * + CommPreference schema — still unimplemented (no awaitingContext,
- * SmsContact, Incident, START/UNSTOP, HELP, ratings, or testimonials),
- * so those stay as todos rather than invented passing tests.
- * See docs/testing-strategy.md ("tests-from-spec").
+ * #1610: STOP/START handling, outbound hard suppression, signature
+ * validation, and inbound idempotency are real tests. Conversational
+ * SMS (HELP, ratings, testimonials, incident intake) stays as todos —
+ * that product is not built. Double-opt-in YES confirmation was cut
+ * by owner decision (2026-08-30) and its todos were deleted, not
+ * converted. See docs/testing-strategy.md ("tests-from-spec").
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,6 +20,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   applySmsStop: vi.fn(),
+  applySmsStart: vi.fn(),
   isTwilioConfigured: vi.fn(),
   validateTwilioSignature: vi.fn(),
   upsert: vi.fn(),
@@ -39,6 +39,7 @@ vi.mock('@/lib/comm-preferences', async () => {
   return {
     ...actual,
     applySmsStop: mocks.applySmsStop,
+    applySmsStart: mocks.applySmsStart,
   };
 });
 
@@ -88,6 +89,7 @@ vi.mock('@/lib/idempotency', async () => {
 import { POST } from '@/app/api/webhooks/twilio/sms/route';
 import {
   canSend,
+  isSmsStartBody,
   isSmsStopBody,
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
@@ -128,6 +130,11 @@ beforeEach(() => {
     (signature: string | null | undefined) => Boolean(signature)
   );
   mocks.applySmsStop.mockResolvedValue({
+    ok: true,
+    phone: '+19195550123',
+    emailsUpdated: ['ada@example.com'],
+  });
+  mocks.applySmsStart.mockResolvedValue({
     ok: true,
     phone: '+19195550123',
     emailsUpdated: ['ada@example.com'],
@@ -198,21 +205,141 @@ describe('keyword priority (always wins over awaiting_context)', () => {
     expect(isSmsStopBody('STOP please')).toBe(false);
   });
 
-  // Wave 2 (#1610): inbound POST only branches on isSmsStopBody(); anything
-  // else returns empty TwiML (route.ts). comm-preferences.ts has applySmsStop
-  // + STOP_KEYWORDS (stop, stopall, unsubscribe, cancel, end, quit) and no
-  // applySmsStart / START_KEYWORDS. CommPreference stores optedIn boolean —
-  // no optInStatus / CONFIRMED enum. Cannot assert re-subscribe until built.
-  test.todo('START/UNSTOP re-subscribes a previously stopped contact and restores optInStatus=CONFIRMED');
+  test('START/UNSTOP re-subscribes a previously stopped contact and restores optInStatus=CONFIRMED', async () => {
+    type PrefRow = {
+      email: string;
+      channel: string;
+      category: string;
+      optedIn: boolean;
+      phone?: string | null;
+    };
+    const rows: PrefRow[] = [];
+    const db: CommPreferenceDb = {
+      commPreference: {
+        findUnique: async ({ where }) => {
+          const key = where.email_channel_category;
+          const found = rows.find(
+            (r) =>
+              r.email === key.email &&
+              r.channel === key.channel &&
+              r.category === key.category
+          );
+          return found ? { optedIn: found.optedIn } : null;
+        },
+        findMany: async ({ where }) =>
+          rows.filter((r) => {
+            if (typeof where.phone === 'string' && r.phone !== where.phone) {
+              return false;
+            }
+            if (typeof where.channel === 'string' && r.channel !== where.channel) {
+              return false;
+            }
+            return true;
+          }),
+        upsert: async ({ where, create, update }) => {
+          const key = where.email_channel_category;
+          const idx = rows.findIndex(
+            (r) =>
+              r.email === key.email &&
+              r.channel === key.channel &&
+              r.category === key.category
+          );
+          if (idx >= 0) {
+            rows[idx] = {
+              ...rows[idx],
+              optedIn: update.optedIn,
+              phone: update.phone !== undefined ? update.phone : rows[idx].phone,
+            };
+            return rows[idx];
+          }
+          const created: PrefRow = {
+            email: create.email,
+            channel: create.channel,
+            category: create.category,
+            optedIn: create.optedIn,
+            phone: create.phone ?? null,
+          };
+          rows.push(created);
+          return created;
+        },
+      },
+      registration: {
+        findMany: async () => [{ email: 'ada@example.com', phone: '+19195550123' }],
+      },
+    };
+
+    const {
+      applySmsStop: actualApplySmsStop,
+      applySmsStart: actualApplySmsStart,
+    } = await vi.importActual<
+      // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- import() type in test
+      typeof import('@/lib/comm-preferences')
+    >('@/lib/comm-preferences');
+
+    const stop = await actualApplySmsStop('+19195550123', db);
+    expect(stop.ok).toBe(true);
+    await expect(canSend('ada@example.com', 'sms', 'marketing', db)).resolves.toBe(
+      false
+    );
+    await expect(
+      canSend('ada@example.com', 'sms', 'event_updates', db)
+    ).resolves.toBe(false);
+
+    expect(isSmsStartBody('START')).toBe(true);
+    expect(isSmsStartBody('start')).toBe(true);
+    expect(isSmsStartBody('UNSTOP')).toBe(true);
+    expect(isSmsStartBody('unstop!')).toBe(true);
+    // Owner cut on #1610: YES is not a re-subscribe keyword.
+    expect(isSmsStartBody('YES')).toBe(false);
+    expect(isSmsStartBody('STOP')).toBe(false);
+
+    const start = await actualApplySmsStart('+19195550123', db);
+    expect(start.ok).toBe(true);
+    expect(start.emailsUpdated).toContain('ada@example.com');
+    // CommPreference has no optInStatus enum; optedIn=true is CONFIRMED.
+    const marketing = rows.find(
+      (r) => r.channel === 'sms' && r.category === 'marketing'
+    );
+    const updates = rows.find(
+      (r) => r.channel === 'sms' && r.category === 'event_updates'
+    );
+    expect(marketing?.optedIn).toBe(true);
+    expect(updates?.optedIn).toBe(true);
+    await expect(canSend('ada@example.com', 'sms', 'marketing', db)).resolves.toBe(
+      true
+    );
+    await expect(
+      canSend('ada@example.com', 'sms', 'event_updates', db)
+    ).resolves.toBe(true);
+
+    for (const body of ['START', 'UNSTOP']) {
+      mocks.applySmsStart.mockClear();
+      const res = await POST(
+        formRequest('+19195550123', body) as unknown as Parameters<
+          typeof POST
+        >[0]
+      );
+      expect(res.status).toBe(200);
+      expect(mocks.applySmsStart).toHaveBeenCalledTimes(1);
+      expect(mocks.applySmsStop).not.toHaveBeenCalled();
+      const text = await res.text();
+      expect(text).toMatch(/re-subscribed/i);
+      expect(twimlMessageCount(text)).toBe(1);
+    }
+
+    mocks.applySmsStart.mockClear();
+    mocks.validateTwilioSignature.mockReturnValueOnce(false);
+    const forged = await POST(
+      formRequest('+19195550123', 'START', {
+        signature: 'forged',
+      }) as unknown as Parameters<typeof POST>[0]
+    );
+    expect(forged.status).toBe(200);
+    expect(mocks.applySmsStart).not.toHaveBeenCalled();
+  });
   // Wave 2: no HELP keyword handler, no org-name/support-contact SMS copy,
   // and no awaitingContext field to consume or preserve (checked route.ts).
   test.todo('HELP returns help text with org name + support contact, does not consume awaiting_context');
-  // Wave 2: no awaitingContext / consentConfirmedAt / welcome-SMS path.
-  // YES is unrecognized inbound (empty TwiML); nothing to confirm.
-  test.todo('YES with awaiting_context=opt_in confirms consent, stamps consentConfirmedAt, sends welcome');
-  // Wave 2: no YES handler and no "nothing pending" copy — same silent
-  // TwiML as any other non-STOP body.
-  test.todo('YES with no awaiting context replies with gentle "nothing pending" message');
 });
 
 describe('opt-in flow (double opt-in, TCPA)', () => {
@@ -232,12 +359,6 @@ describe('opt-in flow (double opt-in, TCPA)', () => {
     expect(text.toLowerCase()).not.toContain('buy');
     expect(text.toLowerCase()).not.toContain('ticket');
   });
-
-  // Wave 2: no awaitingContext column, no opt-in-request SMS, no 72h
-  // expiry. CommPreference has neither consentConfirmedAt nor a kind/ref
-  // context blob. Double opt-in is not on the inbound webhook.
-  test.todo('opt-in request sets awaitingContext={kind:opt_in} with 72h expiry');
-  test.todo('expired opt-in context: YES after expiry re-sends opt-in request instead of confirming');
 
   test('STOPped contact is never sent ANY message by the outbound service (hard gate, not router-only)', async () => {
     type PrefRow = {
@@ -474,7 +595,8 @@ describe('safety & robustness', () => {
       warnSpy.mockRestore();
     }
 
-    // Flag: non-STOP inbound currently skips signature validation entirely.
+    // Flag: inbound that is neither STOP nor START currently skips
+    // signature validation entirely (no side effect on that path).
     mocks.validateTwilioSignature.mockClear();
     mocks.validateTwilioSignature.mockReturnValue(false);
     const nonStop = await POST(
@@ -485,6 +607,7 @@ describe('safety & robustness', () => {
     expect(nonStop.status).toBe(200);
     expect(mocks.validateTwilioSignature).not.toHaveBeenCalled();
     expect(mocks.applySmsStop).not.toHaveBeenCalled();
+    expect(mocks.applySmsStart).not.toHaveBeenCalled();
   });
 
   // No SmsContact model exists. STOP looks up CommPreference + Registration

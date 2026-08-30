@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   applySmsStop: vi.fn(),
+  applySmsStart: vi.fn(),
   isSmsStopBody: vi.fn(),
   isTwilioConfigured: vi.fn(),
   validateTwilioSignature: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock('@/lib/comm-preferences', async () => {
   return {
     ...actual,
     applySmsStop: mocks.applySmsStop,
+    applySmsStart: mocks.applySmsStart,
     isSmsStopBody: mocks.isSmsStopBody,
   };
 });
@@ -97,6 +99,11 @@ beforeEach(() => {
     (signature: string | null | undefined) => Boolean(signature)
   );
   mocks.applySmsStop.mockResolvedValue({
+    ok: true,
+    phone: '+19195550123',
+    emailsUpdated: ['ada@example.com'],
+  });
+  mocks.applySmsStart.mockResolvedValue({
     ok: true,
     phone: '+19195550123',
     emailsUpdated: ['ada@example.com'],
@@ -222,6 +229,7 @@ describe('Twilio SMS STOP webhook', () => {
     );
     expect(res.status).toBe(200);
     expect(mocks.applySmsStop).not.toHaveBeenCalled();
+    expect(mocks.applySmsStart).not.toHaveBeenCalled();
   });
 
   it('never 500s when applySmsStop throws', async () => {
