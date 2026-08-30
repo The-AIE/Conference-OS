@@ -65,6 +65,7 @@ const expectedDirectDbImporters = [
   "src/lib/crm/people-query.ts",
   "src/lib/crm/pipeline-read.ts",
   "src/lib/crm/renewal-read.ts",
+  "src/lib/crm/sponsorship-revenue-cockpit-read.ts",
   "src/lib/crm/sponsor-pipeline.ts",
   "src/lib/crm/sponsorship-deal-detail-read.ts",
   "src/lib/crm/sponsorship-workspace-read.ts",
