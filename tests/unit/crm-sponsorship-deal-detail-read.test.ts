@@ -476,7 +476,7 @@ describe("CRM sponsorship deal detail read model", () => {
     );
   });
 
-  it("keeps deal contacts scoped to their links while support uses the canonical organization", async () => {
+  it("returns deal-linked contacts for organization B when an older organization A also exists", async () => {
     dbMocks.crmContactFindMany.mockResolvedValue([
       {
         id: "b-contact",
