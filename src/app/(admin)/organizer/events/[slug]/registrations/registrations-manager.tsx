@@ -479,7 +479,14 @@ export default function RegistrationsManagerClient({
                       }
                     />
                   </td>
-                  <td className="px-4 py-3">{registration.firstName} {registration.lastName}</td>
+                  <td className="px-4 py-3">
+                    {registration.firstName} {registration.lastName}
+                    {registration.isMediaCredential ? (
+                      <span className="ml-2 rounded px-2 py-1 text-xs bg-sky-900 text-sky-200">
+                        Media
+                      </span>
+                    ) : null}
+                  </td>
                   <td className="px-4 py-3 text-sm">{registration.email}</td>
                   <td className="px-4 py-3 text-xs">
                     <div className="flex flex-col gap-1">

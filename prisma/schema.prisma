@@ -606,6 +606,8 @@ model Registration {
   discountCodeId          String?
   discountCode            DiscountCode?           @relation(fields: [discountCodeId], references: [id])
   isScholarship           Boolean                 @default(false)
+  /// #792: set when this Registration was created by media-credential approval.
+  isMediaCredential       Boolean                 @default(false)
   // #290: email/phone verification at registration. Nullable — existing rows
   // stay unverified-null; tokens/codes stored hashed with an expiry.
   emailVerifiedAt         DateTime?
@@ -619,6 +621,7 @@ model Registration {
   createdAt               DateTime                @default(now())
   virtualRegistrations    VirtualRegistration[]
   scholarshipApplication  ScholarshipApplication?
+  mediaRegistration       MediaRegistration?
   answers                 RegistrationAnswer[]
   groupSeat               GroupSeat?
   // #442/#443: directory profile + peer messages (additive)
@@ -4717,6 +4720,9 @@ model MediaRegistration {
   accessToken    String                  @unique @default(dbgenerated("(gen_random_uuid())::text"))
   /// #793: organizer revocation. Null = token still valid.
   revokedAt      DateTime?
+  /// #792: the comped Registration created on approval. Null until approved.
+  registrationId String?                @unique
+  registration   Registration?          @relation(fields: [registrationId], references: [id])
 
   @@index([eventId, status])
   @@index([eventId, createdAt])

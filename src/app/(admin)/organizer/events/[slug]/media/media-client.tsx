@@ -46,6 +46,13 @@ interface Stats {
   total: number;
 }
 
+export interface MediaTicketTypeOption {
+  id: string;
+  name: string;
+  quantity: number;
+  available: number;
+}
+
 /**
  * Builds the banner text for a bulk approve/deny result — pulled out as a
  * pure function so this exact scenario is unit-testable without a React
@@ -96,6 +103,7 @@ interface MediaManagementClientProps {
   };
   pressKitBoilerplate: string | null;
   pressKitFiles: MediaKitFileRow[];
+  ticketTypes: MediaTicketTypeOption[];
 }
 
 const STATUS_COLORS = {
@@ -212,6 +220,7 @@ export default function MediaManagementClient({
   currentFilters,
   pressKitBoilerplate,
   pressKitFiles,
+  ticketTypes,
 }: MediaManagementClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -222,6 +231,12 @@ export default function MediaManagementClient({
   const [success, setSuccess] = useState<string | null>(null);
   const [searchDraft, setSearchDraft] = useState('');
   const [rowNotes, setRowNotes] = useState<Record<string, string>>({});
+  const defaultTicketTypeId =
+    ticketTypes.length === 1 ? ticketTypes[0]!.id : '';
+  const [rowTicketTypeId, setRowTicketTypeId] = useState<
+    Record<string, string>
+  >({});
+  const [bulkTicketTypeId, setBulkTicketTypeId] = useState(defaultTicketTypeId);
   // Confirmation before a terminal, email-triggering decision (#791 round 2
   // HIGH finding) — single-row and bulk share one dialog.
   const [pendingDecision, setPendingDecision] = useState<{
@@ -394,6 +409,16 @@ export default function MediaManagementClient({
     id: string,
     status: 'APPROVED' | 'DENIED'
   ) => {
+    if (status === 'APPROVED') {
+      const ticketTypeId = rowTicketTypeId[id] || defaultTicketTypeId;
+      if (!ticketTypeId) {
+        setError(
+          'Pick a ticket type to approve this media application against'
+        );
+        return;
+      }
+    }
+
     setIsLoading(true);
     setError(null);
     setSuccess(null);
@@ -410,7 +435,10 @@ export default function MediaManagementClient({
       const result = await updateMediaRegistrationStatus(
         id,
         status,
-        rowNotes[id] ?? null
+        rowNotes[id] ?? null,
+        status === 'APPROVED'
+          ? rowTicketTypeId[id] || defaultTicketTypeId
+          : undefined
       );
 
       if (result.success) {
@@ -437,6 +465,13 @@ export default function MediaManagementClient({
 
   const performBulk = async (status: 'APPROVED' | 'DENIED') => {
     if (selectedIds.size === 0) return;
+    if (status === 'APPROVED' && !bulkTicketTypeId) {
+      setError(
+        'Pick a ticket type to approve these media applications against'
+      );
+      return;
+    }
+
     setIsLoading(true);
     setError(null);
     setSuccess(null);
@@ -448,7 +483,9 @@ export default function MediaManagementClient({
       const idsToUpdate = Array.from(selectedIds);
       const result = await bulkUpdateMediaRegistrationStatus(
         idsToUpdate,
-        status
+        status,
+        null,
+        status === 'APPROVED' ? bulkTicketTypeId : undefined
       );
 
       const updatedCount = result.updatedCount ?? 0;
@@ -548,8 +585,9 @@ export default function MediaManagementClient({
             Media credentials
           </h1>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-            Review press and media applications. Approval does not create a
-            ticket yet — that is a separate step.
+            Review press and media applications. Approving creates a comped
+            registration on the chosen media ticket type and emails the
+            journalist their press-kit link and check-in QR.
           </p>
         </header>
 
@@ -608,6 +646,13 @@ export default function MediaManagementClient({
             variant="success"
             message={success}
             onDismiss={() => setSuccess(null)}
+            className="mb-6"
+          />
+        ) : null}
+        {ticketTypes.length === 0 ? (
+          <StatusBanner
+            variant="info"
+            message="No $0, comped ticket type exists for this event. Create one (isComped, price $0) before approving media applications."
             className="mb-6"
           />
         ) : null}
@@ -694,6 +739,30 @@ export default function MediaManagementClient({
               <p className="text-sm text-slate-600 dark:text-slate-400">
                 {selectedIds.size} selected
               </p>
+              <label
+                htmlFor="media-bulk-ticket-type"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                Ticket type
+                <FieldHelp
+                  fieldKey="media.bulkTicketType"
+                  label="Ticket type"
+                />
+              </label>
+              <select
+                id="media-bulk-ticket-type"
+                value={bulkTicketTypeId}
+                onChange={(e) => setBulkTicketTypeId(e.target.value)}
+                aria-describedby={fieldHelpDescribedById('media.bulkTicketType')}
+                className="px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+              >
+                <option value="">Approve as… (media ticket type)</option>
+                {ticketTypes.map((t) => (
+                  <option key={t.id} value={t.id} disabled={t.available <= 0}>
+                    {t.name} ({t.available} left)
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 onClick={() => requestBulk('APPROVED')}
@@ -758,6 +827,10 @@ export default function MediaManagementClient({
                       <FieldHelp
                         fieldKey="media.reviewNotes"
                         label="Review notes"
+                      />
+                      <FieldHelp
+                        fieldKey="media.ticketType"
+                        label="Ticket type"
                       />
                     </span>
                   </th>
@@ -865,6 +938,40 @@ export default function MediaManagementClient({
                                   )}
                                   className="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
                                 />
+                                <label
+                                  className="sr-only"
+                                  htmlFor={`ticket-type-${app.id}`}
+                                >
+                                  Ticket type
+                                </label>
+                                <select
+                                  id={`ticket-type-${app.id}`}
+                                  value={
+                                    rowTicketTypeId[app.id] ??
+                                    defaultTicketTypeId
+                                  }
+                                  onChange={(e) =>
+                                    setRowTicketTypeId((prev) => ({
+                                      ...prev,
+                                      [app.id]: e.target.value,
+                                    }))
+                                  }
+                                  aria-describedby={fieldHelpDescribedById(
+                                    'media.ticketType'
+                                  )}
+                                  className="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                                >
+                                  <option value="">Select ticket type…</option>
+                                  {ticketTypes.map((t) => (
+                                    <option
+                                      key={t.id}
+                                      value={t.id}
+                                      disabled={t.available <= 0}
+                                    >
+                                      {t.name} ({t.available} left)
+                                    </option>
+                                  ))}
+                                </select>
                                 <div className="flex gap-2">
                                   <button
                                     type="button"

@@ -282,6 +282,14 @@ export const FIELD_HELP = {
     hint: 'Optional internal notes about this decision. Not emailed to the applicant unless you paste them yourself.',
     learnMoreKey: 'event-operations',
   },
+  'media.ticketType': {
+    hint: 'Comped $0 ticket type this approval draws from. Required — approval creates a real registration on that pool.',
+    learnMoreKey: 'event-operations',
+  },
+  'media.bulkTicketType': {
+    hint: 'Ticket pool used when you approve many applications at once. Required before bulk approve.',
+    learnMoreKey: 'event-operations',
+  },
   'media.sponsoringPartner': {
     hint: 'Optional: link this press application to a media partner’s sponsored credential slots. Leave blank for independent journalist applications.',
     learnMoreKey: 'event-operations',

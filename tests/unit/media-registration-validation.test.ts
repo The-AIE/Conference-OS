@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  assertEligibleMediaTicketType,
   mediaRegistrationDecisionSchema,
   mediaRegistrationFormSchema,
 } from '@/lib/media-registration';
@@ -94,5 +95,54 @@ describe('mediaRegistrationDecisionSchema (#791)', () => {
       status: 'SUBMITTED',
     });
     expect(result.success).toBe(false);
+  });
+});
+
+describe('assertEligibleMediaTicketType (#792)', () => {
+  const eventId = 'event_1';
+
+  it('accepts a $0, isComped ticket type on the same event', () => {
+    expect(
+      assertEligibleMediaTicketType(
+        { eventId, isComped: true, price: 0 },
+        eventId
+      )
+    ).toEqual({ ok: true });
+  });
+
+  it('rejects a ticket type from another event', () => {
+    const result = assertEligibleMediaTicketType(
+      { eventId: 'other', isComped: true, price: 0 },
+      eventId
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatch(/invalid for this event/i);
+    }
+  });
+
+  it('rejects a paid or non-comped ticket type', () => {
+    const paid = assertEligibleMediaTicketType(
+      { eventId, isComped: false, price: 15000 },
+      eventId
+    );
+    expect(paid.ok).toBe(false);
+    if (!paid.ok) {
+      expect(paid.error).toMatch(/comped/i);
+    }
+
+    const notCompedFree = assertEligibleMediaTicketType(
+      { eventId, isComped: false, price: 0 },
+      eventId
+    );
+    expect(notCompedFree.ok).toBe(false);
+
+    const compedButPriced = assertEligibleMediaTicketType(
+      { eventId, isComped: true, price: 1 },
+      eventId
+    );
+    expect(compedButPriced.ok).toBe(false);
+
+    expect(assertEligibleMediaTicketType(null, eventId).ok).toBe(false);
   });
 });

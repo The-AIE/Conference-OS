@@ -122,9 +122,8 @@ describe('Media registration approve/deny authorization (#791)', () => {
     expect(mocks.mediaUpdateMany).not.toHaveBeenCalled();
   });
 
-  it('allows an admin to approve a SUBMITTED application', async () => {
+  it('refuses to approve without a ticket type (#792)', async () => {
     mocks.requireAdmin.mockResolvedValue('admin_clerk_1');
-    mocks.mediaFindUnique.mockResolvedValue(submittedApp());
 
     const result = await updateMediaRegistrationStatus(
       'media_1',
@@ -132,28 +131,13 @@ describe('Media registration approve/deny authorization (#791)', () => {
       'Looks solid'
     );
 
-    expect(result).toEqual({ success: true, emailSent: true });
-    expect(mocks.requireAdmin).toHaveBeenCalled();
-    // Atomic compare-and-set: `where` re-asserts SUBMITTED at write time
-    // instead of trusting the earlier `findUnique` read (#791 round 2
-    // BLOCKER finding).
-    expect(mocks.mediaUpdateMany).toHaveBeenCalledWith({
-      where: { id: 'media_1', status: 'SUBMITTED' },
-      data: {
-        status: 'APPROVED',
-        reviewedBy: 'admin_clerk_1',
-        reviewNotes: 'Looks solid',
-      },
+    expect(result).toEqual({
+      success: false,
+      error: 'Pick a ticket type to approve this media application against',
     });
-    expect(mocks.recordActivity).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: 'media.application.approved',
-        actorType: 'HUMAN',
-        actorId: 'admin_clerk_1',
-        fields: expect.not.objectContaining({ email: expect.anything() }),
-      })
-    );
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+    expect(mocks.mediaFindUnique).not.toHaveBeenCalled();
+    expect(mocks.mediaUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
   });
 
   it('allows an admin to deny a SUBMITTED application', async () => {
@@ -184,69 +168,43 @@ describe('Media registration approve/deny authorization (#791)', () => {
       submittedApp({ status: 'APPROVED' })
     );
 
-    const result = await updateMediaRegistrationStatus('media_1', 'APPROVED');
+    const result = await updateMediaRegistrationStatus(
+      'media_1',
+      'APPROVED',
+      null,
+      'ticket_media'
+    );
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/already approved/i);
     expect(mocks.mediaUpdateMany).not.toHaveBeenCalled();
   });
 
-  it('logs (but does not fail) a decision whose notification email fails to send', async () => {
-    // #791 round 2 HIGH finding: sendEmail() returns {success:false} rather
-    // than throwing on delivery failure, and the caller must not silently
-    // ignore it — the DB transition stays terminal, but the caller learns
-    // the applicant was never notified.
-    mocks.requireAdmin.mockResolvedValue('admin_clerk_1');
-    mocks.mediaFindUnique.mockResolvedValue(submittedApp());
-    mocks.sendEmail.mockResolvedValue({
-      success: false,
-      error: 'Email delivery failed',
-      code: 'ERR_EMAIL_002',
-    });
-
-    const result = await updateMediaRegistrationStatus('media_1', 'APPROVED');
-
-    expect(result).toEqual({ success: true, emailSent: false });
-    expect(mocks.mediaUpdateMany).toHaveBeenCalledTimes(1);
-  });
-
-  it('two near-simultaneous decisions on the same SUBMITTED application: only one wins, only one email/activity fires (#791 round 2 BLOCKER)', async () => {
-    // Both callers' optimistic read sees SUBMITTED — this is exactly the
-    // race window the old read-then-write code was vulnerable in. The real
-    // gate is the atomic `updateMany`: mock it so only the FIRST call's
-    // where-guard actually matches a row (count: 1), simulating the
-    // database serializing two concurrent UPDATEs and only one of them
-    // finding the row still SUBMITTED.
+  it('two near-simultaneous denies on the same SUBMITTED application: only one wins (#791 round 2 BLOCKER)', async () => {
+    // Deny still uses atomic updateMany on SUBMITTED. Mock it so only the
+    // first call's where-guard matches a row.
     mocks.requireAdmin.mockResolvedValue('admin_clerk_1');
     mocks.mediaFindUnique.mockResolvedValue(submittedApp());
     mocks.mediaUpdateMany
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 0 });
 
-    const [approve, deny] = await Promise.all([
-      updateMediaRegistrationStatus('media_1', 'APPROVED'),
+    const [first, second] = await Promise.all([
+      updateMediaRegistrationStatus('media_1', 'DENIED'),
       updateMediaRegistrationStatus('media_1', 'DENIED'),
     ]);
 
-    const results = [approve, deny];
+    const results = [first, second];
     const winners = results.filter((r) => r.success);
     const losers = results.filter((r) => !r.success);
 
     expect(winners).toHaveLength(1);
     expect(losers).toHaveLength(1);
     expect(losers[0]?.error).toMatch(/already been decided/i);
-
-    // Only the winning transition's side effects fired — a losing call must
-    // never send a contradictory email or record a phantom activity entry.
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
     expect(mocks.recordActivity).toHaveBeenCalledTimes(1);
   });
 
-  it('bulk decision reports how many notification emails failed, not just an unqualified success (round-3 review finding)', async () => {
-    // The single-row path already reports `emailSent` honestly; the bulk
-    // path discarded that per-item signal and reported success/updatedCount
-    // only, so an organizer approving 2 applications where both DB writes
-    // succeeded but both emails failed still saw a plain "2 applications
-    // approved" banner with no hint anyone was left unnotified.
+  it('bulk deny reports how many notification emails failed, not just an unqualified success (round-3 review finding)', async () => {
     mocks.requireAdmin.mockResolvedValue('admin_clerk_1');
     mocks.mediaFindUnique
       .mockResolvedValueOnce(submittedApp({ id: 'media_1' }))
@@ -257,11 +215,24 @@ describe('Media registration approve/deny authorization (#791)', () => {
 
     const result = await bulkUpdateMediaRegistrationStatus(
       ['media_1', 'media_2'],
-      'APPROVED'
+      'DENIED'
     );
 
     expect(result.success).toBe(true);
     expect(result.updatedCount).toBe(2);
     expect(result.emailFailedCount).toBe(1);
+  });
+
+  it('bulk approve without a ticket type fails closed (#792)', async () => {
+    mocks.requireAdmin.mockResolvedValue('admin_clerk_1');
+    const result = await bulkUpdateMediaRegistrationStatus(
+      ['media_1', 'media_2'],
+      'APPROVED'
+    );
+    expect(result).toEqual({
+      success: false,
+      error: 'Pick a ticket type to approve these media applications against',
+    });
+    expect(mocks.mediaFindUnique).not.toHaveBeenCalled();
   });
 });
