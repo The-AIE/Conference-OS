@@ -3,97 +3,324 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { prisma } from "./db";
-import { sendEmail } from "./resend";
-import type { SpeakerCommType } from "@prisma/client";
 
-/**
- * Single source of truth for the speaker-facing email sent when a CFP
- * submission changes status. Used by the MCP `set_cfp_status` tool (and
- * available for organizer web actions). Only ACCEPTED / DECLINED / WAITLISTED
- * produce an email; every other status transition is silent.
- */
+import { prisma } from './db';
+import { sendEmail } from './resend';
+import { createLogger } from '@/lib/logger';
+import { normalizeEmailSubject, prepareEmailContent } from '@/lib/email-content';
+import { publicAppUrl } from '@/lib/public-app-url';
+import {
+  DEFAULT_CFP_COMMUNICATION_SETTINGS,
+  formatTalkFormatLabel,
+  formatTalkLevelLabel,
+  renderCfpTemplate,
+  type CfpCommunicationSettingsInput,
+  type CfpTemplateMergeValues,
+} from '@/lib/cfp-templates';
+import type { CommStatus, SpeakerCommType } from '@prisma/client';
+
+const log = createLogger('cfp-comms');
+const RETRYABLE_STATUSES: CommStatus[] = ['PENDING', 'FAILED'];
 
 export interface CfpNotificationTarget {
   submissionId: string;
   eventId: string;
+  eventSlug: string;
   email: string;
   firstName: string;
   lastName: string;
   talkTitle: string;
+  talkFormat: string;
+  talkLevel: string;
   eventName: string;
 }
 
-type EmailTemplate = { subject: string; html: string; commType: SpeakerCommType };
+export type RenderedCfpEmail = {
+  subject: string;
+  html: string;
+  text: string;
+  commType: SpeakerCommType;
+};
 
-function templateFor(t: CfpNotificationTarget, status: string): EmailTemplate | null {
-  if (status === "ACCEPTED") {
-    return {
-      subject: `Your Talk Was Accepted - ${t.eventName}`,
-      commType: "CFP_ACCEPTED",
-      html: `
-        <h2>Congratulations!</h2>
-        <p>We're thrilled to let you know that your talk "${t.talkTitle}" has been accepted for ${t.eventName}!</p>
-        <p>We'll be reaching out soon with more details about the event and next steps.</p>
-        <p>Best regards,<br/>The ${t.eventName} Team</p>
-      `,
-    };
+type NotifyCfpResult = {
+  emailed: boolean;
+  commType?: SpeakerCommType;
+  alreadySent?: boolean;
+  skipped?: boolean;
+  error?: string;
+};
+
+function hasPrismaCode(error: unknown, code: string): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === code
+  );
+}
+
+async function loadSettings(eventId: string): Promise<CfpCommunicationSettingsInput> {
+  const row = await prisma.cfpCommunicationSettings.findUnique({
+    where: { eventId },
+    select: {
+      receivedSubject: true,
+      receivedBody: true,
+      acceptedSubject: true,
+      acceptedBody: true,
+      declinedSubject: true,
+      declinedBody: true,
+      reviewWindowText: true,
+      decisionDateText: true,
+      acceptedNextStepsText: true,
+    },
+  });
+  return row ?? DEFAULT_CFP_COMMUNICATION_SETTINGS;
+}
+
+function mergeValues(
+  target: CfpNotificationTarget,
+  settings: CfpCommunicationSettingsInput
+): CfpTemplateMergeValues {
+  return {
+    firstName: target.firstName,
+    eventName: target.eventName,
+    talkTitle: target.talkTitle,
+    talkFormat: formatTalkFormatLabel(target.talkFormat),
+    talkLevel: formatTalkLevelLabel(target.talkLevel),
+    reviewWindow: settings.reviewWindowText,
+    decisionDate: settings.decisionDateText,
+    statusUrl: publicAppUrl('/speaker'),
+    nextSteps: settings.acceptedNextStepsText,
+  };
+}
+
+function renderEmail(
+  subjectTemplate: string,
+  bodyTemplate: string,
+  commType: SpeakerCommType,
+  target: CfpNotificationTarget,
+  settings: CfpCommunicationSettingsInput
+): RenderedCfpEmail {
+  const values = mergeValues(target, settings);
+  const subject = normalizeEmailSubject(renderCfpTemplate(subjectTemplate, values));
+  const body = prepareEmailContent(renderCfpTemplate(bodyTemplate, values), 'plain');
+  if (!subject || !body.ok) {
+    throw new Error(body.ok ? 'Rendered CFP subject is empty' : body.error);
   }
-  if (status === "DECLINED") {
-    return {
-      subject: `About Your Submission - ${t.eventName}`,
-      commType: "CFP_DECLINED",
-      html: `
-        <h2>Thank You for Your Submission</h2>
-        <p>Thank you for submitting your talk proposal "${t.talkTitle}" to ${t.eventName}. We received many excellent proposals and unfortunately couldn't accept every one.</p>
-        <p>We hope you'll apply again in the future!</p>
-        <p>Best regards,<br/>The ${t.eventName} Team</p>
-      `,
-    };
-  }
-  if (status === "WAITLISTED") {
-    return {
-      subject: `Your Talk Submission - ${t.eventName}`,
-      commType: "CFP_WAITLISTED",
-      html: `
-        <h2>Thank You</h2>
-        <p>Your talk proposal "${t.talkTitle}" has been added to our waitlist for ${t.eventName}. We'll let you know if a spot becomes available.</p>
-        <p>Best regards,<br/>The ${t.eventName} Team</p>
-      `,
-    };
-  }
+  return { subject, html: body.html, text: body.text, commType };
+}
+
+export function buildCfpReceivedEmail(
+  target: CfpNotificationTarget,
+  settings: CfpCommunicationSettingsInput = DEFAULT_CFP_COMMUNICATION_SETTINGS
+): RenderedCfpEmail {
+  return renderEmail(
+    settings.receivedSubject,
+    settings.receivedBody,
+    'CFP_RECEIVED',
+    target,
+    settings
+  );
+}
+
+export function buildCfpAcceptedEmail(
+  target: CfpNotificationTarget,
+  settings: CfpCommunicationSettingsInput = DEFAULT_CFP_COMMUNICATION_SETTINGS
+): RenderedCfpEmail {
+  return renderEmail(
+    settings.acceptedSubject,
+    settings.acceptedBody,
+    'CFP_ACCEPTED',
+    target,
+    settings
+  );
+}
+
+export function buildCfpDeclinedEmail(
+  target: CfpNotificationTarget,
+  settings: CfpCommunicationSettingsInput = DEFAULT_CFP_COMMUNICATION_SETTINGS
+): RenderedCfpEmail {
+  return renderEmail(
+    settings.declinedSubject,
+    settings.declinedBody,
+    'CFP_DECLINED',
+    target,
+    settings
+  );
+}
+
+function buildCfpWaitlistedEmail(target: CfpNotificationTarget): RenderedCfpEmail {
+  const subject = normalizeEmailSubject(`Your ${target.eventName} proposal is waitlisted`);
+  const body = prepareEmailContent(
+    `Hi ${target.firstName},\n\nYour proposal “${target.talkTitle}” is on the waitlist for ${target.eventName}. We will contact you if a place becomes available.\n\nThe ${target.eventName} team`,
+    'plain'
+  );
+  if (!body.ok) throw new Error(body.error);
+  return { subject, html: body.html, text: body.text, commType: 'CFP_WAITLISTED' };
+}
+
+export function templateForStatus(
+  target: CfpNotificationTarget,
+  status: string,
+  settings: CfpCommunicationSettingsInput = DEFAULT_CFP_COMMUNICATION_SETTINGS
+): RenderedCfpEmail | null {
+  if (status === 'ACCEPTED') return buildCfpAcceptedEmail(target, settings);
+  if (status === 'DECLINED') return buildCfpDeclinedEmail(target, settings);
+  if (status === 'WAITLISTED') return buildCfpWaitlistedEmail(target);
   return null;
 }
 
-/**
- * Send the status email (if the status warrants one) and record a SpeakerComm
- * row. Returns whether an email was applicable/sent. Never throws — a failed
- * send is logged to SpeakerComm with status FAILED so the trail is complete.
- */
+function commTypeForStatus(status: string): SpeakerCommType | undefined {
+  if (status === 'ACCEPTED') return 'CFP_ACCEPTED';
+  if (status === 'DECLINED') return 'CFP_DECLINED';
+  if (status === 'WAITLISTED') return 'CFP_WAITLISTED';
+  return undefined;
+}
+
+async function deliverCfpEmail(
+  target: CfpNotificationTarget,
+  email: RenderedCfpEmail,
+  deliveryKey: string,
+  triggeredBy?: string
+): Promise<NotifyCfpResult> {
+  let status: CommStatus | null = null;
+  try {
+    const row = await prisma.speakerComm.create({
+      data: {
+        id: deliveryKey,
+        eventId: target.eventId,
+        cfpSubmissionId: target.submissionId,
+        recipientEmail: target.email,
+        recipientName: `${target.firstName} ${target.lastName}`.trim(),
+        commType: email.commType,
+        subject: email.subject,
+        body: email.text,
+        status: 'PENDING',
+        triggeredBy: triggeredBy ?? null,
+      },
+      select: { status: true },
+    });
+    status = row.status;
+  } catch (error) {
+    if (!hasPrismaCode(error, 'P2002')) {
+      log.error('Failed to create CFP email delivery claim', error);
+      return { emailed: false, commType: email.commType, error: 'Delivery log unavailable' };
+    }
+    let existing: {
+      eventId: string;
+      cfpSubmissionId: string | null;
+      commType: SpeakerCommType;
+      status: CommStatus;
+    } | null;
+    try {
+      existing = await prisma.speakerComm.findUnique({
+        where: { id: deliveryKey },
+        select: {
+          eventId: true,
+          cfpSubmissionId: true,
+          commType: true,
+          status: true,
+        },
+      });
+    } catch (lookupError) {
+      log.error('Failed to inspect existing CFP email delivery claim', lookupError);
+      return {
+        emailed: false,
+        commType: email.commType,
+        error: 'Delivery log unavailable',
+      };
+    }
+    if (
+      !existing ||
+      existing.eventId !== target.eventId ||
+      existing.cfpSubmissionId !== target.submissionId ||
+      existing.commType !== email.commType
+    ) {
+      log.error('CFP email delivery key collision');
+      return { emailed: false, commType: email.commType, error: 'Delivery key collision' };
+    }
+    if (existing.status === 'SENT' || existing.status === 'DELIVERED') {
+      return { emailed: false, commType: email.commType, alreadySent: true };
+    }
+    status = existing.status;
+  }
+
+  if (!status || !RETRYABLE_STATUSES.includes(status)) {
+    return { emailed: false, commType: email.commType, skipped: true };
+  }
+
+  let delivery: Awaited<ReturnType<typeof sendEmail>>;
+  try {
+    delivery = await sendEmail({
+      to: target.email,
+      subject: email.subject,
+      html: email.html,
+      text: email.text,
+      idempotencyKey: deliveryKey,
+    });
+  } catch (error) {
+    log.error('Unexpected CFP email provider failure', error);
+    delivery = { success: false, error: 'Email delivery failed', code: 'ERR_EMAIL_002' };
+  }
+
+  try {
+    await prisma.speakerComm.updateMany({
+      where: { id: deliveryKey, status: { in: RETRYABLE_STATUSES } },
+      data: delivery.success
+        ? { status: 'SENT', sentAt: new Date(), subject: email.subject, body: email.text }
+        : { status: 'FAILED', sentAt: null, subject: email.subject, body: email.text },
+    });
+  } catch (error) {
+    log.error('Failed to update CFP email delivery log', error);
+  }
+
+  return {
+    emailed: delivery.success,
+    commType: email.commType,
+    skipped: 'skipped' in delivery ? delivery.skipped : undefined,
+    error: delivery.success ? undefined : delivery.error,
+  };
+}
+
+export async function notifyCfpReceived(
+  target: CfpNotificationTarget
+): Promise<NotifyCfpResult> {
+  try {
+    const settings = await loadSettings(target.eventId);
+    return await deliverCfpEmail(
+      target,
+      buildCfpReceivedEmail(target, settings),
+      `cfp-received-${target.submissionId}`
+    );
+  } catch (error) {
+    log.error('Failed to prepare CFP received email', error);
+    return { emailed: false, commType: 'CFP_RECEIVED', error: 'Email preparation failed' };
+  }
+}
+
 export async function notifyCfpStatusChange(
   target: CfpNotificationTarget,
   status: string,
   opts?: { triggeredBy?: string }
-): Promise<{ emailed: boolean; commType?: SpeakerCommType }> {
-  const tmpl = templateFor(target, status);
-  if (!tmpl) return { emailed: false };
-
-  const res = await sendEmail({ to: target.email, subject: tmpl.subject, html: tmpl.html });
-
-  await prisma.speakerComm.create({
-    data: {
-      eventId: target.eventId,
-      cfpSubmissionId: target.submissionId,
-      recipientEmail: target.email,
-      recipientName: `${target.firstName} ${target.lastName}`,
-      commType: tmpl.commType,
-      subject: tmpl.subject,
-      body: tmpl.html,
-      status: res.success ? "SENT" : "FAILED",
-      sentAt: res.success ? new Date() : null,
-      triggeredBy: opts?.triggeredBy ?? null,
-    },
-  });
-
-  return { emailed: res.success, commType: tmpl.commType };
+): Promise<NotifyCfpResult> {
+  try {
+    const settings = await loadSettings(target.eventId);
+    const email = templateForStatus(target, status, settings);
+    if (!email) return { emailed: false };
+    return await deliverCfpEmail(
+      target,
+      email,
+      `cfp-${email.commType.toLowerCase().replace('cfp_', '')}-${target.submissionId}`,
+      opts?.triggeredBy
+    );
+  } catch (error) {
+    log.error('Failed to prepare CFP status email', error);
+    return {
+      emailed: false,
+      commType: commTypeForStatus(status),
+      error: 'Email preparation failed',
+    };
+  }
 }
+
+export { formatTalkFormatLabel, formatTalkLevelLabel } from '@/lib/cfp-templates';

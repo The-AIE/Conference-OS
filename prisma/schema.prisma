@@ -180,6 +180,7 @@ model Event {
   tracks                 Track[]
   sponsors               EventSponsor[]
   cfpSubmissions         CfpSubmission[]
+  cfpCommunicationSettings CfpCommunicationSettings?
   cfpReviewers           CfpReviewer[]
   registrations          Registration[]
   ticketOrders           TicketOrder[]
@@ -1022,6 +1023,7 @@ model CfpSubmission {
   status          CfpStatus     @default(SUBMITTED)
   scores          CfpScore[]
   recusals        CfpReviewRecusal[]
+  organizerNotes  CfpSubmissionNote[]
   sessionId       String?       @unique
   session         Session?      @relation(fields: [sessionId], references: [id])
   applicantId     String?
@@ -1031,6 +1033,42 @@ model CfpSubmission {
   updatedAt       DateTime      @updatedAt
 
   @@index([applicantId])
+}
+
+/// #739 append-only organizer note captured at the submission's current stage.
+/// The author display name is a write-time snapshot so the audit trail remains
+/// understandable if the identity provider profile later changes.
+model CfpSubmissionNote {
+  id            String        @id @default(cuid())
+  submissionId  String
+  submission    CfpSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  authorClerkId String
+  authorName    String
+  stage         CfpStatus
+  body          String
+  createdAt     DateTime      @default(now())
+
+  @@index([submissionId, createdAt])
+}
+
+/// #739 organizer-editable, event-scoped CFP email copy. Templates use the
+/// validated merge-field contract in src/lib/cfp-templates.ts.
+model CfpCommunicationSettings {
+  id                    String   @id @default(cuid())
+  eventId               String   @unique
+  event                 Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  receivedSubject       String
+  receivedBody          String
+  acceptedSubject       String
+  acceptedBody          String
+  declinedSubject       String
+  declinedBody          String
+  reviewWindowText      String
+  decisionDateText      String
+  acceptedNextStepsText String
+  updatedByClerkId      String
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 }
 
 enum TalkFormat {

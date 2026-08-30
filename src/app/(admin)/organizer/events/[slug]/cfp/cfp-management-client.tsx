@@ -18,17 +18,20 @@ import {
 import { ChevronDown, Filter, Download, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  addCfpSubmissionNote,
   bulkUpdateCfpSubmissionStatus,
   clearCfpRecusal,
   updateCfpSubmissionStatus,
 } from '@/app/(public)/events/[eventSlug]/cfp/actions';
 import { escapeCsvField } from '@/lib/reports/csv';
+import type { CfpCommunicationSettingsInput } from '@/lib/cfp-templates';
 import Link from 'next/link';
 import { EmptyState, StatusBanner } from '@/components/organizer';
 import {
   ReviewersSection,
   type CfpReviewerRow,
 } from './reviewers-section';
+import { CfpCommunicationSettings } from './cfp-communication-settings';
 
 export interface CfpScoreAggregate {
   id: string;
@@ -47,6 +50,15 @@ export interface CfpRecusalRow {
   reviewerClerkId: string;
   reason?: string | null;
   recusedAt: string;
+}
+
+export interface CfpOrganizerNoteRow {
+  id: string;
+  authorClerkId: string;
+  authorName: string;
+  stage: string;
+  body: string;
+  createdAt: string;
 }
 
 export interface CfpSubmissionWithScores {
@@ -78,6 +90,8 @@ export interface CfpSubmissionWithScores {
   scores: CfpScoreAggregate[];
   /** Active recusals for organizer visibility (optional reason). */
   recusals?: CfpRecusalRow[];
+  /** Append-only, stage-stamped organizer notes. */
+  organizerNotes?: CfpOrganizerNoteRow[];
 }
 
 interface CfpManagementClientProps {
@@ -85,6 +99,7 @@ interface CfpManagementClientProps {
   eventId: string;
   submissions: CfpSubmissionWithScores[];
   reviewers: CfpReviewerRow[];
+  communicationSettings: CfpCommunicationSettingsInput;
   readOnly?: boolean;
   /** Server-side offset page (#450). */
   page?: number;
@@ -187,6 +202,11 @@ export function CfpSubmissionDetail({
   onRecusalCleared?: (submissionId: string, recusalId: string) => void;
 }) {
   const [clearingId, setClearingId] = useState<string | null>(null);
+  const [notes, setNotes] = useState<CfpOrganizerNoteRow[]>(
+    submission.organizerNotes ?? []
+  );
+  const [noteDraft, setNoteDraft] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
 
   const submittedAt = (() => {
     try {
@@ -217,6 +237,26 @@ export function CfpSubmissionDetail({
       toast.error('Failed to clear recusal');
     } finally {
       setClearingId(null);
+    }
+  };
+
+  const handleAddNote = async () => {
+    const body = noteDraft.trim();
+    if (!body || readOnly || savingNote) return;
+    setSavingNote(true);
+    try {
+      const result = await addCfpSubmissionNote(submission.id, body);
+      if (!result.success || !result.data) {
+        toast.error(result.error || 'Failed to add organizer note');
+        return;
+      }
+      setNotes((current) => [...current, result.data!]);
+      setNoteDraft('');
+      toast.success('Organizer note added');
+    } catch {
+      toast.error('Failed to add organizer note');
+    } finally {
+      setSavingNote(false);
     }
   };
 
@@ -288,6 +328,61 @@ export function CfpSubmissionDetail({
       <DetailEssay label="Abstract" value={submission.talkAbstract} />
       <DetailEssay label="Bio" value={submission.bio} />
       <DetailEssay label="Speaker notes" value={submission.speakerNotes} />
+
+      <section
+        className="space-y-3 rounded-md border border-gray-600 bg-gray-900/50 p-4"
+        data-testid={`cfp-organizer-notes-${submission.id}`}
+      >
+        <div>
+          <h3 className="text-sm font-semibold text-white">Organizer notes</h3>
+          <p className="mt-1 text-xs text-gray-500">
+            Each note records its author, time, and the submission stage when it was added.
+          </p>
+        </div>
+        {notes.length ? (
+          <ol className="space-y-2">
+            {notes.map((note) => (
+              <li key={note.id} className="rounded border border-gray-700 bg-gray-800/70 px-3 py-2">
+                <div className="flex flex-wrap gap-x-2 text-xs text-gray-400">
+                  <span className="font-medium text-gray-200">{note.authorName}</span>
+                  <span>
+                    {note.stage === 'SUBMITTED'
+                      ? 'RECEIVED'
+                      : note.stage.replace(/_/g, ' ')}
+                  </span>
+                  <time dateTime={note.createdAt}>
+                    {new Date(note.createdAt).toLocaleString()}
+                  </time>
+                </div>
+                <p className="mt-1 whitespace-pre-wrap text-sm text-gray-200">{note.body}</p>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-sm text-gray-500">No organizer notes yet.</p>
+        )}
+        {!readOnly ? (
+          <div className="space-y-2">
+            <textarea
+              value={noteDraft}
+              onChange={(event) => setNoteDraft(event.target.value)}
+              maxLength={4000}
+              rows={3}
+              placeholder="Add a note for the organizing team…"
+              className="w-full rounded border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white"
+              data-testid={`cfp-note-input-${submission.id}`}
+            />
+            <button
+              type="button"
+              onClick={handleAddNote}
+              disabled={!noteDraft.trim() || savingNote}
+              className="rounded bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              {savingNote ? 'Adding…' : 'Add organizer note'}
+            </button>
+          </div>
+        ) : null}
+      </section>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <DetailField
@@ -489,6 +584,7 @@ export default function CfpManagementClient({
   eventId,
   submissions,
   reviewers,
+  communicationSettings,
   readOnly = false,
   page = 1,
   pageSize = 100,
@@ -515,7 +611,7 @@ export default function CfpManagementClient({
   const [bulkStatus, setBulkStatus] = useState<string>('UNDER_REVIEW');
   const [isBulkSaving, setIsBulkSaving] = useState(false);
   const [banner, setBanner] = useState<{
-    type: 'success' | 'error';
+    type: 'success' | 'error' | 'info';
     message: string;
   } | null>(null);
   const [compareMode, setCompareMode] = useState(false);
@@ -661,7 +757,14 @@ export default function CfpManagementClient({
       const result = await updateCfpSubmissionStatus(submissionId, newStatus);
       if (result.success) {
         setStatusOverrides((prev) => ({ ...prev, [submissionId]: newStatus }));
-        toast.success(`Status updated to ${newStatus.replace(/_/g, ' ')}`);
+        const statusMessage = `Status updated to ${newStatus.replace(/_/g, ' ')}`;
+        if (result.emailError) {
+          const message = `${statusMessage}, but the applicant email was not sent. Retry the same status after email delivery recovers.`;
+          setBanner({ type: 'info', message });
+          toast.error(message);
+        } else {
+          toast.success(statusMessage);
+        }
       } else {
         const message = result.error || 'Failed to update status';
         setBanner({ type: 'error', message });
@@ -710,8 +813,16 @@ export default function CfpManagementClient({
         const message = `Updated ${result.updatedCount ?? ids.length} submission${
           (result.updatedCount ?? ids.length) === 1 ? '' : 's'
         } to ${bulkStatus.replace(/_/g, ' ')}`;
-        setBanner({ type: 'success', message });
-        toast.success(message);
+        if (result.emailFailedCount) {
+          const deliveryMessage = `${message}. ${result.emailFailedCount} applicant email${
+            result.emailFailedCount === 1 ? '' : 's'
+          } could not be sent; retry the same status after email delivery recovers.`;
+          setBanner({ type: 'info', message: deliveryMessage });
+          toast.error(deliveryMessage);
+        } else {
+          setBanner({ type: 'success', message });
+          toast.success(message);
+        }
       } else {
         const message =
           result.error ||
@@ -804,7 +915,7 @@ export default function CfpManagementClient({
 
       {banner ? (
         <StatusBanner
-          variant={banner.type === 'success' ? 'success' : 'error'}
+          variant={banner.type}
           message={banner.message}
           onDismiss={() => setBanner(null)}
           className="mb-0"
@@ -815,6 +926,12 @@ export default function CfpManagementClient({
         slug={slug}
         eventId={eventId}
         reviewers={reviewers}
+        readOnly={readOnly}
+      />
+
+      <CfpCommunicationSettings
+        eventId={eventId}
+        initialSettings={communicationSettings}
         readOnly={readOnly}
       />
 
