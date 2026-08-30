@@ -246,10 +246,10 @@ once. That coverage landed in #1725.
 | `src/inngest/link-check.ts` | N/A | Crawl / 404-spike reporters; a retry rewrites the same report snapshot. |
 | `src/inngest/mcp-synthetic-check.ts` | N/A | Read-only availability probe; no durable multi-write side effects. |
 | `src/inngest/meetup-member-sync.ts` | N/A | Idempotent member-link + karma refresh; skip-if-unchanged. |
-| `src/inngest/webinar-registrant-sync.ts` | no | Push is send-then-mark (Beehiiv then `espSynced`); a crash between the two is not proven. Pull/daily is upsert-idempotent. Out of scope for #1725. |
+| `src/inngest/webinar-registrant-sync.ts` | yes — `tests/unit/webinar-registrant-sync.test.ts` (push crash after Beehiiv `addRegistrant`, before `espSynced` persist; resume retries the same `webinarId` + normalized email and persists the identical Beehiiv registrant id from the fake). Pull/daily remains upsert-idempotent. | — |
 | `src/inngest/morning-brief.ts` | N/A | Fan-out uses per-recipient Inngest `idempotency` (`event+email+day`); one send per recipient run. |
 | `src/inngest/pending-refund-reconciliation.ts` | N/A | Read-only stuck-`PENDING` scan; performs no writes and never auto-resolves. |
 | `src/inngest/support-workflows.ts` | N/A | Side effects are claim-keyed (`DomainEvent` + delivery keys); `tests/unit/support-workflows.test.ts` covers idempotent re-alert. |
 | `src/inngest/hotel-deadline-reminders.ts` | N/A | One calendar-day match plus per-recipient `sendEmail` idempotency key; naturally no double-send. |
 | `src/inngest/session-reminders.ts` | N/A | One signup per function run; Inngest memoizes completed channel steps. |
-| `src/inngest/project-task-reminders.ts` | no | `lastRemindedAt` claim/release is covered in `tests/unit/project-task-reminders-scan.test.ts`; a crash after claim without the catch-path release is not the #1720 fixture. Out of scope for #1725. |
+| `src/inngest/project-task-reminders.ts` | partial — catch-path release yes; process-death-before-catch no | Catch-path (`notify` throw restores `lastRemindedAt` from the stateful row; a retry sends once) is `tests/unit/project-task-reminders-scan.test.ts`. A true process death between the claim commit (~197–213) and the try/catch (~223–255) is not released. Inngest memoizes `stamp-now` (~271), so a retry with the same `now` is skipped by `maySendProjectReminder` until the next classification window. Tracked as #1755. |

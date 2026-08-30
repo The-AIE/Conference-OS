@@ -429,3 +429,171 @@ describe('reminder claim repeats lifecycle predicates (#972 round 10 review, MED
     expect(result.skipped).toBe(1);
   });
 });
+
+function datesEqual(a: Date | null, b: Date | null): boolean {
+  if (a === null && b === null) return true;
+  if (a === null || b === null) return false;
+  return a.getTime() === b.getTime();
+}
+
+/**
+ * Stateful in-memory task store for crash-resume proofs. Unlike `makeDb`,
+ * `updateMany` mutates the record when the `where` matches current state, and
+ * a later `findMany` returns that mutated record (as a snapshot, not the live
+ * object — the scan must not observe in-place claim writes through a shared
+ * reference).
+ */
+function makeStatefulReminderDb(seed: ReminderScanTask) {
+  const record: ReminderScanTask = {
+    ...seed,
+    project: { ...seed.project },
+    event: { ...seed.event },
+  };
+  const updateManyCalls: Array<{ where: unknown; data: unknown }> = [];
+
+  function matchesWhere(where: unknown): boolean {
+    const w = where as {
+      id?: string;
+      status?: { not: string };
+      completedAt?: null;
+      assigneeClerkId?: string | { not: null };
+      dueAt?: Date | { not: null; lte: Date };
+      lastRemindedAt?: Date | null;
+      project?: { status: { not: string } };
+      event?: { status: { notIn: string[] } };
+    };
+    if (w.id && w.id !== record.id) return false;
+    if (w.status?.not && record.status === w.status.not) return false;
+    if ('completedAt' in w && w.completedAt === null && record.completedAt !== null) {
+      return false;
+    }
+    if (typeof w.assigneeClerkId === 'string' && w.assigneeClerkId !== record.assigneeClerkId) {
+      return false;
+    }
+    if (w.assigneeClerkId && typeof w.assigneeClerkId === 'object' && 'not' in w.assigneeClerkId) {
+      if (!record.assigneeClerkId) return false;
+    }
+    if (w.dueAt instanceof Date) {
+      if (!record.dueAt || record.dueAt.getTime() !== w.dueAt.getTime()) return false;
+    }
+    if (w.dueAt && typeof w.dueAt === 'object' && 'lte' in w.dueAt) {
+      if (!record.dueAt || record.dueAt.getTime() > w.dueAt.lte.getTime()) return false;
+    }
+    if ('lastRemindedAt' in w) {
+      if (!datesEqual(record.lastRemindedAt, w.lastRemindedAt ?? null)) return false;
+    }
+    if (w.project?.status?.not && record.project.status === w.project.status.not) {
+      return false;
+    }
+    if (w.event?.status?.notIn?.includes(record.event.status)) return false;
+    return true;
+  }
+
+  function isScanEligible(where: unknown): boolean {
+    const w = where as {
+      completedAt: null;
+      dueAt: { not: null; lte: Date };
+      assigneeClerkId: { not: null };
+      status: { not: string };
+      project: { status: { not: string } };
+      event: { status: { notIn: string[] } };
+    };
+    if (record.completedAt !== null) return false;
+    if (!record.assigneeClerkId) return false;
+    if (record.status === w.status.not) return false;
+    if (!record.dueAt || record.dueAt.getTime() > w.dueAt.lte.getTime()) return false;
+    if (record.project.status === w.project.status.not) return false;
+    if (w.event.status.notIn.includes(record.event.status)) return false;
+    return true;
+  }
+
+  const db: ReminderScanDb = {
+    projectTask: {
+      findMany: vi.fn(async (args: { where: unknown }) => {
+        if (!isScanEligible(args.where)) return [];
+        return [
+          {
+            ...record,
+            project: { ...record.project },
+            event: { ...record.event },
+          },
+        ];
+      }),
+      updateMany: vi.fn(async (args: { where: unknown; data: unknown }) => {
+        updateManyCalls.push(args);
+        if (!matchesWhere(args.where)) return { count: 0 };
+        const data = args.data as { lastRemindedAt?: Date | null };
+        if ('lastRemindedAt' in data) {
+          record.lastRemindedAt = data.lastRemindedAt ?? null;
+        }
+        return { count: 1 };
+      }),
+    },
+  };
+
+  return { db, record, updateManyCalls };
+}
+
+describe('reminder catch-path release and process-death (#1725)', () => {
+  it('releases the claim when notify throws, then a retry against the same row sends once', async () => {
+    const task = makeTask({ id: 'task_catch_release' });
+    const preClaimLastRemindedAt = task.lastRemindedAt;
+    const { db, record, updateManyCalls } = makeStatefulReminderDb(task);
+
+    let notifyInvocations = 0;
+    let successfulSends = 0;
+    const notify = vi.fn(async () => {
+      notifyInvocations += 1;
+      if (notifyInvocations === 1) {
+        throw new Error('simulated notify crash');
+      }
+      successfulSends += 1;
+      return { sent: true };
+    });
+
+    const crashed = await runProjectTaskReminderScan(NOW, { db, notify });
+
+    expect(crashed.sent).toBe(0);
+    expect(updateManyCalls).toHaveLength(2);
+    expect(updateManyCalls[1].where).toEqual({
+      id: 'task_catch_release',
+      lastRemindedAt: NOW,
+    });
+    expect(updateManyCalls[1].data).toEqual({
+      lastRemindedAt: preClaimLastRemindedAt,
+    });
+    expect(record.lastRemindedAt).toEqual(preClaimLastRemindedAt);
+
+    const resumed = await runProjectTaskReminderScan(NOW, { db, notify });
+
+    expect(resumed.sent).toBe(1);
+    expect(successfulSends).toBe(1);
+    expect(record.lastRemindedAt).toEqual(NOW);
+  });
+
+  it('process-death after claim with memoized now leaves the task skipped on retry', async () => {
+    const task = makeTask({ id: 'task_process_death' });
+    const { db, record } = makeStatefulReminderDb(task);
+
+    // Simulate process death between the claim commit and the try/catch:
+    // apply the claim step's effect directly; do not call notify on this pass.
+    record.lastRemindedAt = NOW;
+
+    let successfulSends = 0;
+    const notify = vi.fn(async () => {
+      successfulSends += 1;
+      return { sent: true };
+    });
+
+    const result = await runProjectTaskReminderScan(NOW, { db, notify });
+
+    // maySendProjectReminder skips a task whose lastRemindedAt already equals
+    // this run's memoized now (elapsed 0). The task stays claimed and unsent.
+    expect(notify).not.toHaveBeenCalled();
+    expect(successfulSends).toBe(0);
+    expect(result.sent).toBe(0);
+    expect(result.skipped).toBe(1);
+    expect(result.scanned).toBe(1);
+    expect(record.lastRemindedAt).toEqual(NOW);
+  });
+});
