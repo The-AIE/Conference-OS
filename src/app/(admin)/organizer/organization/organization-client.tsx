@@ -253,7 +253,10 @@ interface Props {
   events: EventOption[];
 }
 
-type FormState = Record<OrganizationTextField, string> & { featuredEventId: string };
+type FormState = Record<OrganizationTextField, string> & {
+  featuredEventId: string;
+  sponsorshipInboxEventId: string;
+};
 
 function initialState(org: Organization | null): FormState {
   const v = (x: string | null | undefined) => x ?? '';
@@ -279,6 +282,7 @@ function initialState(org: Organization | null): FormState {
     instagramUrl: v(org?.instagramUrl),
     facebookUrl: v(org?.facebookUrl),
     featuredEventId: v(org?.featuredEventId),
+    sponsorshipInboxEventId: v(org?.sponsorshipInboxEventId),
   };
 }
 
@@ -375,7 +379,11 @@ export default function OrganizationClient({ organization, events }: Props) {
 
   const set = (key: keyof FormState, value: string) => {
     setForm((f) => ({ ...f, [key]: value }));
-    if (key !== 'featuredEventId' && errors[key as OrganizationTextField]) {
+    if (
+      key !== 'featuredEventId' &&
+      key !== 'sponsorshipInboxEventId' &&
+      errors[key as OrganizationTextField]
+    ) {
       setErrors((e) => ({ ...e, [key]: undefined }));
     }
   };
@@ -588,6 +596,31 @@ export default function OrganizationClient({ organization, events }: Props) {
                 </select>
                 <p id="featuredEventId-help" className="mt-1 text-xs text-gray-500">
                   With none selected the hero falls back to the soonest upcoming event.
+                </p>
+
+                <label
+                  htmlFor="sponsorshipInboxEventId"
+                  className="mt-5 block text-sm font-medium text-gray-200"
+                >
+                  Sponsors inbox default event
+                </label>
+                <select
+                  id="sponsorshipInboxEventId"
+                  value={form.sponsorshipInboxEventId}
+                  onChange={(e) => set('sponsorshipInboxEventId', e.target.value)}
+                  aria-describedby="sponsorshipInboxEventId-help"
+                  className="mt-1 w-full rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="">None — fail closed when routing is ambiguous</option>
+                  {events.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.name} ({e.status.toLowerCase()})
+                    </option>
+                  ))}
+                </select>
+                <p id="sponsorshipInboxEventId-help" className="mt-1 text-xs text-gray-500">
+                  Distinct from the featured homepage event. Used only when inbound
+                  Sponsors mail has no +event-slug alias and no unique open deal.
                 </p>
               </div>
             )}

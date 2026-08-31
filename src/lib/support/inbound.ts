@@ -16,9 +16,12 @@ import 'server-only';
  *     → dedupe by RFC 5322 Message-ID (UNIQUE)
  *     → fetch body + headers from Resend Receiving API
  *     → sanitize HTML (security boundary)
- *     → thread-match (In-Reply-To / References / [CASE-nnn]);
+ *     → thread-match (In-Reply-To / References message-id; existing thread
+ *       always wins, including after a cross-event transfer);
  *       reopen RESOLVED → OPEN on reply
- *     → if new case: routing rules → fallback General
+ *     → if new case: #1745 ordered routing (plus-tag, unique open deal,
+ *       inboundAddress, TO_ADDRESS rules, org sponsorship-inbox event,
+ *       single current/upcoming) else fail-closed UnroutedInboundEmail
  *     → CRM auto-link (fromEmail → CrmContact → subject)
  *     → attachments → UploadThing by URL (no blobs in Postgres)
  *     → persist SupportCase + SupportCaseMessage
@@ -30,14 +33,18 @@ import 'server-only';
 import { Resend } from 'resend';
 import { inngest } from '@/inngest/client';
 import { prisma } from '@/lib/db';
-import type { CrmSubjectKind } from '@prisma/client';
-import { optionalSubjectKindWriteFields } from '@/lib/crm/registry';
 import { SUPPORT_CASE_INBOUND } from '@/lib/support/events';
 import {
   listResendAttachmentDownloads,
   storeInboundAttachments,
   type StoredAttachmentRef,
 } from '@/lib/support/attachments';
+import { createCaseWithNumberRetry } from '@/lib/support/case-number';
+import {
+  resolveEventAndQueue,
+  SPONSORS_LOCKED_ROUTE_VIAS,
+  type NewMailRouteVia,
+} from '@/lib/support/cross-event-routing';
 import { resolveCrmLinkForSender } from '@/lib/support/crm-link';
 import { decideMessageIdDedupe } from '@/lib/support/dedupe';
 import {
@@ -47,13 +54,13 @@ import {
 } from '@/lib/support/queues';
 import {
   getHeader,
+  inboundRoutingAddresses,
   normalizeAddressList,
   normalizeEmail,
   normalizeMessageId,
   parseFromHeader,
 } from '@/lib/support/parse';
 import {
-  matchQueueByInboundAddress,
   selectRoutingQueue,
   type RoutingRuleInput,
 } from '@/lib/support/routing';
@@ -67,7 +74,10 @@ import {
   reopenStatusOnInboundReply,
   shouldReopenOnInboundReply,
 } from '@/lib/support/thread';
-import type { SupportCasePriorityName } from '@/lib/support/workflow-config';
+import {
+  findUnroutedByMessageId,
+  holdUnroutedInboundEmail,
+} from '@/lib/support/unrouted-inbound';
 
 const log = createLogger("lib-support-inbound");
 
@@ -99,6 +109,7 @@ export type ProcessInboundResult =
       caseNumber?: number;
       messageId?: string;
       reason?: string;
+      unroutedId?: string;
     }
   | { ok: false; error: string; status?: number };
 
@@ -108,88 +119,7 @@ function getResendClient(): Resend | null {
   return new Resend(key);
 }
 
-async function nextCaseNumber(eventId: string): Promise<number> {
-  const agg = await prisma.supportCase.aggregate({
-    where: { eventId },
-    _max: { number: true },
-  });
-  return (agg._max.number ?? 0) + 1;
-}
-
-/**
- * Create a new case with retry on concurrent number collision (unique
- * eventId+number). Avoids TOCTOU gap between max()+1 and insert.
- */
-async function createCaseWithNumberRetry(input: {
-  eventId: string;
-  queueId: string;
-  subject: string;
-  fromEmail: string;
-  fromName: string | null;
-  /** #1601: initial priority, resolved from the queue's defaultPriority. */
-  priority: SupportCasePriorityName;
-  subjectKind: CrmSubjectKind | null;
-  subjectId: string | null;
-  message: {
-    messageId: string;
-    inReplyTo: string | null;
-    referencesHeader: string | null;
-    fromEmail: string;
-    toEmails: string[];
-    subject: string;
-    bodyText: string | null;
-    bodyHtmlSanitized: string | null;
-    attachmentsJson: StoredAttachmentRef[] | undefined;
-    resendEmailId: string;
-  };
-}): Promise<{ id: string; number: number }> {
-  const maxAttempts = 5;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const caseNumber = await nextCaseNumber(input.eventId);
-    try {
-      return await prisma.supportCase.create({
-        data: {
-          eventId: input.eventId,
-          queueId: input.queueId,
-          number: caseNumber,
-          status: 'OPEN',
-          priority: input.priority,
-          subject: input.subject,
-          fromEmail: input.fromEmail,
-          fromName: input.fromName,
-          ...optionalSubjectKindWriteFields(input.subjectKind),
-          subjectId: input.subjectId,
-          messages: {
-            create: {
-              direction: 'INBOUND',
-              messageId: input.message.messageId,
-              inReplyTo: input.message.inReplyTo,
-              referencesHeader: input.message.referencesHeader,
-              fromEmail: input.message.fromEmail,
-              toEmails: input.message.toEmails,
-              subject: input.message.subject,
-              bodyText: input.message.bodyText,
-              bodyHtmlSanitized: input.message.bodyHtmlSanitized,
-              attachmentsJson: input.message.attachmentsJson,
-              resendEmailId: input.message.resendEmailId,
-            },
-          },
-        },
-        select: { id: true, number: true },
-      });
-    } catch (err) {
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as { code: unknown }).code)
-          : '';
-      if (code === 'P2002' && attempt < maxAttempts - 1) continue;
-      throw err;
-    }
-  }
-  throw new Error('failed to allocate support case number');
-}
-
-async function findCaseByThread(input: {
+export async function findCaseByThread(input: {
   eventId: string | null;
   messageIds: string[];
   caseNumber: number | null;
@@ -240,77 +170,18 @@ async function findCaseByThread(input: {
   return null;
 }
 
-async function resolveEventAndQueue(input: {
-  toAddresses: string[];
-  fromEmail: string | null;
-  subject: string | null;
-}): Promise<{
-  eventId: string;
-  queueId: string;
-  via: string;
-} | null> {
-  // 1) Exact queue inboundAddress match (also yields eventId).
-  const queues = await prisma.supportQueue.findMany({
-    where: { inboundAddress: { not: null } },
-    select: { id: true, eventId: true, inboundAddress: true },
-  });
-  const byAddr = matchQueueByInboundAddress(queues, input.toAddresses);
-  if (byAddr) {
-    return {
-      eventId: byAddr.eventId,
-      queueId: byAddr.id,
-      via: 'inbound_address',
-    };
-  }
-
-  // 2) TO_ADDRESS routing rules across events (first match by priority).
-  const toRules = await prisma.queueRoutingRule.findMany({
-    where: { enabled: true, matchKind: 'TO_ADDRESS' },
-    orderBy: [{ priority: 'asc' }, { id: 'asc' }],
-    select: {
-      id: true,
-      eventId: true,
-      queueId: true,
-      matchKind: true,
-      matchValue: true,
-      priority: true,
-      enabled: true,
-    },
-  });
-  for (const rule of toRules) {
-    const decision = selectRoutingQueue(
-      [rule as RoutingRuleInput],
-      {
-        toAddresses: input.toAddresses,
-        fromEmail: input.fromEmail,
-        subject: input.subject,
-      },
-      null
-    );
-    if (decision.kind === 'rule') {
-      return {
-        eventId: rule.eventId,
-        queueId: decision.queueId,
-        via: 'to_address_rule',
-      };
-    }
-  }
-
-  // 3) Single-event deployments: if exactly one event has a default queue.
-  const defaults = await prisma.supportQueue.findMany({
-    where: { isDefault: true },
-    select: { id: true, eventId: true },
-    take: 3,
-  });
-  if (defaults.length === 1) {
-    return {
-      eventId: defaults[0].eventId,
-      queueId: defaults[0].id,
-      via: 'sole_default_queue',
-    };
-  }
-
-  return null;
+async function duplicateFromUnrouted(
+  messageId: string,
+): Promise<ProcessInboundResult | null> {
+  const held = await findUnroutedByMessageId(messageId);
+  if (!held) return null;
+  return {
+    ok: true,
+    outcome: 'duplicate',
+    messageId: held.messageId,
+    caseId: held.resolvedCaseId ?? undefined,
+    unroutedId: held.id,
+  };
 }
 
 /**
@@ -331,11 +202,12 @@ export async function processInboundEmail(
   // Prefer webhook message_id; body fetch may refine headers.
   let rawMessageId = data.message_id ?? null;
   const fromParsed = parseFromHeader(data.from);
-  const toAddresses = normalizeAddressList([
-    ...(data.to ?? []),
-    ...(data.received_for ?? []),
-    ...(data.cc ?? []),
-  ]);
+  // Routing uses To + received_for only. CC is attacker-controlled and must
+  // not participate in plus-tag / inboundAddress / TO_ADDRESS matching.
+  const toAddresses = inboundRoutingAddresses({
+    to: data.to,
+    received_for: data.received_for,
+  });
 
   // Early dedupe when message_id present on webhook (most common).
   if (rawMessageId) {
@@ -345,6 +217,8 @@ export async function processInboundEmail(
         where: { messageId: early },
         select: { id: true, caseId: true },
       });
+      const heldDup = existing ? null : await duplicateFromUnrouted(early);
+      if (heldDup) return heldDup;
       const decision = decideMessageIdDedupe({
         rawMessageId: early,
         alreadyStored: Boolean(existing),
@@ -396,6 +270,8 @@ export async function processInboundEmail(
       caseId: existingMsg.caseId,
     };
   }
+  const heldDup = await duplicateFromUnrouted(dedupeKey);
+  if (heldDup) return heldDup;
 
   const subject = received.subject ?? data.subject ?? '(no subject)';
   const bodyText = clampInboundText(received.text);
@@ -419,22 +295,30 @@ export async function processInboundEmail(
     return { ok: false, error: 'missing from email', status: 400 };
   }
   const fromName = fromParsed.name;
-  const allTo = normalizeAddressList([
-    ...toAddresses,
-    ...(received.to ?? []),
-    ...(received.received_for ?? []),
+  const allTo = inboundRoutingAddresses({
+    to: [...toAddresses, ...(received.to ?? [])],
+    received_for: received.received_for,
+  });
+  const storedToEmails = normalizeAddressList([
+    ...allTo,
+    ...(data.cc ?? []),
   ]);
 
-  // Thread match may resolve event without address routing.
+  // #1745: existing-thread evidence always wins, by In-Reply-To / References
+  // / stored message-id only. Do not re-parse a stale [CASE-n] token here —
+  // after a cross-event transfer the old number would point at the wrong
+  // event (or a different case). Same-event [CASE-n] attach still runs below
+  // once routing has picked an event.
   let matched = await findCaseByThread({
     eventId: null,
     messageIds: threadIds,
-    caseNumber: caseNumberToken,
+    caseNumber: null,
   });
 
   let eventId: string;
   let queueId: string | null = null;
   let outcome: 'created' | 'appended' = 'created';
+  let routedVia: NewMailRouteVia | null = null;
 
   if (matched) {
     eventId = matched.eventId;
@@ -455,69 +339,66 @@ export async function processInboundEmail(
       subject,
     });
     if (!routed) {
-      return {
-        ok: true,
-        outcome: 'unroutable',
-        reason: 'no matching queue or sole default event',
-        messageId: dedupeKey,
-      };
-    }
-    eventId = routed.eventId;
-    queueId = routed.queueId;
+      eventId = '';
+      routedVia = null;
+    } else {
+      eventId = routed.eventId;
+      queueId = routed.queueId;
+      routedVia = routed.via;
 
-    // Ensure defaults exist so General fallback is available for rule path.
-    await ensureDefaultSupportQueues(eventId);
+      // Ensure defaults exist so General fallback is available for rule path.
+      await ensureDefaultSupportQueues(eventId);
 
-    // Re-run full rule set for this event (may override address-picked queue
-    // when a higher-priority from_domain / subject rule exists).
-    const rules = await prisma.queueRoutingRule.findMany({
-      where: { eventId, enabled: true },
-      orderBy: [{ priority: 'asc' }, { id: 'asc' }],
-      select: {
-        id: true,
-        queueId: true,
-        matchKind: true,
-        matchValue: true,
-        priority: true,
-        enabled: true,
-      },
-    });
-    const fallbackId =
-      (await getDefaultSupportQueueId(eventId)) ?? queueId;
-    const decision = selectRoutingQueue(
-      rules as RoutingRuleInput[],
-      { toAddresses: allTo, fromEmail, subject },
-      fallbackId
-    );
-    if (decision.kind === 'rule' || decision.kind === 'fallback') {
-      queueId = decision.queueId;
-    }
-    if (!queueId) {
-      return {
-        ok: true,
-        outcome: 'unroutable',
-        reason: 'no queue after routing',
-        messageId: dedupeKey,
-      };
-    }
+      // Re-run full rule set for this event (may override address-picked queue
+      // when a higher-priority from_domain / subject rule exists). Skip when
+      // a #1745 Sponsors-locked tier already chose the Sponsors queue.
+      if (!SPONSORS_LOCKED_ROUTE_VIAS.has(routedVia)) {
+        const rules = await prisma.queueRoutingRule.findMany({
+          where: { eventId, enabled: true },
+          orderBy: [{ priority: 'asc' }, { id: 'asc' }],
+          select: {
+            id: true,
+            queueId: true,
+            matchKind: true,
+            matchValue: true,
+            priority: true,
+            enabled: true,
+          },
+        });
+        const fallbackId =
+          (await getDefaultSupportQueueId(eventId)) ?? queueId;
+        const decision = selectRoutingQueue(
+          rules as RoutingRuleInput[],
+          { toAddresses: allTo, fromEmail, subject },
+          fallbackId
+        );
+        if (decision.kind === 'rule' || decision.kind === 'fallback') {
+          queueId = decision.queueId;
+        }
+      }
+      if (!queueId) {
+        eventId = '';
+        routedVia = null;
+      }
 
-    // Case-number token without thread id: attach if same event.
-    if (caseNumberToken != null) {
-      matched = await findCaseByThread({
-        eventId,
-        messageIds: [],
-        caseNumber: caseNumberToken,
-      });
-      if (matched) {
-        outcome = 'appended';
-        if (shouldReopenOnInboundReply(matched.status)) {
-          await prisma.supportCase.update({
-            where: { id: matched.id },
-            data: {
-              status: reopenStatusOnInboundReply(),
-              resolvedAt: null,
-            },
-          });
+      // Case-number token without thread id: attach if same event.
+      if (eventId && caseNumberToken != null) {
+        matched = await findCaseByThread({
+          eventId,
+          messageIds: [],
+          caseNumber: caseNumberToken,
+        });
+        if (matched) {
+          outcome = 'appended';
+          if (shouldReopenOnInboundReply(matched.status)) {
+            await prisma.supportCase.update({
+              where: { id: matched.id },
+              data: {
+                status: reopenStatusOnInboundReply(),
+                resolvedAt: null,
+              },
+            });
+          }
         }
       }
     }
@@ -535,6 +416,39 @@ export async function processInboundEmail(
     log.error('support inbound attachment pipeline failed', err instanceof Error ? err.name : 'unknown');
   }
 
+  if (!matched && !eventId) {
+    const held = await holdUnroutedInboundEmail({
+      fromEmail,
+      toEmail: allTo[0] ?? '',
+      subject,
+      messageId: dedupeKey,
+      reason: 'unroutable_needs_event',
+      payload: {
+        fromEmail,
+        fromName,
+        toEmails: storedToEmails,
+        subject,
+        bodyText,
+        bodyHtmlSanitized,
+        messageId: dedupeKey,
+        inReplyTo: inReplyTo ? normalizeMessageId(inReplyTo) : null,
+        referencesHeader: references?.slice(0, 4000) ?? null,
+        attachmentsJson:
+          attachmentsJson.length > 0 ? attachmentsJson : undefined,
+        resendEmailId: data.email_id,
+        webhook: event,
+      },
+    });
+    return {
+      ok: true,
+      outcome: 'unroutable',
+      messageId: dedupeKey,
+      reason: held.outcome === 'held' ? held.reason : 'unroutable_needs_event',
+      unroutedId: held.id || undefined,
+      caseId: held.outcome === 'duplicate' ? held.caseId ?? undefined : undefined,
+    };
+  }
+
   let caseId: string;
   let caseNumber: number;
   let resolvedQueueId: string | null = queueId;
@@ -550,7 +464,7 @@ export async function processInboundEmail(
         inReplyTo: inReplyTo ? normalizeMessageId(inReplyTo) : null,
         referencesHeader: references?.slice(0, 4000) ?? null,
         fromEmail,
-        toEmails: allTo,
+        toEmails: storedToEmails,
         subject,
         bodyText,
         bodyHtmlSanitized,
@@ -579,10 +493,10 @@ export async function processInboundEmail(
     // #1601: resolve INITIAL priority from the final routed queue's
     // defaultPriority (e.g. Sponsors → HIGH). Single read at the point of
     // creation — deliberately not threaded through every routing branch
-    // above (inbound-address match / to_address rule / sole-default-queue /
-    // full rule re-run) since they all converge on this one `queueId` before
-    // a case is ever created; one read here is simpler and cannot drift from
-    // whichever path actually won.
+    // above (plus-tag / unique-deal / inbound-address match / to_address
+    // rule / org default / single upcoming / full rule re-run) since they all
+    // converge on this one `queueId` before a case is ever created; one
+    // read here is simpler and cannot drift from whichever path actually won.
     const priority = await getNewCasePriorityForQueue(queueId);
     const created = await createCaseWithNumberRetry({
       eventId,
@@ -598,7 +512,7 @@ export async function processInboundEmail(
         inReplyTo: inReplyTo ? normalizeMessageId(inReplyTo) : null,
         referencesHeader: references?.slice(0, 4000) ?? null,
         fromEmail,
-        toEmails: allTo,
+        toEmails: storedToEmails,
         subject,
         bodyText,
         bodyHtmlSanitized,

@@ -112,6 +112,29 @@ describe('saveOrganization', () => {
     expect(mocks.updateTag).toHaveBeenCalledWith('organization-favicon');
   });
 
+  it('persists sponsorshipInboxEventId independently of featuredEventId (#1745)', async () => {
+    mocks.txFindFirst.mockResolvedValue({ id: 'org-1' });
+    mocks.txUpdate.mockResolvedValue({ id: 'org-1' });
+
+    const result = await saveOrganization({
+      name: 'AI Space Jam',
+      featuredEventId: 'evt-hero',
+      sponsorshipInboxEventId: 'evt-inbox',
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(mocks.txUpdate).toHaveBeenCalledWith({
+      where: { id: 'org-1' },
+      data: expect.objectContaining({
+        featuredEventId: 'evt-hero',
+        sponsorshipInboxEventId: 'evt-inbox',
+      }),
+    });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith(
+      '/organizer/support/sponsors',
+    );
+  });
+
   it('updates the existing row instead of creating a second one', async () => {
     mocks.txFindFirst.mockResolvedValue({ id: 'org-1' });
     mocks.txUpdate.mockResolvedValue({ id: 'org-1' });

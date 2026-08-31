@@ -483,6 +483,56 @@ export async function updateSupportCasePriorityAction(
   }
 }
 
+export async function transferSupportCaseEventAction(
+  slug: string,
+  caseId: string,
+  destinationEventId: string,
+  reason?: string | null,
+): Promise<SupportActionResult> {
+  try {
+    const actorId = await requireAdmin();
+    const event = await resolveEvent(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+
+    const existing = await prisma.supportCase.findFirst({
+      where: { id: caseId, eventId: event.id },
+      select: { id: true, eventId: true, queueId: true, number: true },
+    });
+    if (!existing) return { success: false, error: 'Case not found' };
+
+    const dest = await prisma.event.findUnique({
+      where: { id: destinationEventId },
+      select: { id: true, slug: true },
+    });
+    if (!dest) return { success: false, error: 'Destination event not found' };
+
+    const { transferSupportCaseToEvent } = await import(
+      '@/lib/support/transfer-event'
+    );
+    const result = await transferSupportCaseToEvent({
+      caseId: existing.id,
+      destinationEventId: dest.id,
+      actorId,
+      reason,
+      expectedEventId: existing.eventId,
+      expectedQueueId: existing.queueId,
+      expectedNumber: existing.number,
+    });
+    if (!result.ok) return { success: false, error: result.error };
+
+    refreshSupport(result.sourceEventSlug, result.caseId);
+    refreshSupport(result.destinationEventSlug, result.caseId);
+    return {
+      success: true,
+      id: result.caseId,
+      message: `Moved to ${result.destinationEventSlug} as CASE-${result.destinationNumber}`,
+    };
+  } catch (error) {
+    log.error('transferSupportCaseEventAction failed:', error);
+    return { success: false, error: 'Failed to transfer case' };
+  }
+}
+
 export async function moveSupportCaseQueueAction(
   slug: string,
   caseId: string,

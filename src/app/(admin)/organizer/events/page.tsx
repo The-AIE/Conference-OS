@@ -66,6 +66,13 @@ export default async function EventsPage() {
             {demoOnly
               ? 'Demo Mode — sample events only (read-only)'
               : 'Manage conference events'}
+            {' · '}
+            <Link
+              href="/organizer/support/sponsors"
+              className="text-blue-400 hover:text-blue-300"
+            >
+              All events — Sponsors
+            </Link>
           </p>
         </div>
         {!demoOnly ? (

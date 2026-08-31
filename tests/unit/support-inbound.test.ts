@@ -9,6 +9,7 @@ import { decideMessageIdDedupe } from '@/lib/support/dedupe';
 import {
   emailDomain,
   extractMessageIdsFromHeader,
+  inboundRoutingAddresses,
   normalizeAddressList,
   normalizeEmail,
   normalizeMessageId,
@@ -61,6 +62,24 @@ describe('support parse helpers', () => {
       normalizeAddressList(['Bob <Bob@Host.COM>', 'bob@host.com', 'bad'])
     ).toEqual(['bob@host.com']);
     expect(emailDomain('User@Sub.Example.ORG')).toBe('sub.example.org');
+  });
+
+  it('inbound routing addresses use To + received_for and have no CC input', () => {
+    expect(
+      inboundRoutingAddresses({
+        to: ['sponsors@support.example.com'],
+        received_for: ['ata-sponsors@support.example.com'],
+      }),
+    ).toEqual([
+      'sponsors@support.example.com',
+      'ata-sponsors@support.example.com',
+    ]);
+    expect(
+      inboundRoutingAddresses({
+        to: ['sponsors@support.example.com'],
+        received_for: undefined,
+      }),
+    ).toEqual(['sponsors@support.example.com']);
   });
 
   it('#924 normalizeEmail rejects CR/LF, commas, and multi-@ syntax', () => {
