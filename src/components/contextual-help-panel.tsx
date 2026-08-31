@@ -160,7 +160,9 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
           </header>
 
           <div
-            className="flex-1 overflow-y-auto px-5 py-6"
+            tabIndex={0}
+            aria-label={`${help.title} content`}
+            className="flex-1 overflow-y-auto px-5 py-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             aria-busy={loading}
           >
             {loading && (
