@@ -502,6 +502,24 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
     guide: "sponsor",
     section: "public-sponsor-information",
   }),
+  route(/^\/events\/[^/]+\/reviewer-invite\/[^/]+(?:\/|$)/, {
+    feature: "public-reviewer-invitation",
+    title: "Reviewer invitation help",
+    guide: "reviewer",
+    section: "accept-an-invitation",
+  }),
+  route(/^\/events\/[^/]+\/reviewer(?:\/|$)/, {
+    feature: "public-reviewer-queue",
+    title: "CFP reviewer help",
+    guide: "reviewer",
+    section: "reviewer-overview",
+  }),
+  route(/^\/events\/[^/]+\/review(?:\/|$)/, {
+    feature: "public-event-review",
+    title: "Event review help",
+    guide: "attendee",
+    section: "reviews",
+  }),
   route(/^\/events\/[^/]+\/(?:register|confirmation)(?:\/|$)/, {
     feature: "public-registration",
     title: "Registration help",

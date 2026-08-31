@@ -507,7 +507,9 @@ export default function PublicLayoutClient({
                 enableShortcut
                 className="hidden lg:flex"
               />
-              <ContextualHelpPanel />
+              <ContextualHelpPanel
+                headerTone={isBroadside ? 'light' : 'dark'}
+              />
               <ConditionalUserButton
                 signInClassName={`inline-flex min-h-9 items-center rounded-md px-3 text-sm font-medium transition-colors ${
                   isBroadside

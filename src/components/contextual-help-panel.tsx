@@ -25,12 +25,30 @@ interface HelpApiResponse {
   };
 }
 
-export function ContextualHelpPanel() {
-  const pathname = usePathname();
-  return <RouteContextualHelpPanel key={pathname} pathname={pathname} />;
+interface ContextualHelpPanelProps {
+  headerTone?: "dark" | "light";
 }
 
-function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
+export function ContextualHelpPanel({
+  headerTone = "dark",
+}: ContextualHelpPanelProps) {
+  const pathname = usePathname();
+  return (
+    <RouteContextualHelpPanel
+      key={pathname}
+      pathname={pathname}
+      headerTone={headerTone}
+    />
+  );
+}
+
+function RouteContextualHelpPanel({
+  pathname,
+  headerTone,
+}: {
+  pathname: string;
+  headerTone: "dark" | "light";
+}) {
   const routeHelp = getContextualHelp(pathname);
   const [featureOverride, setFeatureOverride] = useState<string | null>(null);
   const help: ContextualHelpEntry | null = featureOverride
@@ -130,7 +148,11 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
         <Dialog.Trigger asChild>
           <button
             type="button"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md px-2.5 text-gray-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 sm:px-3"
+            className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md px-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 sm:px-3 ${
+              headerTone === "light"
+                ? "text-stone-700 hover:bg-stone-900/5 hover:text-stone-950 focus-visible:ring-nebula-600"
+                : "text-gray-300 hover:bg-white/10 hover:text-white focus-visible:ring-blue-400"
+            }`}
             aria-label={`Open ${routeHelp.title.toLowerCase()}`}
             title={routeHelp.title}
           >

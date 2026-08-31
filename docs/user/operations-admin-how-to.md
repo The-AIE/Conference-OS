@@ -316,7 +316,7 @@ permissions or provider configuration.
 ConferenceOS exposes role-filtered MCP tools at `/api/mcp` and a versioned
 organizer skills library under `plugins/conference-os-admin/`.
 
-1. Open **Administration → MCP admin access** or create an event-scoped API key
+1. Open **Site Admin → MCP admin access** or create an event-scoped API key
    with only the required `mcp` scope.
 2. Store the key in the approved client secret store; never paste it into chat,
    documentation, screenshots, or source control.

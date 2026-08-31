@@ -34,7 +34,7 @@ as automatic blockers or completed work.
 
 ## Start an event
 
-1. Open `/organizer/events` and choose **New event**.
+1. Open `/organizer/events` and choose **Create Event**.
 2. Enter the event name, slug, dates, timezone, and format.
 3. Open the event workspace and complete **Settings** before sharing public links.
 4. Configure ticket types under **Tickets** if the event accepts registrations.
@@ -207,7 +207,7 @@ Cursor, and similar) using the **organizer skills library** — workflow-shaped
 `SKILL.md` files under `plugins/conference-os-admin/`. That library is separate
 from in-app **promotion playbooks** (paid-ad asset packs).
 
-- Enable human MCP access at **Administration → MCP admin access**
+- Enable human MCP access at **Site Admin → MCP admin access**
   (`/organizer/admin/mcp-access`), or use an event-scoped API key with the
   `mcp` scope. Never paste keys into chat.
 - Lifecycle workflows: CFP decisions (`cos-run-cfp`), schedule build

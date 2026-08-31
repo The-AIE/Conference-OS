@@ -28,7 +28,7 @@ operator or owner responsibilities.
 dates, timezone, event type, format, and whether a venue already exists.
 
 1. Sign in as a site admin or authorized organizer.
-2. Open `/organizer/events` and select **New event**.
+2. Open `/organizer/events` and select **Create Event**.
 3. Enter the **Event name** and review the generated **URL slug**. Prefer a
    short, stable slug; changing it later changes the public route.
 4. Add the description, start date, and end date.

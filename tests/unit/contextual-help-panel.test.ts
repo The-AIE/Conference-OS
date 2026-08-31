@@ -104,6 +104,21 @@ describe("ContextualHelpPanel", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it("uses a legible trigger treatment on light public headers", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+
+    await act(async () => {
+      root.render(createElement(ContextualHelpPanel, { headerTone: "light" }));
+    });
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open schedule help"]',
+    );
+    expect(trigger?.classList.contains("text-stone-700")).toBe(true);
+    expect(trigger?.classList.contains("hover:text-stone-950")).toBe(true);
+    expect(trigger?.classList.contains("text-gray-300")).toBe(false);
+  });
+
   it("announces loading failures without exposing an empty dialog", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
 

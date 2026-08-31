@@ -37,6 +37,9 @@ describe('contextual help registry', () => {
     ['/events/demo/recap', 'public-recap'],
     ['/events/demo/scholarships/apply', 'public-scholarships'],
     ['/events/demo/cfp', 'public-cfp'],
+    ['/events/demo/reviewer-invite/token-1', 'public-reviewer-invitation'],
+    ['/events/demo/reviewer', 'public-reviewer-queue'],
+    ['/events/demo/review', 'public-event-review'],
     ['/events/demo/speakers', 'public-speakers'],
     ['/events/demo/sponsors/sponsor-1', 'public-sponsors'],
     ['/speaker', 'speaker-portal'],
@@ -262,6 +265,17 @@ describe('contextual help registry', () => {
       'site-organization',
       'configure-site-identity-and-organization-settings',
     ],
+    [
+      '/events/demo/reviewer-invite/token-1',
+      'public-reviewer-invitation',
+      'accept-an-invitation',
+    ],
+    [
+      '/events/demo/reviewer',
+      'public-reviewer-queue',
+      'reviewer-overview',
+    ],
+    ['/events/demo/review', 'public-event-review', 'reviews'],
     [
       '/organizer/support/sponsors',
       'site-sponsors-inbox',
