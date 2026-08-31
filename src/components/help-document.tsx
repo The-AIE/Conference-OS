@@ -27,13 +27,13 @@ const inAppHelpSlugs = new Set([
 function helpHref(target: string): string | null {
   const normalized = target.trim().replaceAll("\\", "/");
   if (normalized.startsWith("//")) {
-    return "#";
+    return null;
   }
   if (/^(?:https?:|mailto:|tel:|#|\/)/i.test(normalized)) {
     return normalized;
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(normalized)) {
-    return "#";
+    return null;
   }
 
   const markdownTarget = /(?:^|\/)([^/]+)\.md(#[a-z0-9-]+)?$/i.exec(normalized);
@@ -83,12 +83,16 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
       if (part.startsWith("**") && part.endsWith("**")) {
         return (
           <strong key={key} className="font-semibold text-foreground">
-            {part.slice(2, -2)}
+            {renderInline(part.slice(2, -2), `${key}-strong`)}
           </strong>
         );
       }
       if (part.startsWith("_") && part.endsWith("_")) {
-        return <em key={key}>{part.slice(1, -1)}</em>;
+        return (
+          <em key={key}>
+            {renderInline(part.slice(1, -1), `${key}-emphasis`)}
+          </em>
+        );
       }
 
       const image = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(part);
@@ -151,10 +155,14 @@ function isBlockStart(lines: string[], index: number): boolean {
     /^-\s+/.test(line) ||
     /^\d+\.\s+/.test(line) ||
     line.startsWith(">") ||
-    line.startsWith("```") ||
+    codeFenceMatch(line) !== null ||
     /^!\[[^\]]*\]\([^)]+\)$/.test(line) ||
     isTableStart(lines, index)
   );
+}
+
+function codeFenceMatch(line: string): RegExpExecArray | null {
+  return /^```(?:\s*([^`]*))?$/.exec(line.trim());
 }
 
 function collectListItems(
@@ -234,7 +242,7 @@ export function HelpDocument({ content }: { content: string }) {
       continue;
     }
 
-    const codeFence = /^```([A-Za-z0-9_-]+)?$/.exec(line);
+    const codeFence = codeFenceMatch(line);
     if (codeFence) {
       const codeLines: string[] = [];
       index += 1;
@@ -248,7 +256,9 @@ export function HelpDocument({ content }: { content: string }) {
           key={`code-${index}`}
           className="overflow-x-auto rounded-lg bg-muted p-4 text-xs leading-6 text-foreground"
         >
-          <code data-language={codeFence[1]}>{codeLines.join("\n")}</code>
+          <code data-language={codeFence[1]?.trim() || undefined}>
+            {codeLines.join("\n")}
+          </code>
         </pre>,
       );
       continue;
@@ -370,9 +380,13 @@ export function HelpDocument({ content }: { content: string }) {
       blocks.push(
         <blockquote
           key={`quote-${index}`}
-          className="border-l-4 border-primary/40 bg-muted/40 px-4 py-3 text-muted-foreground"
+          className="space-y-2 border-l-4 border-primary/40 bg-muted/40 px-4 py-3 text-muted-foreground"
         >
-          {renderInline(quote.join(" "), `quote-${index}`)}
+          {quote.map((quoteLine, quoteIndex) => (
+            <p key={quoteIndex}>
+              {renderInline(quoteLine, `quote-${index}-${quoteIndex}`)}
+            </p>
+          ))}
         </blockquote>,
       );
       continue;

@@ -90,7 +90,9 @@ describe("version-matched help corpus", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
     expect(html).toContain('id="safe-guide"');
-    expect(html.match(/href="#"/g)).toHaveLength(2);
+    expect(html).not.toContain("evil.example");
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain('href="#"');
   });
 
   it("only emits in-app help links for registered user guides", async () => {
@@ -169,8 +171,46 @@ describe("version-matched help corpus", () => {
     expect(agentsHtml).toContain("cos_admin");
     expect(agentsHtml).toContain("create_api_key");
     expect(agentsHtml).not.toContain("<em>admin");
+    expect(agentsHtml).toMatch(
+      /<strong[^>]*><code[^>]*>conference-os-admin@conference-os<\/code><\/strong>/,
+    );
+    expect(agentsHtml).toMatch(
+      /<strong[^>]*><code[^>]*>\/conference-os-admin:cos-admin<\/code><\/strong>/,
+    );
+    expect(agentsHtml).toMatch(
+      /<strong[^>]*><code[^>]*>get_design_contract<\/code><\/strong>/,
+    );
     expect(agentsHtml).toContain('<ol start="3"');
     expect(agentsHtml).toContain('<ol start="4"');
+    const exampleQuote = /<blockquote[^>]*>([\s\S]*?)<\/blockquote>/.exec(
+      agentsHtml,
+    );
+    expect(exampleQuote?.[1].match(/<p>/g)).toHaveLength(8);
+  });
+
+  it("renders every corpus backtick only inside code markup", async () => {
+    for (const guide of HELP_GUIDES) {
+      const source = await readHelpGuide(guide.slug);
+      const html = renderToStaticMarkup(
+        createElement(HelpDocument, { content: source?.content ?? "" }),
+      );
+      const withoutCode = html.replace(/<code\b[^>]*>[\s\S]*?<\/code>/g, "");
+      expect(withoutCode, `${guide.slug} emits a raw backtick`).not.toContain(
+        "`",
+      );
+    }
+  });
+
+  it("advances past supported and unsupported fenced-code info strings", () => {
+    const html = renderToStaticMarkup(
+      createElement(HelpDocument, {
+        content:
+          "# Fences\n\n```c++\nint main() {}\n```\n\n```bash copy\nnpm test\n```\n\nDone.",
+      }),
+    );
+    expect(html).toContain('data-language="c++"');
+    expect(html).toContain('data-language="bash copy"');
+    expect(html).toContain("Done.");
   });
 
   it("resolves every contextual-help section against its registered guide", async () => {
