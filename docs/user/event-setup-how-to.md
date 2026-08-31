@@ -109,18 +109,21 @@ Use **Venues** in the sitewide organizer navigation for reusable physical
 locations that can support multiple events.
 
 1. Add or open the venue and confirm its public name, address, city, region,
-   postal code, country, and timezone.
+   postal code, and country.
 2. Expand the venue and add rooms using attendee-facing names, room type, and
    realistic hard and soft capacities.
 3. Add booth layouts only when the venue has an approved sponsor-expo plan;
    verify layout name, booth count, and identifiers against the physical map.
 4. Edit a shared venue or room only after checking which events rely on it.
-5. Delete a venue, room, or layout only when its historical and future event
-   use has been reviewed and the confirmation describes the intended target.
+5. Before deleting a venue, room, or layout, verify the selected row and review
+   its historical and future event use; some confirmation prompts are generic
+   and do not repeat the record name.
 
 The venue library is installation-wide. Selecting a venue for one event still
-happens in that event's Settings, and a shared venue record must not contain
-private contracts, access codes, or provider credentials.
+happens in that event's Settings. Use the dedicated Wi-Fi and emergency-contact
+fields only for approved event operations; do not put private contracts,
+building access codes, or unrelated provider credentials into venue free-text
+fields.
 
 ## Configure venue, rooms, travel, and offsite locations
 
