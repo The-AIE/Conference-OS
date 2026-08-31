@@ -8,13 +8,13 @@
 # not ship to runtime — and are covered by a separate, lower-urgency cleanup.
 # Do not drop `--omit=dev` without a matching decision to gate those too.
 #
-# Default AUDIT_FAIL_LEVEL=high. A narrow, dated, exact-name allowlist covers
-# the three Prisma-chain findings that npm will only "fix" via
-# `npm audit fix --force` installing prisma@6.12.0 (isSemVerMajor; for this
-# repo that is a *downgrade* from Prisma 7). Tracked in #1612.
-# Re-check: 2026-09-16 (day after ATA Launch #1348) or when #1612 closes.
-# Stale-entry detection (allowlisting a finding that no longer exists) is out
-# of scope for #1613 — the date above makes that gap documented, not silent.
+# Default AUDIT_FAIL_LEVEL=high. The exact-name allowlist mechanism remains
+# in place (empty) for a future narrow exception if one is ever needed; it is
+# not currently active. #1612's three Prisma-chain findings (prisma,
+# @prisma/config, deepmerge-ts / GHSA-ggr8-5vv4-36mx) were resolved by pinning
+# deepmerge-ts to ^8.0.2 via package.json overrides — not by a Prisma major
+# bump, and not by `npm audit fix --force` (that path still proposes
+# prisma@6.12.0, a downgrade from Prisma 7.9.1).
 #
 # Evaluation is JSON-parsed (`jq`), never "did npm's process exit code happen
 # to be zero." Allowlist match is exact package-name equality against the
@@ -33,12 +33,10 @@ set -euo pipefail
 
 AUDIT_FAIL_LEVEL="${AUDIT_FAIL_LEVEL:-high}"
 
-# Exact package-name allowlist (#1612). Keys must match npm audit JSON
-# `vulnerabilities` object keys exactly. Re-check 2026-09-16.
-#   prisma          — #1612, re-check 2026-09-16
-#   @prisma/config  — #1612, re-check 2026-09-16
-#   deepmerge-ts    — #1612, re-check 2026-09-16
-ALLOWLIST_JSON='["prisma","@prisma/config","deepmerge-ts"]'
+# Exact package-name allowlist. Keys must match npm audit JSON
+# `vulnerabilities` object keys exactly. Currently empty — #1612's
+# Prisma-chain findings were resolved by the deepmerge-ts override.
+ALLOWLIST_JSON='[]'
 
 fail() {
   echo "❌ Security gate FAILED: $*" >&2

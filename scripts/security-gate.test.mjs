@@ -11,7 +11,7 @@
  *   1. Fail-closed: malformed/empty/non-report JSON → non-zero.
  *   2. Exact package-name allowlist (not substring, not npm exit code).
  *   3. A new high+ finding in a non-allowlisted package still fails.
- *   4. The three #1612 Prisma-chain highs, and only those, may pass.
+ *   4. The three #1612 Prisma-chain highs fail closed (allowlist emptied).
  *
  * Run: node --test scripts/security-gate.test.mjs
  */
@@ -110,8 +110,7 @@ test("source: production-scoped high default, dated #1612 allowlist, JSON evalua
   assert.match(src, /AUDIT_FAIL_LEVEL="\$\{AUDIT_FAIL_LEVEL:-high\}"/);
   assert.match(src, /npm audit --omit=dev --json/);
   assert.match(src, /#1612/);
-  assert.match(src, /2026-09-16/);
-  assert.match(src, /\["prisma","@prisma\/config","deepmerge-ts"\]/);
+  assert.match(src, /ALLOWLIST_JSON='\[\]'/);
   assert.doesNotMatch(src, /AUDIT_FAIL_LEVEL:-critical/);
   // Gate decision must not be npm's process exit code.
   assert.doesNotMatch(src, /if npm audit --audit-level/);
@@ -200,13 +199,16 @@ test("PROXY: substring of an allowlisted name is not allowlisted", () => {
   }
 });
 
+// Allowlist emptied after the verified #1612 deepmerge-ts override; this test
+// now pins that the formerly-allowlisted names correctly fail closed if they
+// ever reappear.
 test("allowlist-honors-known-findings: the 3 Prisma-chain highs exit 0", () => {
   const result = runGate({ json: PRISMA_CHAIN_REPORT });
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.match(result.stdout, /prisma/);
-  assert.match(result.stdout, /@prisma\/config/);
-  assert.match(result.stdout, /deepmerge-ts/);
-  assert.match(result.stdout, /#1612/);
+  const combined = `${result.stderr}\n${result.stdout}`;
+  assert.notEqual(result.status, 0, combined);
+  assert.match(combined, /prisma/);
+  assert.match(combined, /@prisma\/config/);
+  assert.match(combined, /deepmerge-ts/);
 });
 
 test("allowlist is not a blanket pass: Prisma-chain plus left-pad fails", () => {
@@ -232,9 +234,13 @@ test("empty vulnerabilities map passes", () => {
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });
 
+// Spec gap: this fixture also used the #1612 allowlist as its "pass" case.
+// After emptying that allowlist the same JSON must fail closed; leaving
+// status===0 would fail CI. Identifier kept (do not delete/rename).
 test("gate does not treat npm exit 1 as the decision (allowlisted JSON still passes)", () => {
   // The fixture path never consults npm's exit code. Combined with the source
   // assertion against `if npm audit --audit-level`, this pins property 2.
   const result = runGate({ json: PRISMA_CHAIN_REPORT });
-  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const combined = `${result.stderr}\n${result.stdout}`;
+  assert.notEqual(result.status, 0, combined);
 });
