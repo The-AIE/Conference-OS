@@ -3,10 +3,10 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import 'server-only';
+import "server-only";
 
-import { readdir, readFile } from 'node:fs/promises';
-import path from 'node:path';
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
 
 /**
  * Canonical user-guide corpus for the in-app ConferenceOS manual (`/help`).
@@ -37,78 +37,109 @@ export interface HelpGuide extends HelpGuideMetadata {
 
 export const HELP_GUIDES = [
   {
-    slug: 'organizer',
-    title: 'Organizer guide',
-    audience: 'Event organizers',
-    summary: 'Create an event, publish its schedule, manage registrations, and operate event day.',
-    file: 'organizer.md',
+    slug: "handbook",
+    title: "User handbook",
+    audience: "Everyone",
+    summary:
+      "Choose a role guide, understand event scope, and learn the common safety model.",
+    file: "README.md",
   },
   {
-    slug: 'attendee',
-    title: 'Attendee guide',
-    audience: 'Attendees',
-    summary: 'Register, read event information, use the published schedule, and check in.',
-    file: 'attendee.md',
+    slug: "organizer",
+    title: "Organizer guide",
+    audience: "Event organizers",
+    summary:
+      "Create an event, publish its schedule, manage registrations, and operate event day.",
+    file: "organizer.md",
   },
   {
-    slug: 'speaker',
-    title: 'Speaker guide',
-    audience: 'Speakers and CFP submitters',
-    summary: 'Submit a proposal and understand the current speaker workflow.',
-    file: 'speaker.md',
+    slug: "attendee",
+    title: "Attendee guide",
+    audience: "Attendees",
+    summary:
+      "Register, read event information, use the published schedule, and check in.",
+    file: "attendee.md",
   },
   {
-    slug: 'sponsor',
-    title: 'Sponsor guide',
-    audience: 'Sponsors',
-    summary: 'Review public sponsor information and use an organizer-provisioned sponsor portal.',
-    file: 'sponsor.md',
+    slug: "speaker",
+    title: "Speaker guide",
+    audience: "Speakers and CFP submitters",
+    summary: "Submit a proposal and understand the current speaker workflow.",
+    file: "speaker.md",
   },
   {
-    slug: 'reviewer',
-    title: 'Reviewer guide',
-    audience: 'CFP reviewers',
-    summary: 'Use the current reviewer entry point and score proposals without overstating the portal.',
-    file: 'reviewer.md',
+    slug: "sponsor",
+    title: "Sponsor guide",
+    audience: "Sponsors",
+    summary:
+      "Review public sponsor information and use an organizer-provisioned sponsor portal.",
+    file: "sponsor.md",
   },
   {
-    slug: 'promoter',
-    title: 'Promoter guide',
-    audience: 'Event promoters',
-    summary: 'Use the current promoter entry point and handle shared event reports safely.',
-    file: 'promoter.md',
+    slug: "reviewer",
+    title: "Reviewer guide",
+    audience: "CFP reviewers",
+    summary:
+      "Use the current reviewer entry point and score proposals without overstating the portal.",
+    file: "reviewer.md",
   },
   {
-    slug: 'self-hosting',
-    title: 'Self-hosting guide',
-    audience: 'Deployment operators',
-    summary: 'Configure a safe installation and understand the current database and integration gates.',
-    file: 'self-hosting.md',
+    slug: "promoter",
+    title: "Promoter guide",
+    audience: "Event promoters",
+    summary:
+      "Use the current promoter entry point and handle shared event reports safely.",
+    file: "promoter.md",
   },
   {
-    slug: 'using-agents',
-    title: 'Using AI agents',
-    audience: 'Event operators',
-    summary: 'Connect a read-only, event-scoped agent without overstating its permissions.',
-    file: 'using-agents.md',
+    slug: "staff",
+    title: "Check-in staff guide",
+    audience: "Onsite check-in staff",
+    summary:
+      "Use the narrow check-in surface and handle common onsite exceptions safely.",
+    file: "staff.md",
+  },
+  {
+    slug: "volunteer",
+    title: "Volunteer guide",
+    audience: "Event volunteers",
+    summary:
+      "Find an opportunity, submit a signup, and prepare for an assigned shift.",
+    file: "volunteer.md",
+  },
+  {
+    slug: "self-hosting",
+    title: "Self-hosting guide",
+    audience: "Deployment operators",
+    summary:
+      "Configure a safe installation and understand the current database and integration gates.",
+    file: "self-hosting.md",
+  },
+  {
+    slug: "using-agents",
+    title: "Using AI agents",
+    audience: "Event operators",
+    summary:
+      "Connect an event-scoped agent whose read and write tools are bounded by its role.",
+    file: "using-agents.md",
   },
 ] as const satisfies readonly HelpGuideMetadata[];
 
-export type HelpGuideSlug = (typeof HELP_GUIDES)[number]['slug'];
+export type HelpGuideSlug = (typeof HELP_GUIDES)[number]["slug"];
 
 export function getHelpGuideMetadata(slug: string): HelpGuideMetadata | null {
   return HELP_GUIDES.find((guide) => guide.slug === slug) ?? null;
 }
 
 function userDocsDir(): string {
-  return path.join(process.cwd(), 'docs', 'user');
+  return path.join(process.cwd(), "docs", "user");
 }
 
 export async function readHelpGuide(slug: string): Promise<HelpGuide | null> {
   const guide = getHelpGuideMetadata(slug);
   if (!guide) return null;
 
-  const content = await readFile(path.join(userDocsDir(), guide.file), 'utf8');
+  const content = await readFile(path.join(userDocsDir(), guide.file), "utf8");
   return { ...guide, content };
 }
 
@@ -120,7 +151,7 @@ export async function listUnregisteredUserGuideFiles(): Promise<string[]> {
   const registered = new Set<string>(HELP_GUIDES.map((guide) => guide.file));
   const entries = await readdir(userDocsDir());
   return entries
-    .filter((name) => name.endsWith('.md'))
+    .filter((name) => name.endsWith(".md"))
     .filter((name) => !registered.has(name))
     .sort();
 }

@@ -1,24 +1,59 @@
 # Speaker guide
 
-ConferenceOS currently supports public CFP submission and organizer-managed review and scheduling. A complete self-service speaker portal is not part of the current contract, so do not rely on one unless your event organizer has explicitly provided it.
+ConferenceOS supports public CFP submission and organizer-managed review,
+scheduling, speaker cards, slides, and recap material. A universal self-service
+speaker portal is not part of the current contract, so use the event's stated
+communication channel after submission.
+
+![ConferenceOS public call for proposals](./images/1.0/speaker-cfp.jpg)
+
+_Figure 1 — The CFP page explains the event and presents a staged speaker and
+session proposal form._
 
 ## Submit a proposal
 
-1. Open `/events/<event-slug>/cfp` while the call for papers is open.
-2. Complete the requested speaker and session fields.
-3. Review the title, abstract, format, and contact information before submission.
-4. Keep any confirmation supplied by the event.
+1. Open `/events/<event-slug>/cfp` while the call for proposals is open.
+2. Read the event's themes, formats, levels, deadlines, and any example talks.
+3. Enter accurate speaker information, biography, organization, and public
+   profile links.
+4. Describe the session with a clear title, abstract, audience level, format,
+   and learning outcome.
+5. Review every field before submitting and keep the confirmation.
 
-The organizer controls CFP dates, required questions, review criteria, and acceptance decisions.
+Submit only material you are authorized to present. Do not put confidential
+employer information, secrets, attendee data, or private contact information in
+the abstract.
 
 ## After submission
 
-Organizers review proposals inside the event workspace and may accept, decline, or waitlist them. Follow the communication channel named by your organizer for corrections, availability changes, and accessibility or AV requirements.
+Organizers review proposals and may accept, decline, or waitlist them.
+ConferenceOS reviewers score proposals; only organizers make decisions. Use the
+organizer's contact channel for corrections, co-speaker changes, availability,
+accessibility, travel, or AV requirements.
 
-## Published sessions
+Do not create a second submission or account merely to correct a field unless
+the organizer asks you to.
 
-Accepted sessions appear publicly only after the organizer creates and publishes the schedule. Check `/events/<event-slug>/schedule` for the public time and room. Contact the organizer if the published information differs from your agreement.
+## Accepted sessions
 
-## Slides, travel, and recordings
+Acceptance does not make a session public by itself. The organizer must build
+and publish the schedule. Check `/events/<event-slug>/schedule` for the public
+time, room, speaker attribution, and description, and report discrepancies
+before the event.
 
-ConferenceOS contains organizer-managed session and virtual-event tools, but a universal speaker upload, travel, or recording workflow is not guaranteed. Use only the links and deadlines provided by your event organizer.
+## Assets, slides, and recordings
+
+ConferenceOS includes organizer-managed speaker-card, slide, session, virtual,
+and recap tools. The exact upload or delivery workflow varies by event. Use only
+the links and deadlines provided by the organizer, and verify whether slides or
+recordings will be public.
+
+Virtual sessions are link-based by default: the event may send attendees to a
+provider registration, join, or recording URL rather than host a player inside
+ConferenceOS.
+
+## Privacy and rights
+
+Treat reviewer feedback and unpublished decisions as private. Confirm the
+event's recording, distribution, code-of-conduct, and intellectual-property
+terms with the organizer before participating.

@@ -37,9 +37,14 @@ must not be represented as complete; see
 The canonical product language and claim guardrails live in
 [`docs/PRODUCT-POSITIONING.md`](./docs/PRODUCT-POSITIONING.md).
 
+For task-oriented setup and operation, start with the illustrated
+[`ConferenceOS user handbook`](./docs/user/README.md), then choose the guide for
+organizers, attendees, speakers, reviewers, sponsors, staff, volunteers,
+promoters, agent operators, or self-hosters.
+
 ## Stack
 
-ConferenceOS uses Next.js App Router and React 19, Prisma 6 with Neon Postgres,
+ConferenceOS uses Next.js App Router and React 19, Prisma 7 with Neon Postgres,
 Tailwind CSS 4, Clerk, Stripe, Resend, Anthropic, UploadThing, and Inngest.
 
 Only `DATABASE_URL` is required to run the core application. Every other
@@ -82,6 +87,5 @@ live, and the agent write surface is incomplete. See
 
 ## Ownership and license
 
-ConferenceOS is proprietary software owned by Mark R. Hinkle, Copyright (c)
-2026. All Rights Reserved. It is licensed, not sold. See [`LICENSE`](./LICENSE),
+ConferenceOS is proprietary software owned by Mark R. Hinkle, Copyright (c) 2026. All Rights Reserved. It is licensed, not sold. See [`LICENSE`](./LICENSE),
 [`docs/EULA.md`](./docs/EULA.md), and [`CONTRIBUTING.md`](./CONTRIBUTING.md).
