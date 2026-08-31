@@ -1,23 +1,23 @@
-'use client';
+"use client";
 /**
  * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
 
-import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { CircleHelp, ExternalLink, X } from 'lucide-react';
-import { Dialog } from 'radix-ui';
-import { useEffect, useRef, useState } from 'react';
-import { HelpDocument } from '@/components/help-document';
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { CircleHelp, ExternalLink, X } from "lucide-react";
+import { Dialog } from "radix-ui";
+import { useEffect, useRef, useState } from "react";
+import { HelpDocument } from "@/components/help-document";
 import {
   getContextualHelp,
   getContextualHelpByFeature,
   OPEN_CONTEXTUAL_HELP_EVENT,
   type ContextualHelpEntry,
   type OpenContextualHelpDetail,
-} from '@/lib/contextual-help';
+} from "@/lib/contextual-help";
 
 interface HelpApiResponse {
   help?: {
@@ -34,7 +34,7 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
   const routeHelp = getContextualHelp(pathname);
   const [featureOverride, setFeatureOverride] = useState<string | null>(null);
   const help: ContextualHelpEntry | null = featureOverride
-    ? getContextualHelpByFeature(featureOverride) ?? routeHelp
+    ? (getContextualHelpByFeature(featureOverride) ?? routeHelp)
     : routeHelp;
   const [open, setOpen] = useState(false);
   const [content, setContent] = useState<string | null>(null);
@@ -57,20 +57,28 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
 
     fetch(`/api/docs?feature=${encodeURIComponent(entry.feature)}`, {
       signal: controller.signal,
-      headers: { Accept: 'application/json' },
+      headers: { Accept: "application/json" },
     })
       .then(async (response) => {
-        if (!response.ok) throw new Error('Help content is unavailable.');
+        if (!response.ok) throw new Error("Help content is unavailable.");
         return (await response.json()) as HelpApiResponse;
       })
       .then((result) => {
         const markdown = result.help?.content;
-        if (!markdown) throw new Error('This help section is unavailable.');
+        if (!markdown) throw new Error("This help section is unavailable.");
         setContent(markdown);
       })
       .catch((fetchError: unknown) => {
-        if (fetchError instanceof DOMException && fetchError.name === 'AbortError') return;
-        setError(fetchError instanceof Error ? fetchError.message : 'Help content is unavailable.');
+        if (
+          fetchError instanceof DOMException &&
+          fetchError.name === "AbortError"
+        )
+          return;
+        setError(
+          fetchError instanceof Error
+            ? fetchError.message
+            : "Help content is unavailable.",
+        );
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -97,7 +105,8 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
   // Field-level "Learn more" deep-link: open this panel for a feature key.
   useEffect(() => {
     const onOpenRequest = (event: Event) => {
-      const detail = (event as CustomEvent<OpenContextualHelpDetail>).detail ?? {};
+      const detail =
+        (event as CustomEvent<OpenContextualHelpDetail>).detail ?? {};
       const requested = detail.feature
         ? getContextualHelpByFeature(detail.feature)
         : getContextualHelp(pathname);
@@ -107,7 +116,8 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
     };
 
     window.addEventListener(OPEN_CONTEXTUAL_HELP_EVENT, onOpenRequest);
-    return () => window.removeEventListener(OPEN_CONTEXTUAL_HELP_EVENT, onOpenRequest);
+    return () =>
+      window.removeEventListener(OPEN_CONTEXTUAL_HELP_EVENT, onOpenRequest);
   }, [pathname]);
 
   // Route help is required for the persistent header trigger. Field deep-links

@@ -115,6 +115,25 @@ describe("version-matched help corpus", () => {
     expect(html).not.toContain("| Role or task");
   });
 
+  it("renders fenced commands and preserves underscored identifiers", async () => {
+    const selfHosting = await readHelpGuide("self-hosting");
+    const selfHostingHtml = renderToStaticMarkup(
+      createElement(HelpDocument, { content: selfHosting?.content ?? "" }),
+    );
+    expect(selfHostingHtml).toContain("<pre");
+    expect(selfHostingHtml).toContain('data-language="bash"');
+    expect(selfHostingHtml).toContain("npm run auth:boundary:check");
+    expect(selfHostingHtml).not.toContain("```");
+
+    const agents = await readHelpGuide("using-agents");
+    const agentsHtml = renderToStaticMarkup(
+      createElement(HelpDocument, { content: agents?.content ?? "" }),
+    );
+    expect(agentsHtml).toContain("cos_admin");
+    expect(agentsHtml).toContain("create_api_key");
+    expect(agentsHtml).not.toContain("<em>admin");
+  });
+
   it("resolves every contextual-help section against its registered guide", async () => {
     for (const entry of listContextualHelpEntries()) {
       const guide = await readHelpGuide(entry.guide);

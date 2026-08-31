@@ -8,7 +8,7 @@ import { Fragment, type ReactNode } from "react";
 import { helpHeadingId } from "@/lib/contextual-help";
 
 const inlineTokenPattern =
-  /(`[^`]+`|!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|_[^_]+_)/g;
+  /(`[^`]+`|!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|(?<![A-Za-z0-9])_[^_\n]+_(?![A-Za-z0-9]))/g;
 
 function helpHref(target: string): string {
   const normalized = target.trim().replaceAll("\\", "/");
@@ -122,6 +122,7 @@ function isBlockStart(lines: string[], index: number): boolean {
     /^-\s+/.test(line) ||
     /^\d+\.\s+/.test(line) ||
     line.startsWith(">") ||
+    line.startsWith("```") ||
     /^!\[[^\]]*\]\([^)]+\)$/.test(line) ||
     isTableStart(lines, index)
   );
@@ -201,6 +202,26 @@ export function HelpDocument({ content }: { content: string }) {
         ),
       );
       index += 1;
+      continue;
+    }
+
+    const codeFence = /^```([A-Za-z0-9_-]+)?$/.exec(line);
+    if (codeFence) {
+      const codeLines: string[] = [];
+      index += 1;
+      while (index < lines.length && lines[index].trim() !== "```") {
+        codeLines.push(lines[index]);
+        index += 1;
+      }
+      if (index < lines.length) index += 1;
+      blocks.push(
+        <pre
+          key={`code-${index}`}
+          className="overflow-x-auto rounded-lg bg-muted p-4 text-xs leading-6 text-foreground"
+        >
+          <code data-language={codeFence[1]}>{codeLines.join("\n")}</code>
+        </pre>,
+      );
       continue;
     }
 
