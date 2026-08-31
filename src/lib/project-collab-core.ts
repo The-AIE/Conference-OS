@@ -16,6 +16,9 @@ export { resolveMentionedClerkIds, renderNoteMarkdownLite };
 export const PROJECT_ATTACHMENT_MAX_BYTES = 16 * 1024 * 1024; // 16MB
 export const PROJECT_ATTACHMENT_MAX_PER_TASK = 20;
 
+/** Bound for the watchdog discovery scan's `lastRemindedAt` window (#1779). */
+export const REMINDER_RECLAIM_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
 /**
  * Allowed EXACT MIME types for task attachments — every entry is compared
  * for exact equality, never a category or prefix match (cross-vendor review

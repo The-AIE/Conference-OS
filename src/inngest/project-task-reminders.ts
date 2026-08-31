@@ -34,6 +34,7 @@ import { prisma } from '@/lib/db';
 import {
   classifyProjectTaskReminder,
   maySendProjectReminder,
+  REMINDER_RECLAIM_TTL_MS,
 } from '@/lib/project-collab-core';
 import { notifyProjectTaskCollaborator } from '@/lib/project-task-notifications';
 
@@ -261,6 +262,104 @@ export async function runProjectTaskReminderScan(
   return { scanned, sent, skipped };
 }
 
+/**
+ * Read-only discovery scan for reminder claims left stamped after a process
+ * death whose Inngest retry budget is already gone (#1779).
+ *
+ * Finds rows whose `lastRemindedAt` sits inside `REMINDER_RECLAIM_TTL_MS`,
+ * reconstructs the original invocation's `kind` / `idempotencyKey` by treating
+ * the stamp itself as that invocation's `now`, and retries `notify()`. Never
+ * writes `lastRemindedAt`: the claim is already in place, and restamping would
+ * keep the row inside the window forever.
+ */
+export async function runProjectTaskReminderWatchdogScan(
+  now: Date,
+  deps: { db: ReminderScanDb; notify: ReminderNotifier } = {
+    db: prisma as unknown as ReminderScanDb,
+    notify: notifyProjectTaskCollaborator as ReminderNotifier,
+  }
+): Promise<{ scanned: number; sent: number; skipped: number }> {
+  const where = {
+    completedAt: null,
+    lastRemindedAt: {
+      gte: new Date(now.getTime() - REMINDER_RECLAIM_TTL_MS),
+      lt: now,
+    },
+    assigneeClerkId: { not: null },
+    status: { not: 'DONE' },
+    project: { status: { not: 'ARCHIVED' } },
+    event: { status: { notIn: ['CANCELLED', 'COMPLETED'] } },
+  };
+
+  let scanned = 0;
+  let sent = 0;
+  let skipped = 0;
+  let cursor: string | null = null;
+
+  for (;;) {
+    const page: ReminderScanTask[] = await deps.db.projectTask.findMany({
+      where,
+      select: TASK_SELECT,
+      orderBy: [{ dueAt: 'asc' }, { id: 'asc' }],
+      take: REMINDER_SCAN_PAGE_SIZE,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    if (page.length === 0) break;
+    cursor = page[page.length - 1].id;
+    scanned += page.length;
+
+    for (const task of page) {
+      const claimedAt = task.lastRemindedAt;
+      if (!claimedAt || !task.assigneeClerkId) {
+        skipped += 1;
+        continue;
+      }
+
+      // Reconstruct the original claiming invocation's `now` from the stamp
+      // it wrote. Using the watchdog's own `now` would reclassify the task
+      // against a later clock and mint a different idempotencyKey.
+      const kind = classifyProjectTaskReminder(
+        task.dueAt,
+        task.completedAt,
+        claimedAt,
+        task.event.timezone ?? undefined
+      );
+      if (!kind) {
+        skipped += 1;
+        continue;
+      }
+
+      let result: { sent: boolean; reason?: string };
+      try {
+        result = await deps.notify({
+          eventId: task.eventId,
+          eventSlug: task.event.slug,
+          eventName: task.event.name,
+          projectId: task.projectId,
+          projectName: task.project.name,
+          taskId: task.id,
+          taskTitle: task.title,
+          actorClerkId: null,
+          recipientClerkId: task.assigneeClerkId,
+          kind: 'due_reminder',
+          reminderKind: kind,
+          dueAt: task.dueAt ? task.dueAt.toISOString().slice(0, 10) : null,
+          idempotencyKey: `project-task-reminder-${kind}-${task.id}-${claimedAt.toISOString().slice(0, 10)}`,
+        });
+      } catch (error) {
+        log.error('Watchdog reminder retry threw', task.id, { arg0: error instanceof Error ? error.message : 'unknown error' });
+        result = { sent: false, reason: 'notify_threw' };
+      }
+      if (result.sent) sent += 1;
+      else skipped += 1;
+    }
+
+    if (page.length < REMINDER_SCAN_PAGE_SIZE) break;
+  }
+
+  return { scanned, sent, skipped };
+}
+
 export const projectTaskDueReminderCron = inngest.createFunction(
   {
     id: PROJECT_TASK_REMINDER_CRON_ID,
@@ -275,6 +374,22 @@ export const projectTaskDueReminderCron = inngest.createFunction(
       runProjectTaskReminderScan(now)
     );
 
+    return { at: nowIso, ...result };
+  }
+);
+
+export const projectTaskReminderWatchdogCron = inngest.createFunction(
+  {
+    id: 'project-task-reminder-watchdog',
+    triggers: { cron: '*/15 * * * *' },
+    retries: 1,
+  },
+  async ({ step }) => {
+    const nowIso = await step.run('stamp-now', async () => new Date().toISOString());
+    const now = new Date(nowIso);
+    const result = await step.run('watchdog-scan', async () =>
+      runProjectTaskReminderWatchdogScan(now)
+    );
     return { at: nowIso, ...result };
   }
 );
