@@ -114,6 +114,20 @@ export function normalizeAddressList(
 }
 
 /**
+ * Recipients that identify the actual delivery target (To + received_for).
+ * CC/BCC are attacker-controlled and must not be used for inbound routing.
+ */
+export function inboundRoutingAddresses(input: {
+  to?: readonly string[] | null;
+  received_for?: readonly string[] | null;
+}): string[] {
+  return normalizeAddressList([
+    ...(input.to ?? []),
+    ...(input.received_for ?? []),
+  ]);
+}
+
+/**
  * Look up a header value case-insensitively from Resend's headers map.
  */
 export function getHeader(

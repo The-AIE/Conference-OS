@@ -47,6 +47,10 @@ export async function saveOrganization(
   // Empty string from a <select> means "None" — store null, not "".
   const featuredEventId =
     input.featuredEventId && input.featuredEventId !== '' ? input.featuredEventId : null;
+  const sponsorshipInboxEventId =
+    input.sponsorshipInboxEventId && input.sponsorshipInboxEventId !== ''
+      ? input.sponsorshipInboxEventId
+      : null;
 
   try {
     // Organization is a singleton with no DB-level uniqueness constraint of
@@ -64,7 +68,7 @@ export async function saveOrganization(
       if (existing) {
         await tx.organization.update({
           where: { id: existing.id },
-          data: { ...data, featuredEventId },
+          data: { ...data, featuredEventId, sponsorshipInboxEventId },
         });
       } else {
         // Organization is a singleton; the first save creates it.
@@ -73,6 +77,7 @@ export async function saveOrganization(
             ...data,
             name: data.name ?? 'ConferenceOS',
             featuredEventId,
+            sponsorshipInboxEventId,
           },
         });
         await ensureSponsorDealPipeline(tx, created.id);
@@ -97,6 +102,7 @@ export async function saveOrganization(
   // leaving the organizer to wonder whether the save took.
   revalidatePath('/');
   revalidatePath('/organizer/organization');
+  revalidatePath('/organizer/support/sponsors');
   // Root layout caches Organization.faviconUrl for <link rel="icon"> (#746).
   // updateTag: Server Action read-your-own-writes (Next 16 cache API).
   updateTag('organization-favicon');

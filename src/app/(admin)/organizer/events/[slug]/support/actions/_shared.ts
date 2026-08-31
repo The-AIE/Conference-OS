@@ -41,6 +41,7 @@ export function isSupportCasePriority(
 export function refreshSupport(slug: string, caseId?: string) {
   revalidatePath(`/organizer/events/${slug}/support`);
   revalidatePath(`/organizer/events/${slug}/support/settings`);
+  revalidatePath('/organizer/support/sponsors');
   if (caseId) {
     revalidatePath(`/organizer/events/${slug}/support/cases/${caseId}`);
   }

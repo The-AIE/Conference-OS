@@ -13,6 +13,7 @@ import {
   addSupportCaseParticipantAction,
   heartbeatSupportCasePresenceAction,
   moveSupportCaseQueueAction,
+  transferSupportCaseEventAction,
   removeSupportCaseParticipantAction,
   replyToSupportCaseAction,
   setSupportCaseTagsAction,
@@ -56,6 +57,13 @@ export type QueueOption = {
   name: string;
 };
 
+export type TransferEventOption = {
+  id: string;
+  slug: string;
+  name: string;
+  sponsorsQueueName: string;
+};
+
 export type CaseNoteView = {
   id: string;
   authorClerkId: string;
@@ -85,6 +93,8 @@ export default function CaseDetailClient({
   participants,
   members,
   queues,
+  transferEvents = [],
+  canTransfer = false,
   currentClerkId,
   tags: initialTags,
   snoozedUntil: initialSnoozedUntil,
@@ -100,6 +110,8 @@ export default function CaseDetailClient({
   participants: CaseParticipantView[];
   members: MemberOption[];
   queues: QueueOption[];
+  transferEvents?: TransferEventOption[];
+  canTransfer?: boolean;
   currentClerkId: string | null;
   tags: string[];
   snoozedUntil: string | null;
@@ -117,6 +129,8 @@ export default function CaseDetailClient({
   >([]);
   const [replyAll, setReplyAll] = useState(true);
   const [newParticipant, setNewParticipant] = useState('');
+  const [transferEventId, setTransferEventId] = useState('');
+  const [transferReason, setTransferReason] = useState('');
   const [isPending, startTransition] = useTransition();
 
   const lastMessageId = useMemo(
@@ -386,6 +400,83 @@ export default function CaseDetailClient({
             ))}
           </select>
         </label>
+
+        {canTransfer && transferEvents.length > 0 ? (
+          <div className="flex flex-col text-xs text-gray-400 sm:col-span-2">
+            <span>Move to event</span>
+            <div className="mt-1 flex flex-wrap items-end gap-2">
+              <select
+                className="rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-sm text-white"
+                value={transferEventId}
+                disabled={isPending}
+                onChange={(e) => setTransferEventId(e.target.value)}
+                aria-label="Destination event"
+              >
+                <option value="">Select event…</option>
+                {transferEvents.map((ev) => (
+                  <option key={ev.id} value={ev.id}>
+                    {ev.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-sm text-white"
+                value={transferEventId ? 'sponsors' : ''}
+                disabled
+                aria-label="Destination Sponsors queue"
+              >
+                <option value="">
+                  {transferEventId
+                    ? (transferEvents.find((e) => e.id === transferEventId)
+                        ?.sponsorsQueueName ?? 'Sponsors')
+                    : 'Sponsors queue'}
+                </option>
+                <option value="sponsors">
+                  {transferEvents.find((e) => e.id === transferEventId)
+                    ?.sponsorsQueueName ?? 'Sponsors'}
+                </option>
+              </select>
+              <input
+                type="text"
+                className="min-w-[12rem] flex-1 rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-sm text-white"
+                placeholder="Reason (optional)"
+                value={transferReason}
+                disabled={isPending}
+                onChange={(e) => setTransferReason(e.target.value)}
+                aria-label="Transfer reason"
+              />
+              <button
+                type="button"
+                className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+                disabled={isPending || !transferEventId}
+                onClick={() =>
+                  run(async () => {
+                    const res = await transferSupportCaseEventAction(
+                      slug,
+                      caseId,
+                      transferEventId,
+                      transferReason,
+                    );
+                    if (res.success && res.message) {
+                      setInfo(res.message);
+                      const dest = transferEvents.find(
+                        (e) => e.id === transferEventId,
+                      );
+                      if (dest) {
+                        router.push(
+                          `/organizer/events/${dest.slug}/support/cases/${caseId}`,
+                        );
+                      }
+                    }
+                    return res;
+                  })
+                }
+              >
+                Move
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <section aria-labelledby="thread-heading">
