@@ -188,6 +188,25 @@ Provider credentials, DNS, Workspace routing, and production mailbox changes
 remain operator-controlled. A UI setting cannot make an unconfigured provider
 receive mail.
 
+## Operate the cross-event Sponsors inbox
+
+Use **All events → Sponsors** to triage sponsor mail whose destination event is
+not yet known or whose queue spans the installation.
+
+1. Review the recipient alias, sender, subject, priority, thread, and current
+   event assignment before linking any CRM record.
+2. Prefer an explicit event alias or preserved thread assignment over message
+   keywords and display names.
+3. If the evidence identifies an event, transfer the complete case to that
+   event's Sponsors queue and read back the destination.
+4. Leave ambiguous mail in the cross-event inbox until an organizer can confirm
+   the destination.
+5. Verify that the full thread remains intact and that an unknown sender did not
+   create an `EventSponsor` automatically.
+
+The cross-event inbox is a safe holding and routing surface, not a shared CRM
+record. Event-private notes and sponsor relationships remain event-scoped.
+
 ## Triage and resolve a support case
 
 1. Open **Outreach → Support** and choose the correct queue.

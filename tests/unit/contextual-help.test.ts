@@ -225,6 +225,82 @@ describe('contextual help registry', () => {
       'event-virtual',
       'run-link-only-virtual-sessions',
     ],
+    [
+      '/organizer/events/demo/search?q=keynote',
+      'event-search',
+      'search-organizer-records-without-crossing-event-boundaries',
+    ],
+    [
+      '/organizer/search',
+      'site-search',
+      'search-organizer-records-without-crossing-event-boundaries',
+    ],
+    [
+      '/organizer/reviews',
+      'site-reviews',
+      'moderate-reviews-across-events',
+    ],
+    [
+      '/organizer/bug-reports',
+      'site-bug-reports',
+      'triage-submitted-bug-reports',
+    ],
+    ['/organizer/health', 'site-health', 'monitor-site-health'],
+    [
+      '/organizer/organization',
+      'site-organization',
+      'configure-site-identity-and-organization-settings',
+    ],
+    [
+      '/organizer/support/sponsors',
+      'site-sponsors-inbox',
+      'operate-the-cross-event-sponsors-inbox',
+    ],
+    [
+      '/organizer/legal',
+      'site-legal-documents',
+      'publish-counsel-approved-legal-documents',
+    ],
+    [
+      '/organizer/admin/karma',
+      'site-rewards',
+      'manage-karma-activities-and-achievement-badges',
+    ],
+    [
+      '/organizer/admin/badges',
+      'site-rewards',
+      'manage-karma-activities-and-achievement-badges',
+    ],
+    [
+      '/organizer/admin/hardening',
+      'site-hardening',
+      'review-site-hardening',
+    ],
+    [
+      '/organizer/admin/integrations',
+      'site-integrations',
+      'review-site-integration-status',
+    ],
+    [
+      '/organizer/admin/esp',
+      'site-esp',
+      'connect-an-esp-or-campaign-status-integration',
+    ],
+    [
+      '/organizer/admin/navigation',
+      'site-navigation',
+      'configure-sitewide-navigation',
+    ],
+    [
+      '/organizer/admin/system',
+      'site-system',
+      'inspect-system-identity',
+    ],
+    [
+      '/organizer/admin/updates',
+      'site-updates',
+      'apply-a-controlled-application-update',
+    ],
   ])('opens focused help for %s', (pathname, feature, section) => {
     expect(getContextualHelp(pathname)).toMatchObject({ feature, section });
   });

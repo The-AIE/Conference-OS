@@ -122,7 +122,6 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
 
   // Route help is required for the persistent header trigger. Field deep-links
   // still work when route help exists; without a route match the panel stays hidden.
-  if (!routeHelp && !help) return null;
   if (!help) return null;
 
   return (

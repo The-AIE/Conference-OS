@@ -16,6 +16,19 @@ The presence of a page is not authority to perform a secret, billing, legal,
 schema, destructive-production, or outward-facing action. Those operations keep
 their explicit owner and operator gates.
 
+## Search organizer records without crossing event boundaries
+
+1. Open **Organizer search** and choose the event whose records you need.
+2. Enter a narrow name, email, title, organization, or other reliable term.
+3. Review the result type before opening it; sessions, registrations, sponsors,
+   CFP submissions, expenses, and vendors can share similar names.
+4. Confirm the event name again on the destination record before taking action.
+5. Refine or clear the query rather than assuming that no result means no record
+   exists.
+
+Search is deliberately event-scoped. Do not copy private results into another
+event or broaden access merely to make cross-event discovery easier.
+
 ## Run the event overview and readiness checklist
 
 1. Open the event workspace root.
@@ -33,6 +46,19 @@ starting point, not proof that every launch requirement has been reviewed._
 
 A warning is not automatically a blocker, and a green summary is not evidence
 for external requirements ConferenceOS cannot observe.
+
+## Moderate reviews across events
+
+1. Open **Reviews** in the sitewide organizer navigation.
+2. Filter by event, moderation status, and rating before reviewing a record.
+3. Read the complete conference review or testimonial in its event context.
+4. Approve only content suitable for the intended public use; reject content
+   that violates policy or cannot be attributed safely.
+5. Highlight a review only after its moderation status and event are correct.
+6. Recheck the affected public or recap surface after saving.
+
+Review moderation does not grant permission to disclose private attendee data
+or reuse a quote outside its approved context.
 
 ## Manage event projects and team assignments
 
@@ -62,6 +88,21 @@ or check-in permissions. Manage access through the supported membership model.
 Navigation controls discovery, not record visibility. A link to a protected
 route remains protected, while deleting a link does not delete its destination.
 
+## Configure sitewide navigation
+
+Use **Site Admin → Navigation** for links that appear outside a single event.
+
+1. Identify whether the item belongs in the site header or a named footer
+   column.
+2. Use a concise label and an approved internal route or HTTPS destination.
+3. Order the item relative to the other installation-wide links.
+4. Save, then test the home page and another non-event page signed out.
+5. Verify the result on desktop and mobile and confirm that legal links still
+   point to their intended documents.
+
+Sitewide navigation affects every event hosted by the installation. It does not
+replace event-level navigation and does not make a protected route public.
+
 ## Configure event integrations
 
 1. Open **Operations → Settings**, then select the named provider section,
@@ -77,6 +118,19 @@ route remains protected, while deleting a link does not delete its destination.
 Credentials stay in the deployment or provider's secret-management surface.
 An unconfigured integration must degrade safely and must not be described as
 active.
+
+## Review site integration status
+
+1. Open **Site Admin → Integrations**.
+2. Read the provider's configured, unavailable, or attention-required state.
+3. Open the dedicated provider page only when the installation owner has
+   authorized configuration work.
+4. Use a status or connection test that does not send customer-facing content.
+5. Return to the integration hub and confirm the displayed state changed as
+   expected.
+
+The status page does not reveal secret values and does not authorize creating
+accounts, changing billing, rotating credentials, or enabling outbound sends.
 
 ## Configure Slack or Discord notifications
 
@@ -121,6 +175,48 @@ Identity verification, legal deadlines, exceptions, and destructive production
 operations remain owner/operator responsibilities. A UI action is not legal
 advice.
 
+## Configure site identity and organization settings
+
+1. Open **Site settings** and review the current organization name, public
+   identity, contact information, branding, and installation defaults.
+2. Change only fields whose installation-wide consequence you understand.
+3. Preview public identity and branding on a signed-out page.
+4. Confirm that event-specific branding still belongs to the event rather than
+   the site default.
+5. If the page reports a pending schema requirement, stop and use the approved
+   migration process instead of trying to work around it.
+
+Site settings affect the installation, not only the event you most recently
+opened. Secrets, domains, billing, and schema work retain their separate gates.
+
+## Manage karma activities and achievement badges
+
+1. Open **Site Admin → Karma activities** to review reusable activity types,
+   points, visibility, and lifecycle state.
+2. Create or edit an activity only when its user behavior and scoring outcome
+   are clear.
+3. Open **Achievement badges** to review badge criteria, imagery, and status.
+4. Confirm that an activity or badge is active only when the corresponding
+   product behavior exists.
+5. Test with fictional or approved test data before exposing a new reward to
+   real users.
+
+Changing a catalog definition can affect incentives across events. Do not use a
+badge or score to imply certification, entitlement, or regulated achievement.
+
+## Review site hardening
+
+1. Open **Site Admin → Site hardening**.
+2. Read each control's current state, evidence, and recommended follow-up.
+3. Separate application controls from provider, DNS, secret, or deployment
+   work that must be completed elsewhere.
+4. Resolve a finding through its authoritative configuration or code path.
+5. Refresh the page and record the verified result without copying secret
+   values into tickets or screenshots.
+
+A green hardening summary is not a penetration test, legal conclusion, or
+authorization to weaken a control for convenience.
+
 ## Manage site access and administration
 
 Open `/organizer/admin` only as an authorized site admin.
@@ -136,6 +232,47 @@ Open `/organizer/admin` only as an authorized site admin.
 
 Do not solve a missing feature by granting sitewide admin. Escalate the product
 or configuration problem while preserving least privilege.
+
+## Inspect system identity
+
+1. Open **Site Admin → System**.
+2. Compare the displayed application version, commit, deployment identity, and
+   runtime status with the environment you intended to inspect.
+3. Use the links and copy controls only for non-secret identifiers.
+4. If the version is unexpected, investigate the release record before making
+   any configuration or schema change.
+
+The System page is evidence about the running installation; it is not a release
+button and does not authorize production promotion.
+
+## Apply a controlled application update
+
+1. Open **Site Admin → Updates** and read the installed and available revision.
+2. Review the release notes, database compatibility, rollback path, and current
+   event freeze window.
+3. Obtain the required release and schema approvals before starting an update.
+4. Run the supported update action once and keep the page open for its final
+   result.
+5. Verify the new version, health checks, public routes, and rollback readiness.
+
+Never use Updates to bypass branch promotion, production migration, provider,
+or owner gates. A failed or interrupted update requires the documented recovery
+procedure rather than repeated clicks.
+
+## Publish counsel-approved legal documents
+
+1. Open **Legal documents** and select the intended sitewide document.
+2. Confirm that the Markdown was approved for this installation by the
+   appropriate owner or counsel.
+3. Preview formatting and links without changing the meaning of the supplied
+   text.
+4. Publish only the approved version, then inspect its public route signed out.
+5. Record the approval source and effective date outside the document body when
+   required by the organization's process.
+
+ConferenceOS templates are placeholders, not legal advice. Do not draft,
+reinterpret, or silently publish customer-facing legal language through this
+workflow.
 
 ## Use Demo Mode and test controls
 
@@ -186,6 +323,33 @@ setup, roles, skills, design-contract use, and safety boundaries.
 
 Do not paste report tokens or attendee exports into public project tasks or AI
 prompts.
+
+## Triage submitted bug reports
+
+1. Open **Bug reports** and filter by status, source, type, or page.
+2. Read the report, page context, reporter details, and available screenshot
+   without exposing personal data in a public issue.
+3. Reproduce the behavior in the matching event and role when it is safe to do
+   so.
+4. Link or create a GitHub issue only when the report is actionable and does not
+   contain secrets or private customer content.
+5. Update the report status and preserve the link to the resulting work.
+
+Marking a report resolved means the reported outcome was addressed or
+deliberately dispositioned, not merely copied into another queue.
+
+## Monitor site health
+
+1. Open **Health** and confirm the environment and observation window.
+2. Review aggregate status, top 404 paths, and outbound-link failures.
+3. Open a failing route or destination only when doing so is safe and expected.
+4. Distinguish a transient provider failure from a reproducible application or
+   content defect.
+5. Record a bounded follow-up with the route, time, environment, and evidence.
+6. Refresh after remediation and confirm the observed failure no longer recurs.
+
+Health signals are operational evidence, not permission to deploy, rotate
+credentials, change DNS, or suppress a failing check.
 
 ## Close an event operationally
 
