@@ -83,6 +83,7 @@ describe("ContextualHelpPanel", () => {
       '[aria-label="Program and CFP help content"]',
     );
     expect(scrollRegion?.tabIndex).toBe(0);
+    expect(scrollRegion?.getAttribute("role")).toBe("region");
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/docs?feature=event-program",
       expect.objectContaining({ headers: { Accept: "application/json" } }),

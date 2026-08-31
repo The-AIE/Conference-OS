@@ -74,7 +74,7 @@ test("the user handbook includes every supported role guide", async () => {
   }
 });
 
-test("local links and images in user guides resolve", async () => {
+test("local source links and images in user guides resolve on disk", async () => {
   for (const guide of requiredGuides) {
     const guidePath = path.join(userDocsRoot, guide);
     const markdown = await readFile(guidePath, "utf8");

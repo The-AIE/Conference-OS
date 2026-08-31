@@ -81,7 +81,7 @@ describe("version-matched help corpus", () => {
     const html = renderToStaticMarkup(
       createElement(HelpDocument, {
         content:
-          "# Safe guide\n\nUse **verified** `<script>alert(1)</script>` text and reject [unsafe](javascript:alert(1)).\n\n- One item",
+          "# Safe guide\n\nUse **verified** `<script>alert(1)</script>` text and reject [unsafe](javascript:alert(1)) plus [protocol-relative](//evil.example).\n\n- One item",
       }),
     );
     expect(html).toContain("<h1");
@@ -90,7 +90,42 @@ describe("version-matched help corpus", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
     expect(html).toContain('id="safe-guide"');
-    expect(html).toContain('href="#"');
+    expect(html.match(/href="#"/g)).toHaveLength(2);
+  });
+
+  it("only emits in-app help links for registered user guides", async () => {
+    const registeredSlugs = new Set(HELP_GUIDES.map(({ slug }) => slug));
+
+    for (const guide of HELP_GUIDES) {
+      const source = await readHelpGuide(guide.slug);
+      const html = renderToStaticMarkup(
+        createElement(HelpDocument, { content: source?.content ?? "" }),
+      );
+      const emittedHelpSlugs = [
+        ...html.matchAll(/href="\/help\/([^/"#?]+)(?:#[^"]*)?"/g),
+      ].map((match) => match[1]);
+
+      for (const slug of emittedHelpSlugs) {
+        expect(
+          registeredSlugs.has(slug as (typeof HELP_GUIDES)[number]["slug"]),
+          `${guide.slug} emits an unregistered /help/${slug} link`,
+        ).toBe(true);
+      }
+    }
+
+    const selfHosting = await readHelpGuide("self-hosting");
+    const selfHostingHtml = renderToStaticMarkup(
+      createElement(HelpDocument, { content: selfHosting?.content ?? "" }),
+    );
+    expect(selfHostingHtml).not.toContain('href="/help/deployment"');
+    expect(selfHostingHtml).not.toContain('href="/help/production-setup"');
+
+    const agents = await readHelpGuide("using-agents");
+    const agentsHtml = renderToStaticMarkup(
+      createElement(HelpDocument, { content: agents?.content ?? "" }),
+    );
+    expect(agentsHtml).not.toContain('href="/help/mcp-rbac"');
+    expect(agentsHtml).not.toContain('href="/plugins/conference-os-admin/"');
   });
 
   it("renders handbook tables, guide links, screenshots, and wrapped list items", async () => {
@@ -100,7 +135,9 @@ describe("version-matched help corpus", () => {
     );
 
     expect(html).toContain("<table");
-    expect(html).toContain('href="/help/organizer"');
+    for (const guide of HELP_GUIDES.filter(({ slug }) => slug !== "handbook")) {
+      expect(html).toContain(`href="/help/${guide.slug}"`);
+    }
     expect(html).toContain(
       'alt="ConferenceOS Demo Mode event and role picker"',
     );
@@ -132,6 +169,8 @@ describe("version-matched help corpus", () => {
     expect(agentsHtml).toContain("cos_admin");
     expect(agentsHtml).toContain("create_api_key");
     expect(agentsHtml).not.toContain("<em>admin");
+    expect(agentsHtml).toContain('<ol start="3"');
+    expect(agentsHtml).toContain('<ol start="4"');
   });
 
   it("resolves every contextual-help section against its registered guide", async () => {

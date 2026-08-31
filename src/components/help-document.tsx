@@ -10,8 +10,25 @@ import { helpHeadingId } from "@/lib/contextual-help";
 const inlineTokenPattern =
   /(`[^`]+`|!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|(?<![A-Za-z0-9])_[^_\n]+_(?![A-Za-z0-9]))/g;
 
-function helpHref(target: string): string {
+const inAppHelpSlugs = new Set([
+  "handbook",
+  "organizer",
+  "attendee",
+  "speaker",
+  "sponsor",
+  "reviewer",
+  "promoter",
+  "staff",
+  "volunteer",
+  "self-hosting",
+  "using-agents",
+]);
+
+function helpHref(target: string): string | null {
   const normalized = target.trim().replaceAll("\\", "/");
+  if (normalized.startsWith("//")) {
+    return "#";
+  }
   if (/^(?:https?:|mailto:|tel:|#|\/)/i.test(normalized)) {
     return normalized;
   }
@@ -25,7 +42,10 @@ function helpHref(target: string): string {
       markdownTarget[1].toLowerCase() === "readme"
         ? "handbook"
         : markdownTarget[1].toLowerCase();
-    return `/help/${slug}${markdownTarget[2] ?? ""}`;
+    if (inAppHelpSlugs.has(slug) && !normalized.includes("../")) {
+      return `/help/${slug}${markdownTarget[2] ?? ""}`;
+    }
+    return null;
   }
 
   const publicIndex = normalized.indexOf("public/");
@@ -33,11 +53,12 @@ function helpHref(target: string): string {
     return `/${normalized.slice(publicIndex + "public/".length)}`;
   }
 
-  return normalized;
+  return null;
 }
 
 function helpImageSrc(target: string): string {
   const resolved = helpHref(target);
+  if (!resolved) return "/";
   return resolved.startsWith("/")
     ? resolved
     : `/${resolved.replace(/^\.\//, "")}`;
@@ -86,10 +107,18 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
 
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
       if (link) {
+        const href = helpHref(link[2]);
+        if (!href) {
+          return (
+            <Fragment key={key}>
+              {renderInline(link[1], `${key}-label`)}
+            </Fragment>
+          );
+        }
         return (
           <a
             key={key}
-            href={helpHref(link[2])}
+            href={href}
             className="font-medium text-primary underline-offset-4 hover:underline"
           >
             {renderInline(link[1], `${key}-label`)}
@@ -313,11 +342,13 @@ export function HelpDocument({ content }: { content: string }) {
     }
 
     if (/^\d+\.\s+/.test(line)) {
+      const start = Number(/^(\d+)\./.exec(line)?.[1] ?? "1");
       const { items, nextIndex } = collectListItems(lines, index, /^\d+\.\s+/);
       index = nextIndex;
       blocks.push(
         <ol
           key={`ol-${index}`}
+          start={start === 1 ? undefined : start}
           className="list-decimal space-y-2 pl-6 text-muted-foreground"
         >
           {items.map((item, itemIndex) => (
