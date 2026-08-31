@@ -1,15 +1,57 @@
 # Organizer guide
 
-ConferenceOS gives organizers one event-scoped workspace for event setup, tickets, the call for papers, schedules, registrations, messaging, sponsorship, and reports. Protected organizer pages require Clerk to be configured and your account to have the `admin` role.
+ConferenceOS gives organizers one event-scoped workspace for event setup,
+tickets, the call for proposals, schedules, registrations, CRM, messaging,
+sponsorship, onsite operations, and reports. Protected pages require Clerk and
+an authorized site admin or event member; the exact tabs and actions depend on
+that principal's permissions.
+
+![ConferenceOS organizer event overview](../../public/help/images/1.0/organizer-event-overview.jpg)
+
+_Figure 1 — The event overview combines a live readiness checklist with
+registration, attendance, program, and budget signals._
+
+For step-by-step procedures, expected results, limits, and troubleshooting,
+use the complete feature chapters:
+
+- [Event setup and publishing](./event-setup-how-to.md)
+- [Program, CFP, and content](./program-how-to.md)
+- [Audience, registration, and event day](./audience-operations-how-to.md)
+- [CRM, sponsors, partners, vendors, and support](./crm-partners-support-how-to.md)
+- [Outreach, promotions, analytics, and reporting](./outreach-reporting-how-to.md)
+- [Operations, projects, integrations, and administration](./operations-admin-how-to.md)
+
+## Understand the workspace
+
+Select an event from `/organizer/events`. The left navigation groups tools by
+**Program**, **Audience**, **Partners**, **Finance**, **Outreach**, and
+**Operations**. The event name above the navigation is the scope boundary;
+verify it before every import, export, message, or bulk change.
+
+The readiness checklist is derived from current event data. Complete every
+required item before launch, but investigate warnings instead of treating them
+as automatic blockers or completed work.
 
 ## Start an event
 
-1. Open `/organizer/events` and choose **New event**.
+1. Open `/organizer/events` and choose **Create Event**.
 2. Enter the event name, slug, dates, timezone, and format.
 3. Open the event workspace and complete **Settings** before sharing public links.
 4. Configure ticket types under **Tickets** if the event accepts registrations.
 
 Public event routes use `/events/<event-slug>`. Always test that URL in a signed-out browser before announcing it.
+
+## Settings, branding, and policies
+
+Use **Settings** to configure event identity, dates, timezone, format, venue,
+capacity, public navigation, lifecycle state, and the knowledge base available
+to attendee-facing help. Configure organization and event branding through the
+provided controls; do not place secrets in public copy or branding fields.
+
+Publish the event's Terms of Service, Privacy Policy, Refunds & Transfers,
+Code of Conduct, and Accessibility information before sending people to a live
+registration flow. Policy and legal content remain the operator's
+responsibility.
 
 ## Build and publish the program
 
@@ -28,9 +70,36 @@ Public event routes use `/events/<event-slug>`. Always test that URL in a signed
 - Keep the schedule in draft while it is incomplete. Public schedule pages show a coming-soon state until the schedule is published.
 - Check the public schedule and speaker pages after publication.
 
+![ConferenceOS organizer schedule](../../public/help/images/1.0/organizer-schedule.jpg)
+
+_Figure 2 — The schedule workspace shows publish state, automated checks, and
+the board/list tools used to place sessions._
+
 ## Activity feed
 
 Open **Activity** in the event workspace for a reverse-chronological feed of operational updates: registrations, webinar imports, media, sponsors, speakers (including asset/slides uploads), and CFP decisions. Use the category chips to hide streams you do not need; your hide preferences are stored for you as the signed-in organizer. Each row links to the related organizer record when one exists. The feed is paginated and reads existing DomainEvent rows (instrumentation is the separate unified write path).
+
+## CRM, support, and relationship work
+
+Open **Audience → CRM** for the event-scoped people, organizations, and pipeline
+views. Records can reflect registrations, speakers, sponsors, vendors,
+volunteers, and imported prospects. Search before creating or importing to
+avoid collisions.
+
+![ConferenceOS organizer CRM people view](../../public/help/images/1.0/organizer-crm.jpg)
+
+_Figure 3 — The CRM people view makes event scope, role history, search, and
+collision review visible before relationship work begins._
+
+Subject detail pages compose notes, tasks, tags, timeline, pipeline, support,
+enrichment, and role-specific context. Add only information needed for event
+operations. Use support cases for inbound help work and CRM tasks for follow-up;
+do not turn private correspondence into public event content.
+
+Support mailbox and sponsor-routing features depend on the operator's email
+provider and Workspace configuration. Verify the recipient event and queue
+before transferring a case. An unknown sponsor sender must not silently create
+an EventSponsor relationship.
 
 ## Registration and event day
 
@@ -40,9 +109,24 @@ Open **Activity** in the event workspace for a reverse-chronological feed of ope
 - Use **Check-in** for attendee lookup and QR scanning. The checked-in state is the attendance record used by attendance-dependent features.
 - Use reports and exports only for the event you are operating, and handle attendee data according to your privacy and retention policy.
 
+![ConferenceOS organizer ticketing](../../public/help/images/1.0/organizer-ticketing.jpg)
+
+_Figure 4 — Ticketing exposes price, inventory, sales windows, sold counts,
+checkout holds, and tier relationships in one event-scoped view._
+
+Discount codes, complimentary tickets, refunds, transfers, inventory changes,
+and payment-provider operations have financial or customer effects. Review the
+event, amount, recipient, and resulting state before confirming them.
+
 ## Messaging and integrations
 
 Email, SMS, AI, ESP, Slack, and webinar integrations are optional. Their controls may appear while the corresponding environment variables are unset; an unset integration must degrade safely instead of being presented as active.
+
+Use **Messaging** for broadcasts and templates, **Support** for operational
+inbound work, and **Promotions** for asset packages and UTM-tagged landing
+links. Promotion asset generation does not create or spend an ad campaign; see
+the [promoter guide](./promoter.md). Test any external-send workflow with an
+approved recipient and verify provider delivery evidence before a live send.
 
 ## Virtual sessions (link-only)
 
@@ -66,6 +150,23 @@ they are not shown on the public link-only page.
 
 Use the event sponsorship workspace to manage sponsor tiers, organizations, public assets, offers, and virtual-booth information. Review every public logo, link, description, and benefit before publishing it. Sponsor access is organizer-provisioned, and private contracts or internal notes must not be exposed on public sponsor pages.
 
+Provision sponsor access only for the intended organization and event. Check
+payment state, level, benefit inventory, pass allotment, physical booth, and
+public virtual-booth content separately. Consent governs attendee-list access;
+a sponsorship does not create blanket marketing permission.
+
+## Volunteers and check-in staff
+
+Publish volunteer needs with clear eligibility, benefits, capacity, dates,
+times, and locations. Review signups, assignments, and event-member access
+before event day.
+
+Give onsite staff the narrow `checkin` role when they need only `/checkin`.
+Test QR scanning and manual lookup, document exception handling, and keep an
+organizer available for payment, inventory, transfer, badge, and identity
+questions. See the [staff guide](./staff.md) and
+[volunteer guide](./volunteer.md).
+
 ## Shared reports
 
 A tokenized report link grants access to the report without an organizer sign-in. Treat the URL like a bearer credential: share it only with the intended recipient, do not place it in public channels, and revoke or replace the link if it is exposed. The report remains scoped to the event that created it.
@@ -77,6 +178,28 @@ A tokenized report link grants access to the report without an organizer sign-in
 - Test protected organizer access and signed-out public access separately.
 - Confirm that the deployment uses the intended database and not a shared production database.
 
+## Before opening doors
+
+- Confirm the correct event, local timezone, venue, rooms, and published
+  schedule.
+- Reconcile ticket inventory, pending payments, transfers, complimentary
+  registrations, and badge data.
+- Test the check-in desk with an approved test record and document escalation.
+- Confirm the onsite, virtual, volunteer, speaker, sponsor, accessibility, and
+  incident contacts.
+- Verify that broadcast drafts, report links, sponsor lists, and exports are
+  scoped to this event.
+
+## After the event
+
+- Reconcile attendance and unresolved support work.
+- Complete sponsor benefits and consent-governed lead handling.
+- Publish only approved recordings, slides, reviews, and recap material.
+- Revoke temporary accounts, report links, invitations, API keys, and agent
+  access that are no longer required.
+- Apply the operator's retention, deletion, refund, and financial-reconciliation
+  policies.
+
 ## Agents and the organizer skills library
 
 You can operate much of the event from an MCP-capable agent (Claude Code,
@@ -84,7 +207,7 @@ Cursor, and similar) using the **organizer skills library** — workflow-shaped
 `SKILL.md` files under `plugins/conference-os-admin/`. That library is separate
 from in-app **promotion playbooks** (paid-ad asset packs).
 
-- Enable human MCP access at **Administration → MCP admin access**
+- Enable human MCP access at **Site Admin → MCP admin access**
   (`/organizer/admin/mcp-access`), or use an event-scoped API key with the
   `mcp` scope. Never paste keys into chat.
 - Lifecycle workflows: CFP decisions (`cos-run-cfp`), schedule build

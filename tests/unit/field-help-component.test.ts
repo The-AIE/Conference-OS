@@ -163,7 +163,7 @@ describe('FieldHelp component', () => {
     );
     expect(learnMore?.textContent).toBe('Learn more');
     expect(learnMore?.getAttribute('href')).toBe(
-      '/help/organizer#build-and-publish-the-program'
+      '/help/program-operations#understand-how-the-program-workflow-works'
     );
 
     await act(async () => {

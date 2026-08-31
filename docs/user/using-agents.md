@@ -71,10 +71,10 @@ Example prompts:
    - Clerk user with **MCP admin access** enabled at
      `/organizer/admin/mcp-access`.
 3. **Connect your agent**
-   - *Claude Code:* add this repository as a plugin marketplace, install
+   - _Claude Code:_ add this repository as a plugin marketplace, install
      **`conference-os-admin@conference-os`**, and add the HTTP MCP connection
      from the plugin README / INSTALL.
-   - *Any MCP client:* `https://your-instance/api/mcp` with
+   - _Any MCP client:_ `https://your-instance/api/mcp` with
      `Authorization: Bearer <key-or-jwt>`.
 4. **Start talking.** Run **`/conference-os-admin:cos-admin`** for the menu, or
    name a workflow (`cos-run-cfp`, `cos-run-schedule`, `cos-run-launch`).

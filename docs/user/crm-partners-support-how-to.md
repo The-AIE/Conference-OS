@@ -1,0 +1,269 @@
+# CRM, sponsors, partners, vendors, and support how-to
+
+This chapter explains the relationship workspace behind ConferenceOS 1.0:
+event-scoped CRM people and organizations, imports and collision review,
+sponsorship pipeline and fulfillment, community partners, vendors, inbound
+support queues, and sponsor-mail routing. Sponsor users should also read the
+[sponsor guide](./sponsor.md).
+
+![ConferenceOS organizer CRM people view](../../public/help/images/1.0/organizer-crm.jpg)
+
+_Figure 1 — The CRM people view exposes event scope, role history, search, and
+collision review before relationship work begins._
+
+## Understand how CRM composition works
+
+ConferenceOS does not make a second universal person record for every feature.
+The event CRM composes operational subjects already associated with the event,
+including registrations, speakers, sponsors, vendors, volunteers, imported
+prospects, and related organizations.
+
+Opening a subject detail can combine:
+
+- source and role context;
+- notes, tasks, and tags;
+- activity timeline;
+- support history;
+- enrichment state;
+- sponsorship pipeline, deliverables, and benefit context when applicable.
+
+The event name remains the scope boundary. A relationship in one event must not
+silently expose or modify private work from another event.
+
+## Find a person or organization
+
+1. Open **Audience → CRM**.
+2. Choose **People**, **Organizations**, or **Pipeline**.
+3. Search by the smallest reliable identifier: email, name, organization,
+   sponsor tier, source role, or tag.
+4. Compare source and role history before opening or changing a record.
+5. Open the subject detail and verify the event, identity, source kind, and
+   linked organization.
+
+Search before importing or creating outreach data. Similar names are not proof
+of identity, and a shared email is a collision to review rather than an
+automatic merge decision.
+
+## Import CRM prospects from CSV
+
+Imported prospects are outreach contacts; they do not become registered
+attendees merely because they enter the CRM.
+
+1. Open **CRM → Import prospects (CSV)**.
+2. Prepare a minimal CSV with supported headers such as email, first name, last
+   name, company, tags, and role.
+3. Add a source or import tag that explains why the data belongs in this event.
+4. Paste or upload the CSV and run the preview.
+5. Review invalid rows, duplicates, likely collisions, and the created/linked
+   counts before applying.
+6. Apply once, then read back the final created, linked, skipped, and collision
+   results.
+7. Open a sample of imported records to confirm source, organization, and tags.
+
+Do not import a purchased list or personal data without an approved purpose and
+lawful basis. An imported contact is not marketing consent.
+
+## Review contact collisions
+
+1. Open **CRM → Review collisions**.
+2. Compare the existing subject with incoming name, email, organization, role,
+   source, and tags.
+3. Choose **Accept** only when the records represent the same real subject and
+   the proposed link preserves correct event semantics.
+4. Choose **Reject** when they are different people or organizations.
+5. Choose **Skip** when the evidence is not sufficient; investigate outside the
+   collision screen and return later.
+6. Confirm the resulting CRM subject and timeline.
+
+Collision decisions affect future relationship composition. Do not accept a
+collision merely to remove it from the queue.
+
+## Add notes, tasks, and tags
+
+1. Open the correct CRM subject detail.
+2. Add a **Tag** for a stable operational classification, such as a campaign,
+   priority, or follow-up cohort.
+3. Add a **Note** for concise event-relevant context that should remain with the
+   relationship workspace.
+4. Add a **Follow-up task** with a clear action and due date when work remains.
+5. Mark the task complete only after the action is actually finished.
+6. Check the activity timeline to confirm the change.
+
+Notes and tags are not public event content. Avoid secrets, payment-card data,
+identity documents, irrelevant personal details, or copied private
+correspondence. Use a support case for an inbound service conversation.
+
+## Use the sponsorship pipeline
+
+Open **CRM → Pipeline** for the event's sponsorship portfolio and revenue views.
+
+1. Review deals by stage and investigate the unmatched bucket.
+2. Open a deal and verify organization, primary contact, source, stage,
+   pipeline amount, actual/plan/target context, open tasks, support cases, and
+   deliverables.
+3. Move the deal to a new stage only when the relationship has reached that
+   stage in reality.
+4. Add the next follow-up task and due date.
+5. Keep pipeline amount, recorded sponsorship revenue, sponsorship plan, and
+   event target conceptually separate.
+
+**Expected result:** the portfolio view shows current stages and next actions;
+the revenue view aggregates the saved event and deal values. A pipeline amount
+is a forecast, not proof of signed contract, payment, or recognized revenue.
+
+## Create and fulfill a sponsorship
+
+![ConferenceOS sponsor portal](../../public/help/images/1.0/sponsor-portal.jpg)
+
+_Figure 2 — The sponsor portal summarizes event, organization, level, payment
+state, benefit usage, and readiness for an event-specific sponsor association._
+
+1. Open **Partners → Sponsors** and confirm the event.
+2. Associate the intended organization and contact with the correct sponsor
+   level.
+3. Record payment state only from authoritative evidence; do not infer it from
+   pipeline stage.
+4. Configure public company profile, logo, description, links, offers, physical
+   booth, and virtual-booth assets.
+5. Assign benefits, pass allotment, and deliverables independently.
+6. Provision portal or claim access only for the intended organization and
+   event.
+7. Review the public sponsor page and sponsor portal using the appropriate
+   signed-out or sponsor access path.
+
+Private contracts, internal notes, support conversations, and payment-provider
+details must not appear on public sponsor pages.
+
+## Track sponsor deliverables and attendee leads
+
+1. Open the sponsor's CRM or sponsorship detail.
+2. Review each promised deliverable and its owner, due date, and completion
+   evidence.
+3. Add or update the deliverable without removing unrelated CRM notes, tasks,
+   tags, timeline, pipeline controls, enrichment, or support history.
+4. Use the lead-capture workflow only for the intended sponsor and event.
+5. Share consented attendee-list access only when the attendee explicitly
+   allowed sponsor sharing and the sponsor is entitled to that benefit.
+6. Revoke or replace exposed capture and pass-claim links.
+
+A sponsorship does not create blanket permission to market to attendees.
+Withdrawn consent must be honored, and downloads remain audit-relevant copies.
+
+## Manage community partners and vendors
+
+Use **Partners → Partners** for community relationships published or tracked as
+event partners. Use **Partners → Vendors** for operational suppliers.
+
+1. Create or select the organization within the current event.
+2. Record the role, primary contact, public assets, internal owner, and next
+   task appropriate to that relationship.
+3. For a public partner, verify logo, description, URL, tier, and publication
+   state signed out.
+4. For a vendor, track operational scope, status, contact, and event-relevant
+   work without exposing contracts or credentials publicly.
+5. Link support or CRM history when the product offers it instead of copying
+   conversation text into multiple places.
+
+Partner, vendor, and sponsor roles are distinct. Do not promote one into
+another merely to obtain a portal or public placement.
+
+## Configure support queues and routing
+
+Support is an event-scoped inbound work system. Provider and Google Workspace
+routing determine what reaches ConferenceOS; support settings determine the
+event queue and handling after receipt.
+
+1. Open **Outreach → Support → Settings**.
+2. Review queues, routing rules, fallback behavior, recipient addresses, and
+   permitted event aliases.
+3. Prefer deterministic event addressing, such as the configured event alias,
+   over guessing solely from message text.
+4. Keep a generic fallback queue for mail that cannot be assigned safely.
+5. Test with approved messages that cover the intended event alias, generic
+   fallback, thread replies, and an unknown sender.
+6. Confirm the resulting event, queue, priority, thread, and CRM link before
+   enabling broader use.
+
+Provider credentials, DNS, Workspace routing, and production mailbox changes
+remain operator-controlled. A UI setting cannot make an unconfigured provider
+receive mail.
+
+## Operate the cross-event Sponsors inbox
+
+Use **All events → Sponsors** to triage sponsor mail whose destination event is
+not yet known or whose queue spans the installation.
+
+1. Review the recipient alias, sender, subject, priority, thread, and current
+   event assignment before linking any CRM record.
+2. Prefer an explicit event alias or preserved thread assignment over message
+   keywords and display names.
+3. If the evidence identifies an event, transfer the complete case to that
+   event's Sponsors queue and read back the destination.
+4. Leave ambiguous mail in the cross-event inbox until an organizer can confirm
+   the destination.
+5. Verify that the full thread remains intact and that an unknown sender did not
+   create an `EventSponsor` automatically.
+
+The cross-event inbox is a safe holding and routing surface, not a shared CRM
+record. Event-private notes and sponsor relationships remain event-scoped.
+
+## Triage and resolve a support case
+
+1. Open **Outreach → Support** and choose the correct queue.
+2. Read the sender, recipients, subject, thread, event, priority, assignee, and
+   any linked CRM person or organization.
+3. Assign the case and update priority based on the event's service policy.
+4. Add internal notes separately from any external reply.
+5. Link the canonical CRM subject when the identity is supported by the message
+   and event semantics.
+6. Resolve the case only when the attendee, sponsor, or partner issue is
+   complete; reopen it if new thread activity makes more work necessary.
+
+**Expected result:** the complete conversation remains one thread and the case
+appears in relevant CRM support history without converting private content into
+public profile data.
+
+## Transfer a case between event or sponsor queues
+
+1. Open the case and inspect its current event, queue, sender, organization,
+   and thread history.
+2. Choose the destination event and queue explicitly.
+3. Reconfirm that the destination exists and is still eligible immediately
+   before transfer.
+4. Apply the transfer once and read back the new event and queue.
+5. Verify the thread remains intact and the related CRM/support views agree.
+
+Do not route based on an untrusted alias header alone. A conflicting sender or
+organization must not be allowed to force a sponsor relationship, and a null or
+arbitrary organization must not disable identity safeguards.
+
+## Handle unknown sponsor senders safely
+
+1. Let the message enter the configured Sponsors or fallback queue.
+2. Search CRM and sponsorship records using event, sender, domain, and known
+   organization evidence.
+3. If no canonical sponsor relationship exists, keep the support case
+   unlinked or link it only to a verified general contact.
+4. Ask an authorized organizer to create or confirm the sponsor association
+   through the normal sponsorship workflow when appropriate.
+
+An inbound message must never silently create an `EventSponsor`. Email is
+evidence for triage, not authority to grant sponsor status or benefits.
+
+## Troubleshoot CRM and support
+
+- **A person appears twice:** search source roles and use collision review; do
+  not delete a legitimate source record to make the UI cleaner.
+- **An import creates no attendees:** expected—CRM prospects are outreach
+  contacts, not registrations.
+- **A sponsor is missing from pipeline:** verify the event-specific sponsor
+  association, stage, and canonical organization link.
+- **A subject detail lacks a panel:** the panel may not apply to that subject
+  kind, or its service can be unavailable; do not fabricate data to expose it.
+- **Mail lands in fallback:** verify the exact recipient alias, event mapping,
+  routing precedence, and Workspace/provider delivery.
+- **A reply creates a new case:** compare message/thread identifiers and
+  preserved recipient data; do not merge unrelated conversations by subject
+  line alone.
+- **Transfer fails:** reload the destination state and retry only after
+  confirming it still exists and is permitted.

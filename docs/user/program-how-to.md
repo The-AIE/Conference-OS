@@ -1,0 +1,214 @@
+# Program, CFP, and content how-to
+
+This chapter explains how organizers collect proposals, run independent CFP
+review, make decisions, build and publish the schedule, prepare speaker assets,
+operate virtual and offsite sessions, moderate session reviews, and publish a
+recap. Public speaker and reviewer instructions live in the
+[speaker guide](./speaker.md) and [reviewer guide](./reviewer.md).
+
+![ConferenceOS organizer schedule](../../public/help/images/1.0/organizer-schedule.jpg)
+
+_Figure 1 — The schedule workspace combines draft/published state, automated
+checks, and board/list tools for assigning sessions to rooms and times._
+
+## Understand how the program workflow works
+
+The program moves through distinct records and decisions:
+
+1. A speaker submits a proposal through the public CFP.
+2. Event-scoped reviewers score or recuse from proposals.
+3. An organizer accepts, declines, or waitlists each proposal.
+4. Accepted content becomes schedulable sessions.
+5. The organizer assigns time and room, resolves conflicts, and publishes.
+6. Speaker assets, reviews, pull quotes, recordings, and recap content are
+   managed around the published session.
+
+Review scores support the organizer's decision; they never publish, accept, or
+decline a proposal automatically.
+
+## Configure and open the CFP
+
+**Before you start:** decide the submission window, themes, session formats,
+audience levels, required fields, review rubric, decision date, and speaker
+contact channel.
+
+1. Open **Program → CFP** in the event workspace.
+2. Configure the public instructions, open and close dates, formats, tracks,
+   levels, and rubric used by the event.
+3. Keep the CFP closed until the public copy and required fields are complete.
+4. Open `/events/<event-slug>/cfp` signed out and submit an organizer-approved
+   test proposal.
+5. Confirm the proposal appears in the correct event's CFP queue.
+6. Remove or clearly label test data before announcing the CFP.
+
+**Expected result:** the public form accepts submissions only while the CFP is
+available, and every submission remains scoped to the event. Closing the CFP
+stops new submissions; it does not delete existing proposals.
+
+## Invite and manage reviewers
+
+1. In **CFP → Reviewers**, add the reviewer's email and optional name.
+2. Send the invitation. When Resend is configured, ConferenceOS emails a signed
+   magic link. Without email delivery, the assignment can exist but the
+   organizer must use an approved delivery path.
+3. Ask the reviewer to confirm the event before claiming the link.
+4. Monitor assignment and scoring progress without exposing other reviewers'
+   private notes unnecessarily.
+5. Re-invite only when a token needs to be regenerated. Remove a reviewer to
+   revoke access and invalidate outstanding tokens.
+
+The magic link is personal, expiring, and event-scoped. Reviewer access does
+not grant the organizer workspace, and reviewers cannot make CFP decisions.
+
+## Review conflicts of interest and scores
+
+1. Open a proposal's review detail.
+2. Review aggregate scores, written feedback, and active recusals.
+3. Exclude recused reviews from decision reasoning; ConferenceOS also excludes
+   them from score aggregates.
+4. Reassign work when a reviewer has a conflict.
+5. Clear a mistaken recusal only as an organizer and add a short audit note
+   when useful.
+
+Do not ask a reviewer to work around conflict controls with another account.
+Unpublished proposals, scores, notes, recusal reasons, and decisions remain
+confidential.
+
+## Make and communicate CFP decisions
+
+1. Confirm the proposal, speaker, scores, conflicts, capacity, track fit, and
+   session-format requirements.
+2. Choose **Accept**, **Waitlist**, or **Decline** in the organizer CFP detail.
+3. Preview any decision message and verify the recipient and event.
+4. Save the decision once and read back the new state.
+5. If external email is enabled, verify provider delivery evidence rather than
+   assuming the saved decision means the message arrived.
+
+**Expected result:** the proposal records an organizer decision. Acceptance
+does not publish a speaker or session until the schedule and public records are
+prepared.
+
+## Build the schedule
+
+1. Open **Program → Schedule**.
+2. Confirm the event timezone, venue, rooms, and event dates.
+3. Create or import the schedulable sessions from accepted content.
+4. Assign each session a start time, duration, room, track, and speakers.
+5. Use board and list views to find gaps, overlaps, unassigned rooms, and
+   speaker conflicts.
+6. Run the available schedule checks and resolve each actionable warning.
+7. Keep the schedule in draft while it is incomplete.
+8. Preview `/events/<event-slug>/schedule` before publishing.
+
+The draft is the organizer work surface. The public schedule remains hidden or
+shows a coming-soon state until publication.
+
+## Publish or update the schedule
+
+1. Reconfirm dates, timezone, room names, track labels, speaker attribution,
+   session descriptions, accessibility notes, and virtual links.
+2. Publish the schedule from the organizer workspace.
+3. Open the public schedule signed out and check list/grid views, filters,
+   session detail, and speaker pages.
+4. After any later change, verify the affected public session and communicate
+   material changes through the event's approved channel.
+
+![Published ConferenceOS schedule](../../public/help/images/1.0/public-schedule.jpg)
+
+_Figure 2 — The public schedule exposes only published sessions and states the
+event timezone above the agenda._
+
+**Expected result:** published sessions become visible to attendees. Unpublishing
+or moving a session changes the official program; it does not automatically
+notify every affected person unless the organizer sends a message.
+
+## Manage offsite activities
+
+Use **Program → Offsite** for receptions, dinners, tours, or other activities
+that are related to the event but need separate capacity, location, or
+publication controls.
+
+1. Create the activity with a clear public title and description.
+2. Set its local start/end time, address or meeting point, capacity, and access
+   instructions.
+3. Publish only when ownership, transportation, accessibility, and emergency
+   contacts are confirmed.
+4. Test the offsite detail page signed out.
+
+An offsite activity is not automatically a ticket type or schedule session.
+Connect the appropriate registration or communication workflow explicitly.
+
+## Prepare speaker cards and published speaker information
+
+1. Open **Program → Speaker Cards**.
+2. Review the speaker name, title, organization, biography, headshot, public
+   links, and associated sessions.
+3. Correct the organizer record or ask the speaker for approved material.
+4. Generate or export only approved cards and confirm that the schedule is in
+   the intended publication state.
+5. Check the public speaker directory and individual speaker page.
+
+Do not publish private contact information, travel details, reviewer feedback,
+or a draft speaker record merely because an asset generator can display it.
+
+## Run link-only virtual sessions
+
+ConferenceOS 1.0 treats virtual delivery as a provider link plus optional
+attendance import, not as an embedded player.
+
+1. Create the webinar or meeting in the approved provider.
+2. Open **Operations → Virtual** for the event.
+3. Select the scheduled session and keep **Link-only mode** enabled.
+4. Add the public registration URL and optional join URL.
+5. Test `/events/<event-slug>/virtual/<session-id>` signed out.
+6. After the session, add the approved recording URL so the call to action can
+   become **Watch recording**.
+7. Run an authorized attendance import or sync only when the provider supports
+   it, then reconcile imported attendees with registrations.
+
+**Expected result:** attendees see one clear external Register, Join, or Watch
+recording action. ConferenceOS does not show an in-app player or public
+attendance widgets in link-only mode.
+
+## Moderate session reviews and extract pull quotes
+
+1. Open **Program → Session Reviews** after review collection is enabled.
+2. Filter by event/session and inspect the rating and written content.
+3. Hide or moderate content that violates event policy or exposes private
+   information; preserve the underlying audit trail where the product does so.
+4. Open **Program → Pull Quotes** to select approved excerpts for public use.
+5. Confirm the quote, attribution, consent or publication basis, and linked
+   session before using it in promotion or recap content.
+
+Moderation changes public presentation, not the truth of the original event
+record. Never manufacture a quote or imply an unpublished review is public.
+
+## Build and publish the recap
+
+1. Open **Program → Recap** after the event.
+2. Generate draft session recaps or newsletter blocks when AI is configured,
+   or write the approved copy manually.
+3. Fact-check names, claims, session details, links, slides, and recordings.
+4. Edit every generated block; generated copy is a draft, not evidence.
+5. Publish only sessions and assets the organizer is authorized to release.
+6. Open `/events/<event-slug>/recap` signed out and verify the result.
+
+**Expected result:** the public recap assembles only published material. Missing
+or private recordings and slides remain unavailable.
+
+## Troubleshoot the program workflow
+
+- **The CFP form is unavailable:** check event and CFP lifecycle dates plus
+  public visibility.
+- **A reviewer has no queue:** verify the assigned email, event, invitation
+  state, and whether the token was used, expired, or revoked.
+- **A score is missing from the aggregate:** check for a recusal or removed
+  reviewer assignment.
+- **An accepted talk is not public:** acceptance is separate from session
+  creation, placement, and schedule publication.
+- **A session is missing from the public schedule:** verify session publication
+  and the schedule's overall publish state.
+- **The virtual CTA is wrong:** verify event/session timing and registration,
+  join, and recording URLs.
+- **A recap contains an error:** unpublish or correct the block, then recheck the
+  public page; do not rely on regeneration alone.

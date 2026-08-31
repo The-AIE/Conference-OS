@@ -128,7 +128,7 @@ test('public contextual help opens the matching guide section accessibly', async
   const dialog = page.getByRole('dialog', { name: 'Schedule and session help' });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('heading', { name: 'Use the schedule' })).toBeVisible();
-  await expect(dialog.getByRole('link', { name: 'Open the full guide' })).toHaveAttribute(
+  await expect(dialog.getByRole('link', { name: 'Open the complete guide' })).toHaveAttribute(
     'href',
     '/help/attendee#use-the-schedule'
   );

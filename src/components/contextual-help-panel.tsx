@@ -1,23 +1,23 @@
-'use client';
+"use client";
 /**
  * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
 
-import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { CircleHelp, ExternalLink, X } from 'lucide-react';
-import { Dialog } from 'radix-ui';
-import { useEffect, useRef, useState } from 'react';
-import { HelpDocument } from '@/components/help-document';
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { CircleHelp, ExternalLink, X } from "lucide-react";
+import { Dialog } from "radix-ui";
+import { useEffect, useRef, useState } from "react";
+import { HelpDocument } from "@/components/help-document";
 import {
   getContextualHelp,
   getContextualHelpByFeature,
   OPEN_CONTEXTUAL_HELP_EVENT,
   type ContextualHelpEntry,
   type OpenContextualHelpDetail,
-} from '@/lib/contextual-help';
+} from "@/lib/contextual-help";
 
 interface HelpApiResponse {
   help?: {
@@ -25,16 +25,34 @@ interface HelpApiResponse {
   };
 }
 
-export function ContextualHelpPanel() {
-  const pathname = usePathname();
-  return <RouteContextualHelpPanel key={pathname} pathname={pathname} />;
+interface ContextualHelpPanelProps {
+  headerTone?: "dark" | "light";
 }
 
-function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
+export function ContextualHelpPanel({
+  headerTone = "dark",
+}: ContextualHelpPanelProps) {
+  const pathname = usePathname();
+  return (
+    <RouteContextualHelpPanel
+      key={pathname}
+      pathname={pathname}
+      headerTone={headerTone}
+    />
+  );
+}
+
+function RouteContextualHelpPanel({
+  pathname,
+  headerTone,
+}: {
+  pathname: string;
+  headerTone: "dark" | "light";
+}) {
   const routeHelp = getContextualHelp(pathname);
   const [featureOverride, setFeatureOverride] = useState<string | null>(null);
   const help: ContextualHelpEntry | null = featureOverride
-    ? getContextualHelpByFeature(featureOverride) ?? routeHelp
+    ? (getContextualHelpByFeature(featureOverride) ?? routeHelp)
     : routeHelp;
   const [open, setOpen] = useState(false);
   const [content, setContent] = useState<string | null>(null);
@@ -57,20 +75,28 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
 
     fetch(`/api/docs?feature=${encodeURIComponent(entry.feature)}`, {
       signal: controller.signal,
-      headers: { Accept: 'application/json' },
+      headers: { Accept: "application/json" },
     })
       .then(async (response) => {
-        if (!response.ok) throw new Error('Help content is unavailable.');
+        if (!response.ok) throw new Error("Help content is unavailable.");
         return (await response.json()) as HelpApiResponse;
       })
       .then((result) => {
         const markdown = result.help?.content;
-        if (!markdown) throw new Error('This help section is unavailable.');
+        if (!markdown) throw new Error("This help section is unavailable.");
         setContent(markdown);
       })
       .catch((fetchError: unknown) => {
-        if (fetchError instanceof DOMException && fetchError.name === 'AbortError') return;
-        setError(fetchError instanceof Error ? fetchError.message : 'Help content is unavailable.');
+        if (
+          fetchError instanceof DOMException &&
+          fetchError.name === "AbortError"
+        )
+          return;
+        setError(
+          fetchError instanceof Error
+            ? fetchError.message
+            : "Help content is unavailable.",
+        );
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -97,7 +123,8 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
   // Field-level "Learn more" deep-link: open this panel for a feature key.
   useEffect(() => {
     const onOpenRequest = (event: Event) => {
-      const detail = (event as CustomEvent<OpenContextualHelpDetail>).detail ?? {};
+      const detail =
+        (event as CustomEvent<OpenContextualHelpDetail>).detail ?? {};
       const requested = detail.feature
         ? getContextualHelpByFeature(detail.feature)
         : getContextualHelp(pathname);
@@ -107,12 +134,12 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
     };
 
     window.addEventListener(OPEN_CONTEXTUAL_HELP_EVENT, onOpenRequest);
-    return () => window.removeEventListener(OPEN_CONTEXTUAL_HELP_EVENT, onOpenRequest);
+    return () =>
+      window.removeEventListener(OPEN_CONTEXTUAL_HELP_EVENT, onOpenRequest);
   }, [pathname]);
 
   // Route help is required for the persistent header trigger. Field deep-links
   // still work when route help exists; without a route match the panel stays hidden.
-  if (!routeHelp && !help) return null;
   if (!help) return null;
 
   return (
@@ -121,11 +148,16 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
         <Dialog.Trigger asChild>
           <button
             type="button"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md px-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 sm:px-3 ${
+              headerTone === "light"
+                ? "text-stone-700 hover:bg-stone-900/5 hover:text-stone-950 focus-visible:ring-nebula-600"
+                : "text-gray-300 hover:bg-white/10 hover:text-white focus-visible:ring-blue-400"
+            }`}
             aria-label={`Open ${routeHelp.title.toLowerCase()}`}
             title={routeHelp.title}
           >
             <CircleHelp className="size-5" aria-hidden="true" />
+            <span className="hidden text-sm font-semibold sm:inline">Help</span>
           </button>
         </Dialog.Trigger>
       ) : null}
@@ -139,13 +171,13 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
           <header className="flex items-center justify-between gap-4 border-b border-gray-700 px-5 py-4">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Contextual help
+                Help for this page
               </p>
               <Dialog.Title className="font-heading text-lg font-semibold">
                 {help.title}
               </Dialog.Title>
-              <Dialog.Description className="sr-only">
-                Version-matched guidance for the current ConferenceOS feature.
+              <Dialog.Description className="mt-1 text-xs text-muted-foreground">
+                Focused, version-matched guidance for the feature you are using.
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -160,7 +192,10 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
           </header>
 
           <div
-            className="flex-1 overflow-y-auto px-5 py-6"
+            role="region"
+            tabIndex={0}
+            aria-label={`${help.title} content`}
+            className="flex-1 overflow-y-auto px-5 py-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             aria-busy={loading}
           >
             {loading && (
@@ -184,7 +219,7 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
               href={`/help/${help.guide}#${help.section}`}
               className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary hover:underline"
             >
-              Open the full guide
+              Open the complete guide
               <ExternalLink className="size-4" aria-hidden="true" />
             </Link>
           </footer>

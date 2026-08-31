@@ -1,75 +1,79 @@
-# Reviewer guide
+# CFP reviewer guide
 
-ConferenceOS protects reviewer access with the `reviewer` role and with
-event-scoped **CFP reviewer** invitations. Organizers invite you by email; you
-accept via a signed magic link, then score proposals in the event review queue.
+ConferenceOS supports event-scoped CFP reviewer invitations. Organizers invite
+reviewers by email; reviewers accept a signed magic link and score proposals in
+that event's blind review queue. Only organizers accept, decline, or waitlist a
+talk.
 
-## Accept an invitation (magic link)
+![ConferenceOS blind review queue](../../public/help/images/1.0/reviewer-blind-queue.jpg)
 
-1. Open the **Open review queue** link from the organizer's invite email.
-2. The link is a signed, expiring, single-use token. On success you receive a
-   scoped browser session for **that event only** — a full account is not
-   required to start scoring.
-3. You land on `/events/<event-slug>/reviewer` with the open CFP queue.
-4. Optionally sign in later with the invited email (Clerk) to bind scores to a
-   full account; organizers may prefer that for accountability.
+_Figure 1 — Organizer Demo Mode previews proposal content and the configured
+rubric without exposing submitter identity; invited reviewers use the narrower
+reviewer entry point described below._
 
-If the link is expired, revoked, or already used, ask the organizer to re-invite
-you (CFP → Reviewers). Do not share your invitation link; it is personal.
+## Accept an invitation
 
-**Auth model:** the invite token is HMAC-signed (not a guessable id). Claiming
-it sets a short-lived scoped session cookie. Approval of talks remains
-organizer-only.
+1. Open **Open review queue** in the organizer's invitation email.
+2. Confirm the event and expected organizer before continuing.
+3. The signed token is expiring, single-use, and personal. Claiming it creates
+   a short-lived browser session scoped to that event.
+4. You land on `/events/<event-slug>/reviewer` with the open queue.
+5. When the organizer requires a persistent account, sign in using the invited
+   email so the assignment can be matched correctly.
+
+Do not forward the link. If it is expired, revoked, exposed, or already used,
+ask the organizer to re-invite you from **CFP → Reviewers**.
 
 ## Reviewer overview
 
-- Event queue (magic or signed-in): `/events/<event-slug>/reviewer`
-- Multi-event portal (signed-in assignments): `/reviewer`
+- Event queue: `/events/<event-slug>/reviewer`
+- Multi-event assignment portal for signed-in reviewers: `/reviewer`
 
-Access to one event does not grant access to another.
+Access to one event does not grant access to another. A reviewer assignment
+does not grant the organizer workspace.
 
 ## Score a proposal
 
-Read the complete proposal and apply the organizer's published rubric
-consistently. The scoring form asks about relevance, clarity, speaker
-credibility, and overall quality. Use reviewer notes only for review-related
-information, and avoid copying confidential proposal content into external tools
-or public channels.
+1. Read the complete proposal before scoring.
+2. Apply the organizer's rubric consistently. The standard form can ask about
+   relevance, clarity, speaker credibility, and overall quality.
+3. Put only review-relevant information in notes.
+4. Save the score once and verify progress before moving to the next proposal.
+5. Contact the organizer if a score was submitted in error.
 
-If a score was submitted in error, contact the organizer rather than creating a
-second account or attempting to bypass duplicate-score protection.
+Do not create another account to evade duplicate-score protection. Never copy
+unpublished proposal content into a public channel or an unapproved external
+tool.
 
-**Approval is organizer-only.** Reviewers score; only organizers accept or
-decline talks.
+## Conflicts of interest
 
-## Conflicts of interest (self-recusal)
+Recuse when you know the submitter, share an organization or close
+relationship, co-authored related work, or have another conflict that could
+affect impartial review.
 
-If you know the submitter, co-authored the proposal, share a company or personal relationship, or have any other conflict:
+1. Open the proposal.
+2. Choose **Recuse from this proposal** and optionally give a short reason.
+3. Confirm the recused state; the score form is hidden for that proposal.
 
-1. Open the proposal in `/reviewer`.
-2. Use **Recuse from this proposal** (optional reason).
-3. Confirm the recused state — the score form is hidden for that submission.
-
-Effects of recusal:
-
-- You cannot create or update a score for that submission.
-- Any prior score you submitted for it is removed so it does not enter organizer averages.
-- The proposal remains visible in a recused state (progress shows how many are recused vs actionable).
-- Peer reviewers never see your recusal or reason (blind review). Organizers see who recused and the optional reason on the CFP management detail panel.
-
-You cannot un-recuse yourself. If the recusal was a mistake, ask the organizer to clear it. Only organizers can clear a recusal (with an optional audit note).
+Recusal prevents a new score and removes a prior score from organizer
+aggregates. Other reviewers do not see the reason. Organizers can see the
+recusal and may clear a mistaken recusal with an audit note. Reviewers cannot
+un-recuse themselves.
 
 ## Confidentiality
 
-Treat unpublished proposals, reviewer notes, scores, recusal reasons, and committee decisions as confidential. Public speaker and schedule pages contain only information the organizer has chosen to publish.
+Treat unpublished proposals, scores, notes, recusal reasons, committee
+discussion, and decisions as confidential. Public speaker and schedule pages
+contain only information the organizer has chosen to publish.
 
 ## Access problems
 
-- Expired or revoked link: ask the organizer to re-invite you from CFP →
-  Reviewers.
-- Already used link: open `/events/<event-slug>/reviewer` if your session is
-  still valid, or request a re-invite.
-- Signed in but no queue: you are not assigned as a non-removed CFP reviewer
-  for any event. Ask the organizer to add your email.
+- **Expired or revoked link:** ask for a fresh invitation.
+- **Already-used link:** reopen the event reviewer route if the session remains
+  active, otherwise request a new invitation.
+- **Signed in but no queue:** confirm that the organizer assigned the same
+  email and has not removed the reviewer.
+- **Wrong event:** stop and ask the organizer; do not score through a link for a
+  different event.
 
 Do not request broader organizer permissions as a workaround.

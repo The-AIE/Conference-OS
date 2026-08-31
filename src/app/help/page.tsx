@@ -3,16 +3,16 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import Link from 'next/link';
-import { BookOpen, ArrowRight } from 'lucide-react';
-import { HelpTableOfContents } from '@/components/help-toc';
-import { extractHelpTableOfContents } from '@/lib/contextual-help';
-import { HELP_GUIDES, readHelpGuide } from '@/lib/help-content';
+import Link from "next/link";
+import { BookOpen, ArrowRight } from "lucide-react";
+import { HelpTableOfContents } from "@/components/help-toc";
+import { extractHelpTableOfContents } from "@/lib/contextual-help";
+import { HELP_GUIDES, readHelpGuide } from "@/lib/help-content";
 
 export const metadata = {
-  title: 'Manual — ConferenceOS',
+  title: "Manual — ConferenceOS",
   description:
-    'Version-matched ConferenceOS manual: organizer, attendee, speaker, sponsor, and operator guides.',
+    "Version-matched ConferenceOS handbook for organizers, attendees, speakers, reviewers, sponsors, staff, volunteers, promoters, and operators.",
 };
 
 export default async function HelpPage() {
@@ -21,22 +21,26 @@ export default async function HelpPage() {
       const guide = await readHelpGuide(meta.slug);
       const toc = guide ? extractHelpTableOfContents(guide.content) : [];
       return { ...meta, toc };
-    })
+    }),
   );
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8">
       <div className="mb-10 flex items-start gap-4">
         <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary">
-          <BookOpen className="size-5 text-primary-foreground" aria-hidden="true" />
+          <BookOpen
+            className="size-5 text-primary-foreground"
+            aria-hidden="true"
+          />
         </div>
         <div>
           <h1 className="font-heading text-3xl font-bold tracking-tight text-foreground">
             ConferenceOS manual
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-            These guides ship with this version of ConferenceOS. Pick a guide, jump to a section from
-            the table of contents, or open the full page for the complete manual chapter.
+            These guides ship with this version of ConferenceOS. Pick a guide,
+            jump to a section from the table of contents, or open the full page
+            for the complete manual chapter.
           </p>
         </div>
       </div>
@@ -74,7 +78,9 @@ export default async function HelpPage() {
                 <h2 className="mt-1 font-heading text-xl font-semibold text-foreground">
                   {guide.title}
                 </h2>
-                <p className="mt-2 text-sm leading-6 text-muted-foreground">{guide.summary}</p>
+                <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                  {guide.summary}
+                </p>
               </div>
               <Link
                 href={`/help/${guide.slug}`}
