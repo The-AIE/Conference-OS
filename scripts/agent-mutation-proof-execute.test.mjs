@@ -622,7 +622,7 @@ test("execute workflow uploads mutation-proof-result.json on always()", () => {
   );
   assert.ok(upload, "missing upload-artifact step");
   assert.equal(upload.if, "always()");
-  assert.equal(String(upload.uses).startsWith("actions/upload-artifact@v4"), true);
+  assert.match(String(upload.uses), /^actions\/upload-artifact@v\d+$/);
   assert.equal(upload.with.name, "mutation-proof-result");
   assert.equal(upload.with.path, RESULT_JSON_NAME);
 });
