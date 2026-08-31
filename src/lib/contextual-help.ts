@@ -62,7 +62,7 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
     feature: "organizer-venues",
     title: "Venues and rooms help",
     guide: "event-setup",
-    section: "configure-venue-rooms-travel-and-offsite-locations",
+    section: "manage-the-shared-venue-room-and-booth-layout-library",
   }),
   route(/^\/organizer\/events\/[^/]+\/settings(?:\/|$)/, {
     feature: "event-settings",
@@ -344,7 +344,7 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
     feature: "event-search",
     title: "Event search help",
     guide: "operations-admin",
-    section: "search-organizer-records-without-crossing-event-boundaries",
+    section: "search-within-one-event",
   }),
   route(/^\/organizer\/events\/[^/]+$/, {
     feature: "event-workspace",

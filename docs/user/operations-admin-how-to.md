@@ -29,6 +29,19 @@ their explicit owner and operator gates.
 Search is deliberately event-scoped. Do not copy private results into another
 event or broaden access merely to make cross-event discovery easier.
 
+## Search within one event
+
+1. Open **Search** inside the intended event workspace.
+2. Enter a narrow name, email, title, organization, or other reliable term.
+3. Review the result type before opening it; sessions, registrations, sponsors,
+   CFP submissions, expenses, and vendors can share similar names.
+4. Confirm the event name and source record on the result before taking action.
+5. Refine or clear the query rather than assuming that no result means no record
+   exists.
+
+This search never crosses the current event boundary. Return to Organizer
+search only when you need to choose a different event first.
+
 ## Run the event overview and readiness checklist
 
 1. Open the event workspace root.

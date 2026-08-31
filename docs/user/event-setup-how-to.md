@@ -103,6 +103,25 @@ generated public navigation.
 Navigation changes where visitors can click; they do not publish a draft
 schedule, open registration, or make a private organizer route public.
 
+## Manage the shared venue, room, and booth-layout library
+
+Use **Venues** in the sitewide organizer navigation for reusable physical
+locations that can support multiple events.
+
+1. Add or open the venue and confirm its public name, address, city, region,
+   postal code, country, and timezone.
+2. Expand the venue and add rooms using attendee-facing names, room type, and
+   realistic hard and soft capacities.
+3. Add booth layouts only when the venue has an approved sponsor-expo plan;
+   verify layout name, booth count, and identifiers against the physical map.
+4. Edit a shared venue or room only after checking which events rely on it.
+5. Delete a venue, room, or layout only when its historical and future event
+   use has been reviewed and the confirmation describes the intended target.
+
+The venue library is installation-wide. Selecting a venue for one event still
+happens in that event's Settings, and a shared venue record must not contain
+private contracts, access codes, or provider credentials.
+
 ## Configure venue, rooms, travel, and offsite locations
 
 1. Open **Venue & Rooms** in Settings and select or create the correct venue.

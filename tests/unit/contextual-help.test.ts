@@ -49,6 +49,11 @@ describe('contextual help registry', () => {
   });
 
   it.each([
+    [
+      '/organizer/venues',
+      'organizer-venues',
+      'manage-the-shared-venue-room-and-booth-layout-library',
+    ],
     ['/organizer/events/demo/schedule', 'event-schedule', 'build-the-schedule'],
     ['/organizer/events/demo/offsite-events', 'event-offsite', 'manage-offsite-activities'],
     ['/organizer/events/demo/cfp', 'event-cfp', 'configure-and-open-the-cfp'],
@@ -228,7 +233,7 @@ describe('contextual help registry', () => {
     [
       '/organizer/events/demo/search?q=keynote',
       'event-search',
-      'search-organizer-records-without-crossing-event-boundaries',
+      'search-within-one-event',
     ],
     [
       '/organizer/search',
