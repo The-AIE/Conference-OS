@@ -16,15 +16,15 @@ import {
 
 describe('contextual help registry', () => {
   it.each([
-    ['/organizer/events', 'organizer-setup'],
+    ['/organizer/events', 'organizer-events'],
     ['/organizer/events/new', 'organizer-setup'],
     ['/organizer/events/demo', 'event-workspace'],
-    ['/organizer/events/demo/schedule', 'event-program'],
-    ['/organizer/events/demo/registrations/123', 'event-operations'],
-    ['/organizer/events/demo/messaging', 'event-integrations'],
+    ['/organizer/events/demo/schedule', 'event-schedule'],
+    ['/organizer/events/demo/registrations/123', 'event-registrations'],
+    ['/organizer/events/demo/messaging', 'event-messaging'],
     ['/organizer/events/demo/virtual', 'event-virtual'],
     ['/organizer/events/demo/sponsorship', 'event-sponsorship'],
-    ['/organizer/events/demo/traffic', 'event-readiness'],
+    ['/organizer/events/demo/traffic', 'event-analytics'],
     ['/organizer/events/demo/activity', 'event-activity'],
     ['/organizer/docs', 'organizer-api'],
     ['/organizer/docs/', 'organizer-api'],
@@ -46,6 +46,187 @@ describe('contextual help registry', () => {
     ['/reports/report-token', 'attendee-report'],
   ])('maps %s to %s', (pathname, feature) => {
     expect(getContextualHelp(pathname)?.feature).toBe(feature);
+  });
+
+  it.each([
+    ['/organizer/events/demo/schedule', 'event-schedule', 'build-the-schedule'],
+    ['/organizer/events/demo/offsite-events', 'event-offsite', 'manage-offsite-activities'],
+    ['/organizer/events/demo/cfp', 'event-cfp', 'configure-and-open-the-cfp'],
+    [
+      '/organizer/events/demo/cfp/review',
+      'event-cfp-review',
+      'review-conflicts-of-interest-and-scores',
+    ],
+    [
+      '/organizer/events/demo/reviews',
+      'event-session-reviews',
+      'moderate-session-reviews-and-extract-pull-quotes',
+    ],
+    [
+      '/organizer/events/demo/pull-quotes',
+      'event-pull-quotes',
+      'moderate-session-reviews-and-extract-pull-quotes',
+    ],
+    [
+      '/organizer/events/demo/speaker-cards',
+      'event-speaker-cards',
+      'prepare-speaker-cards-and-published-speaker-information',
+    ],
+    ['/organizer/events/demo/recap', 'event-recap', 'build-and-publish-the-recap'],
+    [
+      '/organizer/events/demo/tickets',
+      'event-tickets',
+      'create-and-verify-ticket-inventory',
+    ],
+    [
+      '/organizer/events/demo/registrations',
+      'event-registrations',
+      'manage-registrations',
+    ],
+    [
+      '/organizer/events/demo/discount-codes',
+      'event-discount-codes',
+      'create-and-use-discount-codes',
+    ],
+    ['/organizer/events/demo/invites', 'event-invites', 'send-and-manage-invitations'],
+    ['/organizer/events/demo/segments', 'event-segments', 'build-people-segments'],
+    ['/organizer/events/demo/checkin', 'event-checkin', 'operate-check-in'],
+    [
+      '/organizer/events/demo/attendance',
+      'event-attendance',
+      'review-attendance-and-export-safely',
+    ],
+    ['/organizer/events/demo/scholarships', 'event-scholarships', 'run-scholarships'],
+    [
+      '/organizer/events/demo/volunteers',
+      'event-volunteers',
+      'run-volunteer-opportunities',
+    ],
+    ['/organizer/events/demo/media', 'event-media', 'manage-media-and-media-partners'],
+    [
+      '/organizer/events/demo/media-partners',
+      'event-media-partners',
+      'manage-media-and-media-partners',
+    ],
+    ['/organizer/events/demo/crm', 'event-crm', 'find-a-person-or-organization'],
+    [
+      '/organizer/events/demo/crm/import',
+      'event-crm-import',
+      'import-crm-prospects-from-csv',
+    ],
+    [
+      '/organizer/events/demo/crm/collisions',
+      'event-crm-collisions',
+      'review-contact-collisions',
+    ],
+    [
+      '/organizer/events/demo/crm/pipeline',
+      'event-crm-pipeline',
+      'use-the-sponsorship-pipeline',
+    ],
+    [
+      '/organizer/events/demo/crm/people/contact/contact-1',
+      'event-crm-subject',
+      'add-notes-tasks-and-tags',
+    ],
+    [
+      '/organizer/events/demo/sponsorship',
+      'event-sponsorship',
+      'create-and-fulfill-a-sponsorship',
+    ],
+    [
+      '/organizer/events/demo/lead-capture',
+      'event-sponsor-leads',
+      'track-sponsor-deliverables-and-attendee-leads',
+    ],
+    [
+      '/organizer/events/demo/community-partners',
+      'event-community-partners',
+      'manage-community-partners-and-vendors',
+    ],
+    [
+      '/organizer/events/demo/vendors',
+      'event-vendors',
+      'manage-community-partners-and-vendors',
+    ],
+    [
+      '/organizer/events/demo/support',
+      'event-support',
+      'triage-and-resolve-a-support-case',
+    ],
+    [
+      '/organizer/events/demo/support/settings',
+      'event-support-settings',
+      'configure-support-queues-and-routing',
+    ],
+    [
+      '/organizer/events/demo/support/cases/case-1',
+      'event-support-case',
+      'triage-and-resolve-a-support-case',
+    ],
+    [
+      '/organizer/events/demo/revenue',
+      'event-finance',
+      'read-revenue-and-budget-views',
+    ],
+    [
+      '/organizer/events/demo/expenses',
+      'event-finance',
+      'read-revenue-and-budget-views',
+    ],
+    [
+      '/organizer/events/demo/messaging',
+      'event-messaging',
+      'draft-an-email-or-sms-broadcast',
+    ],
+    [
+      '/organizer/events/demo/moderation',
+      'event-moderation',
+      'moderate-public-content-and-conversations',
+    ],
+    [
+      '/organizer/events/demo/promotions',
+      'event-promotions',
+      'create-a-promotion-asset-package',
+    ],
+    [
+      '/organizer/events/demo/traffic',
+      'event-analytics',
+      'read-analytics-and-traffic',
+    ],
+    ['/organizer/events/demo/reports', 'event-reports', 'generate-and-export-a-report'],
+    [
+      '/organizer/events/demo/activity',
+      'event-activity',
+      'use-the-activity-feed-for-operational-awareness',
+    ],
+    [
+      '/organizer/events/demo/projects',
+      'event-projects',
+      'manage-event-projects-and-team-assignments',
+    ],
+    [
+      '/organizer/events/demo/navigation',
+      'event-navigation',
+      'configure-the-public-navigation',
+    ],
+    [
+      '/organizer/events/demo/ce-readiness',
+      'event-ce-readiness',
+      'operate-continuing-education-readiness',
+    ],
+    [
+      '/organizer/events/demo/settings',
+      'event-settings',
+      'configure-event-details-and-visibility',
+    ],
+    [
+      '/organizer/events/demo/virtual',
+      'event-virtual',
+      'run-link-only-virtual-sessions',
+    ],
+  ])('opens focused help for %s', (pathname, feature, section) => {
+    expect(getContextualHelp(pathname)).toMatchObject({ feature, section });
   });
 
   it('maps the real organizer docs route to agent/API help, not the dead api-docs path', () => {

@@ -131,11 +131,12 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
         <Dialog.Trigger asChild>
           <button
             type="button"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md px-2.5 text-gray-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 sm:px-3"
             aria-label={`Open ${routeHelp.title.toLowerCase()}`}
             title={routeHelp.title}
           >
             <CircleHelp className="size-5" aria-hidden="true" />
+            <span className="hidden text-sm font-semibold sm:inline">Help</span>
           </button>
         </Dialog.Trigger>
       ) : null}
@@ -149,13 +150,13 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
           <header className="flex items-center justify-between gap-4 border-b border-gray-700 px-5 py-4">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Contextual help
+                Help for this page
               </p>
               <Dialog.Title className="font-heading text-lg font-semibold">
                 {help.title}
               </Dialog.Title>
-              <Dialog.Description className="sr-only">
-                Version-matched guidance for the current ConferenceOS feature.
+              <Dialog.Description className="mt-1 text-xs text-muted-foreground">
+                Focused, version-matched guidance for the feature you are using.
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -197,7 +198,7 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
               href={`/help/${help.guide}#${help.section}`}
               className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary hover:underline"
             >
-              Open the full guide
+              Open the complete guide
               <ExternalLink className="size-4" aria-hidden="true" />
             </Link>
           </footer>

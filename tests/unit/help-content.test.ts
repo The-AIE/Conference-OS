@@ -255,8 +255,13 @@ describe("version-matched help corpus", () => {
   it.each([
     [
       "event-sponsorship",
-      "/help/crm-partners-support#understand-how-crm-composition-works",
-      "## Understand how CRM composition works",
+      "/help/crm-partners-support#create-and-fulfill-a-sponsorship",
+      "## Create and fulfill a sponsorship",
+    ],
+    [
+      "event-schedule",
+      "/help/program-operations#build-the-schedule",
+      "## Build the schedule",
     ],
     ["public-scholarships", "/help/attendee#scholarships", "## Scholarships"],
     ["public-recap", "/help/attendee#event-recap", "## Event recap"],

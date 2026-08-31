@@ -50,8 +50,7 @@ describe("ContextualHelpPanel", () => {
       ok: true,
       json: async () => ({
         help: {
-          content:
-            "## Understand how the program workflow works\n\nUse the schedule workspace.",
+          content: "## Build the schedule\n\nUse the schedule workspace.",
         },
       }),
     });
@@ -62,9 +61,10 @@ describe("ContextualHelpPanel", () => {
     });
 
     const trigger = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Open program and cfp help"]',
+      'button[aria-label="Open schedule help"]',
     );
     expect(trigger).not.toBeNull();
+    expect(trigger?.textContent).toContain("Help");
     trigger?.focus();
     act(() => trigger?.click());
     await flushEffects();
@@ -80,17 +80,17 @@ describe("ContextualHelpPanel", () => {
     ).toBe(true);
     expect(dialog?.textContent).toContain("Use the schedule workspace.");
     const scrollRegion = dialog?.querySelector<HTMLElement>(
-      '[aria-label="Program and CFP help content"]',
+      '[aria-label="Schedule help content"]',
     );
     expect(scrollRegion?.tabIndex).toBe(0);
     expect(scrollRegion?.getAttribute("role")).toBe("region");
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/docs?feature=event-program",
+      "/api/docs?feature=event-schedule",
       expect.objectContaining({ headers: { Accept: "application/json" } }),
     );
     expect(
       dialog?.querySelector(
-        'a[href="/help/program-operations#understand-how-the-program-workflow-works"]',
+        'a[href="/help/program-operations#build-the-schedule"]',
       ),
     ).not.toBeNull();
 
@@ -113,7 +113,7 @@ describe("ContextualHelpPanel", () => {
     act(() =>
       container
         .querySelector<HTMLButtonElement>(
-          'button[aria-label="Open program and cfp help"]',
+          'button[aria-label="Open schedule help"]',
         )
         ?.click(),
     );
@@ -146,7 +146,7 @@ describe("ContextualHelpPanel", () => {
     act(() =>
       container
         .querySelector<HTMLButtonElement>(
-          'button[aria-label="Open program and cfp help"]',
+          'button[aria-label="Open schedule help"]',
         )
         ?.click(),
     );
@@ -189,7 +189,7 @@ describe("ContextualHelpPanel", () => {
     act(() =>
       container
         .querySelector<HTMLButtonElement>(
-          'button[aria-label="Open program and cfp help"]',
+          'button[aria-label="Open schedule help"]',
         )
         ?.click(),
     );
