@@ -64,8 +64,9 @@ route remains protected, while deleting a link does not delete its destination.
 
 ## Configure event integrations
 
-1. Open **Operations → Integrations** or the corresponding event Settings
-   section.
+1. Open **Operations → Settings**, then select the named provider section,
+   such as **Slack** or **Discord**. For site-wide provider setup, open
+   **Site Admin → Integrations** instead.
 2. Read the displayed provider status before enabling event-level behavior.
 3. Configure non-secret mapping such as account, list, channel, board, or
    trigger only for the current event.
