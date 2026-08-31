@@ -37,7 +37,10 @@ import {
   supportIdleCaseCron,
   supportSlaBreachCron,
 } from "./support-workflows";
-import { projectTaskDueReminderCron } from "./project-task-reminders";
+import {
+  projectTaskDueReminderCron,
+  projectTaskReminderWatchdogCron,
+} from "./project-task-reminders";
 import { hotelDeadlineReminderCron } from "./hotel-deadline-reminders";
 import { dataSubjectRequestWatchdog } from "./data-subject-request-watchdog";
 import {
@@ -123,6 +126,8 @@ export const functions = [
   supportIdleCaseCron,
   // #972 Production Hub due-date reminders
   projectTaskDueReminderCron,
+  // #1779 reminder-claim watchdog (exhausted-retry recovery)
+  projectTaskReminderWatchdogCron,
   // #9 hotel booking-deadline reminders
   hotelDeadlineReminderCron,
   // #1608 stale DataSubjectRequest PROCESSING watchdog
