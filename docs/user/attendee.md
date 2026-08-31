@@ -4,7 +4,7 @@ Each ConferenceOS event has public pages under `/events/<event-slug>`. The
 organizer decides which pages are enabled, when registration opens, and when
 the schedule is published.
 
-![Published ConferenceOS event home](./images/1.0/public-event-home.jpg)
+![Published ConferenceOS event home](../../public/help/images/1.0/public-event-home.jpg)
 
 _Figure 1 — The event home collects the published event description, date,
 location, participation links, sessions, speakers, sponsors, and policies._
@@ -40,7 +40,7 @@ does not necessarily mean the URL is broken.
 Payment availability depends on the event operator's Stripe configuration.
 Demo events never create a real checkout session.
 
-![ConferenceOS registration unavailable state](./images/1.0/attendee-registration.jpg)
+![ConferenceOS registration unavailable state](../../public/help/images/1.0/attendee-registration.jpg)
 
 _Figure 2 — Before a sale window opens, or when no eligible inventory is
 available, the registration page fails safely with a clear status and links
@@ -57,7 +57,7 @@ the track filters and grid/table controls when available. Session detail pages
 show the time, room, speakers, and description released by the organizer.
 Times are formatted in the event's configured timezone.
 
-![Published ConferenceOS schedule](./images/1.0/public-schedule.jpg)
+![Published ConferenceOS schedule](../../public/help/images/1.0/public-schedule.jpg)
 
 _Figure 3 — The public schedule shows only published sessions and states the
 event timezone above the agenda._

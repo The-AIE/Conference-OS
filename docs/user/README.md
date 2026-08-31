@@ -4,7 +4,7 @@ ConferenceOS is one event operating system with several deliberately different
 views: public event pages, role-specific portals, the organizer workspace, and
 optional agent access. Start with the guide for the job you are doing.
 
-![ConferenceOS Demo Mode event and role picker](./images/1.0/demo-mode-event-picker.jpg)
+![ConferenceOS Demo Mode event and role picker](../../public/help/images/1.0/demo-mode-event-picker.jpg)
 
 _Figure 1 — Demo Mode lets evaluators open a fictional event as a role without
 creating a login or receiving write access._
@@ -37,7 +37,7 @@ creating a login or receiving write access._
 5. **Close the loop.** Organizers reconcile attendance, reviews, sponsor
    benefits, reports, recordings, and the public recap.
 
-![Public ConferenceOS event page](./images/1.0/public-event-home.jpg)
+![Public ConferenceOS event page](../../public/help/images/1.0/public-event-home.jpg)
 
 _Figure 2 — A published event page is the public hub for registration,
 schedule, speakers, sponsors, policies, and participation paths._
@@ -132,7 +132,7 @@ The screenshots in this handbook were captured on 2026-08-30 from a local,
 isolated ConferenceOS demo database seeded with `npm run seed:demo`. Every
 person, organization, email address, event, and amount shown is fictional. The
 source revision, route, role, viewport, and capture purpose are recorded in
-[`images/1.0/manifest.json`](./images/1.0/manifest.json).
+[`public/help/images/1.0/manifest.json`](../../public/help/images/1.0/manifest.json).
 
 Screens can differ when an operator changes branding, event data, permissions,
 or integrations. The written access and safety rules are authoritative over a

@@ -4,7 +4,7 @@ Check-in staff use a narrow onsite surface. The `checkin` role can open the
 event picker and check-in desk; it does not grant the general organizer
 workspace.
 
-![ConferenceOS check-in staff event picker](./images/1.0/staff-checkin.jpg)
+![ConferenceOS check-in staff event picker](../../public/help/images/1.0/staff-checkin.jpg)
 
 _Figure 1 — Staff begin at the check-in event picker. Demo Mode uses fictional
 events and remains read-only._

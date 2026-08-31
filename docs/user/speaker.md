@@ -5,7 +5,7 @@ scheduling, speaker cards, slides, and recap material. A universal self-service
 speaker portal is not part of the current contract, so use the event's stated
 communication channel after submission.
 
-![ConferenceOS public call for proposals](./images/1.0/speaker-cfp.jpg)
+![ConferenceOS public call for proposals](../../public/help/images/1.0/speaker-cfp.jpg)
 
 _Figure 1 — The CFP page explains the event and presents a staged speaker and
 session proposal form._
@@ -34,7 +34,7 @@ accessibility, travel, or AV requirements.
 Do not create a second submission or account merely to correct a field unless
 the organizer asks you to.
 
-## Accepted sessions
+## Published sessions
 
 Acceptance does not make a session public by itself. The organizer must build
 and publish the schedule. Check `/events/<event-slug>/schedule` for the public

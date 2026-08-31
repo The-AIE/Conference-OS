@@ -6,7 +6,7 @@ sponsorship, onsite operations, and reports. Protected pages require Clerk and
 an authorized site admin or event member; the exact tabs and actions depend on
 that principal's permissions.
 
-![ConferenceOS organizer event overview](./images/1.0/organizer-event-overview.jpg)
+![ConferenceOS organizer event overview](../../public/help/images/1.0/organizer-event-overview.jpg)
 
 _Figure 1 — The event overview combines a live readiness checklist with
 registration, attendance, program, and budget signals._
@@ -60,7 +60,7 @@ responsibility.
 - Keep the schedule in draft while it is incomplete. Public schedule pages show a coming-soon state until the schedule is published.
 - Check the public schedule and speaker pages after publication.
 
-![ConferenceOS organizer schedule](./images/1.0/organizer-schedule.jpg)
+![ConferenceOS organizer schedule](../../public/help/images/1.0/organizer-schedule.jpg)
 
 _Figure 2 — The schedule workspace shows publish state, automated checks, and
 the board/list tools used to place sessions._
@@ -76,7 +76,7 @@ views. Records can reflect registrations, speakers, sponsors, vendors,
 volunteers, and imported prospects. Search before creating or importing to
 avoid collisions.
 
-![ConferenceOS organizer CRM people view](./images/1.0/organizer-crm.jpg)
+![ConferenceOS organizer CRM people view](../../public/help/images/1.0/organizer-crm.jpg)
 
 _Figure 3 — The CRM people view makes event scope, role history, search, and
 collision review visible before relationship work begins._
@@ -99,7 +99,7 @@ an EventSponsor relationship.
 - Use **Check-in** for attendee lookup and QR scanning. The checked-in state is the attendance record used by attendance-dependent features.
 - Use reports and exports only for the event you are operating, and handle attendee data according to your privacy and retention policy.
 
-![ConferenceOS organizer ticketing](./images/1.0/organizer-ticketing.jpg)
+![ConferenceOS organizer ticketing](../../public/help/images/1.0/organizer-ticketing.jpg)
 
 _Figure 4 — Ticketing exposes price, inventory, sales windows, sold counts,
 checkout holds, and tier relationships in one event-scoped view._

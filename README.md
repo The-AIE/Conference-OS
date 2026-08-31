@@ -47,8 +47,9 @@ promoters, agent operators, or self-hosters.
 ConferenceOS uses Next.js App Router and React 19, Prisma 7 with Neon Postgres,
 Tailwind CSS 4, Clerk, Stripe, Resend, Anthropic, UploadThing, and Inngest.
 
-Only `DATABASE_URL` is required to run the core application. Every other
-integration is optional and must degrade gracefully when it is not configured.
+The supported bootstrap requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`.
+Protected pages also require Clerk, while other provider integrations are
+optional and must degrade gracefully when they are not configured.
 
 ## Local development
 

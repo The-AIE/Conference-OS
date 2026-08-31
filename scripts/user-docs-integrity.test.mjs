@@ -15,7 +15,7 @@ const repoRoot = path.resolve(
   "..",
 );
 const userDocsRoot = path.join(repoRoot, "docs", "user");
-const imagesRoot = path.join(userDocsRoot, "images", "1.0");
+const imagesRoot = path.join(repoRoot, "public", "help", "images", "1.0");
 const manifestPath = path.join(imagesRoot, "manifest.json");
 
 const requiredGuides = [
@@ -141,7 +141,7 @@ test("the screenshot manifest is complete and matches the image directory", asyn
   for (const image of diskFiles) {
     assert.match(
       allMarkdown,
-      new RegExp(`images/1\\.0/${image.replace(".", "\\.")}`),
+      new RegExp(`public/help/images/1\\.0/${image.replace(".", "\\.")}`),
     );
   }
 });

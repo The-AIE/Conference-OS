@@ -4,7 +4,7 @@ Events can publish volunteer opportunities at
 `/events/<event-slug>/volunteers`. The organizer defines eligibility, benefits,
 deadlines, locations, shift times, and follow-up.
 
-![ConferenceOS volunteer opportunities page](./images/1.0/volunteer-shifts.jpg)
+![ConferenceOS volunteer opportunities page](../../public/help/images/1.0/volunteer-shifts.jpg)
 
 _Figure 1 — A public volunteer page explains eligibility and benefits before
 showing open needs and the signup form._

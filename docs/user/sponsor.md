@@ -5,7 +5,7 @@ profiles, virtual booths, offers, and event-specific sponsor portals. The
 organizer owns every sponsor assignment and decides which capabilities are
 enabled.
 
-![ConferenceOS sponsor portal](./images/1.0/sponsor-portal.jpg)
+![ConferenceOS sponsor portal](../../public/help/images/1.0/sponsor-portal.jpg)
 
 _Figure 1 — The sponsor portal summarizes the event, sponsorship level,
 payment state, benefit usage, and a readiness checklist._
@@ -20,7 +20,7 @@ The event may publish a prospectus at
 `/events/<event-slug>/sponsors/prospectus`. Public pages are marketing surfaces,
 not proof of contract terms, payment, or benefit fulfillment.
 
-## Access the sponsor portal
+## Sponsor access
 
 Sponsor workspace access is not granted by knowing a URL. It depends on an
 event-specific sponsor association and, in a live installation, the account or

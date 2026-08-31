@@ -77,7 +77,7 @@ export const HELP_GUIDES = [
   },
   {
     slug: "reviewer",
-    title: "Reviewer guide",
+    title: "CFP reviewer guide",
     audience: "CFP reviewers",
     summary:
       "Use the current reviewer entry point and score proposals without overstating the portal.",

@@ -9,7 +9,7 @@ ConferenceOS separates two activities:
 
 Neither surface automatically creates or spends an advertising campaign.
 
-![ConferenceOS promotion operations](./images/1.0/promoter-operations.jpg)
+![ConferenceOS promotion operations](../../public/help/images/1.0/promoter-operations.jpg)
 
 _Figure 1 — The organizer promotion page states what it produces and, just as
 importantly, that campaign creation and ad spend remain in the ad platform._

@@ -260,6 +260,11 @@ export function getContextualHelpByFeature(
   );
 }
 
+/** Every unique contextual-help contract, exposed for completeness tests. */
+export function listContextualHelpEntries(): readonly ContextualHelpEntry[] {
+  return CONTEXTUAL_HELP_ROUTES.map(({ entry }) => entry);
+}
+
 /**
  * Custom event name used by field-level "Learn more" to open the existing
  * contextual-help panel without duplicating it. Detail: `{ feature?: string }`.

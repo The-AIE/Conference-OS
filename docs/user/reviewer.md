@@ -5,10 +5,11 @@ reviewers by email; reviewers accept a signed magic link and score proposals in
 that event's blind review queue. Only organizers accept, decline, or waitlist a
 talk.
 
-![ConferenceOS blind review queue](./images/1.0/reviewer-blind-queue.jpg)
+![ConferenceOS blind review queue](../../public/help/images/1.0/reviewer-blind-queue.jpg)
 
-_Figure 1 — The blind queue presents proposal content and the configured
-rubric without exposing organizer decision controls to a reviewer._
+_Figure 1 — Organizer Demo Mode previews proposal content and the configured
+rubric without exposing submitter identity; invited reviewers use the narrower
+reviewer entry point described below._
 
 ## Accept an invitation
 
