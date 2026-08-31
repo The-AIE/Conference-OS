@@ -76,7 +76,7 @@ jobs:
       - name: Download execute-job artifact
         id: download
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mutation-proof-result
           run-id: ${{ github.event.workflow_run.id }}
