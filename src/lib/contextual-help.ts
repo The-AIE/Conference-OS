@@ -292,7 +292,13 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
     guide: "outreach-reporting",
     section: "create-a-promotion-asset-package",
   }),
-  route(/^\/organizer\/events\/[^/]+\/(?:analytics|traffic)(?:\/|$)/, {
+  route(/^\/organizer\/events\/[^/]+\/analytics(?:\/|$)/, {
+    feature: "event-workspace",
+    title: "Event overview and readiness help",
+    guide: "operations-admin",
+    section: "run-the-event-overview-and-readiness-checklist",
+  }),
+  route(/^\/organizer\/events\/[^/]+\/traffic(?:\/|$)/, {
     feature: "event-analytics",
     title: "Analytics and traffic help",
     guide: "outreach-reporting",

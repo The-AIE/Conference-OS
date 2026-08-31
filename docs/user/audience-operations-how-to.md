@@ -107,8 +107,8 @@ be treated as a bearer credential until redeemed or revoked.
 
 ## Build people segments
 
-Use **Audience → People** to define event-scoped segments for reports,
-messaging, exports, or CRM handoff.
+Use **Audience → People** to open the **People query** page and define
+event-scoped segments for reports, messaging, exports, or CRM handoff.
 
 1. Start with the narrowest criteria that describe the operational audience.
 2. Preview the resulting count and inspect representative members.

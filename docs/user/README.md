@@ -81,7 +81,10 @@ indicator. It does not create a login, grant authorization, or permit writes.
 - **Attendee** points at the real attendee home; account-specific pages still
   require a real authenticated account.
 
-Buttons may remain visible so the real interface can be evaluated, but server
+Demo Mode covers event-scoped preview surfaces. Site administration and some
+sensitive event pages require a real administrator sign-in, and the role picker
+does not replace the documented Speaker, Reviewer, or Promoter entry points.
+Buttons may remain visible so the event interface can be evaluated, but server
 guards reject changes to demo events. Use **Exit** in the orange banner to end
 the preview.
 
@@ -110,8 +113,9 @@ changes before allowing a write.
 ### Search and help
 
 The global and event search boxes find available product records; they do not
-expand your permissions. The question-mark help control and the bug/feedback
-control provide in-product guidance and reporting when configured.
+expand your permissions. Select **Help** in the header for guidance matched to
+the current page. The bug/feedback control provides in-product reporting when
+configured.
 
 ## Privacy and safety
 

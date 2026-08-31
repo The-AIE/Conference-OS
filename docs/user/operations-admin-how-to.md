@@ -290,8 +290,12 @@ workflow.
 ## Use Demo Mode and test controls
 
 Demo Mode presents fictional events and role-shaped interfaces without
-requiring a real account. The orange banner identifies the session, and server
-guards reject mutations.
+requiring a real account. It covers event-scoped preview surfaces; site
+administration and some sensitive event pages still require a real
+administrator sign-in. The picker includes Organizer, Staff, Volunteer,
+Sponsor, and Attendee previews. Speaker, Reviewer, and Promoter use the entry
+points described in their role guides. The orange banner identifies the
+session, and server guards reject mutations.
 
 ![ConferenceOS Demo Mode event and role picker](../../public/help/images/1.0/demo-mode-event-picker.jpg)
 
@@ -300,7 +304,7 @@ without receiving live write access._
 
 1. Start from the Demo Mode event/role picker.
 2. Choose the role and event you want to understand.
-3. Navigate the real interface and note the read-only banner.
+3. Navigate the available event-scoped interface and note the read-only banner.
 4. Do not interpret visible controls as proof the preview can mutate data.
 5. Leave Demo Mode and sign in with an authorized account for real operations.
 

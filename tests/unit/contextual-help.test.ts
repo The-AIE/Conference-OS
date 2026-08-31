@@ -24,6 +24,7 @@ describe('contextual help registry', () => {
     ['/organizer/events/demo/messaging', 'event-messaging'],
     ['/organizer/events/demo/virtual', 'event-virtual'],
     ['/organizer/events/demo/sponsorship', 'event-sponsorship'],
+    ['/organizer/events/demo/analytics', 'event-workspace'],
     ['/organizer/events/demo/traffic', 'event-analytics'],
     ['/organizer/events/demo/activity', 'event-activity'],
     ['/organizer/docs', 'organizer-api'],
@@ -193,6 +194,11 @@ describe('contextual help registry', () => {
       '/organizer/events/demo/promotions',
       'event-promotions',
       'create-a-promotion-asset-package',
+    ],
+    [
+      '/organizer/events/demo/analytics',
+      'event-workspace',
+      'run-the-event-overview-and-readiness-checklist',
     ],
     [
       '/organizer/events/demo/traffic',
