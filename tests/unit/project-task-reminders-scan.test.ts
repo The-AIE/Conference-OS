@@ -573,7 +573,7 @@ describe('reminder catch-path release and process-death (#1725)', () => {
 
   it('process-death after claim with memoized now leaves the task skipped on retry', async () => {
     const task = makeTask({ id: 'task_process_death' });
-    const { db, record } = makeStatefulReminderDb(task);
+    const { db, record, updateManyCalls } = makeStatefulReminderDb(task);
 
     // Simulate process death between the claim commit and the try/catch:
     // apply the claim step's effect directly; do not call notify on this pass.
@@ -587,13 +587,16 @@ describe('reminder catch-path release and process-death (#1725)', () => {
 
     const result = await runProjectTaskReminderScan(NOW, { db, notify });
 
-    // maySendProjectReminder skips a task whose lastRemindedAt already equals
-    // this run's memoized now (elapsed 0). The task stays claimed and unsent.
-    expect(notify).not.toHaveBeenCalled();
-    expect(successfulSends).toBe(0);
-    expect(result.sent).toBe(0);
-    expect(result.skipped).toBe(1);
+    // #1755: elapsed === 0 is this invocation's own crashed claim, not a
+    // confirmed send. A retry of scan-and-notify with the memoized `now`
+    // reclaims and notifies. Do not treat lastRemindedAt === NOW as proof
+    // of send — the crash-setup already stamps it to NOW either way.
+    expect(notify).toHaveBeenCalled();
+    expect(successfulSends).toBe(1);
+    expect(result.sent).toBe(1);
+    expect(result.skipped).toBe(0);
     expect(result.scanned).toBe(1);
-    expect(record.lastRemindedAt).toEqual(NOW);
+    expect(updateManyCalls).toHaveLength(1);
+    expect(updateManyCalls[0].data).toEqual({ lastRemindedAt: NOW });
   });
 });

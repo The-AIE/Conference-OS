@@ -389,7 +389,16 @@ export function maySendProjectReminder(
 ): boolean {
   if (!lastRemindedAt) return true;
   const elapsed = now.getTime() - lastRemindedAt.getTime();
+  // A claim stamped with exactly this `now` can only be this exact cron
+  // invocation's own prior attempt (see #1755): real distinct sends use a
+  // fresh `Date.now()` each run, so this only fires on an Inngest retry of
+  // `scan-and-notify` with its memoized `now`, after a crash between the
+  // claim and the send. Treat it as "claimed by us, not confirmed sent" and
+  // retry, not as "already reminded" for a full day. Bounded: only helps
+  // while Inngest still has retries left for this invocation (see spec's
+  // "Scope of this fix").
   const dayMs = 24 * 60 * 60 * 1000;
+  if (elapsed === 0) return true;
   if (kind === 'overdue') return elapsed >= 2 * dayMs;
   // t7 / t1: once per due window (do not re-fire same day)
   return elapsed >= dayMs;
