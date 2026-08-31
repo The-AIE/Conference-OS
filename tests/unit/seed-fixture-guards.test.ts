@@ -1706,13 +1706,18 @@ describe("real-content source files are revalidated on every lookup (#1469)", ()
     ];
   }
 
+  type ReadFileSyncMock = (
+    file: fs.PathOrFileDescriptor,
+    encoding?: unknown
+  ) => string | Buffer;
+
   function interceptListedRead(
-    impl: (original: typeof fs.readFileSync) => typeof fs.readFileSync
+    impl: (original: typeof fs.readFileSync) => ReadFileSyncMock
   ) {
     const original = fs.readFileSync;
     return vi
       .spyOn(fs, "readFileSync")
-      .mockImplementation(impl(original));
+      .mockImplementation(impl(original) as typeof fs.readFileSync);
   }
 
   it("refuses when a previously-read source file is later mutated", async () => {
@@ -1722,12 +1727,12 @@ describe("real-content source files are revalidated on every lookup (#1469)", ()
         `${label} first read`
       ).not.toThrow();
       const spy = interceptListedRead((original) => {
-        return ((file, encoding) => {
+        return (file, encoding) => {
           if (isListedSourceAbs(file, listedRel)) {
             return JSON.stringify([{ company: "Unrelated Co" }]);
           }
           return original(file, encoding as BufferEncoding);
-        }) as typeof fs.readFileSync;
+        };
       });
       try {
         expect(
@@ -1747,7 +1752,7 @@ describe("real-content source files are revalidated on every lookup (#1469)", ()
         `${label} first read`
       ).not.toThrow();
       const spy = interceptListedRead((original) => {
-        return ((file, encoding) => {
+        return (file, encoding) => {
           if (isListedSourceAbs(file, listedRel)) {
             const err = new Error(
               "ENOENT: no such file or directory"
@@ -1756,7 +1761,7 @@ describe("real-content source files are revalidated on every lookup (#1469)", ()
             throw err;
           }
           return original(file, encoding as BufferEncoding);
-        }) as typeof fs.readFileSync;
+        };
       });
       try {
         expect(
@@ -1776,7 +1781,7 @@ describe("real-content source files are revalidated on every lookup (#1469)", ()
         `${label} first read`
       ).not.toThrow();
       const spy = interceptListedRead((original) => {
-        return ((file, encoding) => {
+        return (file, encoding) => {
           if (isListedSourceAbs(file, listedRel)) {
             const err = new Error(
               "EACCES: permission denied"
@@ -1785,7 +1790,7 @@ describe("real-content source files are revalidated on every lookup (#1469)", ()
             throw err;
           }
           return original(file, encoding as BufferEncoding);
-        }) as typeof fs.readFileSync;
+        };
       });
       try {
         expect(
@@ -1805,12 +1810,12 @@ describe("real-content source files are revalidated on every lookup (#1469)", ()
         `${label} first read`
       ).not.toThrow();
       const spy = interceptListedRead((original) => {
-        return ((file, encoding) => {
+        return (file, encoding) => {
           if (isListedSourceAbs(file, listedRel)) {
             return "{";
           }
           return original(file, encoding as BufferEncoding);
-        }) as typeof fs.readFileSync;
+        };
       });
       try {
         expect(
