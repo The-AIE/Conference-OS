@@ -11,6 +11,16 @@ that principal's permissions.
 _Figure 1 — The event overview combines a live readiness checklist with
 registration, attendance, program, and budget signals._
 
+For step-by-step procedures, expected results, limits, and troubleshooting,
+use the complete feature chapters:
+
+- [Event setup and publishing](./event-setup-how-to.md)
+- [Program, CFP, and content](./program-how-to.md)
+- [Audience, registration, and event day](./audience-operations-how-to.md)
+- [CRM, sponsors, partners, vendors, and support](./crm-partners-support-how-to.md)
+- [Outreach, promotions, analytics, and reporting](./outreach-reporting-how-to.md)
+- [Operations, projects, integrations, and administration](./operations-admin-how-to.md)
+
 ## Understand the workspace
 
 Select an event from `/organizer/events`. The left navigation groups tools by

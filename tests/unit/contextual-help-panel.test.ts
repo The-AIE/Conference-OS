@@ -51,7 +51,7 @@ describe("ContextualHelpPanel", () => {
       json: async () => ({
         help: {
           content:
-            "## Build and publish the program\n\nUse the schedule workspace.",
+            "## Understand how the program workflow works\n\nUse the schedule workspace.",
         },
       }),
     });
@@ -90,7 +90,7 @@ describe("ContextualHelpPanel", () => {
     );
     expect(
       dialog?.querySelector(
-        'a[href="/help/organizer#build-and-publish-the-program"]',
+        'a[href="/help/program-operations#understand-how-the-program-workflow-works"]',
       ),
     ).not.toBeNull();
 

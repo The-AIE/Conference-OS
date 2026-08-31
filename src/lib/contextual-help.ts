@@ -6,6 +6,12 @@
 
 export type ContextualHelpGuide =
   | "organizer"
+  | "event-setup"
+  | "program-operations"
+  | "audience-operations"
+  | "crm-partners-support"
+  | "outreach-reporting"
+  | "operations-admin"
   | "attendee"
   | "speaker"
   | "sponsor"
@@ -46,65 +52,89 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
   route(/^\/organizer\/(?:events(?:\/new)?|venues)$/, {
     feature: "organizer-setup",
     title: "Event setup help",
-    guide: "organizer",
-    section: "start-an-event",
+    guide: "event-setup",
+    section: "create-an-event",
   }),
   route(/^\/organizer\/events\/[^/]+\/settings(?:\/|$)/, {
     feature: "event-settings",
     title: "Event settings help",
-    guide: "organizer",
-    section: "before-publishing",
+    guide: "event-setup",
+    section: "configure-event-details-and-visibility",
   }),
   route(/^\/organizer\/events\/[^/]+\/(?:schedule|cfp|reviews)(?:\/|$)/, {
     feature: "event-program",
     title: "Program and CFP help",
-    guide: "organizer",
-    section: "build-and-publish-the-program",
+    guide: "program-operations",
+    section: "understand-how-the-program-workflow-works",
   }),
   route(
-    /^\/organizer\/events\/[^/]+\/(?:tickets|registrations|discount-codes|checkin|reports|scholarships)(?:\/|$)/,
+    /^\/organizer\/events\/[^/]+\/(?:tickets|registrations|discount-codes|checkin|scholarships|attendance|invites|segments|volunteers|media|media-partners)(?:\/|$)/,
     {
       feature: "event-operations",
       title: "Registration and event-day help",
-      guide: "organizer",
-      section: "registration-and-event-day",
+      guide: "audience-operations",
+      section: "understand-the-audience-records",
     },
   ),
   route(/^\/organizer\/events\/[^/]+\/virtual(?:\/|$)/, {
     feature: "event-virtual",
     title: "Virtual sessions help",
-    guide: "organizer",
-    section: "virtual-sessions-link-only",
+    guide: "program-operations",
+    section: "run-link-only-virtual-sessions",
   }),
   route(/^\/organizer\/events\/[^/]+\/(?:messaging|esp)(?:\/|$)/, {
     feature: "event-integrations",
     title: "Messaging and integrations help",
-    guide: "organizer",
-    section: "messaging-and-integrations",
+    guide: "outreach-reporting",
+    section: "draft-an-email-or-sms-broadcast",
   }),
-  route(/^\/organizer\/events\/[^/]+\/sponsorship(?:\/|$)/, {
-    feature: "event-sponsorship",
-    title: "Sponsorship help",
-    guide: "organizer",
-    section: "sponsorship",
-  }),
-  route(/^\/organizer\/events\/[^/]+\/(?:analytics|traffic)(?:\/|$)/, {
-    feature: "event-readiness",
-    title: "Event readiness help",
-    guide: "organizer",
-    section: "before-publishing",
-  }),
+  route(
+    /^\/organizer\/events\/[^/]+\/(?:sponsorship|crm|community-partners|vendors|lead-capture|support)(?:\/|$)/,
+    {
+      feature: "event-sponsorship",
+      title: "CRM, partner, and support help",
+      guide: "crm-partners-support",
+      section: "understand-how-crm-composition-works",
+    },
+  ),
+  route(
+    /^\/organizer\/events\/[^/]+\/(?:analytics|traffic|revenue|expenses|promotions|moderation|reports)(?:\/|$)/,
+    {
+      feature: "event-readiness",
+      title: "Outreach and reporting help",
+      guide: "outreach-reporting",
+      section: "understand-the-outreach-boundaries",
+    },
+  ),
   route(/^\/organizer\/events\/[^/]+\/activity(?:\/|$)/, {
     feature: "event-activity",
     title: "Activity feed help",
-    guide: "organizer",
-    section: "activity-feed",
+    guide: "outreach-reporting",
+    section: "use-the-activity-feed-for-operational-awareness",
   }),
+  route(
+    /^\/organizer\/events\/[^/]+\/(?:projects|navigation|integrations|ce-readiness)(?:\/|$)/,
+    {
+      feature: "event-administration",
+      title: "Event operations help",
+      guide: "operations-admin",
+      section: "understand-event-and-site-scope",
+    },
+  ),
+  route(
+    /^\/organizer\/events\/[^/]+\/(?:offsite-events|speaker-cards|pull-quotes|recap)(?:\/|$)/,
+    {
+      feature: "event-program-content",
+      title: "Program content help",
+      guide: "program-operations",
+      section: "understand-how-the-program-workflow-works",
+    },
+  ),
   route(/^\/organizer\/events\/[^/]+$/, {
     feature: "event-workspace",
     title: "Event workspace help",
-    guide: "organizer",
-    section: "before-publishing",
+    guide: "operations-admin",
+    section: "run-the-event-overview-and-readiness-checklist",
   }),
   route(/^\/organizer\/docs(?:\/|$)/, {
     feature: "organizer-api",
@@ -115,8 +145,8 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
   route(/^\/organizer\/admin(?:\/|$)/, {
     feature: "site-admin",
     title: "Site administration help",
-    guide: "organizer",
-    section: "start-an-event",
+    guide: "operations-admin",
+    section: "manage-site-access-and-administration",
   }),
   route(/^\/organizer(?:\/|$)/, {
     feature: "organizer",
@@ -223,8 +253,8 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
   route(/^\/reports\/[^/]+(?:\/|$)/, {
     feature: "attendee-report",
     title: "Shared report help",
-    guide: "organizer",
-    section: "shared-reports",
+    guide: "outreach-reporting",
+    section: "share-a-tokenized-report-safely",
   }),
   route(/^\/(?:events|dashboard)(?:\/|$)/, {
     feature: "attendee-events",

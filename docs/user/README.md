@@ -24,6 +24,21 @@ creating a login or receiving write access._
 | Agent operator                | [Running your conference with an AI agent](./using-agents.md) | `/api/mcp`                             | Role-filtered MCP principal; writes depend on assigned MCP role       |
 | Instance operator             | [Self-hosting guide](./self-hosting.md)                       | Deployment and database consoles       | Infrastructure owner; production changes remain explicitly controlled |
 
+## Complete organizer feature how-tos
+
+The role guides explain the journey from one person's point of view. Use these
+task chapters when you need the full organizer procedure, expected result,
+safety boundary, and troubleshooting for a feature area.
+
+| Feature area                  | Complete how-to                                                                        | Includes                                                                                                                                                |
+| ----------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Event setup and publishing    | [Event setup and publishing](./event-setup-how-to.md)                                  | Event creation, settings, branding, public sections, navigation, venue, tickets, policies, domains, tracking, embeds, and signed-out launch checks      |
+| Program and content           | [Program, CFP, and content](./program-how-to.md)                                       | CFP, reviewer invitations and recusals, decisions, schedule, offsite events, speaker cards, virtual sessions, reviews, pull quotes, and recap           |
+| Audience and event day        | [Audience, registration, and event day](./audience-operations-how-to.md)               | Tickets, registration, discount codes, invites, segments, check-in, attendance, scholarships, volunteers, media, and media partners                     |
+| Relationships and service     | [CRM, sponsors, partners, vendors, and support](./crm-partners-support-how-to.md)      | CRM search/import/collisions, notes/tasks/tags, sponsorship pipeline and fulfillment, partners, vendors, support queues, mailbox routing, and transfers |
+| Outreach and measurement      | [Outreach, promotions, analytics, and reporting](./outreach-reporting-how-to.md)       | Email/SMS, audience and consent checks, moderation, promotion assets, landing pages, ESP, revenue, budget, analytics, traffic, reports, and activity    |
+| Operations and administration | [Operations, projects, integrations, and administration](./operations-admin-how-to.md) | Readiness, projects, navigation, integrations, CE, data requests, permissions, Demo Mode, agents, handoff, and event closeout                           |
+
 ## The product in one lifecycle
 
 1. **Prepare.** The organizer creates an event, configures branding, venue,

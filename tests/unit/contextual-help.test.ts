@@ -92,7 +92,9 @@ describe('contextual help registry', () => {
   });
 
   it('allows only registered feature identifiers', () => {
-    expect(getContextualHelpByFeature('event-program')?.guide).toBe('organizer');
+    expect(getContextualHelpByFeature('event-program')?.guide).toBe(
+      'program-operations'
+    );
     expect(getContextualHelpByFeature('../../organizer')).toBeNull();
     expect(getContextualHelpByFeature('unknown')).toBeNull();
   });
@@ -101,8 +103,8 @@ describe('contextual help registry', () => {
     expect(getContextualHelp('/events/demo/scholarships')?.section).toBe('scholarships');
     expect(getContextualHelp('/events/demo/recap')?.section).toBe('event-recap');
     expect(getContextualHelp('/reports/report-token')).toMatchObject({
-      guide: 'organizer',
-      section: 'shared-reports',
+      guide: 'outreach-reporting',
+      section: 'share-a-tokenized-report-safely',
     });
   });
 
@@ -186,7 +188,7 @@ describe('contextual help sections', () => {
 
   it('resolves feature ids to central manual deep-links', () => {
     expect(getManualHrefForFeature('event-settings')).toBe(
-      '/help/organizer#before-publishing'
+      '/help/event-setup#configure-event-details-and-visibility'
     );
     expect(getManualHrefForFeature('public-registration')).toBe(
       '/help/attendee#register'

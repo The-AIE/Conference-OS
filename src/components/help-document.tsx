@@ -10,18 +10,24 @@ import { helpHeadingId } from "@/lib/contextual-help";
 const inlineTokenPattern =
   /(`[^`]+`|!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|(?<![A-Za-z0-9])_[^_\n]+_(?![A-Za-z0-9]))/g;
 
-const inAppHelpSlugs = new Set([
-  "handbook",
-  "organizer",
-  "attendee",
-  "speaker",
-  "sponsor",
-  "reviewer",
-  "promoter",
-  "staff",
-  "volunteer",
-  "self-hosting",
-  "using-agents",
+const inAppHelpFiles = new Map([
+  ["readme", "handbook"],
+  ["organizer", "organizer"],
+  ["event-setup-how-to", "event-setup"],
+  ["program-how-to", "program-operations"],
+  ["audience-operations-how-to", "audience-operations"],
+  ["crm-partners-support-how-to", "crm-partners-support"],
+  ["outreach-reporting-how-to", "outreach-reporting"],
+  ["operations-admin-how-to", "operations-admin"],
+  ["attendee", "attendee"],
+  ["speaker", "speaker"],
+  ["sponsor", "sponsor"],
+  ["reviewer", "reviewer"],
+  ["promoter", "promoter"],
+  ["staff", "staff"],
+  ["volunteer", "volunteer"],
+  ["self-hosting", "self-hosting"],
+  ["using-agents", "using-agents"],
 ]);
 
 function helpHref(target: string): string | null {
@@ -38,11 +44,8 @@ function helpHref(target: string): string | null {
 
   const markdownTarget = /(?:^|\/)([^/]+)\.md(#[a-z0-9-]+)?$/i.exec(normalized);
   if (markdownTarget) {
-    const slug =
-      markdownTarget[1].toLowerCase() === "readme"
-        ? "handbook"
-        : markdownTarget[1].toLowerCase();
-    if (inAppHelpSlugs.has(slug) && !normalized.includes("../")) {
+    const slug = inAppHelpFiles.get(markdownTarget[1].toLowerCase());
+    if (slug && !normalized.includes("../")) {
       return `/help/${slug}${markdownTarget[2] ?? ""}`;
     }
     return null;

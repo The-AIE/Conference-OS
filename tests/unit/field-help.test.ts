@@ -48,10 +48,10 @@ describe('field help registry', () => {
 
   it('resolves known learnMore keys to manual deep-links', () => {
     expect(getFieldHelpLearnMoreHref('event-settings.name')).toBe(
-      '/help/organizer#before-publishing'
+      '/help/event-setup#configure-event-details-and-visibility'
     );
     expect(getFieldHelpLearnMoreHref('event-settings.cfpOpen')).toBe(
-      '/help/organizer#build-and-publish-the-program'
+      '/help/program-operations#understand-how-the-program-workflow-works'
     );
     expect(getFieldHelpLearnMoreHref('register.email')).toBe(
       '/help/attendee#register'

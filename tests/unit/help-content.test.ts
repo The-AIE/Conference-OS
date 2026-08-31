@@ -27,6 +27,12 @@ describe("version-matched help corpus", () => {
     expect(HELP_GUIDES.map(({ slug }) => slug)).toEqual(
       expect.arrayContaining([
         "organizer",
+        "event-setup",
+        "program-operations",
+        "audience-operations",
+        "crm-partners-support",
+        "outreach-reporting",
+        "operations-admin",
         "attendee",
         "speaker",
         "sponsor",
@@ -247,10 +253,18 @@ describe("version-matched help corpus", () => {
   });
 
   it.each([
-    ["event-sponsorship", "/help/organizer#sponsorship", "## Sponsorship"],
+    [
+      "event-sponsorship",
+      "/help/crm-partners-support#understand-how-crm-composition-works",
+      "## Understand how CRM composition works",
+    ],
     ["public-scholarships", "/help/attendee#scholarships", "## Scholarships"],
     ["public-recap", "/help/attendee#event-recap", "## Event recap"],
-    ["attendee-report", "/help/organizer#shared-reports", "## Shared reports"],
+    [
+      "attendee-report",
+      "/help/outreach-reporting#share-a-tokenized-report-safely",
+      "## Share a tokenized report safely",
+    ],
     [
       "reviewer-portal",
       "/help/reviewer#reviewer-overview",

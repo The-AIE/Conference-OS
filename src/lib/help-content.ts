@@ -53,6 +53,54 @@ export const HELP_GUIDES = [
     file: "organizer.md",
   },
   {
+    slug: "event-setup",
+    title: "Event setup and publishing",
+    audience: "Event organizers",
+    summary:
+      "Create an event, configure its public experience, tickets, policies, and signed-out launch checks.",
+    file: "event-setup-how-to.md",
+  },
+  {
+    slug: "program-operations",
+    title: "Program, CFP, and content",
+    audience: "Program teams",
+    summary:
+      "Run the CFP and review process, publish the schedule, and manage speaker, virtual, review, and recap content.",
+    file: "program-how-to.md",
+  },
+  {
+    slug: "audience-operations",
+    title: "Audience, registration, and event day",
+    audience: "Registration and event-day teams",
+    summary:
+      "Operate tickets, registration, segments, check-in, attendance, scholarships, volunteers, and media workflows.",
+    file: "audience-operations-how-to.md",
+  },
+  {
+    slug: "crm-partners-support",
+    title: "CRM, partners, and support",
+    audience: "Relationship and service teams",
+    summary:
+      "Use CRM, sponsorship, partner, vendor, and inbound support workflows without crossing event or consent boundaries.",
+    file: "crm-partners-support-how-to.md",
+  },
+  {
+    slug: "outreach-reporting",
+    title: "Outreach, analytics, and reporting",
+    audience: "Communications and reporting teams",
+    summary:
+      "Draft and verify outreach, create promotion assets, and interpret analytics, finance, traffic, and reports.",
+    file: "outreach-reporting-how-to.md",
+  },
+  {
+    slug: "operations-admin",
+    title: "Operations and administration",
+    audience: "Event and instance operators",
+    summary:
+      "Manage readiness, projects, integrations, access, data requests, Demo Mode, agents, and closeout.",
+    file: "operations-admin-how-to.md",
+  },
+  {
     slug: "attendee",
     title: "Attendee guide",
     audience: "Attendees",
