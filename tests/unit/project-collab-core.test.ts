@@ -102,6 +102,32 @@ describe('project-collab-core', () => {
         maySendProjectReminder('overdue', new Date('2026-07-31T12:00:00.000Z'), now)
       ).toBe(true);
     });
+
+    it('treats exact lastRemindedAt === now as reclaimable (#1755), not as already sent', () => {
+      const t = now.getTime();
+      // Two separate Date instances with the same getTime() — Prisma returns
+      // a distinct object from the memoized `now` passed into the scan.
+      const lastRemindedAt = new Date(t);
+      const nowAgain = new Date(t);
+      expect(lastRemindedAt).not.toBe(nowAgain);
+      expect(maySendProjectReminder('t1', lastRemindedAt, nowAgain)).toBe(true);
+      expect(maySendProjectReminder('t7', lastRemindedAt, nowAgain)).toBe(true);
+      expect(maySendProjectReminder('overdue', lastRemindedAt, nowAgain)).toBe(
+        true
+      );
+
+      const oneMsLater = new Date(t + 1);
+      const oneMsEarlier = new Date(t - 1);
+      for (const kind of ['t1', 't7', 'overdue'] as const) {
+        expect(maySendProjectReminder(kind, lastRemindedAt, oneMsLater)).toBe(
+          false
+        );
+        expect(maySendProjectReminder(kind, oneMsLater, nowAgain)).toBe(false);
+        expect(maySendProjectReminder(kind, lastRemindedAt, oneMsEarlier)).toBe(
+          false
+        );
+      }
+    });
   });
 
   describe('activity trail merge', () => {
