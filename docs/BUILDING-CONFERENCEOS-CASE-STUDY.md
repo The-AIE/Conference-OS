@@ -92,7 +92,7 @@ development fast." It is more specific: **AI made the production of candidate
 changes abundant, which moved the organizational constraint to specification,
 review, integration, evidence, and authority.**
 
-### The case in one page
+### The case at a glance
 
 | Executive question | ConferenceOS answer |
 |---|---|
@@ -111,7 +111,7 @@ review, integration, evidence, and authority.**
    concentrated in July and August, but it was decomposed into hundreds of
    integration units. Fifty-one percent of merged PRs touched at most five files.
 
-2. **Independent review was economically meaningful.** In the selected set of
+2. **Independent review was operationally meaningful.** In the selected set of
    32 PRs with authenticated Codex exact-head verdicts, 16 failed at least once
    and 11 later moved from FAIL to PASS after revision. The bounded outcome
    ledger records material catches across Codex, Claude, and CodeRabbit. Model
@@ -175,12 +175,14 @@ scoreboard.
    it merely increases queue age, context switching, and stale evidence.
 
 **Bottom line:** ConferenceOS is a credible case that significant software can
-be vibe coded under domain-expert direction. Its strongest lesson is not that
-coding knowledge no longer matters. It is that the scarce capability moves from
-typing code to designing intent, judging tradeoffs, constructing evidence, and
-governing a fleet of machines that can produce code faster than an organization
-can safely understand it. The Gibson is the opportunity to make that discipline
-repeatable.
+be developed through disciplined vibe coding under domain-expert direction.
+Here, vibe coding meant converting domain judgment into bounded agent work and
+verification, not asking one model for a finished product. Its strongest lesson
+is not that coding knowledge no longer matters. It is that the scarce capability
+moves from typing code to designing intent, judging tradeoffs, constructing
+evidence, and governing a fleet of machines that can produce code faster than an
+organization can safely understand it. The Gibson is the opportunity to make
+that discipline repeatable.
 
 > **Dated repository snapshot**
 >
