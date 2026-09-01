@@ -22,8 +22,8 @@ generated > prose). *(Note: `docs/FEATURE-BACKLOG.md` references a phased
 | What is the product, for whom, and why? | [`PRD.md`](./PRD.md) | Canonical, shareable |
 | What words do we use publicly? | [`PRODUCT-POSITIONING.md`](./PRODUCT-POSITIONING.md) | Approved language |
 | What exactly is 1.0? | [`MVP-1.0.md`](./MVP-1.0.md) | Scope + standing decisions |
-| What does it look like? | [`/DESIGN.md`](../DESIGN.md) | Contract-tested tokens (product brand); tenant contracts tracked in [#1152](https://github.com/mrhinkle/conference-os/issues/1152) |
-| What are we building right now? | [`MILESTONES.md`](./MILESTONES.md) + [live boards](https://github.com/mrhinkle/conference-os/milestones) | Execution |
+| What does it look like? | [`/DESIGN.md`](../DESIGN.md) | Contract-tested tokens (product brand); tenant contracts tracked in [#1152](https://github.com/The-AIE/conference-os/issues/1152) |
+| What are we building right now? | [`MILESTONES.md`](./MILESTONES.md) + [live boards](https://github.com/The-AIE/conference-os/milestones) | Execution |
 | What have we thought about but not committed? | [`BACKLOG.md`](./BACKLOG.md) (F/R/I series + decisions log), [`FEATURE-BACKLOG.md`](./FEATURE-BACKLOG.md) (B series) | Idea layers |
 | What did buyers tell us? | `conferenceos-website` repo: `docs/POSITIONING.md`, `docs/BUYER-COMPLAINTS-2026-07-31.md` | Research |
 | How do agents work here? | [`/AGENTS.md`](../AGENTS.md) | Contract |
