@@ -18,14 +18,17 @@ import { createPrismaClient } from "@/lib/prisma-factory";
  *
  * Populates: tracks, sessions/speakers, tickets, iconic 14-sponsor lineup,
  * structured vendors (#738 / #362) linked to expense items, expenses,
- * registrations, scholarships, volunteers, session signups, CFP submissions
+ * registrations (including one paid GroupOrder with mixed claimed/unclaimed
+ * seats), scholarships, volunteers, session signups, CFP submissions
  * (+ scores on UNDER_REVIEW), session reviews, conference-level EventReview
  * social proof, event-scoped EventMember ACL (OWNER/ADMIN/REVIEWER),
  * media credentials (#791) and media-partner applications (#1248), a
  * Sponsors-queue SupportCase plus the shared UnroutedInboundEmail row for
- * the cross-event Sponsors inbox (#1798 / #1745), and a Production Hub
- * project generated from the single-track Playbook plus a handful of live
- * follow-up tasks (#1798).
+ * the cross-event Sponsors inbox (#1798 / #1745), a Production Hub project
+ * generated from the single-track Playbook plus a handful of live
+ * follow-up tasks (#1798), VirtualSession rows on existing keynote/
+ * high-profile sessions, and inert Broadcast / BroadcastRecipient
+ * campaign examples.
  *
  * HARD SAFETY
  * ───────────
@@ -3047,6 +3050,147 @@ const REGISTRATIONS: Array<{
   },
 ];
 
+/**
+ * One paid company group block (#1798). Mirrors createGroupOrder +
+ * claimGroupSeat: every seat has a Registration, claimed seats are
+ * CONFIRMED with real names, unclaimed paid seats stay PENDING
+ * placeholders ("Unclaimed" / "Seat N") with inventory held until
+ * claimExpiresAt. TicketType.sold is incremented by quantity to match
+ * this file's denormalized sold accounting.
+ */
+const GROUP_BLOCK_TICKET_NAME = "General Admission";
+const GROUP_BLOCK_QUANTITY = 5;
+const GROUP_BLOCK_PURCHASER = {
+  firstName: "Lumen",
+  lastName: "Voss",
+  email: "lumen.voss@demo.space",
+  organization: "Horizon Event Corps",
+} as const;
+const GROUP_BLOCK_CLAIM_EXPIRES_AT = new Date("2027-06-14T23:59:59-04:00");
+const GROUP_BLOCK_PAID_AT = new Date("2026-08-20T11:00:00-04:00");
+const GROUP_BLOCK_REQUEST_KEY = "seed:ai-space-jam:group:horizon-event-corps";
+const GROUP_BLOCK_ACCESS_TOKEN = "seed-ai-space-jam-horizon-group";
+
+type GroupBlockSeat = {
+  seatNumber: number;
+  claimed: boolean;
+  firstName: string;
+  lastName: string;
+  email: string;
+  jobTitle: string | null;
+  inviteEmail: string | null;
+  claimedAt: Date | null;
+};
+
+const GROUP_BLOCK_SEATS: GroupBlockSeat[] = [
+  {
+    seatNumber: 1,
+    claimed: true,
+    firstName: "Rhea",
+    lastName: "Solstice",
+    email: "rhea.solstice@demo.space",
+    jobTitle: "Program Manager",
+    inviteEmail: "rhea.solstice@demo.space",
+    claimedAt: new Date("2026-08-22T15:10:00-04:00"),
+  },
+  {
+    seatNumber: 2,
+    claimed: true,
+    firstName: "Kai",
+    lastName: "Deneb",
+    email: "kai.deneb@demo.space",
+    jobTitle: "Event Producer",
+    inviteEmail: "kai.deneb@demo.space",
+    claimedAt: new Date("2026-08-25T09:42:00-04:00"),
+  },
+  {
+    seatNumber: 3,
+    claimed: true,
+    firstName: "Maren",
+    lastName: "Helios",
+    email: "maren.helios@demo.space",
+    jobTitle: "Ops Analyst",
+    inviteEmail: "maren.helios@demo.space",
+    claimedAt: new Date("2026-08-28T16:05:00-04:00"),
+  },
+  {
+    seatNumber: 4,
+    claimed: false,
+    firstName: "Unclaimed",
+    lastName: "Seat 4",
+    email: GROUP_BLOCK_PURCHASER.email,
+    jobTitle: null,
+    inviteEmail: "nico.apsis@demo.space",
+    claimedAt: null,
+  },
+  {
+    seatNumber: 5,
+    claimed: false,
+    firstName: "Unclaimed",
+    lastName: "Seat 5",
+    email: GROUP_BLOCK_PURCHASER.email,
+    jobTitle: null,
+    inviteEmail: "yara.zenith@demo.space",
+    claimedAt: null,
+  },
+];
+
+/**
+ * Attach VirtualSession rows to EXISTING high-profile sessions — never
+ * create new Session rows for this. URLs are clearly fictional `.demo`
+ * hosts, matching this file's sponsor/venue URL convention rather than
+ * the real YouTube recordings used by seed-demo-virtual-replays.ts.
+ */
+const HYBRID_SESSIONS: Array<{
+  title: string;
+  provider: "YOUTUBE_LIVE" | "ZOOM";
+  joinUrl: string;
+  hostUrl?: string;
+  registrationUrl: string;
+  externalId?: string;
+}> = [
+  {
+    title: "Opening Keynote: Let the Agents Run Check-In",
+    provider: "YOUTUBE_LIVE",
+    joinUrl: "https://youtube.demo/live/ai-space-jam-opening",
+    registrationUrl: "https://youtube.demo/live/ai-space-jam-opening?signup=1",
+  },
+  {
+    title: "Keynote: Polite Agents, Hard SLAs",
+    provider: "ZOOM",
+    joinUrl: "https://zoom.demo/j/ai-space-jam-polite-agents",
+    hostUrl: "https://zoom.demo/s/ai-space-jam-polite-agents",
+    registrationUrl: "https://zoom.demo/j/ai-space-jam-polite-agents/register",
+    externalId: "zj-spacejam-day2-keynote",
+  },
+  {
+    title: "The Robo-Concierge",
+    provider: "YOUTUBE_LIVE",
+    joinUrl: "https://youtube.demo/live/ai-space-jam-robo-concierge",
+    registrationUrl:
+      "https://youtube.demo/live/ai-space-jam-robo-concierge?signup=1",
+  },
+];
+
+const HYBRID_SESSION_TITLES = new Set(HYBRID_SESSIONS.map((h) => h.title));
+
+/**
+ * Inert campaign rows (#1798). Creating Broadcast / BroadcastRecipient
+ * via Prisma never enqueues Inngest or Resend — do not import either.
+ */
+const BROADCAST_CREATED_BY = "mira.helm@demo.space";
+const BROADCAST_CONFIRMED_AUDIENCE = {
+  mode: "segment",
+  groups: ["attendees"],
+  ticketTypeIds: [] as string[],
+  statuses: ["CONFIRMED", "CHECKED_IN"],
+  checkedIn: "all",
+  individualIds: [] as string[],
+  savedSegmentId: null,
+  sponsorTierIds: [] as string[],
+  volunteerStatuses: [] as string[],
+};
+
 const SCHOLARSHIPS: Array<{
   firstName: string;
   lastName: string;
@@ -3428,6 +3572,18 @@ async function clearEventChildren(
     console.log(`   virtualRegistration: ${delVirtualRegs.count}`);
   }
 
+  // BroadcastRecipient.registrationId has no onDelete (Restrict). Wipe
+  // campaigns before registrations; recipients cascade from Broadcast.
+  const delBroadcasts = await prisma.broadcast.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   broadcast (+recipients cascade): ${delBroadcasts.count}`);
+
+  const delGroupSeats = await prisma.groupSeat.deleteMany({
+    where: { groupOrder: { eventId } },
+  });
+  console.log(`   groupSeat: ${delGroupSeats.count}`);
+
   // MediaRegistration.registrationId Restricts Registration delete.
   await prisma.mediaRegistration.updateMany({
     where: { eventId },
@@ -3465,6 +3621,11 @@ async function clearEventChildren(
       where: { sessionId: { in: sessionIds } },
     });
     console.log(`   sessionReview: ${delReviews.count}`);
+
+    const delVirtualSessions = await prisma.virtualSession.deleteMany({
+      where: { session: { eventId } },
+    });
+    console.log(`   virtualSession: ${delVirtualSessions.count}`);
 
     // Unlink CFPs from sessions (sessionId is unique + restrict on Session delete).
     await prisma.cfpSubmission.updateMany({
@@ -3843,6 +4004,7 @@ async function main() {
     }
     const workshopSessionIds: string[] = [];
     const allSessionIds: string[] = [];
+    const hybridSessionIdByTitle = new Map<string, string>();
     let sessionCount = 0;
     let speakerRowCount = 0;
     const trackNames = TRACKS.map((t) => t.name);
@@ -3928,6 +4090,9 @@ async function main() {
       allSessionIds.push(session.id);
       if (blueprint.sessionType === "WORKSHOP") {
         workshopSessionIds.push(session.id);
+      }
+      if (HYBRID_SESSION_TITLES.has(blueprint.title)) {
+        hybridSessionIdByTitle.set(blueprint.title, session.id);
       }
 
       await prisma.sessionSpeaker.create({
@@ -4791,12 +4956,18 @@ async function main() {
     // ═══════════════════════════════════════════════════════
     console.log("\n🧍 Registrations…");
     const createdRegistrationIds: string[] = [];
+    const messageableAttendees: Array<{
+      id: string;
+      name: string;
+      email: string;
+    }> = [];
     for (let i = 0; i < REGISTRATIONS.length; i++) {
       const r = REGISTRATIONS[i]!;
       const ticket = ticketByName.get(r.ticketName);
       if (!ticket) {
         throw new Error(`Unknown ticket type '${r.ticketName}'`);
       }
+      const status = r.status ?? "CONFIRMED";
       const reg = await prisma.registration.create({
         data: {
           eventId,
@@ -4809,7 +4980,7 @@ async function main() {
           jobTitle: r.jobTitle,
           xHandle: r.xHandle ?? null,
           avatarUrl: speakerPhotoUrl(`${r.firstName} ${r.lastName}`),
-          status: r.status ?? "CONFIRMED",
+          status,
           paidAmountCents: r.paidAmountCents ?? ticket.price,
           checkInAt:
             r.status === "CHECKED_IN"
@@ -4818,6 +4989,13 @@ async function main() {
         },
       });
       createdRegistrationIds.push(reg.id);
+      if (status === "CONFIRMED" || status === "CHECKED_IN") {
+        messageableAttendees.push({
+          id: reg.id,
+          name: `${r.firstName} ${r.lastName}`,
+          email: r.email,
+        });
+      }
       console.log(`   + ${r.firstName} ${r.lastName} (${r.ticketName})`);
     }
 
@@ -4932,6 +5110,206 @@ async function main() {
     }
 
     // ═══════════════════════════════════════════════════════
+    // INSERT — group registration (one paid company block)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n👥 Group registration…");
+    if (GROUP_BLOCK_SEATS.length !== GROUP_BLOCK_QUANTITY) {
+      throw new Error(
+        `Group block fixture length ${GROUP_BLOCK_SEATS.length} !== quantity ${GROUP_BLOCK_QUANTITY}`,
+      );
+    }
+    const groupTicket = ticketByName.get(GROUP_BLOCK_TICKET_NAME);
+    if (!groupTicket) {
+      throw new Error(`Unknown ticket type '${GROUP_BLOCK_TICKET_NAME}'`);
+    }
+    const groupAmountCents = GROUP_BLOCK_QUANTITY * groupTicket.price;
+    const groupOrder = await prisma.groupOrder.create({
+      data: {
+        requestKey: GROUP_BLOCK_REQUEST_KEY,
+        accessToken: GROUP_BLOCK_ACCESS_TOKEN,
+        eventId,
+        ticketTypeId: groupTicket.id,
+        purchaserFirstName: GROUP_BLOCK_PURCHASER.firstName,
+        purchaserLastName: GROUP_BLOCK_PURCHASER.lastName,
+        purchaserEmail: GROUP_BLOCK_PURCHASER.email,
+        quantity: GROUP_BLOCK_QUANTITY,
+        unitPriceCents: groupTicket.price,
+        amountCents: groupAmountCents,
+        currency: "usd",
+        paymentMethod: "STRIPE",
+        paymentStatus: "PAID",
+        status: "ACTIVE",
+        claimExpiresAt: GROUP_BLOCK_CLAIM_EXPIRES_AT,
+        paidAt: GROUP_BLOCK_PAID_AT,
+      },
+    });
+    let groupClaimed = 0;
+    let groupUnclaimed = 0;
+    for (const seat of GROUP_BLOCK_SEATS) {
+      const registration = await prisma.registration.create({
+        data: {
+          eventId,
+          ticketTypeId: groupTicket.id,
+          clerkUserId: `user_ai_space_jam_group_${String(seat.seatNumber).padStart(2, "0")}`,
+          firstName: seat.firstName,
+          lastName: seat.lastName,
+          email: seat.email,
+          organization: seat.claimed
+            ? GROUP_BLOCK_PURCHASER.organization
+            : null,
+          jobTitle: seat.jobTitle,
+          avatarUrl: speakerPhotoUrlOrNull(
+            `${seat.firstName} ${seat.lastName}`,
+          ),
+          status: seat.claimed ? "CONFIRMED" : "PENDING",
+          paidAmountCents: groupTicket.price,
+          inventoryExpiresAt: seat.claimed
+            ? null
+            : GROUP_BLOCK_CLAIM_EXPIRES_AT,
+        },
+      });
+      await prisma.groupSeat.create({
+        data: {
+          groupOrderId: groupOrder.id,
+          claimToken: `seed-ai-space-jam-horizon-seat-${seat.seatNumber}`,
+          registrationId: registration.id,
+          inviteEmail: seat.inviteEmail,
+          claimedAt: seat.claimedAt,
+        },
+      });
+      if (seat.claimed) {
+        groupClaimed += 1;
+        messageableAttendees.push({
+          id: registration.id,
+          name: `${seat.firstName} ${seat.lastName}`,
+          email: seat.email,
+        });
+      } else {
+        groupUnclaimed += 1;
+      }
+      console.log(
+        `   + seat ${seat.seatNumber} ${seat.claimed ? "claimed" : "unclaimed"} (${seat.firstName} ${seat.lastName})`,
+      );
+    }
+    await prisma.ticketType.update({
+      where: { id: groupTicket.id },
+      data: { sold: { increment: GROUP_BLOCK_QUANTITY } },
+    });
+    console.log(
+      `   group order ${groupOrder.id}: ${groupClaimed} claimed / ${groupUnclaimed} unclaimed; ${GROUP_BLOCK_TICKET_NAME} sold +${GROUP_BLOCK_QUANTITY}`,
+    );
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — hybrid/virtual sessions on existing keynotes
+    // ═══════════════════════════════════════════════════════
+    console.log("\n📡 Hybrid / virtual sessions…");
+    const delVirtualForInsert = await prisma.virtualSession.deleteMany({
+      where: { session: { eventId } },
+    });
+    if (delVirtualForInsert.count > 0) {
+      console.log(
+        `   cleared leftover virtualSession: ${delVirtualForInsert.count}`,
+      );
+    }
+    let virtualSessionCount = 0;
+    for (const hybrid of HYBRID_SESSIONS) {
+      const sessionId = hybridSessionIdByTitle.get(hybrid.title);
+      if (!sessionId) {
+        throw new Error(
+          `Hybrid seed expected existing session '${hybrid.title}' — do not invent new sessions`,
+        );
+      }
+      await prisma.virtualSession.create({
+        data: {
+          sessionId,
+          provider: hybrid.provider,
+          status: "SCHEDULED",
+          joinUrl: hybrid.joinUrl,
+          hostUrl: hybrid.hostUrl ?? null,
+          registrationUrl: hybrid.registrationUrl,
+          externalId: hybrid.externalId ?? null,
+        },
+      });
+      virtualSessionCount += 1;
+      console.log(`   + ${hybrid.provider} → ${hybrid.title}`);
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — broadcast campaigns (Prisma only — never Inngest/Resend)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n📣 Broadcasts…");
+    const delBroadcastsForInsert = await prisma.broadcast.deleteMany({
+      where: { eventId },
+    });
+    if (delBroadcastsForInsert.count > 0) {
+      console.log(
+        `   cleared leftover broadcast: ${delBroadcastsForInsert.count}`,
+      );
+    }
+    const sentRecipients = messageableAttendees.slice(0, 8);
+    const sentBroadcast = await prisma.broadcast.create({
+      data: {
+        requestId: "seed:ai-space-jam:broadcast:speaker-lineup",
+        eventId,
+        channel: "EMAIL",
+        subject: "Speaker lineup announcement: AI Space Jam 2027",
+        body:
+          "The agents have a grid. Dr. Nebula Vex opens day one with Let the Agents Run Check-In, and Cmdr. Quasar Lune takes day two with Polite Agents, Hard SLAs.\n\n" +
+          "The full public schedule is live — Agentic Operations, Autonomous Logistics, and Robo-Concierge — and both keynotes stream for virtual badge holders.\n\n" +
+          "See you at the Heart of Gold in June.\n\n" +
+          "— Mira Helm, AI Space Jam 2027",
+        audience: BROADCAST_CONFIRMED_AUDIENCE,
+        audienceLabel: "All confirmed attendees",
+        recipientCount: sentRecipients.length,
+        emailSent: sentRecipients.length,
+        smsSent: 0,
+        failedCount: 0,
+        status: "SENT",
+        createdBy: BROADCAST_CREATED_BY,
+        sentAt: new Date("2026-08-18T10:00:00-04:00"),
+      },
+    });
+    if (sentRecipients.length > 0) {
+      await prisma.broadcastRecipient.createMany({
+        data: sentRecipients.map((attendee, index) => ({
+          broadcastId: sentBroadcast.id,
+          registrationId: attendee.id,
+          name: attendee.name,
+          email: attendee.email,
+          channel: "EMAIL" as const,
+          status: index % 2 === 0 ? ("DELIVERED" as const) : ("SENT" as const),
+        })),
+      });
+    }
+    console.log(
+      `   + SENT "${sentBroadcast.subject}" (${sentRecipients.length} recipients)`,
+    );
+
+    const draftBroadcast = await prisma.broadcast.create({
+      data: {
+        requestId: "seed:ai-space-jam:broadcast:week-of-reminder",
+        eventId,
+        channel: "EMAIL",
+        subject: "Two weeks out: your AI Space Jam 2027 briefing",
+        body:
+          "Draft — do not send yet.\n\n" +
+          "Badge pickup opens at 08:00 at the Heart of Gold. Check-in agents will have your QR ready; humans still handle the VIP exceptions.\n\n" +
+          "If you cannot be on the floor, both keynotes stream live. Workshops and the evening reception stay in person.\n\n" +
+          "Packing list, room map, and the kill-switch number for day-of agents will go in the final version.",
+        audience: BROADCAST_CONFIRMED_AUDIENCE,
+        audienceLabel: "All confirmed attendees",
+        recipientCount: 0,
+        emailSent: 0,
+        smsSent: 0,
+        failedCount: 0,
+        status: "DRAFT",
+        createdBy: BROADCAST_CREATED_BY,
+        sentAt: null,
+      },
+    });
+    console.log(`   + DRAFT "${draftBroadcast.subject}" (no recipients)`);
+
+    // ═══════════════════════════════════════════════════════
     // Summary
     // ═══════════════════════════════════════════════════════
     const workshopCount = await prisma.session.count({
@@ -4969,6 +5347,11 @@ async function main() {
     console.log(`   vendors: ${VENDORS.length}`);
     console.log(`   expense categories: ${EXPENSES.length}`);
     console.log(`   registrations: ${REGISTRATIONS.length}`);
+    console.log(
+      `   group order: 1 (${groupClaimed} claimed / ${groupUnclaimed} unclaimed seats)`,
+    );
+    console.log(`   virtual sessions: ${virtualSessionCount}`);
+    console.log(`   broadcasts: 2 (SENT + DRAFT)`);
     console.log(`   scholarships: ${SCHOLARSHIPS.length}`);
     console.log(`   media registrations: ${MEDIA_REGISTRATIONS.length}`);
     console.log(
