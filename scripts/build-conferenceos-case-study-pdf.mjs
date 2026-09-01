@@ -108,6 +108,17 @@ execFileSync(
   { cwd: repoRoot, stdio: "inherit" },
 );
 
+// Repository-relative links become file:///Users/... annotations when Chromium
+// prints a local HTML file. Keep their visible text, but remove the unusable
+// machine-specific hrefs from the shareable PDF. Web, email, and internal
+// document-fragment links remain interactive.
+const renderedHtml = readFileSync(outputHtml, "utf8");
+const shareableHtml = renderedHtml.replace(
+  /\s+href="(?!https?:\/\/|mailto:|#)[^"]*"/gi,
+  "",
+);
+writeFileSync(outputHtml, shareableHtml);
+
 const browser = await chromium.launch({
   ...(chromePath ? { executablePath: chromePath } : {}),
   headless: true,
