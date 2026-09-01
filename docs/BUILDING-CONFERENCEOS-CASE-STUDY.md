@@ -1167,10 +1167,13 @@ promise that every backend or provider is active.
 
 ### Dated live product observation
 
-A read-only browser check of a
-[hosted ConferenceOS integration deployment](https://conference-os-vercel-k5hjkmipy-the-aie.vercel.app/)
-on 2026-08-31 provided a second kind of evidence alongside the fictional-data
-screenshots. Its home page presented the current All Things AI 2027 event and
+A read-only browser check of the ConferenceOS application on 2026-08-31
+provided a second kind of evidence alongside the fictional-data screenshots.
+Reader-facing product links are the [public ConferenceOS
+site](https://conferenceos.io/) and the separate [ConferenceOS
+demo](https://demo.conferenceos.io/); environment-specific deployment hostnames
+are intentionally omitted from this shareable edition. The observed home page
+presented the current All Things AI 2027 event and
 the archived All Things AI 2026 event. The current event exposed registration,
 CFP, sessions, speakers, sponsors, tracks, venue, and policies. Its schedule
 showed two days, rooms, timezone, three tracks, and both grid and table views.
@@ -1180,7 +1183,7 @@ The global directory listed 71 speakers across published events, while the
 This observation supports the public multi-event and programming surfaces. It
 does not prove registration completion, payments, organizer writes, CRM,
 check-in, outbound messaging, or agent operations. No form was submitted, and
-the hosted integration deployment is not itself evidence of a 1.0 production
+the observed application instance is not itself evidence of a 1.0 production
 release. That distinction is central to this case study.
 
 ### Worked example: the visual handbook became a product feature

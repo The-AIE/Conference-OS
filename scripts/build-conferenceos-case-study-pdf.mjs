@@ -77,7 +77,18 @@ for (const [letter, title, source, format] of appendices) {
   }
 }
 
-writeFileSync(combinedMarkdown, sections.join("\n"));
+const combinedSource = sections.join("\n");
+const vercelInstanceUrls = combinedSource.match(
+  /https?:\/\/[^\s)>'"]*\.vercel\.app(?:\/[^\s)>'"]*)?/gi,
+);
+if (vercelInstanceUrls?.length) {
+  throw new Error(
+    `Shareable case study contains environment-specific Vercel URLs: ${[
+      ...new Set(vercelInstanceUrls),
+    ].join(", ")}`,
+  );
+}
+writeFileSync(combinedMarkdown, combinedSource);
 
 execFileSync(
   "pandoc",
