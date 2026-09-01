@@ -34,6 +34,9 @@ const appendices = [
   ["H", "Agent-quality contract", "docs/design/agent-quality-contract.md", "markdown"],
   ["I", "Backlog and Dependabot triage", "docs/runbooks/backlog-triage.md", "markdown"],
   ["J", "Raw review-outcome ledger", "docs/process/outcome-ledger.jsonl", "jsonl"],
+  ["K", "Repository shared agent memory", "MEMORY.md", "markdown"],
+  ["L", "ConferenceOS fleet memory", "docs/fleet-memory.md", "markdown"],
+  ["M", "Cortex agent-memory evidence", "docs/process/cortex-agent-memory-evidence.md", "markdown"],
 ];
 
 function demoteHeadings(markdown) {

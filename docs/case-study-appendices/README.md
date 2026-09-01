@@ -17,6 +17,9 @@ contents of:
 8. `docs/design/agent-quality-contract.md`
 9. `docs/runbooks/backlog-triage.md`
 10. `docs/process/outcome-ledger.jsonl`
+11. `MEMORY.md`
+12. `docs/fleet-memory.md`
+13. `docs/process/cortex-agent-memory-evidence.md`
 
 These files remain authoritative in their original locations. They are not
 copied into the case-study Markdown because duplicate policy documents would

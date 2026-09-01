@@ -9,7 +9,8 @@ domain expert who was not trying to become a full-time programmer.
 
 That distinction is important. ConferenceOS was not built by finding one
 perfect model or writing one perfect prompt. Claude Code, Codex, Grok, Devin,
-CodeRabbit, and deterministic CI each supplied a different kind of capability.
+CodeRabbit, Cortex shared memory, and deterministic CI each supplied a
+different kind of capability.
 Each could generate or evaluate part of the work. None could safely own the
 whole system. The real engineering challenge moved up one level: how do you
 manage several capable but fallible coding harnesses without confusing activity
@@ -97,7 +98,7 @@ review, integration, evidence, and authority.**
 | Executive question | ConferenceOS answer |
 |---|---|
 | **What problem was solved?** | One operator's conference knowledge was converted into a multi-event operating system broad enough to support the real work of organizers, attendees, speakers, sponsors, and administrators. |
-| **What was unusual about the method?** | Claude Code, Codex, Grok, Devin, CodeRabbit, and deterministic CI were used as a fleet with different jobs. The system progressively separated builder, reviewer, and owner roles instead of asking one model to do everything. |
+| **What was unusual about the method?** | Claude Code, Codex, Grok, Devin, and CodeRabbit were used as a fleet with different jobs; Cortex supplied shared, scoped memory across their otherwise cold-start sessions; and deterministic CI checked executable claims. The system progressively separated builder, reviewer, and owner roles instead of asking one model to do everything. |
 | **What created velocity?** | Fast vertical prototypes, small pull requests, isolated worktrees, reusable patterns, automated tests, preview environments, and the ability to run bounded agent lanes concurrently. |
 | **What created quality?** | Business invariants encoded as tests, cross-model rejection, exact-head review, schema rehearsal, security and dependency gates, bot provenance, and human escalation for consequential boundaries. |
 | **What was the limiting constraint?** | Review and integration capacity, not code generation. Unlimited agent concurrency increased work in process, stale evidence, and coordination cost faster than it increased accepted value. |
@@ -125,14 +126,24 @@ review, integration, evidence, and authority.**
    defects. The useful measure is unique confirmed catches and avoided escapes,
    not the largest possible number of red checks.
 
-4. **The operating system around the agents became as important as the product
+4. **Cortex changed the prescribed cold-start process from implicit memory to a
+   scoped recall step.** The project first relied on repository Markdown and
+   hand-carried prompts. By
+   late August, the fleet dispatch template required a Cortex query before
+   implementation. Preserved logs prove that agents made scoped queries and
+   disclosed empty results. A setup-review artifact labels one database-
+   isolation constraint as Cortex recall, while the final spec says the live
+   query returned no entry; that inconsistency prevents claiming a confirmed
+   Cortex catch or a causal reduction in review rounds.
+
+5. **The operating system around the agents became as important as the product
    code.** Isolated worktrees prevented agents from corrupting one another's
    state. Bot identities made provenance inspectable. Exact-head evidence stopped
    a review of one candidate from silently authorizing another. Work-in-process
    caps protected the review constraint. Each control was learned through a
    concrete failure.
 
-5. **Governance remained the largest material weakness.** The project designed
+6. **Governance remained the largest material weakness.** The project designed
    strong owner, schema, review, and release rules, yet a closeout audit found
    multiple merges where comment-based approval evidence did not match the
    intended policy. The lesson is structural: a bot must not be able to create
@@ -164,9 +175,10 @@ scoreboard.
    support burden, escaped defects, accessibility outcomes, and a voluntary,
    cohort-level human-experience pulse.
 3. **Productize the control plane in the Gibson.** Make claim isolation,
-   provenance, reviewer independence, exact-head binding, risk-tier gates, and
-   non-synthesizable owner approval platform capabilities rather than prose
-   conventions.
+   provenance, reviewer independence, exact-head binding, scoped Cortex recall,
+   risk-tier gates, and non-synthesizable owner approval platform capabilities
+   rather than prose conventions. Record which recalled assertion changed a
+   specification so memory value can be measured instead of assumed.
 4. **Preserve cross-model review while reducing review waste.** Track each unique
    confirmed finding, its severity, confirming test, false-positive disposition,
    adjudication time, and whether another layer would have caught it.
@@ -457,6 +469,74 @@ defect. Together the two datasets show why the process changed:
 The useful target is not the most reviews. It is the fewest independent rounds
 that reliably expose material defects before the exact candidate merges.
 
+### Cortex agent memory: before and after
+
+Every coding agent starts a new session without the lived context of the agents
+that came before it. ConferenceOS first addressed that problem with two private,
+versioned Markdown files: root `MEMORY.md` for compact lessons and
+`docs/fleet-memory.md` for the longer operating record. That was a meaningful
+improvement over chat-only memory. At this edition's head the two files contain
+491 lines and about 5,748 words of inspectable operational context.
+
+Markdown alone still has a cold-start weakness: the worker must know which file
+to open and which phrase to search. Cortex added a semantic layer shared across
+the fleet. By 2026-08-12, six agent clients were connected to the private Cortex
+instance. Its frozen evaluation snapshot contained 2,151 live assertions and
+722 entities. On a reviewed 100-question retrieval set, the dated baseline
+recorded **R@5 of 0.9217 and MRR of 0.8334**. Those are retrieval-quality
+measures, not software-delivery outcomes.
+
+By 2026-08-24, the fleet dispatch template made scoped Cortex recall step zero:
+query the subsystem and mechanism before writing code, use raw search only when
+recall lacks detail, and report any contradiction with the issue contract. The
+layered design became:
+
+| Stage | Before standardized Cortex recall | With Cortex in the dispatch loop |
+|---|---|---|
+| Session start | Agent received the issue, prompt, repository, and whatever context the coordinator remembered to carry | Agent also queried scoped, semantically retrievable assertions shared by the fleet |
+| Durable lesson | Written into repository Markdown or left in a private session | Distilled into versioned Markdown for auditability and Cortex for cross-agent recall |
+| Search mode | Known-path reading and lexical search | Scope-filtered assertion recall, with raw corpus search as drill-down |
+| Missing knowledge | Often discovered after code or review exposed the gap | An explicit empty result told the worker to inspect code and docs rather than invent a memory |
+| Contradiction | Could remain hidden in another session or document | Worker was required to disclose a recall/spec conflict before implementation |
+| Evidence | Git history showed the written lesson | Recall could return the assertion, but this first version did not yet log assertion-to-PR outcome lineage |
+
+The observed ConferenceOS after-sample is small but instructive. Four preserved
+work items required or recorded scoped Cortex recall. Seed-purge, demo group-
+checkout, and reminder-watchdog queries returned no relevant assertion or no
+contradiction. The easy-setup record is internally inconsistent: its multi-lens
+review labels the production-branch/database-isolation constraint as Cortex
+recall, while the final spec says the live query returned no existing entry and
+the constraint came from repository documents and session memory. The nulls are
+useful evidence, but the contradiction means this study cannot count the setup
+finding as a verified Cortex-assisted catch.
+
+The honest before/after result is therefore asymmetric:
+
+- **Before Cortex was standardized**, a dated seven-PR sample recorded 23 review
+  rounds, 3.3 rounds per PR, six no-verdict invocations, and roughly half the
+  rounds fixing no product defect. Two four-round chains traced to specification
+  design errors.
+- **After Cortex entered the dispatch template**, there is direct evidence of
+  four scoped recall attempts and explicit negative-result handling, but no
+  preserved assertion ID that proves a positive recall changed an outcome.
+  There is not yet a comparable post-adoption cohort with review-round, rework,
+  or escaped-defect outcomes.
+
+It would be incorrect to subtract those datasets and publish a percentage
+improvement. Cortex proved that the fleet could make shared memory a required,
+scoped step and that its standalone retrieval system could find assertions in a
+benchmark. The ConferenceOS records did not yet prove how much time or rework
+that saved. The Gibson should close that measurement gap by logging the
+query, returned assertion IDs, whether the specification changed, later review
+findings, review rounds, and accepted outcome. That would turn "memory helped"
+from a plausible story into an attributable delivery metric.
+
+The architectural lesson is equally important: **Cortex complemented rather
+than replaced repository memory.** Git-backed Markdown remained the readable,
+reviewable source for contracts and durable rules. Cortex made distilled facts
+discoverable across cold-start agents. Direct code and provider inspection
+remained final authority when memory and current reality diverged.
+
 ### What these numbers do not prove
 
 Repository telemetry can support claims about scale, throughput, and the
@@ -651,6 +731,7 @@ into surveillance or a leaderboard. A minimal contract would include:
 | Review and quality | Exact head, reviewer provider class, independence predicate, finding severity, disposition, confirming test, adjudication time, and escape status | Connects SPACE performance and efficiency to the actual value and cost of cross-model review | Count confirmed unique findings, not comments; record identity only where required for independence or authority, and never derive an individual performance score. |
 | Flow and constraint | Ready time, claim time, first commit, PR open, review start, merge-ready, merge, deploy, wait reason, cancellation, and aggregate human-intervention time by stage | Exposes SPACE efficiency and flow plus the constraint that should govern WIP | Use team or system queue measures to improve the process, never to pressure an individual or maximize agent utilization. |
 | Collaboration | Contract revisions, clarification loops, handoffs, unresolved threads, ownership concentration, and review-provider failures | Makes SPACE communication and collaboration diagnosable | Pair telemetry with qualitative review; high message volume is not good collaboration. |
+| Memory and learning | Cortex query and scope, returned assertion IDs and ranks, source provenance, accepted or rejected disposition, attributable spec change, and downstream review or outcome | Tests whether shared memory improves continual learning, SPACE collaboration, and flow rather than merely increasing stored text | Store distilled lessons rather than raw transcript dumps; respect sensitivity scopes; never let memory override current code, provider state, or exact-head evidence. |
 | Human experience | Voluntary pulse measures for satisfaction, confidence, cognitive load, interruption, review burden, and psychological safety | Supplies the SPACE dimension the repository cannot infer | Aggregate into a minimum cohort, minimize retention, and give participants access to their own responses; never infer emotion from private text or use well-being data for ranking. |
 | Customer and service outcomes | Task success, time saved, support contacts, accessibility outcomes, service errors, incidents, and escaped defects | Grounds SPACE performance and interprets DORA changes in customer value | Collect only data justified by product consent and privacy policy; customer outcomes outrank proxy activity. |
 | Cost and sustainability | Model, CI, preview, review, operator, and incident cost per accepted and delivered outcome | Prevents speed or review volume from hiding economic waste | Do not optimize cost alone; read it beside quality, delivery, customer, and human measures. |
@@ -670,7 +751,7 @@ output produced by the agents.**
 |---|---|---|---|
 | Flow | 885 merged PRs; 46-minute PR median; five-file median; 95% merged within 24 hours | Strong integration flow and small-batch tendency | Measure commit-to-production lead time and time spent before PR open |
 | Feedback | CI, security, schema, preview, CodeRabbit, Devin, Codex, Claude; concrete fail-to-pass histories | Strong and demonstrably useful, but expensive and noisy | Track confirmed unique defects, false positives, reviewer latency, and adjudication minutes by layer |
-| Continual learning | Outcome ledger, exact-head gates, WIP caps, schema serialization, post-failure workflow repairs | Good instincts; the system changed based on failure | Make outcome-ledger capture automatic and complete; it currently covers only a small sample |
+| Continual learning | Outcome ledger, Cortex recall, repository memory, exact-head gates, WIP caps, schema serialization, and post-failure workflow repairs | Good instincts; the system changed based on failure, but memory-to-outcome attribution was not captured | Make outcome-ledger and memory lineage automatic: query, assertion IDs, spec change, review rounds, and delivered result |
 | Locality and simplicity | 51% of PRs touched at most five files; isolated worktrees and bounded lanes | Delivery locality improved, while product and control-plane complexity remained high | Track dependency fan-out, ownership hot spots, and files most often touched together |
 | Focus and constraint management | WIP caps recognized review/merge capacity as the bottleneck | Correct constraint identified; generation capacity was not the limiting factor | Measure aggregate queue age, merge-ready wait, review demand versus available capacity, and cancelled work |
 | Improvement of daily work | 2,802 agent-quality runs; process fixes were first-class work | Strong investment, though 50.3 workflow runs per merged PR signals orchestration tax | Reduce duplicate re-evaluation and infrastructure-caused reds without lowering rejection sensitivity |
@@ -1283,6 +1364,34 @@ agent can implement without guessing the product. A good contract says:
 “Build a CRM” is not a useful implementation issue. “Extract the canonical
 subject resolver behind an interface without changing query behavior; prove
 the affected suites and import boundary” is implementable.
+
+### Cortex as shared fleet memory
+
+Cortex addressed a coordination problem that prompts alone could not solve:
+Claude Code, Codex, Grok, Devin, and later sessions of the same tool all started
+cold. Without shared memory, every dispatch had to carry the whole history or
+risk repeating a design mistake the fleet had already paid for.
+
+The project used a layered memory model:
+
+1. `AGENTS.md` held the short normative contract that every agent had to read.
+2. `MEMORY.md` and `docs/fleet-memory.md` held versioned repository lessons.
+3. Cortex held distilled, scoped assertions retrievable through MCP across
+   agent vendors and sessions.
+4. Current code, GitHub, CI, and provider state overruled memory whenever facts
+   could have changed.
+
+This made recall part of the work contract rather than an optional convenience.
+A worker queried `work/conference-os` with the subsystem and exact mechanism,
+searched the raw corpus only when assertion recall lacked detail, and disclosed
+contradictions instead of silently choosing between memory and the spec.
+
+The design deliberately rejected raw transcript dumping. Retrieval returns
+passages; a large undistilled session dump creates noise and false confidence.
+The useful unit was a concise, applicable lesson with provenance and the cost of
+forgetting it. Cortex's retrieval benchmark measured whether those assertions
+could be found; the next Gibson benchmark must measure whether finding them
+changed specifications, review rounds, rework, or escaped defects.
 
 ### Worktree isolation and visible claims
 
@@ -2053,6 +2162,7 @@ Adjust the process from evidence, not loyalty to a tool.
 | **Fail closed** | Stop when safety or permission cannot be proven. |
 | **Exact-head review** | Review tied to the current full commit SHA, invalidated by any later push. |
 | **MCP** | A protocol through which an agent discovers and calls structured tools. |
+| **Cortex** | The private, scoped semantic-memory service used to recall distilled lessons across otherwise cold-start agent sessions. |
 | **Owner gate** | A consequence that requires the human owner's explicit decision. |
 | **Preview** | A nonproduction deployment of a specific candidate. |
 | **Release** | A deliberate production promotion, separate from merging code. |
@@ -2077,6 +2187,7 @@ bounded documentation contract. The measurements use these definitions:
 | Outcome-ledger findings | Parsed records in `docs/process/outcome-ledger.jsonl`; enumerated must-fix and other-catch records are reported separately from summary-only rounds |
 | Snyk use | Recorded Snyk scan issues, `.snyk` policy, security workflow configuration, and a dated sample of GitHub Actions logs; no secret value was read |
 | Dependabot flow | GitHub PRs authored by `dependabot[bot]`, resolved by the snapshot; merged and closed-unmerged are reported separately |
+| Cortex memory | Private Cortex repository snapshot and retrieval evaluation dated 2026-08-12; fleet dispatch template dated 2026-08-24; preserved ConferenceOS specifications and lane logs containing explicit scoped recall results |
 | Governance exceptions | Post-snapshot 1.0 closeout audit of exact owner commands, independent exact-head evidence, merge records, and machine-accepted markers; excluded from the dated throughput totals |
 | Full test result | GitHub Actions CI run 33361438397 at exact head `e2e7a25d0698bd2fccc1b4387edbd8e93a47b3e2`, whose quality log records 7,517 passed and 15 todo |
 | Seven-PR review-cost sample | The fleet's dated `review-metrics.sh` operational sample; intentionally reported separately from repository-wide records |
@@ -2108,6 +2219,8 @@ figures.
 | Release and rollback | [RELEASING.md](./RELEASING.md) |
 | Known risks | [RISKS.md](./RISKS.md) |
 | AI fleet doctrine | [fleet-doctrine-2026-08-10.md](./process/fleet-doctrine-2026-08-10.md) |
+| Cortex agent-memory evidence | [cortex-agent-memory-evidence.md](./process/cortex-agent-memory-evidence.md) |
+| Repository shared memory | [MEMORY.md](../MEMORY.md) and [fleet-memory.md](./fleet-memory.md) |
 | Documentation index and precedence | [README.md](./README.md) |
 
 ### PDF evidence appendices
@@ -2133,9 +2246,15 @@ following authoritative repository files as evidence appendices:
 8. [`agent-quality-contract.md`](./design/agent-quality-contract.md) — proposed
    machine-checkable controls;
 9. [`backlog-triage.md`](./runbooks/backlog-triage.md) — decision and Dependabot
-   policy; and
+   policy;
 10. [`outcome-ledger.jsonl`](./process/outcome-ledger.jsonl) — the raw, dated
-    review-outcome sample, rendered as monospaced evidence.
+    review-outcome sample, rendered as monospaced evidence;
+11. [`MEMORY.md`](../MEMORY.md) — compact, repository-local shared agent memory;
+12. [`fleet-memory.md`](./fleet-memory.md) — the longer ConferenceOS fleet
+    memory; and
+13. [`cortex-agent-memory-evidence.md`](./process/cortex-agent-memory-evidence.md)
+    — the dated Cortex architecture, retrieval baseline, before/after comparison,
+    and measurement limits.
 
 These appendices are deliberately not copied into this Markdown file. They
 remain single-source repository documents and are assembled only when the PDF
