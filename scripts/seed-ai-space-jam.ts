@@ -64,6 +64,7 @@ import {
   assertSeedSpeakerCompanyAllowed,
   assertSeedTicketTypeAllowed,
 } from "../src/lib/seed-fixture-guards";
+import { applyDiscountCents } from "../src/lib/ticket-price";
 import {
   anchorUtcMidnight,
   buildAnchoredPlaybookPlan,
@@ -2816,6 +2817,26 @@ const VENDORS: Array<{
     quoteReference: "Q-LPS-PRINT-55",
     notes: "Rigid foam boards, stage headers, and last-mile reprint window.",
   },
+  {
+    name: "Helios Captioning Co.",
+    contactName: "Len Voss",
+    contactEmail: "len.voss@helios-caption.demo",
+    contactPhone: "+1 555 0153",
+    website: "https://helios-caption.demo",
+    quoteAmountCents: 280_000,
+    quoteReference: "Q-HCC-CART-2027",
+    notes: "Live CART on keynotes plus two captioned breakout rooms.",
+  },
+  {
+    name: "Aperture Drift Studio",
+    contactName: "Cora Baines",
+    contactEmail: "cora.baines@aperture-drift.demo",
+    contactPhone: "+1 555 0154",
+    website: "https://aperture-drift.demo",
+    quoteAmountCents: 510_000,
+    quoteReference: "Q-ADS-PHOTO-08",
+    notes: "Two-day stills + highlight reel; speaker headshots on load-in day.",
+  },
 ];
 
 // ─── Expenses ──────────────────────────────────────────────
@@ -3030,6 +3051,12 @@ const REGISTRATIONS: Array<{
     | "GROUP_RESERVED"
     | "CANCELLED";
   paidAmountCents?: number;
+  /**
+   * When set, the registration create writes Registration.discountCodeId.
+   * The organizer "completed" count is derived from those links (not from
+   * DiscountCode.uses), so uses must equal the linked counting-status rows.
+   */
+  discountCode?: "COMMUNITY15" | "TEAMORBIT75" | "CREWLIMIT10";
 }> = [
   {
     firstName: "Aria",
@@ -3041,6 +3068,7 @@ const REGISTRATIONS: Array<{
     xHandle: "@AriaKepler",
     status: "CONFIRMED",
     paidAmountCents: 99_900,
+    discountCode: "TEAMORBIT75",
   },
   {
     firstName: "Bo",
@@ -3051,6 +3079,7 @@ const REGISTRATIONS: Array<{
     ticketName: "Early Bird",
     status: "CONFIRMED",
     paidAmountCents: 29_900,
+    discountCode: "COMMUNITY15",
   },
   {
     firstName: "Cyra",
@@ -3061,6 +3090,7 @@ const REGISTRATIONS: Array<{
     ticketName: "Student",
     status: "CONFIRMED",
     paidAmountCents: 9_900,
+    discountCode: "COMMUNITY15",
   },
   {
     firstName: "Dex",
@@ -3071,6 +3101,7 @@ const REGISTRATIONS: Array<{
     ticketName: "General Admission",
     status: "CHECKED_IN",
     paidAmountCents: 49_900,
+    discountCode: "TEAMORBIT75",
   },
   {
     firstName: "Elara",
@@ -3081,6 +3112,7 @@ const REGISTRATIONS: Array<{
     ticketName: "General Admission",
     status: "CONFIRMED",
     paidAmountCents: 49_900,
+    discountCode: "COMMUNITY15",
   },
   {
     firstName: "Finn",
@@ -3101,6 +3133,7 @@ const REGISTRATIONS: Array<{
     ticketName: "Early Bird",
     status: "CONFIRMED",
     paidAmountCents: 29_900,
+    discountCode: "COMMUNITY15",
   },
   {
     firstName: "Hux",
@@ -3111,6 +3144,7 @@ const REGISTRATIONS: Array<{
     ticketName: "VIP",
     status: "CONFIRMED",
     paidAmountCents: 99_900,
+    discountCode: "TEAMORBIT75",
   },
 
   // Profile-testing cohort. Between these and the eight above, every ticket
@@ -3126,6 +3160,7 @@ const REGISTRATIONS: Array<{
     xHandle: "@PipNova",
     status: "CHECKED_IN",
     paidAmountCents: 49_900,
+    discountCode: "COMMUNITY15",
   },
   {
     firstName: "Jax",
@@ -3136,6 +3171,7 @@ const REGISTRATIONS: Array<{
     ticketName: "Early Bird",
     status: "CHECKED_IN",
     paidAmountCents: 29_900,
+    discountCode: "TEAMORBIT75",
   },
   {
     firstName: "Remy",
@@ -3146,6 +3182,7 @@ const REGISTRATIONS: Array<{
     ticketName: "VIP",
     status: "CONFIRMED",
     paidAmountCents: 99_900,
+    discountCode: "TEAMORBIT75",
   },
   {
     firstName: "Sable",
@@ -3157,6 +3194,7 @@ const REGISTRATIONS: Array<{
     xHandle: "@SableOrbit",
     status: "CONFIRMED",
     paidAmountCents: 14_900,
+    discountCode: "CREWLIMIT10",
   },
   {
     firstName: "Tessa",
@@ -3176,6 +3214,7 @@ const REGISTRATIONS: Array<{
     ticketName: "Vendor Pass",
     status: "CONFIRMED",
     paidAmountCents: 19_900,
+    discountCode: "CREWLIMIT10",
   },
   {
     firstName: "Wren",
@@ -3186,6 +3225,7 @@ const REGISTRATIONS: Array<{
     ticketName: "Student",
     status: "CONFIRMED",
     paidAmountCents: 9_900,
+    discountCode: "COMMUNITY15",
   },
   {
     firstName: "Bexx",
@@ -3214,6 +3254,7 @@ const REGISTRATIONS: Array<{
     ticketName: "Vendor Pass",
     xHandle: "@NiaOstrom",
     status: "GROUP_RESERVED",
+    discountCode: "CREWLIMIT10",
   },
   {
     firstName: "Kip",
@@ -3260,6 +3301,7 @@ const REGISTRATIONS: Array<{
     ticketName: "Student",
     status: "CONFIRMED",
     paidAmountCents: 9_900,
+    discountCode: "COMMUNITY15",
   },
 
   // The four approved scholarship recipients, registered against the comped
@@ -3302,6 +3344,33 @@ const REGISTRATIONS: Array<{
     status: "PENDING",
   },
 ];
+
+/**
+ * Organizer "completed" usage counts Registration rows in these statuses
+ * that have discountCodeId set (`src/lib/ticketing-data.ts`). PENDING and
+ * CANCELLED do not increment that count.
+ */
+const DISCOUNT_COMPLETED_STATUSES = new Set([
+  "CONFIRMED",
+  "CHECKED_IN",
+  "GROUP_RESERVED",
+]);
+
+function countingRedemptions(
+  code: NonNullable<(typeof REGISTRATIONS)[number]["discountCode"]>,
+): number {
+  return REGISTRATIONS.filter((r) => r.discountCode === code).length;
+}
+
+for (const r of REGISTRATIONS) {
+  if (!r.discountCode) continue;
+  const status = r.status ?? "CONFIRMED";
+  if (!DISCOUNT_COMPLETED_STATUSES.has(status)) {
+    throw new Error(
+      `Seed discount ${r.discountCode} is on ${r.firstName} ${r.lastName} with status ${status}; organizer completed counts only CONFIRMED / CHECKED_IN / GROUP_RESERVED`,
+    );
+  }
+}
 
 /** Public directory cards show only fields opted on; missing keys are hidden. */
 const DIRECTORY_FIELDS_SHOWN: Record<
@@ -3709,6 +3778,12 @@ const VOLUNTEER_NEEDS: Array<{
   day: typeof DAY1 | typeof DAY2;
   start: string;
   end: string;
+  signups: Array<{
+    name: string;
+    email: string;
+    notes?: string;
+    status: "SIGNED_UP" | "CONFIRMED" | "CANCELLED";
+  }>;
 }> = [
   {
     title: "Agent Check-in Crew",
@@ -3719,6 +3794,20 @@ const VOLUNTEER_NEEDS: Array<{
     day: DAY1,
     start: "07:30",
     end: "11:00",
+    signups: [
+      {
+        name: "Pip Nova",
+        email: "pip.nova@demo.space",
+        notes: "Happy to print badges for hours.",
+        status: "CONFIRMED",
+      },
+      {
+        name: "Sol Ferrier",
+        email: "sol.ferrier@demo.space",
+        notes: "Already on a Volunteer Pass — can open the desk at 07:30.",
+        status: "CONFIRMED",
+      },
+    ],
   },
   {
     title: "Workshop Lab Runners",
@@ -3728,6 +3817,20 @@ const VOLUNTEER_NEEDS: Array<{
     day: DAY1,
     start: "14:45",
     end: "17:30",
+    signups: [
+      {
+        name: "Finn Apogee",
+        email: "finn.apogee@demo.space",
+        notes: "Comfortable with spare HDMI and the lab switch.",
+        status: "CONFIRMED",
+      },
+      {
+        name: "Cyra Valles",
+        email: "cyra.valles@demo.space",
+        notes: "Can cover the second half if a lab overruns.",
+        status: "SIGNED_UP",
+      },
+    ],
   },
   {
     title: "Expo Floor Rovers",
@@ -3737,6 +3840,14 @@ const VOLUNTEER_NEEDS: Array<{
     day: DAY2,
     start: "09:00",
     end: "13:00",
+    signups: [
+      {
+        name: "Gia Rille",
+        email: "gia.rille@demo.space",
+        notes: "Knows the floor map from last year's demo run.",
+        status: "CONFIRMED",
+      },
+    ],
   },
 ];
 
@@ -4930,7 +5041,55 @@ async function main() {
         expiresAt: new Date("2027-06-12T23:59:59-04:00"),
       },
     });
-    console.log(`   discount codes: ${jamCode.code}, ${agentCode.code}`);
+    // uses must equal the count of Registration rows we actually link —
+    // organizer "completed" is derived from discountCodeId, not this scalar.
+    const communityCode = await prisma.discountCode.create({
+      data: {
+        eventId,
+        code: "COMMUNITY15",
+        discountPercent: 15,
+        maxUses: 80,
+        uses: countingRedemptions("COMMUNITY15"),
+        expiresAt: new Date("2027-06-14T23:59:59-04:00"),
+      },
+    });
+    const teamCode = await prisma.discountCode.create({
+      data: {
+        eventId,
+        code: "TEAMORBIT75",
+        discountAmount: 7_500, // $75 off
+        maxUses: 25,
+        uses: countingRedemptions("TEAMORBIT75"),
+        expiresAt: new Date("2027-06-01T23:59:59-04:00"),
+      },
+    });
+    const crewLimitCode = await prisma.discountCode.create({
+      data: {
+        eventId,
+        code: "CREWLIMIT10",
+        discountPercent: 40,
+        maxUses: 10,
+        uses: countingRedemptions("CREWLIMIT10"),
+        expiresAt: new Date("2027-05-15T23:59:59-04:00"),
+      },
+    });
+    const discountByCode = new Map<
+      string,
+      {
+        id: string;
+        discountPercent: number | null;
+        discountAmount: number | null;
+      }
+    >([
+      [jamCode.code, jamCode],
+      [agentCode.code, agentCode],
+      [communityCode.code, communityCode],
+      [teamCode.code, teamCode],
+      [crewLimitCode.code, crewLimitCode],
+    ]);
+    console.log(
+      `   discount codes: ${jamCode.code}, ${agentCode.code}, ${communityCode.code} (${countingRedemptions("COMMUNITY15")} linked), ${teamCode.code} (${countingRedemptions("TEAMORBIT75")} linked), ${crewLimitCode.code} (${countingRedemptions("CREWLIMIT10")} linked)`,
+    );
 
     // ═══════════════════════════════════════════════════════
     // INSERT — sponsor tiers, benefits, sponsors, eventSponsors
@@ -5477,6 +5636,21 @@ async function main() {
         throw new Error(`Unknown ticket type '${r.ticketName}'`);
       }
       const status = r.status ?? "CONFIRMED";
+      let linkedDiscount:
+        | {
+            id: string;
+            discountPercent: number | null;
+            discountAmount: number | null;
+          }
+        | undefined;
+      if (r.discountCode) {
+        linkedDiscount = discountByCode.get(r.discountCode);
+        if (!linkedDiscount) {
+          throw new Error(`Unknown discount code '${r.discountCode}'`);
+        }
+      }
+      const listPriceCents = r.paidAmountCents ?? ticket.price;
+      const discountCodeId = linkedDiscount?.id ?? null;
       const reg = await prisma.registration.create({
         data: {
           eventId,
@@ -5490,7 +5664,8 @@ async function main() {
           xHandle: r.xHandle ?? null,
           avatarUrl: speakerPhotoUrl(`${r.firstName} ${r.lastName}`),
           status,
-          paidAmountCents: r.paidAmountCents ?? ticket.price,
+          paidAmountCents: applyDiscountCents(listPriceCents, linkedDiscount),
+          discountCodeId: discountCodeId,
           checkInAt:
             r.status === "CHECKED_IN"
               ? new Date("2027-06-15T08:15:00-04:00")
@@ -5610,9 +5785,10 @@ async function main() {
     }
 
     // ═══════════════════════════════════════════════════════
-    // INSERT — volunteer needs (+ a couple signups)
+    // INSERT — volunteer needs (+ signups across every need)
     // ═══════════════════════════════════════════════════════
     console.log("\n🙋 Volunteer needs…");
+    let volunteerSignupCount = 0;
     for (let i = 0; i < VOLUNTEER_NEEDS.length; i++) {
       const v = VOLUNTEER_NEEDS[i]!;
       const need = await prisma.volunteerNeed.create({
@@ -5629,19 +5805,20 @@ async function main() {
           seedBatch,
         },
       });
-      if (i === 0) {
+      for (const s of v.signups) {
         await prisma.volunteerSignup.create({
           data: {
             needId: need.id,
             eventId,
-            name: "Pip Nova",
-            email: "pip.nova@demo.space",
-            notes: "Happy to print badges for hours.",
-            status: "CONFIRMED",
+            name: s.name,
+            email: s.email,
+            notes: s.notes ?? null,
+            status: s.status,
           },
         });
+        volunteerSignupCount += 1;
       }
-      console.log(`   + ${v.title}`);
+      console.log(`   + ${v.title} (${v.signups.length} signups)`);
     }
 
     // ═══════════════════════════════════════════════════════
@@ -5916,6 +6093,8 @@ async function main() {
     console.log(`   directory profiles: ${DIRECTORY_PROFILES.length}`);
     console.log(`   partner contacts: ${partnerContactCount}`);
     console.log(`   scholarships: ${SCHOLARSHIPS.length}`);
+    console.log(`   volunteer needs: ${VOLUNTEER_NEEDS.length}`);
+    console.log(`   volunteer signups: ${volunteerSignupCount}`);
     console.log(`   media registrations: ${MEDIA_REGISTRATIONS.length}`);
     console.log(
       `   media partner applications: ${MEDIA_PARTNER_APPLICATIONS.length}`

@@ -17,13 +17,14 @@
  * and sponsors are original fiction.
  *
  * Populates: ISS venue (resolve-or-create) + 11 rooms, 6 tracks, ~14 published
- * sessions with SessionSpeakers, ticket types (sold-out story), event-scoped
- * sponsor tiers + EventSponsors, a few session recaps/reviews for the recap page,
- * conference-level EventReview social proof, event-scoped EventMember ACL
- * (OWNER/ADMIN/REVIEWER), one published OffsiteEvent (Cupola reception
- * aboard the ISS — no mapsUrl), and a resolved Sponsors-queue SupportCase
- * plus the shared UnroutedInboundEmail row for the cross-event Sponsors
- * inbox (#1798 / #1745).
+ * sessions with SessionSpeakers, ticket types (sold-out story), a sample of
+ * checked-in registrations for the completed-event check-in / no-show story,
+ * event-scoped sponsor tiers + EventSponsors, a few session recaps/reviews
+ * for the recap page, conference-level EventReview social proof, event-scoped
+ * EventMember ACL (OWNER/ADMIN/REVIEWER), one published OffsiteEvent (Cupola
+ * reception aboard the ISS — no mapsUrl), and a resolved Sponsors-queue
+ * SupportCase plus the shared UnroutedInboundEmail row for the cross-event
+ * Sponsors inbox (#1798 / #1745).
  *
  * HARD SAFETY
  * ───────────
@@ -900,6 +901,160 @@ const TICKET_TYPES: Array<{
 ];
 // sold sum = 800+1600+400+100 = 2900
 
+// ─── Registrations (completed-event check-in volume) ───────
+//
+// This event never seeded attendee rows. A COMPLETED sold-out archive with
+// zero check-ins looks empty in organizer check-in / no-show reports, so we
+// add a representative door-scan sample — not 2,900 rows. Check-in is
+// Registration.checkInAt (null = not scanned); status CHECKED_IN matches the
+// door-scan write path. Two CONFIRMED rows without checkInAt are deliberate
+// no-shows so the completed event is not 100% scanned.
+
+const ORBITAL_REGISTRATIONS: Array<{
+  firstName: string;
+  lastName: string;
+  email: string;
+  organization: string;
+  jobTitle: string;
+  ticketName: string;
+  status: "CHECKED_IN" | "CONFIRMED";
+  checkInAt: Date | null;
+  paidAmountCents: number;
+}> = [
+  {
+    firstName: "Ryn",
+    lastName: "Solstice",
+    email: "ryn.solstice@orbital-summit.demo",
+    organization: "Deorbit Systems",
+    jobTitle: "Flight Director",
+    ticketName: "Early Bird",
+    status: "CHECKED_IN",
+    checkInAt: utc(DAY1, "07:42"),
+    paidAmountCents: 34_900,
+  },
+  {
+    firstName: "Tess",
+    lastName: "Okoye",
+    email: "tess.okoye@orbital-summit.demo",
+    organization: "Halcyon Robotics",
+    jobTitle: "Reliability Lead",
+    ticketName: "General Admission",
+    status: "CHECKED_IN",
+    checkInAt: utc(DAY1, "07:51"),
+    paidAmountCents: 54_900,
+  },
+  {
+    firstName: "Ivo",
+    lastName: "Brandt",
+    email: "ivo.brandt@orbital-summit.demo",
+    organization: "Apogee Cloud",
+    jobTitle: "Platform Engineer",
+    ticketName: "Early Bird",
+    status: "CHECKED_IN",
+    checkInAt: utc(DAY1, "08:03"),
+    paidAmountCents: 34_900,
+  },
+  {
+    firstName: "Nessa",
+    lastName: "Quill",
+    email: "nessa.quill@orbital-summit.demo",
+    organization: "Cascade Compute",
+    jobTitle: "Ops Analyst",
+    ticketName: "General Admission",
+    status: "CHECKED_IN",
+    checkInAt: utc(DAY1, "08:11"),
+    paidAmountCents: 54_900,
+  },
+  {
+    firstName: "Pax",
+    lastName: "Meridian",
+    email: "pax.meridian@orbital-summit.demo",
+    organization: "Meridian Health",
+    jobTitle: "Crew Physician",
+    ticketName: "General Admission",
+    status: "CHECKED_IN",
+    checkInAt: utc(DAY1, "08:18"),
+    paidAmountCents: 54_900,
+  },
+  {
+    firstName: "Lumen",
+    lastName: "Hart",
+    email: "lumen.hart@orbital-summit.demo",
+    organization: "Northstar Freight",
+    jobTitle: "Logistics Lead",
+    ticketName: "Crew / Ops Pass",
+    status: "CHECKED_IN",
+    checkInAt: utc(DAY1, "08:24"),
+    paidAmountCents: 19_900,
+  },
+  {
+    firstName: "Soren",
+    lastName: "Vale",
+    email: "soren.vale@orbital-summit.demo",
+    organization: "Occultation Systems",
+    jobTitle: "Research Engineer",
+    ticketName: "Early Bird",
+    status: "CHECKED_IN",
+    checkInAt: utc(DAY1, "08:33"),
+    paidAmountCents: 34_900,
+  },
+  {
+    firstName: "Yara",
+    lastName: "Kestrel",
+    email: "yara.kestrel@orbital-summit.demo",
+    organization: "Vacuum Dynamics",
+    jobTitle: "Systems Engineer",
+    ticketName: "General Admission",
+    status: "CHECKED_IN",
+    checkInAt: utc(DAY1, "08:41"),
+    paidAmountCents: 54_900,
+  },
+  {
+    firstName: "Oren",
+    lastName: "Peck",
+    email: "oren.peck@orbital-summit.demo",
+    organization: "Terminal Velocity",
+    jobTitle: "Site Lead",
+    ticketName: "General Admission",
+    status: "CHECKED_IN",
+    checkInAt: utc(DAY1, "08:55"),
+    paidAmountCents: 54_900,
+  },
+  {
+    firstName: "Indira",
+    lastName: "Moss",
+    email: "indira.moss@orbital-summit.demo",
+    organization: "Kepler Institute of Coordination",
+    jobTitle: "Fellow",
+    ticketName: "Scholarship Comp",
+    status: "CHECKED_IN",
+    checkInAt: utc(DAY1, "09:08"),
+    paidAmountCents: 0,
+  },
+  {
+    firstName: "Quin",
+    lastName: "Adler",
+    email: "quin.adler@orbital-summit.demo",
+    organization: "Stellar Dynamics",
+    jobTitle: "Product Manager",
+    ticketName: "General Admission",
+    status: "CONFIRMED",
+    checkInAt: null,
+    paidAmountCents: 54_900,
+  },
+  {
+    firstName: "Bryn",
+    lastName: "Voss",
+    email: "bryn.voss@orbital-summit.demo",
+    organization: "Aether Ops",
+    jobTitle: "Community Organizer",
+    ticketName: "Scholarship Comp",
+    status: "CONFIRMED",
+    checkInAt: null,
+    paidAmountCents: 0,
+  },
+];
+
 // ─── Sponsors ──────────────────────────────────────────────
 
 const TIERS: Array<{
@@ -1755,6 +1910,7 @@ async function main() {
     // ═══════════════════════════════════════════════════════
     console.log("\n🎫 Ticket types…");
     let soldTotal = 0;
+    const ticketByName = new Map<string, { id: string; price: number }>();
     // demoMode event — purchasable tickets are allowed (#1425).
     const eventDemoMode = true;
     for (const t of TICKET_TYPES) {
@@ -1765,7 +1921,7 @@ async function main() {
         eventDemoMode,
         label: t.name,
       });
-      await prisma.ticketType.create({
+      const created = await prisma.ticketType.create({
         data: {
           seedBatch,
           eventId,
@@ -1779,12 +1935,49 @@ async function main() {
           saleEndsAt: t.saleEndsAt,
         },
       });
+      ticketByName.set(t.name, { id: created.id, price: t.price });
       soldTotal += t.sold;
       console.log(
         `   + ${t.name} @ ${t.price}¢ (sold ${t.sold}/${t.quantity})`
       );
     }
     console.log(`   ticket sold total: ${soldTotal} (target ${SOLD_OUT_CAPACITY})`);
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — registrations (check-in volume for a COMPLETED event)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n🧍 Registrations (check-in sample)…");
+    let checkedInCount = 0;
+    for (let i = 0; i < ORBITAL_REGISTRATIONS.length; i++) {
+      const r = ORBITAL_REGISTRATIONS[i]!;
+      const ticket = ticketByName.get(r.ticketName);
+      if (!ticket) {
+        throw new Error(`Unknown ticket type '${r.ticketName}'`);
+      }
+      await prisma.registration.create({
+        data: {
+          eventId,
+          ticketTypeId: ticket.id,
+          clerkUserId: `user_orbital_summit_${String(i + 1).padStart(3, "0")}`,
+          firstName: r.firstName,
+          lastName: r.lastName,
+          email: r.email,
+          organization: r.organization,
+          jobTitle: r.jobTitle,
+          avatarUrl: speakerPhotoUrl(`${r.firstName} ${r.lastName}`),
+          status: r.status,
+          paidAmountCents: r.paidAmountCents,
+          checkInAt: r.checkInAt,
+        },
+      });
+      if (r.status === "CHECKED_IN") checkedInCount += 1;
+      console.log(
+        `   + [${r.status}] ${r.firstName} ${r.lastName} → ${r.ticketName}`
+      );
+    }
+    console.log(
+      `   registrations: ${ORBITAL_REGISTRATIONS.length} (checked in: ${checkedInCount})`
+    );
 
     // ═══════════════════════════════════════════════════════
     // INSERT — sponsor tiers + EventSponsors
@@ -1933,6 +2126,8 @@ async function main() {
     console.log(`   session types: ${JSON.stringify(sessionTypeCounts)}`);
     console.log(`   unique speakers: ${speakerKeysUsed.size}`);
     console.log(`   ticket sold total: ${soldTotal}`);
+    console.log(`   registrations: ${ORBITAL_REGISTRATIONS.length}`);
+    console.log(`   checked in: ${checkedInCount}`);
     console.log(`   sponsors: ${SPONSORS.length}`);
     console.log(`   session reviews: ${reviewCount}`);
     console.log(`   event reviews: ${EVENT_REVIEWS.length}`);
