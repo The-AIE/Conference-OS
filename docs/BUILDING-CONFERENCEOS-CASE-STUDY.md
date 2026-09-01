@@ -486,7 +486,7 @@ instance. Its frozen evaluation snapshot contained 2,151 live assertions and
 recorded **R@5 of 0.9217 and MRR of 0.8334**. Those are retrieval-quality
 measures, not software-delivery outcomes. R@5 is the mean, across cases, of the
 fraction of each case's expected assertion IDs found in the top five results;
-MRR scores the rank of the first expected assertion.
+MRR scores the reciprocal rank of the first expected assertion.
 
 By 2026-08-24, the fleet dispatch template made scoped Cortex recall a required
 pre-implementation step: query the subsystem and mechanism before writing code,
