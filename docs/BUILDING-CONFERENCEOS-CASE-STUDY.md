@@ -61,15 +61,126 @@ use the illustrated [ConferenceOS user handbook](./user/README.md).
 
 ## Executive summary
 
-| | ConferenceOS case study |
+**Executive verdict.** ConferenceOS demonstrates that a domain expert without a
+traditional software-engineering background can direct the creation of a
+substantial, multi-surface software product with AI coding agents. The result is
+not evidence that expertise, engineering discipline, or human authority became
+optional. It is evidence that those capabilities can be expressed differently:
+as precise issue contracts, bounded agent assignments, executable business
+invariants, independent review, exact-commit evidence, and explicit decisions at
+the boundaries where automation should stop.
+
+In roughly five months, the project grew into a proprietary conference operating
+system spanning public sites, programming, registration, attendee operations,
+sponsors, CRM, support, communications, reporting, and administration. At the
+dated repository snapshot it contained **2,383 commits, 885 merged pull requests,
+181 application page routes, 68 API routes, 173 Prisma models, 820 test/spec
+files, about 315,000 source lines, and about 177,000 test lines**. A full
+exact-head CI run recorded **7,517 passing tests and 15 tracked todos**. The
+median merged pull request touched five files; median PR open-to-merge time was
+46 minutes; and 95% of measured PRs merged within 24 hours.
+
+Those numbers show extraordinary candidate-generation and integration velocity.
+They do **not** by themselves prove customer value, production reliability, or
+elite software-delivery performance. The current DORA measures require
+production deployment and incident evidence that this study did not capture.
+The SPACE comparison reaches the same caution from another direction: the
+repository richly measures system activity and partially measures collaboration
+and flow, while satisfaction, well-being, and outcome performance remain largely
+unmeasured. The central executive finding is therefore not "AI made software
+development fast." It is more specific: **AI made the production of candidate
+changes abundant, which moved the organizational constraint to specification,
+review, integration, evidence, and authority.**
+
+### The case in one page
+
+| Executive question | ConferenceOS answer |
 |---|---|
-| **Challenge** | Turn one conference operator's domain knowledge into a multi-event operating system spanning public sites, programming, registration, attendee operations, sponsors, CRM, support, communications, reporting, and administration. |
-| **Constraint** | The product owner was not trying to become a full-time software engineer, yet the system would handle consequential data, permissions, money-adjacent workflows, and production operations. |
-| **Approach** | Use AI agents for exploration, implementation, tests, documentation, and review; progressively surround them with issue contracts, isolated worktrees, bot provenance, exact-commit CI, cross-vendor review, and explicit human authority gates. Treat ConferenceOS as the learning environment for a reproducible harness that coordinates those coding harnesses. |
-| **Result** | In roughly five months, a broad prototype became a large proprietary product repository with thousands of commits, hundreds of merged pull requests, hundreds of application and API routes, an extensive test corpus, and a screenshot-backed operator handbook. |
-| **What worked** | Rapid vertical prototyping, bounded agent lanes, independent review, tests written around business invariants, explicit provider boundaries, and documentation treated as a product surface. |
-| **What did not** | Big-bang prompts, shared checkouts, unlimited parallelism, stale-branch reviews, trusting check names or summaries, and relying on prose alone to enforce consequential approval rules. |
-| **Transferable lesson** | A non-programmer can direct significant software when domain judgment becomes precise acceptance criteria and agent output is treated as an untrusted candidate until evidence and the right human authority make it releasable. The scalable product is not only the application; it is the Gibson-like control harness that makes this operating model reproducible across applications, agents, and coding harnesses. |
+| **What problem was solved?** | One operator's conference knowledge was converted into a multi-event operating system broad enough to support the real work of organizers, attendees, speakers, sponsors, and administrators. |
+| **What was unusual about the method?** | Claude Code, Codex, Grok, Devin, CodeRabbit, and deterministic CI were used as a fleet with different jobs. The system progressively separated builder, reviewer, and owner roles instead of asking one model to do everything. |
+| **What created velocity?** | Fast vertical prototypes, small pull requests, isolated worktrees, reusable patterns, automated tests, preview environments, and the ability to run bounded agent lanes concurrently. |
+| **What created quality?** | Business invariants encoded as tests, cross-model rejection, exact-head review, schema rehearsal, security and dependency gates, bot provenance, and human escalation for consequential boundaries. |
+| **What was the limiting constraint?** | Review and integration capacity, not code generation. Unlimited agent concurrency increased work in process, stale evidence, and coordination cost faster than it increased accepted value. |
+| **What failed repeatedly?** | Big-bang prompts, ambiguous issue contracts, shared working directories, stale-head approvals, no-verdict reviews, duplicated gate runs, and policy expressed in comments that automation could synthesize or bypass. |
+| **What is the defensible outcome?** | A broad working product, a large verification surface, a documented record of material pre-merge catches, and a clearer operating model for governing AI-generated changes. Production and customer-outcome claims remain deliberately bounded. |
+| **What should be productized next?** | The Gibson: a control harness that coordinates coding harnesses, preserves provenance and independence, measures the real constraint, joins delivery evidence to outcomes, and returns authority to the correct human. |
+
+### What the evidence says
+
+1. **The fleet produced real throughput, not a single generated dump.** Activity
+   concentrated in July and August, but it was decomposed into hundreds of
+   integration units. Fifty-one percent of merged PRs touched at most five files.
+
+2. **Independent review was economically meaningful.** In the selected set of
+   32 PRs with authenticated Codex exact-head verdicts, 16 failed at least once
+   and 11 later moved from FAIL to PASS after revision. The bounded outcome
+   ledger records material catches across Codex, Claude, and CodeRabbit. Model
+   diversity mattered because the reviewers' blind spots differed.
+
+3. **Automation rejected substantial candidate work, but raw failure totals are
+   not defect counts.** GitHub recorded 44,481 workflow runs across 27 workflow
+   identities. Core CI, security, agent-quality, and schema rehearsal produced
+   thousands of failed, cancelled, or skipped runs. One underlying problem could
+   trigger several runs, and some failures were infrastructure or evidence
+   defects. The useful measure is unique confirmed catches and avoided escapes,
+   not the largest possible number of red checks.
+
+4. **The operating system around the agents became as important as the product
+   code.** Isolated worktrees prevented agents from corrupting one another's
+   state. Bot identities made provenance inspectable. Exact-head evidence stopped
+   a review of one candidate from silently authorizing another. Work-in-process
+   caps protected the review constraint. Each control was learned through a
+   concrete failure.
+
+5. **Governance remained the largest material weakness.** The project designed
+   strong owner, schema, review, and release rules, yet a closeout audit found
+   multiple merges where comment-based approval evidence did not match the
+   intended policy. The lesson is structural: a bot must not be able to create
+   the evidence that authorizes its own next consequential action.
+
+### DORA and SPACE conclusion
+
+ConferenceOS is best described as a **high-output candidate-delivery system with
+strong feedback mechanisms and incomplete production-outcome telemetry**. None
+of DORA's five current production-delivery measures can be responsibly calculated
+from the snapshot. Under SPACE, activity is evidenced at the system level;
+communication, collaboration, efficiency, and flow are partially evidenced at
+team or group and system levels; individual experience, satisfaction,
+well-being, and customer or service performance require direct measurement.
+
+This prevents two common errors. The 46-minute PR median must not be relabeled as
+DORA change lead time, and agent activity must not be relabeled as developer
+productivity. Both frameworks point toward the same next step: connect code,
+review, deployment, incident, customer, cost, and human-experience events without
+turning the resulting telemetry into individual surveillance or a competitive
+scoreboard.
+
+### Executive recommendations
+
+1. **Instrument the production boundary.** Join issue, commit, PR, release,
+   deployment, rollback, incident, recovery, and rework events so the current
+   five DORA measures are calculable by application or service.
+2. **Measure outcomes beside activity.** Add organizer task success, time saved,
+   support burden, escaped defects, accessibility outcomes, and a voluntary,
+   cohort-level human-experience pulse.
+3. **Productize the control plane in the Gibson.** Make claim isolation,
+   provenance, reviewer independence, exact-head binding, risk-tier gates, and
+   non-synthesizable owner approval platform capabilities rather than prose
+   conventions.
+4. **Preserve cross-model review while reducing review waste.** Track each unique
+   confirmed finding, its severity, confirming test, false-positive disposition,
+   adjudication time, and whether another layer would have caught it.
+5. **Manage the constraint, not agent utilization.** Limit work in process by
+   available review and integration capacity. More agent output is harmful when
+   it merely increases queue age, context switching, and stale evidence.
+
+**Bottom line:** ConferenceOS is a credible case that significant software can
+be vibe coded under domain-expert direction. Its strongest lesson is not that
+coding knowledge no longer matters. It is that the scarce capability moves from
+typing code to designing intent, judging tradeoffs, constructing evidence, and
+governing a fleet of machines that can produce code faster than an organization
+can safely understand it. The Gibson is the opportunity to make that discipline
+repeatable.
 
 > **Dated repository snapshot**
 >
