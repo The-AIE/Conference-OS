@@ -20,7 +20,8 @@ import { createPrismaClient } from "@/lib/prisma-factory";
  * structured vendors (#738 / #362) linked to expense items, expenses,
  * registrations, scholarships, volunteers, session signups, CFP submissions
  * (+ scores on UNDER_REVIEW), session reviews, conference-level EventReview
- * social proof, and event-scoped EventMember ACL (OWNER/ADMIN/REVIEWER).
+ * social proof, event-scoped EventMember ACL (OWNER/ADMIN/REVIEWER),
+ * media credentials (#791) and media-partner applications (#1248).
  *
  * HARD SAFETY
  * ───────────
@@ -1892,6 +1893,203 @@ const EVENT_MEMBERS: EventMemberBlueprint[] = [
   { email: "lina.panel@demo.space", role: "REVIEWER" },
 ];
 
+const MEDIA_REVIEWER_EMAIL = EVENT_MEMBERS[1]!.email;
+
+/**
+ * #1248 in-kind MEDIA-kind tier. Distinct from the LEVEL "Media Partner"
+ * row in PARTNER_TIERS (that one groups logos on the public Partners page).
+ * Shape matches the PARTNER_TIERS / TIERS create payload in this file.
+ */
+const MEDIA_KIND_TIER: {
+  name: string;
+  description: string;
+  price: number;
+  maxSponsors: number | null;
+  logoSize: string;
+  boothIncluded: boolean;
+  boothSizeOptions: string[];
+  ticketsIncluded: number;
+  emailMailings: number;
+  displayOrder: number;
+  benefits: Array<{ name: string; description: string; quantity?: number }>;
+} = {
+  name: "Media Partner — Logo",
+  description:
+    "In-kind media partnership: logo, description, and CTA on the public media-partner page; included in the post-event thank-you email.",
+  price: 0,
+  maxSponsors: null,
+  logoSize: "small",
+  boothIncluded: false,
+  boothSizeOptions: [],
+  ticketsIncluded: 0,
+  emailMailings: 0,
+  displayOrder: 920,
+  benefits: [
+    {
+      name: "Logo placement",
+      description: "Logo and description on the public media-partner page.",
+    },
+    {
+      name: "Complimentary tickets",
+      description:
+        "Complimentary attendee tickets the partner can claim via secure link.",
+      quantity: 2,
+    },
+    {
+      name: "Sponsored press credentials",
+      description:
+        "Sponsored press-credential slots for the partner's staff (links into MediaRegistration).",
+      quantity: 2,
+    },
+  ],
+};
+
+/**
+ * Independent journalist applications (#791). Outlets are fictional and
+ * distinct from PARTNERS company names. accessToken is DB-generated — never
+ * set here. sponsoringEventSponsorId stays null (independent, not sponsored).
+ */
+const MEDIA_REGISTRATIONS: Array<{
+  firstName: string;
+  lastName: string;
+  email: string;
+  outlet: string;
+  roleTitle: string;
+  portfolioUrl?: string;
+  coverageIntent: string;
+  datesAttending: string;
+  status: "SUBMITTED" | "APPROVED" | "DENIED";
+  reviewedBy?: string;
+  reviewNotes?: string;
+}> = [
+  {
+    firstName: "Tess",
+    lastName: "Perigee",
+    email: "tess.perigee@helios-brief.demo",
+    outlet: "Helios Brief",
+    roleTitle: "Staff reporter",
+    portfolioUrl: "https://helios-brief.demo/authors/tess-perigee",
+    coverageIntent:
+      "Day-of ops desk: how check-in agents, badge print, and VIP exceptions actually fail, and what the kill-switch looks like when they do.",
+    datesAttending: "Both days — June 15–16, 2027",
+    status: "SUBMITTED",
+  },
+  {
+    firstName: "Kai",
+    lastName: "Lagrange",
+    email: "kai.lagrange@lagrange-letter.demo",
+    outlet: "Lagrange Letter",
+    roleTitle: "Editor",
+    portfolioUrl: "https://lagrange-letter.demo/masthead",
+    coverageIntent:
+      "A reported feature on the Mission Control track — swarm supervision, override design, and whether operators still trust a radio when the dashboard goes dark.",
+    datesAttending: "June 15 keynotes plus the full June 16 workshop block",
+    status: "APPROVED",
+    reviewedBy: MEDIA_REVIEWER_EMAIL,
+    reviewNotes: "Known trade editor; coverage plan matches the ops track. Approve.",
+  },
+  {
+    firstName: "Wren",
+    lastName: "Apsides",
+    email: "wren.apsides@circadian-broadcast.demo",
+    outlet: "Circadian Broadcast",
+    roleTitle: "Producer",
+    coverageIntent:
+      "A livestream recap of hallway conversations and a highlight reel for our weekly show; no planned session sit-downs.",
+    datesAttending: "Day 1 only (June 15)",
+    status: "DENIED",
+    reviewedBy: MEDIA_REVIEWER_EMAIL,
+    reviewNotes:
+      "Outlet is a highlights-clip shop with no editorial desk. We do not credential recap-reel producers; happy to revisit with a reported assignment.",
+  },
+  {
+    firstName: "Soren",
+    lastName: "Vela",
+    email: "soren.vela@transit-beacon.demo",
+    outlet: "Transit Beacon",
+    roleTitle: "Freelance correspondent",
+    portfolioUrl: "https://transit-beacon.demo/byline/soren-vela",
+    coverageIntent:
+      "A reported piece on autonomous logistics on the expo floor — late-kit sequencing, stowage agents, and what still needs a human with a clipboard.",
+    datesAttending: "June 16 only — expo floor and closing keynote",
+    status: "SUBMITTED",
+  },
+  {
+    firstName: "Nia",
+    lastName: "Kestrel",
+    email: "nia.kestrel@libration-ledger.demo",
+    outlet: "Libration Ledger",
+    roleTitle: "Senior correspondent",
+    portfolioUrl: "https://libration-ledger.demo/staff/nia-kestrel",
+    coverageIntent:
+      "A long interview with the Robo-Concierge speakers on guest-experience agents, consent windows, and the override staff can find in the dark.",
+    datesAttending: "June 15–16, arriving late morning on the 15th",
+    status: "APPROVED",
+    reviewedBy: MEDIA_REVIEWER_EMAIL,
+    reviewNotes: "Strong clips; assignment is a reported interview, not a recap reel. Approve.",
+  },
+];
+
+/**
+ * Org-level media-partner applications (#1248) against the MEDIA-kind tier.
+ * Company names are fictional in the same space-industry register as PARTNERS.
+ */
+const MEDIA_PARTNER_APPLICATIONS: Array<{
+  orgName: string;
+  website: string;
+  description: string;
+  contactName: string;
+  contactEmail: string;
+  ctaTitle?: string;
+  ctaDescription?: string;
+  ctaUrl?: string;
+  ctaLabel?: string;
+  status: "SUBMITTED" | "APPROVED" | "DENIED";
+  reviewedBy?: string;
+  reviewNotes?: string;
+}> = [
+  {
+    orgName: "Nightside Wire",
+    website: "https://nightside-wire.demo",
+    description:
+      "Late-shift trade desk covering orbital night ops, anomaly reports, and the people who stay on console after the launch window closes.",
+    contactName: "Rook Calder",
+    contactEmail: "partnerships@nightside-wire.demo",
+    ctaTitle: "Read the night desk",
+    ctaDescription: "Daily briefing on overnight orbital operations.",
+    ctaUrl: "https://nightside-wire.demo/subscribe",
+    ctaLabel: "Subscribe",
+    status: "SUBMITTED",
+  },
+  {
+    orgName: "Apogee Signal",
+    website: "https://apogee-signal.demo",
+    description:
+      "Weekly engineering newsletter on guidance, navigation, and the software that keeps a stack from becoming a headline.",
+    contactName: "Lumen Iyer",
+    contactEmail: "hello@apogee-signal.demo",
+    ctaTitle: "This week in GNC",
+    ctaDescription: "One engineering brief, once a week, no launch hype.",
+    ctaUrl: "https://apogee-signal.demo",
+    ctaLabel: "Read Apogee Signal",
+    status: "APPROVED",
+    reviewedBy: MEDIA_REVIEWER_EMAIL,
+    reviewNotes: "Audience matches the ops/engineering tracks. In-kind logo partnership approved.",
+  },
+  {
+    orgName: "Docking Bay Dispatch",
+    website: "https://docking-bay-dispatch.demo",
+    description:
+      "A clip-aggregation feed that recuts other outlets’ conference coverage into short verticals.",
+    contactName: "Pax Helion",
+    contactEmail: "desk@docking-bay-dispatch.demo",
+    status: "DENIED",
+    reviewedBy: MEDIA_REVIEWER_EMAIL,
+    reviewNotes:
+      "Aggregator with no original reporting desk. Media-partner slots are for outlets that assign their own coverage.",
+  },
+];
+
 // ─── Tickets ───────────────────────────────────────────────
 
 const TICKET_TYPES: Array<{
@@ -3034,6 +3232,12 @@ async function clearEventChildren(
     console.log(`   virtualRegistration: ${delVirtualRegs.count}`);
   }
 
+  // MediaRegistration.registrationId Restricts Registration delete.
+  await prisma.mediaRegistration.updateMany({
+    where: { eventId },
+    data: { registrationId: null },
+  });
+
   const delRegs = await prisma.registration.deleteMany({ where: { eventId } });
   console.log(`   registration: ${delRegs.count}`);
 
@@ -3103,6 +3307,17 @@ async function clearEventChildren(
     where: { eventId },
   });
   console.log(`   sponsorCompTicket: ${delComp.count}`);
+
+  // MEDIA-kind applications Restrict on SponsorTier; registrations may
+  // point at EventSponsor. Clear both before eventSponsor / sponsorTier.
+  const delMediaRegs = await prisma.mediaRegistration.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   mediaRegistration: ${delMediaRegs.count}`);
+  const delMediaPartnerApps = await prisma.mediaPartnerApplication.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   mediaPartnerApplication: ${delMediaPartnerApps.count}`);
 
   const eventSponsorIds = (
     await prisma.eventSponsor.findMany({
@@ -3923,6 +4138,158 @@ async function main() {
     }
 
     // ═══════════════════════════════════════════════════════
+    // INSERT — MEDIA-kind tier, media credentials, partner apps (#1798)
+    // ═══════════════════════════════════════════════════════
+    // Idempotent: clearEventChildren already deleted event-scoped
+    // MediaRegistration / MediaPartnerApplication / SponsorTier rows.
+    // Delete again here so this block can be reasoned about on its own.
+    console.log("\n📰 Media credentials & partner applications…");
+    const delBlockMediaRegs = await prisma.mediaRegistration.deleteMany({
+      where: { eventId },
+    });
+    const delBlockMediaApps = await prisma.mediaPartnerApplication.deleteMany({
+      where: { eventId },
+    });
+    console.log(
+      `   cleared mediaRegistration=${delBlockMediaRegs.count} mediaPartnerApplication=${delBlockMediaApps.count}`
+    );
+
+    const mediaKindTier = await prisma.sponsorTier.create({
+      data: {
+        eventId,
+        name: MEDIA_KIND_TIER.name,
+        description: MEDIA_KIND_TIER.description,
+        kind: "MEDIA",
+        price: MEDIA_KIND_TIER.price,
+        benefits: MEDIA_KIND_TIER.benefits.map((b) => b.name),
+        maxSponsors: MEDIA_KIND_TIER.maxSponsors,
+        logoSize: MEDIA_KIND_TIER.logoSize,
+        boothIncluded: MEDIA_KIND_TIER.boothIncluded,
+        boothSizeOptions: MEDIA_KIND_TIER.boothSizeOptions,
+        ticketsIncluded: MEDIA_KIND_TIER.ticketsIncluded,
+        emailMailings: MEDIA_KIND_TIER.emailMailings,
+        displayOrder: MEDIA_KIND_TIER.displayOrder,
+        isPublished: true,
+        seedBatch,
+      },
+    });
+    tierByName.set(MEDIA_KIND_TIER.name, mediaKindTier.id);
+    for (let i = 0; i < MEDIA_KIND_TIER.benefits.length; i++) {
+      const b = MEDIA_KIND_TIER.benefits[i]!;
+      await prisma.sponsorBenefit.create({
+        data: {
+          tierId: mediaKindTier.id,
+          name: b.name,
+          description: b.description,
+          quantity: b.quantity ?? null,
+          displayOrder: i,
+          seedBatch,
+        },
+      });
+    }
+    console.log(
+      `   + tier ${MEDIA_KIND_TIER.name} (MEDIA, ${MEDIA_KIND_TIER.price}¢, ${MEDIA_KIND_TIER.benefits.length} benefits)`
+    );
+
+    for (const m of MEDIA_REGISTRATIONS) {
+      await prisma.mediaRegistration.create({
+        data: {
+          eventId,
+          firstName: m.firstName,
+          lastName: m.lastName,
+          email: m.email,
+          outlet: m.outlet,
+          roleTitle: m.roleTitle,
+          portfolioUrl: m.portfolioUrl ?? null,
+          coverageIntent: m.coverageIntent,
+          datesAttending: m.datesAttending,
+          status: m.status,
+          reviewedBy: m.reviewedBy ?? null,
+          reviewNotes: m.reviewNotes ?? null,
+        },
+      });
+      console.log(`   + ${m.firstName} ${m.lastName} @ ${m.outlet} [${m.status}]`);
+    }
+
+    const mediaTierBenefits = await prisma.sponsorBenefit.findMany({
+      where: { tierId: mediaKindTier.id },
+      select: { id: true },
+      orderBy: { displayOrder: "asc" },
+    });
+
+    for (const app of MEDIA_PARTNER_APPLICATIONS) {
+      let eventSponsorId: string | null = null;
+      if (app.status === "APPROVED") {
+        let partner = await prisma.sponsor.findFirst({
+          where: { companyName: app.orgName },
+        });
+        const partnerData = {
+          website: app.website,
+          description: app.description,
+          contactName: app.contactName,
+          contactEmail: app.contactEmail,
+        };
+        partner = partner
+          ? await prisma.sponsor.update({
+              where: { id: partner.id },
+              data: partnerData,
+            })
+          : await prisma.sponsor.create({
+              data: { seedBatch, companyName: app.orgName, ...partnerData },
+            });
+
+        const eventSponsor = await prisma.eventSponsor.create({
+          data: {
+            eventId,
+            sponsorId: partner.id,
+            tierId: mediaKindTier.id,
+            paid: true,
+            pipelineStage: "COMMITTED",
+            ctaTitle: app.ctaTitle ?? null,
+            ctaDescription: app.ctaDescription ?? null,
+            ctaUrl: app.ctaUrl ?? null,
+            ctaLabel: app.ctaLabel ?? null,
+            notes: "AI Space Jam sample seed — approved media partner (#1248).",
+            seedBatch,
+          },
+        });
+        eventSponsorId = eventSponsor.id;
+
+        if (mediaTierBenefits.length > 0) {
+          await prisma.sponsorBenefitStatus.createMany({
+            data: mediaTierBenefits.map((benefit) => ({
+              eventSponsorId: eventSponsor.id,
+              benefitId: benefit.id,
+              completed: false,
+            })),
+            skipDuplicates: true,
+          });
+        }
+      }
+
+      await prisma.mediaPartnerApplication.create({
+        data: {
+          eventId,
+          tierId: mediaKindTier.id,
+          orgName: app.orgName,
+          website: app.website,
+          description: app.description,
+          contactName: app.contactName,
+          contactEmail: app.contactEmail,
+          ctaTitle: app.ctaTitle ?? null,
+          ctaDescription: app.ctaDescription ?? null,
+          ctaUrl: app.ctaUrl ?? null,
+          ctaLabel: app.ctaLabel ?? null,
+          status: app.status,
+          reviewedBy: app.reviewedBy ?? null,
+          reviewNotes: app.reviewNotes ?? null,
+          eventSponsorId,
+        },
+      });
+      console.log(`   + partner app ${app.orgName} [${app.status}]`);
+    }
+
+    // ═══════════════════════════════════════════════════════
     // INSERT — vendors (#738 / #362)
     // ═══════════════════════════════════════════════════════
     console.log("\n🏢 Vendors…");
@@ -4169,6 +4536,10 @@ async function main() {
     console.log(`   expense categories: ${EXPENSES.length}`);
     console.log(`   registrations: ${REGISTRATIONS.length}`);
     console.log(`   scholarships: ${SCHOLARSHIPS.length}`);
+    console.log(`   media registrations: ${MEDIA_REGISTRATIONS.length}`);
+    console.log(
+      `   media partner applications: ${MEDIA_PARTNER_APPLICATIONS.length}`
+    );
     console.log("════════════════════════════════════════\n");
   } finally {
     await prisma.$disconnect();
