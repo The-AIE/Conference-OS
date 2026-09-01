@@ -1,4 +1,8 @@
-# Case study: Building ConferenceOS - and the harness above the harness
+# Building ConferenceOS: a domain expert, an AI software team, and the harness above the harness
+
+> A case study for product leaders, operators, and software professionals on
+> building a substantial application with AI while keeping quality, evidence,
+> and consequential decisions under human control.
 
 ConferenceOS began as an ambitious product: turn the working knowledge of an
 experienced conference operator into a real multi-event operating system. It
@@ -8,36 +12,36 @@ reviewed, and governed by a fleet of AI coding agents under the direction of a
 domain expert who was not trying to become a full-time programmer.
 
 That distinction is important. ConferenceOS was not built by finding one
-perfect model or writing one perfect prompt. Claude Code, Codex, Grok, Devin,
-CodeRabbit, Cortex shared memory, and deterministic CI each supplied a
-different kind of capability.
-Each could generate or evaluate part of the work. None could safely own the
-whole system. The real engineering challenge moved up one level: how do you
-manage several capable but fallible coding harnesses without confusing activity
-with progress, a plausible answer with evidence, or a green check with human
-authorization?
+perfect model or writing one perfect prompt. It was built by giving different
+jobs to different systems. Claude Code, Codex, Grok, and Devin researched,
+wrote, or reviewed changes. CodeRabbit added another review layer. Cortex
+carried selected lessons from one otherwise forgetful agent session to the
+next. Automated checks repeatedly tested the work. Each system could contribute
+part of the result. None could safely own the whole process.
 
-ConferenceOS became the laboratory in which that higher-order harness was
-discovered. The team learned to convert domain judgment into bounded issue
-contracts; give every agent an isolated worktree; preserve builder and reviewer
-independence; bind tests, reviews, and approvals to the exact candidate commit;
-limit work in process to the capacity of the review constraint; and keep
-schema, secrets, money, legal, and release decisions under explicit human
-authority. Failures were not merely repaired. The useful ones were translated
-into reproducible controls so the next agent, model, and pull request inherited
+The engineering challenge therefore moved up one level. It was no longer only
+“How do we produce code?” It became “How do we direct several fast but fallible
+AI workers without mistaking activity for progress, a confident answer for
+proof, or an automated green check for human permission?”
+
+ConferenceOS became the laboratory in which that higher-order system was
+discovered. In ordinary terms, the team learned to write a clear work order,
+give each AI worker its own workbench, have a different reviewer inspect the
+result, attach every test and approval to the exact version being considered,
+and stop automation before it crossed a boundary that belonged to a person.
+Failures were not merely repaired. The useful ones were translated into
+repeatable controls so the next agent and the next proposed change inherited
 the lesson.
 
 This is the bridge from ConferenceOS to **the Gibson**.
 
-The Gibson is not intended to be another coding agent. It is a control harness
-for managing the coding harnesses: the operational layer above Claude Code,
-Codex, Grok, Devin, and whatever comes next. A coding harness helps a model
-inspect a repository, run tools, edit files, and propose changes. The Gibson's
-job is different. It must decide what work is ready, assign it without lane
-collisions, preserve provenance, route the candidate to an independent reviewer,
-collect exact-head evidence, enforce risk-specific gates, expose the real
-constraint, and return consequential authority to the right human at the right
-moment.
+The Gibson is not intended to be another coding agent. A coding harness is the
+software environment that lets an AI model inspect a codebase, use tools, edit
+files, run tests, and propose a change. The Gibson is the **manager of those
+harnesses**. It decides which work is ready, prevents two workers from colliding,
+records who produced what, sends the result to an independent reviewer, gathers
+proof about the exact version, applies stronger checks to riskier work, and
+returns consequential decisions to the right human at the right moment.
 
 In that sense, ConferenceOS was both the product and the test bench. Its 885
 merged pull requests, tens of thousands of CI runs, repeated cross-model
@@ -60,28 +64,88 @@ and built, what worked, what failed, which controls proved necessary, and what
 must be generalized into the Gibson. For instructions on operating the product,
 use the illustrated [ConferenceOS user handbook](./user/README.md).
 
+## How to read this case study
+
+This document deliberately serves two audiences.
+
+- **If you do not write software**, begin with the executive summary, then read
+  [The product hypothesis](#the-product-hypothesis),
+  [Build chronology and inflection points](#build-chronology-and-inflection-points),
+  [What worked](#what-worked),
+  [What failed or cost more than expected](#what-failed-or-cost-more-than-expected),
+  and [The non-programmer operating model](#the-non-programmer-operating-model).
+  Those sections explain the story, decisions, and practical method without
+  requiring knowledge of a programming language.
+- **If you build or operate software**, the quantitative evidence, architecture,
+  AI delivery system, DORA and SPACE comparison, measurement method, and source
+  appendices preserve the technical detail needed to challenge the conclusions
+  or reproduce the method.
+- **If you have six minutes**, read the mental model below, the case-at-a-glance
+  table, the executive verdict, and the central lesson. The document does not
+  require a cover-to-cover reading to be useful.
+
+Technical detail is not hidden or replaced with metaphor. It appears after the
+plain-language explanation and is labeled so a specialist can go directly to
+the implementation and evidence.
+
+### A non-coder's mental model
+
+The development system can be understood as a small, evidence-driven workshop:
+
+| Workshop idea | ConferenceOS term | What it did |
+|---|---|---|
+| A clear work order | **Issue contract** | Described the user problem, boundaries, acceptance tests, and decisions that still belonged to the owner. |
+| A separate workbench | **Branch and worktree** | Kept one agent's files and in-progress change from colliding with another's. |
+| A package presented for inspection | **Pull request (PR)** | Collected the proposed change, discussion, automated checks, and review evidence in one place. |
+| An automated inspection line | **Continuous integration (CI)** | Built and tested the proposed version in a shared environment instead of trusting the worker's report. |
+| A second inspector | **Cross-model review** | Asked a different AI provider—one that did not write the change—to look for defects and weak proof. |
+| A tamper-evident version label | **Commit SHA / exact head** | Identified the precise version tested and reviewed; any later edit required new evidence. |
+| A locked control room | **Owner gate** | Stopped automation before secrets, money, legal terms, destructive data work, or production release. |
+| A scoped field notebook | **Cortex** | Let later agents recall selected, source-backed lessons without pasting the entire project history into every prompt. |
+| The workshop manager | **The Gibson** | Coordinates the workers, inspectors, queues, evidence, risk rules, memory, and human decisions across many coding harnesses. |
+
+### The method in one pass
+
+1. The owner describes an outcome in domain language: who needs what, why it
+   matters, what must remain unchanged, and which consequences require approval.
+2. The request becomes a bounded work order with visible acceptance criteria.
+3. A builder agent works in an isolated directory and proposes code, tests, and
+   documentation.
+4. Shared automation builds the exact proposal and tries known failure cases.
+5. A different model attempts to disprove the builder's claims.
+6. The candidate is revised until the tests and independent review agree on the
+   same exact version.
+7. Routine work can integrate; consequential work stops for the owner's explicit
+   decision. Production release remains a separate act.
+
+The code matters, but the repeatable system around the code is the subject of
+this case study.
+
 ## Executive summary
 
 **Executive verdict.** ConferenceOS demonstrates that a domain expert without a
 traditional software-engineering background can direct the creation of a
-substantial, multi-surface software product with AI coding agents. The result is
-not evidence that expertise, engineering discipline, or human authority became
-optional. It is evidence that those capabilities can be expressed differently:
-as precise issue contracts, bounded agent assignments, executable business
-invariants, independent review, exact-commit evidence, and explicit decisions at
-the boundaries where automation should stop.
+substantial software product with AI coding agents. The person does not need to
+type most of the code. The person does need to define the real-world problem,
+recognize harmful consequences, demand evidence, and decide where automation
+must stop. Engineering discipline did not disappear; it moved into clearer work
+orders, small assignments, tests that express business rules, independent
+review, proof tied to the exact version, and explicit human decisions.
 
 In roughly five months, the project grew into a proprietary conference operating
 system spanning public sites, programming, registration, attendee operations,
-sponsors, CRM, support, communications, reporting, and administration. At the
-dated repository snapshot it contained **2,383 commits, 885 merged pull requests,
-181 application page routes, 68 API routes, 173 Prisma models, 820 test/spec
-files, about 315,000 source lines, and about 177,000 test lines**. A full
-exact-head CI run recorded **7,517 passing tests and 15 tracked todos**. The
-median merged pull request touched five files; median PR open-to-merge time was
-46 minutes; and 95% of measured PRs merged within 24 hours.
+sponsors, customer relationship management (CRM), support, communications,
+reporting, and administration. At the dated repository snapshot it contained
+**2,383 saved code versions (commits), 885 merged review packages (pull
+requests), 181 application page routes, 68 API routes, 173 database models, 820
+test/spec files, about 315,000 source lines, and about 177,000 test lines**. One
+complete automated run against a precisely identified version recorded **7,517
+passing tests and 15 tracked todos**. The typical merged change touched five
+files; the typical pull request was open for 46 minutes before merging; and 95%
+of measured pull requests merged within 24 hours.
 
-Those numbers show extraordinary candidate-generation and integration velocity.
+Those numbers show extraordinary speed in producing, checking, and integrating
+candidate changes.
 They do **not** by themselves prove customer value, production reliability, or
 elite software-delivery performance. The current DORA measures require
 production deployment and incident evidence that this study did not capture.
@@ -92,6 +156,12 @@ unmeasured. The central executive finding is therefore not "AI made software
 development fast." It is more specific: **AI made the production of candidate
 changes abundant, which moved the organizational constraint to specification,
 review, integration, evidence, and authority.**
+
+For readers new to these frameworks: **DORA** asks whether software reaches
+production quickly and recovers safely when changes fail. **SPACE** asks whether
+productivity is healthy across people, teams, and systems rather than reducing
+it to a count of commits or tickets. Both are used here as disciplined questions,
+not as badges or scores.
 
 ### The case at a glance
 
@@ -217,6 +287,13 @@ fictional data. The visual handbook records screenshot provenance in
 [`public/help/images/1.0/manifest.json`](../public/help/images/1.0/manifest.json)._
 
 ## Quantitative evidence: velocity and quality
+
+**Plain-language reading.** This section asks two simple questions: how much
+work moved through the system, and how often did the system force that work to
+be checked or revised? A commit is a saved version, a pull request is a proposed
+change presented for inspection, and a workflow run is one automated response
+to an event. None of those units equals customer value or a unique defect. They
+are evidence about the delivery process.
 
 The repository contains unusually rich delivery telemetry. Git history records
 what changed. Pull requests record the size and elapsed review window. GitHub
@@ -648,6 +725,13 @@ code.
 
 ## An elite DevOps operator's review
 
+**Plain-language reading.** DevOps is the discipline of helping software move
+from an idea to a safe, useful production service through fast flow, rapid
+feedback, continual learning, and shared operational responsibility. An elite
+operator would not be impressed by code volume alone. They would ask whether
+small changes flow smoothly, defects are found early, failures are recoverable,
+teams can learn without blame, and customers receive better outcomes.
+
 This section applies the published DevOps lenses associated with Gene Kim and
 DORA; it does **not** claim to speak for Gene Kim or imply his endorsement.
 Kim's [Three Ways](https://itrevolution.com/articles/a-personal-reinterpretation-of-the-three-ways/)
@@ -661,12 +745,16 @@ data—not PR counts.
 
 ### Executive verdict
 
-ConferenceOS demonstrates a **high-output candidate-delivery system with strong
-feedback mechanisms**. It does not yet provide enough production evidence to
-call the overall system elite DevOps. The project measured candidate generation
-and integration exceptionally well; it measured customer outcomes, production
-deployment performance, escaped defects, recovery, and governance compliance
-much less completely.
+In plain English, ConferenceOS became very good at producing proposed changes
+and giving those changes many opportunities to fail before release. It did not
+yet collect enough production and customer evidence to prove that the entire
+delivery system was elite.
+
+In technical terms, ConferenceOS demonstrates a **high-output candidate-delivery
+system with strong feedback mechanisms**. The project measured candidate
+generation and integration exceptionally well; it measured customer outcomes,
+production deployment performance, escaped defects, recovery, and governance
+compliance much less completely.
 
 That distinction matters. A 46-minute PR open-to-merge median is impressive,
 but it is not DORA change lead time because it starts after implementation and
@@ -1226,6 +1314,19 @@ test that exposed a false assumption, or a refusal to ship without evidence.
 
 ## Architecture and design
 
+**Plain-language model.** ConferenceOS was built as one main application rather
+than a collection of separately operated services. People use web pages; the
+application applies business rules; a database stores the shared record; a few
+specialist providers handle identity, email, payments, files, and background
+work; and a delivery platform creates preview and production builds. This
+“boring” shape was intentional. It made the whole path easier for a small team
+and for AI agents to trace, test, and operate.
+
+The names below matter to technical readers because they specify the actual
+implementation. Non-technical readers can treat them as replaceable components
+inside the five-part model: interface, business logic, database, specialist
+providers, and verification.
+
 ### Technical stack
 
 At the dated snapshot, the main application used:
@@ -1414,6 +1515,12 @@ _The CRM illustrates the architectural goal: shared identity across years with
 event-scoped operational work. The screenshot uses fictional demo data._
 
 ## The AI development system
+
+**Plain-language model.** The owner supplied the destination and the boundaries;
+the builder supplied a candidate; automated checks exercised it; an independent
+reviewer tried to find where it would fail; and the owner retained decisions
+with real-world consequences. Each step produced a record that the next step
+could inspect.
 
 ### The delivery loop
 
@@ -2076,6 +2183,12 @@ Using an expert for the hard boundary is often cheaper than using one to type
 every ordinary feature.
 
 ## Safety, security, and release authority
+
+**Plain-language rule.** A change being written, approved, merged, previewed,
+released, and proven in production are six different facts. The process must
+say which fact has actually been established. It must also stop when permission
+or safety cannot be proved instead of filling uncertainty with an optimistic
+guess.
 
 ### Merge, preview, release, and production proof are different states
 
