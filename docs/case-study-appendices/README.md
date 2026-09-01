@@ -1,8 +1,8 @@
 # ConferenceOS case-study evidence appendices
 
-The shareable ConferenceOS build case-study PDF is deliberately self-contained.
-The repository is private, so a recipient cannot follow relative links to the
-operating documents that support its conclusions.
+The privately shared ConferenceOS build case-study evidence PDF is deliberately
+self-contained. The repository is private, so a recipient cannot follow
+relative links to the operating documents that support its conclusions.
 
 The PDF builder renders the case study followed by the complete, snapshot-bound
 contents of:

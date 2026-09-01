@@ -484,7 +484,9 @@ the fleet. By 2026-08-12, six agent clients were connected to the private Cortex
 instance. Its frozen evaluation snapshot contained 2,151 live assertions and
 722 entities. On a reviewed 100-question retrieval set, the dated baseline
 recorded **R@5 of 0.9217 and MRR of 0.8334**. Those are retrieval-quality
-measures, not software-delivery outcomes.
+measures, not software-delivery outcomes. R@5 is the mean, across cases, of the
+fraction of each case's expected assertion IDs found in the top five results;
+MRR scores the rank of the first expected assertion.
 
 By 2026-08-24, the fleet dispatch template made scoped Cortex recall a required
 pre-implementation step: query the subsystem and mechanism before writing code,
@@ -508,10 +510,10 @@ review labels the production-branch/database-isolation constraint as Cortex
 recall, while the final spec says the live query returned no existing entry and
 the constraint came from repository documents and session memory. The nulls are
 useful evidence, but the contradiction means this study cannot count the setup
-finding as a verified Cortex-assisted catch. The likely mechanical explanation
-is that the final spec retained a section titled `Cortex recall` even though the
-section body recorded a null result, and a downstream review lens quoted the
-heading as provenance.
+finding as a verified Cortex-assisted catch. An unverified but plausible
+mechanical explanation is that the final spec retained a section titled
+`Cortex recall` even though the section body recorded a null result, and a
+downstream review lens quoted the heading as provenance.
 
 The honest before/after result is therefore asymmetric:
 
@@ -2228,9 +2230,10 @@ figures.
 
 ### PDF evidence appendices
 
-The shareable PDF generated from this case study is self-contained because the
-repository is private. After the narrative, it renders the complete text of the
-following authoritative repository files as evidence appendices:
+The privately shared evidence PDF generated from this case study is
+self-contained because the repository is private. After the narrative, it
+renders the complete text of the following authoritative repository files as
+evidence appendices:
 
 1. [`AGENTS.md`](../AGENTS.md) — ownership, safety, green-gate, and authority
    rules;
