@@ -78,13 +78,13 @@ for (const [letter, title, source, format] of appendices) {
 }
 
 const combinedSource = sections.join("\n");
-const vercelInstanceUrls = combinedSource.match(
-  /https?:\/\/[^\s)>'"]*\.vercel\.app(?:\/[^\s)>'"]*)?/gi,
+const vercelInstanceHosts = combinedSource.match(
+  /\b(?:https?:\/\/)?[a-z0-9.-]+\.vercel\.app(?:\/[^\s)>'"]*)?/gi,
 );
-if (vercelInstanceUrls?.length) {
+if (vercelInstanceHosts?.length) {
   throw new Error(
-    `Shareable case study contains environment-specific Vercel URLs: ${[
-      ...new Set(vercelInstanceUrls),
+    `Shareable case study contains environment-specific Vercel hosts: ${[
+      ...new Set(vercelInstanceHosts),
     ].join(", ")}`,
   );
 }
