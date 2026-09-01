@@ -1186,6 +1186,12 @@ describe("seed/import write paths are dominated by the guard (#1425)", () => {
       ) {
         return "type";
       }
+      // A non-string primitive can never carry a company name: a `company` key
+      // whose value is a boolean/number/nullish literal is a field flag (e.g.
+      // directory field visibility), not a company write.
+      if (/^(true|false|null|undefined|-?\d+(?:\.\d+)?)$/.test(t)) {
+        return "flag";
+      }
       return null;
     };
 
@@ -1197,7 +1203,8 @@ describe("seed/import write paths are dominated by the guard (#1425)", () => {
         // sessionSpeaker create payloads
         ...rhsExpressions(src, "company").filter((rhs) => {
           // SPEAKERS catalog literals are checked as allowlist literals
-          return skipLiteralOrType(rhs) !== "type";
+          const kind = skipLiteralOrType(rhs);
+          return kind !== "type" && kind !== "flag";
         }),
       ];
 
@@ -1213,7 +1220,7 @@ describe("seed/import write paths are dominated by the guard (#1425)", () => {
 
       for (const rhs of writes) {
         const kind = skipLiteralOrType(rhs);
-        if (kind === "type") continue;
+        if (kind === "type" || kind === "flag") continue;
         if (kind === "literal") {
           const lit = rhs.slice(1, -1);
           if (!lit) continue;

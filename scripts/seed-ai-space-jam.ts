@@ -27,8 +27,9 @@ import { createPrismaClient } from "@/lib/prisma-factory";
  * shared UnroutedInboundEmail row for the cross-event Sponsors inbox
  * (#1798 / #1745), a Production Hub project generated from the single-track
  * Playbook plus a handful of live follow-up tasks (#1798), VirtualSession
- * rows on existing keynote/high-profile sessions, and inert Broadcast /
- * BroadcastRecipient campaign examples.
+ * rows on existing keynote/high-profile sessions, inert Broadcast /
+ * BroadcastRecipient campaign examples, attendee directory profiles (#1798,
+ * flag-gated), and a handful of OrgPartnerContact rows on existing sponsors.
  *
  * HARD SAFETY
  * ───────────
@@ -50,11 +51,14 @@ import {
   Prisma,
   type PrismaClient,
   type CfpStatus,
+  type DirectoryContactPolicy,
+  type OrgPartnerContactRole,
   type ScholarshipCategory,
   type SessionType,
   type TalkFormat,
   type TalkLevel,
 } from "@prisma/client";
+import { mergeEventFeatures } from "../src/lib/event-features";
 import { matchesProtectedDatabaseHost } from "../src/lib/protected-database-hosts";
 import {
   assertSeedSpeakerCompanyAllowed,
@@ -1460,6 +1464,90 @@ const SPONSORS: SponsorSeed[] = [
     tierName: "Community",
     paid: false,
     pipelineStage: "PROSPECT",
+  },
+];
+
+/**
+ * #1798 — OrgPartnerContact rows on a subset of already-seeded sponsors.
+ * Exactly one isPrimary per parent (sponsorPrimaryFor holds the unique
+ * slot). Second contact is a different role.
+ */
+const PARTNER_CONTACTS: Array<{
+  companyName: string;
+  contacts: Array<{
+    name: string;
+    email: string;
+    role: OrgPartnerContactRole;
+    isPrimary: boolean;
+  }>;
+}> = [
+  {
+    companyName: "Mars Colonization Project",
+    contacts: [
+      {
+        name: "Cmdr. Quasar Lune",
+        email: "quasar@mars-colonization.demo",
+        role: "SIGNATORY",
+        isPrimary: true,
+      },
+      {
+        name: "Vesper Caldera",
+        email: "vesper.caldera@mars-colonization.demo",
+        role: "BILLING",
+        isPrimary: false,
+      },
+    ],
+  },
+  {
+    companyName: "Kepler Intelligence",
+    contacts: [
+      {
+        name: "Kira Kepler",
+        email: "kira@kepler-intelligence.demo",
+        role: "MARKETING",
+        isPrimary: true,
+      },
+      {
+        name: "Bode Tessera",
+        email: "bode.tessera@kepler-intelligence.demo",
+        role: "ONSITE",
+        isPrimary: false,
+      },
+    ],
+  },
+  {
+    companyName: "Nova Foundry",
+    contacts: [
+      {
+        name: "Nia Forge",
+        email: "nia@nova-foundry.demo",
+        role: "SIGNATORY",
+        isPrimary: true,
+      },
+      {
+        name: "Cal Rourke",
+        email: "cal.rourke@nova-foundry.demo",
+        role: "BILLING",
+        isPrimary: false,
+      },
+    ],
+  },
+  {
+    companyName: "Cygnus Robotics",
+    contacts: [
+      {
+        name: "Cyra Swan",
+        email: "cyra@cygnus-robotics.demo",
+        role: "MARKETING",
+        isPrimary: true,
+      },
+      {
+        name: "Pike Helion",
+        email: "pike.helion@cygnus-robotics.demo",
+        role: "ONSITE",
+        isPrimary: false,
+      },
+    ],
   },
 ];
 
@@ -3215,6 +3303,110 @@ const REGISTRATIONS: Array<{
   },
 ];
 
+/** Public directory cards show only fields opted on; missing keys are hidden. */
+const DIRECTORY_FIELDS_SHOWN: Record<
+  "name" | "photo" | "company" | "title" | "bio" | "interests" | "socials",
+  boolean
+> = {
+  name: true,
+  photo: true,
+  company: true,
+  title: true,
+  bio: true,
+  interests: true,
+  socials: true,
+};
+
+/**
+ * #1798 — DirectoryProfile rows for a subset of already-seeded registrations.
+ * 10 opted-in attendees (not every registrant). Bios match the existing
+ * role/company on REGISTRATIONS. Contact policy covers all three enum values.
+ */
+const DIRECTORY_PROFILES: Array<{
+  email: string;
+  contactPolicy: DirectoryContactPolicy;
+  bio: string;
+  interests: string[];
+  xHandle?: string;
+  linkedinUrl?: string;
+  websiteUrl?: string;
+  githubUrl?: string;
+  fieldVisibility?: Partial<typeof DIRECTORY_FIELDS_SHOWN>;
+}> = [
+  {
+    email: "aria.kepler@demo.space",
+    contactPolicy: "EVERYONE",
+    bio: "Calls the two-day run-of-show for Mission Control Events. At Space Jam to steal bounded-agent patterns for the minute the keynote mic dies and the lobby is already a black hole.",
+    interests: ["run-of-show", "check-in agents", "live ops"],
+    xHandle: "@AriaKepler",
+    linkedinUrl: "https://linkedin.com/in/aria-kepler-demo",
+  },
+  {
+    email: "bo.t@demo.space",
+    contactPolicy: "MUTUAL_ONLY",
+    bio: "Second-time founder at Launchpad Nine, still recovering from a badge-printer fire drill. Looking for operators who have shipped check-in agents that survive day-of heat.",
+    interests: ["early-stage event tech", "badge printing", "founder war stories"],
+    websiteUrl: "https://launchpad-nine.demo",
+  },
+  {
+    email: "cyra.valles@demo.space",
+    contactPolicy: "EVERYONE",
+    bio: "PhD candidate at the Kepler Institute of Coordination studying agent handoffs under time pressure. Here for Astro-Ethics and anyone willing to argue about kill switches over coffee.",
+    interests: ["agent coordination", "astro-ethics", "kill switches"],
+    githubUrl: "https://github.com/cyra-valles-demo",
+  },
+  {
+    email: "dex.mare@demo.space",
+    contactPolicy: "MUTUAL_ONLY",
+    bio: "Keeps Cosmos Cloud's live-event telemetry readable when session heat and queue depth disagree. Hunting for decision logs that ops will actually open.",
+    interests: ["telemetry", "session heat", "decision logs"],
+    linkedinUrl: "https://linkedin.com/in/dex-mare-demo",
+  },
+  {
+    email: "elara.sagan@demo.space",
+    contactPolicy: "NOBODY",
+    bio: "Policy fellow at Outer Commons Institute writing consent rules for guest systems. Happy to be found in the directory; not taking cold messages — find me at the ethics sessions instead.",
+    interests: ["consent", "guest systems", "event-agent policy"],
+    fieldVisibility: { ...DIRECTORY_FIELDS_SHOWN, socials: false },
+  },
+  {
+    email: "gia.rille@demo.space",
+    contactPolicy: "EVERYONE",
+    bio: "Independent community organizer who still believes agents should say please. Building a meetup circuit and looking for polite concierge patterns, not vendor pitches.",
+    interests: ["community organizing", "polite agents", "meetups"],
+    websiteUrl: "https://gia-rille.demo",
+  },
+  {
+    email: "hux.perigee@demo.space",
+    contactPolicy: "MUTUAL_ONLY",
+    bio: "Architects scheduling agents at Nebula Compute — the ones that draft the grid so humans only approve the deltas. Mutuals only; the inbox is a load-bearing wall.",
+    interests: ["scheduling agents", "room assignment", "approval deltas"],
+    linkedinUrl: "https://linkedin.com/in/hux-perigee-demo",
+  },
+  {
+    email: "pip.nova@demo.space",
+    contactPolicy: "EVERYONE",
+    bio: "Measures lobby queues for the Proximal Transit Guild and volunteers on badge print when the agents need a human override. Always down to talk flow, never down to talk synergy.",
+    interests: ["queue theory", "volunteer ops", "badge print"],
+    xHandle: "@PipNova",
+  },
+  {
+    email: "jax.helix@demo.space",
+    contactPolicy: "MUTUAL_ONLY",
+    bio: "Implements speaker-booking agents at Stellar Dynamics. Collecting war stories from people who have had to apologize to humans their agents looped.",
+    interests: ["speaker CRM", "solutions engineering", "agent apologies"],
+    linkedinUrl: "https://linkedin.com/in/jax-helix-demo",
+  },
+  {
+    email: "sable.orbit@demo.space",
+    contactPolicy: "EVERYONE",
+    bio: "On-call for attendee-agent UIs at Orbit Desk Systems — the chat that has to work on lying Wi-Fi between ballrooms. Bring a failed demo, not a slide deck.",
+    interests: ["reliability", "attendee chat", "venue wifi"],
+    xHandle: "@SableOrbit",
+    githubUrl: "https://github.com/sable-orbit-demo",
+  },
+];
+
 /**
  * One paid company group block (#1798). Mirrors createGroupOrder +
  * claimGroupSeat: every seat has a Registration, claimed seats are
@@ -3687,6 +3879,11 @@ async function clearEventChildren(
 ): Promise<void> {
   console.log("🧹 Clearing existing rows for this event only…");
 
+  const delDirectory = await prisma.directoryProfile.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   directoryProfile: ${delDirectory.count}`);
+
   const delSignups = await prisma.sessionSignup.deleteMany({
     where: { eventId },
   });
@@ -3846,12 +4043,23 @@ async function clearEventChildren(
   });
   console.log(`   mediaPartnerApplication: ${delMediaPartnerApps.count}`);
 
-  const eventSponsorIds = (
-    await prisma.eventSponsor.findMany({
-      where: { eventId },
-      select: { id: true },
-    })
-  ).map((s) => s.id);
+  const eventSponsors = await prisma.eventSponsor.findMany({
+    where: { eventId },
+    select: { id: true, sponsorId: true },
+  });
+  const eventSponsorIds = eventSponsors.map((s) => s.id);
+  const eventSponsorCompanyIds = [
+    ...new Set(eventSponsors.map((s) => s.sponsorId)),
+  ];
+
+  if (eventSponsorCompanyIds.length > 0) {
+    const delPartnerContacts = await prisma.orgPartnerContact.deleteMany({
+      where: { sponsorId: { in: eventSponsorCompanyIds } },
+    });
+    console.log(`   orgPartnerContact: ${delPartnerContacts.count}`);
+  } else {
+    console.log("   orgPartnerContact: 0");
+  }
 
   const delEventSponsors = await prisma.eventSponsor.deleteMany({
     where: { eventId },
@@ -3961,6 +4169,7 @@ async function main() {
         startDate: true,
         endDate: true,
         timezone: true,
+        features: true,
       },
     });
 
@@ -4013,6 +4222,7 @@ async function main() {
           privacyPolicy: `AI Space Jam Privacy Policy\n\nWe collect registration and volunteer data only to operate the event. Contact sponsors@ai-space-jam.demo for data requests. This is sample demo policy content.`,
           termsOfService: `AI Space Jam Terms of Service\n\nTickets and sponsorships are subject to these demo terms. Not a real commercial offer. Contact sponsors@ai-space-jam.demo.`,
           refundPolicy: `AI Space Jam Refund Policy\n\nDemo event: refunds are simulated. For a real event, organizers would state cut-off dates here.`,
+          features: mergeEventFeatures(null, { attendee_directory: true }),
         },
         select: {
           id: true,
@@ -4022,6 +4232,7 @@ async function main() {
           startDate: true,
           endDate: true,
           timezone: true,
+          features: true,
         },
       });
       console.log(`   created event id=${event.id}`);
@@ -4069,6 +4280,9 @@ async function main() {
           privacyPolicy: `AI Space Jam Privacy Policy\n\nWe collect registration and volunteer data only to operate the event. Contact sponsors@ai-space-jam.demo for data requests. This is sample demo policy content.`,
           termsOfService: `AI Space Jam Terms of Service\n\nTickets and sponsorships are subject to these demo terms. Not a real commercial offer. Contact sponsors@ai-space-jam.demo.`,
           refundPolicy: `AI Space Jam Refund Policy\n\nDemo event: refunds are simulated. For a real event, organizers would state cut-off dates here.`,
+          features: mergeEventFeatures(event.features, {
+            attendee_directory: true,
+          }),
         },
       });
       console.log("✏️  Updated event scalars (slug preserved).");
@@ -4723,6 +4937,7 @@ async function main() {
     // ═══════════════════════════════════════════════════════
     console.log("\n🚀 Sponsor tiers & companies…");
     const tierByName = new Map<string, string>();
+    const sponsorIdByCompany = new Map<string, string>();
     for (const tier of TIERS) {
       const created = await prisma.sponsorTier.create({
         data: {
@@ -4817,6 +5032,7 @@ async function main() {
           seedBatch,
         },
       });
+      sponsorIdByCompany.set(s.companyName, sponsor.id);
       console.log(
         `   + ${s.companyName} → ${s.tierName} [${s.pipelineStage ?? (s.paid ? "PAID" : "COMMITTED")}]`
       );
@@ -4891,7 +5107,52 @@ async function main() {
           seedBatch,
         },
       });
+      sponsorIdByCompany.set(p.companyName, partner.id);
       console.log(`   + ${p.companyName} → ${p.tierName}`);
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — OrgPartnerContact on a subset of sponsors (#1798)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n📇 Partner contacts…");
+    const partnerContactSponsorIds = PARTNER_CONTACTS.map((pack) => {
+      const sponsorId = sponsorIdByCompany.get(pack.companyName);
+      if (!sponsorId) {
+        throw new Error(
+          `No seeded sponsor id for partner contacts on '${pack.companyName}'`
+        );
+      }
+      return sponsorId;
+    });
+    const delPartnerContacts = await prisma.orgPartnerContact.deleteMany({
+      where: { sponsorId: { in: partnerContactSponsorIds } },
+    });
+    console.log(`   cleared orgPartnerContact: ${delPartnerContacts.count}`);
+    let partnerContactCount = 0;
+    for (const pack of PARTNER_CONTACTS) {
+      const sponsorId = sponsorIdByCompany.get(pack.companyName)!;
+      const primaryCount = pack.contacts.filter((c) => c.isPrimary).length;
+      if (primaryCount !== 1) {
+        throw new Error(
+          `Sponsor '${pack.companyName}' must have exactly one primary contact (got ${primaryCount})`
+        );
+      }
+      for (const c of pack.contacts) {
+        await prisma.orgPartnerContact.create({
+          data: {
+            sponsorId,
+            name: c.name,
+            email: c.email,
+            role: c.role,
+            isPrimary: c.isPrimary,
+            sponsorPrimaryFor: c.isPrimary ? sponsorId : null,
+          },
+        });
+        partnerContactCount += 1;
+        console.log(
+          `   + ${c.name} @ ${pack.companyName} [${c.role}${c.isPrimary ? ", primary" : ""}]`
+        );
+      }
     }
 
     // ═══════════════════════════════════════════════════════
@@ -5248,6 +5509,57 @@ async function main() {
     }
 
     // ═══════════════════════════════════════════════════════
+    // INSERT — attendee directory profiles (#1798)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n📒 Attendee directory profiles…");
+    const delDirectoryProfiles = await prisma.directoryProfile.deleteMany({
+      where: { eventId },
+    });
+    console.log(`   cleared directoryProfile: ${delDirectoryProfiles.count}`);
+    const registrationsForDirectory = await prisma.registration.findMany({
+      where: { eventId },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+      },
+    });
+    const registrationByEmail = new Map(
+      registrationsForDirectory.map((r) => [r.email.toLowerCase(), r])
+    );
+    for (const profile of DIRECTORY_PROFILES) {
+      const reg = registrationByEmail.get(profile.email.toLowerCase());
+      if (!reg) {
+        throw new Error(
+          `Directory profile email '${profile.email}' has no registration on this event`
+        );
+      }
+      await prisma.directoryProfile.create({
+        data: {
+          registrationId: reg.id,
+          eventId,
+          visible: true,
+          fieldVisibility: {
+            ...DIRECTORY_FIELDS_SHOWN,
+            ...profile.fieldVisibility,
+          },
+          contactPolicy: profile.contactPolicy,
+          bio: profile.bio,
+          interests: profile.interests,
+          photoUrl: speakerPhotoUrl(`${reg.firstName} ${reg.lastName}`),
+          xHandle: profile.xHandle ?? null,
+          linkedinUrl: profile.linkedinUrl ?? null,
+          websiteUrl: profile.websiteUrl ?? null,
+          githubUrl: profile.githubUrl ?? null,
+        },
+      });
+      console.log(
+        `   + ${reg.firstName} ${reg.lastName} [${profile.contactPolicy}]`
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════
     // INSERT — FAQ / knowledge base
     // ═══════════════════════════════════════════════════════
     console.log("\n❓ FAQ items…");
@@ -5601,6 +5913,8 @@ async function main() {
     );
     console.log(`   virtual sessions: ${virtualSessionCount}`);
     console.log(`   broadcasts: 2 (SENT + DRAFT)`);
+    console.log(`   directory profiles: ${DIRECTORY_PROFILES.length}`);
+    console.log(`   partner contacts: ${partnerContactCount}`);
     console.log(`   scholarships: ${SCHOLARSHIPS.length}`);
     console.log(`   media registrations: ${MEDIA_REGISTRATIONS.length}`);
     console.log(
