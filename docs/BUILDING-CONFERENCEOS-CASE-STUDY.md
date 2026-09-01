@@ -394,7 +394,153 @@ PRs shows that cross-model review had value; it does not reveal production
 change-failure rate. Seven thousand passing tests show a large verification
 surface; they do not reveal availability or customer success.
 
-### Operator scorecard
+### DORA and SPACE: two complementary views of the system
+
+DORA and SPACE answer different questions, and ConferenceOS needs both.
+
+- **DORA** asks whether an application can move changes into production quickly
+  and recover safely when deployments fail. Its [current five-metric
+  model](https://dora.dev/guides/dora-metrics/) measures change lead time,
+  deployment frequency, failed-deployment recovery time, change fail rate, and
+  deployment rework rate. The unit of analysis is the delivered application or
+  service, not the developer and not the pull request.
+- **SPACE** asks whether software-development productivity is healthy across a
+  socio-technical system. The [original
+  framework](https://doi.org/10.1145/3454122.3454124) rejects any single
+  productivity metric and spans satisfaction and well-being, performance,
+  activity, communication and collaboration, and efficiency and flow. It also
+  distinguishes individual, team or group, and system perspectives.
+
+The distinction is particularly important for AI-assisted development. Agent
+activity can rise dramatically while customer delivery, production stability,
+operator well-being, or review flow gets worse. DORA's [2025 research on
+AI-assisted software development](https://dora.dev/research/2025/dora-report/)
+describes AI as an amplifier of an organization's existing strengths and
+weaknesses. ConferenceOS exhibited that dynamic directly: agents amplified
+candidate generation, while the quality of issue contracts, review capacity,
+test architecture, release controls, and human decisions determined whether
+that extra output became useful software or merely more work in process.
+
+The tables below therefore use three evidence states rather than a maturity
+score:
+
+- **Evidenced** means the snapshot contains a direct measure of the framework
+  dimension at an appropriate level.
+- **Partially evidenced** means the repository contains a useful leading
+  indicator or proxy, but not the framework's outcome measure.
+- **Not measured** means the case study cannot responsibly calculate the
+  measure from its evidence.
+
+This is an assessment of measurement coverage and operating alignment. It is
+not a certification by DORA, the SPACE authors, Google, Microsoft, GitHub, or
+any other framework steward.
+
+#### DORA comparison: strong enabling practices, incomplete delivery outcomes
+
+DORA groups its current metrics into throughput and instability. ConferenceOS
+has strong evidence about candidate integration and weak evidence about the
+production boundary. Consequently, none of the five DORA measures is directly
+calculable from this snapshot. One has a useful but incomplete proxy; the other
+four require production deployment and incident events that the case study did
+not capture.
+
+| DORA metric | What the framework measures | ConferenceOS evidence | Evidence state | Required next instrumentation |
+|---|---|---|---|---|
+| Change lead time | Commit to successful production deployment | 46-minute median from PR open to merge; 95% merged within 24 hours; five-file median | **Partially evidenced.** The measured interval begins after some implementation work and ends before production. It must not be relabeled as DORA lead time. | Link commit, PR, merge, release, and successful production-deployment events with one change identifier; report median and distribution by service and risk tier. |
+| Deployment frequency | Successful production deployments per period | Thousands of CI and preview events and 885 merged PRs | **Not measured.** A merge or Vercel preview is not a production deployment. | Emit an immutable production-deployment event containing release SHA, service, environment, start, success, and rollback state. Count only successful production deployments. |
+| Failed-deployment recovery time | Elapsed time to recover from a production deployment requiring immediate intervention | Workflow retries, CI repairs, preview failures, and fail-to-pass review histories | **Not measured.** Development and review failures are not production deployment failures. | Join each production deployment to incidents, rollback or remediation deployment, service restoration, and verification timestamps. |
+| Change fail rate | Proportion of production deployments requiring rollback, hotfix, or other immediate intervention | Selected Codex review rejected 16 of 32 reviewed PRs; many CI workflows failed or were cancelled | **Not measured.** Pre-merge rejection prevented defects from shipping and cannot be used as a production failure numerator. | Define an intervention taxonomy, then divide qualifying failed production deployments by all production deployments for the same service and period. |
+| Deployment rework rate | Proportion of deployments that are unplanned responses to a production incident | Rework is visible in review rounds and repair PRs, but production-motivated deployments are not classified | **Not measured.** Review rework and incident-driven deployment rework are different phenomena. | Mark deployments as planned, rollback, hotfix, or incident remediation and bind them to the originating incident and release. |
+
+This does not mean the DORA model is irrelevant to the evidence already
+collected. Several ConferenceOS practices are credible leading indicators:
+
+- small batches made changes easier to review and reverse;
+- automated tests, preview smoke, and security checks shortened feedback;
+- isolated worktrees and exact-head evidence reduced ambiguity about the
+  candidate under review;
+- WIP limits acknowledged that review and integration, not code generation,
+  were the constraint; and
+- outcome ledgers and post-failure repairs supported continual learning.
+
+These practices are aligned with improving delivery performance. They do not
+prove delivery performance. DORA explicitly advises teams to use the metrics at
+the application or service level, avoid disparate comparisons, and improve the
+system over time rather than turn metrics into competitive targets. The right
+next step is therefore a ConferenceOS baseline, not an unsupported comparison
+with an industry performance tier.
+
+#### SPACE comparison: rich activity telemetry, thin human telemetry
+
+SPACE makes the case study's central measurement limitation even clearer. The
+repository records enormous amounts of machine activity and some system flow,
+but almost no direct evidence of human satisfaction or perceived productivity.
+The framework's warning against treating commits, pull requests, or lines of
+code as productivity is especially relevant in a fleet where agents can create
+all three at machine speed.
+
+| SPACE dimension | ConferenceOS evidence | Evidence state | Responsible interpretation | Required next instrumentation |
+|---|---|---|---|---|
+| Satisfaction and well-being | Role separation, fail-closed gates, WIP limits, and explicit escalation paths were designed to reduce pressure to self-approve | **Not measured.** No validated survey, diary, interview, burnout, good-day, or frustration dataset exists. | Governance may create safer work, but repository controls cannot establish whether the product owner, reviewers, or operators experienced sustainable work. | Add a short recurring pulse covering satisfaction, confidence, cognitive load, review burden, interruption, and ability to surface bad news; pair it with periodic qualitative interviews or retrospectives. |
+| Performance | 7,517 tests passed at one exact CI head; authenticated review caught consequential defects; the product spans major conference workflows | **Partially evidenced.** Internal conformance and rejection quality are visible, but customer outcomes and production reliability are not. | Passing tests and review catches show verification performance, not organizer success or service performance. | Measure organizer task success, time saved, production error and incident rates, accessibility outcomes, support burden, and escaped defects by severity. |
+| Activity | 2,383 commits, 885 merged PRs, 44,481 workflow runs, review records, comments, tests, and changed-file counts | **Evidenced as activity telemetry.** | This is the best-measured SPACE dimension and the easiest to misuse. Activity explains load and process shape; it is not a productivity score or a proxy for value. | Retain the telemetry for diagnosis, cost, and capacity planning, but never rank humans or agents by commits, lines, comments, or workflow volume. |
+| Communication and collaboration | Issue contracts, PR discussions, independent cross-vendor review, builder-reviewer-owner separation, and explicit handoffs | **Partially evidenced.** Artifacts prove that coordination happened, but not its clarity, trust, inclusion, or effectiveness. | Exact-head protocols improved the fidelity of handoffs; repeated no-verdict rounds and owner-marker exceptions show coordination failure modes. | Measure handoff latency, clarification loops, unresolved-review age, rework caused by ambiguous contracts, knowledge concentration, and perceived review climate. |
+| Efficiency and flow | 46-minute PR median, 95% merged within 24 hours, five-file median, WIP caps, 3.3 review rounds per PR in a bounded sample, and six no-verdict invocations | **Partially evidenced.** Integration flow is observable; end-to-end flow, waiting before PR open, interruptions, and cognitive effort are not. | The fleet moved small candidates through integration quickly, but orchestration tax and review queues were material. Fast merging alone cannot establish efficient or sustainable flow. | Capture issue-ready to first-commit, first-commit to PR, review wait, adjudication time, merge-ready wait, deployment wait, context switches, and operator touch time. |
+
+At the SPACE levels of analysis, ConferenceOS is strongest at the system level,
+mixed at the team or fleet level, and weakest at the individual level. That is
+appropriate for repository telemetry, but insufficient for a claim about
+developer productivity. A defensible evaluation would combine observed system
+events with first-person human measures and would select multiple dimensions in
+tension. For example, faster PR flow should be read beside review burden,
+escaped defects, customer outcomes, and operator well-being.
+
+#### Combined assessment
+
+The two frameworks produce a more useful conclusion together than either does
+alone:
+
+1. **ConferenceOS strongly demonstrates candidate throughput and feedback, not
+   DORA delivery performance.** Production deployment and incident telemetry is
+   the missing boundary.
+2. **ConferenceOS strongly demonstrates activity and partially demonstrates
+   performance, collaboration, and flow, not holistic SPACE productivity.**
+   Human perception and customer outcomes are the missing boundaries.
+3. **The controls generally point in the right direction.** Small batches,
+   independent feedback, exact-head provenance, WIP limits, and continual
+   process repair are compatible with both frameworks.
+4. **The telemetry is unbalanced.** The easiest things to count - commits,
+   workflows, comments, and review rounds - are overrepresented, while the
+   outcomes that determine value and sustainability are underrepresented.
+5. **The next improvement is not more agent activity.** It is a joined evidence
+   system connecting code, review, deployment, incident, customer, cost, and
+   human-experience events.
+
+#### Measurement contract for the Gibson
+
+ConferenceOS was the learning environment; the Gibson should make the improved
+measurement model reproducible across coding harnesses without converting it
+into surveillance or a leaderboard. A minimal contract would include:
+
+| Evidence plane | Required Gibson record | Framework purpose | Guardrail |
+|---|---|---|---|
+| Change and delivery | Issue or intent ID, commit SHA, PR, merge, release, environment, deployment result, rollback, incident, recovery, and rework classification | Makes all five DORA metrics calculable at the application or service level | Never combine applications into a competitive score; retain raw timestamps and definitions so calculations are auditable. |
+| Review and quality | Exact head, reviewer and vendor, independence proof, finding severity, disposition, confirming test, adjudication time, and escape status | Connects SPACE performance and efficiency to the actual value and cost of cross-model review | Count confirmed unique findings, not comments; a check name or completed workflow is not a verdict. |
+| Flow and constraint | Ready time, claim time, first commit, PR open, review start, merge-ready, merge, deploy, wait reason, cancellation, and operator-touch minutes | Exposes SPACE efficiency and flow plus the constraint that should govern WIP | Use queue measures to improve the system, not to pressure an individual or maximize agent utilization. |
+| Collaboration | Contract revisions, clarification loops, handoffs, unresolved threads, ownership concentration, and review-provider failures | Makes SPACE communication and collaboration diagnosable | Pair telemetry with qualitative review; high message volume is not good collaboration. |
+| Human experience | Voluntary pulse measures for satisfaction, confidence, cognitive load, interruption, review burden, and psychological safety | Supplies the SPACE dimension the repository cannot infer | Aggregate and minimize collection; do not infer emotion from private text or use well-being data for ranking. |
+| Customer and service outcomes | Task success, time saved, support contacts, accessibility outcomes, service errors, incidents, and escaped defects | Grounds SPACE performance and interprets DORA changes in customer value | Collect only data justified by product consent and privacy policy; customer outcomes outrank proxy activity. |
+| Cost and sustainability | Model, CI, preview, review, operator, and incident cost per accepted and delivered outcome | Prevents speed or review volume from hiding economic waste | Do not optimize cost alone; read it beside quality, delivery, customer, and human measures. |
+
+The resulting Gibson dashboard should not display one universal productivity
+number. It should show a small constellation of measures in tension: delivery
+throughput beside instability, review catches beside review cost, activity
+beside customer performance, and flow beside human well-being. That would turn
+the main ConferenceOS lesson into an enforceable design principle: **measure the
+whole system that converts agent output into customer value, not the volume of
+output produced by the agents.**
+
+### Gene Kim / DevOps operating scorecard
 
 | Lens | Evidence | Operator assessment | Next control or measure |
 |---|---|---|---|
