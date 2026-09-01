@@ -81,13 +81,13 @@ const ORGANIZATION = {
   heroSubhead: null as string | null,
   sizzleVideoUrl: "/events/ai-space-jam/sizzle.mp4" as string | null,
   sizzlePosterUrl: "/events/ai-space-jam/sizzle-poster.jpg" as string | null,
-  contactEmail: null as string | null,
-  newsletterUrl: null as string | null,
-  linkedinUrl: null as string | null,
-  youtubeUrl: null as string | null,
-  xUrl: null as string | null,
-  instagramUrl: null as string | null,
-  facebookUrl: null as string | null,
+  contactEmail: "hello@ai-space-jam.demo" as string | null,
+  newsletterUrl: "https://ai-space-jam.demo/newsletter" as string | null,
+  linkedinUrl: "https://linkedin.com/company/ai-space-jam-demo" as string | null,
+  youtubeUrl: "https://youtube.com/@aispacejamdemo" as string | null,
+  xUrl: "https://x.com/aispacejamdemo" as string | null,
+  instagramUrl: "https://instagram.com/aispacejamdemo" as string | null,
+  facebookUrl: "https://facebook.com/aispacejamdemo" as string | null,
 };
 
 /** The event the homepage hero leads with, matched by slug. */

@@ -20,8 +20,10 @@
  * sessions with SessionSpeakers, ticket types (sold-out story), event-scoped
  * sponsor tiers + EventSponsors, a few session recaps/reviews for the recap page,
  * conference-level EventReview social proof, event-scoped EventMember ACL
- * (OWNER/ADMIN/REVIEWER), and one published OffsiteEvent (Cupola reception
- * aboard the ISS — no mapsUrl).
+ * (OWNER/ADMIN/REVIEWER), one published OffsiteEvent (Cupola reception
+ * aboard the ISS — no mapsUrl), and a resolved Sponsors-queue SupportCase
+ * plus the shared UnroutedInboundEmail row for the cross-event Sponsors
+ * inbox (#1798 / #1745).
  *
  * HARD SAFETY
  * ───────────
@@ -52,6 +54,7 @@ import {
 } from "../src/lib/seed-fixture-guards";
 import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 import { makeSeedBatch } from "./seed-batch";
+import { seedOrbitalSummitSponsorsInbox } from "./lib/seed-sponsors-inbox";
 
 // ─── Prod host guard (B-5 — same pattern as scripts/seed-rcc-booths.ts) ─
 // This script is destructive for its event's children. Refuse every host in
@@ -1881,6 +1884,8 @@ async function main() {
       });
       console.log(`   + ${s.companyName} → ${s.tierName}`);
     }
+
+    await seedOrbitalSummitSponsorsInbox(prisma, eventId, EVENT_SLUG);
 
     // ═══════════════════════════════════════════════════════
     // INSERT — offsite events (published social / venue extras)
