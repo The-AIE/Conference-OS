@@ -123,3 +123,13 @@ d264d657ca5be2ea2b94fabb6bc2450aed491c09:tests/spec/auth-matrix.spec.ts:stripe-a
 # extracted. Hand-verified at the exact historical commit: this is an ordinary
 # TypeScript declaration with an empty-array default, not credential material.
 f96c2e5ed5425b94f793eb52d34f24c264542f98:src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts:linkedin-client-secret:45
+
+# 2026-09-01, #1788 (PR #1789): the case-study PDF builder's intermediate
+# markdown was committed by accident from its scratch directory (tmp/pdfs/,
+# now gitignored). Its appendix header states the source commit the render was
+# generated from, and the generic-api-key rule matched that 40-character hex
+# git SHA. Hand-verified at the exact historical commit: a git commit
+# identifier in prose, not credential material. The commit that removed the
+# file cannot clear the finding — gitleaks scans full history and every fetched
+# ref, so this one reds the `secrets` job on every open PR until suppressed.
+025ddbbb50c264c98b163e95c03944b19520f261:tmp/pdfs/conferenceos-case-study/conferenceos-build-case-study.md:generic-api-key:2045
