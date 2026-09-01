@@ -495,8 +495,8 @@ Cortex separates what was ingested from what an agent should normally trust:
 | Layer | Contents | Primary interface | Why it exists |
 |---|---|---|---|
 | **Corpus** | Source documents and embedded chunks, including repository material, connector output, transcripts, notes, and direct ingests | `cortex_search` | High-recall drill-down when a curated fact lacks enough detail |
-| **Assertions** | Atomic, curated, provenanced facts classified as episodic, semantic, or procedural | `cortex_recall` | A small, high-signal memory surface that can safely steer an agent |
-| **Entities and links** | Named people, companies, projects, places, and their links to assertions or sources | `cortex_who_is` | A navigable organizational context layer rather than keyword-only retrieval |
+| **Assertions** | Atomic, curated, provenanced facts classified as episodic, semantic, or procedural | `cortex_recall` | A small, high-signal advisory memory surface; agents must verify mutable facts against live systems |
+| **Entities; links scaffolded** | Named people, companies, projects, and places, plus a schema and read path for links to assertions or sources | `cortex_who_is` | A foundation for navigable organizational context; at the verified commit, entity rows existed but application code did not yet populate `entity_links` |
 | **Control records** | OAuth token hashes, connector watermarks, schema version, and client attribution | Auth, cron, and `cortex_doctor` | Operational safety, incremental ingestion, revocation, and health evidence |
 
 Assertions are bi-temporal. `valid_from` and `valid_until` describe when a claim
