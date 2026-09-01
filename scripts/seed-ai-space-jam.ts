@@ -17,18 +17,18 @@ import { createPrismaClient } from "@/lib/prisma-factory";
  * characters/franchises (including no Warner Bros / Looney Tunes imagery).
  *
  * Populates: tracks, sessions/speakers, tickets, iconic 14-sponsor lineup,
- * structured vendors (#738 / #362) linked to expense items, expenses,
- * registrations (including one paid GroupOrder with mixed claimed/unclaimed
- * seats), scholarships, volunteers, session signups, CFP submissions
- * (+ scores on UNDER_REVIEW), session reviews, conference-level EventReview
- * social proof, event-scoped EventMember ACL (OWNER/ADMIN/REVIEWER),
- * media credentials (#791) and media-partner applications (#1248), a
- * Sponsors-queue SupportCase plus the shared UnroutedInboundEmail row for
- * the cross-event Sponsors inbox (#1798 / #1745), a Production Hub project
- * generated from the single-track Playbook plus a handful of live
- * follow-up tasks (#1798), VirtualSession rows on existing keynote/
- * high-profile sessions, and inert Broadcast / BroadcastRecipient
- * campaign examples.
+ * event-scoped BoothSpace expo-floor inventory (#1798), structured vendors
+ * (#738 / #362) linked to expense items, expenses, registrations (including
+ * one paid GroupOrder with mixed claimed/unclaimed seats), scholarships,
+ * volunteers, session signups, CFP submissions (+ scores on UNDER_REVIEW),
+ * session reviews, conference-level EventReview social proof, event-scoped
+ * EventMember ACL (OWNER/ADMIN/REVIEWER), media credentials (#791) and
+ * media-partner applications (#1248), a Sponsors-queue SupportCase plus the
+ * shared UnroutedInboundEmail row for the cross-event Sponsors inbox
+ * (#1798 / #1745), a Production Hub project generated from the single-track
+ * Playbook plus a handful of live follow-up tasks (#1798), VirtualSession
+ * rows on existing keynote/high-profile sessions, and inert Broadcast /
+ * BroadcastRecipient campaign examples.
  *
  * HARD SAFETY
  * ───────────
@@ -1460,6 +1460,171 @@ const SPONSORS: SponsorSeed[] = [
     tierName: "Community",
     paid: false,
     pipelineStage: "PROSPECT",
+  },
+];
+
+// ─── Expo floor (BoothSpace inventory) ─────────────────────
+
+type BoothFloorGeometry = { x: number; y: number; w: number; h: number };
+
+type BoothFloorSeed = {
+  boothNumber: string;
+  sizeLabel: string;
+  geometry: BoothFloorGeometry;
+  status: "AVAILABLE" | "HELD" | "ASSIGNED";
+  /**
+   * Company name of an already-seeded EventSponsor on this event. Required
+   * for ASSIGNED (and used for HELD mid-negotiation holds). Looked up after
+   * the sponsor insert — never a hardcoded EventSponsor id.
+   */
+  sponsorCompanyName?: string;
+  /** Days from seed-run now; only consumed when status is HELD. */
+  heldUntilDays?: number;
+  price?: number;
+  notes?: string;
+};
+
+/**
+ * Fictional Orbital Assembly Hall expo floor for AI Space Jam (#1798).
+ *
+ * Geometry is percentage coords of a notional floor plan ({x,y,w,h}, 0–100).
+ * The organizer Booths tab and the sponsor BoothPicker render inventory as a
+ * CSS grid of status cards and never paint `BoothSpace.mapUrl` or `geometry`,
+ * so this seed stores `mapUrl: null`. The only real floor-plan images in
+ * `public/` are Raleigh Convention Center assets and must not be reused here.
+ *
+ * Premium / stage-adjacent row sits closer to y:0; standard aisle and back
+ * row follow. ASSIGNED/HELD booth numbers match EventSponsor.boothNumber.
+ */
+const BOOTH_FLOOR_SPACES: BoothFloorSeed[] = [
+  // Premium row — stage-adjacent (y ≈ 8)
+  {
+    boothNumber: "P1",
+    sizeLabel: "20x10",
+    geometry: { x: 4, y: 8, w: 16, h: 8 },
+    status: "ASSIGNED",
+    sponsorCompanyName: "Mars Colonization Project",
+    notes: "Stage-adjacent presenting island",
+  },
+  {
+    boothNumber: "P2",
+    sizeLabel: "20x10",
+    geometry: { x: 22, y: 8, w: 16, h: 8 },
+    status: "ASSIGNED",
+    sponsorCompanyName: "Helios Dynamics",
+    notes: "Stage-adjacent presenting island",
+  },
+  {
+    boothNumber: "G1",
+    sizeLabel: "20x10",
+    geometry: { x: 40, y: 8, w: 16, h: 8 },
+    status: "ASSIGNED",
+    sponsorCompanyName: "Kepler Intelligence",
+    notes: "Premium gold island, main-stage sightline",
+  },
+  {
+    boothNumber: "G3",
+    sizeLabel: "10x10",
+    geometry: { x: 58, y: 8, w: 8, h: 8 },
+    status: "ASSIGNED",
+    sponsorCompanyName: "Nova Foundry",
+    notes: "Premium gold inline",
+  },
+  {
+    boothNumber: "G4",
+    sizeLabel: "10x10",
+    geometry: { x: 68, y: 8, w: 8, h: 8 },
+    status: "HELD",
+    sponsorCompanyName: "Parsec Ventures",
+    heldUntilDays: 4,
+    notes: "Hold while Parsec Ventures finalizes Gold paperwork",
+  },
+  {
+    boothNumber: "101",
+    sizeLabel: "10x12",
+    geometry: { x: 78, y: 6, w: 8, h: 10 },
+    status: "AVAILABLE",
+    price: 150_000,
+    notes: "End-cap island, 10x12 upcharge",
+  },
+  // Standard aisle — mid hall (y ≈ 28)
+  {
+    boothNumber: "S1",
+    sizeLabel: "10x10",
+    geometry: { x: 4, y: 28, w: 8, h: 8 },
+    status: "ASSIGNED",
+    sponsorCompanyName: "Cygnus Robotics",
+  },
+  {
+    boothNumber: "S3",
+    sizeLabel: "10x10",
+    geometry: { x: 14, y: 28, w: 8, h: 8 },
+    status: "ASSIGNED",
+    sponsorCompanyName: "Redshift Research",
+  },
+  {
+    boothNumber: "S5",
+    sizeLabel: "10x10",
+    geometry: { x: 24, y: 28, w: 8, h: 8 },
+    status: "HELD",
+    sponsorCompanyName: "Orbital Freight Co",
+    heldUntilDays: 6,
+    notes: "Hold while Orbital Freight Co confirms Silver",
+  },
+  {
+    boothNumber: "201",
+    sizeLabel: "10x10",
+    geometry: { x: 34, y: 28, w: 8, h: 8 },
+    status: "AVAILABLE",
+  },
+  {
+    boothNumber: "202",
+    sizeLabel: "10x10",
+    geometry: { x: 44, y: 28, w: 8, h: 8 },
+    status: "AVAILABLE",
+  },
+  {
+    boothNumber: "203",
+    sizeLabel: "10x10",
+    geometry: { x: 54, y: 28, w: 8, h: 8 },
+    status: "AVAILABLE",
+  },
+  {
+    boothNumber: "204",
+    sizeLabel: "10x10",
+    geometry: { x: 64, y: 28, w: 8, h: 8 },
+    status: "AVAILABLE",
+  },
+  {
+    boothNumber: "205",
+    sizeLabel: "10x10",
+    geometry: { x: 74, y: 28, w: 8, h: 8 },
+    status: "AVAILABLE",
+  },
+  // Back row (y ≈ 48)
+  {
+    boothNumber: "301",
+    sizeLabel: "10x10",
+    geometry: { x: 4, y: 48, w: 8, h: 8 },
+    status: "AVAILABLE",
+  },
+  {
+    boothNumber: "302",
+    sizeLabel: "10x10",
+    geometry: { x: 14, y: 48, w: 8, h: 8 },
+    status: "AVAILABLE",
+  },
+  {
+    boothNumber: "303",
+    sizeLabel: "10x10",
+    geometry: { x: 24, y: 48, w: 8, h: 8 },
+    status: "AVAILABLE",
+  },
+  {
+    boothNumber: "304",
+    sizeLabel: "10x10",
+    geometry: { x: 34, y: 48, w: 8, h: 8 },
+    status: "AVAILABLE",
   },
 ];
 
@@ -3665,6 +3830,11 @@ async function clearEventChildren(
   });
   console.log(`   sponsorCompTicket: ${delComp.count}`);
 
+  // BoothSpace.eventSponsorId Restricts EventSponsor delete — drop the floor
+  // first (event-scoped) so re-seed can recreate both.
+  const delBooths = await prisma.boothSpace.deleteMany({ where: { eventId } });
+  console.log(`   boothSpace: ${delBooths.count}`);
+
   // MEDIA-kind applications Restrict on SponsorTier; registrations may
   // point at EventSponsor. Clear both before eventSponsor / sponsorTier.
   const delMediaRegs = await prisma.mediaRegistration.deleteMany({
@@ -3683,19 +3853,10 @@ async function clearEventChildren(
     })
   ).map((s) => s.id);
 
-  if (eventSponsorIds.length > 0) {
-    await prisma.boothSpace.updateMany({
-      where: { eventId, eventSponsorId: { in: eventSponsorIds } },
-      data: { eventSponsorId: null, status: "AVAILABLE" },
-    });
-
-    const delEventSponsors = await prisma.eventSponsor.deleteMany({
-      where: { eventId },
-    });
-    console.log(`   eventSponsor: ${delEventSponsors.count}`);
-  } else {
-    console.log("   eventSponsor: 0");
-  }
+  const delEventSponsors = await prisma.eventSponsor.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   eventSponsor: ${delEventSponsors.count}`);
 
   const delAddOns = await prisma.sponsorAddOn.deleteMany({ where: { eventId } });
   console.log(`   sponsorAddOn: ${delAddOns.count}`);
@@ -4734,6 +4895,93 @@ async function main() {
     }
 
     // ═══════════════════════════════════════════════════════
+    // INSERT — expo floor BoothSpace inventory (#1798)
+    // ═══════════════════════════════════════════════════════
+    // Geometry is stored for a future overlay; the current Booths tab and
+    // sponsor picker render a CSS grid and do not require mapUrl. No
+    // Orbital Assembly Hall floor-plan asset exists under public/, and the
+    // RCC images must not be reused for this fictional venue.
+    console.log(`\n🗺️  Expo floor at ${venue.name}…`);
+    const delFloor = await prisma.boothSpace.deleteMany({
+      where: { eventId },
+    });
+    if (delFloor.count > 0) {
+      console.log(`   cleared ${delFloor.count} existing BoothSpace row(s)`);
+    }
+
+    const eventSponsorsForFloor = await prisma.eventSponsor.findMany({
+      where: { eventId },
+      select: {
+        id: true,
+        boothNumber: true,
+        sponsor: { select: { companyName: true } },
+      },
+    });
+    const eventSponsorByCompany = new Map(
+      eventSponsorsForFloor.map((es) => [es.sponsor.companyName, es])
+    );
+
+    let assignedCount = 0;
+    let heldCount = 0;
+    let availableCount = 0;
+    for (const spec of BOOTH_FLOOR_SPACES) {
+      let eventSponsorId: string | null = null;
+      if (spec.sponsorCompanyName) {
+        const es = eventSponsorByCompany.get(spec.sponsorCompanyName);
+        if (!es) {
+          throw new Error(
+            `Booth ${spec.boothNumber} expected EventSponsor '${spec.sponsorCompanyName}' on this event — no dangling ids.`
+          );
+        }
+        if (es.boothNumber && es.boothNumber !== spec.boothNumber) {
+          throw new Error(
+            `Booth number mismatch: EventSponsor '${spec.sponsorCompanyName}' has '${es.boothNumber}', floor spec has '${spec.boothNumber}'.`
+          );
+        }
+        eventSponsorId = es.id;
+      } else if (spec.status === "ASSIGNED") {
+        throw new Error(
+          `Booth ${spec.boothNumber} is ASSIGNED but has no sponsorCompanyName.`
+        );
+      }
+
+      const heldUntil =
+        spec.status === "HELD"
+          ? new Date(
+              Date.now() + (spec.heldUntilDays ?? 4) * 24 * 60 * 60 * 1000
+            )
+          : null;
+
+      await prisma.boothSpace.create({
+        data: {
+          eventId,
+          boothNumber: spec.boothNumber,
+          sizeLabel: spec.sizeLabel,
+          geometry: spec.geometry,
+          mapUrl: null,
+          status: spec.status,
+          eventSponsorId,
+          heldUntil,
+          price: spec.price ?? null,
+          notes:
+            spec.notes ??
+            `AI Space Jam expo floor at ${venue.name}`,
+        },
+      });
+
+      if (spec.status === "ASSIGNED") assignedCount += 1;
+      else if (spec.status === "HELD") heldCount += 1;
+      else availableCount += 1;
+      console.log(
+        `   + ${spec.boothNumber} ${spec.sizeLabel} [${spec.status}]` +
+          (spec.sponsorCompanyName ? ` → ${spec.sponsorCompanyName}` : "")
+      );
+    }
+    console.log(
+      `   booths: ${BOOTH_FLOOR_SPACES.length} (ASSIGNED ${assignedCount}, HELD ${heldCount}, AVAILABLE ${availableCount})`
+    );
+
+    // ═══════════════════════════════════════════════════════
     // INSERT — MEDIA-kind tier, media credentials, partner apps (#1798)
     // ═══════════════════════════════════════════════════════
     // Idempotent: clearEventChildren already deleted event-scoped
@@ -5337,6 +5585,7 @@ async function main() {
     console.log(`   sessions per trackId: ${JSON.stringify(trackCounts)}`);
     console.log(`   ticket types: ${TICKET_TYPES.length}`);
     console.log(`   sponsors: ${SPONSORS.length}`);
+    console.log(`   booth spaces: ${BOOTH_FLOOR_SPACES.length}`);
     console.log(`   cfp submissions: ${cfpCount} (scores: ${cfpScoreTotal})`);
     console.log(`   session reviews: ${reviewTotal}`);
     console.log(`   event reviews: ${EVENT_REVIEWS.length}`);
