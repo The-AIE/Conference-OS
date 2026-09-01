@@ -486,10 +486,10 @@ instance. Its frozen evaluation snapshot contained 2,151 live assertions and
 recorded **R@5 of 0.9217 and MRR of 0.8334**. Those are retrieval-quality
 measures, not software-delivery outcomes.
 
-By 2026-08-24, the fleet dispatch template made scoped Cortex recall step zero:
-query the subsystem and mechanism before writing code, use raw search only when
-recall lacks detail, and report any contradiction with the issue contract. The
-layered design became:
+By 2026-08-24, the fleet dispatch template made scoped Cortex recall a required
+pre-implementation step: query the subsystem and mechanism before writing code,
+use raw search only when recall lacks detail, and report any contradiction with
+the issue contract. The layered design became:
 
 | Stage | Before standardized Cortex recall | With Cortex in the dispatch loop |
 |---|---|---|
@@ -508,7 +508,10 @@ review labels the production-branch/database-isolation constraint as Cortex
 recall, while the final spec says the live query returned no existing entry and
 the constraint came from repository documents and session memory. The nulls are
 useful evidence, but the contradiction means this study cannot count the setup
-finding as a verified Cortex-assisted catch.
+finding as a verified Cortex-assisted catch. The likely mechanical explanation
+is that the final spec retained a section titled `Cortex recall` even though the
+section body recorded a null result, and a downstream review lens quoted the
+heading as provenance.
 
 The honest before/after result is therefore asymmetric:
 
