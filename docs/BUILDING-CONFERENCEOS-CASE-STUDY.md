@@ -441,10 +441,10 @@ DORA groups its current metrics into throughput and instability. ConferenceOS
 has strong evidence about candidate integration and weak evidence about the
 production boundary. The current DORA guide uses the term **instability** for
 the factor composed of change fail rate and deployment rework rate.
-Consequently, none of the five DORA measures is directly calculable from this
-snapshot. All five require production deployment or incident events that the
-case study did not capture. PR latency remains a useful local leading indicator,
-but it is not partial measurement of a DORA outcome.
+Independently of that terminology, none of the five DORA measures is directly
+calculable from this snapshot because the case study did not capture the
+required production deployment or incident events. PR latency remains a useful
+local leading indicator, but it is not partial measurement of a DORA outcome.
 
 | DORA metric | What the framework measures | ConferenceOS evidence | Evidence state | Required next instrumentation |
 |---|---|---|---|---|
