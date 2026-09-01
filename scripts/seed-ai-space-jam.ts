@@ -21,9 +21,11 @@ import { createPrismaClient } from "@/lib/prisma-factory";
  * registrations, scholarships, volunteers, session signups, CFP submissions
  * (+ scores on UNDER_REVIEW), session reviews, conference-level EventReview
  * social proof, event-scoped EventMember ACL (OWNER/ADMIN/REVIEWER),
- * media credentials (#791) and media-partner applications (#1248), and
- * a Sponsors-queue SupportCase plus the shared UnroutedInboundEmail row
- * for the cross-event Sponsors inbox (#1798 / #1745).
+ * media credentials (#791) and media-partner applications (#1248), a
+ * Sponsors-queue SupportCase plus the shared UnroutedInboundEmail row for
+ * the cross-event Sponsors inbox (#1798 / #1745), and a Production Hub
+ * project generated from the single-track Playbook plus a handful of live
+ * follow-up tasks (#1798).
  *
  * HARD SAFETY
  * ───────────
@@ -41,19 +43,26 @@ import { createPrismaClient } from "@/lib/prisma-factory";
  *     DATABASE_URL="..." npx tsx scripts/seed-ai-space-jam.ts
  */
 
-import type {
-  PrismaClient,
-  CfpStatus,
-  ScholarshipCategory,
-  SessionType,
-  TalkFormat,
-  TalkLevel,
+import {
+  Prisma,
+  type PrismaClient,
+  type CfpStatus,
+  type ScholarshipCategory,
+  type SessionType,
+  type TalkFormat,
+  type TalkLevel,
 } from "@prisma/client";
 import { matchesProtectedDatabaseHost } from "../src/lib/protected-database-hosts";
 import {
   assertSeedSpeakerCompanyAllowed,
   assertSeedTicketTypeAllowed,
 } from "../src/lib/seed-fixture-guards";
+import {
+  anchorUtcMidnight,
+  buildAnchoredPlaybookPlan,
+  parseProjectTemplateItems,
+} from "../src/lib/project-template-core";
+import { ALL_CURATED_PROJECT_TEMPLATES } from "../src/lib/project-template-defaults";
 import { makeSeedBatch } from "./seed-batch";
 import { isMainModule } from "./lib/is-main.mjs";
 import { seedAiSpaceJamSponsorsInbox } from "./lib/seed-sponsors-inbox";
@@ -1896,6 +1905,190 @@ const EVENT_MEMBERS: EventMemberBlueprint[] = [
   { email: "lina.panel@demo.space", role: "REVIEWER" },
 ];
 
+/**
+ * Curated Playbook that fits a one-room ~200-attendee conference. Matches
+ * `ensureAndListProjectTemplates()`'s stable id — we upsert via the seed
+ * Prisma client rather than calling that helper, which imports `server-only`
+ * `@/lib/db`.
+ */
+const PRODUCTION_HUB_PLAYBOOK_ID = "playbook-single-track-200" as const;
+const PRODUCTION_HUB_PROJECT_NAME = "AI Space Jam 2027 Production Plan";
+const PRODUCTION_HUB_PROJECT_COLOR = "#307FE2";
+/** Venue is locked and the event is already on sale — that phase is done. */
+const PRODUCTION_HUB_DONE_MILESTONE = "Venue & ops";
+
+/**
+ * ProjectTaskNote.authorClerkId is required and is resolved as a Clerk id
+ * against EventMember.userId (`resolveMemberDisplay` → "Former member").
+ * This fixture's EventMembers all have userId: null, so there is no
+ * seed-safe author identity. Do not stuff an email into the Clerk-id
+ * field, and do not invent a fake `user_*` id. Task notes are omitted
+ * from this seed for that reason; wipe still deletes leftover note rows
+ * so a re-run after a previous seed stays clean. createdByClerkId /
+ * assigneeClerkId on Project/Task stay null (those fields are optional).
+ */
+
+type ExtraProductionTaskStatus =
+  | "TODO"
+  | "IN_PROGRESS"
+  | "BLOCKED"
+  | "DONE";
+type ExtraProductionTaskPriority = "LOW" | "MEDIUM" | "HIGH";
+
+type ExtraProductionTask = {
+  title: string;
+  description: string;
+  /** Playbook milestone name, or null for the backlog column. */
+  milestone: string | null;
+  status: ExtraProductionTaskStatus;
+  priority: ExtraProductionTaskPriority;
+  startAt?: Date;
+  dueAt?: Date;
+  completedAt?: Date;
+  blockedReason?: string;
+  tags?: string[];
+};
+
+/** Playbook task titles whose demo status should not stay the default TODO. */
+const PLAYBOOK_TASK_STATUS_OVERRIDES: Record<
+  string,
+  { status: ExtraProductionTaskStatus; completedAt: Date }
+> = {
+  "Lock venue contract": {
+    status: "DONE",
+    completedAt: et("2026-07-20", "15:00"),
+  },
+  "Publish CFP": {
+    status: "DONE",
+    completedAt: et("2026-08-12", "14:00"),
+  },
+  "Open early-bird registration": {
+    status: "DONE",
+    completedAt: et("2026-09-01", "00:00"),
+  },
+  "Confirm AV / livestream vendor": {
+    status: "DONE",
+    completedAt: et("2026-08-22", "16:30"),
+  },
+};
+
+const EXTRA_PRODUCTION_TASKS: ExtraProductionTask[] = [
+  {
+    title: "Walk Raleigh Convention Center load-in path with venue ops",
+    description:
+      "Confirm dock hours, freight elevator, and the badge-print staging alcove before the room block is released.",
+    milestone: "Venue & ops",
+    status: "DONE",
+    priority: "MEDIUM",
+    startAt: et("2026-07-01", "09:00"),
+    dueAt: et("2026-07-08", "17:00"),
+    completedAt: et("2026-07-08", "16:00"),
+    tags: ["venue"],
+  },
+  {
+    title: "Lock Dr. Nebula Vex keynote hold",
+    description:
+      "Verbal hold is in; get the rider and travel window in writing so Program can publish the CFP with a named closer.",
+    milestone: "Program",
+    status: "DONE",
+    priority: "HIGH",
+    startAt: et("2026-07-15", "09:00"),
+    dueAt: et("2026-08-04", "17:00"),
+    completedAt: et("2026-08-04", "11:30"),
+    tags: ["program", "keynote"],
+  },
+  {
+    title: "Draft speaker travel packet",
+    description:
+      "Hotel, ground transport, and rehearsal-slot template for accepted speakers. CFP is still open; packet ships with acceptances.",
+    milestone: "Program",
+    status: "IN_PROGRESS",
+    priority: "HIGH",
+    startAt: et("2026-08-20", "09:00"),
+    dueAt: et("2026-10-15", "17:00"),
+    tags: ["program"],
+  },
+  {
+    title: "Stand up scholarship scoring sheet",
+    description:
+      "Rubric + reviewer assignments for the next scoring round. Early-bird is already on sale; scholarship decisions need a published date.",
+    milestone: "Registration",
+    status: "IN_PROGRESS",
+    priority: "MEDIUM",
+    startAt: et("2026-08-25", "09:00"),
+    dueAt: et("2026-09-30", "17:00"),
+    tags: ["registration"],
+  },
+  {
+    title: "Livestream encoder firmware RMA",
+    description:
+      "Backup encoder failed the August dry-run. Launchpad AV opened an RMA; show-week livestream still has a single point of failure until the loaner lands.",
+    milestone: null,
+    status: "BLOCKED",
+    priority: "HIGH",
+    startAt: et("2026-08-18", "09:00"),
+    dueAt: et("2026-10-15", "17:00"),
+    blockedReason:
+      "Launchpad AV is waiting on a manufacturer RMA for the backup encoder; no loaner ETA before 2026-10-15.",
+    tags: ["av", "blocked"],
+  },
+  {
+    title: "Sponsor prospectus v2 legal review",
+    description:
+      "Helios Dynamics wants category exclusivity language in the prospectus. Parked until counsel returns the clause.",
+    milestone: null,
+    status: "BLOCKED",
+    priority: "MEDIUM",
+    startAt: et("2026-08-01", "09:00"),
+    dueAt: et("2026-09-15", "17:00"),
+    blockedReason:
+      "Outside counsel still holding the Helios Dynamics exclusivity clause redlines.",
+    tags: ["sponsors", "legal"],
+  },
+  {
+    title: "Order volunteer t-shirts + lanyards",
+    description:
+      "Perigee Design has last year's sizes. Confirm volunteer-need headcount before the April print slot.",
+    milestone: "Show week",
+    status: "TODO",
+    priority: "LOW",
+    startAt: et("2027-04-01", "09:00"),
+    dueAt: et("2027-05-15", "17:00"),
+    tags: ["show-week"],
+  },
+  {
+    title: "Confirm ADA seating hold with venue",
+    description:
+      "Wheelchair plus companion seats for the main room, and a quiet-room hold off the lobby.",
+    milestone: "Registration",
+    status: "TODO",
+    priority: "HIGH",
+    startAt: et("2026-11-01", "09:00"),
+    dueAt: et("2026-12-01", "17:00"),
+    tags: ["registration", "access"],
+  },
+  {
+    title: "Record Aiden agent greeting VO",
+    description:
+      "Backlog: 20-second lobby greeter line that matches the public agentGreeting copy. No milestone until we pick a voice actor.",
+    milestone: null,
+    status: "TODO",
+    priority: "LOW",
+    tags: ["backlog"],
+  },
+  {
+    title: "Print speaker room-drop sheets",
+    description:
+      "One-pager per speaker with session time, room, and run-of-show contact. Print the week of show.",
+    milestone: "Show week",
+    status: "TODO",
+    priority: "MEDIUM",
+    startAt: et("2027-06-08", "09:00"),
+    dueAt: et("2027-06-14", "17:00"),
+    tags: ["show-week"],
+  },
+];
+
 const MEDIA_REVIEWER_EMAIL = EVENT_MEMBERS[1]!.email;
 
 /**
@@ -3358,6 +3551,73 @@ async function clearEventChildren(
   // NOTE: global Sponsor and Venue rows are intentionally NOT deleted.
 }
 
+/**
+ * Seed-script twin of `ensureAndListProjectTemplates()`: upsert the curated
+ * global Playbook catalog through THIS process's Prisma client. Do not import
+ * the helper — it pulls `server-only` `@/lib/db`.
+ */
+async function ensureCuratedProjectTemplates(
+  prisma: PrismaClient,
+): Promise<void> {
+  for (const tpl of ALL_CURATED_PROJECT_TEMPLATES) {
+    const sectionsJson = tpl.sections
+      ? (tpl.sections as Prisma.InputJsonValue)
+      : Prisma.DbNull;
+    const figuresJson = tpl.figures
+      ? (tpl.figures as Prisma.InputJsonValue)
+      : Prisma.DbNull;
+    await prisma.projectTemplate.upsert({
+      where: { id: tpl.id },
+      create: {
+        id: tpl.id,
+        name: tpl.name,
+        description: tpl.description,
+        itemsJson: tpl.items as Prisma.InputJsonValue,
+        sectionsJson,
+        figuresJson,
+        createdByClerkId: null,
+      },
+      update: {
+        name: tpl.name,
+        description: tpl.description,
+        itemsJson: tpl.items as Prisma.InputJsonValue,
+        sectionsJson,
+        figuresJson,
+      },
+    });
+  }
+}
+
+/**
+ * Event-scoped Production Hub wipe. Notes/attachments have no eventId —
+ * delete through the task relation. Templates are global and are not touched.
+ */
+async function clearEventProductionHub(
+  prisma: PrismaClient,
+  eventId: string,
+): Promise<void> {
+  const delNotes = await prisma.projectTaskNote.deleteMany({
+    where: { task: { eventId } },
+  });
+  console.log(`   projectTaskNote: ${delNotes.count}`);
+  const delAttachments = await prisma.projectTaskAttachment.deleteMany({
+    where: { task: { eventId } },
+  });
+  console.log(`   projectTaskAttachment: ${delAttachments.count}`);
+  const delTasks = await prisma.projectTask.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   projectTask: ${delTasks.count}`);
+  const delMilestones = await prisma.projectMilestone.deleteMany({
+    where: { project: { eventId } },
+  });
+  console.log(`   projectMilestone: ${delMilestones.count}`);
+  const delProjects = await prisma.project.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   project: ${delProjects.count}`);
+}
+
 // ─── Main ──────────────────────────────────────────────────
 
 async function main() {
@@ -3908,6 +4168,172 @@ async function main() {
       console.log(`   + ${m.email} [${m.role}]`);
     }
     console.log(`   event members: ${eventMemberCount}`);
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — Production Hub (Playbook + live follow-ups)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n📋 Production Hub…");
+    await ensureCuratedProjectTemplates(prisma);
+    const listedPlaybook = ALL_CURATED_PROJECT_TEMPLATES.find(
+      (tpl) => tpl.id === PRODUCTION_HUB_PLAYBOOK_ID,
+    );
+    if (!listedPlaybook) {
+      throw new Error(
+        `HARD SAFETY: curated Playbook '${PRODUCTION_HUB_PLAYBOOK_ID}' is missing from ALL_CURATED_PROJECT_TEMPLATES.`,
+      );
+    }
+
+    const templateRow = await prisma.projectTemplate.findUnique({
+      where: { id: PRODUCTION_HUB_PLAYBOOK_ID },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        itemsJson: true,
+      },
+    });
+    if (!templateRow) {
+      throw new Error(
+        `HARD SAFETY: Playbook '${PRODUCTION_HUB_PLAYBOOK_ID}' was not upserted.`,
+      );
+    }
+
+    if (!event.startDate) {
+      throw new Error(
+        `HARD SAFETY: event '${EVENT_SLUG}' has no startDate; Playbook T-offsets cannot be computed.`,
+      );
+    }
+
+    const parsedItems = parseProjectTemplateItems(templateRow.itemsJson);
+    if (!parsedItems.ok) {
+      throw new Error(
+        `HARD SAFETY: Playbook '${PRODUCTION_HUB_PLAYBOOK_ID}' itemsJson is invalid: ${parsedItems.error}`,
+      );
+    }
+
+    const plan = buildAnchoredPlaybookPlan(parsedItems.items, event.startDate);
+    if (!plan) {
+      throw new Error(
+        `HARD SAFETY: could not compute Playbook dates from startDate ${event.startDate.toISOString()}.`,
+      );
+    }
+
+    console.log("   clearing existing Production Hub rows for this event…");
+    await clearEventProductionHub(prisma, eventId);
+
+    const appliedAnchor =
+      anchorUtcMidnight(event.startDate) ?? event.startDate;
+    const hub = await prisma.$transaction(async (tx) => {
+      const project = await tx.project.create({
+        data: {
+          eventId,
+          name: PRODUCTION_HUB_PROJECT_NAME,
+          description:
+            templateRow.description ||
+            "Single-track production plan for AI Space Jam 2027.",
+          status: "ACTIVE",
+          color: PRODUCTION_HUB_PROJECT_COLOR,
+          templateId: templateRow.id,
+          playbookAppliedAnchorAt: appliedAnchor,
+          createdByClerkId: null,
+        },
+        select: { id: true },
+      });
+
+      const milestoneIdByName = new Map<string, string>();
+      for (const m of plan.milestones) {
+        const row = await tx.projectMilestone.create({
+          data: {
+            projectId: project.id,
+            name: m.name,
+            dueAt: m.dueAt,
+            status:
+              m.name === PRODUCTION_HUB_DONE_MILESTONE ? "DONE" : "OPEN",
+            sortOrder: m.sortOrder,
+            playbookGenerated: true,
+          },
+          select: { id: true, name: true },
+        });
+        milestoneIdByName.set(row.name, row.id);
+      }
+
+      let sortOrder = 0;
+      for (const task of plan.tasks) {
+        const milestoneId = task.milestone
+          ? (milestoneIdByName.get(task.milestone) ?? null)
+          : null;
+        const override = PLAYBOOK_TASK_STATUS_OVERRIDES[task.title];
+        await tx.projectTask.create({
+          data: {
+            eventId,
+            projectId: project.id,
+            milestoneId,
+            title: task.title,
+            description: task.description,
+            status: override?.status ?? "TODO",
+            priority: task.priority,
+            startAt: task.startAt,
+            dueAt: task.dueAt,
+            completedAt: override?.completedAt ?? null,
+            createdByClerkId: null,
+            assigneeClerkId: null,
+            sortOrder,
+            tags: [],
+            playbookGenerated: true,
+          },
+        });
+        sortOrder += 1;
+      }
+
+      let extraTaskCount = 0;
+      for (const extra of EXTRA_PRODUCTION_TASKS) {
+        const milestoneId = extra.milestone
+          ? (milestoneIdByName.get(extra.milestone) ?? null)
+          : null;
+        if (extra.milestone && !milestoneId) {
+          throw new Error(
+            `HARD SAFETY: extra task '${extra.title}' names unknown milestone '${extra.milestone}'.`,
+          );
+        }
+        await tx.projectTask.create({
+          data: {
+            eventId,
+            projectId: project.id,
+            milestoneId,
+            title: extra.title,
+            description: extra.description,
+            status: extra.status,
+            priority: extra.priority,
+            startAt: extra.startAt ?? null,
+            dueAt: extra.dueAt ?? null,
+            completedAt: extra.completedAt ?? null,
+            blockedReason: extra.blockedReason ?? null,
+            createdByClerkId: null,
+            assigneeClerkId: null,
+            sortOrder,
+            tags: extra.tags ?? [],
+            playbookGenerated: false,
+          },
+        });
+        extraTaskCount += 1;
+        sortOrder += 1;
+      }
+
+      return {
+        projectId: project.id,
+        milestoneCount: plan.milestoneCount,
+        playbookTaskCount: plan.taskCount,
+        extraTaskCount,
+      };
+    });
+
+    console.log(
+      `   project: ${PRODUCTION_HUB_PROJECT_NAME} (${hub.projectId})`,
+    );
+    console.log(
+      `   playbook: ${templateRow.id} (${hub.playbookTaskCount} tasks, ${hub.milestoneCount} milestones)`,
+    );
+    console.log(`   extra tasks: ${hub.extraTaskCount}`);
 
     // ═══════════════════════════════════════════════════════
     // INSERT — ticket types + discount codes
@@ -4537,6 +4963,9 @@ async function main() {
     console.log(`   session reviews: ${reviewTotal}`);
     console.log(`   event reviews: ${EVENT_REVIEWS.length}`);
     console.log(`   event members: ${EVENT_MEMBERS.length}`);
+    console.log(
+      `   production hub: 1 project, ${hub.milestoneCount} milestones, ${hub.playbookTaskCount + hub.extraTaskCount} tasks`,
+    );
     console.log(`   vendors: ${VENDORS.length}`);
     console.log(`   expense categories: ${EXPENSES.length}`);
     console.log(`   registrations: ${REGISTRATIONS.length}`);
