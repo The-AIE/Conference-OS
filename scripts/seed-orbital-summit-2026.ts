@@ -173,7 +173,7 @@ function speakerPhotoUrl(name: string): string {
  * Never point this at a placeholder-avatar service.
  */
 const ORBITAL_SPONSOR_LOGO_SLUGS = new Set([
-  "perigee-labs",
+  "osculating-systems",
   "deorbit-systems",
   "apogee-cloud",
   "cascade-compute",
@@ -338,7 +338,7 @@ const SPEAKERS: Record<string, Speaker> = {
   sera: {
     name: "Sera Voss",
     title: "Principal Systems Engineer",
-    company: "Perigee Labs",
+    company: "Osculating Systems",
     bio: "Builds closed-loop ops stacks for programs that cannot 'open another ballroom.' Former flight-software lead; allergic to slideware without a fault tree.",
     xHandle: "@SeraVossOrbital",
     linkedinUrl: "https://linkedin.com/in/sera-voss-demo",
@@ -1132,15 +1132,15 @@ const SPONSORS: Array<{
   xHandle?: string;
 }> = [
   {
-    companyName: "Perigee Labs",
-    website: "https://perigee-labs.demo",
+    companyName: "Osculating Systems",
+    website: "https://osculating-systems.demo",
     description: "Closed-loop ops tooling for constrained venues.",
     contactName: "Sera Voss",
-    contactEmail: "sponsors@perigee-labs.demo",
+    contactEmail: "sponsors@osculating-systems.demo",
     tierName: "Presenting",
     boothNumber: "C-01",
     paid: true,
-    xHandle: "@PerigeeLabs",
+    xHandle: "@OsculatingSystems",
   },
   {
     companyName: "Deorbit Systems",
