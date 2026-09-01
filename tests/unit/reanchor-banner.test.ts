@@ -79,17 +79,30 @@ const BANNER_PROPS = {
 describe('ReanchorBanner', () => {
   let container: HTMLDivElement;
   let root: Root;
+  let storage: Record<string, string>;
 
   beforeEach(() => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
+    storage = {};
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage[key] ?? null,
+      setItem: (key: string, value: string) => {
+        storage[key] = value;
+      },
+      removeItem: (key: string) => {
+        delete storage[key];
+      },
+      clear: () => {
+        storage = {};
+      },
+    });
     (
       globalThis as typeof globalThis & {
         IS_REACT_ACT_ENVIRONMENT: boolean;
       }
     ).IS_REACT_ACT_ENVIRONMENT = true;
-    window.localStorage.clear();
     actionMocks.preview.mockReset();
     actionMocks.apply.mockReset();
     actionMocks.refresh.mockReset();
@@ -112,7 +125,7 @@ describe('ReanchorBanner', () => {
       root.unmount();
     });
     container.remove();
-    window.localStorage.clear();
+    vi.unstubAllGlobals();
   });
 
   function renderBanner(overrides: Partial<typeof BANNER_PROPS> = {}) {
