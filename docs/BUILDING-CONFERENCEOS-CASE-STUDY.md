@@ -469,6 +469,89 @@ defect. Together the two datasets show why the process changed:
 The useful target is not the most reviews. It is the fewest independent rounds
 that reliably expose material defects before the exact candidate merges.
 
+### What Cortex is
+
+Cortex is a private, single-tenant organizational memory service for AI agents.
+It is not a coding model, an autonomous coordinator, or merely a vector database.
+The models remain replaceable and continue to supply reasoning; Cortex preserves
+the organization's accumulated knowledge across model, vendor, and session
+changes. Its product promise is concise: **rent the intelligence; own the
+memory.**
+
+The service exposes Model Context Protocol (MCP) tools over authenticated HTTPS.
+In the studied deployment, the Next.js service ran in the owner's Vercel account
+and stored its data in the owner's Neon Postgres database with pgvector. Claude
+Code and Cowork, Codex, Grok, ChatGPT Work, Hermes, and other MCP-capable clients
+could therefore reach the same memory without sharing a runtime or conversation.
+The architecture below was verified against the private Cortex repository at
+commit `91c5f1d68e163bf9a88142e7a6a2f005e6b7a204`.
+
+![Cortex private agent-memory architecture](./case-study-assets/cortex-architecture.svg)
+
+#### Two memory layers, not one undifferentiated archive
+
+Cortex separates what was ingested from what an agent should normally trust:
+
+| Layer | Contents | Primary interface | Why it exists |
+|---|---|---|---|
+| **Corpus** | Source documents and embedded chunks, including repository material, connector output, transcripts, notes, and direct ingests | `cortex_search` | High-recall drill-down when a curated fact lacks enough detail |
+| **Assertions** | Atomic, curated, provenanced facts classified as episodic, semantic, or procedural | `cortex_recall` | A small, high-signal memory surface that can safely steer an agent |
+| **Entities and links** | Named people, companies, projects, places, and their links to assertions or sources | `cortex_who_is` | A navigable organizational context layer rather than keyword-only retrieval |
+| **Control records** | OAuth token hashes, connector watermarks, schema version, and client attribution | Auth, cron, and `cortex_doctor` | Operational safety, incremental ingestion, revocation, and health evidence |
+
+Assertions are bi-temporal. `valid_from` and `valid_until` describe when a claim
+was true in the world; `asserted_at` and `last_confirmed_at` describe when Cortex
+learned or reconfirmed it. A retired assertion remains in history but drops out
+of ordinary recall. Assertions also carry confidence, half-life, sources, scope,
+sensitivity, and the authenticated client label that wrote them.
+
+#### The end-to-end memory path
+
+1. **Ingest.** Connectors or agents push a source through a normalize, chunk,
+   label, embed, and upsert pipeline. Content hashes make unchanged re-ingestion
+   a no-op; connector watermarks advance only after a complete run.
+2. **Store the corpus.** Sources and chunks retain raw, searchable context with
+   provenance. Vector indexes support semantic similarity and Postgres
+   `tsvector` indexes support lexical search.
+3. **Consolidate.** A scheduled pass examines newly ingested material and
+   proposes at most three durable facts per source. Most documents correctly
+   produce none. Accepted facts flow through the same dedupe path as a direct
+   `cortex_remember` call, so a restated fact reinforces its confirmation time
+   instead of multiplying rows.
+4. **Retrieve.** `cortex_recall` searches assertions through vector similarity
+   and full-text search, combines the two rankings with Reciprocal Rank Fusion
+   (`k=60`), multiplies relevance by decayed assertion strength, and returns
+   claims with provenance. `cortex_search` applies the same hybrid idea to raw
+   chunks when the agent needs passages rather than facts.
+5. **Correct the memory.** `cortex_affirm` reconfirms a live assertion.
+   `cortex_forget` retires it with a reason and optional replacement without
+   destroying the historical record. An operator can record a replacement after
+   review; automated consolidation deliberately flags possible staleness instead
+   of silently erasing a possible truth.
+6. **Maintain it.** Vercel cron runs incremental ingestion, consolidation, and
+   OAuth cleanup. A local scheduled job handles transcripts that a remote
+   serverless function cannot read from the operator's machine.
+
+#### Trust boundaries
+
+The architecture makes several consequential boundaries explicit:
+
+- clients authenticate with labelled static bearer tokens or OAuth 2.1 using
+  PKCE; OAuth access and refresh tokens are stored only as hashes;
+- write tools require `cortex:write`, while reads can use a narrower scope;
+- scope and sensitivity are SQL predicates, not prompt instructions; the
+  underlying query layer permits secret-classified reads only with an explicit
+  request and concrete scope, while the published MCP recall/search tools expose
+  no secret-read flag at all;
+- the operating rule still forbids using Cortex as a password manager or
+  storing credentials, regardless of the schema's sensitivity labels;
+- the owner controls the Vercel service and Postgres database, and can export
+  the memory using a published schema and offboarding procedure;
+- retrieved context is sent to whichever model provider the operator selected,
+  so Cortex provides model choice rather than query secrecy; and
+- memory remains advisory. Current code, GitHub state, CI output, and provider
+  state overrule a remembered assertion whenever the fact can have changed.
+
 ### Cortex agent memory: before and after
 
 Every coding agent starts a new session without the lived context of the agents
@@ -1372,17 +1455,19 @@ the affected suites and import boundary” is implementable.
 
 ### Cortex as shared fleet memory
 
-Cortex addressed a coordination problem that prompts alone could not solve:
-Claude Code, Codex, Grok, Devin, and later sessions of the same tool all started
-cold. Without shared memory, every dispatch had to carry the whole history or
-risk repeating a design mistake the fleet had already paid for.
+The component architecture described earlier became a delivery-system control
+when it entered the ConferenceOS dispatch contract. It addressed a coordination
+problem that prompts alone could not solve: Claude Code, Codex, Grok, Devin, and
+later sessions of the same tool all started cold. Without shared memory, every
+dispatch had to carry the whole history or risk repeating a design mistake the
+fleet had already paid for.
 
 The project used a layered memory model:
 
 1. `AGENTS.md` held the short normative contract that every agent had to read.
 2. `MEMORY.md` and `docs/fleet-memory.md` held versioned repository lessons.
-3. Cortex held distilled, scoped assertions retrievable through MCP across
-   agent vendors and sessions.
+3. Cortex held distilled, scoped assertions retrievable through its authenticated
+   MCP service across agent vendors and sessions.
 4. Current code, GitHub, CI, and provider state overruled memory whenever facts
    could have changed.
 
