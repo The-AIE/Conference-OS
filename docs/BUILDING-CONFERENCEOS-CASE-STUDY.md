@@ -1361,38 +1361,11 @@ while the code moved toward smaller, testable services.
 
 ### High-level architecture
 
-```mermaid
-flowchart TB
-    people[Attendees, speakers, sponsors, staff, organizers]
-    agents[Authorized AI agents]
+![ConferenceOS product architecture](./case-study-assets/product-architecture.svg)
 
-    subgraph app[ConferenceOS Next.js application]
-      public[Public event and role portals]
-      organizer[Organizer workspace]
-      api[HTTP APIs, server actions, webhooks]
-      mcp[Role-filtered MCP tools]
-      domain[Domain services: program, CRM, support, tickets, projects, reports]
-      jobs[Inngest durable and scheduled jobs]
-    end
-
-    db[(Neon Postgres via Prisma)]
-    providers[Clerk, Resend, Stripe, UploadThing and optional providers]
-    delivery[Vercel preview and controlled release]
-
-    people --> public
-    people --> organizer
-    agents --> mcp
-    public --> api
-    organizer --> api
-    mcp --> domain
-    api --> domain
-    domain --> db
-    domain --> jobs
-    jobs --> db
-    jobs --> providers
-    api --> providers
-    app --> delivery
-```
+_Figure 3. People and authorized agents enter one application through different
+interfaces. Shared services apply the business rules; the database is the
+operational record; specialist providers sit at explicit edges._
 
 ### Data model
 
@@ -1524,24 +1497,11 @@ could inspect.
 
 ### The delivery loop
 
-```mermaid
-flowchart LR
-    intent[Plain-language outcome]
-    issue[Bounded issue contract]
-    spec[Codebase research and spec review]
-    branch[Dedicated worktree and claimed branch]
-    build[Implementer writes code and tests]
-    ci[CI executes exact-head gates]
-    review[Independent cross-vendor review]
-    owner[Owner decision when consequence requires it]
-    merge[Merge captain matches exact head]
-    preview[Integration preview verification]
-    release[Separate production release decision]
+![ConferenceOS AI delivery loop](./case-study-assets/ai-delivery-loop.svg)
 
-    intent --> issue --> spec --> branch --> build --> ci --> review
-    review -->|finding| build
-    review --> owner --> merge --> preview --> release
-```
+_Figure 4. A finding loops back to the builder. Because that revision creates a
+new exact version, the checks and independent review run again before
+authorization or integration._
 
 The important property is not the number of agents. It is that each transition
 produces evidence and limits authority.
