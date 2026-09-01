@@ -82,16 +82,17 @@ describe("AI Space Jam Production Hub seed (#1798)", () => {
     expect(hubBlock).toContain("playbookGenerated: true");
   });
 
-  it("seeds task notes and skips fake attachment URLs", () => {
-    expect(hubBlock).toContain("projectTaskNote.create");
-    expect(hubBlock).toContain("PRODUCTION_HUB_NOTE_AUTHOR");
+  it("omits task notes and fake attachment URLs — no seed-safe Clerk author exists", () => {
+    expect(hubBlock).not.toContain("projectTaskNote.create");
+    expect(src).not.toContain("PRODUCTION_HUB_NOTE_AUTHOR");
+    expect(hubBlock).not.toContain("authorClerkId");
     expect(hubBlock).not.toContain("projectTaskAttachment.create");
-    expect(extraBlock).toMatch(/notes:\s*\[/);
+    expect(extraBlock).not.toMatch(/notes:\s*\[/);
   });
 
   it("does not invent Clerk user ids for assignees or authors", () => {
-    expect(src).toContain("const PRODUCTION_HUB_NOTE_AUTHOR = EVENT_MEMBERS[0]!.email");
     expect(hubBlock).not.toMatch(/user_[A-Za-z0-9]+/);
     expect(hubBlock).not.toMatch(/assigneeClerkId:\s*"/);
+    expect(hubBlock).not.toMatch(/createdByClerkId:\s*"/);
   });
 });

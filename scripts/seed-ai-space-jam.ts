@@ -1914,13 +1914,15 @@ const PRODUCTION_HUB_PROJECT_COLOR = "#307FE2";
 const PRODUCTION_HUB_DONE_MILESTONE = "Venue & ops";
 
 /**
- * Notes require `authorClerkId`. EventMember.userId is null throughout this
- * fixture, and the UI looks up authors by Clerk id → member email, falling
- * back to "Former member". Do not invent a fake Clerk id; stamp the OWNER
- * email so the row is inspectable. createdByClerkId on Project/Task stays
- * null for the same reason (those fields are optional).
+ * ProjectTaskNote.authorClerkId is required and is resolved as a Clerk id
+ * against EventMember.userId (`resolveMemberDisplay` → "Former member").
+ * This fixture's EventMembers all have userId: null, so there is no
+ * seed-safe author identity. Do not stuff an email into the Clerk-id
+ * field, and do not invent a fake `user_*` id. Task notes are omitted
+ * from this seed for that reason; wipe still deletes leftover note rows
+ * so a re-run after a previous seed stays clean. createdByClerkId /
+ * assigneeClerkId on Project/Task stay null (those fields are optional).
  */
-const PRODUCTION_HUB_NOTE_AUTHOR = EVENT_MEMBERS[0]!.email;
 
 type ExtraProductionTaskStatus =
   | "TODO"
@@ -1941,7 +1943,6 @@ type ExtraProductionTask = {
   completedAt?: Date;
   blockedReason?: string;
   tags?: string[];
-  notes?: string[];
 };
 
 /** Playbook task titles whose demo status should not stay the default TODO. */
@@ -2002,9 +2003,6 @@ const EXTRA_PRODUCTION_TASKS: ExtraProductionTask[] = [
     startAt: et("2026-08-20", "09:00"),
     dueAt: et("2026-10-15", "17:00"),
     tags: ["program"],
-    notes: [
-      "Confirmed with venue AV team — pushing the encoder dry-run to Thursday so we do not collide with the CFP webinar.",
-    ],
   },
   {
     title: "Stand up scholarship scoring sheet",
@@ -2029,9 +2027,6 @@ const EXTRA_PRODUCTION_TASKS: ExtraProductionTask[] = [
     blockedReason:
       "Launchpad AV is waiting on a manufacturer RMA for the backup encoder; no loaner ETA before 2026-10-15.",
     tags: ["av", "blocked"],
-    notes: [
-      "Opened RMA #LP-4418 with Launchpad AV. They will overnight a loaner if the manufacturer slips past Oct 15.",
-    ],
   },
   {
     title: "Sponsor prospectus v2 legal review",
@@ -2045,9 +2040,6 @@ const EXTRA_PRODUCTION_TASKS: ExtraProductionTask[] = [
     blockedReason:
       "Outside counsel still holding the Helios Dynamics exclusivity clause redlines.",
     tags: ["sponsors", "legal"],
-    notes: [
-      "Helios Dynamics wants category exclusivity in the prospectus. Parking this until counsel returns the clause.",
-    ],
   },
   {
     title: "Order volunteer t-shirts + lanyards",
@@ -4076,7 +4068,6 @@ async function main() {
       }
 
       let extraTaskCount = 0;
-      let noteCount = 0;
       for (const extra of EXTRA_PRODUCTION_TASKS) {
         const milestoneId = extra.milestone
           ? (milestoneIdByName.get(extra.milestone) ?? null)
@@ -4086,7 +4077,7 @@ async function main() {
             `HARD SAFETY: extra task '${extra.title}' names unknown milestone '${extra.milestone}'.`,
           );
         }
-        const taskRow = await tx.projectTask.create({
+        await tx.projectTask.create({
           data: {
             eventId,
             projectId: project.id,
@@ -4105,21 +4096,9 @@ async function main() {
             tags: extra.tags ?? [],
             playbookGenerated: false,
           },
-          select: { id: true },
         });
         extraTaskCount += 1;
         sortOrder += 1;
-        for (const body of extra.notes ?? []) {
-          await tx.projectTaskNote.create({
-            data: {
-              taskId: taskRow.id,
-              bodyMarkdown: body,
-              authorClerkId: PRODUCTION_HUB_NOTE_AUTHOR,
-              mentionedClerkIds: [],
-            },
-          });
-          noteCount += 1;
-        }
       }
 
       return {
@@ -4127,7 +4106,6 @@ async function main() {
         milestoneCount: plan.milestoneCount,
         playbookTaskCount: plan.taskCount,
         extraTaskCount,
-        noteCount,
       };
     });
 
@@ -4138,7 +4116,6 @@ async function main() {
       `   playbook: ${templateRow.id} (${hub.playbookTaskCount} tasks, ${hub.milestoneCount} milestones)`,
     );
     console.log(`   extra tasks: ${hub.extraTaskCount}`);
-    console.log(`   task notes: ${hub.noteCount}`);
 
     // ═══════════════════════════════════════════════════════
     // INSERT — ticket types + discount codes
