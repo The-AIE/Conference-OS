@@ -13,6 +13,7 @@
     "gen:nav:check": "node scripts/gen-organizer-nav.mjs --check",
     "prebuild": "node scripts/gen-organizer-nav.mjs && node scripts/gen-report-registry.mjs",
     "build": "next build",
+    "docs:case-study-pdf": "node scripts/build-conferenceos-case-study-pdf.mjs",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "typecheck:ci": "NODE_OPTIONS=--max-old-space-size=6144 tsc --noEmit",
