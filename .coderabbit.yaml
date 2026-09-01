@@ -8,3 +8,10 @@
 # review when it has unresolved actionable findings, and Approve otherwise.
 reviews:
   request_changes_workflow: true
+  # #1794: default auto_pause_after_reviewed_commits (5) let single fix
+  # sessions run 4-7 full CHANGES_REQUESTED -> APPROVED cycles (e.g. #1648:
+  # 7 cycles in ~2h). Pausing after 2 reviewed commits forces a manual
+  # @coderabbitai review request once a fix session is mid-flight, instead
+  # of auto re-reviewing every push.
+  auto_review:
+    auto_pause_after_reviewed_commits: 2
