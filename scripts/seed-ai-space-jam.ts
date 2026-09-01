@@ -21,7 +21,9 @@ import { createPrismaClient } from "@/lib/prisma-factory";
  * registrations, scholarships, volunteers, session signups, CFP submissions
  * (+ scores on UNDER_REVIEW), session reviews, conference-level EventReview
  * social proof, event-scoped EventMember ACL (OWNER/ADMIN/REVIEWER),
- * media credentials (#791) and media-partner applications (#1248).
+ * media credentials (#791) and media-partner applications (#1248), and
+ * a Sponsors-queue SupportCase plus the shared UnroutedInboundEmail row
+ * for the cross-event Sponsors inbox (#1798 / #1745).
  *
  * HARD SAFETY
  * ───────────
@@ -54,6 +56,7 @@ import {
 } from "../src/lib/seed-fixture-guards";
 import { makeSeedBatch } from "./seed-batch";
 import { isMainModule } from "./lib/is-main.mjs";
+import { seedAiSpaceJamSponsorsInbox } from "./lib/seed-sponsors-inbox";
 
 /**
  * Non-secret endpoint fingerprint that must match the dedicated demo Neon
@@ -4066,6 +4069,8 @@ async function main() {
         `   + ${s.companyName} → ${s.tierName} [${s.pipelineStage ?? (s.paid ? "PAID" : "COMMITTED")}]`
       );
     }
+
+    await seedAiSpaceJamSponsorsInbox(prisma, eventId, EVENT_SLUG);
 
     // ═══════════════════════════════════════════════════════
     // INSERT — media + community partners (#836)
