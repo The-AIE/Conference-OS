@@ -54,7 +54,7 @@ const sourceCommit = git("rev-parse", "HEAD");
 const generatedAt = new Date().toISOString();
 const mainPath = join(repoRoot, "docs", "BUILDING-CONFERENCEOS-CASE-STUDY.md");
 const sections = [
-  `---\ntitle: "Building ConferenceOS"\nsubtitle: "A quantitative AI-assisted software delivery case study"\nauthor: "ConferenceOS"\ndate: "${generatedAt.slice(0, 10)}"\n---\n`,
+  `---\ntitle: "Building ConferenceOS"\nsubtitle: "How a domain expert directed an AI software team"\nauthor: "ConferenceOS"\ndate: "${generatedAt.slice(0, 10)}"\n---\n`,
   readFileSync(mainPath, "utf8"),
   `\n<div class="appendix-break"></div>\n\n# Evidence appendices\n\nThese appendices reproduce private-repository source documents so this PDF can be evaluated without repository access. Source commit: \`${sourceCommit}\`. Generated: ${generatedAt}.\n`,
 ];
