@@ -1,4 +1,8 @@
-# Case study: Building ConferenceOS - and the harness above the harness
+# Building ConferenceOS: a domain expert, an AI software team, and the harness above the harness
+
+> A case study for product leaders, operators, and software professionals on
+> building a substantial application with AI while keeping quality, evidence,
+> and consequential decisions under human control.
 
 ConferenceOS began as an ambitious product: turn the working knowledge of an
 experienced conference operator into a real multi-event operating system. It
@@ -8,35 +12,36 @@ reviewed, and governed by a fleet of AI coding agents under the direction of a
 domain expert who was not trying to become a full-time programmer.
 
 That distinction is important. ConferenceOS was not built by finding one
-perfect model or writing one perfect prompt. Claude Code, Codex, Grok, Devin,
-CodeRabbit, and deterministic CI each supplied a different kind of capability.
-Each could generate or evaluate part of the work. None could safely own the
-whole system. The real engineering challenge moved up one level: how do you
-manage several capable but fallible coding harnesses without confusing activity
-with progress, a plausible answer with evidence, or a green check with human
-authorization?
+perfect model or writing one perfect prompt. It was built by giving different
+jobs to different systems. Claude Code, Codex, Grok, and Devin researched,
+wrote, or reviewed changes. CodeRabbit added another review layer. Cortex
+carried selected lessons from one otherwise forgetful agent session to the
+next. Automated checks repeatedly tested the work. Each system could contribute
+part of the result. None could safely own the whole process.
 
-ConferenceOS became the laboratory in which that higher-order harness was
-discovered. The team learned to convert domain judgment into bounded issue
-contracts; give every agent an isolated worktree; preserve builder and reviewer
-independence; bind tests, reviews, and approvals to the exact candidate commit;
-limit work in process to the capacity of the review constraint; and keep
-schema, secrets, money, legal, and release decisions under explicit human
-authority. Failures were not merely repaired. The useful ones were translated
-into reproducible controls so the next agent, model, and pull request inherited
+The engineering challenge therefore moved up one level. It was no longer only
+“How do we produce code?” It became “How do we direct several fast but fallible
+AI workers without mistaking activity for progress, a confident answer for
+proof, or an automated green check for human permission?”
+
+ConferenceOS became the laboratory in which that higher-order system was
+discovered. In ordinary terms, the team learned to write a clear work order,
+give each AI worker its own workbench, have a different reviewer inspect the
+result, attach every test and approval to the exact version being considered,
+and stop automation before it crossed a boundary that belonged to a person.
+Failures were not merely repaired. The useful ones were translated into
+repeatable controls so the next agent and the next proposed change inherited
 the lesson.
 
 This is the bridge from ConferenceOS to **the Gibson**.
 
-The Gibson is not intended to be another coding agent. It is a control harness
-for managing the coding harnesses: the operational layer above Claude Code,
-Codex, Grok, Devin, and whatever comes next. A coding harness helps a model
-inspect a repository, run tools, edit files, and propose changes. The Gibson's
-job is different. It must decide what work is ready, assign it without lane
-collisions, preserve provenance, route the candidate to an independent reviewer,
-collect exact-head evidence, enforce risk-specific gates, expose the real
-constraint, and return consequential authority to the right human at the right
-moment.
+The Gibson is not intended to be another coding agent. A coding harness is the
+software environment that lets an AI model inspect a codebase, use tools, edit
+files, run tests, and propose a change. The Gibson is the **manager of those
+harnesses**. It decides which work is ready, prevents two workers from colliding,
+records who produced what, sends the result to an independent reviewer, gathers
+proof about the exact version, applies stronger checks to riskier work, and
+returns consequential decisions to the right human at the right moment.
 
 In that sense, ConferenceOS was both the product and the test bench. Its 885
 merged pull requests, tens of thousands of CI runs, repeated cross-model
@@ -59,17 +64,207 @@ and built, what worked, what failed, which controls proved necessary, and what
 must be generalized into the Gibson. For instructions on operating the product,
 use the illustrated [ConferenceOS user handbook](./user/README.md).
 
+## How to read this case study
+
+This document deliberately serves two audiences.
+
+- **If you do not write software**, begin with the executive summary, then read
+  [The product hypothesis](#the-product-hypothesis),
+  [Build chronology and inflection points](#build-chronology-and-inflection-points),
+  [What worked](#what-worked),
+  [What failed or cost more than expected](#what-failed-or-cost-more-than-expected),
+  and [The non-programmer operating model](#the-non-programmer-operating-model).
+  Those sections explain the story, decisions, and practical method without
+  requiring knowledge of a programming language.
+- **If you build or operate software**, the quantitative evidence, architecture,
+  AI delivery system, DORA and SPACE comparison, measurement method, and source
+  appendices preserve the technical detail needed to challenge the conclusions
+  or reproduce the method.
+- **If you have six minutes**, read the mental model below, the case-at-a-glance
+  table, the executive verdict, and the central lesson. The document does not
+  require a cover-to-cover reading to be useful.
+
+Technical detail is not hidden or replaced with metaphor. It appears after the
+plain-language explanation and is labeled so a specialist can go directly to
+the implementation and evidence.
+
+### A non-coder's mental model
+
+The development system can be understood as a small, evidence-driven workshop:
+
+| Workshop idea | ConferenceOS term | What it did |
+|---|---|---|
+| A clear work order | **Issue contract** | Described the user problem, boundaries, acceptance tests, and decisions that still belonged to the owner. |
+| A separate workbench | **Branch and worktree** | Kept one agent's files and in-progress change from colliding with another's. |
+| A package presented for inspection | **Pull request (PR)** | Collected the proposed change, discussion, automated checks, and review evidence in one place. |
+| An automated inspection line | **Continuous integration (CI)** | Built and tested the proposed version in a shared environment instead of trusting the worker's report. |
+| A second inspector | **Cross-model review** | Asked a different AI provider—one that did not write the change—to look for defects and weak proof. |
+| A tamper-evident version label | **Commit SHA / exact head** | Identified the precise version tested and reviewed; any later edit required new evidence. |
+| A locked control room | **Owner gate** | Stopped automation before secrets, money, legal terms, destructive data work, or production release. |
+| A scoped field notebook | **Cortex** | Let later agents recall selected, source-backed lessons without pasting the entire project history into every prompt. |
+| The workshop manager | **The Gibson** | Coordinates the workers, inspectors, queues, evidence, risk rules, memory, and human decisions across many coding harnesses. |
+
+### The method in one pass
+
+1. The owner describes an outcome in domain language: who needs what, why it
+   matters, what must remain unchanged, and which consequences require approval.
+2. The request becomes a bounded work order with visible acceptance criteria.
+3. A builder agent works in an isolated directory and proposes code, tests, and
+   documentation.
+4. Shared automation builds the exact proposal and tries known failure cases.
+5. A different model attempts to disprove the builder's claims.
+6. The candidate is revised until the tests and independent review agree on the
+   same exact version.
+7. Routine work can integrate; consequential work stops for the owner's explicit
+   decision. Production release remains a separate act.
+
+The code matters, but the repeatable system around the code is the subject of
+this case study.
+
 ## Executive summary
 
-| | ConferenceOS case study |
+**Executive verdict.** ConferenceOS demonstrates that a domain expert without a
+traditional software-engineering background can direct the creation of a
+substantial software product with AI coding agents. The person does not need to
+type most of the code. The person does need to define the real-world problem,
+recognize harmful consequences, demand evidence, and decide where automation
+must stop. Engineering discipline did not disappear; it moved into clearer work
+orders, small assignments, tests that express business rules, independent
+review, proof tied to the exact version, and explicit human decisions.
+
+In roughly five months, the project grew into a proprietary conference operating
+system spanning public sites, programming, registration, attendee operations,
+sponsors, customer relationship management (CRM), support, communications,
+reporting, and administration. At the dated repository snapshot it contained
+**2,383 saved code versions (commits), 885 merged review packages (pull
+requests), 181 application page routes, 68 API routes, 173 database models, 820
+test/spec files, about 315,000 source lines, and about 177,000 test lines**. One
+complete automated run against a precisely identified version recorded **7,517
+passing tests and 15 tracked todos**. The typical merged change touched five
+files; the typical pull request was open for 46 minutes before merging; and 95%
+of measured pull requests merged within 24 hours.
+
+Those numbers show extraordinary speed in producing, checking, and integrating
+candidate changes.
+They do **not** by themselves prove customer value, production reliability, or
+elite software-delivery performance. The current DORA measures require
+production deployment and incident evidence that this study did not capture.
+The SPACE comparison reaches the same caution from another direction: the
+repository richly measures system activity and partially measures collaboration
+and flow, while satisfaction, well-being, and outcome performance remain largely
+unmeasured. The central executive finding is therefore not "AI made software
+development fast." It is more specific: **AI made the production of candidate
+changes abundant, which moved the organizational constraint to specification,
+review, integration, evidence, and authority.**
+
+For readers new to these frameworks: **DORA** asks whether software reaches
+production quickly and recovers safely when changes fail. **SPACE** asks whether
+productivity is healthy across people, teams, and systems rather than reducing
+it to a count of commits or tickets. Both are used here as disciplined questions,
+not as badges or scores.
+
+### The case at a glance
+
+| Executive question | ConferenceOS answer |
 |---|---|
-| **Challenge** | Turn one conference operator's domain knowledge into a multi-event operating system spanning public sites, programming, registration, attendee operations, sponsors, CRM, support, communications, reporting, and administration. |
-| **Constraint** | The product owner was not trying to become a full-time software engineer, yet the system would handle consequential data, permissions, money-adjacent workflows, and production operations. |
-| **Approach** | Use AI agents for exploration, implementation, tests, documentation, and review; progressively surround them with issue contracts, isolated worktrees, bot provenance, exact-commit CI, cross-vendor review, and explicit human authority gates. Treat ConferenceOS as the learning environment for a reproducible harness that coordinates those coding harnesses. |
-| **Result** | In roughly five months, a broad prototype became a large proprietary product repository with thousands of commits, hundreds of merged pull requests, hundreds of application and API routes, an extensive test corpus, and a screenshot-backed operator handbook. |
-| **What worked** | Rapid vertical prototyping, bounded agent lanes, independent review, tests written around business invariants, explicit provider boundaries, and documentation treated as a product surface. |
-| **What did not** | Big-bang prompts, shared checkouts, unlimited parallelism, stale-branch reviews, trusting check names or summaries, and relying on prose alone to enforce consequential approval rules. |
-| **Transferable lesson** | A non-programmer can direct significant software when domain judgment becomes precise acceptance criteria and agent output is treated as an untrusted candidate until evidence and the right human authority make it releasable. The scalable product is not only the application; it is the Gibson-like control harness that makes this operating model reproducible across applications, agents, and coding harnesses. |
+| **What problem was solved?** | One operator's conference knowledge was converted into a multi-event operating system broad enough to support the real work of organizers, attendees, speakers, sponsors, and administrators. |
+| **What was unusual about the method?** | Claude Code, Codex, Grok, Devin, and CodeRabbit were used as a fleet with different jobs; Cortex supplied shared, scoped memory across their otherwise cold-start sessions; and deterministic CI checked executable claims. The system progressively separated builder, reviewer, and owner roles instead of asking one model to do everything. |
+| **What created velocity?** | Fast vertical prototypes, small pull requests, isolated worktrees, reusable patterns, automated tests, preview environments, and the ability to run bounded agent lanes concurrently. |
+| **What created quality?** | Business invariants encoded as tests, cross-model rejection, exact-head review, schema rehearsal, security and dependency gates, bot provenance, and human escalation for consequential boundaries. |
+| **What was the limiting constraint?** | Review and integration capacity, not code generation. Unlimited agent concurrency increased work in process, stale evidence, and coordination cost faster than it increased accepted value. |
+| **What failed repeatedly?** | Big-bang prompts, ambiguous issue contracts, shared working directories, stale-head approvals, no-verdict reviews, duplicated gate runs, and policy expressed in comments that automation could synthesize or bypass. |
+| **What is the defensible outcome?** | A broad working product, a large verification surface, a documented record of material pre-merge catches, and a clearer operating model for governing AI-generated changes. Production and customer-outcome claims remain deliberately bounded. |
+| **What should be productized next?** | The Gibson: a control harness that coordinates coding harnesses, preserves provenance and independence, measures the real constraint, joins delivery evidence to outcomes, and returns authority to the correct human. |
+
+### What the evidence says
+
+1. **The fleet produced real throughput, not a single generated dump.** Activity
+   concentrated in July and August, but it was decomposed into hundreds of
+   integration units. Fifty-one percent of merged PRs touched at most five files.
+
+2. **Independent review was operationally meaningful.** In the selected set of
+   32 PRs with authenticated Codex exact-head verdicts, 16 failed at least once
+   and 11 later moved from FAIL to PASS after revision. The bounded outcome
+   ledger records material catches across Codex, Claude, and CodeRabbit. Model
+   diversity mattered because the reviewers' blind spots differed.
+
+3. **Automation rejected substantial candidate work, but raw failure totals are
+   not defect counts.** GitHub recorded 44,481 workflow runs across 27 workflow
+   identities. Core CI, security, agent-quality, and schema rehearsal produced
+   thousands of failed, cancelled, or skipped runs. One underlying problem could
+   trigger several runs, and some failures were infrastructure or evidence
+   defects. The useful measure is unique confirmed catches and avoided escapes,
+   not the largest possible number of red checks.
+
+4. **Cortex changed the prescribed cold-start process from implicit memory to a
+   scoped recall step.** The project first relied on repository Markdown and
+   hand-carried prompts. By
+   late August, the fleet dispatch template required a Cortex query before
+   implementation. Preserved logs prove that agents made scoped queries and
+   disclosed empty results. A setup-review artifact labels one database-
+   isolation constraint as Cortex recall, while the final spec says the live
+   query returned no entry; that inconsistency prevents claiming a confirmed
+   Cortex catch or a causal reduction in review rounds.
+
+5. **The operating system around the agents became as important as the product
+   code.** Isolated worktrees prevented agents from corrupting one another's
+   state. Bot identities made provenance inspectable. Exact-head evidence stopped
+   a review of one candidate from silently authorizing another. Work-in-process
+   caps protected the review constraint. Each control was learned through a
+   concrete failure.
+
+6. **Governance remained the largest material weakness.** The project designed
+   strong owner, schema, review, and release rules, yet a closeout audit found
+   multiple merges where comment-based approval evidence did not match the
+   intended policy. The lesson is structural: a bot must not be able to create
+   the evidence that authorizes its own next consequential action.
+
+### DORA and SPACE conclusion
+
+ConferenceOS is best described as a **high-output candidate-delivery system with
+strong feedback mechanisms and incomplete production-outcome telemetry**. None
+of DORA's five current production-delivery measures can be responsibly calculated
+from the snapshot. Under SPACE, activity is evidenced at the system level;
+communication, collaboration, efficiency, and flow are partially evidenced at
+team or group and system levels; individual experience, satisfaction,
+well-being, and customer or service performance require direct measurement.
+
+This prevents two common errors. The 46-minute PR median must not be relabeled as
+DORA change lead time, and agent activity must not be relabeled as developer
+productivity. Both frameworks point toward the same next step: connect code,
+review, deployment, incident, customer, cost, and human-experience events without
+turning the resulting telemetry into individual surveillance or a competitive
+scoreboard.
+
+### Executive recommendations
+
+1. **Instrument the production boundary.** Join issue, commit, PR, release,
+   deployment, rollback, incident, recovery, and rework events so the current
+   five DORA measures are calculable by application or service.
+2. **Measure outcomes beside activity.** Add organizer task success, time saved,
+   support burden, escaped defects, accessibility outcomes, and a voluntary,
+   cohort-level human-experience pulse.
+3. **Productize the control plane in the Gibson.** Make claim isolation,
+   provenance, reviewer independence, exact-head binding, scoped Cortex recall,
+   risk-tier gates, and non-synthesizable owner approval platform capabilities
+   rather than prose conventions. Record which recalled assertion changed a
+   specification so memory value can be measured instead of assumed.
+4. **Preserve cross-model review while reducing review waste.** Track each unique
+   confirmed finding, its severity, confirming test, false-positive disposition,
+   adjudication time, and whether another layer would have caught it.
+5. **Manage the constraint, not agent utilization.** Limit work in process by
+   available review and integration capacity. More agent output is harmful when
+   it merely increases queue age, context switching, and stale evidence.
+
+**Bottom line:** ConferenceOS is a credible case that significant software can
+be developed through disciplined vibe coding under domain-expert direction.
+Here, vibe coding meant converting domain judgment into bounded agent work and
+verification, not asking one model for a finished product. Its strongest lesson
+is not that coding knowledge no longer matters. It is that the scarce capability
+moves from typing code to designing intent, judging tradeoffs, constructing
+evidence, and governing a fleet of machines that can produce code faster than an
+organization can safely understand it. The Gibson is the opportunity to make
+that discipline repeatable.
 
 > **Dated repository snapshot**
 >
@@ -92,6 +287,13 @@ fictional data. The visual handbook records screenshot provenance in
 [`public/help/images/1.0/manifest.json`](../public/help/images/1.0/manifest.json)._
 
 ## Quantitative evidence: velocity and quality
+
+**Plain-language reading.** This section asks two simple questions: how much
+work moved through the system, and how often did the system force that work to
+be checked or revised? A commit is a saved version, a pull request is a proposed
+change presented for inspection, and a workflow run is one automated response
+to an event. None of those units equals customer value or a unique defect. They
+are evidence about the delivery process.
 
 The repository contains unusually rich delivery telemetry. Git history records
 what changed. Pull requests record the size and elapsed review window. GitHub
@@ -344,6 +546,162 @@ defect. Together the two datasets show why the process changed:
 The useful target is not the most reviews. It is the fewest independent rounds
 that reliably expose material defects before the exact candidate merges.
 
+### What Cortex is
+
+Cortex is a private, single-tenant organizational memory service for AI agents.
+It is not a coding model, an autonomous coordinator, or merely a vector database.
+The models remain replaceable and continue to supply reasoning; Cortex preserves
+the organization's accumulated knowledge across model, vendor, and session
+changes. Its product promise is concise: **rent the intelligence; own the
+memory.**
+
+The service exposes Model Context Protocol (MCP) tools over authenticated HTTPS.
+In the studied deployment, the Next.js service ran in the owner's Vercel account
+and stored its data in the owner's Neon Postgres database with pgvector. Claude
+Code and Cowork, Codex, Grok, ChatGPT Work, Hermes, and other MCP-capable clients
+could therefore reach the same memory without sharing a runtime or conversation.
+The architecture below was verified against the private Cortex repository at
+commit `91c5f1d68e163bf9a88142e7a6a2f005e6b7a204`.
+
+![Cortex private agent-memory architecture](./case-study-assets/cortex-architecture.svg)
+
+#### Two memory layers, not one undifferentiated archive
+
+Cortex separates what was ingested from what an agent should normally trust:
+
+| Layer | Contents | Primary interface | Why it exists |
+|---|---|---|---|
+| **Corpus** | Source documents and embedded chunks, including repository material, connector output, transcripts, notes, and direct ingests | `cortex_search` | High-recall drill-down when a curated fact lacks enough detail |
+| **Assertions** | Atomic, curated, provenanced facts classified as episodic, semantic, or procedural | `cortex_recall` | A small, high-signal advisory memory surface; agents must verify mutable facts against live systems |
+| **Entities; links scaffolded** | Named people, companies, projects, and places, plus a schema and read path for links to assertions or sources | `cortex_who_is` | A foundation for navigable organizational context; at the verified commit, entity rows existed but application code did not yet populate `entity_links` |
+| **Control records** | OAuth token hashes, connector watermarks, schema version, and client attribution | Auth, cron, and `cortex_doctor` | Operational safety, incremental ingestion, revocation, and health evidence |
+
+Assertions are bi-temporal. `valid_from` and `valid_until` describe when a claim
+was true in the world; `asserted_at` and `last_confirmed_at` describe when Cortex
+learned or reconfirmed it. A retired assertion remains in history but drops out
+of ordinary recall. Assertions also carry confidence, half-life, sources, scope,
+sensitivity, and the authenticated client label that wrote them.
+
+#### The end-to-end memory path
+
+1. **Ingest.** Connectors or agents push a source through a normalize, chunk,
+   label, embed, and upsert pipeline. Content hashes make unchanged re-ingestion
+   a no-op; connector watermarks advance only after a complete run.
+2. **Store the corpus.** Sources and chunks retain raw, searchable context with
+   provenance. Vector indexes support semantic similarity and Postgres
+   `tsvector` indexes support lexical search.
+3. **Consolidate.** A scheduled pass examines newly ingested material and
+   proposes at most three durable facts per source. Most documents correctly
+   produce none. Accepted facts flow through the same dedupe path as a direct
+   `cortex_remember` call, so a restated fact reinforces its confirmation time
+   instead of multiplying rows.
+4. **Retrieve.** `cortex_recall` searches assertions through vector similarity
+   and full-text search, combines the two rankings with Reciprocal Rank Fusion
+   (`k=60`), multiplies relevance by decayed assertion strength, and returns
+   claims with provenance. `cortex_search` applies the same hybrid idea to raw
+   chunks when the agent needs passages rather than facts.
+5. **Correct the memory.** `cortex_affirm` reconfirms a live assertion.
+   `cortex_forget` retires it with a reason and optional replacement without
+   destroying the historical record. An operator can record a replacement after
+   review; automated consolidation deliberately flags possible staleness instead
+   of silently erasing a possible truth.
+6. **Maintain it.** Vercel cron runs incremental ingestion, consolidation, and
+   OAuth cleanup. A local scheduled job handles transcripts that a remote
+   serverless function cannot read from the operator's machine.
+
+#### Trust boundaries
+
+The architecture makes several consequential boundaries explicit:
+
+- clients authenticate with labelled static bearer tokens or OAuth 2.1 using
+  PKCE; OAuth access and refresh tokens are stored only as hashes;
+- write tools require `cortex:write`, while reads can use a narrower scope;
+- scope and sensitivity are SQL predicates, not prompt instructions; the
+  underlying query layer permits secret-classified reads only with an explicit
+  request and concrete scope, while the published MCP recall/search tools expose
+  no secret-read flag at all;
+- the operating rule still forbids using Cortex as a password manager or
+  storing credentials, regardless of the schema's sensitivity labels;
+- the owner controls the Vercel service and Postgres database, and can export
+  the memory using a published schema and offboarding procedure;
+- retrieved context is sent to whichever model provider the operator selected,
+  so Cortex provides model choice rather than query secrecy; and
+- memory remains advisory. Current code, GitHub state, CI output, and provider
+  state overrule a remembered assertion whenever the fact can have changed.
+
+### Cortex agent memory: before and after
+
+Every coding agent starts a new session without the lived context of the agents
+that came before it. ConferenceOS first addressed that problem with two private,
+versioned Markdown files: root `MEMORY.md` for compact lessons and
+`docs/fleet-memory.md` for the longer operating record. That was a meaningful
+improvement over chat-only memory. At this edition's head the two files contain
+491 lines and about 5,748 words of inspectable operational context.
+
+Markdown alone still has a cold-start weakness: the worker must know which file
+to open and which phrase to search. Cortex added a semantic layer shared across
+the fleet. By 2026-08-12, six agent clients were connected to the private Cortex
+instance. Its frozen evaluation snapshot contained 2,151 live assertions and
+722 entities. On a reviewed 100-question retrieval set, the dated baseline
+recorded **R@5 of 0.9217 and MRR of 0.8334**. Those are retrieval-quality
+measures, not software-delivery outcomes. R@5 is the mean, across cases, of the
+fraction of each case's expected assertion IDs found in the top five results;
+MRR scores the reciprocal rank of the first expected assertion.
+
+By 2026-08-24, the fleet dispatch template made scoped Cortex recall a required
+pre-implementation step: query the subsystem and mechanism before writing code,
+use raw search only when recall lacks detail, and report any contradiction with
+the issue contract. The layered design became:
+
+| Stage | Before standardized Cortex recall | With Cortex in the dispatch loop |
+|---|---|---|
+| Session start | Agent received the issue, prompt, repository, and whatever context the coordinator remembered to carry | Agent also queried scoped, semantically retrievable assertions shared by the fleet |
+| Durable lesson | Written into repository Markdown or left in a private session | Distilled into versioned Markdown for auditability and Cortex for cross-agent recall |
+| Search mode | Known-path reading and lexical search | Scope-filtered assertion recall, with raw corpus search as drill-down |
+| Missing knowledge | Often discovered after code or review exposed the gap | An explicit empty result told the worker to inspect code and docs rather than invent a memory |
+| Contradiction | Could remain hidden in another session or document | Worker was required to disclose a recall/spec conflict before implementation |
+| Evidence | Git history showed the written lesson | Recall could return the assertion, but this first version did not yet log assertion-to-PR outcome lineage |
+
+The observed ConferenceOS after-sample is small but instructive. Four preserved
+work items required or recorded scoped Cortex recall. Seed-purge, demo group-
+checkout, and reminder-watchdog queries returned no relevant assertion or no
+contradiction. The easy-setup record is internally inconsistent: its multi-lens
+review labels the production-branch/database-isolation constraint as Cortex
+recall, while the final spec says the live query returned no existing entry and
+the constraint came from repository documents and session memory. The nulls are
+useful evidence, but the contradiction means this study cannot count the setup
+finding as a verified Cortex-assisted catch. An unverified but plausible
+mechanical explanation is that the final spec retained a section titled
+`Cortex recall` even though the section body recorded a null result, and a
+downstream review lens quoted the heading as provenance.
+
+The honest before/after result is therefore asymmetric:
+
+- **Before Cortex was standardized**, a dated seven-PR sample recorded 23 review
+  rounds, 3.3 rounds per PR, six no-verdict invocations, and roughly half the
+  rounds fixing no product defect. Two four-round chains traced to specification
+  design errors.
+- **After Cortex entered the dispatch template**, there is direct evidence of
+  four scoped recall attempts and explicit negative-result handling, but no
+  preserved assertion ID that proves a positive recall changed an outcome.
+  There is not yet a comparable post-adoption cohort with review-round, rework,
+  or escaped-defect outcomes.
+
+It would be incorrect to subtract those datasets and publish a percentage
+improvement. Cortex proved that the fleet could make shared memory a required,
+scoped step and that its standalone retrieval system could find assertions in a
+benchmark. The ConferenceOS records did not yet prove how much time or rework
+that saved. The Gibson should close that measurement gap by logging the
+query, returned assertion IDs, whether the specification changed, later review
+findings, review rounds, and accepted outcome. That would turn "memory helped"
+from a plausible story into an attributable delivery metric.
+
+The architectural lesson is equally important: **Cortex complemented rather
+than replaced repository memory.** Git-backed Markdown remained the readable,
+reviewable source for contracts and durable rules. Cortex made distilled facts
+discoverable across cold-start agents. Direct code and provider inspection
+remained final authority when memory and current reality diverged.
+
 ### What these numbers do not prove
 
 Repository telemetry can support claims about scale, throughput, and the
@@ -367,6 +725,13 @@ code.
 
 ## An elite DevOps operator's review
 
+**Plain-language reading.** DevOps is the discipline of helping software move
+from an idea to a safe, useful production service through fast flow, rapid
+feedback, continual learning, and shared operational responsibility. An elite
+operator would not be impressed by code volume alone. They would ask whether
+small changes flow smoothly, defects are found early, failures are recoverable,
+teams can learn without blame, and customers receive better outcomes.
+
 This section applies the published DevOps lenses associated with Gene Kim and
 DORA; it does **not** claim to speak for Gene Kim or imply his endorsement.
 Kim's [Three Ways](https://itrevolution.com/articles/a-personal-reinterpretation-of-the-three-ways/)
@@ -380,12 +745,16 @@ data—not PR counts.
 
 ### Executive verdict
 
-ConferenceOS demonstrates a **high-output candidate-delivery system with strong
-feedback mechanisms**. It does not yet provide enough production evidence to
-call the overall system elite DevOps. The project measured candidate generation
-and integration exceptionally well; it measured customer outcomes, production
-deployment performance, escaped defects, recovery, and governance compliance
-much less completely.
+In plain English, ConferenceOS became very good at producing proposed changes
+and giving those changes many opportunities to fail before release. It did not
+yet collect enough production and customer evidence to prove that the entire
+delivery system was elite.
+
+In technical terms, ConferenceOS demonstrates a **high-output candidate-delivery
+system with strong feedback mechanisms**. The project measured candidate
+generation and integration exceptionally well; it measured customer outcomes,
+production deployment performance, escaped defects, recovery, and governance
+compliance much less completely.
 
 That distinction matters. A 46-minute PR open-to-merge median is impressive,
 but it is not DORA change lead time because it starts after implementation and
@@ -394,15 +763,173 @@ PRs shows that cross-model review had value; it does not reveal production
 change-failure rate. Seven thousand passing tests show a large verification
 surface; they do not reveal availability or customer success.
 
-### Operator scorecard
+### DORA and SPACE: two complementary views of the system
+
+DORA and SPACE answer different questions, and ConferenceOS needs both.
+
+- **DORA** asks whether an application can move changes into production quickly
+  and recover safely when deployments fail. Its [current five-metric
+  model](https://dora.dev/guides/dora-metrics/) measures change lead time,
+  deployment frequency, failed-deployment recovery time, change fail rate, and
+  deployment rework rate. The unit of analysis is the delivered application or
+  service, not the developer and not the pull request.
+- **SPACE** asks whether software-development productivity is healthy across a
+  socio-technical system. The [original
+  framework](https://doi.org/10.1145/3454122.3454124) rejects any single
+  productivity metric and spans satisfaction and well-being, performance,
+  activity, communication and collaboration, and efficiency and flow. It also
+  distinguishes individual, team or group, and system perspectives.
+
+The distinction is particularly important for AI-assisted development. Agent
+activity can rise dramatically while customer delivery, production stability,
+operator well-being, or review flow gets worse. DORA's [2025 research on
+AI-assisted software development](https://dora.dev/research/2025/dora-report/)
+describes AI as an amplifier of an organization's existing strengths and
+weaknesses. ConferenceOS exhibited that dynamic directly: agents amplified
+candidate generation, while the quality of issue contracts, review capacity,
+test architecture, release controls, and human decisions determined whether
+that extra output became useful software or merely more work in process.
+
+The tables below therefore use three evidence states rather than a maturity
+score:
+
+- **Evidenced** means the snapshot contains a direct measure of the framework
+  dimension at an appropriate level.
+- **Partially evidenced** means the repository contains a useful leading
+  indicator or proxy, but not the framework's outcome measure.
+- **Not measured** means the case study cannot responsibly calculate the
+  measure from its evidence.
+
+This is an assessment of measurement coverage and operating alignment. It is
+not a certification by DORA, the SPACE authors, Google, Microsoft, GitHub, or
+any other framework steward.
+
+#### DORA comparison: strong enabling practices, incomplete delivery outcomes
+
+DORA groups its current metrics into throughput and instability. ConferenceOS
+has strong evidence about candidate integration and weak evidence about the
+production boundary. The current DORA guide uses the term **instability** for
+the factor composed of change fail rate and deployment rework rate.
+Independently of that terminology, none of the five DORA measures is directly
+calculable from this snapshot because the case study did not capture the
+required production deployment or incident events. PR latency remains a useful
+local leading indicator, but it is not partial measurement of a DORA outcome.
+
+| DORA metric | What the framework measures | ConferenceOS evidence | Evidence state | Required next instrumentation |
+|---|---|---|---|---|
+| Change lead time | Commit to successful production deployment | 46-minute median from PR open to merge; 95% merged within 24 hours; five-file median | **Not measured.** The available interval is integration latency: it begins after some implementation work and ends before production. It must not be relabeled as DORA lead time. | Link commit, PR, merge, release, and successful production-deployment events with one change identifier; report median and distribution by service and risk tier. |
+| Deployment frequency | Successful production deployments per period | Thousands of CI and preview events and 885 merged PRs | **Not measured.** A merge or Vercel preview is not a production deployment. | Emit an immutable production-deployment event containing release SHA, service, environment, start, success, and rollback state. Count only successful production deployments. |
+| Failed-deployment recovery time | Elapsed time to recover from a production deployment requiring immediate intervention | Workflow retries, CI repairs, preview failures, and fail-to-pass review histories | **Not measured.** Development and review failures are not production deployment failures. | Join each production deployment to incidents, rollback or remediation deployment, service restoration, and verification timestamps. |
+| Change fail rate | Proportion of production deployments requiring rollback, hotfix, or other immediate intervention | Selected Codex review rejected 16 of 32 reviewed PRs; many CI workflows failed or were cancelled | **Not measured.** Pre-merge rejection prevented defects from shipping and cannot be used as a production failure numerator. | Define an intervention taxonomy, then divide qualifying failed production deployments by all production deployments for the same service and period. |
+| Deployment rework rate | Proportion of deployments that are unplanned responses to a production incident | Rework is visible in review rounds and repair PRs, but production-motivated deployments are not classified | **Not measured.** Review rework and incident-driven deployment rework are different phenomena. | Mark deployments as planned, rollback, hotfix, or incident remediation and bind them to the originating incident and release. |
+
+This does not mean the DORA model is irrelevant to the evidence already
+collected. Several ConferenceOS practices are credible leading indicators:
+
+- small batches made changes easier to review and reverse;
+- automated tests, preview smoke, and security checks shortened feedback;
+- isolated worktrees and exact-head evidence reduced ambiguity about the
+  candidate under review;
+- WIP limits acknowledged that review and integration, not code generation,
+  were the constraint; and
+- outcome ledgers and post-failure repairs supported continual learning.
+
+These practices are aligned with improving delivery performance. They do not
+prove delivery performance. DORA explicitly advises teams to use the metrics at
+the application or service level, avoid disparate comparisons, and improve the
+system over time rather than turn metrics into competitive targets. The right
+next step is therefore a ConferenceOS baseline, not an unsupported comparison
+with an industry performance tier.
+
+#### SPACE comparison: rich activity telemetry, thin human telemetry
+
+SPACE makes the case study's central measurement limitation even clearer. The
+repository records enormous amounts of machine activity and some system flow,
+but almost no direct evidence of human satisfaction or perceived productivity.
+The framework's warning against treating commits, pull requests, or lines of
+code as productivity is especially relevant in a fleet where agents can create
+all three at machine speed.
+
+| SPACE dimension | ConferenceOS evidence | Evidence state | Responsible interpretation | Required next instrumentation |
+|---|---|---|---|---|
+| Satisfaction and well-being | Role separation, fail-closed gates, WIP limits, and explicit escalation paths were designed to reduce pressure to self-approve | **Not measured at any SPACE level.** No validated survey, diary, interview, burnout, good-day, or frustration dataset exists. | Governance may create safer work, but repository controls cannot establish whether the product owner, reviewers, or operators experienced sustainable work. | Add a short voluntary pulse covering satisfaction, confidence, cognitive load, review burden, interruption, and ability to surface bad news; pair it with periodic qualitative retrospectives. |
+| Performance | 7,517 tests passed at one exact CI head; authenticated review caught consequential defects; the product spans major conference workflows | **Not measured at an outcome level.** Internal conformance and rejection quality are supporting evidence, but customer outcomes and production reliability are absent. | Passing tests and review catches show verification activity and control effectiveness, not organizer success or service performance. | Measure organizer task success, time saved, production error and incident rates, accessibility outcomes, support burden, and escaped defects by severity. |
+| Activity | 2,383 commits, 885 merged PRs, 44,481 workflow runs, review records, comments, tests, and changed-file counts | **Evidenced at the system level only.** No individual or team productivity conclusion follows. | This is the best-measured SPACE dimension and the easiest to misuse. Activity explains load and process shape; it is not a productivity score or a proxy for value. | Retain system-level telemetry for diagnosis, cost, and capacity planning, but never rank humans or agents by commits, lines, comments, or workflow volume. |
+| Communication and collaboration | Issue contracts, PR discussions, independent cross-vendor review, builder-reviewer-owner separation, and explicit handoffs | **Partially evidenced at team or group and system levels.** Artifacts prove that coordination happened, but not its clarity, trust, inclusion, or effectiveness. | Exact-head protocols improved the fidelity of handoffs; repeated no-verdict rounds and owner-marker exceptions show coordination failure modes. | Measure aggregate handoff latency, clarification loops, unresolved-review age, rework caused by ambiguous contracts, knowledge concentration, and perceived review climate. |
+| Efficiency and flow | 46-minute PR median, 95% merged within 24 hours, five-file median, WIP caps, 3.3 review rounds per PR in a bounded sample, and six no-verdict invocations | **Partially evidenced at team or group and system levels.** Integration flow is observable; end-to-end flow, waiting before PR open, interruptions, and cognitive effort are not. | The fleet moved small candidates through integration quickly, but orchestration tax and review queues were material. Fast merging alone cannot establish efficient or sustainable flow. | Capture issue-ready to first-commit, first-commit to PR, review wait, adjudication time, merge-ready wait, deployment wait, context switches, and aggregate human-intervention time by stage. |
+
+At SPACE's three levels of analysis, the coverage is explicit:
+
+| SPACE level | What the snapshot supports | Coverage conclusion |
+|---|---|---|
+| Individual | No direct first-person measures and no responsible individual productivity inference from repository activity | **Not measured** |
+| Team or group | Handoff artifacts, bounded review-flow data, issue contracts, and role separation for the operating group | **Partially evidenced** for communication and efficiency only; satisfaction and performance remain unmeasured |
+| System | Repository-wide activity, integration flow, control outcomes, and pipeline behavior | **Activity evidenced; communication and efficiency partially evidenced; satisfaction and performance unmeasured** |
+
+That profile is appropriate for repository telemetry, but insufficient for a
+claim about developer productivity. A defensible evaluation would combine
+observed system events with first-person human measures and would select
+multiple dimensions in tension. For example, faster PR flow should be read
+beside review burden, escaped defects, customer outcomes, and operator
+well-being.
+
+#### Combined assessment
+
+The two frameworks produce a more useful conclusion together than either does
+alone:
+
+1. **ConferenceOS strongly demonstrates candidate throughput and feedback, not
+   DORA delivery performance.** Production deployment and incident telemetry is
+   the missing boundary.
+2. **ConferenceOS demonstrates system-level activity and partially demonstrates
+   team or group and system collaboration and flow, not holistic SPACE
+   productivity.** Satisfaction, first-person experience, customer outcomes,
+   and production performance are not measured.
+3. **The controls generally point in the right direction.** Small batches,
+   independent feedback, exact-head provenance, WIP limits, and continual
+   process repair are compatible with both frameworks.
+4. **The telemetry is unbalanced.** The easiest things to count - commits,
+   workflows, comments, and review rounds - are overrepresented, while the
+   outcomes that determine value and sustainability are underrepresented.
+5. **The next improvement is not more agent activity.** It is a joined evidence
+   system connecting code, review, deployment, incident, customer, cost, and
+   human-experience events.
+
+#### Measurement contract for the Gibson
+
+ConferenceOS was the learning environment; the Gibson should make the improved
+measurement model reproducible across coding harnesses without converting it
+into surveillance or a leaderboard. A minimal contract would include:
+
+| Evidence plane | Required Gibson record | Framework purpose | Guardrail |
+|---|---|---|---|
+| Change and delivery | Issue or intent ID, commit SHA, PR, merge, release, environment, deployment result, rollback, incident, recovery, and rework classification | Makes all five DORA metrics calculable at the application or service level | Never combine applications into a competitive score; retain raw timestamps and definitions so calculations are auditable. |
+| Review and quality | Exact head, reviewer provider class, independence predicate, finding severity, disposition, confirming test, adjudication time, and escape status | Connects SPACE performance and efficiency to the actual value and cost of cross-model review | Count confirmed unique findings, not comments; record identity only where required for independence or authority, and never derive an individual performance score. |
+| Flow and constraint | Ready time, claim time, first commit, PR open, review start, merge-ready, merge, deploy, wait reason, cancellation, and aggregate human-intervention time by stage | Exposes SPACE efficiency and flow plus the constraint that should govern WIP | Use team or system queue measures to improve the process, never to pressure an individual or maximize agent utilization. |
+| Collaboration | Contract revisions, clarification loops, handoffs, unresolved threads, ownership concentration, and review-provider failures | Makes SPACE communication and collaboration diagnosable | Pair telemetry with qualitative review; high message volume is not good collaboration. |
+| Memory and learning | Cortex query and scope, returned assertion IDs and ranks, source provenance, accepted or rejected disposition, attributable spec change, and downstream review or outcome | Tests whether shared memory improves continual learning, SPACE collaboration, and flow rather than merely increasing stored text | Store distilled lessons rather than raw transcript dumps; respect sensitivity scopes; never let memory override current code, provider state, or exact-head evidence. |
+| Human experience | Voluntary pulse measures for satisfaction, confidence, cognitive load, interruption, review burden, and psychological safety | Supplies the SPACE dimension the repository cannot infer | Aggregate into a minimum cohort, minimize retention, and give participants access to their own responses; never infer emotion from private text or use well-being data for ranking. |
+| Customer and service outcomes | Task success, time saved, support contacts, accessibility outcomes, service errors, incidents, and escaped defects | Grounds SPACE performance and interprets DORA changes in customer value | Collect only data justified by product consent and privacy policy; customer outcomes outrank proxy activity. |
+| Cost and sustainability | Model, CI, preview, review, operator, and incident cost per accepted and delivered outcome | Prevents speed or review volume from hiding economic waste | Do not optimize cost alone; read it beside quality, delivery, customer, and human measures. |
+| Measurement governance | Metric owner, purpose, level, definition, data source, retention period, access policy, review date, and known gaming risk | Keeps DORA and SPACE measures interpretable as the system changes | Prohibit individual productivity dashboards, employment or compensation use, hidden monitoring, and cross-application league tables; allow individual data only for participant-controlled reflection. |
+
+The resulting Gibson dashboard should not display one universal productivity
+number. It should show a small constellation of measures in tension: delivery
+throughput beside instability, review catches beside review cost, activity
+beside customer performance, and flow beside human well-being. That would turn
+the main ConferenceOS lesson into an enforceable design principle: **measure the
+whole system that converts agent output into customer value, not the volume of
+output produced by the agents.**
+
+### Gene Kim / DevOps operating scorecard
 
 | Lens | Evidence | Operator assessment | Next control or measure |
 |---|---|---|---|
 | Flow | 885 merged PRs; 46-minute PR median; five-file median; 95% merged within 24 hours | Strong integration flow and small-batch tendency | Measure commit-to-production lead time and time spent before PR open |
 | Feedback | CI, security, schema, preview, CodeRabbit, Devin, Codex, Claude; concrete fail-to-pass histories | Strong and demonstrably useful, but expensive and noisy | Track confirmed unique defects, false positives, reviewer latency, and adjudication minutes by layer |
-| Continual learning | Outcome ledger, exact-head gates, WIP caps, schema serialization, post-failure workflow repairs | Good instincts; the system changed based on failure | Make outcome-ledger capture automatic and complete; it currently covers only a small sample |
+| Continual learning | Outcome ledger, Cortex recall, repository memory, exact-head gates, WIP caps, schema serialization, and post-failure workflow repairs | Good instincts; the system changed based on failure, but memory-to-outcome attribution was not captured | Make outcome-ledger and memory lineage automatic: query, assertion IDs, spec change, review rounds, and delivered result |
 | Locality and simplicity | 51% of PRs touched at most five files; isolated worktrees and bounded lanes | Delivery locality improved, while product and control-plane complexity remained high | Track dependency fan-out, ownership hot spots, and files most often touched together |
-| Focus and constraint management | WIP caps recognized review/merge capacity as the bottleneck | Correct constraint identified; generation capacity was not the limiting factor | Measure queue age, merge-ready wait, review utilization, and cancelled work |
+| Focus and constraint management | WIP caps recognized review/merge capacity as the bottleneck | Correct constraint identified; generation capacity was not the limiting factor | Measure aggregate queue age, merge-ready wait, review demand versus available capacity, and cancelled work |
 | Improvement of daily work | 2,802 agent-quality runs; process fixes were first-class work | Strong investment, though 50.3 workflow runs per merged PR signals orchestration tax | Reduce duplicate re-evaluation and infrastructure-caused reds without lowering rejection sensitivity |
 | Security and supply chain | 2,115 security-gate runs; manual Snyk triage; 33 Dependabot merges; multiple report-only scanners | Mixed: broad coverage design, but Snyk inactive in CI and several scanners not enforcing | Publish a control matrix with owner, state, last successful run, finding SLA, and fail behavior |
 | Customer focus | Rich product surface and contextual handbook | Product intent is clear; quantitative customer outcome evidence is absent | Measure organizer task success, time saved, activation, error rate, and support burden |
@@ -728,10 +1255,13 @@ promise that every backend or provider is active.
 
 ### Dated live product observation
 
-A read-only browser check of a
-[hosted ConferenceOS integration deployment](https://conference-os-vercel-k5hjkmipy-the-aie.vercel.app/)
-on 2026-08-31 provided a second kind of evidence alongside the fictional-data
-screenshots. Its home page presented the current All Things AI 2027 event and
+A read-only browser check of the ConferenceOS application on 2026-08-31
+provided a second kind of evidence alongside the fictional-data screenshots.
+Reader-facing product links are the [public ConferenceOS
+site](https://conferenceos.io/) and the separate [ConferenceOS
+demo](https://demo.conferenceos.io/); environment-specific deployment hostnames
+are intentionally omitted from this shareable edition. The observed home page
+presented the current All Things AI 2027 event and
 the archived All Things AI 2026 event. The current event exposed registration,
 CFP, sessions, speakers, sponsors, tracks, venue, and policies. Its schedule
 showed two days, rooms, timezone, three tracks, and both grid and table views.
@@ -741,7 +1271,7 @@ The global directory listed 71 speakers across published events, while the
 This observation supports the public multi-event and programming surfaces. It
 does not prove registration completion, payments, organizer writes, CRM,
 check-in, outbound messaging, or agent operations. No form was submitted, and
-the hosted integration deployment is not itself evidence of a 1.0 production
+the observed application instance is not itself evidence of a 1.0 production
 release. That distinction is central to this case study.
 
 ### Worked example: the visual handbook became a product feature
@@ -784,6 +1314,19 @@ test that exposed a false assumption, or a refusal to ship without evidence.
 
 ## Architecture and design
 
+**Plain-language model.** ConferenceOS was built as one main application rather
+than a collection of separately operated services. People use web pages; the
+application applies business rules; a database stores the shared record; a few
+specialist providers handle identity, email, payments, files, and background
+work; and a delivery platform creates preview and production builds. This
+“boring” shape was intentional. It made the whole path easier for a small team
+and for AI agents to trace, test, and operate.
+
+The names below matter to technical readers because they specify the actual
+implementation. Non-technical readers can treat them as replaceable components
+inside the five-part model: interface, business logic, database, specialist
+providers, and verification.
+
 ### Technical stack
 
 At the dated snapshot, the main application used:
@@ -818,38 +1361,11 @@ while the code moved toward smaller, testable services.
 
 ### High-level architecture
 
-```mermaid
-flowchart TB
-    people[Attendees, speakers, sponsors, staff, organizers]
-    agents[Authorized AI agents]
+![ConferenceOS product architecture](./case-study-assets/product-architecture.svg)
 
-    subgraph app[ConferenceOS Next.js application]
-      public[Public event and role portals]
-      organizer[Organizer workspace]
-      api[HTTP APIs, server actions, webhooks]
-      mcp[Role-filtered MCP tools]
-      domain[Domain services: program, CRM, support, tickets, projects, reports]
-      jobs[Inngest durable and scheduled jobs]
-    end
-
-    db[(Neon Postgres via Prisma)]
-    providers[Clerk, Resend, Stripe, UploadThing and optional providers]
-    delivery[Vercel preview and controlled release]
-
-    people --> public
-    people --> organizer
-    agents --> mcp
-    public --> api
-    organizer --> api
-    mcp --> domain
-    api --> domain
-    domain --> db
-    domain --> jobs
-    jobs --> db
-    jobs --> providers
-    api --> providers
-    app --> delivery
-```
+_Figure 3. People and authorized agents enter one application through different
+interfaces. Shared services apply the business rules; the database is the
+operational record; specialist providers sit at explicit edges._
 
 ### Data model
 
@@ -973,26 +1489,19 @@ event-scoped operational work. The screenshot uses fictional demo data._
 
 ## The AI development system
 
+**Plain-language model.** The owner supplied the destination and the boundaries;
+the builder supplied a candidate; automated checks exercised it; an independent
+reviewer tried to find where it would fail; and the owner retained decisions
+with real-world consequences. Each step produced a record that the next step
+could inspect.
+
 ### The delivery loop
 
-```mermaid
-flowchart LR
-    intent[Plain-language outcome]
-    issue[Bounded issue contract]
-    spec[Codebase research and spec review]
-    branch[Dedicated worktree and claimed branch]
-    build[Implementer writes code and tests]
-    ci[CI executes exact-head gates]
-    review[Independent cross-vendor review]
-    owner[Owner decision when consequence requires it]
-    merge[Merge captain matches exact head]
-    preview[Integration preview verification]
-    release[Separate production release decision]
+![ConferenceOS AI delivery loop](./case-study-assets/ai-delivery-loop.svg)
 
-    intent --> issue --> spec --> branch --> build --> ci --> review
-    review -->|finding| build
-    review --> owner --> merge --> preview --> release
-```
+_Figure 4. A finding loops back to the builder. Because that revision creates a
+new exact version, the checks and independent review run again before
+authorization or integration._
 
 The important property is not the number of agents. It is that each transition
 produces evidence and limits authority.
@@ -1013,6 +1522,36 @@ agent can implement without guessing the product. A good contract says:
 “Build a CRM” is not a useful implementation issue. “Extract the canonical
 subject resolver behind an interface without changing query behavior; prove
 the affected suites and import boundary” is implementable.
+
+### Cortex as shared fleet memory
+
+The component architecture described earlier became a delivery-system control
+when it entered the ConferenceOS dispatch contract. It addressed a coordination
+problem that prompts alone could not solve: Claude Code, Codex, Grok, Devin, and
+later sessions of the same tool all started cold. Without shared memory, every
+dispatch had to carry the whole history or risk repeating a design mistake the
+fleet had already paid for.
+
+The project used a layered memory model:
+
+1. `AGENTS.md` held the short normative contract that every agent had to read.
+2. `MEMORY.md` and `docs/fleet-memory.md` held versioned repository lessons.
+3. Cortex held distilled, scoped assertions retrievable through its authenticated
+   MCP service across agent vendors and sessions.
+4. Current code, GitHub, CI, and provider state overruled memory whenever facts
+   could have changed.
+
+This made recall part of the work contract rather than an optional convenience.
+A worker queried `work/conference-os` with the subsystem and exact mechanism,
+searched the raw corpus only when assertion recall lacked detail, and disclosed
+contradictions instead of silently choosing between memory and the spec.
+
+The design deliberately rejected raw transcript dumping. Retrieval returns
+passages; a large undistilled session dump creates noise and false confidence.
+The useful unit was a concise, applicable lesson with provenance and the cost of
+forgetting it. Cortex's retrieval benchmark measured whether those assertions
+could be found; the next Gibson benchmark must measure whether finding them
+changed specifications, review rounds, rework, or escaped defects.
 
 ### Worktree isolation and visible claims
 
@@ -1605,6 +2144,12 @@ every ordinary feature.
 
 ## Safety, security, and release authority
 
+**Plain-language rule.** A change being written, approved, merged, previewed,
+released, and proven in production are six different facts. The process must
+say which fact has actually been established. It must also stop when permission
+or safety cannot be proved instead of filling uncertainty with an optimistic
+guess.
+
 ### Merge, preview, release, and production proof are different states
 
 A merge says the change joined the integration branch. A preview says a build
@@ -1783,6 +2328,7 @@ Adjust the process from evidence, not loyalty to a tool.
 | **Fail closed** | Stop when safety or permission cannot be proven. |
 | **Exact-head review** | Review tied to the current full commit SHA, invalidated by any later push. |
 | **MCP** | A protocol through which an agent discovers and calls structured tools. |
+| **Cortex** | The private, scoped semantic-memory service used to recall distilled lessons across otherwise cold-start agent sessions. |
 | **Owner gate** | A consequence that requires the human owner's explicit decision. |
 | **Preview** | A nonproduction deployment of a specific candidate. |
 | **Release** | A deliberate production promotion, separate from merging code. |
@@ -1807,6 +2353,7 @@ bounded documentation contract. The measurements use these definitions:
 | Outcome-ledger findings | Parsed records in `docs/process/outcome-ledger.jsonl`; enumerated must-fix and other-catch records are reported separately from summary-only rounds |
 | Snyk use | Recorded Snyk scan issues, `.snyk` policy, security workflow configuration, and a dated sample of GitHub Actions logs; no secret value was read |
 | Dependabot flow | GitHub PRs authored by `dependabot[bot]`, resolved by the snapshot; merged and closed-unmerged are reported separately |
+| Cortex memory | Private Cortex repository snapshot and retrieval evaluation dated 2026-08-12; fleet dispatch template dated 2026-08-24; preserved ConferenceOS specifications and lane logs containing explicit scoped recall results |
 | Governance exceptions | Post-snapshot 1.0 closeout audit of exact owner commands, independent exact-head evidence, merge records, and machine-accepted markers; excluded from the dated throughput totals |
 | Full test result | GitHub Actions CI run 33361438397 at exact head `e2e7a25d0698bd2fccc1b4387edbd8e93a47b3e2`, whose quality log records 7,517 passed and 15 todo |
 | Seven-PR review-cost sample | The fleet's dated `review-metrics.sh` operational sample; intentionally reported separately from repository-wide records |
@@ -1838,13 +2385,16 @@ figures.
 | Release and rollback | [RELEASING.md](./RELEASING.md) |
 | Known risks | [RISKS.md](./RISKS.md) |
 | AI fleet doctrine | [fleet-doctrine-2026-08-10.md](./process/fleet-doctrine-2026-08-10.md) |
+| Cortex agent-memory evidence | [cortex-agent-memory-evidence.md](./process/cortex-agent-memory-evidence.md) |
+| Repository shared memory | [MEMORY.md](../MEMORY.md) and [fleet-memory.md](./fleet-memory.md) |
 | Documentation index and precedence | [README.md](./README.md) |
 
 ### PDF evidence appendices
 
-The shareable PDF generated from this case study is self-contained because the
-repository is private. After the narrative, it renders the complete text of the
-following authoritative repository files as evidence appendices:
+The privately shared evidence PDF generated from this case study is
+self-contained because the repository is private. After the narrative, it
+renders the complete text of the following authoritative repository files as
+evidence appendices:
 
 1. [`AGENTS.md`](../AGENTS.md) — ownership, safety, green-gate, and authority
    rules;
@@ -1863,9 +2413,15 @@ following authoritative repository files as evidence appendices:
 8. [`agent-quality-contract.md`](./design/agent-quality-contract.md) — proposed
    machine-checkable controls;
 9. [`backlog-triage.md`](./runbooks/backlog-triage.md) — decision and Dependabot
-   policy; and
+   policy;
 10. [`outcome-ledger.jsonl`](./process/outcome-ledger.jsonl) — the raw, dated
-    review-outcome sample, rendered as monospaced evidence.
+    review-outcome sample, rendered as monospaced evidence;
+11. [`MEMORY.md`](../MEMORY.md) — compact, repository-local shared agent memory;
+12. [`fleet-memory.md`](./fleet-memory.md) — the longer ConferenceOS fleet
+    memory; and
+13. [`cortex-agent-memory-evidence.md`](./process/cortex-agent-memory-evidence.md)
+    — the dated Cortex architecture, retrieval baseline, before/after comparison,
+    and measurement limits.
 
 These appendices are deliberately not copied into this Markdown file. They
 remain single-source repository documents and are assembled only when the PDF

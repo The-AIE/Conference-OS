@@ -34,6 +34,9 @@ const appendices = [
   ["H", "Agent-quality contract", "docs/design/agent-quality-contract.md", "markdown"],
   ["I", "Backlog and Dependabot triage", "docs/runbooks/backlog-triage.md", "markdown"],
   ["J", "Raw review-outcome ledger", "docs/process/outcome-ledger.jsonl", "jsonl"],
+  ["K", "Repository shared agent memory", "MEMORY.md", "markdown"],
+  ["L", "ConferenceOS fleet memory", "docs/fleet-memory.md", "markdown"],
+  ["M", "Cortex agent-memory evidence", "docs/process/cortex-agent-memory-evidence.md", "markdown"],
 ];
 
 function demoteHeadings(markdown) {
@@ -51,7 +54,7 @@ const sourceCommit = git("rev-parse", "HEAD");
 const generatedAt = new Date().toISOString();
 const mainPath = join(repoRoot, "docs", "BUILDING-CONFERENCEOS-CASE-STUDY.md");
 const sections = [
-  `---\ntitle: "Building ConferenceOS"\nsubtitle: "A quantitative AI-assisted software delivery case study"\nauthor: "ConferenceOS"\ndate: "${generatedAt.slice(0, 10)}"\n---\n`,
+  `---\ntitle: "Building ConferenceOS"\nsubtitle: "How a domain expert directed an AI software team"\nauthor: "ConferenceOS"\ndate: "${generatedAt.slice(0, 10)}"\n---\n`,
   readFileSync(mainPath, "utf8"),
   `\n<div class="appendix-break"></div>\n\n# Evidence appendices\n\nThese appendices reproduce private-repository source documents so this PDF can be evaluated without repository access. Source commit: \`${sourceCommit}\`. Generated: ${generatedAt}.\n`,
 ];
@@ -74,7 +77,18 @@ for (const [letter, title, source, format] of appendices) {
   }
 }
 
-writeFileSync(combinedMarkdown, sections.join("\n"));
+const combinedSource = sections.join("\n");
+const vercelInstanceHosts = combinedSource.match(
+  /\b(?:https?:\/\/)?[a-z0-9.-]+\.vercel\.app(?:\/[^\s)>'"]*)?/gi,
+);
+if (vercelInstanceHosts?.length) {
+  throw new Error(
+    `Shareable case study contains environment-specific Vercel hosts: ${[
+      ...new Set(vercelInstanceHosts),
+    ].join(", ")}`,
+  );
+}
+writeFileSync(combinedMarkdown, combinedSource);
 
 execFileSync(
   "pandoc",
@@ -93,6 +107,17 @@ execFileSync(
   ],
   { cwd: repoRoot, stdio: "inherit" },
 );
+
+// Repository-relative links become file:///Users/... annotations when Chromium
+// prints a local HTML file. Keep their visible text, but remove the unusable
+// machine-specific hrefs from the shareable PDF. Web, email, and internal
+// document-fragment links remain interactive.
+const renderedHtml = readFileSync(outputHtml, "utf8");
+const shareableHtml = renderedHtml.replace(
+  /\s+href="(?!https?:\/\/|mailto:|#)[^"]*"/gi,
+  "",
+);
+writeFileSync(outputHtml, shareableHtml);
 
 const browser = await chromium.launch({
   ...(chromePath ? { executablePath: chromePath } : {}),
