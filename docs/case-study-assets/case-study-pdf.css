@@ -172,8 +172,7 @@ code {
   font-family: "SFMono-Regular", Consolas, monospace;
   font-size: 0.87em;
   padding: 0.05rem 0.2rem;
-  overflow-wrap: break-word;
-  word-break: normal;
+  overflow-wrap: anywhere;
 }
 
 pre {
