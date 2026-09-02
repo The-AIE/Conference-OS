@@ -261,6 +261,26 @@ test("verify workflow never checks out or installs the PR head", () => {
   assert.equal(sensors.includes(EXECUTE_CLI_PATH), false);
 });
 
+test("verify workflow downloads the execute artifact from the triggering run", () => {
+  const doc = load(readVerifyWorkflow());
+  const job = doc.jobs["mutation-proof-verify"];
+  const download = (job.steps ?? []).find(
+    (step) =>
+      typeof step?.uses === "string" &&
+      step.uses.startsWith("actions/download-artifact@")
+  );
+  assert.ok(download, "missing download-artifact step");
+  assert.match(String(download.uses), /^actions\/download-artifact@v\d+$/);
+  assert.equal(download.id, "download");
+  assert.equal(download["continue-on-error"], true);
+  assert.equal(download.with.name, "mutation-proof-result");
+  assert.equal(
+    String(download.with["run-id"]).includes("github.event.workflow_run.id"),
+    true
+  );
+  assert.equal(download.with.path, "./artifact");
+});
+
 test("trusted status context is absent from REQUIRED_CHECK_NAMES", () => {
   assert.equal(auditRequiredCheckNames.includes(TRUSTED_STATUS_CONTEXT), false);
   assert.equal(mergeRequiredCheckNames.includes(TRUSTED_STATUS_CONTEXT), false);

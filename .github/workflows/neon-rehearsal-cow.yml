@@ -929,19 +929,19 @@ jobs:
       - run: npm ci --ignore-scripts
 
       - name: Download pre-apply schema capture
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: neon-rehearsal-pre-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}
           path: ${{ runner.temp }}/rehearsal-rollback
 
       - name: Download post-apply schema capture
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: neon-rehearsal-post-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}
           path: ${{ runner.temp }}/rehearsal-post-apply
 
       - name: Download pending migration ledger
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: neon-rehearsal-ledger-${{ github.event.pull_request.number }}-${{ github.run_id }}
           path: ${{ runner.temp }}/rehearsal-ledger
