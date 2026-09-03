@@ -84,8 +84,19 @@ export async function loadHomepageSections(organizationId: string | null | undef
   if (!organizationId) return defaults();
 
   try {
+    // Deliberately NOT filtered by isVisible in the query. Two states have to
+    // stay distinguishable, and they mean opposite things:
+    //
+    //   no rows at all         -> this tenant has not adopted the registry,
+    //                             so fall back to today's page
+    //   rows, all hidden       -> this tenant HAS adopted it and turned
+    //                             everything off, so render nothing
+    //
+    // Filtering in the query collapses the second into the first, and a
+    // tenant who hides every section gets the full default homepage instead
+    // — the failure inverts, which is the worst way for it to break.
     const rows = await prisma.homepageSection.findMany({
-      where: { organizationId, isVisible: true },
+      where: { organizationId },
       orderBy: [{ orderIndex: 'asc' }, { key: 'asc' }],
     });
 
@@ -96,7 +107,7 @@ export async function loadHomepageSections(organizationId: string | null | undef
     const known = new Set<string>(Object.values(HomepageSectionType));
 
     return rows
-      .filter((row) => known.has(row.type as unknown as string))
+      .filter((row) => row.isVisible && known.has(row.type as unknown as string))
       .map((row) => ({
         key: row.key,
         type: row.type,
