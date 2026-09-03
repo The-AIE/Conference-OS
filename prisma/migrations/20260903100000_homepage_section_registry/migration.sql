@@ -2,16 +2,18 @@
 -- orderable, individually hideable rows instead of a sequence fixed in
 -- src/app/(public)/page.tsx. Additive only — no existing column, type, or
 -- constraint is renamed, dropped, or reformatted.
-
--- CreateEnum
-CREATE TYPE "HomepageSectionType" AS ENUM ('HERO', 'AUDIENCE_BAND', 'PHOTO_COLLAGE', 'TESTIMONIALS', 'SPEAKERS', 'MANIFESTO', 'PLACE', 'COMMITMENT', 'TRACKS', 'PROGRAMME_DAYS', 'TICKETS', 'SPONSORSHIP', 'EVENTS_DIRECTORY', 'SIZZLE_REEL', 'NEWSLETTER', 'CONTACT', 'SCROLL_SET_PIECE');
+--
+-- `type` is TEXT rather than a Postgres enum on purpose: an unknown value
+-- arriving from a newer deploy has to be skippable at read time instead of
+-- throwing while Prisma deserialises the row, and adding a block type should
+-- not require a migration at all.
 
 -- CreateTable
 CREATE TABLE "HomepageSection" (
     "id" TEXT NOT NULL,
     "organizationId" TEXT NOT NULL,
     "key" TEXT NOT NULL,
-    "type" "HomepageSectionType" NOT NULL,
+    "type" TEXT NOT NULL,
     "orderIndex" INTEGER NOT NULL DEFAULT 0,
     "isVisible" BOOLEAN NOT NULL DEFAULT true,
     "config" JSONB,

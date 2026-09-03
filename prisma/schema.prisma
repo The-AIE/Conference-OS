@@ -5265,25 +5265,6 @@ model PartnerOnboardingInvite {
 /// `key` is a stable per-organization slug, so seeds and admin edits are
 /// idempotent and one type may appear more than once (two photo collages, two
 /// commitment bands) without inventing a synthetic type for each.
-enum HomepageSectionType {
-  HERO
-  AUDIENCE_BAND
-  PHOTO_COLLAGE
-  TESTIMONIALS
-  SPEAKERS
-  MANIFESTO
-  PLACE
-  COMMITMENT
-  TRACKS
-  PROGRAMME_DAYS
-  TICKETS
-  SPONSORSHIP
-  EVENTS_DIRECTORY
-  SIZZLE_REEL
-  NEWSLETTER
-  CONTACT
-  SCROLL_SET_PIECE
-}
 
 model HomepageSection {
   id             String              @id @default(cuid())
@@ -5291,7 +5272,11 @@ model HomepageSection {
   organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   /// Stable slug, unique per organization. Lets a type repeat and keeps seeds idempotent.
   key            String
-  type           HomepageSectionType
+  /// One of HOMEPAGE_SECTION_TYPES in src/lib/homepage-sections.ts. Deliberately
+  /// a String, not a Postgres enum: unknown values must be skippable at read
+  /// time rather than throwing during deserialisation, and adding or renaming a
+  /// block type must not need a migration.
+  type           String
   orderIndex     Int                 @default(0)
   isVisible      Boolean             @default(true)
   /// Block-specific content. Shape is owned by the renderer for `type`;
