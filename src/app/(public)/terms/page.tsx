@@ -24,8 +24,9 @@ export default async function TermsOfServicePage() {
   // (getOrganization singleton). Used only for template-fallback substitution;
   // published overrides never emit this template.
   //
-  // Failure-tolerant on purpose: getOrganization() only swallows P2021 and
-  // re-throws connection-level errors (P1001/ECONNREFUSED), but this page must
+  // Failure-tolerant on purpose: getOrganization() swallows P2021 (table
+  // missing) and P2022 (column missing) and re-throws connection-level
+  // errors (P1001/ECONNREFUSED), but this page must
   // keep the same degrade-to-template behavior getPublishedLegalDocument()
   // guarantees — a DB outage renders the generic template (placeholder name),
   // never a 500 on the public terms page.

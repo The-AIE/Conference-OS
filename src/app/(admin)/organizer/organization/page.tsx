@@ -16,7 +16,7 @@ export const dynamic = 'force-dynamic';
 import type { Metadata } from 'next';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { getOrganization } from '@/lib/organization';
+import { classifyMissingOrganization, getOrganization } from '@/lib/organization';
 import OrganizationClient, { type EventOption } from './organization-client';
 
 export const metadata: Metadata = {
@@ -27,8 +27,10 @@ export const metadata: Metadata = {
 export default async function OrganizationSettingsPage() {
   await requireAdmin();
 
-  // getOrganization tolerates the table being absent, so this page explains a
-  // pending migration instead of throwing a 500 at the organizer.
+  // getOrganization degrades to null when the table is absent (P2021) or a
+  // column is missing (P2022), so this page classifies the absence and
+  // explains a pending migration instead of throwing a 500 — or showing an
+  // empty writable form over a live row (#1820).
   const organization = await getOrganization();
 
   let events: EventOption[] = [];
@@ -45,14 +47,8 @@ export default async function OrganizationSettingsPage() {
   }
 
   if (!organization) {
-    // Distinguish "no row yet" from "no table yet": the first is normal on a
-    // fresh install, the second needs a migration and the organizer should be
-    // told rather than left with a form that silently fails on save.
-    try {
-      await prisma.organization.count();
-    } catch (error) {
-      if ((error as { code?: string })?.code === 'P2021') tableMissing = true;
-    }
+    const reason = await classifyMissingOrganization();
+    tableMissing = reason === 'schema-mismatch';
   }
 
   return (
@@ -69,9 +65,10 @@ export default async function OrganizationSettingsPage() {
         <div role="alert" className="rounded-lg border border-amber-700/60 bg-amber-950/40 p-5">
           <h2 className="font-semibold text-amber-200">A database migration is pending</h2>
           <p className="mt-2 text-sm text-amber-100/80">
-            The <code>Organization</code> table does not exist in this database yet, so
-            these settings cannot be saved. Apply the pending migration, then reload
-            this page. Until then the public site falls back to its default name.
+            This deployment&rsquo;s Organization data doesn&rsquo;t match the current
+            schema yet, so these settings can&rsquo;t be safely edited. Apply the
+            pending migration, then reload this page. Until then the public site
+            falls back to its defaults.
           </p>
         </div>
       ) : (

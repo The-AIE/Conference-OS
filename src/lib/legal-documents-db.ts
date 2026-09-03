@@ -50,8 +50,9 @@ export async function getPublishedLegalDocument(
   } catch (error) {
     // Table missing, DB down at build/prerender, or transient connectivity —
     // degrade to the in-repo template rather than 500 the public legal page.
-    // getOrganization only swallows P2021; ECONNREFUSED from Organization
-    // reads is handled here so legal pages stay available offline.
+    // getOrganization swallows P2021 (table missing) and P2022 (column
+    // missing); ECONNREFUSED from Organization reads is handled here so
+    // legal pages stay available offline.
     const code = (error as { code?: string })?.code;
     if (code !== 'P2021' && code !== 'ECONNREFUSED' && code !== 'P1001') {
       log.warn('[legal-documents] load failed; using template fallback', { code: code });
