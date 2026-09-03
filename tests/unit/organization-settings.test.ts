@@ -31,6 +31,7 @@ import {
   ORGANIZATION_IMAGE_URL_FIELDS,
   ORGANIZATION_URL_FIELDS,
   ORGANIZATION_URL_MAX_LENGTH,
+  classifyMissingOrganization,
   getOrCreateOrganization,
   getOrganization,
   isValidEmail,
@@ -300,10 +301,60 @@ describe('getOrganization', () => {
     warn.mockRestore();
   });
 
-  it('rethrows errors that are not a missing table', async () => {
+  it('returns null when a column is missing (P2022 schema drift), instead of throwing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.organizationFindFirst.mockRejectedValue({ code: 'P2022' });
+    await expect(getOrganization()).resolves.toBeNull();
+    expect(warn).toHaveBeenCalled();
+    expect(warn.mock.calls[0][0]).toContain('column');
+    warn.mockRestore();
+  });
+
+  it('rethrows P2002 unique-constraint errors', async () => {
+    mocks.organizationFindFirst.mockRejectedValue({ code: 'P2002' });
+    await expect(getOrganization()).rejects.toMatchObject({ code: 'P2002' });
+  });
+
+  it('rethrows errors that have no code property', async () => {
+    mocks.organizationFindFirst.mockRejectedValue({ message: 'unclassified failure' });
+    await expect(getOrganization()).rejects.toMatchObject({ message: 'unclassified failure' });
+  });
+
+  it('rethrows errors that are neither a missing table nor a missing column', async () => {
     // A connection failure must not be silently swallowed as "no branding".
     mocks.organizationFindFirst.mockRejectedValue({ code: 'P1001' });
     await expect(getOrganization()).rejects.toMatchObject({ code: 'P1001' });
+  });
+});
+
+describe('classifyMissingOrganization', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('resolves no-row when the probe finds nothing and does not throw', async () => {
+    mocks.organizationFindFirst.mockResolvedValue(null);
+    await expect(classifyMissingOrganization()).resolves.toBe('no-row');
+  });
+
+  it('resolves schema-mismatch when the probe throws P2021', async () => {
+    mocks.organizationFindFirst.mockRejectedValue({ code: 'P2021' });
+    await expect(classifyMissingOrganization()).resolves.toBe('schema-mismatch');
+  });
+
+  it('resolves schema-mismatch when the id-only probe finds a live row', async () => {
+    // Simulates P2022: the caller's bare findFirst() already failed, but
+    // select: { id: true } succeeds because id is never the missing column.
+    mocks.organizationFindFirst.mockResolvedValue({ id: 'org-1' });
+    await expect(classifyMissingOrganization()).resolves.toBe('schema-mismatch');
+  });
+
+  it('resolves schema-mismatch when the probe throws P2022', async () => {
+    mocks.organizationFindFirst.mockRejectedValue({ code: 'P2022' });
+    await expect(classifyMissingOrganization()).resolves.toBe('schema-mismatch');
+  });
+
+  it('rethrows unrelated probe errors such as P1001', async () => {
+    mocks.organizationFindFirst.mockRejectedValue({ code: 'P1001' });
+    await expect(classifyMissingOrganization()).rejects.toMatchObject({ code: 'P1001' });
   });
 });
 

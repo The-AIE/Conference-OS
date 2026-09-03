@@ -46,10 +46,15 @@ export type {
 /**
  * Read the singleton.
  *
- * Returns null when the row is absent AND when the table itself does not
- * exist (Prisma P2021). The Organization migration may not be applied yet, and
- * a fresh install has to render rather than 500 — the same decision made in
- * src/lib/homepage-data.ts.
+ * Returns null when the row is absent, when the table itself does not exist
+ * (Prisma P2021), or when a selected column is missing (Prisma P2022 schema
+ * drift). The Organization migration may not be applied yet, and a fresh
+ * install — or a deployment whose DB is behind the code — has to render rather
+ * than 500 — the same decision made in src/lib/homepage-data.ts.
+ *
+ * Callers that offer a writable "create" form must not treat null as "no row":
+ * use classifyMissingOrganization() to distinguish a genuinely empty table
+ * from a live row a full-column read can't satisfy (see #1820).
  */
 export async function getOrganization(): Promise<Organization | null> {
   try {
@@ -60,6 +65,30 @@ export async function getOrganization(): Promise<Organization | null> {
       log.warn('[organization] table does not exist yet; run the migration. Using defaults.');
       return null;
     }
+    if (code === 'P2022') {
+      log.warn('[organization] a column is missing (schema drift); run the migration. Using defaults.');
+      return null;
+    }
+    throw error;
+  }
+}
+
+export type OrganizationAbsenceReason = 'no-row' | 'schema-mismatch';
+
+/**
+ * Only meaningful after getOrganization() has returned null. Distinguishes a
+ * genuinely empty Organization table from a live row that a full-column read
+ * can't satisfy (P2021 table missing, or P2022 schema drift) — callers that
+ * offer a writable "create" form need this so they don't render it over data
+ * that already exists (see #1820).
+ */
+export async function classifyMissingOrganization(): Promise<OrganizationAbsenceReason> {
+  try {
+    const existing = await prisma.organization.findFirst({ select: { id: true } });
+    return existing ? 'schema-mismatch' : 'no-row';
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'P2021' || code === 'P2022') return 'schema-mismatch';
     throw error;
   }
 }
