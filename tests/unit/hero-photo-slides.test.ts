@@ -168,6 +168,32 @@ describe('parseHeroPhotoSlides', () => {
       parseHeroPhotoSlides(null as unknown as Record<string, unknown>),
     ).toEqual([]);
   });
+
+  it('rejects backslash authority confusion while preserving encoded site paths', () => {
+    expect(
+      parseHeroPhotoSlides({
+        slides: [
+          {
+            imageUrl: '/\\evil.example.test/authority.jpg',
+            alt: 'Must not render',
+          },
+          {
+            imageUrl: 'https:\\\\evil.example.test/authority.jpg',
+            alt: 'Must not normalize',
+          },
+          {
+            imageUrl: '/%5cbrand/encoded-backslash.jpg',
+            alt: 'Encoded backslash stays in a same-origin path',
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        imageUrl: '/%5cbrand/encoded-backslash.jpg',
+        alt: 'Encoded backslash stays in a same-origin path',
+      },
+    ]);
+  });
 });
 
 describe('HeroPhotoSlides', () => {

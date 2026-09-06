@@ -158,6 +158,15 @@ describe('validateOrganizationInput', () => {
     ).toEqual({});
   });
 
+  it('rejects backslash authority confusion in an organization image field', () => {
+    const errors = validateOrganizationInput({
+      name: 'Valid',
+      logoUrl: '/\\evil.example/brand.svg',
+    });
+
+    expect(errors.logoUrl).toBeDefined();
+  });
+
   it('flags each bad URL field individually rather than failing wholesale', () => {
     const errors = validateOrganizationInput({
       name: 'Valid',
