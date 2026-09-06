@@ -71,33 +71,45 @@ describe('loadHomepageSectionData', () => {
       expect(args).toBe(ARGS);
       return { hero: 'ready' };
     });
-    const audienceBand = vi.fn(async (args: SectionDataLoaderArgs) => {
-      invocationOrder.push('AUDIENCE_BAND');
-      expect(args).toBe(ARGS);
-      return { audienceBand: 'ready' };
-    });
+    const unsupported = vi.fn(async () => ({ unsupported: true }));
     const inherited = vi.fn(async () => ({ inherited: true }));
     const unplanned = vi.fn(async () => ({ unplanned: true }));
     const loaders = Object.assign(Object.create({ CONTACT: inherited }), {
       NEWS: news,
       HERO: hero,
-      AUDIENCE_BAND: audienceBand,
+      TESTIMONIALS: unsupported,
       SITE_DIRECTORY: unplanned,
     }) as SectionDataLoaders;
 
     const result = await loadHomepageSectionData(
-      plan('NEWS', 'AUDIENCE_BAND', 'HERO', 'NEWS', 'CONTACT'),
+      plan('NEWS', 'TESTIMONIALS', 'HERO', 'NEWS', 'CONTACT'),
       ARGS,
       loaders,
     );
 
-    expect(invocationOrder).toEqual(['NEWS', 'AUDIENCE_BAND', 'HERO']);
+    expect(invocationOrder).toEqual(['NEWS', 'HERO']);
     expect(news).toHaveBeenCalledTimes(1);
-    expect(audienceBand).toHaveBeenCalledTimes(1);
     expect(hero).toHaveBeenCalledTimes(1);
+    expect(unsupported).not.toHaveBeenCalled();
     expect(inherited).not.toHaveBeenCalled();
     expect(unplanned).not.toHaveBeenCalled();
-    expect(Object.keys(result)).toEqual(['news', 'audienceBand', 'hero']);
+    expect(Object.keys(result)).toEqual(['news', 'hero']);
+  });
+
+  it('invokes AUDIENCE_BAND as a renderable plan type once', async () => {
+    const audienceBand = vi.fn(async (args: SectionDataLoaderArgs) => {
+      expect(args).toBe(ARGS);
+      return { audienceBand: 'ready' };
+    });
+
+    const result = await loadHomepageSectionData(
+      plan('AUDIENCE_BAND', 'AUDIENCE_BAND'),
+      ARGS,
+      { AUDIENCE_BAND: audienceBand },
+    );
+
+    expect(audienceBand).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ audienceBand: 'ready' });
   });
 
   it('isolates synchronous throws and rejected promises without logging their contents', async () => {

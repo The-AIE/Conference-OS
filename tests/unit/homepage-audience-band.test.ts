@@ -212,7 +212,7 @@ describe('AUDIENCE_BAND literal config parser', () => {
     false,
     0,
     'audience',
-    [],
+    [[]],
     {},
     { anchor: '' },
     { anchor: 'Heading only' },
