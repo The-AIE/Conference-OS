@@ -38,7 +38,11 @@ describe('homepage page source (#1846 lane B2)', () => {
         (match) => match[1],
       ),
     );
-    expect([...jsxTags].sort()).toEqual(['DemoDiscovery', 'div']);
+    expect([...jsxTags].sort()).toEqual([
+      'DemoDiscovery',
+      'HomepageCampaignPhaseBridge',
+      'div',
+    ]);
     // …and exactly one <div>: the outer wrapper. A block smuggled back as a
     // plain <div> would be a second one.
     expect(withoutComments.match(/(?<![\w])<div(?=[\s/>])/g)).toHaveLength(1);

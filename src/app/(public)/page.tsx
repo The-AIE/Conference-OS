@@ -57,6 +57,7 @@ import {
   getSiteFooterEventsLinks,
   getSiteFooterLegalLinks,
 } from '@/lib/nav-items-query';
+import { HomepageCampaignPhaseBridge } from './homepage-campaign-phase-client';
 
 /** Literal non-company strings that appear in real speakerCompany data. */
 const NON_COMPANY_STRINGS = new Set([
@@ -206,6 +207,7 @@ export default async function Home({
     <div className="min-h-screen bg-space-900">
       {/* No skip link and no <main> here — the (public) layout owns both
           (WCAG 2.4.1). A second #main-content would be a duplicate id. */}
+      <HomepageCampaignPhaseBridge phase={campaignState.phase} />
       {demoActive && (
         <DemoDiscovery
           events={demoEvents.map((e: { id: string; slug: string; name: string; description: string | null; startDate: Date; endDate: Date }) => ({

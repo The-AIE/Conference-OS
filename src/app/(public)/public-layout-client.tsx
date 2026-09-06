@@ -14,6 +14,7 @@ import { Menu, X, ChevronDown } from 'lucide-react';
 import { useParams, usePathname } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
 import { SpaceBackground } from '@/components/space-background';
+import { HomepageCampaignPhaseProvider } from './homepage-campaign-phase-client';
 import {
   publicEventNav,
   isNavGroup,
@@ -266,6 +267,9 @@ export default function PublicLayoutClient({
   initialHomepageCampaignPhase = null,
 }: PublicLayoutClientProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [homepageCampaignPhase, setHomepageCampaignPhase] = useState(
+    initialHomepageCampaignPhase,
+  );
   const params = useParams();
   const pathname = usePathname() || '';
   const eventSlug = (params?.eventSlug as string) || '';
@@ -308,7 +312,7 @@ export default function PublicLayoutClient({
       : 'Register for this event';
   const homepageCampaignCta =
     brandReady && !eventSlug && pathname === '/'
-      ? initialHomepageCampaignPhase?.primaryCta ?? null
+      ? homepageCampaignPhase?.primaryCta ?? null
       : null;
   const showHeaderCta = eventSlug
     ? showRegisterCta
@@ -388,13 +392,14 @@ export default function PublicLayoutClient({
       : undefined;
 
   return (
-    <div
-      className={`ata-theme vt-public-shell flex min-h-screen flex-col ${
-        isBroadside ? 'bg-[#faf9f7]' : 'bg-white'
-      }`}
-      data-visual-template={visualTemplate}
-      data-testid="public-shell"
-    >
+    <HomepageCampaignPhaseProvider setPhase={setHomepageCampaignPhase}>
+      <div
+        className={`ata-theme vt-public-shell flex min-h-screen flex-col ${
+          isBroadside ? 'bg-[#faf9f7]' : 'bg-white'
+        }`}
+        data-visual-template={visualTemplate}
+        data-testid="public-shell"
+      >
       {/* Skip link — first focusable control for keyboard users (WCAG 2.4.1) */}
       <a
         href="#main-content"
@@ -845,6 +850,7 @@ export default function PublicLayoutClient({
           </div>
         </footer>
       ) : null}
-    </div>
+      </div>
+    </HomepageCampaignPhaseProvider>
   );
 }
