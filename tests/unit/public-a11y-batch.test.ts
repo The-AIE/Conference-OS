@@ -294,6 +294,110 @@ describe('public a11y batch (#403–#405)', () => {
     expect(main?.textContent).toContain('Homepage body');
   });
 
+  it('keeps the request-scoped homepage CTA identical in desktop and mobile header', async () => {
+    navMocks.pathname = '/';
+    navMocks.eventSlug = '';
+    await act(async () => {
+      root.render(
+        createElement(
+          PublicLayoutClient,
+          {
+            initialBrand: testBrand(''),
+            initialHomepageCampaignPhase: {
+              key: 'tickets',
+              label: 'Tickets available',
+              startsAt: '2026-09-15T12:00:00.000Z',
+              primaryCta: {
+                text: 'Join updates',
+                href: '#subscribe',
+                external: false,
+              },
+              secondaryCta: null,
+              showKeys: [],
+              hideKeys: [],
+            },
+          },
+          createElement('p', null, 'Homepage body')
+        )
+      );
+    });
+
+    const links = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('a[href="#subscribe"]'),
+    );
+    expect(links).toHaveLength(2);
+    expect(links.map((link) => link.textContent)).toEqual([
+      'Join updates',
+      'Join updates',
+    ]);
+    expect(links.every((link) => link.getAttribute('aria-label') === 'Join updates')).toBe(true);
+  });
+
+  it('does not leak the homepage phase CTA onto an event header', async () => {
+    navMocks.pathname = '/events/ai-space-jam';
+    navMocks.eventSlug = 'ai-space-jam';
+    await act(async () => {
+      root.render(
+        createElement(
+          PublicLayoutClient,
+          {
+            initialBrand: testBrand('ai-space-jam'),
+            initialHomepageCampaignPhase: {
+              key: 'tickets',
+              label: 'Tickets available',
+              startsAt: '2026-09-15T12:00:00.000Z',
+              primaryCta: {
+                text: 'Wrong request',
+                href: '#subscribe',
+                external: false,
+              },
+              secondaryCta: null,
+              showKeys: [],
+              hideKeys: [],
+            },
+          },
+          createElement('main', { id: 'main-content' }, 'Event body')
+        )
+      );
+    });
+
+    expect(container.querySelector('a[href="#subscribe"]')).toBeNull();
+    expect(container.textContent).not.toContain('Wrong request');
+    expect(container.textContent).toContain('Buy Tickets');
+  });
+
+  it('does not emit a homepage fragment CTA on another site-level route', async () => {
+    navMocks.pathname = '/news';
+    navMocks.eventSlug = '';
+    await act(async () => {
+      root.render(
+        createElement(
+          PublicLayoutClient,
+          {
+            initialBrand: testBrand(''),
+            initialHomepageCampaignPhase: {
+              key: 'newsletter',
+              label: 'Stay connected',
+              startsAt: '2026-09-15T12:00:00.000Z',
+              primaryCta: {
+                text: 'Join updates',
+                href: '#subscribe',
+                external: false,
+              },
+              secondaryCta: null,
+              showKeys: [],
+              hideKeys: [],
+            },
+          },
+          createElement('p', null, 'News body')
+        )
+      );
+    });
+
+    expect(container.querySelector('a[href="#subscribe"]')).toBeNull();
+    expect(container.textContent).not.toContain('Join updates');
+  });
+
   it('event footer renders as a sibling of <main>, not nested inside it (#322 round 1, Codex MEDIUM)', () => {
     // The parent (public)/layout.tsx no longer wraps event routes in <main>
     // (verified above); this event layout must be the one place a <main>

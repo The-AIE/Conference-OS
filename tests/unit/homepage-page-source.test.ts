@@ -20,8 +20,8 @@ const source = readFileSync(
 
 describe('homepage page source (#1846 lane B2)', () => {
   it('renders from the registry rather than inlined section blocks', () => {
-    expect(source).toContain('loadHomepageSections(');
-    expect(source).toContain('planHomepage(');
+    expect(source).toContain('loadHomepageCampaignState(');
+    expect(source).toContain('campaignState.plan');
     expect(source).toContain('renderHomepage(');
 
     expect(source).not.toContain('<section');
@@ -38,7 +38,11 @@ describe('homepage page source (#1846 lane B2)', () => {
         (match) => match[1],
       ),
     );
-    expect([...jsxTags].sort()).toEqual(['DemoDiscovery', 'div']);
+    expect([...jsxTags].sort()).toEqual([
+      'DemoDiscovery',
+      'HomepageCampaignPhaseBridge',
+      'div',
+    ]);
     // …and exactly one <div>: the outer wrapper. A block smuggled back as a
     // plain <div> would be a second one.
     expect(withoutComments.match(/(?<![\w])<div(?=[\s/>])/g)).toHaveLength(1);
@@ -60,10 +64,10 @@ describe('homepage page source (#1846 lane B2)', () => {
       .map((name) => name.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0])
       .filter(Boolean);
     expect(named).toContain('RENDERERS');
-    expect(named).toContain('RENDERABLE');
+    expect(named).not.toContain('RENDERABLE');
     // Nothing else may supply them.
     expect(source).not.toMatch(
-      /import\s*\{[^}]*\bRENDER(ERS|ABLE)\b[^}]*\}\s*from(?!\s*['"]@\/components\/homepage-renderers['"])/,
+      /import\s*\{[^}]*\bRENDERERS\b[^}]*\}\s*from(?!\s*['"]@\/components\/homepage-renderers['"])/,
     );
   });
 });
