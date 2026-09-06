@@ -106,12 +106,12 @@ function AudienceBandSection({ config }: { config: AudienceBandConfig }) {
   return (
     <section
       aria-labelledby={headingId}
-      className="bg-space-900 py-20 sm:py-24"
+      className="bg-space-900 py-24 sm:py-32"
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         <h2
           id={headingId}
-          className="max-w-4xl text-balance text-3xl font-medium text-white sm:text-5xl"
+          className="max-w-4xl text-balance text-4xl font-medium text-white sm:text-6xl"
         >
           {config.anchor}
         </h2>
@@ -122,14 +122,14 @@ function AudienceBandSection({ config }: { config: AudienceBandConfig }) {
               key={`${index}:${tile.value}`}
               className="rounded-[18px] bg-white/[0.04] p-6"
             >
-              <p className="font-mono-stat text-3xl font-semibold text-[#66AAFF]">
+              <p className="font-mono-stat text-3xl font-medium text-[#66AAFF]">
                 {tile.value}
               </p>
               <p className="mt-2 text-base font-medium text-white">
                 {tile.label}
               </p>
               <p className="mt-4 text-xs leading-relaxed text-white/55">
-                <span className="font-semibold text-white/70">Source:</span>{' '}
+                <span className="font-medium text-white/70">Source:</span>{' '}
                 {tile.source}
               </p>
             </li>

@@ -320,6 +320,9 @@ describe('AUDIENCE_BAND semantic SSR renderer', () => {
     expect(source).not.toMatch(/<a\b|\bhref\s*=|\bURL\s*\(/);
     expect(source).not.toMatch(/\bimport\s*\(/);
     expect(source).not.toMatch(/animate-|transition|hover:|group-hover:|motion/);
+    expect(source).not.toMatch(/font-(?:semibold|bold)/);
+    expect(source).toContain('bg-space-900 py-24 sm:py-32');
+    expect(source).toContain('text-balance text-4xl font-medium text-white sm:text-6xl');
     expect(source).not.toMatch(/All Things AI|\bATA\b|500\+|1,000\+/i);
     expect(source).toContain('{tile.source}');
   });
