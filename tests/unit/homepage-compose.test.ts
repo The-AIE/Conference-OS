@@ -1,0 +1,223 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { createElement, Fragment, isValidElement } from "react";
+import type { ReactElement, ReactNode } from "react";
+import { describe, expect, it, vi } from "vitest";
+import {
+  planHomepage,
+  RENDERABLE_SECTION_TYPES,
+  renderHomepage,
+} from "@/lib/homepage-compose";
+import {
+  DEFAULT_SECTION_ORDER,
+  HOMEPAGE_SECTION_TYPES,
+} from "@/lib/homepage-sections";
+import type {
+  HomepageSectionType,
+  ResolvedSection,
+} from "@/lib/homepage-sections";
+
+function mk(type: HomepageSectionType, key?: string): ResolvedSection {
+  return {
+    key: key ?? `default:${type}`,
+    type,
+    orderIndex: 0,
+    config: Object.create(null) as Record<string, unknown>,
+    isDefault: true,
+  };
+}
+
+const RENDERABLE = new Set<string>(RENDERABLE_SECTION_TYPES);
+
+function asElement(node: ReactNode): ReactElement<{ children?: ReactNode }> {
+  expect(isValidElement(node)).toBe(true);
+  return node as ReactElement<{ children?: ReactNode }>;
+}
+
+describe("RENDERABLE_SECTION_TYPES", () => {
+  it("are exactly the default order, and every member is a known homepage type", () => {
+    expect([...RENDERABLE_SECTION_TYPES]).toEqual([...DEFAULT_SECTION_ORDER]);
+    for (const type of RENDERABLE_SECTION_TYPES) {
+      expect(HOMEPAGE_SECTION_TYPES).toContain(type);
+    }
+  });
+});
+
+describe("planHomepage", () => {
+  it("yields the default order from default sections, passing key and config by identity", () => {
+    const sections = DEFAULT_SECTION_ORDER.map((type) => mk(type));
+    const plan = planHomepage(sections, RENDERABLE);
+
+    expect(plan.map((entry) => entry.type)).toEqual([...DEFAULT_SECTION_ORDER]);
+    expect(plan).toHaveLength(sections.length);
+    for (let i = 0; i < plan.length; i += 1) {
+      expect(plan[i]?.key).toBe(sections[i]?.key);
+      expect(plan[i]?.config).toBe(sections[i]?.config);
+    }
+  });
+
+  it("preserves input order and does not sort", () => {
+    const sections = [mk("NEWS"), mk("HERO")];
+    const plan = planHomepage(sections, RENDERABLE);
+    expect(plan.map((entry) => entry.type)).toEqual(["NEWS", "HERO"]);
+  });
+
+  it("drops unrenderable types and keeps the rest; empty and all-unrenderable yield []", () => {
+    const mixed = [mk("HERO"), mk("PHOTO_COLLAGE"), mk("NEWS")];
+    expect(planHomepage(mixed, RENDERABLE).map((entry) => entry.type)).toEqual([
+      "HERO",
+      "NEWS",
+    ]);
+
+    const adversarial = [mk("PHOTO_COLLAGE"), mk("SCROLL_SET_PIECE")];
+    expect(planHomepage(adversarial, RENDERABLE)).toEqual([]);
+    expect(planHomepage([], RENDERABLE)).toEqual([]);
+  });
+
+  it("does not dedupe: two HEROs with distinct keys both survive, in order", () => {
+    const first = mk("HERO", "hero-a");
+    const second = mk("HERO", "hero-b");
+    const plan = planHomepage([first, second], RENDERABLE);
+
+    expect(plan).toHaveLength(2);
+    expect(plan[0]?.key).toBe("hero-a");
+    expect(plan[1]?.key).toBe("hero-b");
+    expect(plan[0]?.key).toBe(first.key);
+    expect(plan[1]?.key).toBe(second.key);
+  });
+
+  it("does not mutate the input", () => {
+    // Frozen on purpose (Codex review of #1846 lane A): with plain objects an
+    // in-place `sort()` is a stable no-op, so a snapshot comparison alone could
+    // not catch it. A frozen array makes sort/reverse/push throw in strict mode,
+    // and frozen elements make field writes throw — any in-place mutation is RED.
+    const sections = Object.freeze(
+      [mk("NEWS"), mk("HERO"), mk("PHOTO_COLLAGE")].map((section) => Object.freeze(section)),
+    );
+    const snapshot = structuredClone(sections);
+    expect(() => planHomepage(sections, RENDERABLE)).not.toThrow();
+    expect(sections).toEqual(snapshot);
+  });
+});
+
+describe("renderHomepage", () => {
+  it("walks the plan, in order, and only the plan", () => {
+    const news = mk("NEWS");
+    const hero = mk("HERO");
+    const plan = [
+      { key: news.key, type: news.type, config: news.config },
+      { key: hero.key, type: hero.type, config: hero.config },
+    ];
+    const calls: string[] = [];
+    const renderers = {
+      HERO: () => {
+        calls.push("HERO");
+        return "H";
+      },
+      NEWS: () => {
+        calls.push("NEWS");
+        return "N";
+      },
+    };
+
+    const output = renderHomepage(plan, renderers, {});
+
+    expect(calls).toEqual(["NEWS", "HERO"]);
+    expect(output).toEqual([
+      createElement(Fragment, { key: news.key }, "N"),
+      createElement(Fragment, { key: hero.key }, "H"),
+    ]);
+  });
+
+  it("skips a missing renderer silently: no throw, no log, no call", () => {
+    const hero = mk("HERO");
+    const collage = mk("PHOTO_COLLAGE");
+    const news = mk("NEWS");
+    const plan = [hero, collage, news].map((section) => ({
+      key: section.key,
+      type: section.type,
+      config: section.config,
+    }));
+    const collageRenderer = vi.fn(() => "C");
+    const renderers = {
+      HERO: vi.fn(() => "H"),
+      NEWS: vi.fn(() => "N"),
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    let output: ReactNode[] = [];
+    expect(() => {
+      output = renderHomepage(plan, renderers, {});
+    }).not.toThrow();
+
+    expect(output).toHaveLength(2);
+    expect(output).toEqual([
+      createElement(Fragment, { key: hero.key }, "H"),
+      createElement(Fragment, { key: news.key }, "N"),
+    ]);
+    expect(renderers.HERO).toHaveBeenCalledTimes(1);
+    expect(renderers.NEWS).toHaveBeenCalledTimes(1);
+    expect(collageRenderer).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
+  it("keys each output as a Fragment with the resolver key", () => {
+    const hero = mk("HERO", "org:hero");
+    const news = mk("NEWS", "org:news");
+    const plan = [
+      { key: hero.key, type: hero.type, config: hero.config },
+      { key: news.key, type: news.type, config: news.config },
+    ];
+    const output = renderHomepage(
+      plan,
+      { HERO: () => "H", NEWS: () => "N" },
+      {}
+    );
+
+    expect(output).toHaveLength(2);
+    for (let i = 0; i < plan.length; i += 1) {
+      const element = asElement(output[i]);
+      expect(element.type).toBe(Fragment);
+      expect(element.key).toBe(plan[i]?.key);
+    }
+  });
+
+  it("passes config to the renderer by identity, null prototype intact", () => {
+    const config = Object.create(null) as Record<string, unknown>;
+    config.kicker = "live";
+    const hero: ResolvedSection = {
+      ...mk("HERO"),
+      config,
+    };
+    const plan = [{ key: hero.key, type: hero.type, config: hero.config }];
+    const output = renderHomepage(
+      plan,
+      {
+        HERO: (_ctx: unknown, next: Record<string, unknown>) =>
+          next as unknown as ReactNode,
+      },
+      {}
+    );
+
+    const element = asElement(output[0]);
+    expect(element.props.children).toBe(config);
+    expect(Object.getPrototypeOf(element.props.children)).toBe(null);
+  });
+
+  it("returns [] for an empty plan and calls no renderer", () => {
+    const hero = vi.fn(() => "H");
+    const news = vi.fn(() => "N");
+    const output = renderHomepage([], { HERO: hero, NEWS: news }, {});
+    expect(output).toEqual([]);
+    expect(hero).not.toHaveBeenCalled();
+    expect(news).not.toHaveBeenCalled();
+  });
+});
