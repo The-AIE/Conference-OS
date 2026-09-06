@@ -38,6 +38,7 @@ export type TestimonialRowInput = {
   mediaType: string | null;
   isHighlighted: boolean;
   status: ReviewStatus | string;
+  consentedAt: Date | null;
   event?: {
     name: string;
     slug: string;
@@ -64,16 +65,21 @@ export function sortTestimonialsForDisplay<
 }
 
 /**
- * Keep only APPROVED rows; optionally require isHighlighted.
+ * Keep only consented, APPROVED rows; optionally require isHighlighted.
  * Pure filter for unit tests.
  */
 export function filterApprovedTestimonials<
-  T extends { status: ReviewStatus | string; isHighlighted: boolean },
+  T extends {
+    status: ReviewStatus | string;
+    isHighlighted: boolean;
+    consentedAt: Date | null;
+  },
 >(
   items: T[],
   options: { highlightedOnly?: boolean } = {}
 ): T[] {
   return items.filter((item) => {
+    if (item.consentedAt === null) return false;
     if (item.status !== 'APPROVED') return false;
     if (options.highlightedOnly && !item.isHighlighted) return false;
     return true;
@@ -91,6 +97,7 @@ export function selectCrossEventSocialProof<
     eventId: string;
     rating: number | null;
     id: string;
+    consentedAt: Date | null;
   },
 >(
   items: T[],
@@ -131,7 +138,11 @@ export async function loadEventApprovedTestimonials(
 ): Promise<TestimonialCard[]> {
   const limit = options.limit ?? 12;
   const rows = await prisma.eventTestimonial.findMany({
-    where: { eventId, status: 'APPROVED' },
+    where: {
+      eventId,
+      status: 'APPROVED',
+      consentedAt: { not: null },
+    },
     orderBy: [
       { isHighlighted: 'desc' },
       { rating: 'desc' },
@@ -139,8 +150,8 @@ export async function loadEventApprovedTestimonials(
     ],
     take: limit,
   });
-  return sortTestimonialsForDisplay(rows).map((row) =>
-    toCard({ ...row, event: null })
+  return sortTestimonialsForDisplay(filterApprovedTestimonials(rows)).map(
+    (row) => toCard({ ...row, event: null })
   );
 }
 
@@ -156,6 +167,7 @@ export async function loadCrossEventHighlightedTestimonials(
     where: {
       status: 'APPROVED',
       isHighlighted: true,
+      consentedAt: { not: null },
       ...(options.excludeEventId
         ? { eventId: { not: options.excludeEventId } }
         : {}),

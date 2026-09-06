@@ -1,0 +1,331 @@
+/** @vitest-environment jsdom
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { act, createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { fireEvent } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '../helpers/component-render';
+import {
+  HERO_PHOTO_SLIDE_INTERVAL_MS,
+  HeroPhotoSlides,
+} from '@/components/hero-photo-slides';
+import {
+  MAX_HERO_PHOTO_SLIDES,
+  parseHeroPhotoSlides,
+} from '@/lib/homepage-hero-slides';
+
+const slides = [
+  {
+    imageUrl: 'https://cdn.example.test/arrival.webp',
+    alt: 'Attendees arriving at the conference',
+  },
+  {
+    imageUrl: '/uploads/keynote.jpg',
+    alt: 'A keynote speaker on stage',
+  },
+  {
+    imageUrl: 'https://cdn.example.test/workshop.png',
+    alt: 'Participants collaborating in a workshop',
+  },
+] as const;
+
+function installReducedMotion(initial: boolean) {
+  let matches = initial;
+  const listeners = new Set<() => void>();
+  const query = {
+    get matches() {
+      return matches;
+    },
+    media: '(prefers-reduced-motion: reduce)',
+    onchange: null,
+    addEventListener: (_type: string, listener: () => void) => {
+      listeners.add(listener);
+    },
+    removeEventListener: (_type: string, listener: () => void) => {
+      listeners.delete(listener);
+    },
+    addListener: (listener: () => void) => listeners.add(listener),
+    removeListener: (listener: () => void) => listeners.delete(listener),
+    dispatchEvent: () => false,
+  };
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: vi.fn(() => query),
+  });
+
+  return {
+    set(next: boolean) {
+      matches = next;
+      act(() => {
+        for (const listener of listeners) listener();
+      });
+    },
+    listenerCount: () => listeners.size,
+  };
+}
+
+function activeImage(container: HTMLElement): HTMLImageElement | null {
+  return container.querySelector('img:not([aria-hidden="true"])');
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('parseHeroPhotoSlides', () => {
+  it('accepts only the own slides array and normalizes the existing organization-image URL shapes', () => {
+    const config = Object.assign(
+      Object.create({ slides: [{ imageUrl: '/inherited.jpg', alt: 'No' }] }),
+      {
+        slides: [
+          { imageUrl: '  /uploads/arrival.webp  ', alt: '  Arrival hall  ' },
+          {
+            imageUrl: 'images.example.test/keynote.jpg',
+            alt: 'Keynote',
+          },
+        ],
+        unknown: 'ignored',
+      },
+    ) as Record<string, unknown>;
+
+    expect(parseHeroPhotoSlides(config)).toEqual([
+      { imageUrl: '/uploads/arrival.webp', alt: 'Arrival hall' },
+      { imageUrl: 'https://images.example.test/keynote.jpg', alt: 'Keynote' },
+    ]);
+    expect(
+      parseHeroPhotoSlides(
+        Object.create({ slides: config.slides }) as Record<string, unknown>,
+      ),
+    ).toEqual([]);
+  });
+
+  it('caps the configured array at eight entries without reading a ninth item', () => {
+    const configured = Array.from(
+      { length: MAX_HERO_PHOTO_SLIDES },
+      (_, index) => ({
+        imageUrl: `/uploads/slide-${index + 1}.jpg`,
+        alt: `Slide ${index + 1}`,
+      }),
+    );
+    const ninth = vi.fn(() => ({
+      imageUrl: '/uploads/slide-9.jpg',
+      alt: 'Slide 9',
+    }));
+    Object.defineProperty(configured, MAX_HERO_PHOTO_SLIDES, {
+      configurable: true,
+      enumerable: true,
+      get: ninth,
+    });
+
+    const parsed = parseHeroPhotoSlides({ slides: configured });
+
+    expect(parsed).toHaveLength(MAX_HERO_PHOTO_SLIDES);
+    expect(parsed.at(-1)?.alt).toBe('Slide 8');
+    expect(ninth).not.toHaveBeenCalled();
+  });
+
+  it('drops malformed and unsafe entries without throwing or inventing copy', () => {
+    const throwingEntry = Object.create(null) as Record<string, unknown>;
+    Object.defineProperty(throwingEntry, 'imageUrl', {
+      enumerable: true,
+      get() {
+        throw new Error('hostile getter');
+      },
+    });
+    throwingEntry.alt = 'Never read';
+
+    const config = {
+      slides: [
+        throwingEntry,
+        null,
+        [],
+        {},
+        { imageUrl: '', alt: 'Missing image' },
+        { imageUrl: 'data:image/png;base64,abc', alt: 'Inline data' },
+        { imageUrl: 'javascript:alert(1)', alt: 'Script' },
+        { imageUrl: '//evil.example.test/image.jpg', alt: 'Protocol relative' },
+      ],
+    };
+
+    expect(() => parseHeroPhotoSlides(config)).not.toThrow();
+    expect(parseHeroPhotoSlides(config)).toEqual([]);
+    expect(
+      parseHeroPhotoSlides({
+        slides: [
+          { imageUrl: '/uploads/no-alt.jpg' },
+          { imageUrl: '/uploads/wrong-alt.jpg', alt: 42 },
+        ],
+      }),
+    ).toEqual([]);
+    expect(parseHeroPhotoSlides({ slides: 'not-an-array' })).toEqual([]);
+    expect(
+      parseHeroPhotoSlides(null as unknown as Record<string, unknown>),
+    ).toEqual([]);
+  });
+
+  it('rejects backslash authority confusion while preserving encoded site paths', () => {
+    expect(
+      parseHeroPhotoSlides({
+        slides: [
+          {
+            imageUrl: '/\\evil.example.test/authority.jpg',
+            alt: 'Must not render',
+          },
+          {
+            imageUrl: 'https:\\\\evil.example.test/authority.jpg',
+            alt: 'Must not normalize',
+          },
+          {
+            imageUrl: '/%5cbrand/encoded-backslash.jpg',
+            alt: 'Encoded backslash stays in a same-origin path',
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        imageUrl: '/%5cbrand/encoded-backslash.jpg',
+        alt: 'Encoded backslash stays in a same-origin path',
+      },
+    ]);
+  });
+});
+
+describe('HeroPhotoSlides', () => {
+  it('renders nothing for the empty config so the existing hero path stays untouched', () => {
+    installReducedMotion(false);
+    const { container } = render(
+      createElement(HeroPhotoSlides, { slides: [] }),
+    );
+
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('renders the first slide as the no-JS frame with later slides hidden', () => {
+    const html = renderToStaticMarkup(
+      createElement(HeroPhotoSlides, { slides }),
+    );
+
+    expect(html).toContain(`src="${slides[0].imageUrl}"`);
+    expect(html).toContain(`alt="${slides[0].alt}"`);
+    expect(html).toContain('opacity-100');
+    expect(html.match(/<img/g)).toHaveLength(3);
+    expect(html.match(/<img[^>]*aria-hidden="true"/g)).toHaveLength(2);
+    expect(html.match(/opacity-0/g)).toHaveLength(2);
+  });
+
+  it('crossfades on the fixed interval while motion is allowed', () => {
+    vi.useFakeTimers();
+    installReducedMotion(false);
+    const { container } = render(createElement(HeroPhotoSlides, { slides }));
+
+    expect(activeImage(container)?.getAttribute('src')).toBe(slides[0].imageUrl);
+
+    void act(() => vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS));
+    expect(activeImage(container)?.getAttribute('src')).toBe(slides[1].imageUrl);
+    expect(activeImage(container)?.getAttribute('alt')).toBe(slides[1].alt);
+
+    void act(() =>
+      vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS * 2),
+    );
+    expect(activeImage(container)?.getAttribute('src')).toBe(slides[0].imageUrl);
+  });
+
+  it('stays stable while manually paused and resumes on demand', () => {
+    vi.useFakeTimers();
+    installReducedMotion(false);
+    const { container } = render(createElement(HeroPhotoSlides, { slides }));
+
+    const pause = screen.getByRole('button', {
+      name: 'Pause photo slideshow',
+    });
+    const controlledId = pause.getAttribute('aria-controls');
+    expect(pause.getAttribute('aria-pressed')).toBe('false');
+    expect(controlledId).not.toBeNull();
+    expect(document.getElementById(controlledId ?? '')).not.toBeNull();
+
+    fireEvent.click(pause);
+    const resume = screen.getByRole('button', {
+      name: 'Resume photo slideshow',
+    });
+    expect(resume.getAttribute('aria-pressed')).toBe('true');
+
+    void act(() => vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS));
+    expect(activeImage(container)?.getAttribute('src')).toBe(slides[0].imageUrl);
+
+    fireEvent.click(resume);
+    void act(() => vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS));
+    expect(activeImage(container)?.getAttribute('src')).toBe(slides[1].imageUrl);
+  });
+
+  it('omits a motion control and timer for a single still photo', () => {
+    vi.useFakeTimers();
+    installReducedMotion(false);
+    const interval = vi.spyOn(window, 'setInterval');
+    render(createElement(HeroPhotoSlides, { slides: slides.slice(0, 1) }));
+
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(interval).not.toHaveBeenCalled();
+  });
+
+  it('stays on the first frame when reduced motion is already requested', () => {
+    vi.useFakeTimers();
+    installReducedMotion(true);
+    const interval = vi.spyOn(window, 'setInterval');
+    const { container } = render(createElement(HeroPhotoSlides, { slides }));
+
+    void act(() =>
+      vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS * 3),
+    );
+
+    expect(activeImage(container)?.getAttribute('src')).toBe(slides[0].imageUrl);
+    expect(interval).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('stops on the current frame while reduced motion is live and resumes only after it clears', () => {
+    vi.useFakeTimers();
+    const motion = installReducedMotion(false);
+    const { container } = render(createElement(HeroPhotoSlides, { slides }));
+
+    expect(
+      screen.getByRole('button', { name: 'Pause photo slideshow' }),
+    ).not.toBeNull();
+
+    void act(() => vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS));
+    expect(activeImage(container)?.getAttribute('src')).toBe(slides[1].imageUrl);
+
+    motion.set(true);
+    expect(screen.queryByRole('button')).toBeNull();
+    void act(() =>
+      vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS * 3),
+    );
+
+    expect(activeImage(container)?.getAttribute('src')).toBe(slides[1].imageUrl);
+
+    motion.set(false);
+    expect(
+      screen.getByRole('button', { name: 'Pause photo slideshow' }),
+    ).not.toBeNull();
+    void act(() => vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS));
+    expect(activeImage(container)?.getAttribute('src')).toBe(slides[2].imageUrl);
+  });
+
+  it('cleans up its timer and media-query subscription on unmount', () => {
+    vi.useFakeTimers();
+    const motion = installReducedMotion(false);
+    const clearInterval = vi.spyOn(window, 'clearInterval');
+    const { unmount } = render(createElement(HeroPhotoSlides, { slides }));
+
+    expect(motion.listenerCount()).toBe(1);
+    unmount();
+
+    expect(clearInterval).toHaveBeenCalledTimes(1);
+    expect(motion.listenerCount()).toBe(0);
+  });
+});
