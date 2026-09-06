@@ -13,6 +13,7 @@ import {
   HERO_PHOTO_SLIDE_INTERVAL_MS,
   HeroPhotoSlides,
 } from '@/components/hero-photo-slides';
+import { HeroBackgroundMedia } from '@/components/hero-background-media';
 import {
   MAX_HERO_PHOTO_SLIDES,
   parseHeroPhotoSlides,
@@ -253,19 +254,19 @@ describe('HeroPhotoSlides', () => {
     installReducedMotion(false);
     const { container } = render(createElement(HeroPhotoSlides, { slides }));
 
-    const pause = screen.getByRole('button', {
-      name: 'Pause photo slideshow',
-    });
+    const pause = screen.getByRole('button', { name: 'Pause motion' });
     const controlledId = pause.getAttribute('aria-controls');
     expect(pause.getAttribute('aria-pressed')).toBe('false');
+    expect(pause.getAttribute('aria-label')).toBeNull();
+    expect(pause.textContent).toBe('Pause motion');
+    expect(pause.getAttribute('type')).toBe('button');
     expect(controlledId).not.toBeNull();
     expect(document.getElementById(controlledId ?? '')).not.toBeNull();
 
     fireEvent.click(pause);
-    const resume = screen.getByRole('button', {
-      name: 'Resume photo slideshow',
-    });
+    const resume = screen.getByRole('button', { name: 'Resume motion' });
     expect(resume.getAttribute('aria-pressed')).toBe('true');
+    expect(resume.textContent).toBe('Resume motion');
 
     void act(() => vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS));
     expect(activeImage(container)?.getAttribute('src')).toBe(slides[0].imageUrl);
@@ -305,9 +306,7 @@ describe('HeroPhotoSlides', () => {
     const motion = installReducedMotion(false);
     const { container } = render(createElement(HeroPhotoSlides, { slides }));
 
-    expect(
-      screen.getByRole('button', { name: 'Pause photo slideshow' }),
-    ).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Pause motion' })).not.toBeNull();
 
     void act(() => vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS));
     expect(activeImage(container)?.getAttribute('src')).toBe(slides[1].imageUrl);
@@ -321,9 +320,7 @@ describe('HeroPhotoSlides', () => {
     expect(activeImage(container)?.getAttribute('src')).toBe(slides[1].imageUrl);
 
     motion.set(false);
-    expect(
-      screen.getByRole('button', { name: 'Pause photo slideshow' }),
-    ).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Pause motion' })).not.toBeNull();
     void act(() => vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS));
     expect(activeImage(container)?.getAttribute('src')).toBe(slides[2].imageUrl);
   });
@@ -339,5 +336,201 @@ describe('HeroPhotoSlides', () => {
 
     expect(clearInterval).toHaveBeenCalledTimes(1);
     expect(motion.listenerCount()).toBe(0);
+  });
+});
+
+describe('unified hero motion control', () => {
+  it('renders stable video no-JS markup without mounting motion or its control', () => {
+    const html = renderToStaticMarkup(
+      createElement(HeroBackgroundMedia, {
+        imageUrl: 'https://cdn.example.test/hero.jpg',
+        videoUrl: 'https://cdn.example.test/hero.mp4',
+      }),
+    );
+
+    expect(html).toContain('src="https://cdn.example.test/hero.jpg"');
+    expect(html).not.toContain('<video');
+    expect(html).not.toContain('Pause motion');
+    expect(html).not.toContain('Resume motion');
+  });
+
+  it('pauses a video on its current frame and exposes the visible action in its accessible name', async () => {
+    const pause = vi
+      .spyOn(HTMLMediaElement.prototype, 'pause')
+      .mockImplementation(() => undefined);
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue(undefined);
+    installReducedMotion(false);
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 1280,
+    });
+
+    const { container } = render(
+      createElement(HeroBackgroundMedia, {
+        imageUrl: 'https://cdn.example.test/hero.jpg',
+        videoUrl: 'https://cdn.example.test/hero.mp4',
+      }),
+    );
+    const video = container.querySelector('video');
+    expect(video).not.toBeNull();
+    if (!video) throw new Error('Expected video motion source');
+    Object.defineProperty(video, 'currentTime', {
+      configurable: true,
+      writable: true,
+      value: 12,
+    });
+
+    const control = screen.getByRole('button', { name: 'Pause motion' });
+    const controlledId = control.getAttribute('aria-controls');
+    expect(control.textContent).toBe('Pause motion');
+    expect(control.getAttribute('aria-label')).toBeNull();
+    expect(control.getAttribute('aria-pressed')).toBe('false');
+    expect(document.getElementById(controlledId ?? '')?.contains(video)).toBe(
+      true,
+    );
+    control.focus();
+    expect(document.activeElement).toBe(control);
+
+    fireEvent.click(control);
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('video')).toBe(video);
+    expect(video.currentTime).toBe(12);
+    expect(screen.getByRole('button', { name: 'Resume motion' })).toBe(control);
+    expect(control.textContent).toBe('Resume motion');
+    expect(control.getAttribute('aria-pressed')).toBe('true');
+
+    await act(async () => {
+      fireEvent.click(control);
+      await Promise.resolve();
+    });
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Pause motion' })).toBe(control);
+    expect(control.textContent).toBe('Pause motion');
+    expect(control.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('keeps reporting paused state when an async video resume is rejected', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(
+      () => undefined,
+    );
+    let rejectPlayback: ((reason?: unknown) => void) | undefined;
+    const playback = new Promise<void>((_resolve, reject) => {
+      rejectPlayback = reject;
+    });
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockReturnValue(playback);
+    installReducedMotion(false);
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 1280,
+    });
+
+    render(
+      createElement(HeroBackgroundMedia, {
+        imageUrl: 'https://cdn.example.test/hero.jpg',
+        videoUrl: 'https://cdn.example.test/hero.mp4',
+      }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause motion' }));
+    const resume = screen.getByRole('button', { name: 'Resume motion' });
+    fireEvent.click(resume);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(resume.getAttribute('aria-pressed')).toBe('true');
+
+    await act(async () => {
+      rejectPlayback?.(new Error('Autoplay denied'));
+      await playback.catch(() => undefined);
+    });
+
+    expect(screen.getByRole('button', { name: 'Resume motion' })).toBe(resume);
+    expect(resume.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('accepts a legacy void video play result without throwing or staying paused', () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(
+      () => undefined,
+    );
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockImplementation(() => undefined as never);
+    installReducedMotion(false);
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 1280,
+    });
+
+    render(
+      createElement(HeroBackgroundMedia, {
+        imageUrl: 'https://cdn.example.test/hero.jpg',
+        videoUrl: 'https://cdn.example.test/hero.mp4',
+      }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause motion' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resume motion' }));
+
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole('button', { name: 'Pause motion' }).getAttribute(
+        'aria-pressed',
+      ),
+    ).toBe('false');
+  });
+
+  it('starts on the video still and stops active video motion on a live preference change', () => {
+    const motion = installReducedMotion(true);
+    const connectionListeners = new Set<() => void>();
+    Object.defineProperty(navigator, 'connection', {
+      configurable: true,
+      value: {
+        effectiveType: '4g',
+        saveData: false,
+        addEventListener: (_type: string, listener: () => void) => {
+          connectionListeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: () => void) => {
+          connectionListeners.delete(listener);
+        },
+      },
+    });
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 1280,
+    });
+    const { container, unmount } = render(
+      createElement(HeroBackgroundMedia, {
+        imageUrl: 'https://cdn.example.test/hero.jpg',
+        videoUrl: 'https://cdn.example.test/hero.mp4',
+      }),
+    );
+
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(
+      'https://cdn.example.test/hero.jpg',
+    );
+    expect(container.querySelector('video')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Pause motion' })).toBeNull();
+
+    motion.set(false);
+    expect(container.querySelector('video')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Pause motion' })).not.toBeNull();
+
+    motion.set(true);
+    expect(container.querySelector('video')).toBeNull();
+    expect(container.querySelector('img')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Pause motion' })).toBeNull();
+
+    expect(motion.listenerCount()).toBe(1);
+    expect(connectionListeners.size).toBe(1);
+    unmount();
+    expect(motion.listenerCount()).toBe(0);
+    expect(connectionListeners.size).toBe(0);
   });
 });

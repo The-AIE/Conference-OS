@@ -6,37 +6,14 @@
 
 'use client';
 
-import { Pause, Play } from 'lucide-react';
-import { useEffect, useId, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useState } from 'react';
+import {
+  HeroMotionControl,
+  useHeroReducedMotion,
+} from '@/components/hero-background-media';
 import type { HeroPhotoSlide } from '@/lib/homepage-hero-slides';
 
 export const HERO_PHOTO_SLIDE_INTERVAL_MS = 6_000;
-
-const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
-
-function subscribeToReducedMotion(onChange: () => void): () => void {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return () => undefined;
-  }
-  const query = window.matchMedia(REDUCED_MOTION_QUERY);
-  if (typeof query.addEventListener === 'function') {
-    query.addEventListener('change', onChange);
-    return () => query.removeEventListener('change', onChange);
-  }
-  query.addListener(onChange);
-  return () => query.removeListener(onChange);
-}
-
-function reducedMotionSnapshot(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return true;
-  }
-  return window.matchMedia(REDUCED_MOTION_QUERY).matches;
-}
-
-function serverReducedMotionSnapshot(): boolean {
-  return true;
-}
 
 export function HeroPhotoSlides({
   slides,
@@ -49,11 +26,7 @@ export function HeroPhotoSlides({
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [manuallyPaused, setManuallyPaused] = useState(false);
-  const reducedMotion = useSyncExternalStore(
-    subscribeToReducedMotion,
-    reducedMotionSnapshot,
-    serverReducedMotionSnapshot,
-  );
+  const reducedMotion = useHeroReducedMotion();
   const slideshowId = useId();
 
   useEffect(() => {
@@ -95,22 +68,11 @@ export function HeroPhotoSlides({
         />
       </div>
       {slides.length > 1 && !reducedMotion ? (
-        <button
-          type="button"
-          onClick={() => setManuallyPaused((paused) => !paused)}
-          aria-label={
-            manuallyPaused ? 'Resume photo slideshow' : 'Pause photo slideshow'
-          }
-          aria-pressed={manuallyPaused}
-          aria-controls={slideshowId}
-          className="absolute bottom-4 right-4 z-20 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-space-900/80 text-white/80 transition-colors hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-        >
-          {manuallyPaused ? (
-            <Play className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <Pause className="h-4 w-4" aria-hidden="true" />
-          )}
-        </button>
+        <HeroMotionControl
+          paused={manuallyPaused}
+          controls={slideshowId}
+          onToggle={() => setManuallyPaused((paused) => !paused)}
+        />
       ) : null}
     </div>
   );

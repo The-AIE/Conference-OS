@@ -24,16 +24,22 @@
  *    data-saver / very slow connection, the video is not mounted either — a
  *    hero video is never forced down a phone's data plan. The still carries
  *    those viewers.
- *  - Decorative + inert. The whole layer is aria-hidden and non-focusable, so
- *    it adds nothing to the accessibility tree or the tab order; hero text
- *    stays the page's first real content. A legibility scrim keeps that text
- *    readable over any media.
+ *  - Decorative media, operable control. The moving region stays aria-hidden
+ *    and non-focusable while its adjacent pause/resume button remains visible
+ *    and keyboard-operable. A legibility scrim keeps hero text readable.
  *
  * Renders null when nothing is configured, so callers can drop it in
  * unconditionally and keep their own default background when it is empty.
  */
 
-import { useCallback, useSyncExternalStore } from 'react';
+import { Pause, Play } from 'lucide-react';
+import {
+  useCallback,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 export type HeroBackgroundMediaProps = {
   /** Static background image (shown on its own, and as the video's still). */
@@ -56,12 +62,68 @@ export type HeroBackgroundMediaProps = {
   overlayClassName?: string;
 };
 
-/** True only in a browser that has explicitly asked to reduce motion. */
-function prefersReducedMotion(): boolean {
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+function subscribeToReducedMotion(onChange: () => void): () => void {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
+    return () => undefined;
   }
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const query = window.matchMedia(REDUCED_MOTION_QUERY);
+  if (typeof query.addEventListener === 'function') {
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }
+  query.addListener(onChange);
+  return () => query.removeListener(onChange);
+}
+
+function reducedMotionSnapshot(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return true;
+  }
+  return window.matchMedia(REDUCED_MOTION_QUERY).matches;
+}
+
+/**
+ * Shared live preference for every hero motion source. The server snapshot is
+ * deliberately still so SSR/no-JS always exposes a stable poster/first slide.
+ */
+export function useHeroReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeToReducedMotion,
+    reducedMotionSnapshot,
+    () => true,
+  );
+}
+
+export function HeroMotionControl({
+  paused,
+  controls,
+  onToggle,
+}: {
+  paused: boolean;
+  controls: string;
+  onToggle: () => void;
+}) {
+  const action = paused ? 'Resume motion' : 'Pause motion';
+
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={paused}
+      aria-controls={controls}
+      title={action}
+      className="absolute bottom-4 right-4 z-20 inline-flex h-9 items-center justify-center gap-2 rounded-full border border-white/20 bg-space-900/80 px-3 text-white/80 transition-colors hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+    >
+      {paused ? (
+        <Play className="h-4 w-4" aria-hidden="true" />
+      ) : (
+        <Pause className="h-4 w-4" aria-hidden="true" />
+      )}
+      <span className="text-xs font-semibold">{action}</span>
+    </button>
+  );
 }
 
 /** Conservative "don't autoplay a heavy video here" check for constrained links. */
@@ -80,16 +142,13 @@ function isConstrainedNetwork(): boolean {
 /**
  * Whether the autoplay video may mount right now. Read from the browser via
  * useSyncExternalStore rather than an effect-driven setState, so it is correct
- * on the first client render, re-evaluates when the motion preference or the
- * viewport changes, and renders the still (never the video) during SSR.
+ * on the first client render, re-evaluates when the connection or viewport
+ * changes, and renders the still (never the video) during SSR. Motion preference
+ * is intentionally handled by the shared hero controller instead.
  */
 function useVideoAllowed(hasVideo: boolean, minWidth: number): boolean {
   const subscribe = useCallback((onChange: () => void) => {
     if (typeof window === 'undefined') return () => {};
-    const motionQuery =
-      typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-reduced-motion: reduce)')
-        : null;
     // Also react to the connection degrading mid-session (e.g. fast → 2g /
     // data-saver toggled on): getSnapshot re-reads navigator.connection, so we
     // must be woken when it fires 'change' or the video keeps downloading.
@@ -101,11 +160,9 @@ function useVideoAllowed(hasVideo: boolean, minWidth: number): boolean {
         };
       }
     ).connection;
-    motionQuery?.addEventListener('change', onChange);
     window.addEventListener('resize', onChange);
     connection?.addEventListener?.('change', onChange);
     return () => {
-      motionQuery?.removeEventListener('change', onChange);
       window.removeEventListener('resize', onChange);
       connection?.removeEventListener?.('change', onChange);
     };
@@ -114,7 +171,6 @@ function useVideoAllowed(hasVideo: boolean, minWidth: number): boolean {
   const getSnapshot = useCallback(() => {
     if (!hasVideo) return false;
     return (
-      !prefersReducedMotion() &&
       !isConstrainedNetwork() &&
       (typeof window === 'undefined' || window.innerWidth >= minWidth)
     );
@@ -135,7 +191,46 @@ export function HeroBackgroundMedia({
   const still = (posterUrl?.trim() || imageUrl?.trim()) || null;
   const video = videoUrl?.trim() || null;
 
-  const playVideo = useVideoAllowed(Boolean(video), videoMinWidth);
+  const videoAllowed = useVideoAllowed(Boolean(video), videoMinWidth);
+  const reducedMotion = useHeroReducedMotion();
+  const [manuallyPaused, setManuallyPaused] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const motionRegionId = useId();
+  const showVideo = videoAllowed && !reducedMotion;
+  const setVideoRef = useCallback((element: HTMLVideoElement | null) => {
+    videoRef.current = element;
+    if (element) element.muted = true;
+  }, []);
+
+  const toggleVideo = () => {
+    const element = videoRef.current;
+    if (!element) return;
+
+    if (!manuallyPaused) {
+      element.pause();
+      setManuallyPaused(true);
+      return;
+    }
+
+    let playResult: Promise<void> | undefined;
+    try {
+      // Older browsers may return void even though the current DOM type is a
+      // Promise. Keep the button paused until an async attempt actually wins.
+      playResult = element.play() as Promise<void> | undefined;
+    } catch {
+      return;
+    }
+
+    if (!playResult || typeof playResult.then !== 'function') {
+      setManuallyPaused(false);
+      return;
+    }
+
+    void playResult.then(
+      () => setManuallyPaused(false),
+      () => setManuallyPaused(true),
+    );
+  };
 
   if (!still && !video) return null;
 
@@ -143,32 +238,39 @@ export function HeroBackgroundMedia({
     `absolute inset-0 h-full w-full object-cover ${className}`.trim();
 
   return (
-    <div className="absolute inset-0 overflow-hidden" aria-hidden="true">
-      {still ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={still} alt="" className={mediaClass} />
+    <div className="absolute inset-0 overflow-hidden">
+      <div id={motionRegionId} className="absolute inset-0" aria-hidden="true">
+        {still ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={still} alt="" className={mediaClass} />
+        ) : null}
+        {showVideo && video ? (
+          <video
+            className={mediaClass}
+            autoPlay={!manuallyPaused}
+            muted
+            loop
+            playsInline
+            // preload metadata only: the file is not fully fetched until it plays,
+            // and it is never mounted at all under reduced motion / small screens.
+            preload="metadata"
+            poster={still ?? undefined}
+            tabIndex={-1}
+            // Belt and braces for browsers that ignore the muted attribute.
+            ref={setVideoRef}
+          >
+            <source src={video} />
+          </video>
+        ) : null}
+        <div className={`absolute inset-0 ${overlayClassName}`.trim()} />
+      </div>
+      {showVideo ? (
+        <HeroMotionControl
+          paused={manuallyPaused}
+          controls={motionRegionId}
+          onToggle={toggleVideo}
+        />
       ) : null}
-      {playVideo && video ? (
-        <video
-          className={mediaClass}
-          autoPlay
-          muted
-          loop
-          playsInline
-          // preload metadata only: the file is not fully fetched until it plays,
-          // and it is never mounted at all under reduced motion / small screens.
-          preload="metadata"
-          poster={still ?? undefined}
-          tabIndex={-1}
-          // Belt and braces for browsers that ignore the muted attribute.
-          ref={(el) => {
-            if (el) el.muted = true;
-          }}
-        >
-          <source src={video} />
-        </video>
-      ) : null}
-      <div className={`absolute inset-0 ${overlayClassName}`.trim()} />
     </div>
   );
 }
