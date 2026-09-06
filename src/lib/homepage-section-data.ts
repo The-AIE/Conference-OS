@@ -6,6 +6,7 @@
 
 import 'server-only';
 
+import { loadTracksData } from '@/components/homepage/tracks';
 import {
   RENDERABLE_SECTION_TYPES,
   type RenderableSectionType,
@@ -37,9 +38,11 @@ export type SectionDataLoaders = Readonly<
   Partial<Record<RenderableSectionType, SectionDataLoader>>
 >;
 
-/** Empty until a data-backed homepage section registers its loader. */
+/** Registered server-side section loaders. */
 export const SECTION_DATA_LOADERS: SectionDataLoaders = Object.freeze(
-  Object.create(null) as SectionDataLoaders,
+  Object.assign(Object.create(null) as SectionDataLoaders, {
+    TRACKS: loadTracksData,
+  }),
 );
 
 type HomepagePlan = ReadonlyArray<Pick<ResolvedSection, 'type'>>;

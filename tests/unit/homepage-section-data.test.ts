@@ -45,8 +45,8 @@ describe('loadHomepageSectionData', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
-  it('starts with an empty registry and returns a frozen null-prototype aggregate', async () => {
-    expect(Object.keys(SECTION_DATA_LOADERS)).toEqual([]);
+  it('starts with the TRACKS registration and returns a frozen null-prototype aggregate', async () => {
+    expect(Object.keys(SECTION_DATA_LOADERS)).toEqual(['TRACKS']);
 
     const result = await loadHomepageSectionData(plan('HERO'), ARGS);
 
