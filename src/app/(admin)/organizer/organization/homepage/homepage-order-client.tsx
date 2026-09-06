@@ -156,7 +156,7 @@ export default function HomepageOrderClient({
                 onClick={() => toggle(row.id)}
                 disabled={isPending}
                 aria-pressed={row.isVisible}
-                aria-label={`${row.isVisible ? 'Hide' : 'Show'} ${row.key}`}
+                aria-label={`Visibility for ${row.key}`}
                 className={`inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400 disabled:opacity-50 ${
                   row.isVisible
                     ? 'bg-blue-600/20 text-blue-200 hover:bg-blue-600/30'

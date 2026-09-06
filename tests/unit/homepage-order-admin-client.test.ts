@@ -70,10 +70,11 @@ describe('HomepageOrderClient controls and accessibility (#1866)', () => {
     });
     expect(within(list).getAllByRole('listitem')).toHaveLength(2);
     const moveDown = screen.getByRole('button', { name: 'Move hero down' });
-    const visibility = screen.getByRole('button', { name: 'Hide hero' });
+    const visibility = screen.getByRole('button', { name: 'Visibility for hero' });
     expect(moveDown.tagName).toBe('BUTTON');
     expect(moveDown.getAttribute('type')).toBe('button');
     expect(visibility.getAttribute('aria-pressed')).toBe('true');
+    expect(visibility.textContent).toMatch(/Visible/);
     expect(
       (screen.getByRole('button', { name: 'Move hero up' }) as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -90,21 +91,24 @@ describe('HomepageOrderClient controls and accessibility (#1866)', () => {
     expect(document.activeElement).toBe(moveDown);
     fireEvent.click(moveDown);
 
-    const visibility = screen.getByRole('button', { name: 'Hide hero' });
+    const visibility = screen.getByRole('button', { name: 'Visibility for hero' });
     visibility.focus();
     expect(document.activeElement).toBe(visibility);
     fireEvent.click(visibility);
 
     expect(screen.getByText('news').closest('li')?.textContent).toMatch(/Position 1/);
     expect(
-      screen.getByRole('button', { name: 'Show hero' }).getAttribute('aria-pressed'),
+      screen.getByRole('button', { name: 'Visibility for hero' }).getAttribute('aria-pressed'),
     ).toBe('false');
+    expect(screen.getByRole('button', { name: 'Visibility for hero' }).textContent).toMatch(
+      /Hidden/,
+    );
   });
 
   it('submits the entire reordered set, omitting config and normalizing by array order', async () => {
     renderClient();
     fireEvent.click(screen.getByRole('button', { name: 'Move hero down' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Hide hero' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Visibility for hero' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save homepage order' }));
 
     await waitFor(() => expect(saveHomepageOrder).toHaveBeenCalledTimes(1));
