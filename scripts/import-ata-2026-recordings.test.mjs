@@ -122,6 +122,16 @@ function fakeDb(initialSessions, { hasEvent = true } = {}) {
   return root;
 }
 
+function transformSecondRootSnapshot(db, transform) {
+  const findMany = db.session.findMany;
+  let rootReads = 0;
+  db.session.findMany = async (args) => {
+    const rows = await findMany(args);
+    rootReads += 1;
+    return rootReads === 2 ? transform(structuredClone(rows)) : rows;
+  };
+}
+
 test("checked-in manifest is the exact 57-row non-workshop source crosswalk", () => {
   const mapType = {
     "deep-thoughts": "TALK",
@@ -328,6 +338,106 @@ test("rehearsal executes the conflict-free plan and proves rollback", async () =
   assert.equal(receipt.writesAttempted, 2);
   assert.equal(receipt.writesCommitted, 0);
   assert.deepEqual(db.inspect().map((entry) => entry.recordingUrl), [null, null]);
+});
+
+test("rehearsal rollback verification accepts identical rows in reverse database order", async () => {
+  const rows = [row("alpha", "aaaaaaaaaaa"), row("beta", "bbbbbbbbbbb")];
+  const db = fakeDb(rows.map((entry) => target(entry)));
+  transformSecondRootSnapshot(db, (snapshot) => snapshot.reverse());
+
+  const receipt = await runRecordingImport(db, syntheticManifest(rows), {
+    mode: "rehearsal",
+    expectedRows: 2,
+  });
+
+  assert.equal(receipt.rolledBack, true);
+  assert.deepEqual(db.inspect().map((entry) => entry.recordingUrl), [null, null]);
+});
+
+test("rehearsal rollback verification rejects a changed recording value", async () => {
+  const rows = [row("alpha", "aaaaaaaaaaa"), row("beta", "bbbbbbbbbbb")];
+  const db = fakeDb(rows.map((entry) => target(entry)));
+  transformSecondRootSnapshot(db, (snapshot) => {
+    snapshot[0].recordingUrl = rows[0].canonicalEmbedUrl;
+    return snapshot;
+  });
+
+  await assert.rejects(
+    runRecordingImport(db, syntheticManifest(rows), {
+      mode: "rehearsal",
+      expectedRows: 2,
+    }),
+    /rehearsal rollback verification failed/,
+  );
+});
+
+test("rehearsal rollback verification rejects a missing row", async () => {
+  const rows = [row("alpha", "aaaaaaaaaaa"), row("beta", "bbbbbbbbbbb")];
+  const db = fakeDb(rows.map((entry) => target(entry)));
+  transformSecondRootSnapshot(db, (snapshot) => snapshot.slice(1));
+
+  await assert.rejects(
+    runRecordingImport(db, syntheticManifest(rows), {
+      mode: "rehearsal",
+      expectedRows: 2,
+    }),
+    /rehearsal rollback verification failed/,
+  );
+});
+
+test("rehearsal rollback verification rejects an extra row", async () => {
+  const rows = [row("alpha", "aaaaaaaaaaa"), row("beta", "bbbbbbbbbbb")];
+  const db = fakeDb(rows.map((entry) => target(entry)));
+  transformSecondRootSnapshot(db, (snapshot) => [
+    ...snapshot,
+    target(rows[0], { id: "unexpected-extra-target" }),
+  ]);
+
+  await assert.rejects(
+    runRecordingImport(db, syntheticManifest(rows), {
+      mode: "rehearsal",
+      expectedRows: 2,
+    }),
+    /rehearsal rollback verification failed/,
+  );
+});
+
+test("rehearsal rollback verification rejects duplicate immutable session IDs before writing", async () => {
+  const rows = [row("alpha", "aaaaaaaaaaa"), row("beta", "bbbbbbbbbbb")];
+  const db = fakeDb(
+    rows.map((entry) =>
+      target(entry, {
+        id: "duplicate-target-id",
+        recordingUrl: entry.canonicalEmbedUrl,
+      }),
+    ),
+  );
+
+  await assert.rejects(
+    runRecordingImport(db, syntheticManifest(rows), {
+      mode: "rehearsal",
+      expectedRows: 2,
+    }),
+    /duplicate session id duplicate-target-id/,
+  );
+  assert.deepEqual(db.counts(), { transactionCalls: 0, updateCalls: 0 });
+});
+
+test("rehearsal rollback verification rejects a duplicate ID returned after rollback", async () => {
+  const rows = [row("alpha", "aaaaaaaaaaa"), row("beta", "bbbbbbbbbbb")];
+  const db = fakeDb(rows.map((entry) => target(entry)));
+  transformSecondRootSnapshot(db, (snapshot) => {
+    snapshot[1].id = snapshot[0].id;
+    return snapshot;
+  });
+
+  await assert.rejects(
+    runRecordingImport(db, syntheticManifest(rows), {
+      mode: "rehearsal",
+      expectedRows: 2,
+    }),
+    /duplicate session id target-alpha/,
+  );
 });
 
 test("conflict-free apply commits only previously blank recording URLs", async () => {
