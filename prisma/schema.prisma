@@ -2350,9 +2350,9 @@ model EventTestimonial {
   isHighlighted Boolean      @default(false) // feature on home / social proof
   status        ReviewStatus @default(APPROVED)
   source        String? // "attendee" | "sponsor" | "import"
-  /// #1828 additions. `consentedAt` null means no recorded consent, and the
-  /// public read path filters on it — an identifiable person, usually on
-  /// camera, never renders because somebody forgot to tick a box.
+  /// #1828 additions. `consentedAt` null means no recorded consent. Any public
+  /// consumer must filter on a non-null value before rendering testimonial
+  /// media; that consumer change is intentionally outside this data-only PR.
   consentedAt   DateTime?
   /// Required for any clip with speech. Absence blocks the video, not the quote.
   captionsUrl   String?
@@ -5392,6 +5392,9 @@ model EventDay {
   @@index([eventId, orderIndex])
 }
 
+/// Closed storage contract for the two supported date shapes: an exact day or
+/// a known month. Adding another precision requires an explicit migration and
+/// a deploy-skew-safe consumer rollout.
 enum DatePrecision {
   DAY
   MONTH

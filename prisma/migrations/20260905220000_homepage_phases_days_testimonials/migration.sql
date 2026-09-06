@@ -19,8 +19,9 @@ ALTER TABLE "Track" ADD COLUMN "orderIndex" INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE "Track" ADD COLUMN "marketingDescription" TEXT;
 
 -- AlterTable: #1828 consent and captions. consentedAt stays nullable so no
--- existing row is retroactively claimed to have consent it never recorded —
--- the public read path filters on IS NOT NULL.
+-- existing row is retroactively claimed to have consent it never recorded.
+-- The consuming public read path must filter on IS NOT NULL before rendering
+-- testimonial media; that consumer change is outside this data-only migration.
 ALTER TABLE "EventTestimonial" ADD COLUMN "consentedAt" TIMESTAMP(3);
 ALTER TABLE "EventTestimonial" ADD COLUMN "captionsUrl" TEXT;
 ALTER TABLE "EventTestimonial" ADD COLUMN "mediaPosterUrl" TEXT;
