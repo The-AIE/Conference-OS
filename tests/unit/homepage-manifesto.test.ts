@@ -114,6 +114,50 @@ describe('parseManifestoConfig', () => {
     expect(parseManifestoConfig(malformed[7])).toEqual(DEFAULTS);
     expect(parseManifestoConfig(malformed[8])).toEqual(DEFAULTS);
   });
+
+  it('fails closed for throwing top-level accessors and Proxies', () => {
+    const throwingGetter = Object.defineProperty({}, 'title', {
+      enumerable: true,
+      get() {
+        throw new Error('private top-level getter detail');
+      },
+    });
+    const throwingProxy = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('private proxy detail');
+        },
+      },
+    );
+
+    for (const candidate of [throwingGetter, throwingProxy]) {
+      expect(() => parseManifestoConfig(candidate)).not.toThrow();
+      const first = parseManifestoConfig(candidate);
+      const second = parseManifestoConfig(candidate);
+      expect(first).toEqual(DEFAULTS);
+      expect(second).toEqual(DEFAULTS);
+      expect(first).not.toBe(second);
+      expect(first.body).not.toBe(second.body);
+    }
+  });
+
+  it('fails closed with no figure when a nested figure getter throws', () => {
+    const figure = Object.defineProperty({}, 'imageUrl', {
+      enumerable: true,
+      get() {
+        throw new Error('private nested getter detail');
+      },
+    });
+    const config = {
+      eyebrow: 'This partial override must not leak',
+      figure,
+    };
+
+    expect(() => parseManifestoConfig(config)).not.toThrow();
+    expect(parseManifestoConfig(config)).toEqual(DEFAULTS);
+    expect(markup(config)).not.toContain('<figure');
+  });
 });
 
 describe('renderManifesto', () => {

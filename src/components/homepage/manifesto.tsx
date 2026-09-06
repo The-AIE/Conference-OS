@@ -60,15 +60,30 @@ function parseFigure(value: unknown): ManifestoFigure | null {
   return imageUrl && alt ? { imageUrl, alt } : null;
 }
 
-export function parseManifestoConfig(config: unknown): ManifestoConfig {
-  const input = isRecord(config) ? config : {};
+function freshManifestoDefaults(): ManifestoConfig {
   return {
-    eyebrow: nonEmptyString(input.eyebrow) ?? DEFAULT_MANIFESTO.eyebrow,
-    title: nonEmptyString(input.title) ?? DEFAULT_MANIFESTO.title,
-    question: nonEmptyString(input.question) ?? DEFAULT_MANIFESTO.question,
-    body: parseBody(input.body) ?? [...DEFAULT_MANIFESTO.body],
-    figure: parseFigure(input.figure),
+    eyebrow: DEFAULT_MANIFESTO.eyebrow,
+    title: DEFAULT_MANIFESTO.title,
+    question: DEFAULT_MANIFESTO.question,
+    body: [...DEFAULT_MANIFESTO.body],
+    figure: null,
   };
+}
+
+export function parseManifestoConfig(config: unknown): ManifestoConfig {
+  try {
+    const input = isRecord(config) ? config : {};
+    const defaults = freshManifestoDefaults();
+    return {
+      eyebrow: nonEmptyString(input.eyebrow) ?? defaults.eyebrow,
+      title: nonEmptyString(input.title) ?? defaults.title,
+      question: nonEmptyString(input.question) ?? defaults.question,
+      body: parseBody(input.body) ?? defaults.body,
+      figure: parseFigure(input.figure),
+    };
+  } catch {
+    return freshManifestoDefaults();
+  }
 }
 
 function ManifestoSection({ config }: { config: ManifestoConfig }) {
