@@ -12,6 +12,8 @@ set -euo pipefail
 #
 # PARITY_COMPARE_ONLY=1 skips the builds and re-compares the existing
 # snapshots (used to mutation-test the gate itself).
+# PARITY_EXPECT=identical requires no normalised DOM delta. The default remains
+# the historical one-wrapper-removal proof used by #1846.
 #
 # Uncommitted lane work is restored onto HEAD before the LANE snapshot so
 # this script still compares the working tree when the lane is not committed.
@@ -44,6 +46,18 @@ compare() {
   diff <(norm "$PARENT_SNAP") <(norm "$LANE_SNAP") > /tmp/home.diff || true
   echo "normalised diff lines: $(wc -l < /tmp/home.diff)"
   cat /tmp/home.diff
+  if [ "${PARITY_EXPECT:-wrapper-removal}" = identical ]; then
+    if [ -s /tmp/home.diff ]; then
+      echo "PARITY FAIL: expected identical normalised output"
+      exit 1
+    fi
+    echo "PARITY OK: normalised output is identical"
+    return
+  fi
+  if [ "${PARITY_EXPECT:-wrapper-removal}" != wrapper-removal ]; then
+    echo "PARITY FAIL: unknown PARITY_EXPECT value"
+    exit 1
+  fi
   # Gate: the changed lines, in order and counted (no dedupe), must be exactly
   # one removed "<div>" followed by one removed "</div>" — a second bare wrapper
   # removal, an added line, or any other change fails.

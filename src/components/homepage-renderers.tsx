@@ -30,6 +30,7 @@ import {
   RENDERABLE_SECTION_TYPES,
   type RenderableSectionType,
 } from '@/lib/homepage-compose';
+import type { SectionData } from '@/lib/homepage-section-data';
 import { getEventTypeLabel } from '@/lib/event-type';
 import type { NavLink } from '@/lib/nav-items';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
@@ -89,6 +90,7 @@ export interface HomeRenderContext {
   heroBgVideoUrl: string | null;
   heroBgPosterUrl: string | null;
   hasHeroBackgroundMedia: boolean;
+  sectionData: Readonly<SectionData>;
   plannedSectionTypes: ReadonlySet<string>;
   eventsColumnLinks: NavLink[];
   legalLinks: NavLink[];

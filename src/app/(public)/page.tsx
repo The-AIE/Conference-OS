@@ -52,6 +52,7 @@ import { getDemoEnabledEvents } from '@/lib/demo-mode-server';
 import { getEventTypeCapabilities } from '@/lib/event-type';
 import { planHomepage, renderHomepage } from '@/lib/homepage-compose';
 import { loadHomepageData } from '@/lib/homepage-data';
+import { loadHomepageSectionData } from '@/lib/homepage-section-data';
 import { loadHomepageSections } from '@/lib/homepage-sections';
 import {
   getSiteFooterEventsLinks,
@@ -169,6 +170,10 @@ export default async function Home({
 
   const sections = await loadHomepageSections(org?.id ?? null);
   const plan = planHomepage(sections, RENDERABLE);
+  const sectionData = await loadHomepageSectionData(plan, {
+    orgId: organization?.id ?? null,
+    featuredEventId: featured?.id ?? null,
+  });
   const ctx: HomeRenderContext = {
     org,
     featured,
@@ -183,6 +188,7 @@ export default async function Home({
     heroBgVideoUrl,
     heroBgPosterUrl,
     hasHeroBackgroundMedia,
+    sectionData,
     plannedSectionTypes: new Set(plan.map((section) => section.type)),
     eventsColumnLinks,
     legalLinks,
