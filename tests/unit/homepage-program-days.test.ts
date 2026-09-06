@@ -188,8 +188,57 @@ describe('PROGRAM_DAYS config and SSR renderer', () => {
     expect(new Date(monthRow.date).getMonth()).toBe(3);
     expect(html).toContain('Sun 18 Apr');
     expect(html).toContain('March 2027');
+    expect(html).toContain('<time dateTime="2027-04-18">Sun 18 Apr</time>');
+    expect(html).toContain('<time dateTime="2027-03">March 2027</time>');
+    expect(html).not.toContain(`dateTime="${dayRow.date}"`);
+    expect(html).not.toContain(`dateTime="${monthRow.date}"`);
     expect(html).not.toContain('Mon 19 Apr');
     expect(html).not.toContain('April 2027');
+  });
+
+  it('emits machine dates at EventDay precision across extreme event timezones', () => {
+    const boundaryInstant = '2027-01-01T10:30:00.000Z';
+    const rows = [
+      { ...monthRow, id: 'month-boundary', date: boundaryInstant },
+      { ...dayRow, id: 'day-boundary', date: boundaryInstant },
+    ];
+
+    const kiritimati = markup({ timezone: 'Pacific/Kiritimati', rows });
+    expect(kiritimati).toContain(
+      '<time dateTime="2027-01">January 2027</time>',
+    );
+    expect(kiritimati).toContain(
+      '<time dateTime="2027-01-02">Sat 2 Jan</time>',
+    );
+
+    const pagoPago = markup({ timezone: 'Pacific/Pago_Pago', rows });
+    expect(pagoPago).toContain(
+      '<time dateTime="2026-12">December 2026</time>',
+    );
+    expect(pagoPago).toContain(
+      '<time dateTime="2026-12-31">Thu 31 Dec</time>',
+    );
+
+    expect(kiritimati).not.toContain(`dateTime="${boundaryInstant}"`);
+    expect(pagoPago).not.toContain(`dateTime="${boundaryInstant}"`);
+  });
+
+  it('keeps an accessible pause between the formatted date and row title', () => {
+    const html = markup({
+      timezone: 'America/New_York',
+      rows: [dayRow],
+    });
+    const listItem = html.match(/<li[^>]*>[\s\S]*?<\/li>/)?.[0];
+    expect(listItem).toBeTruthy();
+
+    const accessibleText = String(listItem)
+      .replace(/<span aria-hidden="true">[\s\S]*?<\/span>/g, '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    expect(accessibleText).toContain('Sun 18 Apr: Day one');
+    expect(html).toContain('<span aria-hidden="true"> · </span>');
+    expect(html).toContain('<span class="sr-only">: </span>');
   });
 
   it.each([undefined, null, '', 'Not/A_Real_Zone'])(
@@ -386,6 +435,7 @@ describe('PROGRAM_DAYS source contract', () => {
     expect(source).not.toContain('<style');
     expect(source).toContain('aria-labelledby={headingId}');
     expect(source).toContain('<ol');
+    expect(source).toMatch(/EventDay\.date.*Event\.timezone/);
     expect(source).not.toContain('Day one');
   });
 });

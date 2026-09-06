@@ -176,6 +176,25 @@ function formatProgramDayDate(row: ProgramDayRow, timezone: string): string {
   return `${weekday} ${day} ${month}`.trim();
 }
 
+function formatProgramDayMachineDate(
+  row: ProgramDayRow,
+  timezone: string,
+): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    day: '2-digit',
+    month: '2-digit',
+    timeZone: timezone,
+    year: 'numeric',
+  }).formatToParts(new Date(row.date));
+  const year = parts.find((part) => part.type === 'year')?.value ?? '';
+  const month = parts.find((part) => part.type === 'month')?.value ?? '';
+  const day = parts.find((part) => part.type === 'day')?.value ?? '';
+
+  return row.precision === 'MONTH'
+    ? `${year}-${month}`
+    : `${year}-${month}-${day}`;
+}
+
 function ProgramDaysSection({
   copy,
   data,
@@ -207,10 +226,11 @@ function ProgramDaysSection({
               className="rounded-[18px] bg-white/[0.04] p-6 sm:p-8"
             >
               <p className="font-medium text-white">
-                <time dateTime={row.date}>
+                <time dateTime={formatProgramDayMachineDate(row, data.timezone)}>
                   {formatProgramDayDate(row, data.timezone)}
                 </time>
                 <span aria-hidden="true"> · </span>
+                <span className="sr-only">: </span>
                 <span>{row.title}</span>
               </p>
               {row.description && (
@@ -293,6 +313,8 @@ export const loadProgramDaysData: SectionDataLoader = async ({
   try {
     // This stays inside the loader path. The renderer above remains a pure
     // function of its serializable SectionData slice and performs no I/O.
+    // EventDay.date is interpreted in Event.timezone, never the writer host TZ;
+    // writers must store an instant that resolves to the intended calendar value.
     const { prisma } = await import('@/lib/db');
     const event = await prisma.event.findUnique({
       where: { id: featuredEventId },
