@@ -54,5 +54,13 @@
     "approvedAt": "2026-09-05",
     "issue": "#1845",
     "reason": "Retain the already-applied enum column without requiring generated-client writes to populate it. HERO is inert compatibility storage; application reads and writes use typeText."
+  },
+  {
+    "migration": "20260905210000_homepage_section_type_text_compat",
+    "statementHash": "e454c70b97e09edad458f5aeb3fcf8e7c8b1faa5dda6bb9673f6cac061dbfeb4",
+    "approvedBy": "Mark Hinkle",
+    "approvedAt": "2026-09-05",
+    "issue": "#1845",
+    "reason": "Exact nonproduction live-drift statement emitted by the conference-os-vercel preview at 325a59b5. It adds the new required typeText column after the committed compatibility migration backfills it and gives the retained enum column an inert HERO default; it contains no DROP, RENAME, enum alteration, or row deletion."
   }
 ]
