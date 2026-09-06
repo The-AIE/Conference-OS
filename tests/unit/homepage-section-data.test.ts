@@ -46,13 +46,17 @@ describe('loadHomepageSectionData', () => {
   });
 
   it('starts with the TRACKS registration and returns a frozen null-prototype aggregate', async () => {
-    expect(Object.keys(SECTION_DATA_LOADERS)).toEqual(['TRACKS']);
+    expect(Object.keys(SECTION_DATA_LOADERS)).toEqual(['TRACKS', 'PROGRAM_DAYS']);
 
     const result = await loadHomepageSectionData(plan('HERO'), ARGS);
 
     expect(Object.getPrototypeOf(result)).toBeNull();
     expect(Object.isFrozen(result)).toBe(true);
     expect(Object.keys(result)).toEqual([]);
+  });
+
+  it('registers PROGRAM_DAYS in the production loader registry', () => {
+    expect(SECTION_DATA_LOADERS.PROGRAM_DAYS).toBeTypeOf('function');
   });
 
   it('invokes only own registered renderable plan types, once and in first-appearance order', async () => {

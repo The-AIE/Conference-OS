@@ -6,6 +6,7 @@
 
 import 'server-only';
 
+import { loadProgramDaysData } from '@/components/homepage/program-days';
 import { loadTracksData } from '@/components/homepage/tracks';
 import {
   RENDERABLE_SECTION_TYPES,
@@ -42,6 +43,7 @@ export type SectionDataLoaders = Readonly<
 export const SECTION_DATA_LOADERS: SectionDataLoaders = Object.freeze(
   Object.assign(Object.create(null) as SectionDataLoaders, {
     TRACKS: loadTracksData,
+    PROGRAM_DAYS: loadProgramDaysData,
   }),
 );
 

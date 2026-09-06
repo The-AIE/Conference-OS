@@ -21,7 +21,7 @@ import { createElement, Fragment } from 'react';
 import type { ReactNode } from 'react';
 import type { ResolvedSection } from '@/lib/homepage-sections';
 
-/** The types this build can draw. Lane B's renderer map is total over this. */
+/** Every type this build can draw. The renderer map is total over this list. */
 export const RENDERABLE_SECTION_TYPES = [
   'HERO',
   'EVENTS_DIRECTORY',
@@ -34,6 +34,7 @@ export const RENDERABLE_SECTION_TYPES = [
   'SITE_DIRECTORY',
   'MANIFESTO',
   'TRACKS',
+  'PROGRAM_DAYS',
 ] as const;
 
 export type RenderableSectionType = (typeof RENDERABLE_SECTION_TYPES)[number];

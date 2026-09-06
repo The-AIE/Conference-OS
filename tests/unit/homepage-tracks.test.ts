@@ -225,7 +225,7 @@ describe('loadTracksData', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     FIND_MANY.mockRejectedValue(new Error('private database detail'));
 
-    expect(Object.keys(SECTION_DATA_LOADERS)).toEqual(['TRACKS']);
+    expect(Object.keys(SECTION_DATA_LOADERS)).toContain('TRACKS');
     expect(SECTION_DATA_LOADERS.TRACKS).toBe(loadTracksData);
     const result = await loadHomepageSectionData(
       [{ type: 'TRACKS' }],
