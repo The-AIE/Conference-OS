@@ -113,6 +113,39 @@ describe("security headers", () => {
     expect(imgSrc).not.toContain("2026.allthingsai.org");
   });
 
+  it("allows only the exact privacy-enhanced YouTube origin in frame-src (#1902)", () => {
+    const csp = buildContentSecurityPolicy({ nonce: "youtubeFrameNonce" });
+    const frameSources = directive(csp, "frame-src").split(/\s+/).slice(1);
+
+    expect(directive(csp, "default-src")).toBe("default-src 'self'");
+    expect(frameSources).toEqual(
+      expect.arrayContaining([
+        "'self'",
+        "https://*.clerk.accounts.dev",
+        "https://*.clerk.com",
+        "https://challenges.cloudflare.com",
+        "https://js.stripe.com",
+        "https://hooks.stripe.com",
+        "https://www.facebook.com",
+        "https://vercel.live",
+      ]),
+    );
+    expect(
+      frameSources.filter(
+        (source) => source === "https://www.youtube-nocookie.com",
+      ),
+    ).toHaveLength(1);
+    expect(frameSources.filter((source) => /youtube/i.test(source))).toEqual([
+      "https://www.youtube-nocookie.com",
+    ]);
+    expect(frameSources).not.toContain("https://*.youtube-nocookie.com");
+    expect(frameSources).not.toContain("https://*.youtube.com");
+    expect(frameSources).not.toContain("https:");
+    expect(frameSources).not.toContain("*");
+    expect(frameSources).not.toContain("data:");
+    expect(frameSources).not.toContain("blob:");
+  });
+
   it("rejects empty nonce", () => {
     expect(() => buildContentSecurityPolicy({ nonce: "" })).toThrow(/nonce/i);
   });
