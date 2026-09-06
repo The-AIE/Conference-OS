@@ -38,15 +38,20 @@ function asElement(node: ReactNode): ReactElement<{ children?: ReactNode }> {
 }
 
 describe("RENDERABLE_SECTION_TYPES", () => {
-  it("include the default order plus MANIFESTO, and every member is a known homepage type", () => {
+  it("include the default order plus MANIFESTO and TRACKS, and every member is a known homepage type", () => {
     expect([...RENDERABLE_SECTION_TYPES]).toEqual([
       ...DEFAULT_SECTION_ORDER,
       "MANIFESTO",
+      "TRACKS",
       "PROGRAM_DAYS",
     ]);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(HOMEPAGE_SECTION_TYPES).toContain(type);
     }
+  });
+
+  it("includes PROGRAM_DAYS after the existing renderer registrations", () => {
+    expect(RENDERABLE_SECTION_TYPES.at(-1)).toBe("PROGRAM_DAYS");
   });
 });
 

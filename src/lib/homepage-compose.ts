@@ -33,6 +33,7 @@ export const RENDERABLE_SECTION_TYPES = [
   'CONTACT',
   'SITE_DIRECTORY',
   'MANIFESTO',
+  'TRACKS',
   'PROGRAM_DAYS',
 ] as const;
 
