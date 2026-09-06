@@ -118,6 +118,52 @@ const CLERK_FRONTEND_API_HOST = resolveClerkFrontendApiHost(
   process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
 );
 
+const UPLOADTHING_APP_ID_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * Resolve this install's exact public UploadThing file host without exposing
+ * its token. UploadThing v7 serves files from `<appId>.ufs.sh`; only that
+ * public app id is returned and the credential is never logged or emitted.
+ */
+export function resolveUploadThingFileHost(
+  token: string | undefined,
+): string | null {
+  if (typeof token !== "string") return null;
+  const trimmed = token.trim();
+  if (!trimmed) return null;
+
+  try {
+    const base64 = trimmed.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+    const parsed: unknown = JSON.parse(atob(padded));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const record = parsed as Record<string, unknown>;
+    if (typeof record.apiKey !== "string" || !record.apiKey.trim()) return null;
+    if (
+      !Array.isArray(record.regions) ||
+      record.regions.length === 0 ||
+      !record.regions.every(
+        (region) => typeof region === "string" && region.trim().length > 0,
+      )
+    ) {
+      return null;
+    }
+    if (typeof record.appId !== "string") return null;
+    const appId = record.appId.trim().toLowerCase();
+    if (!UPLOADTHING_APP_ID_RE.test(appId)) return null;
+    return `${appId}.ufs.sh`;
+  } catch {
+    return null;
+  }
+}
+
+const UPLOADTHING_FILE_HOST = resolveUploadThingFileHost(
+  process.env.UPLOADTHING_TOKEN,
+);
+
 /** Append `scheme://host` when host is set and not already present. */
 function withOptionalHost(
   sources: readonly string[],
@@ -512,6 +558,18 @@ export function buildContentSecurityPolicy(
       ...imageRemoteHostSources(),
       // Clerk serves user avatars from the Frontend API host on custom domains.
       ...withOptionalHost([], clerkFapi, "https"),
+    ].join(" "),
+    [
+      "media-src",
+      "'self'",
+      // Legacy UploadThing URLs remain supported and already exist in product
+      // data. V7 uses one app-specific host; derive that exact origin when the
+      // server has valid configuration. The provider-scoped fallback is only
+      // for installs whose runtime cannot expose the app id separately.
+      "https://utfs.io",
+      UPLOADTHING_FILE_HOST
+        ? `https://${UPLOADTHING_FILE_HOST}`
+        : "https://*.ufs.sh",
     ].join(" "),
     [
       "font-src",
