@@ -5266,6 +5266,31 @@ model PartnerOnboardingInvite {
 /// idempotent and one type may appear more than once (two photo collages, two
 /// commitment bands) without inventing a synthetic type for each.
 
+/// Frozen compatibility enum from the first #1823 preview migration.
+///
+/// Application code does not read or extend this vocabulary. The enum-backed
+/// database column remains only so databases that applied the original
+/// migration can converge without dropping or changing an existing column.
+enum HomepageSectionType {
+  HERO
+  AUDIENCE_BAND
+  PHOTO_COLLAGE
+  TESTIMONIALS
+  SPEAKERS
+  MANIFESTO
+  PLACE
+  COMMITMENT
+  TRACKS
+  PROGRAMME_DAYS
+  TICKETS
+  SPONSORSHIP
+  EVENTS_DIRECTORY
+  SIZZLE_REEL
+  NEWSLETTER
+  CONTACT
+  SCROLL_SET_PIECE
+}
+
 model HomepageSection {
   id             String              @id @default(cuid())
   organizationId String
@@ -5276,7 +5301,10 @@ model HomepageSection {
   /// a String, not a Postgres enum: unknown values must be skippable at read
   /// time rather than throwing during deserialisation, and adding or renaming a
   /// block type must not need a migration.
-  type           String
+  type           String                  @map("typeText")
+  /// Retains the already-applied enum column. New rows receive HERO from the
+  /// database default; application reads and writes use typeText exclusively.
+  legacyType     HomepageSectionType     @default(HERO) @map("type") @ignore
   orderIndex     Int                 @default(0)
   isVisible      Boolean             @default(true)
   /// Block-specific content. Shape is owned by the renderer for `type`;
