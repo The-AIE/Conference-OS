@@ -46,6 +46,7 @@ describe("RENDERABLE_SECTION_TYPES", () => {
       "PROGRAM_DAYS",
       "AUDIENCE_BAND",
       "SESSION_LIBRARY",
+      "PLACE",
     ]);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(HOMEPAGE_SECTION_TYPES).toContain(type);
@@ -64,10 +65,14 @@ describe("RENDERABLE_SECTION_TYPES", () => {
   });
 
   it("appends SESSION_LIBRARY after AUDIENCE_BAND", () => {
-    expect(RENDERABLE_SECTION_TYPES.slice(-2)).toEqual([
-      "AUDIENCE_BAND",
-      "SESSION_LIBRARY",
-    ]);
+    const audienceIndex = RENDERABLE_SECTION_TYPES.indexOf("AUDIENCE_BAND");
+    expect(
+      RENDERABLE_SECTION_TYPES.slice(audienceIndex, audienceIndex + 2),
+    ).toEqual(["AUDIENCE_BAND", "SESSION_LIBRARY"]);
+  });
+
+  it("appends PLACE after SESSION_LIBRARY", () => {
+    expect(RENDERABLE_SECTION_TYPES.at(-1)).toBe("PLACE");
   });
 });
 
