@@ -89,6 +89,7 @@ export interface HomeRenderContext {
   heroBgVideoUrl: string | null;
   heroBgPosterUrl: string | null;
   hasHeroBackgroundMedia: boolean;
+  plannedSectionTypes: ReadonlySet<string>;
   eventsColumnLinks: NavLink[];
   legalLinks: NavLink[];
 }
@@ -99,6 +100,24 @@ type HomeRenderer = (
 ) => ReactNode;
 
 export const RENDERABLE: ReadonlySet<string> = new Set(RENDERABLE_SECTION_TYPES);
+
+/**
+ * Homepage-local footer anchors are only useful while the section that owns
+ * their target is in the registry plan. Other organizer-configured links keep
+ * their original order, label, destination, and external-link semantics.
+ */
+function hasPlannedHomepageTarget(
+  href: string,
+  plannedSectionTypes: ReadonlySet<string>,
+): boolean {
+  if (href === '/#events' || href === '/#past') {
+    return plannedSectionTypes.has('EVENTS_DIRECTORY');
+  }
+  if (href === '#contact' || href === '/#contact') {
+    return plannedSectionTypes.has('CONTACT');
+  }
+  return true;
+}
 
 export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = {
   HERO: (ctx, _config) => (
@@ -370,8 +389,15 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
     );
   },
 
-  SITE_DIRECTORY: (ctx, _config) => (
-    <section aria-label="Site directory" className="border-t border-white/10 bg-space-900">
+  SITE_DIRECTORY: (ctx, _config) => {
+    const eventsColumnLinks = ctx.eventsColumnLinks.filter((link) =>
+      hasPlannedHomepageTarget(link.href, ctx.plannedSectionTypes),
+    );
+    const showContactLink =
+      Boolean(ctx.org?.contactEmail) && ctx.plannedSectionTypes.has('CONTACT');
+
+    return (
+      <section aria-label="Site directory" className="border-t border-white/10 bg-space-900">
       <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:grid-cols-2 sm:px-6 lg:grid-cols-4 lg:px-8">
         <div className="sm:col-span-2 lg:col-span-1">
           {/* Logo or name, never both — matches the header's single-mark
@@ -409,11 +435,11 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
         {/* #832: organizer-configurable (was 3 literal links). The listing
             lives on this page now (#657), so the shipped defaults are
             in-page anchors rather than links to /events, which 308s here. */}
-        {ctx.eventsColumnLinks.length > 0 && (
+        {eventsColumnLinks.length > 0 && (
         <div>
           <h4 className="mb-4 text-[11px] font-bold uppercase tracking-[0.14em] text-white">Events</h4>
           <ul className="flex flex-col gap-3">
-            {ctx.eventsColumnLinks.map((l, index) => (
+            {eventsColumnLinks.map((l, index) => (
               <li key={`${l.href}:${l.label}:${index}`}>
                 {l.external ? (
                   <a href={l.href} target="_blank" rel="noopener noreferrer" className="text-sm text-white/45 transition hover:text-white">{l.label}</a>
@@ -428,7 +454,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
 
         {/* Hidden entirely when every entry is absent — a heading over an
             empty list reads as a broken page, not a small community. */}
-        {(ctx.posts.length > 0 || ctx.org?.newsletterUrl || ctx.org?.contactEmail) && (
+        {(ctx.posts.length > 0 || ctx.org?.newsletterUrl || showContactLink) && (
         <div>
           <h4 className="mb-4 text-[11px] font-bold uppercase tracking-[0.14em] text-white">Community</h4>
           <ul className="flex flex-col gap-3">
@@ -442,7 +468,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
                 </a>
               </li>
             )}
-            {ctx.org?.contactEmail && (
+            {showContactLink && (
               <li>
                 <a href="#contact" className="text-sm text-white/45 transition hover:text-white">
                   Contact Us
@@ -471,6 +497,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
         </div>
         )}
       </div>
-    </section>
-  ),
+      </section>
+    );
+  },
 };

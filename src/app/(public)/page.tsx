@@ -168,6 +168,7 @@ export default async function Home({
   );
 
   const sections = await loadHomepageSections(org?.id ?? null);
+  const plan = planHomepage(sections, RENDERABLE);
   const ctx: HomeRenderContext = {
     org,
     featured,
@@ -182,10 +183,10 @@ export default async function Home({
     heroBgVideoUrl,
     heroBgPosterUrl,
     hasHeroBackgroundMedia,
+    plannedSectionTypes: new Set(plan.map((section) => section.type)),
     eventsColumnLinks,
     legalLinks,
   };
-  const plan = planHomepage(sections, RENDERABLE);
 
   return (
     <div className="min-h-screen bg-space-900">

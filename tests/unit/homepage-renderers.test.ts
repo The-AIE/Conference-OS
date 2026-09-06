@@ -157,7 +157,11 @@ const fullCtx: HomeRenderContext = {
   heroBgVideoUrl: 'https://example.test/hero.mp4',
   heroBgPosterUrl: 'https://example.test/hero-poster.jpg',
   hasHeroBackgroundMedia: true,
-  eventsColumnLinks: [{ href: '/#events', label: 'Helios Calendar' }],
+  plannedSectionTypes: new Set(RENDERABLE_SECTION_TYPES),
+  eventsColumnLinks: [
+    { href: '/#events', label: 'Helios Calendar' },
+    { href: '/#past', label: 'Helios Archive' },
+  ],
   legalLinks: [{ href: '/terms', label: 'Helios Terms' }],
 };
 
@@ -179,6 +183,7 @@ const minimalCtx: HomeRenderContext = {
   heroBgVideoUrl: null,
   heroBgPosterUrl: null,
   hasHeroBackgroundMedia: false,
+  plannedSectionTypes: new Set(RENDERABLE_SECTION_TYPES),
   eventsColumnLinks: [],
   legalLinks: [],
 };
@@ -274,6 +279,28 @@ describe('each key draws its own block from ctx', () => {
   it('SITE_DIRECTORY renders the landmark and a footer link label from ctx', () => {
     const html = markup('SITE_DIRECTORY');
     expect(html).toContain('aria-label="Site directory"');
+    expect(html).toContain('href="/#events"');
+    expect(html).toContain('href="/#past"');
+    expect(html).toContain('href="#contact"');
+    expect(html).toContain('Helios Terms');
+  });
+
+  it('SITE_DIRECTORY omits hidden-section anchors but preserves organizer links', () => {
+    const html = markup('SITE_DIRECTORY', {
+      ...fullCtx,
+      plannedSectionTypes: new Set(['SITE_DIRECTORY']),
+      eventsColumnLinks: [
+        { href: '/#events', label: 'Configured upcoming' },
+        { href: '/#past', label: 'Configured archive' },
+        { href: '/speakers', label: 'Configured speakers' },
+      ],
+    });
+
+    expect(html).not.toContain('href="/#events"');
+    expect(html).not.toContain('href="/#past"');
+    expect(html).not.toContain('href="#contact"');
+    expect(html).toContain('href="/speakers"');
+    expect(html).toContain('Configured speakers');
     expect(html).toContain('Helios Terms');
   });
 });

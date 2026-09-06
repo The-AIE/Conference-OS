@@ -44,7 +44,28 @@ vi.mock('@/lib/homepage-data', () => ({
   loadHomepageData: async () => ({
     nextEvent: null,
     sponsors: [],
-    organization: null,
+    organization: {
+      id: 'org-1',
+      name: 'Helios Summit',
+      tagline: null,
+      featuredEvent: null,
+      featuredSpeakerNames: [],
+      sizzleVideoUrl: null,
+      heroBackgroundImageUrl: null,
+      heroBackgroundVideoUrl: null,
+      heroBackgroundPosterUrl: null,
+      heroHeadline: null,
+      heroSubhead: null,
+      sizzlePosterUrl: null,
+      contactEmail: 'hello@example.test',
+      logoUrl: null,
+      blurb: null,
+      location: null,
+      linkedinUrl: null,
+      youtubeUrl: null,
+      xUrl: null,
+      newsletterUrl: null,
+    },
     pastSpeakerSessions: [],
     posts: [
       {
@@ -62,7 +83,11 @@ vi.mock('@/lib/homepage-data', () => ({
 
 vi.mock('@/lib/nav-items-query', () => ({
   getSiteFooterLegalLinks: async () => [],
-  getSiteFooterEventsLinks: async () => [],
+  getSiteFooterEventsLinks: async () => [
+    { href: '/#events', label: 'Configured upcoming' },
+    { href: '/#past', label: 'Configured archive' },
+    { href: '/speakers', label: 'Configured speakers' },
+  ],
 }));
 
 vi.mock('@/lib/demo-mode-server', () => ({
@@ -158,7 +183,7 @@ describe('homepage page data flow (#1846 lane B2)', () => {
     const html = await renderHome();
 
     expect(loadHomepageSections).toHaveBeenCalledTimes(1);
-    expect(loadHomepageSections).toHaveBeenCalledWith(null);
+    expect(loadHomepageSections).toHaveBeenCalledWith('org-1');
 
     // Both rows rendered, with content only the renderer reading ctx can produce.
     expect(html).toContain('Zephyr Quarterly');
@@ -189,5 +214,18 @@ describe('homepage page data flow (#1846 lane B2)', () => {
 
     expect(html).not.toContain('<section');
     expect(html).toContain('min-h-screen');
+  });
+
+  it('does not link from SITE_DIRECTORY to omitted registry sections', async () => {
+    loadHomepageSections.mockResolvedValue([row('SITE_DIRECTORY', 0)]);
+    const html = await renderHome();
+
+    expect(html).toContain('aria-label="Site directory"');
+    expect(html).not.toContain('href="/#events"');
+    expect(html).not.toContain('href="/#past"');
+    expect(html).not.toContain('href="#contact"');
+    // Non-target organizer navigation is preserved exactly.
+    expect(html).toContain('href="/speakers"');
+    expect(html).toContain('Configured speakers');
   });
 });
