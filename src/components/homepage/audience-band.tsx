@@ -6,20 +6,54 @@
 
 import { useId, type ReactNode } from 'react';
 import type { HomeRenderContext } from '@/components/homepage-renderers';
+import { prisma } from '@/lib/db';
+import type { SectionDataLoader } from '@/lib/homepage-section-data';
+import { createLogger } from '@/lib/logger';
 
-export interface AudienceBandTile {
+const FEATURED_EVENT_TRACK_COUNT = 'FEATURED_EVENT_TRACK_COUNT' as const;
+
+interface AudienceBandLiteralTile {
   value: string;
+  metric?: never;
   label: string;
   source: string;
 }
+
+interface AudienceBandMetricTile {
+  value?: never;
+  metric: typeof FEATURED_EVENT_TRACK_COUNT;
+  label: string;
+  source: string;
+}
+
+export type AudienceBandTile =
+  | AudienceBandLiteralTile
+  | AudienceBandMetricTile;
 
 export interface AudienceBandConfig {
   anchor: string;
   tiles: AudienceBandTile[];
 }
 
+export interface AudienceProofMetrics {
+  FEATURED_EVENT_TRACK_COUNT: number;
+}
+
+declare module '@/lib/homepage-section-data' {
+  interface SectionData {
+    audienceProofMetrics?: Readonly<AudienceProofMetrics>;
+  }
+}
+
+interface ResolvedAudienceBandTile {
+  value: string;
+  label: string;
+  source: string;
+}
+
 const MAX_TILES = 12;
 const MISSING = Symbol('missing-own-property');
+const log = createLogger('homepage-audience-band');
 
 function isRecord(value: unknown): value is Record<PropertyKey, unknown> {
   try {
@@ -41,6 +75,14 @@ function readOwn(
   }
 }
 
+function hasOwn(value: object, key: PropertyKey): boolean | null {
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key);
+  } catch {
+    return null;
+  }
+}
+
 function readOwnNonEmptyString(
   value: object,
   key: PropertyKey,
@@ -54,12 +96,27 @@ function readOwnNonEmptyString(
 function parseTile(value: unknown): AudienceBandTile | null {
   if (!isRecord(value)) return null;
 
-  const tileValue = readOwnNonEmptyString(value, 'value');
+  const hasValue = hasOwn(value, 'value');
+  const hasMetric = hasOwn(value, 'metric');
+  if (hasValue === null || hasMetric === null || hasValue === hasMetric) {
+    return null;
+  }
+
   const label = readOwnNonEmptyString(value, 'label');
   const source = readOwnNonEmptyString(value, 'source');
-  if (!tileValue || !label || !source) return null;
+  if (!label || !source) return null;
 
-  return { value: tileValue, label, source };
+  if (hasValue) {
+    const rawValue = readOwn(value, 'value');
+    if (typeof rawValue !== 'string') return null;
+    const tileValue = rawValue.trim();
+    if (!tileValue) return null;
+    return { value: tileValue, label, source };
+  }
+
+  const rawMetric = readOwn(value, 'metric');
+  if (rawMetric !== FEATURED_EVENT_TRACK_COUNT) return null;
+  return { metric: FEATURED_EVENT_TRACK_COUNT, label, source };
 }
 
 function parseTiles(value: unknown): AudienceBandTile[] {
@@ -100,7 +157,13 @@ export function parseAudienceBandConfig(
   return tiles.length > 0 ? { anchor, tiles } : null;
 }
 
-function AudienceBandSection({ config }: { config: AudienceBandConfig }) {
+function AudienceBandSection({
+  anchor,
+  tiles,
+}: {
+  anchor: string;
+  tiles: readonly ResolvedAudienceBandTile[];
+}) {
   const headingId = useId();
 
   return (
@@ -113,11 +176,11 @@ function AudienceBandSection({ config }: { config: AudienceBandConfig }) {
           id={headingId}
           className="max-w-4xl text-balance text-4xl font-medium text-white sm:text-6xl"
         >
-          {config.anchor}
+          {anchor}
         </h2>
 
         <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {config.tiles.map((tile, index) => (
+          {tiles.map((tile, index) => (
             <li
               key={`${index}:${tile.value}`}
               className="rounded-[18px] bg-white/[0.04] p-6"
@@ -140,10 +203,73 @@ function AudienceBandSection({ config }: { config: AudienceBandConfig }) {
   );
 }
 
+function resolveFeaturedEventTrackCount(ctx: HomeRenderContext): string | null {
+  if (!isRecord(ctx)) return null;
+  const sectionData = readOwn(ctx, 'sectionData');
+  if (sectionData === MISSING || !isRecord(sectionData)) return null;
+  const metrics = readOwn(sectionData, 'audienceProofMetrics');
+  if (metrics === MISSING || !isRecord(metrics)) return null;
+  const count = readOwn(metrics, FEATURED_EVENT_TRACK_COUNT);
+  if (
+    typeof count !== 'number' ||
+    !Number.isFinite(count) ||
+    !Number.isSafeInteger(count) ||
+    count < 0
+  ) {
+    return null;
+  }
+  return String(count);
+}
+
+function resolveTiles(
+  ctx: HomeRenderContext,
+  tiles: readonly AudienceBandTile[],
+): ResolvedAudienceBandTile[] {
+  return tiles.flatMap((tile) => {
+    if (tile.value !== undefined) return [tile];
+    const value = resolveFeaturedEventTrackCount(ctx);
+    return value === null
+      ? []
+      : [{ value, label: tile.label, source: tile.source }];
+  });
+}
+
 export function renderAudienceBand(
-  _ctx: HomeRenderContext,
+  ctx: HomeRenderContext,
   config: Record<string, unknown>,
 ): ReactNode {
   const parsed = parseAudienceBandConfig(config);
-  return parsed ? <AudienceBandSection config={parsed} /> : null;
+  if (!parsed) return null;
+  const tiles = resolveTiles(ctx, parsed.tiles);
+  return tiles.length > 0 ? (
+    <AudienceBandSection anchor={parsed.anchor} tiles={tiles} />
+  ) : null;
 }
+
+function databaseErrorCode(error: unknown): string | null {
+  if (!isRecord(error)) return null;
+  const code = readOwn(error, 'code');
+  return typeof code === 'string' ? code : null;
+}
+
+export const loadAudienceBandData: SectionDataLoader = async ({
+  featuredEventId,
+}) => {
+  if (!featuredEventId) return {};
+
+  try {
+    const count = await prisma.track.count({
+      where: { eventId: featuredEventId },
+    });
+    return {
+      audienceProofMetrics: { FEATURED_EVENT_TRACK_COUNT: count },
+    };
+  } catch (error) {
+    const code = databaseErrorCode(error);
+    if (code === 'P2021' || code === 'P2022') {
+      log.warn('audience proof storage unavailable', { code });
+      return {};
+    }
+    throw error;
+  }
+};
