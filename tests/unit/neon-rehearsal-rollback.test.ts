@@ -635,7 +635,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       expect(
         JSON.parse(readFileSync(join(dir, "applied-migrations.json"), "utf8")),
       ).toEqual([]);
-      expect(calls[0]).toEqual(["db", "pull", "--print"]);
+      expect(calls[0]).toEqual(["db", "pull", "--print", "--force"]);
       expect(calls.some((args) => args[0] === "migrate" && args[1] === "status")).toBe(
         false,
       );
