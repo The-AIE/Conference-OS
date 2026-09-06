@@ -12,6 +12,7 @@ import {
   AmbientNightSky,
   NightSkyCanvas,
 } from '@/components/night-sky-canvas';
+import { SpaceHeroBg } from '@/components/space-hero-bg';
 
 type RafCallback = FrameRequestCallback;
 
@@ -175,6 +176,16 @@ function runNextAnimationFrame(now = 16) {
 }
 
 describe('AmbientNightSky per-section opt-in (#1836)', () => {
+  it('keeps bare canvases and the shared SpaceHeroBg control-free by default', () => {
+    const view = render(createElement(NightSkyCanvas));
+    expect(view.container.querySelector('canvas')).not.toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+
+    view.rerender(createElement(SpaceHeroBg));
+    expect(view.container.querySelector('canvas')).not.toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
   it('is off by default and mounts the controlled decorative canvas only when enabled', () => {
     const view = render(createElement(AmbientNightSky));
     expect(view.container.querySelector('canvas')).toBeNull();
@@ -193,7 +204,7 @@ describe('AmbientNightSky per-section opt-in (#1836)', () => {
 
 describe('NightSkyCanvas motion controller (#1836)', () => {
   it('keeps one RAF, persists a manual pause across offscreen transitions, and resumes on demand', () => {
-    render(createElement(NightSkyCanvas));
+    render(createElement(NightSkyCanvas, { showMotionControl: true }));
     const observer = visibleObserver();
 
     act(() => observer.trigger(true));
@@ -227,7 +238,7 @@ describe('NightSkyCanvas motion controller (#1836)', () => {
 
   it('starts still when reduced motion is already set and begins only after it clears', () => {
     const motion = installMotionPreference(true);
-    render(createElement(NightSkyCanvas));
+    render(createElement(NightSkyCanvas, { showMotionControl: true }));
     const observer = visibleObserver();
 
     act(() => observer.trigger(true));
@@ -241,7 +252,7 @@ describe('NightSkyCanvas motion controller (#1836)', () => {
 
   it('stops immediately for live reduced motion and restarts only when visible and not manually paused', () => {
     const motion = installMotionPreference(false);
-    render(createElement(NightSkyCanvas));
+    render(createElement(NightSkyCanvas, { showMotionControl: true }));
     const observer = visibleObserver();
 
     act(() => observer.trigger(true));
@@ -269,14 +280,20 @@ describe('NightSkyCanvas motion controller (#1836)', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const motion = installMotionPreference(false);
-      const view = render(createElement(NightSkyCanvas, { seed: 42 }));
+      const view = render(createElement(NightSkyCanvas, {
+        seed: 42,
+        showMotionControl: true,
+      }));
       const firstObserver = visibleObserver();
 
       act(() => firstObserver.trigger(true));
       const firstRaf = [...rafCallbacks.values()][0];
       expect(firstRaf).toBeTypeOf('function');
 
-      view.rerender(createElement(NightSkyCanvas, { seed: 99 }));
+      view.rerender(createElement(NightSkyCanvas, {
+        seed: 99,
+        showMotionControl: true,
+      }));
       const secondObserver = visibleObserver();
       expect(firstObserver.disconnect).toHaveBeenCalledTimes(1);
       expect(ResizeObserverHarness.instances[0]?.disconnect).toHaveBeenCalledTimes(1);

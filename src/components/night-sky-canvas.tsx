@@ -35,9 +35,12 @@ export interface NightSkyCanvasProps {
   starCount?: number;
   /** Canvas opacity — lets secondary sections run the sky dimmed. */
   opacity?: number;
+  /** Show the persistent manual motion control for an explicitly opted-in band. */
+  showMotionControl?: boolean;
 }
 
-export interface AmbientNightSkyProps extends NightSkyCanvasProps {
+export interface AmbientNightSkyProps
+  extends Omit<NightSkyCanvasProps, 'showMotionControl'> {
   /** Registry-driven sections opt in explicitly; omission keeps the band static. */
   enabled?: boolean;
 }
@@ -56,7 +59,12 @@ function mulberry32(seed: number) {
   };
 }
 
-export function NightSkyCanvas({ seed = 42, starCount = 100, opacity = 1 }: NightSkyCanvasProps) {
+export function NightSkyCanvas({
+  seed = 42,
+  starCount = 100,
+  opacity = 1,
+  showMotionControl = false,
+}: NightSkyCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controllerRef = useRef<NightSkyMotionController | null>(null);
   const manuallyPausedRef = useRef(false);
@@ -496,24 +504,26 @@ export function NightSkyCanvas({ seed = 42, starCount = 100, opacity = 1 }: Nigh
         className="pointer-events-none absolute inset-0 h-full w-full"
         style={opacity < 1 ? { opacity } : undefined}
       />
-      <button
-        type="button"
-        onClick={togglePaused}
-        aria-controls={canvasId}
-        aria-pressed={manuallyPaused}
-        className="absolute bottom-4 right-4 z-20 inline-flex min-h-11 items-center justify-center rounded-full border border-white/20 bg-space-900/80 px-4 text-xs font-medium text-white shadow-sm backdrop-blur-sm transition-colors hover:bg-space-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-      >
-        {manuallyPaused ? 'Resume animation' : 'Pause animation'}
-      </button>
+      {showMotionControl ? (
+        <button
+          type="button"
+          onClick={togglePaused}
+          aria-controls={canvasId}
+          aria-pressed={manuallyPaused}
+          className="absolute bottom-4 right-4 z-20 inline-flex min-h-11 items-center justify-center rounded-full border border-white/20 bg-space-900/80 px-4 text-xs font-medium text-white shadow-sm backdrop-blur-sm transition-colors hover:bg-space-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          {manuallyPaused ? 'Resume animation' : 'Pause animation'}
+        </button>
+      ) : null}
     </>
   );
 }
 
 /**
  * Registry-driven bands opt in to the shared ambient layer explicitly.
- * Existing hero backgrounds continue to use NightSkyCanvas directly, while an
- * omitted or false `enabled` value renders no canvas and no inert control.
+ * Existing hero backgrounds continue to use a control-free NightSkyCanvas,
+ * while an omitted or false `enabled` value renders no ambient layer at all.
  */
 export function AmbientNightSky({ enabled = false, ...props }: AmbientNightSkyProps) {
-  return enabled ? <NightSkyCanvas {...props} /> : null;
+  return enabled ? <NightSkyCanvas {...props} showMotionControl /> : null;
 }
