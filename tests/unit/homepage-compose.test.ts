@@ -38,10 +38,11 @@ function asElement(node: ReactNode): ReactElement<{ children?: ReactNode }> {
 }
 
 describe("RENDERABLE_SECTION_TYPES", () => {
-  it("include the default order plus MANIFESTO, and every member is a known homepage type", () => {
+  it("contains the default order plus MANIFESTO and PROGRAM_DAYS, and every member is a known homepage type", () => {
     expect([...RENDERABLE_SECTION_TYPES]).toEqual([
       ...DEFAULT_SECTION_ORDER,
       "MANIFESTO",
+      "PROGRAM_DAYS",
     ]);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(HOMEPAGE_SECTION_TYPES).toContain(type);

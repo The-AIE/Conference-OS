@@ -6,6 +6,7 @@
 
 import 'server-only';
 
+import { loadProgramDaysData } from '@/components/homepage/program-days';
 import {
   RENDERABLE_SECTION_TYPES,
   type RenderableSectionType,
@@ -37,9 +38,11 @@ export type SectionDataLoaders = Readonly<
   Partial<Record<RenderableSectionType, SectionDataLoader>>
 >;
 
-/** Empty until a data-backed homepage section registers its loader. */
+/** Registered data-backed homepage loaders, invoked only when their section is planned. */
 export const SECTION_DATA_LOADERS: SectionDataLoaders = Object.freeze(
-  Object.create(null) as SectionDataLoaders,
+  Object.assign(Object.create(null) as SectionDataLoaders, {
+    PROGRAM_DAYS: loadProgramDaysData,
+  }),
 );
 
 type HomepagePlan = ReadonlyArray<Pick<ResolvedSection, 'type'>>;

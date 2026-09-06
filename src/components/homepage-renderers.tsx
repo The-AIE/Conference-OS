@@ -25,6 +25,7 @@ import { renderManifesto } from '@/components/homepage/manifesto';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
 import { PastSpeakers } from '@/components/past-speakers';
 import type { PastSpeaker } from '@/components/past-speakers';
+import { renderProgramDays } from '@/components/homepage/program-days';
 import { SocialIcon } from '@/components/social-icon';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
 import {
@@ -504,4 +505,5 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
     );
   },
   MANIFESTO: renderManifesto,
+  PROGRAM_DAYS: renderProgramDays,
 };

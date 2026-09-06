@@ -45,8 +45,8 @@ describe('loadHomepageSectionData', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
-  it('starts with an empty registry and returns a frozen null-prototype aggregate', async () => {
-    expect(Object.keys(SECTION_DATA_LOADERS)).toEqual([]);
+  it('registers PROGRAM_DAYS and returns a frozen null-prototype aggregate for an unloaded type', async () => {
+    expect(Object.keys(SECTION_DATA_LOADERS)).toEqual(['PROGRAM_DAYS']);
 
     const result = await loadHomepageSectionData(plan('HERO'), ARGS);
 
