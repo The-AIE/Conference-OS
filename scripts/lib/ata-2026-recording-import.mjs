@@ -389,7 +389,20 @@ function assertPlanWritable(validation, plan) {
 }
 
 function recordingsById(snapshot) {
-  return new Map((snapshot.sessions ?? []).map((row) => [row.id, row.recordingUrl ?? null]));
+  const recordings = [];
+  const seenIds = new Set();
+  for (const row of snapshot.sessions ?? []) {
+    const id = row?.id;
+    if (typeof id !== "string" || !id.trim()) {
+      throw new Error("recording import rehearsal snapshot has an invalid session id");
+    }
+    if (seenIds.has(id)) {
+      throw new Error(`recording import rehearsal snapshot has duplicate session id ${id}`);
+    }
+    seenIds.add(id);
+    recordings.push([id, row.recordingUrl ?? null]);
+  }
+  return recordings.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
 }
 
 export async function runRecordingImport(db, manifest, options = {}) {
@@ -409,6 +422,7 @@ export async function runRecordingImport(db, manifest, options = {}) {
   const plan = planRecordingImport(manifest, before);
   if (mode === "dry-run") return receiptFor({ manifest, validation, plan, mode });
   assertPlanWritable(validation, plan);
+  const beforeRecordings = mode === "rehearsal" ? recordingsById(before) : null;
 
   let rehearsedWrites = 0;
   try {
@@ -442,7 +456,7 @@ export async function runRecordingImport(db, manifest, options = {}) {
 
   if (mode === "rehearsal") {
     const after = await readTargetSnapshot(db, manifest);
-    if (canonicalJson([...recordingsById(before)]) !== canonicalJson([...recordingsById(after)])) {
+    if (canonicalJson(beforeRecordings) !== canonicalJson(recordingsById(after))) {
       throw new Error("recording import rehearsal rollback verification failed");
     }
     return receiptFor({ manifest, validation, plan, mode, writesCommitted: 0, rolledBack: true });
