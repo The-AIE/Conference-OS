@@ -167,6 +167,18 @@ describe('validateOrganizationInput', () => {
     expect(errors.logoUrl).toBeDefined();
   });
 
+  it.each(['/\t/evil.example/brand.svg', '/\n/evil.example/brand.svg', '/\r/evil.example/brand.svg'])(
+    'rejects stripped URL controls in an organization image field',
+    (logoUrl) => {
+      const errors = validateOrganizationInput({
+        name: 'Valid',
+        logoUrl,
+      });
+
+      expect(errors.logoUrl).toBeDefined();
+    }
+  );
+
   it('flags each bad URL field individually rather than failing wholesale', () => {
     const errors = validateOrganizationInput({
       name: 'Valid',

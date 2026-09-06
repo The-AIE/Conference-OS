@@ -111,8 +111,9 @@ export function isValidUrlOrPath(
   if (trimmed === '') return true; // optional
   // A browser resolves `/\\evil.example/x` as `//evil.example/x` for an
   // http(s) base. URL paths use forward slashes; reject literal backslashes
-  // everywhere so a value accepted as site-relative cannot change authority.
-  if (trimmed.includes('\\')) return false;
+  // everywhere. WHATWG also strips literal TAB/LF/CR bytes while parsing, so
+  // reject those before the site-relative fast path can change authority.
+  if (/[\t\n\r\\]/.test(trimmed)) return false;
   if (allowSiteRelativePath && trimmed.startsWith('/')) {
     return !trimmed.startsWith('//');
   }
