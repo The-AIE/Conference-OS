@@ -21,6 +21,7 @@ import { ContactForm } from '@/components/contact-form';
 import { CountdownTimer } from '@/components/countdown-timer';
 import { EventsDirectory } from '@/components/events-directory';
 import { HeroBackgroundMedia } from '@/components/hero-background-media';
+import { HeroPhotoSlides } from '@/components/hero-photo-slides';
 import { renderManifesto } from '@/components/homepage/manifesto';
 import { renderTracks } from '@/components/homepage/tracks';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
@@ -37,6 +38,7 @@ import {
   RENDERABLE_SECTION_TYPES,
   type RenderableSectionType,
 } from '@/lib/homepage-compose';
+import { parseHeroPhotoSlides } from '@/lib/homepage-hero-slides';
 import type { SectionData } from '@/lib/homepage-section-data';
 import { getEventTypeLabel } from '@/lib/event-type';
 import type { NavLink } from '@/lib/nav-items';
@@ -163,8 +165,33 @@ function CampaignCtaLink({
   );
 }
 
+function renderHeroMedia(
+  ctx: HomeRenderContext,
+  config: Record<string, unknown>,
+): ReactNode {
+  const slides = parseHeroPhotoSlides(config);
+  if (slides.length > 0 && !ctx.heroBgVideoUrl?.trim()) {
+    return (
+      <HeroPhotoSlides
+        slides={slides}
+        overlayClassName="bg-gradient-to-b from-[#0B1426]/70 via-[#0B1426]/25 to-[#0B1426]/85"
+      />
+    );
+  }
+
+  if (!ctx.hasHeroBackgroundMedia) return null;
+  return (
+    <HeroBackgroundMedia
+      imageUrl={ctx.heroBgImageUrl}
+      videoUrl={ctx.heroBgVideoUrl}
+      posterUrl={ctx.heroBgPosterUrl}
+      overlayClassName="bg-gradient-to-b from-[#0B1426]/70 via-[#0B1426]/25 to-[#0B1426]/85"
+    />
+  );
+}
+
 export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = {
-  HERO: (ctx, _config) => (
+  HERO: (ctx, config) => (
     <section
       className="relative flex min-h-[calc(100vh-4rem)] items-center justify-center overflow-hidden"
       style={{ backgroundColor: '#0B1426' }}
@@ -175,14 +202,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
           network) with no still simply lets the starfield show through the
           scrim rather than leaving a blank hero. */}
       <SpaceHeroBg seed={42} starCount={45} shootingStarCount={2} preload />
-      {ctx.hasHeroBackgroundMedia && (
-        <HeroBackgroundMedia
-          imageUrl={ctx.heroBgImageUrl}
-          videoUrl={ctx.heroBgVideoUrl}
-          posterUrl={ctx.heroBgPosterUrl}
-          overlayClassName="bg-gradient-to-b from-[#0B1426]/70 via-[#0B1426]/25 to-[#0B1426]/85"
-        />
-      )}
+      {renderHeroMedia(ctx, config)}
 
       <div className="relative z-10 mx-auto max-w-4xl px-4 pb-16 pt-24 text-center sm:px-6 sm:pb-20 sm:pt-28">
         {ctx.featured ? (

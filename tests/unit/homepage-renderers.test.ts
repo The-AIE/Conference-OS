@@ -66,6 +66,18 @@ vi.mock('@/components/hero-background-media', () => ({
     }),
 }));
 
+vi.mock('@/components/hero-photo-slides', () => ({
+  HeroPhotoSlides: (props: {
+    slides: Array<{ imageUrl: string; alt: string }>;
+  }) =>
+    createElement('div', {
+      'data-mock': 'HeroPhotoSlides',
+      'data-slide-count': String(props.slides.length),
+      'data-first-image': props.slides[0]?.imageUrl ?? '',
+      'data-first-alt': props.slides[0]?.alt ?? '',
+    }),
+}));
+
 vi.mock('@/components/countdown-timer', () => ({
   CountdownTimer: (props: { eventName: string; eventHref: string }) =>
     createElement('div', {
@@ -202,8 +214,9 @@ const ALWAYS_ON: readonly RenderableSectionType[] = [
 function markup(
   type: RenderableSectionType,
   ctx: HomeRenderContext = fullCtx,
+  config: Record<string, unknown> = {},
 ): string {
-  const node = RENDERERS[type](ctx, {});
+  const node = RENDERERS[type](ctx, config);
   if (node == null) return '';
   return renderToStaticMarkup(node);
 }
@@ -362,6 +375,69 @@ describe('HERO campaign CTA parity', () => {
     expect(html).toContain('href="#subscribe"');
     expect(html).toContain('Join updates');
     expect(html).not.toContain('>Get tickets</a>');
+  });
+});
+
+describe('HERO photo slide precedence', () => {
+  const configuredSlides = {
+    slides: [
+      {
+        imageUrl: '/uploads/arrival.webp',
+        alt: 'Attendees arriving at the conference',
+      },
+      {
+        imageUrl: 'images.example.test/keynote.jpg',
+        alt: 'A keynote speaker on stage',
+      },
+    ],
+  };
+
+  it('keeps the current single-media markup byte-identical when slides are empty', () => {
+    expect(markup('HERO', fullCtx, { slides: [] })).toBe(
+      markup('HERO', fullCtx),
+    );
+  });
+
+  it('uses valid configured slides when no background video is configured', () => {
+    const html = markup(
+      'HERO',
+      { ...fullCtx, heroBgVideoUrl: null },
+      configuredSlides,
+    );
+
+    expect(html).toContain('data-mock="HeroPhotoSlides"');
+    expect(html).toContain('data-slide-count="2"');
+    expect(html).toContain('data-first-image="/uploads/arrival.webp"');
+    expect(html).toContain(
+      'data-first-alt="Attendees arriving at the conference"',
+    );
+    expect(html).not.toContain('data-mock="HeroBackgroundMedia"');
+  });
+
+  it('renders configured slides without requiring legacy single-media fields', () => {
+    const html = markup('HERO', minimalCtx, configuredSlides);
+
+    expect(html).toContain('data-mock="HeroPhotoSlides"');
+    expect(html).not.toContain('data-mock="HeroBackgroundMedia"');
+  });
+
+  it('keeps video precedence and ignores configured slides', () => {
+    const html = markup('HERO', fullCtx, configuredSlides);
+
+    expect(html).toContain('data-mock="HeroBackgroundMedia"');
+    expect(html).toContain(
+      'data-video-url="https://example.test/hero.mp4"',
+    );
+    expect(html).not.toContain('data-mock="HeroPhotoSlides"');
+  });
+
+  it('falls back to current single-media behavior for malformed slides', () => {
+    const html = markup('HERO', fullCtx, {
+      slides: [{ imageUrl: 'javascript:alert(1)', alt: 'Unsafe' }],
+    });
+
+    expect(html).toContain('data-mock="HeroBackgroundMedia"');
+    expect(html).not.toContain('data-mock="HeroPhotoSlides"');
   });
 });
 
