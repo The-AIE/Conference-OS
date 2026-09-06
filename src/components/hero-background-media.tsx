@@ -24,10 +24,9 @@
  *    data-saver / very slow connection, the video is not mounted either — a
  *    hero video is never forced down a phone's data plan. The still carries
  *    those viewers.
- *  - Decorative + inert. The whole layer is aria-hidden and non-focusable, so
- *    it adds nothing to the accessibility tree or the tab order; hero text
- *    stays the page's first real content. A legibility scrim keeps that text
- *    readable over any media.
+ *  - Decorative media, operable control. The moving region stays aria-hidden
+ *    and non-focusable while its adjacent pause/resume button remains visible
+ *    and keyboard-operable. A legibility scrim keeps hero text readable.
  *
  * Renders null when nothing is configured, so callers can drop it in
  * unconditionally and keep their own default background when it is empty.
@@ -112,7 +111,6 @@ export function HeroMotionControl({
     <button
       type="button"
       onClick={onToggle}
-      aria-label="Hero motion"
       aria-pressed={paused}
       aria-controls={controls}
       title={action}
@@ -205,15 +203,33 @@ export function HeroBackgroundMedia({
   }, []);
 
   const toggleVideo = () => {
-    const nextPaused = !manuallyPaused;
-    setManuallyPaused(nextPaused);
     const element = videoRef.current;
     if (!element) return;
-    if (nextPaused) {
+
+    if (!manuallyPaused) {
       element.pause();
+      setManuallyPaused(true);
       return;
     }
-    void element.play().catch(() => undefined);
+
+    let playResult: Promise<void> | undefined;
+    try {
+      // Older browsers may return void even though the current DOM type is a
+      // Promise. Keep the button paused until an async attempt actually wins.
+      playResult = element.play() as Promise<void> | undefined;
+    } catch {
+      return;
+    }
+
+    if (!playResult || typeof playResult.then !== 'function') {
+      setManuallyPaused(false);
+      return;
+    }
+
+    void playResult.then(
+      () => setManuallyPaused(false),
+      () => setManuallyPaused(true),
+    );
   };
 
   if (!still && !video) return null;
