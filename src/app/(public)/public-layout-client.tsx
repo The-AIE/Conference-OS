@@ -23,6 +23,7 @@ import {
 } from '@/lib/public-event-nav';
 import { DEFAULT_SITE_HEADER_LINKS } from '@/lib/nav-items';
 import { CONFERENCEOS_PRODUCT_NAME } from '@/lib/product-brand';
+import type { ResolvedCampaignPhase } from '@/lib/campaign-phase';
 import type { PublicBrandPayload } from '@/lib/public-brand';
 import { resolvePublicHeaderLogo } from '@/lib/public-header-logo';
 import {
@@ -46,6 +47,8 @@ interface PublicLayoutClientProps {
    * logo slot stays a same-size placeholder instead of the wrong mark.
    */
   initialBrand: PublicBrandPayload;
+  /** Request-scoped root-homepage phase resolved by the server layout. */
+  initialHomepageCampaignPhase?: ResolvedCampaignPhase | null;
 }
 
 /**
@@ -260,6 +263,7 @@ function NavAnchor({
 export default function PublicLayoutClient({
   children,
   initialBrand,
+  initialHomepageCampaignPhase = null,
 }: PublicLayoutClientProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const params = useParams();
@@ -302,6 +306,17 @@ export default function PublicLayoutClient({
     registerCtaLabel === 'Buy Tickets'
       ? 'Buy tickets for this event'
       : 'Register for this event';
+  const homepageCampaignCta =
+    brandReady && !eventSlug && pathname === '/'
+      ? initialHomepageCampaignPhase?.primaryCta ?? null
+      : null;
+  const showHeaderCta = eventSlug
+    ? showRegisterCta
+    : homepageCampaignCta !== null;
+  const headerCtaHref = homepageCampaignCta?.href ?? registerHref;
+  const headerCtaExternal = homepageCampaignCta?.external ?? registerExternal;
+  const headerCtaLabel = homepageCampaignCta?.text ?? registerCtaLabel;
+  const headerCtaAriaLabel = homepageCampaignCta?.text ?? registerCtaAriaLabel;
   // #851: fail-closed — omit Submit a Talk until brand payload confirms CFP open.
   const cfpOpen = currentBrand?.cfpOpen === true;
   // #832: an organizer-configured override takes over the header nav for
@@ -488,15 +503,15 @@ export default function PublicLayoutClient({
                 (#1231). On event pages this is its own logical row above the
                 primary nav; on site pages it still trails the Primary nav. */}
             <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-              {eventSlug && showRegisterCta ? (
+              {showHeaderCta ? (
                 <NavAnchor
-                  href={registerHref}
-                  external={registerExternal}
+                  href={headerCtaHref}
+                  external={headerCtaExternal}
                   className={`${registerCtaClass} hidden md:inline-flex`}
-                  aria-label={registerCtaAriaLabel}
+                  aria-label={headerCtaAriaLabel}
                   aria-current={registerCtaCurrent}
                 >
-                  {registerCtaLabel}
+                  {headerCtaLabel}
                 </NavAnchor>
               ) : null}
               <SearchForm
@@ -659,6 +674,17 @@ export default function PublicLayoutClient({
                     </NavAnchor>
                   );
                 })}
+                {homepageCampaignCta ? (
+                  <NavAnchor
+                    href={homepageCampaignCta.href}
+                    external={homepageCampaignCta.external}
+                    className={mobileRegisterCtaClass}
+                    aria-label={homepageCampaignCta.text}
+                    onClick={() => setSidebarOpen(false)}
+                  >
+                    {homepageCampaignCta.text}
+                  </NavAnchor>
+                ) : null}
               </nav>
             </div>
           )}

@@ -42,7 +42,6 @@ export const revalidate = 60;
 import type { MarqueeEntry } from '@/components/company-marquee';
 import { DemoDiscovery } from '@/components/demo-discovery';
 import {
-  RENDERABLE,
   RENDERERS,
   type HomeRenderContext,
 } from '@/components/homepage-renderers';
@@ -50,10 +49,10 @@ import type { PastSpeaker } from '@/components/past-speakers';
 import { isDemoFlagActive } from '@/lib/demo-mode';
 import { getDemoEnabledEvents } from '@/lib/demo-mode-server';
 import { getEventTypeCapabilities } from '@/lib/event-type';
-import { planHomepage, renderHomepage } from '@/lib/homepage-compose';
+import { renderHomepage } from '@/lib/homepage-compose';
+import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
 import { loadHomepageData } from '@/lib/homepage-data';
 import { loadHomepageSectionData } from '@/lib/homepage-section-data';
-import { loadHomepageSections } from '@/lib/homepage-sections';
 import {
   getSiteFooterEventsLinks,
   getSiteFooterLegalLinks,
@@ -168,8 +167,12 @@ export default async function Home({
     heroBgImageUrl || heroBgVideoUrl || heroBgPosterUrl
   );
 
-  const sections = await loadHomepageSections(org?.id ?? null);
-  const plan = planHomepage(sections, RENDERABLE);
+  // Shared with the public layout through React's request cache. Hero and
+  // sticky-header CTAs cannot resolve on opposite sides of a phase boundary,
+  // and the phase visibility overlay is applied to the same registry snapshot
+  // used to validate homepage-anchor destinations.
+  const campaignState = await loadHomepageCampaignState();
+  const plan = campaignState.plan;
   const sectionData = await loadHomepageSectionData(plan, {
     orgId: organization?.id ?? null,
     featuredEventId: featured?.id ?? null,
@@ -178,6 +181,10 @@ export default async function Home({
     org,
     featured,
     featuredCaps,
+    campaignPhase:
+      featured?.id === campaignState.featuredEventId
+        ? campaignState.phase
+        : null,
     siteName,
     tagline,
     posts,

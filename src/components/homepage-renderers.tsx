@@ -27,6 +27,10 @@ import { PastSpeakers } from '@/components/past-speakers';
 import type { PastSpeaker } from '@/components/past-speakers';
 import { SocialIcon } from '@/components/social-icon';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
+import type {
+  ResolvedCampaignCta,
+  ResolvedCampaignPhase,
+} from '@/lib/campaign-phase';
 import {
   RENDERABLE_SECTION_TYPES,
   type RenderableSectionType,
@@ -81,6 +85,8 @@ export interface HomeRenderContext {
   org: HomeOrg | null;
   featured: HomeFeaturedEvent | null;
   featuredCaps: HomeFeaturedCaps;
+  /** One request-scoped phase shared with the sticky public header. */
+  campaignPhase: ResolvedCampaignPhase | null;
   siteName: string;
   tagline: string | null;
   posts: HomePost[];
@@ -120,6 +126,39 @@ function hasPlannedHomepageTarget(
     return plannedSectionTypes.has('CONTACT');
   }
   return true;
+}
+
+function CampaignCtaLink({
+  cta,
+  primary,
+}: {
+  cta: ResolvedCampaignCta;
+  primary: boolean;
+}) {
+  const className = primary
+    ? 'inline-flex items-center gap-2 rounded-full bg-[#b93700] px-7 py-3.5 text-sm font-bold text-white transition hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
+    : 'inline-flex items-center gap-2 rounded-full border border-[#66AAFF]/40 bg-[#66AAFF]/5 px-7 py-3.5 text-sm font-bold text-[#66AAFF] transition hover:bg-[#66AAFF]/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF]';
+  const content = (
+    <>
+      {cta.text}
+      {cta.external ? <ArrowUpRight aria-hidden="true" size={14} /> : null}
+    </>
+  );
+
+  return cta.external ? (
+    <a
+      href={cta.href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={className}
+    >
+      {content}
+    </a>
+  ) : (
+    <Link href={cta.href} className={className}>
+      {content}
+    </Link>
+  );
 }
 
 export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = {
@@ -185,20 +224,37 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3">
-              <Link
-                href={`/events/${ctx.featured.slug}`}
-                className="inline-flex items-center gap-2 rounded-full bg-[#b93700] px-7 py-3.5 text-sm font-bold text-white transition hover:brightness-110"
-              >
-                {ctx.featuredCaps.registerCtaLabel}
-              </Link>
-              {ctx.featuredCaps.showScheduleCta &&
-                isSchedulePublished(ctx.featured.scheduleStatus) && (
-                <Link
-                  href={`/events/${ctx.featured.slug}/schedule`}
-                  className="inline-flex items-center gap-2 rounded-full border border-[#66AAFF]/40 bg-[#66AAFF]/5 px-7 py-3.5 text-sm font-bold text-[#66AAFF] transition hover:bg-[#66AAFF]/15"
-                >
-                  {ctx.featuredCaps.scheduleCtaLabel}
-                </Link>
+              {ctx.campaignPhase ? (
+                <>
+                  <CampaignCtaLink
+                    cta={ctx.campaignPhase.primaryCta}
+                    primary
+                  />
+                  {ctx.campaignPhase.secondaryCta ? (
+                    <CampaignCtaLink
+                      cta={ctx.campaignPhase.secondaryCta}
+                      primary={false}
+                    />
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <Link
+                    href={`/events/${ctx.featured.slug}`}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#b93700] px-7 py-3.5 text-sm font-bold text-white transition hover:brightness-110"
+                  >
+                    {ctx.featuredCaps.registerCtaLabel}
+                  </Link>
+                  {ctx.featuredCaps.showScheduleCta &&
+                    isSchedulePublished(ctx.featured.scheduleStatus) && (
+                    <Link
+                      href={`/events/${ctx.featured.slug}/schedule`}
+                      className="inline-flex items-center gap-2 rounded-full border border-[#66AAFF]/40 bg-[#66AAFF]/5 px-7 py-3.5 text-sm font-bold text-[#66AAFF] transition hover:bg-[#66AAFF]/15"
+                    >
+                      {ctx.featuredCaps.scheduleCtaLabel}
+                    </Link>
+                  )}
+                </>
               )}
             </div>
           </>

@@ -117,6 +117,7 @@ const fullCtx: HomeRenderContext = {
     showScheduleCta: true,
     scheduleCtaLabel: 'View schedule',
   },
+  campaignPhase: null,
   siteName: 'Helios Summit',
   tagline: 'Operators, not spectators',
   posts: [
@@ -174,6 +175,7 @@ const minimalCtx: HomeRenderContext = {
     showScheduleCta: false,
     scheduleCtaLabel: 'Schedule',
   },
+  campaignPhase: null,
   siteName: 'ConferenceOS',
   tagline: null,
   posts: [],
@@ -304,6 +306,62 @@ describe('each key draws its own block from ctx', () => {
     expect(html).toContain('href="/speakers"');
     expect(html).toContain('Configured speakers');
     expect(html).toContain('Helios Terms');
+  });
+});
+
+describe('HERO campaign CTA parity', () => {
+  const featuredCtx: HomeRenderContext = {
+    ...fullCtx,
+    featured: {
+      eventType: 'CONFERENCE',
+      name: 'Helios Summit 2027',
+      description: 'A conference for operators.',
+      startDate: new Date('2027-05-01T00:00:00.000Z'),
+      endDate: new Date('2027-05-02T00:00:00.000Z'),
+      slug: 'helios-2027',
+      scheduleStatus: 'PUBLISHED',
+      venue: null,
+    },
+  };
+
+  it('keeps the existing hero destinations when no phase resolves', () => {
+    const html = markup('HERO', featuredCtx);
+
+    expect(html).toContain('href="/events/helios-2027"');
+    expect(html).toContain('>Get tickets</a>');
+    expect(html).toContain('href="/events/helios-2027/schedule"');
+    expect(html).toContain('>View schedule</a>');
+  });
+
+  it('renders the resolved primary and secondary links in complete SSR markup', () => {
+    const html = markup('HERO', {
+      ...featuredCtx,
+      campaignPhase: Object.freeze({
+        key: 'tickets',
+        label: 'Tickets available',
+        startsAt: '2026-09-15T12:00:00.000Z',
+        primaryCta: Object.freeze({
+          text: 'Get your pass',
+          href: 'https://tickets.example.test/helios',
+          external: true,
+        }),
+        secondaryCta: Object.freeze({
+          text: 'Join updates',
+          href: '#subscribe',
+          external: false,
+        }),
+        showKeys: Object.freeze([]),
+        hideKeys: Object.freeze([]),
+      }),
+    });
+
+    expect(html).toContain('href="https://tickets.example.test/helios"');
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain('Get your pass');
+    expect(html).toContain('href="#subscribe"');
+    expect(html).toContain('Join updates');
+    expect(html).not.toContain('>Get tickets</a>');
   });
 });
 

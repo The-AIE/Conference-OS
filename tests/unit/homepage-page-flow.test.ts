@@ -8,10 +8,10 @@
  * #1846 lane B2 — the data-flow proof the source gate cannot give.
  *
  * `homepage-page-source.test.ts` proves the page's text has the right shape.
- * This test proves the page's BEHAVIOUR: what `loadHomepageSections` returns
- * is what the page renders, in that order, and nothing it omits appears.
- * A page that calls the loader and then discards the result (Codex round-3
- * mutation: `const plan = planHomepage([], RENDERABLE)`) fails every case.
+ * This test proves the page's BEHAVIOUR: the effective plan returned by the
+ * request-scoped campaign state is what the page renders, in that order, and
+ * nothing it omits appears. A page that calls the loader and then discards the
+ * result fails every case.
  *
  * The page is rendered for real (`await Home(...)` → renderToStaticMarkup);
  * only the database-backed loaders and the client/async child components
@@ -22,18 +22,18 @@ import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type * as HomepageSections from '@/lib/homepage-sections';
 import type * as HomepageRenderers from '@/components/homepage-renderers';
 import type {
   HomepageSectionType,
   ResolvedSection,
 } from '@/lib/homepage-sections';
+import type { ResolvedCampaignPhase } from '@/lib/campaign-phase';
 
 // vi.mock factories are hoisted above imports; the spy must be hoisted with them.
 const {
   injectedSectionData,
+  loadHomepageCampaignState,
   loadHomepageSectionData,
-  loadHomepageSections,
   renderedSectionData,
 } = vi.hoisted(() => ({
   injectedSectionData: Object.freeze(
@@ -41,17 +41,14 @@ const {
       flowMarker: 'section-data-reached-real-renderer',
     }),
   ),
+  loadHomepageCampaignState: vi.fn(),
   loadHomepageSectionData: vi.fn(),
-  loadHomepageSections: vi.fn<
-    (orgId: string | null) => Promise<ResolvedSection[]>
-  >(),
   renderedSectionData: [] as unknown[],
 }));
 
-vi.mock('@/lib/homepage-sections', async (importOriginal) => {
-  const actual = await importOriginal<typeof HomepageSections>();
-  return { ...actual, loadHomepageSections };
-});
+vi.mock('@/lib/homepage-campaign-server', () => ({
+  loadHomepageCampaignState,
+}));
 
 vi.mock('@/lib/homepage-section-data', () => ({ loadHomepageSectionData }));
 
@@ -205,6 +202,19 @@ function row(type: HomepageSectionType, orderIndex: number): ResolvedSection {
   };
 }
 
+function resolvedState(
+  plan: readonly ResolvedSection[],
+  phase: ResolvedCampaignPhase | null = null,
+  featuredEventId = 'event-1',
+) {
+  return Object.freeze({
+    organizationId: 'org-1',
+    featuredEventId,
+    phase,
+    plan: Object.freeze([...plan]),
+  });
+}
+
 async function renderHome(): Promise<string> {
   const element = await Home({ searchParams: Promise.resolve({}) });
   return renderToStaticMarkup(element);
@@ -215,18 +225,19 @@ const NEWS_MARK = 'id="news"';
 
 describe('homepage page data flow (#1846 lane B2)', () => {
   beforeEach(() => {
-    loadHomepageSections.mockReset();
+    loadHomepageCampaignState.mockReset();
     loadHomepageSectionData.mockReset();
     loadHomepageSectionData.mockResolvedValue(injectedSectionData);
     renderedSectionData.length = 0;
   });
 
   it('renders the registry rows in registry order, not source order', async () => {
-    loadHomepageSections.mockResolvedValue([row('NEWS', 0), row('HERO', 1)]);
+    loadHomepageCampaignState.mockResolvedValue(
+      resolvedState([row('NEWS', 0), row('HERO', 1)]),
+    );
     const html = await renderHome();
 
-    expect(loadHomepageSections).toHaveBeenCalledTimes(1);
-    expect(loadHomepageSections).toHaveBeenCalledWith('org-1');
+    expect(loadHomepageCampaignState).toHaveBeenCalledTimes(1);
     expect(loadHomepageSectionData).toHaveBeenCalledTimes(1);
     const [receivedPlan, receivedArgs] = loadHomepageSectionData.mock.calls[0];
     expect(receivedPlan).toEqual([
@@ -253,7 +264,9 @@ describe('homepage page data flow (#1846 lane B2)', () => {
   });
 
   it('hides everything the registry omits', async () => {
-    loadHomepageSections.mockResolvedValue([row('HERO', 0)]);
+    loadHomepageCampaignState.mockResolvedValue(
+      resolvedState([row('HERO', 0)]),
+    );
     const html = await renderHome();
 
     expect(html).toContain(HERO_MARK);
@@ -263,8 +276,63 @@ describe('homepage page data flow (#1846 lane B2)', () => {
     expect(html).not.toContain('id="subscribe"');
   });
 
+  it('passes the same resolved phase into the hero renderer', async () => {
+    const phase = Object.freeze({
+      key: 'tickets',
+      label: 'Tickets available',
+      startsAt: '2026-09-15T12:00:00.000Z',
+      primaryCta: Object.freeze({
+        text: 'Campaign primary',
+        href: 'https://tickets.example.test/helios',
+        external: true,
+      }),
+      secondaryCta: Object.freeze({
+        text: 'Campaign secondary',
+        href: '#subscribe',
+        external: false,
+      }),
+      showKeys: Object.freeze([]),
+      hideKeys: Object.freeze([]),
+    });
+    loadHomepageCampaignState.mockResolvedValue(
+      resolvedState([row('HERO', 0)], phase),
+    );
+
+    const html = await renderHome();
+
+    expect(html).toContain('Campaign primary');
+    expect(html).toContain('https://tickets.example.test/helios');
+    expect(html).toContain('Campaign secondary');
+    expect(html).toContain('href="#subscribe"');
+  });
+
+  it('does not apply a phase resolved for a different featured event', async () => {
+    const wrongEventPhase = Object.freeze({
+      key: 'wrong-event',
+      label: 'Wrong event',
+      startsAt: '2026-09-15T12:00:00.000Z',
+      primaryCta: Object.freeze({
+        text: 'Wrong event CTA',
+        href: 'https://wrong.example.test',
+        external: true,
+      }),
+      secondaryCta: null,
+      showKeys: Object.freeze([]),
+      hideKeys: Object.freeze([]),
+    });
+    loadHomepageCampaignState.mockResolvedValue(
+      resolvedState([row('HERO', 0)], wrongEventPhase, 'event-2'),
+    );
+
+    const html = await renderHome();
+
+    expect(html).not.toContain('Wrong event CTA');
+    expect(html).toContain('href="/events/helios-2027"');
+    expect(html).toContain('Register');
+  });
+
   it('renders no section at all when the registry resolves to nothing', async () => {
-    loadHomepageSections.mockResolvedValue([]);
+    loadHomepageCampaignState.mockResolvedValue(resolvedState([]));
     const html = await renderHome();
 
     expect(html).not.toContain('<section');
@@ -272,7 +340,9 @@ describe('homepage page data flow (#1846 lane B2)', () => {
   });
 
   it('does not link from SITE_DIRECTORY to omitted registry sections', async () => {
-    loadHomepageSections.mockResolvedValue([row('SITE_DIRECTORY', 0)]);
+    loadHomepageCampaignState.mockResolvedValue(
+      resolvedState([row('SITE_DIRECTORY', 0)]),
+    );
     const html = await renderHome();
 
     expect(html).toContain('aria-label="Site directory"');
