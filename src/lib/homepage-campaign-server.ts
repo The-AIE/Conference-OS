@@ -32,10 +32,7 @@ const RENDERABLE = new Set(RENDERABLE_SECTION_TYPES);
  */
 const HOMEPAGE_ANCHOR_TYPES = Object.freeze({
   events: 'EVENTS_DIRECTORY',
-  past: 'EVENTS_DIRECTORY',
-  news: 'NEWS',
   subscribe: 'NEWSLETTER',
-  contact: 'CONTACT',
 } as const);
 
 export interface ResolvedCampaignState {

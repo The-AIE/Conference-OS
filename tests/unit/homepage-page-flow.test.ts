@@ -306,7 +306,7 @@ describe('homepage page data flow (#1846 lane B2)', () => {
     expect(html).toContain('href="#subscribe"');
   });
 
-  it('does not apply a phase resolved for a different featured event', async () => {
+  it('keeps the hero on the same cached phase as the header when secondary data is stale', async () => {
     const wrongEventPhase = Object.freeze({
       key: 'wrong-event',
       label: 'Wrong event',
@@ -326,9 +326,10 @@ describe('homepage page data flow (#1846 lane B2)', () => {
 
     const html = await renderHome();
 
-    expect(html).not.toContain('Wrong event CTA');
-    expect(html).toContain('href="/events/helios-2027"');
-    expect(html).toContain('Register');
+    expect(html).toContain('Wrong event CTA');
+    expect(html).toContain('href="https://wrong.example.test"');
+    expect(html).not.toContain('href="/events/helios-2027"');
+    expect(html).not.toContain('Register');
   });
 
   it('renders no section at all when the registry resolves to nothing', async () => {

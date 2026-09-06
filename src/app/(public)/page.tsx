@@ -181,10 +181,11 @@ export default async function Home({
     org,
     featured,
     featuredCaps,
-    campaignPhase:
-      featured?.id === campaignState.featuredEventId
-        ? campaignState.phase
-        : null,
+    // The layout and hero consume the same request-cached phase. A secondary
+    // homepage-data read must not make only one surface fall back at a phase
+    // boundary; the resolver already fails the phase closed against its own
+    // featured-event snapshot and effective registry plan.
+    campaignPhase: campaignState.phase,
     siteName,
     tagline,
     posts,

@@ -148,10 +148,18 @@ describe('request-scoped homepage campaign state', () => {
     const visible: ResolvedSection[] = [
       candidate('hero', 'HERO', 0),
       candidate('news', 'NEWS', 1),
+      candidate('events', 'EVENTS_DIRECTORY', 2),
+      candidate('join', 'NEWSLETTER', 3),
     ];
 
-    expect(isHomepageAnchorReady('#news', visible)).toBe(true);
-    expect(isHomepageAnchorReady('/#events', visible)).toBe(false);
+    // NEWS, CONTACT, and the past-events subsection render only when their
+    // content predicates pass. Plan membership alone cannot prove those ids
+    // exist, so campaign CTAs must fail them closed.
+    expect(isHomepageAnchorReady('#news', visible)).toBe(false);
+    expect(isHomepageAnchorReady('#contact', visible)).toBe(false);
+    expect(isHomepageAnchorReady('#past', visible)).toBe(false);
+    expect(isHomepageAnchorReady('/#events', visible)).toBe(true);
+    expect(isHomepageAnchorReady('#subscribe', visible)).toBe(true);
     expect(isHomepageAnchorReady('#future-section', visible)).toBe(false);
     expect(isHomepageAnchorReady('https://example.test', visible)).toBe(false);
   });
