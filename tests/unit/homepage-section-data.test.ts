@@ -45,14 +45,23 @@ describe('loadHomepageSectionData', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
-  it('registers PROGRAM_DAYS and returns a frozen null-prototype aggregate for an unloaded type', async () => {
-    expect(Object.keys(SECTION_DATA_LOADERS)).toEqual(['PROGRAM_DAYS']);
-
-    const result = await loadHomepageSectionData(plan('HERO'), ARGS);
+  it('starts with an empty registry and returns a frozen null-prototype aggregate', async () => {
+    const emptyLoaders = Object.freeze(
+      Object.create(null) as SectionDataLoaders,
+    );
+    const result = await loadHomepageSectionData(
+      plan('HERO'),
+      ARGS,
+      emptyLoaders,
+    );
 
     expect(Object.getPrototypeOf(result)).toBeNull();
     expect(Object.isFrozen(result)).toBe(true);
     expect(Object.keys(result)).toEqual([]);
+  });
+
+  it('registers PROGRAM_DAYS in the production loader registry', () => {
+    expect(Object.keys(SECTION_DATA_LOADERS)).toEqual(['PROGRAM_DAYS']);
   });
 
   it('invokes only own registered renderable plan types, once and in first-appearance order', async () => {
