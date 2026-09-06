@@ -1,0 +1,287 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  loadHomepageSectionData,
+  SECTION_DATA_LOADERS,
+  type SectionDataLoader,
+  type SectionDataLoaderArgs,
+  type SectionDataLoaders,
+} from '@/lib/homepage-section-data';
+import type { HomepageSectionType } from '@/lib/homepage-sections';
+
+const ARGS: SectionDataLoaderArgs = {
+  orgId: 'org-1',
+  featuredEventId: 'event-1',
+};
+
+function plan(...types: HomepageSectionType[]) {
+  return types.map((type) => ({ type }));
+}
+
+function loaderReturning(value: unknown): SectionDataLoader {
+  return vi.fn(async () => value) as unknown as SectionDataLoader;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('loadHomepageSectionData', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  it('starts with an empty registry and returns a frozen null-prototype aggregate', async () => {
+    expect(Object.keys(SECTION_DATA_LOADERS)).toEqual([]);
+
+    const result = await loadHomepageSectionData(plan('HERO'), ARGS);
+
+    expect(Object.getPrototypeOf(result)).toBeNull();
+    expect(Object.isFrozen(result)).toBe(true);
+    expect(Object.keys(result)).toEqual([]);
+  });
+
+  it('invokes only own registered renderable plan types, once and in first-appearance order', async () => {
+    const invocationOrder: string[] = [];
+    const news = vi.fn(async (args: SectionDataLoaderArgs) => {
+      invocationOrder.push('NEWS');
+      expect(args).toBe(ARGS);
+      return { news: 'ready' };
+    });
+    const hero = vi.fn(async (args: SectionDataLoaderArgs) => {
+      invocationOrder.push('HERO');
+      expect(args).toBe(ARGS);
+      return { hero: 'ready' };
+    });
+    const unsupported = vi.fn(async () => ({ unsupported: true }));
+    const inherited = vi.fn(async () => ({ inherited: true }));
+    const unplanned = vi.fn(async () => ({ unplanned: true }));
+    const loaders = Object.assign(Object.create({ CONTACT: inherited }), {
+      NEWS: news,
+      HERO: hero,
+      AUDIENCE_BAND: unsupported,
+      SITE_DIRECTORY: unplanned,
+    }) as SectionDataLoaders;
+
+    const result = await loadHomepageSectionData(
+      plan('NEWS', 'AUDIENCE_BAND', 'HERO', 'NEWS', 'CONTACT'),
+      ARGS,
+      loaders,
+    );
+
+    expect(invocationOrder).toEqual(['NEWS', 'HERO']);
+    expect(news).toHaveBeenCalledTimes(1);
+    expect(hero).toHaveBeenCalledTimes(1);
+    expect(unsupported).not.toHaveBeenCalled();
+    expect(inherited).not.toHaveBeenCalled();
+    expect(unplanned).not.toHaveBeenCalled();
+    expect(Object.keys(result)).toEqual(['news', 'hero']);
+  });
+
+  it('isolates synchronous throws and rejected promises without logging their contents', async () => {
+    const syncFailure = vi.fn(() => {
+      throw new Error('private synchronous detail');
+    }) as unknown as SectionDataLoader;
+    const asyncFailure = vi.fn(async () => {
+      throw new Error('private rejection detail');
+    });
+    const healthy = loaderReturning({ healthy: true });
+
+    const result = await loadHomepageSectionData(
+      plan('HERO', 'NEWS', 'CONTACT'),
+      ARGS,
+      { HERO: syncFailure, NEWS: asyncFailure, CONTACT: healthy },
+    );
+
+    expect(result).toEqual({ healthy: true });
+    const lines = vi.mocked(console.warn).mock.calls.map(([line]) => String(line));
+    expect(lines).toHaveLength(2);
+    expect(lines.join('\n')).not.toContain('private synchronous detail');
+    expect(lines.join('\n')).not.toContain('private rejection detail');
+    expect(lines[0]).toContain('HERO');
+    expect(lines[1]).toContain('NEWS');
+  });
+
+  it.each([
+    ['null', null],
+    ['array', []],
+    ['primitive', 42],
+    ['class instance', new (class Packet {})()],
+  ])('rejects a malformed %s result as an empty packet', async (_name, value) => {
+    const result = await loadHomepageSectionData(plan('HERO'), ARGS, {
+      HERO: loaderReturning(value),
+    });
+
+    expect(Object.keys(result)).toEqual([]);
+    expect(vi.mocked(console.warn)).toHaveBeenCalledTimes(1);
+    expect(String(vi.mocked(console.warn).mock.calls[0][0])).toContain('HERO');
+  });
+
+  it('accepts a null-prototype loader result', async () => {
+    const packet = Object.assign(Object.create(null) as Record<string, unknown>, {
+      accepted: true,
+    });
+
+    const result = await loadHomepageSectionData(plan('HERO'), ARGS, {
+      HERO: loaderReturning(packet),
+    });
+
+    expect(result).toEqual({ accepted: true });
+    expect(vi.mocked(console.warn)).not.toHaveBeenCalled();
+  });
+
+  it.each(['__proto__', 'prototype', 'constructor'])(
+    'rejects an own enumerable dangerous key %s',
+    async (dangerousKey) => {
+      const packet = { safe: 'must-not-merge' };
+      Object.defineProperty(packet, dangerousKey, {
+        enumerable: true,
+        value: 'blocked',
+      });
+
+      const result = await loadHomepageSectionData(plan('HERO'), ARGS, {
+        HERO: loaderReturning(packet),
+      });
+
+      expect(Object.keys(result)).toEqual([]);
+      expect(vi.mocked(console.warn)).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('stages the full result so hostile getters and proxy traps cannot partially merge or escape', async () => {
+    const getterPacket = {
+      safeBeforeGetter: 'must-not-merge',
+      get hostile() {
+        throw new Error('private getter detail');
+      },
+    };
+    const proxyPacket = new Proxy(
+      { safeBeforeTrap: 'must-not-merge' },
+      {
+        ownKeys() {
+          throw new Error('private proxy detail');
+        },
+      },
+    );
+
+    const result = await loadHomepageSectionData(
+      plan('HERO', 'NEWS', 'CONTACT'),
+      ARGS,
+      {
+        HERO: loaderReturning(getterPacket),
+        NEWS: loaderReturning(proxyPacket),
+        CONTACT: loaderReturning({ healthy: true }),
+      },
+    );
+
+    expect(result).toEqual({ healthy: true });
+    expect(result).not.toHaveProperty('safeBeforeGetter');
+    expect(result).not.toHaveProperty('safeBeforeTrap');
+    const lines = vi.mocked(console.warn).mock.calls.map(([line]) => String(line));
+    expect(lines).toHaveLength(2);
+    expect(lines.join('\n')).not.toContain('private getter detail');
+    expect(lines.join('\n')).not.toContain('private proxy detail');
+  });
+
+  it('rejects a colliding later packet whole and logs sorted conflicting keys', async () => {
+    const result = await loadHomepageSectionData(plan('HERO', 'NEWS'), ARGS, {
+      HERO: loaderReturning({ zeta: 'first-z', alpha: 'first-a' }),
+      NEWS: loaderReturning({ zeta: 'later-z', uniqueLater: 'must-not-merge', alpha: 'later-a' }),
+    });
+
+    expect(result).toEqual({ zeta: 'first-z', alpha: 'first-a' });
+    expect(result).not.toHaveProperty('uniqueLater');
+    const line = String(vi.mocked(console.warn).mock.calls[0][0]);
+    const parsed = JSON.parse(line) as {
+      context?: { sectionType?: string; conflictingKeys?: string[] };
+    };
+    expect(parsed.context).toEqual({
+      sectionType: 'NEWS',
+      conflictingKeys: ['alpha', 'zeta'],
+    });
+  });
+
+  it('merges strictly in plan order when promises complete in reverse order', async () => {
+    const first = deferred<Partial<Record<string, unknown>>>();
+    const second = deferred<Partial<Record<string, unknown>>>();
+    const calls: string[] = [];
+    const loading = loadHomepageSectionData(plan('HERO', 'NEWS'), ARGS, {
+      HERO: vi.fn(() => {
+        calls.push('HERO');
+        return first.promise;
+      }),
+      NEWS: vi.fn(() => {
+        calls.push('NEWS');
+        return second.promise;
+      }),
+    });
+
+    expect(calls).toEqual(['HERO', 'NEWS']);
+    second.resolve({ winner: 'completion-order', laterOnly: 'must-not-merge' });
+    first.resolve({ winner: 'plan-order' });
+    const result = await loading;
+
+    expect(result).toEqual({ winner: 'plan-order' });
+    expect(result).not.toHaveProperty('laterOnly');
+  });
+
+  it('is shallow-frozen without recursively freezing loader-owned values', async () => {
+    const nested = { mutableByOwner: true };
+    const result = await loadHomepageSectionData(plan('HERO'), ARGS, {
+      HERO: loaderReturning({ nested }),
+    });
+
+    expect(Object.getPrototypeOf(result)).toBeNull();
+    expect(Object.isFrozen(result)).toBe(true);
+    expect(result.nested).toBe(nested);
+    expect(Object.isFrozen(nested)).toBe(false);
+  });
+
+  it('isolates a hostile loader-map own-property lookup', async () => {
+    const loaders = new Proxy(Object.create(null) as SectionDataLoaders, {
+      getOwnPropertyDescriptor() {
+        throw new Error('private loader-map detail');
+      },
+    });
+
+    const result = await loadHomepageSectionData(plan('HERO'), ARGS, loaders);
+
+    expect(Object.keys(result)).toEqual([]);
+    const line = String(vi.mocked(console.warn).mock.calls[0][0]);
+    expect(line).toContain('HERO');
+    expect(line).not.toContain('private loader-map detail');
+  });
+});
+
+describe('homepage section-data module boundary', () => {
+  it('keeps the aggregator server-only and the renderer free of data-source imports', () => {
+    const loaderSource = readFileSync(
+      join(process.cwd(), 'src/lib/homepage-section-data.ts'),
+      'utf8',
+    );
+    const rendererSource = readFileSync(
+      join(process.cwd(), 'src/components/homepage-renderers.tsx'),
+      'utf8',
+    );
+
+    expect(loaderSource).toMatch(/import ['"]server-only['"];?/);
+    expect(rendererSource).not.toMatch(/import ['"]server-only['"];?/);
+    expect(rendererSource).not.toMatch(/from ['"]@prisma\//);
+    expect(rendererSource).not.toMatch(/from ['"]@clerk\//);
+    expect(rendererSource).not.toMatch(/from ['"]@\/lib\/db['"]/);
+  });
+});

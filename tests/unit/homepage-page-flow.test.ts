@@ -23,21 +23,51 @@ import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as HomepageSections from '@/lib/homepage-sections';
+import type * as HomepageRenderers from '@/components/homepage-renderers';
 import type {
   HomepageSectionType,
   ResolvedSection,
 } from '@/lib/homepage-sections';
 
 // vi.mock factories are hoisted above imports; the spy must be hoisted with them.
-const { loadHomepageSections } = vi.hoisted(() => ({
+const {
+  injectedSectionData,
+  loadHomepageSectionData,
+  loadHomepageSections,
+  renderedSectionData,
+} = vi.hoisted(() => ({
+  injectedSectionData: Object.freeze(
+    Object.assign(Object.create(null) as Record<string, unknown>, {
+      flowMarker: 'section-data-reached-real-renderer',
+    }),
+  ),
+  loadHomepageSectionData: vi.fn(),
   loadHomepageSections: vi.fn<
     (orgId: string | null) => Promise<ResolvedSection[]>
   >(),
+  renderedSectionData: [] as unknown[],
 }));
 
 vi.mock('@/lib/homepage-sections', async (importOriginal) => {
   const actual = await importOriginal<typeof HomepageSections>();
   return { ...actual, loadHomepageSections };
+});
+
+vi.mock('@/lib/homepage-section-data', () => ({ loadHomepageSectionData }));
+
+vi.mock('@/components/homepage-renderers', async (importOriginal) => {
+  const actual = await importOriginal<typeof HomepageRenderers>();
+  const renderHero = actual.RENDERERS.HERO;
+  return {
+    ...actual,
+    RENDERERS: {
+      ...actual.RENDERERS,
+      HERO: (ctx: HomepageRenderers.HomeRenderContext, config: Record<string, unknown>) => {
+        renderedSectionData.push(ctx.sectionData);
+        return renderHero(ctx, config);
+      },
+    },
+  };
 });
 
 vi.mock('@/lib/homepage-data', () => ({
@@ -48,7 +78,17 @@ vi.mock('@/lib/homepage-data', () => ({
       id: 'org-1',
       name: 'Helios Summit',
       tagline: null,
-      featuredEvent: null,
+      featuredEvent: {
+        id: 'event-1',
+        eventType: 'CONFERENCE',
+        name: 'Helios Summit 2027',
+        description: null,
+        startDate: new Date('2027-05-01T00:00:00.000Z'),
+        endDate: new Date('2027-05-02T00:00:00.000Z'),
+        slug: 'helios-2027',
+        scheduleStatus: 'DRAFT',
+        venue: null,
+      },
       featuredSpeakerNames: [],
       sizzleVideoUrl: null,
       heroBackgroundImageUrl: null,
@@ -176,6 +216,9 @@ const NEWS_MARK = 'id="news"';
 describe('homepage page data flow (#1846 lane B2)', () => {
   beforeEach(() => {
     loadHomepageSections.mockReset();
+    loadHomepageSectionData.mockReset();
+    loadHomepageSectionData.mockResolvedValue(injectedSectionData);
+    renderedSectionData.length = 0;
   });
 
   it('renders the registry rows in registry order, not source order', async () => {
@@ -184,6 +227,18 @@ describe('homepage page data flow (#1846 lane B2)', () => {
 
     expect(loadHomepageSections).toHaveBeenCalledTimes(1);
     expect(loadHomepageSections).toHaveBeenCalledWith('org-1');
+    expect(loadHomepageSectionData).toHaveBeenCalledTimes(1);
+    const [receivedPlan, receivedArgs] = loadHomepageSectionData.mock.calls[0];
+    expect(receivedPlan).toEqual([
+      expect.objectContaining({ key: 'row:NEWS', type: 'NEWS' }),
+      expect.objectContaining({ key: 'row:HERO', type: 'HERO' }),
+    ]);
+    expect(receivedArgs).toEqual({
+      orgId: 'org-1',
+      featuredEventId: 'event-1',
+    });
+    expect(renderedSectionData).toHaveLength(1);
+    expect(renderedSectionData[0]).toBe(injectedSectionData);
 
     // Both rows rendered, with content only the renderer reading ctx can produce.
     expect(html).toContain('Zephyr Quarterly');
