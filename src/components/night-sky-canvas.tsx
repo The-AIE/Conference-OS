@@ -18,14 +18,14 @@
  * gets a single static frame instead of a loop.
  */
 
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 // Palette from the approved prototype (kept as literals so the canvas needs
 // no runtime CSS-variable reads): bg #050710, deep-indigo gas 28,63,102,
 // sky-blue gas 125,211,252, violet whisper 167,139,250, star ink 234,244,255.
 const BG = '#050710';
 
-interface NightSkyCanvasProps {
+export interface NightSkyCanvasProps {
   /** Deterministic star/constellation layout — same seed, same sky. */
   seed?: number;
   /**
@@ -35,6 +35,15 @@ interface NightSkyCanvasProps {
   starCount?: number;
   /** Canvas opacity — lets secondary sections run the sky dimmed. */
   opacity?: number;
+}
+
+export interface AmbientNightSkyProps extends NightSkyCanvasProps {
+  /** Registry-driven sections opt in explicitly; omission keeps the band static. */
+  enabled?: boolean;
+}
+
+interface NightSkyMotionController {
+  setManuallyPaused(paused: boolean): void;
 }
 
 function mulberry32(seed: number) {
@@ -49,6 +58,17 @@ function mulberry32(seed: number) {
 
 export function NightSkyCanvas({ seed = 42, starCount = 100, opacity = 1 }: NightSkyCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const controllerRef = useRef<NightSkyMotionController | null>(null);
+  const manuallyPausedRef = useRef(false);
+  const [manuallyPaused, setManuallyPaused] = useState(false);
+  const canvasId = useId();
+
+  const togglePaused = useCallback(() => {
+    const next = !manuallyPausedRef.current;
+    manuallyPausedRef.current = next;
+    setManuallyPaused(next);
+    controllerRef.current?.setManuallyPaused(next);
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -57,7 +77,13 @@ export function NightSkyCanvas({ seed = 42, starCount = 100, opacity = 1 }: Nigh
     const ctx = canvas.getContext('2d');
     if (!host || !ctx) return;
 
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const motionQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    let reducedMotion = motionQuery?.matches ?? false;
+    let manuallyPausedInLoop = manuallyPausedRef.current;
+    let disposed = false;
 
     let W = 0;
     let H = 0;
@@ -359,6 +385,11 @@ export function NightSkyCanvas({ seed = 42, starCount = 100, opacity = 1 }: Nigh
     }
 
     function frame(now: number) {
+      // A RAF handle is one-shot. Clear it before drawing so start() can never
+      // mistake an already-fired handle for pending work.
+      rafId = 0;
+      if (disposed || !visible || reducedMotion || manuallyPausedInLoop) return;
+
       const t = now / 1000;
       const dt = lastTime ? Math.min((now - lastTime) / 1000, 0.05) : 0;
       lastTime = now;
@@ -367,7 +398,9 @@ export function NightSkyCanvas({ seed = 42, starCount = 100, opacity = 1 }: Nigh
       drawConstellations(dt);
       drawVignette();
 
-      if (visible) rafId = requestAnimationFrame(frame);
+      if (!disposed && visible && !reducedMotion && !manuallyPausedInLoop) {
+        rafId = requestAnimationFrame(frame);
+      }
     }
 
     function drawStaticFrame() {
@@ -379,7 +412,7 @@ export function NightSkyCanvas({ seed = 42, starCount = 100, opacity = 1 }: Nigh
     }
 
     function start() {
-      if (reducedMotion || rafId) return;
+      if (disposed || !visible || reducedMotion || manuallyPausedInLoop || rafId) return;
       lastTime = 0;
       rafId = requestAnimationFrame(frame);
     }
@@ -403,7 +436,7 @@ export function NightSkyCanvas({ seed = 42, starCount = 100, opacity = 1 }: Nigh
       buildStars();
       resetCycle();
 
-      if (reducedMotion || !visible) drawStaticFrame();
+      if (reducedMotion || manuallyPausedInLoop || !visible) drawStaticFrame();
     }
 
     let resizeTimer = 0;
@@ -416,28 +449,71 @@ export function NightSkyCanvas({ seed = 42, starCount = 100, opacity = 1 }: Nigh
     // Only animate while on screen — footer instances shouldn't burn CPU
     // while the visitor reads the top of the page.
     const io = new IntersectionObserver((entries) => {
+      if (disposed) return;
       visible = entries[0]?.isIntersecting ?? false;
       if (visible) start();
       else stop();
     });
     io.observe(canvas);
 
+    const handleMotionPreference = (event: MediaQueryListEvent) => {
+      if (disposed) return;
+      reducedMotion = event.matches;
+      if (reducedMotion) stop();
+      else start();
+    };
+    motionQuery?.addEventListener('change', handleMotionPreference);
+
+    const controller: NightSkyMotionController = {
+      setManuallyPaused(next) {
+        if (disposed) return;
+        manuallyPausedInLoop = next;
+        if (manuallyPausedInLoop) stop();
+        else start();
+      },
+    };
+    controllerRef.current = controller;
+
     resize();
 
     return () => {
+      disposed = true;
       stop();
       window.clearTimeout(resizeTimer);
+      motionQuery?.removeEventListener('change', handleMotionPreference);
       resizeObserver.disconnect();
       io.disconnect();
+      if (controllerRef.current === controller) controllerRef.current = null;
     };
   }, [seed, starCount]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className="absolute inset-0 h-full w-full"
-      style={opacity < 1 ? { opacity } : undefined}
-    />
+    <>
+      <canvas
+        id={canvasId}
+        ref={canvasRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 h-full w-full"
+        style={opacity < 1 ? { opacity } : undefined}
+      />
+      <button
+        type="button"
+        onClick={togglePaused}
+        aria-controls={canvasId}
+        aria-pressed={manuallyPaused}
+        className="absolute bottom-4 right-4 z-20 inline-flex min-h-11 items-center justify-center rounded-full border border-white/20 bg-space-900/80 px-4 text-xs font-medium text-white shadow-sm backdrop-blur-sm transition-colors hover:bg-space-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+      >
+        {manuallyPaused ? 'Resume animation' : 'Pause animation'}
+      </button>
+    </>
   );
+}
+
+/**
+ * Registry-driven bands opt in to the shared ambient layer explicitly.
+ * Existing hero backgrounds continue to use NightSkyCanvas directly, while an
+ * omitted or false `enabled` value renders no canvas and no inert control.
+ */
+export function AmbientNightSky({ enabled = false, ...props }: AmbientNightSkyProps) {
+  return enabled ? <NightSkyCanvas {...props} /> : null;
 }
