@@ -169,7 +169,7 @@ describe('parseHeroPhotoSlides', () => {
     ).toEqual([]);
   });
 
-  it('rejects backslash authority confusion while preserving encoded site paths', () => {
+  it('rejects authority-confusing characters while preserving encoded site paths', () => {
     expect(
       parseHeroPhotoSlides({
         slides: [
@@ -182,8 +182,16 @@ describe('parseHeroPhotoSlides', () => {
             alt: 'Must not normalize',
           },
           {
+            imageUrl: '/\n/evil.example.test/authority.jpg',
+            alt: 'Stripped controls must not change authority',
+          },
+          {
             imageUrl: '/%5cbrand/encoded-backslash.jpg',
             alt: 'Encoded backslash stays in a same-origin path',
+          },
+          {
+            imageUrl: '/%0Abrand/encoded-line-feed.jpg',
+            alt: 'Encoded line feed stays in a same-origin path',
           },
         ],
       }),
@@ -191,6 +199,10 @@ describe('parseHeroPhotoSlides', () => {
       {
         imageUrl: '/%5cbrand/encoded-backslash.jpg',
         alt: 'Encoded backslash stays in a same-origin path',
+      },
+      {
+        imageUrl: '/%0Abrand/encoded-line-feed.jpg',
+        alt: 'Encoded line feed stays in a same-origin path',
       },
     ]);
   });

@@ -75,6 +75,29 @@ describe('isValidUrlOrPath', () => {
       'example.com\\logo.svg'
     );
   });
+
+  it.each([
+    ['/\t/evil.example/logo.svg', 'https://evil.example/logo.svg', false],
+    ['/\n/evil.example/logo.svg', 'https://evil.example/logo.svg', false],
+    ['/\r/evil.example/logo.svg', 'https://evil.example/logo.svg', false],
+    ['/brand\nlogo.svg', 'https://site.test/brandlogo.svg', false],
+    ['/%09evil.example/logo.svg', 'https://site.test/%09evil.example/logo.svg', true],
+    ['/%0Aevil.example/logo.svg', 'https://site.test/%0Aevil.example/logo.svg', true],
+    ['/%0Devil.example/logo.svg', 'https://site.test/%0Devil.example/logo.svg', true],
+  ])(
+    'rejects stripped URL controls without rejecting encoded path data for %s',
+    (value, resolvedUrl, expected) => {
+      expect(new URL(value, 'https://site.test/page').href).toBe(resolvedUrl);
+      expect(isValidUrlOrPath(value)).toBe(expected);
+    }
+  );
+
+  it('keeps schemeless normalization closed to embedded URL controls', () => {
+    const value = 'example.com/\nevil';
+    expect(isSchemelessBareDomain(value)).toBe(false);
+    expect(normalizeSchemelessBareDomain(value)).toBe(value);
+    expect(isValidUrlOrPath('https://example.com/\npath')).toBe(false);
+  });
 });
 
 describe('schemeless bare domain helpers (#1115)', () => {
