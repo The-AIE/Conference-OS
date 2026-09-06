@@ -6,6 +6,7 @@
 
 import 'server-only';
 
+import { loadAudienceBandData } from '@/components/homepage/audience-band';
 import { loadProgramDaysData } from '@/components/homepage/program-days';
 import { loadSessionLibraryData } from '@/components/homepage/session-library';
 import { loadTracksData } from '@/components/homepage/tracks';
@@ -47,6 +48,7 @@ export const SECTION_DATA_LOADERS: SectionDataLoaders = Object.freeze(
     TRACKS: loadTracksData,
     PROGRAM_DAYS: loadProgramDaysData,
     SESSION_LIBRARY: loadSessionLibraryData,
+    AUDIENCE_BAND: loadAudienceBandData,
   }),
 );
 

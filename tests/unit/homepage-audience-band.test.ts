@@ -8,21 +8,46 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    track: {
+      count: vi.fn(),
+    },
+  },
+}));
+
 import type { HomeRenderContext } from '@/components/homepage-renderers';
 import {
+  loadAudienceBandData,
   parseAudienceBandConfig,
   renderAudienceBand,
 } from '@/components/homepage/audience-band';
+import { prisma } from '@/lib/db';
+import {
+  loadHomepageSectionData,
+  SECTION_DATA_LOADERS,
+} from '@/lib/homepage-section-data';
 
 const unusedContext = {} as HomeRenderContext;
+const TRACK_COUNT = vi.mocked(prisma.track.count);
 
 function tile(value: string, label: string, source: string) {
   return { value, label, source };
 }
 
-function markup(config: Record<string, unknown>): string {
-  const node = renderAudienceBand(unusedContext, config);
+function context(audienceProofMetrics: unknown): HomeRenderContext {
+  return {
+    sectionData: { audienceProofMetrics },
+  } as unknown as HomeRenderContext;
+}
+
+function markup(
+  config: Record<string, unknown>,
+  renderContext: HomeRenderContext = unusedContext,
+): string {
+  const node = renderAudienceBand(renderContext, config);
   if (node == null) return '';
   return renderToStaticMarkup(node);
 }
@@ -52,6 +77,97 @@ describe('AUDIENCE_BAND literal config parser', () => {
         },
       ],
     });
+  });
+
+  it('accepts only the featured-event track-count metric alongside unchanged literals', () => {
+    expect(
+      parseAudienceBandConfig({
+        anchor: 'Audience',
+        tiles: [
+          tile('12', 'Literal', 'Published report'),
+          {
+            metric: 'FEATURED_EVENT_TRACK_COUNT',
+            label: '  event tracks  ',
+            source: '  Current featured-event program  ',
+            ignored: 'not part of the config contract',
+          },
+        ],
+      }),
+    ).toEqual({
+      anchor: 'Audience',
+      tiles: [
+        tile('12', 'Literal', 'Published report'),
+        {
+          metric: 'FEATURED_EVENT_TRACK_COUNT',
+          label: 'event tracks',
+          source: 'Current featured-event program',
+        },
+      ],
+    });
+  });
+
+  it('enforces literal-or-metric exclusivity and rejects unknown or unsourced metrics', () => {
+    expect(
+      parseAudienceBandConfig({
+        anchor: 'Audience',
+        tiles: [
+          {
+            value: '12',
+            metric: 'FEATURED_EVENT_TRACK_COUNT',
+            label: 'Both forms',
+            source: 'Invalid',
+          },
+          { label: 'Neither form', source: 'Invalid' },
+          {
+            metric: 'ATTENDEE_COUNT',
+            label: 'Unknown metric',
+            source: 'Invalid',
+          },
+          {
+            metric: 'FEATURED_EVENT_TRACK_COUNT',
+            label: 'Missing source',
+          },
+          {
+            metric: 'FEATURED_EVENT_TRACK_COUNT',
+            label: 'Blank source',
+            source: '   ',
+          },
+          tile('1', 'Literal survivor', 'Visible source'),
+        ],
+      }),
+    ).toEqual({
+      anchor: 'Audience',
+      tiles: [tile('1', 'Literal survivor', 'Visible source')],
+    });
+
+    expect(
+      parseAudienceBandConfig({
+        anchor: 'Audience',
+        tiles: [
+          {
+            value: undefined,
+            metric: 'FEATURED_EVENT_TRACK_COUNT',
+            label: 'Still has both own keys',
+            source: 'Invalid',
+          },
+        ],
+      }),
+    ).toBeNull();
+
+    const hostileBoth: Record<string, unknown> = {
+      metric: 'FEATURED_EVENT_TRACK_COUNT',
+      label: 'Both forms with a hostile literal',
+      source: 'Invalid',
+    };
+    Object.defineProperty(hostileBoth, 'value', {
+      enumerable: true,
+      get() {
+        throw new Error('private literal getter detail');
+      },
+    });
+    expect(
+      parseAudienceBandConfig({ anchor: 'Audience', tiles: [hostileBoth] }),
+    ).toBeNull();
   });
 
   it('drops invalid tiles independently and keeps valid tiles in source order', () => {
@@ -269,6 +385,122 @@ describe('AUDIENCE_BAND semantic SSR renderer', () => {
     expect(html).not.toContain('data-source=');
   });
 
+  it('renders zero and safe nonnegative integer track counts without changing literal order', () => {
+    const config = {
+      anchor: 'Audience proof',
+      tiles: [
+        tile('Published value', 'Literal first', 'Published report'),
+        {
+          metric: 'FEATURED_EVENT_TRACK_COUNT',
+          label: 'Event tracks',
+          source: 'Current featured-event program',
+        },
+      ],
+    };
+
+    const zeroHtml = markup(
+      config,
+      context({ FEATURED_EVENT_TRACK_COUNT: 0 }),
+    );
+    expect(zeroHtml).toContain('Published value');
+    expect(zeroHtml).toContain('>0</p>');
+    expect(zeroHtml.indexOf('Published value')).toBeLessThan(
+      zeroHtml.indexOf('>0</p>'),
+    );
+    expect(zeroHtml).toContain('Event tracks');
+    expect(zeroHtml).toContain('Current featured-event program');
+
+    const maximumHtml = markup(
+      {
+        anchor: 'Audience proof',
+        tiles: [config.tiles[1]],
+      },
+      context({ FEATURED_EVENT_TRACK_COUNT: Number.MAX_SAFE_INTEGER }),
+    );
+    expect(maximumHtml).toContain(String(Number.MAX_SAFE_INTEGER));
+  });
+
+  it.each([
+    ['missing packet', undefined],
+    ['missing metric', {}],
+    ['negative', { FEATURED_EVENT_TRACK_COUNT: -1 }],
+    ['fractional', { FEATURED_EVENT_TRACK_COUNT: 1.5 }],
+    [
+      'unsafe integer',
+      { FEATURED_EVENT_TRACK_COUNT: Number.MAX_SAFE_INTEGER + 1 },
+    ],
+    ['NaN', { FEATURED_EVENT_TRACK_COUNT: Number.NaN }],
+    ['infinity', { FEATURED_EVENT_TRACK_COUNT: Number.POSITIVE_INFINITY }],
+    ['numeric string', { FEATURED_EVENT_TRACK_COUNT: '12' }],
+  ])('omits an unresolved derived-only band for %s', (_name, metrics) => {
+    const html = markup(
+      {
+        anchor: 'Audience proof',
+        tiles: [
+          {
+            metric: 'FEATURED_EVENT_TRACK_COUNT',
+            label: 'Event tracks',
+            source: 'Current featured-event program',
+          },
+        ],
+      },
+      context(metrics),
+    );
+
+    expect(html).toBe('');
+  });
+
+  it('does not invent a derived value when section data is absent', () => {
+    expect(
+      markup({
+        anchor: 'Audience proof',
+        tiles: [
+          {
+            metric: 'FEATURED_EVENT_TRACK_COUNT',
+            label: 'Event tracks',
+            source: 'Current featured-event program',
+          },
+        ],
+      }),
+    ).toBe('');
+  });
+
+  it('contains hostile metric packets and omits only unresolved derived tiles', () => {
+    const throwingMetrics: Record<string, unknown> = {};
+    Object.defineProperty(throwingMetrics, 'FEATURED_EVENT_TRACK_COUNT', {
+      enumerable: true,
+      get() {
+        throw new Error('private metric getter detail');
+      },
+    });
+    const trappedMetrics = new Proxy(
+      { FEATURED_EVENT_TRACK_COUNT: 3 },
+      {
+        getOwnPropertyDescriptor() {
+          throw new Error('private metric proxy detail');
+        },
+      },
+    );
+    const config = {
+      anchor: 'Audience proof',
+      tiles: [
+        tile('Visible literal', 'Literal', 'Published report'),
+        {
+          metric: 'FEATURED_EVENT_TRACK_COUNT',
+          label: 'Event tracks',
+          source: 'Current featured-event program',
+        },
+      ],
+    };
+
+    for (const hostile of [throwingMetrics, trappedMetrics]) {
+      expect(() => markup(config, context(hostile))).not.toThrow();
+      const html = markup(config, context(hostile));
+      expect(html).toContain('Visible literal');
+      expect(html).not.toContain('Event tracks');
+    }
+  });
+
   it('uses distinct heading IDs for repeated registry rows', () => {
     const config = {
       anchor: 'Repeated audience band',
@@ -325,5 +557,84 @@ describe('AUDIENCE_BAND semantic SSR renderer', () => {
     expect(source).toContain('text-balance text-4xl font-medium text-white sm:text-6xl');
     expect(source).not.toMatch(/All Things AI|\bATA\b|500\+|1,000\+/i);
     expect(source).toContain('{tile.source}');
+    expect(source).toContain('FEATURED_EVENT_TRACK_COUNT');
+  });
+});
+
+describe('AUDIENCE_BAND featured-event track-count loader', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns only the typed metric packet from exactly one event-scoped count query', async () => {
+    TRACK_COUNT.mockResolvedValue(7);
+
+    await expect(
+      loadAudienceBandData({
+        orgId: 'must-not-scope-or-widen-the-query',
+        featuredEventId: 'featured-event',
+      }),
+    ).resolves.toEqual({
+      audienceProofMetrics: { FEATURED_EVENT_TRACK_COUNT: 7 },
+    });
+    expect(TRACK_COUNT).toHaveBeenCalledTimes(1);
+    expect(TRACK_COUNT).toHaveBeenCalledWith({
+      where: { eventId: 'featured-event' },
+    });
+  });
+
+  it.each([null, ''])(
+    'returns an empty packet and does not query without a featured event (%s)',
+    async (featuredEventId) => {
+      await expect(
+        loadAudienceBandData({ orgId: 'org-1', featuredEventId }),
+      ).resolves.toEqual({});
+      expect(TRACK_COUNT).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['P2021', 'P2022'])(
+    'sanitizes and degrades unavailable storage code %s',
+    async (code) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      TRACK_COUNT.mockRejectedValue({
+        code,
+        message: 'private database detail must not be logged',
+      });
+
+      await expect(
+        loadAudienceBandData({
+          orgId: 'org-1',
+          featuredEventId: 'featured-event',
+        }),
+      ).resolves.toEqual({});
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0]?.[0]);
+      expect(line).toContain(code);
+      expect(line).not.toContain('private database detail');
+      warn.mockRestore();
+    },
+  );
+
+  it('is registered and lets the aggregator isolate an unexpected rejection', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    TRACK_COUNT.mockRejectedValue(new Error('private unexpected detail'));
+
+    expect(SECTION_DATA_LOADERS.AUDIENCE_BAND).toBe(loadAudienceBandData);
+    const result = await loadHomepageSectionData(
+      [{ type: 'AUDIENCE_BAND' }, { type: 'HERO' }],
+      { orgId: 'org-1', featuredEventId: 'featured-event' },
+      {
+        AUDIENCE_BAND: loadAudienceBandData,
+        HERO: async () => ({ healthy: true }),
+      },
+    );
+
+    expect(result).toEqual({ healthy: true });
+    expect(warn).toHaveBeenCalledTimes(1);
+    const line = String(warn.mock.calls[0]?.[0]);
+    expect(line).toContain('AUDIENCE_BAND');
+    expect(line).not.toContain('private unexpected detail');
+    warn.mockRestore();
   });
 });

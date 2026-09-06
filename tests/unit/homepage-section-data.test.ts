@@ -50,6 +50,7 @@ describe('loadHomepageSectionData', () => {
       'TRACKS',
       'PROGRAM_DAYS',
       'SESSION_LIBRARY',
+      'AUDIENCE_BAND',
     ]);
 
     const result = await loadHomepageSectionData(plan('HERO'), ARGS);
