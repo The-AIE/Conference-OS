@@ -68,6 +68,8 @@ describe('HomepageOrderPage site-admin boundary and read contract (#1866)', () =
     expect(html).toContain('<main');
     expect(html).toContain('Homepage order and visibility');
     expect(html).toContain('Homepage sections in display order');
+    expect(html).toContain('href="/organizer/organization/homepage/campaign"');
+    expect(html).toContain('Manage campaign phases');
   });
 
   it('does not query data when the site-admin gate redirects', async () => {
