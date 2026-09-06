@@ -16,8 +16,11 @@ interface TrackModalProps {
   track?: Track;
   rooms: Room[];
   onClose: () => void;
-  onCreate: (data: Omit<Track, 'id' | 'eventId' | 'seedBatch'>) => Promise<void>;
-  onUpdate: (trackId: string, data: Partial<Omit<Track, 'id' | 'eventId' | 'seedBatch'>>) => Promise<void>;
+  // #1826: icon, orderIndex and marketingDescription are public presentation,
+  // edited from the homepage side rather than the schedule builder, so this
+  // operational modal neither collects nor overwrites them.
+  onCreate: (data: Omit<Track, 'id' | 'eventId' | 'seedBatch' | 'icon' | 'orderIndex' | 'marketingDescription'>) => Promise<void>;
+  onUpdate: (trackId: string, data: Partial<Omit<Track, 'id' | 'eventId' | 'seedBatch' | 'icon' | 'orderIndex' | 'marketingDescription'>>) => Promise<void>;
 }
 
 const TRACK_COLORS = [

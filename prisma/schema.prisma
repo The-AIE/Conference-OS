@@ -178,6 +178,8 @@ model Event {
   scholarships           ScholarshipApplication[]
   sessions               Session[]
   tracks                 Track[]
+  campaignPhases         CampaignPhase[]
+  eventDays              EventDay[]
   sponsors               EventSponsor[]
   cfpSubmissions         CfpSubmission[]
   cfpCommunicationSettings CfpCommunicationSettings?
@@ -318,6 +320,7 @@ model Organization {
   tagline           String?
   /// Site logo. Same asset the featured event uses, so the two never drift.
   logoUrl           String?
+  markSvgUrl        String?
   faviconUrl        String?
   /// Free-text location shown in the footer, e.g. "Low Earth Orbit".
   location          String?
@@ -1212,6 +1215,11 @@ model Track {
   description String?
   color       String?
   sessions    Session[]
+  /// #1826 public presentation. Distinct from `description`, which is
+  /// operational copy shown in organizer views.
+  icon                 String?
+  orderIndex           Int       @default(0)
+  marketingDescription String?
   /// #1364/#1575: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
   seedBatch   String?
 }
@@ -2342,6 +2350,14 @@ model EventTestimonial {
   isHighlighted Boolean      @default(false) // feature on home / social proof
   status        ReviewStatus @default(APPROVED)
   source        String? // "attendee" | "sponsor" | "import"
+  /// #1828 additions. `consentedAt` null means no recorded consent, and the
+  /// public read path filters on it — an identifiable person, usually on
+  /// camera, never renders because somebody forgot to tick a box.
+  consentedAt   DateTime?
+  /// Required for any clip with speech. Absence blocks the video, not the quote.
+  captionsUrl   String?
+  mediaPosterUrl String?
+  orderIndex    Int          @default(0)
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 
@@ -5315,4 +5331,68 @@ model HomepageSection {
 
   @@unique([organizationId, key])
   @@index([organizationId, orderIndex])
+}
+
+
+/// #1824 — the announcement arc as data.
+///
+/// Between announcing an event and opening its doors there are a handful of
+/// moments where the right call to action changes: dates published, call for
+/// speakers opens, tickets on sale, speakers announced, doors, archive.
+/// Hand-editing the homepage at each one is how a date slips.
+///
+/// Resolution is "the latest phase whose startsAt has passed". A phase whose
+/// destination is not built yet should simply not exist yet, so the resolver
+/// falls through to the previous one instead of rendering a dead button.
+model CampaignPhase {
+  id        String   @id @default(cuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// Stable slug, unique per event. Keeps seeds and admin edits idempotent.
+  key       String
+  label     String
+  startsAt  DateTime
+  /// Primary call to action. Both null means inherit the previous phase.
+  ctaText   String?
+  ctaHref   String?
+  altText   String?
+  altHref   String?
+  /// HomepageSection keys to force on or off while this phase is active.
+  /// Advisory: a key that no longer exists is ignored, not an error.
+  showKeys  String[] @default([])
+  hideKeys  String[] @default([])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([eventId, key])
+  @@index([eventId, startsAt])
+}
+
+/// #1825 — one row per day of the event, with a narrative.
+///
+/// `Event` carries start and end dates but no per-day story, and no way to say
+/// "March 2027" for a lead-up event whose date is not fixed yet. `precision`
+/// exists so a month-only entry renders as a month instead of inventing the
+/// first of it.
+model EventDay {
+  id          String        @id @default(cuid())
+  eventId     String
+  event       Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  key         String
+  title       String
+  description String?
+  location    String?
+  date        DateTime
+  precision   DatePrecision @default(DAY)
+  orderIndex  Int           @default(0)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@unique([eventId, key])
+  @@index([eventId, orderIndex])
+}
+
+enum DatePrecision {
+  DAY
+  MONTH
 }
