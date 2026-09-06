@@ -50,6 +50,31 @@ describe('isValidUrlOrPath', () => {
     expect(isValidUrlOrPath('//example.com/logo.svg')).toBe(false);
     expect(isValidUrlOrPath('not a url')).toBe(false);
   });
+
+  it.each([
+    ['/\\evil.example/logo.svg', 'https://evil.example/logo.svg', false],
+    ['/\\\\evil.example/logo.svg', 'https://evil.example/logo.svg', false],
+    ['/brand\\logo.svg', 'https://site.test/brand/logo.svg', false],
+    ['\\\\evil.example/logo.svg', 'https://evil.example/logo.svg', false],
+    ['/%5cevil.example/logo.svg', 'https://site.test/%5cevil.example/logo.svg', true],
+    ['/%5C%5Cevil.example/logo.svg', 'https://site.test/%5C%5Cevil.example/logo.svg', true],
+    ['/%2F%2Fevil.example/logo.svg', 'https://site.test/%2F%2Fevil.example/logo.svg', true],
+  ])(
+    'matches browser authority handling for %s',
+    (value, resolvedUrl, expected) => {
+      expect(new URL(value, 'https://site.test/page').href).toBe(resolvedUrl);
+      expect(isValidUrlOrPath(value)).toBe(expected);
+    }
+  );
+
+  it('rejects literal backslashes in absolute and schemeless URLs', () => {
+    expect(isValidUrlOrPath('https:\\\\evil.example/logo.svg')).toBe(false);
+    expect(isValidUrlOrPath('example.com\\logo.svg')).toBe(false);
+    expect(isSchemelessBareDomain('example.com\\logo.svg')).toBe(false);
+    expect(normalizeSchemelessBareDomain('example.com\\logo.svg')).toBe(
+      'example.com\\logo.svg'
+    );
+  });
 });
 
 describe('schemeless bare domain helpers (#1115)', () => {

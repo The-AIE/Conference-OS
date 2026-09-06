@@ -54,6 +54,10 @@ export type UrlFieldSpec<K extends string = string> = {
 export function isSchemelessBareDomain(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed || /\s/.test(trimmed)) return false;
+  // WHATWG treats `\\` as `/` for special schemes. Accepting a backslash in
+  // a host-shaped paste can therefore make validation and browser resolution
+  // disagree about where the authority ends.
+  if (trimmed.includes('\\')) return false;
   // Already has a scheme (http:, https:, javascript:, data:, ftp:, …).
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return false;
   // Site-relative (`/brand/…`) or protocol-relative (`//evil.example/…`).
@@ -105,6 +109,10 @@ export function isValidUrlOrPath(
   const allowSiteRelativePath = options.allowSiteRelativePath !== false;
   const trimmed = value.trim();
   if (trimmed === '') return true; // optional
+  // A browser resolves `/\\evil.example/x` as `//evil.example/x` for an
+  // http(s) base. URL paths use forward slashes; reject literal backslashes
+  // everywhere so a value accepted as site-relative cannot change authority.
+  if (trimmed.includes('\\')) return false;
   if (allowSiteRelativePath && trimmed.startsWith('/')) {
     return !trimmed.startsWith('//');
   }
