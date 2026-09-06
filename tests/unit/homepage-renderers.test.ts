@@ -1,0 +1,369 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { createElement, Fragment } from 'react';
+import type { ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  planHomepage,
+  RENDERABLE_SECTION_TYPES,
+  renderHomepage,
+} from '@/lib/homepage-compose';
+import type {
+  HomepageSectionType,
+  ResolvedSection,
+} from '@/lib/homepage-sections';
+
+vi.mock('next/link', () => ({
+  default: ({
+    href,
+    children,
+    className,
+  }: {
+    href: string;
+    children?: ReactNode;
+    className?: string;
+  }) => createElement('a', { href, className }, children),
+}));
+
+vi.mock('@/components/events-directory', () => ({
+  EventsDirectory: () =>
+    createElement('div', { 'data-mock': 'EventsDirectory' }),
+}));
+
+vi.mock('@/components/company-marquee', () => ({
+  CompanyMarquee: (props: { items: { length: number } }) =>
+    createElement('div', {
+      'data-mock': 'CompanyMarquee',
+      'data-count': String(props.items.length),
+    }),
+}));
+
+vi.mock('@/components/newsletter-signup-form', () => ({
+  NewsletterSignupForm: () =>
+    createElement('div', { 'data-mock': 'NewsletterSignupForm' }),
+}));
+
+vi.mock('@/components/contact-form', () => ({
+  ContactForm: () => createElement('div', { 'data-mock': 'ContactForm' }),
+}));
+
+vi.mock('@/components/hero-background-media', () => ({
+  HeroBackgroundMedia: (props: {
+    imageUrl?: string | null;
+    videoUrl?: string | null;
+    posterUrl?: string | null;
+  }) =>
+    createElement('div', {
+      'data-mock': 'HeroBackgroundMedia',
+      'data-image-url': props.imageUrl ?? '',
+      'data-video-url': props.videoUrl ?? '',
+      'data-poster-url': props.posterUrl ?? '',
+    }),
+}));
+
+vi.mock('@/components/countdown-timer', () => ({
+  CountdownTimer: (props: { eventName: string; eventHref: string }) =>
+    createElement('div', {
+      'data-mock': 'CountdownTimer',
+      'data-event-name': props.eventName,
+      'data-event-href': props.eventHref,
+    }),
+}));
+
+vi.mock('@/components/past-speakers', () => ({
+  PastSpeakers: (props: { speakers: { length: number } }) =>
+    createElement('div', {
+      'data-mock': 'PastSpeakers',
+      'data-count': String(props.speakers.length),
+    }),
+}));
+
+vi.mock('@/components/space-hero-bg', () => ({
+  SpaceHeroBg: () => createElement('div', { 'data-mock': 'SpaceHeroBg' }),
+}));
+
+import {
+  RENDERABLE,
+  RENDERERS,
+  type HomeOrg,
+  type HomeRenderContext,
+} from '@/components/homepage-renderers';
+import type { RenderableSectionType } from '@/lib/homepage-compose';
+
+const fullOrg: HomeOrg = {
+  heroHeadline: null,
+  heroSubhead: null,
+  sizzlePosterUrl: 'https://example.test/poster.jpg',
+  contactEmail: 'hello@example.test',
+  logoUrl: null,
+  blurb: 'A gathering for operators.',
+  location: 'Durham, NC',
+  linkedinUrl: 'https://linkedin.com/company/helios',
+  youtubeUrl: null,
+  xUrl: null,
+  newsletterUrl: 'https://example.test/newsletter',
+};
+
+const fullCtx: HomeRenderContext = {
+  org: fullOrg,
+  featured: null,
+  featuredCaps: {
+    registerCtaLabel: 'Get tickets',
+    showScheduleCta: true,
+    scheduleCtaLabel: 'View schedule',
+  },
+  siteName: 'Helios Summit',
+  tagline: 'Operators, not spectators',
+  posts: [
+    {
+      id: 'post-1',
+      slug: 'zephyr-quarterly',
+      category: 'Notes',
+      title: 'Zephyr Quarterly',
+      excerpt: 'A dispatch from the deck.',
+      publishedAt: new Date('2026-08-01T00:00:00.000Z'),
+      authorName: 'Ada',
+    },
+  ],
+  pastSpeakers: [
+    {
+      name: 'Ada Lovelace',
+      title: 'Analyst',
+      company: 'Analytical Engine',
+      photo: null,
+      eventSlug: null,
+      sessionId: null,
+    },
+  ],
+  marqueeItems: [
+    {
+      name: 'Acme',
+      imageUrl: 'https://example.test/acme.png',
+      kind: 'company',
+    },
+    {
+      name: 'Globex',
+      imageUrl: 'https://example.test/globex.png',
+      kind: 'company',
+    },
+  ],
+  reelUrl: 'https://example.test/reel.mp4',
+  heroBgImageUrl: 'https://example.test/hero.jpg',
+  heroBgVideoUrl: 'https://example.test/hero.mp4',
+  heroBgPosterUrl: 'https://example.test/hero-poster.jpg',
+  hasHeroBackgroundMedia: true,
+  plannedSectionTypes: new Set(RENDERABLE_SECTION_TYPES),
+  eventsColumnLinks: [
+    { href: '/#events', label: 'Helios Calendar' },
+    { href: '/#past', label: 'Helios Archive' },
+  ],
+  legalLinks: [{ href: '/terms', label: 'Helios Terms' }],
+};
+
+const minimalCtx: HomeRenderContext = {
+  org: null,
+  featured: null,
+  featuredCaps: {
+    registerCtaLabel: 'Register',
+    showScheduleCta: false,
+    scheduleCtaLabel: 'Schedule',
+  },
+  siteName: 'ConferenceOS',
+  tagline: null,
+  posts: [],
+  pastSpeakers: [],
+  marqueeItems: [],
+  reelUrl: null,
+  heroBgImageUrl: null,
+  heroBgVideoUrl: null,
+  heroBgPosterUrl: null,
+  hasHeroBackgroundMedia: false,
+  plannedSectionTypes: new Set(RENDERABLE_SECTION_TYPES),
+  eventsColumnLinks: [],
+  legalLinks: [],
+};
+
+const ALWAYS_ON: readonly RenderableSectionType[] = [
+  'HERO',
+  'EVENTS_DIRECTORY',
+  'NEWSLETTER',
+  'SITE_DIRECTORY',
+];
+
+function markup(
+  type: RenderableSectionType,
+  ctx: HomeRenderContext = fullCtx,
+): string {
+  const node = RENDERERS[type](ctx, {});
+  if (node == null) return '';
+  return renderToStaticMarkup(node);
+}
+
+function mk(type: HomepageSectionType, key?: string): ResolvedSection {
+  return {
+    key: key ?? `default:${type}`,
+    type,
+    orderIndex: 0,
+    config: Object.create(null) as Record<string, unknown>,
+    isDefault: true,
+  };
+}
+
+describe('RENDERERS map is exactly the nine', () => {
+  it('has the same keys as RENDERABLE_SECTION_TYPES, and RENDERABLE lists each', () => {
+    expect(Object.keys(RENDERERS).sort()).toEqual(
+      [...RENDERABLE_SECTION_TYPES].sort(),
+    );
+    expect(RENDERABLE.size).toBe(9);
+    for (const type of RENDERABLE_SECTION_TYPES) {
+      expect(RENDERABLE.has(type)).toBe(true);
+    }
+  });
+});
+
+describe('each key draws its own block from ctx', () => {
+  it('HERO renders siteName/tagline and the HeroBackgroundMedia marker', () => {
+    const html = markup('HERO');
+    expect(html).toContain('Helios Summit');
+    expect(html).toContain('Operators, not spectators');
+    expect(html).toContain('data-mock="HeroBackgroundMedia"');
+  });
+
+  it('EVENTS_DIRECTORY renders id=events and the EventsDirectory marker', () => {
+    const html = markup('EVENTS_DIRECTORY');
+    expect(html).toContain('id="events"');
+    expect(html).toContain('data-mock="EventsDirectory"');
+  });
+
+  it('SIZZLE_REEL renders the poster and reel URLs from ctx', () => {
+    const html = markup('SIZZLE_REEL');
+    expect(html).toContain('https://example.test/reel.mp4');
+    expect(html).toContain('https://example.test/poster.jpg');
+  });
+
+  it('SPONSOR_MARQUEE renders the CompanyMarquee marker with data-count=2', () => {
+    const html = markup('SPONSOR_MARQUEE');
+    expect(html).toContain('data-mock="CompanyMarquee"');
+    expect(html).toContain('data-count="2"');
+  });
+
+  it('SPEAKERS renders the PastSpeakers marker with data-count=1', () => {
+    const html = markup('SPEAKERS');
+    expect(html).toContain('data-mock="PastSpeakers"');
+    expect(html).toContain('data-count="1"');
+  });
+
+  it('NEWS renders id=news and the post title from ctx', () => {
+    const html = markup('NEWS');
+    expect(html).toContain('id="news"');
+    expect(html).toContain('Zephyr Quarterly');
+  });
+
+  it('NEWSLETTER renders id=subscribe and the NewsletterSignupForm marker', () => {
+    const html = markup('NEWSLETTER');
+    expect(html).toContain('id="subscribe"');
+    expect(html).toContain('data-mock="NewsletterSignupForm"');
+  });
+
+  it('CONTACT renders id=contact and the ContactForm marker', () => {
+    const html = markup('CONTACT');
+    expect(html).toContain('id="contact"');
+    expect(html).toContain('data-mock="ContactForm"');
+  });
+
+  it('SITE_DIRECTORY renders the landmark and a footer link label from ctx', () => {
+    const html = markup('SITE_DIRECTORY');
+    expect(html).toContain('aria-label="Site directory"');
+    expect(html).toContain('href="/#events"');
+    expect(html).toContain('href="/#past"');
+    expect(html).toContain('href="#contact"');
+    expect(html).toContain('Helios Terms');
+  });
+
+  it('SITE_DIRECTORY omits hidden-section anchors but preserves organizer links', () => {
+    const html = markup('SITE_DIRECTORY', {
+      ...fullCtx,
+      plannedSectionTypes: new Set(['SITE_DIRECTORY']),
+      eventsColumnLinks: [
+        { href: '/#events', label: 'Configured upcoming' },
+        { href: '/#past', label: 'Configured archive' },
+        { href: '/speakers', label: 'Configured speakers' },
+      ],
+    });
+
+    expect(html).not.toContain('href="/#events"');
+    expect(html).not.toContain('href="/#past"');
+    expect(html).not.toContain('href="#contact"');
+    expect(html).toContain('href="/speakers"');
+    expect(html).toContain('Configured speakers');
+    expect(html).toContain('Helios Terms');
+  });
+});
+
+describe('guards hide the five optional blocks', () => {
+  it('SIZZLE_REEL is null when reelUrl is null', () => {
+    expect(
+      RENDERERS.SIZZLE_REEL({ ...fullCtx, reelUrl: null }, {}),
+    ).toBeNull();
+  });
+
+  it('SPONSOR_MARQUEE is null when marqueeItems is empty', () => {
+    expect(
+      RENDERERS.SPONSOR_MARQUEE({ ...fullCtx, marqueeItems: [] }, {}),
+    ).toBeNull();
+  });
+
+  it('SPEAKERS is null when pastSpeakers is empty', () => {
+    expect(
+      RENDERERS.SPEAKERS({ ...fullCtx, pastSpeakers: [] }, {}),
+    ).toBeNull();
+  });
+
+  it('NEWS is null when posts is empty', () => {
+    expect(RENDERERS.NEWS({ ...fullCtx, posts: [] }, {})).toBeNull();
+  });
+
+  it('CONTACT is null when contactEmail is null', () => {
+    expect(
+      RENDERERS.CONTACT(
+        { ...fullCtx, org: { ...fullOrg, contactEmail: null } },
+        {},
+      ),
+    ).toBeNull();
+  });
+
+  it('the four always-on blocks render with fullCtx and with minimal ctx', () => {
+    for (const type of ALWAYS_ON) {
+      expect(RENDERERS[type](fullCtx, {})).not.toBeNull();
+      expect(markup(type, fullCtx).length).toBeGreaterThan(0);
+      expect(RENDERERS[type](minimalCtx, {})).not.toBeNull();
+      expect(markup(type, minimalCtx).length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('ordering is honoured through planHomepage + renderHomepage', () => {
+  it('NEWS appears before HERO when the plan is NEWS then HERO', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        Fragment,
+        null,
+        ...renderHomepage(
+          planHomepage([mk('NEWS'), mk('HERO')], RENDERABLE),
+          RENDERERS,
+          fullCtx,
+        ),
+      ),
+    );
+    const newsIdx = html.indexOf('id="news"');
+    const heroIdx = html.indexOf('Helios Summit');
+    expect(newsIdx).toBeGreaterThanOrEqual(0);
+    expect(heroIdx).toBeGreaterThanOrEqual(0);
+    expect(newsIdx).toBeLessThan(heroIdx);
+  });
+});

@@ -1,0 +1,231 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * #1846 lane B2 — the data-flow proof the source gate cannot give.
+ *
+ * `homepage-page-source.test.ts` proves the page's text has the right shape.
+ * This test proves the page's BEHAVIOUR: what `loadHomepageSections` returns
+ * is what the page renders, in that order, and nothing it omits appears.
+ * A page that calls the loader and then discards the result (Codex round-3
+ * mutation: `const plan = planHomepage([], RENDERABLE)`) fails every case.
+ *
+ * The page is rendered for real (`await Home(...)` → renderToStaticMarkup);
+ * only the database-backed loaders and the client/async child components
+ * are mocked, exactly as in homepage-renderers.test.ts.
+ */
+
+import { createElement } from 'react';
+import type { ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as HomepageSections from '@/lib/homepage-sections';
+import type {
+  HomepageSectionType,
+  ResolvedSection,
+} from '@/lib/homepage-sections';
+
+// vi.mock factories are hoisted above imports; the spy must be hoisted with them.
+const { loadHomepageSections } = vi.hoisted(() => ({
+  loadHomepageSections: vi.fn<
+    (orgId: string | null) => Promise<ResolvedSection[]>
+  >(),
+}));
+
+vi.mock('@/lib/homepage-sections', async (importOriginal) => {
+  const actual = await importOriginal<typeof HomepageSections>();
+  return { ...actual, loadHomepageSections };
+});
+
+vi.mock('@/lib/homepage-data', () => ({
+  loadHomepageData: async () => ({
+    nextEvent: null,
+    sponsors: [],
+    organization: {
+      id: 'org-1',
+      name: 'Helios Summit',
+      tagline: null,
+      featuredEvent: null,
+      featuredSpeakerNames: [],
+      sizzleVideoUrl: null,
+      heroBackgroundImageUrl: null,
+      heroBackgroundVideoUrl: null,
+      heroBackgroundPosterUrl: null,
+      heroHeadline: null,
+      heroSubhead: null,
+      sizzlePosterUrl: null,
+      contactEmail: 'hello@example.test',
+      logoUrl: null,
+      blurb: null,
+      location: null,
+      linkedinUrl: null,
+      youtubeUrl: null,
+      xUrl: null,
+      newsletterUrl: null,
+    },
+    pastSpeakerSessions: [],
+    posts: [
+      {
+        id: 'p1',
+        slug: 'zephyr-quarterly',
+        category: null,
+        title: 'Zephyr Quarterly',
+        excerpt: null,
+        publishedAt: null,
+        authorName: null,
+      },
+    ],
+  }),
+}));
+
+vi.mock('@/lib/nav-items-query', () => ({
+  getSiteFooterLegalLinks: async () => [],
+  getSiteFooterEventsLinks: async () => [
+    { href: '/#events', label: 'Configured upcoming' },
+    { href: '/#past', label: 'Configured archive' },
+    { href: '/speakers', label: 'Configured speakers' },
+  ],
+}));
+
+vi.mock('@/lib/demo-mode-server', () => ({
+  getDemoEnabledEvents: async () => [],
+}));
+
+vi.mock('next/link', () => ({
+  default: ({
+    href,
+    children,
+    className,
+  }: {
+    href: string;
+    children?: ReactNode;
+    className?: string;
+  }) => createElement('a', { href, className }, children),
+}));
+
+vi.mock('@/components/events-directory', () => ({
+  EventsDirectory: () =>
+    createElement('div', { 'data-mock': 'EventsDirectory' }),
+}));
+
+vi.mock('@/components/company-marquee', () => ({
+  CompanyMarquee: (props: { items: { length: number } }) =>
+    createElement('div', {
+      'data-mock': 'CompanyMarquee',
+      'data-count': String(props.items.length),
+    }),
+}));
+
+vi.mock('@/components/newsletter-signup-form', () => ({
+  NewsletterSignupForm: () =>
+    createElement('div', { 'data-mock': 'NewsletterSignupForm' }),
+}));
+
+vi.mock('@/components/contact-form', () => ({
+  ContactForm: () => createElement('div', { 'data-mock': 'ContactForm' }),
+}));
+
+vi.mock('@/components/hero-background-media', () => ({
+  HeroBackgroundMedia: () =>
+    createElement('div', { 'data-mock': 'HeroBackgroundMedia' }),
+}));
+
+vi.mock('@/components/countdown-timer', () => ({
+  CountdownTimer: () => createElement('div', { 'data-mock': 'CountdownTimer' }),
+}));
+
+vi.mock('@/components/past-speakers', () => ({
+  PastSpeakers: (props: { speakers: { length: number } }) =>
+    createElement('div', {
+      'data-mock': 'PastSpeakers',
+      'data-count': String(props.speakers.length),
+    }),
+}));
+
+vi.mock('@/components/space-hero-bg', () => ({
+  SpaceHeroBg: () => createElement('div', { 'data-mock': 'SpaceHeroBg' }),
+}));
+
+vi.mock('@/components/demo-discovery', () => ({
+  DemoDiscovery: () => createElement('div', { 'data-mock': 'DemoDiscovery' }),
+}));
+
+import Home from '@/app/(public)/page';
+
+function row(type: HomepageSectionType, orderIndex: number): ResolvedSection {
+  return {
+    key: `row:${type}`,
+    type,
+    orderIndex,
+    config: Object.create(null) as Record<string, unknown>,
+    isDefault: false,
+  };
+}
+
+async function renderHome(): Promise<string> {
+  const element = await Home({ searchParams: Promise.resolve({}) });
+  return renderToStaticMarkup(element);
+}
+
+const HERO_MARK = 'data-mock="SpaceHeroBg"';
+const NEWS_MARK = 'id="news"';
+
+describe('homepage page data flow (#1846 lane B2)', () => {
+  beforeEach(() => {
+    loadHomepageSections.mockReset();
+  });
+
+  it('renders the registry rows in registry order, not source order', async () => {
+    loadHomepageSections.mockResolvedValue([row('NEWS', 0), row('HERO', 1)]);
+    const html = await renderHome();
+
+    expect(loadHomepageSections).toHaveBeenCalledTimes(1);
+    expect(loadHomepageSections).toHaveBeenCalledWith('org-1');
+
+    // Both rows rendered, with content only the renderer reading ctx can produce.
+    expect(html).toContain('Zephyr Quarterly');
+    expect(html).toContain(HERO_MARK);
+    // NEWS before HERO — the opposite of source order.
+    expect(html.indexOf(NEWS_MARK)).toBeGreaterThan(-1);
+    expect(html.indexOf(NEWS_MARK)).toBeLessThan(html.indexOf(HERO_MARK));
+    // Rows the registry omitted do not appear, even always-on ones.
+    expect(html).not.toContain('id="events"');
+    expect(html).not.toContain('id="subscribe"');
+    expect(html).not.toContain('aria-label="Site directory"');
+  });
+
+  it('hides everything the registry omits', async () => {
+    loadHomepageSections.mockResolvedValue([row('HERO', 0)]);
+    const html = await renderHome();
+
+    expect(html).toContain(HERO_MARK);
+    expect(html).not.toContain(NEWS_MARK);
+    expect(html).not.toContain('Zephyr Quarterly');
+    expect(html).not.toContain('id="events"');
+    expect(html).not.toContain('id="subscribe"');
+  });
+
+  it('renders no section at all when the registry resolves to nothing', async () => {
+    loadHomepageSections.mockResolvedValue([]);
+    const html = await renderHome();
+
+    expect(html).not.toContain('<section');
+    expect(html).toContain('min-h-screen');
+  });
+
+  it('does not link from SITE_DIRECTORY to omitted registry sections', async () => {
+    loadHomepageSections.mockResolvedValue([row('SITE_DIRECTORY', 0)]);
+    const html = await renderHome();
+
+    expect(html).toContain('aria-label="Site directory"');
+    expect(html).not.toContain('href="/#events"');
+    expect(html).not.toContain('href="/#past"');
+    expect(html).not.toContain('href="#contact"');
+    // Non-target organizer navigation is preserved exactly.
+    expect(html).toContain('href="/speakers"');
+    expect(html).toContain('Configured speakers');
+  });
+});

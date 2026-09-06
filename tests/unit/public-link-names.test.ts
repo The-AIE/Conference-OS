@@ -29,15 +29,18 @@ function landingSectionsSource(): string {
 
 describe('public page accessible link names (#270)', () => {
   it('names icon-only links on the home page', () => {
+    // #1846: the page renders from the section registry; the section markup
+    // lives in homepage-renderers.tsx while page.tsx stays a thin shell.
     const home = source('src/app/(public)/page.tsx');
+    const renderers = source('src/components/homepage-renderers.tsx');
 
     // Social links are icon-only, so each needs its own label. The old
     // partner-logo assertions were dropped with the All Things AI branding:
     // those links no longer exist, and the site name now comes from the
     // Organization record rather than being compiled in.
-    expect(home).toContain('aria-label="LinkedIn"');
-    expect(home).toContain('aria-label="YouTube"');
-    expect(home).toContain('aria-label="X"');
+    expect(renderers).toContain('aria-label="LinkedIn"');
+    expect(renderers).toContain('aria-label="YouTube"');
+    expect(renderers).toContain('aria-label="X"');
 
     // WCAG 2.4.1: the homepage lives inside the (public) route group (#657),
     // so the skip link and #main-content are layout-owned. The page must NOT
@@ -46,8 +49,10 @@ describe('public page accessible link names (#270)', () => {
     const layout = source('src/app/(public)/public-layout-client.tsx');
     expect(layout).toContain('Skip to main content');
     expect(layout).toContain('id="main-content"');
-    expect(home).not.toContain('id="main-content"');
-    expect(home).not.toContain('Skip to main content');
+    for (const file of [home, renderers]) {
+      expect(file).not.toContain('id="main-content"');
+      expect(file).not.toContain('Skip to main content');
+    }
   });
 
   it('keeps the (public) layout header contract for site-level pages', () => {
@@ -103,9 +108,9 @@ describe('public page accessible link names (#270)', () => {
 
 describe('configurable footer link rendering (#832)', () => {
   it('does not key rows by href alone because duplicate destinations are valid', () => {
-    const home = source('src/app/(public)/page.tsx');
-    expect(home).not.toContain('key={l.href}');
-    expect(home).toContain('key={`${l.href}:${l.label}:${index}`}');
+    const renderers = source('src/components/homepage-renderers.tsx');
+    expect(renderers).not.toContain('key={l.href}');
+    expect(renderers).toContain('key={`${l.href}:${l.label}:${index}`}');
   });
 });
 
