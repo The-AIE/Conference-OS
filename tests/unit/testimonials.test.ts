@@ -89,7 +89,7 @@ describe('testimonials helpers', () => {
     mocks.eventTestimonialFindMany.mockResolvedValue([]);
   });
 
-  it('filters to consented APPROVED rows only (and optional highlighted)', () => {
+  it('filters to APPROVED only (and optional highlighted)', () => {
     const items = [
       row({ id: 'a', status: 'APPROVED', isHighlighted: true }),
       row({ id: 'b', status: 'PENDING', isHighlighted: true }),
