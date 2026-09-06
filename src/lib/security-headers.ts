@@ -611,6 +611,7 @@ export function buildContentSecurityPolicy(
       "https://hooks.stripe.com",
       "https://www.facebook.com",
       "https://vercel.live",
+      "https://www.youtube-nocookie.com",
       // Hosted Clerk components (captcha / UI) load from the FAPI origin.
       ...withOptionalHost([], clerkFapi, "https"),
     ].join(" "),

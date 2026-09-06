@@ -32,6 +32,7 @@ import {
 } from '@/components/homepage/session-library';
 import { YouTubeClickToLoad } from '@/components/homepage/youtube-click-to-load';
 import { prisma } from '@/lib/db';
+import { buildContentSecurityPolicy } from '@/lib/security-headers';
 import {
   loadHomepageSectionData,
   SECTION_DATA_LOADERS,
@@ -487,6 +488,15 @@ describe('SESSION_LIBRARY SSR and click-to-load behavior', () => {
       'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0',
     );
     expect(iframe?.title).toBe('A useful recorded session recording');
+    const iframeOrigin = new URL(iframe!.src).origin;
+    const frameSources = buildContentSecurityPolicy({ nonce: 'sessionNonce' })
+      .split(';')
+      .find((entry) => entry.trim().startsWith('frame-src'))
+      ?.trim()
+      .split(/\s+/)
+      .slice(1);
+    expect(iframeOrigin).toBe('https://www.youtube-nocookie.com');
+    expect(frameSources).toContain(iframeOrigin);
     expect(container.querySelector('button')).toBeNull();
   });
 
