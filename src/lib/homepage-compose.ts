@@ -35,6 +35,7 @@ export const RENDERABLE_SECTION_TYPES = [
   'MANIFESTO',
   'TRACKS',
   'PROGRAM_DAYS',
+  'AUDIENCE_BAND',
 ] as const;
 
 export type RenderableSectionType = (typeof RENDERABLE_SECTION_TYPES)[number];

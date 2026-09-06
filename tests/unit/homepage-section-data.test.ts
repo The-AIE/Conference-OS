@@ -77,12 +77,12 @@ describe('loadHomepageSectionData', () => {
     const loaders = Object.assign(Object.create({ CONTACT: inherited }), {
       NEWS: news,
       HERO: hero,
-      AUDIENCE_BAND: unsupported,
+      TESTIMONIALS: unsupported,
       SITE_DIRECTORY: unplanned,
     }) as SectionDataLoaders;
 
     const result = await loadHomepageSectionData(
-      plan('NEWS', 'AUDIENCE_BAND', 'HERO', 'NEWS', 'CONTACT'),
+      plan('NEWS', 'TESTIMONIALS', 'HERO', 'NEWS', 'CONTACT'),
       ARGS,
       loaders,
     );
@@ -94,6 +94,22 @@ describe('loadHomepageSectionData', () => {
     expect(inherited).not.toHaveBeenCalled();
     expect(unplanned).not.toHaveBeenCalled();
     expect(Object.keys(result)).toEqual(['news', 'hero']);
+  });
+
+  it('invokes AUDIENCE_BAND as a renderable plan type once', async () => {
+    const audienceBand = vi.fn(async (args: SectionDataLoaderArgs) => {
+      expect(args).toBe(ARGS);
+      return { audienceBand: 'ready' };
+    });
+
+    const result = await loadHomepageSectionData(
+      plan('AUDIENCE_BAND', 'AUDIENCE_BAND'),
+      ARGS,
+      { AUDIENCE_BAND: audienceBand },
+    );
+
+    expect(audienceBand).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ audienceBand: 'ready' });
   });
 
   it('isolates synchronous throws and rejected promises without logging their contents', async () => {

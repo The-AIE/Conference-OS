@@ -44,6 +44,7 @@ describe("RENDERABLE_SECTION_TYPES", () => {
       "MANIFESTO",
       "TRACKS",
       "PROGRAM_DAYS",
+      "AUDIENCE_BAND",
     ]);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(HOMEPAGE_SECTION_TYPES).toContain(type);
@@ -51,7 +52,14 @@ describe("RENDERABLE_SECTION_TYPES", () => {
   });
 
   it("includes PROGRAM_DAYS after the existing renderer registrations", () => {
-    expect(RENDERABLE_SECTION_TYPES.at(-1)).toBe("PROGRAM_DAYS");
+    expect(RENDERABLE_SECTION_TYPES).toContain("PROGRAM_DAYS");
+  });
+
+  it("appends AUDIENCE_BAND after PROGRAM_DAYS", () => {
+    expect(RENDERABLE_SECTION_TYPES.slice(-2)).toEqual([
+      "PROGRAM_DAYS",
+      "AUDIENCE_BAND",
+    ]);
   });
 });
 
