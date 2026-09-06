@@ -24,6 +24,7 @@ import { HeroBackgroundMedia } from '@/components/hero-background-media';
 import { HeroPhotoSlides } from '@/components/hero-photo-slides';
 import { renderAudienceBand } from '@/components/homepage/audience-band';
 import { renderManifesto } from '@/components/homepage/manifesto';
+import { renderSessionLibrary } from '@/components/homepage/session-library';
 import { renderTracks } from '@/components/homepage/tracks';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
 import { PastSpeakers } from '@/components/past-speakers';
@@ -588,4 +589,5 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
   TRACKS: renderTracks,
   PROGRAM_DAYS: renderProgramDays,
   AUDIENCE_BAND: renderAudienceBand,
+  SESSION_LIBRARY: renderSessionLibrary,
 };

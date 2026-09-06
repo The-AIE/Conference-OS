@@ -65,6 +65,7 @@ export const HOMEPAGE_SECTION_TYPES = [
   'CONTACT',
   'SITE_DIRECTORY',
   'SCROLL_SET_PIECE',
+  'SESSION_LIBRARY',
 ] as const;
 
 export type HomepageSectionType = (typeof HOMEPAGE_SECTION_TYPES)[number];

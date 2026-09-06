@@ -46,7 +46,11 @@ describe('loadHomepageSectionData', () => {
   });
 
   it('starts with the TRACKS registration and returns a frozen null-prototype aggregate', async () => {
-    expect(Object.keys(SECTION_DATA_LOADERS)).toEqual(['TRACKS', 'PROGRAM_DAYS']);
+    expect(Object.keys(SECTION_DATA_LOADERS)).toEqual([
+      'TRACKS',
+      'PROGRAM_DAYS',
+      'SESSION_LIBRARY',
+    ]);
 
     const result = await loadHomepageSectionData(plan('HERO'), ARGS);
 

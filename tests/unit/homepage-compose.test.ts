@@ -45,6 +45,7 @@ describe("RENDERABLE_SECTION_TYPES", () => {
       "TRACKS",
       "PROGRAM_DAYS",
       "AUDIENCE_BAND",
+      "SESSION_LIBRARY",
     ]);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(HOMEPAGE_SECTION_TYPES).toContain(type);
@@ -56,9 +57,16 @@ describe("RENDERABLE_SECTION_TYPES", () => {
   });
 
   it("appends AUDIENCE_BAND after PROGRAM_DAYS", () => {
+    const programmeIndex = RENDERABLE_SECTION_TYPES.indexOf("PROGRAM_DAYS");
+    expect(
+      RENDERABLE_SECTION_TYPES.slice(programmeIndex, programmeIndex + 2),
+    ).toEqual(["PROGRAM_DAYS", "AUDIENCE_BAND"]);
+  });
+
+  it("appends SESSION_LIBRARY after AUDIENCE_BAND", () => {
     expect(RENDERABLE_SECTION_TYPES.slice(-2)).toEqual([
-      "PROGRAM_DAYS",
       "AUDIENCE_BAND",
+      "SESSION_LIBRARY",
     ]);
   });
 });
