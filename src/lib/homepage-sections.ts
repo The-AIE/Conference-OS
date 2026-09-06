@@ -102,56 +102,132 @@ const MAX_SECTIONS = 100;
 
 export interface ResolvedSection {
   /** Stable per-organization slug. Synthetic for defaults: `default:HERO`. */
-  key: string;
-  type: HomepageSectionType;
-  orderIndex: number;
+  readonly key: string;
+  readonly type: HomepageSectionType;
+  readonly orderIndex: number;
   /** Always a plain object with a null prototype, so callers can read fields unguarded. */
-  config: Record<string, unknown>;
+  readonly config: Record<string, unknown>;
   /** True when this came from DEFAULT_SECTION_ORDER rather than a row. */
-  isDefault: boolean;
+  readonly isDefault: boolean;
 }
 
-function defaults(): ResolvedSection[] {
-  return DEFAULT_SECTION_ORDER.map((type, index) => ({
-    key: `default:${type}`,
-    type,
-    orderIndex: index,
-    config: Object.create(null) as Record<string, unknown>,
-    isDefault: true,
-  }));
+/** A recognized registry candidate, retained even when its stored row is hidden. */
+export interface HomepageSectionCandidate extends ResolvedSection {
+  readonly isVisible: boolean;
+}
+
+export type HomepageSectionSnapshotStatus =
+  | 'unadopted'
+  | 'adopted'
+  | 'query-failure';
+
+/**
+ * One registry read, suitable for resolving several candidate campaign phases.
+ *
+ * `invalidRowCount` prevents an adopted registry made only of newer, unknown
+ * section types from being mistaken for an organization that never adopted
+ * the registry. Unknown rows themselves never escape this boundary.
+ */
+export interface HomepageSectionSnapshot {
+  readonly status: HomepageSectionSnapshotStatus;
+  readonly sections: readonly HomepageSectionCandidate[];
+  readonly invalidRowCount: number;
+}
+
+/** Structurally accepts a resolved campaign phase without importing campaign code. */
+export interface HomepageSectionVisibilityOverlay {
+  readonly showKeys?: readonly string[];
+  readonly hideKeys?: readonly string[];
+}
+
+function defaultCandidates(): readonly HomepageSectionCandidate[] {
+  return Object.freeze(
+    DEFAULT_SECTION_ORDER.map((type, index) =>
+      Object.freeze({
+        key: `default:${type}`,
+        type,
+        orderIndex: index,
+        config: readConfig(null),
+        isDefault: true,
+        isVisible: true,
+      }),
+    ),
+  );
 }
 
 /**
  * A config that is not a plain object is dropped rather than trusted.
  *
- * Returns a shallow copy on a null prototype, with the three prototype-chain
- * keys removed. The value arrives from the database as parsed JSON and is later
- * spread into renderer defaults; `{ "__proto__": {...} }` in a JSONB column
- * would otherwise become prototype pollution at the merge site rather than
- * here, which is a nasty place to discover it.
+ * Returns a deeply immutable copy on null-prototype objects, with the three
+ * prototype-chain keys removed at every depth. The value arrives from the
+ * database as parsed JSON and is later spread into renderer defaults;
+ * `{ "__proto__": {...} }` in a JSONB column would otherwise become prototype
+ * pollution at the merge site rather than here, which is a nasty place to
+ * discover it.
  */
 function readConfig(value: unknown): Record<string, unknown> {
   const out = Object.create(null) as Record<string, unknown>;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return Object.freeze(out);
+  }
 
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-    out[key] = entry;
+    out[key] = readConfigValue(entry);
   }
-  return out;
+  return Object.freeze(out);
+}
+
+function readConfigValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map(readConfigValue));
+  }
+  if (value && typeof value === 'object') {
+    return readConfig(value);
+  }
+  return value;
+}
+
+function snapshot(
+  status: HomepageSectionSnapshotStatus,
+  sections: readonly HomepageSectionCandidate[],
+  invalidRowCount = 0,
+): HomepageSectionSnapshot {
+  return Object.freeze({
+    status,
+    sections: Object.freeze([...sections]),
+    invalidRowCount,
+  });
+}
+
+function immutableCandidate(input: {
+  key: string;
+  type: HomepageSectionType;
+  orderIndex: number;
+  config: unknown;
+  isDefault: boolean;
+  isVisible: boolean;
+}): HomepageSectionCandidate {
+  return Object.freeze({
+    key: input.key,
+    type: input.type,
+    orderIndex: input.orderIndex,
+    config: readConfig(input.config),
+    isDefault: input.isDefault,
+    isVisible: input.isVisible,
+  });
 }
 
 /**
- * Visible, recognised sections for an organization, in order.
+ * All recognized section candidates for an organization, in registry order.
  *
- * Falls back to DEFAULT_SECTION_ORDER only when the organization has no rows at
- * all, or when the query itself fails. A tenant whose rows exist but are hidden
- * or unrecognised renders nothing — see rule 3 above.
+ * This read intentionally retains hidden rows. A campaign phase can therefore
+ * test several overlays against this one snapshot without querying again.
  */
-export async function loadHomepageSections(
+export async function loadHomepageSectionSnapshot(
   organizationId: string | null | undefined,
-): Promise<ResolvedSection[]> {
-  if (!organizationId) return defaults();
+): Promise<HomepageSectionSnapshot> {
+  if (!organizationId) return snapshot('unadopted', defaultCandidates());
 
   try {
     // Deliberately NOT filtered by isVisible in the query: filtering here
@@ -163,24 +239,26 @@ export async function loadHomepageSections(
       take: MAX_SECTIONS,
     });
 
-    if (rows.length === 0) return defaults();
+    if (rows.length === 0) {
+      return snapshot('unadopted', defaultCandidates());
+    }
 
-    const resolved: ResolvedSection[] = [];
+    const candidates: HomepageSectionCandidate[] = [];
     let unrecognised = 0;
 
     for (const row of rows) {
-      if (!row.isVisible) continue;
       if (!isHomepageSectionType(row.type)) {
         unrecognised += 1;
         continue;
       }
-      resolved.push({
+      candidates.push(immutableCandidate({
         key: row.key,
         type: row.type,
         orderIndex: row.orderIndex,
-        config: readConfig(row.config),
+        config: row.config,
         isDefault: false,
-      });
+        isVisible: row.isVisible,
+      }));
     }
 
     if (unrecognised > 0) {
@@ -189,7 +267,7 @@ export async function loadHomepageSections(
       log.warn('skipped unrecognised homepage section types', { organizationId, unrecognised });
     }
 
-    return resolved;
+    return snapshot('adopted', candidates, unrecognised);
   } catch (error) {
     log.warn('homepage section load failed, using default order', {
       code:
@@ -197,8 +275,63 @@ export async function loadHomepageSections(
           ? String((error as { code: unknown }).code)
           : 'unknown',
     });
-    return defaults();
+    return snapshot('query-failure', defaultCandidates());
   }
+}
+
+/**
+ * Resolve one phase's show/hide overlay against an already loaded snapshot.
+ *
+ * An overlay only changes candidates which already exist. Stored candidates
+ * can be shown or hidden, with hide taking precedence. An unadopted synthetic
+ * default can only be hidden. A query-failure snapshot remains the unchanged
+ * safety fallback rather than being mistaken for an unadopted tenant.
+ *
+ * The returned plan and every value reachable through it are fresh and frozen;
+ * applying one candidate phase can never mutate the cached registry snapshot
+ * used to evaluate another.
+ */
+export function applyHomepageSectionVisibility(
+  registry: HomepageSectionSnapshot,
+  overlay: HomepageSectionVisibilityOverlay = {},
+): readonly ResolvedSection[] {
+  const hideKeys =
+    registry.status === 'query-failure'
+      ? new Set<string>()
+      : new Set(overlay.hideKeys ?? []);
+  const showKeys =
+    registry.status === 'adopted'
+      ? new Set(overlay.showKeys ?? [])
+      : new Set<string>();
+  const plan: ResolvedSection[] = [];
+
+  for (const section of registry.sections) {
+    if (hideKeys.has(section.key)) continue;
+    if (!section.isVisible && !showKeys.has(section.key)) continue;
+
+    plan.push(
+      Object.freeze({
+        key: section.key,
+        type: section.type,
+        orderIndex: section.orderIndex,
+        config: readConfig(section.config),
+        isDefault: section.isDefault,
+      }),
+    );
+  }
+
+  return Object.freeze(plan);
+}
+
+/**
+ * Compatibility loader for existing callers. It performs the same one query
+ * and returns only the visible resolved sections as before.
+ */
+export async function loadHomepageSections(
+  organizationId: string | null | undefined,
+): Promise<ResolvedSection[]> {
+  const registry = await loadHomepageSectionSnapshot(organizationId);
+  return [...applyHomepageSectionVisibility(registry)];
 }
 
 /** True when `type` is in the resolved set. For call sites asking "should I render X?". */
