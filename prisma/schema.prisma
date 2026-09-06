@@ -403,6 +403,7 @@ model Organization {
   legalDocuments    OrganizationLegalDocument[]
   /// #1066: tenant-scoped karma activity rows (null organizationId = site-wide).
   karmaActivities   KarmaActivity[]
+  homepageSections  HomepageSection[]
 
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -5248,4 +5249,70 @@ model PartnerOnboardingInvite {
   @@index([sponsorId, status])
   @@index([eventSponsorId])
   @@index([status, expiresAt])
+}
+
+
+/// #1823 — the public homepage as data rather than a hardcoded sequence.
+///
+/// `src/app/(public)/page.tsx` fixed both WHICH sections render and in WHAT
+/// ORDER, in source. Every new marketing block meant editing that one file,
+/// for every tenant — the same shape of mistake as the era when the page
+/// literally WAS allthingsai.org, with names and stats compiled in as string
+/// literals. A row per section moves that decision into the database.
+///
+/// Absence stays a first-class state: no row means no section, and a section
+/// whose content is empty renders nothing rather than an empty shell.
+/// `key` is a stable per-organization slug, so seeds and admin edits are
+/// idempotent and one type may appear more than once (two photo collages, two
+/// commitment bands) without inventing a synthetic type for each.
+
+/// Frozen compatibility enum from the first #1823 preview migration.
+///
+/// Application code does not read or extend this vocabulary. The enum-backed
+/// database column remains only so databases that applied the original
+/// migration can converge without dropping or changing an existing column.
+enum HomepageSectionType {
+  HERO
+  AUDIENCE_BAND
+  PHOTO_COLLAGE
+  TESTIMONIALS
+  SPEAKERS
+  MANIFESTO
+  PLACE
+  COMMITMENT
+  TRACKS
+  PROGRAMME_DAYS
+  TICKETS
+  SPONSORSHIP
+  EVENTS_DIRECTORY
+  SIZZLE_REEL
+  NEWSLETTER
+  CONTACT
+  SCROLL_SET_PIECE
+}
+
+model HomepageSection {
+  id             String              @id @default(cuid())
+  organizationId String
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// Stable slug, unique per organization. Lets a type repeat and keeps seeds idempotent.
+  key            String
+  /// One of HOMEPAGE_SECTION_TYPES in src/lib/homepage-sections.ts. Deliberately
+  /// a String, not a Postgres enum: unknown values must be skippable at read
+  /// time rather than throwing during deserialisation, and adding or renaming a
+  /// block type must not need a migration.
+  type           String                  @map("typeText")
+  /// Retains the already-applied enum column. New rows receive HERO from the
+  /// database default; application reads and writes use typeText exclusively.
+  legacyType     HomepageSectionType     @default(HERO) @map("type") @ignore
+  orderIndex     Int                 @default(0)
+  isVisible      Boolean             @default(true)
+  /// Block-specific content. Shape is owned by the renderer for `type`;
+  /// unknown keys are ignored so a config can grow without a migration.
+  config         Json?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@unique([organizationId, key])
+  @@index([organizationId, orderIndex])
 }
