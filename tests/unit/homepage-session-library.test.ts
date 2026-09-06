@@ -466,9 +466,19 @@ describe('SESSION_LIBRARY SSR and click-to-load behavior', () => {
     expect(button?.getAttribute('aria-label')).toBe(
       'Play recording: A useful recorded session',
     );
-    expect(container.querySelector('a')?.getAttribute('href')).toBe(
+    const fallbackLink = container.querySelector('a');
+    expect(fallbackLink?.textContent).toBe('Watch on YouTube');
+    expect(fallbackLink?.getAttribute('aria-label')).toBe(
+      'Watch on YouTube: A useful recorded session (opens in a new tab)',
+    );
+    expect(fallbackLink?.getAttribute('href')).toBe(
       'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
     );
+    expect(fallbackLink?.getAttribute('target')).toBe('_blank');
+    expect(fallbackLink?.getAttribute('rel')?.split(' ').sort()).toEqual([
+      'noopener',
+      'noreferrer',
+    ]);
 
     await act(async () => button?.click());
 
@@ -478,6 +488,29 @@ describe('SESSION_LIBRARY SSR and click-to-load behavior', () => {
     );
     expect(iframe?.title).toBe('A useful recorded session recording');
     expect(container.querySelector('button')).toBeNull();
+  });
+
+  it('renders distinct session IDs sharing one video ID as distinct cards', () => {
+    const groups = prepareSessionLibrary(
+      [
+        candidate({ id: 'session-one', title: 'First source session' }),
+        candidate({ id: 'session-two', title: 'Second source session' }),
+      ],
+      2,
+    );
+    const packet: readonly SessionLibraryData[] = Object.freeze([
+      Object.freeze({ eventId: 'past-event', limit: 2, groups }),
+    ]);
+    const html = renderToStaticMarkup(
+      renderSessionLibrary(
+        rendererContext({ sessionLibraries: packet }),
+        { eventId: 'past-event', limit: 2 },
+      ),
+    );
+
+    expect(html.match(/<article\b/g)).toHaveLength(2);
+    expect(html).toContain('First source session');
+    expect(html).toContain('Second source session');
   });
 
   it('refuses a malformed video id at the client boundary', () => {

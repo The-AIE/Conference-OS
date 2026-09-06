@@ -69,7 +69,7 @@ export function YouTubeClickToLoad({
         href={watchUrl}
         target="_blank"
         rel="noopener noreferrer"
-        aria-label={`Watch recording on YouTube: ${title}`}
+        aria-label={`Watch on YouTube: ${title} (opens in a new tab)`}
         className="inline-flex text-sm font-medium text-[#66AAFF] underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#66AAFF]"
       >
         Watch on YouTube
