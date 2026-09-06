@@ -42,7 +42,6 @@ export const revalidate = 60;
 import type { MarqueeEntry } from '@/components/company-marquee';
 import { DemoDiscovery } from '@/components/demo-discovery';
 import {
-  RENDERABLE,
   RENDERERS,
   type HomeRenderContext,
 } from '@/components/homepage-renderers';
@@ -50,14 +49,15 @@ import type { PastSpeaker } from '@/components/past-speakers';
 import { isDemoFlagActive } from '@/lib/demo-mode';
 import { getDemoEnabledEvents } from '@/lib/demo-mode-server';
 import { getEventTypeCapabilities } from '@/lib/event-type';
-import { planHomepage, renderHomepage } from '@/lib/homepage-compose';
+import { renderHomepage } from '@/lib/homepage-compose';
+import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
 import { loadHomepageData } from '@/lib/homepage-data';
 import { loadHomepageSectionData } from '@/lib/homepage-section-data';
-import { loadHomepageSections } from '@/lib/homepage-sections';
 import {
   getSiteFooterEventsLinks,
   getSiteFooterLegalLinks,
 } from '@/lib/nav-items-query';
+import { HomepageCampaignPhaseBridge } from './homepage-campaign-phase-client';
 
 /** Literal non-company strings that appear in real speakerCompany data. */
 const NON_COMPANY_STRINGS = new Set([
@@ -168,8 +168,12 @@ export default async function Home({
     heroBgImageUrl || heroBgVideoUrl || heroBgPosterUrl
   );
 
-  const sections = await loadHomepageSections(org?.id ?? null);
-  const plan = planHomepage(sections, RENDERABLE);
+  // Shared with the public layout through React's request cache. Hero and
+  // sticky-header CTAs cannot resolve on opposite sides of a phase boundary,
+  // and the phase visibility overlay is applied to the same registry snapshot
+  // used to validate homepage-anchor destinations.
+  const campaignState = await loadHomepageCampaignState();
+  const plan = campaignState.plan;
   const sectionData = await loadHomepageSectionData(plan, {
     orgId: organization?.id ?? null,
     featuredEventId: featured?.id ?? null,
@@ -178,6 +182,11 @@ export default async function Home({
     org,
     featured,
     featuredCaps,
+    // The layout and hero consume the same request-cached phase. A secondary
+    // homepage-data read must not make only one surface fall back at a phase
+    // boundary; the resolver already fails the phase closed against its own
+    // featured-event snapshot and effective registry plan.
+    campaignPhase: campaignState.phase,
     siteName,
     tagline,
     posts,
@@ -198,6 +207,7 @@ export default async function Home({
     <div className="min-h-screen bg-space-900">
       {/* No skip link and no <main> here — the (public) layout owns both
           (WCAG 2.4.1). A second #main-content would be a duplicate id. */}
+      <HomepageCampaignPhaseBridge phase={campaignState.phase} />
       {demoActive && (
         <DemoDiscovery
           events={demoEvents.map((e: { id: string; slug: string; name: string; description: string | null; startDate: Date; endDate: Date }) => ({

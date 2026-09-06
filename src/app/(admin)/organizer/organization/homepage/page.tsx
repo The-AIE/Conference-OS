@@ -100,6 +100,12 @@ export default async function HomepageOrderPage() {
           Reorder or hide configured public homepage sections for this Organization. Section
           content and configuration stay read-only.
         </p>
+        <Link
+          href="/organizer/organization/homepage/campaign"
+          className="mt-3 inline-flex text-sm font-medium text-blue-400 hover:text-blue-300"
+        >
+          Manage campaign phases →
+        </Link>
       </header>
 
       {loadFailed ? (
