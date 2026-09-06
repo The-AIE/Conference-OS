@@ -6,8 +6,9 @@
 
 import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { fireEvent } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render } from '../helpers/component-render';
+import { render, screen } from '../helpers/component-render';
 import {
   HERO_PHOTO_SLIDE_INTERVAL_MS,
   HeroPhotoSlides,
@@ -209,6 +210,43 @@ describe('HeroPhotoSlides', () => {
     expect(activeImage(container)?.getAttribute('src')).toBe(slides[0].imageUrl);
   });
 
+  it('stays stable while manually paused and resumes on demand', () => {
+    vi.useFakeTimers();
+    installReducedMotion(false);
+    const { container } = render(createElement(HeroPhotoSlides, { slides }));
+
+    const pause = screen.getByRole('button', {
+      name: 'Pause photo slideshow',
+    });
+    const controlledId = pause.getAttribute('aria-controls');
+    expect(pause.getAttribute('aria-pressed')).toBe('false');
+    expect(controlledId).not.toBeNull();
+    expect(document.getElementById(controlledId ?? '')).not.toBeNull();
+
+    fireEvent.click(pause);
+    const resume = screen.getByRole('button', {
+      name: 'Resume photo slideshow',
+    });
+    expect(resume.getAttribute('aria-pressed')).toBe('true');
+
+    void act(() => vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS));
+    expect(activeImage(container)?.getAttribute('src')).toBe(slides[0].imageUrl);
+
+    fireEvent.click(resume);
+    void act(() => vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS));
+    expect(activeImage(container)?.getAttribute('src')).toBe(slides[1].imageUrl);
+  });
+
+  it('omits a motion control and timer for a single still photo', () => {
+    vi.useFakeTimers();
+    installReducedMotion(false);
+    const interval = vi.spyOn(window, 'setInterval');
+    render(createElement(HeroPhotoSlides, { slides: slides.slice(0, 1) }));
+
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(interval).not.toHaveBeenCalled();
+  });
+
   it('stays on the first frame when reduced motion is already requested', () => {
     vi.useFakeTimers();
     installReducedMotion(true);
@@ -221,22 +259,35 @@ describe('HeroPhotoSlides', () => {
 
     expect(activeImage(container)?.getAttribute('src')).toBe(slides[0].imageUrl);
     expect(interval).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('stops on the current frame when reduced motion changes live', () => {
+  it('stops on the current frame while reduced motion is live and resumes only after it clears', () => {
     vi.useFakeTimers();
     const motion = installReducedMotion(false);
     const { container } = render(createElement(HeroPhotoSlides, { slides }));
+
+    expect(
+      screen.getByRole('button', { name: 'Pause photo slideshow' }),
+    ).not.toBeNull();
 
     void act(() => vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS));
     expect(activeImage(container)?.getAttribute('src')).toBe(slides[1].imageUrl);
 
     motion.set(true);
+    expect(screen.queryByRole('button')).toBeNull();
     void act(() =>
       vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS * 3),
     );
 
     expect(activeImage(container)?.getAttribute('src')).toBe(slides[1].imageUrl);
+
+    motion.set(false);
+    expect(
+      screen.getByRole('button', { name: 'Pause photo slideshow' }),
+    ).not.toBeNull();
+    void act(() => vi.advanceTimersByTime(HERO_PHOTO_SLIDE_INTERVAL_MS));
+    expect(activeImage(container)?.getAttribute('src')).toBe(slides[2].imageUrl);
   });
 
   it('cleans up its timer and media-query subscription on unmount', () => {

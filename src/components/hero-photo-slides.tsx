@@ -6,7 +6,8 @@
 
 'use client';
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Pause, Play } from 'lucide-react';
+import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import type { HeroPhotoSlide } from '@/lib/homepage-hero-slides';
 
 export const HERO_PHOTO_SLIDE_INTERVAL_MS = 6_000;
@@ -47,19 +48,21 @@ export function HeroPhotoSlides({
   overlayClassName?: string;
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
+  const [manuallyPaused, setManuallyPaused] = useState(false);
   const reducedMotion = useSyncExternalStore(
     subscribeToReducedMotion,
     reducedMotionSnapshot,
     serverReducedMotionSnapshot,
   );
+  const slideshowId = useId();
 
   useEffect(() => {
-    if (slides.length < 2 || reducedMotion) return undefined;
+    if (slides.length < 2 || reducedMotion || manuallyPaused) return undefined;
     const timer = window.setInterval(() => {
       setActiveIndex((current) => (current + 1) % slides.length);
     }, HERO_PHOTO_SLIDE_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [reducedMotion, slides.length]);
+  }, [manuallyPaused, reducedMotion, slides.length]);
 
   if (slides.length === 0) return null;
 
@@ -69,26 +72,46 @@ export function HeroPhotoSlides({
 
   return (
     <div className="absolute inset-0 overflow-hidden">
-      {slides.map((slide, index) => {
-        const active = index === displayedIndex;
-        return (
-          // Native img preserves the existing organizationImage URL contract,
-          // including arbitrary hosted URLs and site-relative paths.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            key={`${slide.imageUrl}:${index}`}
-            src={slide.imageUrl}
-            alt={active ? slide.alt : ''}
-            aria-hidden={active ? undefined : true}
-            loading={index === 0 ? 'eager' : 'lazy'}
-            className={`${mediaClass} ${active ? 'opacity-100' : 'opacity-0'}`}
-          />
-        );
-      })}
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute inset-0 ${overlayClassName}`.trim()}
-      />
+      <div id={slideshowId} className="absolute inset-0">
+        {slides.map((slide, index) => {
+          const active = index === displayedIndex;
+          return (
+            // Native img preserves the existing organizationImage URL contract,
+            // including arbitrary hosted URLs and site-relative paths.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              key={`${slide.imageUrl}:${index}`}
+              src={slide.imageUrl}
+              alt={active ? slide.alt : ''}
+              aria-hidden={active ? undefined : true}
+              loading={index === 0 ? 'eager' : 'lazy'}
+              className={`${mediaClass} ${active ? 'opacity-100' : 'opacity-0'}`}
+            />
+          );
+        })}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 ${overlayClassName}`.trim()}
+        />
+      </div>
+      {slides.length > 1 && !reducedMotion ? (
+        <button
+          type="button"
+          onClick={() => setManuallyPaused((paused) => !paused)}
+          aria-label={
+            manuallyPaused ? 'Resume photo slideshow' : 'Pause photo slideshow'
+          }
+          aria-pressed={manuallyPaused}
+          aria-controls={slideshowId}
+          className="absolute bottom-4 right-4 z-20 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-space-900/80 text-white/80 transition-colors hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          {manuallyPaused ? (
+            <Play className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Pause className="h-4 w-4" aria-hidden="true" />
+          )}
+        </button>
+      ) : null}
     </div>
   );
 }
