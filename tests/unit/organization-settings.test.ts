@@ -29,6 +29,7 @@ vi.mock('@/lib/db', () => ({
 
 import {
   ORGANIZATION_IMAGE_URL_FIELDS,
+  ORGANIZATION_TEXT_FIELDS,
   ORGANIZATION_URL_FIELDS,
   ORGANIZATION_URL_MAX_LENGTH,
   classifyMissingOrganization,
@@ -141,6 +142,12 @@ describe('isValidEmail', () => {
 });
 
 describe('validateOrganizationInput', () => {
+  it('includes markSvgUrl in the editable, URL, and image-URL contracts', () => {
+    expect(ORGANIZATION_TEXT_FIELDS).toContain('markSvgUrl');
+    expect(ORGANIZATION_URL_FIELDS).toContain('markSvgUrl');
+    expect(ORGANIZATION_IMAGE_URL_FIELDS).toContain('markSvgUrl');
+  });
+
   it('requires a name', () => {
     expect(validateOrganizationInput({}).name).toBeDefined();
     expect(validateOrganizationInput({ name: '   ' }).name).toBeDefined();
@@ -152,6 +159,7 @@ describe('validateOrganizationInput', () => {
       validateOrganizationInput({
         name: 'AI Space Jam',
         logoUrl: '/brand/space-jam-lockup.svg',
+        markSvgUrl: '/brand/space-jam-mark.svg',
         contactEmail: 'hello@example.com',
         xUrl: 'https://x.com/example',
       })
@@ -227,6 +235,7 @@ describe('validateOrganizationInput', () => {
       validateOrganizationInput({
         name: 'AI Space Jam',
         logoUrl: 'https://cdn.example.com/brand/banner.webp',
+        markSvgUrl: '/brand/space-jam-mark.svg',
         faviconUrl: '/brand/space-jam-mark.svg',
         sizzlePosterUrl: 'https://cdn.example.com/poster.jpg',
       })
@@ -298,9 +307,11 @@ describe('normalizeOrganizationInput', () => {
     const out = normalizeOrganizationInput({
       name: 'AI Space Jam',
       logoUrl: '/brand/space-jam-lockup.svg',
+      markSvgUrl: ' marks.example.com/vector.svg ',
       linkedinUrl: 'https://linkedin.com/company/example',
     });
     expect(out.logoUrl).toBe('/brand/space-jam-lockup.svg');
+    expect(out.markSvgUrl).toBe('https://marks.example.com/vector.svg');
     expect(out.linkedinUrl).toBe('https://linkedin.com/company/example');
   });
 });

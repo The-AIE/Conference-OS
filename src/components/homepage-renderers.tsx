@@ -42,6 +42,7 @@ import { parseHeroPhotoSlides } from '@/lib/homepage-hero-slides';
 import type { SectionData } from '@/lib/homepage-section-data';
 import { getEventTypeLabel } from '@/lib/event-type';
 import type { NavLink } from '@/lib/nav-items';
+import { resolveOrganizationMark } from '@/lib/organization-mark';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 
 export interface HomeOrg {
@@ -49,6 +50,7 @@ export interface HomeOrg {
   heroSubhead: string | null;
   sizzlePosterUrl: string | null;
   contactEmail: string | null;
+  markSvgUrl: string | null;
   logoUrl: string | null;
   blurb: string | null;
   location: string | null;
@@ -476,18 +478,18 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
     );
     const showContactLink =
       Boolean(ctx.org?.contactEmail) && ctx.plannedSectionTypes.has('CONTACT');
+    const organizationMark = resolveOrganizationMark(ctx.org);
 
     return (
       <section aria-label="Site directory" className="border-t border-white/10 bg-space-900">
       <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:grid-cols-2 sm:px-6 lg:grid-cols-4 lg:px-8">
         <div className="sm:col-span-2 lg:col-span-1">
-          {/* Logo or name, never both — matches the header's single-mark
-              lockup (resolvePublicHeaderLogo). An org shows its logo by
-              default; the "switch to text only" option is simply not
-              setting a logo, same signal the header already uses. */}
-          {ctx.org?.logoUrl ? (
+          {/* Preferred mark, legacy logo, or name — exactly one lockup. The
+              site header consumes the same organization-mark resolver through
+              getPublicBrand while retaining its downstream product fallback. */}
+          {organizationMark ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={ctx.org.logoUrl} alt={ctx.siteName} width={40} height={40} className="mb-4 h-10 w-auto" />
+            <img src={organizationMark} alt={ctx.siteName} width={40} height={40} className="mb-4 h-10 w-auto" />
           ) : (
             <p className="text-lg font-bold text-white">{ctx.siteName}</p>
           )}

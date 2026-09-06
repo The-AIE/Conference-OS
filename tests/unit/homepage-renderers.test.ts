@@ -112,6 +112,7 @@ const fullOrg: HomeOrg = {
   heroSubhead: null,
   sizzlePosterUrl: 'https://example.test/poster.jpg',
   contactEmail: 'hello@example.test',
+  markSvgUrl: null,
   logoUrl: null,
   blurb: 'A gathering for operators.',
   location: 'Durham, NC',
@@ -319,6 +320,38 @@ describe('each key draws its own block from ctx', () => {
     expect(html).toContain('href="/speakers"');
     expect(html).toContain('Configured speakers');
     expect(html).toContain('Helios Terms');
+  });
+
+  it('SITE_DIRECTORY renders one preferred mark, then logo, then text fallback', () => {
+    const mark = markup('SITE_DIRECTORY', {
+      ...fullCtx,
+      org: {
+        ...fullOrg,
+        markSvgUrl: '/brand/vector-mark.svg',
+        logoUrl: '/brand/legacy-logo.png',
+      },
+    });
+    expect(mark).toContain('<img src="/brand/vector-mark.svg" alt="Helios Summit"');
+    expect(mark).not.toContain('<img src="/brand/legacy-logo.png"');
+    expect(mark.match(/<img /g)).toHaveLength(1);
+
+    const logo = markup('SITE_DIRECTORY', {
+      ...fullCtx,
+      org: {
+        ...fullOrg,
+        markSvgUrl: '  ',
+        logoUrl: '/brand/legacy-logo.png',
+      },
+    });
+    expect(logo).toContain('<img src="/brand/legacy-logo.png" alt="Helios Summit"');
+    expect(logo.match(/<img /g)).toHaveLength(1);
+
+    const text = markup('SITE_DIRECTORY', {
+      ...fullCtx,
+      org: { ...fullOrg, markSvgUrl: null, logoUrl: '  ' },
+    });
+    expect(text).not.toContain('<img ');
+    expect(text).toContain('>Helios Summit</p>');
   });
 });
 

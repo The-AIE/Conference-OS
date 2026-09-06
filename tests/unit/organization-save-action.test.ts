@@ -60,7 +60,10 @@ vi.mock('next/cache', () => ({
   updateTag: mocks.updateTag,
 }));
 
-import { saveOrganization } from '../../src/app/(admin)/organizer/organization/actions';
+import {
+  EDITABLE_FIELDS,
+  saveOrganization,
+} from '../../src/app/(admin)/organizer/organization/actions';
 
 describe('saveOrganization', () => {
   beforeEach(() => {
@@ -96,6 +99,10 @@ describe('saveOrganization', () => {
         },
       })
     );
+  });
+
+  it('exposes markSvgUrl through the action editable-field allowlist', () => {
+    expect(EDITABLE_FIELDS).toContain('markSvgUrl');
   });
 
   it('creates the singleton row when none exists yet', async () => {
@@ -250,6 +257,44 @@ describe('saveOrganization', () => {
         }),
       })
     );
+  });
+
+  it.each([
+    ['/brand/vector-mark.svg', '/brand/vector-mark.svg'],
+    ['https://cdn.example.com/vector-mark.svg', 'https://cdn.example.com/vector-mark.svg'],
+    ['marks.example.com/vector-mark.svg', 'https://marks.example.com/vector-mark.svg'],
+    ['   ', null],
+  ])('normalizes and saves vector mark URL %j', async (markSvgUrl, expected) => {
+    mocks.txFindFirst.mockResolvedValue({ id: 'org-1' });
+    mocks.txUpdate.mockResolvedValue({ id: 'org-1' });
+
+    const result = await saveOrganization({ name: 'AI Space Jam', markSvgUrl });
+
+    expect(result).toEqual({ ok: true });
+    expect(mocks.txUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'org-1' },
+        data: expect.objectContaining({ markSvgUrl: expected }),
+      }),
+    );
+  });
+
+  it.each([
+    'data:image/svg+xml;base64,PHN2Zy8+',
+    'javascript:alert(1)',
+    '//evil.example/mark.svg',
+    '/\t/evil.example/mark.svg',
+    '/\n/evil.example/mark.svg',
+    '/\r/evil.example/mark.svg',
+    `https://cdn.example.com/${'a'.repeat(2_048)}`,
+  ])('rejects hostile vector mark URL %j before persistence', async (markSvgUrl) => {
+    const result = await saveOrganization({ name: 'AI Space Jam', markSvgUrl });
+
+    expect(result.ok).toBe(false);
+    expect(result.errors?.markSvgUrl).toBeDefined();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.txUpdate).not.toHaveBeenCalled();
+    expect(mocks.txCreate).not.toHaveBeenCalled();
   });
 
   it('persists hosted sizzle video and poster URLs, never a data URI (#1212)', async () => {
