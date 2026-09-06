@@ -87,6 +87,7 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
   it('still allows the site-level (no-slug) branch its longer cache', async () => {
     mocks.organizationFindFirst.mockResolvedValue({
       name: 'Test Org',
+      markSvgUrl: null,
       logoUrl: null,
     });
     mocks.getSiteHeaderNav.mockResolvedValue([]);
@@ -101,5 +102,67 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
     // null/false/false (see the route's own comment on this branch) — if
     // that ever changes, this assertion should too.
     expect(cacheControl).toBe('public, max-age=60');
+  });
+
+  it('selects and exposes the preferred organization mark through the existing logoUrl payload', async () => {
+    mocks.organizationFindFirst.mockResolvedValue({
+      name: 'Test Org',
+      markSvgUrl: ' /brand/vector-mark.svg ',
+      logoUrl: '/brand/logo.png',
+    });
+    mocks.getSiteHeaderNav.mockResolvedValue([]);
+
+    const response = await GET(makeRequest());
+
+    expect(mocks.organizationFindFirst).toHaveBeenCalledWith({
+      select: { name: true, markSvgUrl: true, logoUrl: true },
+    });
+    await expect(response.json()).resolves.toMatchObject({
+      name: 'Test Org',
+      logoUrl: '/brand/vector-mark.svg',
+    });
+  });
+
+  it('falls back from a blank vector mark to the organization logo, then null', async () => {
+    mocks.getSiteHeaderNav.mockResolvedValue([]);
+    mocks.organizationFindFirst.mockResolvedValueOnce({
+      name: 'Test Org',
+      markSvgUrl: '  ',
+      logoUrl: '/brand/logo.png',
+    });
+
+    await expect((await GET(makeRequest())).json()).resolves.toMatchObject({
+      logoUrl: '/brand/logo.png',
+    });
+
+    mocks.organizationFindFirst.mockResolvedValueOnce({
+      name: 'Test Org',
+      markSvgUrl: null,
+      logoUrl: null,
+    });
+    await expect((await GET(makeRequest())).json()).resolves.toMatchObject({
+      logoUrl: null,
+    });
+  });
+
+  it('leaves event branding scoped to the event logo', async () => {
+    mocks.eventFindUnique.mockResolvedValue({
+      id: 'evt_2',
+      name: 'Event Brand',
+      logoUrl: '/events/event-brand.svg',
+      slug: 'event-brand',
+      ticketSaleOpen: false,
+      externalTicketUrl: null,
+      status: 'PUBLISHED',
+      endDate: new Date(Date.now() + 86_400_000),
+      features: {},
+      cfpOpen: false,
+    });
+    mocks.getEventHeaderNavOverride.mockResolvedValue(null);
+
+    await expect((await GET(makeRequest('event-brand'))).json()).resolves.toMatchObject({
+      name: 'Event Brand',
+      logoUrl: '/events/event-brand.svg',
+    });
   });
 });

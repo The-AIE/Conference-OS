@@ -10,6 +10,8 @@ import { toast } from 'sonner';
 import type { Organization } from '@prisma/client';
 import { saveOrganization } from './actions';
 import {
+  normalizeOrganizationInput,
+  organizationUrlFieldError,
   validateOrganizationInput,
   type OrganizationFieldErrors,
   type OrganizationTextField,
@@ -264,6 +266,7 @@ function initialState(org: Organization | null): FormState {
     name: v(org?.name),
     tagline: v(org?.tagline),
     logoUrl: v(org?.logoUrl),
+    markSvgUrl: v(org?.markSvgUrl),
     faviconUrl: v(org?.faviconUrl),
     location: v(org?.location),
     blurb: v(org?.blurb),
@@ -308,6 +311,12 @@ const SECTIONS: Array<{
         label: 'Logo URL',
         help: 'Upload a PNG/JPG/WebP, or paste a full URL (https://…) / site path such as /brand/space-jam-lockup.svg. Do not paste an inlined image (data:…).',
         placeholder: '/brand/space-jam-lockup.svg',
+      },
+      {
+        key: 'markSvgUrl',
+        label: 'Vector mark URL',
+        help: 'Paste a full URL (https://…) or site path to the organization mark. SVG is supported here as an external image URL; file upload is intentionally unavailable for SVG.',
+        placeholder: '/brand/space-jam-mark.svg',
       },
       {
         key: 'faviconUrl',
@@ -440,6 +449,12 @@ export default function OrganizationClient({ organization, events }: Props) {
           <div className="mt-5 grid gap-5 sm:grid-cols-2">
             {section.fields.map((f) => {
               const err = errors[f.key];
+              const previewUrl =
+                f.key === 'markSvgUrl'
+                  ? organizationUrlFieldError(form[f.key]) === undefined
+                    ? normalizeOrganizationInput({ markSvgUrl: form[f.key] }).markSvgUrl
+                    : null
+                  : form[f.key].trim() || null;
               const describedBy = [
                 f.help ? `${f.key}-help` : null,
                 err ? `${f.key}-error` : null,
@@ -527,14 +542,15 @@ export default function OrganizationClient({ organization, events }: Props) {
                     <p id={`${f.key}-help`} className="mt-1 text-xs text-gray-500">{f.help}</p>
                   )}
                   {(f.key === 'logoUrl' ||
+                    f.key === 'markSvgUrl' ||
                     f.key === 'sizzlePosterUrl' ||
                     f.key === 'heroBackgroundImageUrl' ||
                     f.key === 'heroBackgroundPosterUrl') &&
-                  form[f.key].trim() ? (
+                  previewUrl ? (
                     <div className="mt-2 flex h-10 max-w-xs items-center overflow-hidden rounded border border-gray-600 bg-gray-900 px-2">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={form[f.key].trim()}
+                        src={previewUrl}
                         alt=""
                         className="max-h-8 max-w-full object-contain"
                       />

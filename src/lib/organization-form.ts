@@ -28,6 +28,7 @@ export const ORGANIZATION_TEXT_FIELDS = [
   'name',
   'tagline',
   'logoUrl',
+  'markSvgUrl',
   'faviconUrl',
   'location',
   'blurb',
@@ -59,6 +60,7 @@ export type OrganizationTextField = (typeof ORGANIZATION_TEXT_FIELDS)[number];
  */
 export const ORGANIZATION_URL_FIELDS: readonly OrganizationTextField[] = [
   'logoUrl',
+  'markSvgUrl',
   'faviconUrl',
   'sizzleVideoUrl',
   'sizzlePosterUrl',
@@ -82,6 +84,7 @@ export const ORGANIZATION_URL_FIELDS: readonly OrganizationTextField[] = [
  */
 export const ORGANIZATION_IMAGE_URL_FIELDS: readonly OrganizationTextField[] = [
   'logoUrl',
+  'markSvgUrl',
   'faviconUrl',
   'sizzlePosterUrl',
   'heroBackgroundImageUrl',

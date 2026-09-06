@@ -23,6 +23,7 @@ import {
   resolvePublicTicketCta,
 } from '@/lib/external-ticket';
 import { getEventHeaderNavOverride, getSiteHeaderNav } from '@/lib/nav-items-query';
+import { resolveOrganizationMark } from '@/lib/organization-mark';
 import type { NavEntry } from '@/lib/public-event-nav';
 import {
   resolveVisualTemplate,
@@ -118,7 +119,7 @@ export async function getPublicBrand(
   if (!slug) {
     const [organization, siteNav] = await Promise.all([
       prisma.organization
-        .findFirst({ select: { name: true, logoUrl: true } })
+        .findFirst({ select: { name: true, markSvgUrl: true, logoUrl: true } })
         .catch(() => null),
       // #832: organizer-configured site header links, falling back to the
       // shipped defaults (News, About) inside getSiteHeaderNav() itself.
@@ -128,7 +129,7 @@ export async function getPublicBrand(
     return {
       eventSlug: '',
       name: organization?.name ?? null,
-      logoUrl: organization?.logoUrl ?? null,
+      logoUrl: resolveOrganizationMark(organization),
       registerCta: null,
       externalTicketUrl: null,
       showRegisterCta: false,
