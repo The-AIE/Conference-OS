@@ -14,6 +14,7 @@
 export const dynamic = 'force-dynamic';
 
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { classifyMissingOrganization, getOrganization } from '@/lib/organization';
@@ -59,6 +60,12 @@ export default async function OrganizationSettingsPage() {
           Your site&rsquo;s name, logo and links. The public homepage reads these
           values — there is one record for the whole deployment.
         </p>
+        <Link
+          href="/organizer/organization/homepage"
+          className="mt-4 inline-flex min-h-11 items-center rounded-md border border-gray-600 px-4 py-2 text-sm font-semibold text-gray-200 hover:bg-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
+        >
+          Manage homepage order and visibility
+        </Link>
       </header>
 
       {tableMissing ? (
