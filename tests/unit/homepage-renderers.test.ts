@@ -237,7 +237,7 @@ describe('RENDERERS map is exactly the renderable set', () => {
     expect(Object.keys(RENDERERS).sort()).toEqual(
       [...RENDERABLE_SECTION_TYPES].sort(),
     );
-    expect(RENDERABLE.size).toBe(12);
+    expect(RENDERABLE.size).toBe(13);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(RENDERABLE.has(type)).toBe(true);
     }
@@ -292,6 +292,24 @@ describe('each key draws its own block from ctx', () => {
     const html = markup('CONTACT');
     expect(html).toContain('id="contact"');
     expect(html).toContain('data-mock="ContactForm"');
+  });
+
+  it('AUDIENCE_BAND renders only its literal sourced config', () => {
+    const html = markup('AUDIENCE_BAND', fullCtx, {
+      anchor: 'Audience proof',
+      tiles: [
+        {
+          value: 'Test value',
+          label: 'Test label',
+          source: 'Test source',
+        },
+      ],
+    });
+
+    expect(html).toContain('Audience proof');
+    expect(html).toContain('Test value');
+    expect(html).toContain('Test label');
+    expect(html).toContain('Test source');
   });
 
   it('SITE_DIRECTORY renders the landmark and a footer link label from ctx', () => {

@@ -22,6 +22,7 @@ import { CountdownTimer } from '@/components/countdown-timer';
 import { EventsDirectory } from '@/components/events-directory';
 import { HeroBackgroundMedia } from '@/components/hero-background-media';
 import { HeroPhotoSlides } from '@/components/hero-photo-slides';
+import { renderAudienceBand } from '@/components/homepage/audience-band';
 import { renderManifesto } from '@/components/homepage/manifesto';
 import { renderTracks } from '@/components/homepage/tracks';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
@@ -586,4 +587,5 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
   MANIFESTO: renderManifesto,
   TRACKS: renderTracks,
   PROGRAM_DAYS: renderProgramDays,
+  AUDIENCE_BAND: renderAudienceBand,
 };

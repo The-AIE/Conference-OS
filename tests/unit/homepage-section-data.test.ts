@@ -71,13 +71,17 @@ describe('loadHomepageSectionData', () => {
       expect(args).toBe(ARGS);
       return { hero: 'ready' };
     });
-    const unsupported = vi.fn(async () => ({ unsupported: true }));
+    const audienceBand = vi.fn(async (args: SectionDataLoaderArgs) => {
+      invocationOrder.push('AUDIENCE_BAND');
+      expect(args).toBe(ARGS);
+      return { audienceBand: 'ready' };
+    });
     const inherited = vi.fn(async () => ({ inherited: true }));
     const unplanned = vi.fn(async () => ({ unplanned: true }));
     const loaders = Object.assign(Object.create({ CONTACT: inherited }), {
       NEWS: news,
       HERO: hero,
-      AUDIENCE_BAND: unsupported,
+      AUDIENCE_BAND: audienceBand,
       SITE_DIRECTORY: unplanned,
     }) as SectionDataLoaders;
 
@@ -87,13 +91,13 @@ describe('loadHomepageSectionData', () => {
       loaders,
     );
 
-    expect(invocationOrder).toEqual(['NEWS', 'HERO']);
+    expect(invocationOrder).toEqual(['NEWS', 'AUDIENCE_BAND', 'HERO']);
     expect(news).toHaveBeenCalledTimes(1);
+    expect(audienceBand).toHaveBeenCalledTimes(1);
     expect(hero).toHaveBeenCalledTimes(1);
-    expect(unsupported).not.toHaveBeenCalled();
     expect(inherited).not.toHaveBeenCalled();
     expect(unplanned).not.toHaveBeenCalled();
-    expect(Object.keys(result)).toEqual(['news', 'hero']);
+    expect(Object.keys(result)).toEqual(['news', 'audienceBand', 'hero']);
   });
 
   it('isolates synchronous throws and rejected promises without logging their contents', async () => {
