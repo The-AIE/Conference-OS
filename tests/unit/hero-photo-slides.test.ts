@@ -169,7 +169,7 @@ describe('parseHeroPhotoSlides', () => {
     ).toEqual([]);
   });
 
-  it('rejects authority-confusing characters while preserving encoded site paths', () => {
+  it('rejects backslash authority confusion while preserving encoded site paths', () => {
     expect(
       parseHeroPhotoSlides({
         slides: [
