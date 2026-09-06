@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   resolveCampaignPhase,
   type CampaignEventState,
+  type CampaignHomepageAnchorReadiness,
   type CampaignPhaseCandidate,
 } from '@/lib/campaign-phase';
 
@@ -46,13 +47,13 @@ function phase(
 function resolve(
   phases: readonly CampaignPhaseCandidate[],
   event: CampaignEventState = readyEvent,
-  effectiveHomepageSections: ReadonlySet<string> = new Set(),
+  isHomepageAnchorReady?: CampaignHomepageAnchorReadiness,
 ) {
   return resolveCampaignPhase({
     phases,
     now: NOW,
     event,
-    effectiveHomepageSections,
+    isHomepageAnchorReady,
   });
 }
 
@@ -165,24 +166,91 @@ describe('resolveCampaignPhase', () => {
     }
   });
 
-  it('gates known homepage anchors on the supplied effective plan', () => {
-    const table = [
-      ['/#events', 'EVENTS_DIRECTORY'],
-      ['/#past', 'EVENTS_DIRECTORY'],
-      ['/#news', 'NEWS'],
-      ['/#subscribe', 'NEWSLETTER'],
-      ['#contact', 'CONTACT'],
-    ] as const;
+  it('lets the latest phase re-enable its initially hidden CTA target', () => {
+    const baseVisibleKeys = new Set<string>();
+    const candidate = phase('contact-launch', '2026-09-01T00:00:00.000Z', {
+      ctaHref: '#contact',
+      showKeys: ['contact-row'],
+      hideKeys: [],
+    });
 
-    for (const [href, section] of table) {
-      const candidate = phase(section, '2026-09-01T00:00:00.000Z', {
-        ctaHref: href,
-      });
-      expect(resolve([candidate], readyEvent, new Set([section]))?.key).toBe(
-        section,
-      );
-      expect(resolve([candidate], readyEvent, new Set())).toBeNull();
-    }
+    const result = resolve([candidate], readyEvent, ({ href, phase }) => {
+      const effectiveKeys = new Set(baseVisibleKeys);
+      phase.showKeys.forEach((key) => effectiveKeys.add(key));
+      phase.hideKeys.forEach((key) => effectiveKeys.delete(key));
+      return href === '#contact' && effectiveKeys.has('contact-row');
+    });
+
+    expect(result?.key).toBe('contact-launch');
+    expect(result?.primaryCta.href).toBe('#contact');
+  });
+
+  it('falls back by whole phase when a phase hides its own CTA target', () => {
+    const baseVisibleKeys = new Set(['contact-row']);
+    const result = resolve(
+      [
+        phase('prior', '2026-08-01T00:00:00.000Z', {
+          ctaText: 'Learn more',
+          ctaHref: 'https://example.com/learn',
+        }),
+        phase('hide-contact', '2026-09-01T00:00:00.000Z', {
+          ctaHref: '/#contact',
+          showKeys: [],
+          hideKeys: ['contact-row'],
+        }),
+      ],
+      readyEvent,
+      ({ href, phase }) => {
+        const effectiveKeys = new Set(baseVisibleKeys);
+        phase.showKeys.forEach((key) => effectiveKeys.add(key));
+        phase.hideKeys.forEach((key) => effectiveKeys.delete(key));
+        return href === '/#contact' && effectiveKeys.has('contact-row');
+      },
+    );
+
+    expect(result?.key).toBe('prior');
+    expect(result?.primaryCta).toEqual({
+      text: 'Learn more',
+      href: 'https://example.com/learn',
+      external: true,
+    });
+    expect(result?.hideKeys).toEqual(['hide-prior']);
+  });
+
+  it('delegates future safe homepage anchors without a resolver map change', () => {
+    const isHomepageAnchorReady = vi.fn(({ href, phase }) => {
+      return href === '/#livestream-stage' && phase.key === 'livestream';
+    });
+    const candidate = phase('livestream', '2026-09-01T00:00:00.000Z', {
+      ctaHref: '/#livestream-stage',
+      showKeys: ['future-renderer-row'],
+      hideKeys: ['legacy-row'],
+    });
+
+    expect(
+      resolve([candidate], readyEvent, isHomepageAnchorReady)?.primaryCta.href,
+    ).toBe('/#livestream-stage');
+    expect(isHomepageAnchorReady).toHaveBeenCalledWith({
+      href: '/#livestream-stage',
+      phase: {
+        key: 'livestream',
+        showKeys: ['future-renderer-row'],
+        hideKeys: ['legacy-row'],
+      },
+    });
+  });
+
+  it('fails homepage anchors closed when the callback is absent or throws', () => {
+    const candidate = phase('contact', '2026-09-01T00:00:00.000Z', {
+      ctaHref: '#contact',
+    });
+
+    expect(resolve([candidate])).toBeNull();
+    expect(
+      resolve([candidate], readyEvent, () => {
+        throw new Error('overlay unavailable');
+      }),
+    ).toBeNull();
   });
 
   it('accepts normalized public HTTPS without fetching and rejects unsafe destinations', () => {

@@ -57,26 +57,34 @@ export interface ResolvedCampaignPhase {
   readonly hideKeys: readonly string[];
 }
 
+export interface CampaignHomepageAnchorPhase {
+  readonly key: string;
+  readonly showKeys: readonly string[];
+  readonly hideKeys: readonly string[];
+}
+
+export interface CampaignHomepageAnchorInput {
+  readonly href: string;
+  readonly phase: CampaignHomepageAnchorPhase;
+}
+
+/**
+ * Candidate-aware boundary owned by the eventual homepage overlay/consumer.
+ * The resolver never assumes which section key or renderer owns an anchor.
+ */
+export type CampaignHomepageAnchorReadiness = (
+  input: CampaignHomepageAnchorInput,
+) => boolean;
+
 export interface ResolveCampaignPhaseInput {
   phases: readonly CampaignPhaseCandidate[];
   now: Date;
   event: CampaignEventState;
-  /** Section types in the effective homepage plan after all visibility rules. */
-  effectiveHomepageSections: Iterable<string>;
+  /** Evaluates an anchor against this specific candidate's visibility overlay. */
+  isHomepageAnchorReady?: CampaignHomepageAnchorReadiness;
 }
 
-const HOMEPAGE_ANCHOR_SECTION = new Map<string, string>([
-  ['/#events', 'EVENTS_DIRECTORY'],
-  ['#events', 'EVENTS_DIRECTORY'],
-  ['/#past', 'EVENTS_DIRECTORY'],
-  ['#past', 'EVENTS_DIRECTORY'],
-  ['/#news', 'NEWS'],
-  ['#news', 'NEWS'],
-  ['/#subscribe', 'NEWSLETTER'],
-  ['#subscribe', 'NEWSLETTER'],
-  ['/#contact', 'CONTACT'],
-  ['#contact', 'CONTACT'],
-]);
+const SAFE_HOMEPAGE_ANCHOR = /^\/?#[^\u0000-\u0020\u007f/?#]+$/u;
 
 type ReadyDestination = Readonly<{ href: string; external: boolean }>;
 
@@ -84,7 +92,8 @@ function readyDestination(
   hrefInput: string,
   event: CampaignEventState,
   now: Date,
-  effectiveHomepageSections: ReadonlySet<string>,
+  phase: CampaignHomepageAnchorPhase,
+  isHomepageAnchorReady: CampaignHomepageAnchorReadiness | undefined,
 ): ReadyDestination | null {
   const href = hrefInput.trim();
   if (!href) return null;
@@ -115,11 +124,15 @@ function readyDestination(
     return event.cfpOpen ? { href, external: false } : null;
   }
 
-  const requiredSection = HOMEPAGE_ANCHOR_SECTION.get(href);
-  if (requiredSection) {
-    return effectiveHomepageSections.has(requiredSection)
-      ? { href, external: false }
-      : null;
+  if (SAFE_HOMEPAGE_ANCHOR.test(href)) {
+    if (!isHomepageAnchorReady) return null;
+    try {
+      return isHomepageAnchorReady(Object.freeze({ href, phase }))
+        ? { href, external: false }
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   // An organizer-supplied public HTTPS URL is an explicit readiness
@@ -141,7 +154,8 @@ function resolveCta(
   hrefInput: string | null,
   event: CampaignEventState,
   now: Date,
-  effectiveHomepageSections: ReadonlySet<string>,
+  phase: CampaignHomepageAnchorPhase,
+  isHomepageAnchorReady: CampaignHomepageAnchorReadiness | undefined,
 ): ResolvedCampaignCta | null {
   const text = textInput?.trim();
   const href = hrefInput?.trim();
@@ -151,7 +165,8 @@ function resolveCta(
     href,
     event,
     now,
-    effectiveHomepageSections,
+    phase,
+    isHomepageAnchorReady,
   );
   if (!destination) return null;
 
@@ -192,9 +207,6 @@ export function resolveCampaignPhase(
   const nowTime = input.now.getTime();
   if (Number.isNaN(nowTime)) return null;
 
-  const effectiveHomepageSections = new Set(
-    input.effectiveHomepageSections,
-  );
   const eligible = input.phases
     .filter((candidate) => {
       const startsAt = candidateDate(candidate);
@@ -204,12 +216,18 @@ export function resolveCampaignPhase(
     .sort(compareCandidate);
 
   for (const candidate of eligible) {
+    const phase = Object.freeze({
+      key: candidate.key,
+      showKeys: Object.freeze([...candidate.showKeys]),
+      hideKeys: Object.freeze([...candidate.hideKeys]),
+    });
     const primaryCta = resolveCta(
       candidate.ctaText,
       candidate.ctaHref,
       input.event,
       input.now,
-      effectiveHomepageSections,
+      phase,
+      input.isHomepageAnchorReady,
     );
     if (!primaryCta) continue;
 
@@ -218,21 +236,20 @@ export function resolveCampaignPhase(
       candidate.altHref,
       input.event,
       input.now,
-      effectiveHomepageSections,
+      phase,
+      input.isHomepageAnchorReady,
     );
     const startsAt = candidateDate(candidate);
     if (!startsAt) continue;
 
-    const showKeys = Object.freeze([...candidate.showKeys]);
-    const hideKeys = Object.freeze([...candidate.hideKeys]);
     return Object.freeze({
       key: candidate.key,
       label: candidate.label,
       startsAt: startsAt.toISOString(),
       primaryCta,
       secondaryCta,
-      showKeys,
-      hideKeys,
+      showKeys: phase.showKeys,
+      hideKeys: phase.hideKeys,
     });
   }
 

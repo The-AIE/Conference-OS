@@ -8,6 +8,7 @@ import 'server-only';
 
 import {
   resolveCampaignPhase,
+  type CampaignHomepageAnchorReadiness,
   type ResolvedCampaignPhase,
 } from '@/lib/campaign-phase';
 import { prisma } from '@/lib/db';
@@ -26,8 +27,8 @@ function databaseErrorCode(error: unknown): string {
 export interface LoadCampaignPhaseInput {
   eventId: string | null | undefined;
   now?: Date;
-  /** Section types in the effective homepage plan after visibility overlays. */
-  effectiveHomepageSections: Iterable<string>;
+  /** Evaluates an anchor against each candidate's visibility overlay. */
+  isHomepageAnchorReady?: CampaignHomepageAnchorReadiness;
 }
 
 /**
@@ -93,7 +94,7 @@ export async function loadCampaignPhase(
         scheduleStatus: event.scheduleStatus,
         cfpOpen: event.cfpOpen,
       },
-      effectiveHomepageSections: input.effectiveHomepageSections,
+      isHomepageAnchorReady: input.isHomepageAnchorReady,
     });
   } catch (error) {
     log.warn('campaign phase load failed; using no active phase', {

@@ -60,7 +60,6 @@ describe('loadCampaignPhase', () => {
     const result = await loadCampaignPhase({
       eventId: 'event-1',
       now: NOW,
-      effectiveHomepageSections: new Set(['HERO']),
     });
 
     expect(mocks.findUnique).toHaveBeenCalledWith({
@@ -87,12 +86,36 @@ describe('loadCampaignPhase', () => {
     expect(() => JSON.stringify(result)).not.toThrow();
   });
 
+  it('forwards candidate-aware homepage anchor readiness', async () => {
+    const row = eventRow();
+    row.campaignPhases[0].ctaHref = '#future-renderer';
+    row.campaignPhases[0].showKeys = ['future-renderer-row'];
+    row.campaignPhases[0].hideKeys = ['legacy-row'];
+    mocks.findUnique.mockResolvedValue(row);
+    const isHomepageAnchorReady = vi.fn(() => true);
+
+    const result = await loadCampaignPhase({
+      eventId: 'event-1',
+      now: NOW,
+      isHomepageAnchorReady,
+    });
+
+    expect(result?.primaryCta.href).toBe('#future-renderer');
+    expect(isHomepageAnchorReady).toHaveBeenCalledWith({
+      href: '#future-renderer',
+      phase: {
+        key: 'tickets',
+        showKeys: ['future-renderer-row'],
+        hideKeys: ['legacy-row'],
+      },
+    });
+  });
+
   it('returns null without a query when no featured eventId exists', async () => {
     await expect(
       loadCampaignPhase({
         eventId: null,
         now: NOW,
-        effectiveHomepageSections: [],
       }),
     ).resolves.toBeNull();
     expect(mocks.findUnique).not.toHaveBeenCalled();
@@ -105,7 +128,6 @@ describe('loadCampaignPhase', () => {
       loadCampaignPhase({
         eventId: 'missing',
         now: NOW,
-        effectiveHomepageSections: [],
       }),
     ).resolves.toBeNull();
     expect(mocks.warn).not.toHaveBeenCalled();
@@ -122,7 +144,6 @@ describe('loadCampaignPhase', () => {
         loadCampaignPhase({
           eventId: 'event-1',
           now: NOW,
-          effectiveHomepageSections: [],
         }),
       ).resolves.toBeNull();
       expect(mocks.warn).toHaveBeenCalledWith(
@@ -139,7 +160,6 @@ describe('loadCampaignPhase', () => {
       loadCampaignPhase({
         eventId: 'event-1',
         now: NOW,
-        effectiveHomepageSections: [],
       }),
     ).resolves.toBeNull();
     expect(mocks.warn).toHaveBeenCalledWith(
