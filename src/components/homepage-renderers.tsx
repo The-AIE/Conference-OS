@@ -21,6 +21,7 @@ import { ContactForm } from '@/components/contact-form';
 import { CountdownTimer } from '@/components/countdown-timer';
 import { EventsDirectory } from '@/components/events-directory';
 import { HeroBackgroundMedia } from '@/components/hero-background-media';
+import { renderManifesto } from '@/components/homepage/manifesto';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
 import { PastSpeakers } from '@/components/past-speakers';
 import type { PastSpeaker } from '@/components/past-speakers';
@@ -502,4 +503,5 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
       </section>
     );
   },
+  MANIFESTO: renderManifesto,
 };

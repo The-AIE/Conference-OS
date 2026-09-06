@@ -216,12 +216,12 @@ function mk(type: HomepageSectionType, key?: string): ResolvedSection {
   };
 }
 
-describe('RENDERERS map is exactly the nine', () => {
+describe('RENDERERS map is exactly the renderable set', () => {
   it('has the same keys as RENDERABLE_SECTION_TYPES, and RENDERABLE lists each', () => {
     expect(Object.keys(RENDERERS).sort()).toEqual(
       [...RENDERABLE_SECTION_TYPES].sort(),
     );
-    expect(RENDERABLE.size).toBe(9);
+    expect(RENDERABLE.size).toBe(10);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(RENDERABLE.has(type)).toBe(true);
     }
