@@ -1971,7 +1971,7 @@ export async function runCapture(input) {
 
   log("NEON_REHEARSAL_ROLLBACK_CAPTURE_BEGIN");
 
-  const pull = runPrisma(["db", "pull", "--print"]);
+  const pull = runPrisma(["db", "pull", "--print", "--force"]);
   assertPrismaSchema(pull.stdout);
   fsModule.writeFileSync(
     path.join(dir, "pre-apply.prisma"),
