@@ -12,6 +12,7 @@ import {
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
   resolveClerkFrontendApiHost,
+  resolveUploadThingFileHost,
   SENSITIVE_SURFACE_CACHE,
 } from "@/lib/security-headers";
 
@@ -29,6 +30,17 @@ function directive(csp: string, name: string): string {
   const found = csp.split(";").find((d) => d.trim().startsWith(name));
   expect(found, `missing CSP directive ${name}`).toBeDefined();
   return found!.trim();
+}
+
+function uploadThingToken(appId: string): string {
+  return Buffer.from(
+    JSON.stringify({ apiKey: "sk_test", appId, regions: ["sea1"] }),
+    "utf8",
+  )
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 describe("security headers", () => {
@@ -72,6 +84,14 @@ describe("security headers", () => {
     );
     expect(csp).toMatch(/script-src[^;]+'strict-dynamic'/);
     expect(csp).toMatch(/img-src[^;]+api\.dicebear\.com/);
+    const mediaSrc = directive(csp, "media-src");
+    expect(mediaSrc).toContain("'self'");
+    expect(mediaSrc).toContain("https://utfs.io");
+    expect(mediaSrc).toMatch(/https:\/\/(?:\*|[a-z0-9-]+)\.ufs\.sh/);
+    expect(mediaSrc).not.toContain("data:");
+    expect(mediaSrc).not.toContain("blob:");
+    expect(mediaSrc.split(/\s+/)).not.toContain("https:");
+    expect(mediaSrc.split(/\s+/)).not.toContain("*");
     expect(csp).toContain("object-src 'none'");
 
     // Critical: script-src must not reopen XSS via unsafe-inline.
@@ -133,6 +153,68 @@ describe("security headers", () => {
     // Sensitive surfaces (confirmation, organizer, auth) stay private.
     expect(SENSITIVE_SURFACE_CACHE).toBe("private, no-store");
     expect(SENSITIVE_SURFACE_CACHE).not.toContain("s-maxage");
+  });
+});
+
+describe("UploadThing file host in CSP (#1854 Packet A)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("resolves only a valid app id from a structurally valid token", () => {
+    expect(resolveUploadThingFileHost(uploadThingToken("tenant-files"))).toBe(
+      "tenant-files.ufs.sh",
+    );
+    for (const token of [
+      undefined,
+      "",
+      "not-base64-json",
+      Buffer.from(JSON.stringify({ appId: "tenant" })).toString("base64"),
+      uploadThingToken("evil.example"),
+      uploadThingToken("-bad"),
+      uploadThingToken("bad-"),
+      uploadThingToken("bad_host"),
+    ]) {
+      expect(resolveUploadThingFileHost(token)).toBeNull();
+    }
+  });
+
+  it("uses the exact configured v7 app origin without exposing token fields", async () => {
+    const token = uploadThingToken("tenant-files");
+    vi.stubEnv("UPLOADTHING_TOKEN", token);
+    vi.resetModules();
+    const { buildContentSecurityPolicy: buildCsp } = await import(
+      "@/lib/security-headers"
+    );
+    const csp = buildCsp({ nonce: "uploadthingExactHost" });
+    const mediaSrc = directive(csp, "media-src");
+
+    expect(mediaSrc).toBe(
+      "media-src 'self' https://utfs.io https://tenant-files.ufs.sh",
+    );
+    expect(mediaSrc).not.toContain("https://*.ufs.sh");
+    expect(csp).not.toContain(token);
+    expect(csp).not.toContain("sk_test");
+  });
+
+  it("falls back only to the bounded v7 provider host family", async () => {
+    vi.stubEnv("UPLOADTHING_TOKEN", "malformed");
+    vi.resetModules();
+    const { buildContentSecurityPolicy: buildCsp } = await import(
+      "@/lib/security-headers"
+    );
+    const csp = buildCsp({ nonce: "uploadthingBoundedFallback" });
+    const mediaSrc = directive(csp, "media-src");
+
+    expect(mediaSrc).toBe(
+      "media-src 'self' https://utfs.io https://*.ufs.sh",
+    );
+    expect(mediaSrc).not.toContain("data:");
+    expect(mediaSrc).not.toContain("blob:");
+    expect(mediaSrc.split(/\s+/)).not.toContain("https:");
+    expect(mediaSrc.split(/\s+/)).not.toContain("*");
+    expect(mediaSrc).not.toContain("uploadthing.com");
   });
 });
 

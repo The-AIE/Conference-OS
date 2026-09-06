@@ -38,6 +38,14 @@ import {
   validateOrganizationMediaUploadCandidate,
 } from '@/lib/organization-media-upload';
 import {
+  TESTIMONIAL_MEDIA_MAX_BYTES,
+  TESTIMONIAL_MEDIA_UPLOADTHING_ROUTES,
+  isAllowedTestimonialMediaContentType,
+  isAllowedTestimonialMediaSize,
+  isAllowedTestimonialMediaUrl,
+  validateTestimonialMediaUploadCandidate,
+} from '@/lib/testimonial-media-upload';
+import {
   BUG_REPORT_SCREENSHOT_MAX_BYTES,
   BUG_REPORT_SCREENSHOT_UPLOADTHING_ROUTES,
   isAllowedBugReportScreenshotContentType,
@@ -922,6 +930,64 @@ export const ourFileRouter = {
         sizeBytes: file.size,
         userId: metadata.userId,
       };
+    }),
+
+  /**
+   * Testimonial clips and WebVTT captions (#1854 Packet A).
+   *
+   * This route deliberately does not write EventTestimonial or any other row.
+   * It returns only the validated hosted URL; selecting a real clip, recording
+   * consent, and attaching that URL to a testimonial remain separate actions.
+   */
+  testimonialVideo: f(TESTIMONIAL_MEDIA_UPLOADTHING_ROUTES)
+    .middleware(async ({ files }) => {
+      if (!isClerkConfigured) {
+        throw new UploadThingError('Unauthorized');
+      }
+      const user = await getCurrentUser();
+      if (!user || user.role !== 'admin') {
+        throw new UploadThingError('Unauthorized');
+      }
+
+      const candidates = validateTestimonialMediaUploadCandidate(
+        files.map((file) => ({
+          name: file.name,
+          size: file.size,
+          type: file.type,
+        })),
+      );
+      if (!candidates.ok) {
+        throw new UploadThingError(candidates.error);
+      }
+
+      return { userId: user.id };
+    })
+    .onUploadComplete(async ({ file }) => {
+      const contentType = file.type || 'application/octet-stream';
+      if (!isAllowedTestimonialMediaContentType(contentType)) {
+        log.error('Rejected testimonial-media content type after upload');
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'File type not allowed. Upload an MP4, WebM, MOV, or WebVTT file.',
+        });
+      }
+      if (!isAllowedTestimonialMediaSize(file.size)) {
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: `File must be between 1 byte and ${TESTIMONIAL_MEDIA_MAX_BYTES} bytes`,
+        });
+      }
+
+      const url = file.ufsUrl || file.url;
+      if (!url || !isAllowedTestimonialMediaUrl(url)) {
+        log.error('Rejected non-UploadThing testimonial-media URL');
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'Invalid file URL',
+        });
+      }
+
+      return { url };
     }),
 } satisfies FileRouter;
 
