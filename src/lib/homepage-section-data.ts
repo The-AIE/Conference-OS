@@ -7,6 +7,7 @@
 import 'server-only';
 
 import { loadProgramDaysData } from '@/components/homepage/program-days';
+import { loadSessionLibraryData } from '@/components/homepage/session-library';
 import { loadTracksData } from '@/components/homepage/tracks';
 import {
   RENDERABLE_SECTION_TYPES,
@@ -33,6 +34,7 @@ export interface SectionDataLoaderArgs {
 
 export type SectionDataLoader = (
   args: SectionDataLoaderArgs,
+  configs?: readonly Record<string, unknown>[],
 ) => Promise<Partial<SectionData>>;
 
 export type SectionDataLoaders = Readonly<
@@ -44,10 +46,13 @@ export const SECTION_DATA_LOADERS: SectionDataLoaders = Object.freeze(
   Object.assign(Object.create(null) as SectionDataLoaders, {
     TRACKS: loadTracksData,
     PROGRAM_DAYS: loadProgramDaysData,
+    SESSION_LIBRARY: loadSessionLibraryData,
   }),
 );
 
-type HomepagePlan = ReadonlyArray<Pick<ResolvedSection, 'type'>>;
+type HomepagePlan = ReadonlyArray<
+  Pick<ResolvedSection, 'type'> & Partial<Pick<ResolvedSection, 'config'>>
+>;
 
 const RENDERABLE_TYPES: ReadonlySet<string> = new Set(
   RENDERABLE_SECTION_TYPES,
@@ -108,9 +113,12 @@ function stageResult(value: unknown): Record<string, unknown> | null {
 }
 
 /**
- * Run each registered loader represented in the renderable plan once. Calls
- * begin in first-plan-appearance order; Promise.allSettled then lets their I/O
- * overlap while preserving that same order for validation and merging.
+ * Run each registered loader represented in the renderable plan once. The
+ * loader also receives every configured row for its type, in plan order, so a
+ * config-backed loader can remain one invocation per type without reaching
+ * outside the effective plan. Calls begin in first-plan-appearance order;
+ * Promise.allSettled then lets their I/O overlap while preserving that same
+ * order for validation and merging.
  */
 export async function loadHomepageSectionData(
   plan: HomepagePlan,
@@ -143,9 +151,15 @@ export async function loadHomepageSectionData(
     }
 
     const loader = candidate as SectionDataLoader;
+    const configs = Object.freeze(
+      plan.flatMap((planned) => {
+        if (planned.type !== type || !planned.config) return [];
+        return [planned.config];
+      }),
+    );
     let promise: Promise<Partial<SectionData>>;
     try {
-      promise = Promise.resolve(loader(args));
+      promise = Promise.resolve(loader(args, configs));
     } catch {
       promise = Promise.reject();
     }

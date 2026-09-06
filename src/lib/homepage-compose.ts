@@ -36,6 +36,7 @@ export const RENDERABLE_SECTION_TYPES = [
   'TRACKS',
   'PROGRAM_DAYS',
   'AUDIENCE_BAND',
+  'SESSION_LIBRARY',
 ] as const;
 
 export type RenderableSectionType = (typeof RENDERABLE_SECTION_TYPES)[number];

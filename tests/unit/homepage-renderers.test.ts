@@ -237,7 +237,7 @@ describe('RENDERERS map is exactly the renderable set', () => {
     expect(Object.keys(RENDERERS).sort()).toEqual(
       [...RENDERABLE_SECTION_TYPES].sort(),
     );
-    expect(RENDERABLE.size).toBe(13);
+    expect(RENDERABLE.size).toBe(14);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(RENDERABLE.has(type)).toBe(true);
     }
@@ -310,6 +310,42 @@ describe('each key draws its own block from ctx', () => {
     expect(html).toContain('Test value');
     expect(html).toContain('Test label');
     expect(html).toContain('Test source');
+  });
+
+  it('SESSION_LIBRARY renders only the exact configured event packet', () => {
+    const html = markup(
+      'SESSION_LIBRARY',
+      {
+        ...fullCtx,
+        sectionData: {
+          sessionLibraries: [
+            {
+              eventId: 'past-event',
+              limit: 1,
+              groups: [
+                {
+                  key: 'track-1',
+                  name: 'Applied AI',
+                  orderIndex: 0,
+                  sessions: [
+                    {
+                      id: 'session-1',
+                      title: 'A recorded session',
+                      videoId: 'dQw4w9WgXcQ',
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      { eventId: 'past-event', limit: 1 },
+    );
+
+    expect(html).toContain('Applied AI');
+    expect(html).toContain('A recorded session');
+    expect(html).not.toMatch(/<iframe|<script|<img/i);
   });
 
   it('SITE_DIRECTORY renders the landmark and a footer link label from ctx', () => {
