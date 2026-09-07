@@ -7,6 +7,12 @@
 import type { Prisma } from '@prisma/client';
 import { useId, type ReactNode } from 'react';
 import type { HomeRenderContext } from '@/components/homepage-renderers';
+import {
+  createSessionLibraryEventResolver,
+  MAX_SESSION_LIBRARY_LIMIT,
+  parseSessionLibraryConfig,
+  type SessionLibraryConfig,
+} from '@/components/homepage/session-library-config';
 import { YouTubeClickToLoad } from '@/components/homepage/youtube-click-to-load';
 import { prisma } from '@/lib/db';
 import type {
@@ -15,9 +21,8 @@ import type {
 } from '@/lib/homepage-section-data';
 import { createLogger } from '@/lib/logger';
 
-const MAX_EVENT_ID_LENGTH = 200;
+const MAX_ID_LENGTH = 200;
 const MAX_RECORDING_URL_LENGTH = 2_048;
-const EVENT_ID = /^[A-Za-z0-9_-]+$/u;
 const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/u;
 const YOUTUBE_HOSTS = new Set([
   'youtube.com',
@@ -43,14 +48,10 @@ const OTHER_TRACK = Object.freeze({
   orderIndex: Number.MAX_SAFE_INTEGER,
 });
 
-export const MAX_SESSION_LIBRARY_LIMIT = 100;
+export { MAX_SESSION_LIBRARY_LIMIT, parseSessionLibraryConfig };
+export type { SessionLibraryConfig };
 
 const log = createLogger('homepage-session-library');
-
-export interface SessionLibraryConfig {
-  eventId: string;
-  limit: number;
-}
 
 export interface SessionLibraryCandidate {
   id: string;
@@ -86,7 +87,7 @@ export interface SessionLibraryGroup {
 }
 
 export interface SessionLibraryData {
-  readonly eventId: string;
+  readonly eventSlug: string;
   readonly limit: number;
   readonly groups: readonly SessionLibraryGroup[];
 }
@@ -124,30 +125,6 @@ function nonEmptyBoundedString(value: unknown, maxLength: number): string | null
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   return trimmed.length > 0 && trimmed.length <= maxLength ? trimmed : null;
-}
-
-/** Read the intentionally small config contract without inventing defaults. */
-export function parseSessionLibraryConfig(
-  config: unknown,
-): SessionLibraryConfig | null {
-  try {
-    if (!isRecord(config)) return null;
-    const eventId = nonEmptyBoundedString(config.eventId, MAX_EVENT_ID_LENGTH);
-    const limit = config.limit;
-    if (
-      !eventId ||
-      !EVENT_ID.test(eventId) ||
-      typeof limit !== 'number' ||
-      !Number.isInteger(limit) ||
-      limit < 1 ||
-      limit > MAX_SESSION_LIBRARY_LIMIT
-    ) {
-      return null;
-    }
-    return Object.freeze({ eventId, limit });
-  } catch {
-    return null;
-  }
 }
 
 function pathVideoId(pathname: string, prefix: string): string | null {
@@ -223,7 +200,7 @@ function normalizeTrack(
   | null {
   if (value === null) return OTHER_TRACK;
   if (!isRecord(value)) return null;
-  const key = nonEmptyBoundedString(value.id, MAX_EVENT_ID_LENGTH);
+  const key = nonEmptyBoundedString(value.id, MAX_ID_LENGTH);
   const name = nonEmptyBoundedString(value.name, 300);
   const orderIndex = value.orderIndex;
   if (
@@ -240,7 +217,7 @@ function normalizeTrack(
 function normalizeCandidate(value: unknown): PreparedSession | null {
   try {
     if (!isRecord(value)) return null;
-    const id = nonEmptyBoundedString(value.id, MAX_EVENT_ID_LENGTH);
+    const id = nonEmptyBoundedString(value.id, MAX_ID_LENGTH);
     const title = nonEmptyBoundedString(value.title, 1_000);
     const slug =
       value.slug === null ? null : nonEmptyBoundedString(value.slug, 300);
@@ -401,14 +378,13 @@ async function querySessionLibrary(
   });
 }
 
-/** Query only the explicitly configured public past events in this deployment. */
+/** Query only portable event slugs inside the exact singleton organization. */
 export const loadSessionLibraryData: SectionDataLoader = async (
   { orgId },
   configs = [],
 ) => {
-  const boundedOrgId = nonEmptyBoundedString(orgId, MAX_EVENT_ID_LENGTH);
   const empty = Object.freeze([]) as readonly SessionLibraryData[];
-  if (!boundedOrgId || !EVENT_ID.test(boundedOrgId) || !Array.isArray(configs)) {
+  if (!Array.isArray(configs)) {
     return { sessionLibraries: empty } satisfies Partial<SectionData>;
   }
 
@@ -417,7 +393,7 @@ export const loadSessionLibraryData: SectionDataLoader = async (
   for (const config of configs) {
     const parsed = parseSessionLibraryConfig(config);
     if (!parsed) continue;
-    const key = JSON.stringify([parsed.eventId, parsed.limit]);
+    const key = JSON.stringify([parsed.eventSlug, parsed.limit]);
     if (seenRequests.has(key)) continue;
     seenRequests.add(key);
     requests.push(parsed);
@@ -427,13 +403,22 @@ export const loadSessionLibraryData: SectionDataLoader = async (
   }
 
   const now = new Date();
-  const rowsByEvent = new Map<string, readonly unknown[]>();
+  const rowsBySlug = new Map<string, readonly unknown[] | null>();
   try {
+    const resolveEventId = await createSessionLibraryEventResolver(orgId);
+    if (!resolveEventId) {
+      return { sessionLibraries: empty } satisfies Partial<SectionData>;
+    }
     for (const request of requests) {
-      if (rowsByEvent.has(request.eventId)) continue;
-      rowsByEvent.set(
-        request.eventId,
-        await querySessionLibrary(request.eventId, now),
+      if (rowsBySlug.has(request.eventSlug)) continue;
+      const eventId = await resolveEventId(request.eventSlug);
+      if (!eventId) {
+        rowsBySlug.set(request.eventSlug, null);
+        continue;
+      }
+      rowsBySlug.set(
+        request.eventSlug,
+        await querySessionLibrary(eventId, now),
       );
     }
   } catch (error) {
@@ -446,16 +431,18 @@ export const loadSessionLibraryData: SectionDataLoader = async (
   }
 
   const sessionLibraries = Object.freeze(
-    requests.map((request) =>
-      Object.freeze({
-        eventId: request.eventId,
-        limit: request.limit,
-        groups: prepareSessionLibrary(
-          rowsByEvent.get(request.eventId) ?? [],
-          request.limit,
-        ),
-      }),
-    ),
+    requests.flatMap((request) => {
+      const rows = rowsBySlug.get(request.eventSlug);
+      return rows !== undefined && rows !== null
+        ? [
+            Object.freeze({
+              eventSlug: request.eventSlug,
+              limit: request.limit,
+              groups: prepareSessionLibrary(rows, request.limit),
+            }),
+          ]
+        : [];
+    }),
   );
   return { sessionLibraries } satisfies Partial<SectionData>;
 };
@@ -463,7 +450,7 @@ export const loadSessionLibraryData: SectionDataLoader = async (
 function normalizeRenderedSession(value: unknown): SessionLibrarySession | null {
   try {
     if (!isRecord(value)) return null;
-    const id = nonEmptyBoundedString(value.id, MAX_EVENT_ID_LENGTH);
+    const id = nonEmptyBoundedString(value.id, MAX_ID_LENGTH);
     const title = nonEmptyBoundedString(value.title, 1_000);
     const videoId = nonEmptyBoundedString(value.videoId, 11);
     if (
@@ -489,7 +476,7 @@ function readSessionLibraryGroups(
     const match = value.find(
       (candidate) =>
         isRecord(candidate) &&
-        candidate.eventId === config.eventId &&
+        candidate.eventSlug === config.eventSlug &&
         candidate.limit === config.limit,
     );
     if (!isRecord(match) || !Array.isArray(match.groups)) return null;
@@ -500,7 +487,7 @@ function readSessionLibraryGroups(
     let remaining = config.limit;
     for (const candidate of match.groups) {
       if (remaining === 0 || !isRecord(candidate)) break;
-      const key = nonEmptyBoundedString(candidate.key, MAX_EVENT_ID_LENGTH);
+      const key = nonEmptyBoundedString(candidate.key, MAX_ID_LENGTH);
       const name = nonEmptyBoundedString(candidate.name, 300);
       const orderIndex = candidate.orderIndex;
       if (
