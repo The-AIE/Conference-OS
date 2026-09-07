@@ -17,6 +17,11 @@ updates:
       # Intentionally minor+patch only — majors open outside this group.
       minor-and-patch:
         update-types: ["minor", "patch"]
+      # vitest and @vitest/* pin each other as exact-version peers, so their
+      # majors can only resolve when bumped together (tightly related pair).
+      vitest-major:
+        patterns: ["vitest", "@vitest/*"]
+        update-types: ["major"]
     open-pull-requests-limit: 5
     labels: ["dependencies"]
   - package-ecosystem: github-actions
