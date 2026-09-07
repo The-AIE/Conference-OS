@@ -39,6 +39,7 @@ export const RENDERABLE_SECTION_TYPES = [
   'SESSION_LIBRARY',
   'PLACE',
   'TESTIMONIALS',
+  'TICKETS',
 ] as const;
 
 export type RenderableSectionType = (typeof RENDERABLE_SECTION_TYPES)[number];
