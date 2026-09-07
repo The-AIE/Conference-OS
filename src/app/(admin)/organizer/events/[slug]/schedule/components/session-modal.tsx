@@ -16,6 +16,7 @@ import SessionImagePicker from './session-image-picker';
 import WorkshopMaterialsEditor from './workshop-materials-editor';
 import type { ScheduleSession, WorkshopMaterialSummary } from '../schedule-types';
 import { seededBadgeLabel } from '@/lib/seed-provenance';
+import { MAX_SPEAKER_BLURB_LENGTH } from '@/lib/speaker-blurb';
 
 // Matches schedule-builder.tsx: initial sessions come from page.tsx with
 // ISO string dates, sessions created/updated via server actions come back
@@ -72,6 +73,7 @@ export default function SessionModal({
     speakerTitle: '',
     speakerCompany: '',
     speakerBio: '',
+    speakerBlurb: '',
     speakerPhoto: '',
     speakerXHandle: '',
     speakerLinkedin: '',
@@ -119,6 +121,7 @@ export default function SessionModal({
         speakerTitle: session.speakerTitle || '',
         speakerCompany: session.speakerCompany || '',
         speakerBio: session.speakerBio || '',
+        speakerBlurb: session.speakerBlurb || '',
         speakerPhoto: session.speakerPhoto || '',
         speakerXHandle: session.speakerXHandle || '',
         speakerLinkedin: session.speakerLinkedin || '',
@@ -149,6 +152,7 @@ export default function SessionModal({
         speakerTitle: '',
         speakerCompany: '',
         speakerBio: '',
+        speakerBlurb: '',
         speakerPhoto: '',
         speakerXHandle: '',
         speakerLinkedin: '',
@@ -257,6 +261,7 @@ export default function SessionModal({
         speakerTitle: formData.speakerTitle || null,
         speakerCompany: formData.speakerCompany || null,
         speakerBio: formData.speakerBio || null,
+        speakerBlurb: formData.speakerBlurb,
         speakerPhoto: formData.speakerPhoto || null,
         speakerXHandle: formData.speakerXHandle || null,
         speakerLinkedin: formData.speakerLinkedin || null,
@@ -438,6 +443,30 @@ export default function SessionModal({
                   placeholder="e.g. Anthropic"
                 />
               </div>
+            </div>
+
+            <div className="mt-4">
+              <label
+                htmlFor="speaker-blurb"
+                className="block text-sm font-medium text-gray-300 mb-2"
+              >
+                Speaker one-liner
+              </label>
+              <input
+                id="speaker-blurb"
+                type="text"
+                name="speakerBlurb"
+                value={formData.speakerBlurb}
+                onChange={handleChange}
+                maxLength={MAX_SPEAKER_BLURB_LENGTH}
+                aria-describedby="speaker-blurb-help"
+                className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+                placeholder="A single verbatim line for the speaker card"
+              />
+              <p id="speaker-blurb-help" className="mt-1 text-xs text-gray-400">
+                Optional, one line, up to {MAX_SPEAKER_BLURB_LENGTH} characters.
+                Leave blank to omit it.
+              </p>
             </div>
 
             <div className="mt-4">

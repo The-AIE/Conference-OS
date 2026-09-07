@@ -49,6 +49,7 @@ import {
   createSession,
   updateSession,
 } from '../../src/app/(admin)/organizer/events/[slug]/schedule/actions';
+import { MAX_SPEAKER_BLURB_LENGTH } from '@/lib/speaker-blurb';
 
 const createInput = {
   title: 'Opening keynote',
@@ -270,5 +271,82 @@ describe('session recording actions', () => {
     expect(mocks.sessionFindFirstOrThrow).not.toHaveBeenCalled();
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('authenticates and preserves organizer-authored speaker blurb copy on create', async () => {
+    const speakerBlurb = '  Makes responsible AI operational.  ';
+
+    await createSession('event-1', { ...createInput, speakerBlurb });
+
+    expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.sessionCreate.mock.invocationCallOrder[0]
+    );
+    expect(mocks.sessionCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ speakerBlurb }),
+      })
+    );
+  });
+
+  it('keeps speaker blurb absent instead of deriving it from speaker bio', async () => {
+    const speakerBio = 'A deliberately longer biography that is not card copy.';
+
+    await createSession('event-1', { ...createInput, speakerBio });
+
+    expect(mocks.sessionCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          speakerBio,
+          speakerBlurb: null,
+        }),
+      })
+    );
+  });
+
+  it.each([
+    ['blank string', '', null],
+    ['whitespace', '   ', null],
+    ['explicit null', null, null],
+    ['verbatim copy', '  Ships trustworthy systems.  ', '  Ships trustworthy systems.  '],
+  ])('stores %s through the event-scoped update path', async (_name, value, expected) => {
+    await updateSession('event-1', 'session-1', { speakerBlurb: value });
+
+    expect(mocks.sessionFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'session-1', eventId: 'event-1' } })
+    );
+    expect(mocks.sessionUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'session-1', eventId: 'event-1' },
+      data: { speakerBlurb: expected },
+    });
+  });
+
+  it.each([
+    ['multiline', 'first\nsecond'],
+    ['over cap', 'x'.repeat(MAX_SPEAKER_BLURB_LENGTH + 1)],
+    ['non-string', { text: 'hostile packet' }],
+  ])('rejects %s speaker blurb input before any session write', async (_name, value) => {
+    await expect(
+      updateSession('event-1', 'session-1', {
+        speakerBlurb: value,
+      } as Parameters<typeof updateSession>[2])
+    ).rejects.toThrow();
+
+    expect(mocks.sessionFindFirst).not.toHaveBeenCalled();
+    expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.sessionFindFirstOrThrow).not.toHaveBeenCalled();
+  });
+
+  it('does not write a speaker blurb when authentication fails', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
+
+    await expect(
+      updateSession('event-1', 'session-1', {
+        speakerBlurb: 'Organizer-only copy',
+      })
+    ).rejects.toThrow('Unauthorized');
+
+    expect(mocks.sessionFindFirst).not.toHaveBeenCalled();
+    expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.sessionFindFirstOrThrow).not.toHaveBeenCalled();
   });
 });
