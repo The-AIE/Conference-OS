@@ -10,6 +10,7 @@ import { loadAudienceBandData } from '@/components/homepage/audience-band';
 import { loadProgramDaysData } from '@/components/homepage/program-days';
 import { loadSessionLibraryData } from '@/components/homepage/session-library';
 import { loadTracksData } from '@/components/homepage/tracks';
+import { loadTestimonialsData } from '@/lib/homepage-testimonials';
 import {
   RENDERABLE_SECTION_TYPES,
   type RenderableSectionType,
@@ -49,6 +50,7 @@ export const SECTION_DATA_LOADERS: SectionDataLoaders = Object.freeze(
     PROGRAM_DAYS: loadProgramDaysData,
     SESSION_LIBRARY: loadSessionLibraryData,
     AUDIENCE_BAND: loadAudienceBandData,
+    TESTIMONIALS: loadTestimonialsData,
   }),
 );
 

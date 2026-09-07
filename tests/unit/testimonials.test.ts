@@ -258,6 +258,7 @@ describe('testimonials helpers', () => {
     expect(queryFiles).toEqual([
       'src/app/(admin)/organizer/events/[slug]/settings/page.tsx',
       'src/app/(admin)/organizer/reviews/page.tsx',
+      'src/lib/homepage-testimonials.ts',
       'src/lib/testimonials.ts',
     ]);
 
@@ -271,5 +272,16 @@ describe('testimonials helpers', () => {
     expect(
       publicLoaderSource.match(/consentedAt:\s*\{\s*not:\s*null\s*\}/g)
     ).toHaveLength(2);
+
+    const homepageLoaderSource = readFileSync(
+      join(repoRoot, 'src/lib/homepage-testimonials.ts'),
+      'utf8'
+    );
+    expect(
+      homepageLoaderSource.match(/prisma\.eventTestimonial\.findMany\s*\(/g)
+    ).toHaveLength(1);
+    expect(
+      homepageLoaderSource.match(/consentedAt:\s*\{\s*not:\s*null\s*\}/g)
+    ).toHaveLength(1);
   });
 });
