@@ -77,6 +77,12 @@ describe('SPEAKERS style parser and packet boundary (#1920)', () => {
   });
 
   it('caps reads at thirteen existing rows without inspecting a fourteenth', () => {
+    const fourteenSafeRows = Array.from(
+      { length: MAX_HOMEPAGE_FLIP_SPEAKERS + 1 },
+      (_, index) => speaker(index + 1),
+    );
+    expect(normalizeHomepageFlipSpeakers(fourteenSafeRows)).toHaveLength(13);
+
     const packet = Array.from(
       { length: MAX_HOMEPAGE_FLIP_SPEAKERS },
       (_, index) => speaker(index + 1),
@@ -155,31 +161,31 @@ describe('SPEAKERS style parser and packet boundary (#1920)', () => {
     expect(getterCalls).toBe(0);
   });
 
-  it('preserves the existing grid packet fields while returning fresh safe rows', () => {
+  it('preserves every safe legacy grid value, row identity, and row beyond thirteen', () => {
     const original = speaker(1, {
-      title: '',
-      company: 'Analytical Engines',
-      blurb: 'Stored card line.',
+      name: ' Speaker\n\t\u200b\u0007One ',
+      title: ' Role\n\t\u200b\u0001 ',
+      company: ' Analytical\tEngines ',
+      blurb: ' Stored\ncard\tline. ',
+      photo: '/portraits/speaker one.jpg',
+      eventSlug: ' event\nslug ',
+      sessionId: ' session\tid ',
     });
+    const packet = [
+      original,
+      ...Array.from({ length: 14 }, (_, index) => speaker(index + 2)),
+    ];
 
-    const normalized = normalizeHomepageGridSpeakers([original]);
+    const normalized = normalizeHomepageGridSpeakers(packet);
 
-    expect(normalized).toEqual([
-      {
-        name: 'Speaker 1',
-        title: '',
-        company: 'Analytical Engines',
-        blurb: 'Stored card line.',
-        photo: 'https://images.example.test/speaker-1.jpg',
-        eventSlug: 'event-1',
-        sessionId: 'session-1',
-      },
-    ]);
-    expect(normalized[0]).not.toBe(original);
-    expect(normalized[0]).not.toHaveProperty('speakerBio');
+    expect(normalized).toBe(packet);
+    expect(normalized).toHaveLength(15);
+    expect(normalized[0]).toBe(original);
+    expect(normalized[0]).toStrictEqual(original);
+    expect(normalized.at(-1)?.name).toBe('Speaker 15');
   });
 
-  it('fails malformed and revoked top-level packets closed without throwing', () => {
+  it('fails hostile top-level packets and rows closed without invoking accessors', () => {
     const revoked = Proxy.revocable([], {});
     revoked.revoke();
     for (const packet of [null, {}, 'speakers', revoked.proxy]) {
@@ -188,6 +194,30 @@ describe('SPEAKERS style parser and packet boundary (#1920)', () => {
       expect(() => normalizeHomepageFlipSpeakers(packet)).not.toThrow();
       expect(normalizeHomepageFlipSpeakers(packet)).toEqual([]);
     }
+
+    let getterCalls = 0;
+    const accessorRow = Object.defineProperty({}, 'name', {
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return 'Accessor speaker';
+      },
+    });
+    const hostileRow = new Proxy(speaker(1), {
+      ownKeys() {
+        throw new Error('private row trap');
+      },
+    });
+
+    for (const packet of [
+      [accessorRow],
+      [hostileRow],
+      [speaker(1, { title: 7 })],
+    ]) {
+      expect(() => normalizeHomepageGridSpeakers(packet)).not.toThrow();
+      expect(normalizeHomepageGridSpeakers(packet)).toEqual([]);
+    }
+    expect(getterCalls).toBe(0);
   });
 });
 

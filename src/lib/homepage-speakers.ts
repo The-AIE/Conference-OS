@@ -5,6 +5,7 @@
  */
 
 import { normalizeSpeakerBlurb } from '@/lib/speaker-blurb';
+import type { PastSpeaker } from '@/components/past-speakers';
 
 export const MAX_HOMEPAGE_FLIP_SPEAKERS = 13;
 
@@ -19,7 +20,9 @@ export interface HomepageFlipSpeaker {
   photo: string | null;
 }
 
-export interface HomepageGridSpeaker {
+export type HomepageGridSpeaker = PastSpeaker;
+
+interface NormalizedFlipSpeakerSource {
   name: string;
   title: string | null;
   company: string | null;
@@ -92,7 +95,48 @@ export function parseSpeakersConfig(config: unknown): SpeakersConfig {
   return { style: style === 'flip' ? 'flip' : 'grid' };
 }
 
-function normalizeGridSpeaker(value: unknown): HomepageGridSpeaker | null {
+const GRID_STRING_FIELDS = [
+  'title',
+  'company',
+  'blurb',
+  'photo',
+  'eventSlug',
+  'sessionId',
+] as const;
+
+function isSafeGridSpeaker(value: unknown): value is PastSpeaker {
+  if (!isPlainRecord(value)) return false;
+
+  try {
+    // PastSpeakers reads fields directly. Reject accessors anywhere on the row
+    // so a hostile extra property cannot become reachable in a future legacy
+    // renderer change, but preserve every data value and the row identity.
+    for (const key of Reflect.ownKeys(value)) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(value, key);
+      if (!descriptor || !Object.hasOwn(descriptor, 'value')) return false;
+    }
+
+    const name = Reflect.getOwnPropertyDescriptor(value, 'name');
+    if (!name || !Object.hasOwn(name, 'value') || typeof name.value !== 'string') {
+      return false;
+    }
+
+    for (const key of GRID_STRING_FIELDS) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(value, key);
+      if (!descriptor) continue;
+      if (!Object.hasOwn(descriptor, 'value')) return false;
+      const field = descriptor.value;
+      if (field !== null && field !== undefined && typeof field !== 'string') {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeFlipSpeaker(value: unknown): NormalizedFlipSpeakerSource | null {
   if (!isPlainRecord(value)) return null;
   const name = visibleStoredText(ownData(value, 'name'));
   if (!name) return null;
@@ -127,13 +171,39 @@ function boundedPacketRows(packet: unknown): unknown[] {
   return rows;
 }
 
-/** A fresh safe packet keeps the existing grid HTML stable for valid rows. */
+/**
+ * Validate the legacy grid packet without normalizing or bounding it. The
+ * default renderer historically handed this exact array to PastSpeakers, so
+ * every safe typed value and row beyond the flip-only cap must retain its
+ * original identity and byte-level rendering semantics.
+ */
 export function normalizeHomepageGridSpeakers(
   packet: unknown,
 ): HomepageGridSpeaker[] {
-  return boundedPacketRows(packet)
-    .map(normalizeGridSpeaker)
-    .filter((speaker): speaker is HomepageGridSpeaker => speaker !== null);
+  if (!isArray(packet)) return [];
+  try {
+    const length = Reflect.getOwnPropertyDescriptor(packet, 'length')?.value;
+    if (
+      typeof length !== 'number' ||
+      !Number.isSafeInteger(length) ||
+      length < 0
+    ) {
+      return [];
+    }
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(packet, String(index));
+      if (
+        !descriptor ||
+        !Object.hasOwn(descriptor, 'value') ||
+        !isSafeGridSpeaker(descriptor.value)
+      ) {
+        return [];
+      }
+    }
+    return packet as HomepageGridSpeaker[];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -144,16 +214,21 @@ export function normalizeHomepageGridSpeakers(
 export function normalizeHomepageFlipSpeakers(
   packet: unknown,
 ): HomepageFlipSpeaker[] {
-  return normalizeHomepageGridSpeakers(packet).flatMap((speaker) =>
-    speaker.title && speaker.title.trim().length > 0
-      ? [
-          {
-            name: speaker.name,
-            title: speaker.title,
-            blurb: speaker.blurb,
-            photo: speaker.photo,
-          },
-        ]
-      : [],
-  );
+  return boundedPacketRows(packet)
+    .map(normalizeFlipSpeaker)
+    .filter(
+      (speaker): speaker is NormalizedFlipSpeakerSource => speaker !== null,
+    )
+    .flatMap((speaker) =>
+      speaker.title && speaker.title.trim().length > 0
+        ? [
+            {
+              name: speaker.name,
+              title: speaker.title,
+              blurb: speaker.blurb,
+              photo: speaker.photo,
+            },
+          ]
+        : [],
+    );
 }

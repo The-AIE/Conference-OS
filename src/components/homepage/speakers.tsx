@@ -20,13 +20,15 @@ export function renderSpeakers(
   config: Record<string, unknown>,
 ): ReactNode {
   const speakerStyle = parseSpeakersConfig(config).style;
-  const gridSpeakers = normalizeHomepageGridSpeakers(ctx.pastSpeakers);
-  if (gridSpeakers.length === 0) return null;
   const flipSpeakers =
     speakerStyle === 'flip'
-      ? normalizeHomepageFlipSpeakers(gridSpeakers)
-      : [];
-  if (speakerStyle === 'flip' && flipSpeakers.length === 0) return null;
+      ? normalizeHomepageFlipSpeakers(ctx.pastSpeakers)
+      : null;
+  const gridSpeakers =
+    speakerStyle === 'grid'
+      ? normalizeHomepageGridSpeakers(ctx.pastSpeakers)
+      : null;
+  if ((flipSpeakers ?? gridSpeakers)?.length === 0) return null;
 
   return (
     <section className="bg-[#0d1a30] py-16 sm:py-20">
@@ -40,9 +42,9 @@ export function renderSpeakers(
           </h2>
         </div>
         {speakerStyle === 'flip' ? (
-          <SpeakerFlipGrid speakers={flipSpeakers} />
+          <SpeakerFlipGrid speakers={flipSpeakers ?? []} />
         ) : (
-          <PastSpeakers speakers={gridSpeakers} />
+          <PastSpeakers speakers={gridSpeakers ?? []} />
         )}
         <p className="mt-10 text-center">
           <Link
