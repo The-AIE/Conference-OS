@@ -14,6 +14,12 @@ import type { HomeRenderContext } from '@/components/homepage-renderers';
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    organization: {
+      findMany: vi.fn(),
+    },
+    event: {
+      findMany: vi.fn(),
+    },
     session: {
       findMany: vi.fn(),
     },
@@ -41,12 +47,14 @@ import {
 } from '@/lib/homepage-section-data';
 
 const FIND_MANY = vi.mocked(prisma.session.findMany);
+const FIND_ORGANIZATIONS = vi.mocked(prisma.organization.findMany);
+const FIND_EVENTS = vi.mocked(prisma.event.findMany);
 const NOW = new Date('2027-01-01T00:00:00.000Z');
 const LOADER_ARGS: SectionDataLoaderArgs = {
   orgId: 'org-1',
   featuredEventId: 'future-event-not-used',
 };
-const CONFIG = Object.freeze({ eventId: 'past-event', limit: 1 });
+const CONFIG = Object.freeze({ eventSlug: 'past-event', limit: 1 });
 
 function candidate(
   overrides: Partial<SessionLibraryCandidate> = {},
@@ -68,54 +76,77 @@ function candidate(
   };
 }
 
+function mockPortableEventResolution(
+  eventSlug = 'past-event',
+  eventId = 'internal-event-id',
+): void {
+  FIND_ORGANIZATIONS.mockResolvedValue([{ id: 'org-1' }] as never);
+  FIND_EVENTS.mockResolvedValue([{ id: eventId, slug: eventSlug }] as never);
+}
+
 function rendererContext(sectionData: Readonly<SectionData>): HomeRenderContext {
   return { sectionData } as HomeRenderContext;
 }
 
 describe('SESSION_LIBRARY config and YouTube normalization', () => {
-  it('requires an explicit bounded eventId and integer limit with no tenant defaults', () => {
+  it('requires an explicit normalized eventSlug and integer limit with no tenant defaults', () => {
     expect(
-      parseSessionLibraryConfig({ eventId: ' past-event ', limit: 57 }),
-    ).toEqual({ eventId: 'past-event', limit: 57 });
+      parseSessionLibraryConfig({ eventSlug: ' PAST-Event ', limit: 57 }),
+    ).toEqual({ eventSlug: 'past-event', limit: 57 });
     expect(
       parseSessionLibraryConfig({
-        eventId: 'e'.repeat(200),
+        eventSlug: 'e'.repeat(200),
         limit: MAX_SESSION_LIBRARY_LIMIT,
         ignored: 'not returned',
       }),
     ).toEqual({
-      eventId: 'e'.repeat(200),
+      eventSlug: 'e'.repeat(200),
       limit: MAX_SESSION_LIBRARY_LIMIT,
     });
 
     for (const input of [
       null,
       {},
-      { eventId: '', limit: 1 },
-      { eventId: 'event id with spaces', limit: 1 },
-      { eventId: 'e'.repeat(201), limit: 1 },
-      { eventId: 'event-1' },
-      { eventId: 'event-1', limit: 0 },
-      { eventId: 'event-1', limit: MAX_SESSION_LIBRARY_LIMIT + 1 },
-      { eventId: 'event-1', limit: 1.5 },
-      { eventId: 'event-1', limit: '57' },
+      { eventId: 'internal-event-id', limit: 1 },
+      { eventSlug: '', limit: 1 },
+      { eventSlug: 'event slug with spaces', limit: 1 },
+      { eventSlug: '../event', limit: 1 },
+      { eventSlug: 'e'.repeat(201), limit: 1 },
+      { eventSlug: 'event-1' },
+      { eventSlug: 'event-1', limit: 0 },
+      { eventSlug: 'event-1', limit: MAX_SESSION_LIBRARY_LIMIT + 1 },
+      { eventSlug: 'event-1', limit: 1.5 },
+      { eventSlug: 'event-1', limit: '57' },
     ]) {
       expect(parseSessionLibraryConfig(input)).toBeNull();
     }
   });
 
-  it('fails closed for hostile config access without throwing', () => {
+  it('requires own data properties and fails closed for hostile config access', () => {
+    const inherited = Object.create({
+      eventSlug: 'inherited-event',
+      limit: 1,
+    }) as Record<string, unknown>;
+    const getter = vi.fn(() => 'getter-event');
+    const accessorConfig = { limit: 1 } as Record<string, unknown>;
+    Object.defineProperty(accessorConfig, 'eventSlug', {
+      enumerable: true,
+      get: getter,
+    });
     const hostile = new Proxy(
       {},
       {
-        get() {
+        getOwnPropertyDescriptor() {
           throw new Error('private config detail');
         },
       },
     );
 
-    expect(() => parseSessionLibraryConfig(hostile)).not.toThrow();
-    expect(parseSessionLibraryConfig(hostile)).toBeNull();
+    for (const candidate of [inherited, accessorConfig, hostile]) {
+      expect(() => parseSessionLibraryConfig(candidate)).not.toThrow();
+      expect(parseSessionLibraryConfig(candidate)).toBeNull();
+    }
+    expect(getter).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -151,7 +182,7 @@ describe('SESSION_LIBRARY config and YouTube normalization', () => {
 
 describe('SESSION_LIBRARY data preparation and loading', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
   });
@@ -240,6 +271,7 @@ describe('SESSION_LIBRARY data preparation and loading', () => {
   });
 
   it('queries only the explicit public past event and applies the limit after URL eligibility', async () => {
+    mockPortableEventResolution();
     FIND_MANY.mockResolvedValue([
       candidate({ id: 'invalid-first', recordingUrl: 'https://evil.test/video' }),
       candidate({ id: 'valid-second', title: 'Valid recording' }),
@@ -249,7 +281,7 @@ describe('SESSION_LIBRARY data preparation and loading', () => {
 
     expect(result.sessionLibraries).toEqual([
       {
-        eventId: 'past-event',
+        eventSlug: 'past-event',
         limit: 1,
         groups: [
           expect.objectContaining({
@@ -259,10 +291,21 @@ describe('SESSION_LIBRARY data preparation and loading', () => {
         ],
       },
     ]);
+    expect(FIND_ORGANIZATIONS).toHaveBeenCalledTimes(1);
+    expect(FIND_ORGANIZATIONS).toHaveBeenCalledWith({
+      select: { id: true },
+      take: 2,
+    });
+    expect(FIND_EVENTS).toHaveBeenCalledTimes(1);
+    expect(FIND_EVENTS).toHaveBeenCalledWith({
+      where: { slug: 'past-event' },
+      select: { id: true, slug: true },
+      take: 2,
+    });
     expect(FIND_MANY).toHaveBeenCalledTimes(1);
     expect(FIND_MANY).toHaveBeenCalledWith({
       where: {
-        eventId: 'past-event',
+        eventId: 'internal-event-id',
         isPublished: true,
         sessionType: { not: 'WORKSHOP' },
         recordingUrl: { not: null },
@@ -294,54 +337,131 @@ describe('SESSION_LIBRARY data preparation and loading', () => {
         { id: 'asc' },
       ],
     });
+    expect(JSON.stringify(result)).not.toContain('internal-event-id');
+    expect(JSON.stringify(result)).not.toContain('eventId');
   });
 
-  it('does not query without a tenant-owned valid config', async () => {
-    await expect(loadSessionLibraryData(LOADER_ARGS, [{}])).resolves.toEqual({
+  it.each([
+    ['no config', LOADER_ARGS, []],
+    ['missing slug', LOADER_ARGS, [{ limit: 1 }]],
+    ['legacy internal id', LOADER_ARGS, [{ eventId: 'past-event', limit: 1 }]],
+    ['unsafe slug', LOADER_ARGS, [{ eventSlug: '../past-event', limit: 1 }]],
+    [
+      'missing organization id',
+      { orgId: null, featuredEventId: 'unused' },
+      [CONFIG],
+    ],
+  ])('does not query for %s', async (_name, args, configs) => {
+    await expect(loadSessionLibraryData(args, configs)).resolves.toEqual({
       sessionLibraries: [],
     });
-    expect(FIND_MANY).not.toHaveBeenCalled();
-
-    await expect(
-      loadSessionLibraryData(
-        { orgId: null, featuredEventId: 'past-event' },
-        [CONFIG],
-      ),
-    ).resolves.toEqual({ sessionLibraries: [] });
+    expect(FIND_ORGANIZATIONS).not.toHaveBeenCalled();
+    expect(FIND_EVENTS).not.toHaveBeenCalled();
     expect(FIND_MANY).not.toHaveBeenCalled();
   });
 
-  it('deduplicates selected event queries while retaining each requested limit', async () => {
+  it.each([
+    ['zero organizations', []],
+    ['wrong organization', [{ id: 'another-org' }]],
+    ['ambiguous organizations', [{ id: 'org-1' }, { id: 'another-org' }]],
+  ])('fails closed for %s without resolving an event', async (_name, rows) => {
+    FIND_ORGANIZATIONS.mockResolvedValue(rows as never);
+
+    await expect(
+      loadSessionLibraryData(LOADER_ARGS, [CONFIG]),
+    ).resolves.toEqual({
+      sessionLibraries: [],
+    });
+    expect(FIND_EVENTS).not.toHaveBeenCalled();
+    expect(FIND_MANY).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['unknown slug', []],
+    [
+      'ambiguous slug',
+      [
+        { id: 'event-one', slug: 'past-event' },
+        { id: 'event-two', slug: 'past-event' },
+      ],
+    ],
+    ['mismatched slug', [{ id: 'event-one', slug: 'another-event' }]],
+    ['unsafe id', [{ id: 'unsafe event id', slug: 'past-event' }]],
+  ])('fails closed for an %s match', async (_name, rows) => {
+    FIND_ORGANIZATIONS.mockResolvedValue([{ id: 'org-1' }] as never);
+    FIND_EVENTS.mockResolvedValue(rows as never);
+
+    await expect(
+      loadSessionLibraryData(LOADER_ARGS, [CONFIG]),
+    ).resolves.toEqual({
+      sessionLibraries: [],
+    });
+    expect(FIND_EVENTS).toHaveBeenCalledWith({
+      where: { slug: 'past-event' },
+      select: { id: true, slug: true },
+      take: 2,
+    });
+    expect(FIND_MANY).not.toHaveBeenCalled();
+  });
+
+  it('deduplicates an unknown portable slug across independent limits', async () => {
+    FIND_ORGANIZATIONS.mockResolvedValue([{ id: 'org-1' }] as never);
+    FIND_EVENTS.mockResolvedValue([]);
+
+    await expect(
+      loadSessionLibraryData(LOADER_ARGS, [
+        { eventSlug: 'missing-event', limit: 1 },
+        { eventSlug: 'missing-event', limit: 2 },
+      ]),
+    ).resolves.toEqual({ sessionLibraries: [] });
+    expect(FIND_ORGANIZATIONS).toHaveBeenCalledTimes(1);
+    expect(FIND_EVENTS).toHaveBeenCalledTimes(1);
+    expect(FIND_MANY).not.toHaveBeenCalled();
+  });
+
+  it('deduplicates equivalent slug resolution and session reads while retaining limit order', async () => {
+    mockPortableEventResolution();
     FIND_MANY.mockResolvedValue([candidate()] as never);
 
     const sectionData = await loadHomepageSectionData(
       [
-        { type: 'SESSION_LIBRARY', config: CONFIG },
         {
           type: 'SESSION_LIBRARY',
-          config: { eventId: 'past-event', limit: 2 },
+          config: { eventSlug: ' PAST-Event ', limit: 2 },
         },
-        { type: 'SESSION_LIBRARY', config: CONFIG },
+        {
+          type: 'SESSION_LIBRARY',
+          config: { eventSlug: 'past-event', limit: 1 },
+        },
+        {
+          type: 'SESSION_LIBRARY',
+          config: { eventSlug: 'past-event', limit: 2 },
+        },
       ],
       LOADER_ARGS,
     );
 
     expect(SECTION_DATA_LOADERS.SESSION_LIBRARY).toBe(loadSessionLibraryData);
+    expect(FIND_ORGANIZATIONS).toHaveBeenCalledTimes(1);
+    expect(FIND_EVENTS).toHaveBeenCalledTimes(1);
     expect(FIND_MANY).toHaveBeenCalledTimes(1);
-    expect(sectionData.sessionLibraries?.map(({ eventId, limit }) => ({
-      eventId,
-      limit,
-    }))).toEqual([
-      { eventId: 'past-event', limit: 1 },
-      { eventId: 'past-event', limit: 2 },
+    expect(
+      sectionData.sessionLibraries?.map(({ eventSlug, limit }) => ({
+        eventSlug,
+        limit,
+      })),
+    ).toEqual([
+      { eventSlug: 'past-event', limit: 2 },
+      { eventSlug: 'past-event', limit: 1 },
     ]);
   });
 
-  it.each(['P2021', 'P2022']) (
+  it.each(['P2021', 'P2022'])(
     'degrades a missing storage error %s to no slice with one sanitized log',
     async (code) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      FIND_MANY.mockRejectedValue(
+      FIND_ORGANIZATIONS.mockResolvedValue([{ id: 'org-1' }] as never);
+      FIND_EVENTS.mockRejectedValue(
         Object.assign(new Error('private database detail'), { code }),
       );
 
@@ -358,11 +478,29 @@ describe('SESSION_LIBRARY data preparation and loading', () => {
   );
 
   it('rethrows an unexpected query failure for sanitized aggregator isolation', async () => {
+    mockPortableEventResolution();
     FIND_MANY.mockRejectedValue(new Error('private database detail'));
 
     await expect(
       loadSessionLibraryData(LOADER_ARGS, [CONFIG]),
     ).rejects.toThrow('private database detail');
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const result = await loadHomepageSectionData(
+      [{ type: 'SESSION_LIBRARY', config: CONFIG }, { type: 'HERO' }],
+      LOADER_ARGS,
+      {
+        SESSION_LIBRARY: loadSessionLibraryData,
+        HERO: async () => ({ healthy: true }),
+      },
+    );
+    expect(result).toEqual({ healthy: true });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('SESSION_LIBRARY');
+    expect(String(warn.mock.calls[0]?.[0])).not.toContain(
+      'private database detail',
+    );
+    warn.mockRestore();
   });
 });
 
@@ -392,7 +530,7 @@ describe('SESSION_LIBRARY SSR and click-to-load behavior', () => {
       1,
     );
     const packet: readonly SessionLibraryData[] = Object.freeze([
-      Object.freeze({ eventId: 'past-event', limit: 1, groups }),
+      Object.freeze({ eventSlug: 'past-event', limit: 1, groups }),
     ]);
     const html = renderToStaticMarkup(
       renderSessionLibrary(
@@ -415,10 +553,16 @@ describe('SESSION_LIBRARY SSR and click-to-load behavior', () => {
     expect(html).not.toContain('evil.test');
   });
 
-  it('fails closed for invalid config, another event packet, and hostile data', () => {
+  it('matches only portable normalized slugs and fails closed for legacy ids or hostile data', () => {
     const groups = prepareSessionLibrary([candidate()], 1);
     const wrongEvent = Object.freeze([
-      Object.freeze({ eventId: 'other-event', limit: 1, groups }),
+      Object.freeze({ eventSlug: 'other-event', limit: 1, groups }),
+    ]);
+    const legacyIdPacket = Object.freeze([
+      Object.freeze({ eventId: 'past-event', limit: 1, groups }),
+    ]);
+    const portablePacket = Object.freeze([
+      Object.freeze({ eventSlug: 'past-event', limit: 1, groups }),
     ]);
     const hostile = new Proxy(
       {},
@@ -436,6 +580,23 @@ describe('SESSION_LIBRARY SSR and click-to-load behavior', () => {
         CONFIG,
       ),
     ).toBeNull();
+    expect(
+      renderSessionLibrary(
+        rendererContext({
+          sessionLibraries:
+            legacyIdPacket as unknown as readonly SessionLibraryData[],
+        }),
+        CONFIG,
+      ),
+    ).toBeNull();
+    expect(
+      renderToStaticMarkup(
+        renderSessionLibrary(
+          rendererContext({ sessionLibraries: portablePacket }),
+          { eventSlug: ' PAST-Event ', limit: 1 },
+        ),
+      ),
+    ).toContain('Applied AI');
     expect(() =>
       renderSessionLibrary(
         rendererContext({ sessionLibraries: hostile as never }),
@@ -509,12 +670,12 @@ describe('SESSION_LIBRARY SSR and click-to-load behavior', () => {
       2,
     );
     const packet: readonly SessionLibraryData[] = Object.freeze([
-      Object.freeze({ eventId: 'past-event', limit: 2, groups }),
+      Object.freeze({ eventSlug: 'past-event', limit: 2, groups }),
     ]);
     const html = renderToStaticMarkup(
       renderSessionLibrary(
         rendererContext({ sessionLibraries: packet }),
-        { eventId: 'past-event', limit: 2 },
+        { eventSlug: 'past-event', limit: 2 },
       ),
     );
 

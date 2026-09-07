@@ -320,7 +320,7 @@ describe('each key draws its own block from ctx', () => {
         sectionData: {
           sessionLibraries: [
             {
-              eventId: 'past-event',
+              eventSlug: 'past-event',
               limit: 1,
               groups: [
                 {
@@ -340,7 +340,7 @@ describe('each key draws its own block from ctx', () => {
           ],
         },
       },
-      { eventId: 'past-event', limit: 1 },
+      { eventSlug: 'past-event', limit: 1 },
     );
 
     expect(html).toContain('Applied AI');
