@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
+  getPublicTicketRemainingCounts: vi.fn(),
   registrationGroupBy: vi.fn(),
 }));
 
@@ -20,6 +21,10 @@ vi.mock("@/lib/db", () => ({
     event: { findUnique: mocks.eventFindUnique },
     registration: { groupBy: mocks.registrationGroupBy },
   },
+}));
+
+vi.mock("@/lib/public-ticket-remaining", () => ({
+  getPublicTicketRemainingCounts: mocks.getPublicTicketRemainingCounts,
 }));
 
 import type { HomeRenderContext } from "@/components/homepage-renderers";
@@ -45,6 +50,8 @@ function ticket(overrides: Record<string, unknown> = {}) {
     id: "general",
     price: 2500,
     quantity: 10,
+    name: "General admission",
+    publishRemainingCount: false,
     isComped: false,
     isScholarship: false,
     saleStartsAt: null,
@@ -116,6 +123,7 @@ describe("TICKETS fail-closed config and SSR renderer", () => {
       publishFloorPrice: false,
       publishOnSaleDate: true,
     });
+    expect(parseTicketsConfig({ publishRemainingCount: true })).toBeNull();
 
     const inherited = Object.create({ publishFloorPrice: true });
     expect(parseTicketsConfig(inherited)).toBeNull();
@@ -167,6 +175,175 @@ describe("TICKETS fail-closed config and SSR renderer", () => {
     const dateOnly = markup(data, { publishOnSaleDate: true });
     expect(dateOnly).toContain("January 31, 2026");
     expect(dateOnly).not.toContain("$12.34");
+  });
+
+  it("renders approved per-tier scarcity copy only for explicit verified rows", () => {
+    const remainingCounts = [
+      {
+        ticketTypeId: "general",
+        ticketTypeName: "General admission",
+        publishRemainingCount: true,
+        remaining: 4,
+        quantity: 100,
+      },
+      {
+        ticketTypeId: "vip",
+        ticketTypeName: "VIP",
+        publishRemainingCount: true,
+        remaining: 1,
+        quantity: 20,
+      },
+    ];
+
+    const rendered = markup({ remainingCounts }, {});
+    expect(rendered).toContain("General admission");
+    expect(rendered).toContain("Only 4 left");
+    expect(rendered).toContain("VIP");
+    expect(rendered).toContain("Only 1 left");
+    expect(rendered).not.toContain("general");
+
+    expect(
+      markup(
+        {
+          remainingCounts: [
+            { ...remainingCounts[0], publishRemainingCount: false },
+          ],
+        },
+        {},
+      ),
+    ).toBe("");
+    expect(
+      markup(
+        {
+          remainingCounts: [
+            { ...remainingCounts[0], publishRemainingCount: "true" },
+          ],
+        },
+        {},
+      ),
+    ).toBe("");
+  });
+
+  it("preserves prior output exactly when remaining counts are absent or suppressed", () => {
+    const publication = {
+      floorPriceCents: 1234,
+      onSaleDate: "2026-02-01T01:00:00.000Z",
+      timezone: "America/Los_Angeles",
+    };
+    const existing = markup(publication, {
+      publishFloorPrice: true,
+      publishOnSaleDate: true,
+    });
+
+    expect(
+      markup(publication, {
+        publishFloorPrice: true,
+        publishOnSaleDate: true,
+        publishRemainingCount: false,
+      }),
+    ).toBe(existing);
+    expect(
+      markup(
+        { ...publication, remainingCounts: [] },
+        {
+          publishFloorPrice: true,
+          publishOnSaleDate: true,
+          publishRemainingCount: true,
+        },
+      ),
+    ).toBe(existing);
+  });
+
+  it("fails closed for plentiful, malformed, and hostile count packets", () => {
+    const candidates: unknown[] = [
+      {},
+      { remainingCounts: "private" },
+      {
+        remainingCounts: [
+          {
+            ticketTypeId: "plentiful",
+            ticketTypeName: "Plentiful",
+            publishRemainingCount: true,
+            remaining: 90,
+            quantity: 100,
+          },
+        ],
+      },
+      {
+        remainingCounts: [
+          {
+            ticketTypeId: "negative",
+            ticketTypeName: "Negative",
+            publishRemainingCount: true,
+            remaining: -1,
+            quantity: 100,
+          },
+          {
+            ticketTypeId: "fraction",
+            ticketTypeName: "Fraction",
+            publishRemainingCount: true,
+            remaining: 1.5,
+            quantity: 100,
+          },
+          {
+            ticketTypeId: "overflow",
+            ticketTypeName: "Overflow",
+            publishRemainingCount: true,
+            remaining: 101,
+            quantity: 100,
+          },
+          {
+            ticketTypeId: "blank-name",
+            ticketTypeName: "   ",
+            publishRemainingCount: true,
+            remaining: 1,
+            quantity: 100,
+          },
+        ],
+      },
+    ];
+    for (const candidate of candidates) {
+      expect(markup(candidate, {})).toBe("");
+    }
+
+    const hostileRow = new Proxy(
+      {},
+      {
+        getOwnPropertyDescriptor() {
+          throw new Error("private row trap detail");
+        },
+      },
+    );
+    expect(() =>
+      markup(
+        { remainingCounts: [hostileRow] },
+        {},
+      ),
+    ).not.toThrow();
+    expect(
+      markup(
+        { remainingCounts: [hostileRow] },
+        {},
+      ),
+    ).toBe("");
+
+    const hostileArray = new Proxy([], {
+      getOwnPropertyDescriptor() {
+        throw new Error("private array trap detail");
+      },
+    });
+    expect(() =>
+      markup(
+        { remainingCounts: hostileArray },
+        {},
+      ),
+    ).not.toThrow();
+    expect(
+      markup(
+        { remainingCounts: hostileArray },
+        {},
+      ),
+    ).toBe("");
   });
 
   it("returns null when opt-in data is absent, stale, unsafe, or hostile", () => {
@@ -226,7 +403,10 @@ describe("TICKETS fail-closed config and SSR renderer", () => {
     expect(source).toContain("annotatePublicTicketsWithLadders(");
     expect(source).toContain("formatCentsUsd(");
     expect(source).toContain("formatEventDateInTimeZone(");
-    expect(source).not.toMatch(/All Things AI|\bATA\b|\$149|scarcity/i);
+    expect(source).toContain("getPublicTicketRemainingCounts(");
+    expect(source).toContain("formatPublishedTicketRemainingLabel(");
+    expect(source).not.toMatch(/All Things AI|\bATA\b|\$149/i);
+    expect(source).not.toMatch(/["'`]Only \d+ (?:tickets?|spots?) left["'`]/i);
     expect(source).not.toMatch(/<a\b|<Link\b|href=/);
     expect(source).not.toContain(".sold");
     expect(source).not.toMatch(/DEFAULT.*(PRICE|DATE|TICKET)/);
@@ -238,6 +418,7 @@ describe("TICKETS featured-event loader", () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
     vi.resetAllMocks();
+    mocks.getPublicTicketRemainingCounts.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -245,12 +426,18 @@ describe("TICKETS featured-event loader", () => {
     vi.restoreAllMocks();
   });
 
-  it("does not read when the event or explicit publication request is absent", async () => {
+  it("does not read when the featured event is absent", async () => {
     await expect(
       loadTicketsData({ ...LOADER_ARGS, featuredEventId: null }, [
         { publishFloorPrice: true },
       ]),
     ).resolves.toEqual({});
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.getPublicTicketRemainingCounts).not.toHaveBeenCalled();
+    expect(mocks.registrationGroupBy).not.toHaveBeenCalled();
+  });
+
+  it("preserves default, false, malformed, and unavailable-count loader parity", async () => {
     await expect(loadTicketsData(LOADER_ARGS, [])).resolves.toEqual({});
     await expect(
       loadTicketsData(LOADER_ARGS, [
@@ -271,7 +458,21 @@ describe("TICKETS featured-event loader", () => {
       ]),
     ).resolves.toEqual({});
 
+    expect(mocks.getPublicTicketRemainingCounts).toHaveBeenCalledTimes(3);
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.registrationGroupBy).not.toHaveBeenCalled();
+  });
+
+  it("requires organization scope before requesting canonical remaining counts", async () => {
+    await expect(
+      loadTicketsData(
+        { ...LOADER_ARGS, orgId: null },
+        [],
+      ),
+    ).resolves.toEqual({});
+
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.getPublicTicketRemainingCounts).not.toHaveBeenCalled();
     expect(mocks.registrationGroupBy).not.toHaveBeenCalled();
   });
 
@@ -290,10 +491,17 @@ describe("TICKETS featured-event loader", () => {
         timezone: true,
         ticketTypes: {
           where: publicCatalogTicketTypeWhere(),
+          orderBy: [
+            { tierGroup: "asc" },
+            { tierOrder: "asc" },
+            { createdAt: "asc" },
+          ],
           select: {
             id: true,
+            name: true,
             price: true,
             quantity: true,
+            publishRemainingCount: true,
             isComped: true,
             isScholarship: true,
             saleStartsAt: true,
@@ -324,6 +532,140 @@ describe("TICKETS featured-event loader", () => {
       ]),
     ).resolves.toEqual({});
     expect(mocks.registrationGroupBy).not.toHaveBeenCalled();
+    expect(mocks.getPublicTicketRemainingCounts).not.toHaveBeenCalled();
+  });
+
+  it("projects only canonical counts for explicitly opted-in public tier metadata", async () => {
+    mocks.eventFindUnique.mockResolvedValue(
+      event([
+        ticket({
+          id: "general",
+          name: "General admission",
+          publishRemainingCount: true,
+          quantity: 100,
+        }),
+        ticket({
+          id: "organizer-opt-out",
+          name: "Organizer opt-out",
+          publishRemainingCount: false,
+          quantity: 10,
+        }),
+        ticket({
+          id: "no-canonical-count",
+          name: "No canonical count",
+          publishRemainingCount: true,
+          quantity: 10,
+        }),
+        ticket({
+          id: "comp-private",
+          name: "Comp private",
+          publishRemainingCount: true,
+          isComped: true,
+          quantity: 10,
+        }),
+        ticket({
+          id: "scholarship-private",
+          name: "Scholarship private",
+          publishRemainingCount: true,
+          isScholarship: true,
+          quantity: 10,
+        }),
+      ]),
+    );
+    mocks.getPublicTicketRemainingCounts.mockResolvedValue([
+      { ticketTypeId: "general", remaining: 4 },
+      { ticketTypeId: "organizer-opt-out", remaining: 1 },
+      { ticketTypeId: "comp-private", remaining: 1 },
+      { ticketTypeId: "scholarship-private", remaining: 1 },
+      { ticketTypeId: "unknown-or-private", remaining: 1 },
+    ]);
+
+    await expect(
+      loadTicketsData(LOADER_ARGS, []),
+    ).resolves.toEqual({
+      ticketPublication: {
+        remainingCounts: [
+          {
+            ticketTypeId: "general",
+            ticketTypeName: "General admission",
+            publishRemainingCount: true,
+            remaining: 4,
+            quantity: 100,
+          },
+        ],
+      },
+    });
+
+    expect(mocks.getPublicTicketRemainingCounts).toHaveBeenCalledTimes(1);
+    expect(mocks.getPublicTicketRemainingCounts).toHaveBeenCalledWith({
+      organizationId: "must-not-widen-the-event-scope",
+      eventId: "featured-event",
+    });
+    expect(mocks.registrationGroupBy).not.toHaveBeenCalled();
+  });
+
+  it("suppresses unsafe canonical values without independently recomputing inventory", async () => {
+    mocks.eventFindUnique.mockResolvedValue(
+      event([
+        ticket({
+          id: "overflow",
+          name: "Overflow",
+          publishRemainingCount: true,
+          quantity: 10,
+        }),
+        ticket({
+          id: "fraction",
+          name: "Fraction",
+          publishRemainingCount: true,
+          quantity: 10,
+        }),
+        ticket({
+          id: "negative",
+          name: "Negative",
+          publishRemainingCount: true,
+          quantity: 10,
+        }),
+      ]),
+    );
+    mocks.getPublicTicketRemainingCounts.mockResolvedValue([
+      { ticketTypeId: "overflow", remaining: 11 },
+      { ticketTypeId: "fraction", remaining: 1.5 },
+      { ticketTypeId: "negative", remaining: -1 },
+      { ticketTypeId: "", remaining: 1 },
+    ]);
+
+    await expect(
+      loadTicketsData(LOADER_ARGS, []),
+    ).resolves.toEqual({});
+    expect(mocks.registrationGroupBy).not.toHaveBeenCalled();
+  });
+
+  it("fails count service errors closed while preserving existing price output", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    mocks.eventFindUnique.mockResolvedValue(
+      event([
+        ticket({
+          id: "general",
+          name: "General admission",
+          publishRemainingCount: true,
+          price: 2500,
+        }),
+      ]),
+    );
+    mocks.registrationGroupBy.mockResolvedValue([]);
+    mocks.getPublicTicketRemainingCounts.mockRejectedValue(
+      new Error("private service failure detail"),
+    );
+
+    await expect(
+      loadTicketsData(LOADER_ARGS, [
+        { publishFloorPrice: true, publishRemainingCount: true },
+      ]),
+    ).resolves.toEqual({ ticketPublication: { floorPriceCents: 2500 } });
+
+    const lines = warn.mock.calls.flat().map(String).join("\n");
+    expect(lines).toContain("remaining");
+    expect(lines).not.toContain("private service failure detail");
   });
 
   it("uses live sold and hold inventory plus ladder status for the floor", async () => {

@@ -8,6 +8,8 @@ import { useId, type ReactNode } from "react";
 import type { HomeRenderContext } from "@/components/homepage-renderers";
 import { getTicketInventoryCounts } from "@/app/(public)/events/[eventSlug]/register/inventory";
 import { hasExternalTicketConfigured } from "@/lib/external-ticket";
+import { formatPublishedTicketRemainingLabel } from "@/lib/public-availability-messaging";
+import { getPublicTicketRemainingCounts } from "@/lib/public-ticket-remaining";
 import type {
   SectionData,
   SectionDataLoader,
@@ -24,16 +26,27 @@ import { formatEventDateInTimeZone } from "@/lib/ticket-refund-deadline";
 
 const log = createLogger("homepage-tickets");
 const MISSING = Symbol("missing-own-property");
+const MAX_TICKET_PUBLICATION_ROWS = 500;
+const MAX_TICKET_TYPE_NAME_LENGTH = 300;
 
 export interface TicketsConfig {
   publishFloorPrice: boolean;
   publishOnSaleDate: boolean;
 }
 
+export interface HomepageTicketRemainingCount {
+  ticketTypeId: string;
+  ticketTypeName: string;
+  publishRemainingCount: true;
+  remaining: number;
+  quantity: number;
+}
+
 export interface HomepageTicketPublication {
   floorPriceCents?: number;
   onSaleDate?: string;
   timezone?: string;
+  remainingCounts?: ReadonlyArray<Readonly<HomepageTicketRemainingCount>>;
 }
 
 declare module "@/lib/homepage-section-data" {
@@ -43,14 +56,17 @@ declare module "@/lib/homepage-section-data" {
 }
 
 interface TicketPublicationRow extends PublicLadderTicket {
+  name: string;
   price: number;
+  publishRemainingCount: boolean;
   saleStartsAt: Date | null;
   saleEndsAt: Date | null;
 }
 
 type TicketClaim =
-  | { kind: "price"; label: string; value: string }
-  | { kind: "date"; iso: string; label: string; value: string };
+  | { key: "price"; kind: "price"; label: string; value: string }
+  | { key: "date"; kind: "date"; iso: string; label: string; value: string }
+  | { key: string; kind: "remaining"; label: string; value: string };
 
 function isRecord(value: unknown): value is Record<PropertyKey, unknown> {
   try {
@@ -138,6 +154,71 @@ function readOnSaleDate(
   return label ? { iso: instant.toISOString(), label } : null;
 }
 
+function readRemainingClaims(publication: object): TicketClaim[] {
+  const value = readOwn(publication, "remainingCounts");
+  try {
+    if (value === MISSING || !Array.isArray(value)) return [];
+  } catch {
+    return [];
+  }
+
+  const rawLength = readOwn(value, "length");
+  if (
+    typeof rawLength !== "number" ||
+    !Number.isSafeInteger(rawLength) ||
+    rawLength < 0 ||
+    rawLength > MAX_TICKET_PUBLICATION_ROWS
+  ) {
+    return [];
+  }
+
+  const claims: TicketClaim[] = [];
+  const seenIds = new Set<string>();
+  for (let index = 0; index < rawLength; index += 1) {
+    const row = readOwn(value, index);
+    if (row === MISSING || !isRecord(row)) continue;
+
+    const rawId = readOwn(row, "ticketTypeId");
+    const rawName = readOwn(row, "ticketTypeName");
+    const publishRemainingCount = readOwn(row, "publishRemainingCount");
+    const remaining = readOwn(row, "remaining");
+    const quantity = readOwn(row, "quantity");
+    if (
+      typeof rawId !== "string" ||
+      !rawId.trim() ||
+      seenIds.has(rawId) ||
+      publishRemainingCount !== true ||
+      typeof rawName !== "string" ||
+      !rawName.trim() ||
+      rawName.length > MAX_TICKET_TYPE_NAME_LENGTH ||
+      typeof remaining !== "number" ||
+      !Number.isSafeInteger(remaining) ||
+      remaining <= 0 ||
+      typeof quantity !== "number" ||
+      !Number.isSafeInteger(quantity) ||
+      quantity <= 0 ||
+      remaining > quantity
+    ) {
+      continue;
+    }
+    seenIds.add(rawId);
+
+    const label = formatPublishedTicketRemainingLabel({
+      publishRemainingCount: true,
+      remaining,
+      quantity,
+    });
+    if (!label) continue;
+    claims.push({
+      key: `remaining:${rawId}`,
+      kind: "remaining",
+      label: rawName.trim(),
+      value: label,
+    });
+  }
+  return claims;
+}
+
 function resolveTicketClaims(
   config: TicketsConfig,
   ctx: HomeRenderContext,
@@ -151,6 +232,7 @@ function resolveTicketClaims(
     const floorPriceCents = readFloorPrice(publication);
     if (floorPriceCents !== null) {
       claims.push({
+        key: "price",
         kind: "price",
         label: "Starting ticket price",
         value: formatCentsUsd(floorPriceCents),
@@ -161,6 +243,7 @@ function resolveTicketClaims(
     const onSale = readOnSaleDate(publication, now);
     if (onSale) {
       claims.push({
+        key: "date",
         kind: "date",
         iso: onSale.iso,
         label: "Ticket sales open",
@@ -168,6 +251,7 @@ function resolveTicketClaims(
       });
     }
   }
+  claims.push(...readRemainingClaims(publication));
   return claims;
 }
 
@@ -188,7 +272,7 @@ function TicketsSection({ claims }: { claims: readonly TicketClaim[] }) {
         <dl className="mt-10 grid gap-4 sm:grid-cols-2">
           {claims.map((claim) => (
             <div
-              key={claim.kind}
+              key={claim.key}
               className="rounded-[18px] bg-white/[0.04] p-6"
             >
               <dt className="text-sm font-medium text-white/60">
@@ -213,8 +297,10 @@ export function renderTickets(
   ctx: HomeRenderContext,
   config: Record<string, unknown>,
 ): ReactNode {
-  const parsed = parseTicketsConfig(config);
-  if (!parsed) return null;
+  const parsed = parseTicketsConfig(config) ?? {
+    publishFloorPrice: false,
+    publishOnSaleDate: false,
+  };
   const claims = resolveTicketClaims(parsed, ctx);
   return claims.length > 0 ? <TicketsSection claims={claims} /> : null;
 }
@@ -268,14 +354,100 @@ function databaseErrorCode(error: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
+function safeCanonicalRemainingCounts(value: unknown): Map<string, number> {
+  try {
+    if (!Array.isArray(value) || value.length > MAX_TICKET_PUBLICATION_ROWS) {
+      return new Map();
+    }
+    const counts = new Map<string, number>();
+    const ambiguous = new Set<string>();
+    for (const row of value) {
+      if (!isRecord(row)) continue;
+      const id = readOwn(row, "ticketTypeId");
+      const remaining = readOwn(row, "remaining");
+      if (
+        typeof id !== "string" ||
+        !id.trim() ||
+        typeof remaining !== "number" ||
+        !Number.isSafeInteger(remaining) ||
+        remaining <= 0
+      ) {
+        continue;
+      }
+      if (counts.has(id)) {
+        counts.delete(id);
+        ambiguous.add(id);
+      } else if (!ambiguous.has(id)) {
+        counts.set(id, remaining);
+      }
+    }
+    return counts;
+  } catch {
+    return new Map();
+  }
+}
+
+function projectRemainingCounts(
+  rows: readonly TicketPublicationRow[],
+  remainingById: ReadonlyMap<string, number>,
+): HomepageTicketRemainingCount[] {
+  if (remainingById.size === 0) return [];
+
+  return rows.flatMap((row) => {
+    const remaining = remainingById.get(row.id);
+    if (
+      row.publishRemainingCount !== true ||
+      remaining === undefined ||
+      !isPubliclyPurchasableTicketType(row, { remaining }) ||
+      !Number.isSafeInteger(row.quantity) ||
+      row.quantity <= 0 ||
+      remaining > row.quantity ||
+      typeof row.name !== "string" ||
+      !row.name.trim() ||
+      row.name.length > MAX_TICKET_TYPE_NAME_LENGTH
+    ) {
+      return [];
+    }
+    return [
+      {
+        ticketTypeId: row.id,
+        ticketTypeName: row.name.trim(),
+        publishRemainingCount: true as const,
+        remaining,
+        quantity: row.quantity,
+      },
+    ];
+  });
+}
+
+async function loadCanonicalRemainingCounts(
+  organizationId: string,
+  eventId: string,
+): Promise<Map<string, number>> {
+  try {
+    return safeCanonicalRemainingCounts(
+      await getPublicTicketRemainingCounts({ organizationId, eventId }),
+    );
+  } catch {
+    log.warn("ticket remaining count service unavailable");
+    return new Map();
+  }
+}
+
 export const loadTicketsData: SectionDataLoader = async (
-  { featuredEventId },
+  { orgId, featuredEventId },
   configs,
 ) => {
   const requested = requestedPublications(configs);
-  if (!featuredEventId || !requested) return {};
+  if (!featuredEventId || (!requested && !orgId)) return {};
 
   try {
+    let remainingById = new Map<string, number>();
+    if (!requested && orgId) {
+      remainingById = await loadCanonicalRemainingCounts(orgId, featuredEventId);
+      if (remainingById.size === 0) return {};
+    }
+
     const { prisma } = await import("@/lib/db");
     const event = await prisma.event.findUnique({
       where: { id: featuredEventId },
@@ -284,10 +456,17 @@ export const loadTicketsData: SectionDataLoader = async (
         timezone: true,
         ticketTypes: {
           where: publicCatalogTicketTypeWhere(),
+          orderBy: [
+            { tierGroup: "asc" },
+            { tierOrder: "asc" },
+            { createdAt: "asc" },
+          ],
           select: {
             id: true,
+            name: true,
             price: true,
             quantity: true,
+            publishRemainingCount: true,
             isComped: true,
             isScholarship: true,
             saleStartsAt: true,
@@ -306,23 +485,26 @@ export const loadTicketsData: SectionDataLoader = async (
     const now = new Date();
     const rows = event.ticketTypes as TicketPublicationRow[];
     const publication: HomepageTicketPublication = {};
-    const inventory = await getTicketInventoryCounts(
-      rows,
-      { eventId: featuredEventId },
-      now,
-    );
-    const annotated = annotatePublicTicketsWithLadders(
-      rows,
-      new Map(
-        [...inventory.entries()].map(([id, count]) => [
-          id,
-          { occupied: count.occupied, remaining: count.remaining },
-        ]),
-      ),
-      now,
-    );
+    const annotated = requested
+      ? annotatePublicTicketsWithLadders(
+          rows,
+          new Map(
+            [
+              ...(await getTicketInventoryCounts(
+                rows,
+                { eventId: featuredEventId },
+                now,
+              )).entries(),
+            ].map(([id, count]) => [
+              id,
+              { occupied: count.occupied, remaining: count.remaining },
+            ]),
+          ),
+          now,
+        )
+      : [];
 
-    if (requested.publishFloorPrice) {
+    if (requested?.publishFloorPrice) {
       const prices = annotated
         .filter((row) => row.purchasable && usablePublicCatalogRow(row))
         .map((row) => row.price);
@@ -330,7 +512,7 @@ export const loadTicketsData: SectionDataLoader = async (
     }
 
     if (
-      requested.publishOnSaleDate &&
+      requested?.publishOnSaleDate &&
       !rows.some((row) => publicCatalogSaleHasStarted(row, now))
     ) {
       const starts = rows.flatMap((row) => {
@@ -341,6 +523,22 @@ export const loadTicketsData: SectionDataLoader = async (
       if (starts[0]) {
         publication.onSaleDate = starts[0].toISOString();
         publication.timezone = event.timezone;
+      }
+    }
+
+    if (orgId) {
+      if (remainingById.size === 0 && requested) {
+        remainingById = await loadCanonicalRemainingCounts(
+          orgId,
+          featuredEventId,
+        );
+      }
+      const remainingCounts = projectRemainingCounts(
+        rows,
+        remainingById,
+      );
+      if (remainingCounts.length > 0) {
+        publication.remainingCounts = remainingCounts;
       }
     }
 
