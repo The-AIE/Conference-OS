@@ -391,6 +391,9 @@ export function loadInstallProductionNeonTarget(
   return {
     install,
     pinBranch: entry.pinBranch ? String(entry.pinBranch) : null,
+    controlledApplyBranch: entry.controlledApplyBranch
+      ? String(entry.controlledApplyBranch)
+      : null,
     projectId: String(prod.projectId),
     branch: String(prod.branch),
     databaseName: String(parsed.defaultDatabaseName || "neondb"),
@@ -399,15 +402,17 @@ export function loadInstallProductionNeonTarget(
 }
 
 /**
- * An install with no pinned git branch has no controlled production apply
- * path — nothing defines which reviewed commit its migrations come from.
+ * Every install needs an explicit branch that governs its production
+ * migration payload. This is deliberately separate from pinBranch: demo is
+ * deployed from selected release commits without participating in the
+ * customer pin-promotion flow, but its migrations still come from release.
  *
- * @param {{ install: string, pinBranch: string | null }} target
+ * @param {{ install: string, controlledApplyBranch: string | null }} target
  */
 export function assertInstallHasControlledApplyPath(target) {
-  if (!target?.pinBranch) {
+  if (!target?.controlledApplyBranch) {
     throw new Error(
-      `Install "${target?.install}" has no pinBranch in config/install-database-map.json; ` +
+      `Install "${target?.install}" has no controlledApplyBranch in config/install-database-map.json; ` +
         "it has no controlled production apply path and must not be migrated by this script."
     );
   }
@@ -1350,7 +1355,10 @@ export function dispatchTrustedCli(argv) {
       loadInstallProductionNeonTarget(install)
     );
     writeGitHubOutput({
-      branch: assertSafeToken("pinBranch", target.pinBranch),
+      branch: assertSafeToken(
+        "controlledApplyBranch",
+        target.controlledApplyBranch
+      ),
       neon_project: assertSafeToken("projectId", target.projectId),
       neon_branch: assertSafeToken("neon.production.branch", target.branch),
       neon_db: assertSafeToken("databaseName", target.databaseName),

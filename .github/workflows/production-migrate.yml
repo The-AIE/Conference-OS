@@ -176,8 +176,8 @@ jobs:
       - name: Assert install choice list matches the trusted map
         run: node scripts/apply-production-migrations.mjs --assert-install-choices
 
-      - name: Resolve the install's trusted pin
-        id: pin
+      - name: Resolve the install's controlled apply branch
+        id: apply_source
         env:
           PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
         run: node scripts/apply-production-migrations.mjs --resolve-install
@@ -204,7 +204,7 @@ jobs:
         env:
           INSTALL: ${{ inputs.install }}
           PAYLOAD_SHA: ${{ inputs.payload_sha }}
-          PIN_BRANCH: ${{ steps.pin.outputs.branch }}
+          APPLY_BRANCH: ${{ steps.apply_source.outputs.branch }}
         run: |
           set -euo pipefail
           HEAD_SHA="$(git -C pinned-payload rev-parse HEAD)"
@@ -212,11 +212,11 @@ jobs:
             echo "::error::Checked-out payload HEAD ${HEAD_SHA} does not match payload_sha ${PAYLOAD_SHA}."
             exit 1
           fi
-          echo "Pinned migration payload: ${PIN_BRANCH}@${HEAD_SHA} (install ${INSTALL})"
+          echo "Controlled migration payload: ${APPLY_BRANCH}@${HEAD_SHA} (install ${INSTALL})"
           {
             echo "### Pinned migration payload"
             echo ""
-            echo "install \`${INSTALL}\` — \`${PIN_BRANCH}@${HEAD_SHA}\` (payload_sha)"
+            echo "install \`${INSTALL}\` — \`${APPLY_BRANCH}@${HEAD_SHA}\` (payload_sha)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Assert pinned migrations are a trusted prefix
