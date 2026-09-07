@@ -73,6 +73,7 @@ const ADOPTED = [
   "scripts/backfill-slack-webhook-encryption.ts",
   "scripts/backfill-org-partner-contacts.ts",
   "scripts/seed-demo-virtual-replays.ts",
+  "scripts/seed-homepage-sections.ts",
   "scripts/backfill-site-integration-settings.ts",
   "scripts/backfill-speaker-applicant.ts",
 ] as const;
@@ -510,6 +511,12 @@ const CLI_1515: SpawnCase[] = [
     file: "plan-session-image-batch.ts",
     args: ["--help"],
     distinctive: "plan-session-image-batch.ts",
+    runner: "tsx",
+  },
+  {
+    file: "seed-homepage-sections.ts",
+    args: ["--help"],
+    distinctive: "seed-homepage-sections.ts",
     runner: "tsx",
   },
 ];
