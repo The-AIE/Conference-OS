@@ -76,10 +76,10 @@ describe('ticket inventory timing', () => {
       },
       data: { status: 'CANCELLED' },
     });
-    // This helper also runs during Server Component render, where Next.js
-    // forbids revalidateTag. The public projection's 60-second TTL is the
-    // bounded fallback for rows expired by this render-time cleanup.
-    expect(db.revalidateTag).not.toHaveBeenCalled();
+    expect(db.revalidateTag).toHaveBeenCalledWith(
+      'public-ticket-remaining-counts',
+      { expire: 0 },
+    );
   });
 });
 
@@ -119,6 +119,20 @@ describe('derived inventory counts', () => {
 });
 
 describe('serializable reservations', () => {
+  it('does not invalidate when a transaction callback rejects and rolls back', async () => {
+    const rollback = new Error('race loser');
+    db.transaction.mockImplementationOnce(
+      async (operation: (tx: unknown) => Promise<unknown>) => operation({}),
+    );
+
+    await expect(
+      runInventoryTransaction(async () => {
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(db.revalidateTag).not.toHaveBeenCalled();
+  });
+
   it('retries a PostgreSQL serialization conflict with SERIALIZABLE isolation', async () => {
     const transactionClient = { marker: 'tx' };
     db.transaction

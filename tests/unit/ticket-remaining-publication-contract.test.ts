@@ -55,7 +55,7 @@ describe('ticket remaining publication contract (#1832)', () => {
 
   it('invokes count invalidation from every required inventory mutation boundary', () => {
     const requiredInvocations = [
-      ['src/app/(public)/events/[eventSlug]/register/inventory.ts', 2],
+      ['src/app/(public)/events/[eventSlug]/register/inventory.ts', 3],
       ['src/app/(admin)/organizer/events/[slug]/tickets/actions/_shared.ts', 1],
       ['src/app/(admin)/organizer/events/[slug]/settings/actions/ticket-config.ts', 4],
       ['src/app/(admin)/organizer/events/[slug]/settings/actions/details.ts', 1],
@@ -63,12 +63,10 @@ describe('ticket remaining publication contract (#1832)', () => {
       ['src/app/api/checkout/route.ts', 1],
       ['src/app/api/checkout/group/route.ts', 1],
       ['src/app/api/webhooks/stripe/route.ts', 2],
-      ['src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts', 2],
+      ['src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts', 3],
       ['src/lib/eventbrite/write.ts', 1],
       ['src/app/api/v1/events/[slug]/route.ts', 1],
       ['src/lib/mcp-tools/handlers.ts', 1],
-      ['src/lib/services/sponsorship.ts', 1],
-      ['src/app/(public)/events/[eventSlug]/invite/actions.ts', 1],
     ] as const;
 
     for (const [path, minimumCalls] of requiredInvocations) {
@@ -81,29 +79,42 @@ describe('ticket remaining publication contract (#1832)', () => {
     }
   });
 
-  it('invalidates only after each race-loser registration is successfully cancelled', () => {
+  it('leaves rollback-only race-loser branches free of direct invalidation', () => {
     const sponsorship = source('src/lib/services/sponsorship.ts');
     const invite = source(
       'src/app/(public)/events/[eventSlug]/invite/actions.ts',
     );
+    const sponsorshipRace = sponsorship.slice(
+      sponsorship.indexOf('if (claimed.count !== 1)'),
+      sponsorship.indexOf('return {', sponsorship.indexOf('if (claimed.count !== 1)')),
+    );
+    const inviteRace = invite.slice(
+      invite.indexOf('if (claimed.count !== 1)'),
+      invite.indexOf('return {', invite.indexOf('if (claimed.count !== 1)')),
+    );
 
-    expect(sponsorship).toMatch(
-      /await tx\.registration\.update\(\{[\s\S]*?status: "CANCELLED"[\s\S]*?\}\);\s*invalidatePublicTicketRemainingCounts\(\);\s*throw new Error\("CLAIM:This complimentary pass has already been claimed\."\)/,
+    expect(sponsorshipRace).toContain('status: "CANCELLED"');
+    expect(sponsorshipRace).toContain('throw new Error');
+    expect(sponsorshipRace).not.toContain(
+      'invalidatePublicTicketRemainingCounts()',
     );
-    expect(invite).toMatch(
-      /await tx\.registration\.update\(\{[\s\S]*?status: 'CANCELLED'[\s\S]*?\}\);\s*invalidatePublicTicketRemainingCounts\(\);\s*throw new Error\(/,
-    );
+    expect(inviteRace).toContain("status: 'CANCELLED'");
+    expect(inviteRace).toContain('throw new Error');
+    expect(inviteRace).not.toContain('invalidatePublicTicketRemainingCounts()');
   });
 
-  it('does not attempt tag invalidation from render-time pending cleanup', () => {
-    const inventory = source(
-      'src/app/(public)/events/[eventSlug]/register/inventory.ts',
+  it('orders invoice-paid invalidation after the committed transaction result', () => {
+    const registrations = source(
+      'src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts',
     );
-    const cleanup = inventory.slice(
-      inventory.indexOf('export async function cleanupExpiredPendingRegistrations'),
-      inventory.indexOf('export async function getTicketInventoryCounts'),
+    const action = registrations.slice(
+      registrations.indexOf('export async function markInvoicePaid'),
+      registrations.indexOf('export async function sendInvoiceWithStripe'),
     );
 
-    expect(cleanup).not.toContain('invalidatePublicTicketRemainingCounts()');
+    expect(action).toContain("data: { status: 'CONFIRMED'");
+    expect(action).toMatch(
+      /const result = await runInventoryTransaction\([\s\S]*?\}\);\s*if \(!result\.alreadyPaid\) invalidatePublicTicketRemainingCounts\(\);/,
+    );
   });
 });

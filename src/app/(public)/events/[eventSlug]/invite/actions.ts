@@ -28,7 +28,6 @@ import {
 import { publiclyPurchasableTicketTypeWhere } from '@/lib/public-tickets';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { captureCommunityOptInAfterRegistration } from '@/lib/community-opt-in';
-import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 const log = createLogger("eventslug-invite-actions");
 
@@ -207,7 +206,6 @@ export async function claimInviteRegistrationAction(input: {
           where: { id: registration.id },
           data: { status: 'CANCELLED' },
         });
-        invalidatePublicTicketRemainingCounts();
         throw new Error(
           'CLAIM:This invitation has already been used to register.'
         );

@@ -50,6 +50,7 @@ export async function cleanupExpiredPendingRegistrations(
     scope,
     now,
   );
+  if (expired > 0) invalidatePublicTicketRemainingCounts();
   return expired;
 }
 

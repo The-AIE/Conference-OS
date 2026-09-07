@@ -199,6 +199,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
         alreadyPaid: false,
       };
     });
+    if (!result.alreadyPaid) invalidatePublicTicketRemainingCounts();
     if (!result.alreadyPaid && result.registrationCount > 0) {
       await notifySlackRegistrationConfirmed({
         eventId: result.eventId,
