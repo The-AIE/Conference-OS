@@ -14,6 +14,7 @@ import { cleanupExpiredPendingRegistrations, occupyingInventoryWhere, runInvento
 import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
 import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-notifications";
 import { log, revalidateEventTickets } from "./_shared";
+import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 export async function listRegistrations(
   eventId: string,
@@ -102,6 +103,7 @@ export async function cancelRegistration(registrationId: string) {
     });
 
     await revalidateEventTickets(registration.eventId);
+    invalidatePublicTicketRemainingCounts();
     return { data: updated };
   } catch (error) {
     log.error('Error cancelling registration:', error);
@@ -197,6 +199,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
         alreadyPaid: false,
       };
     });
+    if (!result.alreadyPaid) invalidatePublicTicketRemainingCounts();
     if (!result.alreadyPaid && result.registrationCount > 0) {
       await notifySlackRegistrationConfirmed({
         eventId: result.eventId,
@@ -557,6 +560,7 @@ export async function bulkRefundRegistrations(input: {
           // Seat is cancelled locally — drop it from the live-PI set so a later
           // item in this batch sees an accurate sibling count.
           liveOnPi.delete(registration.id);
+          invalidatePublicTicketRemainingCounts();
 
           results.push({
             registrationId: registration.id,

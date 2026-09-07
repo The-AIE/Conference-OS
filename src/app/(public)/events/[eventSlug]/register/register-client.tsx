@@ -29,7 +29,7 @@ import {
   StripeTestModeBanner,
 } from '@/components/stripe-test-mode';
 import {
-  formatTicketRemainingLabel,
+  formatPublishedTicketRemainingLabel,
   getCapacityAvailabilityMessage,
 } from '@/lib/public-availability-messaging';
 import { isEventRegistrationClosed } from '@/lib/external-ticket';
@@ -557,7 +557,8 @@ export default function RegisterClient({
               aria-describedby={fieldHelpDescribedById('register.ticketType')}
             >
               {ticketTypes.map((ticket) => {
-                const remainingLabel = formatTicketRemainingLabel({
+                const remainingLabel = formatPublishedTicketRemainingLabel({
+                  publishRemainingCount: ticket.publishRemainingCount,
                   remaining: ticket.remaining,
                   quantity: ticket.quantity,
                 });

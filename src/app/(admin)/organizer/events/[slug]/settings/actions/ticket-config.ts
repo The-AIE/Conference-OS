@@ -10,6 +10,7 @@ import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { normalizeExternalTicketUrl } from "@/lib/external-ticket";
 import { resolveTicketRoleFields, type TicketRoleKind } from "@/lib/ticket-role";
+import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 export async function createTicketType(
   eventId: string,
@@ -61,6 +62,7 @@ export async function createTicketType(
   if (event) {
     revalidatePath(`/organizer/events/${event.slug}/settings`);
   }
+  invalidatePublicTicketRemainingCounts();
 
   return ticketType;
 }
@@ -105,6 +107,7 @@ export async function updateTicketType(
   });
 
   revalidatePath(`/organizer/events/${ticketType.event.slug}/settings`);
+  invalidatePublicTicketRemainingCounts();
   return ticketType;
 }
 
@@ -117,6 +120,7 @@ export async function deleteTicketType(ticketTypeId: string) {
   });
 
   revalidatePath(`/organizer/events/${ticketType.event.slug}/settings`);
+  invalidatePublicTicketRemainingCounts();
   return ticketType;
 }
 
@@ -160,5 +164,6 @@ export async function updateEventTicketConfig(
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   revalidatePath(`/events/${updated.slug}`);
   revalidatePath(`/events/${updated.slug}/register`);
+  invalidatePublicTicketRemainingCounts();
   return updated;
 }

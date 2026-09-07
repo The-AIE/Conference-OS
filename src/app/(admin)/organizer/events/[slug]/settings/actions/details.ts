@@ -9,6 +9,7 @@ import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { withSerializableRetry } from "@/lib/prisma-retry";
 import { revalidatePath } from "next/cache";
+import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 import type { EventFormat, EventStatus, EventType } from "@prisma/client";
 import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
 import { isEventType } from "@/lib/event-type";
@@ -254,6 +255,9 @@ export async function updateEventDetails(
     revalidatePath(`/organizer/events/${updated.slug}/schedule`);
     revalidatePath(`/events/${updated.slug}`);
   }
+
+  // Status/end-date changes can make a tier public or ineligible immediately.
+  invalidatePublicTicketRemainingCounts();
 
   return { status: 'updated', event: updated };
 }

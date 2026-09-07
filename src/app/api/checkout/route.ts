@@ -27,10 +27,20 @@ import {
   readExternalTicketUrl,
 } from '@/lib/external-ticket';
 import { buildConfirmationUrl } from '@/lib/confirmation-token';
+import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 const log = createLogger('checkout');
 const STRIPE_MINIMUM_EXPIRY_MS = 30 * 60 * 1000;
 const EVENT_TICKET_TAX_CODE = 'txcd_20030000'; // General admission — event tickets
+
+async function cancelPendingRegistration(registrationId: string) {
+  const cancelled = await prisma.registration.updateMany({
+    where: { id: registrationId, status: 'PENDING' },
+    data: { status: 'CANCELLED' },
+  });
+  if (cancelled.count > 0) invalidatePublicTicketRemainingCounts();
+  return cancelled;
+}
 
 function isStripeIdempotencyError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -136,10 +146,7 @@ export async function GET(request: NextRequest) {
 
     const now = new Date();
     if (!hasActiveInventoryReservation(registration, now)) {
-      await prisma.registration.updateMany({
-        where: { id: registration.id, status: 'PENDING' },
-        data: { status: 'CANCELLED' },
-      });
+      await cancelPendingRegistration(registration.id);
       return fail('ERR_REG_003');
     }
 
@@ -159,10 +166,7 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      await prisma.registration.updateMany({
-        where: { id: registration.id, status: 'PENDING' },
-        data: { status: 'CANCELLED' },
-      });
+      await cancelPendingRegistration(registration.id);
       return fail(
         'ERR_REG_002',
         'Your checkout session expired. Please register again.'
@@ -180,10 +184,7 @@ export async function GET(request: NextRequest) {
       effectiveInventoryExpiresAt(registration)
     );
     if (checkoutExpiresAt.getTime() < now.getTime() + STRIPE_MINIMUM_EXPIRY_MS) {
-      await prisma.registration.updateMany({
-        where: { id: registration.id, status: 'PENDING' },
-        data: { status: 'CANCELLED' },
-      });
+      await cancelPendingRegistration(registration.id);
       return fail('ERR_REG_003');
     }
 
@@ -258,10 +259,7 @@ export async function GET(request: NextRequest) {
             })
           );
         }
-        await prisma.registration.updateMany({
-          where: { id: registration.id, status: 'PENDING' },
-          data: { status: 'CANCELLED' },
-        });
+        await cancelPendingRegistration(registration.id);
         return fail(
           'ERR_REG_002',
           'Your checkout session expired. Please register again.'
