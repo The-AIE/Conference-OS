@@ -216,7 +216,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
         {ctx.featured ? (
           <>
             <div className="mb-4 inline-flex items-center gap-2 font-mono-stat text-[11px] uppercase tracking-[0.16em] text-white/60">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-green-400" />
+              <span className="h-1.5 w-1.5 rounded-full bg-green-400 motion-safe:animate-pulse" />
               {getEventTypeLabel(ctx.featured.eventType)}
             </div>
 
@@ -333,17 +333,18 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
             target="_blank"
             rel="noopener noreferrer"
             className="group relative block aspect-video overflow-hidden rounded-2xl border border-white/10 bg-space-800"
+            aria-label="Play sizzle reel (opens in a new tab)"
           >
             {ctx.org?.sizzlePosterUrl && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={ctx.org.sizzlePosterUrl}
                 alt=""
-                className="absolute inset-0 h-full w-full object-cover opacity-60 transition group-hover:opacity-75"
+                className="absolute inset-0 h-full w-full object-cover opacity-60 motion-safe:transition-opacity motion-safe:group-hover:opacity-75"
               />
             )}
             <span className="absolute inset-0 flex items-center justify-center">
-              <span className="flex h-20 w-20 items-center justify-center rounded-full bg-white/95 text-space-900 shadow-[0_0_0_12px_rgba(255,255,255,0.09)] transition group-hover:scale-105">
+              <span className="flex h-20 w-20 items-center justify-center rounded-full bg-white/95 text-space-900 shadow-[0_0_0_12px_rgba(255,255,255,0.09)] motion-safe:transition-transform motion-safe:group-hover:scale-105">
                 <Play className="h-8 w-8 translate-x-0.5" fill="currentColor" />
               </span>
             </span>
@@ -382,7 +383,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
             <Link
               key={post.id}
               href={`/news/${post.slug}`}
-              className="flex flex-col gap-2 rounded-xl border border-white/10 bg-space-800 p-6 transition hover:-translate-y-0.5 hover:border-nebula-400/50"
+              className="flex flex-col gap-2 rounded-xl border border-white/10 bg-space-800 p-6 hover:border-nebula-400/50 motion-safe:transition motion-safe:hover:-translate-y-0.5"
             >
               {post.category && (
                 <span className="font-mono-stat text-[10px] font-bold uppercase tracking-[0.14em] text-rocket-500">
@@ -390,8 +391,8 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
                 </span>
               )}
               <h3 className="text-lg font-semibold leading-snug text-white">{post.title}</h3>
-              {post.excerpt && <p className="text-sm leading-relaxed text-white/45">{post.excerpt}</p>}
-              <span className="mt-auto border-t border-white/[0.06] pt-4 font-mono-stat text-[10px] tracking-wide text-white/45">
+              {post.excerpt && <p className="text-sm leading-relaxed text-white/50">{post.excerpt}</p>}
+              <span className="mt-auto border-t border-white/[0.06] pt-4 font-mono-stat text-[10px] tracking-wide text-white/50">
                 {post.publishedAt ? format(new Date(post.publishedAt), 'MMM d, yyyy') : ''}
                 {post.authorName ? ` · ${post.authorName}` : ''}
               </span>

@@ -290,7 +290,7 @@ function CommitmentSection({ config }: { config: CommitmentConfig }) {
                   {stat.label}
                 </p>
                 {stat.source && (
-                  <p className="mt-4 text-xs leading-relaxed text-white/45">
+                  <p className="mt-4 text-xs leading-relaxed text-white/50">
                     <span className="font-medium text-white/60">Source:</span>{' '}
                     {stat.source}
                   </p>
