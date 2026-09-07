@@ -520,6 +520,9 @@ model TicketType {
   price                   Int
   quantity                Int
   sold                    Int                      @default(0)
+  /// #1832: organizer-controlled public inventory disclosure. Default OFF;
+  /// public readers must also require a public, currently purchasable tier.
+  publishRemainingCount   Boolean                  @default(false)
   isScholarship           Boolean                  @default(false)
   isComped                Boolean                  @default(false)
   isVirtual               Boolean                  @default(false)

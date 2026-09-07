@@ -18,6 +18,7 @@
 import type { PrismaClient, RegistrationStatus } from "@prisma/client";
 import type { RegistrationWriteInput, RegistrationWriter } from "./load";
 import type { NormalizedEventbriteAttendee } from "./types";
+import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 export function statusFor(attendee: {
   cancelled: boolean;
@@ -71,7 +72,7 @@ export function createPrismaWriter(prisma: PrismaClient): RegistrationWriter {
       const { attendee, eventId, ticketTypeId, clerkUserId, questionIdsByLabel } =
         input;
 
-      return prisma.$transaction(async (tx) => {
+      const registration = await prisma.$transaction(async (tx) => {
         const registration = await tx.registration.create({
           data: registrationCreateData(
             attendee,
@@ -113,6 +114,8 @@ export function createPrismaWriter(prisma: PrismaClient): RegistrationWriter {
 
         return registration;
       });
+      invalidatePublicTicketRemainingCounts();
+      return registration;
     },
   };
 }

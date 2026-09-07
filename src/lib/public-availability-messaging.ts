@@ -219,3 +219,17 @@ export function formatTicketRemainingLabel(input: {
 
   return remaining === 1 ? "Only 1 left" : `Only ${remaining} left`;
 }
+
+/**
+ * Default-private publication boundary for exact per-tier inventory (#1832).
+ * Keep this separate from the scarcity formatter so callers cannot mistake a
+ * real count for permission to disclose it.
+ */
+export function formatPublishedTicketRemainingLabel(input: {
+  publishRemainingCount: boolean;
+  remaining: number;
+  quantity: number | null | undefined;
+}): string | null {
+  if (input.publishRemainingCount !== true) return null;
+  return formatTicketRemainingLabel(input);
+}

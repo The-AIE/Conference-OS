@@ -9,6 +9,7 @@ import { eventInScope, isContentOnlyPrincipal, mcpAuditActor, type McpAuthContex
 import { notifyCfpStatusChange } from "../cfp-comms";
 import { mintApiKey } from "../api-keys";
 import { buildSegmentRegistrationWhere } from "../segments";
+import { invalidatePublicTicketRemainingCounts } from "../public-ticket-remaining-cache";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, str, reqStr, optDate, buildPatch, audit, MAX_SEGMENT_SAMPLE, clampSegmentSampleSize } from "./_shared";
 
 export async function getEventInfo(
@@ -606,6 +607,7 @@ export async function updateEvent(
     data: patch as Prisma.EventUpdateInput,
     select: { id: true, name: true, slug: true, status: true, updatedAt: true },
   });
+  invalidatePublicTicketRemainingCounts();
   await audit(ctx, "MCP_UPDATE_EVENT", "event", evId, { eventId: evId, patch });
   return updated;
 }

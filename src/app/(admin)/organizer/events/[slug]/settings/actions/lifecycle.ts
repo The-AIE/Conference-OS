@@ -14,6 +14,7 @@ import { deleteUploadThingFiles } from "@/lib/uploadthing-cleanup";
 import { revalidatePath } from "next/cache";
 import type { EventVisibility } from "@prisma/client";
 import { hashEventAccessPassword } from "@/lib/event-access";
+import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 export async function deleteEvent(eventId: string) {
   await requireAdmin();
@@ -74,6 +75,7 @@ export async function deleteEvent(eventId: string) {
   // event delete, which has already committed) — see uploadthing-cleanup.ts.
   await deleteUploadThingFiles(fileKeys).catch(() => undefined);
 
+  invalidatePublicTicketRemainingCounts();
   revalidatePath('/organizer/events');
 }
 
@@ -264,6 +266,7 @@ export async function updateDemoMode(eventId: string, demoMode: boolean) {
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   revalidatePath(`/`);
   revalidatePath(`/events/${updated.slug}`);
+  invalidatePublicTicketRemainingCounts();
   return updated;
 }
 
@@ -328,6 +331,7 @@ export async function updateEventVisibility(
   revalidatePath(`/events`);
   revalidatePath(`/events/${updated.slug}`);
   revalidatePath('/sitemap.xml');
+  invalidatePublicTicketRemainingCounts();
 
   return {
     visibility: updated.visibility ?? 'PUBLIC',

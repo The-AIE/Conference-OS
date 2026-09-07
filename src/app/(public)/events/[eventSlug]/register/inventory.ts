@@ -6,6 +6,7 @@
 import type { Prisma } from '@prisma/client';
 import { type Registration } from '@prisma/client';
 import { prisma } from '@/lib/db';
+import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 import {
   activePendingWhere,
   cleanupExpiredPendingRegistrationsWithClient,
@@ -44,7 +45,13 @@ export async function cleanupExpiredPendingRegistrations(
   now: Date = new Date(),
   tx: Prisma.TransactionClient | typeof prisma = prisma
 ): Promise<number> {
-  return cleanupExpiredPendingRegistrationsWithClient(tx, scope, now);
+  const expired = await cleanupExpiredPendingRegistrationsWithClient(
+    tx,
+    scope,
+    now,
+  );
+  if (expired > 0) invalidatePublicTicketRemainingCounts();
+  return expired;
 }
 
 export async function getTicketInventoryCounts(
@@ -104,11 +111,15 @@ export async function getTicketInventoryCounts(
 export async function runInventoryTransaction<T>(
   operation: (tx: Prisma.TransactionClient) => Promise<T>
 ): Promise<T> {
-  return runInventoryTransactionWithClient(prisma, operation);
+  const result = await runInventoryTransactionWithClient(prisma, operation);
+  invalidatePublicTicketRemainingCounts();
+  return result;
 }
 
 export async function createRegistrationWithInventory(
   input: CreateRegistrationWithInventoryInput
 ): Promise<Registration> {
-  return createRegistrationWithInventoryClient(prisma, input);
+  const registration = await createRegistrationWithInventoryClient(prisma, input);
+  invalidatePublicTicketRemainingCounts();
+  return registration;
 }

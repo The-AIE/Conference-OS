@@ -39,6 +39,7 @@ import {
   isKnownStripeWebhookEventType,
   isPaymentLifecycleEventType,
 } from '@/lib/registration-payment-state';
+import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 const log = createLogger('stripe-webhook');
 
@@ -647,7 +648,10 @@ export async function POST(request: NextRequest) {
 
     if (isPaymentLifecycleEventType(event.type)) {
       try {
-        await handlePaymentLifecycleEvent({ event });
+        const lifecycle = await handlePaymentLifecycleEvent({ event });
+        if (lifecycle.transitions.length > 0) {
+          invalidatePublicTicketRemainingCounts();
+        }
       } catch (error) {
         log.error('Failed to apply Stripe payment lifecycle event', error, {
           code: 'ERR_API_004',
@@ -1041,6 +1045,7 @@ export async function POST(request: NextRequest) {
           data: { status: 'CANCELLED' },
         });
         if (cancelled.count > 0) {
+          invalidatePublicTicketRemainingCounts();
           log.info('Expired registration released', { registrationId });
         }
       }
