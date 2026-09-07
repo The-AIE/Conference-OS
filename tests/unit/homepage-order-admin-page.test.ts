@@ -17,6 +17,7 @@ vi.mock('@/lib/db', () => ({
   prisma: { organization: { findFirst: mocks.organizationFindFirst } },
 }));
 vi.mock('@/app/(admin)/organizer/organization/homepage/actions', () => ({
+  saveHomepageConfig: vi.fn(),
   saveHomepageOrder: vi.fn(),
 }));
 
@@ -70,6 +71,9 @@ describe('HomepageOrderPage site-admin boundary and read contract (#1866)', () =
     expect(html).toContain('Homepage sections in display order');
     expect(html).toContain('href="/organizer/organization/homepage/campaign"');
     expect(html).toContain('Manage campaign phases');
+    expect(html).toContain('Configuration JSON for hero');
+    expect(html).toContain('Normalized configuration');
+    expect(html).toContain('&quot;slides&quot;: []');
   });
 
   it('does not query data when the site-admin gate redirects', async () => {
@@ -119,5 +123,41 @@ describe('HomepageOrderPage site-admin boundary and read contract (#1866)', () =
     const html = renderToStaticMarkup(await HomepageOrderPage());
     expect(html).toMatch(/not supported by this version/i);
     expect(html).not.toContain('Save homepage order');
+  });
+
+  it('keeps registered invalid config editable as an unsaved empty object and unregistered config read-only', async () => {
+    mocks.organizationFindFirst.mockResolvedValueOnce({
+      id: 'org_1',
+      name: 'ConferenceOS',
+      homepageSections: [
+        {
+          id: 'section_hero',
+          key: 'hero',
+          type: 'HERO',
+          orderIndex: 0,
+          isVisible: true,
+          config: null,
+          updatedAt: new Date('2026-09-06T12:00:00.000Z'),
+        },
+        {
+          id: 'section_news',
+          key: 'news',
+          type: 'NEWS',
+          orderIndex: 1,
+          isVisible: true,
+          config: { limit: 3 },
+          updatedAt: new Date('2026-09-06T12:05:00.000Z'),
+        },
+      ],
+    });
+
+    const html = renderToStaticMarkup(await HomepageOrderPage());
+
+    expect(html).toContain('Configuration JSON for hero');
+    expect(html).toContain('<textarea');
+    expect(html).toContain('>{}</textarea>');
+    expect(html).not.toContain('Configuration JSON for news');
+    expect(html).toContain('View read-only configuration');
+    expect(html).toContain('&quot;limit&quot;: 3');
   });
 });

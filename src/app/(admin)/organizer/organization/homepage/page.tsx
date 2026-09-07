@@ -10,9 +10,14 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { requireAuthorized } from '@/lib/authz';
 import { prisma } from '@/lib/db';
+import {
+  getHomepageSectionConfigSchema,
+  parseHomepageSectionConfig,
+} from '@/lib/homepage-config-schema';
 import { isHomepageSectionType } from '@/lib/homepage-sections';
 import HomepageOrderClient from './homepage-order-client';
-import { HOMEPAGE_ADMIN_MAX_ROWS, type HomepageAdminRow } from './homepage-order-core';
+import type { HomepageConfigAdminRow } from './homepage-config-admin-core';
+import { HOMEPAGE_ADMIN_MAX_ROWS } from './homepage-order-core';
 
 export const metadata: Metadata = {
   title: 'Homepage order and visibility',
@@ -26,6 +31,14 @@ function SetupAlert({ message }: { message: string }) {
       <p className="mt-2 text-sm text-amber-100/80">{message}</p>
     </div>
   );
+}
+
+function plainJson(value: unknown): unknown {
+  try {
+    return JSON.parse(JSON.stringify(value)) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 export default async function HomepageOrderPage() {
@@ -77,14 +90,30 @@ export default async function HomepageOrderPage() {
   const hasUnsupportedType =
     organization?.homepageSections.some((row) => !isHomepageSectionType(row.type)) ?? false;
 
-  const rows: HomepageAdminRow[] =
+  const rows: HomepageConfigAdminRow[] =
     organization?.homepageSections
       .filter((row) => isHomepageSectionType(row.type))
-      .map((row) => ({
-        ...row,
-        type: row.type as HomepageAdminRow['type'],
-        updatedAt: row.updatedAt.toISOString(),
-      })) ?? [];
+      .map((row) => {
+        const schema = getHomepageSectionConfigSchema(row.type);
+        const normalized = schema
+          ? parseHomepageSectionConfig(row.type, row.config)
+          : null;
+        const normalizedPlain = normalized ? plainJson(normalized) : null;
+        const normalizedConfigJson = normalizedPlain
+          ? JSON.stringify(normalizedPlain, null, 2)
+          : null;
+
+        return {
+          ...row,
+          type: row.type as HomepageConfigAdminRow['type'],
+          config: normalizedPlain ?? plainJson(row.config),
+          updatedAt: row.updatedAt.toISOString(),
+          configEditable: schema !== null,
+          acceptedConfigShape: schema?.acceptedShape ?? null,
+          configJson: normalizedConfigJson ?? '{}',
+          normalizedConfigJson,
+        };
+      }) ?? [];
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
@@ -97,8 +126,8 @@ export default async function HomepageOrderPage() {
         </Link>
         <h1 className="mt-3 text-2xl font-bold text-white">Homepage order and visibility</h1>
         <p className="mt-2 text-sm text-gray-400">
-          Reorder or hide configured public homepage sections for this Organization. Section
-          content and configuration stay read-only.
+          Reorder or hide configured public homepage sections for this Organization. Registered
+          section types also expose their validated JSON configuration.
         </p>
         <Link
           href="/organizer/organization/homepage/campaign"

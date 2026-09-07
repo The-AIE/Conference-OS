@@ -7,9 +7,15 @@
  */
 
 import { revalidatePath } from 'next/cache';
+import type { Prisma } from '@prisma/client';
 import { requireAuthorized } from '@/lib/authz';
+import { parseHomepageSectionConfig } from '@/lib/homepage-config-schema';
 import { HOMEPAGE_SECTION_TYPES, isHomepageSectionType } from '@/lib/homepage-sections';
 import { withSerializableRetry } from '@/lib/prisma-retry';
+import {
+  validateHomepageConfigSaveInput,
+  type HomepageConfigSaveInput,
+} from './homepage-config-admin-core';
 import {
   HOMEPAGE_ADMIN_MAX_ROWS,
   validateHomepageOrderSaveInput,
@@ -20,6 +26,20 @@ export type SaveHomepageOrderResult =
   | { ok: true; rows: HomepageSavedRow[] }
   | { ok: false; code: 'invalid' | 'not_found' | 'stale'; message: string };
 
+export interface HomepageSavedConfigRow {
+  id: string;
+  key: string;
+  type: HomepageSavedRow['type'];
+  isVisible: boolean;
+  orderIndex: number;
+  updatedAt: string;
+  config: unknown;
+}
+
+export type SaveHomepageConfigResult =
+  | { ok: true; row: HomepageSavedConfigRow }
+  | { ok: false; code: 'invalid' | 'not_found' | 'stale'; message: string };
+
 const STALE_MESSAGE =
   'These homepage sections changed in another tab. Reload the page before saving.';
 
@@ -27,6 +47,25 @@ class StaleHomepageOrderError extends Error {
   constructor() {
     super(STALE_MESSAGE);
     this.name = 'StaleHomepageOrderError';
+  }
+}
+
+class StaleHomepageConfigError extends Error {
+  constructor() {
+    super(STALE_MESSAGE);
+    this.name = 'StaleHomepageConfigError';
+  }
+}
+
+function toPlainConfig(
+  config: Readonly<Record<string, unknown>>,
+): { value: Prisma.InputJsonObject; json: string } | null {
+  try {
+    const json = JSON.stringify(config);
+    const value = JSON.parse(json) as Prisma.InputJsonObject;
+    return { value, json };
+  } catch {
+    return null;
   }
 }
 
@@ -148,3 +187,119 @@ export async function saveHomepageOrder(input: unknown): Promise<SaveHomepageOrd
     throw error;
   }
 }
+
+/**
+ * Validate and save one section's config without changing its identity,
+ * position, or visibility.
+ */
+export async function saveHomepageConfig(input: unknown): Promise<SaveHomepageConfigResult> {
+  // Keep authorization ahead of every request read and validation branch.
+  await requireAuthorized('organizer:admin', '/organizer/organization/homepage');
+
+  const parsed = validateHomepageConfigSaveInput(input);
+  if (!parsed.ok) {
+    return { ok: false, code: 'invalid', message: 'Invalid homepage configuration.' };
+  }
+
+  try {
+    const result = await withSerializableRetry(
+      async (tx): Promise<SaveHomepageConfigResult> => {
+        const organization = await tx.organization.findUnique({
+          where: { id: parsed.value.organizationId },
+          select: { id: true },
+        });
+        if (!organization) {
+          return { ok: false, code: 'not_found', message: 'Organization not found.' };
+        }
+
+        const current = await tx.homepageSection.findFirst({
+          where: {
+            id: parsed.value.id,
+            organizationId: organization.id,
+          },
+          select: {
+            id: true,
+            key: true,
+            type: true,
+            isVisible: true,
+            orderIndex: true,
+            updatedAt: true,
+          },
+        });
+        if (
+          !current ||
+          current.key !== parsed.value.key ||
+          current.type !== parsed.value.type ||
+          current.updatedAt.toISOString() !== parsed.value.updatedAt
+        ) {
+          return { ok: false, code: 'stale', message: STALE_MESSAGE };
+        }
+
+        const normalized = parseHomepageSectionConfig(current.type, parsed.config);
+        if (!normalized) {
+          return { ok: false, code: 'invalid', message: 'Invalid homepage configuration.' };
+        }
+
+        const plainConfig = toPlainConfig(normalized);
+        if (!plainConfig) {
+          return { ok: false, code: 'invalid', message: 'Invalid homepage configuration.' };
+        }
+
+        // A registry entry must normalize its own persisted output identically.
+        const reparsed = parseHomepageSectionConfig(current.type, plainConfig.value);
+        const reparsedPlain = reparsed ? toPlainConfig(reparsed) : null;
+        if (!reparsedPlain || reparsedPlain.json !== plainConfig.json) {
+          return { ok: false, code: 'invalid', message: 'Invalid homepage configuration.' };
+        }
+
+        const updated = await tx.homepageSection.updateMany({
+          where: {
+            id: current.id,
+            organizationId: organization.id,
+            key: current.key,
+            type: current.type,
+            updatedAt: current.updatedAt,
+          },
+          data: { config: plainConfig.value },
+        });
+        if (updated.count !== 1) throw new StaleHomepageConfigError();
+
+        const saved = await tx.homepageSection.findFirst({
+          where: { id: current.id, organizationId: organization.id },
+          select: {
+            id: true,
+            key: true,
+            type: true,
+            isVisible: true,
+            orderIndex: true,
+            updatedAt: true,
+          },
+        });
+        if (!saved) throw new StaleHomepageConfigError();
+
+        return {
+          ok: true,
+          row: {
+            ...saved,
+            type: saved.type as HomepageSavedConfigRow['type'],
+            updatedAt: saved.updatedAt.toISOString(),
+            config: plainConfig.value,
+          },
+        };
+      },
+    );
+
+    if (result.ok) {
+      revalidatePath('/');
+      revalidatePath('/organizer/organization/homepage');
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof StaleHomepageConfigError) {
+      return { ok: false, code: 'stale', message: STALE_MESSAGE };
+    }
+    throw error;
+  }
+}
+
+export type { HomepageConfigSaveInput };

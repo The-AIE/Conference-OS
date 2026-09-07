@@ -10,11 +10,13 @@ import { createElement } from 'react';
 import { fireEvent, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '../helpers/component-render';
-import type { HomepageAdminRow } from '@/app/(admin)/organizer/organization/homepage/homepage-order-core';
+import type { HomepageConfigAdminRow } from '@/app/(admin)/organizer/organization/homepage/homepage-config-admin-core';
 
 const saveHomepageOrder = vi.hoisted(() => vi.fn());
+const saveHomepageConfig = vi.hoisted(() => vi.fn());
 
 vi.mock('@/app/(admin)/organizer/organization/homepage/actions', () => ({
+  saveHomepageConfig,
   saveHomepageOrder,
 }));
 
@@ -22,7 +24,7 @@ const { default: HomepageOrderClient } = await import(
   '@/app/(admin)/organizer/organization/homepage/homepage-order-client'
 );
 
-const rows: HomepageAdminRow[] = [
+const rows: HomepageConfigAdminRow[] = [
   {
     id: 'section_hero',
     key: 'hero',
@@ -30,7 +32,11 @@ const rows: HomepageAdminRow[] = [
     orderIndex: 0,
     isVisible: true,
     updatedAt: '2026-09-06T12:00:00.000Z',
-    config: { headline: 'Hello' },
+    config: { slides: [] },
+    configEditable: true,
+    acceptedConfigShape: '{ slides?: Array<{ imageUrl: string; alt: string }> (max 8) }',
+    configJson: '{\n  "slides": []\n}',
+    normalizedConfigJson: '{\n  "slides": []\n}',
   },
   {
     id: 'section_news',
@@ -40,6 +46,10 @@ const rows: HomepageAdminRow[] = [
     isVisible: true,
     updatedAt: '2026-09-06T12:05:00.000Z',
     config: { limit: 3 },
+    configEditable: false,
+    acceptedConfigShape: null,
+    configJson: '{}',
+    normalizedConfigJson: null,
   },
 ];
 
@@ -56,6 +66,7 @@ function renderClient() {
 describe('HomepageOrderClient controls and accessibility (#1866)', () => {
   beforeEach(() => {
     saveHomepageOrder.mockReset();
+    saveHomepageConfig.mockReset();
     saveHomepageOrder.mockResolvedValue({
       ok: true,
       rows: rows.map(({ config: _config, ...row }) => row),
@@ -134,13 +145,13 @@ describe('HomepageOrderClient controls and accessibility (#1866)', () => {
     expect(screen.getByRole('status').textContent).toMatch(/saved/i);
   });
 
-  it('renders config as read-only text and never as a form control', () => {
-    const { container } = renderClient();
-    fireEvent.click(screen.getAllByText('View read-only configuration')[0]!);
+  it('keeps unregistered config read-only while registered config uses its editor', () => {
+    renderClient();
+    fireEvent.click(screen.getByText('View read-only configuration'));
 
-    expect(screen.getByText(/"headline": "Hello"/)).toBeTruthy();
-    expect(container.querySelector('textarea')).toBeNull();
-    expect(container.querySelector('[contenteditable="true"]')).toBeNull();
+    expect(screen.getByText(/"limit": 3/)).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Configuration JSON for hero' })).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Configuration JSON for news' })).toBeNull();
   });
 
   it('surfaces a stale-tab result as an assertive error', async () => {
