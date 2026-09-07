@@ -11,7 +11,9 @@ import { Prisma } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { PRODUCTION_DATABASE_HOST_MARKER } from '../../scripts/database-env-guard.mjs';
 import {
+  MAX_HOMEPAGE_SECTION_KEY_LENGTH,
   MAX_HOMEPAGE_MANIFEST_BYTES,
+  MIN_HOMEPAGE_SECTION_KEY_LENGTH,
   run,
   type HomepageSeedDatabase,
   type HomepageSeedReceipt,
@@ -162,6 +164,24 @@ const HERO = section('hero', 'HERO', true, {
   ignored: 'parser-must-drop-this',
 });
 
+const ATA_HOMEPAGE_SECTION_KEYS = [
+  'hero',
+  'audience',
+  'collage',
+  'testimonials',
+  'speakers',
+  'story',
+  'place',
+  'theme',
+  'days',
+  'tracks',
+  'tickets',
+  'sponsorship',
+  'commitment',
+  'watch',
+  'join',
+] as const;
+
 async function execute(options?: {
   bytes?: Uint8Array;
   argv?: string[];
@@ -240,6 +260,98 @@ describe('seed-homepage-sections operator (#1867)', () => {
       conflicts: [],
       counts: { creates: 1, noOps: 0, conflicts: 0 },
     });
+  });
+
+  it('accepts the exact 15 intended keys and both receipt-safe length boundaries', async () => {
+    const minimumKey = 'a'.repeat(MIN_HOMEPAGE_SECTION_KEY_LENGTH);
+    const maximumKey = `a${'0'.repeat(MAX_HOMEPAGE_SECTION_KEY_LENGTH - 1)}`;
+    const keys = [...ATA_HOMEPAGE_SECTION_KEYS, minimumKey, maximumKey];
+    const result = await execute({
+      bytes: encodeManifest(
+        keys.map((key) => section(key, 'NEWS', false, {})),
+      ),
+    });
+
+    expect(result.code).toBe(0);
+    expect(result.receipt?.creates).toEqual(keys);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['over 64 characters', `a${'0'.repeat(MAX_HOMEPAGE_SECTION_KEY_LENGTH)}`],
+    ['uppercase', 'Hero'],
+    ['leading hyphen', '-hero'],
+    ['trailing hyphen', 'hero-'],
+    ['empty slug segment', 'hero--secondary'],
+    ['underscore', 'hero_secondary'],
+    ['whitespace', 'hero secondary'],
+    ['non-ASCII', 'héro'],
+  ])('refuses a non-receipt-safe section key: %s', async (_name, key) => {
+    const createDatabase = vi.fn();
+    const result = await execute({
+      bytes: encodeManifest([section(key, 'NEWS', false, {})]),
+      createDatabase,
+    });
+
+    expect(result.code).toBe(1);
+    expect(result.receipt?.state).toBe('refused');
+    expect(result.receipt?.creates).toEqual([]);
+    expect(createDatabase).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'would-be create URL',
+      'https://db-host.example.invalid/private?secret=query',
+      [],
+    ],
+    [
+      'would-be no-op hostname',
+      'db-host.example.invalid',
+      [
+        {
+          key: 'db-host.example.invalid',
+          type: 'NEWS',
+          orderIndex: 0,
+          isVisible: false,
+          config: {},
+        },
+      ],
+    ],
+    [
+      'would-be conflict query/secret',
+      'sk_live_private_token=secret&scope=query',
+      [
+        {
+          key: 'sk_live_private_token=secret&scope=query',
+          type: 'HERO',
+          orderIndex: 0,
+          isVisible: true,
+          config: { slides: [] },
+        },
+      ],
+    ],
+  ])('never reflects an unsafe key from a %s path', async (_name, key, rows) => {
+    const harness = createHarness({ rows });
+    const createDatabase = vi.fn(() => harness.database);
+    const result = await execute({
+      bytes: encodeManifest([section(key, 'NEWS', false, {})]),
+      createDatabase,
+    });
+    const serialized = result.output.join('\n');
+
+    expect(result.code).toBe(1);
+    expect(result.receipt).toMatchObject({
+      state: 'refused',
+      creates: [],
+      noOps: [],
+      conflicts: [],
+    });
+    expect(createDatabase).not.toHaveBeenCalled();
+    expect(serialized).not.toContain(key);
+    expect(serialized).not.toMatch(
+      /https?:|db-host\.example\.invalid|sk_live|secret|scope=query/u,
+    );
   });
 
   it('applies normalized parser output inside one serializable transaction', async () => {

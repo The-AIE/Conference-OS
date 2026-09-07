@@ -38,7 +38,10 @@ import { isMainModule } from './lib/is-main.mjs';
 import { makeSeedBatch } from './seed-batch';
 
 export const MAX_HOMEPAGE_MANIFEST_BYTES = 4 * 1024 * 1024;
-const MAX_SECTION_KEY_LENGTH = 200;
+export const MIN_HOMEPAGE_SECTION_KEY_LENGTH = 1;
+export const MAX_HOMEPAGE_SECTION_KEY_LENGTH = 64;
+const MAX_ORGANIZATION_SLUG_LENGTH = 200;
+const RECEIPT_SAFE_SECTION_KEY = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
 const ENVELOPE_KEYS = new Set(['version', 'sections']);
 const ROW_KEYS = new Set(['key', 'type', 'isVisible', 'config']);
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -372,9 +375,9 @@ function parseManifest(
     };
     if (
       typeof candidate.key !== 'string' ||
-      candidate.key.length === 0 ||
-      candidate.key.length > MAX_SECTION_KEY_LENGTH ||
-      candidate.key.trim() !== candidate.key ||
+      candidate.key.length < MIN_HOMEPAGE_SECTION_KEY_LENGTH ||
+      candidate.key.length > MAX_HOMEPAGE_SECTION_KEY_LENGTH ||
+      !RECEIPT_SAFE_SECTION_KEY.test(candidate.key) ||
       seen.has(candidate.key)
     ) {
       throw new Refusal('invalid-key');
@@ -419,7 +422,7 @@ function parseArgs(argv: readonly string[]): {
   const [orgSlug, manifestPath] = positional;
   if (
     !orgSlug ||
-    orgSlug.length > MAX_SECTION_KEY_LENGTH ||
+    orgSlug.length > MAX_ORGANIZATION_SLUG_LENGTH ||
     orgSlug.trim() !== orgSlug ||
     slugify(orgSlug) !== orgSlug ||
     !manifestPath
