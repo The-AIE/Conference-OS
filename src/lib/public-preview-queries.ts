@@ -333,6 +333,7 @@ export type PastSpeakerSessionRow = {
   speakerName: string | null;
   speakerTitle: string | null;
   speakerCompany: string | null;
+  speakerBlurb: string | null;
   speakerPhoto: string | null;
   event: { slug: string } | null;
 };
@@ -342,6 +343,7 @@ const pastSpeakerSelect = {
   speakerName: true,
   speakerTitle: true,
   speakerCompany: true,
+  speakerBlurb: true,
   speakerPhoto: true,
   event: { select: { slug: true } },
 } satisfies Prisma.SessionSelect;

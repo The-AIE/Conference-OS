@@ -25,6 +25,7 @@ import {
 import { normalizeSessionRecordingUrl } from '@/lib/session-recording';
 import { liveCheckHttpUrlOnSave } from '@/lib/link-check/probe';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+import { normalizeSpeakerBlurb } from '@/lib/speaker-blurb';
 
 const log = createLogger("slug-schedule-actions");
 
@@ -214,6 +215,7 @@ export async function createSession(
     speakerTitle?: string | null;
     speakerCompany?: string | null;
     speakerBio?: string | null;
+    speakerBlurb?: string | null;
     speakerPhoto?: string | null;
     speakerXHandle?: string | null;
     speakerLinkedin?: string | null;
@@ -236,6 +238,7 @@ export async function createSession(
 ) {
   await requireAdmin();
   const parsedEventId = scheduleIdentifierSchema.parse(eventId);
+  const speakerBlurb = normalizeSpeakerBlurb(data.speakerBlurb);
   const speakerPhoto = normalizeOptionalHttpUrl(data.speakerPhoto, {
     label: 'Speaker photo URL',
     kind: 'image',
@@ -288,6 +291,7 @@ export async function createSession(
       speakerTitle: data.speakerTitle ?? null,
       speakerCompany: data.speakerCompany ?? null,
       speakerBio: data.speakerBio ?? null,
+      speakerBlurb,
       speakerPhoto,
       speakerXHandle: data.speakerXHandle ?? null,
       speakerLinkedin,
@@ -334,6 +338,7 @@ export async function updateSession(
     speakerTitle: string | null;
     speakerCompany: string | null;
     speakerBio: string | null;
+    speakerBlurb: string | null;
     speakerPhoto: string | null;
     speakerXHandle: string | null;
     speakerLinkedin: string | null;
@@ -365,6 +370,9 @@ export async function updateSession(
   if (data.speakerTitle !== undefined) updateData.speakerTitle = data.speakerTitle;
   if (data.speakerCompany !== undefined) updateData.speakerCompany = data.speakerCompany;
   if (data.speakerBio !== undefined) updateData.speakerBio = data.speakerBio;
+  if (data.speakerBlurb !== undefined) {
+    updateData.speakerBlurb = normalizeSpeakerBlurb(data.speakerBlurb);
+  }
   if (data.speakerPhoto !== undefined) {
     updateData.speakerPhoto = normalizeOptionalHttpUrl(data.speakerPhoto, {
       label: 'Speaker photo URL',

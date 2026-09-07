@@ -28,12 +28,14 @@ export type WorkshopMaterialSummary = {
 
 export type ScheduleSession = Omit<
   Session,
-  'startTime' | 'endTime' | 'createdAt' | 'seedBatch'
+  'startTime' | 'endTime' | 'createdAt' | 'seedBatch' | 'speakerBlurb'
 > & {
   startTime: string | Date;
   endTime: string | Date;
   createdAt: string | Date;
   seedBatch?: string | null;
+  /** Optional during additive-schema rollout; absent and null both mean no copy. */
+  speakerBlurb?: string | null;
   track: Track | null;
   room: Room | null;
   speakers?: Array<

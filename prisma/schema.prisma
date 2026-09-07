@@ -1239,6 +1239,8 @@ model Session {
   speakerTitle      String?
   speakerCompany    String?
   speakerBio        String?
+  /// #1848: organizer-authored verbatim one-line homepage card copy; null = absent.
+  speakerBlurb      String?
   speakerPhoto      String?
   speakerXHandle    String?
   speakerLinkedin   String?

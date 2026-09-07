@@ -22,6 +22,8 @@ export interface PastSpeaker {
   name: string;
   title?: string | null;
   company?: string | null;
+  /** Organizer-authored card copy for a future opt-in flip style. */
+  blurb?: string | null;
   photo?: string | null;
   /** Completed-event slug for schedule click-through. */
   eventSlug?: string | null;

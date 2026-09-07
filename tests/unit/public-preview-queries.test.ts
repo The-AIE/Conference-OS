@@ -117,6 +117,7 @@ describe('public preview query shapes (#1698)', () => {
       expect.objectContaining({
         take: PUBLIC_PREVIEW_BUDGETS.pastSpeakers.fetched,
         distinct: ['speakerName'],
+        select: expect.objectContaining({ speakerBlurb: true }),
       })
     );
   });

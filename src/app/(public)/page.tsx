@@ -151,6 +151,7 @@ export default async function Home({
     name: s.speakerName as string,
     title: s.speakerTitle,
     company: s.speakerCompany,
+    blurb: s.speakerBlurb,
     photo: s.speakerPhoto,
     eventSlug: s.event?.slug ?? null,
     sessionId: s.id,
