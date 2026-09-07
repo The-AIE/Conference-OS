@@ -327,15 +327,17 @@ function normalizeConfig(
   const safe = safeConfigObject(config);
   if (!safe) return null;
 
+  if (!isVisible && isExactEmptyConfig(safe)) {
+    return Object.create(null) as NormalizedConfig;
+  }
+
   const schema = registry.getSchema(type);
   if (schema) {
     const parsed = registry.parseConfig(type, safe);
     if (parsed) return plainJsonObject(parsed);
   }
 
-  return !isVisible && isExactEmptyConfig(safe)
-    ? (Object.create(null) as NormalizedConfig)
-    : null;
+  return null;
 }
 
 function parseManifest(

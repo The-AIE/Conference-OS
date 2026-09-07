@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Prisma } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
+import { parseHomepageSectionConfig } from '@/lib/homepage-config-schema';
 import { PRODUCTION_DATABASE_HOST_MARKER } from '../../scripts/database-env-guard.mjs';
 import {
   MAX_HOMEPAGE_SECTION_KEY_LENGTH,
@@ -409,9 +410,41 @@ describe('seed-homepage-sections operator (#1867)', () => {
     expect(result.harness.calls.creates[0]?.isVisible).toBe(false);
   });
 
-  it('uses accepted registry parser output instead of the inert fallback', async () => {
+  it('keeps registered hidden-empty MANIFESTO rows literal and idempotent before defaults', async () => {
+    const row = section('story', 'MANIFESTO', false, {});
+    expect(parseHomepageSectionConfig('MANIFESTO', {})).not.toEqual({});
+
+    const create = await execute({
+      bytes: encodeManifest([row]),
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+    expect(create.code).toBe(0);
+    expect(create.harness.calls.creates[0]?.config).toEqual({});
+
+    const harness = createHarness({
+      rows: [
+        {
+          key: 'story',
+          type: 'MANIFESTO',
+          orderIndex: 0,
+          isVisible: false,
+          config: {},
+        },
+      ],
+    });
+    const noOp = await execute({
+      bytes: encodeManifest([row]),
+      harness,
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+    expect(noOp.code).toBe(0);
+    expect(noOp.receipt?.noOps).toEqual(['story']);
+    expect(harness.calls.creates).toEqual([]);
+  });
+
+  it('uses accepted registry parser output for a visible config', async () => {
     const result = await execute({
-      bytes: encodeManifest([section('hero', 'HERO', false, {})]),
+      bytes: encodeManifest([section('hero', 'HERO', true, {})]),
       argv: ['space-jam', MANIFEST_PATH, '--apply'],
     });
 
