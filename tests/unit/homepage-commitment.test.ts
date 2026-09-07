@@ -413,7 +413,8 @@ describe('COMMITMENT semantic SSR renderer (#1835)', () => {
     expect(source).toContain('rounded-[18px]');
     expect(source).toContain('bg-white/[0.04]');
     expect(source).toContain('text-white/60');
-    expect(source).toContain('text-white/45');
+    expect(source).toContain('text-white/50');
+    expect(source).not.toContain('text-white/45');
 
     expect(source).not.toMatch(/^['"]use client['"];?/m);
     expect(source).not.toMatch(/framer-motion|\bmotion\.|animate-|transition/);

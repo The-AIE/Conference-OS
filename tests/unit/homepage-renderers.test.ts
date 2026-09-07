@@ -282,6 +282,19 @@ describe('each key draws its own block from ctx', () => {
     const html = markup('SIZZLE_REEL');
     expect(html).toContain('https://example.test/reel.mp4');
     expect(html).toContain('https://example.test/poster.jpg');
+    expect(html).toContain(
+      'aria-label="Play sizzle reel (opens in a new tab)"',
+    );
+    expect(html.match(/Play sizzle reel \(opens in a new tab\)/g)).toHaveLength(1);
+    expect(html).toContain('What It Actually');
+    expect(html).toContain('motion-safe:transition-opacity');
+    expect(html).toContain('motion-safe:group-hover:opacity-75');
+    expect(html).toContain('motion-safe:transition-transform');
+    expect(html).toContain('motion-safe:group-hover:scale-105');
+    expect(html).not.toContain(' transition group-hover:opacity-75');
+    expect(html).not.toContain(' transition group-hover:scale-105');
+    expect(html).not.toContain('opacity-0');
+    expect(html).not.toContain('<script');
   });
 
   it('SPONSOR_MARQUEE renders the CompanyMarquee marker with data-count=2', () => {
@@ -415,6 +428,15 @@ describe('each key draws its own block from ctx', () => {
     const html = markup('NEWS');
     expect(html).toContain('id="news"');
     expect(html).toContain('Zephyr Quarterly');
+    expect(html).toContain('A dispatch from the deck.');
+    expect(html).toContain('Aug 1, 2026 · Ada');
+    expect(html).toContain('motion-safe:transition');
+    expect(html).toContain('motion-safe:hover:-translate-y-0.5');
+    expect(html).not.toContain(' transition hover:-translate-y-0.5');
+    expect(html.match(/text-white\/50/g)).toHaveLength(2);
+    expect(html).not.toContain('text-white/45');
+    expect(html).not.toContain('opacity-0');
+    expect(html).not.toContain('<script');
   });
 
   it('NEWSLETTER renders id=subscribe and the NewsletterSignupForm marker', () => {
@@ -591,6 +613,15 @@ describe('HERO campaign CTA parity', () => {
     expect(html).toContain('>Get tickets</a>');
     expect(html).toContain('href="/events/helios-2027/schedule"');
     expect(html).toContain('>View schedule</a>');
+  });
+
+  it('keeps the event-status pulse static unless motion is safe', () => {
+    const html = markup('HERO', featuredCtx);
+
+    expect(html).toContain('motion-safe:animate-pulse');
+    expect(html).not.toMatch(/(?:^|\s)animate-pulse(?:\s|$)/);
+    expect(html).toContain('Conference');
+    expect(html).not.toContain('<script');
   });
 
   it('renders the resolved primary and secondary links in complete SSR markup', () => {

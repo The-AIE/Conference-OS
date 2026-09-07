@@ -75,11 +75,11 @@ export function SizzleReel({
             <img
               src={posterUrl}
               alt=""
-              className="absolute inset-0 h-full w-full object-cover opacity-60 transition group-hover:opacity-75"
+              className="absolute inset-0 h-full w-full object-cover opacity-60 motion-safe:transition-opacity motion-safe:group-hover:opacity-75"
             />
           ) : null}
           <span className="absolute inset-0 flex items-center justify-center">
-            <span className="flex h-20 w-20 items-center justify-center rounded-full bg-white/95 text-space-900 shadow-[0_0_0_12px_rgba(255,255,255,0.09)] transition group-hover:scale-105">
+            <span className="flex h-20 w-20 items-center justify-center rounded-full bg-white/95 text-space-900 shadow-[0_0_0_12px_rgba(255,255,255,0.09)] motion-safe:transition-transform motion-safe:group-hover:scale-105">
               <Play className="h-8 w-8 translate-x-0.5" fill="currentColor" />
             </span>
           </span>
