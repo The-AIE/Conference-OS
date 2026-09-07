@@ -426,7 +426,7 @@ describe("TICKETS featured-event loader", () => {
     vi.restoreAllMocks();
   });
 
-  it("does not read when the featured event is absent", async () => {
+  it("does not read when the event or explicit publication request is absent", async () => {
     await expect(
       loadTicketsData({ ...LOADER_ARGS, featuredEventId: null }, [
         { publishFloorPrice: true },
