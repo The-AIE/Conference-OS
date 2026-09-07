@@ -6,14 +6,159 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useState, useTransition, type FormEvent } from 'react';
+import { useId, useState, useTransition, type ChangeEvent, type FormEvent } from 'react';
 import { ChevronDown, ChevronUp, Eye, EyeOff } from 'lucide-react';
-import { saveHomepageOrder } from './actions';
+import {
+  saveHomepageConfig,
+  saveHomepageOrder,
+  type HomepageSavedConfigRow,
+} from './actions';
+import type {
+  HomepageConfigAdminRow,
+  HomepageConfigSaveInput,
+} from './homepage-config-admin-core';
 import {
   moveHomepageRow,
-  type HomepageAdminRow,
   type HomepageOrderSaveInput,
 } from './homepage-order-core';
+
+function HomepageConfigEditor({
+  organizationId,
+  row,
+  orderPending,
+  onSaved,
+}: {
+  organizationId: string;
+  row: HomepageConfigAdminRow;
+  orderPending: boolean;
+  onSaved: (row: HomepageSavedConfigRow, normalizedConfigJson: string) => void;
+}) {
+  const editorId = useId();
+  const shapeId = `${editorId}-shape`;
+  const feedbackId = `${editorId}-feedback`;
+  const [configJson, setConfigJson] = useState(row.configJson);
+  const [normalizedConfigJson, setNormalizedConfigJson] = useState(
+    row.normalizedConfigJson,
+  );
+  const [message, setMessage] = useState<string | null>(null);
+  const [isError, setIsError] = useState(false);
+  const [syntaxError, setSyntaxError] = useState(false);
+  const [isPending, startTransition] = useTransition();
+
+  const onChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    const next = event.currentTarget.value;
+    setConfigJson(next);
+    setMessage(null);
+    setIsError(false);
+    try {
+      JSON.parse(next);
+      setSyntaxError(false);
+    } catch {
+      setSyntaxError(true);
+    }
+  };
+
+  const save = () => {
+    setMessage(null);
+    setIsError(false);
+    try {
+      JSON.parse(configJson);
+      setSyntaxError(false);
+    } catch {
+      setSyntaxError(true);
+      setIsError(true);
+      setMessage('Enter valid JSON before saving.');
+      return;
+    }
+
+    const input: HomepageConfigSaveInput = {
+      organizationId,
+      id: row.id,
+      key: row.key,
+      type: row.type,
+      updatedAt: row.updatedAt,
+      configJson,
+    };
+
+    startTransition(async () => {
+      try {
+        const result = await saveHomepageConfig(input);
+        if (!result.ok) {
+          setIsError(true);
+          setMessage(result.message);
+          return;
+        }
+
+        const nextJson = JSON.stringify(result.row.config, null, 2);
+        setConfigJson(nextJson);
+        setNormalizedConfigJson(nextJson);
+        onSaved(result.row, nextJson);
+        setMessage('Section configuration saved.');
+      } catch {
+        setIsError(true);
+        setMessage('The section configuration could not be saved. Try again.');
+      }
+    });
+  };
+
+  return (
+    <section className="mt-3 rounded-md border border-gray-700 bg-gray-950/40 p-3" aria-busy={isPending}>
+      <label htmlFor={editorId} className="block text-sm font-semibold text-gray-200">
+        Configuration JSON for {row.key}
+      </label>
+      <p id={shapeId} className="mt-1 text-xs text-gray-400">
+        Accepted shape: {row.acceptedConfigShape}
+      </p>
+      <textarea
+        id={editorId}
+        value={configJson}
+        onChange={onChange}
+        rows={8}
+        spellCheck={false}
+        aria-invalid={syntaxError}
+        aria-describedby={`${shapeId}${syntaxError || message ? ` ${feedbackId}` : ''}`}
+        className="mt-3 w-full rounded-md border border-gray-600 bg-gray-950 p-3 font-mono text-sm text-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
+      />
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={save}
+          disabled={isPending || orderPending}
+          className="inline-flex min-h-11 items-center rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {isPending ? 'Saving…' : `Save configuration for ${row.key}`}
+        </button>
+        {message ? (
+          <p
+            id={feedbackId}
+            role={isError ? 'alert' : 'status'}
+            aria-live="polite"
+            className={isError ? 'text-sm text-red-300' : 'text-sm text-green-300'}
+          >
+            {message}
+          </p>
+        ) : syntaxError ? (
+          <p id={feedbackId} role="alert" className="text-sm text-red-300">
+            Enter valid JSON before saving.
+          </p>
+        ) : null}
+      </div>
+      {normalizedConfigJson !== null ? (
+        <div className="mt-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">
+            Normalized configuration
+          </p>
+          <pre
+            aria-label={`Normalized configuration for ${row.key}`}
+            className="mt-1 overflow-x-auto whitespace-pre-wrap break-words text-xs text-gray-300"
+          >
+            {normalizedConfigJson}
+          </pre>
+        </div>
+      ) : null}
+    </section>
+  );
+}
 
 export default function HomepageOrderClient({
   organizationId,
@@ -22,7 +167,7 @@ export default function HomepageOrderClient({
 }: {
   organizationId: string;
   organizationName: string;
-  initialRows: HomepageAdminRow[];
+  initialRows: HomepageConfigAdminRow[];
 }) {
   const [rows, setRows] = useState(initialRows);
   const [message, setMessage] = useState<string | null>(null);
@@ -31,7 +176,10 @@ export default function HomepageOrderClient({
 
   const move = (index: number, direction: -1 | 1) => {
     setMessage(null);
-    setRows((current) => moveHomepageRow(current, index, direction));
+    setRows(
+      (current) =>
+        moveHomepageRow(current, index, direction) as HomepageConfigAdminRow[],
+    );
   };
 
   const toggle = (id: string) => {
@@ -39,6 +187,24 @@ export default function HomepageOrderClient({
     setRows((current) =>
       current.map((row) =>
         row.id === id ? { ...row, isVisible: !row.isVisible } : row,
+      ),
+    );
+  };
+
+  const applySavedConfig = (
+    saved: HomepageSavedConfigRow,
+    normalizedConfigJson: string,
+  ) => {
+    setRows((current) =>
+      current.map((row) =>
+        row.id === saved.id
+          ? {
+              ...row,
+              ...saved,
+              configJson: normalizedConfigJson,
+              normalizedConfigJson,
+            }
+          : row,
       ),
     );
   };
@@ -69,10 +235,7 @@ export default function HomepageOrderClient({
         }
         const priorById = new Map(rows.map((row) => [row.id, row]));
         setRows(
-          result.rows.map((row) => ({
-            ...row,
-            config: priorById.get(row.id)?.config ?? null,
-          })),
+          result.rows.map((row) => ({ ...priorById.get(row.id)!, ...row })),
         );
         setMessage('Homepage order and visibility saved.');
       } catch {
@@ -95,12 +258,12 @@ export default function HomepageOrderClient({
   }
 
   return (
-    <form onSubmit={onSubmit} aria-busy={isPending}>
+    <div aria-busy={isPending}>
       <div className="mb-4">
         <h2 className="text-lg font-semibold text-white">Homepage sections</h2>
         <p className="mt-1 text-sm text-gray-400">
-          Use the buttons to reorder sections and choose which ones appear. Configuration is
-          shown for reference and cannot be edited here.
+          Use the buttons to reorder sections and choose which ones appear. Registered section
+          types have a separate validated JSON editor.
         </p>
       </div>
 
@@ -141,14 +304,23 @@ export default function HomepageOrderClient({
                   <span className="text-xs text-gray-500">Position {index + 1}</span>
                 </div>
 
-                <details className="mt-3 rounded-md border border-gray-700 bg-gray-950/40 p-3">
-                  <summary className="cursor-pointer text-sm font-medium text-gray-300">
-                    View read-only configuration
-                  </summary>
-                  <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs text-gray-400">
-                    {JSON.stringify(row.config, null, 2)}
-                  </pre>
-                </details>
+                {row.configEditable ? (
+                  <HomepageConfigEditor
+                    organizationId={organizationId}
+                    row={row}
+                    orderPending={isPending}
+                    onSaved={applySavedConfig}
+                  />
+                ) : (
+                  <details className="mt-3 rounded-md border border-gray-700 bg-gray-950/40 p-3">
+                    <summary className="cursor-pointer text-sm font-medium text-gray-300">
+                      View read-only configuration
+                    </summary>
+                    <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs text-gray-400">
+                      {JSON.stringify(row.config, null, 2)}
+                    </pre>
+                  </details>
+                )}
               </div>
 
               <button
@@ -175,20 +347,22 @@ export default function HomepageOrderClient({
         ))}
       </ol>
 
-      <div className="mt-5 flex flex-wrap items-center gap-4">
-        <button
-          type="submit"
-          disabled={isPending}
-          className="inline-flex min-h-11 items-center rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {isPending ? 'Saving…' : 'Save homepage order'}
-        </button>
-        {message ? (
-          <p role={isError ? 'alert' : 'status'} aria-live="polite" className={isError ? 'text-sm text-red-300' : 'text-sm text-green-300'}>
-            {message}
-          </p>
-        ) : null}
-      </div>
-    </form>
+      <form onSubmit={onSubmit} className="mt-5">
+        <div className="flex flex-wrap items-center gap-4">
+          <button
+            type="submit"
+            disabled={isPending}
+            className="inline-flex min-h-11 items-center rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isPending ? 'Saving…' : 'Save homepage order'}
+          </button>
+          {message ? (
+            <p role={isError ? 'alert' : 'status'} aria-live="polite" className={isError ? 'text-sm text-red-300' : 'text-sm text-green-300'}>
+              {message}
+            </p>
+          ) : null}
+        </div>
+      </form>
+    </div>
   );
 }
