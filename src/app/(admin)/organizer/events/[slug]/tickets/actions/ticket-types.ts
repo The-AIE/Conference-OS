@@ -19,6 +19,7 @@ interface CreateTicketTypeInput {
   price: number;
   quantity: number;
   isVirtual: boolean;
+  publishRemainingCount?: boolean;
   /** @deprecated Prefer roleKind; kept for back-compat and vendor-class filters. */
   isVendor?: boolean;
   /** #48 audience class for reply-to routing and messaging. */
@@ -40,6 +41,7 @@ interface UpdateTicketTypeInput {
   price?: number;
   quantity?: number;
   isVirtual?: boolean;
+  publishRemainingCount?: boolean;
   /** @deprecated Prefer roleKind; kept for back-compat and vendor-class filters. */
   isVendor?: boolean;
   /** #48 audience class for reply-to routing and messaging. */
@@ -92,6 +94,13 @@ export async function createTicketType(input: CreateTicketTypeInput) {
       return { error: 'Choose a valid ticket role' };
     }
 
+    if (
+      input.publishRemainingCount !== undefined &&
+      typeof input.publishRemainingCount !== 'boolean'
+    ) {
+      return { error: 'Choose whether to publish seats remaining' };
+    }
+
     const { roleKind, isVendor } = resolveTicketRoleFields({
       roleKind: input.roleKind,
       isVendor: input.isVendor,
@@ -116,6 +125,7 @@ export async function createTicketType(input: CreateTicketTypeInput) {
         price: input.price,
         quantity: input.quantity,
         isVirtual: input.isVirtual,
+        publishRemainingCount: input.publishRemainingCount === true,
         isVendor,
         roleKind,
         saleStartsAt: input.saleStartsAt,
@@ -152,6 +162,13 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
 
     if (input.roleKind !== undefined && !isTicketRoleKind(input.roleKind)) {
       return { error: 'Choose a valid ticket role' };
+    }
+
+    if (
+      input.publishRemainingCount !== undefined &&
+      typeof input.publishRemainingCount !== 'boolean'
+    ) {
+      return { error: 'Choose whether to publish seats remaining' };
     }
 
     const ticketType = await prisma.ticketType.findUnique({
@@ -230,6 +247,7 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
         price: input.price,
         quantity: input.quantity,
         isVirtual: input.isVirtual,
+        publishRemainingCount: input.publishRemainingCount,
         ...(roleFields
           ? { isVendor: roleFields.isVendor, roleKind: roleFields.roleKind }
           : {}),

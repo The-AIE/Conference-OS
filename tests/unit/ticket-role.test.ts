@@ -74,6 +74,7 @@ const mocks = vi.hoisted(() => ({
   ticketTypeUpdate: vi.fn(),
   eventFindUnique: vi.fn(),
   getTicketInventoryCounts: vi.fn(),
+  revalidateTag: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -96,6 +97,7 @@ vi.mock('@/lib/db', () => ({
 
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
+  revalidateTag: mocks.revalidateTag,
 }));
 
 vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
@@ -162,6 +164,62 @@ describe('ticket type actions persist roleKind (#48)', () => {
         isVendor: false,
       }),
     });
+  });
+
+  it('requires admin before writes and defaults public remaining counts off', async () => {
+    mocks.ticketTypeCreate.mockResolvedValue({
+      id: 'tt_default_private',
+      publishRemainingCount: false,
+    });
+
+    await createTicketType({
+      eventId: 'event_1',
+      name: 'General Admission',
+      price: 10000,
+      quantity: 100,
+      isVirtual: false,
+    });
+
+    expect(mocks.requireAdmin).toHaveBeenCalledTimes(1);
+    expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.ticketTypeCreate.mock.invocationCallOrder[0],
+    );
+    expect(mocks.ticketTypeCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ publishRemainingCount: false }),
+    });
+    expect(mocks.revalidateTag).toHaveBeenCalledWith(
+      'public-ticket-remaining-counts',
+      { expire: 0 },
+    );
+  });
+
+  it('persists an explicit public remaining-count choice on edit', async () => {
+    mocks.ticketTypeFindUnique.mockResolvedValue({
+      id: 'tt_1',
+      eventId: 'event_1',
+      quantity: 100,
+      publishRemainingCount: false,
+      roleKind: 'ATTENDEE',
+      isVendor: false,
+    });
+    mocks.ticketTypeUpdate.mockResolvedValue({
+      id: 'tt_1',
+      publishRemainingCount: true,
+    });
+
+    await updateTicketType({
+      id: 'tt_1',
+      publishRemainingCount: true,
+    });
+
+    expect(mocks.ticketTypeUpdate).toHaveBeenCalledWith({
+      where: { id: 'tt_1' },
+      data: expect.objectContaining({ publishRemainingCount: true }),
+    });
+    expect(mocks.revalidateTag).toHaveBeenCalledWith(
+      'public-ticket-remaining-counts',
+      { expire: 0 },
+    );
   });
 
   it('createTicketType marks vendor role with isVendor true for class filters', async () => {

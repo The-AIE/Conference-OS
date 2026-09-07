@@ -12,10 +12,14 @@ const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   revalidatePath: vi.fn(),
   eventUpdate: vi.fn(),
+  revalidateTag: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
-vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
+vi.mock('next/cache', () => ({
+  revalidatePath: mocks.revalidatePath,
+  revalidateTag: mocks.revalidateTag,
+}));
 vi.mock('@/lib/db', () => ({
   prisma: {
     event: {
@@ -82,6 +86,10 @@ describe('updateEventTicketConfig (#1399)', () => {
       | undefined;
     expect(updateData).toBeDefined();
     expect(updateData).not.toHaveProperty('ticketTransferCutoffAt');
+    expect(mocks.revalidateTag).toHaveBeenCalledWith(
+      'public-ticket-remaining-counts',
+      { expire: 0 },
+    );
   });
 
   it('does not write ticketTransferCutoffAt in the action source', () => {

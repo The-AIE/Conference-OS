@@ -10,7 +10,10 @@ const db = vi.hoisted(() => ({
   groupBy: vi.fn(),
   updateMany: vi.fn(),
   transaction: vi.fn(),
+  revalidateTag: vi.fn(),
 }));
+
+vi.mock('next/cache', () => ({ revalidateTag: db.revalidateTag }));
 
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -73,6 +76,10 @@ describe('ticket inventory timing', () => {
       },
       data: { status: 'CANCELLED' },
     });
+    expect(db.revalidateTag).toHaveBeenCalledWith(
+      'public-ticket-remaining-counts',
+      { expire: 0 },
+    );
   });
 });
 
@@ -112,6 +119,20 @@ describe('derived inventory counts', () => {
 });
 
 describe('serializable reservations', () => {
+  it('does not invalidate when a transaction callback rejects and rolls back', async () => {
+    const rollback = new Error('race loser');
+    db.transaction.mockImplementationOnce(
+      async (operation: (tx: unknown) => Promise<unknown>) => operation({}),
+    );
+
+    await expect(
+      runInventoryTransaction(async () => {
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(db.revalidateTag).not.toHaveBeenCalled();
+  });
+
   it('retries a PostgreSQL serialization conflict with SERIALIZABLE isolation', async () => {
     const transactionClient = { marker: 'tx' };
     db.transaction
@@ -128,6 +149,10 @@ describe('serializable reservations', () => {
     expect(db.transaction.mock.calls[0][1]).toMatchObject({
       isolationLevel: 'Serializable',
     });
+    expect(db.revalidateTag).toHaveBeenCalledWith(
+      'public-ticket-remaining-counts',
+      { expire: 0 },
+    );
   });
 
   it('checks ticket and event capacity before creating a PENDING hold', async () => {

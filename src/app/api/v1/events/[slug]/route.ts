@@ -12,6 +12,7 @@ import { validateApiKey, apiResponse, apiError } from "@/lib/api-auth";
 import { isNextControlFlowError, parseBody } from "@/lib/api-validation";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import { publicSessionSelect } from "@/lib/public-event-contract";
+import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 const log = createLogger("events-slug-route");
 
@@ -170,6 +171,8 @@ export async function PATCH(
         updatedAt: true,
       },
     });
+
+    invalidatePublicTicketRemainingCounts();
 
     return apiResponse(updated, { updated: true });
   } catch (error) {

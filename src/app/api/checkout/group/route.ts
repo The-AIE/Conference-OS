@@ -15,6 +15,7 @@ import {
   nativePaidCheckoutBlockedReason,
   readExternalTicketUrl,
 } from "@/lib/external-ticket";
+import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 const log = createLogger("checkout-group-route");
 const EVENT_TICKET_TAX_CODE = "txcd_20030000"; // General admission — event tickets
@@ -131,6 +132,7 @@ export async function GET(request: NextRequest) {
           data: { status: "EXPIRED", paymentStatus: "EXPIRED" },
         }),
       ]);
+      invalidatePublicTicketRemainingCounts();
       return fail("The group seat hold expired; create a new order");
     }
     if (order.stripeCheckoutSessionId) {

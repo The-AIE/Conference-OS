@@ -11,6 +11,7 @@ import {
   formatEventCardStatsLine,
   formatPublicRegisteredCount,
   formatTicketRemainingLabel,
+  formatPublishedTicketRemainingLabel,
   getCapacityAvailabilityMessage,
   isMeaningfullyLimited,
 } from "../../src/lib/public-availability-messaging";
@@ -259,5 +260,24 @@ describe("formatTicketRemainingLabel (#269)", () => {
     expect(
       formatTicketRemainingLabel({ remaining: 0, quantity: 100 })
     ).toBe("Sold out");
+  });
+});
+
+describe('formatPublishedTicketRemainingLabel (#1832)', () => {
+  it('suppresses every remaining-count phrase unless publication is explicitly enabled', () => {
+    expect(
+      formatPublishedTicketRemainingLabel({
+        publishRemainingCount: false,
+        remaining: 1,
+        quantity: 100,
+      }),
+    ).toBeNull();
+    expect(
+      formatPublishedTicketRemainingLabel({
+        publishRemainingCount: true,
+        remaining: 1,
+        quantity: 100,
+      }),
+    ).toBe('Only 1 left');
   });
 });

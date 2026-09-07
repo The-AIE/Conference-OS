@@ -46,6 +46,7 @@ interface TicketFormData {
   price: string;
   quantity: string;
   isVirtual: boolean;
+  publishRemainingCount: boolean;
   roleKind: TicketRoleKind;
   saleStartsAt: string;
   saleEndsAt: string;
@@ -60,6 +61,7 @@ const EMPTY_FORM: TicketFormData = {
   price: '',
   quantity: '',
   isVirtual: false,
+  publishRemainingCount: false,
   roleKind: 'ATTENDEE',
   saleStartsAt: '',
   saleEndsAt: '',
@@ -119,6 +121,7 @@ export default function TicketTypesManagerClient({
       price: (ticket.price / 100).toString(),
       quantity: ticket.quantity.toString(),
       isVirtual: ticket.isVirtual,
+      publishRemainingCount: ticket.publishRemainingCount,
       roleKind: roleFields.roleKind,
       // RSC props serialize Prisma Date fields as ISO strings — normalize
       // before formatting so edit does not throw (#301).
@@ -156,6 +159,7 @@ export default function TicketTypesManagerClient({
       price: Math.round(Number.parseFloat(form.price) * 100),
       quantity: Number.parseInt(form.quantity, 10),
       isVirtual: form.isVirtual,
+      publishRemainingCount: form.publishRemainingCount,
       roleKind: roleFields.roleKind,
       isVendor: roleFields.isVendor,
       saleStartsAt: form.saleStartsAt ? new Date(form.saleStartsAt) : undefined,
@@ -531,6 +535,23 @@ export default function TicketTypesManagerClient({
               Virtual ticket
               <FieldHelp fieldKey="tickets.isVirtual" label="Virtual ticket" />
             </label>
+            <label className="inline-flex max-w-md items-start gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={form.publishRemainingCount}
+                onChange={(e) =>
+                  setForm({ ...form, publishRemainingCount: e.target.checked })
+                }
+                className="mt-0.5"
+              />
+              <span>
+                Publish exact seats remaining
+                <span className="mt-1 block text-xs font-normal text-gray-400">
+                  Off by default. When enabled, public pages may show the live
+                  remaining count while this tier is available to purchase.
+                </span>
+              </span>
+            </label>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -661,6 +682,10 @@ export default function TicketTypesManagerClient({
                     const seededLabel = seededBadgeLabel(ticket.seedBatch);
                     return seededLabel ? ` · ${seededLabel}` : '';
                   })()}
+                </p>
+                <p className="text-gray-400">
+                  Public seats remaining:{' '}
+                  {ticket.publishRemainingCount ? 'Published' : 'Hidden'}
                 </p>
                 {ticket.tierGroup ? (
                   <p className="text-blue-300">
