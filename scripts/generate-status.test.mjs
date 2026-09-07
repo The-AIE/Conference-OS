@@ -113,6 +113,13 @@ test("parseStatusArgs accepts milestone filters", () => {
     summary: false,
   });
   assert.equal(parseStatusArgs(["--milestone", "m0"]).milestone, "M0");
+  assert.equal(parseStatusArgs(["--milestone", "ata_launch"]).milestone, "ATA_LAUNCH");
+  assert.equal(
+    parseStatusArgs(["--milestone", "HOMEPAGE_1_1"]).milestone,
+    "HOMEPAGE_1_1"
+  );
+  assert.equal(parseStatusArgs(["--milestone", "venus"]).milestone, "VENUS");
+  assert.equal(parseStatusArgs(["--milestone", "unscheduled"]).milestone, "UNSCHEDULED");
   assert.equal(parseStatusArgs(["--include-later"]).includeLater, true);
   assert.equal(parseStatusArgs(["--publish"]).publish, true);
   assert.throws(() => parseStatusArgs(["--milestone", "nope"]), /M0/);
@@ -125,11 +132,23 @@ test("countByMilestone tallies execution milestones", () => {
     { milestone: { title: EXECUTION_MILESTONE_TITLES.M0 } },
     { milestone: { title: EXECUTION_MILESTONE_TITLES.M3 } },
     { milestone: null },
+    { milestone: { title: "ATA Launch" } },
+    { milestone: { title: "Venus (2.0)" } },
+    { milestone: { title: "not-a-real-milestone-9qzx" } },
+    { milestone: { title: "Mercury (shipped 2026-08)" } },
   ]);
   assert.equal(counts.M0, 2);
   assert.equal(counts.M3, 1);
   assert.equal(counts.unassigned, 1);
   assert.equal(counts.M1, 0);
+  assert.equal(counts.ATA_LAUNCH, 1);
+  assert.equal(counts.VENUS, 1);
+  assert.equal(counts.MERCURY_SHIPPED, 1);
+  assert.equal(counts.unscheduled, 1);
+  assert.equal(counts.GENERAL_RELEASE, 0);
+  assert.equal(counts.HOMEPAGE_1_1, 0);
+  assert.equal(counts.EARTH, 0);
+  assert.equal(counts.OPEN_SOURCE, 0);
 });
 
 test("renders live claims from open PR bodies", () => {

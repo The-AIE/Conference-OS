@@ -22,8 +22,8 @@
  *                      Default issue set is the **active fleet** (M0–M2 +
  *                      unassigned non-later). Pass --include-later or
  *                      --milestone all for the full open backlog.
- *   --milestone M0|M1|M2|M3|all
- *                      Restrict open issues to one execution milestone.
+ *   --milestone M0|M1|M2|M3|ATA_LAUNCH|GENERAL_RELEASE|HOMEPAGE_1_1|VENUS|EARTH|OPEN_SOURCE|MERCURY_SHIPPED|UNSCHEDULED|all
+ *                      Restrict open issues to one classified milestone key.
  *   --include-later    Include M3 / later-labeled issues in the default view
  *   --publish          upsert the report into the `status-report`-labeled
  *                      mirror (always full backlog so the mirror stays complete)
@@ -42,6 +42,8 @@ import {
   filterIssuesForFleet,
   milestoneKeyFromIssue,
   EXECUTION_MILESTONE_TITLES,
+  MILESTONE_FILTER_KEYS,
+  UNSCHEDULED_MILESTONE_KEY,
 } from "./agent-harness-lib.mjs";
 import { collectLivePullRequestClaims } from "./check-active-work.mjs";
 
@@ -120,12 +122,17 @@ export function parseStatusArgs(argv = process.argv.slice(2)) {
     else if (a === "--milestone") {
       const v = (argv[i + 1] ?? "").trim();
       i += 1;
-      if (!v || !/^(M[0-3]|all)$/i.test(v)) {
+      const normalized = v.toUpperCase();
+      const allowed = new Set([
+        ...MILESTONE_FILTER_KEYS.map((k) => k.toUpperCase()),
+        "ALL",
+      ]);
+      if (!v || !allowed.has(normalized)) {
         throw new Error(
-          "--milestone requires M0, M1, M2, M3, or all (see docs/MILESTONES.md)"
+          `--milestone requires M0, M1, M2, M3, ${MILESTONE_FILTER_KEYS.filter((k) => !/^M[0-3]$/.test(k)).join(", ")}, or all`
         );
       }
-      args.milestone = v.toUpperCase() === "ALL" ? "all" : v.toUpperCase();
+      args.milestone = normalized === "ALL" ? "all" : normalized;
     } else if (a === "--help" || a === "-h") {
       args.help = true;
     } else {
@@ -140,10 +147,25 @@ export function parseStatusArgs(argv = process.argv.slice(2)) {
  * Exported for tests.
  */
 export function countByMilestone(issues) {
-  const counts = { M0: 0, M1: 0, M2: 0, M3: 0, unassigned: 0 };
+  const counts = {
+    M0: 0,
+    M1: 0,
+    M2: 0,
+    M3: 0,
+    ATA_LAUNCH: 0,
+    GENERAL_RELEASE: 0,
+    HOMEPAGE_1_1: 0,
+    VENUS: 0,
+    EARTH: 0,
+    OPEN_SOURCE: 0,
+    MERCURY_SHIPPED: 0,
+    unscheduled: 0,
+    unassigned: 0,
+  };
   for (const issue of Array.isArray(issues) ? issues : []) {
     const key = milestoneKeyFromIssue(issue);
-    if (key && counts[key] != null) counts[key] += 1;
+    if (key === UNSCHEDULED_MILESTONE_KEY) counts.unscheduled += 1;
+    else if (key && Object.hasOwn(counts, key)) counts[key] += 1;
     else counts.unassigned += 1;
   }
   return counts;
@@ -290,7 +312,7 @@ export function render({
   lines.push("## Execution milestones (M0–M3)");
   lines.push("");
   lines.push(
-    `Open counts (full backlog): **M0** ${milestoneCounts.M0}, **M1** ${milestoneCounts.M1}, **M2** ${milestoneCounts.M2}, **M3** ${milestoneCounts.M3}, unassigned ${milestoneCounts.unassigned}.`
+    `Open counts (full backlog): **M0** ${milestoneCounts.M0}, **M1** ${milestoneCounts.M1}, **M2** ${milestoneCounts.M2}, **M3** ${milestoneCounts.M3}, **ATA_LAUNCH** ${milestoneCounts.ATA_LAUNCH}, **GENERAL_RELEASE** ${milestoneCounts.GENERAL_RELEASE}, **HOMEPAGE_1_1** ${milestoneCounts.HOMEPAGE_1_1}, **VENUS** ${milestoneCounts.VENUS}, **EARTH** ${milestoneCounts.EARTH}, **OPEN_SOURCE** ${milestoneCounts.OPEN_SOURCE}, **MERCURY_SHIPPED** ${milestoneCounts.MERCURY_SHIPPED}, unscheduled ${milestoneCounts.unscheduled}, unassigned ${milestoneCounts.unassigned}.`
   );
   lines.push("");
   lines.push(
