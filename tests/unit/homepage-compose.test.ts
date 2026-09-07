@@ -47,6 +47,7 @@ describe("RENDERABLE_SECTION_TYPES", () => {
       "AUDIENCE_BAND",
       "SESSION_LIBRARY",
       "PLACE",
+      "TESTIMONIALS",
     ]);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(HOMEPAGE_SECTION_TYPES).toContain(type);
@@ -72,7 +73,14 @@ describe("RENDERABLE_SECTION_TYPES", () => {
   });
 
   it("appends PLACE after SESSION_LIBRARY", () => {
-    expect(RENDERABLE_SECTION_TYPES.at(-1)).toBe("PLACE");
+    const sessionLibraryIndex = RENDERABLE_SECTION_TYPES.indexOf("SESSION_LIBRARY");
+    expect(
+      RENDERABLE_SECTION_TYPES.slice(sessionLibraryIndex, sessionLibraryIndex + 2),
+    ).toEqual(["SESSION_LIBRARY", "PLACE"]);
+  });
+
+  it("appends TESTIMONIALS after PLACE", () => {
+    expect(RENDERABLE_SECTION_TYPES.slice(-2)).toEqual(["PLACE", "TESTIMONIALS"]);
   });
 });
 

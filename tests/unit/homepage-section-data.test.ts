@@ -51,6 +51,7 @@ describe('loadHomepageSectionData', () => {
       'PROGRAM_DAYS',
       'SESSION_LIBRARY',
       'AUDIENCE_BAND',
+      'TESTIMONIALS',
     ]);
 
     const result = await loadHomepageSectionData(plan('HERO'), ARGS);
@@ -82,12 +83,12 @@ describe('loadHomepageSectionData', () => {
     const loaders = Object.assign(Object.create({ CONTACT: inherited }), {
       NEWS: news,
       HERO: hero,
-      TESTIMONIALS: unsupported,
+      PHOTO_COLLAGE: unsupported,
       SITE_DIRECTORY: unplanned,
     }) as SectionDataLoaders;
 
     const result = await loadHomepageSectionData(
-      plan('NEWS', 'TESTIMONIALS', 'HERO', 'NEWS', 'CONTACT'),
+      plan('NEWS', 'PHOTO_COLLAGE', 'HERO', 'NEWS', 'CONTACT'),
       ARGS,
       loaders,
     );
@@ -115,6 +116,22 @@ describe('loadHomepageSectionData', () => {
 
     expect(audienceBand).toHaveBeenCalledTimes(1);
     expect(result).toEqual({ audienceBand: 'ready' });
+  });
+
+  it('invokes TESTIMONIALS as a renderable plan type once', async () => {
+    const testimonials = vi.fn(async (args: SectionDataLoaderArgs) => {
+      expect(args).toBe(ARGS);
+      return { testimonials: [] };
+    });
+
+    const result = await loadHomepageSectionData(
+      plan('TESTIMONIALS', 'TESTIMONIALS'),
+      ARGS,
+      { TESTIMONIALS: testimonials },
+    );
+
+    expect(testimonials).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ testimonials: [] });
   });
 
   it('isolates synchronous throws and rejected promises without logging their contents', async () => {
