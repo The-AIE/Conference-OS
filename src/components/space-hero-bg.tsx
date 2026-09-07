@@ -15,6 +15,8 @@
  * change. `shootingStarCount` and `preload` are retained for that
  * compatibility but are no-ops — the canvas draws no shooting stars, and
  * there is no longer an LCP hero image to preload (#400's concern).
+ * Every animated instance uses NightSkyCanvas's shared accessible motion
+ * control so homepage and event-hero consumers cannot omit it accidentally.
  */
 
 import { NightSkyCanvas } from './night-sky-canvas';
@@ -38,7 +40,13 @@ export function SpaceHeroBg({
   return (
     <>
       {/* Animated night sky */}
-      <NightSkyCanvas seed={seed} starCount={starCount} opacity={imageOpacity} />
+      <NightSkyCanvas
+        seed={seed}
+        starCount={starCount}
+        opacity={imageOpacity}
+        showMotionControl
+        motionControlPosition="left"
+      />
 
       {/* Gradient overlays for text readability and edge blending */}
       <div className="absolute inset-0 bg-gradient-to-b from-[#0B1426]/60 via-transparent to-[#0B1426]/90" />
