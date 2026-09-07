@@ -26,11 +26,11 @@ import { renderAudienceBand } from '@/components/homepage/audience-band';
 import { renderManifesto } from '@/components/homepage/manifesto';
 import { renderPlace } from '@/components/homepage/place';
 import { renderSessionLibrary } from '@/components/homepage/session-library';
+import { renderSpeakers } from '@/components/homepage/speakers';
 import { renderTestimonials } from '@/components/homepage/testimonials';
 import { renderTickets } from '@/components/homepage/tickets';
 import { renderTracks } from '@/components/homepage/tracks';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
-import { PastSpeakers } from '@/components/past-speakers';
 import type { PastSpeaker } from '@/components/past-speakers';
 import { renderProgramDays } from '@/components/homepage/program-days';
 import { SocialIcon } from '@/components/social-icon';
@@ -364,30 +364,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
     );
   },
 
-  SPEAKERS: (ctx, _config) => {
-    if (ctx.pastSpeakers.length === 0) return null;
-    return (
-      <section className="bg-[#0d1a30] py-16 sm:py-20">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-          <div className="mb-10 text-center">
-            <span className="text-xs uppercase tracking-widest text-white/55">Practitioners, not panelists</span>
-            <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
-              Past <span className="text-[#66AAFF]">Speakers</span>
-            </h2>
-          </div>
-          <PastSpeakers speakers={ctx.pastSpeakers} />
-          <p className="mt-10 text-center">
-            <Link
-              href="/speakers"
-              className="inline-flex items-center gap-2 rounded-full border border-[#66AAFF]/40 bg-[#66AAFF]/5 px-6 py-3 text-sm font-bold text-[#66AAFF] transition hover:bg-[#66AAFF]/15"
-            >
-              View all speakers
-            </Link>
-          </p>
-        </div>
-      </section>
-    );
-  },
+  SPEAKERS: renderSpeakers,
 
   NEWS: (ctx, _config) => {
     if (ctx.posts.length === 0) return null;
