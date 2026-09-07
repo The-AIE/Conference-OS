@@ -15,7 +15,6 @@ export interface TestimonialVideoProps {
   testimonialId: string;
   authorName: string;
   src: string;
-  contentType: "video/mp4" | "video/webm" | "video/quicktime";
   captionsSrc: string;
   posterSrc: string | null;
 }
@@ -32,7 +31,6 @@ export function TestimonialVideo({
   testimonialId,
   authorName,
   src,
-  contentType,
   captionsSrc,
   posterSrc,
 }: TestimonialVideoProps) {
@@ -79,9 +77,9 @@ export function TestimonialVideo({
       playsInline
       poster={posterSrc ?? undefined}
       preload="none"
+      src={src}
       className="aspect-video w-full rounded-[14px] bg-black object-cover"
     >
-      <source src={src} type={contentType} />
       <track
         default
         kind="captions"

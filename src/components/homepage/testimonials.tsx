@@ -39,7 +39,6 @@ function TestimonialsSection({
                     testimonialId={testimonial.id}
                     authorName={testimonial.authorName}
                     src={testimonial.video.src}
-                    contentType={testimonial.video.contentType}
                     captionsSrc={testimonial.video.captionsSrc}
                     posterSrc={testimonial.video.posterSrc}
                   />

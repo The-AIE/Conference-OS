@@ -19,6 +19,7 @@ import type {
 import { createLogger } from "@/lib/logger";
 
 const MAX_ORGANIZATION_ID_LENGTH = 200;
+const MAX_HOMEPAGE_TESTIMONIALS = 100;
 const log = createLogger("homepage-testimonials");
 
 declare module "@/lib/homepage-section-data" {
@@ -32,6 +33,7 @@ const TESTIMONIAL_SELECT = {
   authorName: true,
   quote: true,
   status: true,
+  isHighlighted: true,
   consentedAt: true,
   mediaUrl: true,
   mediaType: true,
@@ -66,7 +68,10 @@ function databaseErrorCode(error: unknown): string | null {
 /**
  * The public site has one Organization singleton and Event has no tenant key.
  * A valid singleton id therefore gates the site-wide testimonial read, while
- * consent and moderation status constrain every returned row.
+ * consent, moderation status, and the explicit homepage/social-proof feature
+ * flag constrain every returned row. The established cross-event social-proof
+ * loader also treats isHighlighted as the publication opt-in without filtering
+ * Event.visibility, preserving explicitly curated historical testimonials.
  */
 export const loadTestimonialsData: SectionDataLoader = async ({ orgId }) => {
   const empty = Object.freeze([]) as readonly HomepageTestimonial[];
@@ -78,9 +83,11 @@ export const loadTestimonialsData: SectionDataLoader = async ({ orgId }) => {
     const rows = await prisma.eventTestimonial.findMany({
       where: {
         status: "APPROVED",
+        isHighlighted: true,
         consentedAt: { not: null },
       },
       orderBy: [{ orderIndex: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+      take: MAX_HOMEPAGE_TESTIMONIALS,
       select: TESTIMONIAL_SELECT,
     });
 

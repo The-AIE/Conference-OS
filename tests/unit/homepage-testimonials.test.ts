@@ -45,6 +45,7 @@ function databaseRow(
     authorName: string;
     quote: string;
     status: string;
+    isHighlighted: boolean;
     consentedAt: Date | null;
     mediaUrl: string | null;
     mediaType: string | null;
@@ -57,6 +58,7 @@ function databaseRow(
     authorName: overrides.authorName ?? `Person ${id}`,
     quote: overrides.quote ?? `Quote ${id}`,
     status: overrides.status ?? "APPROVED",
+    isHighlighted: overrides.isHighlighted ?? true,
     consentedAt:
       overrides.consentedAt === undefined
         ? CONSENTED_AT
@@ -65,7 +67,7 @@ function databaseRow(
       overrides.mediaUrl === undefined
         ? `https://site-org.ufs.sh/f/${id}-video`
         : overrides.mediaUrl,
-    mediaType: overrides.mediaType ?? "video/mp4",
+    mediaType: overrides.mediaType ?? "video",
     captionsUrl:
       overrides.captionsUrl === undefined
         ? `https://site-org.ufs.sh/f/${id}-captions`
@@ -87,7 +89,6 @@ function testimonial(
     quote: `Quote ${id}`,
     video: {
       src: `https://site-org.ufs.sh/f/${id}-video`,
-      contentType: "video/mp4",
       captionsSrc: `https://site-org.ufs.sh/f/${id}-captions`,
       posterSrc: `https://site-org.ufs.sh/f/${id}-poster`,
     },
@@ -160,7 +161,6 @@ describe("TESTIMONIALS consent-gated loader", () => {
           quote: "Quote approved",
           video: {
             src: "https://site-org.ufs.sh/f/approved-video",
-            contentType: "video/mp4",
             captionsSrc: "https://site-org.ufs.sh/f/approved-captions",
             posterSrc: "https://site-org.ufs.sh/f/approved-poster",
           },
@@ -170,14 +170,17 @@ describe("TESTIMONIALS consent-gated loader", () => {
     expect(mocks.eventTestimonialFindMany).toHaveBeenCalledWith({
       where: {
         status: "APPROVED",
+        isHighlighted: true,
         consentedAt: { not: null },
       },
       orderBy: [{ orderIndex: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+      take: 100,
       select: {
         id: true,
         authorName: true,
         quote: true,
         status: true,
+        isHighlighted: true,
         consentedAt: true,
         mediaUrl: true,
         mediaType: true,
@@ -203,6 +206,10 @@ describe("TESTIMONIALS consent-gated loader", () => {
         status: "PENDING",
         quote: "MUST NEVER RENDER PENDING",
       }),
+      databaseRow("not-highlighted", {
+        isHighlighted: false,
+        quote: "MUST NEVER RENDER UNHIGHLIGHTED",
+      }),
       hostile,
       databaseRow("safe", { mediaUrl: null }),
     ]);
@@ -225,16 +232,18 @@ describe("TESTIMONIALS consent-gated loader", () => {
     expect(html).toContain("Quote safe");
     expect(html).not.toContain("MUST NEVER RENDER NO CONSENT");
     expect(html).not.toContain("MUST NEVER RENDER PENDING");
+    expect(html).not.toContain("MUST NEVER RENDER UNHIGHLIGHTED");
     expect(html).not.toContain("private hostile row detail");
   });
 
-  it("keeps only exact supported video types and safe UploadThing asset URLs in the public packet", async () => {
+  it("keeps only the exact video semantic and safe UploadThing asset URLs in the public packet", async () => {
     mocks.eventTestimonialFindMany.mockResolvedValue([
       databaseRow("valid", {
-        mediaType: "video/quicktime",
+        mediaType: "video",
         mediaPosterUrl: null,
       }),
-      databaseRow("wide-type", { mediaType: "video/ogg" }),
+      databaseRow("mime-string", { mediaType: "video/mp4" }),
+      databaseRow("image", { mediaType: "image" }),
       databaseRow("unsafe-source", {
         mediaUrl: "https://evil.example/video.mp4",
       }),
@@ -246,14 +255,14 @@ describe("TESTIMONIALS consent-gated loader", () => {
 
     const packet = await loadTestimonialsData(LOADER_ARGS);
 
-    expect(packet.testimonials).toHaveLength(5);
+    expect(packet.testimonials).toHaveLength(6);
     expect(packet.testimonials?.map(({ video }) => video)).toEqual([
       {
         src: "https://site-org.ufs.sh/f/valid-video",
-        contentType: "video/quicktime",
         captionsSrc: "https://site-org.ufs.sh/f/valid-captions",
         posterSrc: null,
       },
+      null,
       null,
       null,
       null,
@@ -377,7 +386,8 @@ describe("TESTIMONIALS no-JS and hostile packet rendering", () => {
     expect(html).toContain('preload="none"');
     expect(html).toContain('crossorigin="anonymous"');
     expect(html).toContain('poster="https://site-org.ufs.sh/f/one-poster"');
-    expect(html).toContain('type="video/mp4"');
+    expect(html).toContain('src="https://site-org.ufs.sh/f/one-video"');
+    expect(html).not.toContain('type="video/');
     expect(html).toContain('kind="captions"');
     expect(html).toContain('default=""');
     expect(html).not.toContain("autoplay");
@@ -388,18 +398,6 @@ describe("TESTIMONIALS no-JS and hostile packet rendering", () => {
     const packet = {
       testimonials: [
         testimonial("missing", { video: null }),
-        testimonial("type", {
-          video: {
-            ...testimonial("type").video!,
-            contentType: "video",
-          } as unknown as HomepageTestimonial["video"],
-        }),
-        testimonial("type-wide", {
-          video: {
-            ...testimonial("type-wide").video!,
-            contentType: "video/ogg",
-          } as unknown as HomepageTestimonial["video"],
-        }),
         testimonial("source", {
           video: {
             ...testimonial("source").video!,
@@ -425,10 +423,8 @@ describe("TESTIMONIALS no-JS and hostile packet rendering", () => {
       renderTestimonials(rendererContext(packet), {}),
     );
 
-    expect(html.match(/<blockquote/g)).toHaveLength(6);
+    expect(html.match(/<blockquote/g)).toHaveLength(4);
     expect(html).toContain("Quote missing");
-    expect(html).toContain("Quote type");
-    expect(html).toContain("Quote type-wide");
     expect(html).toContain("Quote source");
     expect(html).toContain("Quote captions");
     expect(html).toContain("Quote poster");
@@ -492,7 +488,6 @@ describe("testimonial video playback coordination", () => {
             testimonialId: "one",
             authorName: "Person one",
             src: "https://site-org.ufs.sh/f/one-video",
-            contentType: "video/mp4",
             captionsSrc: "https://site-org.ufs.sh/f/one-captions",
             posterSrc: null,
           }),
@@ -500,7 +495,6 @@ describe("testimonial video playback coordination", () => {
             testimonialId: "two",
             authorName: "Person two",
             src: "https://site-org.ufs.sh/f/two-video",
-            contentType: "video/webm",
             captionsSrc: "https://site-org.ufs.sh/f/two-captions",
             posterSrc: null,
           }),
@@ -532,7 +526,6 @@ describe("testimonial video playback coordination", () => {
           testimonialId: "one",
           authorName: "Person one",
           src: "https://site-org.ufs.sh/f/one-video",
-          contentType: "video/mp4",
           captionsSrc: "https://site-org.ufs.sh/f/one-captions",
           posterSrc: null,
         }),

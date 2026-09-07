@@ -10,18 +10,9 @@ const MAX_ID_LENGTH = 200;
 const MAX_AUTHOR_NAME_LENGTH = 300;
 const MAX_QUOTE_LENGTH = 8_000;
 const MAX_ASSET_URL_LENGTH = 2_048;
-const TESTIMONIAL_VIDEO_CONTENT_TYPES = new Set([
-  "video/mp4",
-  "video/webm",
-  "video/quicktime",
-] as const);
-
-export type TestimonialVideoContentType =
-  "video/mp4" | "video/webm" | "video/quicktime";
 
 export interface HomepageTestimonialVideo {
   readonly src: string;
-  readonly contentType: TestimonialVideoContentType;
   readonly captionsSrc: string;
   readonly posterSrc: string | null;
 }
@@ -66,30 +57,21 @@ function safeAssetUrl(value: unknown): string | null {
   }
 }
 
-function videoContentType(value: unknown): TestimonialVideoContentType | null {
-  return typeof value === "string" &&
-    TESTIMONIAL_VIDEO_CONTENT_TYPES.has(value as TestimonialVideoContentType)
-    ? (value as TestimonialVideoContentType)
-    : null;
-}
-
 function normalizeVideoPacket(value: unknown): HomepageTestimonialVideo | null {
   try {
     if (!isRecord(value)) return null;
     const src = safeAssetUrl(Reflect.get(value, "src"));
-    const contentType = videoContentType(Reflect.get(value, "contentType"));
     const captionsSrc = safeAssetUrl(Reflect.get(value, "captionsSrc"));
     const rawPoster = Reflect.get(value, "posterSrc");
     const posterSrc = rawPoster === null ? null : safeAssetUrl(rawPoster);
     if (
       !src ||
-      !contentType ||
       !captionsSrc ||
       (rawPoster !== null && !posterSrc)
     ) {
       return null;
     }
-    return Object.freeze({ src, contentType, captionsSrc, posterSrc });
+    return Object.freeze({ src, captionsSrc, posterSrc });
   } catch {
     return null;
   }
@@ -101,20 +83,19 @@ function normalizeDatabaseVideo(
   try {
     const mediaUrl = Reflect.get(row, "mediaUrl");
     if (mediaUrl === null) return null;
+    if (Reflect.get(row, "mediaType") !== "video") return null;
     const src = safeAssetUrl(mediaUrl);
-    const contentType = videoContentType(Reflect.get(row, "mediaType"));
     const captionsSrc = safeAssetUrl(Reflect.get(row, "captionsUrl"));
     const rawPoster = Reflect.get(row, "mediaPosterUrl");
     const posterSrc = rawPoster === null ? null : safeAssetUrl(rawPoster);
     if (
       !src ||
-      !contentType ||
       !captionsSrc ||
       (rawPoster !== null && !posterSrc)
     ) {
       return null;
     }
-    return Object.freeze({ src, contentType, captionsSrc, posterSrc });
+    return Object.freeze({ src, captionsSrc, posterSrc });
   } catch {
     return null;
   }
@@ -125,6 +106,7 @@ function normalizeDatabaseRow(value: unknown): HomepageTestimonial | null {
     if (!isRecord(value)) return null;
     if (
       Reflect.get(value, "status") !== "APPROVED" ||
+      Reflect.get(value, "isHighlighted") !== true ||
       !(Reflect.get(value, "consentedAt") instanceof Date)
     ) {
       return null;
