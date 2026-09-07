@@ -283,6 +283,13 @@ describe('each key draws its own block from ctx', () => {
     expect(html).toContain('data-count="2"');
   });
 
+  it('SPEAKERS renders the PastSpeakers marker with data-count=1', () => {
+    const html = markup('SPEAKERS');
+
+    expect(html).toContain('data-mock="PastSpeakers"');
+    expect(html).toContain('data-count="1"');
+  });
+
   it('SPEAKERS keeps default and explicit grid markup byte-identical', () => {
     const current = markup('SPEAKERS');
 
