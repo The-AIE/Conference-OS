@@ -13,12 +13,11 @@ const MAX_EVENT_SLUG_LENGTH = 200;
 const SAFE_ID = /^[A-Za-z0-9_-]+$/u;
 const SAFE_EVENT_SLUG = /^[a-z0-9_-]+$/u;
 
-export const MAX_SESSION_LIBRARY_LIMIT = 100;
-
-export interface SessionLibraryConfig {
-  eventSlug: string;
-  limit: number;
-}
+export {
+  MAX_SESSION_LIBRARY_LIMIT,
+  parseSessionLibraryConfig,
+  type SessionLibraryConfig,
+} from '@/components/homepage/session-library-parser';
 
 export type SessionLibraryEventResolver = (
   eventSlug: string,
@@ -60,29 +59,6 @@ function readExactId(value: unknown): string | null {
   if (!isRecord(value)) return null;
   const id = nonEmptyBoundedString(readOwnDataProperty(value, 'id'), MAX_ID_LENGTH);
   return id && SAFE_ID.test(id) ? id : null;
-}
-
-/** Read the intentionally small portable config without inventing defaults. */
-export function parseSessionLibraryConfig(
-  config: unknown,
-): SessionLibraryConfig | null {
-  try {
-    if (!isRecord(config)) return null;
-    const eventSlug = normalizeEventSlug(readOwnDataProperty(config, 'eventSlug'));
-    const limit = readOwnDataProperty(config, 'limit');
-    if (
-      !eventSlug ||
-      typeof limit !== 'number' ||
-      !Number.isInteger(limit) ||
-      limit < 1 ||
-      limit > MAX_SESSION_LIBRARY_LIMIT
-    ) {
-      return null;
-    }
-    return Object.freeze({ eventSlug, limit });
-  } catch {
-    return null;
-  }
 }
 
 /**
