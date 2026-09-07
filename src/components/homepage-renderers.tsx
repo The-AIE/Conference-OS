@@ -27,6 +27,7 @@ import { renderManifesto } from '@/components/homepage/manifesto';
 import { renderPlace } from '@/components/homepage/place';
 import { renderSessionLibrary } from '@/components/homepage/session-library';
 import { renderTestimonials } from '@/components/homepage/testimonials';
+import { renderTickets } from '@/components/homepage/tickets';
 import { renderTracks } from '@/components/homepage/tracks';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
 import { PastSpeakers } from '@/components/past-speakers';
@@ -594,4 +595,5 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
   SESSION_LIBRARY: renderSessionLibrary,
   PLACE: renderPlace,
   TESTIMONIALS: renderTestimonials,
+  TICKETS: renderTickets,
 };
