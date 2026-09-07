@@ -248,6 +248,20 @@ function futureSaleStart(row: TicketPublicationRow, now: Date): Date | null {
     : null;
 }
 
+function publicCatalogSaleHasStarted(
+  row: TicketPublicationRow,
+  now: Date,
+): boolean {
+  if (!isPubliclyPurchasableTicketType(row)) return false;
+  const value = row.saleStartsAt;
+  return (
+    value === null ||
+    (value instanceof Date &&
+      Number.isFinite(value.getTime()) &&
+      value.getTime() <= now.getTime())
+  );
+}
+
 function databaseErrorCode(error: unknown): string | null {
   if (!isRecord(error)) return null;
   const code = readOwn(error, "code");
@@ -317,7 +331,7 @@ export const loadTicketsData: SectionDataLoader = async (
 
     if (
       requested.publishOnSaleDate &&
-      !annotated.some((row) => row.purchasable)
+      !rows.some((row) => publicCatalogSaleHasStarted(row, now))
     ) {
       const starts = rows.flatMap((row) => {
         const value = futureSaleStart(row, now);

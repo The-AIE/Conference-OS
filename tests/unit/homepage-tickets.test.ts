@@ -443,6 +443,71 @@ describe("TICKETS featured-event loader", () => {
     expect(mocks.registrationGroupBy).toHaveBeenCalledTimes(4);
   });
 
+  it("retires date-only and combined claims after an opened tier sells out", async () => {
+    const occupied = [{ ticketTypeId: "opened", _count: { _all: 1 } }];
+    mocks.eventFindUnique.mockResolvedValue(
+      event([
+        ticket({
+          id: "opened",
+          quantity: 1,
+          saleStartsAt: new Date("2026-01-01T00:00:00.000Z"),
+          saleEndsAt: new Date("2026-01-10T00:00:00.000Z"),
+        }),
+        ticket({
+          id: "later",
+          saleStartsAt: new Date("2026-02-01T00:00:00.000Z"),
+        }),
+      ]),
+    );
+    mocks.registrationGroupBy
+      .mockResolvedValueOnce(occupied)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(occupied)
+      .mockResolvedValueOnce([]);
+
+    await expect(
+      loadTicketsData(LOADER_ARGS, [{ publishOnSaleDate: true }]),
+    ).resolves.toEqual({});
+    await expect(
+      loadTicketsData(LOADER_ARGS, [
+        { publishFloorPrice: true, publishOnSaleDate: true },
+      ]),
+    ).resolves.toEqual({});
+    expect(mocks.registrationGroupBy).toHaveBeenCalledTimes(4);
+  });
+
+  it("retires date-only and combined claims after an opened tier is fully held", async () => {
+    const held = [{ ticketTypeId: "opened", _count: { _all: 1 } }];
+    mocks.eventFindUnique.mockResolvedValue(
+      event([
+        ticket({
+          id: "opened",
+          quantity: 1,
+          saleStartsAt: new Date("2026-01-01T00:00:00.000Z"),
+        }),
+        ticket({
+          id: "later",
+          saleStartsAt: new Date("2026-02-01T00:00:00.000Z"),
+        }),
+      ]),
+    );
+    mocks.registrationGroupBy
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(held)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(held);
+
+    await expect(
+      loadTicketsData(LOADER_ARGS, [{ publishOnSaleDate: true }]),
+    ).resolves.toEqual({});
+    await expect(
+      loadTicketsData(LOADER_ARGS, [
+        { publishFloorPrice: true, publishOnSaleDate: true },
+      ]),
+    ).resolves.toEqual({});
+    expect(mocks.registrationGroupBy).toHaveBeenCalledTimes(4);
+  });
+
   it("rejects future starts whose sale window is ended or impossible", async () => {
     mocks.eventFindUnique.mockResolvedValue(
       event([
