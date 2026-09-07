@@ -10,16 +10,97 @@
  * so unit tests stay offline.
  */
 
+export const UNSCHEDULED_MILESTONE_KEY = "UNSCHEDULED";
+export const LATER_MILESTONE_KEY = "M3";
+export const MERCURY_SHIPPED_KEY = "MERCURY_SHIPPED";
+
+/**
+ * Exact GitHub milestone title → key → disposition.
+ *
+ * Disposition:
+ *   legacy-active — M0–M2: always in the default fleet set (historical behavior)
+ *   active        — current-era: in the default set unless the issue is `later`
+ *   parked        — M3: excluded unless includeLater
+ *   unscheduled   — shipped / not a dispatch target (Mercury); excluded like M3
+ *                   but isLaterIssue stays false
+ *
+ * Unknown titles are not in this table; classifyMilestoneTitle returns
+ * UNSCHEDULED for them. Missing/blank titles stay null.
+ */
+export const MILESTONE_TABLE = Object.freeze([
+  Object.freeze({ title: "ATA Launch", key: "ATA_LAUNCH", disposition: "active" }),
+  Object.freeze({
+    title: "1.0 — General Release",
+    key: "GENERAL_RELEASE",
+    disposition: "active",
+  }),
+  Object.freeze({
+    title: "1.1 — Configurable Homepage",
+    key: "HOMEPAGE_1_1",
+    disposition: "active",
+  }),
+  Object.freeze({ title: "Venus (2.0)", key: "VENUS", disposition: "active" }),
+  Object.freeze({ title: "Earth (3.0)", key: "EARTH", disposition: "active" }),
+  Object.freeze({
+    title: "Open Source Release",
+    key: "OPEN_SOURCE",
+    disposition: "active",
+  }),
+  Object.freeze({
+    title: "Mercury (shipped 2026-08)",
+    key: MERCURY_SHIPPED_KEY,
+    disposition: "unscheduled",
+  }),
+  Object.freeze({
+    title: "M0 — Launch foundation",
+    key: "M0",
+    disposition: "legacy-active",
+  }),
+  Object.freeze({
+    title: "M1 — Luma path",
+    key: "M1",
+    disposition: "legacy-active",
+  }),
+  Object.freeze({ title: "M2 — Core OS", key: "M2", disposition: "legacy-active" }),
+  Object.freeze({
+    title: "M3 — Later / nice-to-have",
+    key: LATER_MILESTONE_KEY,
+    disposition: "parked",
+  }),
+  Object.freeze({
+    title: "ATA Launch — 2026-09-15 (duplicate, superseded by #'15')",
+    key: "ATA_LAUNCH",
+    disposition: "active",
+  }),
+]);
+
+const TITLE_TO_KEY = new Map(MILESTONE_TABLE.map((row) => [row.title, row.key]));
+const LEGACY_MILESTONE_KEYS = Object.freeze(["M0", "M1", "M2", "M3"]);
+const LEGACY_ACTIVE_MILESTONE_KEYS = Object.freeze(["M0", "M1", "M2"]);
+
 /** Execution milestones created 2026-07-26 (see docs/MILESTONES.md). */
 export const EXECUTION_MILESTONE_TITLES = Object.freeze({
   M0: "M0 — Launch foundation",
-  M1: "M1 — Ticketing path",
+  M1: "M1 — Luma path",
   M2: "M2 — Core OS",
   M3: "M3 — Later / nice-to-have",
 });
 
-export const ACTIVE_MILESTONE_KEYS = Object.freeze(["M0", "M1", "M2"]);
-export const LATER_MILESTONE_KEY = "M3";
+export const ACTIVE_MILESTONE_KEYS = Object.freeze([
+  ...LEGACY_ACTIVE_MILESTONE_KEYS,
+  "ATA_LAUNCH",
+  "GENERAL_RELEASE",
+  "HOMEPAGE_1_1",
+  "VENUS",
+  "EARTH",
+  "OPEN_SOURCE",
+]);
+
+/** Keys accepted by `--milestone` (plus `all`) and by filterIssuesForFleet. */
+export const MILESTONE_FILTER_KEYS = Object.freeze([
+  ...new Set(MILESTONE_TABLE.map((row) => row.key)),
+  UNSCHEDULED_MILESTONE_KEY,
+]);
 
 const TIER_C_LABELS = new Set([
   "owner-gate-tierc",
@@ -32,32 +113,37 @@ const TIER_C_TITLE_RE =
   /\b(stripe|clerk|webhook|encrypt|pii|consent|checkout|payment|authz|acl|ticket.?tailor)\b/i;
 
 /**
- * Map a GitHub milestone title to M0|M1|M2|M3|null.
- * Accepts exact titles, prefixes ("M0"), or "Launch foundation".
+ * Map a GitHub milestone title to a classification key.
+ * Exact table titles win. Missing/blank → null. Anything else → "UNSCHEDULED".
+ * Legacy M0–M3 keys still accept the bare key and key-as-prefix aliases.
  */
 export function classifyMilestoneTitle(title) {
   if (!title || typeof title !== "string") return null;
   const t = title.trim();
   if (!t) return null;
 
-  for (const [key, full] of Object.entries(EXECUTION_MILESTONE_TITLES)) {
-    if (t === full || t === key || t.startsWith(`${key} `) || t.startsWith(`${key}—`) || t.startsWith(`${key} -`)) {
+  const exact = TITLE_TO_KEY.get(t);
+  if (exact) return exact;
+
+  // Preserve legacy M0–M3 aliasing only (bare key and key-as-prefix).
+  // Open-ended substring matching is intentionally gone — it collides with
+  // current titles (e.g. both M0 and "ATA Launch" contain "launch").
+  for (const key of LEGACY_MILESTONE_KEYS) {
+    if (
+      t === key ||
+      t.startsWith(`${key} `) ||
+      t.startsWith(`${key}—`) ||
+      t.startsWith(`${key}–`) ||
+      t.startsWith(`${key} -`)
+    ) {
       return key;
     }
-    // "M0 — Launch foundation" variants with different dashes
     if (t.replace(/–|—/g, "-").toLowerCase().startsWith(key.toLowerCase())) {
       return key;
     }
   }
 
-  // Loose match on the human label after the em dash
-  const lower = t.toLowerCase();
-  if (lower.includes("launch foundation")) return "M0";
-  if (lower.includes("ticketing path") || lower.includes("ticket tailor") || lower === "ticketing") return "M1";
-  if (lower.includes("core os")) return "M2";
-  if (lower.includes("later") || lower.includes("nice-to-have")) return "M3";
-
-  return null;
+  return UNSCHEDULED_MILESTONE_KEY;
 }
 
 export function milestoneKeyFromIssue(issue) {
@@ -128,8 +214,10 @@ export function isMetaIssue(issue) {
  * Filter issues for status / fleet queues.
  * @param {object[]} issues
  * @param {{ milestone?: string|null, includeLater?: boolean }} opts
- *   milestone: "M0"|"M1"|"M2"|"M3"|"all"|null
- *     null/undefined with includeLater false → active execution set (M0–M2 + unassigned non-later)
+ *   milestone: a MILESTONE_FILTER_KEYS value, "all", or null
+ *     null/undefined with includeLater false → default active set
+ *       (legacy M0–M2, current-era active keys unless `later`, unassigned
+ *       non-later). M3, MERCURY_SHIPPED, and UNSCHEDULED are excluded.
  *     "all" → everything
  */
 export function filterIssuesForFleet(issues, opts = {}) {
@@ -139,17 +227,27 @@ export function filterIssuesForFleet(issues, opts = {}) {
 
   if (milestone === "all") return list;
 
-  if (milestone && /^M[0-3]$/i.test(milestone)) {
-    const key = milestone.toUpperCase();
+  if (milestone) {
+    const key = String(milestone).toUpperCase();
     return list.filter((issue) => milestoneKeyFromIssue(issue) === key);
   }
 
-  // Default active set: M0–M2, plus unassigned that are not later/meta
+  // Default active set: legacy M0–M2, current-era active keys (unless
+  // later-labeled), plus unassigned that are not later/meta.
   return list.filter((issue) => {
     if (isMetaIssue(issue)) return false;
     const key = milestoneKeyFromIssue(issue);
-    if (key === LATER_MILESTONE_KEY) return includeLater;
-    if (key && ACTIVE_MILESTONE_KEYS.includes(key)) return true;
+    if (
+      key === LATER_MILESTONE_KEY ||
+      key === UNSCHEDULED_MILESTONE_KEY ||
+      key === MERCURY_SHIPPED_KEY
+    ) {
+      return includeLater;
+    }
+    if (key && LEGACY_ACTIVE_MILESTONE_KEYS.includes(key)) return true;
+    if (key && ACTIVE_MILESTONE_KEYS.includes(key)) {
+      return includeLater ? true : !isLaterIssue(issue);
+    }
     if (!key) return includeLater ? true : !isLaterIssue(issue);
     return false;
   });
@@ -199,6 +297,13 @@ export function evaluatePreflight(issue, context = {}) {
     if (!blockers.some((b) => b.includes("parked"))) {
       blockers.push(`Issue #${issue.number} is on M3 — Later. Not in the active fleet queue.`);
     }
+  }
+
+  if (milestoneKey === UNSCHEDULED_MILESTONE_KEY) {
+    const unrecognizedTitle = issue.milestone?.title ?? "";
+    blockers.push(
+      `Issue #${issue.number} has an unrecognized milestone ("${unrecognizedTitle}") — needs triage before dispatch.`
+    );
   }
 
   if (!allowClaimed && hasLabel(issue, "agent-claimed")) {

@@ -16,6 +16,7 @@ import {
   isTierCIssue,
   isLaterIssue,
   EXECUTION_MILESTONE_TITLES,
+  UNSCHEDULED_MILESTONE_KEY,
 } from "./agent-harness-lib.mjs";
 
 const issue = (overrides = {}) => ({
@@ -30,11 +31,50 @@ const issue = (overrides = {}) => ({
 
 test("classifyMilestoneTitle maps M0–M3 titles and prefixes", () => {
   assert.equal(classifyMilestoneTitle(EXECUTION_MILESTONE_TITLES.M0), "M0");
+  assert.equal(classifyMilestoneTitle(EXECUTION_MILESTONE_TITLES.M1), "M1");
+  assert.equal(classifyMilestoneTitle("M1 — Luma path"), "M1");
+  // Legacy in-repo title is not the live closed title; prefix aliasing still maps it.
   assert.equal(classifyMilestoneTitle("M1 — Ticketing path"), "M1");
   assert.equal(classifyMilestoneTitle("M2"), "M2");
   assert.equal(classifyMilestoneTitle("M3 — Later / nice-to-have"), "M3");
-  assert.equal(classifyMilestoneTitle("Launch foundation"), "M0");
-  assert.equal(classifyMilestoneTitle("Milestone 2 — Venus"), null);
+  // Substring "launch foundation" is no longer a match — exact titles only.
+  assert.equal(
+    classifyMilestoneTitle("Launch foundation"),
+    UNSCHEDULED_MILESTONE_KEY
+  );
+  // Not the live "Venus (2.0)" title; unrecognized → UNSCHEDULED (was null).
+  assert.equal(
+    classifyMilestoneTitle("Milestone 2 — Venus"),
+    UNSCHEDULED_MILESTONE_KEY
+  );
+});
+
+test("classifyMilestoneTitle maps current exact titles and rejects unknowns", () => {
+  assert.equal(classifyMilestoneTitle("ATA Launch"), "ATA_LAUNCH");
+  assert.equal(
+    classifyMilestoneTitle("ATA Launch — 2026-09-15 (duplicate, superseded by #'15')"),
+    "ATA_LAUNCH"
+  );
+  assert.equal(classifyMilestoneTitle("1.0 — General Release"), "GENERAL_RELEASE");
+  assert.equal(
+    classifyMilestoneTitle("1.1 — Configurable Homepage"),
+    "HOMEPAGE_1_1"
+  );
+  assert.equal(classifyMilestoneTitle("Venus (2.0)"), "VENUS");
+  assert.equal(classifyMilestoneTitle("Earth (3.0)"), "EARTH");
+  assert.equal(classifyMilestoneTitle("Open Source Release"), "OPEN_SOURCE");
+  assert.equal(
+    classifyMilestoneTitle("Mercury (shipped 2026-08)"),
+    "MERCURY_SHIPPED"
+  );
+  assert.equal(classifyMilestoneTitle(null), null);
+  assert.equal(classifyMilestoneTitle(""), null);
+  assert.equal(classifyMilestoneTitle("   "), null);
+  assert.equal(
+    classifyMilestoneTitle("not-a-real-milestone-9qzx"),
+    UNSCHEDULED_MILESTONE_KEY
+  );
+  assert.equal(classifyMilestoneTitle("ata launch"), UNSCHEDULED_MILESTONE_KEY);
 });
 
 test("estimateIssueSize prefers size:* labels and EPIC titles", () => {
@@ -185,6 +225,96 @@ test("evaluatePreflight passes a clean M0 issue", () => {
   assert.equal(result.ok, true);
   assert.equal(result.meta.size, "S");
   assert.equal(result.meta.milestoneKey, "M2");
+});
+
+test("filterIssuesForFleet keeps ATA Launch active and excludes unrecognized titles", () => {
+  const unknown = issue({
+    number: 19081,
+    milestone: { title: "not-a-real-milestone-9qzx" },
+  });
+  const ata = issue({
+    number: 19082,
+    milestone: { title: "ATA Launch" },
+  });
+  const numbers = (rows) => rows.map((row) => row.number).sort((a, b) => a - b);
+
+  assert.deepEqual(numbers(filterIssuesForFleet([unknown, ata])), [19082]);
+  assert.deepEqual(
+    numbers(filterIssuesForFleet([unknown, ata], { includeLater: true })),
+    [19081, 19082]
+  );
+});
+
+test("evaluatePreflight blocks unrecognized milestones and still passes ATA Launch", () => {
+  const unknown = evaluatePreflight(
+    issue({
+      number: 19081,
+      milestone: { title: "not-a-real-milestone-9qzx" },
+    }),
+    { openPrs: [], claims: [] }
+  );
+  assert.equal(unknown.ok, false);
+  assert.ok(
+    unknown.blockers.includes(
+      'Issue #19081 has an unrecognized milestone ("not-a-real-milestone-9qzx") — needs triage before dispatch.'
+    )
+  );
+  assert.equal(unknown.meta.milestoneKey, UNSCHEDULED_MILESTONE_KEY);
+
+  const ata = evaluatePreflight(
+    issue({
+      number: 19082,
+      milestone: { title: "ATA Launch" },
+    }),
+    { openPrs: [], claims: [] }
+  );
+  assert.equal(ata.ok, true);
+  assert.equal(ata.blockers.length, 0);
+  assert.equal(ata.meta.milestoneKey, "ATA_LAUNCH");
+});
+
+test("filterIssuesForFleet preserves current-era later-label parking", () => {
+  const issues = [
+    issue({ number: 11, milestone: { title: "Venus (2.0)" } }),
+    issue({
+      number: 12,
+      milestone: { title: "Venus (2.0)" },
+      labels: [{ name: "later" }],
+    }),
+    issue({ number: 13, milestone: { title: "Earth (3.0)" } }),
+    issue({
+      number: 14,
+      milestone: { title: "Earth (3.0)" },
+      labels: [{ name: "later" }],
+    }),
+    issue({
+      number: 15,
+      milestone: { title: "Open Source Release" },
+      labels: [{ name: "later" }],
+    }),
+    issue({ number: 16, milestone: { title: "1.1 — Configurable Homepage" } }),
+    issue({ number: 17, milestone: { title: "1.0 — General Release" } }),
+    issue({ number: 18, milestone: { title: "Mercury (shipped 2026-08)" } }),
+    issue({ number: 19, milestone: null }),
+  ];
+  const active = filterIssuesForFleet(issues);
+  assert.deepEqual(
+    active.map((row) => row.number).sort((a, b) => a - b),
+    [11, 13, 16, 17, 19]
+  );
+});
+
+test("evaluatePreflight still warns (not blocks) on a missing milestone", () => {
+  const result = evaluatePreflight(issue({ number: 20, milestone: null }), {
+    openPrs: [],
+    claims: [],
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.meta.milestoneKey, null);
+  assert.ok(
+    result.warnings.some((warning) => /no M0–M3 milestone/.test(warning))
+  );
+  assert.equal(result.blockers.length, 0);
 });
 
 test("buildDispatchPacket includes contract and return format", () => {
