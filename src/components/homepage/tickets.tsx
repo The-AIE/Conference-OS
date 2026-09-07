@@ -5,6 +5,10 @@
  */
 
 import { useId, type ReactNode } from "react";
+import {
+  parseTicketsConfig,
+  type TicketsConfig,
+} from "@/components/homepage/tickets-config";
 import type { HomeRenderContext } from "@/components/homepage-renderers";
 import { getTicketInventoryCounts } from "@/app/(public)/events/[eventSlug]/register/inventory";
 import { hasExternalTicketConfigured } from "@/lib/external-ticket";
@@ -29,10 +33,10 @@ const MISSING = Symbol("missing-own-property");
 const MAX_TICKET_PUBLICATION_ROWS = 500;
 const MAX_TICKET_TYPE_NAME_LENGTH = 300;
 
-export interface TicketsConfig {
-  publishFloorPrice: boolean;
-  publishOnSaleDate: boolean;
-}
+export {
+  parseTicketsConfig,
+  type TicketsConfig,
+} from "@/components/homepage/tickets-config";
 
 export interface HomepageTicketRemainingCount {
   ticketTypeId: string;
@@ -83,19 +87,6 @@ function readOwn(value: object, key: PropertyKey): unknown | typeof MISSING {
   } catch {
     return MISSING;
   }
-}
-
-function readOwnTrue(value: unknown, key: keyof TicketsConfig): boolean {
-  if (!isRecord(value)) return false;
-  return readOwn(value, key) === true;
-}
-
-/** Empty, false, malformed, and inherited values never opt a tenant in. */
-export function parseTicketsConfig(config: unknown): TicketsConfig | null {
-  const publishFloorPrice = readOwnTrue(config, "publishFloorPrice");
-  const publishOnSaleDate = readOwnTrue(config, "publishOnSaleDate");
-  if (!publishFloorPrice && !publishOnSaleDate) return null;
-  return { publishFloorPrice, publishOnSaleDate };
 }
 
 function requestedPublications(

@@ -5,35 +5,21 @@
  */
 
 import { useId, type ReactNode } from 'react';
+import {
+  FEATURED_EVENT_TRACK_COUNT,
+  parseAudienceBandConfig,
+  type AudienceBandTile,
+} from '@/components/homepage/audience-band-config';
 import type { HomeRenderContext } from '@/components/homepage-renderers';
 import { prisma } from '@/lib/db';
 import type { SectionDataLoader } from '@/lib/homepage-section-data';
 import { createLogger } from '@/lib/logger';
 
-const FEATURED_EVENT_TRACK_COUNT = 'FEATURED_EVENT_TRACK_COUNT' as const;
-
-interface AudienceBandLiteralTile {
-  value: string;
-  metric?: never;
-  label: string;
-  source: string;
-}
-
-interface AudienceBandMetricTile {
-  value?: never;
-  metric: typeof FEATURED_EVENT_TRACK_COUNT;
-  label: string;
-  source: string;
-}
-
-export type AudienceBandTile =
-  | AudienceBandLiteralTile
-  | AudienceBandMetricTile;
-
-export interface AudienceBandConfig {
-  anchor: string;
-  tiles: AudienceBandTile[];
-}
+export {
+  parseAudienceBandConfig,
+  type AudienceBandConfig,
+  type AudienceBandTile,
+} from '@/components/homepage/audience-band-config';
 
 export interface AudienceProofMetrics {
   FEATURED_EVENT_TRACK_COUNT: number;
@@ -51,7 +37,6 @@ interface ResolvedAudienceBandTile {
   source: string;
 }
 
-const MAX_TILES = 12;
 const MISSING = Symbol('missing-own-property');
 const log = createLogger('homepage-audience-band');
 
@@ -73,88 +58,6 @@ function readOwn(
   } catch {
     return MISSING;
   }
-}
-
-function hasOwn(value: object, key: PropertyKey): boolean | null {
-  try {
-    return Object.prototype.hasOwnProperty.call(value, key);
-  } catch {
-    return null;
-  }
-}
-
-function readOwnNonEmptyString(
-  value: object,
-  key: PropertyKey,
-): string | null {
-  const candidate = readOwn(value, key);
-  if (typeof candidate !== 'string') return null;
-  const trimmed = candidate.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function parseTile(value: unknown): AudienceBandTile | null {
-  if (!isRecord(value)) return null;
-
-  const hasValue = hasOwn(value, 'value');
-  const hasMetric = hasOwn(value, 'metric');
-  if (hasValue === null || hasMetric === null || hasValue === hasMetric) {
-    return null;
-  }
-
-  const label = readOwnNonEmptyString(value, 'label');
-  const source = readOwnNonEmptyString(value, 'source');
-  if (!label || !source) return null;
-
-  if (hasValue) {
-    const rawValue = readOwn(value, 'value');
-    if (typeof rawValue !== 'string') return null;
-    const tileValue = rawValue.trim();
-    if (!tileValue) return null;
-    return { value: tileValue, label, source };
-  }
-
-  const rawMetric = readOwn(value, 'metric');
-  if (rawMetric !== FEATURED_EVENT_TRACK_COUNT) return null;
-  return { metric: FEATURED_EVENT_TRACK_COUNT, label, source };
-}
-
-function parseTiles(value: unknown): AudienceBandTile[] {
-  try {
-    if (!Array.isArray(value)) return [];
-    const length = readOwn(value, 'length');
-    if (
-      typeof length !== 'number' ||
-      !Number.isSafeInteger(length) ||
-      length < 0
-    ) {
-      return [];
-    }
-
-    const tiles: AudienceBandTile[] = [];
-    for (let index = 0; index < length && tiles.length < MAX_TILES; index += 1) {
-      const candidate = readOwn(value, index);
-      if (candidate === MISSING) continue;
-      const tile = parseTile(candidate);
-      if (tile) tiles.push(tile);
-    }
-    return tiles;
-  } catch {
-    return [];
-  }
-}
-
-export function parseAudienceBandConfig(
-  config: unknown,
-): AudienceBandConfig | null {
-  if (!isRecord(config)) return null;
-
-  const anchor = readOwnNonEmptyString(config, 'anchor');
-  const tilesValue = readOwn(config, 'tiles');
-  if (!anchor || tilesValue === MISSING) return null;
-
-  const tiles = parseTiles(tilesValue);
-  return tiles.length > 0 ? { anchor, tiles } : null;
 }
 
 function AudienceBandSection({
