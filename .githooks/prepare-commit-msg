@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
-# prepare-commit-msg: append Signed-off-by from the committer identity when absent.
+# prepare-commit-msg: append Signed-off-by from the committer identity when
+# absent, and record which agent vendor produced the commit.
 # Wired via core.hooksPath=.githooks (see scripts/setup-hooks.sh).
+#
+# Why the vendor trailer: every lane in this repo commits under one shared
+# identity, cos-agent-lanes[bot], so nothing downstream can tell Grok work from
+# Claude work from Codex work. GitHub keeps no other record of it. Without a
+# trailer written at commit time the information is simply gone, and any lane
+# chart built later would have to guess. This writes it down instead.
+#
+# Set AGENT_VENDOR explicitly to override detection. Commits made by a human
+# get no trailer at all — absence means "a person wrote this".
 set -euo pipefail
 
 msg_file="${1:-}"
@@ -8,24 +18,56 @@ if [[ -z "$msg_file" || ! -f "$msg_file" ]]; then
   exit 0
 fi
 
-# Already present — leave message alone (covers git commit -s and prior hooks).
-if grep -qiE '^Signed-off-by:[[:space:]]+' "$msg_file" 2>/dev/null; then
+# ------------------------------------------------------------ Signed-off-by
+
+if ! grep -qiE '^Signed-off-by:[[:space:]]+' "$msg_file" 2>/dev/null; then
+  ident="$(git var GIT_COMMITTER_IDENT 2>/dev/null || true)"
+  if [[ -n "$ident" ]]; then
+    # "Name <email> timestamp tz" → "Name <email>"
+    sob="${ident%%>*}>"
+    if [[ "$sob" == *'<'* && "$sob" == *'>'* ]]; then
+      git interpret-trailers \
+        --if-exists doNothing \
+        --trailer "Signed-off-by: ${sob}" \
+        --in-place \
+        "$msg_file"
+    fi
+  fi
+fi
+
+# ------------------------------------------------------------- Agent-Vendor
+
+# Already recorded (an outer harness may have set it) — never overwrite.
+if grep -qiE '^Agent-Vendor:[[:space:]]+' "$msg_file" 2>/dev/null; then
   exit 0
 fi
 
-ident="$(git var GIT_COMMITTER_IDENT 2>/dev/null || true)"
-if [[ -z "$ident" ]]; then
-  exit 0
-fi
+detect_vendor() {
+  if [[ -n "${AGENT_VENDOR:-}" ]]; then
+    printf '%s' "$AGENT_VENDOR"
+    return
+  fi
+  # Fall back to the marker each CLI sets in its own environment.
+  if [[ -n "${CLAUDECODE:-}" || -n "${CLAUDE_CODE_ENTRYPOINT:-}" ]]; then
+    printf 'claude'
+  elif [[ -n "${CODEX_SANDBOX:-}" || -n "${CODEX_HOME:-}" ]]; then
+    printf 'codex'
+  elif [[ -n "${GROK_SESSION_ID:-}" || -n "${GROK_HOME:-}" ]]; then
+    printf 'grok'
+  fi
+}
 
-# "Name <email> timestamp tz" → "Name <email>"
-sob="${ident%%>*}>"
-if [[ "$sob" != *'<'* || "$sob" != *'>'* ]]; then
+vendor="$(detect_vendor | tr '[:upper:]' '[:lower:]')"
+[[ -n "$vendor" ]] || exit 0
+
+# A trailer goes into the commit message verbatim, so constrain it hard rather
+# than trusting whatever the environment happened to hold.
+if [[ ! "$vendor" =~ ^[a-z0-9][a-z0-9._-]{0,31}$ ]]; then
   exit 0
 fi
 
 git interpret-trailers \
   --if-exists doNothing \
-  --trailer "Signed-off-by: ${sob}" \
+  --trailer "Agent-Vendor: ${vendor}" \
   --in-place \
   "$msg_file"
