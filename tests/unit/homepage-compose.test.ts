@@ -49,6 +49,7 @@ describe("RENDERABLE_SECTION_TYPES", () => {
       "PLACE",
       "TESTIMONIALS",
       "TICKETS",
+      "COMMITMENT",
     ]);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(HOMEPAGE_SECTION_TYPES).toContain(type);
@@ -88,7 +89,17 @@ describe("RENDERABLE_SECTION_TYPES", () => {
   });
 
   it("appends TICKETS after TESTIMONIALS", () => {
-    expect(RENDERABLE_SECTION_TYPES.slice(-2)).toEqual(["TESTIMONIALS", "TICKETS"]);
+    const testimonialsIndex = RENDERABLE_SECTION_TYPES.indexOf("TESTIMONIALS");
+    expect(
+      RENDERABLE_SECTION_TYPES.slice(testimonialsIndex, testimonialsIndex + 2),
+    ).toEqual(["TESTIMONIALS", "TICKETS"]);
+  });
+
+  it("appends COMMITMENT after TICKETS", () => {
+    expect(RENDERABLE_SECTION_TYPES.slice(-2)).toEqual([
+      "TICKETS",
+      "COMMITMENT",
+    ]);
   });
 });
 

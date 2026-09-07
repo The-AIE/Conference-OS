@@ -257,7 +257,7 @@ describe('RENDERERS map is exactly the renderable set', () => {
     expect(Object.keys(RENDERERS).sort()).toEqual(
       [...RENDERABLE_SECTION_TYPES].sort(),
     );
-    expect(RENDERABLE.size).toBe(17);
+    expect(RENDERABLE.size).toBe(18);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(RENDERABLE.has(type)).toBe(true);
     }
@@ -445,6 +445,31 @@ describe('each key draws its own block from ctx', () => {
     expect(html).toContain('Test value');
     expect(html).toContain('Test label');
     expect(html).toContain('Test source');
+  });
+
+  it('COMMITMENT renders its config-only values and sourced stat', () => {
+    const html = markup('COMMITMENT', fullCtx, {
+      eyebrow: 'Shared purpose',
+      title: 'Build it together',
+      intro: 'One room, three perspectives.',
+      columns: [
+        {
+          eyebrow: 'Community',
+          title: 'Learn together',
+          body: 'Complete server-rendered content.',
+        },
+      ],
+      stats: [
+        { value: '12', label: 'verified groups', source: 'Public report' },
+      ],
+      cta: { label: 'Take part', href: '/participate' },
+    });
+
+    expect(html).toContain('Shared purpose');
+    expect(html).toContain('Learn together');
+    expect(html).toContain('12');
+    expect(html).toContain('Public report');
+    expect(html).toContain('href="/participate"');
   });
 
   it('SESSION_LIBRARY renders only the exact configured event packet', () => {
