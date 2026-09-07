@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "sections": [
+    { "key": "hero", "type": "HERO", "isVisible": true, "config": {} },
+    {
+      "key": "audience",
+      "type": "AUDIENCE_BAND",
+      "isVisible": false,
+      "config": {}
+    },
+    {
+      "key": "collage",
+      "type": "PHOTO_COLLAGE",
+      "isVisible": false,
+      "config": {}
+    },
+    {
+      "key": "testimonials",
+      "type": "TESTIMONIALS",
+      "isVisible": false,
+      "config": {}
+    },
+    {
+      "key": "speakers",
+      "type": "SPEAKERS",
+      "isVisible": true,
+      "config": { "style": "flip" }
+    },
+    { "key": "story", "type": "MANIFESTO", "isVisible": false, "config": {} },
+    { "key": "place", "type": "PLACE", "isVisible": false, "config": {} },
+    { "key": "theme", "type": "MANIFESTO", "isVisible": true, "config": {} },
+    { "key": "days", "type": "PROGRAM_DAYS", "isVisible": true, "config": {} },
+    { "key": "tracks", "type": "TRACKS", "isVisible": true, "config": {} },
+    { "key": "tickets", "type": "TICKETS", "isVisible": false, "config": {} },
+    {
+      "key": "sponsorship",
+      "type": "SPONSORSHIP",
+      "isVisible": false,
+      "config": {}
+    },
+    {
+      "key": "commitment",
+      "type": "COMMITMENT",
+      "isVisible": true,
+      "config": {}
+    },
+    {
+      "key": "watch",
+      "type": "SESSION_LIBRARY",
+      "isVisible": false,
+      "config": {}
+    },
+    { "key": "join", "type": "NEWSLETTER", "isVisible": false, "config": {} }
+  ]
+}
