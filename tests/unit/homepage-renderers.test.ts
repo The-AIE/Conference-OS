@@ -95,6 +95,19 @@ vi.mock('@/components/past-speakers', () => ({
     }),
 }));
 
+vi.mock('@/components/homepage/speaker-flip-grid', () => ({
+  SpeakerFlipGrid: (props: {
+    speakers: Array<{ name: string; title: string; blurb: string | null }>;
+  }) =>
+    createElement('div', {
+      'data-mock': 'SpeakerFlipGrid',
+      'data-count': String(props.speakers.length),
+      'data-first-name': props.speakers[0]?.name ?? '',
+      'data-first-title': props.speakers[0]?.title ?? '',
+      'data-first-blurb': props.speakers[0]?.blurb ?? '',
+    }),
+}));
+
 vi.mock('@/components/space-hero-bg', () => ({
   SpaceHeroBg: () => createElement('div', { 'data-mock': 'SpaceHeroBg' }),
 }));
@@ -270,10 +283,78 @@ describe('each key draws its own block from ctx', () => {
     expect(html).toContain('data-count="2"');
   });
 
-  it('SPEAKERS renders the PastSpeakers marker with data-count=1', () => {
-    const html = markup('SPEAKERS');
-    expect(html).toContain('data-mock="PastSpeakers"');
+  it('SPEAKERS keeps default and explicit grid markup byte-identical', () => {
+    const current = markup('SPEAKERS');
+
+    expect(current).toBe(markup('SPEAKERS', fullCtx, { style: 'grid' }));
+    expect(current).toBe(markup('SPEAKERS', fullCtx, { style: 'FLIP' }));
+    expect(current).toContain('data-mock="PastSpeakers"');
+    expect(current).toContain('data-count="1"');
+    expect(current).not.toContain('data-mock="SpeakerFlipGrid"');
+  });
+
+  it('SPEAKERS flip style consumes only the existing bounded packet', () => {
+    const html = markup(
+      'SPEAKERS',
+      {
+        ...fullCtx,
+        pastSpeakers: [
+          {
+            ...fullCtx.pastSpeakers[0]!,
+            blurb: 'Organizer-authored card line.',
+          },
+        ],
+      },
+      { style: 'flip' },
+    );
+
+    expect(html).toContain('data-mock="SpeakerFlipGrid"');
     expect(html).toContain('data-count="1"');
+    expect(html).toContain('data-first-name="Ada Lovelace"');
+    expect(html).toContain('data-first-title="Analyst"');
+    expect(html).toContain('data-first-blurb="Organizer-authored card line."');
+    expect(html).not.toContain('data-mock="PastSpeakers"');
+  });
+
+  it('SPEAKERS contains hostile config and flip packet data', () => {
+    const hostileConfig = new Proxy(
+      {},
+      {
+        getOwnPropertyDescriptor() {
+          throw new Error('private config trap');
+        },
+      },
+    );
+    expect(() => markup('SPEAKERS', fullCtx, hostileConfig)).not.toThrow();
+    expect(markup('SPEAKERS', fullCtx, hostileConfig)).toBe(
+      markup('SPEAKERS'),
+    );
+
+    const hostilePacket = new Proxy([], {
+      getOwnPropertyDescriptor() {
+        throw new Error('private packet trap');
+      },
+    });
+    expect(() =>
+      markup('SPEAKERS', { ...fullCtx, pastSpeakers: hostilePacket }),
+    ).not.toThrow();
+    expect(
+      markup('SPEAKERS', { ...fullCtx, pastSpeakers: hostilePacket }),
+    ).toBe('');
+    expect(() =>
+      markup(
+        'SPEAKERS',
+        { ...fullCtx, pastSpeakers: hostilePacket },
+        { style: 'flip' },
+      ),
+    ).not.toThrow();
+    expect(
+      markup(
+        'SPEAKERS',
+        { ...fullCtx, pastSpeakers: hostilePacket },
+        { style: 'flip' },
+      ),
+    ).toBe('');
   });
 
   it('NEWS renders id=news and the post title from ctx', () => {
