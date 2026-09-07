@@ -23,6 +23,7 @@ import { EventsDirectory } from '@/components/events-directory';
 import { HeroBackgroundMedia } from '@/components/hero-background-media';
 import { HeroPhotoSlides } from '@/components/hero-photo-slides';
 import { renderAudienceBand } from '@/components/homepage/audience-band';
+import { renderCommitment } from '@/components/homepage/commitment';
 import { renderManifesto } from '@/components/homepage/manifesto';
 import { renderPlace } from '@/components/homepage/place';
 import { renderSessionLibrary } from '@/components/homepage/session-library';
@@ -573,4 +574,5 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
   PLACE: renderPlace,
   TESTIMONIALS: renderTestimonials,
   TICKETS: renderTickets,
+  COMMITMENT: renderCommitment,
 };
