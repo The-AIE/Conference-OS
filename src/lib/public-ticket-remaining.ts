@@ -77,6 +77,7 @@ export async function loadPublicTicketRemainingCounts(
             visibility: true,
             demoMode: true,
             ticketSaleOpen: true,
+            accessPasswordHash: true,
             externalTicketUrl: true,
             endDate: true,
             ticketTypes: {
@@ -111,6 +112,7 @@ export async function loadPublicTicketRemainingCounts(
       (event.visibility !== null && event.visibility !== 'PUBLIC') ||
       event.demoMode === true ||
       !event.ticketSaleOpen ||
+      event.accessPasswordHash !== null ||
       hasExternalTicketConfigured(event.externalTicketUrl) ||
       isEventRegistrationClosed({
         status: event.status,

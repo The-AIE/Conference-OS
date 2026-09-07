@@ -44,6 +44,7 @@ import {
   runInventoryTransaction,
   TicketInventoryError,
 } from "@/app/(public)/events/[eventSlug]/register/inventory";
+import { invalidatePublicTicketRemainingCounts } from "@/lib/public-ticket-remaining-cache";
 import {
   validateRegistrationAnswers,
   type RegistrationAnswerInput,
@@ -1297,6 +1298,7 @@ export async function claimCompTicket(input: ClaimCompTicketInput): Promise<{
           where: { id: registration.id },
           data: { status: "CANCELLED" },
         });
+        invalidatePublicTicketRemainingCounts();
         throw new Error("CLAIM:This complimentary pass has already been claimed.");
       }
 

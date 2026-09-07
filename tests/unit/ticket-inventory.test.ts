@@ -76,10 +76,10 @@ describe('ticket inventory timing', () => {
       },
       data: { status: 'CANCELLED' },
     });
-    expect(db.revalidateTag).toHaveBeenCalledWith(
-      'public-ticket-remaining-counts',
-      { expire: 0 },
-    );
+    // This helper also runs during Server Component render, where Next.js
+    // forbids revalidateTag. The public projection's 60-second TTL is the
+    // bounded fallback for rows expired by this render-time cleanup.
+    expect(db.revalidateTag).not.toHaveBeenCalled();
   });
 });
 

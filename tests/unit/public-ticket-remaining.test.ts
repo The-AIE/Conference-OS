@@ -89,6 +89,7 @@ function organization(
       visibility: 'PUBLIC',
       demoMode: false,
       ticketSaleOpen: true,
+      accessPasswordHash: null,
       externalTicketUrl: null,
       endDate: new Date('2026-09-08T20:00:00.000Z'),
       ticketTypes,
@@ -149,6 +150,7 @@ describe('public ticket remaining counter (#1832)', () => {
             visibility: true,
             demoMode: true,
             ticketSaleOpen: true,
+            accessPasswordHash: true,
             externalTicketUrl: true,
             endDate: true,
           }),
@@ -260,6 +262,7 @@ describe('public ticket remaining counter (#1832)', () => {
     ['private', { visibility: 'PRIVATE' }],
     ['demo shop window', { demoMode: true }],
     ['closed sales', { ticketSaleOpen: false }],
+    ['password gated', { accessPasswordHash: 'scrypt:private' }],
     ['external ticketing', { externalTicketUrl: 'https://tickets.example' }],
     ['past event', { endDate: new Date('2026-09-05T20:00:00.000Z') }],
   ])('returns no rows for a %s event', async (_label, eventOverrides) => {
