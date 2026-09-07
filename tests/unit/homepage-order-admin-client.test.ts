@@ -53,12 +53,12 @@ const rows: HomepageConfigAdminRow[] = [
   },
 ];
 
-function renderClient() {
+function renderClient(initialRows = rows) {
   return render(
     createElement(HomepageOrderClient, {
       organizationId: 'org_1',
       organizationName: 'ConferenceOS',
-      initialRows: rows,
+      initialRows,
     }),
   );
 }
@@ -145,13 +145,13 @@ describe('HomepageOrderClient controls and accessibility (#1866)', () => {
     expect(screen.getByRole('status').textContent).toMatch(/saved/i);
   });
 
-  it('keeps unregistered config read-only while registered config uses its editor', () => {
-    renderClient();
+  it('renders config as read-only text and never as a form control', () => {
+    const { container } = renderClient([rows[1]!]);
     fireEvent.click(screen.getByText('View read-only configuration'));
 
     expect(screen.getByText(/"limit": 3/)).toBeTruthy();
-    expect(screen.getByRole('textbox', { name: 'Configuration JSON for hero' })).toBeTruthy();
-    expect(screen.queryByRole('textbox', { name: 'Configuration JSON for news' })).toBeNull();
+    expect(container.querySelector('textarea')).toBeNull();
+    expect(container.querySelector('[contenteditable="true"]')).toBeNull();
   });
 
   it('surfaces a stale-tab result as an assertive error', async () => {
