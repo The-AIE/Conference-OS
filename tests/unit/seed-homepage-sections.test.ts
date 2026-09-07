@@ -1,0 +1,821 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { Prisma } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { parseHomepageSectionConfig } from '@/lib/homepage-config-schema';
+import { PRODUCTION_DATABASE_HOST_MARKER } from '../../scripts/database-env-guard.mjs';
+import {
+  MAX_HOMEPAGE_SECTION_KEY_LENGTH,
+  MAX_HOMEPAGE_MANIFEST_BYTES,
+  MIN_HOMEPAGE_SECTION_KEY_LENGTH,
+  run,
+  type HomepageSeedDatabase,
+  type HomepageSeedReceipt,
+  type HomepageSeedRunOptions,
+} from '../../scripts/seed-homepage-sections';
+
+const SAFE_DATABASE_URL =
+  'postgresql://operator:super-secret@localhost:5432/conference_os_test';
+const MANIFEST_PATH = 'config/homepage/test.json';
+
+type StoredRow = {
+  key: string;
+  type: string;
+  orderIndex: number;
+  isVisible: boolean;
+  config: unknown;
+};
+
+type CreateData = StoredRow & { organizationId: string };
+
+function cloneRows(rows: readonly StoredRow[]): StoredRow[] {
+  return rows.map((row) => ({
+    ...row,
+    config: JSON.parse(JSON.stringify(row.config)) as unknown,
+  }));
+}
+
+function createHarness(options?: {
+  organizations?: Array<{ id: string; name: string }>;
+  events?: string[];
+  rows?: StoredRow[];
+  txOrganizations?: Array<{ id: string; name: string }>;
+  txRows?: StoredRow[];
+  failCreateAt?: number;
+  queryError?: Error;
+  disconnectError?: Error;
+  serializationFailures?: number;
+}) {
+  const organizations = options?.organizations ?? [{ id: 'org-internal-1', name: 'Space Jam' }];
+  const events = new Set(options?.events ?? ['past-event']);
+  const committed = cloneRows(options?.rows ?? []);
+  const calls = {
+    organizationReads: 0,
+    eventReads: [] as string[],
+    sectionReads: 0,
+    transactionCount: 0,
+    transactionOptions: [] as unknown[],
+    creates: [] as CreateData[],
+    disconnects: 0,
+  };
+  let serializationFailures = options?.serializationFailures ?? 0;
+
+  function readClient(
+    sourceRows: StoredRow[],
+    sourceOrganizations: Array<{ id: string; name: string }>,
+    transaction: boolean,
+  ) {
+    return {
+      organization: {
+        async findMany() {
+          calls.organizationReads += 1;
+          if (options?.queryError && !transaction) throw options.queryError;
+          return sourceOrganizations.map((organization) => ({ ...organization }));
+        },
+      },
+      event: {
+        async findUnique(args: { where: { slug: string } }) {
+          calls.eventReads.push(args.where.slug);
+          return events.has(args.where.slug) ? { id: `event-id:${args.where.slug}` } : null;
+        },
+      },
+      homepageSection: {
+        async findMany(args: {
+          where: { organizationId: string; key: { in: string[] } };
+        }) {
+          calls.sectionReads += 1;
+          const keys = new Set(args.where.key.in);
+          return cloneRows(sourceRows.filter((row) => keys.has(row.key)));
+        },
+      },
+    };
+  }
+
+  const outer = readClient(committed, organizations, false);
+  const database = {
+    ...outer,
+    async $transaction<T>(
+      callback: (tx: never) => Promise<T>,
+      txOptions: unknown,
+    ): Promise<T> {
+      calls.transactionCount += 1;
+      calls.transactionOptions.push(txOptions);
+      if (serializationFailures > 0) {
+        serializationFailures -= 1;
+        throw Object.assign(new Error('serialization conflict'), { code: 'P2034' });
+      }
+      const working = cloneRows(options?.txRows ?? committed);
+      const txOrganizations = options?.txOrganizations ?? organizations;
+      const txRead = readClient(working, txOrganizations, true);
+      let createCount = 0;
+      const tx = {
+        ...txRead,
+        homepageSection: {
+          ...txRead.homepageSection,
+          async create(args: { data: CreateData }) {
+            createCount += 1;
+            if (options?.failCreateAt === createCount) {
+              throw new Error('db-host.example.invalid password=leak row-body-secret');
+            }
+            const { organizationId: _organizationId, ...row } = args.data;
+            working.push({
+              ...row,
+              config: JSON.parse(JSON.stringify(row.config)) as unknown,
+            });
+            calls.creates.push(args.data);
+            return { id: `private-created-id-${createCount}` };
+          },
+        },
+      };
+      const result = await callback(tx as never);
+      committed.splice(0, committed.length, ...cloneRows(working));
+      return result;
+    },
+    async $disconnect() {
+      calls.disconnects += 1;
+      if (options?.disconnectError) throw options.disconnectError;
+    },
+  } as unknown as HomepageSeedDatabase;
+
+  return { database, committed, calls };
+}
+
+function encodeManifest(sections: unknown[]): Uint8Array {
+  return Buffer.from(JSON.stringify({ version: 1, sections }), 'utf8');
+}
+
+function section(
+  key: string,
+  type: string,
+  isVisible: boolean,
+  config: unknown,
+): Record<string, unknown> {
+  return { key, type, isVisible, config };
+}
+
+const HERO = section('hero', 'HERO', true, {
+  slides: [{ imageUrl: '/hero.webp', alt: 'People learning' }],
+  ignored: 'parser-must-drop-this',
+});
+
+const ATA_HOMEPAGE_SECTION_KEYS = [
+  'hero',
+  'audience',
+  'collage',
+  'testimonials',
+  'speakers',
+  'story',
+  'place',
+  'theme',
+  'days',
+  'tracks',
+  'tickets',
+  'sponsorship',
+  'commitment',
+  'watch',
+  'join',
+] as const;
+
+async function execute(options?: {
+  bytes?: Uint8Array;
+  argv?: string[];
+  env?: Record<string, string | undefined>;
+  harness?: ReturnType<typeof createHarness>;
+  createDatabase?: (url: string) => HomepageSeedDatabase;
+  writeReceipt?: (json: string) => void | Promise<void>;
+  writeFallbackReceipt?: (json: string) => void | Promise<void>;
+  registry?: HomepageSeedRunOptions['registry'];
+}) {
+  const harness = options?.harness ?? createHarness();
+  const output: string[] = [];
+  const fallback: string[] = [];
+  const bytes = options?.bytes ?? encodeManifest([HERO]);
+  const code = await run({
+    argv: options?.argv ?? ['space-jam', MANIFEST_PATH],
+    env: options?.env ?? { DATABASE_URL: SAFE_DATABASE_URL },
+    manifestBytes: bytes,
+    createDatabase: options?.createDatabase ?? (() => harness.database),
+    writeReceipt:
+      options?.writeReceipt ??
+      ((json) => {
+        output.push(json);
+      }),
+    writeFallbackReceipt:
+      options?.writeFallbackReceipt ??
+      ((json) => {
+        fallback.push(json);
+      }),
+    registry: options?.registry,
+  });
+  return {
+    code,
+    output,
+    fallback,
+    receipt: output[0] ? (JSON.parse(output[0]) as HomepageSeedReceipt) : undefined,
+    harness,
+    bytes,
+  };
+}
+
+const RECEIPT_KEYS = [
+  'applyRequested',
+  'conflicts',
+  'counts',
+  'creates',
+  'manifestSha256',
+  'mode',
+  'mutationPerformed',
+  'noOps',
+  'state',
+  'target',
+  'version',
+];
+
+describe('seed-homepage-sections operator (#1867)', () => {
+  it('defaults to dry-run, writes nothing, and emits the exact stable receipt', async () => {
+    const result = await execute();
+
+    expect(result.code).toBe(0);
+    expect(result.harness.calls.transactionCount).toBe(0);
+    expect(result.harness.calls.creates).toEqual([]);
+    expect(result.output).toHaveLength(1);
+    expect(result.fallback).toEqual([]);
+    expect(Object.keys(result.receipt!).sort()).toEqual(RECEIPT_KEYS);
+    expect(result.receipt).toEqual({
+      version: 1,
+      manifestSha256: createHash('sha256').update(result.bytes).digest('hex'),
+      target: 'nonproduction',
+      mode: 'dry-run',
+      applyRequested: false,
+      mutationPerformed: false,
+      state: 'planned',
+      creates: ['hero'],
+      noOps: [],
+      conflicts: [],
+      counts: { creates: 1, noOps: 0, conflicts: 0 },
+    });
+  });
+
+  it('accepts the exact 15 intended keys and both receipt-safe length boundaries', async () => {
+    const minimumKey = 'a'.repeat(MIN_HOMEPAGE_SECTION_KEY_LENGTH);
+    const maximumKey = `a${'0'.repeat(MAX_HOMEPAGE_SECTION_KEY_LENGTH - 1)}`;
+    const keys = [...ATA_HOMEPAGE_SECTION_KEYS, minimumKey, maximumKey];
+    const result = await execute({
+      bytes: encodeManifest(
+        keys.map((key) => section(key, 'NEWS', false, {})),
+      ),
+    });
+
+    expect(result.code).toBe(0);
+    expect(result.receipt?.creates).toEqual(keys);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['over 64 characters', `a${'0'.repeat(MAX_HOMEPAGE_SECTION_KEY_LENGTH)}`],
+    ['uppercase', 'Hero'],
+    ['leading hyphen', '-hero'],
+    ['trailing hyphen', 'hero-'],
+    ['empty slug segment', 'hero--secondary'],
+    ['underscore', 'hero_secondary'],
+    ['whitespace', 'hero secondary'],
+    ['non-ASCII', 'héro'],
+  ])('refuses a non-receipt-safe section key: %s', async (_name, key) => {
+    const createDatabase = vi.fn();
+    const result = await execute({
+      bytes: encodeManifest([section(key, 'NEWS', false, {})]),
+      createDatabase,
+    });
+
+    expect(result.code).toBe(1);
+    expect(result.receipt?.state).toBe('refused');
+    expect(result.receipt?.creates).toEqual([]);
+    expect(createDatabase).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'would-be create URL',
+      'https://db-host.example.invalid/private?secret=query',
+      [],
+    ],
+    [
+      'would-be no-op hostname',
+      'db-host.example.invalid',
+      [
+        {
+          key: 'db-host.example.invalid',
+          type: 'NEWS',
+          orderIndex: 0,
+          isVisible: false,
+          config: {},
+        },
+      ],
+    ],
+    [
+      'would-be conflict query/secret',
+      'sk_live_private_token=secret&scope=query',
+      [
+        {
+          key: 'sk_live_private_token=secret&scope=query',
+          type: 'HERO',
+          orderIndex: 0,
+          isVisible: true,
+          config: { slides: [] },
+        },
+      ],
+    ],
+  ])('never reflects an unsafe key from a %s path', async (_name, key, rows) => {
+    const harness = createHarness({ rows });
+    const createDatabase = vi.fn(() => harness.database);
+    const result = await execute({
+      bytes: encodeManifest([section(key, 'NEWS', false, {})]),
+      createDatabase,
+    });
+    const serialized = result.output.join('\n');
+
+    expect(result.code).toBe(1);
+    expect(result.receipt).toMatchObject({
+      state: 'refused',
+      creates: [],
+      noOps: [],
+      conflicts: [],
+    });
+    expect(createDatabase).not.toHaveBeenCalled();
+    expect(serialized).not.toContain(key);
+    expect(serialized).not.toMatch(
+      /https?:|db-host\.example\.invalid|sk_live|secret|scope=query/u,
+    );
+  });
+
+  it('applies normalized parser output inside one serializable transaction', async () => {
+    const result = await execute({ argv: ['space-jam', MANIFEST_PATH, '--apply'] });
+
+    expect(result.code).toBe(0);
+    expect(result.harness.calls.transactionCount).toBe(1);
+    expect(result.harness.calls.transactionOptions).toEqual([
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    ]);
+    expect(result.harness.calls.organizationReads).toBe(2);
+    expect(result.harness.calls.sectionReads).toBe(2);
+    expect(result.harness.calls.creates).toEqual([
+      {
+        organizationId: 'org-internal-1',
+        key: 'hero',
+        type: 'HERO',
+        orderIndex: 0,
+        isVisible: true,
+        config: {
+          slides: [{ imageUrl: '/hero.webp', alt: 'People learning' }],
+        },
+      },
+    ]);
+    expect(result.receipt?.state).toBe('applied');
+    expect(result.receipt?.mutationPerformed).toBe(true);
+  });
+
+  it('normalizes portable eventSlug and proves the event after singleton organization proof', async () => {
+    const bytes = encodeManifest([
+      section('archive', 'SESSION_LIBRARY', true, {
+        eventSlug: ' PAST-Event ',
+        limit: 12,
+      }),
+    ]);
+    const result = await execute({ bytes });
+
+    expect(result.code).toBe(0);
+    expect(result.harness.calls.eventReads).toEqual(['past-event']);
+    expect(result.harness.calls.organizationReads).toBe(1);
+    expect(result.receipt?.creates).toEqual(['archive']);
+  });
+
+  it.each([
+    ['unregistered', section('news', 'NEWS', false, {})],
+    ['registered parser rejection', section('tickets', 'TICKETS', false, {})],
+  ])('creates a hidden-empty %s row only as an inert placeholder', async (_name, row) => {
+    const result = await execute({
+      bytes: encodeManifest([row]),
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+
+    expect(result.code).toBe(0);
+    expect(result.harness.calls.creates[0]?.config).toEqual({});
+    expect(result.harness.calls.creates[0]?.isVisible).toBe(false);
+  });
+
+  it('keeps registered hidden-empty MANIFESTO rows literal and idempotent before defaults', async () => {
+    const row = section('story', 'MANIFESTO', false, {});
+    expect(parseHomepageSectionConfig('MANIFESTO', {})).not.toEqual({});
+
+    const create = await execute({
+      bytes: encodeManifest([row]),
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+    expect(create.code).toBe(0);
+    expect(create.harness.calls.creates[0]?.config).toEqual({});
+
+    const harness = createHarness({
+      rows: [
+        {
+          key: 'story',
+          type: 'MANIFESTO',
+          orderIndex: 0,
+          isVisible: false,
+          config: {},
+        },
+      ],
+    });
+    const noOp = await execute({
+      bytes: encodeManifest([row]),
+      harness,
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+    expect(noOp.code).toBe(0);
+    expect(noOp.receipt?.noOps).toEqual(['story']);
+    expect(harness.calls.creates).toEqual([]);
+  });
+
+  it('uses accepted registry parser output for a visible config', async () => {
+    const result = await execute({
+      bytes: encodeManifest([section('hero', 'HERO', true, {})]),
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+
+    expect(result.code).toBe(0);
+    expect(result.harness.calls.creates[0]?.config).toEqual({ slides: [] });
+  });
+
+  it('automatically uses a newly registered parser when that parser accepts', async () => {
+    const parseConfig = vi.fn(() => Object.freeze(Object.assign(Object.create(null), { enabled: true })));
+    const result = await execute({
+      bytes: encodeManifest([section('news', 'NEWS', true, { enabled: 'yes' })]),
+      registry: {
+        getSchema: ((type: unknown) =>
+          type === 'NEWS' ? { acceptedShape: '{}', parser: vi.fn() } : null) as never,
+        parseConfig: parseConfig as never,
+      },
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+
+    expect(result.code).toBe(0);
+    expect(parseConfig).toHaveBeenCalledWith('NEWS', { enabled: 'yes' });
+    expect(result.harness.calls.creates[0]?.config).toEqual({ enabled: true });
+  });
+
+  it.each([
+    ['visible unregistered', section('news', 'NEWS', true, {})],
+    ['nonempty unregistered', section('news', 'NEWS', false, { body: 'invented' })],
+    ['visible registered rejection', section('tickets', 'TICKETS', true, {})],
+    ['nonempty registered rejection', section('tickets', 'TICKETS', false, { nope: true })],
+  ])('refuses %s before constructing Prisma', async (_name, row) => {
+    const createDatabase = vi.fn();
+    const result = await execute({
+      bytes: encodeManifest([row]),
+      createDatabase,
+    });
+
+    expect(result.code).toBe(1);
+    expect(result.receipt?.state).toBe('refused');
+    expect(createDatabase).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['malformed JSON', Buffer.from('{')],
+    ['unexpected envelope field', Buffer.from('{"version":1,"sections":[],"id":"x"}')],
+    [
+      'unexpected row field',
+      Buffer.from(
+        '{"version":1,"sections":[{"key":"hero","type":"HERO","isVisible":true,"config":{},"orderIndex":9}]}',
+      ),
+    ],
+    ['duplicate keys', encodeManifest([HERO, HERO])],
+    ['unknown type', encodeManifest([section('x', 'NOT_A_SECTION', false, {})])],
+    [
+      'dangerous nested key',
+      Buffer.from(
+        '{"version":1,"sections":[{"key":"news","type":"NEWS","isVisible":false,"config":{"__proto__":{}}}]}',
+      ),
+    ],
+    ['invalid UTF-8', Uint8Array.from([0xc3, 0x28])],
+    ['manifest byte cap', new Uint8Array(MAX_HOMEPAGE_MANIFEST_BYTES + 1)],
+    [
+      'row cap',
+      encodeManifest(
+        Array.from({ length: 101 }, (_value, index) =>
+          section(`news-${index}`, 'NEWS', false, {}),
+        ),
+      ),
+    ],
+    [
+      'config depth cap',
+      encodeManifest([
+        section(
+          'news',
+          'NEWS',
+          false,
+          JSON.parse('{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{}}}}}}}}}}'),
+        ),
+      ]),
+    ],
+    [
+      'config byte cap',
+      encodeManifest([
+        section('news', 'NEWS', false, { body: 'x'.repeat(32_769) }),
+      ]),
+    ],
+  ])('rejects hostile manifest input: %s', async (_name, bytes) => {
+    const createDatabase = vi.fn();
+    const result = await execute({ bytes, createDatabase });
+    expect(result.code).toBe(1);
+    expect(result.receipt?.state).toBe('refused');
+    expect(createDatabase).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['zero organizations', []],
+    [
+      'multiple organizations',
+      [
+        { id: 'one', name: 'Space Jam' },
+        { id: 'two', name: 'Other' },
+      ],
+    ],
+    ['empty derived slug', [{ id: 'one', name: '!!!' }]],
+  ])('refuses %s without entering a transaction', async (_name, organizations) => {
+    const harness = createHarness({ organizations });
+    const result = await execute({ harness });
+    expect(result.code).toBe(1);
+    expect(result.receipt?.state).toBe('refused');
+    expect(harness.calls.transactionCount).toBe(0);
+  });
+
+  it('refuses a wrong exact target slug and a missing normalized event target', async () => {
+    const wrongSlug = await execute({ argv: ['other-org', MANIFEST_PATH] });
+    expect(wrongSlug.code).toBe(1);
+    expect(wrongSlug.harness.calls.transactionCount).toBe(0);
+
+    const harness = createHarness({ events: [] });
+    const missingEvent = await execute({
+      harness,
+      bytes: encodeManifest([
+        section('archive', 'SESSION_LIBRARY', true, {
+          eventSlug: 'PAST-EVENT',
+          limit: 1,
+        }),
+      ]),
+    });
+    expect(missingEvent.code).toBe(1);
+    expect(harness.calls.eventReads).toEqual(['past-event']);
+    expect(harness.calls.transactionCount).toBe(0);
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['empty', ''],
+    ['malformed', 'not a database url'],
+    ['unknown', 'postgresql://u:p@unknown.example.invalid/db'],
+    [
+      'protected',
+      `postgresql://u:p@${PRODUCTION_DATABASE_HOST_MARKER}.pooler.us-east-1.aws.neon.tech/db`,
+    ],
+    [
+      'driver redirect',
+      `postgresql://u:p@localhost/db?host=${PRODUCTION_DATABASE_HOST_MARKER}.pooler.us-east-1.aws.neon.tech`,
+    ],
+  ])('refuses %s database target even when SEED_FORCE is set', async (_name, databaseUrl) => {
+    const createDatabase = vi.fn();
+    const result = await execute({
+      env: { DATABASE_URL: databaseUrl, SEED_FORCE: '1', IMPORT_FORCE: '1' },
+      createDatabase,
+    });
+    expect(result.code).toBe(1);
+    expect(result.receipt?.state).toBe('refused');
+    expect(createDatabase).not.toHaveBeenCalled();
+  });
+
+  it('rejects bypass-like flags instead of treating them as authority', async () => {
+    const createDatabase = vi.fn();
+    const result = await execute({
+      argv: ['space-jam', MANIFEST_PATH, '--i-know-this-is-production'],
+      createDatabase,
+    });
+    expect(result.code).toBe(1);
+    expect(createDatabase).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['type', { type: 'NEWS' }],
+    ['orderIndex', { orderIndex: 8 }],
+    ['isVisible', { isVisible: false }],
+    ['config', { config: { slides: [] } }],
+  ])('classifies %s drift and blocks every pending create', async (field, patch) => {
+    const existing = {
+      key: 'hero',
+      type: 'HERO',
+      orderIndex: 0,
+      isVisible: true,
+      config: { slides: [{ imageUrl: '/hero.webp', alt: 'People learning' }] },
+      ...patch,
+    };
+    const harness = createHarness({ rows: [existing] });
+    const result = await execute({
+      harness,
+      bytes: encodeManifest([HERO, section('news', 'NEWS', false, {})]),
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+    expect(result.code).toBe(1);
+    expect(result.receipt?.state).toBe('conflict');
+    expect(result.receipt?.conflicts[0]?.changedFields).toContain(field);
+    expect(result.receipt?.creates).toEqual(['news']);
+    expect(harness.calls.transactionCount).toBe(0);
+    expect(harness.committed).toEqual([existing]);
+  });
+
+  it('treats only independently valid hidden-empty parser failures as no-ops', async () => {
+    const validHarness = createHarness({
+      rows: [{ key: 'tickets', type: 'TICKETS', orderIndex: 0, isVisible: false, config: {} }],
+    });
+    const valid = await execute({
+      harness: validHarness,
+      bytes: encodeManifest([section('tickets', 'TICKETS', false, {})]),
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+    expect(valid.code).toBe(0);
+    expect(valid.receipt?.noOps).toEqual(['tickets']);
+    expect(validHarness.calls.creates).toEqual([]);
+
+    const invalidHarness = createHarness({
+      rows: [
+        {
+          key: 'tickets',
+          type: 'TICKETS',
+          orderIndex: 0,
+          isVisible: false,
+          config: { invented: true },
+        },
+      ],
+    });
+    const invalid = await execute({
+      harness: invalidHarness,
+      bytes: encodeManifest([section('tickets', 'TICKETS', false, {})]),
+    });
+    expect(invalid.code).toBe(1);
+    expect(invalid.receipt?.state).toBe('conflict');
+    expect(invalid.receipt?.conflicts[0]?.changedFields).toContain('config');
+  });
+
+  it('compares normalized JSON structurally and leaves keys absent from the manifest untouched', async () => {
+    const existingRows = [
+      {
+        key: 'hero',
+        type: 'HERO',
+        orderIndex: 0,
+        isVisible: true,
+        config: { slides: [{ alt: 'People learning', imageUrl: '/hero.webp' }] },
+      },
+      { key: 'outside', type: 'NEWS', orderIndex: 9, isVisible: false, config: {} },
+    ];
+    const harness = createHarness({ rows: existingRows });
+    const result = await execute({
+      harness,
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+
+    expect(result.code).toBe(0);
+    expect(result.receipt?.noOps).toEqual(['hero']);
+    expect(harness.calls.creates).toEqual([]);
+    expect(harness.committed).toEqual(existingRows);
+  });
+
+  it('aborts when the in-transaction state reread changes the preflight plan', async () => {
+    const harness = createHarness({
+      txRows: [
+        {
+          key: 'hero',
+          type: 'HERO',
+          orderIndex: 0,
+          isVisible: true,
+          config: { slides: [] },
+        },
+      ],
+    });
+    const result = await execute({
+      harness,
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+    expect(result.code).toBe(1);
+    expect(result.receipt?.state).toBe('failed');
+    expect(harness.calls.transactionCount).toBe(1);
+    expect(harness.calls.creates).toEqual([]);
+    expect(harness.committed).toEqual([]);
+  });
+
+  it('aborts when the singleton target changes inside the transaction', async () => {
+    const harness = createHarness({
+      txOrganizations: [{ id: 'different-private-id', name: 'Space Jam' }],
+    });
+    const result = await execute({
+      harness,
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+    expect(result.code).toBe(1);
+    expect(result.receipt?.state).toBe('failed');
+    expect(harness.calls.transactionCount).toBe(1);
+    expect(harness.calls.creates).toEqual([]);
+  });
+
+  it('retries the complete serializable callback only for P2034', async () => {
+    const harness = createHarness({ serializationFailures: 1 });
+    const result = await execute({
+      harness,
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+    expect(result.code).toBe(0);
+    expect(harness.calls.transactionCount).toBe(2);
+    expect(harness.calls.creates).toHaveLength(1);
+    expect(harness.committed).toHaveLength(1);
+  });
+
+  it('throws through a mid-transaction error so all creates roll back', async () => {
+    const harness = createHarness({ failCreateAt: 2 });
+    const result = await execute({
+      harness,
+      bytes: encodeManifest([
+        section('news', 'NEWS', false, {}),
+        section('tickets', 'TICKETS', false, {}),
+      ]),
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+    });
+    expect(result.code).toBe(1);
+    expect(result.receipt?.state).toBe('failed');
+    expect(result.receipt?.mutationPerformed).toBe(false);
+    expect(harness.calls.transactionCount).toBe(1);
+    expect(harness.committed).toEqual([]);
+  });
+
+  it('reports a successful mutation on the safe fallback channel when receipt output fails', async () => {
+    const fallback: string[] = [];
+    const result = await execute({
+      argv: ['space-jam', MANIFEST_PATH, '--apply'],
+      writeReceipt: () => {
+        throw new Error('stdout unavailable');
+      },
+      writeFallbackReceipt: (json) => {
+        fallback.push(json);
+      },
+    });
+    expect(result.code).toBe(1);
+    expect(result.output).toEqual([]);
+    expect(fallback).toHaveLength(1);
+    expect(JSON.parse(fallback[0]!)).toMatchObject({
+      state: 'failed',
+      mutationPerformed: true,
+      creates: ['hero'],
+    });
+  });
+
+  it('redacts supplied URL, credentials, database IDs, config bodies, and thrown details', async () => {
+    const sensitiveUrl =
+      'postgresql://operator:do-not-print@localhost:5432/private_database?secret=query';
+    const harness = createHarness({
+      queryError: new Error(
+        `${sensitiveUrl} org-internal-1 private-config-body private-created-id`,
+      ),
+    });
+    const result = await execute({
+      harness,
+      env: { DATABASE_URL: sensitiveUrl },
+      bytes: encodeManifest([
+        section('hero', 'HERO', true, {
+          slides: [{ imageUrl: '/private-config-body.webp', alt: 'private-config-body' }],
+        }),
+      ]),
+    });
+    const serialized = result.output.join('\n');
+    expect(result.code).toBe(1);
+    expect(result.receipt?.state).toBe('failed');
+    expect(serialized).not.toContain(sensitiveUrl);
+    expect(serialized).not.toContain('do-not-print');
+    expect(serialized).not.toContain('org-internal-1');
+    expect(serialized).not.toContain('private-config-body');
+    expect(serialized).not.toContain('private-created-id');
+    expect(serialized).not.toContain('localhost');
+  });
+
+  it('contains no update, delete, or skip-duplicates conflict escape hatch', () => {
+    const source = readFileSync(
+      path.resolve(__dirname, '../../scripts/seed-homepage-sections.ts'),
+      'utf8',
+    );
+    expect(source).not.toMatch(/homepageSection\.(?:update|updateMany|upsert|delete|deleteMany)\s*\(/u);
+    expect(source).not.toMatch(/skipDuplicates\s*:\s*true/u);
+    expect(source).toContain('tx.homepageSection.create({');
+  });
+});

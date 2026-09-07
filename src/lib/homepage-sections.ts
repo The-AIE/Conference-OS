@@ -40,41 +40,18 @@
 
 import { createLogger } from '@/lib/logger';
 import { prisma } from '@/lib/db';
+import {
+  isHomepageSectionType,
+  type HomepageSectionType,
+} from '@/lib/homepage-section-types';
+
+export {
+  HOMEPAGE_SECTION_TYPES,
+  isHomepageSectionType,
+  type HomepageSectionType,
+} from '@/lib/homepage-section-types';
 
 const log = createLogger('lib-homepage-sections');
-
-/** Every block type a renderer in this build knows how to draw. */
-export const HOMEPAGE_SECTION_TYPES = [
-  'HERO',
-  'AUDIENCE_BAND',
-  'PHOTO_COLLAGE',
-  'TESTIMONIALS',
-  'SPEAKERS',
-  'MANIFESTO',
-  'PLACE',
-  'COMMITMENT',
-  'TRACKS',
-  'PROGRAM_DAYS',
-  'TICKETS',
-  'SPONSOR_MARQUEE',
-  'SPONSORSHIP',
-  'EVENTS_DIRECTORY',
-  'SIZZLE_REEL',
-  'NEWS',
-  'NEWSLETTER',
-  'CONTACT',
-  'SITE_DIRECTORY',
-  'SCROLL_SET_PIECE',
-  'SESSION_LIBRARY',
-] as const;
-
-export type HomepageSectionType = (typeof HOMEPAGE_SECTION_TYPES)[number];
-
-const KNOWN_TYPES: ReadonlySet<string> = new Set(HOMEPAGE_SECTION_TYPES);
-
-export function isHomepageSectionType(value: unknown): value is HomepageSectionType {
-  return typeof value === 'string' && KNOWN_TYPES.has(value);
-}
 
 /**
  * The page as it renders today, in source order, per the section-order comment
