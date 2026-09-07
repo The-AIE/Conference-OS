@@ -4,13 +4,25 @@
  * via any medium, is strictly prohibited.
  */
 import { prisma } from "../db";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, SessionType } from "@prisma/client";
 import { eventInScope, isContentOnlyPrincipal, mcpAuditActor, type McpAuthContext } from "../mcp-acl";
 import { notifyCfpStatusChange } from "../cfp-comms";
 import { mintApiKey } from "../api-keys";
 import { buildSegmentRegistrationWhere } from "../segments";
 import { invalidatePublicTicketRemainingCounts } from "../public-ticket-remaining-cache";
+import {
+  assertSessionRoomPlacement,
+  ScheduleMutationError,
+  validateSessionRelations,
+} from "../schedule-service";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, str, reqStr, optDate, buildPatch, audit, MAX_SEGMENT_SAMPLE, clampSegmentSampleSize } from "./_shared";
+
+function rethrowSchedulePlacement(error: unknown): never {
+  if (error instanceof ScheduleMutationError) {
+    throw new Error(error.message);
+  }
+  throw error;
+}
 
 export async function getEventInfo(
   params: Record<string, unknown>,
@@ -628,6 +640,24 @@ export async function createSession(
     throw new Error(`Invalid sessionType. One of: ${SESSION_TYPES.join(", ")}`);
   }
 
+  const trackId = str(params.trackId);
+  const roomId = str(params.roomId);
+  await validateSessionRelations(evId, { trackId, roomId });
+  try {
+    await assertSessionRoomPlacement({
+      eventId: evId,
+      candidateId: `new:${evId}:${startTime.toISOString()}`,
+      roomId: roomId ?? null,
+      startTime,
+      endTime,
+      speakerName: str(params.speakerName) ?? null,
+      sessionType: ((sessionType as (typeof SESSION_TYPES)[number]) ?? "TALK") as SessionType,
+      title,
+    });
+  } catch (error) {
+    rethrowSchedulePlacement(error);
+  }
+
   const created = await prisma.session.create({
     data: {
       eventId: evId,
@@ -640,8 +670,8 @@ export async function createSession(
       speakerCompany: str(params.speakerCompany),
       speakerBio: str(params.speakerBio),
       sessionType: (sessionType as (typeof SESSION_TYPES)[number]) ?? "TALK",
-      trackId: str(params.trackId),
-      roomId: str(params.roomId),
+      trackId,
+      roomId,
       isPublished: typeof params.isPublished === "boolean" ? params.isPublished : false,
     },
     select: { id: true, title: true, startTime: true, endTime: true, isPublished: true },
@@ -654,7 +684,16 @@ export async function updateSession(params: Record<string, unknown>, ctx: McpAut
   const sessionId = reqStr(params, "sessionId");
   const existing = await prisma.session.findUnique({
     where: { id: sessionId },
-    select: { eventId: true },
+    select: {
+      eventId: true,
+      roomId: true,
+      startTime: true,
+      endTime: true,
+      speakerName: true,
+      sessionType: true,
+      capacityOverride: true,
+      title: true,
+    },
   });
   if (!existing) throw new Error("Session not found");
   if (!eventInScope(ctx, existing.eventId)) {
@@ -680,6 +719,46 @@ export async function updateSession(params: Record<string, unknown>, ctx: McpAut
     ...SPEAKER_FIELDS,
   });
   if (Object.keys(patch).length === 0) throw new Error("No updatable session fields provided");
+
+  const nextRoomId =
+    patch.roomId !== undefined ? (patch.roomId as string) : existing.roomId;
+  const nextStart =
+    patch.startTime !== undefined ? (patch.startTime as Date) : existing.startTime;
+  const nextEnd =
+    patch.endTime !== undefined ? (patch.endTime as Date) : existing.endTime;
+  const nextSpeaker =
+    patch.speakerName !== undefined
+      ? (patch.speakerName as string)
+      : existing.speakerName;
+  const nextType =
+    patch.sessionType !== undefined
+      ? (patch.sessionType as SessionType)
+      : existing.sessionType;
+  const nextCapacity =
+    patch.capacityOverride !== undefined
+      ? (patch.capacityOverride as number | null)
+      : existing.capacityOverride;
+  const nextTitle = patch.title !== undefined ? (patch.title as string) : existing.title;
+
+  await validateSessionRelations(existing.eventId, {
+    trackId: patch.trackId !== undefined ? (patch.trackId as string) : undefined,
+    roomId: nextRoomId,
+  });
+  try {
+    await assertSessionRoomPlacement({
+      eventId: existing.eventId,
+      candidateId: sessionId,
+      roomId: nextRoomId,
+      startTime: nextStart,
+      endTime: nextEnd,
+      speakerName: nextSpeaker,
+      sessionType: nextType,
+      capacityOverride: nextCapacity,
+      title: nextTitle,
+    });
+  } catch (error) {
+    rethrowSchedulePlacement(error);
+  }
 
   const updated = await prisma.session.update({
     where: { id: sessionId },
