@@ -394,16 +394,87 @@ describe("TICKETS featured-event loader", () => {
     ).resolves.toEqual({});
   });
 
+  it("suppresses a future sale date when another canonical tier is currently purchasable", async () => {
+    mocks.eventFindUnique.mockResolvedValue(
+      event([
+        ticket({ id: "on-sale", price: 2500 }),
+        ticket({
+          id: "later",
+          price: 1000,
+          saleStartsAt: new Date("2026-02-01T01:00:00.000Z"),
+        }),
+      ]),
+    );
+    mocks.registrationGroupBy.mockResolvedValue([]);
+
+    await expect(
+      loadTicketsData(LOADER_ARGS, [
+        { publishFloorPrice: true, publishOnSaleDate: true },
+      ]),
+    ).resolves.toEqual({ ticketPublication: { floorPriceCents: 2500 } });
+  });
+
+  it("does not roll a date-only claim forward after ticket sales open", async () => {
+    const firstStart = new Date("2026-02-01T01:00:00.000Z");
+    mocks.eventFindUnique.mockResolvedValue(
+      event([
+        ticket({ id: "first", saleStartsAt: firstStart }),
+        ticket({
+          id: "later",
+          saleStartsAt: new Date("2026-03-01T01:00:00.000Z"),
+        }),
+      ]),
+    );
+    mocks.registrationGroupBy.mockResolvedValue([]);
+
+    await expect(
+      loadTicketsData(LOADER_ARGS, [{ publishOnSaleDate: true }]),
+    ).resolves.toEqual({
+      ticketPublication: {
+        onSaleDate: firstStart.toISOString(),
+        timezone: "America/New_York",
+      },
+    });
+
+    vi.setSystemTime(new Date("2026-02-02T12:00:00.000Z"));
+    await expect(
+      loadTicketsData(LOADER_ARGS, [{ publishOnSaleDate: true }]),
+    ).resolves.toEqual({});
+    expect(mocks.registrationGroupBy).toHaveBeenCalledTimes(4);
+  });
+
+  it("rejects future starts whose sale window is ended or impossible", async () => {
+    mocks.eventFindUnique.mockResolvedValue(
+      event([
+        ticket({
+          id: "already-ended",
+          saleStartsAt: new Date("2026-02-01T01:00:00.000Z"),
+          saleEndsAt: new Date("2026-01-14T01:00:00.000Z"),
+        }),
+        ticket({
+          id: "ends-at-start",
+          saleStartsAt: new Date("2026-02-02T01:00:00.000Z"),
+          saleEndsAt: new Date("2026-02-02T01:00:00.000Z"),
+        }),
+        ticket({
+          id: "ends-before-start",
+          saleStartsAt: new Date("2026-02-03T01:00:00.000Z"),
+          saleEndsAt: new Date("2026-02-02T01:00:00.000Z"),
+        }),
+      ]),
+    );
+    mocks.registrationGroupBy.mockResolvedValue([]);
+
+    await expect(
+      loadTicketsData(LOADER_ARGS, [{ publishOnSaleDate: true }]),
+    ).resolves.toEqual({});
+  });
+
   it("publishes only the earliest strictly future public-catalog sale date", async () => {
     const earliest = new Date("2026-02-01T01:00:00.000Z");
     mocks.eventFindUnique.mockResolvedValue(
       event(
         [
-          ticket({
-            id: "past",
-            saleStartsAt: new Date("2026-01-01T00:00:00Z"),
-          }),
-          ticket({ id: "now", saleStartsAt: NOW }),
           ticket({
             id: "later",
             saleStartsAt: new Date("2026-03-01T00:00:00Z"),
@@ -423,6 +494,7 @@ describe("TICKETS featured-event loader", () => {
         { timezone: "America/Los_Angeles" },
       ),
     );
+    mocks.registrationGroupBy.mockResolvedValue([]);
 
     await expect(
       loadTicketsData(LOADER_ARGS, [{ publishOnSaleDate: true }]),
@@ -432,7 +504,7 @@ describe("TICKETS featured-event loader", () => {
         timezone: "America/Los_Angeles",
       },
     });
-    expect(mocks.registrationGroupBy).not.toHaveBeenCalled();
+    expect(mocks.registrationGroupBy).toHaveBeenCalledTimes(2);
   });
 
   it.each(["P2021", "P2022"])(

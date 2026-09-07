@@ -230,9 +230,20 @@ function usablePublicCatalogRow(row: TicketPublicationRow): boolean {
 function futureSaleStart(row: TicketPublicationRow, now: Date): Date | null {
   if (!isPubliclyPurchasableTicketType(row)) return null;
   const value = row.saleStartsAt;
-  return value instanceof Date &&
-    Number.isFinite(value.getTime()) &&
-    value.getTime() > now.getTime()
+  if (
+    !(value instanceof Date) ||
+    !Number.isFinite(value.getTime()) ||
+    value.getTime() <= now.getTime()
+  ) {
+    return null;
+  }
+
+  const saleEndsAt = row.saleEndsAt;
+  if (saleEndsAt === null) return value;
+  return saleEndsAt instanceof Date &&
+    Number.isFinite(saleEndsAt.getTime()) &&
+    saleEndsAt.getTime() > now.getTime() &&
+    saleEndsAt.getTime() > value.getTime()
     ? value
     : null;
 }
@@ -281,30 +292,33 @@ export const loadTicketsData: SectionDataLoader = async (
     const now = new Date();
     const rows = event.ticketTypes as TicketPublicationRow[];
     const publication: HomepageTicketPublication = {};
+    const inventory = await getTicketInventoryCounts(
+      rows,
+      { eventId: featuredEventId },
+      now,
+    );
+    const annotated = annotatePublicTicketsWithLadders(
+      rows,
+      new Map(
+        [...inventory.entries()].map(([id, count]) => [
+          id,
+          { occupied: count.occupied, remaining: count.remaining },
+        ]),
+      ),
+      now,
+    );
 
     if (requested.publishFloorPrice) {
-      const inventory = await getTicketInventoryCounts(
-        rows,
-        { eventId: featuredEventId },
-        now,
-      );
-      const annotated = annotatePublicTicketsWithLadders(
-        rows,
-        new Map(
-          [...inventory.entries()].map(([id, count]) => [
-            id,
-            { occupied: count.occupied, remaining: count.remaining },
-          ]),
-        ),
-        now,
-      );
       const prices = annotated
         .filter((row) => row.purchasable && usablePublicCatalogRow(row))
         .map((row) => row.price);
       if (prices.length > 0) publication.floorPriceCents = Math.min(...prices);
     }
 
-    if (requested.publishOnSaleDate) {
+    if (
+      requested.publishOnSaleDate &&
+      !annotated.some((row) => row.purchasable)
+    ) {
       const starts = rows.flatMap((row) => {
         const value = futureSaleStart(row, now);
         return value ? [value] : [];
