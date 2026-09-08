@@ -108,9 +108,15 @@ describe("apply-production-migrations (#1290)", () => {
     expect(() => loadCanonicalProductionNeonTarget()).not.toThrow();
     const canonical = loadInstallProductionNeonTarget(CANONICAL_INSTALL);
     const ata = loadInstallProductionNeonTarget("conference-os-ata");
+    const demo = loadInstallProductionNeonTarget("conference-os-demo");
     expect(canonical.endpointFingerprint).toBe(PRODUCTION_DATABASE_HOST_MARKER);
     expect(ata.endpointFingerprint).toBe(ATA_PROD_HOST);
     expect(canonical.endpointFingerprint).not.toBe(ata.endpointFingerprint);
+    expect(canonical.controlledApplyBranch).toBe("release");
+    expect(ata.controlledApplyBranch).toBe("ata/release");
+    expect(demo.controlledApplyBranch).toBe("release");
+    expect(demo.pinBranch).toBeNull();
+    expect(assertInstallHasControlledApplyPath(demo)).toBe(demo);
   });
 
   it("accepts only the named install's mapped host, not any protected host", () => {
@@ -390,6 +396,7 @@ const FIXTURE_MAP = {
   installs: {
     "conference-os-vercel": {
       pinBranch: "release",
+      controlledApplyBranch: "release",
       neon: {
         production: {
           projectId: "fixture-project",
@@ -400,6 +407,7 @@ const FIXTURE_MAP = {
     },
     "conference-os-ata": {
       pinBranch: "ata/release",
+      controlledApplyBranch: "ata/release",
       neon: {
         production: {
           projectId: "ata-project",
@@ -410,6 +418,7 @@ const FIXTURE_MAP = {
     },
     "conference-os-demo": {
       pinBranch: null,
+      controlledApplyBranch: "release",
       neon: {
         production: {
           projectId: "demo-project",
@@ -963,20 +972,39 @@ describe("trusted install targeting (#1375)", () => {
     );
     expect(ata.projectId).toBe("ata-project");
     expect(ata.pinBranch).toBe("ata/release");
+    expect(ata.controlledApplyBranch).toBe("ata/release");
     expect(ata.projectId).not.toBe(canonical.projectId);
     expect(ata.pinBranch).not.toBe(canonical.pinBranch);
+    expect(canonical.controlledApplyBranch).toBe("release");
     expect(canonical.endpointFingerprint).toBe("ep-fixture-canonical");
     expect(ata.endpointFingerprint).toBe("ep-fixture-ata");
     expect(ata.endpointFingerprint).not.toBe(canonical.endpointFingerprint);
   });
 
-  it("refuses an install with no pinBranch", () => {
+  it("allows demo's release-controlled apply without opting into pin promotion", () => {
     const demo = loadInstallProductionNeonTarget(
       "conference-os-demo",
       "fixture-map.json",
       fsModule as never
     );
-    expect(() => assertInstallHasControlledApplyPath(demo)).toThrow(/no pinBranch/);
+    expect(demo.pinBranch).toBeNull();
+    expect(demo.controlledApplyBranch).toBe("release");
+    expect(assertInstallHasControlledApplyPath(demo)).toBe(demo);
+  });
+
+  it("refuses an install with no controlledApplyBranch", () => {
+    const map = structuredClone(FIXTURE_MAP);
+    delete (map.installs["conference-os-demo"] as Partial<
+      typeof map.installs["conference-os-demo"]
+    >).controlledApplyBranch;
+    const demo = loadInstallProductionNeonTarget(
+      "conference-os-demo",
+      "fixture-map.json",
+      { readFileSync: () => JSON.stringify(map) } as never
+    );
+    expect(() => assertInstallHasControlledApplyPath(demo)).toThrow(
+      /no controlledApplyBranch/
+    );
   });
 
   it("keeps loadCanonicalProductionNeonTarget on the original three-field shape", () => {
@@ -1316,7 +1344,7 @@ describe("production-migrate workflow pins the dispatched SHA (#1375)", () => {
     expect(workflow).toContain("git -C pinned-payload rev-parse HEAD");
     expect(workflow).toContain("payload_sha must be a full 40-character hex");
     expect(workflow).not.toMatch(
-      /ref:\s*\$\{\{\s*steps\.pin\.outputs\.branch\s*\}\}/
+      /ref:\s*\$\{\{\s*steps\.apply_source\.outputs\.branch\s*\}\}/
     );
     expect(workflow).not.toContain(
       'ORIGIN_REF="refs/remotes/origin/${PIN_BRANCH}"'

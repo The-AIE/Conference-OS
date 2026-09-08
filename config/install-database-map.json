@@ -1,5 +1,5 @@
 {
-  "_comment": "Maps each Vercel install to its Neon project(s) for scripts/resolve-deployment-database-url.mjs (#1090). Neon project IDs are not secrets. Per-deployment Preview clones (when Neon Preview-branching is enabled) are named preview/<git-branch>.",
+  "_comment": "Maps each Vercel install to its Neon project(s) for scripts/resolve-deployment-database-url.mjs (#1090). controlledApplyBranch names the reviewed git branch governing production migration payloads and is deliberately independent of customer pinBranch. Neon project IDs are not secrets. Per-deployment Preview clones (when Neon Preview-branching is enabled) are named preview/<git-branch>.",
   "neonOrgId": "org-purple-math-31407388",
   "defaultDatabaseName": "neondb",
   "installs": {
@@ -7,6 +7,7 @@
       "slug": "canonical",
       "vercelProject": "conference-os-vercel",
       "pinBranch": "release",
+      "controlledApplyBranch": "release",
       "branchPrefix": null,
       "neon": {
         "production": {
@@ -27,6 +28,7 @@
       "slug": "ata",
       "vercelProject": "conference-os-ata",
       "pinBranch": "ata/release",
+      "controlledApplyBranch": "ata/release",
       "branchPrefix": "ata/",
       "neon": {
         "production": {
@@ -47,6 +49,7 @@
       "slug": "demo",
       "vercelProject": "conference-os-demo",
       "pinBranch": null,
+      "controlledApplyBranch": "release",
       "branchPrefix": null,
       "neon": {
         "production": {

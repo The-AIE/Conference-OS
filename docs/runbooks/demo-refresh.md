@@ -108,12 +108,13 @@ Do not deploy, migrate, or seed an ambiguous target.
    (#1290)`): that applies only when `DATABASE_URL` fingerprints as
    `ep-noisy-wildflower-amb4t05z` (#1365). If additive drift is pending, the
    build also logs `<N> pending additive change(s) deferred to the
-   post-release production-migrate workflow (#1290)`. That line is
-   informational, not proof that `production-migrate` will succeed against
-   demo. Dispatching `production-migrate` with `install: conference-os-demo`
-   does **not** currently close drift: the apply script refuses demo
-   (`pinBranch: null`) before touching Neon. That gap is tracked as #1759.
-   `db push` is no longer the apply path and must never be reintroduced (#89).
+   post-release production-migrate workflow (#1290)`. Rehearse and then
+   dispatch `production-migrate` with `install: conference-os-demo` and the
+   exact reviewed `payload_sha` from `release`. Demo keeps `pinBranch: null`
+   because it does not participate in customer pin promotion; its separate
+   `controlledApplyBranch: release` governs only the trusted migration payload
+   (#1759). `db push` is no longer the apply path and must never be
+   reintroduced (#89).
 6. Confirm the new deployment is `READY` and that
    `https://demo.conferenceos.io/api/status` reports database + auth
    **operational** before treating the refresh as complete. A READY
