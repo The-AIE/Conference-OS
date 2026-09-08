@@ -79,8 +79,9 @@ export async function EventsDirectory() {
     // scripts/import-past-events.mjs) have no sessions/registrations of
     // their own — send those to the original recap/listing instead of an
     // empty in-app event page. Native ConferenceOS events always link in.
+    const isUpcoming = event.status === 'PUBLISHED' && event.endDate >= now;
     const isPreplatformImport =
-      event._count.sessions === 0 && event._count.registrations === 0 && !!event.websiteUrl;
+      event._count.sessions === 0 && event._count.registrations === 0 && !!event.websiteUrl && !isUpcoming;
     // #915: past cards with real recording URLs deep-link to /recap.
     const hasReplays =
       !showRegisterCta &&
