@@ -12,6 +12,7 @@ import {
   toPublicSponsorBoothView,
   toVideoEmbedUrl,
 } from "@/lib/public-sponsor-booth";
+import { buildContentSecurityPolicy } from "@/lib/security-headers";
 
 const root = process.cwd();
 
@@ -196,16 +197,38 @@ describe("public booth page isolation guard", () => {
     expect(pageSrc).not.toContain("shapeCompPasses");
     expect(pageSrc).not.toContain("passesPanel");
   });
+
+  it("embeds booth video through toVideoEmbedUrl, not a hardcoded YouTube host", () => {
+    expect(pageSrc).toContain("toVideoEmbedUrl");
+    expect(pageSrc).not.toContain("youtube.com/embed");
+  });
 });
 
 describe("toVideoEmbedUrl", () => {
   it("embeds YouTube watch and short links", () => {
     expect(toVideoEmbedUrl("https://www.youtube.com/watch?v=abc123")).toBe(
-      "https://www.youtube.com/embed/abc123"
+      "https://www.youtube-nocookie.com/embed/abc123"
     );
     expect(toVideoEmbedUrl("https://youtu.be/xyz789")).toBe(
-      "https://www.youtube.com/embed/xyz789"
+      "https://www.youtube-nocookie.com/embed/xyz789"
     );
+    expect(toVideoEmbedUrl("https://youtube.com/watch?v=dQw4w9WgXcQ")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
+    );
+  });
+
+  it("emits a frame-src origin already allowlisted by generated CSP", () => {
+    const embed = toVideoEmbedUrl("https://www.youtube.com/watch?v=abc123")!;
+    const origin = new URL(embed).origin;
+    expect(origin).toBe("https://www.youtube-nocookie.com");
+    const frameSources = buildContentSecurityPolicy({ nonce: "test-nonce" })
+      .split(";")
+      .find((entry) => entry.trim().startsWith("frame-src"))
+      ?.trim()
+      .split(/\s+/)
+      .slice(1);
+    expect(frameSources).toContain(origin);
+    expect(frameSources).not.toContain("https://www.youtube.com");
   });
 
   it("embeds Vimeo paths", () => {
