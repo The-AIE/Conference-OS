@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   organizationFindFirst: vi.fn(),
@@ -100,6 +100,7 @@ function organization(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
   mocks.organizationFindFirst.mockResolvedValue(organization());
   mocks.getTicketInventoryCounts.mockResolvedValue(
     new Map([
@@ -109,6 +110,10 @@ beforeEach(() => {
       ],
     ]),
   );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('public ticket remaining counter (#1832)', () => {
