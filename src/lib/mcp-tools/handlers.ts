@@ -16,6 +16,17 @@ import {
   validateSessionRelations,
 } from "../schedule-service";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, str, reqStr, optDate, buildPatch, audit, MAX_SEGMENT_SAMPLE, clampSegmentSampleSize } from "./_shared";
+// #1956: EventPageConfig writes share validation + the guarded transaction
+// with the organizer admin server actions — never a parallel implementation.
+import { parseSectionConfig, resolveSectionEntries } from "../event-page-config";
+import {
+  normalizeEventPageConfigFields,
+  parseExpectedUpdatedAt,
+  writeEventPageSectionsAtomically,
+  writeEventTravelContent,
+  type EventPageConfigContentInput,
+} from "../event-page-config-write";
+import { sanitizeTravelContent } from "../event-travel-content";
 
 function rethrowSchedulePlacement(error: unknown): never {
   if (error instanceof ScheduleMutationError) {
@@ -622,6 +633,226 @@ export async function updateEvent(
   invalidatePublicTicketRemainingCounts();
   await audit(ctx, "MCP_UPDATE_EVENT", "event", evId, { eventId: evId, patch });
   return updated;
+}
+
+// ─── EventPageConfig (#1956) ─────────────────────────────
+
+const EVENT_PAGE_CONFIG_FIELDS = [
+  "heroHeadline",
+  "heroSubhead",
+  "heroCtaLabel",
+  "heroCtaHref",
+  "aboutBody",
+  "logoUrl",
+  "heroImageUrl",
+  "heroVideoUrl",
+  "heroPosterUrl",
+  "accentColor",
+] as const;
+
+const EVENT_SIZZLE_FIELDS = ["sizzleVideoUrl", "sizzlePosterUrl"] as const;
+
+/** Read an optional text field: absent → undefined; must be string or null. */
+function optTextOrNull(
+  params: Record<string, unknown>,
+  key: string
+): string | null | undefined {
+  if (!(key in params) || params[key] === undefined) return undefined;
+  const v = params[key];
+  if (v === null || typeof v === "string") return v;
+  throw new Error(`${key} must be a string or null`);
+}
+
+/**
+ * Best-effort ISR invalidation so an API edit shows on the public page right
+ * away. Outside a request scope the call throws; the page is `revalidate = 60`
+ * anyway, so a swallowed failure only delays visibility by up to a minute.
+ */
+async function revalidateEventPage(slug: string): Promise<void> {
+  try {
+    const { revalidatePath } = await import("next/cache");
+    revalidatePath(`/events/${slug}`);
+    revalidatePath(`/organizer/events/${slug}/settings`);
+  } catch {
+    // ISR fallback covers it.
+  }
+}
+
+export async function updateEventPageConfigTool(
+  params: Record<string, unknown>,
+  ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const evId = eventId ?? reqStr(params, "eventId");
+  const event = await prisma.event.findUnique({
+    where: { id: evId },
+    select: {
+      id: true,
+      slug: true,
+      eventType: true,
+      pageConfig: {
+        select: {
+          sections: true,
+          updatedAt: true,
+          heroHeadline: true,
+          heroSubhead: true,
+          heroCtaLabel: true,
+          heroCtaHref: true,
+          aboutBody: true,
+          logoUrl: true,
+          heroImageUrl: true,
+          heroVideoUrl: true,
+          heroPosterUrl: true,
+          accentColor: true,
+        },
+      },
+      pageSections: {
+        orderBy: [{ position: "asc" }, { sectionKey: "asc" }],
+        select: { sectionKey: true, position: true, isVisible: true },
+      },
+    },
+  });
+  if (!event) throw new Error("Event not found");
+  const existing = event.pageConfig;
+
+  const provided: string[] = [];
+  // PATCH semantics on top of the same full-record writer the admin UI uses:
+  // fields the caller did not send keep their current value instead of being
+  // nulled out.
+  const merged: EventPageConfigContentInput = {};
+  for (const key of EVENT_PAGE_CONFIG_FIELDS) {
+    const v = optTextOrNull(params, key);
+    if (v !== undefined) {
+      merged[key] = v;
+      provided.push(key);
+    } else {
+      merged[key] = existing?.[key] ?? null;
+    }
+  }
+  // Sizzle lives on Event: only present keys are written (writer contract).
+  for (const key of EVENT_SIZZLE_FIELDS) {
+    const v = optTextOrNull(params, key);
+    if (v !== undefined) {
+      merged[key] = v;
+      provided.push(key);
+    }
+  }
+
+  const sectionsProvided = params.sections !== undefined && params.sections !== null;
+  if (sectionsProvided) {
+    if (!Array.isArray(params.sections)) {
+      throw new Error("sections must be an array of { key, visible } entries");
+    }
+    provided.push("sections");
+  }
+  if (provided.length === 0) {
+    throw new Error("No updatable event page fields provided");
+  }
+
+  const orderedSections = sectionsProvided
+    ? parseSectionConfig(params.sections, event.eventType)
+    : resolveSectionEntries(
+        event.pageSections,
+        existing?.sections ?? null,
+        event.eventType
+      );
+
+  // Concurrency: honour an explicit expectedUpdatedAt exactly like the admin
+  // UI; when omitted, pin to the row we just read so a concurrent edit still
+  // surfaces as a conflict instead of being silently overwritten.
+  const expectedRaw = params.expectedUpdatedAt;
+  let expectedUpdatedAt: Date | null;
+  if (expectedRaw === undefined) {
+    expectedUpdatedAt = existing?.updatedAt ?? null;
+  } else if (expectedRaw === null || typeof expectedRaw === "string") {
+    expectedUpdatedAt = parseExpectedUpdatedAt(expectedRaw);
+  } else {
+    throw new Error("expectedUpdatedAt must be an ISO timestamp or null.");
+  }
+
+  const { configFields, eventFields } = normalizeEventPageConfigFields(merged);
+  const { config, sections } = await writeEventPageSectionsAtomically({
+    eventId: evId,
+    orderedSections,
+    expectedUpdatedAt,
+    configFields,
+    eventFields,
+  });
+
+  await revalidateEventPage(event.slug);
+  await audit(ctx, "MCP_UPDATE_EVENT_PAGE_CONFIG", "event_page_config", config.id, {
+    eventId: evId,
+    fields: provided,
+  });
+
+  return {
+    id: config.id,
+    eventId: evId,
+    heroHeadline: config.heroHeadline,
+    heroSubhead: config.heroSubhead,
+    heroCtaLabel: config.heroCtaLabel,
+    heroCtaHref: config.heroCtaHref,
+    aboutBody: config.aboutBody,
+    logoUrl: config.logoUrl,
+    heroImageUrl: config.heroImageUrl,
+    heroVideoUrl: config.heroVideoUrl,
+    heroPosterUrl: config.heroPosterUrl,
+    accentColor: config.accentColor,
+    ...eventFields,
+    sections,
+    updatedAt: config.updatedAt,
+  };
+}
+
+export async function updateEventTravelContentTool(
+  params: Record<string, unknown>,
+  ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const evId = eventId ?? reqStr(params, "eventId");
+  const event = await prisma.event.findUnique({
+    where: { id: evId },
+    select: {
+      id: true,
+      slug: true,
+      pageConfig: { select: { travelContent: true } },
+    },
+  });
+  if (!event) throw new Error("Event not found");
+
+  const hotelsProvided = params.hotels !== undefined;
+  const transitProvided = params.transitInfo !== undefined;
+  if (!hotelsProvided && !transitProvided) {
+    throw new Error("No updatable travel fields provided");
+  }
+  if (hotelsProvided && !Array.isArray(params.hotels)) {
+    throw new Error("hotels must be an array of hotel blocks");
+  }
+  if (
+    transitProvided &&
+    params.transitInfo !== null &&
+    typeof params.transitInfo !== "string"
+  ) {
+    throw new Error("transitInfo must be a string or null");
+  }
+
+  // PATCH: a transit-only edit keeps the existing hotel blocks and vice versa.
+  const current = sanitizeTravelContent(event.pageConfig?.travelContent ?? null);
+  const { travelContent, updatedAt } = await writeEventTravelContent(evId, {
+    hotels: hotelsProvided ? params.hotels : current.hotels,
+    transitInfo: transitProvided ? params.transitInfo : current.transitInfo,
+  });
+
+  await revalidateEventPage(event.slug);
+  await audit(ctx, "MCP_UPDATE_EVENT_TRAVEL_CONTENT", "event_page_config", evId, {
+    eventId: evId,
+    fields: [
+      ...(hotelsProvided ? ["hotels"] : []),
+      ...(transitProvided ? ["transitInfo"] : []),
+    ],
+  });
+
+  return { eventId: evId, travelContent, updatedAt };
 }
 
 export async function createSession(

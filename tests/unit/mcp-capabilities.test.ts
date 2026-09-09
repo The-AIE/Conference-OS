@@ -137,6 +137,8 @@ describe("listMcpCapabilities", () => {
         "create_session",
         "update_session",
         "upsert_faq",
+        "update_event_page_config",
+        "update_event_travel_content",
         "create_event",
         "create_api_key",
       ])
@@ -190,9 +192,13 @@ describe("listMcpCapabilities", () => {
     expect(speaker).toContain("update_speaker");
     expect(speaker).toContain("set_cfp_status");
     expect(speaker).not.toContain("create_session");
+    expect(speaker).not.toContain("update_event_page_config");
+    expect(speaker).not.toContain("update_event_travel_content");
 
     const event = toolsForRole("event_admin").map((t) => t.name);
     expect(event).toContain("create_session");
+    expect(event).toContain("update_event_page_config");
+    expect(event).toContain("update_event_travel_content");
     expect(event).not.toContain("create_api_key");
 
     const cos = toolsForRole("cos_admin").map((t) => t.name);

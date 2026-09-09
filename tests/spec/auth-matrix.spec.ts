@@ -931,9 +931,26 @@ describe('agent/API writes', () => {
       'utf8'
     );
     expect(pageSrc).toMatch(/expectedUpdatedAt/);
-    expect(pageSrc).toMatch(
+    // #1956: the guard + its message moved into the shared write module so
+    // the admin action and the MCP tools cannot drift. Assert the action
+    // still routes through that module, and that the module still carries
+    // the updatedAt-conditioned updateMany and the user-facing message.
+    expect(pageSrc).toMatch(/EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE/);
+    expect(pageSrc).toMatch(/writeEventPageSectionsAtomically\s*\(/);
+    const writeSrc = readFileSync(
+      join(repoRoot, 'src/lib/event-page-config-write.ts'),
+      'utf8'
+    );
+    expect(writeSrc).toMatch(
       /Public page sections were updated elsewhere\. Reload and try again\./
     );
+    expect(writeSrc).toMatch(/updateMany\(\{\s*where:\s*\{[^}]*updatedAt:/);
+    // The MCP tool must use the same writer, never a parallel upsert.
+    const handlersSrc = readFileSync(
+      join(repoRoot, 'src/lib/mcp-tools/handlers.ts'),
+      'utf8'
+    );
+    expect(handlersSrc).toMatch(/writeEventPageSectionsAtomically\s*\(/);
   });
 
   // Not every mutation writes AuditLog (most organizer Server Actions

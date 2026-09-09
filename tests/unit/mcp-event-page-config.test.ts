@@ -1,0 +1,481 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * #1956: update_event_page_config / update_event_travel_content MCP tools.
+ * Proves PATCH-merge semantics, that validation is the *same code* the
+ * organizer server action runs (parity cases), the updatedAt concurrency
+ * guard, and that every rejection happens before any write.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { McpAuthContext } from "@/lib/mcp-acl";
+
+type ConfigRow = {
+  id: string;
+  eventId: string;
+  sections: unknown;
+  heroHeadline: string | null;
+  heroSubhead: string | null;
+  heroCtaLabel: string | null;
+  heroCtaHref: string | null;
+  aboutBody: string | null;
+  logoUrl: string | null;
+  heroImageUrl: string | null;
+  heroVideoUrl: string | null;
+  heroPosterUrl: string | null;
+  accentColor: string | null;
+  travelContent: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+const { store, mocks } = vi.hoisted(() => {
+  const store = {
+    config: null as ConfigRow | null,
+    eventExists: true,
+  };
+  return {
+    store,
+    mocks: {
+      eventFindUnique: vi.fn(),
+      eventUpdate: vi.fn(),
+      configFindUnique: vi.fn(),
+      configFindUniqueOrThrow: vi.fn(),
+      configUpdateMany: vi.fn(),
+      configCreate: vi.fn(),
+      configUpsert: vi.fn(),
+      sectionDeleteMany: vi.fn(),
+      sectionCreateMany: vi.fn(),
+      auditLogCreate: vi.fn(),
+      requireAdmin: vi.fn(),
+      revalidatePath: vi.fn(),
+    },
+  };
+});
+
+vi.mock("@/lib/db", () => {
+  const client = {
+    event: { findUnique: mocks.eventFindUnique, update: mocks.eventUpdate },
+    eventPageConfig: {
+      findUnique: mocks.configFindUnique,
+      findUniqueOrThrow: mocks.configFindUniqueOrThrow,
+      updateMany: mocks.configUpdateMany,
+      create: mocks.configCreate,
+      upsert: mocks.configUpsert,
+    },
+    eventPageSection: {
+      deleteMany: mocks.sectionDeleteMany,
+      createMany: mocks.sectionCreateMany,
+    },
+    auditLog: { create: mocks.auditLogCreate },
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(client),
+  };
+  return { prisma: client };
+});
+vi.mock("@/lib/auth", () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
+
+import {
+  updateEventPageConfigTool,
+  updateEventTravelContentTool,
+} from "../../src/lib/mcp-tools/handlers";
+import { updateEventPageConfig as adminUpdateEventPageConfig } from "../../src/app/(admin)/organizer/events/[slug]/settings/actions/event-page";
+import { EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE } from "../../src/lib/event-page-config-write";
+
+const EVENT_ID = "event-1";
+const T0 = new Date("2026-09-01T12:00:00.000Z");
+const T1 = new Date("2026-09-02T12:00:00.000Z");
+
+const ctx: McpAuthContext = {
+  keyId: "key_event_1",
+  eventId: EVENT_ID,
+  scopes: ["mcp"],
+  role: "event_admin",
+};
+
+function seedConfig(overrides: Partial<ConfigRow> = {}) {
+  store.config = {
+    id: "cfg-1",
+    eventId: EVENT_ID,
+    sections: null,
+    heroHeadline: "Old headline",
+    heroSubhead: null,
+    heroCtaLabel: null,
+    heroCtaHref: null,
+    aboutBody: null,
+    logoUrl: null,
+    heroImageUrl: "https://cdn.example.com/hero.jpg",
+    heroVideoUrl: null,
+    heroPosterUrl: null,
+    accentColor: "#ef8b39",
+    travelContent: {
+      hotels: [
+        {
+          id: "h1",
+          name: "Marriott City Center",
+          rate: "$199",
+          bookingDeadline: null,
+          bookingUrl: null,
+          address: null,
+          notes: null,
+        },
+      ],
+      transitInfo: "Old transit",
+    },
+    createdAt: T0,
+    updatedAt: T0,
+    ...overrides,
+  };
+}
+
+function installPrisma() {
+  mocks.eventFindUnique.mockImplementation(async () => {
+    if (!store.eventExists) return null;
+    return {
+      id: EVENT_ID,
+      slug: "ata-2027",
+      eventType: "CONFERENCE",
+      pageConfig: store.config,
+      pageSections: [],
+    };
+  });
+  mocks.configFindUnique.mockImplementation(async () =>
+    store.config ? { updatedAt: store.config.updatedAt } : null
+  );
+  mocks.configUpdateMany.mockImplementation(
+    async ({
+      where,
+      data,
+    }: {
+      where: { eventId: string; updatedAt: Date };
+      data: Record<string, unknown>;
+    }) => {
+      if (
+        !store.config ||
+        store.config.updatedAt.getTime() !== where.updatedAt.getTime()
+      ) {
+        return { count: 0 };
+      }
+      store.config = { ...store.config, ...data, updatedAt: T1 } as ConfigRow;
+      return { count: 1 };
+    }
+  );
+  mocks.configFindUniqueOrThrow.mockImplementation(async () => store.config);
+  mocks.configCreate.mockImplementation(
+    async ({ data }: { data: Record<string, unknown> }) => {
+      store.config = {
+        id: "cfg-new",
+        travelContent: null,
+        createdAt: T1,
+        updatedAt: T1,
+        ...(data as Partial<ConfigRow>),
+      } as ConfigRow;
+      return store.config;
+    }
+  );
+  mocks.configUpsert.mockImplementation(
+    async ({ update }: { update: { travelContent: unknown } }) => {
+      if (store.config) {
+        store.config = { ...store.config, travelContent: update.travelContent, updatedAt: T1 };
+      } else {
+        seedConfig({ travelContent: update.travelContent, updatedAt: T1 });
+      }
+      return { travelContent: update.travelContent, updatedAt: T1 };
+    }
+  );
+  mocks.sectionDeleteMany.mockResolvedValue({ count: 0 });
+  mocks.sectionCreateMany.mockResolvedValue({ count: 0 });
+  mocks.eventUpdate.mockResolvedValue({ id: EVENT_ID });
+  mocks.auditLogCreate.mockResolvedValue({ id: "audit-1" });
+  mocks.requireAdmin.mockResolvedValue("admin-1");
+  mocks.revalidatePath.mockReturnValue(undefined);
+}
+
+function expectNoWrite() {
+  expect(mocks.sectionDeleteMany).not.toHaveBeenCalled();
+  expect(mocks.sectionCreateMany).not.toHaveBeenCalled();
+  expect(mocks.configUpdateMany).not.toHaveBeenCalled();
+  expect(mocks.configCreate).not.toHaveBeenCalled();
+  expect(mocks.configUpsert).not.toHaveBeenCalled();
+  expect(mocks.eventUpdate).not.toHaveBeenCalled();
+  expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  store.config = null;
+  store.eventExists = true;
+  seedConfig();
+  installPrisma();
+});
+
+describe("update_event_page_config (#1956)", () => {
+  it("patches one field and preserves every other existing value", async () => {
+    const result = await updateEventPageConfigTool(
+      { aboutBody: "  Make AI Work for You  " },
+      ctx,
+      EVENT_ID
+    );
+
+    expect(mocks.configUpdateMany).toHaveBeenCalledTimes(1);
+    const data = mocks.configUpdateMany.mock.calls[0][0].data;
+    expect(data.aboutBody).toBe("Make AI Work for You");
+    expect(data.heroImageUrl).toBe("https://cdn.example.com/hero.jpg");
+    expect(data.heroHeadline).toBe("Old headline");
+    expect(data.accentColor).toBe("#ef8b39");
+    expect(mocks.eventUpdate).not.toHaveBeenCalled();
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        eventId: EVENT_ID,
+        aboutBody: "Make AI Work for You",
+        heroImageUrl: "https://cdn.example.com/hero.jpg",
+        updatedAt: T1,
+      })
+    );
+    expect(mocks.auditLogCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: "MCP_UPDATE_EVENT_PAGE_CONFIG",
+          entityType: "event_page_config",
+          diff: expect.objectContaining({ fields: ["aboutBody"] }),
+        }),
+      })
+    );
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/events/ata-2027");
+  });
+
+  it("null clears a field explicitly", async () => {
+    await updateEventPageConfigTool({ heroImageUrl: null }, ctx, EVENT_ID);
+    const data = mocks.configUpdateMany.mock.calls[0][0].data;
+    expect(data.heroImageUrl).toBeNull();
+    expect(data.heroHeadline).toBe("Old headline");
+  });
+
+  it("rejects when no updatable field is provided, without writing", async () => {
+    await expect(
+      updateEventPageConfigTool({ eventId: EVENT_ID }, ctx, EVENT_ID)
+    ).rejects.toThrow("No updatable event page fields provided");
+    expectNoWrite();
+  });
+
+  it("rejects a non-string field value", async () => {
+    await expect(
+      updateEventPageConfigTool({ aboutBody: 42 }, ctx, EVENT_ID)
+    ).rejects.toThrow("aboutBody must be a string or null");
+    expectNoWrite();
+  });
+
+  it("rejects a bad accent color before any write", async () => {
+    await expect(
+      updateEventPageConfigTool({ accentColor: "orange" }, ctx, EVENT_ID)
+    ).rejects.toThrow("Accent color must be a hex value like #ef8b39");
+    expectNoWrite();
+  });
+
+  it("rejects a backslash site path for the hero video (SSRF guard)", async () => {
+    await expect(
+      updateEventPageConfigTool(
+        { heroVideoUrl: "/\\evil.example/video.mp4" },
+        ctx,
+        EVENT_ID
+      )
+    ).rejects.toThrow("Hero background video URL cannot contain backslashes.");
+    expectNoWrite();
+  });
+
+  it("keeps a valid site-relative hero video path as-is", async () => {
+    await updateEventPageConfigTool(
+      { heroVideoUrl: "/events/ata-2027/hero.mp4" },
+      ctx,
+      EVENT_ID
+    );
+    const data = mocks.configUpdateMany.mock.calls[0][0].data;
+    expect(data.heroVideoUrl).toBe("/events/ata-2027/hero.mp4");
+  });
+
+  it("writes sizzle fields on Event inside the same transaction only when sent", async () => {
+    await updateEventPageConfigTool(
+      { sizzleVideoUrl: "https://cdn.example.com/sizzle.mp4" },
+      ctx,
+      EVENT_ID
+    );
+    expect(mocks.eventUpdate).toHaveBeenCalledWith({
+      where: { id: EVENT_ID },
+      data: { sizzleVideoUrl: "https://cdn.example.com/sizzle.mp4" },
+    });
+  });
+
+  it("applies an explicit sections list through parseSectionConfig", async () => {
+    await updateEventPageConfigTool(
+      { sections: [{ key: "travel", visible: false }] },
+      ctx,
+      EVENT_ID
+    );
+    const rows = mocks.sectionCreateMany.mock.calls[0][0].data as Array<{
+      sectionKey: string;
+      isVisible: boolean;
+    }>;
+    expect(rows[0]).toEqual(
+      expect.objectContaining({ sectionKey: "travel", isVisible: false })
+    );
+    // Missing keys are appended, so the full section set is always written.
+    expect(rows.length).toBeGreaterThan(1);
+  });
+
+  it("surfaces a stale expectedUpdatedAt as a conflict, without writing", async () => {
+    await expect(
+      updateEventPageConfigTool(
+        { aboutBody: "x", expectedUpdatedAt: T1.toISOString() },
+        ctx,
+        EVENT_ID
+      )
+    ).rejects.toThrow(EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE);
+    expect(mocks.sectionDeleteMany).not.toHaveBeenCalled();
+    expect(mocks.configUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+  });
+
+  it("creates the config row on first write when none exists", async () => {
+    store.config = null;
+    await updateEventPageConfigTool({ heroHeadline: "New" }, ctx, EVENT_ID);
+    expect(mocks.configCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.configUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.configCreate.mock.calls[0][0].data.heroHeadline).toBe("New");
+  });
+
+  it("rejects an unknown event", async () => {
+    store.eventExists = false;
+    await expect(
+      updateEventPageConfigTool({ aboutBody: "x" }, ctx, EVENT_ID)
+    ).rejects.toThrow("Event not found");
+    expectNoWrite();
+  });
+});
+
+describe("MCP vs organizer page-config parity (#1956)", () => {
+  const adminBase = {
+    sections: [],
+    heroHeadline: null,
+    heroSubhead: null,
+    heroCtaLabel: null,
+    heroCtaHref: null,
+    aboutBody: null,
+    logoUrl: null,
+    heroImageUrl: null,
+    accentColor: null,
+    expectedUpdatedAt: T0.toISOString(),
+  };
+
+  it("bad accent color: both entrypoints reject with the same message", async () => {
+    const message = "Accent color must be a hex value like #ef8b39";
+    await expect(
+      updateEventPageConfigTool({ accentColor: "orange" }, ctx, EVENT_ID)
+    ).rejects.toThrow(message);
+    await expect(
+      adminUpdateEventPageConfig(EVENT_ID, { ...adminBase, accentColor: "orange" })
+    ).rejects.toThrow(message);
+    expectNoWrite();
+  });
+
+  it("backslash hero video path: both entrypoints reject with the same message", async () => {
+    const message = "Hero background video URL cannot contain backslashes.";
+    await expect(
+      updateEventPageConfigTool(
+        { heroVideoUrl: "/\\evil.example/video.mp4" },
+        ctx,
+        EVENT_ID
+      )
+    ).rejects.toThrow(message);
+    await expect(
+      adminUpdateEventPageConfig(EVENT_ID, {
+        ...adminBase,
+        heroVideoUrl: "/\\evil.example/video.mp4",
+      })
+    ).rejects.toThrow(message);
+    expectNoWrite();
+  });
+
+  it("stale expectedUpdatedAt: both entrypoints reject with the same message", async () => {
+    await expect(
+      updateEventPageConfigTool(
+        { aboutBody: "x", expectedUpdatedAt: T1.toISOString() },
+        ctx,
+        EVENT_ID
+      )
+    ).rejects.toThrow(EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE);
+    await expect(
+      adminUpdateEventPageConfig(EVENT_ID, {
+        ...adminBase,
+        expectedUpdatedAt: T1.toISOString(),
+      })
+    ).rejects.toThrow(EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE);
+  });
+});
+
+describe("update_event_travel_content (#1956)", () => {
+  it("transit-only edit preserves existing hotel blocks and audits", async () => {
+    const result = await updateEventTravelContentTool(
+      { transitInfo: "GoRaleigh route 7 stops outside the center." },
+      ctx,
+      EVENT_ID
+    );
+
+    expect(mocks.configUpsert).toHaveBeenCalledTimes(1);
+    const written = mocks.configUpsert.mock.calls[0][0].update.travelContent as {
+      hotels: Array<{ name: string }>;
+      transitInfo: string | null;
+    };
+    expect(written.transitInfo).toBe(
+      "GoRaleigh route 7 stops outside the center."
+    );
+    expect(written.hotels.map((h) => h.name)).toEqual(["Marriott City Center"]);
+    expect(result).toEqual(
+      expect.objectContaining({ eventId: EVENT_ID, updatedAt: T1 })
+    );
+    expect(mocks.auditLogCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: "MCP_UPDATE_EVENT_TRAVEL_CONTENT",
+          diff: expect.objectContaining({ fields: ["transitInfo"] }),
+        }),
+      })
+    );
+  });
+
+  it("hotels-only edit preserves existing transit info", async () => {
+    await updateEventTravelContentTool(
+      {
+        hotels: [
+          { name: "Sheraton Raleigh", rate: "$179" },
+          { notes: "no name → dropped by sanitizer" },
+        ],
+      },
+      ctx,
+      EVENT_ID
+    );
+    const written = mocks.configUpsert.mock.calls[0][0].update.travelContent as {
+      hotels: Array<{ name: string }>;
+      transitInfo: string | null;
+    };
+    expect(written.transitInfo).toBe("Old transit");
+    expect(written.hotels.map((h) => h.name)).toEqual(["Sheraton Raleigh"]);
+  });
+
+  it("rejects when neither field is provided, without writing", async () => {
+    await expect(
+      updateEventTravelContentTool({ eventId: EVENT_ID }, ctx, EVENT_ID)
+    ).rejects.toThrow("No updatable travel fields provided");
+    expectNoWrite();
+  });
+
+  it("rejects a non-array hotels value", async () => {
+    await expect(
+      updateEventTravelContentTool({ hotels: "Marriott" }, ctx, EVENT_ID)
+    ).rejects.toThrow("hotels must be an array of hotel blocks");
+    expectNoWrite();
+  });
+});
