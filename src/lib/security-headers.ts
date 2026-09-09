@@ -555,6 +555,8 @@ export function buildContentSecurityPolicy(
       // Vercel-hosted app).
       "https://allthingsai-org.vercel.app",
       "https://images.unsplash.com",
+      // Compact YouTube thumbnails in SessionRecordingEmbed (#1911).
+      "https://i.ytimg.com",
       ...imageRemoteHostSources(),
       // Clerk serves user avatars from the Frontend API host on custom domains.
       ...withOptionalHost([], clerkFapi, "https"),
