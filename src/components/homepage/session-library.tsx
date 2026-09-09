@@ -375,6 +375,19 @@ async function querySessionLibrary(
       { slug: 'asc' },
       { id: 'asc' },
     ],
+    // Flat ceiling, not a tight take of the visible card limit. The
+    // pipeline filters ineligible rows (non-YouTube URLs, malformed
+    // tracks, blank titles, ...) and re-sorts via comparePreparedSessions
+    // before slicing, so take:limit would drop eligible cards that sit
+    // after ineligible ones in DB order. Every request for a given
+    // eventSlug therefore fetches the same MAX_SESSION_LIBRARY_LIMIT
+    // rows. This is not bit-identical to an unbounded query: if more
+    // than (MAX_SESSION_LIBRARY_LIMIT - limit) of the first
+    // MAX_SESSION_LIBRARY_LIMIT DB-order rows are ineligible or
+    // sort-diverge enough to push an eligible session past position
+    // MAX_SESSION_LIBRARY_LIMIT, the homepage can under-fill relative
+    // to unbounded. That trade-off is accepted.
+    take: MAX_SESSION_LIBRARY_LIMIT,
   });
 }
 

@@ -84,6 +84,31 @@ function mockPortableEventResolution(
   FIND_EVENTS.mockResolvedValue([{ id: eventId, slug: eventSlug }] as never);
 }
 
+function libraryFixture(
+  count: number,
+  overrides: Partial<SessionLibraryCandidate> = {},
+  idPrefix = 'session',
+): SessionLibraryCandidate[] {
+  return Array.from({ length: count }, (_, index) =>
+    candidate({
+      id: `${idPrefix}-${String(index + 1).padStart(3, '0')}`,
+      title: `Recorded session ${index + 1}`,
+      slug: `${idPrefix}-${String(index + 1).padStart(3, '0')}`,
+      ...overrides,
+    }),
+  );
+}
+
+function mockFindManyHonoringTake(
+  fixture: readonly SessionLibraryCandidate[],
+): void {
+  FIND_MANY.mockImplementation((args) =>
+    Promise.resolve(
+      fixture.slice(0, args?.take ?? fixture.length),
+    ) as never,
+  );
+}
+
 function rendererContext(sectionData: Readonly<SectionData>): HomeRenderContext {
   return { sectionData } as HomeRenderContext;
 }
@@ -336,9 +361,105 @@ describe('SESSION_LIBRARY data preparation and loading', () => {
         { slug: 'asc' },
         { id: 'asc' },
       ],
+      take: MAX_SESSION_LIBRARY_LIMIT,
     });
     expect(JSON.stringify(result)).not.toContain('internal-event-id');
     expect(JSON.stringify(result)).not.toContain('eventId');
+  });
+
+  it('bounds the session read to MAX_SESSION_LIBRARY_LIMIT and prepares the visible packet from that ceiling', async () => {
+    mockPortableEventResolution();
+    const fixture = libraryFixture(150);
+    mockFindManyHonoringTake(fixture);
+
+    const result = await loadSessionLibraryData(LOADER_ARGS, [
+      { eventSlug: 'past-event', limit: MAX_SESSION_LIBRARY_LIMIT },
+    ]);
+
+    expect(FIND_MANY).toHaveBeenCalledTimes(1);
+    expect(FIND_MANY.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ take: MAX_SESSION_LIBRARY_LIMIT }),
+    );
+    expect(result.sessionLibraries).toEqual([
+      {
+        eventSlug: 'past-event',
+        limit: MAX_SESSION_LIBRARY_LIMIT,
+        groups: prepareSessionLibrary(
+          fixture.slice(0, MAX_SESSION_LIBRARY_LIMIT),
+          MAX_SESSION_LIBRARY_LIMIT,
+        ),
+      },
+    ]);
+  });
+
+  it('fetches one ceiling-bounded set per slug so a smaller limit first does not truncate a later larger request', async () => {
+    mockPortableEventResolution();
+    const fixture = libraryFixture(20);
+    mockFindManyHonoringTake(fixture);
+
+    const result = await loadSessionLibraryData(LOADER_ARGS, [
+      { eventSlug: 'past-event', limit: 3 },
+      { eventSlug: 'past-event', limit: 12 },
+    ]);
+
+    expect(FIND_MANY).toHaveBeenCalledTimes(1);
+    expect(FIND_MANY.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ take: MAX_SESSION_LIBRARY_LIMIT }),
+    );
+    const boundedRows = fixture.slice(0, MAX_SESSION_LIBRARY_LIMIT);
+    expect(result.sessionLibraries).toEqual([
+      {
+        eventSlug: 'past-event',
+        limit: 3,
+        groups: prepareSessionLibrary(boundedRows, 3),
+      },
+      {
+        eventSlug: 'past-event',
+        limit: 12,
+        groups: prepareSessionLibrary(boundedRows, 12),
+      },
+    ]);
+  });
+
+  it('documents the accepted under-fill trade-off when >100 ineligible rows precede eligible ones in DB order', async () => {
+    mockPortableEventResolution();
+    const limit = 5;
+    const ineligiblePrefix = MAX_SESSION_LIBRARY_LIMIT + 1;
+    const fixture = [
+      ...libraryFixture(
+        ineligiblePrefix,
+        { recordingUrl: 'https://vimeo.com/123456789' },
+        'ineligible',
+      ),
+      ...libraryFixture(limit, {}, 'eligible'),
+    ];
+    mockFindManyHonoringTake(fixture);
+
+    const result = await loadSessionLibraryData(LOADER_ARGS, [
+      { eventSlug: 'past-event', limit },
+    ]);
+
+    const boundedCards =
+      result.sessionLibraries?.[0]?.groups.flatMap(
+        (group) => group.sessions,
+      ) ?? [];
+    const unboundedCards = prepareSessionLibrary(fixture, limit).flatMap(
+      (group) => group.sessions,
+    );
+
+    expect(FIND_MANY).toHaveBeenCalledTimes(1);
+    expect(FIND_MANY.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ take: MAX_SESSION_LIBRARY_LIMIT }),
+    );
+    expect(unboundedCards).toHaveLength(limit);
+    expect(boundedCards.length).toBeLessThan(limit);
+    expect(boundedCards.length).toBeLessThan(unboundedCards.length);
+    expect(result.sessionLibraries?.[0]?.groups).toEqual(
+      prepareSessionLibrary(
+        fixture.slice(0, MAX_SESSION_LIBRARY_LIMIT),
+        limit,
+      ),
+    );
   });
 
   it.each([
