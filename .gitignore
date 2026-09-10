@@ -59,6 +59,9 @@ _to_delete/
 /spec-review-*/
 /*-dispatch.log
 /DONE-REPORT.md
+/SPEC.md
+/spec-review.log
+/LANE-SPEC.md
 
 # FUSE mount artifacts from cloud Cowork sessions
 .fuse_hidden*
