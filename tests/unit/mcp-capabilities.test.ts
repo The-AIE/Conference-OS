@@ -137,6 +137,8 @@ describe("listMcpCapabilities", () => {
         "create_session",
         "update_session",
         "upsert_faq",
+        "update_event_page_config",
+        "update_event_travel_content",
         "create_event",
         "create_api_key",
       ])
@@ -190,13 +192,49 @@ describe("listMcpCapabilities", () => {
     expect(speaker).toContain("update_speaker");
     expect(speaker).toContain("set_cfp_status");
     expect(speaker).not.toContain("create_session");
+    expect(speaker).not.toContain("update_event_page_config");
+    expect(speaker).not.toContain("update_event_travel_content");
 
     const event = toolsForRole("event_admin").map((t) => t.name);
     expect(event).toContain("create_session");
+    expect(event).toContain("update_event_page_config");
+    expect(event).toContain("update_event_travel_content");
     expect(event).not.toContain("create_api_key");
 
     const cos = toolsForRole("cos_admin").map((t) => t.name);
     expect(cos).toContain("create_api_key");
     expect(cos.length).toBe(MCP_TOOLS.length);
+  });
+
+  it("EventPageConfig tools advertise null for every clearable field (#1956 r3)", () => {
+    // A schema-validating client must be able to send the documented
+    // null-to-clear inputs; `type: "string"` alone rejects them.
+    const byName = new Map(MCP_TOOLS.map((t) => [t.name, t]));
+    const page = byName.get("update_event_page_config");
+    expect(page).toBeDefined();
+    for (const key of [
+      "heroHeadline",
+      "heroSubhead",
+      "heroCtaLabel",
+      "heroCtaHref",
+      "aboutBody",
+      "logoUrl",
+      "heroImageUrl",
+      "heroVideoUrl",
+      "heroPosterUrl",
+      "accentColor",
+      "sizzleVideoUrl",
+      "sizzlePosterUrl",
+      "expectedUpdatedAt",
+    ]) {
+      expect(page!.inputSchema.properties[key]?.type, key).toEqual(["string", "null"]);
+    }
+    expect(page!.inputSchema.properties.sections?.type).toBe("array");
+
+    const travel = byName.get("update_event_travel_content");
+    expect(travel).toBeDefined();
+    expect(travel!.inputSchema.properties.transitInfo?.type).toEqual(["string", "null"]);
+    expect(travel!.inputSchema.properties.expectedUpdatedAt?.type).toEqual(["string", "null"]);
+    expect(travel!.inputSchema.properties.hotels?.type).toBe("array");
   });
 });

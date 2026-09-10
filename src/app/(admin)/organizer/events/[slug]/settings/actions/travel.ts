@@ -20,8 +20,8 @@
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
-import type { Prisma } from '@prisma/client';
-import { sanitizeTravelContent } from '@/lib/event-travel-content';
+// #1956: shared with the update_event_travel_content MCP tool.
+import { writeEventTravelContent } from '@/lib/event-page-config-write';
 
 export async function updateEventTravelContent(
   eventId: string,
@@ -48,19 +48,10 @@ export async function updateEventTravelContent(
     throw new Error('Event not found');
   }
 
-  const sanitized = sanitizeTravelContent(data);
-
-  const updated = await prisma.eventPageConfig.upsert({
-    where: { eventId: event.id },
-    create: {
-      eventId: event.id,
-      travelContent: sanitized as unknown as Prisma.InputJsonValue,
-    },
-    update: {
-      travelContent: sanitized as unknown as Prisma.InputJsonValue,
-    },
-    select: { travelContent: true, updatedAt: true },
-  });
+  const { travelContent, updatedAt } = await writeEventTravelContent(
+    event.id,
+    data
+  );
 
   revalidatePath(`/organizer/events/${event.slug}/settings`);
   // Travel content renders as a section on the event landing page itself
@@ -68,5 +59,5 @@ export async function updateEventTravelContent(
   // the event page is sufficient.
   revalidatePath(`/events/${event.slug}`);
 
-  return { travelContent: sanitized, updatedAt: updated.updatedAt };
+  return { travelContent, updatedAt };
 }

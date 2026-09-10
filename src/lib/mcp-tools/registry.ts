@@ -10,7 +10,7 @@ import { MCP_KARMA_TOOLS } from "../mcp-karma";
 import { MCP_DESIGN_TOOLS } from "../mcp-design";
 import { MCP_INSTALL_TOOLS } from "../mcp-install-updates";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
-import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, upsertFaq, listAllEvents, createEvent, createApiKeyTool } from "./handlers";
+import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool } from "./handlers";
 
 const REGISTRY: ToolDescriptor[] = [
   // ── read ──
@@ -395,6 +395,73 @@ const REGISTRY: ToolDescriptor[] = [
         },
       },
       "Creates or updates a FAQ item. Update path enforces event scope on the existing row.",
+      "event",
+      true
+    ),
+  },
+  {
+    tier: "event",
+    write: true,
+    handler: updateEventPageConfigTool,
+    def: makeDef(
+      "update_event_page_config",
+      "Update the public event landing page content (hero headline/subhead/CTA, about body, logo, hero image, hero background video + poster, accent color, sizzle reel, section order/visibility). Every text/URL field also accepts null to clear it. Requires Event Administrator.",
+      {
+        type: "object",
+        properties: {
+          eventId: { type: "string", description: "The event ID" },
+          heroHeadline: { type: ["string", "null"], description: "null clears" },
+          heroSubhead: { type: ["string", "null"], description: "null clears" },
+          heroCtaLabel: { type: ["string", "null"], description: "null clears" },
+          heroCtaHref: { type: ["string", "null"], description: "https URL or site-relative path (e.g. /events/slug/register); null clears" },
+          aboutBody: { type: ["string", "null"], description: "About section body (Markdown/plain text; rendered safely); null clears" },
+          logoUrl: { type: ["string", "null"], description: "https image URL; null clears" },
+          heroImageUrl: { type: ["string", "null"], description: "https image URL; null clears" },
+          heroVideoUrl: { type: ["string", "null"], description: "https URL or site-relative path to the hero background video; null clears" },
+          heroPosterUrl: { type: ["string", "null"], description: "https URL or site-relative path to the hero poster image; null clears" },
+          accentColor: { type: ["string", "null"], description: "Hex color like #ef8b39; null clears" },
+          sizzleVideoUrl: { type: ["string", "null"], description: "https URL or site-relative path; stored on Event; null clears" },
+          sizzlePosterUrl: { type: ["string", "null"], description: "https URL or site-relative path; stored on Event; null clears" },
+          sections: {
+            type: "array",
+            items: { type: "object" },
+            description: "Full ordered list of { key, visible } section entries; unknown keys drop, missing keys append with defaults",
+          },
+          expectedUpdatedAt: {
+            type: ["string", "null"],
+            description: "Optional ISO timestamp of the EventPageConfig.updatedAt you last read; null means 'expect no row yet'; omit to pin to the current row",
+          },
+        },
+      },
+      "PATCH over the same validators + updatedAt-guarded transaction the organizer UI uses (parseSectionConfig, SSRF-safe URL normalizers, hex accent check). Omitted fields keep their current value; send null to clear one. Audits MCP_UPDATE_EVENT_PAGE_CONFIG. Requires event_admin or higher.",
+      "event",
+      true
+    ),
+  },
+  {
+    tier: "event",
+    write: true,
+    handler: updateEventTravelContentTool,
+    def: makeDef(
+      "update_event_travel_content",
+      "Update the public event Hotel & Travel section (hotel blocks + transit info). Parking stays on the venue. Requires Event Administrator.",
+      {
+        type: "object",
+        properties: {
+          eventId: { type: "string", description: "The event ID" },
+          hotels: {
+            type: "array",
+            items: { type: "object" },
+            description: "Hotel blocks: { id?, name, rate?, bookingDeadline? (YYYY-MM-DD), bookingUrl?, address?, notes? }",
+          },
+          transitInfo: { type: ["string", "null"], description: "Free-text transit guidance; null clears it" },
+          expectedUpdatedAt: {
+            type: ["string", "null"],
+            description: "Optional ISO timestamp of the EventPageConfig.updatedAt you last read; null means 'expect no row yet'; omit to pin to the current row",
+          },
+        },
+      },
+      "PATCH over the same sanitizeTravelContent the public page uses: a transit-only edit keeps existing hotel blocks and vice versa. The write is pinned to the snapshot it merged from (or to expectedUpdatedAt), so a concurrent edit is rejected with a conflict rather than silently undone. Invalid hotel blocks are dropped, not rejected. Audits MCP_UPDATE_EVENT_TRAVEL_CONTENT. Requires event_admin or higher.",
       "event",
       true
     ),

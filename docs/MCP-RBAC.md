@@ -61,7 +61,7 @@ Roles are cumulative — each higher tier can do everything the tier below it ca
 |---|---|---|
 | Read-only | *(none / null)* | Read event, schedule, speakers, venue, sponsors, FAQ, registration status. API-key default. |
 | **Speaker Administrator** | `speaker_admin` | All reads, plus **change and update speakers**: `update_speaker`, and manage the CFP pipeline (`list_cfp_submissions`, `set_cfp_status`). |
-| **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `upsert_faq`. **Also the role for Clerk `mcpAdmin` humans.** |
+| **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `upsert_faq`, `update_event_page_config`, `update_event_travel_content`. **Also the role for Clerk `mcpAdmin` humans.** |
 | **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`, `install_status`, `promote_install`. **API keys only.** |
 
 `tools/list` only advertises the tools the calling principal's role is allowed
@@ -92,7 +92,10 @@ When an event-scoped key omits `eventId`, it is inherited from the key.
 `set_cfp_status`.
 
 **Event Admin:** `update_event`, `create_session`, `update_session`,
-`upsert_faq`, plus **CRM** (below).
+`upsert_faq`, `update_event_page_config` (public landing page content:
+hero, about, media, accent, section order — PATCH semantics, same validators
+and updatedAt guard as the organizer UI), `update_event_travel_content`
+(hotel blocks + transit; parking stays on the venue), plus **CRM** (below).
 
 **Conference OS Admin (API keys only):** `list_all_events`, `create_event`,
 `create_api_key`, plus **pinned-install updates** (#1096): `install_status`

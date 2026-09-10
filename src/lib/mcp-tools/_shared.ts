@@ -35,7 +35,15 @@ export const SESSION_TYPES = [
 
 export interface McpInputSchema {
   type: "object";
-  properties: Record<string, { type: string; description?: string; items?: { type: string } }>;
+  /**
+   * `type` may be a JSON Schema type array (e.g. `["string", "null"]`) so a
+   * schema-validating client accepts the null-to-clear inputs the handlers
+   * document (#1956 review round 3).
+   */
+  properties: Record<
+    string,
+    { type: string | string[]; description?: string; items?: { type: string } }
+  >;
   required?: string[];
 }
 
