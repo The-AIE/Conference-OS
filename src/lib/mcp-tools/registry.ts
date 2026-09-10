@@ -405,7 +405,7 @@ const REGISTRY: ToolDescriptor[] = [
     handler: updateEventPageConfigTool,
     def: makeDef(
       "update_event_page_config",
-      "Update the public event landing page content (hero headline/subhead/CTA, about body, logo, hero image, hero background video + poster, accent color, sizzle reel, section order/visibility). Requires Event Administrator.",
+      "Update the public event landing page content (hero headline/subhead/CTA, about body, logo, hero image, hero background video + poster, accent color, sizzle reel, section order/visibility). Every text/URL field also accepts null to clear it. Requires Event Administrator.",
       {
         type: "object",
         properties: {
@@ -455,9 +455,13 @@ const REGISTRY: ToolDescriptor[] = [
             description: "Hotel blocks: { id?, name, rate?, bookingDeadline? (YYYY-MM-DD), bookingUrl?, address?, notes? }",
           },
           transitInfo: { type: "string", description: "Free-text transit guidance; null clears it" },
+          expectedUpdatedAt: {
+            type: "string",
+            description: "Optional ISO timestamp of the EventPageConfig.updatedAt you last read; omit to pin to the current row",
+          },
         },
       },
-      "PATCH over the same sanitizeTravelContent the public page uses: a transit-only edit keeps existing hotel blocks and vice versa. Invalid hotel blocks are dropped, not rejected. Audits MCP_UPDATE_EVENT_TRAVEL_CONTENT. Requires event_admin or higher.",
+      "PATCH over the same sanitizeTravelContent the public page uses: a transit-only edit keeps existing hotel blocks and vice versa. The write is pinned to the snapshot it merged from (or to expectedUpdatedAt), so a concurrent edit is rejected with a conflict rather than silently undone. Invalid hotel blocks are dropped, not rejected. Audits MCP_UPDATE_EVENT_TRAVEL_CONTENT. Requires event_admin or higher.",
       "event",
       true
     ),

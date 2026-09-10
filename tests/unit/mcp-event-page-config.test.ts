@@ -83,7 +83,11 @@ import {
   updateEventTravelContentTool,
 } from "../../src/lib/mcp-tools/handlers";
 import { updateEventPageConfig as adminUpdateEventPageConfig } from "../../src/app/(admin)/organizer/events/[slug]/settings/actions/event-page";
-import { EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE } from "../../src/lib/event-page-config-write";
+import { updateEventTravelContent as adminUpdateEventTravelContent } from "../../src/app/(admin)/organizer/events/[slug]/settings/actions/travel";
+import {
+  EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE,
+  EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE,
+} from "../../src/lib/event-page-config-write";
 
 const EVENT_ID = "event-1";
 const T0 = new Date("2026-09-01T12:00:00.000Z");
@@ -416,19 +420,31 @@ describe("MCP vs organizer page-config parity (#1956)", () => {
   });
 });
 
+type WrittenTravel = {
+  hotels: Array<{ name: string }>;
+  transitInfo: string | null;
+};
+
+function travelWrittenViaGuard(): WrittenTravel {
+  expect(mocks.configUpsert).not.toHaveBeenCalled();
+  expect(mocks.configUpdateMany).toHaveBeenCalledTimes(1);
+  return mocks.configUpdateMany.mock.calls[0][0].data.travelContent as WrittenTravel;
+}
+
 describe("update_event_travel_content (#1956)", () => {
-  it("transit-only edit preserves existing hotel blocks and audits", async () => {
+  it("transit-only edit preserves existing hotel blocks, writes under the updatedAt guard, and audits", async () => {
     const result = await updateEventTravelContentTool(
       { transitInfo: "GoRaleigh route 7 stops outside the center." },
       ctx,
       EVENT_ID
     );
 
-    expect(mocks.configUpsert).toHaveBeenCalledTimes(1);
-    const written = mocks.configUpsert.mock.calls[0][0].update.travelContent as {
-      hotels: Array<{ name: string }>;
-      transitInfo: string | null;
-    };
+    const written = travelWrittenViaGuard();
+    // Pinned to the snapshot the merge was computed from.
+    expect(mocks.configUpdateMany.mock.calls[0][0].where).toEqual({
+      eventId: EVENT_ID,
+      updatedAt: T0,
+    });
     expect(written.transitInfo).toBe(
       "GoRaleigh route 7 stops outside the center."
     );
@@ -457,12 +473,78 @@ describe("update_event_travel_content (#1956)", () => {
       ctx,
       EVENT_ID
     );
-    const written = mocks.configUpsert.mock.calls[0][0].update.travelContent as {
-      hotels: Array<{ name: string }>;
-      transitInfo: string | null;
-    };
+    const written = travelWrittenViaGuard();
     expect(written.transitInfo).toBe("Old transit");
     expect(written.hotels.map((h) => h.name)).toEqual(["Sheraton Raleigh"]);
+  });
+
+  it("lost-update race (Codex r1 P1): a commit between the read and the guarded write is rejected, not undone", async () => {
+    // Simulate: handler reads snapshot @T0, then another writer commits (T1)
+    // before the transaction runs. The transaction must see the drift.
+    mocks.eventFindUnique.mockImplementationOnce(async () => {
+      const snapshot = {
+        id: EVENT_ID,
+        slug: "ata-2027",
+        eventType: "CONFERENCE",
+        pageConfig: { ...store.config! },
+        pageSections: [],
+      };
+      store.config = {
+        ...store.config!,
+        travelContent: { hotels: [], transitInfo: "Concurrent writer's transit" },
+        updatedAt: T1,
+      };
+      return snapshot;
+    });
+
+    await expect(
+      updateEventTravelContentTool(
+        { hotels: [{ name: "Sheraton Raleigh" }] },
+        ctx,
+        EVENT_ID
+      )
+    ).rejects.toThrow(EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE);
+    expectNoWrite();
+    // The concurrent writer's value survives untouched.
+    expect((store.config!.travelContent as WrittenTravel).transitInfo).toBe(
+      "Concurrent writer's transit"
+    );
+  });
+
+  it("explicit stale expectedUpdatedAt is a conflict with no write", async () => {
+    await expect(
+      updateEventTravelContentTool(
+        { transitInfo: "x", expectedUpdatedAt: T1.toISOString() },
+        ctx,
+        EVENT_ID
+      )
+    ).rejects.toThrow(EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE);
+    expectNoWrite();
+  });
+
+  it("creates the config row on first write when none exists", async () => {
+    store.config = null;
+    await updateEventTravelContentTool({ transitInfo: "First" }, ctx, EVENT_ID);
+    expect(mocks.configCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.configUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.configUpsert).not.toHaveBeenCalled();
+    expect(
+      (mocks.configCreate.mock.calls[0][0].data.travelContent as WrittenTravel)
+        .transitInfo
+    ).toBe("First");
+  });
+
+  it("organizer full-replace action keeps its unconditional upsert (unchanged behavior)", async () => {
+    await adminUpdateEventTravelContent(EVENT_ID, {
+      hotels: [{ name: "Marriott City Center" }],
+      transitInfo: "Replaced wholesale",
+    });
+    expect(mocks.configUpsert).toHaveBeenCalledTimes(1);
+    expect(mocks.configUpdateMany).not.toHaveBeenCalled();
+    expect(
+      (mocks.configUpsert.mock.calls[0][0].update.travelContent as WrittenTravel)
+        .transitInfo
+    ).toBe("Replaced wholesale");
   });
 
   it("rejects when neither field is provided, without writing", async () => {

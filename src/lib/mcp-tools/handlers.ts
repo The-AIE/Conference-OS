@@ -815,7 +815,7 @@ export async function updateEventTravelContentTool(
     select: {
       id: true,
       slug: true,
-      pageConfig: { select: { travelContent: true } },
+      pageConfig: { select: { travelContent: true, updatedAt: true } },
     },
   });
   if (!event) throw new Error("Event not found");
@@ -837,11 +837,28 @@ export async function updateEventTravelContentTool(
   }
 
   // PATCH: a transit-only edit keeps the existing hotel blocks and vice versa.
-  const current = sanitizeTravelContent(event.pageConfig?.travelContent ?? null);
-  const { travelContent, updatedAt } = await writeEventTravelContent(evId, {
-    hotels: hotelsProvided ? params.hotels : current.hotels,
-    transitInfo: transitProvided ? params.transitInfo : current.transitInfo,
-  });
+  // Because this is a read-merge-write, the write is pinned to the snapshot we
+  // merged from (or to an explicit expectedUpdatedAt, like the admin UI): a
+  // concurrent partial edit surfaces as a conflict instead of being undone.
+  const existing = event.pageConfig;
+  const current = sanitizeTravelContent(existing?.travelContent ?? null);
+  const expectedRaw = params.expectedUpdatedAt;
+  let expectedUpdatedAt: Date | null;
+  if (expectedRaw === undefined) {
+    expectedUpdatedAt = existing?.updatedAt ?? null;
+  } else if (expectedRaw === null || typeof expectedRaw === "string") {
+    expectedUpdatedAt = parseExpectedUpdatedAt(expectedRaw);
+  } else {
+    throw new Error("expectedUpdatedAt must be an ISO timestamp or null.");
+  }
+  const { travelContent, updatedAt } = await writeEventTravelContent(
+    evId,
+    {
+      hotels: hotelsProvided ? params.hotels : current.hotels,
+      transitInfo: transitProvided ? params.transitInfo : current.transitInfo,
+    },
+    { expectedUpdatedAt }
+  );
 
   await revalidateEventPage(event.slug);
   await audit(ctx, "MCP_UPDATE_EVENT_TRAVEL_CONTENT", "event_page_config", evId, {

@@ -34,6 +34,14 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 export const EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE =
   'Public page sections were updated elsewhere. Reload and try again.';
 
+/**
+ * #1956 round 2: a read-merge-write caller (the MCP PATCH tool) must not be
+ * able to resurrect a field another writer just changed. Same guard family as
+ * above, scoped to the travel JSON.
+ */
+export const EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE =
+  'Travel content was updated elsewhere. Reload and try again.';
+
 export type EventPageSectionDto = {
   sectionKey: string;
   position: number;
@@ -344,28 +352,81 @@ export async function writeEventPageSectionsAtomically(args: {
 }
 
 /**
- * #9: sanitize + upsert `EventPageConfig.travelContent`. The same pure
+ * #9: sanitize + write `EventPageConfig.travelContent`. The same pure
  * `sanitizeTravelContent` the public page and dispatch scan use, so read and
  * write paths can never disagree on what a valid hotel block looks like.
  * Parking is deliberately NOT writable here — it stays on `Venue.parkingInfo`.
+ *
+ * Two write modes, chosen by the caller's contract:
+ * - `expectedUpdatedAt` omitted → full-replace upsert (the organizer form,
+ *   which always submits the complete travel content; unchanged behaviour).
+ * - `expectedUpdatedAt` given (Date, or null for "no row yet") → the write is
+ *   conditioned on `EventPageConfig.updatedAt` still matching, inside one
+ *   transaction. A read-merge-write caller (the MCP PATCH tool) MUST use this
+ *   mode: without it, two concurrent partial edits both succeed and the later
+ *   one restores the earlier one's omitted field to its old value (#1956 r2).
  */
 export async function writeEventTravelContent(
   eventId: string,
-  raw: unknown
+  raw: unknown,
+  opts: { expectedUpdatedAt?: Date | null } = {}
 ): Promise<{ travelContent: EventTravelContent; updatedAt: Date }> {
   const sanitized = sanitizeTravelContent(raw);
+  const payload = sanitized as unknown as Prisma.InputJsonValue;
 
-  const updated = await prisma.eventPageConfig.upsert({
-    where: { eventId },
-    create: {
-      eventId,
-      travelContent: sanitized as unknown as Prisma.InputJsonValue,
-    },
-    update: {
-      travelContent: sanitized as unknown as Prisma.InputJsonValue,
-    },
-    select: { travelContent: true, updatedAt: true },
+  if (opts.expectedUpdatedAt === undefined) {
+    const updated = await prisma.eventPageConfig.upsert({
+      where: { eventId },
+      create: { eventId, travelContent: payload },
+      update: { travelContent: payload },
+      select: { travelContent: true, updatedAt: true },
+    });
+    return { travelContent: sanitized, updatedAt: updated.updatedAt };
+  }
+
+  const expected = opts.expectedUpdatedAt;
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.eventPageConfig.findUnique({
+      where: { eventId },
+      select: { updatedAt: true },
+    });
+    if (!sameInstant(existing?.updatedAt ?? null, expected)) {
+      throw new Error(EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE);
+    }
+
+    if (existing) {
+      // Conditional updateMany: fails if another writer advanced updatedAt
+      // after our findUnique above (second line of defence inside the tx).
+      const updated = await tx.eventPageConfig.updateMany({
+        where: { eventId, updatedAt: existing.updatedAt },
+        data: { travelContent: payload },
+      });
+      if (updated.count !== 1) {
+        throw new Error(EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE);
+      }
+      const row = await tx.eventPageConfig.findUniqueOrThrow({
+        where: { eventId },
+        select: { updatedAt: true },
+      });
+      return { travelContent: sanitized, updatedAt: row.updatedAt };
+    }
+
+    try {
+      const row = await tx.eventPageConfig.create({
+        data: { eventId, travelContent: payload },
+        select: { updatedAt: true },
+      });
+      return { travelContent: sanitized, updatedAt: row.updatedAt };
+    } catch (error) {
+      // Concurrent first-create: unique on eventId — treat as conflict.
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? (error as { code?: unknown }).code
+          : undefined;
+      if (code === 'P2002') {
+        throw new Error(EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE);
+      }
+      throw error;
+    }
   });
-
-  return { travelContent: sanitized, updatedAt: updated.updatedAt };
 }
