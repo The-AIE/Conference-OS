@@ -37,8 +37,19 @@ const NON_COMPANY_STRINGS = new Set([
  * on, so hero and header CTAs cannot land on opposite sides of a phase
  * boundary.
  */
+export interface BuildHomeRenderContextOptions {
+  /**
+   * Override for the hero's no-campaign-phase primary CTA. `/` omits this and
+   * links to the featured event's page; the featured event's own page passes
+   * its registration destination (or null to omit) so the hero never links to
+   * the page it is on (#1973).
+   */
+  readonly featuredEventCta?: { href: string; external: boolean } | null;
+}
+
 export async function buildHomeRenderContext(
   campaignState: ResolvedCampaignState,
+  options: BuildHomeRenderContextOptions = {},
 ): Promise<HomeRenderContext> {
   // speakerCompanyRows is deliberately not destructured: it fed the marquee
   // with speaker employers, which came back out when the strip became a
@@ -148,6 +159,12 @@ export async function buildHomeRenderContext(
     // boundary; the resolver already fails the phase closed against its own
     // featured-event snapshot and effective registry plan.
     campaignPhase: campaignState.phase,
+    featuredEventCta:
+      options.featuredEventCta !== undefined
+        ? options.featuredEventCta
+        : featured
+          ? { href: `/events/${featured.slug}`, external: false }
+          : null,
     siteName,
     tagline,
     posts,

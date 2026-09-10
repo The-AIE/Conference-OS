@@ -182,7 +182,11 @@ describe('featured event page composition (#1973)', () => {
     const html = await render();
 
     expect(buildHomeRenderContext).toHaveBeenCalledTimes(1);
-    expect(buildHomeRenderContext).toHaveBeenCalledWith(state);
+    // ticketSaleOpen=false → hidden ticket CTA → the composed hero omits its
+    // fallback button rather than linking to this very page (Codex r1 P2).
+    expect(buildHomeRenderContext).toHaveBeenCalledWith(state, {
+      featuredEventCta: null,
+    });
     expect(html).toContain('data-mock="EventWrapper"');
     expect(html).toContain('data-mock="PhaseBridge"');
     expect(html).toContain(COMPOSED_NEWS);
@@ -195,6 +199,44 @@ describe('featured event page composition (#1973)', () => {
     expect(html).not.toContain('data-mock="TestimonialsSection"');
     // …and none of its queries ran.
     expect(standardLoaderCalls).toEqual([]);
+  });
+
+  it('hands the composed hero the external ticket URL, never this page (#1973 r2)', async () => {
+    findUnique.mockResolvedValue(
+      event({ ticketSaleOpen: true, externalTicketUrl: 'https://tickets.example/helios' }),
+    );
+    const state = campaignState();
+    loadHomepageCampaignState.mockResolvedValue(state);
+    await render();
+
+    expect(buildHomeRenderContext).toHaveBeenCalledWith(state, {
+      featuredEventCta: { href: 'https://tickets.example/helios', external: true },
+    });
+  });
+
+  it('hands the composed hero /register only with purchasable native inventory (#1973 r2)', async () => {
+    const saleWindow = {
+      saleStartsAt: new Date('2026-01-01T00:00:00.000Z'),
+      saleEndsAt: new Date('2027-04-30T00:00:00.000Z'),
+      tierGroup: null,
+      tierOrder: null,
+      tierProgressionRule: null,
+      isComped: false,
+      isScholarship: false,
+    };
+    findUnique.mockResolvedValue(
+      event({
+        ticketSaleOpen: true,
+        ticketTypes: [{ id: 'tt-1', quantity: 100, ...saleWindow }],
+      }),
+    );
+    const state = campaignState();
+    loadHomepageCampaignState.mockResolvedValue(state);
+    await render();
+
+    expect(buildHomeRenderContext).toHaveBeenCalledWith(state, {
+      featuredEventCta: { href: '/events/helios-2027/register', external: false },
+    });
   });
 
   it('keeps the standard landing page for a non-featured event', async () => {
@@ -233,7 +275,10 @@ describe('featured event page composition (#1973)', () => {
     findUnique.mockResolvedValue(null);
     loadHomepageCampaignState.mockResolvedValue(campaignState());
 
-    await expect(render()).rejects.toThrow();
+    // Next's notFound() throws a tagged error, not a generic one.
+    await expect(render()).rejects.toMatchObject({
+      digest: expect.stringMatching(/NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/),
+    });
     expect(loadHomepageCampaignState).not.toHaveBeenCalled();
     expect(buildHomeRenderContext).not.toHaveBeenCalled();
   });
