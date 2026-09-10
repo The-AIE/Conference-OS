@@ -24,6 +24,13 @@ import { PRODUCTION_DATABASE_HOST_MARKER } from "../../scripts/protected-databas
 
 const MANIFEST_PATH = "config/homepage/all-things-ai.json";
 const MANIFEST_BYTES = readFileSync(path.resolve(process.cwd(), MANIFEST_PATH));
+// The manifest is the contract (its row identity and content hash are pinned
+// by tests/unit/all-things-ai-homepage-manifest.test.ts); this suite exercises
+// the apply engine, so it follows the manifest's row count rather than
+// restating it. A hardcoded 15 broke the moment #1972 grew the manifest to 18.
+const MANIFEST_ROW_COUNT = (
+  JSON.parse(MANIFEST_BYTES.toString("utf8")) as { sections: unknown[] }
+).sections.length;
 const MANIFEST_DIGEST = createHash("sha256")
   .update(MANIFEST_BYTES)
   .digest("hex");
@@ -496,8 +503,8 @@ describe("runProductionApply (#1947)", () => {
       argv: [`--manifest-sha256=${MANIFEST_DIGEST}`, "--apply"],
     });
     expect(first.code).toBe(0);
-    expect(harness.calls.creates).toHaveLength(15);
-    expect(first.receipt?.counts.creates).toBe(15);
+    expect(harness.calls.creates).toHaveLength(MANIFEST_ROW_COUNT);
+    expect(first.receipt?.counts.creates).toBe(MANIFEST_ROW_COUNT);
     expect(first.receipt?.mutationPerformed).toBe(true);
     expect(first.receipt?.target).toBe("production");
 
@@ -508,7 +515,7 @@ describe("runProductionApply (#1947)", () => {
     });
     expect(second.code).toBe(0);
     expect(harness.calls.creates.length).toBe(createdAfterFirst);
-    expect(second.receipt?.counts.noOps).toBe(15);
+    expect(second.receipt?.counts.noOps).toBe(MANIFEST_ROW_COUNT);
     expect(second.receipt?.counts.creates).toBe(0);
     expect(second.receipt?.mutationPerformed).toBe(false);
 
@@ -643,7 +650,7 @@ describe("run() is unaffected by the production apply sibling (#1947)", () => {
     expect(receipt.target).toBe("nonproduction");
     expect(receipt.applyRequested).toBe(false);
     expect(receipt.mutationPerformed).toBe(false);
-    expect(receipt.counts.creates).toBe(15);
+    expect(receipt.counts.creates).toBe(MANIFEST_ROW_COUNT);
     expect(harness.calls.creates).toEqual([]);
   });
 
