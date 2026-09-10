@@ -1,12 +1,74 @@
 {
   "version": 1,
   "sections": [
-    { "key": "hero", "type": "HERO", "isVisible": true, "config": {} },
+    {
+      "key": "hero",
+      "type": "HERO",
+      "isVisible": true,
+      "config": {
+        "slides": [
+          {
+            "imageUrl": "https://allthingsai.org/2026-keynote-ballroom.jpg",
+            "alt": "The keynote at All Things AI 2026 — every seat taken"
+          },
+          {
+            "imageUrl": "https://allthingsai.org/2026-hallway-track.jpg",
+            "alt": "The Grand Ballroom hallway — the hallway track nobody wants to leave"
+          },
+          {
+            "imageUrl": "https://allthingsai.org/2026-breakout-standing-room.jpg",
+            "alt": "A breakout room at All Things AI 2026, standing room only"
+          },
+          {
+            "imageUrl": "https://allthingsai.org/2026-luis-packed-session.jpg",
+            "alt": "A packed session at All Things AI 2026"
+          },
+          {
+            "imageUrl": "https://allthingsai.org/2026-todd-mark.jpg",
+            "alt": "Todd Lewis and Mark Hinkle, founders of All Things AI"
+          }
+        ]
+      }
+    },
     {
       "key": "audience",
       "type": "AUDIENCE_BAND",
-      "isVisible": false,
-      "config": {}
+      "isVisible": true,
+      "config": {
+        "anchor": "Sold out in 2026 — and outgrew the venue.",
+        "tiles": [
+          {
+            "value": "47%",
+            "label": "hold purchase influence over what their organization buys.",
+            "source": "All Things AI registration data, 2025–2026 (6,090 registrations)"
+          },
+          {
+            "value": "1,897",
+            "label": "distinct employers have sent someone to All Things AI.",
+            "source": "All Things AI registration data, 2025–2026 (6,090 registrations)"
+          },
+          {
+            "value": "26%",
+            "label": "are manager-level and above.",
+            "source": "All Things AI registration data, 2025–2026 (6,090 registrations)"
+          },
+          {
+            "value": "39%",
+            "label": "work at companies with fewer than 100 people.",
+            "source": "All Things AI registration data, 2025–2026 (6,090 registrations)"
+          },
+          {
+            "value": "10",
+            "label": "tracks on conference day, so nobody sits through the wrong one.",
+            "source": "All Things AI 2027 program"
+          },
+          {
+            "value": "10%",
+            "label": "travel in from outside North Carolina.",
+            "source": "All Things AI registration data, 2025–2026 (6,090 registrations)"
+          }
+        ]
+      }
     },
     {
       "key": "collage",
@@ -24,14 +86,277 @@
       "key": "speakers",
       "type": "SPEAKERS",
       "isVisible": true,
-      "config": { "style": "flip" }
+      "config": {
+        "style": "flip"
+      }
     },
-    { "key": "story", "type": "MANIFESTO", "isVisible": false, "config": {} },
-    { "key": "place", "type": "PLACE", "isVisible": false, "config": {} },
-    { "key": "theme", "type": "MANIFESTO", "isVisible": true, "config": {} },
-    { "key": "days", "type": "PROGRAM_DAYS", "isVisible": true, "config": {} },
-    { "key": "tracks", "type": "TRACKS", "isVisible": true, "config": {} },
-    { "key": "tickets", "type": "TICKETS", "isVisible": false, "config": {} },
+    {
+      "key": "story",
+      "type": "MANIFESTO",
+      "isVisible": true,
+      "config": {
+        "eyebrow": "Why this exists",
+        "title": "We built the conference we wanted to attend.",
+        "body": [
+          "Building the technology was only ever half the work. The other half is making sure people get the chance to learn to use it — responsibly, and productively — and that half needed somewhere to happen. So we built somewhere.",
+          "— Todd Lewis & Mark Hinkle, founders"
+        ],
+        "figure": {
+          "imageUrl": "https://allthingsai.org/2026-todd-mark.jpg",
+          "alt": "Todd Lewis and Mark Hinkle, founders of All Things AI"
+        },
+        "question": "Then it sold out. Ten tracks, and the people who make the decisions."
+      }
+    },
+    {
+      "key": "place",
+      "type": "PLACE",
+      "isVisible": true,
+      "config": {
+        "eyebrow": "Why here",
+        "title": "The AI future is being built in North Carolina.",
+        "intro": "We did not put this in the Triangle because we live here. We put it here because this is where the work is.",
+        "facts": [
+          {
+            "value": "1st",
+            "label": "Research Triangle Park is the largest research park in the United States — hundreds of companies and tens of thousands of technologists, twenty minutes from the venue.",
+            "sourceLabel": "Research Triangle Park",
+            "sourceHref": "https://www.rtp.org/"
+          },
+          {
+            "value": "3",
+            "label": "Major research universities in one metro — Duke, UNC Chapel Hill and NC State, graduating AI-ready talent by the thousands every year.",
+            "sourceLabel": "Duke University",
+            "sourceHref": "https://www.duke.edu/"
+          },
+          {
+            "value": "#1",
+            "label": "CNBC's America's Top State for Business — 2022, 2023 and 2025, and never out of the top two since 2021.",
+            "sourceLabel": "CNBC America's Top States for Business",
+            "sourceHref": "https://www.cnbc.com/americas-top-states-for-business/"
+          },
+          {
+            "value": "1,897",
+            "label": "Distinct employers have sent someone to All Things AI. Not a mailing list — a register of companies that decided this was worth a day.",
+            "sourceLabel": "All Things AI",
+            "sourceHref": "https://allthingsai.org/"
+          }
+        ],
+        "sectors": [
+          {
+            "label": "Finance",
+            "organizations": [
+              {
+                "name": "Fidelity Investments",
+                "sourceLabel": "Fidelity",
+                "sourceHref": "https://www.fidelity.com/"
+              },
+              {
+                "name": "MetLife",
+                "sourceLabel": "MetLife",
+                "sourceHref": "https://www.metlife.com/"
+              },
+              {
+                "name": "Deutsche Bank",
+                "sourceLabel": "Deutsche Bank",
+                "sourceHref": "https://www.db.com/"
+              },
+              {
+                "name": "First Citizens",
+                "sourceLabel": "First Citizens Bank",
+                "sourceHref": "https://www.firstcitizens.com/"
+              },
+              {
+                "name": "SECU",
+                "sourceLabel": "State Employees' Credit Union",
+                "sourceHref": "https://www.ncsecu.org/"
+              }
+            ]
+          },
+          {
+            "label": "Health & life sciences",
+            "organizations": [
+              {
+                "name": "IQVIA",
+                "sourceLabel": "IQVIA",
+                "sourceHref": "https://www.iqvia.com/"
+              },
+              {
+                "name": "Labcorp",
+                "sourceLabel": "Labcorp",
+                "sourceHref": "https://www.labcorp.com/"
+              },
+              {
+                "name": "Blue Cross NC",
+                "sourceLabel": "Blue Cross NC",
+                "sourceHref": "https://www.bluecrossnc.com/"
+              },
+              {
+                "name": "Duke Health",
+                "sourceLabel": "Duke Health",
+                "sourceHref": "https://www.dukehealth.org/"
+              },
+              {
+                "name": "UNC Health",
+                "sourceLabel": "UNC Health",
+                "sourceHref": "https://www.unchealth.org/"
+              },
+              {
+                "name": "WakeMed",
+                "sourceLabel": "WakeMed",
+                "sourceHref": "https://www.wakemed.org/"
+              },
+              {
+                "name": "Novo Nordisk",
+                "sourceLabel": "Novo Nordisk",
+                "sourceHref": "https://www.novonordisk.com/"
+              },
+              {
+                "name": "Amgen",
+                "sourceLabel": "Amgen",
+                "sourceHref": "https://www.amgen.com/"
+              },
+              {
+                "name": "FUJIFILM Diosynth",
+                "sourceLabel": "FUJIFILM Diosynth Biotechnologies",
+                "sourceHref": "https://www.fujifilmdiosynth.com/"
+              }
+            ]
+          },
+          {
+            "label": "Agriculture & industry",
+            "organizations": [
+              {
+                "name": "Bayer Crop Science",
+                "sourceLabel": "Bayer Crop Science",
+                "sourceHref": "https://www.cropscience.bayer.com/"
+              },
+              {
+                "name": "Syngenta",
+                "sourceLabel": "Syngenta",
+                "sourceHref": "https://www.syngenta.com/"
+              },
+              {
+                "name": "BASF",
+                "sourceLabel": "BASF",
+                "sourceHref": "https://www.basf.com/"
+              },
+              {
+                "name": "Wolfspeed",
+                "sourceLabel": "Wolfspeed",
+                "sourceHref": "https://www.wolfspeed.com/"
+              }
+            ]
+          },
+          {
+            "label": "Grown here, stayed here",
+            "organizations": [
+              {
+                "name": "Pendo",
+                "sourceLabel": "Pendo",
+                "sourceHref": "https://www.pendo.io/"
+              },
+              {
+                "name": "Bandwidth",
+                "sourceLabel": "Bandwidth",
+                "sourceHref": "https://www.bandwidth.com/"
+              },
+              {
+                "name": "Epic Games",
+                "sourceLabel": "Epic Games",
+                "sourceHref": "https://www.epicgames.com/"
+              },
+              {
+                "name": "Red Hat",
+                "sourceLabel": "Red Hat",
+                "sourceHref": "https://www.redhat.com/"
+              },
+              {
+                "name": "Lenovo",
+                "sourceLabel": "Lenovo",
+                "sourceHref": "https://www.lenovo.com/"
+              },
+              {
+                "name": "SAS",
+                "sourceLabel": "SAS",
+                "sourceHref": "https://www.sas.com/"
+              },
+              {
+                "name": "IBM",
+                "sourceLabel": "IBM",
+                "sourceHref": "https://www.ibm.com/"
+              },
+              {
+                "name": "Martin Marietta",
+                "sourceLabel": "Martin Marietta",
+                "sourceHref": "https://www.martinmarietta.com/"
+              },
+              {
+                "name": "Advance Auto Parts",
+                "sourceLabel": "Advance Auto Parts",
+                "sourceHref": "https://www.advanceautoparts.com/"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "key": "theme",
+      "type": "MANIFESTO",
+      "isVisible": true,
+      "config": {
+        "eyebrow": "The 2027 theme",
+        "title": "Make AI Work for You",
+        "question": "What do you do differently on Monday?",
+        "body": [
+          "Every talk has to answer one question. We don't want AI to take over. We want to take over AI — and make it a tool for building a better future.",
+          "It is not a tagline, it is a mission. We help people become the one in the room who knows what to do, and we want everyone to leave able to do something they could not do when they walked in. A society that understands this technology gets the better jobs, the better medicine and the better products. One that does not gets it done to them.",
+          "We want the AI future to look more like the Jetsons than the Terminator.",
+          "And the question is the acceptance filter, not a slogan: every submission to the call for speakers is judged against it, and a session that only describes what a model can do gets declined — however good the demo is."
+        ]
+      }
+    },
+    {
+      "key": "days",
+      "type": "PROGRAM_DAYS",
+      "isVisible": true,
+      "config": {
+        "eyebrow": "What the event looks like",
+        "title": "Raleigh in April, and a head start in March."
+      }
+    },
+    {
+      "key": "tracks",
+      "type": "TRACKS",
+      "isVisible": true,
+      "config": {
+        "eyebrow": "Conference day · Tuesday 20 April",
+        "title": "Ten tracks, so you never have to sit through the wrong one.",
+        "intro": "Twenty-five minute talks on a thirty-minute grid. More speakers, tighter talks, and a track for the job you do.",
+        "outroEyebrow": "Whoever you are",
+        "outroTitle": "Ten tracks, so nobody has to sit at the kids' table.",
+        "outroBody": "A CFO, a state legislator, an NC State senior and a veteran retraining for a new career are in the same building on purpose. That only works if each of them can find a room where the level is right — technical depth for the people who want it, plain language for the people who need it, and no one made to feel tested. If you leave without the thing you came for, we got it wrong."
+      }
+    },
+    {
+      "key": "events",
+      "type": "EVENTS_DIRECTORY",
+      "isVisible": false,
+      "config": {}
+    },
+    {
+      "key": "tickets",
+      "type": "TICKETS",
+      "isVisible": false,
+      "config": {}
+    },
+    {
+      "key": "sponsors",
+      "type": "SPONSOR_MARQUEE",
+      "isVisible": false,
+      "config": {}
+    },
     {
       "key": "sponsorship",
       "type": "SPONSORSHIP",
@@ -42,7 +367,30 @@
       "key": "commitment",
       "type": "COMMITMENT",
       "isVisible": true,
-      "config": {}
+      "config": {
+        "eyebrow": "Our commitment",
+        "title": "A region doesn't get good at AI one company at a time.",
+        "intro": "So we build the room for all three at once — government, education and business, hearing the same talks on the same day.",
+        "columns": [
+          {
+            "eyebrow": "Government",
+            "title": "The people writing the rules",
+            "body": "Economic development, state and municipal teams. If policy is going to keep up with the technology, the people setting it need to hear the same sessions as the people shipping it — not a summary six months later."
+          },
+          {
+            "eyebrow": "Education",
+            "title": "Faculty on stage, students in the seats",
+            "body": "NC State, Duke, and the community colleges that quietly do most of the region's retraining. Scholarship seats go to students and career-changers, and faculty belong on the program rather than in the audience."
+          },
+          {
+            "eyebrow": "Business",
+            "title": "Two-person shops and the Fortune 50",
+            "body": "In the same hallway, on purpose. The startup learns what enterprise procurement actually needs, and the enterprise finds out what is possible this quarter instead of next year."
+          }
+        ],
+        "stats": [],
+        "cta": null
+      }
     },
     {
       "key": "watch",
@@ -50,6 +398,17 @@
       "isVisible": false,
       "config": {}
     },
-    { "key": "join", "type": "NEWSLETTER", "isVisible": false, "config": {} }
+    {
+      "key": "join",
+      "type": "NEWSLETTER",
+      "isVisible": false,
+      "config": {}
+    },
+    {
+      "key": "contact",
+      "type": "CONTACT",
+      "isVisible": false,
+      "config": {}
+    }
   ]
 }
