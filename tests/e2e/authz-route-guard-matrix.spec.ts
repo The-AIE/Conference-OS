@@ -808,6 +808,22 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       ).toBe('allow');
     }
 
+    await page.goto(`/organizer/events/${slug}/projects`, {
+      waitUntil: 'domcontentloaded',
+    });
+    const teamLink = page.getByRole('link', { name: /team/i });
+    await expect(teamLink, 'global admin must see the Team link').toBeVisible();
+    await expect(teamLink).toHaveAttribute(
+      'href',
+      `/organizer/events/${slug}/projects/team`
+    );
+    await teamLink.click();
+    await page.waitForURL(`**/organizer/events/${slug}/projects/team`);
+    await expect(
+      page.getByRole('heading', { name: 'Team', level: 1 }),
+      'global admin must actually land on the Team page'
+    ).toBeVisible();
+
     // ── EventMember REVIEWER: if layout ever admits them onto a CFP shell,
     // nav must not advertise pages that 403. Reviewer nav stays empty; their
     // bounded workflow remains the public /reviewer portal.
@@ -856,6 +872,17 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
         `EventMember ADMIN nav dead-end: ${href} → ${outcome}`
       ).toBe('allow');
     }
+
+    const teamHref = `/organizer/events/${slug}/projects/team`;
+    const memberTeamOutcome = await classifyRouteOutcome(page, teamHref);
+    expect(
+      memberTeamOutcome,
+      'EventMember ADMIN must not reach projects/team directly'
+    ).toBe('unauthorized');
+    expect(
+      new URL(page.url()).pathname,
+      'must land on /unauthorized'
+    ).toBe('/unauthorized');
   });
 });
 
