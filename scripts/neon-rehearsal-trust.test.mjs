@@ -2982,6 +2982,167 @@ test("neon-rehearsal-baseline-sync.yml earns its NEON_API_KEY entry: dispatch/pu
   );
 });
 
+const ATA_HOMEPAGE_APPLY_WORKFLOW = "production-apply-homepage-ata.yml";
+const ATA_HOMEPAGE_APPLY_SCRIPT = "scripts/apply-production-homepage-manifest.ts";
+
+/**
+ * production-apply-homepage-ata.yml (#1947) earns its NEON_API_KEY_WORKFLOW_ALLOWLIST
+ * entry only while it keeps the production-migrate.yml trust shape: dispatch-only,
+ * refused unless the running ref is refs/heads/main, checkout pinned to the
+ * dispatched github.sha, no PR-controlled values, dispatch inputs never
+ * interpolated into shell, and the secret exposed to exactly one step - the one
+ * that runs the apply script.
+ *
+ * @param {unknown} doc parsed workflow YAML
+ */
+export function assertAtaHomepageApplyTrustBoundary(doc) {
+  const wf =
+    /** @type {{ on?: Record<string, unknown>, permissions?: unknown, jobs?: Record<string, { permissions?: unknown, steps?: Array<Record<string, unknown>> }> }} */ (
+      doc
+    );
+  assert.ok(wf && typeof wf === "object", `${ATA_HOMEPAGE_APPLY_WORKFLOW} must parse`);
+  assert.ok(
+    NEON_API_KEY_WORKFLOW_ALLOWLIST.includes(ATA_HOMEPAGE_APPLY_WORKFLOW),
+    `${ATA_HOMEPAGE_APPLY_WORKFLOW} must be on NEON_API_KEY_WORKFLOW_ALLOWLIST (it interpolates the secret)`
+  );
+  assert.deepEqual(
+    Object.keys(wf.on ?? {}),
+    ["workflow_dispatch"],
+    "workflow_dispatch must be the only trigger; any PR- or push-driven trigger would run beside NEON_API_KEY without a human dispatch"
+  );
+  const inputs =
+    /** @type {{ inputs?: Record<string, { required?: unknown, default?: unknown, type?: unknown }> }} */ (
+      wf.on?.workflow_dispatch ?? {}
+    ).inputs ?? {};
+  assert.equal(
+    inputs.manifest_sha256?.required,
+    true,
+    "manifest_sha256 must be a required input - the apply refuses without a pinned manifest hash"
+  );
+  assert.equal(
+    inputs.apply?.default,
+    "false",
+    'apply must default to the string "false" so a bare dispatch is a dry run'
+  );
+  assert.deepEqual(wf.permissions, { contents: "read" }, "top-level permissions must be contents: read only");
+
+  const jobs = Object.entries(wf.jobs ?? {});
+  assert.equal(jobs.length, 1, "exactly one job (no fan-out that could widen the secret's reach)");
+  const [jobId, job] = jobs[0];
+  assert.deepEqual(job.permissions, { contents: "read" }, `job ${jobId} permissions must be contents: read only`);
+  const steps = job.steps ?? [];
+
+  const mainGateIndex = steps.findIndex((step) => {
+    const env = /** @type {Record<string, unknown>} */ (step.env ?? {});
+    return (
+      Object.values(env).some((value) => String(value).includes("github.ref")) &&
+      /refs\/heads\/main/.test(String(step.run ?? "")) &&
+      /exit 1/.test(String(step.run ?? ""))
+    );
+  });
+  assert.ok(mainGateIndex >= 0, "a step must refuse unless the running ref is refs/heads/main, reading github.ref via env");
+
+  const checkoutIndex = steps.findIndex((step) => /actions\/checkout/.test(String(step.uses ?? "")));
+  assert.ok(checkoutIndex >= 0, "the dispatched tree must be checked out");
+  assert.ok(mainGateIndex < checkoutIndex, "the refs/heads/main refusal must run before any checkout");
+  const checkoutWith = /** @type {{ with?: Record<string, unknown> }} */ (steps[checkoutIndex]).with ?? {};
+  assert.equal(
+    checkoutWith.ref,
+    "${{ github.sha }}",
+    "checkout ref must be the dispatched github.sha, not a branch name or an input"
+  );
+  assert.ok(!Object.hasOwn(checkoutWith, "repository"), "checkout must not target another repository");
+  assert.equal(checkoutWith["persist-credentials"], false, "checkout must not persist credentials");
+  assert.equal(
+    steps.filter((step) => /actions\/checkout/.test(String(step.uses ?? ""))).length,
+    1,
+    "exactly one checkout - the manifest and the script must come from the same tree"
+  );
+
+  const prControlled = collectStrings(wf)
+    .filter(([, value]) => /github\.event\.pull_request|refs\/pull\/|github\.head_ref|github\.event\.inputs/.test(value))
+    .map(([path]) => path);
+  assert.deepEqual(prControlled, [], `must not reference PR-controlled values; got ${JSON.stringify(prControlled)}`);
+
+  const inputsInShell = steps
+    .map((step, index) => [index, String(step.run ?? "")])
+    .filter(([, run]) => /\$\{\{\s*inputs\./.test(String(run)))
+    .map(([index]) => index);
+  assert.deepEqual(
+    inputsInShell,
+    [],
+    `dispatch inputs must reach shell only through env:, never interpolated into run:; offending step index(es) ${JSON.stringify(inputsInShell)}`
+  );
+
+  const secretSteps = steps
+    .map((step, index) => ({ index, step }))
+    .filter(({ step }) =>
+      collectStrings(step).some(([, value]) => value.includes("secrets.NEON_API_KEY"))
+    );
+  assert.equal(secretSteps.length, 1, "NEON_API_KEY must be exposed to exactly one step");
+  const applyStep = secretSteps[0].step;
+  const applyEnv = /** @type {Record<string, unknown>} */ (applyStep.env ?? {});
+  assert.ok(
+    Object.values(applyEnv).some((value) => String(value).includes("secrets.NEON_API_KEY")),
+    "the secret must be passed via env:, never interpolated into run:"
+  );
+  assert.ok(
+    String(applyStep.run ?? "").includes(ATA_HOMEPAGE_APPLY_SCRIPT),
+    `the only step holding NEON_API_KEY must be the one that runs ${ATA_HOMEPAGE_APPLY_SCRIPT}`
+  );
+  // Both the key (env: DATABASE_URL: ...) and any value mentioning it count.
+  const ambientDatabaseUrl = collectStrings(wf)
+    .filter(([path, value]) => /DATABASE_URL/.test(path) || /DATABASE_URL/.test(value))
+    .map(([path]) => path);
+  assert.deepEqual(
+    ambientDatabaseUrl,
+    [],
+    `the workflow must never set or read an ambient DATABASE_URL; got ${JSON.stringify(ambientDatabaseUrl)}`
+  );
+}
+
+test("production-apply-homepage-ata.yml earns its NEON_API_KEY entry: dispatch-only, main-only, pinned to github.sha, secret on the apply step alone (#1947)", () => {
+  const doc = realWorkflows[ATA_HOMEPAGE_APPLY_WORKFLOW];
+  assert.ok(doc, `${ATA_HOMEPAGE_APPLY_WORKFLOW} must exist on disk`);
+  assertAtaHomepageApplyTrustBoundary(doc);
+});
+
+test("mutation: production-apply-homepage-ata.yml trust boundary rejects each weakened shape (#1947)", () => {
+  const base = /** @type {Record<string, any>} */ (realWorkflows[ATA_HOMEPAGE_APPLY_WORKFLOW]);
+  assert.doesNotThrow(() => assertAtaHomepageApplyTrustBoundary(structuredClone(base)));
+  const jobId = Object.keys(base.jobs)[0];
+  /** @type {Array<[string, (doc: any) => void, RegExp]>} */
+  const mutations = [
+    ["added pull_request trigger", (doc) => { doc.on.pull_request = {}; }, /only trigger/],
+    ["apply defaults to true", (doc) => { doc.on.workflow_dispatch.inputs.apply.default = "true"; }, /dry run/],
+    ["manifest hash optional", (doc) => { doc.on.workflow_dispatch.inputs.manifest_sha256.required = false; }, /required input/],
+    ["checkout follows a branch", (doc) => {
+      const step = doc.jobs[jobId].steps.find((s) => /actions\/checkout/.test(String(s.uses ?? "")));
+      step.with.ref = "main";
+    }, /dispatched github\.sha/],
+    ["main refusal removed", (doc) => {
+      doc.jobs[jobId].steps = doc.jobs[jobId].steps.filter((s) => !/refs\/heads\/main/.test(String(s.run ?? "")));
+    }, /refs\/heads\/main/],
+    ["input interpolated into shell", (doc) => {
+      const step = doc.jobs[jobId].steps.find((s) => String(s.run ?? "").includes(ATA_HOMEPAGE_APPLY_SCRIPT));
+      step.run = `${step.run}\necho "\${{ inputs.manifest_sha256 }}"`;
+    }, /never interpolated into run/],
+    ["secret on a second step", (doc) => {
+      doc.jobs[jobId].steps[0].env = { ...(doc.jobs[jobId].steps[0].env ?? {}), NEON_API_KEY: "${{ secrets.NEON_API_KEY }}" };
+    }, /exactly one step/],
+    ["ambient DATABASE_URL set", (doc) => {
+      const step = doc.jobs[jobId].steps.find((s) => String(s.run ?? "").includes(ATA_HOMEPAGE_APPLY_SCRIPT));
+      step.env.DATABASE_URL = "postgres://example";
+    }, /DATABASE_URL/],
+    ["write permissions", (doc) => { doc.jobs[jobId].permissions = { contents: "write" }; }, /contents: read/],
+  ];
+  for (const [label, mutate, expected] of mutations) {
+    const doc = structuredClone(base);
+    mutate(doc);
+    assert.throws(() => assertAtaHomepageApplyTrustBoundary(doc), expected, `mutation "${label}" must be rejected`);
+  }
+});
+
 test("SHA pin on the real caller resolves to this tree's neon-rehearsal-cow.yml", () => {
   const realCaller = loadRealCaller();
   const uses = String(
