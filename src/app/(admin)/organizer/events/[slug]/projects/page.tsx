@@ -6,8 +6,12 @@
 export const dynamic = 'force-dynamic';
 
 import { notFound } from 'next/navigation';
+import { resolveClerkAdminRole } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { requireEventScopedPageAccess } from '@/lib/event-member';
+import {
+  hasDemoPreviewViewAccess,
+  requireEventScopedPageAccess,
+} from '@/lib/event-member';
 import { ensureAndListProjectTemplates } from '@/lib/project-template-seed';
 import ProjectsListManager from './projects-list-manager';
 
@@ -23,6 +27,14 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
     select: { id: true, slug: true, name: true, startDate: true },
   });
   if (!event) notFound();
+
+  // Team page is gated by requireAdminOrDemoEvent (site-global admin OR
+  // demo-preview), not event-scoped membership. Hide the in-page Team
+  // link for viewers who would bounce to /unauthorized (#1907).
+  const adminRole = await resolveClerkAdminRole();
+  const canAccessTeamPage =
+    (adminRole.status === 'ok' && adminRole.role === 'admin') ||
+    (await hasDemoPreviewViewAccess(event.id));
 
   // Event-scoped gate (cross-vendor review, #972 round 2) — see the sibling
   // [projectId]/page.tsx comment: OWNER/ADMIN EventMembers must be able to
@@ -68,6 +80,7 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
       eventId={event.id}
       slug={event.slug}
       readOnly={access.readOnly}
+      canAccessTeamPage={canAccessTeamPage}
       eventStartDate={
         event.startDate ? event.startDate.toISOString().slice(0, 10) : null
       }

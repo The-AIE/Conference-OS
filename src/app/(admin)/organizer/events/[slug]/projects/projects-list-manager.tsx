@@ -32,6 +32,7 @@ export default function ProjectsListManager({
   eventId,
   slug,
   readOnly,
+  canAccessTeamPage,
   projects,
   templates = [],
   eventStartDate = null,
@@ -39,6 +40,7 @@ export default function ProjectsListManager({
   eventId: string;
   slug: string;
   readOnly: boolean;
+  canAccessTeamPage: boolean;
   projects: ProjectRow[];
   /** Curated + custom Playbook templates (#973). */
   templates?: PlaybookTemplateOption[];
@@ -105,13 +107,15 @@ export default function ProjectsListManager({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Link
-            href={`/organizer/events/${slug}/projects/team`}
-            className="flex items-center gap-2 rounded-lg border border-gray-600 px-4 py-2 text-sm font-medium text-gray-200 hover:bg-gray-800"
-          >
-            <Users className="h-4 w-4" aria-hidden={true} />
-            Team
-          </Link>
+          {canAccessTeamPage && (
+            <Link
+              href={`/organizer/events/${slug}/projects/team`}
+              className="flex items-center gap-2 rounded-lg border border-gray-600 px-4 py-2 text-sm font-medium text-gray-200 hover:bg-gray-800"
+            >
+              <Users className="h-4 w-4" aria-hidden={true} />
+              Team
+            </Link>
+          )}
           {!readOnly && (
             <>
               <button
