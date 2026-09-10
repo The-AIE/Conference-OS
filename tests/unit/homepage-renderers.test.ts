@@ -151,6 +151,7 @@ const fullCtx: HomeRenderContext = {
     scheduleCtaLabel: 'View schedule',
   },
   campaignPhase: null,
+  featuredEventCta: null,
   siteName: 'Helios Summit',
   tagline: 'Operators, not spectators',
   posts: [
@@ -209,6 +210,7 @@ const minimalCtx: HomeRenderContext = {
     scheduleCtaLabel: 'Schedule',
   },
   campaignPhase: null,
+  featuredEventCta: null,
   siteName: 'ConferenceOS',
   tagline: null,
   posts: [],
@@ -604,6 +606,8 @@ describe('HERO campaign CTA parity', () => {
       scheduleStatus: 'PUBLISHED',
       venue: null,
     },
+    // What `/` passes: the fallback button goes to the featured event's page.
+    featuredEventCta: { href: '/events/helios-2027', external: false },
   };
 
   it('keeps the existing hero destinations when no phase resolves', () => {
@@ -613,6 +617,52 @@ describe('HERO campaign CTA parity', () => {
     expect(html).toContain('>Get tickets</a>');
     expect(html).toContain('href="/events/helios-2027/schedule"');
     expect(html).toContain('>View schedule</a>');
+  });
+
+  // #1973: on the featured event's own page the fallback button must never be
+  // a self-link; the page passes its registration destination or null. The
+  // countdown's event link is a separate element, so assertions read the
+  // button's own anchor rather than the whole markup.
+  const registerButton = (html: string) =>
+    /<a\b([^>]*)>Get tickets(?:<[^>]*>)*<\/a>/.exec(html)?.[1] ?? null;
+
+  it('sends the fallback button to registration when composed on the event page', () => {
+    const html = markup('HERO', {
+      ...featuredCtx,
+      featuredEventCta: { href: '/events/helios-2027/register', external: false },
+    });
+    const button = registerButton(html);
+
+    expect(button).toContain('href="/events/helios-2027/register"');
+    expect(button).not.toContain('target="_blank"');
+    expect(html).toContain('href="/events/helios-2027/schedule"');
+  });
+
+  it('renders an external registration destination as a new-tab link', () => {
+    const html = markup('HERO', {
+      ...featuredCtx,
+      featuredEventCta: { href: 'https://tickets.example.test/helios', external: true },
+    });
+    const button = registerButton(html);
+
+    expect(button).toContain('href="https://tickets.example.test/helios"');
+    expect(button).toContain('target="_blank"');
+    expect(button).toContain('rel="noopener noreferrer"');
+  });
+
+  it('omits the fallback button when the event has nothing to register for', () => {
+    const html = markup('HERO', { ...featuredCtx, featuredEventCta: null });
+
+    expect(registerButton(html)).toBeNull();
+    // The schedule link is gated separately and survives.
+    expect(html).toContain('href="/events/helios-2027/schedule"');
+    expect(html).toContain('>View schedule</a>');
+  });
+
+  it('the root shape still targets the event page (regression guard for the guard)', () => {
+    expect(registerButton(markup('HERO', featuredCtx))).toContain(
+      'href="/events/helios-2027"',
+    );
   });
 
   it('keeps the event-status pulse static unless motion is safe', () => {

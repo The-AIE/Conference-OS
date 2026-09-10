@@ -99,6 +99,14 @@ export interface HomeRenderContext {
   featuredCaps: HomeFeaturedCaps;
   /** One request-scoped phase shared with the sticky public header. */
   campaignPhase: ResolvedCampaignPhase | null;
+  /**
+   * Where the hero's primary button goes when no campaign phase supplies a
+   * CTA. On `/` it is the featured event's page; on that event's own page
+   * (#1973) it is the event's registration destination, or null to omit the
+   * button — the same gate the standard event hero applies. Never the
+   * current page.
+   */
+  featuredEventCta: { href: string; external: boolean } | null;
   siteName: string;
   tagline: string | null;
   posts: HomePost[];
@@ -269,12 +277,24 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
                 </>
               ) : (
                 <>
-                  <Link
-                    href={`/events/${ctx.featured.slug}`}
-                    className="inline-flex items-center gap-2 rounded-full bg-[#b93700] px-7 py-3.5 text-sm font-bold text-white transition hover:brightness-110"
-                  >
-                    {ctx.featuredCaps.registerCtaLabel}
-                  </Link>
+                  {ctx.featuredEventCta && ctx.featuredEventCta.external ? (
+                    <a
+                      href={ctx.featuredEventCta.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 rounded-full bg-[#b93700] px-7 py-3.5 text-sm font-bold text-white transition hover:brightness-110"
+                    >
+                      {ctx.featuredCaps.registerCtaLabel}
+                      <ArrowUpRight aria-hidden="true" size={14} />
+                    </a>
+                  ) : ctx.featuredEventCta ? (
+                    <Link
+                      href={ctx.featuredEventCta.href}
+                      className="inline-flex items-center gap-2 rounded-full bg-[#b93700] px-7 py-3.5 text-sm font-bold text-white transition hover:brightness-110"
+                    >
+                      {ctx.featuredCaps.registerCtaLabel}
+                    </Link>
+                  ) : null}
                   {ctx.featuredCaps.showScheduleCta &&
                     isSchedulePublished(ctx.featured.scheduleStatus) && (
                     <Link

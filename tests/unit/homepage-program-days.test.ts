@@ -68,6 +68,7 @@ function context(programDays: unknown): HomeRenderContext {
     org: null,
     featured: null,
     campaignPhase: null,
+    featuredEventCta: null,
     featuredCaps: {
       registerCtaLabel: 'Register',
       showScheduleCta: false,

@@ -66,6 +66,14 @@ import {
   getTicketInventoryCounts,
   type TicketInventoryCount,
 } from './register/inventory';
+// #1973: the featured event's landing page renders the organization's
+// composed homepage section plan (same builder, same renderers as `/`).
+import { RENDERERS } from '@/components/homepage-renderers';
+import { shouldRenderComposedFeaturedEvent } from '@/lib/featured-event-composition';
+import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
+import { renderHomepage } from '@/lib/homepage-compose';
+import { buildHomeRenderContext } from '@/lib/homepage-render-context';
+import { HomepageCampaignPhaseBridge } from '../../homepage-campaign-phase-client';
 
 interface EventPageProps {
   params: Promise<{
@@ -200,11 +208,75 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   // The sticky Demo Mode bar is rendered by the event layout (site-wide).
   const validDemoRole = event.demoMode ? parseDemoRole(demoRole) : null;
 
+  // #322: the /register purchasable-inventory gate (sold out / outside the
+  // sale window never shows "Get Tickets"). Shared by both render paths.
+  const loadHasPurchasableTicketTypes = async (): Promise<boolean> => {
+    const ticketInventory =
+      ticketCta.kind === 'native'
+        ? await getTicketInventoryCounts(event.ticketTypes, { eventId: event.id }, now)
+        : new Map<string, TicketInventoryCount>();
+    return annotatePublicTicketsWithLadders(
+      event.ticketTypes.map((ticket) => ({
+        ...ticket,
+        remaining: ticketInventory.get(ticket.id)?.remaining ?? ticket.quantity,
+      })),
+      new Map(
+        [...ticketInventory.entries()].map(([id, count]) => [
+          id,
+          { occupied: count.occupied, remaining: count.remaining },
+        ])
+      ),
+      now
+    ).some((ticket) => ticket.purchasable);
+  };
+
+  // #1973: the featured event IS the composed home. With an adopted registry
+  // (explicit rows, not the zero-row default) and no demo projection, render
+  // the plan `/` renders — before the standard page's queries. Metadata,
+  // referral capture, the event layout and EventWrapper are shared.
+  const campaignState = await loadHomepageCampaignState();
+  if (
+    shouldRenderComposedFeaturedEvent({
+      adopted: campaignState.adopted,
+      featuredEventId: campaignState.featuredEventId,
+      eventId: event.id,
+      demoRole: validDemoRole,
+    })
+  ) {
+    // The composed hero's fallback button must not link to this page: use the
+    // registration destination under the standard hero's gate (#784 / #322).
+    const showRegister = shouldShowHeroGetTicketsCta({
+      ticketCtaKind: ticketCta.kind,
+      hasTicketTypes: await loadHasPurchasableTicketTypes(),
+      customHeroCta: false,
+    });
+    const featuredEventCta =
+      showRegister && ticketCta.kind !== 'hidden'
+        ? { href: ticketCta.href, external: ticketCta.kind === 'external' }
+        : null;
+    const ctx = await buildHomeRenderContext(campaignState, { featuredEventCta });
+    return (
+      <EventWrapper
+        eventSlug={eventSlug}
+        agentName={event.agentName}
+        agentEnabled={event.agentEnabled}
+        agentGreeting={event.agentGreeting}
+        agentAvatarUrl={event.agentAvatarUrl}
+        supportEmail={event.supportEmail}
+      >
+        <div className="min-h-screen bg-space-900">
+          <HomepageCampaignPhaseBridge phase={campaignState.phase} />
+          {renderHomepage(campaignState.plan, RENDERERS, ctx)}
+        </div>
+      </EventWrapper>
+    );
+  }
+
   const [
     localTestimonials,
     crossEventTestimonials,
     conferenceSocialProof,
-    ticketInventory,
+    hasPurchasableTicketTypes,
     featuredSessions,
     featuredSpeakers,
     keynoteSessions,
@@ -216,9 +288,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     loadEventApprovedTestimonials(event.id),
     loadCrossEventHighlightedTestimonials({ excludeEventId: event.id }),
     loadPublicEventReviewSocialProof(event.id),
-    ticketCta.kind === 'native'
-      ? getTicketInventoryCounts(event.ticketTypes, { eventId: event.id }, now)
-      : Promise.resolve(new Map<string, TicketInventoryCount>()),
+    loadHasPurchasableTicketTypes(),
     loadEventFeaturedSessions({
       eventId: event.id,
       startDate: event.startDate,
@@ -242,25 +312,6 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   ]);
   // TODO(#1698 follow-up): wire a load-more control on the attendee-orgs
   // marquee using attendeeOrgsPage.nextCursor.
-
-  // #322 fix: same purchasable-inventory gate used by /register
-  // (getRegistrationAvailability / annotatePublicTicketsWithLadders) so the
-  // hero CTA never shows "Get Tickets" for an event whose only ticket types
-  // are sold out or outside their sale window (raw `_count.ticketTypes`
-  // cannot see any of that).
-  const hasPurchasableTicketTypes = annotatePublicTicketsWithLadders(
-    event.ticketTypes.map((ticket) => ({
-      ...ticket,
-      remaining: ticketInventory.get(ticket.id)?.remaining ?? ticket.quantity,
-    })),
-    new Map(
-      [...ticketInventory.entries()].map(([id, count]) => [
-        id,
-        { occupied: count.occupied, remaining: count.remaining },
-      ])
-    ),
-    now
-  ).some((ticket) => ticket.purchasable);
 
   const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');

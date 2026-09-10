@@ -31,7 +31,9 @@ describe('speaker blurb storage and projection contract (#1848)', () => {
 
   it('projects the stored value for a future renderer without rendering it in the grid', async () => {
     const [page, pastSpeakers] = await Promise.all([
-      readFile('src/app/(public)/page.tsx', 'utf8'),
+      // #1973: the past-speaker projection moved from the root page into the
+      // shared render-context builder (both `/` and the featured event's page).
+      readFile('src/lib/homepage-render-context.ts', 'utf8'),
       readFile('src/components/past-speakers.tsx', 'utf8'),
     ]);
 
