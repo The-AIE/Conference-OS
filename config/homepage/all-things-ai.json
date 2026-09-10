@@ -39,23 +39,23 @@
         "tiles": [
           {
             "value": "47%",
-            "label": "hold budget authority — they can approve the purchase without asking anyone.",
-            "source": "All Things AI registration data, 2025–2026 (6,090 attendees)"
+            "label": "hold purchase influence over what their organization buys.",
+            "source": "All Things AI registration data, 2025–2026 (6,090 registrations)"
           },
           {
             "value": "1,897",
             "label": "distinct employers have sent someone to All Things AI.",
-            "source": "All Things AI registration data, 2025–2026"
+            "source": "All Things AI registration data, 2025–2026 (6,090 registrations)"
           },
           {
             "value": "26%",
             "label": "are manager-level and above.",
-            "source": "All Things AI registration data, 2025–2026 (6,090 attendees)"
+            "source": "All Things AI registration data, 2025–2026 (6,090 registrations)"
           },
           {
             "value": "39%",
             "label": "work at companies with fewer than 100 people.",
-            "source": "All Things AI registration data, 2025–2026 (6,090 attendees)"
+            "source": "All Things AI registration data, 2025–2026 (6,090 registrations)"
           },
           {
             "value": "10",
@@ -65,7 +65,7 @@
           {
             "value": "10%",
             "label": "travel in from outside North Carolina.",
-            "source": "All Things AI registration data, 2025–2026 (6,090 attendees)"
+            "source": "All Things AI registration data, 2025–2026 (6,090 registrations)"
           }
         ]
       }
@@ -99,13 +99,13 @@
         "title": "We built the conference we wanted to attend.",
         "body": [
           "Building the technology was only ever half the work. The other half is making sure people get the chance to learn to use it — responsibly, and productively — and that half needed somewhere to happen. So we built somewhere.",
-          "Then it sold out. Ten tracks, and the people who make the decisions.",
           "— Todd Lewis & Mark Hinkle, founders"
         ],
         "figure": {
           "imageUrl": "https://allthingsai.org/2026-todd-mark.jpg",
           "alt": "Todd Lewis and Mark Hinkle, founders of All Things AI"
-        }
+        },
+        "question": "Then it sold out. Ten tracks, and the people who make the decisions."
       }
     },
     {
