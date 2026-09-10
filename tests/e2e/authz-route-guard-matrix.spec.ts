@@ -865,6 +865,15 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
  * only receive segments with matching event-scoped page guards.
  */
 async function collectEventNavHrefs(page: Page): Promise<string[]> {
+  // A denied viewer correctly lands outside the event workspace entirely
+  // (e.g. REVIEWER redirected to /unauthorized from a page their role can't
+  // reach) — no sidebar nav is ever mounted there, and that is not the
+  // "markup changed" failure this function guards against. Only pages that
+  // are supposed to render the workspace shell get the fail-closed throw.
+  if (new URL(page.url()).pathname === '/unauthorized') {
+    return [];
+  }
+
   const nav = page.locator(
     '#event-desktop-navigation, #event-mobile-navigation-dialog #event-mobile-navigation'
   );
@@ -947,5 +956,22 @@ test.describe('collectEventNavHrefs selector oracle (#1963)', () => {
     const hrefs = await collectEventNavHrefs(page);
     expect(hrefs).toEqual([NAV_ANALYTICS]);
     expect(hrefs).not.toContain(PUBLIC_COLLISION);
+  });
+
+  test('returns empty (does not throw) when a denied viewer lands on /unauthorized', async ({
+    page,
+  }) => {
+    // A denied viewer (e.g. REVIEWER redirected out of a CFP page they can't
+    // reach) lands entirely outside the event workspace shell — no sidebar
+    // nav is ever mounted there. That is a correct "nothing advertised"
+    // outcome, not the "markup changed" case the fail-closed throw guards
+    // against (round-2 finding).
+    await page.route('**/unauthorized', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<html><body></body></html>' })
+    );
+    await page.goto('https://example.test/unauthorized');
+
+    const hrefs = await collectEventNavHrefs(page);
+    expect(hrefs).toEqual([]);
   });
 });
