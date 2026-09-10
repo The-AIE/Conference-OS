@@ -14,8 +14,9 @@
  */
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionRecordingEmbed } from '../../src/components/session-recording-embed';
+import { buildContentSecurityPolicy } from '../../src/lib/security-headers';
 
 describe('SessionRecordingEmbed video-id validation', () => {
   let container: HTMLDivElement;
@@ -90,5 +91,62 @@ describe('SessionRecordingEmbed video-id validation', () => {
     expect(link?.getAttribute('href')).toBe(
       'https://example.com/recording.mp4'
     );
+  });
+});
+
+describe('SessionRecordingEmbed compact YouTube thumbnail CSP (#1911)', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    // Isolate img-src from IMAGE_REMOTE_HOSTS so the thumbnail origin can
+    // only come from the static allowlist, not environment injection.
+    vi.stubEnv('IMAGE_REMOTE_HOSTS', '');
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    (
+      globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllEnvs();
+  });
+
+  it('allows only the exact YouTube thumbnail origin in img-src', async () => {
+    await act(async () => {
+      root.render(
+        createElement(SessionRecordingEmbed, {
+          url: 'https://www.youtube.com/watch?v=aircAruvnKk',
+          title: 'Test session',
+          compact: true,
+        })
+      );
+    });
+
+    const img = container.querySelector('img');
+    expect(img).not.toBeNull();
+    const imgSrc = img!.getAttribute('src');
+    expect(imgSrc).toBeTruthy();
+    const origin = new URL(imgSrc!).origin;
+    expect(origin).toBe('https://i.ytimg.com');
+
+    const csp = buildContentSecurityPolicy({ nonce: 'test-nonce' });
+    const imgSrcDirective = csp
+      .split(';')
+      .find((d) => d.trim().startsWith('img-src'));
+    expect(imgSrcDirective, 'missing CSP directive img-src').toBeDefined();
+    const imgSources = imgSrcDirective!.trim().split(/\s+/).slice(1);
+
+    expect(imgSources.filter((s) => s === origin)).toHaveLength(1);
+    expect(imgSources.filter((s) => /ytimg/i.test(s))).toEqual([origin]);
+    expect(imgSources).not.toContain('https:');
+    expect(imgSources).not.toContain('*');
+    expect(imgSources).toContain("'self'");
+    expect(imgSources).toContain('data:');
+    expect(imgSources).toContain('blob:');
   });
 });
