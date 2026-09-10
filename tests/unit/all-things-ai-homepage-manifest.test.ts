@@ -65,31 +65,71 @@ interface MutableManifest {
   sections: MutableManifestSection[];
 }
 
-const EXPECTED_SECTIONS: readonly ManifestSection[] = [
-  { key: "hero", type: "HERO", isVisible: true, config: {} },
-  { key: "audience", type: "AUDIENCE_BAND", isVisible: false, config: {} },
-  { key: "collage", type: "PHOTO_COLLAGE", isVisible: false, config: {} },
-  { key: "testimonials", type: "TESTIMONIALS", isVisible: false, config: {} },
-  {
-    key: "speakers",
-    type: "SPEAKERS",
-    isVisible: true,
-    config: { style: "flip" },
-  },
-  { key: "story", type: "MANIFESTO", isVisible: false, config: {} },
-  { key: "place", type: "PLACE", isVisible: false, config: {} },
-  { key: "theme", type: "MANIFESTO", isVisible: true, config: {} },
-  { key: "days", type: "PROGRAM_DAYS", isVisible: true, config: {} },
-  { key: "tracks", type: "TRACKS", isVisible: true, config: {} },
-  { key: "tickets", type: "TICKETS", isVisible: false, config: {} },
-  { key: "sponsorship", type: "SPONSORSHIP", isVisible: false, config: {} },
-  { key: "commitment", type: "COMMITMENT", isVisible: true, config: {} },
-  { key: "watch", type: "SESSION_LIBRARY", isVisible: false, config: {} },
-  { key: "join", type: "NEWSLETTER", isVisible: false, config: {} },
+/**
+ * Owner-approved row identity for the All Things AI root homepage: the
+ * 2027 comp approved 2026-09-05 (order, type, visibility). Content lives in
+ * the manifest and is pinned by APPROVED_MANIFEST_SHA256 below — the same
+ * value the production apply workflow (#1947) requires as its dispatch
+ * input — so a content change is a deliberate, reviewed edit to this pin.
+ *
+ * Display-only types (PHOTO_COLLAGE, TESTIMONIALS, EVENTS_DIRECTORY,
+ * SPONSOR_MARQUEE, SPONSORSHIP, NEWSLETTER, CONTACT) have no config schema
+ * and can only be seeded hidden; TICKETS / SESSION_LIBRARY stay hidden until
+ * their data exists. They are flipped visible after adoption, not here.
+ */
+interface ExpectedSection {
+  readonly key: string;
+  readonly type: HomepageSectionType;
+  readonly isVisible: boolean;
+}
+
+const EXPECTED_SECTIONS: readonly ExpectedSection[] = [
+  { key: "hero", type: "HERO", isVisible: true },
+  { key: "audience", type: "AUDIENCE_BAND", isVisible: true },
+  { key: "collage", type: "PHOTO_COLLAGE", isVisible: false },
+  { key: "testimonials", type: "TESTIMONIALS", isVisible: false },
+  { key: "speakers", type: "SPEAKERS", isVisible: true },
+  { key: "story", type: "MANIFESTO", isVisible: true },
+  { key: "place", type: "PLACE", isVisible: true },
+  { key: "theme", type: "MANIFESTO", isVisible: true },
+  { key: "days", type: "PROGRAM_DAYS", isVisible: true },
+  { key: "tracks", type: "TRACKS", isVisible: true },
+  { key: "events", type: "EVENTS_DIRECTORY", isVisible: false },
+  { key: "tickets", type: "TICKETS", isVisible: false },
+  { key: "sponsors", type: "SPONSOR_MARQUEE", isVisible: false },
+  { key: "sponsorship", type: "SPONSORSHIP", isVisible: false },
+  { key: "commitment", type: "COMMITMENT", isVisible: true },
+  { key: "watch", type: "SESSION_LIBRARY", isVisible: false },
+  { key: "join", type: "NEWSLETTER", isVisible: false },
+  { key: "contact", type: "CONTACT", isVisible: false },
 ];
 
-const RESTRICTED_CONFIG_CONTENT =
-  /price|seat|scarcity|consent|legal|testimonial|media|https?:|eventslug|recording|source|cta|destination|organizationid|eventid|sectionid/iu;
+const ROW_COUNT = EXPECTED_SECTIONS.length;
+
+/** SHA-256 of config/homepage/all-things-ai.json as approved. Update deliberately. */
+const APPROVED_MANIFEST_SHA256 =
+  "1d27aabec2109bcea335a701ed2f9b778ff2fd4d317667706632c7b9c9a4a2ff";
+
+/**
+ * Config keys that name tenant-internal rows. A manifest is portable content;
+ * it must never carry database identity, which the seed assigns at apply time.
+ * Checked on KEYS at every depth — a value-substring scan trips on ordinary
+ * copy ("expectation" contains "cta") and on fields the schemas require
+ * (AUDIENCE_BAND tiles need `source`, PLACE facts need an https `sourceHref`).
+ */
+const RESTRICTED_CONFIG_KEY = /^(id|organizationId|eventId|sectionId)$/u;
+
+function collectKeys(value: unknown, into: string[] = []): string[] {
+  if (Array.isArray(value)) {
+    for (const item of value) collectKeys(item, into);
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, child] of Object.entries(value)) {
+      into.push(key);
+      collectKeys(child, into);
+    }
+  }
+  return into;
+}
 
 function isPlainOwnDataRecord(
   value: unknown,
@@ -152,8 +192,11 @@ function validateManifestContract(value: unknown): asserts value is Manifest {
     }
     if (!isPlainOwnDataRecord(candidate.config))
       throw new Error("invalid config");
-    if (JSON.stringify(candidate.config) !== JSON.stringify(expected.config)) {
-      throw new Error("unexpected config");
+    const restrictedKeys = collectKeys(candidate.config).filter((key) =>
+      RESTRICTED_CONFIG_KEY.test(key),
+    );
+    if (restrictedKeys.length > 0) {
+      throw new Error("restricted tenant identity in config");
     }
 
     if (candidate.isVisible) {
@@ -162,6 +205,13 @@ function validateManifestContract(value: unknown): asserts value is Manifest {
         candidate.config,
       );
       if (!normalized) throw new Error("visible config does not parse");
+      // The organizer save action's round-trip gate: normalizing the
+      // normalized output must be a fixed point, or the row would drift on
+      // its first admin save.
+      const again = parseHomepageSectionConfig(candidate.type, normalized);
+      if (JSON.stringify(again) !== JSON.stringify(normalized)) {
+        throw new Error("visible config is not idempotent");
+      }
       if (candidate.type === "SPEAKERS" && normalized.style !== "flip") {
         throw new Error("speakers must use flip style");
       }
@@ -169,13 +219,6 @@ function validateManifestContract(value: unknown): asserts value is Manifest {
       throw new Error("hidden config must stay inert");
     }
     seen.add(candidate.key);
-  }
-
-  const serializedConfigs = JSON.stringify(
-    value.sections.map((section) => section.config),
-  );
-  if (RESTRICTED_CONFIG_CONTENT.test(serializedConfigs)) {
-    throw new Error("restricted tenant or business value");
   }
 }
 
@@ -266,32 +309,42 @@ async function execute(
   };
 }
 
+/** Mutants start from the REAL approved manifest so each change is the only defect. */
 function mutate(change: (manifest: MutableManifest) => void) {
-  const value: MutableManifest = cloneJson({
-    version: 1,
-    sections: [...EXPECTED_SECTIONS],
-  });
+  const value = cloneJson(parseManifest()) as unknown as MutableManifest;
   change(value);
   return value;
 }
+
+const HIDDEN_COLLAGE = 2;
+const SPEAKERS = 4;
+const HIDDEN_TICKETS = 11;
+const HIDDEN_SPONSORSHIP = 13;
+const LAST = ROW_COUNT - 1;
 
 const MANIFEST_MUTANTS: Array<[string, (manifest: MutableManifest) => void]> = [
   [
     "visible inert row",
     (manifest) => {
-      manifest.sections[1]!.isVisible = true;
+      manifest.sections[HIDDEN_COLLAGE]!.isVisible = true;
     },
   ],
   [
     "nonempty inert row",
     (manifest) => {
-      manifest.sections[10]!.config = { invented: true };
+      manifest.sections[HIDDEN_TICKETS]!.config = { invented: true };
+    },
+  ],
+  [
+    "hidden row flipped visible with content",
+    (manifest) => {
+      manifest.sections[HIDDEN_SPONSORSHIP]!.isVisible = true;
     },
   ],
   [
     "duplicate key",
     (manifest) => {
-      manifest.sections[14]!.key = "hero";
+      manifest.sections[LAST]!.key = "hero";
     },
   ],
   [
@@ -304,36 +357,64 @@ const MANIFEST_MUTANTS: Array<[string, (manifest: MutableManifest) => void]> = [
     },
   ],
   [
-    "unknown type",
+    "dropped row",
     (manifest) => {
-      manifest.sections[14]!.type = "UNKNOWN";
+      manifest.sections.pop();
     },
   ],
   [
-    "database id field",
+    "unknown type",
+    (manifest) => {
+      manifest.sections[LAST]!.type = "UNKNOWN";
+    },
+  ],
+  [
+    "database id field on a section",
     (manifest) => {
       manifest.sections[0]!.id = "internal-id";
     },
   ],
   [
-    "restricted value",
+    "tenant identity inside a visible config",
     (manifest) => {
-      manifest.sections[11]!.config = { cta: "/sponsors" };
+      (manifest.sections[0]!.config as Record<string, unknown>).organizationId =
+        "org_internal";
+    },
+  ],
+  [
+    "tenant identity nested inside config content",
+    (manifest) => {
+      const config = manifest.sections[0]!.config as { slides: unknown[] };
+      (config.slides[0] as Record<string, unknown>).eventId = "evt_internal";
+    },
+  ],
+  [
+    "visible config the parser rejects (nested past the depth budget)",
+    (manifest) => {
+      let deep: Record<string, unknown> = { leaf: true };
+      for (let level = 0; level < 10; level += 1) deep = { deeper: deep };
+      manifest.sections[0]!.config = {
+        ...(manifest.sections[0]!.config as Record<string, unknown>),
+        deep,
+      };
     },
   ],
   [
     "speaker default regression",
     (manifest) => {
-      manifest.sections[4]!.config = { style: "grid" };
+      manifest.sections[SPEAKERS]!.config = { style: "grid" };
     },
   ],
 ];
 
 describe("All Things AI homepage manifest (#1851)", () => {
-  it("is the exact owner-approved versioned fifteen-row contract", () => {
+  it("is the exact owner-approved versioned eighteen-row contract at the pinned content SHA", () => {
     const manifest = parseManifest();
 
-    expect(manifest).toEqual({ version: 1, sections: EXPECTED_SECTIONS });
+    expect(manifest.version).toBe(1);
+    expect(createHash("sha256").update(MANIFEST_BYTES).digest("hex")).toBe(
+      APPROVED_MANIFEST_SHA256,
+    );
     expect(
       manifest.sections.map((section, orderIndex) => ({
         key: section.key,
@@ -351,7 +432,7 @@ describe("All Things AI homepage manifest (#1851)", () => {
     );
   });
 
-  it("plans all fifteen creates in the default dry run without writing", async () => {
+  it("plans all eighteencreates in the default dry run without writing", async () => {
     const harness = createDatabaseHarness();
     const result = await execute(harness, false);
 
@@ -364,13 +445,13 @@ describe("All Things AI homepage manifest (#1851)", () => {
       creates: EXPECTED_SECTIONS.map((section) => section.key),
       noOps: [],
       conflicts: [],
-      counts: { creates: 15, noOps: 0, conflicts: 0 },
+      counts: { creates: ROW_COUNT, noOps: 0, conflicts: 0 },
     });
     expect(harness.created).toEqual([]);
     expect(harness.committed).toEqual([]);
   });
 
-  it("applies all fifteen rows through the real seed engine and keeps hidden rows inert", async () => {
+  it("applies all eighteenrows through the real seed engine and keeps hidden rows inert", async () => {
     const manifest = parseManifest();
     const harness = createDatabaseHarness();
     const result = await execute(harness, true);
@@ -387,9 +468,9 @@ describe("All Things AI homepage manifest (#1851)", () => {
       creates: EXPECTED_SECTIONS.map((section) => section.key),
       noOps: [],
       conflicts: [],
-      counts: { creates: 15, noOps: 0, conflicts: 0 },
+      counts: { creates: ROW_COUNT, noOps: 0, conflicts: 0 },
     });
-    expect(harness.created).toHaveLength(15);
+    expect(harness.created).toHaveLength(ROW_COUNT);
     expect(harness.eventReads).toEqual([]);
 
     for (const [orderIndex, created] of harness.created.entries()) {
@@ -408,7 +489,7 @@ describe("All Things AI homepage manifest (#1851)", () => {
     }
   });
 
-  it("plans fifteen no-ops on the second run without mutating rows", async () => {
+  it("plans eighteenno-ops on the second run without mutating rows", async () => {
     const harness = createDatabaseHarness();
     expect((await execute(harness, true)).code).toBe(0);
     const before = cloneJson(harness.committed);
@@ -423,10 +504,10 @@ describe("All Things AI homepage manifest (#1851)", () => {
       creates: [],
       noOps: EXPECTED_SECTIONS.map((section) => section.key),
       conflicts: [],
-      counts: { creates: 0, noOps: 15, conflicts: 0 },
+      counts: { creates: 0, noOps: ROW_COUNT, conflicts: 0 },
     });
     expect(harness.committed).toEqual(before);
-    expect(harness.created).toHaveLength(15);
+    expect(harness.created).toHaveLength(ROW_COUNT);
   });
 
   it.each(MANIFEST_MUTANTS)("rejects the %s mutation", (_name, change) => {
