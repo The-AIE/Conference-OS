@@ -66,6 +66,14 @@ import {
   getTicketInventoryCounts,
   type TicketInventoryCount,
 } from './register/inventory';
+// #1973: the featured event's landing page renders the organization's
+// composed homepage section plan (same builder, same renderers as `/`).
+import { RENDERERS } from '@/components/homepage-renderers';
+import { shouldRenderComposedFeaturedEvent } from '@/lib/featured-event-composition';
+import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
+import { renderHomepage } from '@/lib/homepage-compose';
+import { buildHomeRenderContext } from '@/lib/homepage-render-context';
+import { HomepageCampaignPhaseBridge } from '../../homepage-campaign-phase-client';
 
 interface EventPageProps {
   params: Promise<{
@@ -199,6 +207,38 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   // Demo Mode: role is validated server-side for landing-page projection.
   // The sticky Demo Mode bar is rendered by the event layout (site-wide).
   const validDemoRole = event.demoMode ? parseDemoRole(demoRole) : null;
+
+  // #1973: the organization's featured event IS the composed home. When the
+  // registry is adopted (explicit rows, not the zero-row default) and no demo
+  // projection is active, render the same plan `/` renders — before any of the
+  // standard landing page's queries run. Metadata, referral capture, the
+  // event layout (sub-nav, theme) and EventWrapper (support agent) are shared.
+  const campaignState = await loadHomepageCampaignState();
+  if (
+    shouldRenderComposedFeaturedEvent({
+      adopted: campaignState.adopted,
+      featuredEventId: campaignState.featuredEventId,
+      eventId: event.id,
+      demoRole: validDemoRole,
+    })
+  ) {
+    const ctx = await buildHomeRenderContext(campaignState);
+    return (
+      <EventWrapper
+        eventSlug={eventSlug}
+        agentName={event.agentName}
+        agentEnabled={event.agentEnabled}
+        agentGreeting={event.agentGreeting}
+        agentAvatarUrl={event.agentAvatarUrl}
+        supportEmail={event.supportEmail}
+      >
+        <div className="min-h-screen bg-space-900">
+          <HomepageCampaignPhaseBridge phase={campaignState.phase} />
+          {renderHomepage(campaignState.plan, RENDERERS, ctx)}
+        </div>
+      </EventWrapper>
+    );
+  }
 
   const [
     localTestimonials,

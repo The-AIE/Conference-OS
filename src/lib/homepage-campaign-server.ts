@@ -38,6 +38,13 @@ const HOMEPAGE_ANCHOR_TYPES = Object.freeze({
 export interface ResolvedCampaignState {
   readonly organizationId: string | null;
   readonly featuredEventId: string | null;
+  /**
+   * True only when the organization has explicit HomepageSection rows. False
+   * for the zero-row DEFAULT_SECTION_ORDER fallback and for a registry read
+   * that failed (#1973: the featured event's page composes only an adopted
+   * registry, never the compatibility default).
+   */
+  readonly adopted: boolean;
   readonly phase: ResolvedCampaignPhase | null;
   readonly plan: readonly HomepageCampaignPlanEntry[];
 }
@@ -108,6 +115,7 @@ export async function resolveHomepageCampaignState(): Promise<ResolvedCampaignSt
   return Object.freeze({
     organizationId: organization?.id ?? null,
     featuredEventId: organization?.featuredEventId ?? null,
+    adopted: snapshot.status === 'adopted',
     phase,
     plan,
   });
