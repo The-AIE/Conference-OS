@@ -866,18 +866,15 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
  */
 async function collectEventNavHrefs(page: Page): Promise<string[]> {
   const nav = page.locator(
-    'nav[aria-label="Event pages"], nav[aria-label="Event navigation"]'
+    '#event-desktop-navigation, #event-mobile-navigation-dialog #event-mobile-navigation'
   );
-  if ((await nav.count()) === 0) {
-    // Fallback: any organizer sidebar links under the event path.
-    const links = page.locator('a[href*="/organizer/events/"]');
-    const hrefs = await links.evaluateAll((els) =>
-      els
-        .map((el) => el.getAttribute('href'))
-        .filter((h): h is string => Boolean(h))
-    );
-    return [...new Set(hrefs)].filter(
-      (h) => h.startsWith('/organizer/events/') && !h.includes('#')
+  const navCount = await nav.count();
+  if (navCount === 0) {
+    throw new Error(
+      'collectEventNavHrefs: found neither #event-desktop-navigation nor ' +
+        '#event-mobile-navigation-dialog #event-mobile-navigation. The organizer sidebar nav ' +
+        'markup may have changed — refusing to fall back to a page-wide link scrape, which is ' +
+        'how this exact class of bug (#1963) went undetected.'
     );
   }
 
@@ -891,3 +888,64 @@ async function collectEventNavHrefs(page: Page): Promise<string[]> {
     );
   return [...new Set(hrefs)];
 }
+
+/**
+ * Clerk-independent oracle for collectEventNavHrefs (#1963). Static HTML via
+ * page.setContent — no Clerk, no DB, no dev server. The positive case is the
+ * assertion that would have caught the original page-wide scrape defect.
+ */
+test.describe('collectEventNavHrefs selector oracle (#1963)', () => {
+  const NAV_ANALYTICS = '/organizer/events/acme-2027/analytics';
+  const NAV_PROJECTS = '/organizer/events/acme-2027/projects';
+  const DECOY_TEAM = '/organizer/events/acme-2027/projects/team';
+  const PUBLIC_COLLISION = '/public-event-mobile';
+
+  test('returns only sidebar nav hrefs and excludes in-page decoy links', async ({
+    page,
+  }) => {
+    await page.setContent(`
+      <aside aria-label="Acme 2027 event navigation">
+        <nav id="event-desktop-navigation" aria-label="Acme 2027 event pages">
+          <a href="${NAV_ANALYTICS}">Analytics</a>
+          <a href="${NAV_PROJECTS}">Projects</a>
+        </nav>
+      </aside>
+      <a href="${DECOY_TEAM}">Team</a>
+    `);
+
+    const hrefs = await collectEventNavHrefs(page);
+    expect(hrefs).toEqual([NAV_ANALYTICS, NAV_PROJECTS]);
+    expect(hrefs).not.toContain(DECOY_TEAM);
+  });
+
+  test('throws when neither organizer nav id is present (fail closed)', async ({
+    page,
+  }) => {
+    await page.setContent(`
+      <a href="${DECOY_TEAM}">Team</a>
+    `);
+
+    await expect(collectEventNavHrefs(page)).rejects.toThrow(
+      /refusing to fall back to a page-wide link scrape/
+    );
+  });
+
+  test('matches only #event-mobile-navigation inside #event-mobile-navigation-dialog', async ({
+    page,
+  }) => {
+    await page.setContent(`
+      <nav id="event-mobile-navigation" aria-label="Event navigation mobile">
+        <a href="${PUBLIC_COLLISION}">Public collision</a>
+      </nav>
+      <aside id="event-mobile-navigation-dialog" aria-label="Acme 2027 event navigation">
+        <nav id="event-mobile-navigation" aria-label="Acme 2027 event pages">
+          <a href="${NAV_ANALYTICS}">Analytics</a>
+        </nav>
+      </aside>
+    `);
+
+    const hrefs = await collectEventNavHrefs(page);
+    expect(hrefs).toEqual([NAV_ANALYTICS]);
+    expect(hrefs).not.toContain(PUBLIC_COLLISION);
+  });
+});
