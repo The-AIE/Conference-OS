@@ -33,7 +33,9 @@ import type { ResolvedCampaignPhase } from '@/lib/campaign-phase';
 const {
   injectedSectionData,
   loadHomepageCampaignState,
+  loadHomepageData,
   loadHomepageSectionData,
+  renderedFeaturedEventCta,
   renderedSectionData,
 } = vi.hoisted(() => ({
   injectedSectionData: Object.freeze(
@@ -42,7 +44,9 @@ const {
     }),
   ),
   loadHomepageCampaignState: vi.fn(),
+  loadHomepageData: vi.fn(),
   loadHomepageSectionData: vi.fn(),
+  renderedFeaturedEventCta: [] as unknown[],
   renderedSectionData: [] as unknown[],
 }));
 
@@ -61,62 +65,14 @@ vi.mock('@/components/homepage-renderers', async (importOriginal) => {
       ...actual.RENDERERS,
       HERO: (ctx: HomepageRenderers.HomeRenderContext, config: Record<string, unknown>) => {
         renderedSectionData.push(ctx.sectionData);
+        renderedFeaturedEventCta.push(ctx.featuredEventCta);
         return renderHero(ctx, config);
       },
     },
   };
 });
 
-vi.mock('@/lib/homepage-data', () => ({
-  loadHomepageData: async () => ({
-    nextEvent: null,
-    sponsors: [],
-    organization: {
-      id: 'org-1',
-      name: 'Helios Summit',
-      tagline: null,
-      featuredEvent: {
-        id: 'event-1',
-        eventType: 'CONFERENCE',
-        name: 'Helios Summit 2027',
-        description: null,
-        startDate: new Date('2027-05-01T00:00:00.000Z'),
-        endDate: new Date('2027-05-02T00:00:00.000Z'),
-        slug: 'helios-2027',
-        scheduleStatus: 'DRAFT',
-        venue: null,
-      },
-      featuredSpeakerNames: [],
-      sizzleVideoUrl: null,
-      heroBackgroundImageUrl: null,
-      heroBackgroundVideoUrl: null,
-      heroBackgroundPosterUrl: null,
-      heroHeadline: null,
-      heroSubhead: null,
-      sizzlePosterUrl: null,
-      contactEmail: 'hello@example.test',
-      logoUrl: null,
-      blurb: null,
-      location: null,
-      linkedinUrl: null,
-      youtubeUrl: null,
-      xUrl: null,
-      newsletterUrl: null,
-    },
-    pastSpeakerSessions: [],
-    posts: [
-      {
-        id: 'p1',
-        slug: 'zephyr-quarterly',
-        category: null,
-        title: 'Zephyr Quarterly',
-        excerpt: null,
-        publishedAt: null,
-        authorName: null,
-      },
-    ],
-  }),
-}));
+vi.mock('@/lib/homepage-data', () => ({ loadHomepageData }));
 
 vi.mock('@/lib/nav-items-query', () => ({
   getSiteFooterLegalLinks: async () => [],
@@ -192,6 +148,69 @@ vi.mock('@/components/demo-discovery', () => ({
 
 import Home from '@/app/(public)/page';
 
+const HELIOS_FEATURED_EVENT = Object.freeze({
+    id: 'event-1',
+    eventType: 'CONFERENCE',
+    name: 'Helios Summit 2027',
+    description: null,
+    startDate: new Date('2027-05-01T00:00:00.000Z'),
+    endDate: new Date('2027-05-02T00:00:00.000Z'),
+    slug: 'helios-2027',
+    scheduleStatus: 'DRAFT',
+    venue: null,
+  });
+
+/**
+ * The page's `loadHomepageData` result. The featured event defaults to
+ * helios-2027 so the builder's root-page CTA default has something to link
+ * to; pass `featuredEvent: null` (nextEvent is already null) to prove the
+ * default collapses to no CTA instead of a dangling `/events/undefined`.
+ */
+function homepageData({
+  featuredEvent = HELIOS_FEATURED_EVENT,
+}: {
+  featuredEvent?: typeof HELIOS_FEATURED_EVENT | null;
+} = {}) {
+  return {
+    nextEvent: null,
+    sponsors: [],
+    organization: {
+      id: 'org-1',
+      name: 'Helios Summit',
+      tagline: null,
+      featuredEvent,
+      featuredSpeakerNames: [],
+      sizzleVideoUrl: null,
+      heroBackgroundImageUrl: null,
+      heroBackgroundVideoUrl: null,
+      heroBackgroundPosterUrl: null,
+      heroHeadline: null,
+      heroSubhead: null,
+      sizzlePosterUrl: null,
+      contactEmail: 'hello@example.test',
+      logoUrl: null,
+      blurb: null,
+      location: null,
+      linkedinUrl: null,
+      youtubeUrl: null,
+      xUrl: null,
+      newsletterUrl: null,
+    },
+    pastSpeakerSessions: [],
+    posts: [
+      {
+        id: 'p1',
+        slug: 'zephyr-quarterly',
+        category: null,
+        title: 'Zephyr Quarterly',
+        excerpt: null,
+        publishedAt: null,
+        authorName: null,
+      },
+    ],
+  };
+}
+
 function row(type: HomepageSectionType, orderIndex: number): ResolvedSection {
   return {
     key: `row:${type}`,
@@ -205,7 +224,7 @@ function row(type: HomepageSectionType, orderIndex: number): ResolvedSection {
 function resolvedState(
   plan: readonly ResolvedSection[],
   phase: ResolvedCampaignPhase | null = null,
-  featuredEventId = 'event-1',
+  featuredEventId: string | null = 'event-1',
 ) {
   return Object.freeze({
     organizationId: 'org-1',
@@ -228,7 +247,10 @@ describe('homepage page data flow (#1846 lane B2)', () => {
     loadHomepageCampaignState.mockReset();
     loadHomepageSectionData.mockReset();
     loadHomepageSectionData.mockResolvedValue(injectedSectionData);
+    loadHomepageData.mockReset();
+    loadHomepageData.mockResolvedValue(homepageData());
     renderedSectionData.length = 0;
+    renderedFeaturedEventCta.length = 0;
   });
 
   it('renders the registry rows in registry order, not source order', async () => {
@@ -304,6 +326,35 @@ describe('homepage page data flow (#1846 lane B2)', () => {
     expect(html).toContain('https://tickets.example.test/helios');
     expect(html).toContain('Campaign secondary');
     expect(html).toContain('href="#subscribe"');
+  });
+
+  it('defaults the root hero CTA to the featured event page when no destination is passed (#1973)', async () => {
+    loadHomepageCampaignState.mockResolvedValue(
+      resolvedState([row('HERO', 0)]),
+    );
+
+    const html = await renderHome();
+
+    // `/` never passes featuredEventCta; the builder must derive it from the
+    // featured event's slug. homepage-renderers.test.ts supplies this value
+    // explicitly, so only this assertion catches a regression in the default.
+    expect(renderedFeaturedEventCta).toEqual([
+      { href: '/events/helios-2027', external: false },
+    ]);
+    expect(html).toContain('href="/events/helios-2027"');
+  });
+
+  it('defaults the root hero CTA to null when there is no featured or next event (#1973)', async () => {
+    loadHomepageData.mockResolvedValue(homepageData({ featuredEvent: null }));
+    loadHomepageCampaignState.mockResolvedValue(
+      resolvedState([row('HERO', 0)], null, null),
+    );
+
+    const html = await renderHome();
+
+    expect(renderedFeaturedEventCta).toEqual([null]);
+    expect(html).toContain(HERO_MARK);
+    expect(html).not.toContain('href="/events/');
   });
 
   it('keeps the hero on the same cached phase as the header when secondary data is stale', async () => {
