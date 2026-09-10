@@ -1,0 +1,129 @@
+name: production-apply-homepage-ata
+
+# ATA production homepage manifest apply (#1947).
+#
+# This is the only path allowed to write config/homepage/all-things-ai.json
+# into the ATA production database. scripts/seed-homepage-sections.ts run()
+# hard-refuses any production DATABASE_URL, with no bypass; this workflow
+# is the sibling entrypoint (runProductionApply) and is ATA-only by
+# constant. There is no install input, so dispatching cannot silently
+# target canonical production.
+#
+# Trust root (same as production-migrate.yml): dispatch must come from
+# refs/heads/main, then checkout the dispatched github.sha, then assert
+# HEAD equals that SHA. The manifest and the apply script live in the
+# same tree, so there is no second checkout and no payload-pin.
+#
+# The apply URL is resolved from secrets.NEON_API_KEY plus the trusted
+# install map for conference-os-ata. Ambient DATABASE_URL is never set
+# in this job and is never consulted as a connection string.
+#
+# This workflow's own dispatch-only trigger is the intended gate. GitHub
+# Environment required-reviewers are not yet active org-wide — confirmed
+# 2026-09-08: every environment including production-migrate-* still has
+# an empty protection_rules list (billing entitlement lag after the repo
+# transfer, same situation production-migrate.yml documents). Manual
+# dispatch by an authorized human remains the real authorization
+# boundary today.
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_sha256:
+        description: >-
+          Hex SHA-256 of config/homepage/all-things-ai.json at the
+          dispatched SHA. Required. The script refuses unless the
+          checked-out file hashes to this value.
+        type: string
+        required: true
+      apply:
+        description: >-
+          Set to the string "true" to mutate. Any other value, including
+          the default "false", is a successful dry-run (plan only).
+          GitHub delivers workflow_dispatch booleans as strings; this
+          input is a string on purpose.
+        type: string
+        required: false
+        default: "false"
+
+concurrency:
+  group: production-apply-homepage-ata
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  apply-ata-homepage-manifest:
+    name: Apply ATA production homepage manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production-apply-homepage-ata
+    permissions:
+      contents: read
+    steps:
+      - name: Require dispatch from refs/heads/main
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "${REF_TYPE}" != "branch" ]; then
+            echo "::error::production-apply-homepage-ata must be dispatched from a branch (github.ref_type=${REF_TYPE})."
+            exit 1
+          fi
+          if [ "${REF}" != "refs/heads/main" ]; then
+            echo "::error::production-apply-homepage-ata must be dispatched from refs/heads/main (running YAML ref is ${REF})."
+            exit 1
+          fi
+
+      - name: Check out the dispatched SHA
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Assert checkout is the dispatched SHA
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git rev-parse HEAD)"
+          EXPECTED_SHA="${{ github.sha }}"
+          if [ "${HEAD_SHA}" != "${EXPECTED_SHA}" ]; then
+            echo "::error::Checked-out HEAD ${HEAD_SHA} does not match dispatched github.sha ${EXPECTED_SHA}."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - run: npm ci --ignore-scripts
+      - run: npx prisma generate
+
+      - name: Resolve apply flag
+        id: apply_flag
+        env:
+          APPLY_INPUT: ${{ inputs.apply }}
+        run: |
+          set -euo pipefail
+          if [ "${APPLY_INPUT}" = "true" ]; then
+            echo "flag=--apply" >> "$GITHUB_OUTPUT"
+          else
+            echo "flag=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Apply ATA production homepage manifest
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+          APPLY_FLAG: ${{ steps.apply_flag.outputs.flag }}
+        run: |
+          set -euo pipefail
+          # Inputs arrive via env so a dispatcher cannot inject shell syntax
+          # through workflow_dispatch values. Empty APPLY_FLAG is omitted,
+          # not passed as a positional "".
+          args=(--manifest-sha256="${MANIFEST_SHA256}")
+          if [ "${APPLY_FLAG}" = "--apply" ]; then
+            args+=(--apply)
+          fi
+          npx tsx scripts/apply-production-homepage-manifest.ts "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
