@@ -246,7 +246,10 @@ export async function validateDiscountCode(
 export async function createRegistration(
   input: CreateRegistrationInput
 ): Promise<{
-  data?: Registration & { confirmationToken?: string | null };
+  data?: Registration & {
+    confirmationToken?: string | null;
+    offerKarmaStep?: boolean;
+  };
   error?: string;
 }> {
   const rl = await assertPublicActionRateLimit(
@@ -549,6 +552,9 @@ export async function createRegistration(
       data: {
         ...registration,
         confirmationToken,
+        // The karma step (#1066) is account-scoped; anonymous registrants go
+        // straight to confirmation (see postRegistrationPath).
+        offerKarmaStep: currentUser !== null,
       },
     };
   } catch (error) {

@@ -581,6 +581,7 @@ vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
 }));
 
 import { createRegistration } from '../../src/app/(public)/events/[eventSlug]/register/actions';
+import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 
 const BASE_INPUT = {
   eventId: 'evt-1',
@@ -709,6 +710,32 @@ describe('createRegistration termsAccepted gate (#20)', () => {
     expect(acceptance.stripeSessionId).toBeNull();
     // acceptedAt is DB-default; create payload may omit it — documentUpdatedAt is set.
     expect(acceptance.documentUpdatedAt).toBeInstanceOf(Date);
+  });
+
+  it('offers the karma step only when the registrant resolved to an account', async () => {
+    const anonymous = await createRegistration({
+      ...BASE_INPUT,
+      termsAccepted: true,
+    });
+    expect(anonymous.error).toBeUndefined();
+    expect(anonymous.data?.confirmationToken).toBe('tok_test');
+    // Anonymous registrants skip the /register/karma hop (it only redirects).
+    expect(anonymous.data?.offerKarmaStep).toBe(false);
+
+    vi.mocked(getCurrentUserOrTestIdentity).mockResolvedValueOnce({
+      id: 'user_member',
+      email: 'jane@example.com',
+      firstName: 'Jane',
+      lastName: 'Doe',
+      imageUrl: null,
+      role: 'attendee',
+    });
+    const member = await createRegistration({
+      ...BASE_INPUT,
+      termsAccepted: true,
+    });
+    expect(member.error).toBeUndefined();
+    expect(member.data?.offerKarmaStep).toBe(true);
   });
 
   it('uses published org TERMS body when present (not template)', async () => {

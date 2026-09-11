@@ -20,6 +20,7 @@ import {
 } from '@/lib/meetup-member-link';
 import { isMeetupProConfigured } from '@/lib/meetup';
 import { buildConfirmationUrl } from '@/lib/confirmation-token';
+import { confirmationPathForToken } from '@/lib/registration-next-path';
 import type { MeetupLinkCardInitial } from '@/components/meetup-link-card';
 import { KarmaGrowStepClient } from './karma-step-client';
 
@@ -63,7 +64,7 @@ export default async function KarmaSignupStepPage({
   if (!event) notFound();
 
   const confirmationHref = token
-    ? `/events/${event.slug}/confirmation?token=${encodeURIComponent(token)}`
+    ? confirmationPathForToken(event.slug, token)
     : registrationId
       ? buildConfirmationUrl(event.slug, registrationId)
       : `/events/${event.slug}/confirmation`;

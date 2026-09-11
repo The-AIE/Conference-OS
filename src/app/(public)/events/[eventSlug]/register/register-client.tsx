@@ -23,6 +23,7 @@ import {
   type RegistrationAnswerInput,
 } from '@/lib/registration-questions';
 import { utmTouchFromSearchParams } from '@/lib/marketing-attribution';
+import { postRegistrationPath } from '@/lib/registration-next-path';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import {
   StripeTestCardHelp,
@@ -259,23 +260,19 @@ export default function RegisterClient({
       setError(result.error);
     } else if (result.data) {
       if (result.data.status === 'CONFIRMED') {
-        // Free ticket — no payment needed. Prefer the karma community step
-        // (#1066); that page skips itself when no actions are enabled.
+        // Free ticket — no payment needed. Account holders get the karma
+        // community step (#1066), which skips itself when no actions are
+        // enabled; anonymous registrants go straight to confirmation.
         setSuccessMessage('Registration confirmed! Redirecting...');
+        const confirmed = result.data;
         setTimeout(() => {
-          const token =
-            'confirmationToken' in result.data! &&
-            typeof (result.data as { confirmationToken?: string | null })
-              .confirmationToken === 'string'
-              ? (result.data as { confirmationToken: string }).confirmationToken
-              : null;
-          const regId = result.data!.id;
-          const karmaQs = new URLSearchParams();
-          if (token) karmaQs.set('token', token);
-          else if (regId) karmaQs.set('registrationId', regId);
-          const qs = karmaQs.toString();
           router.push(
-            `/events/${event.slug}/register/karma${qs ? `?${qs}` : ''}`
+            postRegistrationPath({
+              eventSlug: event.slug,
+              confirmationToken: confirmed.confirmationToken ?? null,
+              registrationId: confirmed.id ?? null,
+              offerKarmaStep: confirmed.offerKarmaStep,
+            })
           );
         }, 1000);
       } else {
