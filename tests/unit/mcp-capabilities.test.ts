@@ -141,6 +141,7 @@ describe("listMcpCapabilities", () => {
         "update_event_travel_content",
         "create_event",
         "create_api_key",
+        "update_organization_homepage",
       ])
     );
   });
@@ -200,9 +201,13 @@ describe("listMcpCapabilities", () => {
     expect(event).toContain("update_event_page_config");
     expect(event).toContain("update_event_travel_content");
     expect(event).not.toContain("create_api_key");
+    // #1970: the Organization is a per-deployment singleton; an event-scoped
+    // key (and a Clerk mcpAdmin human, capped at event_admin) must not write it.
+    expect(event).not.toContain("update_organization_homepage");
 
     const cos = toolsForRole("cos_admin").map((t) => t.name);
     expect(cos).toContain("create_api_key");
+    expect(cos).toContain("update_organization_homepage");
     expect(cos.length).toBe(MCP_TOOLS.length);
   });
 
@@ -236,5 +241,22 @@ describe("listMcpCapabilities", () => {
     expect(travel!.inputSchema.properties.transitInfo?.type).toEqual(["string", "null"]);
     expect(travel!.inputSchema.properties.expectedUpdatedAt?.type).toEqual(["string", "null"]);
     expect(travel!.inputSchema.properties.hotels?.type).toBe("array");
+
+    // #1970: same contract for the Organization homepage writer.
+    const org = byName.get("update_organization_homepage");
+    expect(org).toBeDefined();
+    for (const key of [
+      "heroHeadline",
+      "heroSubhead",
+      "sizzleVideoUrl",
+      "sizzlePosterUrl",
+      "heroBackgroundImageUrl",
+      "heroBackgroundVideoUrl",
+      "heroBackgroundPosterUrl",
+      "featuredEventId",
+    ]) {
+      expect(org!.inputSchema.properties[key]?.type, key).toEqual(["string", "null"]);
+    }
+    expect(org!.inputSchema.properties.featuredSpeakerNames?.type).toEqual(["array", "null"]);
   });
 });

@@ -62,7 +62,7 @@ Roles are cumulative — each higher tier can do everything the tier below it ca
 | Read-only | *(none / null)* | Read event, schedule, speakers, venue, sponsors, FAQ, registration status. API-key default. |
 | **Speaker Administrator** | `speaker_admin` | All reads, plus **change and update speakers**: `update_speaker`, and manage the CFP pipeline (`list_cfp_submissions`, `set_cfp_status`). |
 | **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `upsert_faq`, `update_event_page_config`, `update_event_travel_content`. **Also the role for Clerk `mcpAdmin` humans.** |
-| **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`, `install_status`, `promote_install`. **API keys only.** |
+| **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`, `install_status`, `promote_install`, `update_organization_homepage` (site-wide homepage hero/sizzle fields, featured event, curated Past Speakers — the Organization is a per-deployment singleton, so this is never an event-tier tool). **API keys only.** |
 
 `tools/list` only advertises the tools the calling principal's role is allowed
 to call, so an agent never sees a tool it can't use.
