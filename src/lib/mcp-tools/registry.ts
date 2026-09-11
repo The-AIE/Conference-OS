@@ -279,7 +279,7 @@ const REGISTRY: ToolDescriptor[] = [
     handler: updateEvent,
     def: makeDef(
       "update_event",
-      "Update event settings (name, description, status, CFP/ticket/scholarship toggles, agent, socials). Requires Event Administrator.",
+      "Update event settings (name, description, status, dates, CFP/ticket/scholarship toggles, agent, socials). Requires Event Administrator.",
       {
         type: "object",
         properties: {
@@ -287,6 +287,12 @@ const REGISTRY: ToolDescriptor[] = [
           name: { type: "string" },
           description: { type: "string" },
           status: { type: "string", description: EVENT_STATUSES.join(", ") },
+          startDate: { type: "string", description: "ISO date (YYYY-MM-DD, midnight UTC) or date-time with Z or an offset; send either date or both. The result must keep endDate >= startDate, checked against the stored value of the date you omit" },
+          endDate: { type: "string", description: "ISO date (YYYY-MM-DD) or date-time with Z or an offset; see startDate" },
+          scheduleOnDateChange: {
+            type: "string",
+            description: 'Only "keep". Required when the dates move to different UTC calendar days and the event already has sessions; the sessions stay on their current days. Clearing the schedule is organizer-UI only',
+          },
           timezone: { type: "string" },
           websiteUrl: { type: "string" },
           supportEmail: { type: "string" },
@@ -303,7 +309,7 @@ const REGISTRY: ToolDescriptor[] = [
           totalCapacity: { type: "number" },
         },
       },
-      "Allowlisted patch of event settings. Audits the patch. Requires event_admin or higher.",
+      "Allowlisted patch of event settings in a serializable transaction. startDate/endDate use the Event Details form's date-change plan: a move to other calendar days under an existing schedule is refused unless scheduleOnDateChange is \"keep\"; sessions are never deleted. Revalidates the event page on a date change. Audits the patch plus previousStartDate/previousEndDate. Requires event_admin or higher.",
       "event",
       true
     ),

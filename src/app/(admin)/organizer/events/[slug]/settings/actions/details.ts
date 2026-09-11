@@ -14,8 +14,14 @@ import type { EventFormat, EventStatus, EventType } from "@prisma/client";
 import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
 import { isEventType } from "@/lib/event-type";
 import { assertEventMayPublish, findSeededRowsForEvent, isSeededPublishBlockedMessage, type SeededEventRow, type SeedProvenanceDb } from "@/lib/seed-provenance";
+// Date-change planning and the schedule purge are shared with MCP update_event.
+import {
+  planEventDateChange,
+  purgeScheduleForDateChange,
+  type ScheduleOnDateChange,
+} from "@/lib/event-date-change";
 
-export type ScheduleOnDateChange = 'keep' | 'clear';
+export type { ScheduleOnDateChange };
 
 export type UpdateEventDetailsResult =
   | {
@@ -45,12 +51,6 @@ export type UpdateEventDetailsResult =
       status: 'needs_seeded_confirmation';
       seededRows: SeededEventRow[];
     };
-
-/** Calendar-day key in UTC — matches the date-only form inputs. */
-
-function calendarDayUtc(value: Date): string {
-  return value.toISOString().slice(0, 10);
-}
 
 export async function updateEventDetails(
   eventId: string,
@@ -149,22 +149,21 @@ export async function updateEventDetails(
     throw new Error('Event not found');
   }
 
-  const datesChanging =
-    calendarDayUtc(existing.startDate) !== calendarDayUtc(data.startDate) ||
-    calendarDayUtc(existing.endDate) !== calendarDayUtc(data.endDate);
-  const sessionCount = existing._count.sessions;
-  // Only prompt when there is session data at risk — zero sessions stays a
-  // silent one-step save (issue #1193 guardrail).
-  const needsScheduleConfirmation = datesChanging && sessionCount > 0;
+  const plan = planEventDateChange(
+    {
+      startDate: existing.startDate,
+      endDate: existing.endDate,
+      sessionCount: existing._count.sessions,
+    },
+    data,
+    options?.scheduleOnDateChange,
+  );
 
-  if (needsScheduleConfirmation && !options?.scheduleOnDateChange) {
-    return { status: 'needs_schedule_confirmation', sessionCount };
+  if (plan.needsScheduleConfirmation && !options?.scheduleOnDateChange) {
+    return { status: 'needs_schedule_confirmation', sessionCount: plan.sessionCount };
   }
 
-  // Never honor clear/keep unless confirmation was actually required —
-  // prevents a stale client from purging on a no-date-change save.
-  const shouldClearSchedule =
-    needsScheduleConfirmation && options?.scheduleOnDateChange === 'clear';
+  const { shouldClearSchedule } = plan;
 
   const result = await withSerializableRetry(async (tx) => {
     // #1425: check inside a SERIALIZABLE transaction, against a status read
@@ -207,32 +206,11 @@ export async function updateEventDetails(
     }
 
     if (shouldClearSchedule) {
-      // CfpSubmission.session has no onDelete (defaults to Restrict) — null
-      // the FK first or session deleteMany fails when any talk is linked.
-      // Cascades cover SessionSpeaker, VirtualSession (+ attendees),
-      // SessionReview, SessionSignup, WorkshopMaterial, SessionPullQuote,
-      // SessionAttendanceEvidence. AttendanceException.sessionId is a plain
-      // string (no FK) so orphans are harmless and left alone.
-      await tx.cfpSubmission.updateMany({
-        where: { eventId, sessionId: { not: null } },
-        data: { sessionId: null },
-      });
-      const deleted = await tx.session.deleteMany({ where: { eventId } });
-      await tx.auditLog.create({
-        data: {
-          actorType: 'HUMAN',
-          actorId,
-          action: 'event.schedule_purged_on_date_change',
-          entityType: 'Event',
-          entityId: eventId,
-          diff: {
-            deletedSessionCount: deleted.count,
-            previousStartDate: existing.startDate.toISOString(),
-            previousEndDate: existing.endDate.toISOString(),
-            newStartDate: data.startDate.toISOString(),
-            newEndDate: data.endDate.toISOString(),
-          },
-        },
+      await purgeScheduleForDateChange(tx, {
+        eventId,
+        actorId,
+        previous: existing,
+        next: data,
       });
     }
 

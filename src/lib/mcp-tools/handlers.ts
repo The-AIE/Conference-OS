@@ -33,6 +33,9 @@ import {
   writeOrganizationHomepage,
   type OrganizationHomepagePatchInput,
 } from "../organization-homepage-write";
+// update_event date changes share the Event Details action's plan (#1193).
+import { planEventDateChange, readEventDatePatch, resolveEventDates } from "../event-date-change";
+import { withSerializableRetry } from "../prisma-retry";
 
 function rethrowSchedulePlacement(error: unknown): never {
   if (error instanceof ScheduleMutationError) {
@@ -629,15 +632,68 @@ export async function updateEvent(
     agentGreeting: (v) => str(v),
     totalCapacity: (v) => (typeof v === "number" ? Math.trunc(v) : undefined),
   });
-  if (Object.keys(patch).length === 0) throw new Error("No updatable event fields provided");
+  const datePatch = readEventDatePatch(params);
+  const scheduleOnDateChange = params.scheduleOnDateChange;
+  // The organizer UI can also answer "clear", which deletes every session
+  // (purgeScheduleForDateChange). That purge is deliberately not reachable
+  // from an API key: it stays a human decision behind the UI's confirmation.
+  if (scheduleOnDateChange !== undefined && scheduleOnDateChange !== "keep") {
+    throw new Error(
+      'scheduleOnDateChange accepts only "keep"; clearing the schedule on a date change is only available in the organizer UI'
+    );
+  }
+  if (Object.keys(patch).length === 0 && !datePatch) {
+    throw new Error("No updatable event fields provided");
+  }
 
-  const updated = await prisma.event.update({
-    where: { id: evId },
-    data: patch as Prisma.EventUpdateInput,
-    select: { id: true, name: true, slug: true, status: true, updatedAt: true },
+  const { updated, previous } = await withSerializableRetry(async (tx) => {
+    let previous: { startDate: Date; endDate: Date } | null = null;
+    if (datePatch) {
+      const existing = await tx.event.findUnique({
+        where: { id: evId },
+        select: { startDate: true, endDate: true, _count: { select: { sessions: true } } },
+      });
+      if (!existing) throw new Error("Event not found");
+      const next = resolveEventDates(existing, datePatch);
+      const plan = planEventDateChange(
+        { ...existing, sessionCount: existing._count.sessions },
+        next,
+        "keep"
+      );
+      // Same #1193 gate as the Event Details form: moving days under an
+      // existing schedule needs an explicit answer. plan.shouldClearSchedule
+      // is always false here because only "keep" is accepted above.
+      if (plan.needsScheduleConfirmation && scheduleOnDateChange !== "keep") {
+        throw new Error(
+          `This event has ${plan.sessionCount} sessions and the new dates move to different calendar days (UTC), which leaves the schedule on its current days. Send scheduleOnDateChange: "keep" to confirm.`
+        );
+      }
+      previous = { startDate: existing.startDate, endDate: existing.endDate };
+    }
+    const updated = await tx.event.update({
+      where: { id: evId },
+      data: { ...patch, ...datePatch } as Prisma.EventUpdateInput,
+      select: { id: true, name: true, slug: true, status: true, updatedAt: true },
+    });
+    return { updated, previous };
   });
+  // Status/end-date changes can make a tier public or ineligible immediately.
   invalidatePublicTicketRemainingCounts();
-  await audit(ctx, "MCP_UPDATE_EVENT", "event", evId, { eventId: evId, patch });
+  if (previous) await revalidateEventPage(updated.slug);
+  await audit(ctx, "MCP_UPDATE_EVENT", "event", evId, {
+    eventId: evId,
+    patch: {
+      ...patch,
+      ...(datePatch?.startDate ? { startDate: datePatch.startDate.toISOString() } : {}),
+      ...(datePatch?.endDate ? { endDate: datePatch.endDate.toISOString() } : {}),
+    },
+    ...(previous
+      ? {
+          previousStartDate: previous.startDate.toISOString(),
+          previousEndDate: previous.endDate.toISOString(),
+        }
+      : {}),
+  });
   return updated;
 }
 

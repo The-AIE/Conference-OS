@@ -195,8 +195,20 @@ describe("listMcpCapabilities", () => {
     expect(speaker).not.toContain("create_session");
     expect(speaker).not.toContain("update_event_page_config");
     expect(speaker).not.toContain("update_event_travel_content");
+    expect(speaker).not.toContain("update_event");
 
     const event = toolsForRole("event_admin").map((t) => t.name);
+    // update_event (now with startDate/endDate) stays event tier.
+    expect(event).toContain("update_event");
+    expect(
+      MCP_TOOLS.find((t) => t.name === "update_event")!.inputSchema.properties
+    ).toEqual(
+      expect.objectContaining({
+        startDate: expect.objectContaining({ type: "string" }),
+        endDate: expect.objectContaining({ type: "string" }),
+        scheduleOnDateChange: expect.objectContaining({ type: "string" }),
+      })
+    );
     expect(event).toContain("create_session");
     expect(event).toContain("update_event_page_config");
     expect(event).toContain("update_event_travel_content");
