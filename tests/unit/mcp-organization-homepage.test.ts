@@ -181,6 +181,22 @@ describe("update_organization_homepage (#1970)", () => {
     expectNoWrite();
   });
 
+  it("rejects an oversized blank URL exactly like the form, without clearing the stored value", async () => {
+    const blank = " ".repeat(2049);
+    const message = organizationUrlFieldError(blank);
+    expect(message).toBeTruthy();
+
+    await expect(
+      updateOrganizationHomepageTool({ heroBackgroundImageUrl: blank }, ctx, null)
+    ).rejects.toThrow(`heroBackgroundImageUrl: ${message}`);
+    expectNoWrite();
+
+    // An ordinary empty string still clears, exactly as the form treats it.
+    expect(organizationUrlFieldError("")).toBeFalsy();
+    await updateOrganizationHomepageTool({ sizzlePosterUrl: "" }, ctx, null);
+    expect(writtenData()).toEqual({ sizzlePosterUrl: null });
+  });
+
   it.each([
     ["a non-array", "John Willis", "must be an array"],
     ["a non-string entry", ["John Willis", 7], "featuredSpeakerNames[1] must be a string"],

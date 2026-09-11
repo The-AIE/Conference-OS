@@ -128,7 +128,10 @@ export function buildOrganizationHomepageData(
     if (!Object.hasOwn(input.text, field)) continue;
     const value = input.text[field];
     const asForm = value ?? '';
-    if (urlFields.has(field) && asForm.trim() !== '') {
+    // Every supplied URL value goes through the form's validator, blanks
+    // included: it accepts an empty field but rejects an oversized one, so a
+    // whitespace payload can never silently clear a stored URL (Codex r1).
+    if (urlFields.has(field)) {
       const message = organizationUrlFieldError(asForm);
       if (message) errors[field] = message;
     }

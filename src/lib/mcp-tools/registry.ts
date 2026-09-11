@@ -563,7 +563,7 @@ const REGISTRY: ToolDescriptor[] = [
           featuredSpeakerNames: {
             type: ["array", "null"],
             items: { type: "string" },
-            description: "Curated Past Speakers by exact Session.speakerName, in display order (max 50; the grid shows the first 12 that have a photo). Duplicates drop; [] or null un-curates (falls back to recent speakers)",
+            description: "Curated Past Speakers by exact Session.speakerName, in display order (max 50). The homepage grid shows up to 12 that have a photo; keep the list at 12 or fewer, because the current reader fetches at most 13 curated rows alphabetically before restoring this order. Duplicates drop; [] or null un-curates (falls back to recent speakers)",
           },
         },
       },
