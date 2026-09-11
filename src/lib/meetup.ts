@@ -19,6 +19,7 @@
  */
 import { createLogger } from "@/lib/logger";
 import { prisma } from "./db";
+import { backfillHostedMeetupHistory } from "./meetup-history";
 import {
   MEETUP_GROUP_SLUG,
   MEETUP_GROUP_URL,
@@ -667,6 +668,8 @@ async function fetchUpcomingMeetupEvents(
 }
 
 export interface MeetupSyncResult {
+  /** Hosted history rows inserted this run (#1983); 0 once the backfill is complete. */
+  backfilled: number;
   upserted: number;
   total: number;
   events: Array<{ meetupId: string; title: string; dateTime: string }>;
@@ -681,6 +684,9 @@ export interface MeetupSyncResult {
 export async function syncMeetupEvents(
   icalUrl: string = MEETUP_ICAL_URL
 ): Promise<MeetupSyncResult> {
+  // Past events we hosted aren't in the iCal feed, so every sync also inserts
+  // any missing ones from the reviewed history. Create-only and idempotent.
+  const backfilled = await backfillHostedMeetupHistory(prisma);
   const events = await fetchUpcomingMeetupEvents(icalUrl);
   const now = new Date();
 
@@ -708,6 +714,7 @@ export async function syncMeetupEvents(
   }
 
   return {
+    backfilled,
     upserted: events.length,
     total: events.length,
     events: events.map((e) => ({
