@@ -372,6 +372,29 @@ describe('homepage renderer config-schema registry (#1863)', () => {
     );
   });
 
+  it('round-trips the TRACKS trackList flag and normalizes anything but exact hide to show', () => {
+    const hidden = parseHomepageSectionConfig('TRACKS', { trackList: 'hide' });
+    expect(hidden).not.toBeNull();
+    expect(Object.getPrototypeOf(hidden)).toBeNull();
+    expect(Object.isFrozen(hidden)).toBe(true);
+    expect(hidden).toHaveProperty('trackList', 'hide');
+
+    for (const bogus of ['HIDE', ' hide', 'hidden', 'none', true, 0, null]) {
+      const normalized = parseHomepageSectionConfig('TRACKS', {
+        trackList: bogus,
+      });
+      expect(normalized).not.toBeNull();
+      expect(Object.getPrototypeOf(normalized)).toBeNull();
+      expect(Object.isFrozen(normalized)).toBe(true);
+      expect(normalized).toHaveProperty('trackList', 'show');
+    }
+
+    expect(parseHomepageSectionConfig('TRACKS', {})).toHaveProperty(
+      'trackList',
+      'show',
+    );
+  });
+
   it('fails closed for unknown and display-only section types', () => {
     for (const type of [
       'NOT_A_SECTION',
