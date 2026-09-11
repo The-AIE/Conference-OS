@@ -45,7 +45,7 @@ function ManifestoSection({ config }: { config: ManifestoConfig }) {
                 className={
                   index === 0
                     ? 'leading-relaxed text-white/60'
-                    : 'leading-relaxed text-white/45'
+                    : 'leading-relaxed text-white/60'
                 }
               >
                 {paragraph}

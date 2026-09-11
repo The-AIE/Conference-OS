@@ -13,6 +13,7 @@ import { getEventTypeCapabilities } from '@/lib/event-type';
 import type { ResolvedCampaignState } from '@/lib/homepage-campaign-server';
 import { loadHomepageData } from '@/lib/homepage-data';
 import { loadHomepageSectionData } from '@/lib/homepage-section-data';
+import { isSchedulePublished } from '@/lib/schedule-visibility';
 import {
   getSiteFooterEventsLinks,
   getSiteFooterLegalLinks,
@@ -44,7 +45,14 @@ export interface BuildHomeRenderContextOptions {
    * its registration destination (or null to omit) so the hero never links to
    * the page it is on (#1973).
    */
-  readonly featuredEventCta?: { href: string; external: boolean } | null;
+  readonly featuredEventCta?: {
+    href: string;
+    external: boolean;
+    /** Button text override (the owner's pre-sale CTA); default is the register label. */
+    label?: string | null;
+  } | null;
+  /** Set by the featured event's own page so nothing links back to itself. */
+  readonly onFeaturedEventPage?: boolean;
 }
 
 export async function buildHomeRenderContext(
@@ -130,6 +138,10 @@ export async function buildHomeRenderContext(
     photo: s.speakerPhoto,
     eventSlug: s.event?.slug ?? null,
     sessionId: s.id,
+    // A draft schedule keeps its sessions private: no talk title (and so no
+    // talk link) until the event's schedule is published. Legacy null counts
+    // as published, matching the schedule page itself.
+    talkTitle: isSchedulePublished(s.event?.scheduleStatus) ? (s.title ?? null) : null,
   }));
 
   const reelUrl = org?.sizzleVideoUrl ?? null;
@@ -165,6 +177,7 @@ export async function buildHomeRenderContext(
         : featured
           ? { href: `/events/${featured.slug}`, external: false }
           : null,
+    onFeaturedEventPage: options.onFeaturedEventPage ?? false,
     siteName,
     tagline,
     posts,

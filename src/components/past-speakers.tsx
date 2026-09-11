@@ -27,6 +27,8 @@ export interface PastSpeaker {
   photo?: string | null;
   /** Completed-event slug for schedule click-through. */
   eventSlug?: string | null;
+  /** Title of the session this tile represents (the talk they gave). */
+  talkTitle?: string | null;
   sessionId?: string | null;
 }
 

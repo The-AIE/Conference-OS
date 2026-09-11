@@ -330,22 +330,26 @@ export async function loadSitewideSponsorsPreview(): Promise<{
 
 export type PastSpeakerSessionRow = {
   id: string;
+  title?: string | null;
   speakerName: string | null;
   speakerTitle: string | null;
   speakerCompany: string | null;
   speakerBlurb: string | null;
   speakerPhoto: string | null;
-  event: { slug: string } | null;
+  event: { slug: string; scheduleStatus?: 'DRAFT' | 'PUBLISHED' | null } | null;
 };
 
 const pastSpeakerSelect = {
   id: true,
+  /** Session title — the talk a homepage speaker tile links to. */
+  title: true,
   speakerName: true,
   speakerTitle: true,
   speakerCompany: true,
   speakerBlurb: true,
   speakerPhoto: true,
-  event: { select: { slug: true } },
+  /** scheduleStatus gates the talk title/link a homepage tile exposes. */
+  event: { select: { slug: true, scheduleStatus: true } },
 } satisfies Prisma.SessionSelect;
 
 function pastSpeakerSessionsWhere(

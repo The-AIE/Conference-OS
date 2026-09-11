@@ -26,6 +26,42 @@ export interface FeaturedEventCompositionInput {
   readonly demoRole: string | null;
 }
 
+export interface ComposedHeroCta {
+  readonly href: string;
+  readonly external: boolean;
+  /** Present only for the owner's pre-sale CTA; registration uses the default label. */
+  readonly label?: string;
+}
+
+/**
+ * The composed hero's primary button on the featured event's page (#1973):
+ * the registration destination whenever the standard hero's gate allows it
+ * (hidden → none, external → the external URL, native → /register with
+ * purchasable inventory); otherwise the owner's configured hero CTA from
+ * EventPageConfig (e.g. "Get the announcements" → the save-the-date page),
+ * which the event page writer already validated as https or site-relative.
+ * Never the page itself.
+ */
+export function resolveComposedHeroCta(input: {
+  readonly showRegister: boolean;
+  readonly ticketCta: { readonly kind: 'hidden' } | { readonly kind: 'native' | 'external'; readonly href: string };
+  readonly heroCtaLabel: string | null | undefined;
+  readonly heroCtaHref: string | null | undefined;
+}): ComposedHeroCta | null {
+  if (input.showRegister && input.ticketCta.kind !== 'hidden') {
+    return {
+      href: input.ticketCta.href,
+      external: input.ticketCta.kind === 'external',
+    };
+  }
+  const label = input.heroCtaLabel?.trim();
+  const href = input.heroCtaHref?.trim();
+  if (label && href) {
+    return { href, external: /^https?:\/\//i.test(href), label };
+  }
+  return null;
+}
+
 export function shouldRenderComposedFeaturedEvent({
   adopted,
   featuredEventId,
