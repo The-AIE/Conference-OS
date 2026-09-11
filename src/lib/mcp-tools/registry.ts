@@ -10,7 +10,7 @@ import { MCP_KARMA_TOOLS } from "../mcp-karma";
 import { MCP_DESIGN_TOOLS } from "../mcp-design";
 import { MCP_INSTALL_TOOLS } from "../mcp-install-updates";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
-import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool } from "./handlers";
+import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
 
 const REGISTRY: ToolDescriptor[] = [
   // ── read ──
@@ -574,6 +574,46 @@ const REGISTRY: ToolDescriptor[] = [
         },
       },
       "PATCH over the organizer form's own URL validator and normalizer (organizationUrlFieldError, normalizeOrganizationInput) inside a serializable transaction on the Organization singleton; never creates the row. featuredEventId must name an existing event. Omitted fields keep their value. Revalidates /, the organizer form, and the new and previous featured event pages. Audits MCP_UPDATE_ORGANIZATION_HOMEPAGE. Requires cos_admin (org-wide write).",
+      "system",
+      true
+    ),
+  },
+  {
+    tier: "system",
+    write: true,
+    handler: setHomepageOrderTool,
+    def: makeDef(
+      "set_homepage_order",
+      "Set the order and visibility of the site-wide homepage sections. Send the FULL ordered list: every existing section key exactly once, in display order. Visibility here is the stored default: an active campaign phase's showKeys/hideKeys overlay it on the public page, so a hidden section can still render (and a visible one be hidden) while that phase runs. Requires Conference OS Administrator.",
+      {
+        type: "object",
+        properties: {
+          sections: { type: "array", items: { type: "object" }, description: "Every existing section exactly once, in display order, as { key: string, isVisible: boolean } entries (no other fields)" },
+        },
+        required: ["sections"],
+      },
+      "Full-list replace inside the organizer editor's serializable transaction on the Organization singleton. Omitted, unknown, or duplicate keys are rejected before any write; each row write is guarded on the updatedAt read in that transaction, so a concurrent edit is a conflict with nothing written. Returns the saved rows (key, type, orderIndex, isVisible, updatedAt). Revalidates /, the homepage editor, and the featured event page. Audits MCP_SET_HOMEPAGE_ORDER. Requires cos_admin (org-wide write).",
+      "system",
+      true
+    ),
+  },
+  {
+    tier: "system",
+    write: true,
+    handler: updateHomepageSectionConfigTool,
+    def: makeDef(
+      "update_homepage_section_config",
+      "Replace one site-wide homepage section's config, validated by that section type's renderer parser. Display-only types (for example NEWSLETTER, CONTACT, SPONSOR_MARQUEE, EVENTS_DIRECTORY) have no config and are rejected. Parsers normalize: unknown fields and invalid array entries are silently dropped, so read the returned config to see what was saved. Requires Conference OS Administrator.",
+      {
+        type: "object",
+        properties: {
+          key: { type: "string", description: "Existing HomepageSection key" },
+          config: { type: "object", description: "Full replacement config for the section's type" },
+          expectedUpdatedAt: { type: ["string", "null"], description: "ISO updatedAt from your last read; a mismatch is a conflict. Omitted or null pins to the row read at write time" },
+        },
+        required: ["key", "config"],
+      },
+      "Runs the organizer editor's config transaction: parseHomepageSectionConfig for the stored type, an idempotence round-trip of the normalized output, and an updatedAt-guarded write on the Organization singleton. Never changes key, type, order, or visibility. Returns the normalized config and new updatedAt. Revalidates /, the homepage editor, and the featured event page. Audits MCP_UPDATE_HOMEPAGE_SECTION_CONFIG. Requires cos_admin (org-wide write).",
       "system",
       true
     ),

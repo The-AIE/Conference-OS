@@ -142,6 +142,8 @@ describe("listMcpCapabilities", () => {
         "create_event",
         "create_api_key",
         "update_organization_homepage",
+        "set_homepage_order",
+        "update_homepage_section_config",
       ])
     );
   });
@@ -216,10 +218,14 @@ describe("listMcpCapabilities", () => {
     // #1970: the Organization is a per-deployment singleton; an event-scoped
     // key (and a Clerk mcpAdmin human, capped at event_admin) must not write it.
     expect(event).not.toContain("update_organization_homepage");
+    expect(event).not.toContain("set_homepage_order");
+    expect(event).not.toContain("update_homepage_section_config");
 
     const cos = toolsForRole("cos_admin").map((t) => t.name);
     expect(cos).toContain("create_api_key");
     expect(cos).toContain("update_organization_homepage");
+    expect(cos).toContain("set_homepage_order");
+    expect(cos).toContain("update_homepage_section_config");
     expect(cos.length).toBe(MCP_TOOLS.length);
   });
 
@@ -270,5 +276,7 @@ describe("listMcpCapabilities", () => {
       expect(org!.inputSchema.properties[key]?.type, key).toEqual(["string", "null"]);
     }
     expect(org!.inputSchema.properties.featuredSpeakerNames?.type).toEqual(["array", "null"]);
+
+    expect(byName.get("update_homepage_section_config")!.inputSchema.properties.expectedUpdatedAt?.type).toEqual(["string", "null"]);
   });
 });
