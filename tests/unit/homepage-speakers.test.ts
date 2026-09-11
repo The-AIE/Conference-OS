@@ -146,7 +146,7 @@ describe('SPEAKERS style parser and packet boundary (#1920)', () => {
         blurb: null,
         photo: 'https://images.example.test/speaker-3.jpg',
         talkTitle: null,
-        talkHref: '/events/event-3/schedule#session-session-3',
+        talkHref: null,
       },
       {
         name: 'Speaker 4',
@@ -155,7 +155,7 @@ describe('SPEAKERS style parser and packet boundary (#1920)', () => {
         blurb: '  Stored exactly as written.  ',
         photo: 'https://images.example.test/speaker-4.jpg',
         talkTitle: null,
-        talkHref: '/events/event-4/schedule#session-session-4',
+        talkHref: null,
       },
       {
         name: 'Speaker 5',
@@ -164,7 +164,7 @@ describe('SPEAKERS style parser and packet boundary (#1920)', () => {
         blurb: null,
         photo: 'https://images.example.test/speaker-5.jpg',
         talkTitle: null,
-        talkHref: '/events/event-5/schedule#session-session-5',
+        talkHref: null,
       },
     ]);
     expect(getterCalls).toBe(0);
@@ -334,17 +334,26 @@ describe('SPEAKERS flip SSR and interaction contract (#1920)', () => {
   });
 
   it('builds no talk link from a missing or unsafe slug or session id', () => {
+    // Every row carries a talk title, so each null below is the slug/id guard
+    // (or the missing title in row 7), not an absent title everywhere.
+    const talk = { talkTitle: 'Agents in the Enterprise' };
     const rows = normalizeHomepageFlipSpeakers([
-      speaker(1, { eventSlug: null }),
-      speaker(2, { sessionId: null }),
-      speaker(3, { eventSlug: '../admin' }),
-      speaker(4, { eventSlug: 'Event-Upper' }),
-      speaker(5, { sessionId: 'x"><script>' }),
-      speaker(6, { eventSlug: 'javascript:alert(1)' }),
+      speaker(1, { ...talk, eventSlug: null }),
+      speaker(2, { ...talk, sessionId: null }),
+      speaker(3, { ...talk, eventSlug: '../admin' }),
+      speaker(4, { ...talk, eventSlug: 'Event-Upper' }),
+      speaker(5, { ...talk, sessionId: 'x"><script>' }),
+      speaker(6, { ...talk, eventSlug: 'javascript:alert(1)' }),
+      // Valid slug and id but no published talk title (draft schedule).
+      speaker(7),
+      // Control: valid slug, id and title build the link.
+      speaker(8, talk),
     ]);
-    expect(rows).toHaveLength(6);
-    for (const row of rows) expect(row.talkHref).toBeNull();
-    expect(markup(rows)).not.toContain('data-speaker-talk-link');
+    expect(rows).toHaveLength(8);
+    for (const row of rows.slice(0, 7)) expect(row.talkHref).toBeNull();
+    expect(rows[7]?.talkHref).toBe('/events/event-8/schedule#session-session-8');
+    expect(markup(rows.slice(0, 7))).not.toContain('data-speaker-talk-link');
+    expect(markup(rows.slice(7))).toContain('data-speaker-talk-link');
   });
 
   it('contains no biography truncation, generated prose, loader, or required motion', () => {

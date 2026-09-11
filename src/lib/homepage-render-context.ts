@@ -13,6 +13,7 @@ import { getEventTypeCapabilities } from '@/lib/event-type';
 import type { ResolvedCampaignState } from '@/lib/homepage-campaign-server';
 import { loadHomepageData } from '@/lib/homepage-data';
 import { loadHomepageSectionData } from '@/lib/homepage-section-data';
+import { isSchedulePublished } from '@/lib/schedule-visibility';
 import {
   getSiteFooterEventsLinks,
   getSiteFooterLegalLinks,
@@ -137,7 +138,10 @@ export async function buildHomeRenderContext(
     photo: s.speakerPhoto,
     eventSlug: s.event?.slug ?? null,
     sessionId: s.id,
-    talkTitle: s.title ?? null,
+    // A draft schedule keeps its sessions private: no talk title (and so no
+    // talk link) until the event's schedule is published. Legacy null counts
+    // as published, matching the schedule page itself.
+    talkTitle: isSchedulePublished(s.event?.scheduleStatus) ? (s.title ?? null) : null,
   }));
 
   const reelUrl = org?.sizzleVideoUrl ?? null;

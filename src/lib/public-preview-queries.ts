@@ -336,7 +336,7 @@ export type PastSpeakerSessionRow = {
   speakerCompany: string | null;
   speakerBlurb: string | null;
   speakerPhoto: string | null;
-  event: { slug: string } | null;
+  event: { slug: string; scheduleStatus?: 'DRAFT' | 'PUBLISHED' | null } | null;
 };
 
 const pastSpeakerSelect = {
@@ -348,7 +348,8 @@ const pastSpeakerSelect = {
   speakerCompany: true,
   speakerBlurb: true,
   speakerPhoto: true,
-  event: { select: { slug: true } },
+  /** scheduleStatus gates the talk title/link a homepage tile exposes. */
+  event: { select: { slug: true, scheduleStatus: true } },
 } satisfies Prisma.SessionSelect;
 
 function pastSpeakerSessionsWhere(

@@ -258,7 +258,11 @@ export function normalizeHomepageFlipSpeakers(
               blurb: speaker.blurb,
               photo: speaker.photo,
               talkTitle: speaker.talkTitle,
-              talkHref: talkHrefFor(speaker.eventSlug, speaker.sessionId),
+              // No published talk title, no link: the projection withholds the
+              // title while the event's schedule is a draft, and that gates both.
+              talkHref: speaker.talkTitle
+                ? talkHrefFor(speaker.eventSlug, speaker.sessionId)
+                : null,
             },
           ]
         : [],
