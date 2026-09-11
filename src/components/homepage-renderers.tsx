@@ -20,7 +20,7 @@ import type { MarqueeEntry } from '@/components/company-marquee';
 import { ContactForm } from '@/components/contact-form';
 import { CountdownTimer } from '@/components/countdown-timer';
 import { EventsDirectory } from '@/components/events-directory';
-import { renderHeroMedia } from '@/components/homepage/hero-media';
+import { heroHasStillMedia, renderHeroMedia } from '@/components/homepage/hero-media';
 import { renderAudienceBand } from '@/components/homepage/audience-band';
 import { renderCommitment } from '@/components/homepage/commitment';
 import { renderManifesto } from '@/components/homepage/manifesto';
@@ -190,16 +190,18 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
     <section
       className="relative flex min-h-[calc(100vh-4rem)] items-center justify-center overflow-hidden"
       style={{ backgroundColor: '#0B1426' }}
+      data-page-hero
     >
-      {/* The animated starfield is always the base layer, so the hero is
-          never empty. Configured media layers on top: an image/video covers
-          it, and a video that is suppressed (reduced motion / mobile / slow
-          network) with no still simply lets the starfield show through the
-          scrim rather than leaving a blank hero. */}
-      <SpaceHeroBg seed={42} starCount={45} shootingStarCount={2} preload />
+      {/* The animated starfield is the base layer when nothing covers it, so
+          the hero is never empty (a suppressed video with no still lets it
+          show through). When a still covers the whole hero it would draw
+          unseen and add a second pause control, so it is not mounted. */}
+      {heroHasStillMedia(ctx, config) ? null : (
+        <SpaceHeroBg seed={42} starCount={45} shootingStarCount={2} preload />
+      )}
       {renderHeroMedia(ctx, config)}
 
-      <div className="relative z-10 mx-auto max-w-4xl px-4 pb-16 pt-24 text-center sm:px-6 sm:pb-20 sm:pt-28">
+      <div className="relative z-10 mx-auto max-w-4xl px-4 pb-12 pt-16 text-center sm:px-6 sm:pb-14 sm:pt-20">
         {ctx.featured ? (
           <>
             <div className="mb-4 inline-flex items-center gap-2 font-mono-stat text-[11px] uppercase tracking-[0.16em] text-white/80">
@@ -212,12 +214,12 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
             </h1>
 
             {(ctx.org?.heroSubhead ?? ctx.featured.description) && (
-              <p className="mx-auto mb-8 max-w-xl text-base text-white/90 sm:text-lg">
+              <p className="mx-auto mb-6 max-w-xl text-base text-white/90 sm:text-lg">
                 {ctx.org?.heroSubhead ?? ctx.featured.description}
               </p>
             )}
 
-            <div className="mb-9 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-white/90">
+            <div className="mb-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-white/90">
               <span className="inline-flex items-center gap-2">
                 <Calendar className="h-4 w-4 shrink-0 text-[#66AAFF]" />
                 {format(new Date(ctx.featured.startDate), 'MMMM d')}
@@ -232,7 +234,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
               )}
             </div>
 
-            <div className="mb-9 flex justify-center">
+            <div className="mb-7 flex justify-center">
               <CountdownTimer
                 targetDate={new Date(ctx.featured.startDate).toISOString()}
                 eventName={ctx.featured.name}

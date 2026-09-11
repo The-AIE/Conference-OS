@@ -21,6 +21,21 @@ import { parseHeroPhotoSlides } from '@/lib/homepage-hero-slides';
 export const HERO_MEDIA_SCRIM =
   'bg-[radial-gradient(ellipse_65%_60%_at_50%_50%,rgba(11,20,38,0.6),rgba(11,20,38,0.3)_70%,rgba(11,20,38,0)),linear-gradient(to_bottom,rgba(11,20,38,0.7),rgba(11,20,38,0.55)_45%,rgba(11,20,38,0.9))]';
 
+/**
+ * True when the hero shows a still that fully covers the animated starfield:
+ * photo slides (used whenever no background video is set), or a background
+ * image or poster. A video-only hero keeps the starfield, because reduced
+ * motion or a slow network can suppress the video and leave nothing behind it.
+ */
+export function heroHasStillMedia(
+  ctx: HomeRenderContext,
+  config: Record<string, unknown>,
+): boolean {
+  const hasVideo = Boolean(ctx.heroBgVideoUrl?.trim());
+  if (!hasVideo && parseHeroPhotoSlides(config).length > 0) return true;
+  return Boolean(ctx.heroBgImageUrl?.trim() || ctx.heroBgPosterUrl?.trim());
+}
+
 /** HERO background layer: configured photo slides, else organization media. */
 export function renderHeroMedia(
   ctx: HomeRenderContext,

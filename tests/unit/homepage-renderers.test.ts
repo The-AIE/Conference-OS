@@ -732,6 +732,46 @@ describe('HERO campaign CTA parity', () => {
   });
 });
 
+describe('HERO starfield only when nothing covers it', () => {
+  const noMedia: HomeRenderContext = {
+    ...fullCtx,
+    heroBgImageUrl: null,
+    heroBgVideoUrl: null,
+    heroBgPosterUrl: null,
+    hasHeroBackgroundMedia: false,
+  };
+  const slides = {
+    slides: [{ imageUrl: '/uploads/arrival.webp', alt: 'Attendees arriving' }],
+  };
+
+  it('marks the section as the page hero', () => {
+    expect(markup('HERO', noMedia)).toContain('data-page-hero');
+  });
+
+  it('mounts the starfield when the hero has no still media', () => {
+    expect(markup('HERO', noMedia)).toContain('data-mock="SpaceHeroBg"');
+  });
+
+  it('skips the covered starfield under photo slides', () => {
+    expect(markup('HERO', noMedia, slides)).not.toContain('data-mock="SpaceHeroBg"');
+  });
+
+  it('skips it under a background image or poster', () => {
+    expect(
+      markup('HERO', { ...noMedia, heroBgImageUrl: 'https://example.test/hero.jpg', hasHeroBackgroundMedia: true }),
+    ).not.toContain('data-mock="SpaceHeroBg"');
+    expect(
+      markup('HERO', { ...noMedia, heroBgPosterUrl: 'https://example.test/poster.jpg', hasHeroBackgroundMedia: true }),
+    ).not.toContain('data-mock="SpaceHeroBg"');
+  });
+
+  it('keeps it behind a video-only hero, even when slides are configured', () => {
+    expect(
+      markup('HERO', { ...noMedia, heroBgVideoUrl: 'https://example.test/hero.mp4', hasHeroBackgroundMedia: true }, slides),
+    ).toContain('data-mock="SpaceHeroBg"');
+  });
+});
+
 describe('HERO photo slide precedence', () => {
   const configuredSlides = {
     slides: [

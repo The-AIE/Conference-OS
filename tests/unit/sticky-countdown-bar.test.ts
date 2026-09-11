@@ -10,7 +10,7 @@
  * was a 1152×36 self-link on the featured event's page).
  */
 import { createElement } from 'react';
-import { waitFor } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../helpers/component-render';
 
@@ -90,6 +90,77 @@ describe('StickyCountdownBar', () => {
 
     expect(container.querySelector('a')).toBeNull();
     expect(container.textContent).toContain('All Things AI 2027');
+  });
+
+  it('stays hidden while the page hero is on screen and appears once it scrolls away', async () => {
+    pathname.current = '/events/all-things-ai-2027';
+    mockNextEvent({ ...EVENT, cta: null });
+    const hero = document.createElement('section');
+    hero.setAttribute('data-page-hero', '');
+    document.body.appendChild(hero);
+    type Entries = Array<{ isIntersecting: boolean }>;
+    let notify: ((entries: Entries) => void) | null = null;
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: (entries: Entries) => void) {
+          notify = callback;
+        }
+        observe() {
+          notify?.([{ isIntersecting: true }]);
+        }
+        disconnect() {}
+      },
+    );
+    try {
+      const view = render(createElement(StickyCountdownBar));
+      await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(view.container.querySelector('[role="complementary"]')).toBeNull();
+
+      act(() => notify?.([{ isIntersecting: false }]));
+      await waitFor(() =>
+        expect(view.container.querySelector('[role="complementary"]')).not.toBeNull(),
+      );
+    } finally {
+      hero.remove();
+    }
+  });
+
+  it('reads only the newest record when the observer batches enter and leave', async () => {
+    pathname.current = '/events/all-things-ai-2027';
+    mockNextEvent({ ...EVENT, cta: null });
+    const hero = document.createElement('section');
+    hero.setAttribute('data-page-hero', '');
+    document.body.appendChild(hero);
+    type Entries = Array<{ isIntersecting: boolean }>;
+    let notify: ((entries: Entries) => void) | null = null;
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: (entries: Entries) => void) {
+          notify = callback;
+        }
+        observe() {
+          // The hero entered and left before the first delivery.
+          notify?.([{ isIntersecting: true }, { isIntersecting: false }]);
+        }
+        disconnect() {}
+      },
+    );
+    try {
+      const view = render(createElement(StickyCountdownBar));
+      await waitFor(() =>
+        expect(view.container.querySelector('[role="complementary"]')).not.toBeNull(),
+      );
+
+      act(() => notify?.([{ isIntersecting: false }, { isIntersecting: true }]));
+      await waitFor(() =>
+        expect(view.container.querySelector('[role="complementary"]')).toBeNull(),
+      );
+    } finally {
+      hero.remove();
+    }
   });
 
   it('links to the event page from anywhere else when there is no CTA', async () => {

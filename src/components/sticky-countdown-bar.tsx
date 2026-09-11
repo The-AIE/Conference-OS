@@ -55,10 +55,35 @@ export function StickyCountdownBar() {
     };
   }, []);
 
+  // The page hero already shows the countdown and its call to action. Stay out
+  // of the way while it is on screen, and appear once it scrolls away. Pages
+  // without a hero (or browsers without IntersectionObserver) show the bar.
+  // The observation is tagged with the path it was made on, so a stale
+  // reading from the previous page never hides the bar after navigation.
+  const [heroSeen, setHeroSeen] = useState<{
+    path: string | null;
+    onScreen: boolean;
+  }>({ path: null, onScreen: false });
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return undefined;
+    const hero = document.querySelector('[data-page-hero]');
+    if (!hero) return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      // Records can arrive batched (entered, then left) and are queued in
+      // order, so only the last one says where the hero is now.
+      const latest = entries[entries.length - 1];
+      if (!latest) return;
+      setHeroSeen({ path: pathname, onScreen: latest.isIntersecting });
+    });
+    observer.observe(hero);
+    return () => observer.disconnect();
+  }, [pathname]);
+  const heroOnScreen = heroSeen.path === pathname && heroSeen.onScreen;
+
   const remaining = useCountdown(nextEvent?.startDate ?? null);
 
   const hidden = HIDDEN_PREFIXES.some((p) => pathname?.startsWith(p));
-  if (hidden || !nextEvent || !remaining) return null;
+  if (hidden || !nextEvent || !remaining || heroOnScreen) return null;
 
   const eventPath = `/events/${nextEvent.slug}`;
   const onEventPage = pathname === eventPath || pathname === `${eventPath}/`;
