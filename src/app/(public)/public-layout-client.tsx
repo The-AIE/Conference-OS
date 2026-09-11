@@ -444,13 +444,17 @@ export default function PublicLayoutClient({
                   got the extra height. #834: always an <img> once brand is
                   ready; product mark when event/org logo is missing.
                   #1127: while soft-nav brand is not yet ready, keep a same-
-                  size invisible placeholder — never flash the product mark. */}
+                  size invisible placeholder — never flash the product mark.
+                  WCAG 1.4.10: below sm the cap is 35vw. Measured 2026-09-10 on
+                  /events/all-things-ai-2027: the 240px logo pushed the page to
+                  457px at 360–414px wide and hid the menu button; 35vw fits
+                  brand + Sign in + help + menu at 360, 375, 390 and 414px. */}
               {brandLogoUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={brandLogoUrl}
                   alt={brandName}
-                  className="h-14 w-auto max-w-[15rem] object-contain"
+                  className="h-14 w-auto max-w-[35vw] object-contain sm:max-w-[15rem]"
                 />
               ) : (
                 <span
