@@ -378,16 +378,32 @@ function slicePastSpeakerPage(
 }
 
 /**
- * Curated names first (same ORGANIZING-first pattern as paid sponsors),
- * then alphabetical fill. A naive `take: 13` by `speakerName asc` would
- * drop a featured speaker who sorts after the 13th name, and the homepage
- * `byName` lookup would then silently omit them from the curated grid.
+ * Upper bound on curated names the past-speaker query will look up. Mirrors
+ * MAX_FEATURED_SPEAKER_NAMES in organization-homepage-write.ts (not imported:
+ * that module pulls in `server-only` write helpers); legacy rows written
+ * before that validator are clamped here so the `in` list stays bounded.
+ */
+const MAX_CURATED_PAST_SPEAKER_NAMES = 50;
+
+/**
+ * Curated names first, in the organizer's order, then alphabetical fill.
+ *
+ * The curated query fetches every curated row (at most one per name, via
+ * `distinct`) and orders by curated-list index BEFORE the `shown` budget is
+ * applied. Ordering that query by `speakerName asc` with `take: 13` would
+ * let alphabetical order decide which curated speakers survive the cut, and
+ * the homepage `byName` lookup would silently omit a featured speaker who
+ * sorts late. The curated page carries no cursor: the homepage grid is a
+ * fixed teaser and nothing pages past it.
  */
 export async function loadPastSpeakerSessionsPreview(
   curatedNames: readonly string[] = []
 ): Promise<PastSpeakerSessionRow[]> {
   const budget = PUBLIC_PREVIEW_BUDGETS.pastSpeakers.fetched;
-  const names = curatedNames.filter((name) => name.trim().length > 0);
+  const shown = PUBLIC_PREVIEW_BUDGETS.pastSpeakers.shown;
+  const names = [
+    ...new Set(curatedNames.filter((name) => name.trim().length > 0)),
+  ].slice(0, MAX_CURATED_PAST_SPEAKER_NAMES);
   const orderBy = [
     { speakerName: 'asc' as const },
     { id: 'asc' as const },
@@ -404,14 +420,22 @@ export async function loadPastSpeakerSessionsPreview(
     return slicePastSpeakerPage(fetched);
   }
 
-  const curated = await prisma.session.findMany({
-    where: pastSpeakerSessionsWhere({ in: [...names] }),
+  const curatedRows = await prisma.session.findMany({
+    where: pastSpeakerSessionsWhere({ in: names }),
     select: pastSpeakerSelect,
     distinct: ['speakerName'],
     orderBy,
-    take: budget,
+    take: names.length,
   });
-  if (curated.length >= budget) return slicePastSpeakerPage(curated);
+  const rank = new Map(names.map((name, index) => [name, index]));
+  const curated = curatedRows
+    .filter((row) => row.speakerName !== null && rank.has(row.speakerName))
+    .sort(
+      (a, b) =>
+        (rank.get(a.speakerName as string) ?? 0) -
+        (rank.get(b.speakerName as string) ?? 0)
+    );
+  if (curated.length >= shown) return curated.slice(0, shown);
 
   const fetchedNames = curated
     .map((row) => row.speakerName)
