@@ -126,7 +126,14 @@ export function getMcpCapabilityManifest() {
 
 // ─── Request Validation ──────────────────────────────────
 
-export function validateJsonRpc(body: unknown): JsonRpcRequest | { error: JsonRpcResponse } {
+/** A JSON-RPC notification: a method with no `id`. It takes no response body. */
+export interface JsonRpcNotification {
+  notification: string;
+}
+
+export function validateJsonRpc(
+  body: unknown
+): JsonRpcRequest | JsonRpcNotification | { error: JsonRpcResponse } {
   if (!body || typeof body !== "object") {
     return {
       error: {
@@ -138,16 +145,28 @@ export function validateJsonRpc(body: unknown): JsonRpcRequest | { error: JsonRp
   }
 
   const req = body as Record<string, unknown>;
+  // JSON-RPC 2.0 allows any string or number id, including 0, and MCP clients
+  // number their first request 0. A message without an id is a notification.
+  const hasId = Object.prototype.hasOwnProperty.call(req, "id");
+  const idIsValid =
+    typeof req.id === "string" ||
+    (typeof req.id === "number" && Number.isFinite(req.id));
 
-  if (req.jsonrpc !== "2.0" || typeof req.method !== "string" || !req.id) {
+  if (
+    req.jsonrpc !== "2.0" ||
+    typeof req.method !== "string" ||
+    (hasId && !idIsValid)
+  ) {
     return {
       error: {
         jsonrpc: "2.0",
-        id: (req.id as string | number) ?? 0,
+        id: idIsValid ? (req.id as string | number) : 0,
         error: { code: -32600, message: "Invalid Request" },
       },
     };
   }
+
+  if (!hasId) return { notification: req.method };
 
   return req as unknown as JsonRpcRequest;
 }

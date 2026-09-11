@@ -22,7 +22,7 @@ export const MCP_SYNTHETIC_CHECK_API_KEY_ENV = "MCP_SYNTHETIC_CHECK_API_KEY";
 
 /**
  * JSON-RPC request `id` for the probe. The response must echo this exact value
- * (request/response correlation). validateJsonRpc rejects falsy id (including 0).
+ * (request/response correlation).
  */
 export const MCP_SYNTHETIC_CHECK_REQUEST_ID = "mcp-synthetic-check";
 

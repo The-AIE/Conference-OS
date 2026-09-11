@@ -87,6 +87,10 @@ export async function POST(req: NextRequest) {
     if ("error" in validated) {
       return NextResponse.json(validated.error, { status: 400, headers });
     }
+    if ("notification" in validated) {
+      // Notifications such as notifications/initialized take no response.
+      return new NextResponse(null, { status: 202, headers });
+    }
 
     const response = await handleMcpRequest(validated, ctx);
     return NextResponse.json(response, { headers });
@@ -96,9 +100,14 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// GET returns basic info about the MCP endpoint
-export async function GET() {
+// GET returns basic info about the MCP endpoint. A client asking for a
+// server-sent event stream gets 405: this server doesn't push messages, and
+// the Streamable HTTP transport requires 405 rather than a non-stream body.
+export async function GET(req?: NextRequest) {
   try {
+    if (req?.headers.get("accept")?.includes("text/event-stream")) {
+      return new NextResponse(null, { status: 405, headers: { Allow: "POST" } });
+    }
     return NextResponse.json({
       name: "Conference OS MCP Server",
       version: "2.1.0",
