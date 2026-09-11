@@ -384,6 +384,9 @@ describe('AUDIENCE_BAND semantic SSR renderer', () => {
     expect(html.match(/Source:/g)).toHaveLength(2);
     expect(html.match(/Shared registration data/g)).toHaveLength(1);
     expect(html.indexOf('Shared registration data')).toBeGreaterThan(listEnd);
+    // indexOf returns -1 when absent, which would also satisfy the ordering check.
+    expect(html.match(/Program page/g)).toHaveLength(1);
+    expect(html.indexOf('Program page')).toBeGreaterThan(-1);
     expect(html.indexOf('Program page')).toBeLessThan(listEnd);
   });
 
