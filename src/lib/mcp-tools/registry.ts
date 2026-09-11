@@ -10,7 +10,7 @@ import { MCP_KARMA_TOOLS } from "../mcp-karma";
 import { MCP_DESIGN_TOOLS } from "../mcp-design";
 import { MCP_INSTALL_TOOLS } from "../mcp-install-updates";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
-import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool } from "./handlers";
+import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool } from "./handlers";
 
 const REGISTRY: ToolDescriptor[] = [
   // ── read ──
@@ -535,6 +535,39 @@ const REGISTRY: ToolDescriptor[] = [
         required: ["name", "mcpRole"],
       },
       "Mints an ApiKey with mcpRole + scopes. Token returned once. speaker/event roles require eventId.",
+      "system",
+      true
+    ),
+  },
+  {
+    tier: "system",
+    write: true,
+    handler: updateOrganizationHomepageTool,
+    def: makeDef(
+      "update_organization_homepage",
+      "Update the site-wide homepage fields on the Organization: hero headline/subhead, sizzle reel, hero background media, the featured event, and the curated Past Speakers list (featuredSpeakerNames, in display order). Every text/URL field accepts null to clear it. Requires Conference OS Administrator.",
+      {
+        type: "object",
+        properties: {
+          heroHeadline: { type: ["string", "null"], description: "null clears" },
+          heroSubhead: { type: ["string", "null"], description: "null clears" },
+          sizzleVideoUrl: { type: ["string", "null"], description: "https URL or site-relative path; null clears" },
+          sizzlePosterUrl: { type: ["string", "null"], description: "https URL or site-relative path; null clears" },
+          heroBackgroundImageUrl: { type: ["string", "null"], description: "https URL or site-relative path; null clears" },
+          heroBackgroundVideoUrl: { type: ["string", "null"], description: "https URL or site-relative path; null clears" },
+          heroBackgroundPosterUrl: { type: ["string", "null"], description: "https URL or site-relative path; null clears" },
+          featuredEventId: {
+            type: ["string", "null"],
+            description: "Event id the homepage leads with (its /events/<slug> page renders the composed homepage); null or empty un-features",
+          },
+          featuredSpeakerNames: {
+            type: ["array", "null"],
+            items: { type: "string" },
+            description: "Curated Past Speakers by exact Session.speakerName, in display order (max 50; the grid shows the first 12 that have a photo). Duplicates drop; [] or null un-curates (falls back to recent speakers)",
+          },
+        },
+      },
+      "PATCH over the organizer form's own URL validator and normalizer (organizationUrlFieldError, normalizeOrganizationInput) inside a serializable transaction on the Organization singleton; never creates the row. featuredEventId must name an existing event. Omitted fields keep their value. Revalidates /, the organizer form, and the new and previous featured event pages. Audits MCP_UPDATE_ORGANIZATION_HOMEPAGE. Requires cos_admin (org-wide write).",
       "system",
       true
     ),
