@@ -28,8 +28,20 @@ export async function generateMetadata({
 }: {
   params: Promise<{ eventSlug: string; policyKey: string }>;
 }) {
-  const { policyKey } = await params;
-  return { title: BUILT_IN[policyKey]?.label || 'Policy' };
+  const { eventSlug, policyKey } = await params;
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: {
+      name: true,
+      customPolicies: {
+        where: { id: policyKey, isPublished: true },
+        select: { title: true },
+      },
+    },
+  });
+  const label =
+    BUILT_IN[policyKey]?.label || event?.customPolicies[0]?.title || 'Policy';
+  return { title: event ? `${label} | ${event.name}` : label };
 }
 
 export default async function PolicyPage({

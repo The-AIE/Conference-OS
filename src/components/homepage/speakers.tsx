@@ -37,7 +37,7 @@ export function renderSpeakers(
           <span className="text-xs uppercase tracking-widest text-white/55">
             Practitioners, not panelists
           </span>
-          <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
+          <h2 className="mt-3 text-balance text-4xl font-medium text-white sm:text-6xl">
             Past <span className="text-[#66AAFF]">Speakers</span>
           </h2>
         </div>

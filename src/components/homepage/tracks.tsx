@@ -159,6 +159,7 @@ function TracksSection({
           </p>
         )}
 
+        {tracks.length > 0 && (
         <ul className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {tracks.map((track) => {
             const Icon = iconComponent(track.icon);
@@ -186,6 +187,7 @@ function TracksSection({
             );
           })}
         </ul>
+        )}
 
         {showOutro && (
           <div className="mt-16 max-w-4xl rounded-[18px] bg-white/[0.04] p-6 sm:p-8">
@@ -220,7 +222,13 @@ export function renderTracks(
   const tracks = rawTracks
     .map((track) => normalizeTrack(track))
     .filter((track): track is HomepageTrack => track !== null);
+  const parsed = parseTracksConfig(config);
+  // 'hide' renders the section copy without the list, so it does not need
+  // track rows; 'show' keeps today's rule of no section without tracks.
+  if (parsed.trackList === 'hide') {
+    return <TracksSection config={parsed} tracks={[]} />;
+  }
   if (tracks.length === 0) return null;
 
-  return <TracksSection config={parseTracksConfig(config)} tracks={tracks} />;
+  return <TracksSection config={parsed} tracks={tracks} />;
 }

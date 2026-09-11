@@ -25,7 +25,7 @@ function SourceLink({ href, label }: { href: string; label: string }) {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="mt-2 inline-block text-sm font-medium text-[#66AAFF] underline decoration-[#66AAFF]/40 underline-offset-4 hover:text-white"
+      className="mt-1 inline-flex min-h-11 items-center text-sm font-medium text-[#66AAFF] underline decoration-[#66AAFF]/40 underline-offset-4 hover:text-white"
     >
       {label}
       <span className="sr-only"> (opens in a new tab)</span>

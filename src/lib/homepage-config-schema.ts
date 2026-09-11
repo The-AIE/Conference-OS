@@ -70,7 +70,7 @@ const CONFIG_SCHEMAS = {
     parseCommitmentConfig,
   ),
   TRACKS: schema(
-    '{ eyebrow?: string; title?: string; intro?: string|null; outroEyebrow?: string|null; outroTitle?: string|null; outroBody?: string|null }',
+    "{ eyebrow?: string; title?: string; intro?: string|null; outroEyebrow?: string|null; outroTitle?: string|null; outroBody?: string|null; trackList?: 'show'|'hide' }",
     parseTracksConfig,
   ),
   PROGRAM_DAYS: schema(

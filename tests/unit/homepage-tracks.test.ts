@@ -41,6 +41,9 @@ const DEFAULTS = {
     'A CFO, a state legislator, an NC State senior and a veteran retraining for a new career are in the same building on purpose. That only works if each of them can find a room where the level is right — technical depth for the people who want it, plain language for the people who need it, and no one made to feel tested. If you leave without the thing you came for, we got it wrong.',
 } as const;
 
+/** What the parser returns for defaults: the approved copy plus the list shown. */
+const PARSED_DEFAULTS = { ...DEFAULTS, trackList: 'show' } as const;
+
 const ICON_TOKENS = [
   'enterprise',
   'users',
@@ -95,7 +98,7 @@ function cardMarkup(html: string, name: string): string {
 
 describe('parseTracksConfig', () => {
   it('returns the exact approved presentation for empty config', () => {
-    expect(parseTracksConfig({})).toEqual(DEFAULTS);
+    expect(parseTracksConfig({})).toEqual(PARSED_DEFAULTS);
 
     const html = markup();
     for (const copy of Object.values(DEFAULTS)) {
@@ -121,6 +124,7 @@ describe('parseTracksConfig', () => {
       outroEyebrow: 'All together',
       outroTitle: 'Depth without gatekeeping',
       outroBody: 'Every attendee can find the right level.',
+      trackList: 'show',
     });
     const html = markup([track()], { ...parsed });
     expect(html).toContain('A track for every role');
@@ -145,6 +149,7 @@ describe('parseTracksConfig', () => {
       outroEyebrow: null,
       outroTitle: null,
       outroBody: null,
+      trackList: 'show',
     });
 
     expect(
@@ -156,7 +161,7 @@ describe('parseTracksConfig', () => {
         outroTitle: '',
         outroBody: '   ',
       }),
-    ).toEqual(DEFAULTS);
+    ).toEqual(PARSED_DEFAULTS);
   });
 
   it('never throws and fails closed to fresh defaults for malformed accessors', () => {
@@ -172,8 +177,8 @@ describe('parseTracksConfig', () => {
     expect(() => parseTracksConfig(hostile)).not.toThrow();
     const first = parseTracksConfig(hostile);
     const second = parseTracksConfig(hostile);
-    expect(first).toEqual(DEFAULTS);
-    expect(second).toEqual(DEFAULTS);
+    expect(first).toEqual(PARSED_DEFAULTS);
+    expect(second).toEqual(PARSED_DEFAULTS);
     expect(first).not.toBe(second);
   });
 });
@@ -376,5 +381,31 @@ describe('renderTracks', () => {
     expect(source).not.toMatch(/dangerouslySetInnerHTML|\bimport\s*\(/);
     expect(source).not.toMatch(/className=\{[^}]*icon/i);
     expect(source).not.toMatch(/\bdescription\s*:\s*true/);
+  });
+});
+
+describe('TRACKS trackList flag', () => {
+  it('treats only the exact string hide as hide', () => {
+    expect(parseTracksConfig({ trackList: 'hide' }).trackList).toBe('hide');
+    for (const value of ['HIDE', ' hide', 'show', true, null, 0, undefined]) {
+      expect(parseTracksConfig({ trackList: value }).trackList).toBe('show');
+    }
+  });
+
+  it('hide keeps the section copy and omits the track list, with or without tracks', () => {
+    const withTracks = markup([track()], { trackList: 'hide' });
+    expect(withTracks).toContain(DEFAULTS.title);
+    expect(withTracks).toContain(DEFAULTS.outroTitle);
+    expect(withTracks).not.toContain('<ul');
+    expect(withTracks).not.toContain('AI for operators');
+
+    const withoutTracks = markup([], { trackList: 'hide' });
+    expect(withoutTracks).toContain(DEFAULTS.title);
+    expect(withoutTracks).not.toContain('<ul');
+  });
+
+  it('show still renders nothing when there are no tracks', () => {
+    expect(markup([], {})).toBe('');
+    expect(markup([], { trackList: 'show' })).toBe('');
   });
 });

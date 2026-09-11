@@ -56,7 +56,7 @@ const EXPECTED_SHAPES = {
   COMMITMENT:
     '{ eyebrow?: string; title?: string; intro?: string; columns?: Array<{ eyebrow: string; title: string; body: string }> (1..6); stats?: Array<{ value: string; label: string; source?: visible string (required for numeric claims) }> (0..6); cta?: { label: string; href: safe-same-site-relative-path } }',
   TRACKS:
-    '{ eyebrow?: string; title?: string; intro?: string|null; outroEyebrow?: string|null; outroTitle?: string|null; outroBody?: string|null }',
+    "{ eyebrow?: string; title?: string; intro?: string|null; outroEyebrow?: string|null; outroTitle?: string|null; outroBody?: string|null; trackList?: 'show'|'hide' }",
   PROGRAM_DAYS: '{ eyebrow?: string; title?: string }',
   TICKETS:
     '{ publishFloorPrice?: true; publishOnSaleDate?: true } (at least one exact own true)',

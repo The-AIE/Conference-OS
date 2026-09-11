@@ -60,6 +60,29 @@ function readOwn(
   }
 }
 
+/**
+ * The source two or more tiles share (the most common one), printed once
+ * under the grid instead of repeating on every tile. A tile with its own
+ * source keeps it; with no shared source every tile shows its own, as before.
+ */
+function sharedTileSource(
+  tiles: readonly ResolvedAudienceBandTile[],
+): string | null {
+  const counts = new Map<string, number>();
+  for (const tile of tiles) {
+    counts.set(tile.source, (counts.get(tile.source) ?? 0) + 1);
+  }
+  let shared: string | null = null;
+  let sharedCount = 1;
+  for (const [source, count] of counts) {
+    if (count > sharedCount) {
+      shared = source;
+      sharedCount = count;
+    }
+  }
+  return shared;
+}
+
 function AudienceBandSection({
   anchor,
   tiles,
@@ -68,6 +91,7 @@ function AudienceBandSection({
   tiles: readonly ResolvedAudienceBandTile[];
 }) {
   const headingId = useId();
+  const sharedSource = sharedTileSource(tiles);
 
   return (
     <section
@@ -94,13 +118,21 @@ function AudienceBandSection({
               <p className="mt-2 text-base font-medium text-white">
                 {tile.label}
               </p>
-              <p className="mt-4 text-xs leading-relaxed text-white/55">
-                <span className="font-medium text-white/70">Source:</span>{' '}
-                {tile.source}
-              </p>
+              {tile.source !== sharedSource ? (
+                <p className="mt-4 text-xs leading-relaxed text-white/55">
+                  <span className="font-medium text-white/70">Source:</span>{' '}
+                  {tile.source}
+                </p>
+              ) : null}
             </li>
           ))}
         </ul>
+        {sharedSource !== null ? (
+          <p className="mt-6 text-xs leading-relaxed text-white/55">
+            <span className="font-medium text-white/70">Source:</span>{' '}
+            {sharedSource}
+          </p>
+        ) : null}
       </div>
     </section>
   );

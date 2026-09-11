@@ -19,6 +19,19 @@ const BUILT_IN: { key: string; field: string; label: string }[] = [
   { key: 'accessibility-policy', field: 'accessibilityPolicy', label: 'Accessibility Policy' },
 ];
 
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ eventSlug: string }>;
+}) {
+  const { eventSlug } = await params;
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { name: true },
+  });
+  return { title: event ? `Policies | ${event.name}` : 'Policies' };
+}
+
 export default async function PoliciesIndexPage({
   params,
 }: {

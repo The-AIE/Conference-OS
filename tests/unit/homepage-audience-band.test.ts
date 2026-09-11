@@ -369,6 +369,24 @@ describe('AUDIENCE_BAND semantic SSR renderer', () => {
     expect(html).not.toContain('<script');
   });
 
+  it('prints a source shared by several tiles once, below the grid', () => {
+    const html = markup({
+      anchor: 'Shared source heading',
+      tiles: [
+        tile('1', 'Label one', 'Shared registration data'),
+        tile('2', 'Label two', 'Shared registration data'),
+        tile('3', 'Label three', 'Program page'),
+      ],
+    });
+
+    const listEnd = html.indexOf('</ul>');
+    expect(listEnd).toBeGreaterThan(0);
+    expect(html.match(/Source:/g)).toHaveLength(2);
+    expect(html.match(/Shared registration data/g)).toHaveLength(1);
+    expect(html.indexOf('Shared registration data')).toBeGreaterThan(listEnd);
+    expect(html.indexOf('Program page')).toBeLessThan(listEnd);
+  });
+
   it('renders source as escaped visible text, never markup or a link', () => {
     const source = '<em>Survey</em> https://example.test bg-red-500 import("x")';
     const html = markup({
