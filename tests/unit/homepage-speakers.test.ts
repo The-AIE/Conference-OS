@@ -142,20 +142,29 @@ describe('SPEAKERS style parser and packet boundary (#1920)', () => {
       {
         name: 'Speaker 3',
         title: 'Role 3',
+        company: null,
         blurb: null,
         photo: 'https://images.example.test/speaker-3.jpg',
+        talkTitle: null,
+        talkHref: '/events/event-3/schedule#session-session-3',
       },
       {
         name: 'Speaker 4',
         title: 'Role 4',
+        company: null,
         blurb: '  Stored exactly as written.  ',
         photo: 'https://images.example.test/speaker-4.jpg',
+        talkTitle: null,
+        talkHref: '/events/event-4/schedule#session-session-4',
       },
       {
         name: 'Speaker 5',
         title: 'Role 5',
+        company: null,
         blurb: null,
         photo: 'https://images.example.test/speaker-5.jpg',
+        talkTitle: null,
+        talkHref: '/events/event-5/schedule#session-session-5',
       },
     ]);
     expect(getterCalls).toBe(0);
@@ -269,6 +278,73 @@ describe('SPEAKERS flip SSR and interaction contract (#1920)', () => {
     expect(details?.open).toBe(true);
     fireEvent.click(summary);
     expect(details?.open).toBe(false);
+  });
+
+  it('shows the stored company under the title and omits the line when absent', () => {
+    const [withCompany, withoutCompany, blankCompany, unsafeCompany] =
+      normalizeHomepageFlipSpeakers([
+        speaker(1, { company: 'McKinsey' }),
+        speaker(2),
+        speaker(3, { company: '   ' }),
+        speaker(4, { company: 'Bad\u200bCo' }),
+      ]);
+    expect(withCompany?.company).toBe('McKinsey');
+    expect(withoutCompany?.company).toBeNull();
+    expect(blankCompany?.company).toBeNull();
+    expect(unsafeCompany?.company).toBeNull();
+
+    const html = markup([withCompany!, withoutCompany!]);
+    expect(html.match(/data-speaker-company/g)).toHaveLength(1);
+    expect(html).toMatch(/data-speaker-company[^>]*>McKinsey</);
+  });
+
+  it('links the flipped face to the talk, outside the disclosure summary', () => {
+    const [linked] = normalizeHomepageFlipSpeakers([
+      speaker(1, {
+        eventSlug: 'all-things-ai-2026',
+        sessionId: 'cmrpii1220061cbu0ai1jnk1m',
+        talkTitle: 'Agents in the Enterprise',
+      }),
+    ]);
+    expect(linked?.talkHref).toBe(
+      '/events/all-things-ai-2026/schedule#session-cmrpii1220061cbu0ai1jnk1m',
+    );
+
+    const { container } = render(
+      createElement(SpeakerFlipGrid, { speakers: [linked!] }),
+    );
+    const link = container.querySelector<HTMLAnchorElement>('a[data-speaker-talk-link]');
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute('href')).toBe(
+      '/events/all-things-ai-2026/schedule#session-cmrpii1220061cbu0ai1jnk1m',
+    );
+    expect(link?.textContent).toContain('Agents in the Enterprise');
+    expect(link?.textContent).toContain('by Speaker 1');
+    // Never interactive content inside <summary>.
+    expect(container.querySelector('summary a')).toBeNull();
+    expect(link?.closest('details')).toBeNull();
+    // Hidden and inert until the card turns; revealed by hover, focus, or open.
+    expect(link?.className).toContain('pointer-events-none');
+    expect(link?.className).toContain('opacity-0');
+    expect(link?.className).toContain('group-hover/card:opacity-100');
+    expect(link?.className).toContain('group-focus-within/card:opacity-100');
+    expect(link?.className).toContain('peer-open:opacity-100');
+    expect(link?.className).toContain('peer-open:pointer-events-auto');
+    expect(container.querySelector('details')?.className).toContain('peer');
+  });
+
+  it('builds no talk link from a missing or unsafe slug or session id', () => {
+    const rows = normalizeHomepageFlipSpeakers([
+      speaker(1, { eventSlug: null }),
+      speaker(2, { sessionId: null }),
+      speaker(3, { eventSlug: '../admin' }),
+      speaker(4, { eventSlug: 'Event-Upper' }),
+      speaker(5, { sessionId: 'x"><script>' }),
+      speaker(6, { eventSlug: 'javascript:alert(1)' }),
+    ]);
+    expect(rows).toHaveLength(6);
+    for (const row of rows) expect(row.talkHref).toBeNull();
+    expect(markup(rows)).not.toContain('data-speaker-talk-link');
   });
 
   it('contains no biography truncation, generated prose, loader, or required motion', () => {

@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  resolveComposedHeroCta,
   shouldRenderComposedFeaturedEvent,
   type FeaturedEventCompositionInput,
 } from '@/lib/featured-event-composition';
@@ -57,5 +58,73 @@ describe('shouldRenderComposedFeaturedEvent (#1973)', () => {
         `gate "${name}" must be able to refuse on its own`,
       ).toBe(false);
     }
+  });
+});
+
+describe('resolveComposedHeroCta (#1973)', () => {
+  const PRE_SALE = {
+    heroCtaLabel: 'Get the announcements',
+    heroCtaHref: '/events/all-things-ai-2027/save-the-date',
+  };
+
+  it('prefers registration whenever the standard hero gate shows it', () => {
+    expect(
+      resolveComposedHeroCta({
+        showRegister: true,
+        ticketCta: { kind: 'native', href: '/events/all-things-ai-2027/register' },
+        ...PRE_SALE,
+      }),
+    ).toEqual({ href: '/events/all-things-ai-2027/register', external: false });
+    expect(
+      resolveComposedHeroCta({
+        showRegister: true,
+        ticketCta: { kind: 'external', href: 'https://tickets.example/ata' },
+        ...PRE_SALE,
+      }),
+    ).toEqual({ href: 'https://tickets.example/ata', external: true });
+  });
+
+  it("falls back to the owner's pre-sale CTA while registration is hidden", () => {
+    expect(
+      resolveComposedHeroCta({
+        showRegister: false,
+        ticketCta: { kind: 'hidden' },
+        ...PRE_SALE,
+      }),
+    ).toEqual({
+      href: '/events/all-things-ai-2027/save-the-date',
+      external: false,
+      label: 'Get the announcements',
+    });
+    expect(
+      resolveComposedHeroCta({
+        showRegister: false,
+        ticketCta: { kind: 'hidden' },
+        heroCtaLabel: 'Join the list',
+        heroCtaHref: 'https://list.example/ata',
+      }),
+    ).toEqual({ href: 'https://list.example/ata', external: true, label: 'Join the list' });
+  });
+
+  it('returns no button without a registration destination or a complete CTA', () => {
+    for (const pageCta of [
+      { heroCtaLabel: null, heroCtaHref: null },
+      { heroCtaLabel: 'Get the announcements', heroCtaHref: '  ' },
+      { heroCtaLabel: '   ', heroCtaHref: '/events/all-things-ai-2027/save-the-date' },
+      { heroCtaLabel: undefined, heroCtaHref: undefined },
+    ]) {
+      expect(
+        resolveComposedHeroCta({ showRegister: false, ticketCta: { kind: 'hidden' }, ...pageCta }),
+      ).toBeNull();
+    }
+    // A sold-out native event (gate says no) still falls through to the pre-sale CTA only if set.
+    expect(
+      resolveComposedHeroCta({
+        showRegister: false,
+        ticketCta: { kind: 'native', href: '/events/all-things-ai-2027/register' },
+        heroCtaLabel: null,
+        heroCtaHref: null,
+      }),
+    ).toBeNull();
   });
 });

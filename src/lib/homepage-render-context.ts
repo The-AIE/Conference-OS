@@ -44,7 +44,14 @@ export interface BuildHomeRenderContextOptions {
    * its registration destination (or null to omit) so the hero never links to
    * the page it is on (#1973).
    */
-  readonly featuredEventCta?: { href: string; external: boolean } | null;
+  readonly featuredEventCta?: {
+    href: string;
+    external: boolean;
+    /** Button text override (the owner's pre-sale CTA); default is the register label. */
+    label?: string | null;
+  } | null;
+  /** Set by the featured event's own page so nothing links back to itself. */
+  readonly onFeaturedEventPage?: boolean;
 }
 
 export async function buildHomeRenderContext(
@@ -130,6 +137,7 @@ export async function buildHomeRenderContext(
     photo: s.speakerPhoto,
     eventSlug: s.event?.slug ?? null,
     sessionId: s.id,
+    talkTitle: s.title ?? null,
   }));
 
   const reelUrl = org?.sizzleVideoUrl ?? null;
@@ -165,6 +173,7 @@ export async function buildHomeRenderContext(
         : featured
           ? { href: `/events/${featured.slug}`, external: false }
           : null,
+    onFeaturedEventPage: options.onFeaturedEventPage ?? false,
     siteName,
     tagline,
     posts,

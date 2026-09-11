@@ -16,7 +16,8 @@ import { useCountdown } from '@/lib/hooks/use-countdown';
 interface CountdownTimerProps {
   targetDate: string; // ISO string
   eventName: string;
-  eventHref: string;
+  /** null renders the event name as text (e.g. on the event's own page). */
+  eventHref: string | null;
 }
 
 export function CountdownTimer({ targetDate, eventName, eventHref }: CountdownTimerProps) {
@@ -33,17 +34,21 @@ export function CountdownTimer({ targetDate, eventName, eventHref }: CountdownTi
 
   return (
     <div className="text-center">
-      <p className="mb-1 text-xs uppercase tracking-widest text-white/55">Counting down to</p>
-      <a href={eventHref} className="mb-6 inline-block text-lg font-bold text-white hover:text-[#66AAFF] transition-colors">
-        {eventName}
-      </a>
+      <p className="mb-1 text-xs uppercase tracking-widest text-white/75">Counting down to</p>
+      {eventHref ? (
+        <a href={eventHref} className="mb-6 inline-block text-lg font-bold text-white hover:text-[#66AAFF] transition-colors">
+          {eventName}
+        </a>
+      ) : (
+        <p className="mb-6 text-lg font-bold text-white">{eventName}</p>
+      )}
       <div className="flex items-center justify-center gap-3 sm:gap-6">
         {units.map(([label, value]) => (
           <div key={label} className="flex flex-col items-center">
             <div className="font-mono-stat rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-2xl font-bold text-[#66AAFF] sm:px-5 sm:py-3 sm:text-4xl">
               {String(value).padStart(2, '0')}
             </div>
-            <span className="mt-2 text-[10px] uppercase tracking-widest text-white/55 sm:text-xs">{label}</span>
+            <span className="mt-2 text-[10px] uppercase tracking-widest text-white/75 sm:text-xs">{label}</span>
           </div>
         ))}
       </div>

@@ -5,6 +5,7 @@
  */
 
 import { normalizeSpeakerBlurb } from '@/lib/speaker-blurb';
+import { speakerSessionHref } from '@/lib/speaker-session-href';
 import type { PastSpeaker } from '@/components/past-speakers';
 
 export const MAX_HOMEPAGE_FLIP_SPEAKERS = 13;
@@ -16,8 +17,14 @@ export interface SpeakersConfig {
 export interface HomepageFlipSpeaker {
   name: string;
   title: string;
+  /** Stored employer, shown under the title on the card face. */
+  company: string | null;
   blurb: string | null;
   photo: string | null;
+  /** Title of the talk the flipped face links to. */
+  talkTitle: string | null;
+  /** Schedule deep link for that talk; null when it cannot be built safely. */
+  talkHref: string | null;
 }
 
 export type HomepageGridSpeaker = PastSpeaker;
@@ -30,9 +37,29 @@ interface NormalizedFlipSpeakerSource {
   photo: string | null;
   eventSlug: string | null;
   sessionId: string | null;
+  talkTitle: string | null;
 }
 
 const MISSING = Symbol('missing-speaker-field');
+
+/** Event slugs are lowercase kebab-case; anything else never becomes a path. */
+const SAFE_EVENT_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+/** Session ids are cuid-style tokens; anything else never becomes a fragment. */
+const SAFE_SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/u;
+
+/**
+ * The public schedule mounts a stable `#session-<id>` target for every
+ * session (ScheduleDeepLinkTargets). Built with the shared helper the speaker
+ * directory and speaker cards use, after validating both inputs so stored
+ * data can never shape a path or fragment.
+ */
+function talkHrefFor(eventSlug: string | null, sessionId: string | null): string | null {
+  if (!eventSlug || !sessionId) return null;
+  if (!SAFE_EVENT_SLUG.test(eventSlug) || !SAFE_SESSION_ID.test(sessionId)) {
+    return null;
+  }
+  return speakerSessionHref(eventSlug, sessionId);
+}
 const UNSAFE_VISIBLE_TEXT =
   /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u;
 
@@ -102,6 +129,7 @@ const GRID_STRING_FIELDS = [
   'photo',
   'eventSlug',
   'sessionId',
+  'talkTitle',
 ] as const;
 
 function isSafeGridSpeaker(value: unknown): value is PastSpeaker {
@@ -149,6 +177,7 @@ function normalizeFlipSpeaker(value: unknown): NormalizedFlipSpeakerSource | nul
     photo: optionalStoredText(ownData(value, 'photo')),
     eventSlug: optionalStoredText(ownData(value, 'eventSlug')),
     sessionId: optionalStoredText(ownData(value, 'sessionId')),
+    talkTitle: visibleStoredText(ownData(value, 'talkTitle')),
   };
 }
 
@@ -207,9 +236,9 @@ export function normalizeHomepageGridSpeakers(
 }
 
 /**
- * Normalize only the bounded public PastSpeaker packet. The four returned
- * fields are existing stored/projection values; no long-form biography or substitute
- * card copy is derived here.
+ * Normalize only the bounded public PastSpeaker packet. Every returned field is
+ * an existing stored/projection value (or a link built from two of them); no
+ * long-form biography or substitute card copy is derived here.
  */
 export function normalizeHomepageFlipSpeakers(
   packet: unknown,
@@ -225,8 +254,11 @@ export function normalizeHomepageFlipSpeakers(
             {
               name: speaker.name,
               title: speaker.title,
+              company: visibleStoredText(speaker.company),
               blurb: speaker.blurb,
               photo: speaker.photo,
+              talkTitle: speaker.talkTitle,
+              talkHref: talkHrefFor(speaker.eventSlug, speaker.sessionId),
             },
           ]
         : [],

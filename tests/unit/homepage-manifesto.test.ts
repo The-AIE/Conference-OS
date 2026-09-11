@@ -227,7 +227,9 @@ describe('renderManifesto', () => {
     expect(source).toContain('rounded-[18px]');
     expect(source).toContain('bg-white/[0.04]');
     expect(source).toContain('text-white/60');
-    expect(source).toContain('text-white/45');
+    // 2026-09-10 measured review: white/45 on #0B1426 is 4.42:1, under WCAG
+    // 1.4.3's 4.5:1. Secondary body copy uses the white/60 body token.
+    expect(source).not.toContain('text-white/45');
 
     expect(source).not.toMatch(/['"]use client['"]/);
     expect(source).not.toMatch(/framer-motion|\bmotion\b|animate-|transition/);

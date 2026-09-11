@@ -69,7 +69,7 @@ import {
 // #1973: the featured event's landing page renders the organization's
 // composed homepage section plan (same builder, same renderers as `/`).
 import { RENDERERS } from '@/components/homepage-renderers';
-import { shouldRenderComposedFeaturedEvent } from '@/lib/featured-event-composition';
+import { resolveComposedHeroCta, shouldRenderComposedFeaturedEvent } from '@/lib/featured-event-composition';
 import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
 import { renderHomepage } from '@/lib/homepage-compose';
 import { buildHomeRenderContext } from '@/lib/homepage-render-context';
@@ -243,18 +243,19 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       demoRole: validDemoRole,
     })
   ) {
-    // The composed hero's fallback button must not link to this page: use the
-    // registration destination under the standard hero's gate (#784 / #322).
+    // Registration under the standard hero gate (#784/#322), else the owner's pre-sale CTA.
     const showRegister = shouldShowHeroGetTicketsCta({
       ticketCtaKind: ticketCta.kind,
       hasTicketTypes: await loadHasPurchasableTicketTypes(),
       customHeroCta: false,
     });
-    const featuredEventCta =
-      showRegister && ticketCta.kind !== 'hidden'
-        ? { href: ticketCta.href, external: ticketCta.kind === 'external' }
-        : null;
-    const ctx = await buildHomeRenderContext(campaignState, { featuredEventCta });
+    const featuredEventCta = resolveComposedHeroCta({
+      showRegister,
+      ticketCta,
+      heroCtaLabel: event.pageConfig?.heroCtaLabel,
+      heroCtaHref: event.pageConfig?.heroCtaHref,
+    });
+    const ctx = await buildHomeRenderContext(campaignState, { featuredEventCta, onFeaturedEventPage: true });
     return (
       <EventWrapper
         eventSlug={eventSlug}

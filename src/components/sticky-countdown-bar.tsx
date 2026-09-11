@@ -14,6 +14,10 @@
  *
  * Hidden on /organizer (admin console), auth pages, and /setup* — a
  * marketing countdown has no place inside the admin app or auth flow.
+ *
+ * The bar carries the event's call to action when there is one (tickets, or
+ * the owner's pre-sale CTA). Without one it links to the event page — except
+ * on that page, where a link would only reload it.
  */
 
 import { useEffect, useState } from 'react';
@@ -22,7 +26,17 @@ import { useCountdown } from '@/lib/hooks/use-countdown';
 
 const HIDDEN_PREFIXES = ['/organizer', '/sign-in', '/sign-up', '/setup', '/unauthorized'];
 
-type NextEvent = { name: string; slug: string; startDate: string } | null;
+type NextEventCta = { label: string; href: string; external: boolean };
+
+type NextEvent = {
+  name: string;
+  slug: string;
+  startDate: string;
+  cta?: NextEventCta | null;
+} | null;
+
+const BAR_ROW_CLASS =
+  'mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-4 gap-y-1 px-4 py-2 text-white sm:justify-between sm:px-6';
 
 export function StickyCountdownBar() {
   const pathname = usePathname();
@@ -46,26 +60,49 @@ export function StickyCountdownBar() {
   const hidden = HIDDEN_PREFIXES.some((p) => pathname?.startsWith(p));
   if (hidden || !nextEvent || !remaining) return null;
 
-  return (
-    <div
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#0B1426]/95 backdrop-blur"
-      role="complementary"
-      aria-label={`Countdown to ${nextEvent.name}`}
-    >
-      <a
-        href={`/events/${nextEvent.slug}`}
-        className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-4 gap-y-1 px-4 py-2 text-white transition-colors hover:bg-white/5 sm:justify-between sm:px-6"
-      >
-        <span className="text-xs font-medium text-white/60 sm:text-sm">
-          Counting down to <span className="text-white">{nextEvent.name}</span>
-        </span>
+  const eventPath = `/events/${nextEvent.slug}`;
+  const onEventPage = pathname === eventPath || pathname === `${eventPath}/`;
+  const cta = nextEvent.cta ?? null;
+  const href = cta ? cta.href : onEventPage ? null : eventPath;
+
+  const content = (
+    <>
+      <span className="text-xs font-medium text-white/75 sm:text-sm">
+        Counting down to <span className="text-white">{nextEvent.name}</span>
+      </span>
+      <span className="flex items-center gap-3">
         <span className="flex items-center gap-2 font-mono-stat text-xs font-semibold text-[#66AAFF] sm:text-sm">
           <span>{remaining.days}d</span>
           <span>{String(remaining.hours).padStart(2, '0')}h</span>
           <span>{String(remaining.minutes).padStart(2, '0')}m</span>
           <span>{String(remaining.seconds).padStart(2, '0')}s</span>
         </span>
-      </a>
+        {cta ? (
+          <span className="text-xs font-semibold text-white sm:text-sm" data-countdown-cta>
+            {cta.label} <span aria-hidden="true">→</span>
+          </span>
+        ) : null}
+      </span>
+    </>
+  );
+
+  return (
+    <div
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#0B1426]/95 backdrop-blur"
+      role="complementary"
+      aria-label={`Countdown to ${nextEvent.name}`}
+    >
+      {href ? (
+        <a
+          href={href}
+          {...(cta?.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+          className={`${BAR_ROW_CLASS} min-h-11 transition-colors hover:bg-white/5`}
+        >
+          {content}
+        </a>
+      ) : (
+        <div className={BAR_ROW_CLASS}>{content}</div>
+      )}
     </div>
   );
 }

@@ -83,11 +83,11 @@ vi.mock('@/components/hero-photo-slides', () => ({
 }));
 
 vi.mock('@/components/countdown-timer', () => ({
-  CountdownTimer: (props: { eventName: string; eventHref: string }) =>
+  CountdownTimer: (props: { eventName: string; eventHref: string | null }) =>
     createElement('div', {
       'data-mock': 'CountdownTimer',
       'data-event-name': props.eventName,
-      'data-event-href': props.eventHref,
+      'data-event-href': props.eventHref ?? undefined,
     }),
 }));
 
@@ -152,6 +152,7 @@ const fullCtx: HomeRenderContext = {
   },
   campaignPhase: null,
   featuredEventCta: null,
+  onFeaturedEventPage: false,
   siteName: 'Helios Summit',
   tagline: 'Operators, not spectators',
   posts: [
@@ -211,6 +212,7 @@ const minimalCtx: HomeRenderContext = {
   },
   campaignPhase: null,
   featuredEventCta: null,
+  onFeaturedEventPage: false,
   siteName: 'ConferenceOS',
   tagline: null,
   posts: [],
@@ -657,6 +659,30 @@ describe('HERO campaign CTA parity', () => {
     // The schedule link is gated separately and survives.
     expect(html).toContain('href="/events/helios-2027/schedule"');
     expect(html).toContain('>View schedule</a>');
+  });
+
+  it("renders the countdown title as text on the featured event's own page", () => {
+    expect(markup('HERO', featuredCtx)).toContain(
+      'data-event-href="/events/helios-2027"',
+    );
+    const html = markup('HERO', { ...featuredCtx, onFeaturedEventPage: true });
+    expect(html).toContain('data-mock="CountdownTimer"');
+    expect(html).not.toContain('data-event-href');
+  });
+
+  it("uses the owner's pre-sale label and destination for the fallback button", () => {
+    const html = markup('HERO', {
+      ...featuredCtx,
+      featuredEventCta: {
+        href: '/events/helios-2027/save-the-date',
+        external: false,
+        label: 'Get the announcements',
+      },
+    });
+    expect(html).toMatch(
+      /<a\b[^>]*href="\/events\/helios-2027\/save-the-date"[^>]*>Get the announcements<\/a>/,
+    );
+    expect(registerButton(html)).toBeNull();
   });
 
   it('the root shape still targets the event page (regression guard for the guard)', () => {

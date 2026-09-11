@@ -20,8 +20,7 @@ import type { MarqueeEntry } from '@/components/company-marquee';
 import { ContactForm } from '@/components/contact-form';
 import { CountdownTimer } from '@/components/countdown-timer';
 import { EventsDirectory } from '@/components/events-directory';
-import { HeroBackgroundMedia } from '@/components/hero-background-media';
-import { HeroPhotoSlides } from '@/components/hero-photo-slides';
+import { renderHeroMedia } from '@/components/homepage/hero-media';
 import { renderAudienceBand } from '@/components/homepage/audience-band';
 import { renderCommitment } from '@/components/homepage/commitment';
 import { renderManifesto } from '@/components/homepage/manifesto';
@@ -44,7 +43,6 @@ import {
   RENDERABLE_SECTION_TYPES,
   type RenderableSectionType,
 } from '@/lib/homepage-compose';
-import { parseHeroPhotoSlides } from '@/lib/homepage-hero-slides';
 import type { SectionData } from '@/lib/homepage-section-data';
 import { getEventTypeLabel } from '@/lib/event-type';
 import type { NavLink } from '@/lib/nav-items';
@@ -106,7 +104,13 @@ export interface HomeRenderContext {
    * button — the same gate the standard event hero applies. Never the
    * current page.
    */
-  featuredEventCta: { href: string; external: boolean } | null;
+  featuredEventCta: { href: string; external: boolean; label?: string | null } | null;
+  /**
+   * True when this context renders on the featured event's own page (#1973):
+   * links that would point back at that page (the countdown title) render as
+   * text instead.
+   */
+  onFeaturedEventPage: boolean;
   siteName: string;
   tagline: string | null;
   posts: HomePost[];
@@ -181,31 +185,6 @@ function CampaignCtaLink({
   );
 }
 
-function renderHeroMedia(
-  ctx: HomeRenderContext,
-  config: Record<string, unknown>,
-): ReactNode {
-  const slides = parseHeroPhotoSlides(config);
-  if (slides.length > 0 && !ctx.heroBgVideoUrl?.trim()) {
-    return (
-      <HeroPhotoSlides
-        slides={slides}
-        overlayClassName="bg-gradient-to-b from-[#0B1426]/70 via-[#0B1426]/25 to-[#0B1426]/85"
-      />
-    );
-  }
-
-  if (!ctx.hasHeroBackgroundMedia) return null;
-  return (
-    <HeroBackgroundMedia
-      imageUrl={ctx.heroBgImageUrl}
-      videoUrl={ctx.heroBgVideoUrl}
-      posterUrl={ctx.heroBgPosterUrl}
-      overlayClassName="bg-gradient-to-b from-[#0B1426]/70 via-[#0B1426]/25 to-[#0B1426]/85"
-    />
-  );
-}
-
 export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = {
   HERO: (ctx, config) => (
     <section
@@ -223,7 +202,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
       <div className="relative z-10 mx-auto max-w-4xl px-4 pb-16 pt-24 text-center sm:px-6 sm:pb-20 sm:pt-28">
         {ctx.featured ? (
           <>
-            <div className="mb-4 inline-flex items-center gap-2 font-mono-stat text-[11px] uppercase tracking-[0.16em] text-white/60">
+            <div className="mb-4 inline-flex items-center gap-2 font-mono-stat text-[11px] uppercase tracking-[0.16em] text-white/80">
               <span className="h-1.5 w-1.5 rounded-full bg-green-400 motion-safe:animate-pulse" />
               {getEventTypeLabel(ctx.featured.eventType)}
             </div>
@@ -233,12 +212,12 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
             </h1>
 
             {(ctx.org?.heroSubhead ?? ctx.featured.description) && (
-              <p className="mx-auto mb-8 max-w-xl text-base text-white/60 sm:text-lg">
+              <p className="mx-auto mb-8 max-w-xl text-base text-white/90 sm:text-lg">
                 {ctx.org?.heroSubhead ?? ctx.featured.description}
               </p>
             )}
 
-            <div className="mb-9 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-white/70">
+            <div className="mb-9 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-white/90">
               <span className="inline-flex items-center gap-2">
                 <Calendar className="h-4 w-4 shrink-0 text-[#66AAFF]" />
                 {format(new Date(ctx.featured.startDate), 'MMMM d')}
@@ -257,7 +236,9 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
               <CountdownTimer
                 targetDate={new Date(ctx.featured.startDate).toISOString()}
                 eventName={ctx.featured.name}
-                eventHref={`/events/${ctx.featured.slug}`}
+                eventHref={
+                  ctx.onFeaturedEventPage ? null : `/events/${ctx.featured.slug}`
+                }
               />
             </div>
 
@@ -284,7 +265,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-2 rounded-full bg-[#b93700] px-7 py-3.5 text-sm font-bold text-white transition hover:brightness-110"
                     >
-                      {ctx.featuredCaps.registerCtaLabel}
+                      {ctx.featuredEventCta.label ?? ctx.featuredCaps.registerCtaLabel}
                       <ArrowUpRight aria-hidden="true" size={14} />
                     </a>
                   ) : ctx.featuredEventCta ? (
@@ -292,7 +273,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
                       href={ctx.featuredEventCta.href}
                       className="inline-flex items-center gap-2 rounded-full bg-[#b93700] px-7 py-3.5 text-sm font-bold text-white transition hover:brightness-110"
                     >
-                      {ctx.featuredCaps.registerCtaLabel}
+                      {ctx.featuredEventCta.label ?? ctx.featuredCaps.registerCtaLabel}
                     </Link>
                   ) : null}
                   {ctx.featuredCaps.showScheduleCta &&

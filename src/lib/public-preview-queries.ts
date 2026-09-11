@@ -330,6 +330,7 @@ export async function loadSitewideSponsorsPreview(): Promise<{
 
 export type PastSpeakerSessionRow = {
   id: string;
+  title?: string | null;
   speakerName: string | null;
   speakerTitle: string | null;
   speakerCompany: string | null;
@@ -340,6 +341,8 @@ export type PastSpeakerSessionRow = {
 
 const pastSpeakerSelect = {
   id: true,
+  /** Session title — the talk a homepage speaker tile links to. */
+  title: true,
   speakerName: true,
   speakerTitle: true,
   speakerCompany: true,

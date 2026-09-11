@@ -186,6 +186,7 @@ describe('featured event page composition (#1973)', () => {
     // fallback button rather than linking to this very page (Codex r1 P2).
     expect(buildHomeRenderContext).toHaveBeenCalledWith(state, {
       featuredEventCta: null,
+      onFeaturedEventPage: true,
     });
     expect(html).toContain('data-mock="EventWrapper"');
     expect(html).toContain('data-mock="PhaseBridge"');
@@ -211,6 +212,7 @@ describe('featured event page composition (#1973)', () => {
 
     expect(buildHomeRenderContext).toHaveBeenCalledWith(state, {
       featuredEventCta: { href: 'https://tickets.example/helios', external: true },
+      onFeaturedEventPage: true,
     });
   });
 
@@ -236,6 +238,30 @@ describe('featured event page composition (#1973)', () => {
 
     expect(buildHomeRenderContext).toHaveBeenCalledWith(state, {
       featuredEventCta: { href: '/events/helios-2027/register', external: false },
+      onFeaturedEventPage: true,
+    });
+  });
+
+  it("hands the composed hero the owner's pre-sale CTA while tickets are closed", async () => {
+    findUnique.mockResolvedValue(
+      event({
+        pageConfig: {
+          heroCtaLabel: 'Get the announcements',
+          heroCtaHref: '/events/helios-2027/save-the-date',
+        },
+      }),
+    );
+    const state = campaignState();
+    loadHomepageCampaignState.mockResolvedValue(state);
+    await render();
+
+    expect(buildHomeRenderContext).toHaveBeenCalledWith(state, {
+      featuredEventCta: {
+        href: '/events/helios-2027/save-the-date',
+        external: false,
+        label: 'Get the announcements',
+      },
+      onFeaturedEventPage: true,
     });
   });
 
