@@ -20,11 +20,11 @@ function WallTile({ speaker }: { speaker: HomepageWallSpeaker }) {
       <span className="block aspect-square overflow-hidden rounded-lg bg-[#0B1426] ring-1 ring-white/10">
         <SpeakerPortraitFrame name={speaker.name} photo={speaker.photo} />
       </span>
-      <span className="mt-2 block text-sm font-medium leading-tight text-white">
+      <span className="mt-2 block text-sm font-medium leading-tight text-white [overflow-wrap:anywhere]">
         {speaker.name}
       </span>
       {speaker.company ? (
-        <span className="mt-0.5 block text-xs leading-snug text-white/70">
+        <span className="mt-0.5 block text-xs leading-snug text-white/70 [overflow-wrap:anywhere]">
           {speaker.company}
         </span>
       ) : null}
@@ -89,7 +89,9 @@ export function SpeakerWall({
           ))}
         </div>
       ) : null}
-      <ul className="grid grid-cols-4 gap-x-3 gap-y-5 lg:grid-cols-8">
+      {/* Three columns on phones: at four, a long company name ("Tech Skills
+          Transformations") ran into the next tile at 390px. */}
+      <ul className="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 lg:grid-cols-8">
         {visible.map((speaker) => (
           <li key={`${speaker.year}:${speaker.name}`}>
             <WallTile speaker={speaker} />

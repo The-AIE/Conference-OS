@@ -276,8 +276,9 @@ describe('SPEAKERS wall render', () => {
       renderSpeakers(wallContext(tiles()), { style: 'wall' }) as ReactElement,
     );
     expect(html).toContain('data-speaker-style="wall"');
-    expect(html).toContain('grid-cols-4');
-    expect(html).toContain('lg:grid-cols-8');
+    // Three columns on phones so a long company name never runs into the next tile.
+    expect(html).toMatch(/class="grid grid-cols-3 [^"]*sm:grid-cols-4 lg:grid-cols-8"/);
+    expect(html.match(/\[overflow-wrap:anywhere\]/g)?.length).toBeGreaterThanOrEqual(4);
     expect(html).toMatch(/aria-pressed="true"[^>]*>All<\/button>/);
     expect(html.indexOf('>2026</button>')).toBeLessThan(html.indexOf('>2025</button>'));
     expect(html).toContain('href="/events/ata-2026/schedule#session-s-zoe-zed"');
