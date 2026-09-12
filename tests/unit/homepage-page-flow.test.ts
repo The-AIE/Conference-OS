@@ -21,7 +21,7 @@
 import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as HomepageRenderers from '@/components/homepage-renderers';
 import type {
   HomepageSectionType,
@@ -404,5 +404,66 @@ describe('homepage page data flow (#1846 lane B2)', () => {
     // Non-target organizer navigation is preserved exactly.
     expect(html).toContain('href="/speakers"');
     expect(html).toContain('Configured speakers');
+  });
+});
+
+function parseJsonLd(html: string): Array<Record<string, unknown>> {
+  return [...html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)].map(
+    (match) => JSON.parse(match[1] ?? '{}') as Record<string, unknown>,
+  );
+}
+
+describe('homepage JSON-LD (#2007)', () => {
+  const originalAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+
+  beforeEach(() => {
+    loadHomepageCampaignState.mockReset();
+    loadHomepageSectionData.mockReset();
+    loadHomepageSectionData.mockResolvedValue(injectedSectionData);
+    loadHomepageData.mockReset();
+    loadHomepageData.mockResolvedValue(homepageData());
+    renderedSectionData.length = 0;
+    renderedFeaturedEventCta.length = 0;
+    process.env.NEXT_PUBLIC_APP_URL = 'https://app.example.com';
+  });
+
+  afterEach(() => {
+    if (originalAppUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_APP_URL;
+    } else {
+      process.env.NEXT_PUBLIC_APP_URL = originalAppUrl;
+    }
+  });
+
+  it('renders Organization and WebSite JSON-LD when an Organization row exists', async () => {
+    loadHomepageCampaignState.mockResolvedValue(resolvedState([row('HERO', 0)]));
+    const html = await renderHome();
+    const blocks = parseJsonLd(html);
+    const types = blocks.map((block) => block['@type']);
+
+    expect(types).toEqual(expect.arrayContaining(['Organization', 'WebSite']));
+    expect(blocks.find((block) => block['@type'] === 'Organization')).toMatchObject({
+      name: 'Helios Summit',
+      url: 'https://app.example.com',
+    });
+    expect(blocks.find((block) => block['@type'] === 'WebSite')).toMatchObject({
+      name: 'Helios Summit',
+      url: 'https://app.example.com',
+    });
+  });
+
+  it('renders neither Organization nor WebSite JSON-LD when the Organization row is absent', async () => {
+    loadHomepageData.mockResolvedValue({
+      ...homepageData({ featuredEvent: null }),
+      organization: null,
+    });
+    loadHomepageCampaignState.mockResolvedValue(
+      resolvedState([row('HERO', 0)], null, null),
+    );
+    const html = await renderHome();
+
+    expect(html).not.toContain('application/ld+json');
+    expect(html).not.toContain('"@type":"Organization"');
+    expect(html).not.toContain('"@type":"WebSite"');
   });
 });

@@ -44,12 +44,18 @@
 export const revalidate = 60;
 
 import { DemoDiscovery } from '@/components/demo-discovery';
+import { JsonLdScript } from '@/components/json-ld-script';
 import { RENDERERS } from '@/components/homepage-renderers';
 import { isDemoFlagActive } from '@/lib/demo-mode';
 import { getDemoEnabledEvents } from '@/lib/demo-mode-server';
 import { renderHomepage } from '@/lib/homepage-compose';
 import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
 import { buildHomeRenderContext } from '@/lib/homepage-render-context';
+import {
+  buildOrganizationJsonLd,
+  buildWebSiteJsonLd,
+} from '@/lib/json-ld';
+import { resolvePublicAppOrigin } from '@/lib/public-app-url';
 import { HomepageCampaignPhaseBridge } from './homepage-campaign-phase-client';
 
 export default async function Home({
@@ -68,11 +74,30 @@ export default async function Home({
   const campaignState = await loadHomepageCampaignState();
   const plan = campaignState.plan;
   const ctx = await buildHomeRenderContext(campaignState);
+  // Identity JSON-LD is sourced from the Organization singleton already
+  // loaded into the render context — no second query, and no schema when
+  // the row is absent (fresh install).
+  const origin = resolvePublicAppOrigin();
+  const organizationJsonLd = ctx.org
+    ? buildOrganizationJsonLd(
+        {
+          name: ctx.siteName,
+          logoUrl: ctx.org.logoUrl,
+          blurb: ctx.org.blurb,
+        },
+        origin
+      )
+    : null;
+  const webSiteJsonLd = ctx.org
+    ? buildWebSiteJsonLd({ name: ctx.siteName }, origin)
+    : null;
 
   return (
     <div className="min-h-screen bg-space-900">
       {/* No skip link and no <main> here — the (public) layout owns both
           (WCAG 2.4.1). A second #main-content would be a duplicate id. */}
+      <JsonLdScript data={organizationJsonLd} />
+      <JsonLdScript data={webSiteJsonLd} />
       <HomepageCampaignPhaseBridge phase={campaignState.phase} />
       {demoActive && (
         <DemoDiscovery

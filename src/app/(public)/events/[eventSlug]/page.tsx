@@ -74,6 +74,10 @@ import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
 import { renderHomepage } from '@/lib/homepage-compose';
 import { buildHomeRenderContext } from '@/lib/homepage-render-context';
 import { HomepageCampaignPhaseBridge } from '../../homepage-campaign-phase-client';
+import { JsonLdScript } from '@/components/json-ld-script';
+import { buildEventJsonLd } from '@/lib/json-ld';
+import { getOrganization } from '@/lib/organization';
+import { resolvePublicAppOrigin } from '@/lib/public-app-url';
 
 interface EventPageProps {
   params: Promise<{
@@ -235,7 +239,36 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   // (explicit rows, not the zero-row default) and no demo projection, render
   // the plan `/` renders — before the standard page's queries. Metadata,
   // referral capture, the event layout and EventWrapper are shared.
-  const campaignState = await loadHomepageCampaignState();
+  const [campaignState, organization] = await Promise.all([
+    loadHomepageCampaignState(),
+    getOrganization(),
+  ]);
+
+  // Canonical URL is the same value generateMetadata already computes —
+  // reuse it rather than reconstructing custom-domain rules here.
+  const eventMetadata = buildEventMetadata({
+    ...event,
+    heroImageUrl: event.pageConfig?.heroImageUrl ?? null,
+  });
+  const canonical =
+    typeof eventMetadata.alternates?.canonical === 'string'
+      ? eventMetadata.alternates.canonical
+      : '';
+  const origin = resolvePublicAppOrigin();
+  const eventJsonLd = buildEventJsonLd(
+    {
+      name: event.name,
+      startDate: event.startDate,
+      endDate: event.endDate,
+      status: event.status,
+      venue: event.venue,
+      organizer: organization
+        ? { name: organization.name, url: origin }
+        : null,
+    },
+    canonical
+  );
+
   if (
     shouldRenderComposedFeaturedEvent({
       adopted: campaignState.adopted,
@@ -266,6 +299,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
         agentAvatarUrl={event.agentAvatarUrl}
         supportEmail={event.supportEmail}
       >
+        <JsonLdScript data={eventJsonLd} />
         <div className="min-h-screen bg-space-900">
           <HomepageCampaignPhaseBridge phase={campaignState.phase} />
           {renderHomepage(campaignState.eventPlan, RENDERERS, ctx)}
@@ -428,6 +462,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       agentAvatarUrl={event.agentAvatarUrl}
       supportEmail={event.supportEmail}
     >
+      <JsonLdScript data={eventJsonLd} />
       <div className="ata-theme flex flex-col">
         <EventLandingSections
           eventSlug={eventSlug}

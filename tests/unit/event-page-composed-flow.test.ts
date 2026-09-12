@@ -15,21 +15,24 @@
 import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
   buildHomeRenderContext,
   findUnique,
+  getOrganization,
   loadHomepageCampaignState,
   standardLoaderCalls,
 } = vi.hoisted(() => ({
   buildHomeRenderContext: vi.fn(),
   findUnique: vi.fn(),
+  getOrganization: vi.fn(),
   loadHomepageCampaignState: vi.fn(),
   standardLoaderCalls: [] as string[],
 }));
 
 vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique } } }));
+vi.mock('@/lib/organization', () => ({ getOrganization }));
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState }));
 vi.mock('@/lib/homepage-render-context', () => ({ buildHomeRenderContext }));
 vi.mock('@/lib/referral-click-server', () => ({
@@ -171,12 +174,29 @@ const COMPOSED_HERO = 'data-mock="ComposedHero"';
 const COMPOSED_NEWS = 'data-mock="ComposedNews"';
 const STANDARD = 'data-mock="EventLandingSections"';
 
+function parseJsonLd(html: string): Array<Record<string, unknown>> {
+  return [...html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)].map(
+    (match) => JSON.parse(match[1] ?? '{}') as Record<string, unknown>,
+  );
+}
+
+const DURHAM_VENUE = {
+  name: 'Durham Convention Center',
+  address: '301 W Morgan St',
+  city: 'Durham',
+  state: 'NC',
+  zip: '27701',
+  country: 'US',
+};
+
 describe('featured event page composition (#1973)', () => {
   beforeEach(() => {
     findUnique.mockReset();
+    getOrganization.mockReset();
     loadHomepageCampaignState.mockReset();
     buildHomeRenderContext.mockReset();
     buildHomeRenderContext.mockResolvedValue({ flowMarker: 'ctx' });
+    getOrganization.mockResolvedValue(null);
     standardLoaderCalls.length = 0;
     findUnique.mockResolvedValue(event());
   });
@@ -325,5 +345,112 @@ describe('featured event page composition (#1973)', () => {
     });
     expect(loadHomepageCampaignState).not.toHaveBeenCalled();
     expect(buildHomeRenderContext).not.toHaveBeenCalled();
+  });
+});
+
+describe('event page JSON-LD (#2007)', () => {
+  const originalAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+
+  beforeEach(() => {
+    findUnique.mockReset();
+    getOrganization.mockReset();
+    loadHomepageCampaignState.mockReset();
+    buildHomeRenderContext.mockReset();
+    buildHomeRenderContext.mockResolvedValue({ flowMarker: 'ctx' });
+    getOrganization.mockResolvedValue({
+      name: 'Helios Collective',
+      logoUrl: null,
+      blurb: null,
+    });
+    standardLoaderCalls.length = 0;
+    process.env.NEXT_PUBLIC_APP_URL = 'https://app.example.com';
+    loadHomepageCampaignState.mockResolvedValue(
+      campaignState({ featuredEventId: 'event-2' }),
+    );
+  });
+
+  afterEach(() => {
+    if (originalAppUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_APP_URL;
+    } else {
+      process.env.NEXT_PUBLIC_APP_URL = originalAppUrl;
+    }
+  });
+
+  it('renders Event JSON-LD matching the live event on the standard landing page', async () => {
+    findUnique.mockResolvedValue(event({ venue: DURHAM_VENUE }));
+    const html = await render();
+    const blocks = parseJsonLd(html);
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      '@type': 'Event',
+      name: 'Helios Summit 2027',
+      startDate: '2027-05-01T00:00:00.000Z',
+      endDate: '2027-05-02T00:00:00.000Z',
+      eventStatus: 'https://schema.org/EventScheduled',
+      url: 'https://app.example.com/events/helios-2027',
+      location: {
+        '@type': 'Place',
+        name: 'Durham Convention Center',
+        address: {
+          '@type': 'PostalAddress',
+          streetAddress: '301 W Morgan St',
+          addressLocality: 'Durham',
+          addressRegion: 'NC',
+          postalCode: '27701',
+          addressCountry: 'US',
+        },
+      },
+      organizer: {
+        '@type': 'Organization',
+        name: 'Helios Collective',
+        url: 'https://app.example.com',
+      },
+    });
+  });
+
+  it('renders Event JSON-LD on the composed featured-event path too', async () => {
+    findUnique.mockResolvedValue(event({ venue: DURHAM_VENUE }));
+    loadHomepageCampaignState.mockResolvedValue(campaignState());
+    const html = await render();
+
+    expect(html).toContain('data-mock="ComposedHero"');
+    expect(parseJsonLd(html)[0]).toMatchObject({
+      '@type': 'Event',
+      name: 'Helios Summit 2027',
+      url: 'https://app.example.com/events/helios-2027',
+    });
+  });
+
+  it('skips the JSON-LD script when the event has no venue (incomplete Event)', async () => {
+    findUnique.mockResolvedValue(event({ venue: null }));
+    const html = await render();
+    expect(html).not.toContain('application/ld+json');
+  });
+
+  it('skips the JSON-LD script when the venue has a name but no address', async () => {
+    findUnique.mockResolvedValue(
+      event({
+        venue: { name: 'The Lawn', address: '', city: '', state: '' },
+      }),
+    );
+    const html = await render();
+    expect(html).not.toContain('application/ld+json');
+  });
+
+  it('escapes </script> in organizer-authored event fields', async () => {
+    findUnique.mockResolvedValue(
+      event({
+        name: 'Helios </script><script>alert(1)',
+        venue: DURHAM_VENUE,
+      }),
+    );
+    const html = await render();
+    expect(html).toContain('\\u003c/script>');
+    expect(html).not.toMatch(
+      /<script type="application\/ld\+json">[\s\S]*<\/script><script>/,
+    );
+    expect(parseJsonLd(html)[0]?.name).toBe('Helios </script><script>alert(1)');
   });
 });

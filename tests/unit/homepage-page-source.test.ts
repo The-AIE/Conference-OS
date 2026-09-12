@@ -29,7 +29,8 @@ describe('homepage page source (#1846 lane B2)', () => {
     // Aliased or dynamic tags (const Section = 'section'; <Section>) cannot be
     // caught by a "<section" search, so the gate enumerates every JSX tag in
     // the file (comments stripped, generics excluded by the lookbehind) and
-    // pins the set: the outer wrapper and DemoDiscovery, nothing else.
+    // pins the set: the outer wrapper, DemoDiscovery, campaign bridge,
+    // and identity JSON-LD (#2007), nothing else.
     const withoutComments = source
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/[^\n]*/g, '');
@@ -41,6 +42,7 @@ describe('homepage page source (#1846 lane B2)', () => {
     expect([...jsxTags].sort()).toEqual([
       'DemoDiscovery',
       'HomepageCampaignPhaseBridge',
+      'JsonLdScript',
       'div',
     ]);
     // …and exactly one <div>: the outer wrapper. A block smuggled back as a
