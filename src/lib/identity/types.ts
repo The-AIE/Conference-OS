@@ -49,4 +49,10 @@ export interface IdentityProvider {
   resolveActor(): Promise<IdentityResolution>;
   getSubject(): Promise<string | null>;
   getActor(): Promise<IdentityActor | null>;
+  /**
+   * Ids of the accounts on which this exact address is verified (#2001 PR 2).
+   * Unverified copies never count. Throws when the provider can't answer
+   * completely, so callers fail closed.
+   */
+  findUserIdsWithVerifiedEmail(email: string): Promise<string[]>;
 }

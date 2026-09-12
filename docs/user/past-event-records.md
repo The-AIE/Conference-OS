@@ -39,6 +39,9 @@ is never used to link records.
   account, including ones we imported from another ticketing service.
 - CFP submissions: talk proposals sent from any verified email on your account
   that aren't already linked to an account.
+- Speaker records: your speaker applicant record under any verified email, and
+  the session for each accepted talk proposal linked to your account whose
+  email is verified on your account.
 
 We never move a record that already belongs to a different account. If a
 record is linked to another account you use, sign in to that account, or ask
@@ -46,10 +49,31 @@ the event team for help.
 
 ## Your details on speaker pages
 
-Today, public speaker pages show the details from your talk proposal or the
-event program. Coming soon: the details you save on your profile, such as your
-name, photo, company, title, bio, and links, will show on your public speaker
-pages instead.
+Public speaker pages show the details you save on your profile once your
+speaker record is linked to your account. The link happens in one of two ways:
+
+- Your talk proposal is linked to your account, the proposal's email is
+  verified on your account, the talk was accepted, and you're still the
+  session's speaker under the name on your proposal. We link its session the
+  next time you open your profile. A proposal you sent for someone else, under
+  an email you haven't verified, isn't linked to you. If the event team changed
+  the session's speaker to someone else, that session isn't linked to you.
+- An event organizer links your speaker record to an email you've verified on
+  your account. An email on a registration or talk proposal alone isn't enough.
+
+If more than one speaker on a session has a name that matches yours, none of
+them is linked automatically. Ask the event team to make the names distinct.
+
+After that, the photo, company, job title, bio, and links on your profile show
+on the speaker directory, the event speakers page, your speaker page, and the
+homepage speaker sections. A field you leave empty shows the details from the
+event program instead. Changes can take a few minutes to appear.
+
+Your name on speaker pages still comes from the event program. If it's wrong,
+ask the event team to correct it.
+
+If the event team imports the program again, it won't replace the details you
+saved on your profile.
 
 ## If something is missing
 

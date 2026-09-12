@@ -6,6 +6,7 @@
 
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { normalizeSpeakerBlurb } from '@/lib/speaker-blurb';
+import { strictSpeakerNameKey } from '@/lib/speaker-display';
 import { speakerSessionHref } from '@/lib/speaker-session-href';
 import type { PastSpeaker } from '@/components/past-speakers';
 
@@ -182,9 +183,12 @@ function firstN<T>(list: readonly T[], count: number): T[] {
   return list.filter((_, index) => index < count);
 }
 
-function speakerNameKey(name: string): string {
-  return name.trim().replace(/\s+/gu, ' ').toLowerCase();
-}
+/**
+ * Trimmed, whitespace-collapsed, lowercased. The one shared speaker-name key
+ * (#2001 round 3): the homepage account-conflict check in
+ * public-preview-queries.ts groups with this same function.
+ */
+const speakerNameKey = strictSpeakerNameKey;
 
 /**
  * Curated names first, in the organizer's order; the rest alphabetically.

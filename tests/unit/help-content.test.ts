@@ -323,8 +323,28 @@ describe("version-matched help corpus", () => {
     }
     expect(content).toContain("Registrations:");
     expect(content).toContain("CFP submissions:");
-    expect(content).toContain("Coming soon");
+    expect(content).toContain("Speaker records:");
+    expect(content).not.toContain("Coming soon");
+    expect(content).toContain("An event organizer links your speaker record");
+    expect(content.replace(/\s+/g, " ")).toContain(
+      "the proposal's email is verified on your account",
+    );
+    expect(content).toContain("won't replace the details you");
     expect(content).toContain("never used to link records");
+  });
+
+  it("serves the organizer speaker account link steps as schedule help (#2001)", async () => {
+    const response = await GET(
+      new NextRequest("http://localhost/api/docs?feature=event-schedule"),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    const content: string = body.help.content;
+    expect(content).toContain("## Build the schedule");
+    expect(content).toContain("### Link a speaker to their account");
+    expect(content).toContain("**Account email**");
+    expect(content.match(/^##\s+/gm)).toHaveLength(1);
   });
 
   it("rejects unknown contextual feature identifiers", async () => {

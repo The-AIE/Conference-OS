@@ -11,7 +11,10 @@ import type {
   IdentityProvider,
   IdentityResolution,
 } from "@/lib/identity/types";
-import { normalizeVerifiedEmails } from "@/lib/identity/verified-emails";
+import {
+  normalizeEmailAddress,
+  normalizeVerifiedEmails,
+} from "@/lib/identity/verified-emails";
 
 // Production hard-assert: refuse Clerk development keys (issue #120).
 // No-op for local/preview/staging. See docs/runbooks/issue-120-clerk-production-keys.md.
@@ -146,10 +149,69 @@ async function resolveClerkIdentity(): Promise<IdentityResolution> {
   }
 }
 
+/** Clerk list page size for the verified-email account lookup (#2001 PR 2). */
+export const VERIFIED_EMAIL_LOOKUP_PAGE_SIZE = 100;
+/** Pages read before the lookup stops and fails closed instead of guessing. */
+export const VERIFIED_EMAIL_LOOKUP_MAX_PAGES = 5;
+
+/**
+ * Ids of the users on whom `email` is VERIFIED (#2001 PR 2). A user qualifies
+ * only when the normalized address is one of the verified emails the actor
+ * mapping keeps (mapClerkUserToActor): an unverified copy of the address, or a
+ * different verified address, never counts. Unique ids, in input order.
+ */
+export function selectUserIdsWithVerifiedEmail(
+  users: readonly ClerkUserLike[],
+  email: string
+): string[] {
+  const normalized = normalizeEmailAddress(email);
+  if (!normalized) return [];
+  const owners = users
+    .filter((user) =>
+      mapClerkUserToActor(user).verifiedEmails.includes(normalized)
+    )
+    .map((user) => user.id);
+  return [...new Set(owners)];
+}
+
+/**
+ * Ask Clerk which accounts have verified this exact address (#2001 PR 2).
+ * Clerk's `emailAddress` filter only narrows the list;
+ * selectUserIdsWithVerifiedEmail decides. Every page is read; when even the
+ * last allowed page is full the list may be incomplete, so this throws rather
+ * than choose from part of it. Clerk errors and an unconfigured Clerk throw
+ * too, so callers fail closed.
+ */
+export async function findUserIdsWithVerifiedEmail(
+  email: string
+): Promise<string[]> {
+  const normalized = normalizeEmailAddress(email);
+  if (!normalized) return [];
+  if (!isClerkIdentityConfigured()) {
+    throw new Error("Clerk is not configured; email ownership can't be checked");
+  }
+  const { clerkClient } = await import("@clerk/nextjs/server");
+  const client = await clerkClient();
+  const users: ClerkUserLike[] = [];
+  for (let page = 0; page < VERIFIED_EMAIL_LOOKUP_MAX_PAGES; page += 1) {
+    const { data } = await client.users.getUserList({
+      emailAddress: [normalized],
+      limit: VERIFIED_EMAIL_LOOKUP_PAGE_SIZE,
+      offset: page * VERIFIED_EMAIL_LOOKUP_PAGE_SIZE,
+    });
+    users.push(...data);
+    if (data.length < VERIFIED_EMAIL_LOOKUP_PAGE_SIZE) {
+      return selectUserIdsWithVerifiedEmail(users, normalized);
+    }
+  }
+  throw new Error("Too many Clerk users match that email to check them all");
+}
+
 export const clerkIdentityProvider: IdentityProvider = {
   name: "clerk",
   isConfigured: () => isClerkIdentityConfigured(),
   resolveActor: resolveClerkIdentity,
+  findUserIdsWithVerifiedEmail,
   async getSubject() {
     if (!isClerkIdentityConfigured()) return null;
     const { auth } = await import("@clerk/nextjs/server");

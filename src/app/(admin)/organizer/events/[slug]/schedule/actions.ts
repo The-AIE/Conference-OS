@@ -27,6 +27,11 @@ import { normalizeSessionRecordingUrl } from '@/lib/session-recording';
 import { liveCheckHttpUrlOnSave } from '@/lib/link-check/probe';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import { normalizeSpeakerBlurb } from '@/lib/speaker-blurb';
+import {
+  linkSessionSpeakerByEmail,
+  unlinkSessionSpeaker,
+  writeSessionWithSpeakerLinkGuard,
+} from '@/lib/speaker-account-link';
 
 const log = createLogger("slug-schedule-actions");
 
@@ -171,6 +176,71 @@ export async function scheduleAcceptedTalkOnSchedule(input: unknown) {
     return { ok: true as const, ...result };
   } catch (error) {
     return scheduleActionError(error);
+  }
+}
+
+// ─── SPEAKER ACCOUNT LINK (#2001) ──────────────────
+
+// #2001 round 3: the speaker (and, for unlink, the account) the organizer saw
+// in the modal. Checked under the Session lock, so a stale Link or Unlink for a
+// replaced speaker writes nothing.
+const expectedSpeakerNameSchema = z.string().max(500);
+const speakerAccountLinkSchema = z.object({
+  sessionId: scheduleIdentifierSchema,
+  email: z.string().max(320),
+  expectedSpeakerName: expectedSpeakerNameSchema,
+});
+const speakerAccountUnlinkSchema = z.object({
+  sessionId: scheduleIdentifierSchema,
+  expectedSpeakerName: expectedSpeakerNameSchema,
+  expectedClerkUserId: scheduleIdentifierSchema,
+});
+
+function revalidateSpeakerSurfaces(eventSlug: string) {
+  revalidateScheduleSurfaces(eventSlug);
+  revalidatePath(`/events/${eventSlug}/speakers`, 'layout');
+  revalidatePath('/speakers');
+  revalidatePath('/');
+}
+
+/** Link a session's speaker to the signed-in account behind an exact email. */
+export async function linkSessionSpeakerAccount(input: unknown) {
+  await requireAdmin();
+  const parsed = speakerAccountLinkSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false as const, error: 'Enter the email the speaker signs in with.' };
+  }
+  try {
+    const result = await linkSessionSpeakerByEmail(
+      parsed.data.sessionId,
+      parsed.data.email,
+      parsed.data.expectedSpeakerName
+    );
+    if (result.ok) revalidateSpeakerSurfaces(result.eventSlug);
+    return result;
+  } catch (error) {
+    log.error('Speaker account link failed', error instanceof Error ? error.name : 'unknown');
+    return { ok: false as const, error: 'The speaker could not be linked. Try again.' };
+  }
+}
+
+/** Remove a session speaker's account link; imported details show again. */
+export async function unlinkSessionSpeakerAccount(input: unknown) {
+  await requireAdmin();
+  const parsed = speakerAccountUnlinkSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false as const, error: 'Choose a valid session.' };
+  }
+  try {
+    const result = await unlinkSessionSpeaker(parsed.data.sessionId, {
+      speakerName: parsed.data.expectedSpeakerName,
+      clerkUserId: parsed.data.expectedClerkUserId,
+    });
+    if (result.ok) revalidateSpeakerSurfaces(result.eventSlug);
+    return result;
+  } catch (error) {
+    log.error('Speaker account unlink failed', error instanceof Error ? error.name : 'unknown');
+    return { ok: false as const, error: 'The speaker could not be unlinked. Try again.' };
   }
 }
 
@@ -445,13 +515,21 @@ export async function updateSession(
     throw error;
   }
 
-  const updated = await prisma.session.updateMany({
-    where: { id: parsedSessionId, eventId: parsedEventId },
-    data: updateData,
-  });
-  if (updated.count !== 1) {
-    throw new Error('Session not found for this event.');
-  }
+  // #2001 round 2: replacing the speaker clears the account link in the same
+  // locked write; a case or spacing edit keeps it.
+  await writeSessionWithSpeakerLinkGuard(
+    parsedSessionId,
+    data.speakerName,
+    async (tx, clearLink) => {
+      const updated = await tx.session.updateMany({
+        where: { id: parsedSessionId, eventId: parsedEventId },
+        data: { ...updateData, ...clearLink },
+      });
+      if (updated.count !== 1) {
+        throw new Error('Session not found for this event.');
+      }
+    }
+  );
 
   const session = await prisma.session.findFirstOrThrow({
     where: { id: parsedSessionId, eventId: parsedEventId },

@@ -9,6 +9,14 @@ import { cache } from 'react';
 import { prisma } from '@/lib/db';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { slugify } from '@/lib/slug';
+import {
+  linkedSpeakerProfile,
+  resolveSpeakerDisplay,
+  soleLinkedAccount,
+  speakerSnapshot,
+  type SpeakerDisplay,
+} from '@/lib/speaker-display';
+import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
 
 const publicSpeakerSessionSelect = {
   id: true,
@@ -22,6 +30,7 @@ const publicSpeakerSessionSelect = {
   speakerPhoto: true,
   speakerXHandle: true,
   speakerLinkedin: true,
+  speakerClerkUserId: true,
   startTime: true,
   endTime: true,
   room: { select: { name: true } },
@@ -53,6 +62,46 @@ export async function findPublicSpeakerSessionUncached(eventSlug: string, sessio
 
 export const findPublicSpeakerSession = cache(findPublicSpeakerSessionUncached);
 
+type SpeakerSnapshotRow = {
+  speakerTitle: string | null;
+  speakerCompany: string | null;
+  speakerBio: string | null;
+  speakerPhoto: string | null;
+  speakerXHandle: string | null;
+  speakerLinkedin: string | null;
+  speakerClerkUserId: string | null;
+};
+
+/**
+ * #2001: the profile header's fields. The first session is the snapshot; a
+ * linked account's UserProfile wins field by field — but only an account that
+ * is this person:
+ * - by session id: only that session's own linked account (its row is then
+ *   the snapshot), never a same-name peer's;
+ * - by name: only when every linked session in the group is the same account.
+ *   Two different accounts under one name show snapshots only.
+ */
+async function resolvePublicSpeakerDisplay(
+  sessions: readonly SpeakerSnapshotRow[],
+  ownSession?: SpeakerSnapshotRow
+): Promise<SpeakerDisplay> {
+  const linkedId = ownSession
+    ? ownSession.speakerClerkUserId
+    : soleLinkedAccount(sessions.map((session) => session.speakerClerkUserId));
+  const primary = ownSession && linkedId ? ownSession : sessions[0]!;
+  const snapshot = speakerSnapshot({
+    photo: primary.speakerPhoto,
+    company: primary.speakerCompany,
+    jobTitle: primary.speakerTitle,
+    bio: primary.speakerBio,
+    linkedinUrl: primary.speakerLinkedin,
+    xHandle: primary.speakerXHandle,
+  });
+  if (!linkedId) return snapshot;
+  const profiles = await loadLinkedSpeakerProfiles([linkedId]);
+  return resolveSpeakerDisplay(snapshot, linkedSpeakerProfile(profiles, linkedId));
+}
+
 /**
  * Resolve a public speaker profile by Session.id or by slugified speaker name
  * (e.g. "dr-nebula-vex"). Returns all published sessions for that speaker
@@ -82,6 +131,7 @@ async function findPublicEventSpeakerUncached(
           speakerSlug: slugify(bySession.speakerName!),
           sessions: published,
           event: bySession.event,
+          display: await resolvePublicSpeakerDisplay(published, bySession),
         }
       : null;
   }
@@ -121,6 +171,7 @@ async function findPublicEventSpeakerUncached(
     speakerSlug: speakerKey,
     sessions: matched,
     event,
+    display: await resolvePublicSpeakerDisplay(matched),
   };
 }
 

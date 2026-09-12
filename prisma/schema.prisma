@@ -992,6 +992,9 @@ enum ScholarshipStatus {
 model SpeakerApplicant {
   id            String   @id @default(cuid())
   emailNorm     String   @unique
+  /// #2001: account (Clerk user id) linked by a literal verified-email match. Null = unlinked;
+  /// a set link is never re-pointed to another account.
+  clerkUserId   String?
   firstName     String
   lastName      String
   organization  String?
@@ -1011,6 +1014,7 @@ model SpeakerApplicant {
   lastSeenAt    DateTime
 
   @@index([mergedIntoId])
+  @@index([clerkUserId])
 }
 
 model CfpSubmission {
@@ -1257,6 +1261,9 @@ model Session {
   speakerPhoto      String?
   speakerXHandle    String?
   speakerLinkedin   String?
+  /// #2001: account (Clerk user id) of the primary speaker. Null = unlinked; when set,
+  /// public speaker pages prefer that person's UserProfile and importers keep their fields.
+  speakerClerkUserId String?
   startTime         DateTime
   endTime           DateTime
   capacityOverride  Int?
@@ -1300,6 +1307,7 @@ model Session {
   @@index([eventId, isPublished])
   @@index([eventId, startTime])
   @@index([eventId, trackId, isFeatured, featuredOrder])
+  @@index([speakerClerkUserId])
 }
 
 /// Multi-speaker support: denormalized speaker entries per session.
@@ -1318,8 +1326,12 @@ model SessionSpeaker {
   displayOrder Int     @default(0)
   /// #1364: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
   seedBatch    String?
+  /// #2001: account (Clerk user id) linked to this speaker row. Null = unlinked; when set,
+  /// importers keep the person-editable fields.
+  clerkUserId  String?
 
   @@index([sessionId])
+  @@index([clerkUserId])
 }
 
 enum SessionType {

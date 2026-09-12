@@ -20,6 +20,15 @@ export function isIdentityProviderConfigured(): boolean {
   return getIdentityProvider().isConfigured();
 }
 
+/**
+ * Ids of the accounts on which this exact address is verified, through the
+ * current provider so unit tests can override it (#2001 PR 2). Throws on
+ * provider errors; callers fail closed.
+ */
+export function findUserIdsWithVerifiedEmail(email: string): Promise<string[]> {
+  return getIdentityProvider().findUserIdsWithVerifiedEmail(email);
+}
+
 export function isIdentityProviderOverrideAllowed(
   env: Record<string, string | undefined>
 ): boolean {

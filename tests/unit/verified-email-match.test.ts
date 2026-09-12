@@ -44,6 +44,14 @@ describe("verifiedEmailMatchIdsSql (#2001)", () => {
     );
     expect(query.values).toEqual([EMAIL_TRIM_CHARACTERS, ["ada@example.com"]]);
   });
+
+  it("targets the speaker applicant emailNorm column from the fixed whitelist (#2001 PR 2)", () => {
+    const query = verifiedEmailMatchIdsSql("speakerApplicant", ["ada_smith@example.com"]);
+    expect(query.sql).toBe(
+      'SELECT "id" FROM "SpeakerApplicant" WHERE lower(btrim("emailNorm", ?::text)) = ANY(?::text[])',
+    );
+    expect(query.values).toEqual([EMAIL_TRIM_CHARACTERS, ["ada_smith@example.com"]]);
+  });
 });
 
 describe("findIdsMatchingVerifiedEmails (#2001)", () => {
@@ -85,6 +93,8 @@ describe("no ILIKE email matching in the #2001 claim and profile code", () => {
     "src/lib/cfp-submission-claim.ts",
     "src/lib/profile-found-records.ts",
     "src/app/(public)/profile/[[...user-profile]]/page.tsx",
+    "src/lib/speaker-account-link.ts",
+    "src/app/(admin)/organizer/events/[slug]/schedule/actions.ts",
   ])("%s has no case-insensitive Prisma email filter", (file) => {
     const source = readFileSync(join(process.cwd(), file), "utf8");
     expect(source).not.toMatch(/mode:\s*["']insensitive["']/);

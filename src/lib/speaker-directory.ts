@@ -6,6 +6,13 @@
 
 import { prisma } from "@/lib/db";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
+import {
+  linkedSpeakerProfile,
+  resolveSpeakerDisplay,
+  soleLinkedAccount,
+  speakerSnapshot,
+  type LinkedSpeakerProfiles,
+} from "@/lib/speaker-display";
 
 /**
  * Site-wide speaker directory: one card per speaker across all published
@@ -42,6 +49,8 @@ export interface DirectorySessionInput {
   title: string;
   speakerName: string | null;
   speakerPhoto: string | null;
+  /** #2001: linked account; its UserProfile wins over the snapshot. */
+  speakerClerkUserId?: string | null;
   sessionType: string;
   event: {
     name: string;
@@ -65,9 +74,11 @@ export interface DirectorySessionInput {
  * non-null photo/org/title/social wins as "current" profile data.
  */
 export function buildDirectorySpeakers(
-  sessions: DirectorySessionInput[]
+  sessions: DirectorySessionInput[],
+  profiles?: LinkedSpeakerProfiles
 ): DirectorySpeaker[] {
   const speakerMap = new Map<string, DirectorySpeaker>();
+  const linkedIdsByKey = new Map<string, Array<string | null | undefined>>();
 
   for (const session of sessions) {
     if (!session.speakerName) continue;
@@ -90,6 +101,10 @@ export function buildDirectorySpeakers(
     }
 
     const speaker = speakerMap.get(key)!;
+    linkedIdsByKey.set(key, [
+      ...(linkedIdsByKey.get(key) ?? []),
+      session.speakerClerkUserId,
+    ]);
     if (
       !speaker.photo &&
       (session.speakerPhoto || session.cfpSubmission?.photoUrl)
@@ -127,6 +142,33 @@ export function buildDirectorySpeakers(
     speaker.totalAppearances++;
   }
 
+  // #2001: a linked speaker's own profile fields win, field by field — only
+  // when every linked session under the name is the same account.
+  for (const [key, ids] of linkedIdsByKey) {
+    const profile = linkedSpeakerProfile(profiles, soleLinkedAccount(ids));
+    const speaker = speakerMap.get(key)!;
+    if (!profile) continue;
+    const display = resolveSpeakerDisplay(
+      speakerSnapshot({
+        photo: speaker.photo,
+        company: speaker.organization,
+        jobTitle: speaker.jobTitle,
+        linkedinUrl: speaker.linkedinUrl,
+        xHandle: speaker.xHandle,
+        youtubeUrl: speaker.youtubeUrl,
+        websiteUrl: speaker.websiteUrl,
+      }),
+      profile
+    );
+    speaker.photo = display.photo;
+    speaker.organization = display.company;
+    speaker.jobTitle = display.jobTitle;
+    speaker.linkedinUrl = display.linkedinUrl;
+    speaker.xHandle = display.xHandle;
+    speaker.youtubeUrl = display.youtubeUrl;
+    speaker.websiteUrl = display.websiteUrl;
+  }
+
   return Array.from(speakerMap.values()).sort((a, b) =>
     a.name.localeCompare(b.name)
   );
@@ -160,6 +202,7 @@ export async function fetchAllPublishedSpeakerSessions(): Promise<
       title: true,
       speakerName: true,
       speakerPhoto: true,
+      speakerClerkUserId: true,
       sessionType: true,
       startTime: true,
       endTime: true,
@@ -196,6 +239,7 @@ export async function fetchAllPublishedSpeakerSessions(): Promise<
       title: row.title,
       speakerName: row.speakerName,
       speakerPhoto: row.speakerPhoto,
+      speakerClerkUserId: row.speakerClerkUserId,
       sessionType: row.sessionType,
       event: {
         name: row.event.name,

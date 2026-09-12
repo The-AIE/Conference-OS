@@ -10,6 +10,7 @@ import { notifyCfpStatusChange } from "../cfp-comms";
 import { mintApiKey } from "../api-keys";
 import { buildSegmentRegistrationWhere } from "../segments";
 import { invalidatePublicTicketRemainingCounts } from "../public-ticket-remaining-cache";
+import { writeSessionWithSpeakerLinkGuard } from "../speaker-account-link";
 import {
   assertSessionRoomPlacement,
   ScheduleMutationError,
@@ -481,20 +482,26 @@ export async function updateSpeaker(params: Record<string, unknown>, ctx: McpAut
   const patch = buildPatch(params, SPEAKER_FIELDS);
   if (Object.keys(patch).length === 0) throw new Error("No speaker fields provided to update");
 
-  const updated = await prisma.session.update({
-    where: { id: sessionId },
-    data: patch as Prisma.SessionUpdateInput,
-    select: {
-      id: true,
-      speakerName: true,
-      speakerTitle: true,
-      speakerCompany: true,
-      speakerBio: true,
-      speakerPhoto: true,
-      speakerXHandle: true,
-      speakerLinkedin: true,
-    },
-  });
+  // #2001 round 2: a different speaker clears the account link, atomically.
+  const updated = await writeSessionWithSpeakerLinkGuard(
+    sessionId,
+    patch.speakerName as string | undefined,
+    (tx, clearLink) =>
+      tx.session.update({
+        where: { id: sessionId },
+        data: { ...(patch as Prisma.SessionUpdateInput), ...clearLink },
+        select: {
+          id: true,
+          speakerName: true,
+          speakerTitle: true,
+          speakerCompany: true,
+          speakerBio: true,
+          speakerPhoto: true,
+          speakerXHandle: true,
+          speakerLinkedin: true,
+        },
+      }),
+  );
   await audit(ctx, "MCP_UPDATE_SPEAKER", "session", sessionId, {
     eventId: existing.eventId,
     before: {
@@ -1215,11 +1222,17 @@ export async function updateSession(params: Record<string, unknown>, ctx: McpAut
     rethrowSchedulePlacement(error);
   }
 
-  const updated = await prisma.session.update({
-    where: { id: sessionId },
-    data: patch as Prisma.SessionUpdateInput,
-    select: { id: true, title: true, isPublished: true, startTime: true, endTime: true },
-  });
+  // #2001 round 2: a different speaker clears the account link, atomically.
+  const updated = await writeSessionWithSpeakerLinkGuard(
+    sessionId,
+    patch.speakerName as string | undefined,
+    (tx, clearLink) =>
+      tx.session.update({
+        where: { id: sessionId },
+        data: { ...(patch as Prisma.SessionUpdateInput), ...clearLink },
+        select: { id: true, title: true, isPublished: true, startTime: true, endTime: true },
+      }),
+  );
   await audit(ctx, "MCP_UPDATE_SESSION", "session", sessionId, {
     eventId: existing.eventId,
     patch,

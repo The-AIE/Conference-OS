@@ -102,6 +102,10 @@ export function clerkSessionProvider(
         : { status: "unauthenticated" },
     getSubject: async () => subject,
     getActor: async () => actor,
+    findUserIdsWithVerifiedEmail: async (email) =>
+      actor?.verifiedEmails.includes(email.trim().toLowerCase())
+        ? [actor.id]
+        : [],
   };
 }
 

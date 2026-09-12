@@ -21,6 +21,7 @@ import {
   listProfileCfpSubmissions,
 } from "@/lib/cfp-submission-claim";
 import { actorVerifiedEmails } from "@/lib/identity/verified-emails";
+import { linkSpeakerRecordsForCurrentUser } from "@/lib/speaker-account-link";
 import { summarizeProfileFoundRecords } from "@/lib/profile-found-records";
 import { ProfileFoundRecordsSection } from "../found-records-section";
 import {
@@ -102,6 +103,11 @@ export default async function ProfilePage() {
   if (cfpClaim.status === "rejected") {
     log.error("CFP submission link failed (profile still loads):", cfpClaim.reason instanceof Error ? cfpClaim.reason.name : "unknown");
   }
+  // #2001 PR 2: after the CFP link, link this account's applicant record and
+  // accepted talks, so public speaker pages show its own profile details.
+  await linkSpeakerRecordsForCurrentUser().catch((error: unknown) => {
+    log.error("Speaker record link failed (profile still loads):", error instanceof Error ? error.name : "unknown");
+  });
 
   const [
     profile,

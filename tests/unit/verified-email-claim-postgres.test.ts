@@ -22,19 +22,53 @@ import {
   vi,
 } from 'vitest';
 
-const database = vi.hoisted(() => ({ client: null as PrismaClient | null }));
-const authMocks = vi.hoisted(() => ({ getCurrentUser: vi.fn() }));
-
-vi.mock('@/lib/db', () => ({
-  prisma: new Proxy({} as PrismaClient, {
-    get(_target, property) {
-      if (!database.client)
-        throw new Error('PostgreSQL test client is not ready');
-      const value = Reflect.get(database.client, property, database.client);
-      return typeof value === 'function' ? value.bind(database.client) : value;
-    },
-  }),
+const database = vi.hoisted(() => ({
+  client: null as PrismaClient | null,
+  /** One-shot hook run inside a transaction just before it reads SessionSpeaker rows. */
+  beforeSpeakerRowsRead: null as null | (() => Promise<void>),
 }));
+const authMocks = vi.hoisted(() => ({ getCurrentUser: vi.fn() }));
+const clerkMocks = vi.hoisted(() => ({ getUserList: vi.fn() }));
+
+vi.mock('@/lib/db', () => {
+  const bound = (target: object, property: PropertyKey) => {
+    const value = Reflect.get(target, property, target);
+    return typeof value === 'function' ? value.bind(target) : value;
+  };
+  // Lets a test pause a link transaction between its reads and its writes.
+  const pausingTx = (tx: object) =>
+    new Proxy(tx, {
+      get(target, property) {
+        const value = bound(target, property);
+        if (property !== 'sessionSpeaker') return value;
+        return new Proxy(value as object, {
+          get(delegate, method) {
+            const fn = bound(delegate, method);
+            if (method !== 'findMany') return fn;
+            return async (...args: unknown[]) => {
+              const hook = database.beforeSpeakerRowsRead;
+              database.beforeSpeakerRowsRead = null;
+              if (hook) await hook();
+              return (fn as (...a: unknown[]) => unknown)(...args);
+            };
+          },
+        });
+      },
+    });
+  return {
+    prisma: new Proxy({} as PrismaClient, {
+      get(_target, property) {
+        const client = database.client;
+        if (!client) throw new Error('PostgreSQL test client is not ready');
+        if (property === '$transaction' && database.beforeSpeakerRowsRead) {
+          return (callback: (tx: object) => Promise<unknown>) =>
+            client.$transaction((tx) => callback(pausingTx(tx)));
+        }
+        return bound(client, property);
+      },
+    }),
+  };
+});
 
 vi.mock('@/lib/auth', () => ({
   getCurrentUser: authMocks.getCurrentUser,
@@ -45,9 +79,19 @@ import {
   claimCfpSubmissionsForCurrentUser,
   listProfileCfpSubmissions,
 } from '@/lib/cfp-submission-claim';
+import { selectUserIdsWithVerifiedEmail } from '@/lib/identity/clerk';
+import { setIdentityProviderForTests } from '@/lib/identity/provider';
+import type { IdentityProvider } from '@/lib/identity/types';
 import { findIdsMatchingVerifiedEmails } from '@/lib/identity/verified-email-match';
 import { summarizeProfileFoundRecords } from '@/lib/profile-found-records';
 import { claimImportedRegistrationsForCurrentUser } from '@/lib/registration-claim';
+import {
+  findSpeakerAccountByEmail,
+  linkSessionSpeakerByEmail,
+  linkSpeakerRecordsForCurrentUser,
+  unlinkSessionSpeaker,
+  writeSessionWithSpeakerLinkGuard,
+} from '@/lib/speaker-account-link';
 
 function postgresBinDir(): string | null {
   try {
@@ -78,6 +122,24 @@ async function availablePort(): Promise<number> {
   if (!port) throw new Error('Could not reserve a PostgreSQL test port');
   return port;
 }
+
+/**
+ * Organizer lookups go through the identity provider seam, never a Clerk SDK.
+ * The stand-in reads the mocked Clerk user list, then applies the adapter's
+ * real verification filter.
+ */
+const speakerLookupProvider: IdentityProvider = {
+  name: 'verified-email-postgres',
+  isConfigured: () => true,
+  resolveActor: async () => ({ status: 'unauthenticated' }),
+  getSubject: async () => null,
+  getActor: async () => null,
+  findUserIdsWithVerifiedEmail: async (email) =>
+    selectUserIdsWithVerifiedEmail(
+      (await clerkMocks.getUserList({ emailAddress: [email] })).data,
+      email,
+    ),
+};
 
 const POSTGRES_BIN = postgresBinDir();
 const IMPORTED_METADATA = { importedFrom: 'eventbrite' };
@@ -122,6 +184,14 @@ describe.runIf(Boolean(POSTGRES_BIN))(
           select: { clerkUserId: true },
         })
       )?.clerkUserId;
+
+    const linkOwner = async (table: string, id: string, column = 'clerkUserId') =>
+      (
+        await baseClient.$queryRawUnsafe<Array<{ owner: string | null }>>(
+          `SELECT "${column}" AS owner FROM "${table}" WHERE id = $1`,
+          id,
+        )
+      )[0]?.owner;
 
     const cfpOwner = async (id: string) =>
       (
@@ -190,7 +260,25 @@ describe.runIf(Boolean(POSTGRES_BIN))(
         )`,
         `CREATE TABLE "Session" (
           id text PRIMARY KEY,
-          title text NOT NULL
+          title text NOT NULL,
+          "eventId" text REFERENCES "Event"(id),
+          "speakerName" text,
+          "speakerClerkUserId" text
+        )`,
+        `CREATE TABLE "SessionSpeaker" (
+          id text PRIMARY KEY,
+          "sessionId" text NOT NULL REFERENCES "Session"(id),
+          name text NOT NULL,
+          "clerkUserId" text
+        )`,
+        `CREATE TABLE "SpeakerApplicant" (
+          id text PRIMARY KEY,
+          "emailNorm" text NOT NULL UNIQUE,
+          "clerkUserId" text
+        )`,
+        `CREATE TABLE "UserProfile" (
+          id text PRIMARY KEY,
+          "clerkUserId" text NOT NULL UNIQUE
         )`,
         `CREATE TABLE "Registration" (
           id text PRIMARY KEY,
@@ -203,6 +291,8 @@ describe.runIf(Boolean(POSTGRES_BIN))(
           "clerkUserId" text,
           email text NOT NULL,
           "talkTitle" text NOT NULL,
+          "firstName" text NOT NULL DEFAULT '',
+          "lastName" text NOT NULL DEFAULT '',
           status "CfpStatus" NOT NULL DEFAULT 'SUBMITTED',
           "sessionId" text UNIQUE REFERENCES "Session"(id),
           "createdAt" timestamp(3) NOT NULL DEFAULT now(),
@@ -214,6 +304,7 @@ describe.runIf(Boolean(POSTGRES_BIN))(
     }, 30_000);
 
     afterAll(async () => {
+      setIdentityProviderForTests(null);
       database.client = null;
       await baseClient?.$disconnect();
       if (dataDirectory && serverStarted) {
@@ -228,8 +319,11 @@ describe.runIf(Boolean(POSTGRES_BIN))(
 
     beforeEach(async () => {
       authMocks.getCurrentUser.mockReset();
+      clerkMocks.getUserList.mockReset();
+      setIdentityProviderForTests(speakerLookupProvider);
+      database.beforeSpeakerRowsRead = null;
       await execute(
-        `TRUNCATE "CfpSubmission", "Registration", "Session", "Event" CASCADE`,
+        `TRUNCATE "SessionSpeaker", "SpeakerApplicant", "UserProfile", "CfpSubmission", "Registration", "Session", "Event" CASCADE`,
       );
       await execute(
         `INSERT INTO "Event" (id, name, slug) VALUES ('event_2026', 'All Things AI 2026', 'all-things-ai-2026')`,
@@ -474,6 +568,339 @@ describe.runIf(Boolean(POSTGRES_BIN))(
       ).resolves.toEqual({ claimed: 1 });
       expect(await registrationOwner('reg_eph')).toBe('user_ada');
       expect(await registrationOwner('reg_real')).toBe('user_grace_real');
+    });
+
+    it('speaker record links match literally and write only null links (#2001 PR 2)', async () => {
+      await execute(
+        `INSERT INTO "SpeakerApplicant" (id, "emailNorm", "clerkUserId") VALUES ('app_ada', 'ada.smith@example.com', NULL), ('app_grace', 'grace@example.com', 'user_grace')`,
+      );
+      await execute(
+        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_ada', 'Ada talk', 'event_2026', ' Ada  Smith', NULL), ('sess_changed', 'Changed talk', 'event_2026', 'Grace Hopper', NULL), ('sess_taken', 'Taken talk', 'event_2026', 'Ada Smith', 'user_grace')`,
+      );
+      await execute(
+        `INSERT INTO "CfpSubmission" (id, "eventId", email, "clerkUserId", "talkTitle", status, "sessionId", "firstName", "lastName") VALUES ('cfp_ada', 'event_2026', 'ada.smith@example.com', 'user_ada', 'Ada talk', 'ACCEPTED', 'sess_ada', 'Ada', 'Smith'), ('cfp_changed', 'event_2026', 'ada.smith@example.com', 'user_ada', 'Changed talk', 'ACCEPTED', 'sess_changed', 'Ada', 'Smith'), ('cfp_taken', 'event_2026', 'ada.smith@example.com', 'user_ada', 'Taken talk', 'CONFIRMED', 'sess_taken', 'Ada', 'Smith')`,
+      );
+      await execute(
+        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_ada', 'sess_ada', ' ada  smith', NULL), ('sp_grace', 'sess_ada', 'Grace Hopper', NULL), ('sp_changed', 'sess_changed', 'Grace Hopper', NULL), ('sp_taken', 'sess_taken', 'Ada Smith', 'user_grace')`,
+      );
+      const none = { applicants: 0, sessions: 0, sessionSpeakers: 0 };
+
+      authMocks.getCurrentUser.mockResolvedValue(
+        actor('user_underscore', ['ada_smith@example.com']),
+      );
+      await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual(none);
+      expect(await linkOwner('SpeakerApplicant', 'app_ada')).toBeNull();
+
+      authMocks.getCurrentUser.mockResolvedValue(
+        actor('user_ada', [' Ada.Smith@Example.com', 'grace@example.com']),
+      );
+      await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual({
+        applicants: 1,
+        sessions: 1,
+        sessionSpeakers: 1,
+      });
+      expect(await linkOwner('SpeakerApplicant', 'app_ada')).toBe('user_ada');
+      expect(await linkOwner('SpeakerApplicant', 'app_grace')).toBe('user_grace');
+      expect(await linkOwner('Session', 'sess_ada', 'speakerClerkUserId')).toBe('user_ada');
+      // An organizer changed this session's speaker to Grace: Ada never takes it.
+      expect(await linkOwner('Session', 'sess_changed', 'speakerClerkUserId')).toBeNull();
+      expect(await linkOwner('SessionSpeaker', 'sp_changed')).toBeNull();
+      expect(await linkOwner('Session', 'sess_taken', 'speakerClerkUserId')).toBe('user_grace');
+      expect(await linkOwner('SessionSpeaker', 'sp_ada')).toBe('user_ada');
+      expect(await linkOwner('SessionSpeaker', 'sp_grace')).toBeNull();
+      expect(await linkOwner('SessionSpeaker', 'sp_taken')).toBe('user_grace');
+      await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual(none);
+    });
+
+    it('an applicant emailNorm stored as "\\tAda@Example.com\\r\\n" matches ada@example.com: the shared JavaScript-trim set, not plain btrim (#2001 PR 2)', async () => {
+      await baseClient.$executeRaw`INSERT INTO "SpeakerApplicant" (id, "emailNorm", "clerkUserId") VALUES (${'app_tab_crlf'}, ${'\tAda@Example.com\r\n'}, NULL), (${'app_interior'}, ${'ada @example.com'}, NULL)`;
+
+      await expect(
+        findIdsMatchingVerifiedEmails('speakerApplicant', ['ada@example.com']),
+      ).resolves.toEqual(['app_tab_crlf']);
+
+      authMocks.getCurrentUser.mockResolvedValue(actor('user_ada', ['ada@example.com']));
+      await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual({
+        applicants: 1,
+        sessions: 0,
+        sessionSpeakers: 0,
+      });
+      expect(await linkOwner('SpeakerApplicant', 'app_tab_crlf')).toBe('user_ada');
+      expect(await linkOwner('SpeakerApplicant', 'app_interior')).toBeNull();
+    });
+
+    it('the /profile speaker link needs the proposal email verified on the account, not just ownership (#2001 round 1b)', async () => {
+      await execute(
+        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_alice', 'Alice talk', 'event_2026', 'Alice Jones', NULL), ('sess_ada', 'Ada talk', 'event_2026', 'Ada Smith', NULL)`,
+      );
+      // The assistant, signed in as themselves, submitted Alice's accepted talk under Alice's email.
+      await execute(
+        `INSERT INTO "CfpSubmission" (id, "eventId", email, "clerkUserId", "talkTitle", status, "sessionId", "firstName", "lastName") VALUES ('cfp_alice', 'event_2026', 'alice.jones@example.com', 'user_assistant', 'Alice talk', 'ACCEPTED', 'sess_alice', 'Alice', 'Jones'), ('cfp_ada', 'event_2026', ' Ada.Smith@Example.com ', 'user_ada', 'Ada talk', 'CONFIRMED', 'sess_ada', 'Ada', 'Smith')`,
+      );
+      await execute(
+        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_alice', 'sess_alice', 'Alice Jones', NULL), ('sp_ada', 'sess_ada', 'Ada Smith', NULL)`,
+      );
+      const none = { applicants: 0, sessions: 0, sessionSpeakers: 0 };
+
+      authMocks.getCurrentUser.mockResolvedValue(
+        actor('user_assistant', ['assistant@example.com']),
+      );
+      await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual(none);
+      expect(await linkOwner('Session', 'sess_alice', 'speakerClerkUserId')).toBeNull();
+      expect(await linkOwner('SessionSpeaker', 'sp_alice')).toBeNull();
+
+      // Ada's proposal email is her verified SECONDARY address: that links.
+      authMocks.getCurrentUser.mockResolvedValue(
+        actor('user_ada', ['ada@work.example', 'ada.smith@example.com']),
+      );
+      await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual({
+        applicants: 0,
+        sessions: 1,
+        sessionSpeakers: 1,
+      });
+      expect(await linkOwner('Session', 'sess_ada', 'speakerClerkUserId')).toBe('user_ada');
+      expect(await linkOwner('SessionSpeaker', 'sp_ada')).toBe('user_ada');
+      expect(await linkOwner('Session', 'sess_alice', 'speakerClerkUserId')).toBeNull();
+    });
+
+    it('link and unlink serialize on the Session row lock, so parent and child stay consistent (#2001 round 1)', async () => {
+      // Already linked (e.g. by /profile) before this speaker row existed.
+      await execute(
+        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_lock', 'Lock talk', 'event_2026', 'Ada Smith', 'user_ada')`,
+      );
+      await execute(
+        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_lock', 'sess_lock', 'Ada Smith', NULL)`,
+      );
+      clerkMocks.getUserList.mockResolvedValue({
+        data: [
+          {
+            id: 'user_ada',
+            emailAddresses: [{ emailAddress: 'ada@example.com', verification: { status: 'verified' } }],
+          },
+        ],
+      });
+      const lockWaiters = async () =>
+        (
+          await baseClient.$queryRawUnsafe<Array<{ waiting: number }>>(
+            `SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`,
+          )
+        )[0]!.waiting;
+
+      let markPaused!: () => void;
+      const linkPaused = new Promise<void>((resolve) => (markPaused = resolve));
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      database.beforeSpeakerRowsRead = async () => {
+        markPaused();
+        await released;
+      };
+
+      // Link A has locked and read the session, and not yet written the row.
+      const link = linkSessionSpeakerByEmail('sess_lock', 'ada@example.com', 'Ada Smith');
+      let unlinkSettled = false;
+      let unlink: ReturnType<typeof unlinkSessionSpeaker> | null = null;
+      try {
+        await linkPaused;
+        unlink = unlinkSessionSpeaker('sess_lock', {
+          speakerName: 'Ada Smith',
+          clerkUserId: 'user_ada',
+        });
+        void unlink.finally(() => {
+          unlinkSettled = true;
+        });
+
+        // The unlink must block on the lock until link A commits.
+        let waiting = 0;
+        const deadline = Date.now() + 5_000;
+        while (!unlinkSettled && waiting === 0 && Date.now() < deadline) {
+          waiting = await lockWaiters();
+          if (waiting === 0) await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        expect(unlinkSettled).toBe(false);
+        expect(waiting).toBeGreaterThan(0);
+      } finally {
+        database.beforeSpeakerRowsRead = null;
+        release();
+      }
+
+      await expect(link).resolves.toMatchObject({ ok: true, linked: true });
+      await expect(unlink).resolves.toMatchObject({ ok: true, linked: false });
+      // Unlink ran after link A committed: both parent and child are clear.
+      expect(await linkOwner('Session', 'sess_lock', 'speakerClerkUserId')).toBeNull();
+      expect(await linkOwner('SessionSpeaker', 'sp_lock')).toBeNull();
+    });
+
+    it('organizer lookup trusts only a Clerk-verified email and never re-points a linked session (#2001 PR 2)', async () => {
+      // A buyer who stored the speaker's address on a registration proves nothing.
+      await execute(
+        `INSERT INTO "UserProfile" (id, "clerkUserId") VALUES ('profile_buyer', 'user_buyer')`,
+      );
+      await insertRegistration('reg_buyer', 'ada.smith@example.com', 'user_buyer');
+      await execute(
+        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_open', 'Open', 'event_2026', 'Ada Smith', NULL), ('sess_taken', 'Taken', 'event_2026', 'Ada Smith', 'user_grace')`,
+      );
+      // Clerk's email filter is loose; the helper must still verify the exact address.
+      clerkMocks.getUserList.mockResolvedValue({
+        data: [
+          {
+            id: 'user_buyer',
+            emailAddresses: [{ emailAddress: 'buyer@example.com', verification: { status: 'verified' } }],
+          },
+          {
+            id: 'user_ada',
+            emailAddresses: [
+              { emailAddress: ' Ada.Smith@Example.com', verification: { status: 'verified' } },
+            ],
+          },
+        ],
+      });
+
+      await expect(findSpeakerAccountByEmail('ada_smith@example.com')).resolves.toMatchObject({ ok: false });
+      await expect(findSpeakerAccountByEmail('a%@example.com')).resolves.toMatchObject({ ok: false });
+      await expect(findSpeakerAccountByEmail('ADA.smith@example.com')).resolves.toEqual({
+        ok: true,
+        clerkUserId: 'user_ada',
+      });
+
+      await expect(
+        linkSessionSpeakerByEmail('sess_taken', 'ada.smith@example.com', 'Ada Smith'),
+      ).resolves.toMatchObject({ ok: false });
+      expect(await linkOwner('Session', 'sess_taken', 'speakerClerkUserId')).toBe('user_grace');
+      await expect(
+        linkSessionSpeakerByEmail('sess_open', 'ada.smith@example.com', 'Ada Smith'),
+      ).resolves.toMatchObject({ ok: true, linked: true, eventSlug: 'all-things-ai-2026' });
+      expect(await linkOwner('Session', 'sess_open', 'speakerClerkUserId')).toBe('user_ada');
+    });
+
+    it("a speaker replaced between the Clerk lookup and the Session lock is never linked, and a stale Unlink keeps the new speaker's link (#2001 round 3)", async () => {
+      await execute(
+        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_stale', 'Stale talk', 'event_2026', 'Ada Smith', NULL)`,
+      );
+      await execute(
+        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_stale_ada', 'sess_stale', 'Ada Smith', NULL), ('sp_stale_grace', 'sess_stale', 'Grace Hopper', NULL)`,
+      );
+      const verifiedUser = (id: string, emailAddress: string) => ({
+        id,
+        emailAddresses: [{ emailAddress, verification: { status: 'verified' } }],
+      });
+      clerkMocks.getUserList.mockImplementationOnce(async () => {
+        // Another organizer's save replaces Ada with Grace while this Link waits on Clerk.
+        await writeSessionWithSpeakerLinkGuard('sess_stale', 'Grace Hopper', (tx, clearLink) =>
+          tx.session.updateMany({
+            where: { id: 'sess_stale' },
+            data: { speakerName: 'Grace Hopper', ...clearLink },
+          }),
+        );
+        return { data: [verifiedUser('user_ada', 'ada@example.com')] };
+      });
+
+      await expect(
+        linkSessionSpeakerByEmail('sess_stale', 'ada@example.com', 'Ada Smith'),
+      ).resolves.toEqual({
+        ok: false,
+        error: "This session's speaker changed while you were linking. Reopen the session and try again.",
+      });
+      expect(clerkMocks.getUserList).toHaveBeenCalledTimes(1);
+      expect(await linkOwner('Session', 'sess_stale', 'speakerName')).toBe('Grace Hopper');
+      expect(await linkOwner('Session', 'sess_stale', 'speakerClerkUserId')).toBeNull();
+      expect(await linkOwner('SessionSpeaker', 'sp_stale_ada')).toBeNull();
+      expect(await linkOwner('SessionSpeaker', 'sp_stale_grace')).toBeNull();
+
+      // Grace is then linked for real; an Unlink still carrying Ada's name leaves it.
+      clerkMocks.getUserList.mockResolvedValue({
+        data: [verifiedUser('user_grace', 'grace@example.com')],
+      });
+      await expect(
+        linkSessionSpeakerByEmail('sess_stale', 'grace@example.com', 'Grace Hopper'),
+      ).resolves.toMatchObject({ ok: true, linked: true });
+      await expect(
+        unlinkSessionSpeaker('sess_stale', { speakerName: 'Ada Smith', clerkUserId: 'user_grace' }),
+      ).resolves.toEqual({
+        ok: false,
+        error:
+          "This session's speaker or account link changed while you were unlinking. Reopen the session and try again.",
+      });
+      expect(await linkOwner('Session', 'sess_stale', 'speakerClerkUserId')).toBe('user_grace');
+      expect(await linkOwner('SessionSpeaker', 'sp_stale_grace')).toBe('user_grace');
+    });
+
+    it('replacing a linked speaker clears the session and speaker-row links under the Session lock; a same-key edit keeps them (#2001 round 2)', async () => {
+      await execute(
+        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_replace', 'Replace talk', 'event_2026', 'Ada Smith', 'user_ada'), ('sess_format', 'Format talk', 'event_2026', 'Ada Smith', 'user_ada')`,
+      );
+      await execute(
+        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_replace_ada', 'sess_replace', 'Ada Smith', 'user_ada'), ('sp_replace_grace', 'sess_replace', 'Grace Hopper', NULL), ('sp_format_ada', 'sess_format', 'Ada Smith', 'user_ada')`,
+      );
+      // The same write shape the organizer save and the MCP tools use.
+      const saveSpeakerName = (sessionId: string, speakerName: string) =>
+        writeSessionWithSpeakerLinkGuard(sessionId, speakerName, (tx, clearLink) =>
+          tx.session.updateMany({
+            where: { id: sessionId },
+            data: { speakerName, ...clearLink },
+          }),
+        );
+      const lockWaiters = async () =>
+        (
+          await baseClient.$queryRawUnsafe<Array<{ waiting: number }>>(
+            `SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`,
+          )
+        )[0]!.waiting;
+
+      // Another transaction holds the Session row lock, as a link or unlink would.
+      let markHeld!: () => void;
+      const held = new Promise<void>((resolve) => (markHeld = resolve));
+      let releaseLock!: () => void;
+      const holder = baseClient.$transaction(async (tx) => {
+        await tx.$queryRawUnsafe(`SELECT id FROM "Session" WHERE id = 'sess_replace' FOR UPDATE`);
+        markHeld();
+        await new Promise<void>((resolve) => (releaseLock = resolve));
+      });
+      await held;
+      let replaceSettled = false;
+      const replace = saveSpeakerName('sess_replace', 'Grace Hopper');
+      void replace.finally(() => {
+        replaceSettled = true;
+      });
+      try {
+        let waiting = 0;
+        const deadline = Date.now() + 3_000;
+        while (!replaceSettled && waiting === 0 && Date.now() < deadline) {
+          waiting = await lockWaiters();
+          if (waiting === 0) await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        expect(replaceSettled).toBe(false);
+        expect(waiting).toBeGreaterThan(0);
+      } finally {
+        releaseLock();
+      }
+      await holder;
+      await expect(replace).resolves.toEqual({ count: 1 });
+
+      expect(await linkOwner('Session', 'sess_replace', 'speakerClerkUserId')).toBeNull();
+      expect(await linkOwner('SessionSpeaker', 'sp_replace_ada')).toBeNull();
+      expect(await linkOwner('SessionSpeaker', 'sp_replace_grace')).toBeNull();
+      // Another session linked to the same account is untouched.
+      expect(await linkOwner('Session', 'sess_format', 'speakerClerkUserId')).toBe('user_ada');
+      expect(await linkOwner('SessionSpeaker', 'sp_format_ada')).toBe('user_ada');
+
+      // Letter case and spacing only: the same person keeps the link.
+      await expect(saveSpeakerName('sess_format', '  ada   SMITH ')).resolves.toEqual({ count: 1 });
+      expect(await linkOwner('Session', 'sess_format', 'speakerName')).toBe('  ada   SMITH ');
+      expect(await linkOwner('Session', 'sess_format', 'speakerClerkUserId')).toBe('user_ada');
+      expect(await linkOwner('SessionSpeaker', 'sp_format_ada')).toBe('user_ada');
+
+      // A failed write rolls the clear back with it.
+      await expect(
+        writeSessionWithSpeakerLinkGuard('sess_format', 'Grace Hopper', async (tx, clearLink) => {
+          await tx.session.updateMany({
+            where: { id: 'sess_format' },
+            data: { speakerName: 'Grace Hopper', ...clearLink },
+          });
+          throw new Error('Session not found for this event.');
+        }),
+      ).rejects.toThrow('Session not found for this event.');
+      expect(await linkOwner('Session', 'sess_format', 'speakerName')).toBe('  ada   SMITH ');
+      expect(await linkOwner('Session', 'sess_format', 'speakerClerkUserId')).toBe('user_ada');
     });
   },
 );

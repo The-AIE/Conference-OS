@@ -14,6 +14,7 @@ import {
 } from '@/lib/session-signups';
 import SessionImagePicker from './session-image-picker';
 import WorkshopMaterialsEditor from './workshop-materials-editor';
+import SpeakerAccountLinkField from './speaker-account-link-field';
 import type { ScheduleSession, WorkshopMaterialSummary } from '../schedule-types';
 import { seededBadgeLabel } from '@/lib/seed-provenance';
 import { MAX_SPEAKER_BLURB_LENGTH } from '@/lib/speaker-blurb';
@@ -31,10 +32,19 @@ interface SessionModalProps {
   tracks: Track[];
   rooms: Room[];
   onClose: () => void;
-  onCreate: (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch'>) => Promise<void>;
-  onUpdate: (sessionId: string, data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch'>>) => Promise<void>;
+  onCreate: (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch' | 'speakerClerkUserId'>) => Promise<void>;
+  onUpdate: (sessionId: string, data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch' | 'speakerClerkUserId'>>) => Promise<void>;
   /** Only offered in edit mode — opens the parent's confirm dialog. */
   onDelete?: (session: SessionWithRelations) => void;
+  /**
+   * #2001 round 3: the session's current linked account, kept apart from
+   * `session`. A Link or Unlink updates this without replacing `session`, whose
+   * identity drives the form's initialization effect, so unsaved edits stay.
+   * Omitted: `session.speakerClerkUserId`.
+   */
+  speakerClerkUserId?: string | null;
+  /** #2001: a Link or Unlink succeeded; update the parent's session list. */
+  onSpeakerAccountLinkChange?: (sessionId: string, clerkUserId: string | null) => void;
   onWorkshopMaterialsChange?: (
     sessionId: string,
     materials: WorkshopMaterialSummary[]
@@ -64,6 +74,8 @@ export default function SessionModal({
   onUpdate,
   onDelete,
   onWorkshopMaterialsChange,
+  speakerClerkUserId,
+  onSpeakerAccountLinkChange,
 }: SessionModalProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [formData, setFormData] = useState({
@@ -385,6 +397,20 @@ export default function SessionModal({
                   </li>
                 ))}
               </ul>
+            ) : null}
+            {mode === 'edit' && session ? (
+              <SpeakerAccountLinkField
+                sessionId={session.id}
+                expectedSpeakerName={session.speakerName ?? ''}
+                linkedAccountId={
+                  speakerClerkUserId === undefined
+                    ? (session.speakerClerkUserId ?? null)
+                    : speakerClerkUserId
+                }
+                onLinkedChange={(sessionId, clerkUserId) =>
+                  onSpeakerAccountLinkChange?.(sessionId, clerkUserId)
+                }
+              />
             ) : null}
 
             <div className="grid grid-cols-2 gap-4">

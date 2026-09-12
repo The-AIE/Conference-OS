@@ -43,6 +43,7 @@ function staticProvider(
     },
     getSubject: async () => options.subject ?? actor?.id ?? null,
     getActor: async () => actor,
+    findUserIdsWithVerifiedEmail: async () => [],
   };
 }
 

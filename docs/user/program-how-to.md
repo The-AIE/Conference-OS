@@ -103,6 +103,42 @@ prepared.
 The draft is the organizer work surface. The public schedule remains hidden or
 shows a coming-soon state until publication.
 
+### Link a speaker to their account
+
+Link a session's speaker to their account so public speaker pages show the
+photo, company, job title, bio, and links they keep on their own profile.
+
+1. Open the session from **Program → Schedule**.
+2. Under **Speaker Information**, enter the email the speaker signs in with in
+   **Account email**, then select **Link**.
+3. Read the status line under the buttons. If it says no account has verified
+   that email, ask the speaker to sign in with that email and verify it, then
+   link again.
+
+The link needs an account that has verified that exact email. An email on a
+registration or talk proposal isn't enough, because anyone can type any address
+there. Letter case and surrounding spaces don't matter. A speaker linked to a
+different account must be unlinked first. Select **Unlink** to show the
+imported details again.
+
+The session's speaker list is matched by name. If more than one speaker matches
+the name, for example "John A. Smith" and "John B. Smith" for "John Smith",
+nothing is linked automatically. Make the names distinct, then link again.
+
+The link belongs to the person, not the session. If you change the session's
+speaker name to someone else and save, the link is removed, and public speaker
+pages show the new speaker's imported details. Changing only letter case or
+spacing keeps the link.
+
+Speakers whose accepted talk proposal is linked to their account are linked
+automatically the next time they open their profile, while they're still the
+session's speaker. If you change a session's speaker to someone else, the
+original proposer isn't linked to that session.
+
+Unlink is temporary for those speakers. Their next profile visit links the
+session again. To stop that, change the session's speaker or mark the proposal
+as not accepted.
+
 ## Publish or update the schedule
 
 1. Reconfirm dates, timezone, room names, track labels, speaker attribution,

@@ -24,6 +24,7 @@ import {
   scheduleAcceptedTalkOnSchedule,
 } from './actions';
 import SessionModal from './components/session-modal';
+import { modalSpeakerAccountId, withSpeakerAccountLink } from './speaker-link-state';
 import TrackModal from './components/track-modal';
 import ConfirmDialog from './components/confirm-dialog';
 import { ScheduleBoard } from './components/schedule-board';
@@ -182,7 +183,7 @@ export default function ScheduleBuilder({
   );
 
   // Handle session operations
-  const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch'>) => {
+  const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch' | 'speakerClerkUserId'>) => {
     try {
       const newSession = await createSession(event.id, data);
       setSessions([
@@ -212,7 +213,7 @@ export default function ScheduleBuilder({
 
   const handleUpdateSession = async (
     sessionId: string,
-    data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch'>>
+    data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch' | 'speakerClerkUserId'>>
   ) => {
     try {
       const updated = await updateSession(event.id, sessionId, data);
@@ -954,6 +955,15 @@ export default function ScheduleBuilder({
         onCreate={handleCreateSession}
         onUpdate={handleUpdateSession}
         onDelete={requestSessionDeletion}
+        // #2001 round 3: the link status reads the session list, and a Link or
+        // Unlink updates only that list. Replacing `sessionModal.session` here
+        // would re-run the modal's init effect and discard unsaved edits.
+        speakerClerkUserId={modalSpeakerAccountId(sessions, sessionModal.session)}
+        onSpeakerAccountLinkChange={(sessionId, clerkUserId) => {
+          setSessions((prev) =>
+            prev.map((s) => withSpeakerAccountLink(s, sessionId, clerkUserId))
+          );
+        }}
         onWorkshopMaterialsChange={(sessionId, materials) => {
           setSessions((prev) =>
             prev.map((s) =>

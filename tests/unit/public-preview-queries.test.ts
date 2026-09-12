@@ -585,6 +585,7 @@ describe('public preview query shapes (#1698)', () => {
           speakerCompany: true,
           speakerBlurb: true,
           speakerPhoto: true,
+          speakerClerkUserId: true,
           event: { select: { slug: true, scheduleStatus: true } },
         },
         distinct: ['speakerName'],

@@ -13,6 +13,7 @@ import {
   buildDirectorySpeakers,
   fetchAllPublishedSpeakerSessions,
 } from "@/lib/speaker-directory";
+import { loadLinkedSpeakerProfiles } from "@/lib/speaker-linked-profiles";
 
 export async function generateMetadata() {
   return {
@@ -28,7 +29,10 @@ export async function generateMetadata() {
  */
 export default async function SitewideSpeakerDirectoryPage() {
   const sessions = await fetchAllPublishedSpeakerSessions();
-  const speakers = buildDirectorySpeakers(sessions);
+  const profiles = await loadLinkedSpeakerProfiles(
+    sessions.map((session) => session.speakerClerkUserId),
+  );
+  const speakers = buildDirectorySpeakers(sessions, profiles);
 
   return (
     <div className="container mx-auto px-4 py-12">

@@ -7,7 +7,10 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeVerifiedEmails } from "@/lib/identity/verified-emails";
-import { normalizedEmailSql } from "@/lib/people/normalized-email-sql";
+import {
+  normalizedEmailSql,
+  type NormalizedEmailColumn,
+} from "@/lib/people/normalized-email-sql";
 
 /**
  * Literal verified-email matching (#2001).
@@ -28,10 +31,19 @@ import { normalizedEmailSql } from "@/lib/people/normalized-email-sql";
  * Callers then read and write by `id IN (...)` with their own ownership guards.
  */
 
+/**
+ * Table identifier plus the allowlisted column key for normalizedEmailSql.
+ * Only keys travel here, never raw column SQL.
+ */
 const EMAIL_MATCH_TABLES = {
-  registration: Prisma.sql`"Registration"`,
-  cfpSubmission: Prisma.sql`"CfpSubmission"`,
-} as const;
+  registration: { table: Prisma.sql`"Registration"`, column: "email" },
+  cfpSubmission: { table: Prisma.sql`"CfpSubmission"`, column: "email" },
+  // #2001 PR 2: applicants store the address in emailNorm.
+  speakerApplicant: { table: Prisma.sql`"SpeakerApplicant"`, column: "emailNorm" },
+} as const satisfies Record<
+  string,
+  { table: Prisma.Sql; column: NormalizedEmailColumn }
+>;
 
 export type VerifiedEmailMatchTable = keyof typeof EMAIL_MATCH_TABLES;
 
@@ -43,7 +55,8 @@ export function verifiedEmailMatchIdsSql(
   table: VerifiedEmailMatchTable,
   emails: readonly string[],
 ): Prisma.Sql {
-  return Prisma.sql`SELECT "id" FROM ${EMAIL_MATCH_TABLES[table]} WHERE ${normalizedEmailSql()} = ANY(${[...emails]}::text[])`;
+  const source = EMAIL_MATCH_TABLES[table];
+  return Prisma.sql`SELECT "id" FROM ${source.table} WHERE ${normalizedEmailSql(source.column)} = ANY(${[...emails]}::text[])`;
 }
 
 /**

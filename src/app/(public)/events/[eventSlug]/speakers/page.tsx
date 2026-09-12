@@ -9,6 +9,14 @@ import { SpeakerCard, type SpeakerCardTalk } from "@/components/speaker-card";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 import { resolveVisualTemplate } from "@/lib/visual-templates";
+import {
+  linkedSpeakerProfile,
+  resolveSpeakerDisplay,
+  soleLinkedAccount,
+  speakerSnapshot,
+  type LinkedSpeakerProfiles,
+} from "@/lib/speaker-display";
+import { loadLinkedSpeakerProfiles } from "@/lib/speaker-linked-profiles";
 
 export async function generateMetadata({
   params,
@@ -34,6 +42,7 @@ type SessionRow = {
   startTime: Date;
   speakerName: string | null;
   speakerPhoto: string | null;
+  speakerClerkUserId: string | null;
   room: { name: string } | null;
   cfpSubmission: {
     organization: string | null;
@@ -48,10 +57,39 @@ type GroupedSpeaker = {
   organization: string | null;
   isKeynote: boolean;
   talks: SpeakerCardTalk[];
+  clerkUserId: string | null;
+  /** Every session's link in this name group; see soleLinkedAccount. */
+  linkedAccounts: Array<string | null>;
 };
 
+/** #2001: a linked speaker's own profile fields win, field by field. */
+function withLinkedProfile(
+  speaker: GroupedSpeaker,
+  profiles: LinkedSpeakerProfiles,
+): GroupedSpeaker {
+  const profile = linkedSpeakerProfile(profiles, speaker.clerkUserId);
+  if (!profile) return speaker;
+  const display = resolveSpeakerDisplay(
+    speakerSnapshot({
+      photo: speaker.photo,
+      jobTitle: speaker.jobTitle,
+      company: speaker.organization,
+    }),
+    profile,
+  );
+  return {
+    ...speaker,
+    photo: display.photo,
+    jobTitle: display.jobTitle,
+    organization: display.company,
+  };
+}
+
 /** One card per speaker; multi-talk speakers list talks under a single name. */
-function groupSpeakers(sessions: SessionRow[]): GroupedSpeaker[] {
+function groupSpeakers(
+  sessions: SessionRow[],
+  profiles: LinkedSpeakerProfiles,
+): GroupedSpeaker[] {
   const byName = new Map<string, GroupedSpeaker>();
 
   for (const session of sessions) {
@@ -78,6 +116,7 @@ function groupSpeakers(sessions: SessionRow[]): GroupedSpeaker[] {
       if (!existing.organization && session.cfpSubmission?.organization) {
         existing.organization = session.cfpSubmission.organization;
       }
+      existing.linkedAccounts.push(session.speakerClerkUserId);
     } else {
       byName.set(key, {
         name,
@@ -86,11 +125,19 @@ function groupSpeakers(sessions: SessionRow[]): GroupedSpeaker[] {
         organization: session.cfpSubmission?.organization ?? null,
         isKeynote: session.sessionType === "KEYNOTE",
         talks: [talk],
+        clerkUserId: null,
+        linkedAccounts: [session.speakerClerkUserId],
       });
     }
   }
 
-  return Array.from(byName.values()).sort((a, b) =>
+  // #2001: a same-name group linked to two different accounts shows snapshots.
+  return Array.from(byName.values(), (speaker) =>
+    withLinkedProfile(
+      { ...speaker, clerkUserId: soleLinkedAccount(speaker.linkedAccounts) },
+      profiles,
+    ),
+  ).sort((a, b) =>
     a.name.localeCompare(b.name)
   );
 }
@@ -142,7 +189,10 @@ export default async function SpeakersPage({
         ),
       )
     : [];
-  const grouped = groupSpeakers(publicSessions);
+  const profiles = await loadLinkedSpeakerProfiles(
+    publicSessions.map((session) => session.speakerClerkUserId),
+  );
+  const grouped = groupSpeakers(publicSessions, profiles);
   const keynotes = grouped.filter((s) => s.isKeynote);
   const regularSpeakers = grouped.filter((s) => !s.isKeynote);
   const visualTemplate = resolveVisualTemplate(event.features);

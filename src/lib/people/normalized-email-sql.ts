@@ -20,6 +20,8 @@ import { EMAIL_TRIM_CHARACTERS } from '@/lib/people/normalize';
 
 const EMAIL_COLUMNS = {
   email: Prisma.raw('"email"'),
+  // #2001 PR 2: SpeakerApplicant stores its address in emailNorm.
+  emailNorm: Prisma.raw('"emailNorm"'),
 } as const;
 
 export type NormalizedEmailColumn = keyof typeof EMAIL_COLUMNS;

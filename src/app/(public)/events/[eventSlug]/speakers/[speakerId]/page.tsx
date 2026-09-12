@@ -39,8 +39,9 @@ export default async function EventSpeakerProfilePage({ params }: Props) {
   const profile = await findPublicEventSpeaker(eventSlug, speakerId);
   if (!profile) notFound();
 
-  const primary = profile.sessions[0]!;
-  const subtitle = [primary.speakerTitle, primary.speakerCompany]
+  // #2001: a linked speaker's own profile fields first, then the snapshot.
+  const display = profile.display;
+  const subtitle = [display.jobTitle, display.company]
     .filter(Boolean)
     .join(' at ');
 
@@ -87,7 +88,7 @@ export default async function EventSpeakerProfilePage({ params }: Props) {
         >
           <PersonAvatar
             name={profile.speakerName}
-            uploadedAvatarUrl={primary.speakerPhoto}
+            uploadedAvatarUrl={display.photo}
             className="h-24 w-24 text-2xl ring-2 ring-nebula-200 sm:h-28 sm:w-28 sm:text-3xl"
           />
           <div className="min-w-0 flex-1">
@@ -100,25 +101,25 @@ export default async function EventSpeakerProfilePage({ params }: Props) {
             {subtitle && (
               <p className="mt-1 text-sm text-gray-600">{subtitle}</p>
             )}
-            {primary.speakerBio && (
+            {display.bio && (
               <p className="mt-4 text-sm leading-6 text-gray-700 whitespace-pre-wrap">
-                {primary.speakerBio}
+                {display.bio}
               </p>
             )}
             <div className="mt-4 flex flex-wrap justify-center gap-3 sm:justify-start">
-              {primary.speakerXHandle && (
+              {display.xHandle && (
                 <a
-                  href={`https://x.com/${primary.speakerXHandle.replace(/^@/, '')}`}
+                  href={`https://x.com/${display.xHandle.replace(/^@/, '')}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-sm font-medium text-nebula-700 hover:underline"
                 >
-                  @{primary.speakerXHandle.replace(/^@/, '')}
+                  @{display.xHandle.replace(/^@/, '')}
                 </a>
               )}
-              {primary.speakerLinkedin && (
+              {display.linkedinUrl && (
                 <a
-                  href={primary.speakerLinkedin}
+                  href={display.linkedinUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-sm font-medium text-nebula-700 hover:underline"

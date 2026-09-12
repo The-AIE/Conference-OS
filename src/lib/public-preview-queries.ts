@@ -23,6 +23,15 @@ import {
   isSchedulePublished,
   type ScheduleVisibilityState,
 } from '@/lib/schedule-visibility';
+import {
+  linkedSpeakerProfile,
+  resolveSpeakerDisplay,
+  soleLinkedAccount,
+  speakerSnapshot,
+  strictSpeakerNameKey,
+  type LinkedSpeakerProfiles,
+} from '@/lib/speaker-display';
+import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
 
 export const PUBLIC_PREVIEW_BUDGETS = {
   featuredSessions: { shown: 6, fetched: 6 },
@@ -340,6 +349,8 @@ export type PastSpeakerSessionRow = {
   speakerCompany: string | null;
   speakerBlurb: string | null;
   speakerPhoto: string | null;
+  /** #2001: linked account; its UserProfile wins over the snapshot. */
+  speakerClerkUserId?: string | null;
   event: { slug: string; scheduleStatus?: 'DRAFT' | 'PUBLISHED' | null } | null;
 };
 
@@ -352,6 +363,7 @@ const pastSpeakerSelect = {
   speakerCompany: true,
   speakerBlurb: true,
   speakerPhoto: true,
+  speakerClerkUserId: true,
   /** scheduleStatus gates the talk title/link a homepage tile exposes. */
   event: { select: { slug: true, scheduleStatus: true } },
 } satisfies Prisma.SessionSelect;
@@ -379,6 +391,96 @@ function slicePastSpeakerPage(
         id: last.id,
       })
   ).items;
+}
+
+type LinkedAccountsByName = ReadonlyMap<string, readonly string[]>;
+
+/**
+ * #2001 rounds 2 and 3: every account linked under each displayed speaker
+ * name, keyed by `strictSpeakerNameKey`, the same key the homepage wall groups
+ * names by (homepage-speakers.ts uses this function, not a copy).
+ *
+ * The homepage queries keep one row per stored name (`distinct:
+ * ['speakerName']`), so the rows they return can hide a second account under
+ * the same person, including one stored with other case or spacing
+ * ("Alex Smith" vs " alex  SMITH"), which a raw `speakerName IN (...)` misses.
+ * So this reads every linked (name, account) pair in the tiles' scope
+ * (published sessions in completed events, photo or not) and groups in
+ * JavaScript. Linked sessions are few: one query, and none when no returned
+ * row is linked.
+ */
+async function loadLinkedAccountsByName(
+  rows: readonly PastSpeakerSessionRow[]
+): Promise<LinkedAccountsByName> {
+  const wanted = new Set(
+    rows
+      .filter((row) => row.speakerClerkUserId)
+      .map((row) => strictSpeakerNameKey(row.speakerName))
+      .filter(Boolean)
+  );
+  if (wanted.size === 0) return new Map();
+  const pairs = await prisma.session.findMany({
+    where: {
+      isPublished: true,
+      speakerClerkUserId: { not: null },
+      event: { status: 'COMPLETED' },
+    },
+    select: { speakerName: true, speakerClerkUserId: true },
+    distinct: ['speakerName', 'speakerClerkUserId'],
+  });
+  const accounts = new Map<string, string[]>();
+  for (const pair of pairs) {
+    if (!pair.speakerClerkUserId) continue;
+    const key = strictSpeakerNameKey(pair.speakerName);
+    if (!wanted.has(key)) continue;
+    accounts.set(key, [...(accounts.get(key) ?? []), pair.speakerClerkUserId]);
+  }
+  return accounts;
+}
+
+/**
+ * #2001: a linked speaker's UserProfile photo, title and company win over the
+ * snapshot, field by field. Unlinked rows come back as the same objects.
+ *
+ * The homepage dedupes speakers by name, so a row's own account applies only
+ * when it is the one account linked under that name in the database
+ * (`loadLinkedAccountsByName`, not just the returned rows). Two accounts under
+ * one name show snapshots.
+ */
+async function withLinkedSpeakerProfiles<T extends PastSpeakerSessionRow>(
+  rows: T[],
+  loaded?: { profiles: LinkedSpeakerProfiles; accountsByName: LinkedAccountsByName }
+): Promise<T[]> {
+  const profiles =
+    loaded?.profiles ??
+    (await loadLinkedSpeakerProfiles(rows.map((row) => row.speakerClerkUserId)));
+  if (profiles.size === 0) return rows;
+  const accountsByName =
+    loaded?.accountsByName ?? (await loadLinkedAccountsByName(rows));
+  return rows.map((row) => {
+    const account = soleLinkedAccount(
+      accountsByName.get(strictSpeakerNameKey(row.speakerName)) ?? []
+    );
+    const profile =
+      account && account === row.speakerClerkUserId
+        ? linkedSpeakerProfile(profiles, account)
+        : null;
+    if (!profile) return row;
+    const display = resolveSpeakerDisplay(
+      speakerSnapshot({
+        photo: row.speakerPhoto,
+        company: row.speakerCompany,
+        jobTitle: row.speakerTitle,
+      }),
+      profile
+    );
+    return {
+      ...row,
+      speakerPhoto: display.photo,
+      speakerCompany: display.company,
+      speakerTitle: display.jobTitle,
+    };
+  });
 }
 
 /**
@@ -421,7 +523,7 @@ export async function loadPastSpeakerSessionsPreview(
       orderBy,
       take: budget,
     });
-    return slicePastSpeakerPage(fetched);
+    return withLinkedSpeakerProfiles(slicePastSpeakerPage(fetched));
   }
 
   const curatedRows = await prisma.session.findMany({
@@ -439,7 +541,9 @@ export async function loadPastSpeakerSessionsPreview(
         (rank.get(a.speakerName as string) ?? 0) -
         (rank.get(b.speakerName as string) ?? 0)
     );
-  if (curated.length >= shown) return curated.slice(0, shown);
+  if (curated.length >= shown) {
+    return withLinkedSpeakerProfiles(curated.slice(0, shown));
+  }
 
   const fetchedNames = curated
     .map((row) => row.speakerName)
@@ -454,7 +558,7 @@ export async function loadPastSpeakerSessionsPreview(
     orderBy,
     take: budget - curated.length,
   });
-  return slicePastSpeakerPage([...curated, ...others]);
+  return withLinkedSpeakerProfiles(slicePastSpeakerPage([...curated, ...others]));
 }
 
 const featuredSessionInclude = {
@@ -775,7 +879,7 @@ export async function loadSpeakerWallSessions(
     .slice(0, MAX_SPEAKER_WALL_YEARS);
   const orderBy = [{ speakerName: 'asc' as const }, { id: 'asc' as const }];
 
-  return Promise.all(
+  const byYear = await Promise.all(
     years.map(async ([year, eventIds]) => {
       const where = (
         speakerName: Prisma.SessionWhereInput['speakerName']
@@ -806,5 +910,20 @@ export async function loadSpeakerWallSessions(
       });
       return { year, rows: [...curated, ...fill] };
     })
+  );
+  // One profile query and one account-conflict query for every year's rows.
+  // The wall's "all" view dedupes names across years, and the conflict query
+  // reads every completed event, so names group across every year too.
+  const allRows = byYear.flatMap(({ rows }) => rows);
+  const profiles = await loadLinkedSpeakerProfiles(
+    allRows.map((row) => row.speakerClerkUserId)
+  );
+  const accountsByName =
+    profiles.size === 0 ? new Map() : await loadLinkedAccountsByName(allRows);
+  return Promise.all(
+    byYear.map(async ({ year, rows }) => ({
+      year,
+      rows: await withLinkedSpeakerProfiles(rows, { profiles, accountsByName }),
+    }))
   );
 }
