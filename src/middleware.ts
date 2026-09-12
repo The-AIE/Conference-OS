@@ -158,6 +158,8 @@ const PROTECTED_ROUTE_PATTERNS = [
   // /api/mcp is intentionally NOT here: the route performs dual auth
   // (API key cos_… OR Clerk session/JWT with mcpAdmin). Middleware protect
   // would block machine API keys that have no Clerk session (#59).
+  // Exactly `/api/inngest` skips this when isInngestServeRequest() holds
+  // (signing key set, not dev mode); serve() then requires a valid signature.
   "/api/inngest",
   "/api/inngest/(.*)",
 ];
@@ -193,6 +195,24 @@ export function isCronBearerRequest(req: NextRequest): boolean {
   const prefix = "Bearer ";
   if (!header || !header.startsWith(prefix)) return false;
   return constantTimeEqual(header.slice(prefix.length), expected);
+}
+
+/**
+ * Inngest calls its serve endpoint with no Clerk session (#1990). Exactly
+ * `/api/inngest` skips Clerk protection, but only when the SDK will enforce
+ * signatures: a non-blank INNGEST_SIGNING_KEY and INNGEST_DEV unset or empty.
+ * Any INNGEST_DEV value puts the client in dev mode, which skips signature
+ * checks, so it fails closed.
+ *
+ * Known limit: middleware does not verify the Inngest signature. serve() in
+ * src/app/api/inngest/route.ts does, for every method, because it sets
+ * enableUnauthedSync: false.
+ */
+export function isInngestServeRequest(req: NextRequest): boolean {
+  if (req.nextUrl.pathname !== "/api/inngest") return false;
+  if (!process.env.INNGEST_SIGNING_KEY?.trim()) return false;
+  if (process.env.INNGEST_DEV) return false;
+  return true;
 }
 
 /**
@@ -304,7 +324,8 @@ if (isClerkConfigured) {
         if (
           isProtectedRoute(request) &&
           !isDemoOrganizerPreviewBypass(request) &&
-          !isCronBearerRequest(request)
+          !isCronBearerRequest(request) &&
+          !isInngestServeRequest(request)
         ) {
           // Explicit demo-preview session may view event-scoped organizer
           // pages without a Clerk session; page-level requireAdminOrDemoEvent
@@ -795,7 +816,8 @@ export default async function middleware(req: NextRequest) {
   if (
     isProtectedRouteFallback(req.nextUrl.pathname) &&
     !isDemoOrganizerPreviewBypass(req) &&
-    !isCronBearerRequest(req)
+    !isCronBearerRequest(req) &&
+    !isInngestServeRequest(req)
   ) {
     const eventSlug = extractOrganizerEventSlug(req.nextUrl.pathname);
     if (eventSlug) {
