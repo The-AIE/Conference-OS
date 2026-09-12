@@ -60,10 +60,8 @@ vi.mock('next/cache', () => ({
   updateTag: mocks.updateTag,
 }));
 
-import {
-  EDITABLE_FIELDS,
-  saveOrganization,
-} from '../../src/app/(admin)/organizer/organization/actions';
+import { ORGANIZATION_TEXT_FIELDS } from '@/lib/organization';
+import { saveOrganization } from '../../src/app/(admin)/organizer/organization/actions';
 
 describe('saveOrganization', () => {
   beforeEach(() => {
@@ -102,7 +100,12 @@ describe('saveOrganization', () => {
   });
 
   it('exposes markSvgUrl through the action editable-field allowlist', () => {
-    expect(EDITABLE_FIELDS).toContain('markSvgUrl');
+    // The field list lives in @/lib/organization (a plain module), not the
+    // "use server" actions file: Next 16 throws at runtime when a "use server"
+    // file exports anything other than an async function, which crashed every
+    // Site settings save. The client form and the action both read this list,
+    // so they cannot drift.
+    expect(ORGANIZATION_TEXT_FIELDS).toContain('markSvgUrl');
   });
 
   it('creates the singleton row when none exists yet', async () => {

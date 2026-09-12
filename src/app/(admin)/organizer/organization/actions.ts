@@ -8,7 +8,6 @@
 import { revalidatePath, updateTag } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import {
-  ORGANIZATION_TEXT_FIELDS,
   type OrganizationFieldErrors,
   type OrganizationFormInput,
   normalizeOrganizationInput,
@@ -109,6 +108,3 @@ export async function saveOrganization(
 
   return { ok: true };
 }
-
-/** Field list re-exported so the client form and the action cannot drift. */
-export const EDITABLE_FIELDS = ORGANIZATION_TEXT_FIELDS;
