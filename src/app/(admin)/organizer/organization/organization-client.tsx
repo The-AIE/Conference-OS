@@ -270,6 +270,8 @@ function initialState(org: Organization | null): FormState {
     faviconUrl: v(org?.faviconUrl),
     location: v(org?.location),
     blurb: v(org?.blurb),
+    parentSiteUrl: v(org?.parentSiteUrl),
+    parentSiteName: v(org?.parentSiteName),
     heroHeadline: v(org?.heroHeadline),
     heroSubhead: v(org?.heroSubhead),
     sizzleVideoUrl: v(org?.sizzleVideoUrl),
@@ -326,6 +328,24 @@ const SECTIONS: Array<{
       },
       { key: 'location', label: 'Location', placeholder: 'Low Earth Orbit · 408 km' },
       { key: 'blurb', label: 'Footer blurb', multiline: true, help: 'One or two sentences under the logo in the footer.' },
+    ],
+  },
+  {
+    title: 'Parent site',
+    hint: 'Optional. When this site belongs to a larger brand site, every public page shows a thin bar for that brand above the header, and the logo links to it.',
+    fields: [
+      {
+        key: 'parentSiteName',
+        label: 'Parent site name',
+        help: 'Labels the parent bar for screen readers and the logo as "<name> home". Blank uses the site name.',
+        placeholder: 'Example Brand',
+      },
+      {
+        key: 'parentSiteUrl',
+        label: 'Parent site URL',
+        help: 'Full https:// address of the parent brand site. Leave blank to keep a single header. Edit the bar’s links under Navigation → Parent site bar.',
+        placeholder: 'https://example.org',
+      },
     ],
   },
   {

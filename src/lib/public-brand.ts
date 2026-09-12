@@ -22,9 +22,21 @@ import {
   readExternalTicketUrl,
   resolvePublicTicketCta,
 } from '@/lib/external-ticket';
-import { getEventHeaderNavOverride, getSiteHeaderNav } from '@/lib/nav-items-query';
+import {
+  getEventHeaderNavOverride,
+  getSiteHeaderNav,
+  getSiteParentBarNav,
+} from '@/lib/nav-items-query';
 import { resolveOrganizationMark } from '@/lib/organization-mark';
 import type { NavEntry } from '@/lib/public-event-nav';
+import { loadPastEventsNav } from '@/lib/public-family-nav-query';
+import {
+  featuredEventBarState,
+  formatEventBarDates,
+  readParentSiteUrl,
+  type PublicFamilyEvent,
+  type PublicFamilyNav,
+} from '@/lib/public-header-nav';
 import {
   resolveVisualTemplate,
   type VisualTemplateId,
@@ -57,6 +69,11 @@ export type PublicBrandPayload = {
   siteNav?: NavEntry[];
   /** #832: event-level payload only. Null = no override, use publicEventNav(). */
   eventNavOverride?: NavEntry[] | null;
+  /**
+   * #1983: parent bar + events bar. Set only when the caller asked for it and
+   * Organization.parentSiteUrl is a valid https URL; absent = single header.
+   */
+  family?: PublicFamilyNav;
 };
 
 /** Options for {@link getPublicBrand}. */
@@ -69,6 +86,12 @@ export type GetPublicBrandOptions = {
    * cached (`public, max-age=5`) and must not embed per-viewer state.
    */
   respectViewerRegistration?: boolean;
+  /**
+   * #1983: load the parent-site bar and events bar. SSR layout only: the JSON
+   * brand API keeps its shape, and its 60s site-level cache must not carry the
+   * featured event's live ticket state.
+   */
+  includeFamilyNav?: boolean;
 };
 
 /**
@@ -107,6 +130,7 @@ export function emptyPublicBrand(eventSlug: string): PublicBrandPayload {
  * @param eventSlug empty string → Organization singleton (site header)
  * @param options.respectViewerRegistration SSR-only per-viewer hide for the
  *        ticket CTA (see {@link GetPublicBrandOptions})
+ * @param options.includeFamilyNav SSR-only parent bar + events bar (#1983)
  * @returns payload, or `null` when a non-empty slug does not match any Event
  *          (API maps null → 404; layout maps null → emptyPublicBrand).
  */
@@ -126,7 +150,7 @@ export async function getPublicBrand(
       getSiteHeaderNav(),
     ]);
 
-    return {
+    const payload: PublicBrandPayload = {
       eventSlug: '',
       name: organization?.name ?? null,
       logoUrl: resolveOrganizationMark(organization),
@@ -137,8 +161,101 @@ export async function getPublicBrand(
       visualTemplate: resolveVisualTemplate(null),
       siteNav,
     };
+    if (options.includeFamilyNav) {
+      const family = await loadFamilyNav(null, options, siteNav);
+      if (family) payload.family = family;
+    }
+    return payload;
   }
 
+  const loaded = await loadEventBrand(slug, options);
+  if (!loaded) {
+    return null;
+  }
+  if (options.includeFamilyNav) {
+    const family = await loadFamilyNav(loaded, options, null);
+    if (family) loaded.payload.family = family;
+  }
+  return loaded.payload;
+}
+
+/**
+ * #1983: the family payload on its own, for a route whose brand did not load
+ * (an unknown event slug), so a tenant with a parent site keeps both bars.
+ */
+export function getPublicFamilyNav(
+  options: GetPublicBrandOptions = {}
+): Promise<PublicFamilyNav | null> {
+  return loadFamilyNav(null, options, null);
+}
+
+type LoadedEventBrand = { payload: PublicBrandPayload; event: PublicFamilyEvent };
+
+/**
+ * #1983: parent bar + events bar for tenants with a parent site. Null (the
+ * single header) when the organization has no valid parent URL or its read
+ * fails, e.g. before the migration is applied.
+ *
+ * Route-independent on purpose: Next keeps the public layout and this seed
+ * across soft navigations, so the featured event's bar ships on every route.
+ */
+async function loadFamilyNav(
+  route: LoadedEventBrand | null,
+  options: GetPublicBrandOptions,
+  siteNav: NavEntry[] | null
+): Promise<PublicFamilyNav | null> {
+  const organization = await prisma.organization
+    .findFirst({
+      select: {
+        name: true,
+        markSvgUrl: true,
+        logoUrl: true,
+        parentSiteUrl: true,
+        parentSiteName: true,
+        featuredEventId: true,
+        featuredEvent: { select: { slug: true } },
+      },
+    })
+    .catch(() => null);
+  const parentSiteUrl = readParentSiteUrl(organization?.parentSiteUrl);
+  if (!organization || !parentSiteUrl) {
+    return null;
+  }
+
+  // The featured event's identity, nav and ticket CTA, reusing the route's
+  // own load when the route is the featured event.
+  const featuredSlug = organization.featuredEvent?.slug ?? null;
+  const [parentBarNav, pastEvents, featured] = await Promise.all([
+    getSiteParentBarNav(),
+    loadPastEventsNav(organization.featuredEventId),
+    !featuredSlug
+      ? Promise.resolve(null)
+      : route?.event.slug === featuredSlug
+        ? Promise.resolve(route)
+        : loadEventBrand(featuredSlug, {
+            respectViewerRegistration: options.respectViewerRegistration,
+          }),
+  ]);
+
+  return {
+    parentSiteUrl,
+    parentSiteName: organization.parentSiteName?.trim() || organization.name,
+    parentLogoUrl: resolveOrganizationMark(organization),
+    // With no PARENT_BAR rows, the site header links (News, About by
+    // default) move up into the parent bar: still reachable, never twice.
+    parentNav: parentBarNav ?? siteNav ?? (await getSiteHeaderNav()),
+    routeEvent: route?.event ?? null,
+    featured: featured
+      ? { event: featured.event, ...featuredEventBarState(featured.payload) }
+      : null,
+    pastEvents,
+  };
+}
+
+async function loadEventBrand(
+  slug: string,
+  options: GetPublicBrandOptions
+): Promise<LoadedEventBrand | null> {
   const event = await prisma.event.findUnique({
     where: { slug },
     select: {
@@ -149,7 +266,10 @@ export async function getPublicBrand(
       ticketSaleOpen: true,
       externalTicketUrl: true,
       status: true,
+      startDate: true,
       endDate: true,
+      timezone: true,
+      venue: { select: { city: true } },
       features: true,
       // #851: gate Get Involved → Submit a Talk on the public nav.
       cfpOpen: true,
@@ -209,7 +329,7 @@ export async function getPublicBrand(
 
   const label = publicTicketCtaLabel(ticketCta);
 
-  return {
+  const payload: PublicBrandPayload = {
     eventSlug: event.slug,
     name: event.name,
     logoUrl: event.logoUrl,
@@ -233,5 +353,15 @@ export async function getPublicBrand(
     // #661: public header/nav must be template-aware.
     visualTemplate: resolveVisualTemplate(event.features),
     eventNavOverride,
+  };
+
+  return {
+    payload,
+    event: {
+      slug: event.slug,
+      name: event.name,
+      dates: formatEventBarDates(event.startDate, event.endDate, event.timezone),
+      city: event.venue?.city?.trim() || null,
+    },
   };
 }

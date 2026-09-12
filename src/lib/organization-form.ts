@@ -22,6 +22,7 @@ import {
   normalizeSchemelessBareDomain,
   urlFieldError,
 } from '@/lib/url-field-guard';
+import { validateExternalHref } from '@/lib/nav-href-validate';
 
 /** Fields an organizer may edit. `id`, timestamps and relations are excluded. */
 export const ORGANIZATION_TEXT_FIELDS = [
@@ -32,6 +33,8 @@ export const ORGANIZATION_TEXT_FIELDS = [
   'faviconUrl',
   'location',
   'blurb',
+  'parentSiteUrl',
+  'parentSiteName',
   'heroHeadline',
   'heroSubhead',
   'sizzleVideoUrl',
@@ -122,6 +125,37 @@ export function organizationUrlFieldError(value: string): string | undefined {
   });
 }
 
+/** #1983: the parent bar label is a short brand name, never a sentence. */
+export const ORGANIZATION_PARENT_SITE_NAME_MAX_LENGTH = 80;
+
+/**
+ * #1983: parent-site fields. The URL must be an absolute https URL: it is an
+ * off-site destination on every public page, so a site path or http:// link
+ * is always a mistake. Shape and length go through the shared URL guard, then
+ * https through the navigation editor's external-link validator. A schemeless
+ * bare domain passes and is promoted to https:// on save, like other URL fields.
+ */
+export function organizationParentSiteFieldError(
+  field: 'parentSiteUrl' | 'parentSiteName',
+  value: string
+): string | undefined {
+  if (field === 'parentSiteName') {
+    return value.trim().length > ORGANIZATION_PARENT_SITE_NAME_MAX_LENGTH
+      ? `Parent site name must be ${ORGANIZATION_PARENT_SITE_NAME_MAX_LENGTH} characters or fewer.`
+      : undefined;
+  }
+  const shape = urlFieldError(value, {
+    maxLength: ORGANIZATION_URL_MAX_LENGTH,
+    allowSiteRelativePath: false,
+    label: 'Parent site URL',
+  });
+  if (shape) return shape;
+  const trimmed = value.trim();
+  if (trimmed === '') return undefined;
+  const https = validateExternalHref(normalizeSchemelessBareDomain(trimmed));
+  return https.ok ? undefined : `Parent site URL: ${https.reason}`;
+}
+
 /** Deliberately permissive: shape check only, never a deliverability claim. */
 export function isValidEmail(value: string): boolean {
   const trimmed = value.trim();
@@ -154,6 +188,13 @@ export function validateOrganizationInput(
     if (fieldError) errors[field] = fieldError;
   }
 
+  for (const field of ['parentSiteUrl', 'parentSiteName'] as const) {
+    const value = input[field];
+    if (value === undefined) continue;
+    const fieldError = organizationParentSiteFieldError(field, value);
+    if (fieldError) errors[field] = fieldError;
+  }
+
   if (input.contactEmail !== undefined && !isValidEmail(input.contactEmail)) {
     errors.contactEmail = 'Enter a valid email address.';
   }
@@ -170,7 +211,10 @@ export function validateOrganizationInput(
 export function normalizeOrganizationInput(
   input: OrganizationFormInput
 ): Record<string, string | null> {
-  const urlFieldSet: ReadonlySet<string> = new Set(ORGANIZATION_URL_FIELDS);
+  const urlFieldSet: ReadonlySet<string> = new Set([
+    ...ORGANIZATION_URL_FIELDS,
+    'parentSiteUrl',
+  ]);
   const out: Record<string, string | null> = {};
   for (const field of ORGANIZATION_TEXT_FIELDS) {
     const value = input[field];

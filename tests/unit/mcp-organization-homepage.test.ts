@@ -14,7 +14,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpAuthContext } from "@/lib/mcp-acl";
 import {
   normalizeOrganizationInput,
+  organizationParentSiteFieldError,
   organizationUrlFieldError,
+  validateOrganizationInput,
 } from "@/lib/organization-form";
 
 type OrgRow = Record<string, unknown> & { id: string };
@@ -284,5 +286,61 @@ describe("update_organization_homepage (#1970)", () => {
       updateOrganizationHomepageTool({ featuredEventId: "event-2026" }, ctx, null)
     ).rejects.toThrow("already featured by another organization");
     expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe("update_organization_homepage parent site (#1983)", () => {
+  it("sets the parent site, trimming and promoting a bare domain to https like the form", async () => {
+    const result = await updateOrganizationHomepageTool(
+      { parentSiteUrl: " brand.example.org ", parentSiteName: "  Brand  " },
+      ctx,
+      null
+    );
+    expect(writtenData()).toEqual({
+      parentSiteUrl: "https://brand.example.org",
+      parentSiteName: "Brand",
+    });
+    expect(result).toMatchObject({
+      parentSiteUrl: "https://brand.example.org",
+      parentSiteName: "Brand",
+    });
+    expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears both with null", async () => {
+    store.org = { ...store.org!, parentSiteUrl: "https://brand.example.org", parentSiteName: "Brand" };
+    const result = await updateOrganizationHomepageTool(
+      { parentSiteUrl: null, parentSiteName: null },
+      ctx,
+      null
+    );
+    expect(writtenData()).toEqual({ parentSiteUrl: null, parentSiteName: null });
+    expect(result).toMatchObject({ parentSiteUrl: null, parentSiteName: null });
+  });
+
+  it.each([
+    "http://brand.example.org",
+    "/about",
+    "javascript:alert(1)",
+    "data:image/png;base64,AAAA",
+  ])("rejects %s with the organizer form's exact message, before any write", async (bad) => {
+    const message = organizationParentSiteFieldError("parentSiteUrl", bad);
+    expect(message).toBeTruthy();
+    expect(validateOrganizationInput({ name: "Site", parentSiteUrl: bad }).parentSiteUrl).toBe(message);
+    await expect(
+      updateOrganizationHomepageTool({ parentSiteUrl: bad }, ctx, null)
+    ).rejects.toThrow(`parentSiteUrl: ${message}`);
+    expectNoWrite();
+  });
+
+  it("caps the parent site name like the form", async () => {
+    const long = "x".repeat(81);
+    const message = organizationParentSiteFieldError("parentSiteName", long);
+    expect(message).toBe("Parent site name must be 80 characters or fewer.");
+    expect(validateOrganizationInput({ name: "Site", parentSiteName: long }).parentSiteName).toBe(message);
+    await expect(
+      updateOrganizationHomepageTool({ parentSiteName: long }, ctx, null)
+    ).rejects.toThrow(`parentSiteName: ${message}`);
+    expectNoWrite();
   });
 });

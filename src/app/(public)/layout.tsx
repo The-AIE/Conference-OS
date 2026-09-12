@@ -10,6 +10,7 @@ import {
   emptyPublicBrand,
   eventSlugFromPathname,
   getPublicBrand,
+  getPublicFamilyNav,
 } from '@/lib/public-brand';
 import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
 import PublicLayoutClient from './public-layout-client';
@@ -42,10 +43,20 @@ export default async function PublicLayout({
   // the header ticket CTA hides once they already hold a seat. The JSON brand
   // API does not pass this flag (public cache must stay viewer-agnostic).
   const [resolvedBrand, homepageCampaignState] = await Promise.all([
-    getPublicBrand(eventSlug, { respectViewerRegistration: true }),
+    // #1983: only the SSR shell asks for the parent bar + events bar.
+    getPublicBrand(eventSlug, {
+      respectViewerRegistration: true,
+      includeFamilyNav: true,
+    }),
     isHomepage ? loadHomepageCampaignState() : Promise.resolve(null),
   ]);
   const brand = resolvedBrand ?? emptyPublicBrand(eventSlug);
+  // #1983: an unknown event slug still seeds the family bars, so a tenant with
+  // a parent site never drops to the single header for the rest of the visit.
+  if (!resolvedBrand && eventSlug) {
+    const family = await getPublicFamilyNav({ respectViewerRegistration: true });
+    if (family) brand.family = family;
+  }
 
   return (
     <PublicLayoutClient

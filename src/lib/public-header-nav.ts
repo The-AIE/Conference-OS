@@ -1,0 +1,252 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * #1983 "Two bars, one family": pure, client-safe helpers for the parent-site
+ * bar and the events bar in the public shell. No Prisma import, so the client
+ * component can use them; the queries live in `public-family-nav-query.ts`
+ * and the payload is assembled in `public-brand.ts`.
+ */
+
+import { validateExternalHref } from '@/lib/nav-href-validate';
+import {
+  isNavGroup,
+  publicEventNav,
+  type NavEntry,
+  type NavGroup,
+  type NavLink,
+} from '@/lib/public-event-nav';
+import type { PublicBrandPayload } from '@/lib/public-brand';
+
+/** The event the events bar is about: its identity line links to its page. */
+export type PublicFamilyEvent = {
+  slug: string;
+  name: string;
+  /** "Apr 18–21" in the event's own timezone; null when dates are unusable. */
+  dates: string | null;
+  city: string | null;
+};
+
+/** Present on the brand payload only when Organization.parentSiteUrl is set. */
+export type PublicFamilyNav = {
+  parentSiteUrl: string;
+  parentSiteName: string;
+  parentLogoUrl: string | null;
+  /** PARENT_BAR rows, or the site header links when there are none. */
+  parentNav: NavEntry[];
+  /** The SSR route's event on event pages; null on site-level pages. */
+  routeEvent: PublicFamilyEvent | null;
+  /**
+   * The featured event's bar, on every route, event routes included. Next
+   * keeps the public layout and this seed across soft navigations, so a site
+   * page reached from an event page (and the reverse) still needs it.
+   * Pre-derived rather than the full brand payload, to keep the seed small.
+   */
+  featured: FeaturedEventsBar | null;
+  /** Derived, newest first, bounded. Empty omits the menu. */
+  pastEvents: Array<{ slug: string; name: string }>;
+};
+
+/** What the events bar shows: identity, the event's own nav, its ticket CTA. */
+export type PublicFamilyEventsBar = {
+  event: PublicFamilyEvent | null;
+  eventNav: readonly NavEntry[];
+  cta: EventBarCta | null;
+};
+
+export type FeaturedEventsBar = PublicFamilyEventsBar & { event: PublicFamilyEvent };
+
+export const PAST_EVENTS_LABEL = 'Past events';
+export const PAST_SPEAKERS_LINK: NavLink = { href: '/speakers', label: 'Past speakers' };
+
+/** A stored parent URL is trusted only when it is still an absolute https URL. */
+export function readParentSiteUrl(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  return validateExternalHref(trimmed).ok ? trimmed : null;
+}
+
+const FALLBACK_TIME_ZONE = 'America/New_York';
+
+function calendarParts(date: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((candidate) => candidate.type === type)?.value ?? '';
+  return { year: part('year'), month: part('month'), day: part('day') };
+}
+
+/**
+ * Compact range for the identity line: "Apr 18–21", "Apr 30 – May 2", and
+ * years only when the range crosses one. Read in the event's timezone, never
+ * the server's, falling back when the stored zone is invalid.
+ */
+export function formatEventBarDates(
+  start: Date | string | null | undefined,
+  end: Date | string | null | undefined,
+  timeZone?: string | null
+): string | null {
+  if (!start) return null;
+  const startDate = new Date(start);
+  if (Number.isNaN(startDate.getTime())) return null;
+  const parsedEnd = end ? new Date(end) : startDate;
+  const endDate = Number.isNaN(parsedEnd.getTime()) ? startDate : parsedEnd;
+  let a: ReturnType<typeof calendarParts>;
+  let b: ReturnType<typeof calendarParts>;
+  try {
+    a = calendarParts(startDate, timeZone || FALLBACK_TIME_ZONE);
+    b = calendarParts(endDate, timeZone || FALLBACK_TIME_ZONE);
+  } catch {
+    a = calendarParts(startDate, FALLBACK_TIME_ZONE);
+    b = calendarParts(endDate, FALLBACK_TIME_ZONE);
+  }
+  if (a.year !== b.year) {
+    return `${a.month} ${a.day}, ${a.year} – ${b.month} ${b.day}, ${b.year}`;
+  }
+  if (a.month !== b.month) return `${a.month} ${a.day} – ${b.month} ${b.day}`;
+  return a.day === b.day ? `${a.month} ${a.day}` : `${a.month} ${a.day}–${b.day}`;
+}
+
+/** "Apr 18–21, Raleigh" — whatever of dates and city is known. */
+export function eventBarDetails(event: PublicFamilyEvent): string {
+  return [event.dates, event.city].filter(Boolean).join(', ');
+}
+
+/** Event nav, then the derived Past events menu (omitted when empty), then Past speakers. */
+export function buildEventsBarEntries(
+  eventNav: readonly NavEntry[],
+  pastEvents: ReadonlyArray<{ slug: string; name: string }>
+): NavEntry[] {
+  const past: NavGroup | null =
+    pastEvents.length > 0
+      ? {
+          label: PAST_EVENTS_LABEL,
+          children: pastEvents.map((event) => ({
+            href: `/events/${event.slug}`,
+            label: event.name,
+          })),
+        }
+      : null;
+  return [...eventNav, ...(past ? [past] : []), PAST_SPEAKERS_LINK];
+}
+
+function hostWithoutWww(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True for an https link to the parent site or any of its subdomains (this
+ * events site included). Those are one family, so they open in the same tab,
+ * like the logo. A lookalike such as `evil-example.org` never matches.
+ */
+export function isFamilyHref(href: string, parentSiteUrl: string): boolean {
+  const parent = hostWithoutWww(parentSiteUrl);
+  if (!parent) return false;
+  try {
+    const url = new URL(href);
+    if (url.protocol !== 'https:') return false;
+    const host = url.hostname.toLowerCase();
+    return host === parent || host.endsWith(`.${parent}`);
+  } catch {
+    return false;
+  }
+}
+
+/** Parent-bar entries with family links switched to same-tab; others keep `external`. */
+export function familyParentEntries(
+  entries: readonly NavEntry[],
+  parentSiteUrl: string
+): NavEntry[] {
+  const inPlace = (link: NavLink): NavLink =>
+    link.external && isFamilyHref(link.href, parentSiteUrl)
+      ? { ...link, external: false }
+      : link;
+  return entries.map((entry) =>
+    isNavGroup(entry)
+      ? { ...entry, children: entry.children.map(inPlace) }
+      : inPlace(entry)
+  );
+}
+
+export type EventBarCta = {
+  href: string;
+  external: boolean;
+  label: string;
+  ariaLabel: string;
+};
+
+/**
+ * Nav and ticket CTA for the featured event on site-level pages. Mirrors the
+ * event-page computation in `public-layout-client.tsx` so the events bar on
+ * `/` offers exactly what the event's own header would.
+ */
+export function featuredEventBarState(brand: PublicBrandPayload | null): {
+  eventNav: NavEntry[];
+  cta: EventBarCta | null;
+} {
+  if (!brand?.eventSlug) return { eventNav: [], cta: null };
+  const show = brand.showRegisterCta !== false && brand.registerCta != null;
+  const cta = show && brand.registerCta ? brand.registerCta : null;
+  const eventNav =
+    brand.eventNavOverride ??
+    publicEventNav(brand.eventSlug, {
+      externalTicketUrl: cta?.external ? cta.href : null,
+      showRegister: show,
+      cfpOpen: brand.cfpOpen === true,
+    });
+  return {
+    eventNav,
+    cta: cta
+      ? {
+          href: cta.href,
+          external: cta.external,
+          label: cta.label,
+          ariaLabel:
+            cta.label === 'Buy Tickets'
+              ? 'Buy tickets for this event'
+              : 'Register for this event',
+        }
+      : null,
+  };
+}
+
+const NO_EVENTS_BAR: PublicFamilyEventsBar = { event: null, eventNav: [], cta: null };
+
+/**
+ * The events bar for the live route. The public layout's seed is fixed at the
+ * last hard load (Next keeps shared layouts across soft navigations), so the
+ * seed's route event is used only while it still matches the route:
+ * - a site-level route gets the featured event's bar;
+ * - the seeded event route gets its own identity, route nav and CTA;
+ * - the featured event's route gets the featured bar;
+ * - any other event route keeps its own nav and CTA, named from Past events
+ *   when listed there. It never shows another event's nav or CTA.
+ */
+export function resolveEventsBar(
+  family: PublicFamilyNav,
+  route: { slug: string; seedSlug: string; nav: readonly NavEntry[]; cta: EventBarCta | null }
+): PublicFamilyEventsBar {
+  const { featured, routeEvent } = family;
+  if (!route.slug) return featured ?? NO_EVENTS_BAR;
+  if (route.slug === route.seedSlug && routeEvent?.slug === route.slug) {
+    return { event: routeEvent, eventNav: route.nav, cta: route.cta };
+  }
+  if (featured && featured.event.slug === route.slug) return featured;
+  const listed = family.pastEvents.find((event) => event.slug === route.slug);
+  return {
+    event: listed ? { slug: listed.slug, name: listed.name, dates: null, city: null } : null,
+    eventNav: route.nav,
+    cta: route.cta,
+  };
+}

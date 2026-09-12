@@ -18,6 +18,7 @@
 
 import {
   normalizeOrganizationInput,
+  organizationParentSiteFieldError,
   organizationUrlFieldError,
   ORGANIZATION_URL_FIELDS,
   type OrganizationFormInput,
@@ -33,6 +34,9 @@ export const ORGANIZATION_HOMEPAGE_TEXT_FIELDS = [
   'heroBackgroundImageUrl',
   'heroBackgroundVideoUrl',
   'heroBackgroundPosterUrl',
+  // #1983: parent brand site for the two-bar public header.
+  'parentSiteUrl',
+  'parentSiteName',
 ] as const satisfies readonly OrganizationTextField[];
 
 export type OrganizationHomepageTextField =
@@ -135,6 +139,11 @@ export function buildOrganizationHomepageData(
       const message = organizationUrlFieldError(asForm);
       if (message) errors[field] = message;
     }
+    // #1983: same https-only check and name cap as the organizer form.
+    if (field === 'parentSiteUrl' || field === 'parentSiteName') {
+      const message = organizationParentSiteFieldError(field, asForm);
+      if (message) errors[field] = message;
+    }
     formInput[field] = asForm;
   }
 
@@ -171,6 +180,8 @@ const ORGANIZATION_HOMEPAGE_SELECT = {
   heroBackgroundImageUrl: true,
   heroBackgroundVideoUrl: true,
   heroBackgroundPosterUrl: true,
+  parentSiteUrl: true,
+  parentSiteName: true,
   featuredEventId: true,
   featuredSpeakerNames: true,
   featuredEvent: { select: { slug: true } },

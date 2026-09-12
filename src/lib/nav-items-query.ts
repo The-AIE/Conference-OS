@@ -67,6 +67,19 @@ export async function getSiteHeaderNav(): Promise<NavEntry[]> {
   return tree;
 }
 
+/**
+ * #1983: links for the parent-site bar. `null` means no PARENT_BAR rows (or
+ * the read failed), so the shell falls back to the site header links; an
+ * array, possibly empty, is the organizer's configuration.
+ */
+export async function getSiteParentBarNav(): Promise<NavEntry[] | null> {
+  const rows = await fetchRows({ scope: 'SITE', placement: 'PARENT_BAR' });
+  if (rows === null || rows.length === 0) {
+    return null;
+  }
+  return buildNavTree(rows);
+}
+
 export async function getSiteFooterLegalLinks(): Promise<NavLink[]> {
   const rows = await fetchRows({ scope: 'SITE', placement: 'FOOTER_LEGAL' });
   if (rows === null || rows.length === 0) {

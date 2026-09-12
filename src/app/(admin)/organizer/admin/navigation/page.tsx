@@ -17,7 +17,8 @@ import { NavItemEditor } from '@/components/organizer/nav-item-editor';
 export default async function SiteNavigationPage() {
   await requireAuthorized('organizer:admin');
 
-  const [headerRows, legalRows, eventsRows] = await Promise.all([
+  const [parentBarRows, headerRows, legalRows, eventsRows] = await Promise.all([
+    listNavItemRows({ scope: 'SITE', placement: 'PARENT_BAR' }),
     listNavItemRows({ scope: 'SITE', placement: 'HEADER' }),
     listNavItemRows({ scope: 'SITE', placement: 'FOOTER_LEGAL' }),
     listNavItemRows({ scope: 'SITE', placement: 'FOOTER_EVENTS' }),
@@ -38,6 +39,14 @@ export default async function SiteNavigationPage() {
       </div>
 
       <div className="space-y-6">
+        <NavItemEditor
+          scope="SITE"
+          placement="PARENT_BAR"
+          title="Parent site bar"
+          description="The thin bar above the header on every public page. It shows only when Site settings has a parent site URL; mirror the parent brand site's own menu here. Links to the parent site and its subdomains open in the same tab. With no rows, the bar shows the site header links below."
+          allowGroups
+          initialRows={parentBarRows}
+        />
         <NavItemEditor
           scope="SITE"
           placement="HEADER"

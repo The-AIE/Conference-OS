@@ -593,7 +593,7 @@ const REGISTRY: ToolDescriptor[] = [
     handler: updateOrganizationHomepageTool,
     def: makeDef(
       "update_organization_homepage",
-      "Update the site-wide homepage fields on the Organization: hero headline/subhead, sizzle reel, hero background media, the featured event, and the curated Past Speakers list (featuredSpeakerNames, in display order). Every text/URL field accepts null to clear it. Requires Conference OS Administrator.",
+      "Update the site-wide homepage fields on the Organization: hero headline/subhead, sizzle reel, hero background media, the parent brand site (parentSiteUrl, parentSiteName), the featured event, and the curated Past Speakers list (featuredSpeakerNames, in display order). Every text/URL field accepts null to clear it. Requires Conference OS Administrator.",
       {
         type: "object",
         properties: {
@@ -604,6 +604,14 @@ const REGISTRY: ToolDescriptor[] = [
           heroBackgroundImageUrl: { type: ["string", "null"], description: "https URL or site-relative path; null clears" },
           heroBackgroundVideoUrl: { type: ["string", "null"], description: "https URL or site-relative path; null clears" },
           heroBackgroundPosterUrl: { type: ["string", "null"], description: "https URL or site-relative path; null clears" },
+          parentSiteUrl: {
+            type: ["string", "null"],
+            description: "Absolute https URL of the parent brand site. When set, every public page shows a parent-site bar (links from the SITE PARENT_BAR navigation rows) and the header logo links here. http:// and site paths are rejected; a bare domain is promoted to https://. null clears (single header)",
+          },
+          parentSiteName: {
+            type: ["string", "null"],
+            description: "Parent brand name (max 80): the parent bar's accessible label and the logo's \"<name> home\" label. null clears (falls back to the organization name)",
+          },
           featuredEventId: {
             type: ["string", "null"],
             description: "Event id the homepage leads with (its /events/<slug> page renders the composed homepage); null or empty un-features",

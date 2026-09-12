@@ -5,7 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
@@ -20,8 +20,16 @@ import {
   isNavGroup,
   isNavItemActive,
   isNavGroupActive,
+  type NavEntry,
   type NavGroup,
+  type NavLink,
 } from '@/lib/public-event-nav';
+import {
+  buildEventsBarEntries,
+  eventBarDetails,
+  familyParentEntries,
+  resolveEventsBar,
+} from '@/lib/public-header-nav';
 import { DEFAULT_SITE_HEADER_LINKS } from '@/lib/nav-items';
 import { CONFERENCEOS_PRODUCT_NAME } from '@/lib/product-brand';
 import type { ResolvedCampaignPhase } from '@/lib/campaign-phase';
@@ -66,6 +74,50 @@ interface PublicLayoutClientProps {
  */
 
 /**
+ * #1983: parent-site bar links. Smaller and lower-contrast than the events bar
+ * (white at 75% on a darker ground, about 10:1), and no weight above 400.
+ *
+ * The parent bar is always dark, whatever the event's visual template, so it
+ * carries no template hook class (`vt-nav-link`, `vt-nav-panel`, `vt-nav-brand`):
+ * Broadside's `!important` ink colors would put dark text on this dark ground.
+ */
+const parentBarFocusClass =
+  'focus-visible:text-white focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-white';
+const parentBarLinkClass = (active: boolean) =>
+  `inline-flex min-h-11 shrink-0 items-center rounded-md px-2 py-2 text-[0.8125rem] whitespace-nowrap transition-colors ${parentBarFocusClass} ${
+    active ? 'bg-white/10 text-white' : 'text-white/75 hover:bg-white/10 hover:text-white'
+  }`;
+const parentBarPanelLinkClass = (active: boolean) =>
+  `flex min-h-11 items-center rounded-md px-3 py-2 text-[0.8125rem] transition-colors ${parentBarFocusClass} ${
+    active ? 'bg-white/10 text-white' : 'text-white/75 hover:bg-white/10 hover:text-white'
+  }`;
+const parentBarPanelClass =
+  'fixed z-50 min-w-[13rem] rounded-md border border-white/10 bg-space-900 p-1 shadow-lg';
+
+/**
+ * #1983: the nearest ancestor that is the containing block for `position:
+ * fixed` descendants (a transform, filter or backdrop-filter makes one). The
+ * sticky header's backdrop blur is one: with a parent bar above it, raw
+ * viewport coordinates would drop its menus a bar's height too low.
+ */
+function fixedContainingBlock(el: HTMLElement | null): HTMLElement | null {
+  for (let node = el?.parentElement ?? null; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    const backdrop =
+      style.backdropFilter ||
+      (style as CSSStyleDeclaration & { webkitBackdropFilter?: string }).webkitBackdropFilter;
+    if (
+      (style.transform && style.transform !== 'none') ||
+      (style.filter && style.filter !== 'none') ||
+      (backdrop && backdrop !== 'none')
+    ) {
+      return node;
+    }
+  }
+  return null;
+}
+
+/**
  * Desktop "About" menu. A disclosure button rather than a hover menu: hover-only
  * menus are unreachable by keyboard and hostile on touch, and this same header
  * renders on tablets.
@@ -74,12 +126,19 @@ function NavDropdown({
   group,
   pathname,
   template,
+  idPrefix = 'nav-group',
+  tone = 'default',
 }: {
   group: NavGroup;
   pathname: string;
   template: VisualTemplateId;
+  /** #1983: the parent bar and the events bar can both hold a same-named menu. */
+  idPrefix?: string;
+  /** #1983: the parent-site bar is always dark and quieter than the header. */
+  tone?: 'default' | 'parent';
 }) {
-  const isBroadside = template === 'broadside';
+  const isParent = tone === 'parent';
+  const isBroadside = template === 'broadside' && !isParent;
   // The pathname the panel was opened on, rather than a plain boolean. Openness
   // is then derived, so navigating away closes the panel for free — no effect
   // syncing state to a prop, which cascades an extra render on every nav.
@@ -105,11 +164,13 @@ function NavDropdown({
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const active = isNavGroupActive(pathname, group);
-  const panelId = `nav-group-${group.label.toLowerCase().replace(/\W+/g, '-')}`;
+  const panelId = `${idPrefix}-${group.label.toLowerCase().replace(/\W+/g, '-')}`;
 
   const measure = () => {
     const rect = buttonRef.current?.getBoundingClientRect();
-    if (rect) setPos({ left: rect.left, top: rect.bottom + 4 });
+    if (!rect) return;
+    const block = fixedContainingBlock(buttonRef.current)?.getBoundingClientRect();
+    setPos({ left: rect.left - (block?.left ?? 0), top: rect.bottom + 4 - (block?.top ?? 0) });
   };
 
   // Close when focus or a click leaves the menu, and on Escape.
@@ -134,6 +195,8 @@ function NavDropdown({
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', onReflow);
+    // #1983: the parent-site bar is not sticky, so page scroll moves its button.
+    window.addEventListener('scroll', onReflow, { passive: true });
     // The nav strip scrolls horizontally on narrow desktops; if it moves under
     // an open panel, the panel has to follow.
     const strip = buttonRef.current?.closest('nav');
@@ -143,6 +206,7 @@ function NavDropdown({
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onReflow);
+      window.removeEventListener('scroll', onReflow);
       strip?.removeEventListener('scroll', onReflow);
     };
   }, [open]);
@@ -159,7 +223,7 @@ function NavDropdown({
         aria-expanded={open}
         aria-controls={panelId}
         aria-current={active ? 'true' : undefined}
-        className={`vt-nav-link inline-flex min-h-11 shrink-0 items-center gap-1 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
+        className={isParent ? `${parentBarLinkClass(active || open)} gap-1` : `vt-nav-link inline-flex min-h-11 shrink-0 items-center gap-1 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
           isBroadside
             ? active || open
               ? 'text-stone-900 underline decoration-stone-900 underline-offset-[0.35em]'
@@ -179,7 +243,7 @@ function NavDropdown({
         id={panelId}
         hidden={!open}
         style={pos ? { left: pos.left, top: pos.top } : undefined}
-        className={`vt-nav-panel fixed z-50 min-w-[13rem] border p-1 shadow-lg ${
+        className={isParent ? parentBarPanelClass : `vt-nav-panel fixed z-50 min-w-[13rem] border p-1 shadow-lg ${
           isBroadside
             ? 'rounded-sm border-stone-200 bg-[#faf9f7]'
             : 'rounded-md border-white/10 bg-space-900'
@@ -194,7 +258,7 @@ function NavDropdown({
               external={child.external}
               aria-current={childActive ? 'page' : undefined}
               onClick={close}
-              className={`vt-nav-link flex min-h-11 items-center px-3 py-2 text-sm font-medium transition-colors ${
+              className={isParent ? parentBarPanelLinkClass(childActive) : `vt-nav-link flex min-h-11 items-center px-3 py-2 text-sm font-medium transition-colors ${
                 isBroadside
                   ? childActive
                     ? 'text-stone-900 underline underline-offset-[0.35em]'
@@ -267,6 +331,29 @@ export default function PublicLayoutClient({
   initialHomepageCampaignPhase = null,
 }: PublicLayoutClientProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  /**
+   * #1983: the expanded phone menu scrolls inside the viewport. The parent bar
+   * above the sticky events bar is not sticky, so the panel's top moves with
+   * page scroll. Measure it on open, resize and scroll, as NavDropdown does,
+   * into a CSS variable the panel's max-height reads (no re-render). +1px is
+   * the header's bottom border, which sits below the panel.
+   */
+  const familyMenuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const panel = familyMenuRef.current;
+    if (!sidebarOpen || !panel) return;
+    const measure = () => {
+      const top = Math.ceil(Math.max(0, panel.getBoundingClientRect().top)) + 1;
+      panel.style.setProperty('--events-menu-top', `${top}px`);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, { passive: true });
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure);
+    };
+  }, [sidebarOpen]);
   const [homepageCampaignPhase, setHomepageCampaignPhase] = useState(
     initialHomepageCampaignPhase,
   );
@@ -391,6 +478,281 @@ export default function PublicLayoutClient({
       ? ('page' as const)
       : undefined;
 
+  // #1983 "Two bars, one family": a tenant with a parent site gets a thin
+  // parent bar above an events bar. Whether the bars exist comes from the SSR
+  // seed, not brandReady, so they never appear or vanish mid-navigation. A
+  // tenant without a parent site renders the single header below, unchanged.
+  // Next keeps this layout's seed across soft navigations, so the events bar
+  // comes from the route-independent family payload (the featured event's bar
+  // ships on every route); the route brand is used only while it matches.
+  const family = initialBrand.family ?? null;
+  const eventsBar = family
+    ? resolveEventsBar(family, {
+        slug: eventSlug,
+        seedSlug: initialBrand.eventSlug,
+        nav: items,
+        cta: showRegisterCta
+          ? { href: registerHref, external: registerExternal, label: registerCtaLabel, ariaLabel: registerCtaAriaLabel }
+          : null,
+      })
+    : null;
+  const barEvent = eventsBar?.event ?? null;
+  const parentEntries = family
+    ? familyParentEntries(family.parentNav, family.parentSiteUrl)
+    : [];
+  // Site-level pages show the featured event's nav so the event is always a
+  // click away; event pages keep their own nav and override, unchanged.
+  const barEntries = family
+    ? buildEventsBarEntries(eventsBar?.eventNav ?? [], family.pastEvents)
+    : [];
+  const barCta =
+    !eventSlug && homepageCampaignCta
+      ? {
+          href: homepageCampaignCta.href,
+          external: Boolean(homepageCampaignCta.external),
+          label: homepageCampaignCta.text,
+          ariaLabel: homepageCampaignCta.text,
+        }
+      : eventsBar?.cta ?? null;
+  const barCtaCurrent =
+    eventSlug && barCta && !barCta.external && isNavItemActive(pathname, { href: barCta.href })
+      ? ('page' as const)
+      : undefined;
+  // No bold weights in the bars (500 max).
+  const barCtaClass = registerCtaClass.replace('font-semibold', 'font-medium');
+  const mobileBarCtaClass = mobileRegisterCtaClass.replace('font-semibold', 'font-medium');
+  const barHeadingClass = `px-3 pb-1 text-xs font-medium tracking-wide uppercase ${
+    isBroadside ? 'text-stone-500' : 'text-white/60'
+  }`;
+  const barSectionHeadingClass = `px-3 pb-1 text-sm font-medium ${
+    isBroadside ? 'text-stone-900' : 'text-white'
+  }`;
+
+  const renderBarEntry = (entry: NavEntry, prefix: 'parent' | 'event') => {
+    if (isNavGroup(entry)) {
+      return (
+        <NavDropdown
+          key={entry.label}
+          group={entry}
+          pathname={pathname}
+          template={visualTemplate}
+          idPrefix={`${prefix}-nav-group`}
+          tone={prefix === 'parent' ? 'parent' : 'default'}
+        />
+      );
+    }
+    const active = !entry.external && isNavItemActive(pathname, entry);
+    return (
+      <NavAnchor
+        key={`${entry.href}:${entry.label}`}
+        href={entry.href}
+        external={entry.external}
+        aria-current={active ? 'page' : undefined}
+        className={prefix === 'parent' ? parentBarLinkClass(active) : navLinkClass(active)}
+      >
+        {entry.label}
+      </NavAnchor>
+    );
+  };
+
+  const renderMobileLink = (link: NavLink) => {
+    const active = !link.external && isNavItemActive(pathname, link);
+    return (
+      <NavAnchor
+        key={`${link.href}:${link.label}`}
+        href={link.href}
+        external={link.external}
+        aria-current={active ? 'page' : undefined}
+        className={mobileNavLinkClass(active)}
+        onClick={() => setSidebarOpen(false)}
+      >
+        {link.label}
+      </NavAnchor>
+    );
+  };
+
+  const familyHeader = family ? (
+    <>
+      {/* #1983 parent-site bar: thin, not sticky, always dark. Its fixed h-11
+          is in the server-rendered markup, so no layout shift on hydration. */}
+      <div className="border-b border-white/10 bg-[#070d1a]" data-parent-bar="" data-testid="parent-site-bar">
+        <div className="mx-auto flex h-11 max-w-7xl min-w-0 items-center gap-4 px-4 sm:px-6 lg:px-8">
+          {/* The brand logo links to the parent site, same tab, on every page. */}
+          <a
+            href={family.parentSiteUrl}
+            aria-label={`${family.parentSiteName} home`}
+            className={`flex min-h-11 shrink-0 items-center rounded-md ${parentBarFocusClass}`}
+          >
+            {family.parentLogoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={family.parentLogoUrl}
+                alt=""
+                className="h-7 w-auto max-w-[45vw] object-contain sm:max-w-[10rem]"
+              />
+            ) : (
+              <span className="text-sm font-medium text-white">{family.parentSiteName}</span>
+            )}
+          </a>
+          <nav
+            aria-label={family.parentSiteName}
+            className="hidden min-w-0 flex-1 items-center justify-end gap-0.5 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] md:flex [&::-webkit-scrollbar]:hidden"
+          >
+            {parentEntries.map((entry) => renderBarEntry(entry, 'parent'))}
+          </nav>
+        </div>
+      </div>
+
+      {/* #1983 events bar: the sticky header, led by the event identity. */}
+      <header
+        className={`vt-public-header sticky top-0 z-40 border-b backdrop-blur ${
+          isBroadside ? 'border-stone-200/80 bg-[#faf9f7]/96' : 'border-white/10 bg-space-900/95'
+        }`}
+        data-nav-variant={isBroadside ? 'editorial-light' : 'compact-dark'}
+        data-testid="public-header"
+        data-header-layout="events-bar"
+      >
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="flex h-14 min-w-0 items-center gap-3 sm:gap-4">
+            {barEvent ? (
+              <Link
+                href={`/events/${barEvent.slug}`}
+                aria-current={pathname === `/events/${barEvent.slug}` ? 'page' : undefined}
+                className="vt-events-identity flex min-h-11 min-w-0 flex-1 items-center gap-2 text-sm sm:text-base"
+                data-testid="events-bar-identity"
+              >
+                <span className={`min-w-0 truncate font-medium ${isBroadside ? 'text-stone-900' : 'text-white'}`}>
+                  {barEvent.name}
+                </span>
+                {eventBarDetails(barEvent) ? (
+                  <span
+                    className={`hidden min-w-0 truncate text-sm sm:inline ${
+                      isBroadside ? 'text-stone-600' : 'text-[#66AAFF]'
+                    }`}
+                  >
+                    <span aria-hidden="true">· </span>
+                    {eventBarDetails(barEvent)}
+                  </span>
+                ) : null}
+              </Link>
+            ) : (
+              <div className="min-w-0 flex-1" aria-hidden="true" />
+            )}
+            <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+              {barCta ? (
+                <NavAnchor
+                  href={barCta.href}
+                  external={barCta.external}
+                  className={`${barCtaClass} hidden md:inline-flex`}
+                  aria-label={barCta.ariaLabel}
+                  aria-current={barCtaCurrent}
+                >
+                  {barCta.label}
+                </NavAnchor>
+              ) : null}
+              <SearchForm
+                action="/search"
+                placeholder="Search"
+                variant={isBroadside ? 'public' : 'public-dark'}
+                compact
+                enableShortcut
+                className="hidden lg:flex"
+              />
+              <ContextualHelpPanel headerTone={isBroadside ? 'light' : 'dark'} />
+              <ConditionalUserButton
+                signInClassName={`inline-flex min-h-11 items-center rounded-md px-3 text-sm font-medium transition-colors ${
+                  isBroadside
+                    ? 'text-stone-700 hover:bg-stone-900/5 hover:text-stone-900'
+                    : 'text-gray-200 hover:bg-white/10 hover:text-white'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(!sidebarOpen)}
+                className={`vt-nav-menu-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-md md:hidden ${
+                  isBroadside
+                    ? 'text-stone-700 hover:bg-stone-900/5 hover:text-stone-900'
+                    : 'text-gray-300 hover:bg-white/10 hover:text-white'
+                }`}
+                aria-label={sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                aria-expanded={sidebarOpen}
+                aria-controls={eventSlug ? 'event-mobile-navigation' : 'home-mobile-navigation'}
+              >
+                {sidebarOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+              </button>
+            </div>
+          </div>
+
+          <nav
+            aria-label={barEvent?.name ?? 'Events'}
+            className={`hidden min-w-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain border-t py-2 [-ms-overflow-style:none] [scrollbar-width:none] md:flex [&::-webkit-scrollbar]:hidden ${
+              isBroadside ? 'border-stone-200/80' : 'border-white/10'
+            }`}
+          >
+            {barEntries.map((entry) => renderBarEntry(entry, 'event'))}
+          </nav>
+
+          {/* Phone: one menu, two labelled sections in the same order as the bars.
+              It scrolls itself, below the header, so the last links and the CTA
+              stay reachable by touch; the fallback top (6.375rem = parent bar
+              45px + events row 56px + border) is the unscrolled worst case. */}
+          <div
+            ref={familyMenuRef}
+            id={eventSlug ? 'event-mobile-navigation' : 'home-mobile-navigation'}
+            hidden={!sidebarOpen}
+            className={`max-h-[calc(100vh_-_var(--events-menu-top,6.375rem))] overflow-y-auto overscroll-contain border-t px-2 py-4 supports-[height:100dvh]:max-h-[calc(100dvh_-_var(--events-menu-top,6.375rem))] md:hidden ${
+              isBroadside ? 'border-stone-200' : 'border-white/10'
+            } ${sidebarOpen ? '' : 'hidden'}`}
+          >
+            <div className="mb-3 sm:hidden">
+              <SearchForm action="/search" placeholder="Search" variant={isBroadside ? 'public' : 'public-dark'} />
+            </div>
+            {[
+              { key: 'parent', label: family.parentSiteName, entries: parentEntries },
+              { key: 'event', label: barEvent?.name ?? 'Events', entries: barEntries },
+            ].map((section, index) => (
+              <nav
+                key={section.key}
+                aria-labelledby={`${section.key}-mobile-heading`}
+                className={`space-y-1 pb-3 ${
+                  index > 0 ? `mt-2 border-t pt-4 ${isBroadside ? 'border-stone-200' : 'border-white/10'}` : ''
+                }`}
+              >
+                <h2 id={`${section.key}-mobile-heading`} className={barSectionHeadingClass}>
+                  {section.label}
+                </h2>
+                {section.entries.map((entry) => {
+                  if (!isNavGroup(entry)) return renderMobileLink(entry);
+                  const headingId = `${section.key}-mobile-${entry.label.toLowerCase().replace(/\W+/g, '-')}`;
+                  return (
+                    <section key={entry.label} aria-labelledby={headingId} className="pt-2">
+                      <h3 id={headingId} className={barHeadingClass}>
+                        {entry.label}
+                      </h3>
+                      {entry.children.map(renderMobileLink)}
+                    </section>
+                  );
+                })}
+              </nav>
+            ))}
+            {barCta ? (
+              <NavAnchor
+                href={barCta.href}
+                external={barCta.external}
+                className={mobileBarCtaClass}
+                aria-label={barCta.ariaLabel}
+                aria-current={barCtaCurrent}
+                onClick={() => setSidebarOpen(false)}
+              >
+                {barCta.label}
+              </NavAnchor>
+            ) : null}
+          </div>
+        </div>
+      </header>
+    </>
+  ) : null;
+
   return (
     <HomepageCampaignPhaseProvider setPhase={setHomepageCampaignPhase}>
       <div
@@ -413,7 +775,9 @@ export default function PublicLayoutClient({
           Template-aware (#661): Orbit = compact dark sticky; Broadside =
           editorial light ink-on-paper.
           #1231: event pages use two rows — utility cluster (CTA/Search/Help/
-          Avatar) above the primary nav links. Site pages stay single-row. */}
+          Avatar) above the primary nav links. Site pages stay single-row.
+          #1983: tenants with a parent site render familyHeader instead. */}
+      {familyHeader ?? (
       <header
         className={`vt-public-header sticky top-0 z-40 border-b backdrop-blur ${
           isBroadside
@@ -786,6 +1150,7 @@ export default function PublicLayoutClient({
           )}
         </div>
       </header>
+      )}
 
       {/* Main content.
           #322 round-1 fix (Codex MEDIUM): event routes must NOT be wrapped

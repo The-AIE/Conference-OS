@@ -30,6 +30,7 @@ import {
   getSiteFooterEventsLinks,
   getSiteFooterLegalLinks,
   getSiteHeaderNav,
+  getSiteParentBarNav,
 } from '@/lib/nav-items-query';
 
 function hiddenRow(): NavItemRow {
@@ -126,6 +127,31 @@ describe('getEventFooterOverride null-vs-rows contract (#1232)', () => {
         label: 'Conference',
         children: [{ href: '/events/demo/schedule', label: 'Schedule' }],
       },
+    ]);
+  });
+});
+
+describe('parent site bar read (#1983)', () => {
+  it('returns null with no PARENT_BAR rows (or a failed read) so the shell falls back to the site header links', async () => {
+    mocks.findMany.mockResolvedValue([]);
+    await expect(getSiteParentBarNav()).resolves.toBeNull();
+    expect(mocks.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { scope: 'SITE', placement: 'PARENT_BAR' } })
+    );
+
+    mocks.findMany.mockRejectedValue(new Error('db down'));
+    await expect(getSiteParentBarNav()).resolves.toBeNull();
+  });
+
+  it('builds the one-level tree from configured rows', async () => {
+    mocks.findMany.mockResolvedValue([
+      { id: 'g', label: 'About', href: '#', visible: true, external: false, order: 0, parentId: null },
+      { id: 'c', label: 'Our Story', href: 'https://brand.example.org/about', visible: true, external: true, order: 0, parentId: 'g' },
+      { id: 'n', label: 'News', href: 'https://brand.example.org/newsletter', visible: true, external: true, order: 1, parentId: null },
+    ]);
+    await expect(getSiteParentBarNav()).resolves.toEqual([
+      { label: 'About', children: [{ href: 'https://brand.example.org/about', label: 'Our Story', external: true }] },
+      { href: 'https://brand.example.org/newsletter', label: 'News', external: true },
     ]);
   });
 });

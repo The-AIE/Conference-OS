@@ -326,6 +326,13 @@ model Organization {
   location          String?
   /// One-paragraph description for the footer and social cards.
   blurb             String?
+  /// #1983: the parent brand site this install belongs to. When set, every
+  /// public page shows a thin parent-site bar above the header and the logo
+  /// links here (same tab). Absolute https only; null keeps the single header.
+  parentSiteUrl     String?
+  /// #1983: parent brand name, used as the parent bar's accessible label and
+  /// the logo's "<name> home" label. Null falls back to `name`.
+  parentSiteName    String?
 
   // ─── Homepage ────────────────────────────────────────────────────────
   /// The event the hero leads with. SetNull so deleting an event never
@@ -4713,6 +4720,8 @@ enum NavPlacement {
   FOOTER_LEGAL
   FOOTER_EVENTS
   FOOTER
+  /// #1983: SITE-scope links in the parent-site bar above the public header.
+  PARENT_BAR
 }
 
 model NavItem {

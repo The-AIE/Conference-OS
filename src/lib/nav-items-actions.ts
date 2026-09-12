@@ -222,6 +222,10 @@ async function createNew(
   if (input.scope === 'EVENT' && !input.eventId) {
     return { ok: false, error: 'Missing event context.' };
   }
+  // #1983: the parent-site bar belongs to the whole site, never one event.
+  if (input.placement === 'PARENT_BAR' && input.scope !== 'SITE') {
+    return { ok: false, error: 'Parent site bar links are site-wide only.' };
+  }
   const eventId = input.scope === 'EVENT' ? input.eventId ?? null : null;
   const eventSlug = await resolveEventSlug(tx, input.scope, eventId);
   if (input.scope === 'EVENT' && !eventSlug) {

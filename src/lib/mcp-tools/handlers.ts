@@ -951,6 +951,8 @@ export async function updateOrganizationHomepageTool(
     heroBackgroundImageUrl: org.heroBackgroundImageUrl,
     heroBackgroundVideoUrl: org.heroBackgroundVideoUrl,
     heroBackgroundPosterUrl: org.heroBackgroundPosterUrl,
+    parentSiteUrl: org.parentSiteUrl,
+    parentSiteName: org.parentSiteName,
     featuredEventId: org.featuredEventId,
     featuredEventSlug: org.featuredEvent?.slug ?? null,
     featuredSpeakerNames: org.featuredSpeakerNames,

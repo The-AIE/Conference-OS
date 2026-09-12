@@ -1042,3 +1042,66 @@ describe('reorderNavSiblings (#1232)', () => {
     expect(mocks.navItemUpdate).not.toHaveBeenCalled();
   });
 });
+
+describe('upsertNavItem — PARENT_BAR placement (#1983)', () => {
+  it('rejects PARENT_BAR for EVENT scope before any write', async () => {
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'ai-space-jam' });
+    const result = await upsertNavItem({
+      scope: 'EVENT',
+      placement: 'PARENT_BAR',
+      eventId: 'evt_1',
+      label: 'Brand',
+      href: 'https://brand.example.org',
+      external: true,
+      visible: true,
+    });
+    expect(result).toEqual({ ok: false, error: 'Parent site bar links are site-wide only.' });
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('accepts PARENT_BAR for SITE scope and keeps the https and same-section nesting rules', async () => {
+    const ok = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'PARENT_BAR',
+      label: 'News',
+      href: 'https://brand.example.org/newsletter',
+      external: true,
+      visible: true,
+    });
+    expect(ok).toEqual({ ok: true });
+    expect(mocks.navItemCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ scope: 'SITE', placement: 'PARENT_BAR', eventId: null, parentId: null }),
+    });
+
+    mocks.navItemCreate.mockClear();
+    const http = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'PARENT_BAR',
+      label: 'News',
+      href: 'http://brand.example.org/newsletter',
+      external: true,
+      visible: true,
+    });
+    expect(http.ok).toBe(false);
+
+    mocks.navItemFindUnique.mockResolvedValue({
+      parentId: null,
+      scope: 'SITE',
+      placement: 'HEADER',
+      eventId: null,
+      href: '#',
+    });
+    const crossSection = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'PARENT_BAR',
+      parentId: 'grp_header',
+      label: 'Speak',
+      href: 'https://brand.example.org/speak',
+      external: true,
+      visible: true,
+    });
+    expect(crossSection).toEqual({ ok: false, error: 'A group and its links must be in the same section.' });
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+});
