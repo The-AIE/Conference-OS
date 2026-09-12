@@ -72,6 +72,8 @@ export interface HomeFeaturedEvent {
   description: string | null;
   startDate: Date;
   endDate: Date;
+  /** IANA zone the event's calendar dates are read in. */
+  timezone?: string | null;
   slug: string;
   scheduleStatus: 'DRAFT' | 'PUBLISHED' | null;
   venue: { name: string; city: string } | null;
