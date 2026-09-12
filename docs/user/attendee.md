@@ -95,6 +95,9 @@ available to your role. Keep the profile current, avoid putting secrets in
 profile fields, and use the exact email associated with the registration when
 asking for help.
 
+If we added you from a past event or you used more than one email with us, see
+[We added you from a past event](./past-event-records.md).
+
 ## Reviews
 
 When enabled, attendees can review an event or session. Submit honest,

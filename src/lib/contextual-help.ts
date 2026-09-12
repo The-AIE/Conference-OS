@@ -14,6 +14,7 @@ export type ContextualHelpGuide =
   | "operations-admin"
   | "attendee"
   | "speaker"
+  | "past-event-records"
   | "sponsor"
   | "reviewer"
   | "promoter"
@@ -587,10 +588,11 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
     section: "promoter-overview",
   }),
   route(/^\/profile(?:\/|$)/, {
-    feature: "attendee-account",
-    title: "Attendee account help",
-    guide: "attendee",
-    section: "profile-and-account",
+    // #2001: the profile is where past-event records link to an account.
+    feature: "profile-past-event-records",
+    title: "Past event records help",
+    guide: "past-event-records",
+    section: "we-added-you-from-a-past-event-how-to-update-your-details",
   }),
   route(/^\/reports\/[^/]+(?:\/|$)/, {
     feature: "attendee-report",
@@ -612,6 +614,13 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
  * existing field contracts while still opening a focused handbook section.
  */
 const CONTEXTUAL_HELP_ALIASES: readonly ContextualHelpEntry[] = [
+  {
+    // Former /profile route entry; profile field "Learn more" links keep it.
+    feature: "attendee-account",
+    title: "Attendee account help",
+    guide: "attendee",
+    section: "profile-and-account",
+  },
   {
     feature: "event-program",
     title: "Program and CFP help",

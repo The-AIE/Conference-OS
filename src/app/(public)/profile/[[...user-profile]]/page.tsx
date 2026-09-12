@@ -17,6 +17,13 @@ import { KarmaDefinitions } from "@/components/karma-definitions";
 import { ProfileKarmaGrow } from "@/components/profile-karma-grow";
 import { claimImportedRegistrationsForCurrentUser } from "@/lib/registration-claim";
 import {
+  claimCfpSubmissionsForCurrentUser,
+  listProfileCfpSubmissions,
+} from "@/lib/cfp-submission-claim";
+import { actorVerifiedEmails } from "@/lib/identity/verified-emails";
+import { summarizeProfileFoundRecords } from "@/lib/profile-found-records";
+import { ProfileFoundRecordsSection } from "../found-records-section";
+import {
   getProfilePortalSections,
   type ProfileRoleSection,
 } from "@/lib/profile-role-sections";
@@ -81,12 +88,19 @@ export default async function ProfilePage() {
     orderBy: { createdAt: "asc" },
   });
 
-  // #1180: attach imported (unowned) registrations matched by verified email
-  // before the profile registrations query so history shows on this render.
-  try {
-    await claimImportedRegistrationsForCurrentUser();
-  } catch (claimError) {
-    log.error("Imported registration claim failed (profile still loads):", claimError instanceof Error ? claimError.name : "unknown");
+  // #1180 / #2001: attach imported (unowned) registrations and unowned CFP
+  // submissions matched by any verified email before the queries below, so
+  // linked history shows on this render. Each claim fails independently.
+  const verifiedEmails = actorVerifiedEmails(user);
+  const [registrationClaim, cfpClaim] = await Promise.allSettled([
+    claimImportedRegistrationsForCurrentUser(),
+    claimCfpSubmissionsForCurrentUser(),
+  ]);
+  if (registrationClaim.status === "rejected") {
+    log.error("Imported registration claim failed (profile still loads):", registrationClaim.reason instanceof Error ? registrationClaim.reason.name : "unknown");
+  }
+  if (cfpClaim.status === "rejected") {
+    log.error("CFP submission link failed (profile still loads):", cfpClaim.reason instanceof Error ? cfpClaim.reason.name : "unknown");
   }
 
   const [
@@ -123,16 +137,12 @@ export default async function ProfilePage() {
       }),
       // Speaker / CFP data — only used for status copy when role is speaker
       // (or admin browsing their own submissions). Cheap even for attendees.
-      prisma.cfpSubmission.findMany({
-        where: { clerkUserId: userId },
-        select: {
-          id: true,
-          talkTitle: true,
-          status: true,
-          event: { select: { name: true, slug: true } },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 20,
+      // #2001: rows this account owns; unowned rows matching a verified email
+      // only when the link above failed. Never another account's rows.
+      listProfileCfpSubmissions({
+        clerkUserId: userId,
+        verifiedEmails,
+        linkSucceeded: cfpClaim.status === "fulfilled",
       }),
       prisma.cfpScore.count({
         where: { reviewerClerkId: userId },
@@ -257,6 +267,14 @@ export default async function ProfilePage() {
           </p>
         </div>
       </div>
+
+      {/* #2001: what is linked to this account, and how to link more. */}
+      <ProfileFoundRecordsSection
+        records={summarizeProfileFoundRecords({
+          registrations,
+          cfpSubmissions,
+        })}
+      />
 
       {/* Full Clerk account UI (profile, security, connected socials, sessions)
           embedded here — not the UserButton modal (#747). */}

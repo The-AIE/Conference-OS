@@ -116,6 +116,14 @@ export const HELP_GUIDES = [
     file: "speaker.md",
   },
   {
+    slug: "past-event-records",
+    title: "We added you from a past event: how to update your details",
+    audience: "Attendees and speakers",
+    summary:
+      "Sign in with the email we have, add and verify your other emails, and see which past records we link to your account.",
+    file: "past-event-records.md",
+  },
+  {
     slug: "sponsor",
     title: "Sponsor guide",
     audience: "Sponsors",

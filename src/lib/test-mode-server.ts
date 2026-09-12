@@ -177,6 +177,7 @@ export function buildFabricatedIdentity(persona: TestPersonaKey): IdentityActor 
   return {
     id: `test-mode-${persona}`,
     email: `${persona}@test-mode.conferenceos.invalid`,
+    verifiedEmails: [`${persona}@test-mode.conferenceos.invalid`],
     firstName: "Test",
     lastName: persona.charAt(0).toUpperCase() + persona.slice(1),
     imageUrl: null,

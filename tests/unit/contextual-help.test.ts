@@ -46,7 +46,8 @@ describe('contextual help registry', () => {
     ['/sponsor/example', 'sponsor-portal'],
     ['/reviewer', 'reviewer-portal'],
     ['/promoter', 'promoter-portal'],
-    ['/profile', 'attendee-account'],
+    ['/profile', 'profile-past-event-records'],
+    ['/profile/security', 'profile-past-event-records'],
     ['/reports/report-token', 'attendee-report'],
   ])('maps %s to %s', (pathname, feature) => {
     expect(getContextualHelp(pathname)?.feature).toBe(feature);
@@ -371,6 +372,22 @@ describe('contextual help registry', () => {
     expect(getContextualHelp('/events/demo/schedule/?day=2#morning')?.feature).toBe(
       'public-program'
     );
+  });
+
+  it('opens the past-event records article on /profile and keeps the account alias (#2001)', () => {
+    expect(getContextualHelp('/profile')).toMatchObject({
+      feature: 'profile-past-event-records',
+      guide: 'past-event-records',
+      section: 'we-added-you-from-a-past-event-how-to-update-your-details',
+    });
+    expect(getManualHrefForFeature('profile-past-event-records')).toBe(
+      '/help/past-event-records#we-added-you-from-a-past-event-how-to-update-your-details'
+    );
+    // Profile field "Learn more" links still resolve to the account section.
+    expect(getContextualHelpByFeature('attendee-account')).toMatchObject({
+      guide: 'attendee',
+      section: 'profile-and-account',
+    });
   });
 
   it('allows only registered feature identifiers', () => {

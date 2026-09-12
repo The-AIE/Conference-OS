@@ -16,6 +16,7 @@ creating a login or receiving write access._
 | Event owner or organizer      | [Organizer guide](./organizer.md)                             | `/organizer/events`                    | Signed-in admin or event member with event-management permission      |
 | Attendee                      | [Attendee guide](./attendee.md)                               | `/events/<event-slug>`                 | Public pages; account required only for account-specific features     |
 | Speaker                       | [Speaker guide](./speaker.md)                                 | `/events/<event-slug>/cfp`             | Public CFP submission; organizer controls decisions and publishing    |
+| Past attendee or speaker      | [We added you from a past event](./past-event-records.md)     | `/profile`                             | Signed-in account; records link by verified email                     |
 | CFP reviewer                  | [Reviewer guide](./reviewer.md)                               | `/events/<event-slug>/reviewer`        | Event-scoped invitation or signed-in reviewer assignment              |
 | Sponsor                       | [Sponsor guide](./sponsor.md)                                 | Organizer-supplied sponsor portal link | Event-specific sponsor association                                    |
 | Check-in staff                | [Staff guide](./staff.md)                                     | `/checkin`                             | Signed-in `checkin` role or admin                                     |

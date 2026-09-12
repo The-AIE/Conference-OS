@@ -14,7 +14,14 @@
  */
 export type IdentityActor = {
   id: string;
+  /** Verified primary email only; undefined when the primary is unverified. */
   email: string | undefined;
+  /**
+   * Every email the provider marks verified (primary included), trimmed,
+   * lowercased, and de-duplicated (#2001). Unverified addresses never appear.
+   * Used to link records a person created under any of their own addresses.
+   */
+  verifiedEmails: string[];
   firstName: string | null;
   lastName: string | null;
   imageUrl: string | null;

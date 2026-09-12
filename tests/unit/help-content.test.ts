@@ -296,6 +296,37 @@ describe("version-matched help corpus", () => {
     },
   );
 
+  it("serves the past-event records article as /profile help (#2001)", async () => {
+    const response = await GET(
+      new NextRequest(
+        "http://localhost/api/docs?feature=profile-past-event-records",
+      ),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.help.guide).toBe("past-event-records");
+    expect(body.help.href).toBe(
+      "/help/past-event-records#we-added-you-from-a-past-event-how-to-update-your-details",
+    );
+    const content: string = body.help.content;
+    expect(content).toContain(
+      "# We added you from a past event: how to update your details",
+    );
+    for (const heading of [
+      "## Sign in with the email we have",
+      "## Add and verify your other emails",
+      "## What gets linked today",
+      "## Your details on speaker pages",
+    ]) {
+      expect(content).toContain(heading);
+    }
+    expect(content).toContain("Registrations:");
+    expect(content).toContain("CFP submissions:");
+    expect(content).toContain("Coming soon");
+    expect(content).toContain("never used to link records");
+  });
+
   it("rejects unknown contextual feature identifiers", async () => {
     const missing = await GET(
       new NextRequest("http://localhost/api/docs?feature=../../organizer"),

@@ -71,12 +71,16 @@ export function clerkActorFromSession(
   session: ClerkServerSession
 ): IdentityActor {
   const user = buildClerkServerUser(session);
+  const verifiedPrimary =
+    user.emailAddresses[0]?.verification.status === "verified"
+      ? user.emailAddresses[0].emailAddress
+      : undefined;
   return {
     id: user.id,
-    email:
-      user.emailAddresses[0]?.verification.status === "verified"
-        ? user.emailAddresses[0].emailAddress
-        : undefined,
+    email: verifiedPrimary,
+    verifiedEmails: verifiedPrimary
+      ? [verifiedPrimary.trim().toLowerCase()]
+      : [],
     firstName: user.firstName,
     lastName: user.lastName,
     imageUrl: user.imageUrl,

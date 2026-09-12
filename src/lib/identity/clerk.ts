@@ -11,6 +11,7 @@ import type {
   IdentityProvider,
   IdentityResolution,
 } from "@/lib/identity/types";
+import { normalizeVerifiedEmails } from "@/lib/identity/verified-emails";
 
 // Production hard-assert: refuse Clerk development keys (issue #120).
 // No-op for local/preview/staging. See docs/runbooks/issue-120-clerk-production-keys.md.
@@ -53,6 +54,16 @@ export function mapClerkUserToActor(user: ClerkUserLike): IdentityActor {
     primaryEmail?.verification?.status === "verified"
       ? primaryEmail.emailAddress
       : undefined;
+  // #2001: every address Clerk has verified, primary first. Unverified
+  // addresses are dropped here so no caller can link records through them.
+  const verifiedEmails = normalizeVerifiedEmails([
+    verifiedPrimaryEmail,
+    ...(user.emailAddresses ?? [])
+      .filter(
+        (emailAddress) => emailAddress.verification?.status === "verified"
+      )
+      .map((emailAddress) => emailAddress.emailAddress),
+  ]);
   const rawRole = (user.publicMetadata as { role?: unknown } | null)?.role;
   const role =
     typeof rawRole === "string" && rawRole.length > 0
@@ -62,6 +73,7 @@ export function mapClerkUserToActor(user: ClerkUserLike): IdentityActor {
   return {
     id: user.id,
     email: verifiedPrimaryEmail,
+    verifiedEmails,
     firstName: user.firstName ?? null,
     lastName: user.lastName ?? null,
     imageUrl: user.imageUrl ?? null,

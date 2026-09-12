@@ -49,6 +49,7 @@ function staticProvider(
 const ADMIN_ACTOR: IdentityActor = {
   id: "actor-admin",
   email: "admin@example.com",
+  verifiedEmails: ["admin@example.com"],
   firstName: "Admin",
   lastName: "Actor",
   imageUrl: null,
@@ -85,6 +86,7 @@ describe("provider-neutral identity boundary", () => {
     expect(actor).toEqual({
       id: "user_1",
       email: "primary@example.com",
+      verifiedEmails: ["primary@example.com", "secondary@example.com"],
       firstName: "Ada",
       lastName: "Lovelace",
       imageUrl: null,
@@ -107,7 +109,73 @@ describe("provider-neutral identity boundary", () => {
     });
 
     expect(actor.email).toBeUndefined();
+    expect(actor.verifiedEmails).toEqual([]);
     expect(actor.role).toBe("future-super-role");
+  });
+
+  it("carries every verified email, normalized, and never an unverified one (#2001)", () => {
+    const actor = mapClerkUserToActor({
+      id: "user_3",
+      primaryEmailAddressId: "email_primary",
+      emailAddresses: [
+        {
+          id: "email_work",
+          emailAddress: "  Ada.Work@Example.COM ",
+          verification: { status: "verified" },
+        },
+        {
+          id: "email_pending",
+          emailAddress: "pending@example.com",
+          verification: { status: "unverified" },
+        },
+        {
+          id: "email_no_status",
+          emailAddress: "nostatus@example.com",
+          verification: null,
+        },
+        {
+          id: "email_primary",
+          emailAddress: "ada@example.com",
+          verification: { status: "verified" },
+        },
+        {
+          id: "email_dupe",
+          emailAddress: "ADA@example.com",
+          verification: { status: "verified" },
+        },
+      ],
+    });
+
+    // Primary field is unchanged for existing callers.
+    expect(actor.email).toBe("ada@example.com");
+    expect(actor.verifiedEmails).toEqual([
+      "ada@example.com",
+      "ada.work@example.com",
+    ]);
+    expect(actor.verifiedEmails).not.toContain("pending@example.com");
+    expect(actor.verifiedEmails).not.toContain("nostatus@example.com");
+  });
+
+  it("keeps verified secondary emails when the primary is unverified", () => {
+    const actor = mapClerkUserToActor({
+      id: "user_4",
+      primaryEmailAddressId: "email_primary",
+      emailAddresses: [
+        {
+          id: "email_primary",
+          emailAddress: "new@example.com",
+          verification: { status: "unverified" },
+        },
+        {
+          id: "email_old",
+          emailAddress: "old@example.com",
+          verification: { status: "verified" },
+        },
+      ],
+    });
+
+    expect(actor.email).toBeUndefined();
+    expect(actor.verifiedEmails).toEqual(["old@example.com"]);
   });
 
   it("lets central guards consume a plain actor without importing Clerk", async () => {

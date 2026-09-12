@@ -21,6 +21,7 @@ const inAppHelpFiles = new Map([
   ["operations-admin-how-to", "operations-admin"],
   ["attendee", "attendee"],
   ["speaker", "speaker"],
+  ["past-event-records", "past-event-records"],
   ["sponsor", "sponsor"],
   ["reviewer", "reviewer"],
   ["promoter", "promoter"],

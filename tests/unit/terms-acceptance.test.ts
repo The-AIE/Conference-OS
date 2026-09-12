@@ -725,6 +725,7 @@ describe('createRegistration termsAccepted gate (#20)', () => {
     vi.mocked(getCurrentUserOrTestIdentity).mockResolvedValueOnce({
       id: 'user_member',
       email: 'jane@example.com',
+      verifiedEmails: ['jane@example.com'],
       firstName: 'Jane',
       lastName: 'Doe',
       imageUrl: null,
