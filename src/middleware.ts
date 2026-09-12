@@ -163,6 +163,39 @@ const PROTECTED_ROUTE_PATTERNS = [
 ];
 
 /**
+ * Scheduled routes that authenticate with `Authorization: Bearer $CRON_SECRET`
+ * instead of a Clerk session. Vercel Cron sends that header on every call when
+ * CRON_SECRET is set on the project; each path here is listed under `crons` in
+ * vercel.json.
+ *
+ * Deliberately narrow: exact path, GET only, token must match CRON_SECRET.
+ * No header, a wrong token, POST, or a sibling path still gets normal Clerk
+ * protection, and the route handler re-verifies the token before any work.
+ */
+const CRON_BEARER_ROUTES: ReadonlySet<string> = new Set(["/api/meetup/sync"]);
+
+// Constant-time compare without node:crypto (not available to middleware).
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export function isCronBearerRequest(req: NextRequest): boolean {
+  if (req.method !== "GET") return false;
+  if (!CRON_BEARER_ROUTES.has(req.nextUrl.pathname)) return false;
+  const expected = process.env.CRON_SECRET;
+  if (!expected) return false;
+  const header = req.headers.get("authorization");
+  const prefix = "Bearer ";
+  if (!header || !header.startsWith(prefix)) return false;
+  return constantTimeEqual(header.slice(prefix.length), expected);
+}
+
+/**
  * @deprecated Prefer isProtectedRouteFallback / isPublicRouteFallback.
  * Kept as the historical name used by older tests; now mirrors the
  * inverted model: a path is "public" when it is NOT protected.
@@ -268,7 +301,11 @@ if (isClerkConfigured) {
 
     clerkMw = clerk.clerkMiddleware(
       async (auth: ClerkMiddlewareAuth, request: NextRequest) => {
-        if (isProtectedRoute(request) && !isDemoOrganizerPreviewBypass(request)) {
+        if (
+          isProtectedRoute(request) &&
+          !isDemoOrganizerPreviewBypass(request) &&
+          !isCronBearerRequest(request)
+        ) {
           // Explicit demo-preview session may view event-scoped organizer
           // pages without a Clerk session; page-level requireAdminOrDemoEvent
           // still requires Event.demoMode === true (#387).
@@ -757,7 +794,8 @@ export default async function middleware(req: NextRequest) {
   // page fails non-demo events closed itself.
   if (
     isProtectedRouteFallback(req.nextUrl.pathname) &&
-    !isDemoOrganizerPreviewBypass(req)
+    !isDemoOrganizerPreviewBypass(req) &&
+    !isCronBearerRequest(req)
   ) {
     const eventSlug = extractOrganizerEventSlug(req.nextUrl.pathname);
     if (eventSlug) {
