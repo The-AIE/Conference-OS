@@ -40,7 +40,7 @@ Status: 🔴 open · 🟡 in progress · 🟢 done · ⚪ parked
 | F-7 | P1 | 🔴 | Sponsor attendee rosters (required: first, last, company, title, email) + invite/reminder loop | §M |
 | F-8 | P1 | 🔴 | OAuth for all members (Clerk) + permissions interface; roles incl. READ_ONLY admin; Clerk MFA required (enforced, not just available) for ADMIN/OWNER roles (Mark, 2026-07-17) | §P |
 | F-9 | P1 | 🔴 | Badges: attendee/speaker/sponsor/organizer, QR, bulk + on-demand print | §P |
-| F-10 | P1 | 🔴 | SEO/AEO on every page + SeoSettings; JSON-LD Event/Person/Organization/FAQPage; llms.txt | §Q |
+| F-10 | P1 | 🟡 | SEO/AEO on every page + SeoSettings; JSON-LD Event/Person/Organization/FAQPage; llms.txt. In progress 2026-09-12: #2006 (canonical URL + sitemap.xml resolve to the internal Vercel host instead of the tenant's custom domain) and #2007 (Event/Organization JSON-LD missing on public event pages) filed from an allthingsai.org SEO/AEO audit that cross-checked against the live events.allthingsai.org event page. | §Q |
 | F-11 | P1 | 🔴 | Page-load optimization program (ISR/PPR, image/font, LHCI budgets) | — |
 | F-12 | P1 | 🔴 | Umami analytics + custom goals | §S |
 | F-13 | P1 | 🔴 | Campaign landing pages `/go/[slug]` as settings | §R |
