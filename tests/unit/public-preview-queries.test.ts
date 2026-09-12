@@ -28,6 +28,7 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
+import { MAX_FEATURED_SPEAKER_NAMES } from '@/lib/organization-homepage-write';
 import { publicEventSponsorWhere } from '@/lib/public-sponsors';
 import {
   PUBLIC_PREVIEW_BUDGETS,
@@ -409,7 +410,7 @@ describe('public preview query shapes (#1698)', () => {
     expect(mocks.sessionFindMany).toHaveBeenCalledTimes(2);
     expect(mocks.sessionFindMany.mock.calls[0][0]).toEqual(
       expect.objectContaining({
-        take: budget,
+        take: 1,
         distinct: ['speakerName'],
         where: expect.objectContaining({
           speakerName: { in: ['Zed Curated'] },
@@ -428,6 +429,181 @@ describe('public preview query shapes (#1698)', () => {
     );
     expect(result.some((row) => row.speakerName === 'Zed Curated')).toBe(true);
     expect(result[0]?.speakerName).toBe('Zed Curated');
+  });
+
+  describe('curated past speakers keep the organizer order past the budget', () => {
+    type PastSpeakerFixture = {
+      id: string;
+      speakerName: string;
+      speakerPhoto: string | null;
+    };
+    type SpeakerFindManyArgs = {
+      take?: number;
+      distinct?: string[];
+      where?: {
+        speakerPhoto?: { not: null };
+        speakerName?: { in?: string[]; notIn?: string[]; not?: null };
+      };
+      orderBy?: unknown;
+    };
+
+    const speaker = (
+      speakerName: string,
+      photo = true
+    ): PastSpeakerFixture => ({
+      id: `s-${speakerName.toLowerCase().replace(/\s+/g, '-')}`,
+      speakerName,
+      speakerPhoto: photo ? `https://example.com/${speakerName}.jpg` : null,
+    });
+
+    /**
+     * Minimal Postgres stand-in for the past-speaker findMany: honors the
+     * name filter, the photo filter, `distinct: ['speakerName']`, the
+     * `(speakerName asc, id asc)` order, and `take` — so a loader that lets
+     * alphabetical order pick the curated survivors fails here the way it
+     * fails against a real database.
+     */
+    function mockSessionTable(rows: PastSpeakerFixture[]) {
+      mocks.sessionFindMany.mockImplementation(
+        async (args: SpeakerFindManyArgs) => {
+          const filter = args.where?.speakerName ?? {};
+          const seen = new Set<string>();
+          return rows
+            .filter((row) => !args.where?.speakerPhoto || row.speakerPhoto !== null)
+            .filter((row) => !filter.in || filter.in.includes(row.speakerName))
+            .filter((row) => !filter.notIn || !filter.notIn.includes(row.speakerName))
+            .sort(
+              (a, b) =>
+                a.speakerName.localeCompare(b.speakerName) ||
+                a.id.localeCompare(b.id)
+            )
+            .filter((row) => {
+              if (seen.has(row.speakerName)) return false;
+              seen.add(row.speakerName);
+              return true;
+            })
+            .slice(0, args.take);
+        }
+      );
+    }
+
+    const alphaNames = (count: number) =>
+      Array.from({ length: count }, (_, i) => `Alpha ${String(i).padStart(2, '0')}`);
+
+    it('keeps an alphabetically-last curated speaker, first, when 13+ are curated', async () => {
+      const { shown, fetched } = PUBLIC_PREVIEW_BUDGETS.pastSpeakers;
+      const curatedNames = ['Zoe Zed', ...alphaNames(fetched + 1)];
+      mockSessionTable([...curatedNames, 'Aaron Uncurated'].map((n) => speaker(n)));
+
+      const result = await loadPastSpeakerSessionsPreview(curatedNames);
+
+      expect(mocks.sessionFindMany).toHaveBeenCalledTimes(1);
+      expect(mocks.sessionFindMany.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          take: curatedNames.length,
+          where: expect.objectContaining({
+            speakerName: { in: curatedNames },
+          }),
+        })
+      );
+      expect(result).toHaveLength(shown);
+      expect(result[0]?.speakerName).toBe('Zoe Zed');
+      expect(result.map((row) => row.speakerName)).toEqual(
+        curatedNames.slice(0, shown)
+      );
+    });
+
+    it('skips duplicates and photo-less names without shifting later curated names out', async () => {
+      const { shown } = PUBLIC_PREVIEW_BUDGETS.pastSpeakers;
+      const eligible = ['Zoe Zed', 'Yuri Late', ...alphaNames(shown - 2)];
+      const curatedNames = [
+        'Zoe Zed',
+        'Zoe Zed',
+        'No Photo One',
+        'Yuri Late',
+        'Missing Entirely',
+        ...alphaNames(shown - 2),
+        'No Photo Two',
+        'Zz Overflow',
+      ];
+      mockSessionTable([
+        ...eligible.map((n) => speaker(n)),
+        speaker('No Photo One', false),
+        speaker('No Photo Two', false),
+        speaker('Zz Overflow'),
+        // A second session for a curated speaker must not take a second slot.
+        { ...speaker('Zoe Zed'), id: 's-zoe-zed-2' },
+      ]);
+
+      const result = await loadPastSpeakerSessionsPreview(curatedNames);
+
+      const uniqueNames = [...new Set(curatedNames)];
+      expect(mocks.sessionFindMany).toHaveBeenCalledTimes(1);
+      expect(mocks.sessionFindMany.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          take: uniqueNames.length,
+          where: expect.objectContaining({
+            speakerName: { in: uniqueNames },
+          }),
+        })
+      );
+      expect(result.map((row) => row.speakerName)).toEqual(eligible);
+      expect(result.map((row) => row.id)).not.toContain('s-zoe-zed-2');
+    });
+
+    it('bounds the curated lookup at MAX_FEATURED_SPEAKER_NAMES for legacy rows', async () => {
+      const curatedNames = Array.from(
+        { length: MAX_FEATURED_SPEAKER_NAMES + 10 },
+        (_, i) => `Legacy ${String(i).padStart(3, '0')}`
+      );
+      mockSessionTable(curatedNames.map((n) => speaker(n)));
+
+      await loadPastSpeakerSessionsPreview(curatedNames);
+
+      const args = mocks.sessionFindMany.mock.calls[0][0] as SpeakerFindManyArgs;
+      expect(args.take).toBe(MAX_FEATURED_SPEAKER_NAMES);
+      expect(args.where?.speakerName?.in).toEqual(
+        curatedNames.slice(0, MAX_FEATURED_SPEAKER_NAMES)
+      );
+    });
+
+    it('leaves the uncurated query byte-identical', async () => {
+      const { shown, fetched } = PUBLIC_PREVIEW_BUDGETS.pastSpeakers;
+      mockSessionTable(alphaNames(fetched + 5).map((n) => speaker(n)));
+      const expectedArgs = JSON.stringify({
+        where: {
+          isPublished: true,
+          speakerName: { not: null },
+          speakerPhoto: { not: null },
+          event: { status: 'COMPLETED' },
+        },
+        select: {
+          id: true,
+          title: true,
+          speakerName: true,
+          speakerTitle: true,
+          speakerCompany: true,
+          speakerBlurb: true,
+          speakerPhoto: true,
+          event: { select: { slug: true, scheduleStatus: true } },
+        },
+        distinct: ['speakerName'],
+        orderBy: [{ speakerName: 'asc' }, { id: 'asc' }],
+        take: fetched,
+      });
+
+      for (const input of [undefined, [], ['   ', '']]) {
+        mocks.sessionFindMany.mockClear();
+        const result = await loadPastSpeakerSessionsPreview(input);
+        expect(mocks.sessionFindMany).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(mocks.sessionFindMany.mock.calls[0][0])).toBe(
+          expectedArgs
+        );
+        expect(result.map((row) => row.speakerName)).toEqual(
+          alphaNames(shown)
+        );
+      }
+    });
   });
 
   it('dedupes featured speakers case/whitespace-insensitively and backfills the budget', async () => {
