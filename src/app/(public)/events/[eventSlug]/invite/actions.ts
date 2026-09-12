@@ -28,6 +28,12 @@ import {
 import { publiclyPurchasableTicketTypeWhere } from '@/lib/public-tickets';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { captureCommunityOptInAfterRegistration } from '@/lib/community-opt-in';
+import {
+  AlreadyRegisteredError,
+  assertNoActiveRegistration,
+} from '@/lib/registrations/existing';
+import { respondToDuplicateRegistration } from '@/lib/registrations/duplicate-response';
+import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 
 const log = createLogger("eventslug-invite-actions");
 
@@ -54,7 +60,7 @@ export async function claimInviteRegistrationAction(input: {
       };
       error?: undefined;
     }
-  | { error: string; data?: undefined }
+  | { error: string; code?: 'ALREADY_REGISTERED'; data?: undefined }
 > {
   const rl = await assertPublicActionRateLimit(
     'public:invite-claim',
@@ -160,6 +166,9 @@ export async function claimInviteRegistrationAction(input: {
       );
       if (!validation.ok) throw new Error(`CLAIM:${validation.error}`);
 
+      // #2001: already registered on this email → clear error, no second row.
+      await assertNoActiveRegistration(eventId, email, tx);
+
       // Invite redemption creates a free CONFIRMED registration (organizer
       // invitation path), occupying inventory like a sponsor comp claim.
       const registration = await createRegistrationInInventoryTransaction(tx, {
@@ -246,6 +255,12 @@ export async function claimInviteRegistrationAction(input: {
     }
     if (error instanceof TicketInventoryError) {
       return { error: error.message };
+    }
+    if (error instanceof AlreadyRegisteredError) {
+      // #2001: plain message plus the recovery email to the stored address.
+      const actor = await getCurrentUserOrTestIdentity().catch(() => null);
+      const { error: message, code } = respondToDuplicateRegistration(error, actor, input.email);
+      return { error: message, code };
     }
     log.error('Invite claim failed:', error instanceof Error ? error.message : 'unknown');
     return { error: 'Failed to complete registration from invitation.' };

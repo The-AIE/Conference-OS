@@ -7,6 +7,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeVerifiedEmails } from "@/lib/identity/verified-emails";
+import { normalizedEmailSql } from "@/lib/people/normalized-email-sql";
 
 /**
  * Literal verified-email matching (#2001).
@@ -17,8 +18,10 @@ import { normalizeVerifiedEmails } from "@/lib/identity/verified-emails";
  * Never use that filter for identity matching. Every verified-email match goes
  * through this helper instead:
  *
- * - `lower(btrim("email")) = ANY($1::text[])` is a literal comparison that is
- *   case-insensitive and ignores leading/trailing spaces on the stored value;
+ * - `lower(btrim("email", $trim)) = ANY($emails::text[])` is a literal
+ *   comparison that is case-insensitive and ignores the spaces, tabs and line
+ *   breaks around the stored value: exactly the characters JavaScript's trim
+ *   removes, bound as a parameter (normalizedEmailSql), so both sides agree;
  * - the normalized emails are bound as ONE array parameter, never interpolated;
  * - the table identifier comes from a fixed whitelist, never from input.
  *
@@ -40,7 +43,7 @@ export function verifiedEmailMatchIdsSql(
   table: VerifiedEmailMatchTable,
   emails: readonly string[],
 ): Prisma.Sql {
-  return Prisma.sql`SELECT "id" FROM ${EMAIL_MATCH_TABLES[table]} WHERE lower(btrim("email")) = ANY(${[...emails]}::text[])`;
+  return Prisma.sql`SELECT "id" FROM ${EMAIL_MATCH_TABLES[table]} WHERE ${normalizedEmailSql()} = ANY(${[...emails]}::text[])`;
 }
 
 /**

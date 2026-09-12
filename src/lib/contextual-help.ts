@@ -657,6 +657,14 @@ const CONTEXTUAL_HELP_ALIASES: readonly ContextualHelpEntry[] = [
     guide: "program-operations",
     section: "understand-how-the-program-workflow-works",
   },
+  {
+    // #2001: feature-only for now; add a route entry (above the /crm
+    // catch-all) when the Possible duplicates view ships.
+    feature: "organizer-duplicate-people-checks",
+    title: "Duplicate people checks help",
+    guide: "crm-partners-support",
+    section: "duplicate-people-checks",
+  },
 ];
 
 function normalizePathname(pathname: string): string {

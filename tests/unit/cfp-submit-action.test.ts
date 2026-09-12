@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
   cfpSubmissionCreate: vi.fn(),
   cfpSubmissionFindUnique: vi.fn(),
+  cfpEmailMatchQuery: vi.fn(),
   speakerCommCreate: vi.fn(),
   speakerCommFindUnique: vi.fn(),
   speakerCommUpdateMany: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock('@/lib/bot-protection', () => ({
 }));
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $queryRaw: mocks.cfpEmailMatchQuery,
     event: { findUnique: mocks.eventFindUnique },
     cfpSubmission: {
       create: mocks.cfpSubmissionCreate,
@@ -117,6 +119,7 @@ describe('submitCfpProposal input boundary', () => {
         Promise.resolve({ id: 'submission-1', ...data })
     );
     mocks.cfpSubmissionFindUnique.mockResolvedValue(null);
+    mocks.cfpEmailMatchQuery.mockResolvedValue([]);
     mocks.speakerCommCreate.mockResolvedValue({ id: 'comm-1', status: 'PENDING' });
     mocks.speakerCommFindUnique.mockResolvedValue(null);
     mocks.speakerCommUpdateMany.mockResolvedValue({ count: 1 });
@@ -433,6 +436,96 @@ describe('submitCfpProposal input boundary', () => {
       },
     });
     expect(mocks.notifyCfpReceived).toHaveBeenCalledOnce();
+  });
+
+  const verifiedCaller = (email: string) => ({
+    id: 'user_speaker',
+    email,
+    firstName: null,
+    lastName: null,
+    imageUrl: null,
+    role: 'attendee',
+  });
+
+  it('shows the earlier-proposal count to a caller signed in with that email verified (#2001)', async () => {
+    const proposal = { ...validProposal, email: 'ADA@Example.com' };
+    requestId = await createCfpRequestId(
+      'event-1',
+      cfpSubmissionSchema.parse(proposal),
+      REQUEST_NONCE
+    );
+    mocks.getCurrentUser.mockResolvedValue(verifiedCaller('ada@example.com'));
+    mocks.cfpEmailMatchQuery.mockResolvedValue([{ id: 'earlier-1' }, { id: requestId }, { id: 'earlier-2' }]);
+
+    const result = await submitCfpProposal('event-1', requestId, proposal);
+
+    expect(result).toMatchObject({
+      success: true,
+      data: {
+        submissionId: requestId,
+        notice: "You've already sent us 2 proposals for this event with this email.",
+      },
+    });
+    const [query] = mocks.cfpEmailMatchQuery.mock.calls[0];
+    expect(query.text).toContain('FROM "CfpSubmission"');
+    expect(query.values).toEqual(['event-1', expect.any(String), ['ada@example.com']]);
+  });
+
+  it('hides the notice from anonymous and unverified callers without counting (#2001)', async () => {
+    mocks.cfpEmailMatchQuery.mockResolvedValue([{ id: 'earlier-1' }]);
+    const anonymous = await submitCfpProposal('event-1', requestId, validProposal);
+    expect(anonymous.success).toBe(true);
+    expect(anonymous.data).not.toHaveProperty('notice');
+
+    mocks.getCurrentUser.mockResolvedValue(verifiedCaller('someone-else@example.com'));
+    const otherAccount = await submitCfpProposal('event-1', requestId, validProposal);
+    expect(otherAccount.success).toBe(true);
+    expect(otherAccount.data).not.toHaveProperty('notice');
+    expect(mocks.cfpEmailMatchQuery).not.toHaveBeenCalled();
+  });
+
+  it('shows the notice for a verified secondary email and hides it for an unverified one (#2001)', async () => {
+    const ada = {
+      ...verifiedCaller('ada@personal.example'),
+      verifiedEmails: ['ada@personal.example', 'ada@work.example'],
+    };
+    mocks.cfpEmailMatchQuery.mockResolvedValue([{ id: 'earlier-1' }]);
+
+    const workProposal = { ...validProposal, email: 'ada@work.example' };
+    requestId = await createCfpRequestId('event-1', cfpSubmissionSchema.parse(workProposal), REQUEST_NONCE);
+    mocks.getCurrentUser.mockResolvedValue(ada);
+    const secondary = await submitCfpProposal('event-1', requestId, workProposal);
+    expect(secondary).toMatchObject({
+      success: true,
+      data: { notice: "You've already sent us 1 proposal for this event with this email." },
+    });
+    expect(mocks.cfpEmailMatchQuery.mock.calls[0][0].values).toEqual([
+      'event-1',
+      expect.any(String),
+      ['ada@work.example'],
+    ]);
+
+    mocks.cfpEmailMatchQuery.mockClear();
+    const unverifiedProposal = { ...validProposal, email: 'ada@unverified.example' };
+    requestId = await createCfpRequestId('event-1', cfpSubmissionSchema.parse(unverifiedProposal), REQUEST_NONCE);
+    const unverified = await submitCfpProposal('event-1', requestId, unverifiedProposal);
+    expect(unverified.success).toBe(true);
+    expect(unverified.data).not.toHaveProperty('notice');
+    expect(mocks.cfpEmailMatchQuery).not.toHaveBeenCalled();
+  });
+
+  it('uses the singular for one earlier proposal and never blocks when the lookup fails (#2001)', async () => {
+    mocks.getCurrentUser.mockResolvedValue(verifiedCaller(validProposal.email));
+    mocks.cfpEmailMatchQuery.mockResolvedValueOnce([{ id: 'earlier-1' }]);
+    const first = await submitCfpProposal('event-1', requestId, validProposal);
+    expect(first.data).toMatchObject({
+      notice: "You've already sent us 1 proposal for this event with this email.",
+    });
+
+    mocks.cfpEmailMatchQuery.mockRejectedValueOnce(new Error('db down'));
+    const second = await submitCfpProposal('event-1', requestId, validProposal);
+    expect(second.success).toBe(true);
+    expect(second.data).not.toHaveProperty('notice');
   });
 
   it('passes event copy through the safe notification boundary', async () => {

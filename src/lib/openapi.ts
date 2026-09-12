@@ -231,7 +231,12 @@ function v1OperationExtras(
             properties: {
               firstName: { type: "string" },
               lastName: { type: "string" },
-              email: { type: "string", format: "email" },
+              email: {
+                type: "string",
+                format: "email",
+                description:
+                  "Stored trimmed and lowercased. An active registration for the same event and email returns 409 ALREADY_REGISTERED.",
+              },
               ticketTypeId: { type: "string" },
               organization: { type: "string", nullable: true },
               jobTitle: { type: "string", nullable: true },
@@ -243,7 +248,11 @@ function v1OperationExtras(
                   "RegistrationStatus. Default CONFIRMED. CHECKED_IN and GROUP_RESERVED rejected (use dedicated workflows).",
               },
               isScholarship: { type: "boolean" },
-              clerkUserId: { type: "string" },
+              clerkUserId: {
+                type: "string",
+                description:
+                  "Owner's Clerk user id. Omit to leave the registration unowned until the attendee signs in; the email is never used as an owner id.",
+              },
             },
           },
         },

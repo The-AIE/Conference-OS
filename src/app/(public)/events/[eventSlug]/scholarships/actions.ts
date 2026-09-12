@@ -24,6 +24,11 @@ import {
   TicketInventoryError,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+import {
+  AlreadyRegisteredError,
+  assertNoActiveRegistration,
+  DUPLICATE_REGISTRATION_ORGANIZER_MESSAGE,
+} from '@/lib/registrations/existing';
 
 const log = createLogger("eventslug-scholarships-actions");
 
@@ -264,6 +269,9 @@ async function approveApplication(
         }
       }
 
+      // #2001: no second ticket for someone already registered on this email.
+      await assertNoActiveRegistration(application.eventId, application.email, tx);
+
       const reg = await createRegistrationInInventoryTransaction(tx, {
         data: {
           eventId: application.eventId,
@@ -319,6 +327,9 @@ async function approveApplication(
     }
     if (error instanceof AffiliateQuotaExceededError || error instanceof AlreadyApprovedError) {
       return { success: false, error: error.message };
+    }
+    if (error instanceof AlreadyRegisteredError) {
+      return { success: false, error: DUPLICATE_REGISTRATION_ORGANIZER_MESSAGE };
     }
     throw error;
   }

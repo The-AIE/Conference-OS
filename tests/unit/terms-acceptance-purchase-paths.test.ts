@@ -11,7 +11,7 @@
  * share the clickwrap gate, version-binding, and atomic snapshot write.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   TERMS_ACCEPTANCE_REQUIRED_ERROR,
   TERMS_TEMPLATE_VERSION_TOKEN,
@@ -39,6 +39,13 @@ const mocks = vi.hoisted(() => ({
   groupOrderCreate: vi.fn(),
   groupSeatCreate: vi.fn(),
   ticketOrderCreate: vi.fn(),
+  txRegistrationFindFirst: vi.fn(),
+  txTicketOrderFindUnique: vi.fn(),
+  scheduleRecovery: vi.fn(),
+}));
+
+vi.mock('@/lib/registrations/recovery-email', () => ({
+  scheduleRegistrationRecoveryEmail: mocks.scheduleRecovery,
 }));
 
 vi.mock('@/lib/bot-protection', () => ({
@@ -146,6 +153,7 @@ vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
 
 import { requestInvoiceRegistration } from '../../src/app/(public)/events/[eventSlug]/register/actions';
 import { createGroupOrder } from '../../src/app/(public)/events/[eventSlug]/register/group/actions';
+import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
 
 const INVOICE_INPUT = {
   eventId: 'evt-1',
@@ -198,7 +206,10 @@ describe('requestInvoiceRegistration termsAccepted gate (#20)', () => {
       async (fn: (tx: unknown) => Promise<unknown>) => {
         const termsRows: Array<Record<string, unknown>> = [];
         const tx = {
+          $queryRaw: vi.fn(async () => [{ id: 'email-match' }]),
+          registration: { findFirst: mocks.txRegistrationFindFirst },
           ticketOrder: {
+            findUnique: mocks.txTicketOrderFindUnique,
             create: vi.fn().mockResolvedValue({
               id: 'order-1',
               invoice: { accessToken: 'inv-token-1' },
@@ -277,6 +288,79 @@ describe('requestInvoiceRegistration termsAccepted gate (#20)', () => {
     expect(result).toEqual({ error: TERMS_UPDATED_WHILE_REGISTERING_ERROR });
     expect(mocks.registrationCreate).not.toHaveBeenCalled();
     expect(mocks.termsAcceptanceCreate).not.toHaveBeenCalled();
+  });
+
+  describe('duplicate guard and idempotent retries (#2001)', () => {
+    const existingRow = { id: 'reg-existing', clerkUserId: null, status: 'CONFIRMED' };
+    const committedOrderA = {
+      eventId: 'evt-1',
+      invoice: { accessToken: 'inv-token-A' },
+      registrations: [{ id: 'reg-A' }],
+    };
+
+    it("replays A's committed order when B's transaction sees it by requestKey", async () => {
+      mocks.txTicketOrderFindUnique.mockResolvedValueOnce(committedOrderA);
+
+      const result = await requestInvoiceRegistration(INVOICE_INPUT);
+
+      expect(result).toEqual({ data: { registrationId: 'reg-A', invoiceToken: 'inv-token-A' } });
+      expect(mocks.txRegistrationFindFirst).not.toHaveBeenCalled();
+      expect(mocks.registrationCreate).not.toHaveBeenCalled();
+      expect(mocks.scheduleRecovery).not.toHaveBeenCalled();
+    });
+
+    it("returns A's order, not ALREADY_REGISTERED, when B's guard sees A's registration", async () => {
+      mocks.txRegistrationFindFirst.mockResolvedValueOnce(existingRow);
+      mocks.ticketOrderFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(committedOrderA);
+
+      const result = await requestInvoiceRegistration(INVOICE_INPUT);
+
+      expect(result).toEqual({ data: { registrationId: 'reg-A', invoiceToken: 'inv-token-A' } });
+      expect(mocks.registrationCreate).not.toHaveBeenCalled();
+      expect(mocks.scheduleRecovery).not.toHaveBeenCalled();
+    });
+
+    function storedRegistration(status: string) {
+      mocks.txRegistrationFindFirst.mockImplementation(
+        async ({ where }: { where: { status: { in: string[] } } }) =>
+          where.status.in.includes(status) ? { id: 'reg-existing', clerkUserId: null, status } : null
+      );
+    }
+
+    afterEach(() => {
+      mocks.txRegistrationFindFirst.mockReset();
+    });
+
+    it('anonymous duplicate with no order for this requestKey: explicit message, code, recovery email', async () => {
+      mocks.txRegistrationFindFirst.mockResolvedValueOnce(existingRow);
+
+      const result = await requestInvoiceRegistration(INVOICE_INPUT);
+
+      expect(result).toEqual({ error: ALREADY_REGISTERED_MESSAGE, code: 'ALREADY_REGISTERED' });
+      expect(mocks.scheduleRecovery).toHaveBeenCalledWith('reg-existing');
+      expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    });
+
+    it('an unpaid PENDING registration for the email does not block a new invoice request', async () => {
+      storedRegistration('PENDING');
+
+      const result = await requestInvoiceRegistration(INVOICE_INPUT);
+
+      expect(result).toEqual({ data: { registrationId: 'reg-invoice-1', invoiceToken: 'inv-token-1' } });
+      expect(mocks.txRegistrationFindFirst).toHaveBeenCalledTimes(1);
+      expect(mocks.registrationCreate).toHaveBeenCalledTimes(1);
+      expect(mocks.scheduleRecovery).not.toHaveBeenCalled();
+    });
+
+    it('a CONFIRMED registration for the email still blocks the invoice request', async () => {
+      storedRegistration('CONFIRMED');
+
+      const result = await requestInvoiceRegistration(INVOICE_INPUT);
+
+      expect(result).toEqual({ error: ALREADY_REGISTERED_MESSAGE, code: 'ALREADY_REGISTERED' });
+      expect(mocks.scheduleRecovery).toHaveBeenCalledWith('reg-existing');
+      expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    });
   });
 });
 

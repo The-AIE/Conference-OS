@@ -57,12 +57,15 @@ import {
   profileCfpSubmissionsWhere,
 } from "@/lib/cfp-submission-claim";
 
-/** In-memory stand-in for `lower(btrim("email")) = ANY($1::text[])`. */
+/**
+ * In-memory stand-in for `lower(btrim("email", $trim)) = ANY($emails::text[])`.
+ * JavaScript trim removes exactly the bound trim set (people-normalize.test.ts).
+ */
 function applyQueryRaw(query: RawQuery): Array<{ id: string }> {
   if (!query.sql.includes('FROM "CfpSubmission"')) {
     throw new Error(`unexpected raw query: ${query.sql}`);
   }
-  const emails = query.values[0] as string[];
+  const emails = query.values.find(Array.isArray) as string[];
   return mocks.rows
     .filter((row) => emails.includes(row.email.trim().toLowerCase()))
     .map((row) => ({ id: row.id }));
@@ -201,7 +204,7 @@ describe("claimCfpSubmissionsForCurrentUser (#2001)", () => {
     });
     expect(rowById("cfp_unverified").clerkUserId).toBeNull();
     const query = mocks.queryRaw.mock.calls[0]?.[0] as RawQuery;
-    expect(query.values).toEqual([["ada@personal.example"]]);
+    expect(query.values).toEqual([expect.any(String), ["ada@personal.example"]]);
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 
@@ -233,8 +236,8 @@ describe("claimCfpSubmissionsForCurrentUser (#2001)", () => {
     await claimCfpSubmissionsForCurrentUser();
 
     const query = mocks.queryRaw.mock.calls[0]?.[0] as RawQuery;
-    expect(query.sql).toContain('lower(btrim("email")) = ANY(');
-    expect(query.values).toEqual([["ada_smith@example.com"]]);
+    expect(query.sql).toContain('lower(btrim("email", ?::text)) = ANY(');
+    expect(query.values).toEqual([expect.any(String), ["ada_smith@example.com"]]);
     expect(query.sql).not.toContain("ada_smith");
     const sent = JSON.stringify(mocks.updateMany.mock.calls[0]?.[0]);
     expect(sent).not.toContain("insensitive");

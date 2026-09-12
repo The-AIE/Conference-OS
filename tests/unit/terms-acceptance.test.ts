@@ -469,8 +469,13 @@ const actionMocks = vi.hoisted(() => ({
   resolveConsentSourceIp: vi.fn(),
   claimImported: vi.fn(),
   issueConfirmationToken: vi.fn(),
+  registrationFindFirst: vi.fn(),
+  scheduleRecovery: vi.fn(),
 }));
 
+vi.mock('@/lib/registrations/recovery-email', () => ({
+  scheduleRegistrationRecoveryEmail: actionMocks.scheduleRecovery,
+}));
 vi.mock('@/lib/bot-protection', () => ({
   assertNotBot: actionMocks.assertNotBot,
 }));
@@ -581,6 +586,8 @@ vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
 }));
 
 import { createRegistration } from '../../src/app/(public)/events/[eventSlug]/register/actions';
+import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
+import { validateRegistrationAnswers } from '@/lib/registration-questions';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 
 const BASE_INPUT = {
@@ -607,6 +614,7 @@ describe('createRegistration termsAccepted gate (#20)', () => {
     actionMocks.organizationLegalDocumentFindUnique.mockResolvedValue(null);
     actionMocks.resolveConsentSourceIp.mockResolvedValue('203.0.113.50');
     actionMocks.claimImported.mockResolvedValue(undefined);
+    actionMocks.registrationFindFirst.mockResolvedValue(null);
     actionMocks.issueConfirmationToken.mockReturnValue('tok_test');
     actionMocks.termsAcceptanceCreate.mockResolvedValue({ id: 'ta-1' });
 
@@ -617,6 +625,8 @@ describe('createRegistration termsAccepted gate (#20)', () => {
         const registrations: Array<Record<string, unknown>> = [];
         const termsRows: Array<Record<string, unknown>> = [];
         const tx = {
+          $queryRaw: vi.fn(async () => [{ id: 'email-match' }]),
+          registration: { findFirst: actionMocks.registrationFindFirst },
           registrationQuestion: {
             findMany: vi.fn().mockResolvedValue([]),
           },
@@ -850,5 +860,189 @@ describe('createRegistration termsAccepted gate (#20)', () => {
 
     await createRegistration({ ...BASE_INPUT, termsAccepted: true });
     expect(actionMocks.runInventoryTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  describe('duplicate registration guard (#2001)', () => {
+    const jane = {
+      id: 'user_member',
+      email: 'jane@example.com',
+      verifiedEmails: ['jane@example.com'],
+      firstName: 'Jane',
+      lastName: 'Doe',
+      imageUrl: null,
+      role: 'attendee',
+    };
+    const ALREADY_REGISTERED = { error: ALREADY_REGISTERED_MESSAGE, code: 'ALREADY_REGISTERED' };
+
+    /** Rows stored for this (event, email); the guard's status filter is applied to them. */
+    let stored: Array<{ id: string; status: string }> = [];
+
+    beforeEach(() => {
+      stored = [];
+      actionMocks.registrationFindFirst.mockImplementation(
+        async ({ where }: { where: { status: { in: string[] } } }) => {
+          const hit = stored.find((candidate) => where.status.in.includes(candidate.status));
+          return hit ? { ...hit, clerkUserId: null } : null;
+        }
+      );
+    });
+
+    it('anonymous duplicate: explicit message and code, recovery email, no second registration', async () => {
+      stored = [{ id: 'reg-existing', status: 'CONFIRMED' }];
+
+      const result = await createRegistration({
+        ...BASE_INPUT,
+        email: '  JANE@Example.COM ',
+        termsAccepted: true,
+      });
+
+      expect(result).toEqual(ALREADY_REGISTERED);
+      expect(ALREADY_REGISTERED_MESSAGE).toBe(
+        "You're already registered for this event with this email. We've sent your ticket details to that address."
+      );
+      expect(actionMocks.scheduleRecovery).toHaveBeenCalledWith('reg-existing');
+      expect(actionMocks.registrationFindFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ eventId: 'evt-1', id: { in: ['email-match'] } }),
+        })
+      );
+      expect(actionMocks.registrationCreate).not.toHaveBeenCalled();
+      expect(actionMocks.termsAcceptanceCreate).not.toHaveBeenCalled();
+      expect(actionMocks.claimImported).not.toHaveBeenCalled();
+    });
+
+    it('signed in with a different email: explicit message and recovery email, but no claim', async () => {
+      vi.mocked(getCurrentUserOrTestIdentity).mockResolvedValueOnce({
+        ...jane,
+        email: 'other@example.com',
+        verifiedEmails: ['other@example.com'],
+      });
+      stored = [{ id: 'reg-existing', status: 'CONFIRMED' }];
+
+      const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true });
+
+      expect(result).toEqual(ALREADY_REGISTERED);
+      expect(actionMocks.scheduleRecovery).toHaveBeenCalledWith('reg-existing');
+      expect(actionMocks.claimImported).not.toHaveBeenCalled();
+    });
+
+    it('verified owner: explicit message, recovery email, and the existing claim', async () => {
+      vi.mocked(getCurrentUserOrTestIdentity).mockResolvedValueOnce(jane);
+      stored = [{ id: 'reg-existing', status: 'CONFIRMED' }];
+
+      const result = await createRegistration({ ...BASE_INPUT, email: 'Jane@Example.com', termsAccepted: true });
+
+      expect(result).toEqual(ALREADY_REGISTERED);
+      expect(actionMocks.claimImported).toHaveBeenCalledTimes(1);
+      expect(actionMocks.scheduleRecovery).toHaveBeenCalledWith('reg-existing');
+      expect(actionMocks.registrationCreate).not.toHaveBeenCalled();
+    });
+
+    const ada = {
+      ...jane,
+      id: 'user_ada',
+      email: 'ada@personal.example',
+      verifiedEmails: ['ada@personal.example', 'ada@work.example'],
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+    };
+
+    it('verified secondary email: explicit message, recovery email, and the existing claim', async () => {
+      vi.mocked(getCurrentUserOrTestIdentity).mockResolvedValueOnce(ada);
+      stored = [{ id: 'reg-existing', status: 'CONFIRMED' }];
+
+      const result = await createRegistration({ ...BASE_INPUT, email: 'ada@work.example', termsAccepted: true });
+
+      expect(result).toEqual(ALREADY_REGISTERED);
+      expect(actionMocks.scheduleRecovery).toHaveBeenCalledWith('reg-existing');
+      expect(actionMocks.claimImported).toHaveBeenCalledTimes(1);
+      expect(actionMocks.registrationCreate).not.toHaveBeenCalled();
+    });
+
+    it('address not in verifiedEmails: explicit message and recovery email, but no claim', async () => {
+      vi.mocked(getCurrentUserOrTestIdentity).mockResolvedValueOnce(ada);
+      stored = [{ id: 'reg-existing', status: 'CONFIRMED' }];
+
+      const result = await createRegistration({ ...BASE_INPUT, email: 'ada@unverified.example', termsAccepted: true });
+
+      expect(result).toEqual(ALREADY_REGISTERED);
+      expect(actionMocks.scheduleRecovery).toHaveBeenCalledWith('reg-existing');
+      expect(actionMocks.claimImported).not.toHaveBeenCalled();
+    });
+
+    it('checked-in and disputed registrations block like confirmed ones', async () => {
+      for (const status of ['CHECKED_IN', 'DISPUTED']) {
+        stored = [{ id: `reg-${status}`, status }];
+        await expect(createRegistration({ ...BASE_INPUT, termsAccepted: true })).resolves.toEqual(ALREADY_REGISTERED);
+        expect(actionMocks.scheduleRecovery).toHaveBeenLastCalledWith(`reg-${status}`);
+      }
+      expect(actionMocks.registrationCreate).not.toHaveBeenCalled();
+    });
+
+    it('no active duplicate: registers normally and sends nothing', async () => {
+      stored = [{ id: 'reg-cancelled', status: 'CANCELLED' }];
+
+      const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true });
+
+      expect(result.error).toBeUndefined();
+      expect(actionMocks.registrationCreate).toHaveBeenCalledTimes(1);
+      expect(actionMocks.scheduleRecovery).not.toHaveBeenCalled();
+    });
+
+    it('cancelled paid checkout: returning to the form registers again and reaches checkout', async () => {
+      actionMocks.ticketTypeFindFirst.mockResolvedValue({ price: 5000 });
+
+      // 1. Paid ticket: a PENDING registration is created and the client goes to Stripe.
+      const first = await createRegistration({ ...BASE_INPUT, termsAccepted: true });
+      expect(first.error).toBeUndefined();
+      expect(actionMocks.createRegistrationInInventoryTransaction.mock.calls[0][1].data.status).toBe('PENDING');
+      // 2. They cancel in Stripe. The hold stays PENDING (still live) and they land back on the form.
+      stored = [{ id: first.data!.id, status: 'PENDING' }];
+
+      // 3. They submit again: no duplicate error, a new PENDING registration whose
+      //    id register-client sends to /api/checkout.
+      const retry = await createRegistration({ ...BASE_INPUT, termsAccepted: true });
+      expect(retry.code).toBeUndefined();
+      expect(retry.error).toBeUndefined();
+      expect(retry.data?.id).toMatch(/^reg-/);
+      expect(actionMocks.createRegistrationInInventoryTransaction).toHaveBeenCalledTimes(2);
+      expect(actionMocks.createRegistrationInInventoryTransaction.mock.calls[1][1].data.status).toBe('PENDING');
+      expect(actionMocks.scheduleRecovery).not.toHaveBeenCalled();
+
+      // 4. Once a checkout is paid (CONFIRMED), the next attempt is a duplicate.
+      stored = [{ id: first.data!.id, status: 'CONFIRMED' }];
+      await expect(createRegistration({ ...BASE_INPUT, termsAccepted: true })).resolves.toEqual(ALREADY_REGISTERED);
+      expect(actionMocks.createRegistrationInInventoryTransaction).toHaveBeenCalledTimes(2);
+    });
+
+    it('a missing required answer gets the validation error even when the email is registered', async () => {
+      stored = [{ id: 'reg-existing', status: 'CONFIRMED' }];
+      vi.mocked(validateRegistrationAnswers).mockReturnValueOnce({
+        ok: false,
+        error: 'Answer "Company" to continue.',
+      } as never);
+
+      const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true });
+
+      expect(result).toEqual({ error: 'Answer "Company" to continue.' });
+      expect(actionMocks.registrationFindFirst).not.toHaveBeenCalled();
+      expect(actionMocks.scheduleRecovery).not.toHaveBeenCalled();
+      expect(actionMocks.registrationCreate).not.toHaveBeenCalled();
+    });
+
+    it('no duplicate but registration fails for another reason: other error, nothing sent', async () => {
+      actionMocks.organizationFindFirst.mockResolvedValue({ id: 'org-1' });
+      actionMocks.organizationLegalDocumentFindUnique.mockResolvedValue({
+        body: 'Live terms',
+        isPublished: true,
+        updatedAt: new Date('2026-08-01T00:00:00.000Z'),
+      });
+
+      const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true });
+
+      expect(result.error).toBeTruthy();
+      expect(result.error).not.toBe(ALREADY_REGISTERED_MESSAGE);
+      expect(actionMocks.scheduleRecovery).not.toHaveBeenCalled();
+    });
   });
 });

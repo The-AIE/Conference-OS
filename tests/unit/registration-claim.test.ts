@@ -59,12 +59,15 @@ const IMPORTED_METADATA = {
   importedAt: "2026-08-08T00:00:00.000Z",
 };
 
-/** In-memory stand-in for `lower(btrim("email")) = ANY($1::text[])`. */
+/**
+ * In-memory stand-in for `lower(btrim("email", $trim)) = ANY($emails::text[])`.
+ * JavaScript trim removes exactly the bound trim set (people-normalize.test.ts).
+ */
 function applyQueryRaw(query: RawQuery): Array<{ id: string }> {
   if (!query.sql.includes('FROM "Registration"')) {
     throw new Error(`unexpected raw query: ${query.sql}`);
   }
-  const emails = query.values[0] as string[];
+  const emails = query.values.find(Array.isArray) as string[];
   return mocks.rows
     .filter((row) => emails.includes(row.email.trim().toLowerCase()))
     .map((row) => ({ id: row.id }));
@@ -106,7 +109,7 @@ function matches(row: Row, where: Where): boolean {
 /** Emails the claim matched with: the single bound array parameter. */
 function queriedEmails(): string[] {
   const query = mocks.queryRaw.mock.calls[0]?.[0] as RawQuery | undefined;
-  return (query?.values[0] as string[] | undefined) ?? [];
+  return (query?.values.find(Array.isArray) as string[] | undefined) ?? [];
 }
 
 function rowById(id: string): Row {
@@ -491,8 +494,9 @@ describe("claimImportedRegistrationsForCurrentUser (#1180 / #1144 / #2001)", () 
       ).resolves.toEqual({ claimed: 1 });
 
       const query = mocks.queryRaw.mock.calls[0]?.[0] as RawQuery;
-      expect(query.sql).toContain('lower(btrim("email")) = ANY(');
+      expect(query.sql).toContain('lower(btrim("email", ?::text)) = ANY(');
       expect(query.values).toEqual([
+        expect.any(String),
         ["ada_smith@example.com", "a%@example.com"],
       ]);
       expect(query.sql).not.toContain("ada_smith");

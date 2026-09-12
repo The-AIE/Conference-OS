@@ -44,6 +44,7 @@ import {
   runInventoryTransaction,
   TicketInventoryError,
 } from "@/app/(public)/events/[eventSlug]/register/inventory";
+import { assertNoActiveRegistration } from "@/lib/registrations/existing";
 import {
   validateRegistrationAnswers,
   type RegistrationAnswerInput,
@@ -1250,6 +1251,10 @@ export async function claimCompTicket(input: ClaimCompTicketInput): Promise<{
         input.answers ?? {}
       );
       if (!validation.ok) throw new Error(`CLAIM:${validation.error}`);
+
+      // #2001: already registered on this email → AlreadyRegisteredError
+      // propagates with its plain message; the pass stays unclaimed.
+      await assertNoActiveRegistration(seat.eventId, email, tx);
 
       // Create real registration without payment; occupies inventory.
       // requireTicketSalesOpen: false — comps redeem even when public sales close.

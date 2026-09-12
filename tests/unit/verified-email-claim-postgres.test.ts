@@ -274,6 +274,46 @@ describe.runIf(Boolean(POSTGRES_BIN))(
       ).toEqual(['cfp_dot', 'cfp_spaces']);
     });
 
+    it('trims exactly what JavaScript trim does on the stored side: tabs, line breaks, NBSP and BOM, never an interior space', async () => {
+      await insertRegistration('reg_tab_crlf', '\tJane@Example.com\r\n', null);
+      await insertRegistration('reg_space_bom', ' jane@example.com\uFEFF', null);
+      await insertRegistration('reg_nbsp_ideographic', '\u00A0JANE@example.com\u3000', null);
+      await insertRegistration('reg_interior', 'jane @example.com', null);
+      await insertCfp('cfp_tab_crlf', '\tJane@Example.com\r\n', null, 'Tab talk');
+      await insertCfp('cfp_space_bom', ' jane@example.com\uFEFF', null, 'BOM talk');
+      await insertCfp('cfp_interior', 'jane @example.com', null, 'Interior talk');
+
+      expect(
+        (await findIdsMatchingVerifiedEmails('registration', ['jane@example.com'])).sort(),
+      ).toEqual(['reg_nbsp_ideographic', 'reg_space_bom', 'reg_tab_crlf']);
+      expect(
+        (await findIdsMatchingVerifiedEmails('cfpSubmission', ['jane@example.com'])).sort(),
+      ).toEqual(['cfp_space_bom', 'cfp_tab_crlf']);
+
+      authMocks.getCurrentUser.mockResolvedValue(actor('user_jane', ['jane@example.com']));
+      await expect(claimImportedRegistrationsForCurrentUser()).resolves.toEqual({
+        claimed: 3,
+      });
+      expect(await registrationOwner('reg_tab_crlf')).toBe('user_jane');
+      expect(await registrationOwner('reg_interior')).toBeNull();
+    });
+
+    it('public register duplicate path: a verified ada_smith@ claims its own null-owner registration, never one stored as ada.smith@', async () => {
+      // The v1 API now stores clerkUserId null (#2001), so both rows are
+      // claimable by email; only the literal match may take one.
+      await insertRegistration('reg_v1_dot', 'ada.smith@example.com', null);
+      await insertRegistration('reg_v1_underscore', 'ada_smith@example.com', null);
+      authMocks.getCurrentUser.mockResolvedValue(
+        actor('user_underscore', ['ada_smith@example.com']),
+      );
+
+      await expect(claimImportedRegistrationsForCurrentUser()).resolves.toEqual({
+        claimed: 1,
+      });
+      expect(await registrationOwner('reg_v1_underscore')).toBe('user_underscore');
+      expect(await registrationOwner('reg_v1_dot')).toBeNull();
+    });
+
     it('the registration claim never claims through a wildcard and claims a stored address with spaces', async () => {
       await insertRegistration('reg_spaces', ' Ada.Smith@Example.com ', null);
 

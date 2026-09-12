@@ -267,3 +267,68 @@ evidence for triage, not authority to grant sponsor status or benefits.
   line alone.
 - **Transfer fails:** reload the destination state and retry only after
   confirming it still exists and is permitted.
+
+## Duplicate people checks
+
+Before ConferenceOS adds a person to an event, it checks whether that event
+already has an active registration under the same email. One person should
+never end up holding two tickets for one event.
+
+### What the checks catch
+
+A registration matches when it's for the same event and uses the same email.
+Capital letters don't matter, and spaces, tabs and line breaks around an email
+are ignored, so `Jane@Example.com ` and `jane@example.com` are the same email.
+
+Only confirmed, checked-in, and disputed registrations count as a match. These
+don't count:
+
+- cancelled registrations, including refunded ones;
+- unpaid checkouts, including unpaid invoices. Someone who leaves card checkout
+  without paying can come back to the form and try again;
+- unclaimed seats in a group order, which carry the buyer's email until someone
+  claims them.
+
+### What happens when someone registers twice
+
+The same thing happens whether or not the person is signed in.
+
+| Where the person is added | What happens |
+| --- | --- |
+| Public registration or invoice request | No second registration. They see "You're already registered for this event with this email. We've sent your ticket details to that address." |
+| Group seat, invitation, or sponsor pass claim | The claim stops with the same message. The seat, invitation, or pass stays unclaimed. |
+| Scholarship or media approval | Organizers see "This person already has an active registration for this event under the same email, so no second ticket was created." The application stays undecided and no email goes out. |
+| API (`POST /api/v1/events/{slug}/registrations`) | Returns `409` with code `ALREADY_REGISTERED`. |
+| Buying a group order | Not checked. A buyer who already has a ticket may be buying seats for their team. |
+
+Whenever the "already registered" message appears, the existing registrant
+gets a short email with the event name and a link to their registration. It
+goes to the address on the registration, never to the address typed into the
+form, and at most once every 10 minutes per email and event.
+
+Because the message is plain, anyone who types an email into a registration
+form can tell whether it's registered for that event. This was a deliberate
+choice: the message is clearer for attendees, most event sites work this way,
+and the ticket details still go only to the registrant.
+
+Registering again while signed in with that email verified also links any
+imported or unowned registration for it to their account, so they can see
+their ticket. Nobody else gets that link.
+
+A talk proposal from an email that already sent proposals for the event is
+still accepted, because people often propose more than one talk. When the
+person is signed in with that email verified, the confirmation tells them how
+many earlier proposals we have from that email. Nobody else sees a count.
+
+To find the registration that already exists, open the event's
+**Registrations** page and search for the email.
+
+### Why accounts aren't merged automatically
+
+Sign-in accounts live in Clerk, not in ConferenceOS. Someone who signed up with
+two different emails has two Clerk accounts, and ConferenceOS can't be sure
+they belong to the same person. Merging the wrong two accounts would hand one
+person's tickets and history to someone else, so nothing merges on its own.
+
+The account owner removes a duplicate sign-in account in the Clerk dashboard.
+After that, the person signs in with the account they kept.

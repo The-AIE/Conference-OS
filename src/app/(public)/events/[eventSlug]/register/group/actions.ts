@@ -48,6 +48,12 @@ import {
   TermsDocumentStaleError,
   type CreateTermsAcceptanceInput,
 } from "@/lib/terms-acceptance";
+import {
+  AlreadyRegisteredError,
+  assertNoActiveRegistration,
+} from "@/lib/registrations/existing";
+import { respondToDuplicateRegistration } from "@/lib/registrations/duplicate-response";
+import { getCurrentUserOrTestIdentity } from "@/lib/test-mode-server";
 
 const log = createLogger("register-group-actions");
 
@@ -452,6 +458,9 @@ export async function claimGroupSeat(
         throw new Error("SEAT:This group order is not ready for claims");
       if (seat.groupOrder.claimExpiresAt <= new Date())
         throw new Error("SEAT:This claim link has expired");
+      // #2001: the claimant already holds a ticket on this email. The seat's
+      // own unclaimed placeholder is excluded by the guard.
+      await assertNoActiveRegistration(seat.groupOrder.eventId, email, tx);
       const questions = await tx.registrationQuestion.findMany({
         where: { eventId: seat.groupOrder.eventId, active: true },
         select: {
@@ -546,6 +555,14 @@ export async function claimGroupSeat(
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("SEAT:"))
       return { error: error.message.slice(5) };
+    if (error instanceof AlreadyRegisteredError) {
+      // #2001: a claim token doesn't prove the typed email is the caller's.
+      // Plain message plus the recovery email; claiming a seat never needs
+      // ownership of the existing registration, so no claim runs here.
+      const actor = await getCurrentUserOrTestIdentity().catch(() => null);
+      const { error: message, code } = respondToDuplicateRegistration(error, actor, input.email);
+      return { error: message, code };
+    }
     log.error("Error claiming group seat:", error instanceof Error ? error.message : "unknown");
     return { error: "Failed to claim seat" };
   }

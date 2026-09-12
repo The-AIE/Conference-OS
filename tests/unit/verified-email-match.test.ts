@@ -18,26 +18,31 @@ import {
   findIdsMatchingVerifiedEmails,
   verifiedEmailMatchIdsSql,
 } from "@/lib/identity/verified-email-match";
+import { EMAIL_TRIM_CHARACTERS } from "@/lib/people/normalize";
 
 describe("verifiedEmailMatchIdsSql (#2001)", () => {
-  it("builds a literal, case- and space-insensitive equality with the emails as ONE bound parameter", () => {
+  it("builds a literal, case- and whitespace-insensitive equality with the emails as ONE bound parameter", () => {
     const emails = ["ada_smith@example.com", "a%@example.com"];
     const query = verifiedEmailMatchIdsSql("registration", emails);
 
     expect(query.sql).toBe(
-      'SELECT "id" FROM "Registration" WHERE lower(btrim("email")) = ANY(?::text[])',
+      'SELECT "id" FROM "Registration" WHERE lower(btrim("email", ?::text)) = ANY(?::text[])',
     );
-    expect(query.values).toEqual([emails]);
+    // The trim set (exactly JavaScript's trim) is bound, never interpolated.
+    expect(query.values).toEqual([EMAIL_TRIM_CHARACTERS, emails]);
     for (const email of emails) expect(query.sql).not.toContain(email);
+    for (const character of "\t\r\n\u00A0\uFEFF") {
+      expect(query.sql).not.toContain(character);
+    }
     expect(query.sql).not.toMatch(/\bI?LIKE\b|SIMILAR TO|~/i);
   });
 
   it("targets the CFP submission table from the fixed whitelist", () => {
     const query = verifiedEmailMatchIdsSql("cfpSubmission", ["ada@example.com"]);
     expect(query.sql).toBe(
-      'SELECT "id" FROM "CfpSubmission" WHERE lower(btrim("email")) = ANY(?::text[])',
+      'SELECT "id" FROM "CfpSubmission" WHERE lower(btrim("email", ?::text)) = ANY(?::text[])',
     );
-    expect(query.values).toEqual([["ada@example.com"]]);
+    expect(query.values).toEqual([EMAIL_TRIM_CHARACTERS, ["ada@example.com"]]);
   });
 });
 
@@ -58,7 +63,7 @@ describe("findIdsMatchingVerifiedEmails (#2001)", () => {
     ).resolves.toEqual(["reg_1", "reg_2"]);
     expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
     const query = mocks.queryRaw.mock.calls[0]?.[0] as { values: unknown[] };
-    expect(query.values).toEqual([["ada@example.com"]]);
+    expect(query.values).toEqual([EMAIL_TRIM_CHARACTERS, ["ada@example.com"]]);
   });
 
   it("never queries without a usable email", async () => {

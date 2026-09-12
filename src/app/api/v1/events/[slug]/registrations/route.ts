@@ -22,6 +22,8 @@ import {
   parsePagination,
   parseQuery,
 } from "@/lib/api-validation";
+import { normalizeEmail } from "@/lib/people/normalize";
+import { findActiveRegistration } from "@/lib/registrations/existing";
 
 const registrationsListQuerySchema = z.object({
   status: z.string().optional(),
@@ -278,14 +280,30 @@ export async function POST(
       );
     }
 
+    const normalizedEmail = normalizeEmail(email) ?? email;
+    // #2001: one active registration per (event, email). CANCELLED imports
+    // are history rather than a ticket, so they skip the check.
+    if (
+      registrationStatus !== RegistrationStatus.CANCELLED &&
+      (await findActiveRegistration(event.id, normalizedEmail))
+    ) {
+      return apiError(
+        "An active registration already exists for this email on this event",
+        409,
+        "ALREADY_REGISTERED"
+      );
+    }
+
     const registrationData: Prisma.RegistrationUncheckedCreateInput = {
       eventId: event.id,
       ticketTypeId,
+      // #2001: never store an email as the owner id; null rows are claimed
+      // on first verified sign-in.
       clerkUserId:
-        typeof clerkUserId === "string" && clerkUserId ? clerkUserId : email,
+        typeof clerkUserId === "string" && clerkUserId ? clerkUserId : null,
       firstName,
       lastName,
-      email,
+      email: normalizedEmail,
       organization: typeof organization === "string" ? organization : null,
       jobTitle: typeof jobTitle === "string" ? jobTitle : null,
       xHandle: typeof xHandle === "string" ? xHandle : null,

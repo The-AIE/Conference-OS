@@ -77,6 +77,7 @@ import {
 } from '@/app/(public)/events/[eventSlug]/media/actions';
 import { TicketInventoryError } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import { mediaResourcesPath } from '@/lib/media-resources';
+import { DUPLICATE_REGISTRATION_ORGANIZER_MESSAGE } from '@/lib/registrations/existing';
 
 const application = {
   id: 'media_1',
@@ -117,10 +118,15 @@ const fakeTx = {
   auditLog: {
     create: vi.fn(),
   },
+  $queryRaw: vi.fn(async () => [{ id: 'email-match' }]),
+  registration: {
+    findFirst: vi.fn(),
+  },
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  fakeTx.registration.findFirst.mockResolvedValue(null);
   mocks.requireAdmin.mockResolvedValue('admin_user_1');
   mocks.assertNotDemoEvent.mockResolvedValue(undefined);
   mocks.applicationFindUnique.mockResolvedValue(application);
@@ -448,3 +454,28 @@ function stubTwoSubmittedApplications() {
       Promise.resolve(byId[args.where.id] ? { status: 'SUBMITTED' } : null)
   );
 }
+
+describe('media approval — duplicate registration guard (#2001)', () => {
+  it('blocks approval when the applicant already has an active registration on this email', async () => {
+    fakeTx.registration.findFirst.mockResolvedValue({
+      id: 'reg-existing',
+      clerkUserId: null,
+      status: 'CONFIRMED',
+    });
+
+    const result = await updateMediaRegistrationStatus(
+      'media_1',
+      'APPROVED',
+      'Looks solid',
+      'ticket-media'
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      error: DUPLICATE_REGISTRATION_ORGANIZER_MESSAGE,
+    });
+    expect(mocks.createRegistrationInInventoryTransaction).not.toHaveBeenCalled();
+    expect(fakeTx.mediaRegistration.updateMany).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+});

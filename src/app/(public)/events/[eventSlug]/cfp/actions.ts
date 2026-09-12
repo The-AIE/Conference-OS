@@ -35,6 +35,9 @@ import { recordActivity } from '@/lib/activity-write-server';
 import { notifyCfpReceived, notifyCfpStatusChange } from '@/lib/cfp-comms';
 import { parseCfpCommunicationSettingsInput } from '@/lib/cfp-templates';
 import { sendEmail } from '@/lib/resend';
+import { findIdsByEmail } from '@/lib/people/email-match';
+import { callerHasVerifiedEmail } from '@/lib/people/normalize';
+import type { VerifiedEmailSource } from '@/lib/identity/verified-emails';
 
 const log = createLogger("eventslug-cfp-actions");
 
@@ -45,6 +48,30 @@ function hasPrismaCode(error: unknown, code: string): boolean {
     'code' in error &&
     (error as { code?: unknown }).code === code
   );
+}
+
+/**
+ * #2001: people legitimately send several talks, so a repeat email is
+ * accepted — this only builds a non-blocking notice. Shown only to a caller
+ * signed in with that email verified, so nobody learns another person's
+ * proposal count. Null on zero, not the owner, or failure.
+ */
+async function priorCfpSubmissionNotice(
+  eventId: string,
+  email: string,
+  submissionId: string,
+  actor: VerifiedEmailSource | null
+): Promise<string | null> {
+  if (!callerHasVerifiedEmail(actor, email)) return null;
+  try {
+    const matchIds = await findIdsByEmail('CfpSubmission', eventId, [email]);
+    const prior = matchIds.filter((id) => id !== submissionId).length;
+    if (prior < 1) return null;
+    return `You've already sent us ${prior} ${prior === 1 ? 'proposal' : 'proposals'} for this event with this email.`;
+  } catch (error) {
+    log.error('CFP prior-submission count failed (submission still accepted):', error instanceof Error ? error.name : 'unknown');
+    return null;
+  }
 }
 
 export async function submitCfpProposal(
@@ -301,11 +328,20 @@ export async function submitCfpProposal(
       });
     }
 
+    const notice = await priorCfpSubmissionNotice(
+      event.id,
+      submission.email,
+      submission.id,
+      // A replayed request never reads identity; no notice on replays.
+      createdThisRequest ? await getCurrentUserOrTestIdentity().catch(() => null) : null
+    );
+
     return {
       success: true,
       data: {
         submissionId: submission.id,
         message: 'Your CFP submission has been received successfully',
+        ...(notice ? { notice } : {}),
       },
     };
   } catch (error) {

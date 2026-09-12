@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   registrationCreate: vi.fn(),
   registrationFindMany: vi.fn(),
   registrationCount: vi.fn(),
+  registrationFindFirst: vi.fn(),
   createRegistrationWithInventory: vi.fn(),
   notifySlackRegistrationConfirmed: vi.fn(),
 }));
@@ -26,12 +27,14 @@ vi.mock('@/lib/api-auth', async (importOriginal) => {
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $queryRaw: vi.fn(async () => [{ id: 'email-match' }]),
     event: { findUnique: mocks.eventFindUnique },
     ticketType: { findUnique: mocks.ticketTypeFindUnique },
     registration: {
       create: mocks.registrationCreate,
       findMany: mocks.registrationFindMany,
       count: mocks.registrationCount,
+      findFirst: mocks.registrationFindFirst,
     },
   },
 }));
@@ -371,5 +374,77 @@ describe('registrations API inventory enforcement', () => {
     expect(body.meta).toEqual({ code: 'INVENTORY_BUSY' });
     expect(mocks.registrationCreate).not.toHaveBeenCalled();
     expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+  });
+});
+
+describe('registrations API duplicate guard (#2001)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.validateApiKey.mockResolvedValue({
+      keyId: 'key-1',
+      eventId: 'event-2',
+      scopes: ['registrations:write'],
+    });
+    mocks.eventFindUnique.mockResolvedValue({ id: 'event-2' });
+    mocks.ticketTypeFindUnique.mockResolvedValue({
+      id: 'ticket-2',
+      eventId: 'event-2',
+      name: 'General admission',
+    });
+    mocks.registrationFindFirst.mockResolvedValue(null);
+    mocks.createRegistrationWithInventory.mockResolvedValue(createdRegistration);
+    mocks.registrationCreate.mockResolvedValue(createdRegistration);
+  });
+
+  it('returns 409 ALREADY_REGISTERED for an active registration under a different-case email', async () => {
+    mocks.registrationFindFirst.mockResolvedValue({
+      id: 'registration-0',
+      clerkUserId: null,
+      status: 'CONFIRMED',
+    });
+
+    const response = await POST(request({ email: ' ADA@Example.com ' }), {
+      params: Promise.resolve({ slug: 'event-two' }),
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body).toMatchObject({ success: false, meta: { code: 'ALREADY_REGISTERED' } });
+    expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          eventId: 'event-2',
+          id: { in: ['email-match'] },
+        }),
+      })
+    );
+    expect(mocks.createRegistrationWithInventory).not.toHaveBeenCalled();
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('stores the normalized email and a null owner id, never the email', async () => {
+    const response = await POST(request({ email: ' ADA@Example.com ' }), {
+      params: Promise.resolve({ slug: 'event-two' }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.createRegistrationWithInventory).toHaveBeenCalledWith({
+      data: expect.objectContaining({ email: 'ada@example.com', clerkUserId: null }),
+      requireTicketSalesOpen: false,
+    });
+  });
+
+  it('keeps an explicit clerkUserId, and CANCELLED history imports skip the check', async () => {
+    const response = await POST(
+      request({ status: 'CANCELLED', clerkUserId: 'user_123' }),
+      { params: Promise.resolve({ slug: 'event-two' }) }
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.registrationFindFirst).not.toHaveBeenCalled();
+    expect(mocks.registrationCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ clerkUserId: 'user_123', status: 'CANCELLED' }),
+    });
   });
 });

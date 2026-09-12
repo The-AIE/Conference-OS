@@ -50,6 +50,7 @@ export default function CfpForm({
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitNotice, setSubmitNotice] = useState<string | null>(null);
   const [firstTimeSpeaker, setFirstTimeSpeaker] = useState(false);
   const [requestNonce] = useState(() => crypto.randomUUID());
 
@@ -74,6 +75,7 @@ export default function CfpForm({
       const result = await submitCfpProposal(event.id, requestId, data);
 
       if (result.success) {
+        setSubmitNotice(result.data?.notice ?? null);
         setSubmitSuccess(true);
         setStep(3);
       } else {
@@ -106,6 +108,11 @@ export default function CfpForm({
               We have received your submission and our review committee will
               evaluate it. You will be notified of the outcome via email.
             </p>
+            {submitNotice ? (
+              <p role="status" className="text-green-800">
+                {submitNotice}
+              </p>
+            ) : null}
           </div>
         </div>
       </div>

@@ -164,3 +164,67 @@ export async function sendRegistrationConfirmationEmail(
   }
   return { sent: false, reason: 'delivery_failed' };
 }
+
+/**
+ * #2001: sent to an existing registrant when someone tried to register the
+ * same email again without proving they own it. Same sender and signed
+ * confirmation link as the confirmation email.
+ */
+export function buildRegistrationRecoveryEmailContent(input: {
+  firstName: string;
+  eventName: string;
+  confirmationUrl: string;
+}): { subject: string; html: string; text: string } {
+  const name = input.firstName.trim() || 'there';
+  const subject = `Your registration for ${input.eventName}`;
+  const html = `
+<p>Hi ${escapeHtml(name)},</p>
+<p>Someone just tried to register for <strong>${escapeHtml(input.eventName)}</strong> with this email address. You already have a registration for this event, so no second ticket was created.</p>
+<p><a href="${escapeHtml(input.confirmationUrl)}">View your registration</a></p>
+<p>If this wasn't you, you can ignore this email.</p>
+`.trim();
+  const text = [
+    `Hi ${name},`,
+    '',
+    `Someone just tried to register for ${input.eventName} with this email address. You already have a registration for this event, so no second ticket was created.`,
+    '',
+    `View your registration: ${input.confirmationUrl}`,
+    '',
+    "If this wasn't you, you can ignore this email.",
+  ].join('\n');
+  return { subject, html, text };
+}
+
+export async function sendRegistrationRecoveryEmail(input: {
+  to: string;
+  firstName: string;
+  eventName: string;
+  eventSlug: string;
+  registrationId: string;
+  /** Throttle window index; one delivery per registration per window. */
+  windowStart: number;
+  appOrigin?: string;
+  send?: typeof sendEmail;
+}): Promise<{ sent: true } | { sent: false; reason: 'resend_unconfigured' | 'delivery_failed' }> {
+  if (!isResendConfigured() && !input.send) {
+    return { sent: false, reason: 'resend_unconfigured' };
+  }
+  const origin = resolveOrigin(input.appOrigin);
+  const content = buildRegistrationRecoveryEmailContent({
+    firstName: input.firstName,
+    eventName: input.eventName,
+    confirmationUrl: buildConfirmationUrl(input.eventSlug, input.registrationId, {
+      baseUrl: origin,
+    }),
+  });
+  const delivery = await (input.send ?? sendEmail)({
+    to: input.to,
+    ...content,
+    idempotencyKey: `registration-recovery:${input.registrationId}:${input.windowStart}`,
+  });
+  if (delivery.success) return { sent: true };
+  if ('skipped' in delivery && delivery.skipped) {
+    return { sent: false, reason: 'resend_unconfigured' };
+  }
+  return { sent: false, reason: 'delivery_failed' };
+}

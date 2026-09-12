@@ -10,6 +10,9 @@ import { claimCompTicket } from "@/lib/services/sponsorship";
 import type { RegistrationAnswerInput } from "@/lib/registration-questions";
 import { assertNotBot } from "@/lib/bot-protection";
 import { assertPublicActionRateLimit } from "@/lib/rate-limit";
+import { AlreadyRegisteredError } from "@/lib/registrations/existing";
+import { respondToDuplicateRegistration } from "@/lib/registrations/duplicate-response";
+import { getCurrentUserOrTestIdentity } from "@/lib/test-mode-server";
 
 const log = createLogger("eventslug-sponsor-claim-actions");
 
@@ -30,7 +33,7 @@ export async function claimSponsorCompTicketAction(input: {
       };
       error?: undefined;
     }
-  | { error: string; data?: undefined }
+  | { error: string; code?: "ALREADY_REGISTERED"; data?: undefined }
 > {
   const rl = await assertPublicActionRateLimit(
     "public:sponsor-claim",
@@ -56,6 +59,12 @@ export async function claimSponsorCompTicketAction(input: {
       },
     };
   } catch (error) {
+    if (error instanceof AlreadyRegisteredError) {
+      // #2001: plain message plus the recovery email to the stored address.
+      const actor = await getCurrentUserOrTestIdentity().catch(() => null);
+      const { error: message, code } = respondToDuplicateRegistration(error, actor, input.email);
+      return { error: message, code };
+    }
     log.error("Sponsor comp claim failed:", error instanceof Error ? error.message : "unknown");
     return {
       error:

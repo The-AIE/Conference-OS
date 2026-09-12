@@ -59,6 +59,7 @@ vi.mock(
 );
 
 import { updateScholarshipStatus } from '@/app/(public)/events/[eventSlug]/scholarships/actions';
+import { DUPLICATE_REGISTRATION_ORGANIZER_MESSAGE } from '@/lib/registrations/existing';
 import { TicketInventoryError } from '@/app/(public)/events/[eventSlug]/register/inventory';
 
 const application = {
@@ -83,10 +84,15 @@ const fakeTx = {
   auditLog: {
     create: vi.fn(),
   },
+  $queryRaw: vi.fn(async () => [{ id: 'email-match' }]),
+  registration: {
+    findFirst: vi.fn(),
+  },
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  fakeTx.registration.findFirst.mockResolvedValue(null);
   mocks.requireAdmin.mockResolvedValue('admin_user_1');
   mocks.applicationFindUnique.mockResolvedValue(application);
   mocks.ticketTypeFindUnique.mockResolvedValue({
@@ -230,5 +236,33 @@ describe('scholarship approval — atomic inventory enforcement (#495)', () => {
     ).not.toHaveBeenCalled();
     expect(fakeTx.scholarshipApplication.update).not.toHaveBeenCalled();
     expect(mocks.applicationUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('scholarship approval — duplicate registration guard (#2001)', () => {
+  it('blocks approval when the applicant already has an active registration on this email', async () => {
+    fakeTx.registration.findFirst.mockResolvedValue({
+      id: 'reg-existing',
+      clerkUserId: null,
+      status: 'CONFIRMED',
+    });
+
+    const result = await updateScholarshipStatus('app-1', 'APPROVED', undefined, 'ticket-1');
+
+    expect(result).toMatchObject({
+      success: false,
+      error: DUPLICATE_REGISTRATION_ORGANIZER_MESSAGE,
+    });
+    expect(fakeTx.registration.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          eventId: 'event-1',
+          id: { in: ['email-match'] },
+        }),
+      })
+    );
+    expect(mocks.createRegistrationInInventoryTransaction).not.toHaveBeenCalled();
+    expect(fakeTx.scholarshipApplication.update).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
   });
 });

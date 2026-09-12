@@ -30,6 +30,11 @@ import {
   createRegistrationInInventoryTransaction,
   TicketInventoryError,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import {
+  AlreadyRegisteredError,
+  assertNoActiveRegistration,
+  DUPLICATE_REGISTRATION_ORGANIZER_MESSAGE,
+} from '@/lib/registrations/existing';
 
 const log = createLogger('media-comped-approval');
 
@@ -115,6 +120,9 @@ export async function approveMediaApplication(
         throw new IneligibleMediaTicketTypeError(liveEligible.error);
       }
 
+      // #2001: no second ticket for someone already registered on this email.
+      await assertNoActiveRegistration(application.eventId, application.email, tx);
+
       const reg = await createRegistrationInInventoryTransaction(tx, {
         data: {
           eventId: application.eventId,
@@ -179,6 +187,9 @@ export async function approveMediaApplication(
       error instanceof IneligibleMediaTicketTypeError
     ) {
       return { success: false, error: error.message };
+    }
+    if (error instanceof AlreadyRegisteredError) {
+      return { success: false, error: DUPLICATE_REGISTRATION_ORGANIZER_MESSAGE };
     }
     throw error;
   }

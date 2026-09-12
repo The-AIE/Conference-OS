@@ -46,6 +46,11 @@ import { nativePaidCheckoutBlockedReason } from '@/lib/external-ticket';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
 import { claimImportedRegistrationsForCurrentUser } from '@/lib/registration-claim';
+import {
+  AlreadyRegisteredError,
+  assertNoActiveRegistration,
+} from '@/lib/registrations/existing';
+import { respondToDuplicateRegistration } from '@/lib/registrations/duplicate-response';
 import { headers } from 'next/headers';
 import { resolveConsentSourceIp } from '@/lib/sponsor-consent-server';
 import {
@@ -122,6 +127,25 @@ interface RequestInvoiceInput extends CreateRegistrationInput {
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+type InvoiceRegistrationResult = { registrationId: string; invoiceToken: string };
+
+/** The committed order for this requestKey, for idempotent invoice retries. */
+async function findInvoiceReplay(
+  db: Pick<Prisma.TransactionClient, 'ticketOrder'>,
+  requestKey: string,
+  eventId: string
+): Promise<InvoiceRegistrationResult | null> {
+  const existing = await db.ticketOrder.findUnique({
+    where: { requestKey },
+    include: { invoice: { select: { accessToken: true } }, registrations: { select: { id: true } } },
+  });
+  if (!existing?.invoice || existing.eventId !== eventId) return null;
+  return {
+    registrationId: existing.registrations[0]?.id ?? '',
+    invoiceToken: existing.invoice.accessToken,
+  };
+}
+
 async function createRegistrationAndAnswers(
   input: Parameters<typeof createRegistrationInInventoryTransaction>[1],
   answers: RegistrationAnswerInput,
@@ -155,6 +179,10 @@ async function createRegistrationAndAnswers(
       answers
     );
     if (!validation.ok) throw new Error(`REGISTRATION_ANSWERS:${validation.error}`);
+    // #2001: after answer validation, so a missing answer gets its own error
+    // whether or not the email is registered. Same serializable tx as the
+    // create, so a double submit can't produce two active registrations.
+    await assertNoActiveRegistration(input.data.eventId, input.data.email, tx);
     // Snapshot TERMS content inside the same transaction as the registration
     // write so acceptance evidence is atomic with inventory occupancy (#20).
     // Bound to the version the form loaded; mismatch rejects (stale tab).
@@ -251,6 +279,7 @@ export async function createRegistration(
     offerKarmaStep?: boolean;
   };
   error?: string;
+  code?: 'ALREADY_REGISTERED';
 }> {
   const rl = await assertPublicActionRateLimit(
     'public:register',
@@ -408,6 +437,17 @@ export async function createRegistration(
     } catch (error) {
       if (error instanceof TicketInventoryError) {
         return { error: error.message };
+      }
+      if (error instanceof AlreadyRegisteredError) {
+        // Everyone gets the plain message and the registrant is emailed.
+        // Claiming unowned or imported rows still requires the verified owner.
+        const response = respondToDuplicateRegistration(error, currentUser, email);
+        if (response.verifiedOwner) {
+          await claimImportedRegistrationsForCurrentUser().catch((claimError: unknown) => {
+            log.error('Claim after duplicate registration failed:', claimError instanceof Error ? claimError.name : 'unknown');
+          });
+        }
+        return { error: response.error, code: response.code };
       }
       if (error instanceof TermsDocumentStaleError) {
         return { error: error.message };
@@ -571,7 +611,11 @@ export async function createRegistration(
 
 export async function requestInvoiceRegistration(
   input: RequestInvoiceInput
-): Promise<{ data?: { registrationId: string; invoiceToken: string }; error?: string }> {
+): Promise<{
+  data?: { registrationId: string; invoiceToken: string };
+  error?: string;
+  code?: 'ALREADY_REGISTERED';
+}> {
   const rl = await assertPublicActionRateLimit(
     'public:register-invoice',
     'publicForm'
@@ -684,23 +728,34 @@ export async function requestInvoiceRegistration(
     const identity = snapshotRegistrationIdentity(currentUser, `anon_${nanoid()}`);
     const invoiceNumber = `INV-${now.toISOString().slice(0, 10).replaceAll('-', '')}-${nanoid(8).toUpperCase()}`;
 
-    const existingOrder = await prisma.ticketOrder.findUnique({
-      where: { requestKey: input.requestKey },
-      include: { invoice: { select: { accessToken: true } }, registrations: { select: { id: true } } },
-    });
-    if (existingOrder?.invoice && existingOrder.eventId === input.eventId) {
-      return {
-        data: {
-          registrationId: existingOrder.registrations[0]?.id ?? '',
-          invoiceToken: existingOrder.invoice.accessToken,
-        },
-      };
-    }
+    const existingOrder = await findInvoiceReplay(prisma, input.requestKey, input.eventId);
+    if (existingOrder) return { data: existingOrder };
 
     const attribution = await registrationAttributionData(input.attribution, input.eventId);
     const termsRequestMeta = await resolveTermsRequestMeta();
 
     const create = () => runInventoryTransaction(async (tx) => {
+      // #2001: a concurrent retry with this requestKey may have committed
+      // since the pre-check; replay it before the duplicate guard sees its
+      // registration and refuses.
+      const replay = await findInvoiceReplay(tx, input.requestKey, input.eventId);
+      if (replay) return { ...replay, replayed: true };
+      const questions = await tx.registrationQuestion.findMany({
+        where: { eventId: input.eventId, active: true },
+        select: {
+          id: true, label: true, helpText: true, type: true, options: true,
+          required: true, displayOrder: true, ticketTypeIds: true,
+          conditionalQuestionId: true, conditionalEquals: true,
+        },
+      });
+      const validation = validateRegistrationAnswers(
+        questions,
+        input.ticketTypeId,
+        input.answers ?? {}
+      );
+      if (!validation.ok) throw new Error(`REGISTRATION_ANSWERS:${validation.error}`);
+      // #2001: after answer validation, matching createRegistration.
+      await assertNoActiveRegistration(input.eventId, email, tx);
       const order = await tx.ticketOrder.create({
         data: {
           requestKey: input.requestKey,
@@ -728,20 +783,6 @@ export async function requestInvoiceRegistration(
         },
         include: { invoice: { select: { accessToken: true } } },
       });
-      const questions = await tx.registrationQuestion.findMany({
-        where: { eventId: input.eventId, active: true },
-        select: {
-          id: true, label: true, helpText: true, type: true, options: true,
-          required: true, displayOrder: true, ticketTypeIds: true,
-          conditionalQuestionId: true, conditionalEquals: true,
-        },
-      });
-      const validation = validateRegistrationAnswers(
-        questions,
-        input.ticketTypeId,
-        input.answers ?? {}
-      );
-      if (!validation.ok) throw new Error(`REGISTRATION_ANSWERS:${validation.error}`);
       // #20: snapshot TERMS inside the same transaction as the registration.
       // Bound to the version the form loaded; mismatch rejects (stale tab).
       const termsSnapshot = await resolveTermsSnapshot(
@@ -784,28 +825,31 @@ export async function requestInvoiceRegistration(
         userAgent: termsRequestMeta.userAgent,
         stripeSessionId: null,
       });
-      return { registrationId: registration.id, invoiceToken: order.invoice!.accessToken };
+      return {
+        registrationId: registration.id,
+        invoiceToken: order.invoice!.accessToken,
+        replayed: false,
+      };
     });
 
-    let result: { registrationId: string; invoiceToken: string };
+    let result: InvoiceRegistrationResult;
     let createdFresh = false;
     try {
-      result = await create();
-      createdFresh = true;
+      const { replayed, ...created } = await create();
+      result = created;
+      createdFresh = !replayed;
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        const existing = await prisma.ticketOrder.findUnique({
-          where: { requestKey: input.requestKey },
-          include: { invoice: { select: { accessToken: true } }, registrations: { select: { id: true } } },
-        });
-        if (existing?.invoice && existing.eventId === input.eventId) {
-          result = {
-            registrationId: existing.registrations[0]?.id ?? '',
-            invoiceToken: existing.invoice.accessToken,
-          };
-        } else {
-          throw error;
-        }
+      const isRequestKeyRace =
+        (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') ||
+        error instanceof AlreadyRegisteredError;
+      const replay = isRequestKeyRace
+        ? await findInvoiceReplay(prisma, input.requestKey, input.eventId)
+        : null;
+      if (replay) {
+        result = replay;
+      } else if (error instanceof AlreadyRegisteredError) {
+        const response = respondToDuplicateRegistration(error, currentUser, email);
+        return { error: response.error, code: response.code };
       } else {
         throw error;
       }
