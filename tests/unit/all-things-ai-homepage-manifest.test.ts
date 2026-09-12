@@ -76,6 +76,10 @@ interface MutableManifest {
  * SPONSOR_MARQUEE, SPONSORSHIP, NEWSLETTER, CONTACT) have no config schema
  * and can only be seeded hidden; TICKETS / SESSION_LIBRARY stay hidden until
  * their data exists. They are flipped visible after adoption, not here.
+ *
+ * The `home-*` rows are the events.allthingsai.org root (#1983): the homepage
+ * surface split renders them on `/` only, and the featured event page keeps
+ * the rows above.
  */
 interface ExpectedSection {
   readonly key: string;
@@ -102,13 +106,19 @@ const EXPECTED_SECTIONS: readonly ExpectedSection[] = [
   { key: "watch", type: "SESSION_LIBRARY", isVisible: false },
   { key: "join", type: "NEWSLETTER", isVisible: false },
   { key: "contact", type: "CONTACT", isVisible: false },
+  { key: "home-hero", type: "HOME_HERO", isVisible: true },
+  { key: "home-speakers", type: "SPEAKERS", isVisible: true },
+  { key: "home-track-record", type: "TRACK_RECORD", isVisible: true },
+  { key: "home-proof", type: "AUDIENCE_BAND", isVisible: true },
+  { key: "home-events", type: "EVENTS_DIRECTORY", isVisible: false },
+  { key: "home-join", type: "NEWSLETTER", isVisible: false },
 ];
 
 const ROW_COUNT = EXPECTED_SECTIONS.length;
 
 /** SHA-256 of config/homepage/all-things-ai.json as approved. Update deliberately. */
 const APPROVED_MANIFEST_SHA256 =
-  "1d27aabec2109bcea335a701ed2f9b778ff2fd4d317667706632c7b9c9a4a2ff";
+  "e5c2c6ba41b09fcd2edb4562b050176d3fc261eafc58f1b7194b50e2c53a6c39";
 
 /**
  * Config keys that name tenant-internal rows. A manifest is portable content;
@@ -212,8 +222,10 @@ function validateManifestContract(value: unknown): asserts value is Manifest {
       if (JSON.stringify(again) !== JSON.stringify(normalized)) {
         throw new Error("visible config is not idempotent");
       }
-      if (candidate.type === "SPEAKERS" && normalized.style !== "flip") {
-        throw new Error("speakers must use flip style");
+      // The event page keeps its flip tiles; the root shows the wall of years.
+      const speakerStyle = candidate.key.startsWith("home-") ? "wall" : "flip";
+      if (candidate.type === "SPEAKERS" && normalized.style !== speakerStyle) {
+        throw new Error(`speakers must use the ${speakerStyle} style here`);
       }
     } else if (Reflect.ownKeys(candidate.config).length !== 0) {
       throw new Error("hidden config must stay inert");
@@ -320,6 +332,8 @@ const HIDDEN_COLLAGE = 2;
 const SPEAKERS = 4;
 const HIDDEN_TICKETS = 11;
 const HIDDEN_SPONSORSHIP = 13;
+const HOME_SPEAKERS = 19;
+const HIDDEN_HOME_EVENTS = 22;
 const LAST = ROW_COUNT - 1;
 
 const MANIFEST_MUTANTS: Array<[string, (manifest: MutableManifest) => void]> = [
@@ -405,10 +419,22 @@ const MANIFEST_MUTANTS: Array<[string, (manifest: MutableManifest) => void]> = [
       manifest.sections[SPEAKERS]!.config = { style: "grid" };
     },
   ],
+  [
+    "root speakers without the wall",
+    (manifest) => {
+      manifest.sections[HOME_SPEAKERS]!.config = { style: "flip" };
+    },
+  ],
+  [
+    "display-only root row flipped visible",
+    (manifest) => {
+      manifest.sections[HIDDEN_HOME_EVENTS]!.isVisible = true;
+    },
+  ],
 ];
 
 describe("All Things AI homepage manifest (#1851)", () => {
-  it("is the exact owner-approved versioned eighteen-row contract at the pinned content SHA", () => {
+  it("is the exact owner-approved versioned twenty-four-row contract at the pinned content SHA", () => {
     const manifest = parseManifest();
 
     expect(manifest.version).toBe(1);
@@ -432,7 +458,7 @@ describe("All Things AI homepage manifest (#1851)", () => {
     );
   });
 
-  it("plans all eighteencreates in the default dry run without writing", async () => {
+  it("plans all twenty-four creates in the default dry run without writing", async () => {
     const harness = createDatabaseHarness();
     const result = await execute(harness, false);
 
@@ -451,7 +477,7 @@ describe("All Things AI homepage manifest (#1851)", () => {
     expect(harness.committed).toEqual([]);
   });
 
-  it("applies all eighteenrows through the real seed engine and keeps hidden rows inert", async () => {
+  it("applies all twenty-four rows through the real seed engine and keeps hidden rows inert", async () => {
     const manifest = parseManifest();
     const harness = createDatabaseHarness();
     const result = await execute(harness, true);
@@ -489,7 +515,7 @@ describe("All Things AI homepage manifest (#1851)", () => {
     }
   });
 
-  it("plans eighteenno-ops on the second run without mutating rows", async () => {
+  it("plans twenty-four no-ops on the second run without mutating rows", async () => {
     const harness = createDatabaseHarness();
     expect((await execute(harness, true)).code).toBe(0);
     const before = cloneJson(harness.committed);

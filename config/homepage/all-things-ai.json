@@ -409,6 +409,109 @@
       "type": "CONTACT",
       "isVisible": false,
       "config": {}
+    },
+    {
+      "key": "home-hero",
+      "type": "HOME_HERO",
+      "isVisible": true,
+      "config": {
+        "eyebrow": "All Things AI · The Triangle, North Carolina",
+        "headline": "We're building a workforce in the Triangle that's fluent in AI.",
+        "subhead": "Free meetups all year, a conference every spring, and 5,025 neighbors learning together on Meetup.",
+        "primaryCta": {
+          "label": "Join free on Meetup",
+          "href": "https://www.meetup.com/all-things-ai-live/"
+        },
+        "secondaryCta": {
+          "label": "See All Things AI 2027",
+          "href": "/events/all-things-ai-2027"
+        },
+        "media": {
+          "posterUrl": "https://allthingsai.org/2026-keynote-ballroom.jpg",
+          "alt": "The All Things AI 2026 keynote ballroom, full"
+        },
+        "showNextEvent": true
+      }
+    },
+    {
+      "key": "home-speakers",
+      "type": "SPEAKERS",
+      "isVisible": true,
+      "config": {
+        "style": "wall",
+        "limit": 24,
+        "yearFilter": true
+      }
+    },
+    {
+      "key": "home-track-record",
+      "type": "TRACK_RECORD",
+      "isVisible": true,
+      "config": {
+        "eyebrow": "Track record",
+        "title": "We don't just have a conference. We have a track record.",
+        "summary": "{hostedCount} events hosted on Meetup since {since}: experiences built to inspire people and help them learn.",
+        "formats": [
+          {
+            "title": "Lunch & Learns",
+            "detail": "Online, one topic, a working lunch."
+          },
+          {
+            "title": "Meetups around the Triangle",
+            "detail": "In person, most months."
+          },
+          {
+            "title": "Hands-on workshops",
+            "detail": "Full and half days, built around real work."
+          }
+        ],
+        "membership": {
+          "value": "5,025",
+          "label": "members on Meetup",
+          "source": "All Things AI (Live) on Meetup.com, September 2026"
+        },
+        "cta": {
+          "label": "Join All Things AI (Live)",
+          "href": "https://www.meetup.com/all-things-ai-live/"
+        }
+      }
+    },
+    {
+      "key": "home-proof",
+      "type": "AUDIENCE_BAND",
+      "isVisible": true,
+      "config": {
+        "anchor": "More than a conference: a regional workforce that's fluent in AI.",
+        "tiles": [
+          {
+            "value": "1,897",
+            "label": "employers have sent someone to learn with us.",
+            "source": "All Things AI registration data, 2025–2026"
+          },
+          {
+            "value": "173",
+            "label": "scholarship and access seats in 2026.",
+            "source": "All Things AI 2026 discount codes"
+          },
+          {
+            "value": "44.6%",
+            "label": "of our audience lives in Cary, Apex, and Chapel Hill ZIP codes.",
+            "source": "All Things AI registration ZIP analysis, 2025–2026"
+          }
+        ]
+      }
+    },
+    {
+      "key": "home-events",
+      "type": "EVENTS_DIRECTORY",
+      "isVisible": false,
+      "config": {}
+    },
+    {
+      "key": "home-join",
+      "type": "NEWSLETTER",
+      "isVisible": false,
+      "config": {}
     }
   ]
 }
