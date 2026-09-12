@@ -10,6 +10,7 @@ import { loadAudienceBandData } from '@/components/homepage/audience-band';
 import { loadProgramDaysData } from '@/components/homepage/program-days';
 import { loadSessionLibraryData } from '@/components/homepage/session-library';
 import { loadTicketsData } from '@/components/homepage/tickets';
+import { loadTrackRecordData } from '@/components/homepage/track-record';
 import { loadTracksData } from '@/components/homepage/tracks';
 import { loadTestimonialsData } from '@/lib/homepage-testimonials';
 import {
@@ -53,6 +54,7 @@ export const SECTION_DATA_LOADERS: SectionDataLoaders = Object.freeze(
     AUDIENCE_BAND: loadAudienceBandData,
     TESTIMONIALS: loadTestimonialsData,
     TICKETS: loadTicketsData,
+    TRACK_RECORD: loadTrackRecordData,
   }),
 );
 

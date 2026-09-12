@@ -133,3 +133,14 @@ f96c2e5ed5425b94f793eb52d34f24c264542f98:src/app/(admin)/organizer/events/[slug]
 # file cannot clear the finding — gitleaks scans full history and every fetched
 # ref, so this one reds the `secrets` job on every open PR until suppressed.
 025ddbbb50c264c98b163e95c03944b19520f261:tmp/pdfs/conferenceos-case-study/conferenceos-build-case-study.md:generic-api-key:2045
+
+# 2026-09-11, PR #1991 (meetup sync cron): the first commit of the new cron
+# middleware test used two synthetic fixtures. A fake Clerk secret-key value
+# with an sk_test_ prefix matched the stripe-access-token rule, and a
+# placeholder bearer-token constant matched generic-api-key. Hand-verified at
+# the exact historical commit: both are made-up test strings passed only to
+# in-process middleware calls, never real credentials. The next commit
+# replaced them with values that do not match; these suppress only the
+# findings left in that first commit's history.
+fd53a4c1af472612fde28d230521b71002f0ce08:tests/unit/meetup-sync-cron-middleware.test.ts:generic-api-key:26
+fd53a4c1af472612fde28d230521b71002f0ce08:tests/unit/meetup-sync-cron-middleware.test.ts:stripe-access-token:140

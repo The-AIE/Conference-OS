@@ -50,6 +50,8 @@ describe("RENDERABLE_SECTION_TYPES", () => {
       "TESTIMONIALS",
       "TICKETS",
       "COMMITMENT",
+      "HOME_HERO",
+      "TRACK_RECORD",
     ]);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(HOMEPAGE_SECTION_TYPES).toContain(type);
@@ -95,10 +97,12 @@ describe("RENDERABLE_SECTION_TYPES", () => {
     ).toEqual(["TESTIMONIALS", "TICKETS"]);
   });
 
-  it("appends COMMITMENT after TICKETS", () => {
-    expect(RENDERABLE_SECTION_TYPES.slice(-2)).toEqual([
+  it("appends COMMITMENT after TICKETS, then the home page types (#1983)", () => {
+    expect(RENDERABLE_SECTION_TYPES.slice(-4)).toEqual([
       "TICKETS",
       "COMMITMENT",
+      "HOME_HERO",
+      "TRACK_RECORD",
     ]);
   });
 });

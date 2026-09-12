@@ -23,12 +23,14 @@ import { EventsDirectory } from '@/components/events-directory';
 import { heroHasStillMedia, renderHeroMedia } from '@/components/homepage/hero-media';
 import { renderAudienceBand } from '@/components/homepage/audience-band';
 import { renderCommitment } from '@/components/homepage/commitment';
+import { renderHomeHero } from '@/components/homepage/home-hero';
 import { renderManifesto } from '@/components/homepage/manifesto';
 import { renderPlace } from '@/components/homepage/place';
 import { renderSessionLibrary } from '@/components/homepage/session-library';
 import { renderSpeakers } from '@/components/homepage/speakers';
 import { renderTestimonials } from '@/components/homepage/testimonials';
 import { renderTickets } from '@/components/homepage/tickets';
+import { renderTrackRecord } from '@/components/homepage/track-record';
 import { renderTracks } from '@/components/homepage/tracks';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
 import type { PastSpeaker } from '@/components/past-speakers';
@@ -579,4 +581,6 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
   TESTIMONIALS: renderTestimonials,
   TICKETS: renderTickets,
   COMMITMENT: renderCommitment,
+  HOME_HERO: renderHomeHero,
+  TRACK_RECORD: renderTrackRecord,
 };

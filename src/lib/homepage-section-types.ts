@@ -33,6 +33,8 @@ export const HOMEPAGE_SECTION_TYPES = [
   'SITE_DIRECTORY',
   'SCROLL_SET_PIECE',
   'SESSION_LIBRARY',
+  'HOME_HERO',
+  'TRACK_RECORD',
 ] as const;
 
 export type HomepageSectionType = (typeof HOMEPAGE_SECTION_TYPES)[number];

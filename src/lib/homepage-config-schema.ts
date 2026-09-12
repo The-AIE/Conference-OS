@@ -8,11 +8,19 @@ import { types as nodeTypes } from 'node:util';
 
 import { parseAudienceBandConfig } from '@/components/homepage/audience-band-config';
 import { parseCommitmentConfig } from '@/components/homepage/commitment-config';
+import {
+  HOME_HERO_ACCEPTED_SHAPE,
+  parseHomeHeroConfig,
+} from '@/components/homepage/home-hero-config';
 import { parseManifestoConfig } from '@/components/homepage/manifesto-config';
 import { parsePlaceConfig } from '@/components/homepage/place-config';
 import { parseProgramDaysConfig } from '@/components/homepage/program-days-config';
 import { parseSessionLibraryConfig } from '@/components/homepage/session-library-parser';
 import { parseTicketsConfig } from '@/components/homepage/tickets-config';
+import {
+  TRACK_RECORD_ACCEPTED_SHAPE,
+  parseTrackRecordConfig,
+} from '@/components/homepage/track-record-config';
 import { parseTracksConfig } from '@/components/homepage/tracks-config';
 import { parseHeroPhotoSlides } from '@/lib/homepage-hero-slides';
 import { parseSpeakersConfig } from '@/lib/homepage-speakers';
@@ -85,6 +93,10 @@ const CONFIG_SCHEMAS = {
     '{ eventSlug: /^[a-z0-9_-]{1,200}$/ (trimmed and lowercased); limit: integer 1..100 }',
     parseSessionLibraryConfig,
   ),
+  // #1983: each type's accepted shape lives beside its parser, so the lanes
+  // that grow these configs never edit this registry.
+  HOME_HERO: schema(HOME_HERO_ACCEPTED_SHAPE, parseHomeHeroConfig),
+  TRACK_RECORD: schema(TRACK_RECORD_ACCEPTED_SHAPE, parseTrackRecordConfig),
 } as const satisfies Partial<Record<HomepageSectionType, HomepageConfigSchema>>;
 
 export type ConfigEditableHomepageSectionType = keyof typeof CONFIG_SCHEMAS;

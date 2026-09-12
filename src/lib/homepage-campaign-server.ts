@@ -20,6 +20,7 @@ import {
   type HomepageSectionVisibilityOverlay,
   type ResolvedSection,
 } from '@/lib/homepage-sections';
+import { splitHomepagePlanBySurface } from '@/lib/homepage-surfaces';
 import { prisma } from '@/lib/db';
 import { createLogger } from '@/lib/logger';
 
@@ -46,7 +47,10 @@ export interface ResolvedCampaignState {
    */
   readonly adopted: boolean;
   readonly phase: ResolvedCampaignPhase | null;
+  /** What `/` renders: the `home-` rows when any are planned, else every row (#1983). */
   readonly plan: readonly HomepageCampaignPlanEntry[];
+  /** What the featured event's composed page renders: every row except `home-` rows. */
+  readonly eventPlan: readonly HomepageCampaignPlanEntry[];
 }
 
 export type HomepageCampaignPlanEntry = Pick<
@@ -106,18 +110,27 @@ export async function resolveHomepageCampaignState(): Promise<ResolvedCampaignSt
   const phase = await loadCampaignPhase({
     eventId: organization?.featuredEventId ?? null,
     isHomepageAnchorReady: ({ href, phase: candidate }) => {
-      const candidatePlan = effectivePlan(snapshot, candidate);
-      return isHomepageAnchorReady(href, candidatePlan);
+      // #1983: the phase CTA renders on both / and the featured event page,
+      // so its fragment must exist on each surface, not just somewhere in
+      // the combined plan. Without home- rows both surfaces are the same plan.
+      const surfaces = splitHomepagePlanBySurface(effectivePlan(snapshot, candidate));
+      return (
+        isHomepageAnchorReady(href, surfaces.home) &&
+        isHomepageAnchorReady(href, surfaces.event)
+      );
     },
   });
-  const plan = effectivePlan(snapshot, phase ?? undefined);
+  const surfaces = splitHomepagePlanBySurface(
+    effectivePlan(snapshot, phase ?? undefined),
+  );
 
   return Object.freeze({
     organizationId: organization?.id ?? null,
     featuredEventId: organization?.featuredEventId ?? null,
     adopted: snapshot.status === 'adopted',
     phase,
-    plan,
+    plan: surfaces.home,
+    eventPlan: surfaces.event,
   });
 }
 

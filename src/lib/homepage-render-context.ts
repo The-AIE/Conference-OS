@@ -156,7 +156,9 @@ export async function buildHomeRenderContext(
     heroBgImageUrl || heroBgVideoUrl || heroBgPosterUrl
   );
 
-  const plan = campaignState.plan;
+  // #1983: the featured event's page draws every row except the root's own
+  // `home-` rows, and its section data must follow the same plan.
+  const plan = options.onFeaturedEventPage ? campaignState.eventPlan : campaignState.plan;
   const sectionData = await loadHomepageSectionData(plan, {
     orgId: organization?.id ?? null,
     featuredEventId: featured?.id ?? null,

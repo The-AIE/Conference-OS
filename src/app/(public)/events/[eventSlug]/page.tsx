@@ -267,7 +267,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       >
         <div className="min-h-screen bg-space-900">
           <HomepageCampaignPhaseBridge phase={campaignState.phase} />
-          {renderHomepage(campaignState.plan, RENDERERS, ctx)}
+          {renderHomepage(campaignState.eventPlan, RENDERERS, ctx)}
         </div>
       </EventWrapper>
     );

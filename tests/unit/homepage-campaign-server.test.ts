@@ -209,3 +209,69 @@ describe('request-scoped homepage campaign state', () => {
     expect(mocks.loadCampaignPhase).toHaveBeenCalledOnce();
   });
 });
+
+describe('home and featured-event surfaces (#1983)', () => {
+  it('gives / only the home- rows and the featured event page every other row', async () => {
+    mocks.findFirst.mockResolvedValue({ id: 'org-1', featuredEventId: null });
+    mocks.loadCampaignPhase.mockResolvedValue(null);
+    mocks.loadHomepageSectionSnapshot.mockResolvedValue(
+      Object.freeze({
+        status: 'adopted',
+        invalidRowCount: 0,
+        sections: Object.freeze([
+          candidate('hero', 'HERO', 0),
+          candidate('home-hero', 'HOME_HERO', 1),
+          candidate('news', 'NEWS', 2),
+          candidate('home-track-record', 'TRACK_RECORD', 3),
+          candidate('home-hidden', 'NEWSLETTER', 4, false),
+        ]),
+      }),
+    );
+
+    const state = await resolveHomepageCampaignState();
+
+    expect(state.plan.map(({ key }) => key)).toEqual(['home-hero', 'home-track-record']);
+    expect(state.eventPlan.map(({ key }) => key)).toEqual(['hero', 'news']);
+    expect(state.adopted).toBe(true);
+  });
+
+  it('approves a phase anchor only when it exists on both surfaces', async () => {
+    mocks.findFirst.mockResolvedValue({ id: 'org-1', featuredEventId: 'event-1' });
+    mocks.loadCampaignPhase.mockImplementation(async (input) => {
+      const resolved = phase();
+      return input.isHomepageAnchorReady({ href: resolved.primaryCta.href, phase: resolved })
+        ? resolved
+        : null;
+    });
+    const sections = (eventJoinVisible: boolean) =>
+      Object.freeze({
+        status: 'adopted',
+        invalidRowCount: 0,
+        sections: Object.freeze([
+          candidate('hero', 'HERO', 0),
+          // Not 'join': the phase fixture force-shows that key.
+          candidate('signup', 'NEWSLETTER', 1, eventJoinVisible),
+          candidate('home-hero', 'HOME_HERO', 2),
+          candidate('home-join', 'NEWSLETTER', 3),
+        ]),
+      });
+
+    mocks.loadHomepageSectionSnapshot.mockResolvedValue(sections(false));
+    expect((await resolveHomepageCampaignState()).phase).toBeNull();
+
+    mocks.loadHomepageSectionSnapshot.mockResolvedValue(sections(true));
+    expect((await resolveHomepageCampaignState()).phase?.primaryCta.href).toBe('#subscribe');
+  });
+
+  it('keeps one shared plan when no home- row is visible', async () => {
+    mocks.findFirst.mockResolvedValue({ id: 'org-1', featuredEventId: null });
+    mocks.loadCampaignPhase.mockResolvedValue(null);
+    mocks.loadHomepageSectionSnapshot.mockResolvedValue(snapshot());
+
+    const state = await resolveHomepageCampaignState();
+
+    expect(state.plan.map(({ key }) => key)).toEqual(['hero', 'news']);
+    expect(state.eventPlan).toEqual(state.plan);
+  });
+});
+

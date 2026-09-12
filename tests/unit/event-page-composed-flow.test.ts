@@ -150,6 +150,11 @@ function campaignState(overrides: Record<string, unknown> = {}) {
       { key: 'row:NEWS', type: 'NEWS', config: {} },
       { key: 'row:HERO', type: 'HERO', config: {} },
     ]),
+    // #1983: with no home- rows both surfaces carry the same plan.
+    eventPlan: Object.freeze([
+      { key: 'row:NEWS', type: 'NEWS', config: {} },
+      { key: 'row:HERO', type: 'HERO', config: {} },
+    ]),
     ...overrides,
   });
 }
@@ -174,6 +179,19 @@ describe('featured event page composition (#1973)', () => {
     buildHomeRenderContext.mockResolvedValue({ flowMarker: 'ctx' });
     standardLoaderCalls.length = 0;
     findUnique.mockResolvedValue(event());
+  });
+
+  it('renders the event plan, never the root home- rows (#1983)', async () => {
+    loadHomepageCampaignState.mockResolvedValue(
+      campaignState({
+        plan: Object.freeze([{ key: 'home-news', type: 'NEWS', config: {} }]),
+        eventPlan: Object.freeze([{ key: 'row:HERO', type: 'HERO', config: {} }]),
+      }),
+    );
+    const html = await render();
+
+    expect(html).toContain(COMPOSED_HERO);
+    expect(html).not.toContain(COMPOSED_NEWS);
   });
 
   it('renders the adopted registry plan, in registry order, for the featured event', async () => {
