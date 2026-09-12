@@ -58,7 +58,7 @@ const EXPECTED_SHAPES = {
   AUDIENCE_BAND:
     '{ anchor: string; tiles: Array<{ value: string; label: string; source: string } | { metric: "FEATURED_EVENT_TRACK_COUNT"; label: string; source: string }> (max 12 usable) }',
   SPEAKERS:
-    '{ style?: "grid" | "flip" (unknown or malformed defaults to "grid") }',
+    '{ style?: "grid" | "flip" | "wall" (unknown or malformed defaults to "grid"); limit?: integer 1..24 (wall only, default 24); yearFilter?: boolean (wall only, default true) }',
   MANIFESTO:
     '{ eyebrow?: string; title?: string; question?: string; body?: string[1..4]; figure?: { imageUrl: string; alt: string } }',
   PLACE:

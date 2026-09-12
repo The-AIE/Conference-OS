@@ -7,19 +7,79 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { HomeRenderContext } from '@/components/homepage-renderers';
-import { PastSpeakers } from '@/components/past-speakers';
+import { isUsableSpeakerPhoto, PastSpeakers } from '@/components/past-speakers';
 import { SpeakerFlipGrid } from '@/components/homepage/speaker-flip-grid';
+import { SpeakerWall } from '@/components/homepage/speaker-wall';
+import { prisma } from '@/lib/db';
 import {
+  buildSpeakerWallTiles,
   normalizeHomepageGridSpeakers,
   normalizeHomepageFlipSpeakers,
+  normalizeSpeakerWallPacket,
   parseSpeakersConfig,
+  speakerWallLoadLimit,
+  type HomepageWallSpeaker,
 } from '@/lib/homepage-speakers';
+import type { SectionDataLoader } from '@/lib/homepage-section-data';
+import { createLogger } from '@/lib/logger';
+import { loadSpeakerWallSessions } from '@/lib/public-preview-queries';
+
+declare module '@/lib/homepage-section-data' {
+  interface SectionData {
+    speakerWall?: readonly HomepageWallSpeaker[];
+  }
+}
+
+const log = createLogger('homepage-speakers');
+
+function sectionSpeakerWall(ctx: HomeRenderContext): unknown {
+  try {
+    const data: unknown = ctx.sectionData;
+    return data !== null && typeof data === 'object' && Object.hasOwn(data, 'speakerWall')
+      ? Reflect.get(data, 'speakerWall')
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Loads wall tiles only when a planned SPEAKERS row is a wall, at the largest
+ * limit any wall row asks for; each row slices its own limit when it renders.
+ */
+export const loadSpeakersData: SectionDataLoader = async ({ orgId }, configs = []) => {
+  const limit = speakerWallLoadLimit(configs);
+  if (limit === null) return {};
+
+  try {
+    const org = orgId
+      ? await prisma.organization.findUnique({
+          where: { id: orgId },
+          select: { featuredSpeakerNames: true },
+        })
+      : null;
+    const curatedNames = org?.featuredSpeakerNames ?? [];
+    const years = await loadSpeakerWallSessions(curatedNames, limit);
+    return {
+      speakerWall: buildSpeakerWallTiles(years, curatedNames, limit, isUsableSpeakerPhoto),
+    };
+  } catch (error) {
+    const code =
+      error !== null && typeof error === 'object' && 'code' in error ? error.code : null;
+    if (code === 'P2021' || code === 'P2022') {
+      log.warn('speaker wall storage unavailable', { code });
+      return {};
+    }
+    throw error;
+  }
+};
 
 export function renderSpeakers(
   ctx: HomeRenderContext,
   config: Record<string, unknown>,
 ): ReactNode {
-  const speakerStyle = parseSpeakersConfig(config).style;
+  const parsed = parseSpeakersConfig(config);
+  const speakerStyle = parsed.style;
   const flipSpeakers =
     speakerStyle === 'flip'
       ? normalizeHomepageFlipSpeakers(ctx.pastSpeakers)
@@ -28,7 +88,11 @@ export function renderSpeakers(
     speakerStyle === 'grid'
       ? normalizeHomepageGridSpeakers(ctx.pastSpeakers)
       : null;
-  if ((flipSpeakers ?? gridSpeakers)?.length === 0) return null;
+  const wallSpeakers =
+    parsed.style === 'wall'
+      ? normalizeSpeakerWallPacket(sectionSpeakerWall(ctx))
+      : null;
+  if ((flipSpeakers ?? gridSpeakers ?? wallSpeakers)?.length === 0) return null;
 
   return (
     <section className="bg-[#0d1a30] py-16 sm:py-20">
@@ -41,7 +105,13 @@ export function renderSpeakers(
             Past <span className="text-[#66AAFF]">Speakers</span>
           </h2>
         </div>
-        {speakerStyle === 'flip' ? (
+        {parsed.style === 'wall' ? (
+          <SpeakerWall
+            speakers={wallSpeakers ?? []}
+            limit={parsed.limit}
+            yearFilter={parsed.yearFilter}
+          />
+        ) : speakerStyle === 'flip' ? (
           <SpeakerFlipGrid speakers={flipSpeakers ?? []} />
         ) : (
           <PastSpeakers speakers={gridSpeakers ?? []} />

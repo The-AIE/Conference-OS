@@ -14,6 +14,10 @@
 import type { Prisma } from '@prisma/client';
 import { COMMUNITY_PARTNER_TIER_NAME } from '@/lib/community-partners-core';
 import { prisma } from '@/lib/db';
+import {
+  MAX_SPEAKER_WALL_LIMIT,
+  MAX_SPEAKER_WALL_YEARS,
+} from '@/lib/homepage-speakers';
 import { publicEventSponsorWhere } from '@/lib/public-sponsors';
 import {
   isSchedulePublished,
@@ -699,5 +703,84 @@ export function paginateAttendeeOrgsInMemory(
     after.slice(0, pageSize + 1),
     pageSize,
     encodeAttendeeOrgCursor
+  );
+}
+
+/** Completed events the speaker wall reads before grouping them by year. */
+const SPEAKER_WALL_EVENT_BUDGET = 12;
+/** Curated names the wall looks up per year, so the `in` list stays bounded. */
+const SPEAKER_WALL_CURATED_NAME_BUDGET = 50;
+
+export type SpeakerWallYearRows = {
+  year: number;
+  rows: PastSpeakerSessionRow[];
+};
+
+/**
+ * Past speakers for the homepage SPEAKERS wall (#1983), per completed-event
+ * year (UTC year of the event start), newest year first. Each year returns
+ * every curated name that spoke that year, unordered, so the wall ranks them
+ * by the organizer's list before any cut, plus an alphabetical fill bounded by
+ * `perYear`. Same public filter as the past-speakers preview.
+ */
+export async function loadSpeakerWallSessions(
+  curatedNames: readonly string[],
+  perYear: number
+): Promise<SpeakerWallYearRows[]> {
+  const limit = Math.min(
+    Math.max(Math.trunc(perYear) || 1, 1),
+    MAX_SPEAKER_WALL_LIMIT
+  );
+  const names = [
+    ...new Set(curatedNames.filter((name) => name.trim().length > 0)),
+  ].slice(0, SPEAKER_WALL_CURATED_NAME_BUDGET);
+  const events = await prisma.event.findMany({
+    where: { status: 'COMPLETED' },
+    select: { id: true, startDate: true },
+    orderBy: [{ startDate: 'desc' }, { id: 'asc' }],
+    take: SPEAKER_WALL_EVENT_BUDGET,
+  });
+
+  const eventIdsByYear = new Map<number, string[]>();
+  for (const event of events) {
+    const year = event.startDate.getUTCFullYear();
+    eventIdsByYear.set(year, [...(eventIdsByYear.get(year) ?? []), event.id]);
+  }
+  const years = [...eventIdsByYear]
+    .sort(([a], [b]) => b - a)
+    .slice(0, MAX_SPEAKER_WALL_YEARS);
+  const orderBy = [{ speakerName: 'asc' as const }, { id: 'asc' as const }];
+
+  return Promise.all(
+    years.map(async ([year, eventIds]) => {
+      const where = (
+        speakerName: Prisma.SessionWhereInput['speakerName']
+      ): Prisma.SessionWhereInput => ({
+        ...pastSpeakerSessionsWhere(speakerName),
+        eventId: { in: eventIds },
+      });
+      const curated =
+        names.length === 0
+          ? []
+          : await prisma.session.findMany({
+              where: where({ in: names }),
+              select: pastSpeakerSelect,
+              distinct: ['speakerName'],
+              orderBy,
+              take: names.length,
+            });
+      if (curated.length >= limit) return { year, rows: curated };
+
+      const fill = await prisma.session.findMany({
+        where: where(
+          names.length === 0 ? { not: null } : { not: null, notIn: names }
+        ),
+        select: pastSpeakerSelect,
+        distinct: ['speakerName'],
+        orderBy,
+        take: limit - curated.length,
+      });
+      return { year, rows: [...curated, ...fill] };
+    })
   );
 }

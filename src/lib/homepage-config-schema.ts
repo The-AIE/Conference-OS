@@ -62,7 +62,7 @@ const CONFIG_SCHEMAS = {
     parseAudienceBandConfig,
   ),
   SPEAKERS: schema(
-    '{ style?: "grid" | "flip" (unknown or malformed defaults to "grid") }',
+    '{ style?: "grid" | "flip" | "wall" (unknown or malformed defaults to "grid"); limit?: integer 1..24 (wall only, default 24); yearFilter?: boolean (wall only, default true) }',
     parseSpeakersConfig,
   ),
   MANIFESTO: schema(

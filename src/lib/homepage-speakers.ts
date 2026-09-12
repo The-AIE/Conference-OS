@@ -4,14 +4,42 @@
  * via any medium, is strictly prohibited.
  */
 
+import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { normalizeSpeakerBlurb } from '@/lib/speaker-blurb';
 import { speakerSessionHref } from '@/lib/speaker-session-href';
 import type { PastSpeaker } from '@/components/past-speakers';
 
 export const MAX_HOMEPAGE_FLIP_SPEAKERS = 13;
+/** Wall tiles per event year, and the default `limit`. */
+export const MAX_SPEAKER_WALL_LIMIT = 24;
+/** Event years the wall reads; bounds the loader packet with the limit. */
+export const MAX_SPEAKER_WALL_YEARS = 4;
+const MAX_SPEAKER_WALL_TILES = MAX_SPEAKER_WALL_LIMIT * MAX_SPEAKER_WALL_YEARS;
 
-export interface SpeakersConfig {
-  style: 'grid' | 'flip';
+export type SpeakersConfig =
+  | { style: 'grid' | 'flip' }
+  | { style: 'wall'; limit: number; yearFilter: boolean };
+
+export interface HomepageWallSpeaker {
+  name: string;
+  company: string | null;
+  photo: string;
+  /** Null while the event's schedule is a draft; that also withholds the link. */
+  talkTitle: string | null;
+  talkHref: string | null;
+  year: number;
+  /** Index in the organizer's featuredSpeakerNames; null for alphabetical fill. */
+  curatedRank: number | null;
+}
+
+/** The session projection the wall reads (a subset of PastSpeakerSessionRow). */
+export interface SpeakerWallSourceRow {
+  id: string;
+  title?: string | null;
+  speakerName: string | null;
+  speakerCompany: string | null;
+  speakerPhoto: string | null;
+  event: { slug: string; scheduleStatus?: 'DRAFT' | 'PUBLISHED' | null } | null;
 }
 
 export interface HomepageFlipSpeaker {
@@ -116,10 +144,174 @@ function optionalStoredText(value: unknown): string | null {
     : null;
 }
 
-/** Unknown, inherited, accessor, and malformed styles retain the current grid. */
+/**
+ * Unknown, inherited, accessor, and malformed styles retain the current grid.
+ * Only `wall` reads `limit` (integer 1..24, else 24) and `yearFilter` (only an
+ * exact `false` turns the chips off); grid and flip stay exactly `{ style }`.
+ */
 export function parseSpeakersConfig(config: unknown): SpeakersConfig {
   const style = ownData(config, 'style');
+  if (style === 'wall') {
+    const limit = ownData(config, 'limit');
+    return {
+      style: 'wall',
+      limit:
+        typeof limit === 'number' &&
+        Number.isSafeInteger(limit) &&
+        limit >= 1 &&
+        limit <= MAX_SPEAKER_WALL_LIMIT
+          ? limit
+          : MAX_SPEAKER_WALL_LIMIT,
+      yearFilter: ownData(config, 'yearFilter') !== false,
+    };
+  }
   return { style: style === 'flip' ? 'flip' : 'grid' };
+}
+
+/** The largest wall limit among planned SPEAKERS rows; null when none is a wall. */
+export function speakerWallLoadLimit(configs: readonly unknown[]): number | null {
+  let limit: number | null = null;
+  for (const config of configs) {
+    const parsed = parseSpeakersConfig(config);
+    if (parsed.style === 'wall') limit = Math.max(limit ?? 0, parsed.limit);
+  }
+  return limit;
+}
+
+function firstN<T>(list: readonly T[], count: number): T[] {
+  return list.filter((_, index) => index < count);
+}
+
+function speakerNameKey(name: string): string {
+  return name.trim().replace(/\s+/gu, ' ').toLowerCase();
+}
+
+/**
+ * Curated names first, in the organizer's order; the rest alphabetically.
+ * The collation locale is fixed: the server and the viewer's browser both run
+ * this sort, and a locale-dependent order would break hydration.
+ */
+function byWallOrder(a: HomepageWallSpeaker, b: HomepageWallSpeaker): number {
+  if (a.curatedRank === null && b.curatedRank === null) {
+    return a.name.localeCompare(b.name, 'en');
+  }
+  return (a.curatedRank ?? Infinity) - (b.curatedRank ?? Infinity);
+}
+
+/**
+ * Turn per-year session rows into wall tiles: a visible name and a usable
+ * photo are required, one tile per name within a year, curated names first,
+ * then the query's alphabetical fill, at most `limit` per year.
+ */
+export function buildSpeakerWallTiles(
+  years: readonly { year: number; rows: readonly SpeakerWallSourceRow[] }[],
+  curatedNames: readonly string[],
+  limit: number,
+  isUsablePhoto: (photo: string) => boolean,
+): HomepageWallSpeaker[] {
+  const rank = new Map<string, number>();
+  curatedNames.forEach((name, index) => {
+    const key = speakerNameKey(name);
+    if (key && !rank.has(key)) rank.set(key, index);
+  });
+
+  return firstN(years, MAX_SPEAKER_WALL_YEARS).flatMap(({ year, rows }) => {
+    const seen = new Set<string>();
+    const tiles: HomepageWallSpeaker[] = [];
+    for (const row of rows) {
+      const name = visibleStoredText(row.speakerName);
+      const photo = optionalStoredText(row.speakerPhoto);
+      if (!name || !photo || !isUsablePhoto(photo)) continue;
+      const key = speakerNameKey(name);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      // Same gate as the flip tiles: a draft schedule keeps the talk private.
+      const talkTitle = isSchedulePublished(row.event?.scheduleStatus)
+        ? visibleStoredText(row.title)
+        : null;
+      tiles.push({
+        name,
+        company: visibleStoredText(row.speakerCompany),
+        photo,
+        talkTitle,
+        talkHref: talkTitle ? talkHrefFor(row.event?.slug ?? null, row.id) : null,
+        year,
+        curatedRank: rank.get(key) ?? null,
+      });
+    }
+    return firstN(tiles.sort(byWallOrder), limit);
+  });
+}
+
+/** Distinct tile years, newest first. */
+export function speakerWallYears(tiles: readonly HomepageWallSpeaker[]): number[] {
+  return [...new Set(tiles.map((tile) => tile.year))].sort((a, b) => b - a);
+}
+
+/**
+ * One year's tiles in wall order, or for "all": one tile per name (the newest
+ * year's), curated first, then alphabetical, up to `limit`.
+ */
+export function speakerWallTilesFor(
+  tiles: readonly HomepageWallSpeaker[],
+  filter: number | 'all',
+  limit: number,
+): HomepageWallSpeaker[] {
+  if (filter !== 'all') {
+    return firstN(tiles.filter((tile) => tile.year === filter), limit);
+  }
+  const seen = new Set<string>();
+  const unique = [...tiles]
+    .sort((a, b) => b.year - a.year)
+    .filter((tile) => {
+      const key = speakerNameKey(tile.name);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort(byWallOrder);
+  return firstN(unique, limit);
+}
+
+const WALL_TALK_HREF =
+  /^\/events\/[a-z0-9]+(?:-[a-z0-9]+)*\/schedule#session-[A-Za-z0-9_-]{1,64}$/u;
+
+/** Validate the loader's wall packet at the render boundary, bounded. */
+export function normalizeSpeakerWallPacket(packet: unknown): HomepageWallSpeaker[] {
+  if (!isArray(packet)) return [];
+  const length = ownData(packet, 'length');
+  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0) {
+    return [];
+  }
+  const tiles: HomepageWallSpeaker[] = [];
+  for (let index = 0; index < Math.min(length, MAX_SPEAKER_WALL_TILES); index += 1) {
+    const row = ownData(packet, String(index));
+    const name = visibleStoredText(ownData(row, 'name'));
+    const photo = optionalStoredText(ownData(row, 'photo'));
+    const year = ownData(row, 'year');
+    const rank = ownData(row, 'curatedRank');
+    const href = ownData(row, 'talkHref');
+    if (!name || !photo || typeof year !== 'number' || !Number.isSafeInteger(year)) {
+      continue;
+    }
+    const talkTitle = visibleStoredText(ownData(row, 'talkTitle'));
+    tiles.push({
+      name,
+      company: visibleStoredText(ownData(row, 'company')),
+      photo,
+      talkTitle,
+      talkHref:
+        talkTitle && typeof href === 'string' && WALL_TALK_HREF.test(href)
+          ? href
+          : null,
+      year,
+      curatedRank:
+        typeof rank === 'number' && Number.isSafeInteger(rank) && rank >= 0
+          ? rank
+          : null,
+    });
+  }
+  return tiles;
 }
 
 const GRID_STRING_FIELDS = [
