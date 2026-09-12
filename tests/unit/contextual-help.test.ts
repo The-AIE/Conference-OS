@@ -390,6 +390,17 @@ describe('contextual help registry', () => {
     });
   });
 
+  it('opens Users and roles help on /organizer/admin/users ahead of the broader site-admin route', () => {
+    expect(getContextualHelp('/organizer/admin/users')).toMatchObject({
+      feature: 'site-users-and-roles',
+      guide: 'users-and-roles',
+      section: 'add-an-organizer',
+    });
+    expect(getContextualHelp('/organizer/admin/users/')?.feature).toBe('site-users-and-roles');
+    expect(getContextualHelp('/organizer/admin/mcp-access')?.feature).toBe('site-mcp-access');
+    expect(getContextualHelp('/organizer/admin')?.feature).toBe('site-admin');
+  });
+
   it('allows only registered feature identifiers', () => {
     expect(getContextualHelpByFeature('event-program')?.guide).toBe(
       'program-operations'

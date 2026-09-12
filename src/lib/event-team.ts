@@ -1,0 +1,195 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Shared event-team writes.
+ *
+ * The event Team page (`/organizer/events/[slug]/projects/team`, #970) and
+ * Site Admin → Users & roles both call these functions, so validation, the
+ * (eventId, normalized email) upsert, and the activity entry cannot drift
+ * between the two surfaces. Authorization is the caller's job: both callers
+ * require a site admin before calling.
+ *
+ * Adding works whether or not the person has an account yet — access
+ * resolves when they sign in with that email (getEventMemberAccess).
+ */
+
+import { prisma } from "@/lib/db";
+import { recordActivity } from "@/lib/activity-write-server";
+import { ACTIVITY_EVENT_NAMES } from "@/lib/activity-write";
+import { EVENT_MEMBER_ROLES, isEventMemberRole } from "@/lib/authz";
+import {
+  softRemoveEventMember,
+  upsertEventMember,
+  type EventMemberRole,
+} from "@/lib/event-member";
+import { normalizeEmailAddress } from "@/lib/identity/verified-emails";
+
+const TEAM_EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export type EventTeamFailure = { ok: false; error: string };
+
+export type AddEventTeamMemberResult =
+  | {
+      ok: true;
+      id: string;
+      changed: boolean;
+      event: { id: string; name: string; slug: string };
+      role: EventMemberRole;
+    }
+  | EventTeamFailure;
+
+async function findEvent(eventId: string) {
+  if (!eventId || typeof eventId !== "string") return null;
+  return prisma.event.findUnique({
+    where: { id: eventId },
+    select: { id: true, name: true, slug: true },
+  });
+}
+
+/**
+ * Add a team member, or reactivate / re-role an existing row for the same
+ * (eventId, normalized email). Never creates a duplicate row.
+ */
+export async function addEventTeamMember(params: {
+  eventId: string;
+  email: string;
+  role: string;
+  actorId: string;
+}): Promise<AddEventTeamMemberResult> {
+  const trimmedEmail = typeof params.email === "string" ? params.email.trim() : "";
+  if (!trimmedEmail || !TEAM_EMAIL_SHAPE.test(trimmedEmail)) {
+    return { ok: false, error: "Enter a valid email address" };
+  }
+  if (!isEventMemberRole(params.role)) {
+    return {
+      ok: false,
+      error: `Role must be one of: ${EVENT_MEMBER_ROLES.join(", ")}`,
+    };
+  }
+  const role = params.role as EventMemberRole;
+
+  const event = await findEvent(params.eventId);
+  if (!event) return { ok: false, error: "Event not found" };
+
+  const { id, changed } = await upsertEventMember({
+    eventId: event.id,
+    email: trimmedEmail,
+    role,
+  });
+
+  if (changed) {
+    await recordActivity({
+      eventId: event.id,
+      name: ACTIVITY_EVENT_NAMES.projectTeamMemberAdded,
+      summary: `${trimmedEmail} added as ${role}`,
+      fields: { email: trimmedEmail, role },
+      actorType: "HUMAN",
+      actorId: params.actorId,
+    });
+  }
+
+  return { ok: true, id, changed, event, role };
+}
+
+/** Soft-remove (status REMOVED) an ACTIVE member of any role. */
+export async function removeEventTeamMember(params: {
+  eventId: string;
+  email: string;
+  actorId: string;
+}): Promise<
+  | {
+      ok: true;
+      removed: boolean;
+      memberId: string | null;
+      previousRole: EventMemberRole | null;
+      event: { id: string; name: string; slug: string };
+    }
+  | EventTeamFailure
+> {
+  const event = await findEvent(params.eventId);
+  if (!event) return { ok: false, error: "Event not found" };
+  const email = typeof params.email === "string" ? params.email : "";
+  const normalized = normalizeEmailAddress(email);
+  // Literal equality on the normalized address, never Prisma's ILIKE-backed
+  // case-insensitive filter.
+  const existing = normalized
+    ? await prisma.eventMember.findFirst({
+        where: { eventId: event.id, email: normalized, status: "ACTIVE" },
+        select: { id: true, role: true },
+      })
+    : null;
+
+  const { removed } = await softRemoveEventMember({ eventId: event.id, email });
+
+  if (removed) {
+    await recordActivity({
+      eventId: event.id,
+      name: ACTIVITY_EVENT_NAMES.projectTeamMemberRemoved,
+      summary: `${email.trim()} removed from the team`,
+      fields: { email: email.trim() },
+      actorType: "HUMAN",
+      actorId: params.actorId,
+    });
+  }
+
+  return {
+    ok: true,
+    removed,
+    memberId: existing?.id ?? null,
+    previousRole: existing?.role ?? null,
+    event,
+  };
+}
+
+/**
+ * Change the role on an ACTIVE membership only — never reactivates a removed
+ * row. Matches the stored email literally after normalization.
+ */
+export async function changeEventTeamMemberRole(params: {
+  eventId: string;
+  email: string;
+  role: string;
+}): Promise<
+  | {
+      ok: true;
+      id: string;
+      previousRole: EventMemberRole;
+      role: EventMemberRole;
+      event: { id: string; name: string; slug: string };
+    }
+  | EventTeamFailure
+> {
+  if (!isEventMemberRole(params.role)) {
+    return {
+      ok: false,
+      error: `Role must be one of: ${EVENT_MEMBER_ROLES.join(", ")}`,
+    };
+  }
+  const email = normalizeEmailAddress(params.email);
+  if (!email) return { ok: false, error: "Enter a valid email address" };
+
+  const event = await findEvent(params.eventId);
+  if (!event) return { ok: false, error: "Event not found" };
+
+  const notOnTeam: EventTeamFailure = {
+    ok: false,
+    error: "That person is no longer on this event's team.",
+  };
+  const existing = await prisma.eventMember.findFirst({
+    where: { eventId: event.id, email, status: "ACTIVE" },
+    select: { id: true, role: true },
+  });
+  if (!existing) return notOnTeam;
+
+  const role = params.role as EventMemberRole;
+  const result = await prisma.eventMember.updateMany({
+    where: { id: existing.id, status: "ACTIVE" },
+    data: { role },
+  });
+  if (result.count === 0) return notOnTeam;
+  return { ok: true, id: existing.id, previousRole: existing.role, role, event };
+}

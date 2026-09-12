@@ -101,6 +101,14 @@ export const HELP_GUIDES = [
     file: "operations-admin-how-to.md",
   },
   {
+    slug: "users-and-roles",
+    title: "Users and roles",
+    audience: "Site admins",
+    summary:
+      "See everyone with access, add organizers before they sign up, and change or remove site, event, and MCP access.",
+    file: "users-and-roles.md",
+  },
+  {
     slug: "attendee",
     title: "Attendee guide",
     audience: "Attendees",

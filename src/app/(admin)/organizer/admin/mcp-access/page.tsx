@@ -8,8 +8,6 @@ export const dynamic = "force-dynamic";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { requireAuthorized } from "@/lib/authz";
-import { listMcpAccessUsers } from "@/lib/mcp-admin-users";
-import { McpAccessClient } from "./mcp-access-client";
 import { McpConnectInstructions } from "./connect-instructions";
 
 export const metadata = {
@@ -18,9 +16,10 @@ export const metadata = {
 };
 
 /**
- * Per-person mcpAdmin toggle (issue #59 / B17). Stored on Clerk
- * publicMetadata — no schema. Off by default; turning off revokes OAuth MCP
- * content-admin tools immediately while leaving normal login intact.
+ * MCP access (issue #59 / B17). The per-person `publicMetadata.mcpAdmin`
+ * toggle lives in Site Admin → Users & roles, which lists everyone with
+ * access (this page used to show only the 200 most recently created
+ * accounts). This page keeps the client connection instructions.
  */
 export default async function McpAccessAdminPage() {
   await requireAuthorized("organizer:admin");
@@ -35,10 +34,6 @@ export default async function McpAccessAdminPage() {
   const proto = host.startsWith("localhost") ? "http" : "https";
   const mcpEndpoint = host ? `${proto}://${host}/api/mcp` : "/api/mcp";
 
-  const listed = await listMcpAccessUsers();
-  const users = listed.ok ? listed.users : [];
-  const listError = listed.ok ? null : listed.error;
-
   return (
     <div>
       <div className="mb-6">
@@ -51,9 +46,7 @@ export default async function McpAccessAdminPage() {
         </p>
         <h1 className="mt-1 text-3xl font-bold text-white">MCP admin access</h1>
         <p className="mt-2 max-w-2xl text-gray-400">
-          Grant or revoke the per-person{" "}
-          <code className="text-blue-300">publicMetadata.mcpAdmin</code> flag.
-          When enabled, that person can call{" "}
+          A person with MCP access can call{" "}
           <code className="text-blue-300">POST /api/mcp</code> with their Clerk
           session or OAuth JWT and use{" "}
           <strong className="font-medium text-gray-300">content-only</strong>{" "}
@@ -66,16 +59,26 @@ export default async function McpAccessAdminPage() {
         </p>
       </div>
 
-      {listError ? (
-        <p
-          className="mb-4 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-200"
-          role="alert"
-        >
-          {listError}
+      <section
+        aria-labelledby="mcp-who-heading"
+        className="rounded-lg border border-gray-700 bg-gray-800/60 p-5"
+      >
+        <h2 id="mcp-who-heading" className="text-lg font-semibold text-white">
+          Who has MCP access
+        </h2>
+        <p className="mt-1 max-w-2xl text-sm text-gray-400">
+          Turn MCP access on or off in the MCP column of Users &amp; roles. That
+          page lists everyone with access and can search any account. Access is
+          off by default, and turning it off revokes MCP tools immediately while
+          leaving normal login intact.
         </p>
-      ) : null}
-
-      <McpAccessClient users={users} />
+        <Link
+          href="/organizer/admin/users"
+          className="mt-3 inline-flex min-h-11 items-center rounded-md bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900"
+        >
+          Open Users &amp; roles
+        </Link>
+      </section>
 
       <McpConnectInstructions endpoint={mcpEndpoint} />
     </div>

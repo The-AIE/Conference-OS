@@ -497,6 +497,7 @@ export const QA_PAGE_TREE: readonly QaPageGroup[] = [
       { key: 'admin.integrations', label: 'Integrations status hub', path: '/organizer/admin/integrations' },
       { key: 'admin.karma', label: 'Karma activities catalog', path: '/organizer/admin/karma' },
       { key: 'admin.mcp-access', label: 'MCP admin access', path: '/organizer/admin/mcp-access' },
+      { key: 'admin.users', label: 'Users & roles', path: '/organizer/admin/users' },
       { key: 'admin.navigation', label: 'Site navigation editor', path: '/organizer/admin/navigation' },
       { key: 'admin.system', label: 'System / deployment identity', path: '/organizer/admin/system' },
       { key: 'admin.updates', label: 'Updates (pinned-install promote)', path: '/organizer/admin/updates' },

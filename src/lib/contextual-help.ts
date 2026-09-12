@@ -21,7 +21,8 @@ export type ContextualHelpGuide =
   | "staff"
   | "volunteer"
   | "self-hosting"
-  | "using-agents";
+  | "using-agents"
+  | "users-and-roles";
 
 export interface ContextualHelpEntry {
   feature: string;
@@ -442,6 +443,13 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
     title: "Site navigation help",
     guide: "operations-admin",
     section: "configure-sitewide-navigation",
+  }),
+  // Must stay above the broader /organizer/admin route below (first match wins).
+  route(/^\/organizer\/admin\/users(?:\/|$)/, {
+    feature: "site-users-and-roles",
+    title: "Users and roles help",
+    guide: "users-and-roles",
+    section: "add-an-organizer",
   }),
   route(/^\/organizer\/admin\/mcp-access(?:\/|$)/, {
     feature: "site-mcp-access",

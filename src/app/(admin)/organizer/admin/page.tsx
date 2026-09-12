@@ -26,12 +26,6 @@ export default async function SiteAdminPage() {
       status: 'Planned',
     },
     {
-      title: 'Users & roles',
-      description: 'Invite organizers and assign site vs event privileges.',
-      icon: Users,
-      status: 'Planned',
-    },
-    {
       title: 'Default branding',
       description: 'Sitewide logo, colors, and email chrome defaults.',
       icon: Palette,
@@ -148,6 +142,19 @@ export default async function SiteAdminPage() {
             </div>
           </Link>
           <Link
+            href="/organizer/admin/users"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <Users className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">Users &amp; roles</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                Invite organizers and assign site vs event privileges, plus
+                per-person MCP access. Lists everyone with access.
+              </p>
+            </div>
+          </Link>
+          <Link
             href="/organizer/admin/mcp-access"
             className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
           >
@@ -155,8 +162,8 @@ export default async function SiteAdminPage() {
             <div>
               <h3 className="font-semibold text-white">MCP admin access</h3>
               <p className="mt-1 text-sm text-gray-400">
-                Per-person mcpAdmin toggle for OAuth content-admin MCP (Clerk
-                publicMetadata). Off by default.
+                Connect Claude, ChatGPT, or an API key over MCP. Turn a
+                person&apos;s MCP access on in Users &amp; roles.
               </p>
             </div>
           </Link>

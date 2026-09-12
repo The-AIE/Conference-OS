@@ -5,23 +5,60 @@
  */
 
 /**
- * List / toggle Clerk publicMetadata.mcpAdmin for the organizer UI (#59).
- * No Prisma membership model — toggle lives entirely on Clerk metadata.
+ * Clerk Backend API adapter for Site Admin → Users & roles and MCP access.
+ *
+ * Site admin is `publicMetadata.role === "admin"`; MCP access is
+ * `publicMetadata.mcpAdmin === true` (#59). Both live on Clerk, and Clerk's
+ * user list cannot filter on metadata server-side, so finding every site admin
+ * means reading every account page (scanSiteAccessAccounts). That scan reads
+ * all pages or reports itself incomplete — it never returns a silent subset.
+ *
+ * Every metadata write goes through updateUserMetadata, which deep-merges:
+ * only the key being changed is sent (null deletes it), so every other
+ * publicMetadata key is preserved.
+ *
+ * This file is on the Clerk import allowlist
+ * (scripts/clerk-import-boundary.mjs). Product code calls these functions
+ * instead of importing Clerk.
  */
 
 import { createClerkClient } from "@clerk/backend";
 import { asPublicMetadata, isMcpAdminEnabled } from "./mcp-admin-metadata";
 import { isClerkConfigured } from "./auth";
+import { normalizeEmailAddress } from "./identity/verified-emails";
+import {
+  SITE_ACCESS_SCAN_MAX_PAGES,
+  SITE_ACCESS_SCAN_PAGE_SIZE,
+  SITE_ADMIN_ROLE,
+  hasSiteLevelAccess,
+  scanAllPages,
+  scanByCreatedAt,
+  type AccessAccount,
+  type SiteAccessScanResult,
+} from "./access-directory";
 
-export type McpAccessUserRow = {
+type ClerkUserShape = {
   id: string;
-  email: string | null;
   firstName: string | null;
   lastName: string | null;
-  imageUrl: string | null;
-  role: string | null;
-  mcpAdmin: boolean;
+  emailAddresses: {
+    id: string;
+    emailAddress: string;
+    verification?: { status?: string | null } | null;
+  }[];
+  primaryEmailAddressId: string | null;
+  publicMetadata: unknown;
 };
+
+export type AccessAccountWriteResult =
+  | { ok: true; account: AccessAccount; previousRole: string | null }
+  | { ok: false; error: string };
+
+/** Clerk accepts up to 100 ids or emails per list filter. */
+const LOOKUP_BATCH_SIZE = 100;
+/** Pages read per email batch before the lookup fails closed. */
+const EMAIL_LOOKUP_MAX_PAGES = 5;
+export const ACCESS_SEARCH_RESULT_LIMIT = 20;
 
 function clerkClient() {
   return createClerkClient({
@@ -29,84 +66,233 @@ function clerkClient() {
   });
 }
 
-function primaryEmail(user: {
-  emailAddresses: { id: string; emailAddress: string }[];
-  primaryEmailAddressId: string | null;
-}): string | null {
-  const primary = user.emailAddresses.find(
-    (e) => e.id === user.primaryEmailAddressId
-  );
-  return primary?.emailAddress ?? user.emailAddresses[0]?.emailAddress ?? null;
+function assertClerkConfigured(): void {
+  if (!isClerkConfigured) {
+    throw new Error("Clerk is not configured.");
+  }
 }
 
-function toRow(user: {
-  id: string;
-  firstName: string | null;
-  lastName: string | null;
-  imageUrl: string;
-  emailAddresses: { id: string; emailAddress: string }[];
-  primaryEmailAddressId: string | null;
-  publicMetadata: unknown;
-}): McpAccessUserRow {
+function chunk<T>(items: readonly T[], size: number): T[][] {
+  const batches: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    batches.push(items.slice(index, index + size));
+  }
+  return batches;
+}
+
+function isNotFound(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { status?: unknown }).status === 404
+  );
+}
+
+/** Reduce a Clerk user to the fields Users & roles shows. */
+export function toAccessAccount(user: ClerkUserShape): AccessAccount {
   const meta = asPublicMetadata(user.publicMetadata);
+  const primary =
+    user.emailAddresses.find((email) => email.id === user.primaryEmailAddressId) ??
+    null;
   return {
     id: user.id,
-    email: primaryEmail(user),
-    firstName: user.firstName,
-    lastName: user.lastName,
-    imageUrl: user.imageUrl,
-    role: typeof meta.role === "string" ? meta.role : null,
+    email: primary?.emailAddress ?? user.emailAddresses[0]?.emailAddress ?? null,
+    verifiedPrimaryEmail:
+      primary?.verification?.status === "verified"
+        ? normalizeEmailAddress(primary.emailAddress)
+        : null,
+    firstName: user.firstName ?? null,
+    lastName: user.lastName ?? null,
+    role: typeof meta.role === "string" && meta.role.length > 0 ? meta.role : null,
     mcpAdmin: isMcpAdminEnabled(meta),
   };
 }
 
 /**
- * List Clerk users for the MCP access admin page.
- * Caps at maxUsers to keep the organizer UI snappy (paginate later if needed).
+ * Read EVERY Clerk account and keep the site admins and MCP users.
+ *
+ * Pages by creation time, not offset (scanByCreatedAt): ascending
+ * `created_at`, and each request after the first filters with
+ * `createdAtAfter` (milliseconds) one millisecond before the newest account
+ * already read. Deleting or adding accounts mid-scan cannot shift an unread
+ * account past the next page, which offset paging could (#2015 review,
+ * P1-A). A page that breaks the paging invariants, or reaching `maxPages`,
+ * returns `incomplete`, which callers must show as an error. So does running
+ * past the time budget (default SITE_ACCESS_SCAN_TIME_BUDGET_MS). Clerk
+ * failures throw. `timeBudgetMs` and `now` are injectable for tests.
  */
-export async function listMcpAccessUsers(
-  maxUsers = 200
-): Promise<
-  | { ok: true; users: McpAccessUserRow[] }
-  | { ok: false; error: string }
-> {
+export async function scanSiteAccessAccounts(
+  options: {
+    pageSize?: number;
+    maxPages?: number;
+    timeBudgetMs?: number;
+    now?: () => number;
+  } = {}
+): Promise<SiteAccessScanResult> {
+  assertClerkConfigured();
+  const clerk = clerkClient();
+  const found = new Map<string, AccessAccount>();
+
+  const outcome = await scanByCreatedAt(
+    async ({ createdAtAfter, limit }) => {
+      const { data } = await clerk.users.getUserList({
+        limit,
+        orderBy: "+created_at",
+        ...(createdAtAfter === null ? {} : { createdAtAfter }),
+      });
+      return data;
+    },
+    (user) => {
+      const account = toAccessAccount(user);
+      if (hasSiteLevelAccess(account)) {
+        found.set(account.id, account);
+      }
+    },
+    {
+      pageSize: options.pageSize ?? SITE_ACCESS_SCAN_PAGE_SIZE,
+      maxPages: options.maxPages ?? SITE_ACCESS_SCAN_MAX_PAGES,
+      timeBudgetMs: options.timeBudgetMs,
+      now: options.now,
+    }
+  );
+
+  if (outcome.complete) {
+    return {
+      status: "complete",
+      accounts: [...found.values()],
+      accountsScanned: outcome.itemsSeen,
+      pagesRead: outcome.pagesRead,
+    };
+  }
+  return {
+    status: "incomplete",
+    accounts: [...found.values()],
+    accountsScanned: outcome.itemsSeen,
+    pagesRead: outcome.pagesRead,
+    incompleteReason: outcome.reason,
+    incompleteDetail: outcome.detail,
+  };
+}
+
+/** Accounts for EventMember userIds, 100 ids per request. */
+export async function lookupAccessAccountsByIds(
+  userIds: readonly string[]
+): Promise<AccessAccount[]> {
+  const ids = [
+    ...new Set(userIds.filter((id) => typeof id === "string" && id.length > 0)),
+  ];
+  if (ids.length === 0) return [];
+  assertClerkConfigured();
+  const clerk = clerkClient();
+  const accounts: AccessAccount[] = [];
+  for (const batch of chunk(ids, LOOKUP_BATCH_SIZE)) {
+    const { data } = await clerk.users.getUserList({
+      userId: batch,
+      limit: LOOKUP_BATCH_SIZE,
+    });
+    accounts.push(...data.map(toAccessAccount));
+  }
+  return accounts;
+}
+
+/**
+ * Accounts that carry any of these addresses. Clerk's filter only narrows the
+ * list; access-directory decides a match by literal verified-primary equality.
+ */
+export async function lookupAccessAccountsByEmails(
+  emails: readonly string[]
+): Promise<AccessAccount[]> {
+  const normalized = [
+    ...new Set(
+      emails
+        .map((email) => normalizeEmailAddress(email))
+        .filter((email): email is string => Boolean(email))
+    ),
+  ];
+  if (normalized.length === 0) return [];
+  assertClerkConfigured();
+  const clerk = clerkClient();
+  const accounts = new Map<string, AccessAccount>();
+  for (const batch of chunk(normalized, LOOKUP_BATCH_SIZE)) {
+    const { complete } = await scanAllPages(
+      async (offset, limit) => {
+        const { data } = await clerk.users.getUserList({
+          emailAddress: batch,
+          limit,
+          offset,
+        });
+        return data;
+      },
+      (users) => {
+        for (const user of users) accounts.set(user.id, toAccessAccount(user));
+      },
+      { pageSize: SITE_ACCESS_SCAN_PAGE_SIZE, maxPages: EMAIL_LOOKUP_MAX_PAGES }
+    );
+    if (!complete) {
+      throw new Error("Too many accounts match these team emails to check them all.");
+    }
+  }
+  return [...accounts.values()];
+}
+
+/** Clerk's partial-match search across email, name, username, and id. */
+export async function searchAccessAccounts(
+  query: string,
+  limit = ACCESS_SEARCH_RESULT_LIMIT
+): Promise<AccessAccount[]> {
+  assertClerkConfigured();
+  const { data } = await clerkClient().users.getUserList({
+    query,
+    limit: Math.min(Math.max(1, Math.floor(limit)), LOOKUP_BATCH_SIZE),
+  });
+  return data.map(toAccessAccount);
+}
+
+/** One account by id; null when Clerk says it doesn't exist. */
+export async function getAccessAccount(userId: string): Promise<AccessAccount | null> {
+  assertClerkConfigured();
+  try {
+    return toAccessAccount(await clerkClient().users.getUser(userId));
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * Grant (`role: "admin"`) or revoke site admin. Revoking only ever clears the
+ * admin role; a different role this page did not set is left alone.
+ */
+export async function setUserSiteAdmin(
+  userId: string,
+  enabled: boolean
+): Promise<AccessAccountWriteResult> {
   if (!isClerkConfigured) {
     return { ok: false, error: "Clerk is not configured." };
+  }
+  if (!userId || typeof userId !== "string") {
+    return { ok: false, error: "userId is required." };
   }
 
   try {
     const clerk = clerkClient();
-    const users: McpAccessUserRow[] = [];
-    let offset = 0;
-    const limit = 100;
-
-    while (users.length < maxUsers) {
-      const pageLimit = Math.min(limit, maxUsers - users.length);
-      const { data } = await clerk.users.getUserList({
-        limit: pageLimit,
-        offset,
-        orderBy: "-created_at",
-      });
-      if (data.length === 0) break;
-      for (const u of data) {
-        users.push(toRow(u));
-      }
-      if (data.length < pageLimit) break;
-      offset += data.length;
+    const before = toAccessAccount(await clerk.users.getUser(userId));
+    if (!enabled && before.role !== SITE_ADMIN_ROLE) {
+      return { ok: true, account: before, previousRole: before.role };
     }
-
-    // mcpAdmin first, then admins, then email.
-    users.sort((a, b) => {
-      if (a.mcpAdmin !== b.mcpAdmin) return a.mcpAdmin ? -1 : 1;
-      if ((a.role === "admin") !== (b.role === "admin")) {
-        return a.role === "admin" ? -1 : 1;
-      }
-      return (a.email ?? "").localeCompare(b.email ?? "");
+    // Merge-only update: send just `role` (null deletes it). mcpAdmin and every
+    // other publicMetadata key are preserved by Clerk's deep merge.
+    const updated = await clerk.users.updateUserMetadata(userId, {
+      publicMetadata: { role: enabled ? SITE_ADMIN_ROLE : null },
     });
-
-    return { ok: true, users };
+    return {
+      ok: true,
+      account: toAccessAccount(updated),
+      previousRole: before.role,
+    };
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to list users";
+    const message =
+      err instanceof Error ? err.message : "Failed to update site admin role";
     return { ok: false, error: message };
   }
 }
@@ -114,7 +300,7 @@ export async function listMcpAccessUsers(
 export async function setUserMcpAdmin(
   userId: string,
   enabled: boolean
-): Promise<{ ok: true; user: McpAccessUserRow } | { ok: false; error: string }> {
+): Promise<AccessAccountWriteResult> {
   if (!isClerkConfigured) {
     return { ok: false, error: "Clerk is not configured." };
   }
@@ -126,11 +312,11 @@ export async function setUserMcpAdmin(
     const clerk = clerkClient();
     // Merge-only update: set true, or null to remove (Clerk treats null as delete).
     // Other publicMetadata keys (role, etc.) are preserved.
-    await clerk.users.updateUserMetadata(userId, {
+    const updated = await clerk.users.updateUserMetadata(userId, {
       publicMetadata: enabled ? { mcpAdmin: true } : { mcpAdmin: null },
     });
-    const updated = await clerk.users.getUser(userId);
-    return { ok: true, user: toRow(updated) };
+    const account = toAccessAccount(updated);
+    return { ok: true, account, previousRole: account.role };
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to update mcpAdmin flag";

@@ -68,8 +68,8 @@ Example prompts:
 2. **Credentials (never paste keys into chat):**
    - Event-scoped API key with the `mcp` scope (operator or cos_admin
      `create_api_key`), **or**
-   - Clerk user with **MCP admin access** enabled at
-     `/organizer/admin/mcp-access`.
+   - Clerk user with **MCP access** turned on in **Site Admin → Users & roles**
+     (`/organizer/admin/users`).
 3. **Connect your agent**
    - _Claude Code:_ add this repository as a plugin marketplace, install
      **`conference-os-admin@conference-os`**, and add the HTTP MCP connection

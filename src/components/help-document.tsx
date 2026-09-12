@@ -29,6 +29,7 @@ const inAppHelpFiles = new Map([
   ["volunteer", "volunteer"],
   ["self-hosting", "self-hosting"],
   ["using-agents", "using-agents"],
+  ["users-and-roles", "users-and-roles"],
 ]);
 
 function helpHref(target: string): string | null {

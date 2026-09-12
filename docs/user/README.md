@@ -39,6 +39,7 @@ safety boundary, and troubleshooting for a feature area.
 | Relationships and service     | [CRM, sponsors, partners, vendors, and support](./crm-partners-support-how-to.md)      | CRM search/import/collisions, notes/tasks/tags, sponsorship pipeline and fulfillment, partners, vendors, support queues, mailbox routing, and transfers |
 | Outreach and measurement      | [Outreach, promotions, analytics, and reporting](./outreach-reporting-how-to.md)       | Email/SMS, audience and consent checks, moderation, promotion assets, landing pages, ESP, revenue, budget, analytics, traffic, reports, and activity    |
 | Operations and administration | [Operations, projects, integrations, and administration](./operations-admin-how-to.md) | Readiness, projects, navigation, integrations, CE, data requests, permissions, Demo Mode, agents, handoff, and event closeout                           |
+| Users and roles               | [Users and roles](./users-and-roles.md)                                                | Site admins, event owners, admins, and reviewers, MCP access, adding organizers before they sign up, and removing access                               |
 
 ## The product in one lifecycle
 

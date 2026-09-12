@@ -89,6 +89,16 @@ export default function TeamManager({
           to organizing-team members; REVIEWER is for CFP reviewers only.
           Access resolves once the member signs in with this email.
         </p>
+        {!readOnly && (
+          <p className="mt-1 text-sm">
+            <Link
+              href="/organizer/admin/users"
+              className="inline-flex min-h-11 items-center rounded-sm text-blue-400 hover:text-blue-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            >
+              Manage all organizers in Users &amp; roles
+            </Link>
+          </p>
+        )}
       </div>
 
       <ErrorBanner error={error} onDismiss={() => setError(null)} />

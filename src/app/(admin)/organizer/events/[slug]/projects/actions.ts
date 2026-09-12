@@ -17,11 +17,8 @@ import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import {
   listEventMembers,
   requireEventMemberAction,
-  softRemoveEventMember,
-  upsertEventMember,
-  type EventMemberRole,
 } from '@/lib/event-member';
-import { EVENT_MEMBER_ROLES, isEventMemberRole } from '@/lib/authz';
+import { addEventTeamMember, removeEventTeamMember } from '@/lib/event-team';
 import {
   deriveBlockedReason,
   deriveTaskCompletedAt,
@@ -770,33 +767,21 @@ export async function addTeamMemberAction(
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      return { success: false, error: 'Enter a valid email address' };
-    }
-    if (!isEventMemberRole(role)) {
-      return { success: false, error: `Role must be one of: ${EVENT_MEMBER_ROLES.join(', ')}` };
-    }
-
-    const { id, changed } = await upsertEventMember({
+    // Shared with Site Admin → Users & roles (src/lib/event-team.ts): same
+    // validation, same (eventId, normalized email) upsert, same activity entry.
+    const result = await addEventTeamMember({
       eventId: event.id,
-      email: trimmedEmail,
-      role: role as EventMemberRole,
+      email,
+      role,
+      actorId: adminId,
     });
-
-    if (changed) {
-      await recordActivity({
-        eventId: event.id,
-        name: ACTIVITY_EVENT_NAMES.projectTeamMemberAdded,
-        summary: `${trimmedEmail} added as ${role}`,
-        fields: { email: trimmedEmail, role },
-        actorType: 'HUMAN',
-        actorId: adminId,
-      });
+    if (!result.ok) {
+      return { success: false, error: result.error };
     }
 
     revalidatePath(`/organizer/events/${slug}/projects/team`);
-    return { success: true, data: { id } };
+    revalidatePath('/organizer/admin/users');
+    return { success: true, data: { id: result.id } };
   } catch (error) {
     log.error('addTeamMemberAction failed:', error);
     return {
@@ -817,20 +802,17 @@ export async function removeTeamMemberAction(
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    const { removed } = await softRemoveEventMember({ eventId: event.id, email });
-
-    if (removed) {
-      await recordActivity({
-        eventId: event.id,
-        name: ACTIVITY_EVENT_NAMES.projectTeamMemberRemoved,
-        summary: `${email.trim()} removed from the team`,
-        fields: { email: email.trim() },
-        actorType: 'HUMAN',
-        actorId: adminId,
-      });
+    const result = await removeEventTeamMember({
+      eventId: event.id,
+      email,
+      actorId: adminId,
+    });
+    if (!result.ok) {
+      return { success: false, error: result.error };
     }
 
     revalidatePath(`/organizer/events/${slug}/projects/team`);
+    revalidatePath('/organizer/admin/users');
     return { success: true };
   } catch (error) {
     log.error('removeTeamMemberAction failed:', error);

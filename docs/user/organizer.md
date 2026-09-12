@@ -207,8 +207,8 @@ Cursor, and similar) using the **organizer skills library** — workflow-shaped
 `SKILL.md` files under `plugins/conference-os-admin/`. That library is separate
 from in-app **promotion playbooks** (paid-ad asset packs).
 
-- Enable human MCP access at **Site Admin → MCP admin access**
-  (`/organizer/admin/mcp-access`), or use an event-scoped API key with the
+- Turn on human MCP access in the MCP column of **Site Admin → Users & roles**
+  (`/organizer/admin/users`), or use an event-scoped API key with the
   `mcp` scope. Never paste keys into chat.
 - Lifecycle workflows: CFP decisions (`cos-run-cfp`), schedule build
   (`cos-run-schedule`), launch checklist (`cos-run-launch`). Batch writes

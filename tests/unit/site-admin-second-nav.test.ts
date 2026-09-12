@@ -22,6 +22,7 @@ import SiteAdminShell, {
 const EXPECTED_TOOL_HREFS = [
   '/organizer/admin/karma',
   '/organizer/admin/badges',
+  '/organizer/admin/users',
   '/organizer/admin/mcp-access',
   '/organizer/admin/hardening',
   '/organizer/admin/integrations',
@@ -92,7 +93,7 @@ describe('site admin second-level nav (#1729)', () => {
     return nav!;
   }
 
-  it('renders all 12 tool links with the correct hrefs and a link back to /organizer/admin', async () => {
+  it('renders every tool link with the correct hrefs and a link back to /organizer/admin', async () => {
     await renderShell('/organizer/admin/karma');
 
     const desktopLinks = Array.from(
@@ -109,7 +110,7 @@ describe('site admin second-level nav (#1729)', () => {
     expect(backLinks.length).toBeGreaterThan(0);
     expect(backLinks.some((a) => a.textContent?.includes('Site administration'))).toBe(true);
 
-    expect(EXPECTED_TOOL_HREFS).toHaveLength(12);
+    expect(EXPECTED_TOOL_HREFS).toHaveLength(13);
   });
 
   it('marks the matching tool as the current page and not its siblings', async () => {

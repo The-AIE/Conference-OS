@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   Signpost,
   Sparkles,
+  Users,
 } from 'lucide-react';
 
 export const SITE_ADMIN_INDEX_HREF = '/organizer/admin';
@@ -32,10 +33,11 @@ export type SiteAdminToolNavItem = {
   icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
 };
 
-/** The 12 tools nested under `/organizer/admin/*` (#1729). Titles match the index cards. */
+/** The 13 tools nested under `/organizer/admin/*` (#1729). Titles match the index cards. */
 export const SITE_ADMIN_TOOL_NAV: readonly SiteAdminToolNavItem[] = [
   { href: '/organizer/admin/karma', title: 'Karma activities', icon: Sparkles },
   { href: '/organizer/admin/badges', title: 'Achievement badges', icon: Award },
+  { href: '/organizer/admin/users', title: 'Users & roles', icon: Users },
   { href: '/organizer/admin/mcp-access', title: 'MCP admin access', icon: KeyRound },
   { href: '/organizer/admin/hardening', title: 'Site hardening', icon: ShieldCheck },
   { href: '/organizer/admin/integrations', title: 'Integrations', icon: Plug },

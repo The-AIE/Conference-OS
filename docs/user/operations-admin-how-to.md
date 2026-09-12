@@ -246,6 +246,10 @@ Open `/organizer/admin` only as an authorized site admin.
 Do not solve a missing feature by granting sitewide admin. Escalate the product
 or configuration problem while preserving least privilege.
 
+**Site Admin → Users & roles** lists everyone with site admin, event team, or
+MCP access in one place, and is where you add, change, and remove that access.
+See [Users and roles](./users-and-roles.md) for what each role allows.
+
 ## Inspect system identity
 
 1. Open **Site Admin → System**.
@@ -316,8 +320,8 @@ permissions or provider configuration.
 ConferenceOS exposes role-filtered MCP tools at `/api/mcp` and a versioned
 organizer skills library under `plugins/conference-os-admin/`.
 
-1. Open **Site Admin → MCP admin access** or create an event-scoped API key
-   with only the required `mcp` scope.
+1. Turn on MCP access for the person in **Site Admin → Users & roles**, or
+   create an event-scoped API key with only the required `mcp` scope.
 2. Store the key in the approved client secret store; never paste it into chat,
    documentation, screenshots, or source control.
 3. Connect the MCP client and inspect `tools/list` for that principal.

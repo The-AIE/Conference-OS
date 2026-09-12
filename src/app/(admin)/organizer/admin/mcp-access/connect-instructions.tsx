@@ -66,7 +66,8 @@ claude mcp add --transport http conference-os ${endpoint} \\
         through a normal sign-in. Approve the request and the tools appear in
         the conversation. You act as{' '}
         <strong className="font-medium text-gray-300">yourself</strong>, so the
-        audit log records a person, and your toggle above must be on.
+        audit log records a person, and your MCP access must be turned on in
+        Users &amp; roles.
       </p>
 
       <h3 className="mt-5 text-sm font-semibold text-gray-200">ChatGPT</h3>
@@ -90,9 +91,10 @@ claude mcp add --transport http conference-os ${endpoint} \\
         <strong className="font-medium text-gray-300">
           If the connector fails to add:
         </strong>{' '}
-        the usual cause is the toggle above being off for your account — the
-        sign-in succeeds and the connector still refuses, because MCP access is
-        a separate grant from normal login. Check your row first, then retry.
+        the usual cause is MCP access being off for your account — the sign-in
+        succeeds and the connector still refuses, because MCP access is a
+        separate grant from normal login. Check your row in Users &amp; roles
+        first, then retry.
       </p>
 
       <h3 className="mt-5 text-sm font-semibold text-gray-200">
