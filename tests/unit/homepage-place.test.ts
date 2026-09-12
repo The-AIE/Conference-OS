@@ -507,11 +507,21 @@ describe('renderPlace (#1833)', () => {
     expect(labelledBy).toEqual(headingIds);
   });
 
-  it('stays config-only, server-rendered, static, and free of a PLACE loader', () => {
+  it('stays config-only and loader-free, with the map as its one client island', () => {
     const source = readFileSync(
       join(process.cwd(), 'src/components/homepage/place.tsx'),
       'utf8',
     );
+    const mapSource = readFileSync(
+      join(process.cwd(), 'src/components/homepage/place-triangle-map.tsx'),
+      'utf8',
+    );
+    // The section shell stays a server component; only the map is a client island,
+    // and neither fetches data of its own.
+    expect(mapSource).toMatch(/^['"]use client['"];?/m);
+    expect(mapSource).not.toContain('fetch(');
+    expect(mapSource).not.toContain('dangerouslySetInnerHTML');
+    expect(mapSource).not.toContain('font-bold');
     const loaderSource = readFileSync(
       join(process.cwd(), 'src/lib/homepage-section-data.ts'),
       'utf8',

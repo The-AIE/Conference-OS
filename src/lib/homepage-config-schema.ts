@@ -70,7 +70,7 @@ const CONFIG_SCHEMAS = {
     parseManifestoConfig,
   ),
   PLACE: schema(
-    '{ eyebrow?: string; title: string; intro?: string; graphic?: { src: safe-url-or-site-path; alt: string; caption?: string }; facts?: Array<{ value: string; label: string; sourceLabel: string; sourceHref: public-https-url }> (max 8); sectors?: Array<{ label: string; organizations: Array<{ name: string; sourceLabel: string; sourceHref: public-https-url }> (max 12) }> (max 8) }',
+    '{ eyebrow?: string; title: string; intro?: string; graphic?: { src: safe-url-or-site-path; alt: string; caption?: string }; facts?: Array<{ value: string; label: string; sourceLabel: string; sourceHref: public-https-url }> (max 8); sectors?: Array<{ label: string; organizations: Array<{ name: string; sourceLabel: string; sourceHref: public-https-url; town?: triangle-town; description?: string (max 320); aiNote?: string (max 320, requires aiSourceHref); aiSourceHref?: public-https-url }> (max 12) }> (max 8) }',
     parsePlaceConfig,
   ),
   COMMITMENT: schema(

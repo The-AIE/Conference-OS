@@ -9,6 +9,11 @@ import {
   parsePlaceConfig,
   type PlaceConfig,
 } from '@/components/homepage/place-config';
+import { triangleTown } from '@/components/homepage/place-map';
+import {
+  PlaceTriangleMap,
+  type PlaceMapSector,
+} from '@/components/homepage/place-triangle-map';
 import type { HomeRenderContext } from '@/components/homepage-renderers';
 export {
   parsePlaceConfig,
@@ -18,6 +23,9 @@ export {
   type PlaceOrganization,
   type PlaceSector,
 } from '@/components/homepage/place-config';
+
+/** Fewer placed organizations than this reads as a sparse map; keep the directory. */
+const MIN_MAPPED_ORGANIZATIONS = 3;
 
 function SourceLink({ href, label }: { href: string; label: string }) {
   return (
@@ -33,8 +41,33 @@ function SourceLink({ href, label }: { href: string; label: string }) {
   );
 }
 
+/** The map's serializable props, or null when too few organizations have a town. */
+function mapSectors(config: PlaceConfig): PlaceMapSector[] | null {
+  let placed = 0;
+  const sectors = config.sectors.map((sector, sectorIndex) => ({
+    label: sector.label,
+    organizations: sector.organizations.map((organization, organizationIndex) => {
+      const town = triangleTown(organization.town);
+      if (town) placed += 1;
+      return {
+        id: `${sectorIndex}-${organizationIndex}`,
+        name: organization.name,
+        townKey: town?.key ?? null,
+        townLabel: town?.label ?? null,
+        description: organization.description ?? null,
+        aiNote: organization.aiNote ?? null,
+        aiSourceHref: organization.aiSourceHref ?? null,
+        sourceLabel: organization.sourceLabel,
+        sourceHref: organization.sourceHref,
+      };
+    }),
+  }));
+  return placed >= MIN_MAPPED_ORGANIZATIONS ? sectors : null;
+}
+
 function PlaceSection({ config }: { config: PlaceConfig }) {
   const headingId = useId();
+  const mapped = mapSectors(config);
 
   return (
     <section aria-labelledby={headingId} className="bg-space-900 py-24 sm:py-32">
@@ -95,31 +128,35 @@ function PlaceSection({ config }: { config: PlaceConfig }) {
           </ul>
         )}
 
-        {config.sectors.length > 0 && (
-          <ul className="mt-12 grid gap-6 md:grid-cols-2">
-            {config.sectors.map((sector, sectorIndex) => (
-              <li
-                key={`${sectorIndex}:${sector.label}`}
-                className="rounded-[18px] bg-white/[0.04] p-6 sm:p-8"
-              >
-                <h3 className="text-xl font-medium text-white">{sector.label}</h3>
-                <ul className="mt-5 space-y-4">
-                  {sector.organizations.map((organization, organizationIndex) => (
-                    <li
-                      key={`${organizationIndex}:${organization.name}`}
-                      className="pt-4 first:pt-0"
-                    >
-                      <p className="font-medium text-white/80">{organization.name}</p>
-                      <SourceLink
-                        href={organization.sourceHref}
-                        label={organization.sourceLabel}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ))}
-          </ul>
+        {mapped ? (
+          <PlaceTriangleMap sectors={mapped} />
+        ) : (
+          config.sectors.length > 0 && (
+            <ul className="mt-12 grid gap-6 md:grid-cols-2">
+              {config.sectors.map((sector, sectorIndex) => (
+                <li
+                  key={`${sectorIndex}:${sector.label}`}
+                  className="rounded-[18px] bg-white/[0.04] p-6 sm:p-8"
+                >
+                  <h3 className="text-xl font-medium text-white">{sector.label}</h3>
+                  <ul className="mt-5 space-y-4">
+                    {sector.organizations.map((organization, organizationIndex) => (
+                      <li
+                        key={`${organizationIndex}:${organization.name}`}
+                        className="pt-4 first:pt-0"
+                      >
+                        <p className="font-medium text-white/80">{organization.name}</p>
+                        <SourceLink
+                          href={organization.sourceHref}
+                          label={organization.sourceLabel}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          )
         )}
       </div>
     </section>

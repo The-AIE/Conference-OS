@@ -8,6 +8,7 @@ import {
   DEFAULT_HTTP_URL_MAX_LENGTH,
   normalizeOptionalHttpUrl,
 } from '@/lib/url-validation';
+import { placeTownKey, type TriangleTownKey } from '@/components/homepage/place-map';
 
 export interface PlaceGraphic {
   src: string;
@@ -26,6 +27,13 @@ export interface PlaceOrganization {
   name: string;
   sourceLabel: string;
   sourceHref: string;
+  /** A town on the Triangle map (#1983); present only when it names a known town. */
+  town?: TriangleTownKey;
+  /** What the organization does here; its source is `sourceHref`. */
+  description?: string;
+  /** A documented AI effort, present only with its own `aiSourceHref`. */
+  aiNote?: string;
+  aiSourceHref?: string;
 }
 
 export interface PlaceSector {
@@ -157,13 +165,35 @@ function parseFacts(value: unknown): PlaceFact[] {
     .filter((fact): fact is PlaceFact => fact !== null);
 }
 
+const MAX_ORGANIZATION_TEXT = 320;
+
+function boundedText(value: unknown): string | null {
+  const text = nonEmptyString(value);
+  return text && text.length <= MAX_ORGANIZATION_TEXT ? text : null;
+}
+
 function parseOrganization(value: unknown): PlaceOrganization | null {
   if (!isRecord(value)) return null;
   const name = nonEmptyString(ownValue(value, 'name'));
   const sourceLabel = nonEmptyString(ownValue(value, 'sourceLabel'));
   const sourceHref = publicHttpsUrl(ownValue(value, 'sourceHref'));
   if (!name || !sourceLabel || !sourceHref) return null;
-  return { name, sourceLabel, sourceHref };
+
+  // The map fields are optional and added only when valid, so a directory-only
+  // row parses to exactly what it did before the map existed.
+  const organization: PlaceOrganization = { name, sourceLabel, sourceHref };
+  const town = placeTownKey(ownValue(value, 'town'));
+  if (town) organization.town = town;
+  const description = boundedText(ownValue(value, 'description'));
+  if (description) organization.description = description;
+  // An AI claim renders only beside its own source.
+  const aiNote = boundedText(ownValue(value, 'aiNote'));
+  const aiSourceHref = publicHttpsUrl(ownValue(value, 'aiSourceHref'));
+  if (aiNote && aiSourceHref) {
+    organization.aiNote = aiNote;
+    organization.aiSourceHref = aiSourceHref;
+  }
+  return organization;
 }
 
 function parseSector(value: unknown): PlaceSector | null {
