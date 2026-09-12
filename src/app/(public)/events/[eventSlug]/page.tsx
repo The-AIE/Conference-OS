@@ -95,6 +95,7 @@ export async function generateMetadata({ params }: EventPageProps) {
       startDate: true,
       endDate: true,
       websiteUrl: true,
+      customDomain: true,
       venue: { select: { city: true, state: true, name: true } },
       pageConfig: { select: { heroImageUrl: true } },
     },

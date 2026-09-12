@@ -3,8 +3,79 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  eventFindUnique: vi.fn(),
+}));
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    event: { findUnique: mocks.eventFindUnique },
+  },
+}));
+
 import { buildEventMetadata } from "@/lib/event-metadata";
+import { generateMetadata } from "@/app/(public)/events/[eventSlug]/page";
+
+const PLATFORM_ORIGIN = "https://conference-os-ata.vercel.app";
+const CUSTOM_DOMAIN = "events.example.com";
+
+type MetadataEventRow = {
+  name: string;
+  slug: string;
+  description: string | null;
+  bannerUrl: string | null;
+  logoUrl: string | null;
+  startDate: Date | null;
+  endDate: Date | null;
+  websiteUrl: string | null;
+  customDomain: string | null;
+  venue: { city: string | null; state: string | null; name: string | null } | null;
+  pageConfig: { heroImageUrl: string | null } | null;
+};
+
+function metadataEventRow(
+  overrides: Partial<MetadataEventRow> = {}
+): MetadataEventRow {
+  return {
+    name: "AI Space Jam",
+    slug: "ai-space-jam",
+    description: "Agents run the conference while humans keep judgment calls.",
+    bannerUrl: null,
+    logoUrl: null,
+    startDate: new Date("2026-09-10T12:00:00.000Z"),
+    endDate: new Date("2026-09-11T12:00:00.000Z"),
+    websiteUrl: null,
+    customDomain: null,
+    venue: { city: "Durham", state: "NC", name: "Carolina Theatre" },
+    pageConfig: { heroImageUrl: null },
+    ...overrides,
+  };
+}
+
+/**
+ * Honour Prisma `select` so a missing `customDomain: true` actually drops the
+ * field — a mock that always returns the whole row would hide the #2006 bug.
+ */
+function mockFindUniqueRow(row: MetadataEventRow) {
+  mocks.eventFindUnique.mockImplementation(
+    async (args: {
+      where: { slug: string };
+      select?: Record<string, unknown>;
+    }) => {
+      if (args.where.slug !== row.slug) return null;
+      if (!args.select) return row;
+      const picked: Record<string, unknown> = {};
+      for (const [key, included] of Object.entries(args.select)) {
+        if (included) {
+          picked[key] = row[key as keyof MetadataEventRow];
+        }
+      }
+      return picked;
+    }
+  );
+}
 
 describe("buildEventMetadata", () => {
   const originalAppUrl = process.env.NEXT_PUBLIC_APP_URL;
@@ -87,5 +158,95 @@ describe("buildEventMetadata", () => {
     const twitter = metadata.twitter as { card?: string };
     expect(twitter.card).toBe("summary");
     expect(metadata.openGraph?.images).toBeUndefined();
+  });
+
+  it("uses the custom domain origin for canonical and OG url when set (#2006)", () => {
+    process.env.NEXT_PUBLIC_APP_URL = PLATFORM_ORIGIN;
+
+    const metadata = buildEventMetadata({
+      name: "AI Space Jam",
+      slug: "ai-space-jam",
+      description: "Agents run the conference while humans keep judgment calls.",
+      customDomain: CUSTOM_DOMAIN,
+    });
+
+    expect(metadata.alternates?.canonical).toBe(`https://${CUSTOM_DOMAIN}`);
+    expect(metadata.openGraph?.url).toBe(`https://${CUSTOM_DOMAIN}`);
+    expect(String(metadata.alternates?.canonical)).not.toContain(
+      "conference-os-ata.vercel.app"
+    );
+    expect(String(metadata.openGraph?.url)).not.toContain(
+      "conference-os-ata.vercel.app"
+    );
+  });
+
+  it("falls back to the platform origin when customDomain is null (#2006)", () => {
+    process.env.NEXT_PUBLIC_APP_URL = PLATFORM_ORIGIN;
+
+    const metadata = buildEventMetadata({
+      name: "AI Space Jam",
+      slug: "ai-space-jam",
+      description: "Agents run the conference while humans keep judgment calls.",
+      customDomain: null,
+    });
+
+    expect(metadata.alternates?.canonical).toBe(
+      `${PLATFORM_ORIGIN}/events/ai-space-jam`
+    );
+    expect(metadata.openGraph?.url).toBe(
+      `${PLATFORM_ORIGIN}/events/ai-space-jam`
+    );
+  });
+});
+
+describe("event page generateMetadata (#2006)", () => {
+  const originalAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+
+  beforeEach(() => {
+    mocks.eventFindUnique.mockReset();
+    process.env.NEXT_PUBLIC_APP_URL = PLATFORM_ORIGIN;
+  });
+
+  afterEach(() => {
+    if (originalAppUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_APP_URL;
+    } else {
+      process.env.NEXT_PUBLIC_APP_URL = originalAppUrl;
+    }
+  });
+
+  it("selects customDomain and emits canonical/OG on that host", async () => {
+    mockFindUniqueRow(metadataEventRow({ customDomain: CUSTOM_DOMAIN }));
+
+    const metadata = await generateMetadata({
+      params: Promise.resolve({ eventSlug: "ai-space-jam" }),
+    });
+
+    expect(mocks.eventFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { slug: "ai-space-jam" },
+        select: expect.objectContaining({ customDomain: true }),
+      })
+    );
+    expect(metadata.alternates?.canonical).toBe(`https://${CUSTOM_DOMAIN}`);
+    expect(metadata.openGraph?.url).toBe(`https://${CUSTOM_DOMAIN}`);
+    expect(String(metadata.alternates?.canonical)).not.toContain(
+      "conference-os-ata.vercel.app"
+    );
+  });
+
+  it("falls back to the platform origin when customDomain is null", async () => {
+    mockFindUniqueRow(metadataEventRow({ customDomain: null }));
+
+    const metadata = await generateMetadata({
+      params: Promise.resolve({ eventSlug: "ai-space-jam" }),
+    });
+
+    expect(metadata.alternates?.canonical).toBe(
+      `${PLATFORM_ORIGIN}/events/ai-space-jam`
+    );
+    expect(metadata.openGraph?.url).toBe(
+      `${PLATFORM_ORIGIN}/events/ai-space-jam`
+    );
   });
 });
