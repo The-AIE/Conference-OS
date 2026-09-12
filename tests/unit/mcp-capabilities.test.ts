@@ -136,6 +136,7 @@ describe("listMcpCapabilities", () => {
         "update_event",
         "create_session",
         "update_session",
+        "update_track",
         "upsert_faq",
         "update_event_page_config",
         "update_event_travel_content",
@@ -188,6 +189,8 @@ describe("listMcpCapabilities", () => {
   it("toolsForRole filters by cumulative MCP role", () => {
     const readOnly = toolsForRole(null).map((t) => t.name);
     expect(readOnly).toContain("get_event_info");
+    expect(readOnly).toContain("list_tracks");
+    expect(readOnly).not.toContain("update_track");
     expect(readOnly).not.toContain("update_speaker");
     expect(readOnly).not.toContain("create_event");
 
@@ -195,6 +198,7 @@ describe("listMcpCapabilities", () => {
     expect(speaker).toContain("update_speaker");
     expect(speaker).toContain("set_cfp_status");
     expect(speaker).not.toContain("create_session");
+    expect(speaker).not.toContain("update_track");
     expect(speaker).not.toContain("update_event_page_config");
     expect(speaker).not.toContain("update_event_travel_content");
     expect(speaker).not.toContain("update_event");
@@ -212,6 +216,7 @@ describe("listMcpCapabilities", () => {
       })
     );
     expect(event).toContain("create_session");
+    expect(event).toContain("update_track");
     expect(event).toContain("update_event_page_config");
     expect(event).toContain("update_event_travel_content");
     expect(event).not.toContain("create_api_key");

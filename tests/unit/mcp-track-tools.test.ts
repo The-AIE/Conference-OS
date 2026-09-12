@@ -1,0 +1,327 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/** #1983: list_tracks + update_track MCP tools. */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { McpAuthContext } from "@/lib/mcp-acl";
+
+type TrackRow = {
+  id: string;
+  eventId: string;
+  name: string;
+  icon: string | null;
+  orderIndex: number;
+  listed: boolean;
+  marketingDescription: string | null;
+  description: string | null;
+};
+
+const EVENT_ID = "event-ata-2027";
+const OTHER_EVENT_ID = "event-other";
+const SLUGS: Record<string, string> = {
+  [EVENT_ID]: "all-things-ai-2027",
+  [OTHER_EVENT_ID]: "other-2027",
+};
+
+const { store, mocks } = vi.hoisted(() => ({
+  store: { tracks: [] as TrackRow[] },
+  mocks: {
+    findMany: vi.fn(),
+    findUnique: vi.fn(),
+    update: vi.fn(),
+    auditLogCreate: vi.fn(),
+    revalidatePath: vi.fn(),
+  },
+}));
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    track: { findMany: mocks.findMany, findUnique: mocks.findUnique, update: mocks.update },
+    auditLog: { create: mocks.auditLogCreate },
+  },
+}));
+vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
+
+import { loadTracksData } from "@/components/homepage/tracks";
+import { TRACK_ICON_TOKENS } from "@/components/homepage/track-icon-tokens";
+import { listTracks, updateTrack } from "../../src/lib/mcp-tools/handlers";
+import { BY_NAME, toolsForRole } from "../../src/lib/mcp-tools/registry";
+
+const scopedCtx: McpAuthContext = {
+  keyId: "key_event_admin",
+  eventId: EVENT_ID,
+  scopes: ["mcp"],
+  role: "event_admin",
+};
+const systemCtx: McpAuthContext = {
+  keyId: "key_cos_admin",
+  eventId: null,
+  scopes: ["mcp"],
+  role: "cos_admin",
+};
+
+const TOOL_SELECT = {
+  id: true,
+  name: true,
+  icon: true,
+  orderIndex: true,
+  listed: true,
+  marketingDescription: true,
+};
+const TOOL_ORDER = [{ orderIndex: "asc" }, { name: "asc" }, { id: "asc" }];
+
+function pick(row: TrackRow, select: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.keys(select).map((key) => [
+      key,
+      key === "event" ? { slug: SLUGS[row.eventId] } : row[key as keyof TrackRow],
+    ])
+  );
+}
+
+function row(id: string): TrackRow {
+  const found = store.tracks.find((track) => track.id === id);
+  if (!found) throw new Error(`no fixture ${id}`);
+  return found;
+}
+
+function resetCalls() {
+  for (const mock of Object.values(mocks)) mock.mockClear();
+}
+
+beforeEach(() => {
+  for (const mock of Object.values(mocks)) mock.mockReset();
+  store.tracks = [
+    { id: "track-keynote", eventId: EVENT_ID, name: "Keynote", icon: null, orderIndex: 0, listed: false, marketingDescription: null, description: "Ops only" },
+    { id: "track-builders", eventId: EVENT_ID, name: "Builders", icon: "builders", orderIndex: 2, listed: true, marketingDescription: "Ship it.", description: null },
+    { id: "track-agents", eventId: EVENT_ID, name: "Agents", icon: null, orderIndex: 2, listed: true, marketingDescription: null, description: null },
+    { id: "track-foreign", eventId: OTHER_EVENT_ID, name: "Foreign", icon: null, orderIndex: 1, listed: true, marketingDescription: null, description: null },
+  ];
+  mocks.findMany.mockImplementation(
+    async ({ where, select }: { where: Record<string, unknown>; select: Record<string, unknown> }) =>
+      store.tracks
+        .filter((track) =>
+          Object.entries(where).every(([key, value]) => track[key as keyof TrackRow] === value)
+        )
+        .sort(
+          (a, b) =>
+            a.orderIndex - b.orderIndex || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+        )
+        .map((track) => pick(track, select))
+  );
+  mocks.findUnique.mockImplementation(
+    async ({ where, select }: { where: { id: string }; select: Record<string, unknown> }) => {
+      const found = store.tracks.find((track) => track.id === where.id);
+      return found ? pick(found, select) : null;
+    }
+  );
+  mocks.update.mockImplementation(
+    async ({ where, data, select }: { where: { id: string }; data: Partial<TrackRow>; select: Record<string, unknown> }) => {
+      const target = row(where.id);
+      Object.assign(target, data);
+      return pick(target, select);
+    }
+  );
+  mocks.auditLogCreate.mockResolvedValue({ id: "audit-1" });
+});
+
+function expectNoWrite() {
+  expect(mocks.update).not.toHaveBeenCalled();
+  expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+  expect(mocks.revalidatePath).not.toHaveBeenCalled();
+}
+
+async function expectRejected(
+  params: Record<string, unknown>,
+  message: string,
+  ctx: McpAuthContext = scopedCtx,
+  eventId: string | null = EVENT_ID
+) {
+  await expect(updateTrack(params, ctx, eventId)).rejects.toThrow(message);
+  expectNoWrite();
+}
+
+describe("list_tracks (#1983)", () => {
+  it("returns every track of the event, listed or not, with exactly the presentation fields, in homepage order", async () => {
+    const rows = await listTracks({}, scopedCtx, EVENT_ID);
+
+    expect(mocks.findMany).toHaveBeenCalledWith({
+      where: { eventId: EVENT_ID },
+      orderBy: TOOL_ORDER,
+      select: TOOL_SELECT,
+    });
+    expect(rows).toEqual([
+      { id: "track-keynote", name: "Keynote", icon: null, orderIndex: 0, listed: false, marketingDescription: null },
+      { id: "track-agents", name: "Agents", icon: null, orderIndex: 2, listed: true, marketingDescription: null },
+      { id: "track-builders", name: "Builders", icon: "builders", orderIndex: 2, listed: true, marketingDescription: "Ship it." },
+    ]);
+  });
+
+  it("orders exactly like the homepage TRACKS loader", async () => {
+    await listTracks({}, scopedCtx, EVENT_ID);
+    await loadTracksData({ orgId: "org-1", featuredEventId: EVENT_ID });
+    expect(mocks.findMany.mock.calls[0][0].orderBy).toEqual(mocks.findMany.mock.calls[1][0].orderBy);
+  });
+
+  it("uses params.eventId only when the router resolved no event", async () => {
+    await listTracks({ eventId: OTHER_EVENT_ID }, systemCtx, null);
+    expect(mocks.findMany.mock.calls[0][0].where).toEqual({ eventId: OTHER_EVENT_ID });
+    await listTracks({ eventId: OTHER_EVENT_ID }, scopedCtx, EVENT_ID);
+    expect(mocks.findMany.mock.calls[1][0].where).toEqual({ eventId: EVENT_ID });
+    await expect(listTracks({}, systemCtx, null)).rejects.toThrow("Missing required parameter: eventId");
+  });
+
+  it("is a read-tier tool every key can list", () => {
+    expect(BY_NAME.get("list_tracks")).toMatchObject({ tier: "read", write: false });
+    expect(toolsForRole(null).map((tool) => tool.name)).toContain("list_tracks");
+  });
+});
+
+describe("update_track (#1983)", () => {
+  it("patches the four presentation fields, returns them, revalidates, and audits patch + previous", async () => {
+    const result = await updateTrack(
+      { trackId: "track-keynote", eventId: EVENT_ID, icon: "deep-thoughts", marketingDescription: "  Big ideas.  ", orderIndex: 999, listed: true },
+      scopedCtx,
+      EVENT_ID
+    );
+
+    const patch = { icon: "deep-thoughts", marketingDescription: "Big ideas.", orderIndex: 999, listed: true };
+    expect(result).toEqual({ id: "track-keynote", name: "Keynote", ...patch });
+    expect(mocks.update).toHaveBeenCalledWith({ where: { id: "track-keynote" }, data: patch, select: TOOL_SELECT });
+    expect(mocks.revalidatePath.mock.calls.map((call) => call[0])).toEqual(["/", "/events/all-things-ai-2027"]);
+    expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditLogCreate.mock.calls[0][0].data).toMatchObject({
+      actorType: "API_KEY",
+      actorId: "key_event_admin",
+      action: "MCP_UPDATE_TRACK",
+      entityType: "track",
+      entityId: "track-keynote",
+      diff: {
+        eventId: EVENT_ID,
+        patch,
+        previous: { icon: null, marketingDescription: null, orderIndex: 0, listed: false },
+      },
+    });
+  });
+
+  it("unlists a track without touching the other fields", async () => {
+    await updateTrack({ trackId: "track-builders", listed: false }, scopedCtx, EVENT_ID);
+    expect(mocks.update.mock.calls[0][0].data).toEqual({ listed: false });
+    expect(row("track-builders")).toMatchObject({ listed: false, icon: "builders", marketingDescription: "Ship it.", orderIndex: 2 });
+  });
+
+  it("accepts every approved icon token, including deep-thoughts and workshop", async () => {
+    expect(TRACK_ICON_TOKENS).toEqual(expect.arrayContaining(["deep-thoughts", "workshop"]));
+    for (const icon of TRACK_ICON_TOKENS) {
+      await updateTrack({ trackId: "track-builders", icon }, scopedCtx, EVENT_ID);
+    }
+    expect(mocks.update.mock.calls.map((call) => call[0].data.icon)).toEqual([...TRACK_ICON_TOKENS]);
+  });
+
+  it.each([["rocket"], ["Workshop"], [" workshop"], [""], [42], [["workshop"]]])(
+    "rejects icon %j before any read or write",
+    async (icon) => {
+      await expectRejected({ trackId: "track-builders", icon }, "icon must be null or one of: enterprise");
+      expect(mocks.findUnique).not.toHaveBeenCalled();
+    }
+  );
+
+  it("null clears icon and marketingDescription, and a blank description clears too", async () => {
+    await updateTrack({ trackId: "track-builders", icon: null, marketingDescription: null }, scopedCtx, EVENT_ID);
+    expect(mocks.update.mock.calls[0][0].data).toEqual({ icon: null, marketingDescription: null });
+    expect(row("track-builders")).toMatchObject({ icon: null, marketingDescription: null });
+
+    await updateTrack({ trackId: "track-agents", marketingDescription: "   " }, scopedCtx, EVENT_ID);
+    expect(mocks.update.mock.calls[1][0].data).toEqual({ marketingDescription: null });
+  });
+
+  it("bounds marketingDescription at 600 characters after trimming", async () => {
+    await updateTrack({ trackId: "track-builders", marketingDescription: ` ${"a".repeat(600)} ` }, scopedCtx, EVENT_ID);
+    expect(mocks.update.mock.calls[0][0].data.marketingDescription).toBe("a".repeat(600));
+    resetCalls();
+
+    await expectRejected({ trackId: "track-builders", marketingDescription: "a".repeat(601) }, "at most 600 characters");
+    await expectRejected({ trackId: "track-builders", marketingDescription: 7 }, "marketingDescription must be a string or null");
+  });
+
+  it("accepts orderIndex 0 through 999 and rejects anything else", async () => {
+    await updateTrack({ trackId: "track-builders", orderIndex: 0 }, scopedCtx, EVENT_ID);
+    await updateTrack({ trackId: "track-builders", orderIndex: 999 }, scopedCtx, EVENT_ID);
+    expect(mocks.update.mock.calls.map((call) => call[0].data)).toEqual([{ orderIndex: 0 }, { orderIndex: 999 }]);
+    resetCalls();
+
+    for (const orderIndex of [-1, 1000, 1.5, "3", null, Number.NaN]) {
+      await expectRejected({ trackId: "track-builders", orderIndex }, "orderIndex must be an integer from 0 to 999");
+    }
+  });
+
+  it("rejects a non-boolean listed", async () => {
+    for (const listed of ["false", 0, null]) {
+      await expectRejected({ trackId: "track-builders", listed }, "listed must be a boolean");
+    }
+  });
+
+  it("rejects an empty update before reading the track", async () => {
+    await expectRejected({ trackId: "track-builders" }, "No updatable track fields provided");
+    await expectRejected({ trackId: "track-builders", eventId: EVENT_ID, icon: undefined }, "No updatable track fields provided");
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("rejects unknown keys, even alongside valid ones", async () => {
+    await expectRejected({ trackId: "track-builders", name: "Renamed" }, "Unknown update_track field(s): name");
+    await expectRejected(
+      { trackId: "track-builders", listed: false, color: "#fff", seedBatch: "x" },
+      "Unknown update_track field(s): color, seedBatch"
+    );
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("requires trackId and an existing track", async () => {
+    await expectRejected({ listed: false }, "Missing required parameter: trackId");
+    await expectRejected({ trackId: "track-missing", listed: false }, "Track not found");
+  });
+
+  it("an event-pinned key cannot reach another event's track", async () => {
+    await expectRejected({ trackId: "track-foreign", listed: false }, "Track is outside this API key's event scope");
+    // Holds even without the router's resolved eventId: the key's own scope decides.
+    await expectRejected({ trackId: "track-foreign", listed: false }, "Track is outside this API key's event scope", scopedCtx, null);
+    expect(row("track-foreign").listed).toBe(true);
+  });
+
+  it("a system-wide key is pinned to the eventId it named", async () => {
+    await expectRejected(
+      { trackId: "track-foreign", eventId: EVENT_ID, listed: false },
+      "Track is outside this API key's event scope",
+      systemCtx,
+      EVENT_ID
+    );
+    expect(row("track-foreign").listed).toBe(true);
+
+    await updateTrack({ trackId: "track-foreign", eventId: OTHER_EVENT_ID, listed: false }, systemCtx, OTHER_EVENT_ID);
+    expect(row("track-foreign").listed).toBe(false);
+    expect(mocks.revalidatePath.mock.calls.map((call) => call[0])).toEqual(["/", "/events/other-2027"]);
+  });
+
+  it("is registered at the Event Administrator tier with a schema matching the accepted keys", () => {
+    const tool = BY_NAME.get("update_track");
+    expect(tool).toMatchObject({ tier: "event", write: true });
+    const schema = tool!.def.inputSchema;
+    expect(schema.required).toEqual(["trackId"]);
+    expect(Object.keys(schema.properties).sort()).toEqual(
+      ["eventId", "icon", "listed", "marketingDescription", "orderIndex", "trackId"]
+    );
+    expect(schema.properties.icon?.type).toEqual(["string", "null"]);
+    expect(schema.properties.marketingDescription?.type).toEqual(["string", "null"]);
+    expect(schema.properties.orderIndex?.type).toBe("integer");
+    expect(schema.properties.listed?.type).toBe("boolean");
+    for (const token of TRACK_ICON_TOKENS) {
+      expect(schema.properties.icon?.description).toContain(token);
+    }
+    expect(toolsForRole(null).map((t) => t.name)).not.toContain("update_track");
+    expect(toolsForRole("speaker_admin").map((t) => t.name)).not.toContain("update_track");
+    expect(toolsForRole("event_admin").map((t) => t.name)).toContain("update_track");
+  });
+});

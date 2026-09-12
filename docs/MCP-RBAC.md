@@ -61,7 +61,7 @@ Roles are cumulative — each higher tier can do everything the tier below it ca
 |---|---|---|
 | Read-only | *(none / null)* | Read event, schedule, speakers, venue, sponsors, FAQ, registration status. API-key default. |
 | **Speaker Administrator** | `speaker_admin` | All reads, plus **change and update speakers**: `update_speaker`, and manage the CFP pipeline (`list_cfp_submissions`, `set_cfp_status`). |
-| **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `upsert_faq`, `update_event_page_config`, `update_event_travel_content`. **Also the role for Clerk `mcpAdmin` humans.** |
+| **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `update_track`, `upsert_faq`, `update_event_page_config`, `update_event_travel_content`. **Also the role for Clerk `mcpAdmin` humans.** |
 | **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`, `install_status`, `promote_install`, `update_organization_homepage` (site-wide homepage hero/sizzle fields, featured event, curated Past Speakers — the Organization is a per-deployment singleton, so this is never an event-tier tool), `set_homepage_order` and `update_homepage_section_config` (the same singleton's HomepageSection order, visibility, and per-type config, through the organizer editor's guarded transactions). **API keys only.** |
 
 `tools/list` only advertises the tools the calling principal's role is allowed
@@ -86,13 +86,16 @@ When an event-scoped key omits `eventId`, it is inherited from the key.
 
 **Read (any authenticated principal):** `get_event_info`, `list_sessions`,
 `list_speakers`, `get_registration_status`, `search_faq`, `get_venue_info`,
-`list_sponsors`, `list_saved_segments`, `evaluate_saved_segment`.
+`list_sponsors`, `list_saved_segments`, `evaluate_saved_segment`,
+`list_tracks`.
 
 **Speaker Admin:** `update_speaker` (by `sessionId`), `list_cfp_submissions`,
 `set_cfp_status`.
 
 **Event Admin:** `update_event`, `create_session`, `update_session`,
-`upsert_faq`, `update_event_page_config` (public landing page content:
+`update_track` (by `trackId`: icon token, marketing description, order, and
+`listed` — false keeps a keynote-style track on the schedule but out of the
+public track list), `upsert_faq`, `update_event_page_config` (public landing page content:
 hero, about, media, accent, section order — PATCH semantics, same validators
 and updatedAt guard as the organizer UI), `update_event_travel_content`
 (hotel blocks + transit; parking stays on the venue), plus **CRM** (below).

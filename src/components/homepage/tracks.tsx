@@ -8,6 +8,7 @@ import {
   Building2,
   Database,
   KeyRound,
+  Lightbulb,
   MonitorPlay,
   Network,
   Package,
@@ -15,9 +16,14 @@ import {
   Store,
   TrendingUp,
   UserRound,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
+import {
+  isTrackIconToken,
+  type TrackIconToken,
+} from '@/components/homepage/track-icon-tokens';
 import {
   parseTracksConfig,
   type TracksConfig,
@@ -59,9 +65,9 @@ const TRACK_ICON_COMPONENTS = {
   'demo-theater': MonitorPlay,
   'vector-memory': Database,
   'small-business': Store,
-} as const satisfies Record<string, LucideIcon>;
-
-type TrackIconToken = keyof typeof TRACK_ICON_COMPONENTS;
+  'deep-thoughts': Lightbulb,
+  workshop: Wrench,
+} as const satisfies Record<TrackIconToken, LucideIcon>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -79,7 +85,9 @@ export const loadTracksData: SectionDataLoader = async ({
   if (!featuredEventId) return { tracks: [] };
 
   const tracks = await prisma.track.findMany({
-    where: { eventId: featuredEventId },
+    // #1983: unlisted rows (keynotes and other session formats) stay on the
+    // schedule but are not tracks to choose between.
+    where: { eventId: featuredEventId, listed: true },
     orderBy: [{ orderIndex: 'asc' }, { name: 'asc' }, { id: 'asc' }],
     select: {
       id: true,
@@ -119,13 +127,7 @@ function normalizeTrack(value: unknown): HomepageTrack | null {
 }
 
 function iconComponent(token: string | null): LucideIcon | null {
-  if (
-    !token ||
-    !Object.prototype.hasOwnProperty.call(TRACK_ICON_COMPONENTS, token)
-  ) {
-    return null;
-  }
-  return TRACK_ICON_COMPONENTS[token as TrackIconToken];
+  return isTrackIconToken(token) ? TRACK_ICON_COMPONENTS[token] : null;
 }
 
 function TracksSection({

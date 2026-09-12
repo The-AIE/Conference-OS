@@ -1223,6 +1223,9 @@ model Track {
   icon                 String?
   orderIndex           Int       @default(0)
   marketingDescription String?
+  /// #1983 public track list visibility. false keeps a session format such as
+  /// a keynote on the schedule but out of the homepage track list.
+  listed               Boolean   @default(true)
   /// #1364/#1575: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
   seedBatch   String?
 }

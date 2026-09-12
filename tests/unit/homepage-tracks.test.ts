@@ -23,6 +23,7 @@ import {
   renderTracks,
   type HomepageTrack,
 } from '@/components/homepage/tracks';
+import { TRACK_ICON_TOKENS } from '@/components/homepage/track-icon-tokens';
 import type { HomeRenderContext } from '@/components/homepage-renderers';
 import { prisma } from '@/lib/db';
 import {
@@ -55,6 +56,8 @@ const ICON_TOKENS = [
   'demo-theater',
   'vector-memory',
   'small-business',
+  'deep-thoughts',
+  'workshop',
 ] as const;
 
 const FIND_MANY = vi.mocked(prisma.track.findMany);
@@ -203,7 +206,7 @@ describe('loadTracksData', () => {
     ).resolves.toEqual({ tracks: rows });
     expect(FIND_MANY).toHaveBeenCalledTimes(1);
     expect(FIND_MANY).toHaveBeenCalledWith({
-      where: { eventId: 'featured-event' },
+      where: { eventId: 'featured-event', listed: true },
       orderBy: [
         { orderIndex: 'asc' },
         { name: 'asc' },
@@ -217,6 +220,43 @@ describe('loadTracksData', () => {
         marketingDescription: true,
       },
     });
+  });
+
+  it('keeps unlisted rows such as keynotes out of the public track list (#1983)', async () => {
+    const rows = [
+      { ...track({ id: 'keynote', name: 'Closing Keynote', orderIndex: 0 }), listed: false },
+      { ...track({ id: 'builders', name: 'Builders', orderIndex: 1 }), listed: true },
+      { ...track({ id: 'ignition', name: 'Ignition Talks', orderIndex: 2 }), listed: false },
+    ];
+    type Row = (typeof rows)[number];
+    FIND_MANY.mockImplementation((async ({
+      where,
+      select,
+    }: {
+      where: Record<string, unknown>;
+      select: Record<string, boolean>;
+    }) =>
+      rows
+        .filter((row) =>
+          Object.entries(where).every(
+            ([key, value]) => key === 'eventId' || row[key as keyof Row] === value,
+          ),
+        )
+        .map((row) =>
+          Object.fromEntries(
+            Object.keys(select).map((key) => [key, row[key as keyof Row]]),
+          ),
+        )) as never);
+
+    const data = await loadTracksData({
+      orgId: 'org-1',
+      featuredEventId: 'featured-event',
+    });
+    expect(data.tracks?.map((row) => row.name)).toEqual(['Builders']);
+    const html = markup(data.tracks);
+    expect(html).toContain('Builders');
+    expect(html).not.toContain('Closing Keynote');
+    expect(html).not.toContain('Ignition Talks');
   });
 
   it('does not query without a featured event', async () => {
@@ -296,7 +336,18 @@ describe('renderTracks', () => {
     expect(html).not.toContain('Second operational description must stay private');
   });
 
-  it('maps exactly the ten approved icon tokens and omits unknown or blank icons', () => {
+  it('renders a lightbulb for deep-thoughts and a wrench for workshop (#1983)', () => {
+    const html = markup([
+      track({ id: 'deep', name: 'Deep Thoughts', icon: 'deep-thoughts' }),
+      track({ id: 'shop', name: 'Workshops', icon: 'workshop' }),
+    ]);
+
+    expect(cardMarkup(html, 'Deep Thoughts')).toContain('lucide-lightbulb');
+    expect(cardMarkup(html, 'Workshops')).toContain('lucide-wrench');
+  });
+
+  it('maps exactly the twelve approved icon tokens and omits unknown or blank icons', () => {
+    expect([...ICON_TOKENS]).toEqual([...TRACK_ICON_TOKENS]);
     const approved = ICON_TOKENS.map((icon, index) =>
       track({
         id: `approved-${index}`,
@@ -381,6 +432,35 @@ describe('renderTracks', () => {
     expect(source).not.toMatch(/dangerouslySetInnerHTML|\bimport\s*\(/);
     expect(source).not.toMatch(/className=\{[^}]*icon/i);
     expect(source).not.toMatch(/\bdescription\s*:\s*true/);
+  });
+});
+
+describe('Track.listed storage (#1983)', () => {
+  it('adds one documented, additive NOT NULL DEFAULT true column', () => {
+    const schema = readFileSync(
+      join(process.cwd(), 'prisma/schema.prisma'),
+      'utf8',
+    );
+    const migration = readFileSync(
+      join(
+        process.cwd(),
+        'prisma/migrations/20260912120000_track_listed_1983/migration.sql',
+      ),
+      'utf8',
+    );
+
+    const model = schema.match(/model Track \{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(model).toMatch(
+      /\/\/\/[^\n]*public track list visibility[\s\S]*?\n\s*listed\s+Boolean\s+@default\(true\)/,
+    );
+    const sql = migration
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('--'))
+      .join('\n')
+      .trim();
+    expect(sql).toBe(
+      'ALTER TABLE "Track" ADD COLUMN "listed" BOOLEAN NOT NULL DEFAULT true;',
+    );
   });
 });
 

@@ -9,8 +9,9 @@ import { MCP_EXPENSE_TOOLS } from "../mcp-expenses";
 import { MCP_KARMA_TOOLS } from "../mcp-karma";
 import { MCP_DESIGN_TOOLS } from "../mcp-design";
 import { MCP_INSTALL_TOOLS } from "../mcp-install-updates";
+import { TRACK_ICON_TOKENS } from "../../components/homepage/track-icon-tokens";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
-import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
+import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, listTracks, updateTrack, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
 
 const REGISTRY: ToolDescriptor[] = [
   // ── read ──
@@ -197,6 +198,23 @@ const REGISTRY: ToolDescriptor[] = [
       false
     ),
   },
+  {
+    tier: "read",
+    write: false,
+    handler: listTracks,
+    def: makeDef(
+      "list_tracks",
+      "Returns the event's tracks with their public presentation fields (icon, order, listed, marketing description)",
+      {
+        type: "object",
+        properties: { eventId: { type: "string", description: "The event ID" } },
+        required: ["eventId"],
+      },
+      "Lists every Track row for the event, listed or not: id, name, icon token, orderIndex, listed, marketingDescription. Ordered like the homepage TRACKS section (orderIndex, then name, then id). Event-scoped keys only see their own event.",
+      "read",
+      false
+    ),
+  },
 
   // ── speaker admin ──
   {
@@ -377,6 +395,30 @@ const REGISTRY: ToolDescriptor[] = [
         required: ["sessionId"],
       },
       "Allowlisted patch of session fields with event-scope check. Audits the patch.",
+      "event",
+      true
+    ),
+  },
+  {
+    tier: "event",
+    write: true,
+    handler: updateTrack,
+    def: makeDef(
+      "update_track",
+      "Update a track's public presentation: icon, marketing description, display order, and whether it appears in the public track list. Requires Event Administrator.",
+      {
+        type: "object",
+        properties: {
+          trackId: { type: "string", description: "The track ID (see list_tracks)" },
+          eventId: { type: "string", description: "Optional for an event-scoped key; required for a system-wide key. Must be the track's event" },
+          icon: { type: ["string", "null"], description: `One of: ${TRACK_ICON_TOKENS.join(", ")}; null clears` },
+          marketingDescription: { type: ["string", "null"], description: "Public track blurb, trimmed, at most 600 characters; blank or null clears" },
+          orderIndex: { type: "integer", description: "Display order, 0-999; ties sort by name" },
+          listed: { type: "boolean", description: "false keeps the track on the schedule but out of the public track list (e.g. keynotes)" },
+        },
+        required: ["trackId"],
+      },
+      "PATCH of the presentation fields the organizer track modal leaves alone (#1826) plus listed (#1983). Unknown keys and empty updates are rejected before any read. The track must belong to the caller's event (the event-scoped key's, or the eventId a system-wide key names). Returns id, name, icon, orderIndex, listed, marketingDescription. Revalidates / and the track's event page. Audits MCP_UPDATE_TRACK with the patch and previous values. Requires event_admin or higher.",
       "event",
       true
     ),
