@@ -204,7 +204,7 @@ describe('public event CTA labels (#271 / #720 / #322)', () => {
     expect(layout).toContain('registerCtaAriaLabel');
     expect(layout).toContain('Register for this event');
     expect(layout).toContain('Buy tickets for this event');
-    expect(nav).toContain("label: 'Get Involved'");
+    expect(nav).toContain("label: 'Participate'");
     expect(nav).toContain("label: 'Register'");
     expect(nav).not.toContain("label: 'Tickets'");
   });

@@ -3751,7 +3751,7 @@ const FAQ_ITEMS: Array<{
     category: "CFP & speaking",
     question: "How do I submit a talk or workshop?",
     answer:
-      "Open Get Involved → Submit a Talk and pitch a 25-minute track talk, a 45-minute deep dive, or a hands-on workshop lab. We care more about a concrete demo or war story than a vendor pitch. The CFP closes six weeks before doors; decisions go out about two weeks later with a speaker kit if you are accepted.",
+      "Open Participate → Submit a Talk and pitch a 25-minute track talk, a 45-minute deep dive, or a hands-on workshop lab. We care more about a concrete demo or war story than a vendor pitch. The CFP closes six weeks before doors; decisions go out about two weeks later with a speaker kit if you are accepted.",
   },
   {
     category: "Virtual access",

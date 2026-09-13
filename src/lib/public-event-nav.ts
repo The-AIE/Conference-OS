@@ -40,14 +40,14 @@ export const isNavGroup = (entry: NavEntry): entry is NavGroup =>
 
 export type PublicEventNavOptions = {
   /**
-   * #784: when set, Get Involved → Register points at the third-party ticket
+   * #784: when set, Participate → Register points at the third-party ticket
    * page (absolute HTTPS URL) instead of native /register.
    */
   externalTicketUrl?: string | null;
   /** When false, Register is omitted (closed/past or sales paused). */
   showRegister?: boolean;
   /**
-   * #851: when true, Get Involved includes "Submit a Talk". Default omit
+   * #851: when true, Participate includes "Submit a Talk". Default omit
    * (fail-closed) so a closed CFP never surfaces a dead link unless the
    * caller explicitly opts in with Event.cfpOpen.
    */
@@ -56,18 +56,25 @@ export type PublicEventNavOptions = {
 
 /**
  * Browse surfaces (Schedule, Speakers, Sponsors, Partners) stay top-level.
- * Info pages live under "About". Participation actions are grouped under
- * "Get Involved" (#720) so the hero can stay focused on Get Tickets +
+ * Info pages live under "Event Info". Participation actions are grouped under
+ * "Participate" (#720) so the hero can stay focused on Get Tickets +
  * Subscribe. The layout still renders a separate primary Register CTA.
  *
  * #835 changed the shape of this bar:
  *   - "Home" is gone. The header logo is the home link, as it is on every
  *     site, so a Home tab spent scarce horizontal space on a duplicate.
- *   - "Get Involved" leads. It is where we want visitors to go, and it was
+ *   - "Participate" leads. It is where we want visitors to go, and it was
  *     sitting far right next to Register where it read as an afterthought.
  *   - "Sponsor the event" joins that menu. The prospectus was previously
  *     reachable only from a link at the bottom of the sponsors page, so
  *     prospective sponsors had to already be browsing sponsors to find it.
+ *
+ * #1983: the menus were "Get Involved" and "About" until the events site
+ * gained a parent-site bar above this one, whose own menus are also
+ * "Get Involved ▾" and "About ▾". "Participate" and "Event Info" avoid
+ * repeating the parent-site bar's labels directly beneath it. These are
+ * code defaults only: an event that saved its own header rows in the
+ * Navigation editor keeps whatever labels it saved.
  */
 export const publicEventNav = (
   eventSlug: string,
@@ -86,12 +93,12 @@ export const publicEventNav = (
       : { href: `/events/${eventSlug}/register`, label: 'Register' }
     : null;
   // #851: lead with Submit a Talk while CFP is live so the conversion path
-  // is the first Get Involved child, ahead of Register.
+  // is the first Participate child, ahead of Register.
   const cfpLink: NavLink | null = cfpOpen
     ? { href: `/events/${eventSlug}/cfp`, label: 'Submit a Talk' }
     : null;
 
-  const getInvolvedChildren: NavLink[] = [
+  const participateChildren: NavLink[] = [
     ...(cfpLink ? [cfpLink] : []),
     ...(registerLink ? [registerLink] : []),
     {
@@ -110,20 +117,20 @@ export const publicEventNav = (
 
   return [
     {
-      label: 'Get Involved',
-      children: getInvolvedChildren,
+      label: 'Participate',
+      children: participateChildren,
     },
     // Schedule is the single entry point for session listings (#719).
     // /events/[slug]/sessions permanently redirects to /schedule.
     { href: `/events/${eventSlug}/schedule`, label: 'Schedule' },
     { href: `/events/${eventSlug}/speakers`, label: 'Speakers' },
-    // exact: /sponsors/prospectus belongs to Get Involved now, and a prefix
+    // exact: /sponsors/prospectus belongs to Participate now, and a prefix
     // match here would light both up on that page.
     { href: `/events/${eventSlug}/sponsors`, label: 'Sponsors', exact: true },
     // #736: dedicated Partners destination (community-partner tier logos).
     { href: `/events/${eventSlug}/partners`, label: 'Partners' },
     {
-      label: 'About',
+      label: 'Event Info',
       children: [
         { href: `/events/${eventSlug}/venue`, label: 'Venue & Travel' },
         { href: `/events/${eventSlug}/faq`, label: 'FAQ' },

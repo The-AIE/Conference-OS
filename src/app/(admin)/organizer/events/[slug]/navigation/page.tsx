@@ -47,7 +47,7 @@ export default async function EventNavigationPage({
       externalTicketUrl: true,
       status: true,
       endDate: true,
-      // Same field the public brand path uses for Get Involved → Submit a Talk.
+      // Same field the public brand path uses for Participate → Submit a Talk.
       cfpOpen: true,
     },
   });

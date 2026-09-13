@@ -250,8 +250,8 @@ describe('public shell: two bars, one family (#1983)', () => {
     expect(speak?.getAttribute('href')).toBe(`${PARENT_URL}/speak`);
     expect(speak?.hasAttribute('target')).toBe(false);
     expect(partner?.getAttribute('target')).toBe('_blank');
-    // The events bar's own "Get Involved" menu keeps a distinct id.
-    expect(container.querySelector('#event-nav-group-get-involved')).not.toBeNull();
+    // The events bar's own "Participate" menu renders under the event prefix, not the parent one.
+    expect(container.querySelector('#event-nav-group-participate')).not.toBeNull();
   });
 
   it('leads the events bar with the featured event on site-level pages, then its nav, Past events, Past speakers', async () => {
@@ -263,12 +263,12 @@ describe('public shell: two bars, one family (#1983)', () => {
       el.textContent?.trim()
     );
     expect(labels).toEqual([
-      'Get Involved',
+      'Participate',
       'Schedule',
       'Speakers',
       'Sponsors',
       'Partners',
-      'About',
+      'Event Info',
       'Past events',
       'Past speakers',
     ]);

@@ -118,9 +118,9 @@ function fixedContainingBlock(el: HTMLElement | null): HTMLElement | null {
 }
 
 /**
- * Desktop "About" menu. A disclosure button rather than a hover menu: hover-only
- * menus are unreachable by keyboard and hostile on touch, and this same header
- * renders on tablets.
+ * Desktop dropdown menu (e.g. the event bar's "Event Info"). A disclosure
+ * button rather than a hover menu: hover-only menus are unreachable by
+ * keyboard and hostile on touch, and this same header renders on tablets.
  */
 function NavDropdown({
   group,
@@ -931,7 +931,7 @@ export default function PublicLayoutClient({
           </div>
 
           {/* Row 2 — event primary nav only (desktop). Separated from the
-              utility cluster so Get Involved / Schedule / … never share a
+              utility cluster so Participate / Schedule / … never share a
               row with Register/Buy Tickets + Search + Help + Avatar (#1231). */}
           {eventSlug ? (
             <nav
@@ -953,7 +953,7 @@ export default function PublicLayoutClient({
                 }
                 // #832: a top-level item can now be organizer-configured
                 // as external (previously only a NESTED child ever was,
-                // e.g. Get Involved's externalTicketUrl rewrite) — must
+                // e.g. Participate's externalTicketUrl rewrite) — must
                 // render via NavAnchor, not a plain next/link Link, or an
                 // external top-level link silently opens same-tab with no
                 // rel=noopener (#832 PR #990 round 1 finding).

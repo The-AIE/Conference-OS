@@ -20,24 +20,65 @@ const nav = publicEventNav(SLUG, { cfpOpen: true });
 
 const groups = nav.filter(isNavGroup);
 const topLevelLinks = nav.filter((e): e is NavLink => !isNavGroup(e));
-const about = groups.find((g) => g.label === 'About') as NavGroup;
-const getInvolved = groups.find((g) => g.label === 'Get Involved') as NavGroup;
+const eventInfo = groups.find((g) => g.label === 'Event Info') as NavGroup;
+const participate = groups.find((g) => g.label === 'Participate') as NavGroup;
 
 describe('public event navigation', () => {
-  it('leads with Get Involved, then browse surfaces, then About (#835)', () => {
+  it('leads with Participate, then browse surfaces, then Event Info (#835 / #1983)', () => {
     // #719: Sessions is no longer top-level — Schedule is the single session listing.
-    // #720: participation actions move under Get Involved; Tickets top-level drops
+    // #720: participation actions move under Participate; Tickets top-level drops
     // because Register lives in that menu (header still has a Register CTA).
     // #736: Partners is a dedicated top-level browse surface (community partners).
-    // #835: Home is gone (the logo is the home link) and Get Involved leads.
+    // #835: Home is gone (the logo is the home link) and Participate leads.
     expect(nav.map((e) => e.label)).toEqual([
-      'Get Involved',
+      'Participate',
       'Schedule',
       'Speakers',
       'Sponsors',
       'Partners',
-      'About',
+      'Event Info',
     ]);
+  });
+
+  it('labels the default groups exactly "Participate" and "Event Info", children unchanged (#1983)', () => {
+    expect(groups.map((g) => g.label)).toEqual(['Participate', 'Event Info']);
+    expect(participate.children).toEqual([
+      { href: `/events/${SLUG}/cfp`, label: 'Submit a Talk' },
+      { href: `/events/${SLUG}/register`, label: 'Register' },
+      { href: `/events/${SLUG}/scholarships`, label: 'Apply for a Scholarship' },
+      { href: `/events/${SLUG}/volunteers`, label: 'Volunteer' },
+      {
+        href: `/events/${SLUG}/sponsors/prospectus`,
+        label: 'Sponsor the event',
+        exact: true,
+      },
+    ]);
+    expect(eventInfo.children).toEqual([
+      { href: `/events/${SLUG}/venue`, label: 'Venue & Travel' },
+      { href: `/events/${SLUG}/faq`, label: 'FAQ' },
+    ]);
+  });
+
+  it('never labels an event-bar group "Get Involved" or "About", in any option combination (#1983)', () => {
+    // The parent-site bar above owns those names; repeating them directly
+    // beneath it is the duplication this rename removes.
+    for (const showRegister of [true, false, undefined]) {
+      for (const cfpOpen of [true, false, undefined]) {
+        for (const externalTicketUrl of [null, undefined, 'https://lu.ma/space-jam']) {
+          const entries = publicEventNav(SLUG, {
+            showRegister,
+            cfpOpen,
+            externalTicketUrl,
+          });
+          const labels = entries.filter(isNavGroup).map((g) => g.label);
+          expect(labels).toEqual(['Participate', 'Event Info']);
+          expect(labels).not.toContain('Get Involved');
+          expect(labels).not.toContain('About');
+          expect(entries.map((e) => e.label)).not.toContain('Get Involved');
+          expect(entries.map((e) => e.label)).not.toContain('About');
+        }
+      }
+    }
   });
 
   it('drops the Home tab — the header logo is the home link (#835)', () => {
@@ -64,32 +105,32 @@ describe('public event navigation', () => {
     expect(topLevelHrefs).toContain(`/events/${SLUG}/schedule`);
   });
 
-  it('surfaces FAQ under the About menu so attendees can find it (#740)', () => {
-    expect(about).toBeDefined();
-    expect(about.children.map((c) => c.label)).toEqual([
+  it('surfaces FAQ under the Event Info menu so attendees can find it (#740)', () => {
+    expect(eventInfo).toBeDefined();
+    expect(eventInfo.children.map((c) => c.label)).toEqual([
       'Venue & Travel',
       'FAQ',
     ]);
-    expect(about.children.map((c) => c.href)).toEqual([
+    expect(eventInfo.children.map((c) => c.href)).toEqual([
       `/events/${SLUG}/venue`,
       `/events/${SLUG}/faq`,
     ]);
     // Primary gap for #740: FAQ must not require a direct URL.
-    const faq = about.children.find((c) => c.label === 'FAQ');
+    const faq = eventInfo.children.find((c) => c.label === 'FAQ');
     expect(faq?.href).toBe(`/events/${SLUG}/faq`);
   });
 
-  it('groups Register, Submit a Talk, Scholarship, Volunteer, Sponsor under Get Involved (#720 / #835)', () => {
-    expect(getInvolved).toBeDefined();
+  it('groups Register, Submit a Talk, Scholarship, Volunteer, Sponsor under Participate (#720 / #835)', () => {
+    expect(participate).toBeDefined();
     // #851: Submit a Talk leads while CFP is open (ahead of Register).
-    expect(getInvolved.children.map((c) => c.label)).toEqual([
+    expect(participate.children.map((c) => c.label)).toEqual([
       'Submit a Talk',
       'Register',
       'Apply for a Scholarship',
       'Volunteer',
       'Sponsor the event',
     ]);
-    expect(getInvolved.children.map((c) => c.href)).toEqual([
+    expect(participate.children.map((c) => c.href)).toEqual([
       `/events/${SLUG}/cfp`,
       `/events/${SLUG}/register`,
       `/events/${SLUG}/scholarships`,
@@ -98,24 +139,24 @@ describe('public event navigation', () => {
     ]);
   });
 
-  it('keeps the prospectus link exact so Sponsors and Get Involved cannot both read as current (#835)', () => {
-    const sponsorLink = getInvolved.children.find(
+  it('keeps the prospectus link exact so Sponsors and Participate cannot both read as current (#835)', () => {
+    const sponsorLink = participate.children.find(
       (c) => c.label === 'Sponsor the event'
     )!;
     const sponsorsTab = topLevelLinks.find((l) => l.label === 'Sponsors')!;
 
     expect(sponsorLink.exact).toBe(true);
     expect(sponsorsTab.exact).toBe(true);
-    // On the prospectus page only Get Involved lights up.
+    // On the prospectus page only Participate lights up.
     expect(
       isNavItemActive(`/events/${SLUG}/sponsors/prospectus`, sponsorsTab)
     ).toBe(false);
-    expect(isNavGroupActive(`/events/${SLUG}/sponsors/prospectus`, getInvolved)).toBe(
+    expect(isNavGroupActive(`/events/${SLUG}/sponsors/prospectus`, participate)).toBe(
       true
     );
     // ...and on the sponsors page only Sponsors does.
     expect(isNavItemActive(`/events/${SLUG}/sponsors`, sponsorsTab)).toBe(true);
-    expect(isNavGroupActive(`/events/${SLUG}/sponsors`, getInvolved)).toBe(false);
+    expect(isNavGroupActive(`/events/${SLUG}/sponsors`, participate)).toBe(false);
   });
 
   it('rewrites Register to the third-party ticket URL when provided (#784)', () => {
@@ -124,7 +165,7 @@ describe('public event navigation', () => {
       cfpOpen: true,
     });
     const involved = withExternal.filter(isNavGroup).find(
-      (g) => g.label === 'Get Involved'
+      (g) => g.label === 'Participate'
     ) as NavGroup;
     const register = involved.children.find((c) => c.label === 'Register');
     expect(register).toEqual({
@@ -137,7 +178,7 @@ describe('public event navigation', () => {
   it('omits Register when showRegister is false (closed/past) (#784)', () => {
     const closed = publicEventNav(SLUG, { showRegister: false, cfpOpen: true });
     const involved = closed.filter(isNavGroup).find(
-      (g) => g.label === 'Get Involved'
+      (g) => g.label === 'Participate'
     ) as NavGroup;
     expect(involved.children.map((c) => c.label)).not.toContain('Register');
     expect(involved.children.map((c) => c.label)).toEqual([
@@ -148,10 +189,10 @@ describe('public event navigation', () => {
     ]);
   });
 
-  it('includes Submit a Talk first among Get Involved children when cfpOpen is true (#851)', () => {
+  it('includes Submit a Talk first among Participate children when cfpOpen is true (#851)', () => {
     const open = publicEventNav(SLUG, { cfpOpen: true });
     const involved = open.filter(isNavGroup).find(
-      (g) => g.label === 'Get Involved'
+      (g) => g.label === 'Participate'
     ) as NavGroup;
     expect(involved.children[0]).toEqual({
       href: `/events/${SLUG}/cfp`,
@@ -164,7 +205,7 @@ describe('public event navigation', () => {
     for (const options of [{}, { cfpOpen: false }, { cfpOpen: undefined }]) {
       const closed = publicEventNav(SLUG, options);
       const involved = closed.filter(isNavGroup).find(
-        (g) => g.label === 'Get Involved'
+        (g) => g.label === 'Participate'
       ) as NavGroup;
       expect(involved.children.map((c) => c.label)).not.toContain(
         'Submit a Talk'
@@ -192,20 +233,20 @@ describe('public event navigation', () => {
     const labels = (opts: { showRegister?: boolean; cfpOpen?: boolean }) => {
       const involved = publicEventNav(SLUG, opts)
         .filter(isNavGroup)
-        .find((g) => g.label === 'Get Involved') as NavGroup;
+        .find((g) => g.label === 'Participate') as NavGroup;
       return involved.children.map((c) => c.label);
     };
 
     expect(labels({ showRegister: true, cfpOpen: false })).toEqual(
       registerOnly
         .filter(isNavGroup)
-        .find((g) => g.label === 'Get Involved')!
+        .find((g) => g.label === 'Participate')!
         .children.map((c) => c.label)
     );
     expect(
       registerOnly
         .filter(isNavGroup)
-        .find((g) => g.label === 'Get Involved')!
+        .find((g) => g.label === 'Participate')!
         .children.map((c) => c.label)
     ).toEqual([
       'Register',
@@ -216,7 +257,7 @@ describe('public event navigation', () => {
     expect(
       cfpOnly
         .filter(isNavGroup)
-        .find((g) => g.label === 'Get Involved')!
+        .find((g) => g.label === 'Participate')!
         .children.map((c) => c.label)
     ).toEqual([
       'Submit a Talk',
@@ -227,7 +268,7 @@ describe('public event navigation', () => {
     expect(
       neither
         .filter(isNavGroup)
-        .find((g) => g.label === 'Get Involved')!
+        .find((g) => g.label === 'Participate')!
         .children.map((c) => c.label)
     ).toEqual([
       'Apply for a Scholarship',
@@ -265,23 +306,23 @@ describe('public event navigation', () => {
     }
   });
 
-  it('marks About current whenever the visitor is on any page inside it', () => {
-    expect(isNavGroupActive(`/events/${SLUG}/venue`, about)).toBe(true);
-    expect(isNavGroupActive(`/events/${SLUG}/faq`, about)).toBe(true);
-    expect(isNavGroupActive(`/events/${SLUG}/cfp`, about)).toBe(false);
-    expect(isNavGroupActive(`/events/${SLUG}/speakers`, about)).toBe(false);
+  it('marks Event Info current whenever the visitor is on any page inside it', () => {
+    expect(isNavGroupActive(`/events/${SLUG}/venue`, eventInfo)).toBe(true);
+    expect(isNavGroupActive(`/events/${SLUG}/faq`, eventInfo)).toBe(true);
+    expect(isNavGroupActive(`/events/${SLUG}/cfp`, eventInfo)).toBe(false);
+    expect(isNavGroupActive(`/events/${SLUG}/speakers`, eventInfo)).toBe(false);
   });
 
-  it('marks Get Involved current on participation pages', () => {
-    expect(isNavGroupActive(`/events/${SLUG}/cfp`, getInvolved)).toBe(true);
-    expect(isNavGroupActive(`/events/${SLUG}/register`, getInvolved)).toBe(true);
+  it('marks Participate current on participation pages', () => {
+    expect(isNavGroupActive(`/events/${SLUG}/cfp`, participate)).toBe(true);
+    expect(isNavGroupActive(`/events/${SLUG}/register`, participate)).toBe(true);
     expect(
-      isNavGroupActive(`/events/${SLUG}/scholarships/confirm`, getInvolved)
+      isNavGroupActive(`/events/${SLUG}/scholarships/confirm`, participate)
     ).toBe(true);
-    expect(isNavGroupActive(`/events/${SLUG}/volunteers`, getInvolved)).toBe(
+    expect(isNavGroupActive(`/events/${SLUG}/volunteers`, participate)).toBe(
       true
     );
-    expect(isNavGroupActive(`/events/${SLUG}/speakers`, getInvolved)).toBe(
+    expect(isNavGroupActive(`/events/${SLUG}/speakers`, participate)).toBe(
       false
     );
   });

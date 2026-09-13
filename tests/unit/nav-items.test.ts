@@ -211,12 +211,12 @@ describe('seedRowsFromNavEntries (#1223)', () => {
     );
 
     const labels = rows.map((r) => r.label);
-    expect(labels).toContain('Get Involved');
+    expect(labels).toContain('Participate');
     expect(labels).toContain('Schedule');
     expect(labels).toContain('Speakers');
     expect(labels).toContain('Sponsors');
     expect(labels).toContain('Partners');
-    expect(labels).toContain('About');
+    expect(labels).toContain('Event Info');
     expect(labels).toContain('Register');
   });
 

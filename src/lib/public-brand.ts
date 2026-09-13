@@ -61,7 +61,7 @@ export type PublicBrandPayload = {
   registerCta: { href: string; external: boolean; label: string } | null;
   externalTicketUrl: string | null;
   showRegisterCta: boolean;
-  /** #851: when true, Get Involved includes Submit a Talk. */
+  /** #851: when true, Participate includes Submit a Talk. */
   cfpOpen: boolean;
   /** #661: Orbit | Broadside — drives header/nav/footer structure. */
   visualTemplate: VisualTemplateId;
@@ -271,7 +271,7 @@ async function loadEventBrand(
       timezone: true,
       venue: { select: { city: true } },
       features: true,
-      // #851: gate Get Involved → Submit a Talk on the public nav.
+      // #851: gate Participate → Submit a Talk on the public nav.
       cfpOpen: true,
     },
   });
@@ -342,7 +342,7 @@ async function loadEventBrand(
             external: ticketCta.kind === 'external',
             label,
           },
-    // Sanitized URL for nav "Get Involved → Register" rewrite when sales open.
+    // Sanitized URL for nav "Participate → Register" rewrite when sales open.
     externalTicketUrl:
       ticketCta.kind === 'external'
         ? readExternalTicketUrl(event.externalTicketUrl)

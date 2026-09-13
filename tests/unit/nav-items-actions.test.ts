@@ -663,10 +663,10 @@ describe('materializeEventHeaderNav (#1223)', () => {
         (call[0] as { data: { label: string } }).data.label
     );
     expect(createdLabels).toContain('Agenda');
-    expect(createdLabels).toContain('Get Involved');
+    expect(createdLabels).toContain('Participate');
     expect(createdLabels).toContain('Speakers');
     expect(createdLabels).toContain('Register');
-    expect(createdLabels).toContain('About');
+    expect(createdLabels).toContain('Event Info');
     expect(mocks.revalidatePath).toHaveBeenCalledWith('/events/demo');
     expect(mocks.revalidatePath).toHaveBeenCalledWith(
       '/organizer/events/demo/navigation'

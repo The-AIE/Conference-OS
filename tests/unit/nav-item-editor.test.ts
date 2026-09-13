@@ -97,12 +97,15 @@ describe('NavItemEditor', () => {
       publicEventNav('demo', { showRegister: true, cfpOpen: false })
     );
     const container = renderEditor(seeded);
-    expect(container.textContent).toContain('Get Involved');
+    expect(container.textContent).toContain('Participate');
     expect(container.textContent).toContain('Schedule');
     expect(container.textContent).toContain('Speakers');
     expect(container.textContent).toContain('Sponsors');
     expect(container.textContent).toContain('Partners');
-    expect(container.textContent).toContain('About');
+    expect(container.textContent).toContain('Event Info');
+    // #1983: the DEFAULT preview mirrors publicEventNav, so the old names are gone.
+    expect(container.textContent).not.toContain('Get Involved');
+    expect(container.textContent).not.toMatch(/\bAbout\b/);
     expect(container.textContent).toContain('Register');
     // At least one Default badge (seeded preview, not yet persisted).
     expect(container.textContent).toMatch(/Default/);
@@ -191,12 +194,12 @@ describe('NavItemEditor first-save materialize (#1223)', () => {
     expect(payload.items.length).toBe(seeded.length);
     expect(payload.items.map((i) => i.label)).toEqual(
       expect.arrayContaining([
-        'Get Involved',
+        'Participate',
         'Schedule',
         'Speakers',
         'Sponsors',
         'Partners',
-        'About',
+        'Event Info',
         'Register',
       ])
     );
