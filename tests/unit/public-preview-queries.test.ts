@@ -102,14 +102,63 @@ describe('public preview query shapes (#1698)', () => {
     );
   });
 
-  it('bounds sitewide sponsor logos at 25 fetched, ordered by (companyName, id)', async () => {
+  it('bounds the all-years sponsor roster and selects only public display data', async () => {
     await loadSitewideSponsorsPreview();
     expect(mocks.sponsorFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         take: PUBLIC_PREVIEW_BUDGETS.sitewideSponsors.fetched,
         orderBy: sitewideSponsorsOrderBy(),
+        select: {
+          id: true, companyName: true, logoUrl: true, website: true,
+          events: {
+            where: { event: { status: { in: ['PUBLISHED', 'COMPLETED'] }, OR: [{ visibility: null }, { visibility: 'PUBLIC' }] } },
+            orderBy: [{ event: { startDate: 'desc' } }, { id: 'asc' }],
+            take: 1,
+            select: { event: { select: { startDate: true } } },
+          },
+        },
       })
     );
+  });
+
+  it('deduplicates across years beyond the old 24-row boundary and keeps the latest logo', async () => {
+    const sponsor = (id: string, companyName: string, year: number) => ({
+      id, companyName, website: null, logoUrl: `/logos/${id}.png`,
+      events: [{ event: { startDate: new Date(Date.UTC(year, 3, 1)) } }],
+    });
+    mocks.sponsorFindMany.mockResolvedValue([
+      sponsor('old', 'Acorn Labs', 2025),
+      ...Array.from({ length: 35 }, (_, i) => sponsor(`company-${i}`, `Company ${i}`, 2026)),
+      sponsor('new', 'Obot.ai', 2026),
+    ]);
+    const page = await loadSitewideSponsorsPreview();
+    expect(page.items).toHaveLength(36);
+    expect(page.items.some((row) => row.id === 'old')).toBe(false);
+    expect(page.items.find((row) => row.id === 'new')?.logoUrl).toBe('/logos/new.png');
+    expect(page.truncated).toBe(false);
+    expect(page.items.every((row) => !('events' in row))).toBe(true);
+  });
+
+  it('reports an exhausted source budget even when repeats reduce the displayed count', async () => {
+    mocks.sponsorFindMany.mockResolvedValue(Array.from({ length: PUBLIC_PREVIEW_BUDGETS.sitewideSponsors.fetched }, (_, i) => ({
+      id: `duplicate-${i}`, companyName: 'Acme', logoUrl: '/acme.png', events: [],
+    })));
+    const page = await loadSitewideSponsorsPreview();
+    expect(page.items).toHaveLength(1);
+    expect(page.truncated).toBe(true);
+  });
+
+  it('leaves headroom for repeated yearly rows before the unique display cap', async () => {
+    mocks.sponsorFindMany.mockResolvedValue([
+      ...Array.from({ length: 700 }, (_, i) => ({
+        id: `duplicate-${i}`, companyName: 'Acme', logoUrl: '/acme.png', events: [],
+      })),
+      { id: 'zebra', companyName: 'Zebra', logoUrl: '/zebra.png', events: [] },
+    ]);
+    const page = await loadSitewideSponsorsPreview();
+    expect(page.items.map((row) => row.companyName)).toEqual(['Acme', 'Zebra']);
+    expect(page.truncated).toBe(false);
+    expect(mocks.sponsorFindMany.mock.calls[0][0].take).toBeGreaterThan(701);
   });
 
   it('bounds past speakers at 13 fetched', async () => {

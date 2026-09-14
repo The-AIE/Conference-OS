@@ -62,14 +62,14 @@ describe("loadHomepageData", () => {
     const nextEvent = { id: "event-2027", name: "All Things AI 2027" };
     const events = [nextEvent];
     const latestEventWithSessions = { id: "event-2026" };
-    const sponsors = [{ id: "sp-1", companyName: "Acme", logoUrl: null }];
+    const sponsors = [{ id: "sp-1", companyName: "Acme", logoUrl: '/acme.png', latestEventDate: null }];
     const speakerCompanyRows = [{ speakerCompany: "Acme" }];
 
     mocks.eventFindMany.mockResolvedValue(events);
     mocks.eventFindFirst
       .mockResolvedValueOnce(nextEvent)
       .mockResolvedValueOnce(latestEventWithSessions);
-    mocks.sponsorFindMany.mockResolvedValue(sponsors);
+    mocks.sponsorFindMany.mockResolvedValue(sponsors.map((sponsor) => ({ ...sponsor, events: [] })));
     // session.findMany is called twice:
     //   1. speaker-company roll-up (in the main batch)
     //   2. past speakers (the query that replaced the hardcoded roster)

@@ -26,14 +26,9 @@ import { Pause, Play } from 'lucide-react';
  * PNG/SVG artwork — against an opaque JPEG (most real sponsor logos in
  * practice) it turns the whole rectangle into a solid white or black
  * block. Full color loses the unified monochrome strip look but shows
- * every logo correctly regardless of source format.
- *
- * `variant` (#322 round-1 fix, Codex HIGH): the Broadside hero variant sits
- * on an off-white ground (`#faf9f7`), and forcing the fallback-name text to
- * white there was a genuine WCAG contrast failure (white text on
- * off-white — not just borderline). Orbit's dark `#0B1426` ground keeps the
- * original white text treatment; this is now the only remaining use of
- * `isBroadside` for the company branch.
+ * every logo correctly regardless of source format. Company marks and
+ * fallback names sit on equal-size white tiles at full opacity, so opaque
+ * and transparent artwork share the same background in either variant.
  *
  * CSS animation (.ata-ticker-track) drives the scroll; a visible
  * pause/resume button satisfies WCAG 2.2.2 (Pause, Stop, Hide) for content
@@ -53,6 +48,8 @@ export interface MarqueeEntry {
 type MarqueeVariant = 'orbit' | 'broadside';
 
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+const COMPANY_TILE_CLASS =
+  'h-20 w-52 shrink-0 rounded-lg bg-white p-4 sm:h-24 sm:w-60';
 
 function subscribeToReducedMotionChange(callback: () => void): () => void {
   if (typeof window === 'undefined' || !window.matchMedia) return () => {};
@@ -123,11 +120,11 @@ function MarqueeItem({
         src={entry.imageUrl}
         alt={entry.name}
         title={entry.name}
-        width={200}
-        height={44}
+        width={240}
+        height={96}
         loading="lazy"
         decoding="async"
-        className="h-10 w-auto max-w-[200px] shrink-0 object-contain opacity-70 transition-opacity duration-150 hover:opacity-100 sm:h-12 sm:max-w-[240px]"
+        className={`${COMPANY_TILE_CLASS} object-contain`}
         onError={() => setErrored(true)}
       />
     );
@@ -135,9 +132,7 @@ function MarqueeItem({
 
   return (
     <span
-      className={`shrink-0 whitespace-nowrap text-lg font-bold sm:text-xl ${
-        isBroadside ? 'text-stone-700' : 'text-white/55'
-      }`}
+      className={`${COMPANY_TILE_CLASS} flex items-center justify-center break-words text-center text-base font-semibold leading-tight text-stone-900`}
     >
       {entry.name}
     </span>
@@ -171,16 +166,14 @@ function MarqueeItems({
 export function CompanyMarquee({
   items,
   variant = 'orbit',
-  speedSeconds = 220,
+  speedSeconds,
 }: {
   items: MarqueeEntry[];
   variant?: MarqueeVariant;
   /**
-   * Full loop duration in seconds — lower is faster. Default 220s (slower
-   * than the original 150s, per Mark's follow-up ask after #1176 shipped
-   * full-color logos: bigger art reads better at a slower pace). Threaded
-   * through as a CSS custom property so a caller can tune per-instance
-   * without touching globals.css.
+   * Full loop duration in seconds — lower is faster. Defaults to at least
+   * 220s and grows with the roster so adding historical organizations does
+   * not speed the logos past the reader. An explicit value overrides it.
    */
   speedSeconds?: number;
 }) {
@@ -193,6 +186,7 @@ export function CompanyMarquee({
   const paused = explicitlyPaused || hovering;
   const reducedMotion = useReducedMotion();
   const labelId = useId();
+  const duration = speedSeconds ?? Math.max(220, items.length * 10);
 
   if (items.length === 0) return null;
 
@@ -222,7 +216,7 @@ export function CompanyMarquee({
         <div
           className="ata-ticker-track flex w-max items-center gap-10 sm:gap-16"
           data-paused={paused ? 'true' : undefined}
-          style={{ '--marquee-duration': `${speedSeconds}s` } as CSSProperties}
+          style={{ '--marquee-duration': `${duration}s` } as CSSProperties}
           onMouseEnter={() => setHovering(true)}
           onMouseLeave={() => setHovering(false)}
         >

@@ -32,6 +32,7 @@ import {
   type LinkedSpeakerProfiles,
 } from '@/lib/speaker-display';
 import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
+import { deduplicateParticipatingOrganizations, hasOrganizationLogo } from '@/lib/participating-organizations';
 
 export const PUBLIC_PREVIEW_BUDGETS = {
   featuredSessions: { shown: 6, fetched: 6 },
@@ -42,7 +43,10 @@ export const PUBLIC_PREVIEW_BUDGETS = {
   attendeeOrganizations: { shown: 16, fetched: 17 },
   upcomingEvents: { shown: 6, fetched: 7 },
   pastEvents: { shown: 6, fetched: 7 },
-  sitewideSponsors: { shown: 24, fetched: 25 },
+  // Allow ten source rows per displayed organization for historical repeats
+  // and missing logos. Both limits are explicit; the source sentinel reports
+  // incomplete coverage, even when deduplication leaves fewer than 500 entries.
+  sitewideSponsors: { shown: 500, fetched: 5001 },
   pastSpeakers: { shown: 12, fetched: 13 },
 } as const;
 
@@ -318,6 +322,8 @@ export type SitewideSponsorRow = {
   id: string;
   companyName: string;
   logoUrl: string | null;
+  website?: string | null;
+  latestEventDate?: Date | null;
 };
 
 export async function loadSitewideSponsorsPreview(): Promise<{
@@ -325,12 +331,26 @@ export async function loadSitewideSponsorsPreview(): Promise<{
   truncated: boolean;
 }> {
   const fetched = await prisma.sponsor.findMany({
-    select: { id: true, companyName: true, logoUrl: true },
+    select: {
+      id: true, companyName: true, logoUrl: true, website: true,
+      events: {
+        where: {
+          event: { status: { in: ['PUBLISHED', 'COMPLETED'] }, ...publicEventVisibilityWhere() },
+        },
+        orderBy: [{ event: { startDate: 'desc' } }, { id: 'asc' }],
+        take: 1,
+        select: { event: { select: { startDate: true } } },
+      },
+    },
     orderBy: sitewideSponsorsOrderBy(),
     take: PUBLIC_PREVIEW_BUDGETS.sitewideSponsors.fetched,
   });
+  const organizations = deduplicateParticipatingOrganizations(fetched.map(({ events, ...sponsor }) => ({
+    ...sponsor,
+    latestEventDate: events[0]?.event.startDate ?? null,
+  }))).filter(hasOrganizationLogo);
   const page = slicePreviewPage(
-    fetched,
+    organizations,
     PUBLIC_PREVIEW_BUDGETS.sitewideSponsors.shown,
     (last) =>
       encodePreviewCursor({
@@ -338,7 +358,10 @@ export async function loadSitewideSponsorsPreview(): Promise<{
         id: last.id,
       })
   );
-  return { items: page.items, truncated: page.truncated };
+  return {
+    items: page.items,
+    truncated: page.truncated || fetched.length === PUBLIC_PREVIEW_BUDGETS.sitewideSponsors.fetched,
+  };
 }
 
 export type PastSpeakerSessionRow = {
