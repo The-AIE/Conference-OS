@@ -11,14 +11,15 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { loadedPlans } = vi.hoisted(() => ({
+const { loadedPlans, sponsors } = vi.hoisted(() => ({
   loadedPlans: [] as Array<ReadonlyArray<{ key: string; type: string }>>,
+  sponsors: [] as Array<{ companyName: string; logoUrl: string | null }>,
 }));
 
 vi.mock('@/lib/homepage-data', () => ({
   loadHomepageData: async () => ({
     nextEvent: null,
-    sponsors: [],
+    sponsors,
     organization: {
       id: 'org-1',
       name: 'All Things AI',
@@ -61,6 +62,7 @@ const STATE = Object.freeze({
 describe('buildHomeRenderContext surface selection (#1983)', () => {
   beforeEach(() => {
     loadedPlans.length = 0;
+    sponsors.length = 0;
   });
 
   it('loads section data and planned types from the root plan by default', async () => {
@@ -77,5 +79,41 @@ describe('buildHomeRenderContext surface selection (#1983)', () => {
     expect(loadedPlans).toHaveLength(1);
     expect(loadedPlans[0].map((entry) => entry.key)).toEqual(['audience']);
     expect([...ctx.plannedSectionTypes]).toEqual(['AUDIENCE_BAND']);
+  });
+
+  it('shows the AITP chapter once despite the two imported names, on both surfaces', async () => {
+    sponsors.push(
+      { companyName: 'Association of IT Professionals – Research Triangle Park', logoUrl: '/2025/aitp.jpg' },
+      { companyName: 'Association of IT Professionals Research Triangle', logoUrl: '/2026/aitp.png' },
+      { companyName: 'AITP Research Triangle', logoUrl: '/aitp.png' },
+      { companyName: 'AITP Charlotte', logoUrl: '/charlotte.png' },
+      { companyName: 'AITP', logoUrl: '/national.png' },
+    );
+    for (const onFeaturedEventPage of [false, true]) {
+      const ctx = await buildHomeRenderContext(STATE, { onFeaturedEventPage });
+      expect(ctx.marqueeItems.map((item) => item.name)).toEqual([
+        'AITP', 'AITP Charlotte', 'AITP Research Triangle',
+      ]);
+    }
+  });
+
+  it('collapses case and spacing differences while retaining distinct organization names', async () => {
+    sponsors.push(...['  Acorn  Labs ', 'ACORN LABS', 'Acorn Labs', 'C++', 'C', 'AI Tinkerers RTP', 'AI – RTP Meetup Group']
+      .map((companyName, index) => ({ companyName, logoUrl: `/logo-${index}.png` })));
+    const ctx = await buildHomeRenderContext(STATE);
+    expect(ctx.marqueeItems).toHaveLength(5);
+    expect(ctx.marqueeItems.filter((item) => /acorn/i.test(item.name))).toEqual([
+      { name: 'Acorn Labs', imageUrl: '/logo-0.png', kind: 'company' },
+    ]);
+  });
+
+  it('does not let an unusable logo suppress a later usable duplicate', async () => {
+    sponsors.push(
+      { companyName: 'Acorn Labs', logoUrl: null },
+      { companyName: 'ACORN LABS', logoUrl: 'https://api.dicebear.com/seed.svg' },
+      { companyName: 'Acorn Labs', logoUrl: '/acorn.png' },
+    );
+    const ctx = await buildHomeRenderContext(STATE);
+    expect(ctx.marqueeItems).toEqual([{ name: 'Acorn Labs', imageUrl: '/acorn.png', kind: 'company' }]);
   });
 });

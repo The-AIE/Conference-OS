@@ -294,7 +294,7 @@ export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector
           </svg>
         </figure>
 
-        <div className="lg:max-h-[38rem] lg:overflow-y-auto lg:pr-2">
+        <div>
           {visibleSectors.map(({ sector, sectorIndex }) => (
             <div key={`${sectorIndex}:${sector.label}`} className="mb-8 last:mb-0">
               <h3 className="text-xs uppercase tracking-[0.18em] text-white/45">{sector.label}</h3>

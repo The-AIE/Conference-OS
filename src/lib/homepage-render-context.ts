@@ -14,18 +14,11 @@ import type { ResolvedCampaignState } from '@/lib/homepage-campaign-server';
 import { loadHomepageData } from '@/lib/homepage-data';
 import { loadHomepageSectionData } from '@/lib/homepage-section-data';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
+import { deduplicateParticipatingOrganizations, hasOrganizationLogo } from '@/lib/participating-organizations';
 import {
   getSiteFooterEventsLinks,
   getSiteFooterLegalLinks,
 } from '@/lib/nav-items-query';
-
-/** Literal non-company strings that appear in real speakerCompany data. */
-const NON_COMPANY_STRINGS = new Set([
-  'Independent',
-  'Author & Speaker',
-  'Independent Researcher',
-  '',
-]);
 
 /**
  * The one builder of `HomeRenderContext` (#1973). The root homepage and the
@@ -96,19 +89,15 @@ export async function buildHomeRenderContext(
   //
   // Text wordmark fallbacks were dropped on request — a row of set type reads
   // as missing assets — so a sponsor without a real logo is simply not shown.
-  const marqueeItems: MarqueeEntry[] = sponsors
-    .filter((s) => !NON_COMPANY_STRINGS.has(s.companyName.trim()))
+  const marqueeItems: MarqueeEntry[] = deduplicateParticipatingOrganizations(sponsors)
+    .filter(hasOrganizationLogo)
     .map((s) => ({
-      name: s.companyName,
+      name: s.companyName.trim().replace(/\s+/g, ' '),
       // DiceBear URLs are seed placeholders, not marks — a database seeded
       // before #718/#822 may still carry them. Drop, never render.
       imageUrl: s.logoUrl && !s.logoUrl.includes('dicebear.com') ? s.logoUrl : null,
       kind: 'company' as const,
     }))
-    .filter((c) => Boolean(c.imageUrl))
-    // Dedupe by name: a company sponsoring more than one event has a row per
-    // event and would otherwise repeat inside a single loop of the strip.
-    .filter((c, i, all) => all.findIndex((o) => o.name === c.name) === i)
     .sort((a, b) => a.name.localeCompare(b.name));
 
   // ─── Past speakers ──────────────────────────────────────────────────
