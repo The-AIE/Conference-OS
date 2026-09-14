@@ -18,8 +18,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getOrganization: vi.fn(),
   resolvePublicAppOrigin: vi.fn(() => "https://example.com"),
-  isUsableFaviconSourceUrl: vi.fn((url: string) => {
-    const t = url.trim();
+  isUsableFaviconSourceUrl: vi.fn((url: string | null | undefined) => {
+    const t = url?.trim() ?? "";
     return t.startsWith("http://") || t.startsWith("https://") || t.startsWith("/");
   }),
 }));
@@ -160,8 +160,8 @@ describe("generateMetadata (#1162)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.resolvePublicAppOrigin.mockReturnValue("https://example.com");
-    mocks.isUsableFaviconSourceUrl.mockImplementation((url: string) => {
-      const t = url.trim();
+    mocks.isUsableFaviconSourceUrl.mockImplementation((url: string | null | undefined) => {
+      const t = url?.trim() ?? "";
       return (
         t.startsWith("http://") ||
         t.startsWith("https://") ||
@@ -194,7 +194,7 @@ describe("generateMetadata (#1162)", () => {
     expect(metadata.applicationName).toBe("All Things AI");
     expect(metadata.appleWebApp).toMatchObject({ title: "All Things AI" });
     expect(metadata.icons).toEqual({
-      icon: [{ url: "https://cdn.example.com/ata-favicon.png" }],
+      icon: [{ url: "/favicon.ico", sizes: "64x64", type: "image/x-icon" }, { url: "https://cdn.example.com/ata-favicon.png" }],
       apple: [{ url: "https://cdn.example.com/ata-favicon.png" }],
       shortcut: [{ url: "https://cdn.example.com/ata-favicon.png" }],
     });
@@ -233,5 +233,25 @@ describe("generateMetadata (#1162)", () => {
       ROOT_METADATA_DEFAULTS.siteName
     );
     expect(metadata.openGraph?.title).toBe(ROOT_METADATA_DEFAULTS.ogTitle);
+  });
+});
+
+
+describe('official ATA root favicon metadata (#2027)', () => {
+  it('uses all five staging counterparts with no generic or shortcut candidate', async () => {
+    mocks.getOrganization.mockResolvedValue({
+      name: 'All Things AI', parentSiteUrl: 'https://allthingsai.org',
+      faviconUrl: '/brand/allthingsai-favicon.svg', tagline: null, blurb: null,
+    });
+    const { icons } = await generateMetadata();
+    expect(icons).toEqual({
+      icon: [
+        { url: '/brand/atai-favicon-v1/favicon.ico', sizes: '48x48' },
+        { url: '/brand/atai-favicon-v1/favicon.svg', type: 'image/svg+xml' },
+        { url: '/brand/atai-favicon-v1/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
+        { url: '/brand/atai-favicon-v1/favicon-16x16.png', sizes: '16x16', type: 'image/png' },
+      ],
+      apple: [{ url: '/brand/atai-favicon-v1/apple-touch-icon.png', sizes: '180x180' }],
+    });
   });
 });

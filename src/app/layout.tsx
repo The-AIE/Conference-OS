@@ -4,7 +4,6 @@
  * via any medium, is strictly prohibited.
  */
 import type { Metadata, Viewport } from "next";
-import { unstable_cache } from "next/cache";
 import { headers } from "next/headers";
 import { Suspense } from "react";
 import { Geist, Geist_Mono, JetBrains_Mono, Montserrat } from "next/font/google";
@@ -17,12 +16,13 @@ import { AppErrorBoundary } from "@/components/error-boundary";
 import { PwaRegister } from "@/components/pwa-register";
 import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
 import { QaWalkthroughPanel } from "@/components/qa-walkthrough-panel";
-import { isUsableFaviconSourceUrl } from "@/lib/event-favicon";
-import { getOrganization } from "@/lib/organization";
 import { TITLE_SEP } from "@/lib/page-title";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 import { CSP_NONCE_HEADER } from "@/lib/security-headers";
 import { readDemoSessionCookies } from "@/lib/demo-mode-session-server";
+import { getCachedOrgRootBranding, type OrgRootBranding } from "@/lib/organization-root-branding";
+import { resolveOrganizationIcons, withLegacySiteIcon, type SiteIcons } from "@/lib/site-favicon";
+export type { OrgRootBranding } from "@/lib/organization-root-branding";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -56,7 +56,7 @@ const isStaging = process.env.NEXT_PUBLIC_APP_ENV === "staging";
  * Event segments override these in events/[eventSlug]/layout (#843) — Next
  * skips leaf icon.tsx when any ancestor already set metadata.icons.
  */
-const DEFAULT_ICONS: NonNullable<Metadata["icons"]> = {
+const DEFAULT_ICONS: SiteIcons = {
   icon: [
     { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
     { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
@@ -80,49 +80,6 @@ export const ROOT_METADATA_DEFAULTS = {
   twitterDescription:
     "Built from the ground up to help event teams move faster and deliver better event experiences.",
 } as const;
-
-/** Branding fields the root layout needs from Organization (#746, #1162). */
-export type OrgRootBranding = {
-  faviconUrl: string | null;
-  name: string | null;
-  tagline: string | null;
-  blurb: string | null;
-};
-
-const EMPTY_ORG_BRANDING: OrgRootBranding = {
-  faviconUrl: null,
-  name: null,
-  tagline: null,
-  blurb: null,
-};
-
-/**
- * Cached so root metadata does not force every page fully dynamic (#746).
- * Loads favicon + name/tagline/blurb in one round-trip; revalidated via the
- * existing `organization-favicon` tag on org save.
- */
-const getCachedOrgRootBranding = unstable_cache(
-  async (): Promise<OrgRootBranding> => {
-    try {
-      const org = await getOrganization();
-      if (!org) return EMPTY_ORG_BRANDING;
-
-      const rawFavicon = org.faviconUrl?.trim() ?? null;
-      const faviconUrl =
-        rawFavicon && isUsableFaviconSourceUrl(rawFavicon) ? rawFavicon : null;
-      const name = org.name?.trim() || null;
-      const tagline = org.tagline?.trim() || null;
-      const blurb = org.blurb?.trim() || null;
-
-      return { faviconUrl, name, tagline, blurb };
-    } catch {
-      // DB down / missing table: degrade to product defaults, never 500.
-      return EMPTY_ORG_BRANDING;
-    }
-  },
-  ["organization-root-branding"],
-  { revalidate: 60, tags: ["organization-favicon"] }
-);
 
 /**
  * Resolve document title / description / OG strings from org branding.
@@ -183,13 +140,10 @@ export async function generateMetadata(): Promise<Metadata> {
   const branding = await getCachedOrgRootBranding();
   const copy = resolveRootMetadataCopy(branding);
 
-  const icons: NonNullable<Metadata["icons"]> = branding.faviconUrl
-    ? {
-        icon: [{ url: branding.faviconUrl }],
-        apple: [{ url: branding.faviconUrl }],
-        shortcut: [{ url: branding.faviconUrl }],
-      }
-    : DEFAULT_ICONS;
+  const selection = resolveOrganizationIcons(branding);
+  const icons = selection.kind === 'atai-bundle'
+    ? selection.icons
+    : withLegacySiteIcon(selection.kind === 'custom' ? selection.icons : DEFAULT_ICONS);
 
   return {
     metadataBase: new URL(resolvePublicAppOrigin()),

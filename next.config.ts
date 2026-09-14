@@ -57,6 +57,13 @@ const sentryDsn =
   "";
 
 const nextConfig: NextConfig = {
+  // The dynamic legacy favicon route serves one of these exact local ICO files.
+  outputFileTracingIncludes: {
+    '/favicon.ico': [
+      './public/brand/atai-favicon-v1/favicon.ico',
+      './public/icons/favicon-default.ico',
+    ],
+  },
   /* config options here */
 
   transpilePackages: ["@prisma/client"],
@@ -209,7 +216,6 @@ const nextConfig: NextConfig = {
         "/hero-space-bg.webp",
         "/hero-space-bg-mobile.webp",
         "/hero-space-bg-opt.webp",
-        "/favicon.ico",
         "/brand/:path*",
         "/sponsors/:path*",
         "/venues/:path*",
@@ -218,10 +224,7 @@ const nextConfig: NextConfig = {
         headers: [
           {
             key: "Cache-Control",
-            value:
-              source === "/favicon.ico"
-                ? "public, max-age=86400, stale-while-revalidate=604800"
-                : PUBLIC_MARKETING_ASSET_CACHE,
+            value: PUBLIC_MARKETING_ASSET_CACHE,
           },
         ],
       })),
