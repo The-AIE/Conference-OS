@@ -20,6 +20,7 @@ import {
   type ScheduleSessionDetail,
 } from './session-detail';
 import { ScheduleBoardView } from './schedule-board-view';
+import { ScheduleTrackGuide } from './schedule-track-guide';
 
 /** Stable deep-link targets for #session-* / #day-* (speaker cards, breadcrumbs).
  *  Grid view only mounts the active day, so ids must live outside the day filter. */
@@ -54,6 +55,7 @@ interface Track {
   id: string;
   name: string;
   color: string | null;
+  marketingDescription?: string | null;
 }
 
 interface SessionItem extends ScheduleSessionDetail {
@@ -646,6 +648,8 @@ export default function ScheduleClient({
             </div>
           </div>
         )}
+
+        <ScheduleTrackGuide tracks={tracks} selectedTrackId={selectedTrackId} />
 
         {isBroadside ? (
           <TimelineScheduleView

@@ -26,7 +26,10 @@ describe('public schedule page gate', () => {
       name: 'Test Event',
       scheduleStatus: 'DRAFT',
       timezone: 'America/New_York',
-      tracks: [{ id: 'secret-track', name: 'Secret', color: null }],
+      tracks: [{
+        id: 'secret-track', name: 'Secret', color: null,
+        marketingDescription: 'Not ready to announce',
+      }],
       sessions: [{ id: 'secret-session', title: 'Not public yet' }],
     });
 
@@ -50,5 +53,32 @@ describe('public schedule page gate', () => {
 
     const result = (await SchedulePage({ params })) as ReactElement;
     expect(result.type).toBe(ScheduleClient);
+  });
+
+  it.each([
+    ['  Learn to build AI products.  ', 'Learn to build AI products.'],
+    [null, null],
+    ['', null],
+    [' \n\t ', null],
+  ])('projects only public track copy (%j)', async (marketingDescription, expected) => {
+    mocks.eventFindUnique.mockResolvedValue({
+      name: 'Test Event',
+      scheduleStatus: 'PUBLISHED',
+      timezone: 'America/New_York',
+      tracks: [{
+        id: 'builders', name: 'Builders', color: '#0055ff',
+        marketingDescription,
+        description: 'Private organizer notes must never be a fallback',
+      }],
+      sessions: [],
+    });
+
+    const result = (await SchedulePage({ params })) as ReactElement<{ tracks: unknown[] }>;
+    expect(result.props.tracks).toEqual([{
+      id: 'builders', name: 'Builders', color: '#0055ff', marketingDescription: expected,
+    }]);
+    expect(mocks.eventFindUnique.mock.calls[0][0].include.tracks.select).toEqual({
+      id: true, name: true, color: true, marketingDescription: true,
+    });
   });
 });

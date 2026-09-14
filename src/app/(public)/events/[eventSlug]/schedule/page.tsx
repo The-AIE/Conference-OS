@@ -40,6 +40,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
     where: { slug: eventSlug },
     include: {
       tracks: {
+        select: { id: true, name: true, color: true, marketingDescription: true },
         where: {
           sessions: {
             some: { isPublished: true },
@@ -115,6 +116,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
         id: track.id,
         name: track.name,
         color: track.color,
+        marketingDescription: track.marketingDescription?.trim() || null,
       }))}
       sessions={publicSessions.map((session) => ({
         id: session.id,
