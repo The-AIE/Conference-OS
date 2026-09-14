@@ -16,7 +16,6 @@ import {
   isNavGroup,
   publicEventNav,
   type NavEntry,
-  type NavGroup,
   type NavLink,
 } from '@/lib/public-event-nav';
 import type { PublicBrandPayload } from '@/lib/public-brand';
@@ -46,7 +45,7 @@ export type PublicFamilyNav = {
    * Pre-derived rather than the full brand payload, to keep the seed small.
    */
   featured: FeaturedEventsBar | null;
-  /** Derived, newest first, bounded. Empty omits the menu. */
+  /** Recent public event identities for soft navigation; does not add menu entries. */
   pastEvents: Array<{ slug: string; name: string }>;
 };
 
@@ -58,9 +57,6 @@ export type PublicFamilyEventsBar = {
 };
 
 export type FeaturedEventsBar = PublicFamilyEventsBar & { event: PublicFamilyEvent };
-
-export const PAST_EVENTS_LABEL = 'Past events';
-export const PAST_SPEAKERS_LINK: NavLink = { href: '/speakers', label: 'Past speakers' };
 
 /** A stored parent URL is trusted only when it is still an absolute https URL. */
 export function readParentSiteUrl(value: string | null | undefined): string | null {
@@ -117,24 +113,6 @@ export function formatEventBarDates(
 /** "Apr 18–21, Raleigh" — whatever of dates and city is known. */
 export function eventBarDetails(event: PublicFamilyEvent): string {
   return [event.dates, event.city].filter(Boolean).join(', ');
-}
-
-/** Event nav, then the derived Past events menu (omitted when empty), then Past speakers. */
-export function buildEventsBarEntries(
-  eventNav: readonly NavEntry[],
-  pastEvents: ReadonlyArray<{ slug: string; name: string }>
-): NavEntry[] {
-  const past: NavGroup | null =
-    pastEvents.length > 0
-      ? {
-          label: PAST_EVENTS_LABEL,
-          children: pastEvents.map((event) => ({
-            href: `/events/${event.slug}`,
-            label: event.name,
-          })),
-        }
-      : null;
-  return [...eventNav, ...(past ? [past] : []), PAST_SPEAKERS_LINK];
 }
 
 function hostWithoutWww(url: string): string | null {
@@ -230,7 +208,7 @@ const NO_EVENTS_BAR: PublicFamilyEventsBar = { event: null, eventNav: [], cta: n
  * - a site-level route gets the featured event's bar;
  * - the seeded event route gets its own identity, route nav and CTA;
  * - the featured event's route gets the featured bar;
- * - any other event route keeps its own nav and CTA, named from Past events
+ * - any other event route keeps its own nav and CTA, named from recent events
  *   when listed there. It never shows another event's nav or CTA.
  */
 export function resolveEventsBar(

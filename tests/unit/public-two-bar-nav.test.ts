@@ -49,8 +49,6 @@ import {
 } from '../../src/lib/public-family-nav-query';
 import { publicEventNav } from '../../src/lib/public-event-nav';
 import {
-  PAST_SPEAKERS_LINK,
-  buildEventsBarEntries,
   familyParentEntries,
   featuredEventBarState,
   formatEventBarDates,
@@ -293,16 +291,6 @@ describe('two-bar helpers (#1983)', () => {
     expect(formatEventBarDates('2027-04-18T13:00:00Z', null, 'Not/AZone')).toBe('Apr 18');
     expect(formatEventBarDates(null, null)).toBeNull();
     expect(formatEventBarDates('not a date', null)).toBeNull();
-  });
-
-  it('appends Past events (omitted when empty) and Past speakers after the event nav', () => {
-    const eventNav = [{ href: '/events/x/schedule', label: 'Schedule' }];
-    expect(buildEventsBarEntries(eventNav, [])).toEqual([...eventNav, PAST_SPEAKERS_LINK]);
-    expect(buildEventsBarEntries(eventNav, [{ slug: 'x-2026', name: 'X 2026' }])).toEqual([
-      ...eventNav,
-      { label: 'Past events', children: [{ href: '/events/x-2026', label: 'X 2026' }] },
-      { href: '/speakers', label: 'Past speakers' },
-    ]);
   });
 
   it('opens parent-site and subdomain links in the same tab, and everything else as configured', () => {

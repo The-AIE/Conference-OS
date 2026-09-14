@@ -5,7 +5,8 @@
  */
 
 /**
- * #1983: server-only read for the events bar's derived "Past events" menu.
+ * #1983: server-only read of recent public event identities for the header.
+ * Kept for event names during soft navigation, not automatic archive links.
  * Kept apart from `public-header-nav.ts` so the client shell never pulls
  * Prisma into the browser bundle.
  */
@@ -13,7 +14,7 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 
-/** The menu is a shortcut, not an archive: the newest few only. */
+/** Bound the identity seed to the newest few public conferences. */
 export const PAST_EVENTS_NAV_LIMIT = 6;
 
 /**
@@ -46,7 +47,7 @@ export async function loadPastEventsNav(
       take: PAST_EVENTS_NAV_LIMIT,
     });
   } catch {
-    // A failed read drops the menu; it must never fail the page.
+    // A failed read drops fallback identities; it must never fail the page.
     return [];
   }
 }
