@@ -30,6 +30,10 @@ vi.mock('@/components/contextual-help-panel', () => ({
 vi.mock('@/components/search-form', () => ({
   SearchForm: () => createElement('div', { 'data-testid': 'search-form' }),
 }));
+// The parent bar's icon search (#2042) imports lucide's Search, which the icon mock below omits.
+vi.mock('@/components/search-toggle', () => ({
+  SearchToggle: () => createElement('div', { 'data-testid': 'search-toggle' }),
+}));
 vi.mock('@/components/analytics-tracker', () => ({ AnalyticsTracker: () => null }));
 vi.mock('@/components/space-background', () => ({ SpaceBackground: () => null }));
 vi.mock('lucide-react', () => ({
