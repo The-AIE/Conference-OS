@@ -1,7 +1,7 @@
 /* ATA parent branding never changes the event theme or dropdown surfaces. */
 .bar {
   color: #fff;
-  background: #1257db url('/brand/atai-navigation-sky.svg') center / 100% 100% no-repeat;
+  background: #1257db url('/brand/atai-navigation-sky-v2.svg') center / 100% 100% no-repeat;
   border-bottom-color: #164dc4;
 }
 .bar :global(.public-parent-link),
