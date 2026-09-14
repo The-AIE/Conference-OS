@@ -90,6 +90,7 @@ const EVENT_SUBROUTE_STATIC = new Set<string>([
   'confirmation',
   'directory',
   'faq',
+  'get-involved',
   'me',
   'me/agenda',
   'me/directory',

@@ -105,7 +105,7 @@ describe("ContextualHelpPanel", () => {
   });
 
   it("uses a legible trigger treatment on light public headers", async () => {
-    vi.stubGlobal("fetch", vi.fn());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
 
     await act(async () => {
       root.render(createElement(ContextualHelpPanel, { headerTone: "light" }));
@@ -117,6 +117,19 @@ describe("ContextualHelpPanel", () => {
     expect(trigger?.classList.contains("text-stone-700")).toBe(true);
     expect(trigger?.classList.contains("hover:text-stone-950")).toBe(true);
     expect(trigger?.classList.contains("text-gray-300")).toBe(false);
+  });
+
+  it("supports an icon-only trigger without changing its accessible name", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+    await act(async () => {
+      root.render(createElement(ContextualHelpPanel, { headerTone: "light", iconOnly: true }));
+    });
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Open schedule help"]');
+    expect(trigger?.textContent).not.toContain("Help");
+    expect(trigger?.getAttribute("title")).toBe("Schedule help");
+    act(() => trigger?.click());
+    await flushEffects();
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
   });
 
   it("announces loading failures without exposing an empty dialog", async () => {

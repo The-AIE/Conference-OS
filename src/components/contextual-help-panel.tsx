@@ -27,10 +27,12 @@ interface HelpApiResponse {
 
 interface ContextualHelpPanelProps {
   headerTone?: "dark" | "light";
+  iconOnly?: boolean;
 }
 
 export function ContextualHelpPanel({
   headerTone = "dark",
+  iconOnly = false,
 }: ContextualHelpPanelProps) {
   const pathname = usePathname();
   return (
@@ -38,6 +40,7 @@ export function ContextualHelpPanel({
       key={pathname}
       pathname={pathname}
       headerTone={headerTone}
+      iconOnly={iconOnly}
     />
   );
 }
@@ -45,9 +48,11 @@ export function ContextualHelpPanel({
 function RouteContextualHelpPanel({
   pathname,
   headerTone,
+  iconOnly,
 }: {
   pathname: string;
   headerTone: "dark" | "light";
+  iconOnly: boolean;
 }) {
   const routeHelp = getContextualHelp(pathname);
   const [featureOverride, setFeatureOverride] = useState<string | null>(null);
@@ -148,7 +153,7 @@ function RouteContextualHelpPanel({
         <Dialog.Trigger asChild>
           <button
             type="button"
-            className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md px-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 sm:px-3 ${
+            className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-2 ${iconOnly ? 'rounded-full' : 'rounded-md px-2.5 sm:px-3'} transition-colors focus-visible:outline-none focus-visible:ring-2 ${
               headerTone === "light"
                 ? "text-stone-700 hover:bg-stone-900/5 hover:text-stone-950 focus-visible:ring-nebula-600"
                 : "text-gray-300 hover:bg-white/10 hover:text-white focus-visible:ring-blue-400"
@@ -157,7 +162,7 @@ function RouteContextualHelpPanel({
             title={routeHelp.title}
           >
             <CircleHelp className="size-5" aria-hidden="true" />
-            <span className="hidden text-sm font-semibold sm:inline">Help</span>
+            {!iconOnly && <span className="hidden text-sm font-semibold sm:inline">Help</span>}
           </button>
         </Dialog.Trigger>
       ) : null}

@@ -17,6 +17,7 @@ import Link from 'next/link';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
+import { SearchToggle } from '@/components/search-toggle';
 import { AtaiWordmarkFilter } from '@/components/atai-wordmark-filter';
 import parentBarStyles from '@/components/atai-parent-bar.module.css';
 import eventBarStyles from '@/components/atai-event-bar.module.css';
@@ -756,15 +757,14 @@ export default function PublicLayoutClient({
             </div>
           </nav>
           <div className="public-parent-utilities ml-auto flex shrink-0 items-center gap-1 sm:gap-2 xl:ml-2" data-testid="parent-site-utilities">
-            <SearchForm
+            <SearchToggle
               action="/search"
               placeholder="Search"
               variant="public"
-              compact
-              enableShortcut
-              className="hidden w-36 sm:flex lg:w-44 [&_input]:placeholder:text-slate-500 [&_svg]:text-slate-500"
+              headerTone="light"
+              className="hidden sm:inline-flex"
             />
-            <ContextualHelpPanel headerTone="light" />
+            <ContextualHelpPanel headerTone="light" iconOnly />
             <ConditionalUserButton
               signInClassName={`inline-flex min-h-11 items-center rounded-md px-2 text-sm font-medium whitespace-nowrap text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 ${parentBarFocusClass}`}
             />

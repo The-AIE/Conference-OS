@@ -29,8 +29,11 @@ vi.mock('@/components/clerk-provider-wrapper', () => ({
     : createElement('a', { href: '/sign-in', 'data-testid': 'user-button' }, 'Sign in'),
 }));
 vi.mock('@/components/contextual-help-panel', () => ({
-  ContextualHelpPanel: ({ headerTone }: { headerTone: string }) =>
-    createElement('button', { 'data-testid': 'help-button', 'data-tone': headerTone }, 'Help'),
+  ContextualHelpPanel: ({ headerTone, iconOnly }: { headerTone: string; iconOnly?: boolean }) =>
+    createElement('button', { 'data-testid': 'help-button', 'data-tone': headerTone, 'data-icon-only': iconOnly }, iconOnly ? null : 'Help'),
+}));
+vi.mock('@/components/search-toggle', () => ({
+  SearchToggle: () => createElement('div', { 'data-testid': 'search-toggle' }),
 }));
 vi.mock('@/components/search-form', () => ({
   SearchForm: () => createElement('div', { 'data-testid': 'search-form' }),
@@ -309,8 +312,10 @@ describe('public shell: two bars, one family (#1983)', () => {
       await render(featuredEventSeed(template), '/events/brand-2027', 'brand-2027');
       const utilities = container.querySelector('[data-testid="parent-site-utilities"]')!;
       expect(utilities.closest('[data-testid="parent-site-bar"]')).not.toBeNull();
-      expect(utilities.querySelector('[data-testid="search-form"]')).not.toBeNull();
+      expect(utilities.querySelector('[data-testid="search-toggle"]')).not.toBeNull();
       expect(utilities.querySelector('[data-testid="help-button"]')?.getAttribute('data-tone')).toBe('light');
+      expect(utilities.querySelector('[data-testid="help-button"]')?.getAttribute('data-icon-only')).toBe('true');
+      expect(container.querySelector('#event-mobile-navigation [data-testid="search-form"]')).not.toBeNull();
       expect(utilities.querySelector('[data-testid="user-button"]')?.textContent).toBe(signedIn ? 'Account' : 'Sign in');
       expect(container.querySelectorAll('[data-testid="user-button"]')).toHaveLength(1);
       const eventHeader = container.querySelector('[data-header-layout="events-bar"]')!;

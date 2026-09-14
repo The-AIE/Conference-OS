@@ -80,6 +80,35 @@ export const publicEventNav = (
   eventSlug: string,
   options: PublicEventNavOptions = {}
 ): NavEntry[] => {
+  const participateChildren = publicEventParticipateLinks(eventSlug, options);
+  return [
+    {
+      label: 'Participate',
+      children: participateChildren,
+    },
+    // Schedule is the single entry point for session listings (#719).
+    // /events/[slug]/sessions permanently redirects to /schedule.
+    { href: `/events/${eventSlug}/schedule`, label: 'Schedule' },
+    { href: `/events/${eventSlug}/speakers`, label: 'Speakers' },
+    // exact: /sponsors/prospectus belongs to Participate now, and a prefix
+    // match here would light both up on that page.
+    { href: `/events/${eventSlug}/sponsors`, label: 'Sponsors', exact: true },
+    // #736: dedicated Partners destination (community-partner tier logos).
+    { href: `/events/${eventSlug}/partners`, label: 'Partners' },
+    {
+      label: 'Event Info',
+      children: [
+        { href: `/events/${eventSlug}/venue`, label: 'Venue & Travel' },
+        { href: `/events/${eventSlug}/faq`, label: 'FAQ' },
+      ],
+    },
+  ];
+};
+
+export function publicEventParticipateLinks(
+  eventSlug: string,
+  options: PublicEventNavOptions = {}
+): NavLink[] {
   const showRegister = options.showRegister !== false;
   const cfpOpen = options.cfpOpen === true;
   const external = options.externalTicketUrl?.trim() || null;
@@ -115,29 +144,8 @@ export const publicEventNav = (
     },
   ];
 
-  return [
-    {
-      label: 'Participate',
-      children: participateChildren,
-    },
-    // Schedule is the single entry point for session listings (#719).
-    // /events/[slug]/sessions permanently redirects to /schedule.
-    { href: `/events/${eventSlug}/schedule`, label: 'Schedule' },
-    { href: `/events/${eventSlug}/speakers`, label: 'Speakers' },
-    // exact: /sponsors/prospectus belongs to Participate now, and a prefix
-    // match here would light both up on that page.
-    { href: `/events/${eventSlug}/sponsors`, label: 'Sponsors', exact: true },
-    // #736: dedicated Partners destination (community-partner tier logos).
-    { href: `/events/${eventSlug}/partners`, label: 'Partners' },
-    {
-      label: 'Event Info',
-      children: [
-        { href: `/events/${eventSlug}/venue`, label: 'Venue & Travel' },
-        { href: `/events/${eventSlug}/faq`, label: 'FAQ' },
-      ],
-    },
-  ];
-};
+  return participateChildren;
+}
 
 export function isNavItemActive(
   pathname: string,

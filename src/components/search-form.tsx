@@ -5,7 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type Ref } from 'react';
 import { useRouter } from 'next/navigation';
 import { Search } from 'lucide-react';
 import { MIN_SEARCH_QUERY_LENGTH } from '@/lib/search';
@@ -24,6 +24,9 @@ interface SearchFormProps {
   enableShortcut?: boolean;
   className?: string;
   id?: string;
+  /** Escape hatches for composed controls such as SearchToggle. */
+  inputRef?: Ref<HTMLInputElement>;
+  autoFocus?: boolean;
 }
 
 const VARIANT_STYLES: Record<
@@ -65,9 +68,11 @@ export function SearchForm({
   enableShortcut = false,
   className = '',
   id,
+  inputRef,
+  autoFocus = false,
 }: SearchFormProps) {
   const router = useRouter();
-  const inputRef = useRef<HTMLInputElement>(null);
+  const internalInputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reactId = useId();
   const inputId = id ?? `site-search-${reactId}`;
@@ -93,7 +98,7 @@ export function SearchForm({
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        inputRef.current?.focus();
+        internalInputRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -137,7 +142,7 @@ export function SearchForm({
         Search
       </label>
       <input
-        ref={inputRef}
+        ref={inputRef ?? internalInputRef}
         id={inputId}
         name="q"
         type="search"
@@ -149,6 +154,7 @@ export function SearchForm({
         autoComplete="off"
         enterKeyHint="search"
         className={styles.input}
+        autoFocus={autoFocus}
       />
       <button type="submit" className={styles.button}>
         Search

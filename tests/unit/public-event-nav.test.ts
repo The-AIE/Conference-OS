@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   publicEventNav,
+  publicEventParticipateLinks,
   isNavGroup,
   isNavGroupActive,
   isNavItemActive,
@@ -24,6 +25,19 @@ const eventInfo = groups.find((g) => g.label === 'Event Info') as NavGroup;
 const participate = groups.find((g) => g.label === 'Participate') as NavGroup;
 
 describe('public event navigation', () => {
+  it('keeps Participate children equal to the shared link helper', () => {
+    for (const cfpOpen of [true, false]) {
+      for (const showRegister of [true, false]) {
+        for (const externalTicketUrl of [null, 'https://tickets.example/register']) {
+          const group = publicEventNav(SLUG, { cfpOpen, showRegister, externalTicketUrl })[0];
+          expect(group).toEqual({
+            label: 'Participate',
+            children: publicEventParticipateLinks(SLUG, { cfpOpen, showRegister, externalTicketUrl }),
+          });
+        }
+      }
+    }
+  });
   it('leads with Participate, then browse surfaces, then Event Info (#835 / #1983)', () => {
     // #719: Sessions is no longer top-level — Schedule is the single session listing.
     // #720: participation actions move under Participate; Tickets top-level drops
