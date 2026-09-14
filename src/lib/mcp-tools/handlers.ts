@@ -36,6 +36,7 @@ import {
 } from "../organization-homepage-write";
 // #1970: HomepageSection writes share the organizer actions' transactions.
 import {
+  addHomepageSectionByKey,
   parseHomepageOrderEntries,
   setHomepageOrderByKey,
   updateHomepageSectionConfigByKey,
@@ -977,6 +978,20 @@ async function revalidateHomepageSections(): Promise<void> {
   } catch {
     // ISR fallback covers it.
   }
+}
+
+export async function addHomepageSectionTool(
+  params: Record<string, unknown>,
+  ctx: McpAuthContext,
+  _eventId: string | null
+) {
+  const { created, row } = await addHomepageSectionByKey({ key: params.key, type: params.type });
+  const { key, type, orderIndex, isVisible, updatedAt } = row;
+  if (created) {
+    await revalidateHomepageSections();
+    await audit(ctx, "MCP_ADD_HOMEPAGE_SECTION", "homepage_section", row.id, { key, type, orderIndex });
+  }
+  return { created, key, type, orderIndex, isVisible, updatedAt };
 }
 
 export async function setHomepageOrderTool(

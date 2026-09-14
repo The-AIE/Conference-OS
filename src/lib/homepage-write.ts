@@ -19,6 +19,14 @@ import {
 } from '@/lib/homepage-config-schema';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import {
+  HOMEPAGE_SECTION_KEY_PATTERN,
+  HOMEPAGE_SECTION_TYPES,
+  MIN_HOMEPAGE_SECTION_KEY_LENGTH,
+  MAX_HOMEPAGE_SECTION_KEY_LENGTH,
+  isHomepageSectionType,
+  type HomepageSectionType,
+} from '@/lib/homepage-section-types';
+import {
   HOMEPAGE_ADMIN_MAX_ROWS,
   type HomepageSavedRow,
 } from '@/app/(admin)/organizer/organization/homepage/homepage-order-core';
@@ -162,6 +170,58 @@ function throwFailure(failure: Failure, what: string): never {
   if (failure.code === 'stale') throw new Error(`${conflict} Nothing was written; re-read and retry.`);
   const setup = 'No organization exists yet. Complete site setup first.';
   throw new Error(failure.message === ORGANIZATION_NOT_FOUND_MESSAGE ? setup : failure.message);
+}
+
+/** Validate a new section's identity before any database work. */
+export function parseAddHomepageSectionInput(value: { key: unknown; type: unknown }): { key: string; type: HomepageSectionType } {
+  const { key, type } = value;
+  if (
+    typeof key !== 'string' ||
+    key.length < MIN_HOMEPAGE_SECTION_KEY_LENGTH ||
+    key.length > MAX_HOMEPAGE_SECTION_KEY_LENGTH ||
+    !HOMEPAGE_SECTION_KEY_PATTERN.test(key)
+  ) {
+    throw new Error('key must be 1–64 characters of lowercase letters and digits in hyphen-separated words, starting with a letter (for example "home-reel").');
+  }
+  if (!isHomepageSectionType(type)) {
+    throw new Error(`Unknown section type "${String(type)}". Valid types: ${HOMEPAGE_SECTION_TYPES.join(', ')}.`);
+  }
+  return { key, type };
+}
+
+/** Append one hidden section to an adopted homepage; matching keys are idempotent. */
+export async function addHomepageSectionByKey(input: { key: unknown; type: unknown }) {
+  const { key, type } = parseAddHomepageSectionInput(input);
+  type Saved = Resolved<{ created: boolean; organizationId: string; row: HomepageSavedRow }>;
+  const result = await inTransaction('singleton', async (tx, organizationId): Promise<Saved> => {
+    const rows = await tx.homepageSection.findMany({ where: { organizationId }, select: SECTION_SELECT });
+    if (rows.length === 0) {
+      return { ok: false, code: 'invalid', message: 'This homepage has no sections yet, so adding one would replace the default page. Adopt the homepage first (seed or organizer editor).' };
+    }
+    const savedRow = (row: CurrentSection, created: boolean): Saved => {
+      if (row.type !== type) {
+        return { ok: false, code: 'invalid', message: `Section key "${key}" already exists as a ${row.type} section.` };
+      }
+      return { ok: true, created, organizationId, row: toSavedRow(row) };
+    };
+    const existing = rows.find((row) => row.key === key);
+    if (existing) return savedRow(existing, false);
+    if (rows.length >= HOMEPAGE_ADMIN_MAX_ROWS) {
+      return { ok: false, code: 'invalid', message: `A homepage can contain at most ${HOMEPAGE_ADMIN_MAX_ROWS} sections.` };
+    }
+    // ON CONFLICT DO NOTHING keeps the transaction usable for the re-read.
+    const inserted = await tx.homepageSection.createMany({
+      data: [{ organizationId, key, type, isVisible: false, config: {}, orderIndex: Math.max(...rows.map((row) => row.orderIndex)) + 1 }],
+      skipDuplicates: true,
+    });
+    const row = await tx.homepageSection.findFirst({ where: { organizationId, key }, select: SECTION_SELECT });
+    if (!row) {
+      return { ok: false, code: 'not_found', message: `Could not read homepage section with key "${key}" after adding it.` };
+    }
+    return savedRow(row, inserted.count === 1);
+  });
+  if (!result.ok) throwFailure(result, `homepage section "${key}"`);
+  return { created: result.created, organizationId: result.organizationId, row: result.row };
 }
 
 /** Parse set_homepage_order `sections` before any database work. */

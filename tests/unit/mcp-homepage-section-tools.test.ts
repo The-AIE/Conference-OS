@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
-/** #1970: set_homepage_order + update_homepage_section_config, incl. parity with the organizer action. */
+/** Homepage section MCP writes (#1970, #2036), incl. parity with the organizer action. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpAuthContext } from "@/lib/mcp-acl";
 
@@ -15,7 +15,7 @@ const T1 = new Date("2026-09-11T09:30:00.000Z");
 const { store, mocks } = vi.hoisted(() => ({
   store: { org: true, rows: [] as Row[], failKey: "", compete: null as ((rows: Row[]) => void) | null },
   mocks: {
-    orgFind: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(),
+    orgFind: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), createMany: vi.fn(), updateMany: vi.fn(),
     auditLogCreate: vi.fn(), revalidatePath: vi.fn(), requireAuthorized: vi.fn(),
   },
 }));
@@ -23,7 +23,7 @@ const { store, mocks } = vi.hoisted(() => ({
 vi.mock("@/lib/db", () => ({
   prisma: {
     organization: { findFirst: mocks.orgFind, findUnique: mocks.orgFind },
-    homepageSection: { findMany: mocks.findMany, findFirst: mocks.findFirst, updateMany: mocks.updateMany },
+    homepageSection: { findMany: mocks.findMany, findFirst: mocks.findFirst, createMany: mocks.createMany, updateMany: mocks.updateMany },
     auditLog: { create: mocks.auditLogCreate },
   },
 }));
@@ -51,9 +51,13 @@ vi.mock("@/lib/prisma-retry", async () => {
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock("@/lib/authz", () => ({ requireAuthorized: mocks.requireAuthorized }));
 
-import { setHomepageOrderTool, updateHomepageSectionConfigTool } from "../../src/lib/mcp-tools/handlers";
+import { addHomepageSectionTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "../../src/lib/mcp-tools/handlers";
 import { toolsForRole } from "../../src/lib/mcp-tools/registry";
+import { addHomepageSectionByKey, parseAddHomepageSectionInput } from "@/lib/homepage-write";
+import { HOMEPAGE_SECTION_KEY_PATTERN, HOMEPAGE_SECTION_TYPES } from "@/lib/homepage-section-types";
+import { HOMEPAGE_ADMIN_MAX_ROWS } from "@/app/(admin)/organizer/organization/homepage/homepage-order-core";
 import { saveHomepageConfig } from "@/app/(admin)/organizer/organization/homepage/actions";
+import { run as runHomepageSeed } from "../../scripts/seed-homepage-sections";
 
 const ctx: McpAuthContext = { keyId: "key_cos_admin", eventId: null, scopes: ["mcp"], role: "cos_admin" };
 const pick = (row: Row, select: object) =>
@@ -77,6 +81,18 @@ beforeEach(() => {
     const row = store.rows.find((r) => r.id === (where.id ?? r.id) && r.key === (where.key ?? r.key));
     return row ? pick(row, select) : null;
   });
+  mocks.createMany.mockImplementation(async ({ data, skipDuplicates }) => {
+    let count = 0;
+    for (const section of data) {
+      if (store.rows.some((row) => row.key === section.key)) {
+        if (!skipDuplicates) throw new Error("Unique constraint failed: organizationId, key");
+        continue;
+      }
+      store.rows.push({ ...section, id: `s_${section.key}`, updatedAt: T1 });
+      count += 1;
+    }
+    return { count };
+  });
   mocks.updateMany.mockImplementation(async ({ where, data }) => {
     const row = store.rows.find((r) => r.id === where.id && r.updatedAt.getTime() === where.updatedAt.getTime());
     if (!row || row.key === store.failKey) return { count: 0 };
@@ -86,6 +102,7 @@ beforeEach(() => {
 });
 
 function expectNoWrite() {
+  expect(mocks.createMany).not.toHaveBeenCalled();
   expect(mocks.updateMany).not.toHaveBeenCalled();
   expect(mocks.auditLogCreate).not.toHaveBeenCalled();
 }
@@ -104,6 +121,178 @@ const order = [
   { key: "hero", isVisible: true },
   { key: "newsletter", isVisible: false },
 ];
+
+describe("add_homepage_section (#2036)", () => {
+  const input = { key: "reel", type: "SIZZLE_REEL" };
+  const keyMessage = 'key must be 1–64 characters of lowercase letters and digits in hyphen-separated words, starting with a letter (for example "home-reel").';
+  const publicRow = ({ key, type, orderIndex, isVisible, updatedAt }: Row) =>
+    ({ key, type, orderIndex, isVisible, updatedAt: updatedAt.toISOString() });
+  const fillToCap = () => {
+    store.rows = Array.from({ length: HOMEPAGE_ADMIN_MAX_ROWS }, (_, index) => ({
+      id: `s_row-${index}`, key: `row-${index}`, type: "HERO", orderIndex: index, isVisible: true, updatedAt: T0,
+    }));
+  };
+
+  it.each(["reel", "home-reel", "a", "a1-b2", "a".repeat(64)])("accepts the key %s", (key) => {
+    expect(parseAddHomepageSectionInput({ key, type: "SIZZLE_REEL" })).toEqual({ key, type: "SIZZLE_REEL" });
+  });
+
+  it.each(["", "Reel", "1reel", "-reel", "reel-", "a--b", "reel section", "a".repeat(65), 123, null, undefined])(
+    "rejects the invalid key %s with the exact parser message", (key) => {
+      expect(() => parseAddHomepageSectionInput({ key, type: "SIZZLE_REEL" })).toThrow(new Error(keyMessage));
+    }
+  );
+
+  it.each(["NOPE", 123, null, undefined])("rejects invalid type %s with all valid types", (type) => {
+    expect(() => parseAddHomepageSectionInput({ key: "reel", type })).toThrow(
+      new Error(`Unknown section type "${String(type)}". Valid types: ${HOMEPAGE_SECTION_TYPES.join(", ")}.`)
+    );
+    expect(HOMEPAGE_SECTION_TYPES).toContain("SIZZLE_REEL");
+  });
+
+  it("uses the exact same regex object for seed key validation", async () => {
+    const test = vi.spyOn(HOMEPAGE_SECTION_KEY_PATTERN, "test");
+    try {
+      // Parse an injected manifest, then stop at the absent database target.
+      const status = await runHomepageSeed({
+        argv: ["example", "manifest.json"], env: {},
+        manifestBytes: new TextEncoder().encode(JSON.stringify({
+          version: 1, sections: [{ ...input, isVisible: false, config: {} }],
+        })),
+        writeReceipt: vi.fn(),
+      });
+      expect(status).toBe(1);
+      expect(test).toHaveBeenCalledWith("reel");
+      expect(test.mock.contexts[0]).toBe(HOMEPAGE_SECTION_KEY_PATTERN);
+    } finally {
+      test.mockRestore();
+    }
+  });
+
+  it.each([
+    [{ key: "1reel", type: "SIZZLE_REEL" }, keyMessage],
+    [{ key: "reel", type: "NOPE" }, 'Unknown section type "NOPE". Valid types:'],
+  ])("rejects invalid input %j before any database call", async (params, message) => {
+    await expect(addHomepageSectionTool(params, ctx, null)).rejects.toThrow(message);
+    expect(mocks.orgFind).not.toHaveBeenCalled();
+    expect(mocks.findMany).not.toHaveBeenCalled();
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+    expectNoWrite();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("appends a hidden config-less row after the maximum order, leaves existing rows unchanged, and audits and revalidates", async () => {
+    store.rows[0].orderIndex = 8;
+    const before = structuredClone(store.rows);
+    const result = await addHomepageSectionTool(input, ctx, null);
+
+    expect(mocks.findMany).toHaveBeenCalledWith({
+      where: { organizationId: "org-1" },
+      select: { id: true, key: true, type: true, orderIndex: true, isVisible: true, updatedAt: true },
+    });
+    expect(mocks.createMany).toHaveBeenCalledExactlyOnceWith({
+      data: [{ organizationId: "org-1", ...input, isVisible: false, config: {}, orderIndex: 9 }],
+      skipDuplicates: true,
+    });
+    expect(mocks.findFirst).toHaveBeenCalledWith({
+      where: { organizationId: "org-1", key: "reel" },
+      select: { id: true, key: true, type: true, orderIndex: true, isVisible: true, updatedAt: true },
+    });
+    expect(result).toEqual({ created: true, ...input, orderIndex: 9, isVisible: false, updatedAt: T1.toISOString() });
+    expect(store.rows).toHaveLength(before.length + 1);
+    expect(store.rows.slice(0, before.length)).toEqual(before);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
+    expectAuditAndRevalidation("MCP_ADD_HOMEPAGE_SECTION", {
+      entityType: "homepage_section", entityId: "s_reel",
+      diff: { ...input, orderIndex: 9, principalType: "API_KEY" },
+    });
+  });
+
+  it("returns the organization and complete saved row from the library", async () => {
+    await expect(addHomepageSectionByKey(input)).resolves.toEqual({
+      created: true, organizationId: "org-1",
+      row: { id: "s_reel", ...input, orderIndex: 3, isVisible: false, updatedAt: T1.toISOString() },
+    });
+  });
+
+  it("returns the unchanged existing row for the same key and type without side effects", async () => {
+    const existing = store.rows[0];
+    await expect(addHomepageSectionTool({ key: existing.key, type: existing.type }, ctx, null)).resolves.toEqual({
+      created: false, ...publicRow(existing),
+    });
+    expectNoWrite();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("refuses the same key with a different type without side effects", async () => {
+    await expect(addHomepageSectionTool({ key: "hero", type: "SIZZLE_REEL" }, ctx, null)).rejects.toThrow(
+      'Section key "hero" already exists as a HERO section.'
+    );
+    expectNoWrite();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("refuses a new key at the row cap without side effects", async () => {
+    fillToCap();
+    await expect(addHomepageSectionTool(input, ctx, null)).rejects.toThrow(`A homepage can contain at most ${HOMEPAGE_ADMIN_MAX_ROWS} sections.`);
+    expectNoWrite();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("returns an existing same-type row even at the row cap", async () => {
+    fillToCap();
+    const existing = store.rows[0];
+    await expect(addHomepageSectionTool({ key: existing.key, type: existing.type }, ctx, null)).resolves.toEqual({
+      created: false, ...publicRow(existing),
+    });
+    expectNoWrite();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("refuses an empty homepage before creating its first row", async () => {
+    store.rows = [];
+    await expect(addHomepageSectionTool(input, ctx, null)).rejects.toThrow(
+      "This homepage has no sections yet, so adding one would replace the default page. Adopt the homepage first (seed or organizer editor)."
+    );
+    expectNoWrite();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it.each(["SIZZLE_REEL", "HERO"])("handles a concurrent %s insert using skipDuplicates and the competing row", async (type) => {
+    const competitor: Row = { id: "s_competitor", key: "reel", type, orderIndex: 17, isVisible: true, updatedAt: T0 };
+    const insert = mocks.createMany.getMockImplementation()!;
+    mocks.createMany.mockImplementationOnce(async (args) => {
+      store.rows.push(competitor);
+      // Model uniqueness: omitting skipDuplicates throws, like PostgreSQL.
+      return insert(args);
+    });
+    const result = addHomepageSectionTool(input, ctx, null);
+    if (type === input.type) {
+      await expect(result).resolves.toEqual({ created: false, ...publicRow(competitor) });
+    } else {
+      await expect(result).rejects.toThrow('Section key "reel" already exists as a HERO section.');
+    }
+    expect(mocks.createMany).toHaveBeenCalledTimes(1);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the inserted or competing row cannot be re-read", async () => {
+    mocks.createMany.mockResolvedValueOnce({ count: 0 });
+    await expect(addHomepageSectionTool(input, ctx, null)).rejects.toThrow('Could not read homepage section with key "reel" after adding it.');
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("refuses when no organization exists", async () => {
+    store.org = false;
+    await expect(addHomepageSectionTool(input, ctx, null)).rejects.toThrow("No organization exists yet");
+    expectNoWrite();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+});
 
 describe("set_homepage_order (#1970)", () => {
   it("writes the full list in order, guarded on the updatedAt read in the transaction, and audits it", async () => {
@@ -227,10 +416,10 @@ describe("singleton and tier (#1970)", () => {
     expectNoWrite();
   });
 
-  it("lists both tools for cos_admin only, never for event_admin", () => {
+  it("lists all three section tools for cos_admin only, never for event_admin", () => {
     const event = toolsForRole("event_admin").map((tool) => tool.name);
     const cos = toolsForRole("cos_admin").map((tool) => tool.name);
-    for (const name of ["set_homepage_order", "update_homepage_section_config"]) {
+    for (const name of ["add_homepage_section", "set_homepage_order", "update_homepage_section_config"]) {
       expect(event).not.toContain(name);
       expect(cos).toContain(name);
     }

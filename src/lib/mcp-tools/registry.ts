@@ -11,7 +11,7 @@ import { MCP_DESIGN_TOOLS } from "../mcp-design";
 import { MCP_INSTALL_TOOLS } from "../mcp-install-updates";
 import { TRACK_ICON_TOKENS } from "../../components/homepage/track-icon-tokens";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
-import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, listTracks, updateTrack, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
+import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, listTracks, updateTrack, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, addHomepageSectionTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
 
 const REGISTRY: ToolDescriptor[] = [
   // ── read ──
@@ -624,6 +624,26 @@ const REGISTRY: ToolDescriptor[] = [
         },
       },
       "PATCH over the organizer form's own URL validator and normalizer (organizationUrlFieldError, normalizeOrganizationInput) inside a serializable transaction on the Organization singleton; never creates the row. featuredEventId must name an existing event. Omitted fields keep their value. Revalidates /, the organizer form, and the new and previous featured event pages. Audits MCP_UPDATE_ORGANIZATION_HOMEPAGE. Requires cos_admin (org-wide write).",
+      "system",
+      true
+    ),
+  },
+  {
+    tier: "system",
+    write: true,
+    handler: addHomepageSectionTool,
+    def: makeDef(
+      "add_homepage_section",
+      "Add one hidden, config-less site-wide homepage section after the last one. Idempotent by key when the type matches; refuses on an empty homepage, which must be adopted first. Then use set_homepage_order to place and show it and update_homepage_section_config to configure it. Requires Conference OS Administrator.",
+      {
+        type: "object",
+        properties: {
+          key: { type: "string", description: "New HomepageSection key: 1–64 lowercase letters and digits in hyphen-separated words, starting with a letter (for example home-reel)" },
+          type: { type: "string", description: "HomepageSection type, for example SIZZLE_REEL" },
+        },
+        required: ["key", "type"],
+      },
+      "Validates key and type before database access, then uses a serializable transaction on the Organization singleton. Reads all sections; refuses an empty homepage; returns an existing same-key/same-type row, rejects a different type, then checks the row cap. Appends a hidden row with empty config and max(orderIndex) + 1 using createMany skipDuplicates, then re-reads and checks the winning row's type. Returns created, key, type, orderIndex, isVisible, updatedAt. Revalidation and audit (MCP_ADD_HOMEPAGE_SECTION) run only on create. Requires cos_admin (org-wide write).",
       "system",
       true
     ),

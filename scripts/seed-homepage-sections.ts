@@ -27,6 +27,9 @@ import {
   parseHomepageSectionConfig,
 } from '@/lib/homepage-config-schema';
 import {
+  HOMEPAGE_SECTION_KEY_PATTERN as RECEIPT_SAFE_SECTION_KEY,
+  MIN_HOMEPAGE_SECTION_KEY_LENGTH,
+  MAX_HOMEPAGE_SECTION_KEY_LENGTH,
   isHomepageSectionType,
   type HomepageSectionType,
 } from '@/lib/homepage-section-types';
@@ -44,10 +47,8 @@ import { isMainModule } from './lib/is-main.mjs';
 import { makeSeedBatch } from './seed-batch';
 
 export const MAX_HOMEPAGE_MANIFEST_BYTES = 4 * 1024 * 1024;
-export const MIN_HOMEPAGE_SECTION_KEY_LENGTH = 1;
-export const MAX_HOMEPAGE_SECTION_KEY_LENGTH = 64;
+export { MIN_HOMEPAGE_SECTION_KEY_LENGTH, MAX_HOMEPAGE_SECTION_KEY_LENGTH } from '@/lib/homepage-section-types';
 const MAX_ORGANIZATION_SLUG_LENGTH = 200;
-const RECEIPT_SAFE_SECTION_KEY = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
 const ENVELOPE_KEYS = new Set(['version', 'sections']);
 const ROW_KEYS = new Set(['key', 'type', 'isVisible', 'config']);
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);

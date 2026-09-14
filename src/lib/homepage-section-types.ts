@@ -39,6 +39,10 @@ export const HOMEPAGE_SECTION_TYPES = [
 
 export type HomepageSectionType = (typeof HOMEPAGE_SECTION_TYPES)[number];
 
+export const MIN_HOMEPAGE_SECTION_KEY_LENGTH = 1;
+export const MAX_HOMEPAGE_SECTION_KEY_LENGTH = 64;
+export const HOMEPAGE_SECTION_KEY_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
+
 const KNOWN_TYPES: ReadonlySet<string> = new Set(HOMEPAGE_SECTION_TYPES);
 
 export function isHomepageSectionType(

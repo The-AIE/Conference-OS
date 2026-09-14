@@ -143,6 +143,7 @@ describe("listMcpCapabilities", () => {
         "create_event",
         "create_api_key",
         "update_organization_homepage",
+        "add_homepage_section",
         "set_homepage_order",
         "update_homepage_section_config",
       ])
@@ -223,12 +224,14 @@ describe("listMcpCapabilities", () => {
     // #1970: the Organization is a per-deployment singleton; an event-scoped
     // key (and a Clerk mcpAdmin human, capped at event_admin) must not write it.
     expect(event).not.toContain("update_organization_homepage");
+    expect(event).not.toContain("add_homepage_section");
     expect(event).not.toContain("set_homepage_order");
     expect(event).not.toContain("update_homepage_section_config");
 
     const cos = toolsForRole("cos_admin").map((t) => t.name);
     expect(cos).toContain("create_api_key");
     expect(cos).toContain("update_organization_homepage");
+    expect(cos).toContain("add_homepage_section");
     expect(cos).toContain("set_homepage_order");
     expect(cos).toContain("update_homepage_section_config");
     expect(cos.length).toBe(MCP_TOOLS.length);
