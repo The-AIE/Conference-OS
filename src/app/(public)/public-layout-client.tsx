@@ -12,6 +12,7 @@ import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
 import { AtaiWordmarkFilter } from '@/components/atai-wordmark-filter';
 import parentBarStyles from '@/components/atai-parent-bar.module.css';
+import eventBarStyles from '@/components/atai-event-bar.module.css';
 import { isAllThingsAiParent } from '@/lib/parent-site-appearance';
 import { Menu, X, ChevronDown } from 'lucide-react';
 import { useParams, usePathname } from 'next/navigation';
@@ -633,7 +634,7 @@ export default function PublicLayoutClient({
 
       {/* #1983 events bar: the sticky header, led by the event identity. */}
       <header
-        className={`vt-public-header sticky top-0 z-40 border-b backdrop-blur ${
+        className={`vt-public-header sticky top-0 z-40 border-b backdrop-blur ${isAtaiParent ? eventBarStyles.bar : ''} ${
           isBroadside ? 'border-stone-200/80 bg-[#faf9f7]/96' : 'border-white/10 bg-space-900/95'
         }`}
         data-nav-variant={isBroadside ? 'editorial-light' : 'compact-dark'}
@@ -646,7 +647,7 @@ export default function PublicLayoutClient({
               <Link
                 href={`/events/${barEvent.slug}`}
                 aria-current={pathname === `/events/${barEvent.slug}` ? 'page' : undefined}
-                className="vt-events-identity flex min-h-11 min-w-0 flex-1 flex-col justify-center text-sm sm:text-base xl:max-w-64 xl:flex-none"
+                className="vt-events-identity flex min-h-11 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-3 text-sm sm:text-base xl:max-w-sm xl:flex-none"
                 data-testid="events-bar-identity"
               >
                 <span className={`max-w-full truncate font-medium ${isBroadside ? 'text-stone-900' : 'text-white'}`}>
@@ -710,7 +711,7 @@ export default function PublicLayoutClient({
             hidden={!sidebarOpen}
             className={`max-h-[calc(100vh_-_var(--events-menu-top,6.375rem))] overflow-y-auto overscroll-contain border-t px-2 py-4 supports-[height:100dvh]:max-h-[calc(100dvh_-_var(--events-menu-top,6.375rem))] xl:hidden ${
               isBroadside ? 'border-stone-200' : 'border-white/10'
-            } ${sidebarOpen ? '' : 'hidden'}`}
+            } ${sidebarOpen ? '' : 'hidden'} ${isAtaiParent ? eventBarStyles.menu : ''}`}
           >
             <div className="mb-3 sm:hidden">
               <SearchForm action="/search" placeholder="Search" variant={isBroadside ? 'public' : 'public-dark'} />
