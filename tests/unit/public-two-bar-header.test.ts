@@ -206,6 +206,22 @@ describe('public shell: two bars, one family (#1983)', () => {
     container.remove();
   });
 
+  it('applies ATA parent branding without changing the event template or other families', async () => {
+    for (const template of ['orbit', 'broadside'] as const) {
+      const seed = featuredEventSeed(template);
+      await render(seed, '/events/brand-2027', 'brand-2027');
+      const defaultClass = container.querySelector('[data-parent-bar]')?.className;
+      const eventClass = container.querySelector('[data-header-layout="events-bar"]')?.className;
+      await render({ ...seed, family: { ...seed.family!, parentSiteUrl: 'https://allthingsai.org' } }, '/events/brand-2027', 'brand-2027');
+      expect(container.querySelector('[data-parent-bar]')?.className).not.toBe(defaultClass);
+      expect(container.querySelector('[data-header-layout="events-bar"]')?.className).toBe(eventClass);
+      for (const parentSiteUrl of ['https://brand.example.org', 'https://allthingsai.org.evil.com']) {
+        await render({ ...seed, family: { ...seed.family!, parentSiteUrl } }, '/events/brand-2027', 'brand-2027');
+        expect(container.querySelector('[data-parent-bar]')?.className).toBe(defaultClass);
+      }
+    }
+  });
+
   it('links the logo to the parent site, same tab, on event pages and site pages', async () => {
     const cases: Array<[PublicBrandPayload, string, string]> = [
       [featuredEventSeed(), '/events/brand-2027/schedule', 'brand-2027'],
