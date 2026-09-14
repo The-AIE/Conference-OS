@@ -762,7 +762,7 @@ export default function PublicLayoutClient({
               placeholder="Search"
               variant="public"
               headerTone="light"
-              className="hidden sm:inline-flex"
+              className="public-parent-search hidden sm:inline-flex"
             />
             <ContextualHelpPanel headerTone="light" iconOnly />
             <ConditionalUserButton

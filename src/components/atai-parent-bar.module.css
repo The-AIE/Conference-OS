@@ -4,21 +4,26 @@
   background: #1257db url('/brand/atai-navigation-sky-v2.svg') center / 100% 100% no-repeat;
   border-bottom-color: #164dc4;
 }
+/* The search toggle's button sits inside its own positioning wrapper, so it
+   needs its own hook: the utilities rules below only reach direct children. */
 .bar :global(.public-parent-link),
 .bar :global(.public-parent-brand),
 .bar :global(.public-parent-brand) span,
 .bar :global(.public-parent-utilities) > a,
-.bar :global(.public-parent-utilities) > button {
+.bar :global(.public-parent-utilities) > button,
+.bar :global(.public-parent-search) > button {
   color: #fff;
 }
 .bar :global(.public-parent-link):is(:hover, :focus-visible, [aria-current], [aria-expanded='true']),
-.bar :global(.public-parent-utilities) > :is(a, button):is(:hover, :focus-visible) {
+.bar :global(.public-parent-utilities) > :is(a, button):is(:hover, :focus-visible),
+.bar :global(.public-parent-search) > button:is(:hover, :focus-visible, [aria-expanded='true']) {
   color: #fff;
   background-color: #104fc8;
 }
 .bar :global(.public-parent-link):focus-visible,
 .bar :global(.public-parent-brand):focus-visible,
-.bar :global(.public-parent-utilities) > :is(a, button):focus-visible {
+.bar :global(.public-parent-utilities) > :is(a, button):focus-visible,
+.bar :global(.public-parent-search) > button:focus-visible {
   outline: 2px solid #fff;
   outline-offset: -2px;
   box-shadow: none;
@@ -45,6 +50,7 @@
   .bar :global(.public-parent-brand),
   .bar :global(.public-parent-brand) span,
   .bar :global(.public-parent-utilities) > :is(a, button),
+  .bar :global(.public-parent-search) > button,
   .bar :global(.public-parent-utilities) form :is(input, svg),
   .bar :global(.public-parent-utilities) input::placeholder { color: CanvasText; }
   .bar :global(.public-parent-utilities) form { background: Canvas; border-color: CanvasText; }
