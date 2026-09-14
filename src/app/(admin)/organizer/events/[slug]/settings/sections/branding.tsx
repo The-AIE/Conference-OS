@@ -25,8 +25,10 @@ import {
   type VisualTemplateId,
 } from '@/lib/visual-templates';
 import { buildEventSegmentIcons } from '@/lib/event-favicon';
+import type { SiteIcons } from '@/lib/site-favicon';
 
 interface BrandingSectionProps {
+  siteIcons?: SiteIcons | null;
   event: Event;
 }
 
@@ -75,7 +77,7 @@ function ColorField({
   );
 }
 
-export default function BrandingSection({ event }: BrandingSectionProps) {
+export default function BrandingSection({ event, siteIcons }: BrandingSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [logoUrl, setLogoUrl] = useState(event.logoUrl || '');
   /** Optional square mark used only for the tab icon; empty = generate from logo. */
@@ -225,7 +227,22 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
         )}
       </div>
 
-      {/* Favicon (#746) — generated from logo; no schema field */}
+      {/* Official shared site icons are edited in organization settings. */}
+      {siteIcons ? (
+        <div className="rounded-lg border border-gray-700 bg-gray-800/50 p-4">
+          <h3 className="text-sm font-medium text-gray-200">Favicon / tab icon</h3>
+          <p className="mt-1 text-sm text-gray-300">
+            This event uses the All Things AI site favicon. Update it in{' '}
+            <a href="/organizer/organization" className="text-blue-300 underline">site settings</a>.
+          </p>
+          {/* eslint-disable-next-line @next/next/no-img-element -- exact favicon preview */}
+          <img
+            src={siteIcons.icon.find((icon) => icon.sizes === '32x32')?.url ?? siteIcons.icon[0].url}
+            width={32} height={32} alt="Site favicon preview" className="mt-3"
+          />
+        </div>
+      ) : (
+      /* Favicon (#746) — generated from logo; no schema field */
       <div className="rounded-lg border border-gray-700 bg-gray-800/50 p-4">
         <h3 className="text-sm font-medium text-gray-200">Favicon / tab icon</h3>
         <p className="mt-1 text-xs text-gray-500">
@@ -324,6 +341,8 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
           )}
         </div>
       </div>
+
+      )}
 
       {/* #661 visual template chooser — structural art direction, not colors. */}
       <div>

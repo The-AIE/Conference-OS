@@ -26,6 +26,7 @@ import TicketsSection from './sections/tickets';
 import CfpConfigSection from './sections/cfp-config';
 import PoliciesSection from './sections/policies';
 import BrandingSection from './sections/branding';
+import type { SiteIcons } from '@/lib/site-favicon';
 import PublicPageSection from './sections/public-page';
 import TravelSection from './sections/travel';
 import ConvinceYourBossSection from './sections/convince-your-boss';
@@ -61,6 +62,7 @@ type EventWithRelations = Event & {
 };
 
 interface SettingsPageClientProps {
+  siteIcons?: SiteIcons | null;
   event: EventWithRelations;
   venues: (Venue & { rooms: Room[] })[];
   slackSettings: SlackSettingsDto;
@@ -128,6 +130,7 @@ function isSectionTab(value: string | undefined): value is SectionTab {
 }
 
 export default function SettingsPageClient({
+  siteIcons,
   event,
   venues,
   slackSettings,
@@ -196,7 +199,7 @@ export default function SettingsPageClient({
             />
           )}
           {activeTab === 'branding' && (
-            <BrandingSection event={event} />
+            <BrandingSection event={event} siteIcons={siteIcons} />
           )}
           {activeTab === 'public-page' && (
             <PublicPageSection

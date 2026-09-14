@@ -17,6 +17,8 @@ import {
   toLegalDocumentStateInputs,
 } from '@/lib/legal-documents';
 import SettingsPageClient from './settings-client';
+import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
+import { resolveOrganizationIcons } from '@/lib/site-favicon';
 import {
   findSeededRowsForEvent,
   type SeedProvenanceDb,
@@ -144,8 +146,11 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
     toLegalDocumentStateInputs(legalDocumentRows)
   );
 
+  const iconSelection = resolveOrganizationIcons(await getCachedOrgRootBranding());
+
   return (
     <SettingsPageClient
+      siteIcons={iconSelection.kind === 'atai-bundle' ? iconSelection.icons : null}
       event={clientEvent}
       venues={venues}
       slackSettings={toSlackSettingsDto(slackIntegration)}

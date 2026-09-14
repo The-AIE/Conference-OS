@@ -34,6 +34,8 @@ import {
   resolveEventAccessGate,
 } from '@/lib/event-access-server';
 import { buildEventSegmentIcons } from '@/lib/event-favicon';
+import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
+import { resolveOrganizationIcons, withLegacySiteIcon } from '@/lib/site-favicon';
 import {
   safeGaMeasurementId,
   safeLinkedinPartnerId,
@@ -48,7 +50,8 @@ interface EventPublicLayoutProps {
 /**
  * Private events are never indexable (#116).
  *
- * Always set per-event icons (#843): root layout injects Organization.faviconUrl
+ * Explicitly set icons (#843), sharing the official ATA site kit when selected.
+ * Otherwise preserve per-event icons: root layout injects Organization.faviconUrl
  * into metadata.icons, and Next only applies leaf `icon.tsx` when no ancestor
  * set icons — so without this override every event tab shows the site mark.
  */
@@ -58,11 +61,16 @@ export async function generateMetadata({
   params: Promise<{ eventSlug: string }>;
 }): Promise<Metadata> {
   const { eventSlug } = await params;
-  const icons = buildEventSegmentIcons(eventSlug);
-  const event = await prisma.event.findUnique({
-    where: { slug: eventSlug },
-    select: { visibility: true },
-  });
+  // Validate the slug for every brand before any lookup.
+  const eventIcons = buildEventSegmentIcons(eventSlug);
+  const [event, branding] = await Promise.all([
+    prisma.event.findUnique({ where: { slug: eventSlug }, select: { visibility: true } }),
+    getCachedOrgRootBranding(),
+  ]);
+  const selection = resolveOrganizationIcons(branding);
+  const icons = selection.kind === 'atai-bundle'
+    ? selection.icons
+    : withLegacySiteIcon(eventIcons);
   if (isPrivateVisibility(event?.visibility)) {
     return { robots: { index: false, follow: false }, icons };
   }
