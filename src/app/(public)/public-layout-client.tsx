@@ -5,7 +5,14 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
 import Link from 'next/link';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
@@ -337,24 +344,166 @@ function NavAnchor({
   );
 }
 
+/**
+ * #2039: every hamburger panel scrolls itself within the viewport without
+ * visible scrollbar chrome. Only the chrome is hidden: overflow-y stays auto,
+ * so touch, wheel and keyboard (focus scrolls into view) still reach the last
+ * link on a short screen, and long labels wrap rather than scroll sideways.
+ */
+const mobileMenuScrollClass =
+  'overflow-x-hidden overflow-y-auto overscroll-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden';
+
+/**
+ * #2039: a hamburger-menu group as a disclosure. The child links are
+ * server-rendered but `hidden` until opened, so they stay in the HTML without
+ * being tabbable or announced while collapsed.
+ */
+function MobileNavGroup({
+  group,
+  id,
+  open,
+  active,
+  triggerClassName,
+  onToggle,
+  children,
+}: {
+  group: NavGroup;
+  id: string;
+  open: boolean;
+  active: boolean;
+  triggerClassName: string;
+  onToggle: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const buttonId = `${id}-button`;
+  return (
+    <div
+      onKeyDown={(event) => {
+        // Escape inside an open group collapses just the group, back on its
+        // button. Otherwise it reaches the panel, which closes the whole menu.
+        if (event.key !== 'Escape' || !open) return;
+        event.stopPropagation();
+        onToggle(false);
+        buttonRef.current?.focus();
+      }}
+    >
+      <button
+        ref={buttonRef}
+        id={buttonId}
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-current={active ? 'true' : undefined}
+        onClick={() => onToggle(!open)}
+        className={`${triggerClassName} w-full justify-between gap-2 text-left`}
+      >
+        <span className="min-w-0">{group.label}</span>
+        <ChevronDown
+          aria-hidden="true"
+          className={`h-4 w-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+      <div id={id} role="group" aria-labelledby={buttonId} hidden={!open} className="space-y-1 pt-1 pl-4">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * #2039: one hamburger-menu section, in configured order. Plain entries stay
+ * links; groups are disclosures, at most one open per section. Callers key it
+ * by route and menu session, so a new route or a reopened menu remounts it with
+ * every group collapsed. A remount discards the old state: returning to an
+ * earlier route cannot bring back a group opened there.
+ */
+function MobileNavEntries({
+  entries,
+  idPrefix,
+  pathname,
+  linkClassName,
+  onNavigate,
+}: {
+  entries: readonly NavEntry[];
+  /** Keeps same-named groups in different sections on distinct ids. */
+  idPrefix: string;
+  pathname: string;
+  linkClassName: (active: boolean) => string;
+  onNavigate: () => void;
+}) {
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  const renderLink = (link: NavLink) => {
+    const active = !link.external && isNavItemActive(pathname, link);
+    return (
+      <NavAnchor
+        key={`${link.href}:${link.label}`}
+        href={link.href}
+        external={link.external}
+        aria-current={active ? 'page' : undefined}
+        className={linkClassName(active)}
+        onClick={onNavigate}
+      >
+        {link.label}
+      </NavAnchor>
+    );
+  };
+
+  return (
+    <>
+      {entries.map((entry, index) => {
+        if (!isNavGroup(entry)) return renderLink(entry);
+        const id = `${idPrefix}-${index}-${entry.label.toLowerCase().replace(/\W+/g, '-')}`;
+        const active = isNavGroupActive(pathname, entry);
+        return (
+          <MobileNavGroup
+            key={`${index}:${entry.label}`}
+            group={entry}
+            id={id}
+            open={openId === id}
+            active={active}
+            triggerClassName={linkClassName(active)}
+            onToggle={(open) => setOpenId(open ? id : null)}
+          >
+            {entry.children.map(renderLink)}
+          </MobileNavGroup>
+        );
+      })}
+    </>
+  );
+}
+
 export default function PublicLayoutClient({
   children,
   initialBrand,
   initialHomepageCampaignPhase = null,
 }: PublicLayoutClientProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // #2039: bumped on every open, so a reopened menu starts with its groups collapsed.
+  const [menuSession, setMenuSession] = useState(0);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileMenuRef = useRef<HTMLElement | null>(null);
+  const [homepageCampaignPhase, setHomepageCampaignPhase] = useState(
+    initialHomepageCampaignPhase,
+  );
+  const params = useParams();
+  const pathname = usePathname() || '';
+  const eventSlug = (params?.eventSlug as string) || '';
   /**
    * #1983: the expanded phone menu scrolls inside the viewport. The parent bar
    * above the sticky events bar is not sticky, so the panel's top moves with
    * page scroll. Measure it on open, resize and scroll, as NavDropdown does,
    * into a CSS variable the panel's max-height reads (no re-render). +1px is
    * the header's bottom border, which sits below the panel.
+   * #2039: the single header's panels are measured the same way. Site and
+   * event pages render different panels, hence eventSlug.
    */
-  const familyMenuRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const panel = familyMenuRef.current;
-    if (!sidebarOpen || !panel) return;
+    if (!sidebarOpen || !mobileMenuRef.current) return;
     const measure = () => {
+      const panel = mobileMenuRef.current;
+      if (!panel) return;
       const top = Math.ceil(Math.max(0, panel.getBoundingClientRect().top)) + 1;
       panel.style.setProperty('--events-menu-top', `${top}px`);
     };
@@ -365,13 +514,23 @@ export default function PublicLayoutClient({
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure);
     };
-  }, [sidebarOpen]);
-  const [homepageCampaignPhase, setHomepageCampaignPhase] = useState(
-    initialHomepageCampaignPhase,
-  );
-  const params = useParams();
-  const pathname = usePathname() || '';
-  const eventSlug = (params?.eventSlug as string) || '';
+  }, [sidebarOpen, eventSlug]);
+  // The panel is a <div> in some headers and the <nav> itself in another.
+  const setMobileMenu = (panel: HTMLElement | null) => {
+    mobileMenuRef.current = panel;
+  };
+  const menuResetKey = `${pathname}#${menuSession}`;
+  const toggleMenu = () => {
+    if (!sidebarOpen) setMenuSession((session) => session + 1);
+    setSidebarOpen(!sidebarOpen);
+  };
+  const closeMenu = () => setSidebarOpen(false);
+  // #2039: an Escape no open group handled closes the menu, back on its button.
+  const onMenuKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key !== 'Escape' || !sidebarOpen) return;
+    setSidebarOpen(false);
+    menuButtonRef.current?.focus();
+  };
 
   // Brand is server-seeded (#1127). Match against live params so a soft-nav
   // that has not yet received the next RSC payload does not paint the prior
@@ -462,12 +621,12 @@ export default function PublicLayoutClient({
         }`;
   const mobileNavLinkClass = (active: boolean) =>
     isBroadside
-      ? `vt-nav-link flex min-h-11 items-center px-3 py-2 text-sm font-medium transition-colors ${
+      ? `vt-nav-link flex min-h-11 items-center px-3 py-2 text-sm font-medium wrap-anywhere transition-colors ${
           active
             ? 'text-stone-900 underline underline-offset-[0.35em]'
             : 'text-stone-600 hover:text-stone-900'
         }`
-      : `vt-nav-link flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+      : `vt-nav-link flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium wrap-anywhere transition-colors ${
           active
             ? 'bg-white/10 text-white'
             : 'text-gray-300 hover:bg-white/10 hover:text-white'
@@ -533,9 +692,6 @@ export default function PublicLayoutClient({
   // No bold weights in the bars (500 max).
   const barCtaClass = registerCtaClass.replace('font-semibold', 'font-medium');
   const mobileBarCtaClass = mobileRegisterCtaClass.replace('font-semibold', 'font-medium');
-  const barHeadingClass = `px-3 pb-1 text-xs font-medium tracking-wide uppercase ${
-    isBroadside ? 'text-stone-500' : 'text-white/60'
-  }`;
   const barSectionHeadingClass = `px-3 pb-1 text-sm font-medium ${
     isBroadside ? 'text-stone-900' : 'text-white'
   }`;
@@ -563,22 +719,6 @@ export default function PublicLayoutClient({
         className={prefix === 'parent' ? parentBarLinkClass(active) : navLinkClass(active)}
       >
         {entry.label}
-      </NavAnchor>
-    );
-  };
-
-  const renderMobileLink = (link: NavLink) => {
-    const active = !link.external && isNavItemActive(pathname, link);
-    return (
-      <NavAnchor
-        key={`${link.href}:${link.label}`}
-        href={link.href}
-        external={link.external}
-        aria-current={active ? 'page' : undefined}
-        className={mobileNavLinkClass(active)}
-        onClick={() => setSidebarOpen(false)}
-      >
-        {link.label}
       </NavAnchor>
     );
   };
@@ -686,8 +826,10 @@ export default function PublicLayoutClient({
               </NavAnchor>
             ) : null}
             <button
+              ref={menuButtonRef}
               type="button"
-              onClick={() => setSidebarOpen(!sidebarOpen)}
+              onClick={toggleMenu}
+              onKeyDown={onMenuKeyDown}
               className={`vt-nav-menu-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-md xl:hidden ${
                 isBroadside
                   ? 'text-stone-700 hover:bg-stone-900/5 hover:text-stone-900'
@@ -706,10 +848,11 @@ export default function PublicLayoutClient({
               stay reachable by touch; the fallback top (6.375rem = parent bar
               45px + events row 56px + border) is the unscrolled worst case. */}
           <div
-            ref={familyMenuRef}
+            ref={setMobileMenu}
             id={eventSlug ? 'event-mobile-navigation' : 'home-mobile-navigation'}
             hidden={!sidebarOpen}
-            className={`max-h-[calc(100vh_-_var(--events-menu-top,6.375rem))] overflow-y-auto overscroll-contain border-t px-2 py-4 supports-[height:100dvh]:max-h-[calc(100dvh_-_var(--events-menu-top,6.375rem))] xl:hidden ${
+            onKeyDown={onMenuKeyDown}
+            className={`max-h-[calc(100vh_-_var(--events-menu-top,6.375rem))] ${mobileMenuScrollClass} border-t px-2 py-4 supports-[height:100dvh]:max-h-[calc(100dvh_-_var(--events-menu-top,6.375rem))] xl:hidden ${
               isBroadside ? 'border-stone-200' : 'border-white/10'
             } ${sidebarOpen ? '' : 'hidden'} ${isAtaiParent ? eventBarStyles.menu : ''}`}
           >
@@ -730,18 +873,14 @@ export default function PublicLayoutClient({
                 <h2 id={`${section.key}-mobile-heading`} className={barSectionHeadingClass}>
                   {section.label}
                 </h2>
-                {section.entries.map((entry) => {
-                  if (!isNavGroup(entry)) return renderMobileLink(entry);
-                  const headingId = `${section.key}-mobile-${entry.label.toLowerCase().replace(/\W+/g, '-')}`;
-                  return (
-                    <section key={entry.label} aria-labelledby={headingId} className="pt-2">
-                      <h3 id={headingId} className={barHeadingClass}>
-                        {entry.label}
-                      </h3>
-                      {entry.children.map(renderMobileLink)}
-                    </section>
-                  );
-                })}
+                <MobileNavEntries
+                  entries={section.entries}
+                  idPrefix={`${section.key}-mobile-group`}
+                  key={menuResetKey}
+                  pathname={pathname}
+                  linkClassName={mobileNavLinkClass}
+                  onNavigate={closeMenu}
+                />
               </nav>
             ))}
             {barCta ? (
@@ -915,8 +1054,10 @@ export default function PublicLayoutClient({
                 }`}
               />
               <button
+                ref={menuButtonRef}
                 type="button"
-                onClick={() => setSidebarOpen(!sidebarOpen)}
+                onClick={toggleMenu}
+                onKeyDown={onMenuKeyDown}
                 className={`vt-nav-menu-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-md md:hidden ${
                   isBroadside
                     ? 'text-stone-700 hover:bg-stone-900/5 hover:text-stone-900'
@@ -990,12 +1131,16 @@ export default function PublicLayoutClient({
           {/* Mobile site navigation — non-event pages. Same open/close state
               as the event menu; #home-mobile-navigation and "Primary mobile"
               are contract names for the responsive e2e gate. Always in DOM
-              so the button's aria-controls target exists. */}
+              so the button's aria-controls target exists. #2039: it scrolls
+              itself below the header; the fallback top (5.3125rem = Broadside's
+              84px row + border) is the unscrolled worst case. */}
           {!eventSlug && (
             <div
+              ref={setMobileMenu}
               id="home-mobile-navigation"
               hidden={!sidebarOpen}
-              className={`border-t px-2 py-4 md:hidden ${
+              onKeyDown={onMenuKeyDown}
+              className={`max-h-[calc(100vh_-_var(--events-menu-top,5.3125rem))] ${mobileMenuScrollClass} border-t px-2 py-4 supports-[height:100dvh]:max-h-[calc(100dvh_-_var(--events-menu-top,5.3125rem))] md:hidden ${
                 isBroadside ? 'border-stone-200' : 'border-white/10'
               } ${sidebarOpen ? '' : 'hidden'}`}
             >
@@ -1007,55 +1152,16 @@ export default function PublicLayoutClient({
                 />
               </div>
               <nav aria-label="Primary mobile" className="space-y-1">
-                {items.map((item) => {
-                  // Mirrors the event mobile nav's group treatment below: a
-                  // labelled section rather than a nested disclosure.
-                  if (isNavGroup(item)) {
-                    const headingId = `site-nav-section-${item.label.toLowerCase().replace(/\W+/g, '-')}`;
-                    return (
-                      <section key={item.label} aria-labelledby={headingId} className="pt-2">
-                        <h2
-                          id={headingId}
-                          className={`px-3 pb-1 text-xs font-semibold tracking-wide uppercase ${
-                            isBroadside ? 'text-stone-500' : 'text-gray-400'
-                          }`}
-                        >
-                          {item.label}
-                        </h2>
-                        {item.children.map((child) => {
-                          const childActive =
-                            !child.external && isNavItemActive(pathname, child);
-                          return (
-                            <NavAnchor
-                              key={`${child.href}:${child.label}`}
-                              href={child.href}
-                              external={child.external}
-                              aria-current={childActive ? 'page' : undefined}
-                              className={mobileNavLinkClass(childActive)}
-                              onClick={() => setSidebarOpen(false)}
-                            >
-                              {child.label}
-                            </NavAnchor>
-                          );
-                        })}
-                      </section>
-                    );
-                  }
-                  // #832: same NavAnchor-not-Link fix as the desktop blocks.
-                  const active = !item.external && isNavItemActive(pathname, item);
-                  return (
-                    <NavAnchor
-                      key={`${item.href}:${item.label}`}
-                      href={item.href}
-                      external={item.external}
-                      aria-current={active ? 'page' : undefined}
-                      className={mobileNavLinkClass(active)}
-                      onClick={() => setSidebarOpen(false)}
-                    >
-                      {item.label}
-                    </NavAnchor>
-                  );
-                })}
+                {/* #2039: groups are disclosures, as in the event menu below. #832:
+                    entries render via NavAnchor, so external items open safely. */}
+                <MobileNavEntries
+                  entries={items}
+                  idPrefix="site-mobile-group"
+                  key={menuResetKey}
+                  pathname={pathname}
+                  linkClassName={mobileNavLinkClass}
+                  onNavigate={closeMenu}
+                />
                 {homepageCampaignCta ? (
                   <NavAnchor
                     href={homepageCampaignCta.href}
@@ -1074,10 +1180,12 @@ export default function PublicLayoutClient({
           {/* Mobile Navigation — always in DOM so aria-controls targets exist */}
           {eventSlug && (
             <nav
+              ref={setMobileMenu}
               id="event-mobile-navigation"
               aria-label="Event navigation mobile"
               hidden={!sidebarOpen}
-              className={`space-y-1 border-t px-2 py-4 md:hidden ${
+              onKeyDown={onMenuKeyDown}
+              className={`max-h-[calc(100vh_-_var(--events-menu-top,5.3125rem))] ${mobileMenuScrollClass} space-y-1 border-t px-2 py-4 supports-[height:100dvh]:max-h-[calc(100dvh_-_var(--events-menu-top,5.3125rem))] md:hidden ${
                 isBroadside ? 'border-stone-200' : 'border-white/10'
               } ${sidebarOpen ? '' : 'hidden'}`}
             >
@@ -1088,61 +1196,16 @@ export default function PublicLayoutClient({
                   variant={isBroadside ? 'public' : 'public-dark'}
                 />
               </div>
-              {items.map((item) => {
-                // On mobile the group becomes a labelled section rather than a
-                // nested disclosure — there is vertical room, and one less tap
-                // to reach anything inside it.
-                if (isNavGroup(item)) {
-                  const headingId = `nav-section-${item.label.toLowerCase().replace(/\W+/g, '-')}`;
-                  return (
-                    <section
-                      key={item.label}
-                      aria-labelledby={headingId}
-                      className="pt-2"
-                    >
-                      <h2
-                        id={headingId}
-                        className={`px-3 pb-1 text-xs font-semibold tracking-wide uppercase ${
-                          isBroadside ? 'text-stone-500' : 'text-gray-400'
-                        }`}
-                      >
-                        {item.label}
-                      </h2>
-                      {item.children.map((child) => {
-                        const childActive =
-                          !child.external && isNavItemActive(pathname, child);
-                        return (
-                          <NavAnchor
-                            key={`${child.href}:${child.label}`}
-                            href={child.href}
-                            external={child.external}
-                            aria-current={childActive ? 'page' : undefined}
-                            className={mobileNavLinkClass(childActive)}
-                            onClick={() => setSidebarOpen(false)}
-                          >
-                            {child.label}
-                          </NavAnchor>
-                        );
-                      })}
-                    </section>
-                  );
-                }
-                // #832: same NavAnchor-not-Link fix as the other three
-                // top-level render blocks above.
-                const active = !item.external && isNavItemActive(pathname, item);
-                return (
-                  <NavAnchor
-                    key={`${item.href}:${item.label}`}
-                    href={item.href}
-                    external={item.external}
-                    aria-current={active ? 'page' : undefined}
-                    className={mobileNavLinkClass(active)}
-                    onClick={() => setSidebarOpen(false)}
-                  >
-                    {item.label}
-                  </NavAnchor>
-                );
-              })}
+              {/* #2039: top-level links first; each group is a collapsed
+                  disclosure. #832: every entry renders via NavAnchor. */}
+              <MobileNavEntries
+                entries={items}
+                idPrefix="event-mobile-group"
+                key={menuResetKey}
+                pathname={pathname}
+                linkClassName={mobileNavLinkClass}
+                onNavigate={closeMenu}
+              />
               {showRegisterCta ? (
                 <NavAnchor
                   href={registerHref}
