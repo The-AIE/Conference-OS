@@ -1,0 +1,52 @@
+/* ATA parent branding never changes the event theme or dropdown surfaces. */
+.bar {
+  color: #fff;
+  background: #1257db url('/brand/atai-navigation-sky.svg') center / 100% 100% no-repeat;
+  border-bottom-color: #164dc4;
+}
+.bar :global(.public-parent-link),
+.bar :global(.public-parent-brand),
+.bar :global(.public-parent-brand) span,
+.bar :global(.public-parent-utilities) > a,
+.bar :global(.public-parent-utilities) > button {
+  color: #fff;
+}
+.bar :global(.public-parent-link):is(:hover, :focus-visible, [aria-current], [aria-expanded='true']),
+.bar :global(.public-parent-utilities) > :is(a, button):is(:hover, :focus-visible) {
+  color: #fff;
+  background-color: #104fc8;
+}
+.bar :global(.public-parent-link):focus-visible,
+.bar :global(.public-parent-brand):focus-visible,
+.bar :global(.public-parent-utilities) > :is(a, button):focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.bar :global(.public-parent-logo) { filter: url('#atai-header-wordmark'); }
+.bar :global(.public-parent-utilities) form {
+  background: #104fc8;
+  border-color: #8bbcff;
+  box-shadow: none;
+}
+.bar :global(.public-parent-utilities) form:focus-within {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+.bar :global(.public-parent-utilities) form :is(input, svg),
+.bar :global(.public-parent-utilities) input::placeholder {
+  color: #fff;
+  opacity: 1;
+}
+@media (forced-colors: active) {
+  .bar { background: Canvas; color: CanvasText; border-color: CanvasText; }
+  .bar :global(.public-parent-logo) { filter: none; }
+  .bar :global(.public-parent-link),
+  .bar :global(.public-parent-brand),
+  .bar :global(.public-parent-brand) span,
+  .bar :global(.public-parent-utilities) > :is(a, button),
+  .bar :global(.public-parent-utilities) form :is(input, svg),
+  .bar :global(.public-parent-utilities) input::placeholder { color: CanvasText; }
+  .bar :global(.public-parent-utilities) form { background: Canvas; border-color: CanvasText; }
+  .bar :focus-visible, .bar :global(.public-parent-utilities) form:focus-within { outline-color: Highlight; }
+}

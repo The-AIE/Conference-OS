@@ -10,6 +10,9 @@ import Link from 'next/link';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
+import { AtaiWordmarkFilter } from '@/components/atai-wordmark-filter';
+import parentBarStyles from '@/components/atai-parent-bar.module.css';
+import { isAllThingsAiParent } from '@/lib/parent-site-appearance';
 import { Menu, X, ChevronDown } from 'lucide-react';
 import { useParams, usePathname } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
@@ -80,7 +83,7 @@ interface PublicLayoutClientProps {
 const parentBarFocusClass =
   'focus-visible:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-700';
 const parentBarLinkClass = (active: boolean) =>
-  `inline-flex min-h-11 shrink-0 items-center rounded-md px-2 py-2 text-[0.8125rem] whitespace-nowrap transition-colors ${parentBarFocusClass} ${
+  `public-parent-link inline-flex min-h-11 shrink-0 items-center rounded-md px-2 py-2 text-[0.8125rem] whitespace-nowrap transition-colors ${parentBarFocusClass} ${
     active ? 'bg-slate-100 text-slate-900' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
   }`;
 const parentBarPanelLinkClass = (active: boolean) =>
@@ -494,6 +497,7 @@ export default function PublicLayoutClient({
   // comes from the route-independent family payload (the featured event's bar
   // ships on every route); the route brand is used only while it matches.
   const family = initialBrand.family ?? null;
+  const isAtaiParent = isAllThingsAiParent(family?.parentSiteUrl);
   const eventsBar = family
     ? resolveEventsBar(family, {
         slug: eventSlug,
@@ -580,22 +584,23 @@ export default function PublicLayoutClient({
 
   const familyHeader = family ? (
     <>
-      {/* #1983 parent-site bar: thin, not sticky, always white. Its fixed h-11
+      {/* #1983 parent-site bar: thin, not sticky, with optional parent branding. Its fixed h-11
           is in the server-rendered markup, so no layout shift on hydration. */}
-      <div className="border-b border-slate-200 bg-white" data-parent-bar="" data-testid="parent-site-bar">
+      <div className={`border-b border-slate-200 bg-white ${isAtaiParent ? parentBarStyles.bar : ''}`} data-parent-bar="" data-testid="parent-site-bar">
         <div className="mx-auto flex h-11 max-w-7xl min-w-0 items-center gap-2 px-4 sm:gap-3 sm:px-6 lg:px-8">
+          {isAtaiParent ? <AtaiWordmarkFilter /> : null}
           {/* The brand logo links to the parent site, same tab, on every page. */}
           <a
             href={family.parentSiteUrl}
             aria-label={`${family.parentSiteName} home`}
-            className={`flex min-h-11 min-w-0 max-w-[35vw] shrink-0 items-center rounded-md sm:max-w-[10rem] ${parentBarFocusClass}`}
+            className={`public-parent-brand flex min-h-11 min-w-0 max-w-[35vw] shrink-0 items-center rounded-md sm:max-w-[10rem] ${parentBarFocusClass}`}
           >
             {family.parentLogoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={family.parentLogoUrl}
                 alt=""
-                className="h-7 w-auto max-w-[35vw] object-contain sm:max-w-[10rem]"
+                className="public-parent-logo h-7 w-auto max-w-[35vw] object-contain sm:max-w-[10rem]"
               />
             ) : (
               <span className="truncate text-sm font-medium text-slate-900">{family.parentSiteName}</span>
@@ -609,7 +614,7 @@ export default function PublicLayoutClient({
               {parentEntries.map((entry) => renderBarEntry(entry, 'parent'))}
             </div>
           </nav>
-          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2 xl:ml-2" data-testid="parent-site-utilities">
+          <div className="public-parent-utilities ml-auto flex shrink-0 items-center gap-1 sm:gap-2 xl:ml-2" data-testid="parent-site-utilities">
             <SearchForm
               action="/search"
               placeholder="Search"
