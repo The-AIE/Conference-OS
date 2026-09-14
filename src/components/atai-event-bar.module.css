@@ -1,0 +1,67 @@
+/* ATA event chrome; scoped independently from the blue parent-site bar. */
+.bar {
+  --vt-nav-bg: #ff8a3d;
+  --vt-nav-fg: #13213a;
+  --vt-nav-fg-muted: #13213a;
+  --vt-nav-hover-bg: rgb(19 33 58 / 10%);
+  --vt-nav-border: rgb(19 33 58 / 20%);
+  color: var(--vt-nav-fg);
+  background-color: var(--vt-nav-bg);
+  border-color: var(--vt-nav-border);
+}
+
+.bar :global(.vt-events-identity),
+.bar :global(.vt-events-identity) span,
+.bar :global(.vt-nav-link),
+.bar :global(.vt-nav-menu-btn),
+.bar h2,
+.bar h3 {
+  color: var(--vt-nav-fg);
+}
+
+.bar :global(.vt-nav-link):is(:hover, :focus-visible, [aria-current], [aria-expanded='true']),
+.bar :global(.vt-nav-menu-btn):is(:hover, :focus-visible) {
+  color: var(--vt-nav-fg);
+  background-color: var(--vt-nav-hover-bg);
+}
+
+.bar :global(.vt-nav-panel),
+.menu {
+  background-color: #fff;
+  border-color: var(--vt-nav-border);
+}
+
+.bar form {
+  background-color: #fff;
+  border-color: var(--vt-nav-fg);
+  box-shadow: none;
+}
+.bar form :is(input, svg),
+.bar input::placeholder {
+  color: var(--vt-nav-fg);
+  opacity: 1;
+}
+.bar form:focus-within {
+  outline: 2px solid var(--vt-nav-fg);
+  outline-offset: 2px;
+}
+
+.bar :is(a, button):focus-visible {
+  outline: 2px solid var(--vt-nav-fg);
+  outline-offset: -2px;
+}
+.bar :global(.vt-register-cta):focus-visible { outline-color: #fff; }
+
+@media (forced-colors: active) {
+  .bar {
+    --vt-nav-bg: Canvas;
+    --vt-nav-fg: CanvasText;
+    --vt-nav-fg-muted: CanvasText;
+    --vt-nav-hover-bg: Canvas;
+    --vt-nav-border: CanvasText;
+  }
+  .bar :global(.vt-nav-panel), .bar form, .menu { background-color: Canvas; }
+  .bar :is(a, button):focus-visible,
+  .bar :global(.vt-register-cta):focus-visible,
+  .bar form:focus-within { outline-color: Highlight; }
+}

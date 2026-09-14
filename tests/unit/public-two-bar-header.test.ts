@@ -206,7 +206,7 @@ describe('public shell: two bars, one family (#1983)', () => {
     container.remove();
   });
 
-  it('applies ATA parent branding without changing the event template or other families', async () => {
+  it('applies ATA branding to both bars while preserving the event template and other families', async () => {
     for (const template of ['orbit', 'broadside'] as const) {
       const seed = featuredEventSeed(template);
       await render(seed, '/events/brand-2027', 'brand-2027');
@@ -214,10 +214,12 @@ describe('public shell: two bars, one family (#1983)', () => {
       const eventClass = container.querySelector('[data-header-layout="events-bar"]')?.className;
       await render({ ...seed, family: { ...seed.family!, parentSiteUrl: 'https://allthingsai.org' } }, '/events/brand-2027', 'brand-2027');
       expect(container.querySelector('[data-parent-bar]')?.className).not.toBe(defaultClass);
-      expect(container.querySelector('[data-header-layout="events-bar"]')?.className).toBe(eventClass);
+      expect(container.querySelector('[data-header-layout="events-bar"]')?.className).not.toBe(eventClass);
+      expect(container.querySelector('[data-testid="public-shell"]')?.getAttribute('data-visual-template')).toBe(template);
       for (const parentSiteUrl of ['https://brand.example.org', 'https://allthingsai.org.evil.com']) {
         await render({ ...seed, family: { ...seed.family!, parentSiteUrl } }, '/events/brand-2027', 'brand-2027');
         expect(container.querySelector('[data-parent-bar]')?.className).toBe(defaultClass);
+        expect(container.querySelector('[data-header-layout="events-bar"]')?.className).toBe(eventClass);
       }
     }
   });
