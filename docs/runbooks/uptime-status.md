@@ -77,7 +77,7 @@ paused or not yet registered).
 
 **Operator checks if jobs show degraded:**
 
-1. Confirm `INNGEST_EVENT_KEY` and `INNGEST_SIGNING_KEY` on the deployment.
+1. Confirm `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`, and `INNGEST_APP_ID` on the deployment.
 2. Confirm the Inngest dashboard has the production `/api/inngest` serve URL.
 3. Confirm `DomainEvent` rows with `name = 'app.health.heartbeat'` are still
    accumulating (SQL or Prisma Studio against the **correct** env DB).

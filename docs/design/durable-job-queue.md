@@ -48,23 +48,24 @@ Twilio is **not** an npm dependency — `src/lib/twilio.ts` uses REST `fetch` (b
 
 | Path | Role |
 |---|---|
-| `src/inngest/client.ts` | Single client, `id: "conference-os"` |
+| `src/inngest/client.ts` | Single client, `id` from `INNGEST_APP_ID` (default `"conference-os"`) |
 | `src/app/api/inngest/route.ts` | `serve({ client, functions })` — GET/POST/PUT |
 | `src/inngest/functions.ts` | Registry of all functions |
 | `src/middleware.ts` | Public: `/api/inngest`, `/api/inngest/(.*)` |
-| Env (feature-level) | `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY` (`scripts/bootstrap.ts`) |
+| Env (feature-level) | `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_APP_ID` (`scripts/bootstrap.ts`) |
 
 **Registered functions today:**
 
 | Function id | File | Trigger | Notes |
 |---|---|---|---|
 | `app-health-heartbeat` | `src/inngest/functions.ts` | Cron hourly | Writes `DomainEvent` `app.health.heartbeat` |
-| `meetup-daily-sync` | `src/inngest/functions.ts` | Cron `0 13 * * *` | Meetup iCal → DB |
 | `session-signup-reminder` | `src/inngest/session-reminders.ts` | Event `session-signup/reminder.requested` | **Golden path:** `step.sleepUntil`, `cancelOn`, `idempotency: event.data.signupId`, `retries: 3`, Resend `idempotencyKey`, throw-to-retry |
 | `morning-brief-cron` | `src/inngest/morning-brief.ts` | Cron hourly | Lists recipients, **fans out** chunked (`RECIPIENT_CHUNK = 50`) via `step.sendEvent` |
 | `morning-brief-recipient-send` | `src/inngest/morning-brief.ts` | Event per recipient | `idempotency: event.data.idempotencyKey`, `retries: 3` |
 | `beehiiv-attendance-cron` | `src/inngest/beehiiv-attendance.ts` | Cron `*/15 * * * *` | Batch attendance pull |
 | `beehiiv-attendance-on-demand` | `src/inngest/beehiiv-attendance.ts` | Event `virtual-session/attendance.sync` | Single/batch sync |
+
+Meetup iCal event sync is the Vercel cron `GET /api/meetup/sync` (`0 13 * * *` in `vercel.json`); do not re-register `meetup-daily-sync` (#2004).
 
 Enqueue helpers already exist:
 
@@ -79,7 +80,7 @@ Enqueue helpers already exist:
 |---|---|
 | Next.js `after()` | **No usages** under `src/` for deferred work |
 | `waitUntil` | Only service-worker / Playwright (`public/sw.js`, e2e), not request lifecycle |
-| Vercel Cron in `vercel.json` | **None** — file only sets `buildCommand` |
+| Vercel Cron in `vercel.json` | `$schema`, `buildCommand` (`node scripts/build.mjs`), and one cron `{ "path": "/api/meetup/sync", "schedule": "0 13 * * *" }` |
 | `src/app/api/comms/ticklers/route.ts` | **Stub 501** — superseded by AssetDeadline + Inngest (schema-delta §L); was never wired as a real cron |
 | Second job runner | None in tree |
 

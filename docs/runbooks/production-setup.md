@@ -134,7 +134,7 @@ webhook): **[email-deliverability.md](./email-deliverability.md)** (#97).
 
 ## 5. Jobs & events (Inngest) — Phase 1+
 
-1. Create Inngest app → `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`.
+1. Create Inngest app → `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`. Set `INNGEST_APP_ID` per Vercel project (blank defaults to `conference-os` for `conference-os-ata`).
 2. After the `/api/inngest` route ships, register the deployment URL in the Inngest dashboard.
 3. Until then, cron endpoints are guarded by `CRON_SECRET` (`openssl rand -hex 32`).
 

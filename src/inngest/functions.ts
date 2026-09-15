@@ -7,7 +7,6 @@ import { inngest } from "./client";
 import { prisma } from "@/lib/db";
 import { appError, mapDatabaseError } from "@/lib/errors";
 import { createLogger } from "@/lib/logger";
-import { syncMeetupEvents } from "@/lib/meetup";
 import {
   beehiivAttendanceCron,
   beehiivAttendanceOnDemand,
@@ -81,29 +80,8 @@ export const heartbeat = inngest.createFunction(
   }
 );
 
-const meetupDailySync = inngest.createFunction(
-  { id: "meetup-daily-sync", triggers: { cron: "0 13 * * *" } },
-  async ({ step }) => {
-    return step.run("sync-meetup-events", async () => {
-      try {
-        return await syncMeetupEvents();
-      } catch (error) {
-        const mapped =
-          mapDatabaseError(error) ??
-          appError("ERR_JOB_001", {
-            message: "Meetup daily sync failed",
-            cause: error,
-          });
-        jobLog.appError(mapped, { functionId: "meetup-daily-sync" });
-        throw mapped;
-      }
-    });
-  }
-);
-
 export const functions = [
   heartbeat,
-  meetupDailySync,
   meetupMemberDailySync,
   sessionSignupReminder,
   morningBriefCron,

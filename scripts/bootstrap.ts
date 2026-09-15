@@ -166,6 +166,7 @@ const CHECKS: Check[] = [
   { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-prod', hint: 'openssl rand -base64 32 — encrypts integration secrets + sensitive fields at rest (#502/#95).' },
   { key: 'INNGEST_EVENT_KEY', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'app.inngest.com → keys.' },
   { key: 'INNGEST_SIGNING_KEY', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'app.inngest.com → keys.' },
+  { key: 'INNGEST_APP_ID', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'Inngest app id; default conference-os (live ATA). Set a distinct value per Vercel project (#2004).' },
   { key: 'MCP_SYNTHETIC_CHECK_API_KEY', level: 'feature', feature: 'MCP synthetic monitoring', hint: 'Dedicated cos_… API key for the 5-minute tools/list probe (#1265). Unset = silent no-op. See docs/runbooks/mcp-monitoring.md.' },
   { key: 'TWILIO_ACCOUNT_SID', level: 'feature', feature: 'SMS suite', hint: 'console.twilio.com. Remember A2P 10DLC registration for US delivery.' },
   { key: 'TWILIO_AUTH_TOKEN', level: 'feature', feature: 'SMS suite', hint: 'console.twilio.com.' },

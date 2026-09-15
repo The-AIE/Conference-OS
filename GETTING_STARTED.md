@@ -229,6 +229,7 @@ These enable additional features. The app runs without them — features gracefu
 | `TWILIO_PHONE_NUMBER` | Twilio | Console > Phone Numbers (buy one, ~$1/mo) |
 | `TWILIO_MESSAGING_SERVICE_SID` | Twilio | Console > Messaging > Services (preferred sender; `.env.example`) |
 | `INNGEST_EVENT_KEY` / `INNGEST_SIGNING_KEY` | Inngest | app.inngest.com → keys (scheduled work) |
+| `INNGEST_APP_ID` | Inngest | Per-Vercel-project app id; blank defaults to `conference-os` (live ATA) |
 | `NANO_BANANA_API_KEY` | Nano Banana | Dashboard > API Keys |
 
 Names absent from `.env.example` / `scripts/bootstrap.ts` (e.g. former

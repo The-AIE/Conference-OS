@@ -239,7 +239,7 @@ once. That coverage landed in #1725.
 | File | Conforming crash-resume test | If no: one-line reason |
 |---|---|---|
 | `src/inngest/client.ts` | N/A | Inngest client factory — no job, no writes. |
-| `src/inngest/functions.ts` | N/A | Function registry. `heartbeat` is a single atomic `DomainEvent.create`; `meetupDailySync` is a one-step wrapper around `syncMeetupEvents`. |
+| `src/inngest/functions.ts` | N/A | Function registry. `heartbeat` is a single atomic `DomainEvent.create`. Meetup iCal sync is the Vercel cron `GET /api/meetup/sync`, not an Inngest job (#2004). |
 | `src/inngest/broadcast-delivery.ts` | yes — `tests/unit/broadcast-delivery.test.ts` (canonical #1720 fixture) and `tests/unit/broadcast-delivery-inngest.test.ts` | — |
 | `src/inngest/data-subject-request-watchdog.ts` | yes — stale `PROCESSING`→`FAILED` flip is `tests/unit/data-subject-request-watchdog.test.ts` (never auto-`COMPLETED`). The erasure *job* this watchdog recovers is `eraseDataSubject` in `src/lib/data-subject-rights.ts`; its crash-resume proof is `tests/unit/data-subject-rights.test.ts` (`eraseDataSubject crash-resume (#1725)`). This issue closes that gap. Do not add a second test of the watchdog's own flip logic. | — |
 | `src/inngest/beehiiv-attendance.ts` | N/A | Attendance metric upserts are last-write-wins; a retry overwrites the same session/registration fields. |

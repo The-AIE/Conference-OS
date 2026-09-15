@@ -201,8 +201,9 @@ export function isCronBearerRequest(req: NextRequest): boolean {
  * Inngest calls its serve endpoint with no Clerk session (#1990). Exactly
  * `/api/inngest` skips Clerk protection, but only when the SDK will enforce
  * signatures: a non-blank INNGEST_SIGNING_KEY and INNGEST_DEV unset or empty.
- * Any INNGEST_DEV value puts the client in dev mode, which skips signature
- * checks, so it fails closed.
+ * The SDK treats INNGEST_DEV values `"0"` and `"false"` as cloud mode, but
+ * this middleware deliberately fails closed on every non-empty INNGEST_DEV
+ * value.
  *
  * Known limit: middleware does not verify the Inngest signature. serve() in
  * src/app/api/inngest/route.ts does, for every method, because it sets
