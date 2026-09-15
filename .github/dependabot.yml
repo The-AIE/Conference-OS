@@ -10,6 +10,14 @@ version: 2
 updates:
   - package-ecosystem: npm
     directory: "/"
+    # Vendored agent-skill templates (.agents/skills/*/templates/*) are reference
+    # scaffolds: never installed, built, or deployed by this app, and their pins
+    # track the upstream skill. Bumping them in place forks vendored code (the
+    # astro template cannot reach a patched astro without rewriting it for
+    # @clerk/astro v4). NOTE: exclude-paths applies to version updates only;
+    # Dependabot alerts on these manifests still appear and are triaged by hand.
+    exclude-paths:
+      - ".agents/**"
     schedule:
       interval: weekly
       day: monday
