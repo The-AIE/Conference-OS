@@ -11,6 +11,11 @@
  * discard the organizer's unsaved edits. Renders the REAL ScheduleBuilder and
  * its REAL SessionModal (with its initialization effect); only server actions,
  * toasts and drag-and-drop are mocked.
+ *
+ * #2050: the same hold-then-resolve harness covers create-session and board-move
+ * races that predated #2012 and still replaced session list state from a stale
+ * snapshot or a move result that omits workshopMaterials. Rollback and undo of
+ * a board move must keep materials added while the placement request is pending.
  */
 
 import { createElement, Fragment, type ReactNode } from 'react';
@@ -146,8 +151,33 @@ const graceSession = {
   workshopMaterials: [],
 };
 
-function builderProps() {
-  const sessions = [adaSession, graceSession];
+const mainHall = {
+  id: 'room_main',
+  venueId: 'venue_one',
+  name: 'Main Hall',
+  capacity: 200,
+  softCapacity: null,
+  roomType: 'MAIN_STAGE' as const,
+  floor: null,
+  building: null,
+  avEquipment: null,
+  accessibleEntrance: true,
+  notes: null,
+  isActive: true,
+  createdAt: new Date('2027-04-08T00:00:00.000Z'),
+};
+
+const assignedAdaSession = {
+  ...adaSession,
+  roomId: mainHall.id,
+  room: mainHall,
+};
+
+function builderProps(overrides?: {
+  sessions?: Array<typeof adaSession | typeof assignedAdaSession>;
+  rooms?: Array<typeof mainHall>;
+}) {
+  const sessions = overrides?.sessions ?? [adaSession, graceSession];
   return {
     event: {
       id: 'event_one',
@@ -160,7 +190,7 @@ function builderProps() {
       schedulePublishedAt: null,
       tracks: [],
       sessions,
-      venue: { rooms: [] },
+      venue: { rooms: overrides?.rooms ?? [] },
     },
     trackPopularity: { available: true, lookbackDays: 90, uniqueVisitorsByTrackId: {} },
     allSessions: sessions,
@@ -198,6 +228,24 @@ const materialTitles = () =>
     .queryAllByRole('listitem')
     .map((item) => item.querySelector('p.font-medium')?.textContent);
 const closeModal = () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+/** `moveScheduledSession` includes track+room only; the row has no materials. */
+function moveResultSessionWithoutMaterials() {
+  const { workshopMaterials: _materials, speakers: _speakers, ...row } = assignedAdaSession;
+  return { ...row, roomId: null, room: null };
+}
+
+function renderAssignedBoard() {
+  render(
+    createElement(
+      ScheduleBuilder,
+      builderProps({
+        sessions: [assignedAdaSession, graceSession],
+        rooms: [mainHall],
+      }),
+    ),
+  );
+}
 
 /**
  * Clicks inside an async act() so the mocked action's resolution, the list
@@ -416,6 +464,252 @@ describe('session modal: workshop materials keep unsaved edits (#2001)', () => {
     await act(async () => {
       closeModal();
     });
+    await act(async () => {
+      openEdit('Original title');
+    });
+    expect(materialTitles()).toEqual(['Install prerequisites', 'Workshop slides']);
+  });
+});
+
+describe('session modal: create and board-move keep workshop materials (#2050)', () => {
+  it('a material added while Create is pending is still in state after create resolves', async () => {
+    renderBuilderInListView();
+
+    const createdSession = {
+      ...sessionBase,
+      id: 'sess_new',
+      title: 'Brand new session',
+      description: null,
+      speakerName: null,
+      startTime: '2027-04-08T18:00:00.000Z',
+      endTime: '2027-04-08T19:00:00.000Z',
+    };
+    let resolveCreate: (value: typeof createdSession) => void = () => {
+      throw new Error('createSession resolve is not armed');
+    };
+    actions.createSession.mockReturnValue(
+      new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Session' }));
+    fireEvent.change(titleInput(), { target: { value: 'Brand new session' } });
+    fireEvent.change(document.querySelector<HTMLInputElement>('input[name="startTime"]')!, {
+      target: { value: '2027-04-08T18:00' },
+    });
+    fireEvent.change(document.querySelector<HTMLInputElement>('input[name="endTime"]')!, {
+      target: { value: '2027-04-08T19:00' },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    });
+    expect(screen.getByRole('button', { name: 'Saving...' })).toBeTruthy();
+
+    await act(async () => {
+      closeModal();
+    });
+    await act(async () => {
+      openEdit('Original title');
+    });
+    expect(materialTitles()).toEqual(['Install prerequisites']);
+
+    await addMaterial('Workshop slides');
+    expect(materialTitles()).toEqual(['Install prerequisites', 'Workshop slides']);
+
+    await act(async () => {
+      resolveCreate(createdSession);
+    });
+    await waitFor(() => expect(document.querySelector('input[name="title"]')).toBeNull());
+
+    expect(screen.getByRole('heading', { name: 'Brand new session' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Original title' })).toBeTruthy();
+
+    openEdit('Original title');
+    expect(materialTitles()).toEqual(['Install prerequisites', 'Workshop slides']);
+  });
+
+  it('a successful board move keeps the session workshop materials in local state', async () => {
+    renderAssignedBoard();
+    actions.moveSessionOnSchedule.mockResolvedValue({
+      ok: true,
+      session: moveResultSessionWithoutMaterials(),
+      warnings: [],
+      propagationEvents: [],
+    });
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Remove Original title from schedule' }),
+      );
+    });
+    await waitFor(() => expect(actions.moveSessionOnSchedule).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    openEdit('Original title');
+    expect(materialTitles()).toEqual(['Install prerequisites']);
+  });
+
+  it('a material added while a board move is pending is still in state after the move resolves', async () => {
+    renderAssignedBoard();
+
+    let resolveMove: (value: {
+      ok: true;
+      session: ReturnType<typeof moveResultSessionWithoutMaterials>;
+      warnings: string[];
+      propagationEvents: string[];
+    }) => void = () => {
+      throw new Error('moveSessionOnSchedule resolve is not armed');
+    };
+    actions.moveSessionOnSchedule.mockReturnValue(
+      new Promise((resolve) => {
+        resolveMove = resolve;
+      }),
+    );
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Remove Original title from schedule' }),
+      );
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    });
+    await act(async () => {
+      openEdit('Original title');
+    });
+    expect(materialTitles()).toEqual(['Install prerequisites']);
+
+    await addMaterial('Workshop slides');
+    expect(materialTitles()).toEqual(['Install prerequisites', 'Workshop slides']);
+
+    await act(async () => {
+      closeModal();
+    });
+    await act(async () => {
+      resolveMove({
+        ok: true,
+        session: moveResultSessionWithoutMaterials(),
+        warnings: [],
+        propagationEvents: [],
+      });
+    });
+
+    await act(async () => {
+      openEdit('Original title');
+    });
+    expect(materialTitles()).toEqual(['Install prerequisites', 'Workshop slides']);
+  });
+
+  it('a material added while a board move is pending survives a conflict rollback', async () => {
+    renderAssignedBoard();
+
+    let resolveMove: (value: {
+      ok: false;
+      code: 'CONFLICT';
+      error: string;
+    }) => void = () => {
+      throw new Error('moveSessionOnSchedule resolve is not armed');
+    };
+    actions.moveSessionOnSchedule.mockReturnValue(
+      new Promise((resolve) => {
+        resolveMove = resolve;
+      }),
+    );
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Remove Original title from schedule' }),
+      );
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    });
+    await act(async () => {
+      openEdit('Original title');
+    });
+    expect(materialTitles()).toEqual(['Install prerequisites']);
+
+    await addMaterial('Workshop slides');
+    expect(materialTitles()).toEqual(['Install prerequisites', 'Workshop slides']);
+
+    await act(async () => {
+      closeModal();
+    });
+    await act(async () => {
+      resolveMove({
+        ok: false,
+        code: 'CONFLICT',
+        error: 'The schedule changed elsewhere.',
+      });
+    });
+
+    await act(async () => {
+      openEdit('Original title');
+    });
+    expect(materialTitles()).toEqual(['Install prerequisites', 'Workshop slides']);
+  });
+
+  it('a material added while undo of a board move is pending survives a conflict rollback', async () => {
+    renderAssignedBoard();
+    actions.moveSessionOnSchedule.mockResolvedValueOnce({
+      ok: true,
+      session: moveResultSessionWithoutMaterials(),
+      warnings: [],
+      propagationEvents: [],
+    });
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Remove Original title from schedule' }),
+      );
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Undo last draft change' })).toBeTruthy(),
+    );
+
+    let resolveUndo: (value: {
+      ok: false;
+      code: 'CONFLICT';
+      error: string;
+    }) => void = () => {
+      throw new Error('undo moveSessionOnSchedule resolve is not armed');
+    };
+    actions.moveSessionOnSchedule.mockReturnValue(
+      new Promise((resolve) => {
+        resolveUndo = resolve;
+      }),
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Undo last draft change' }));
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    });
+    await act(async () => {
+      openEdit('Original title');
+    });
+    expect(materialTitles()).toEqual(['Install prerequisites']);
+
+    await addMaterial('Workshop slides');
+    expect(materialTitles()).toEqual(['Install prerequisites', 'Workshop slides']);
+
+    await act(async () => {
+      closeModal();
+    });
+    await act(async () => {
+      resolveUndo({
+        ok: false,
+        code: 'CONFLICT',
+        error: 'The schedule changed elsewhere.',
+      });
+    });
+
     await act(async () => {
       openEdit('Original title');
     });

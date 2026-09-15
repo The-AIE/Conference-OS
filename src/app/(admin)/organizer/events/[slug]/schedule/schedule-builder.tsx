@@ -187,8 +187,8 @@ export default function ScheduleBuilder({
   const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch' | 'speakerClerkUserId'>) => {
     try {
       const newSession = await createSession(event.id, data);
-      setSessions([
-        ...sessions,
+      setSessions((current) => [
+        ...current,
         {
           ...newSession,
           track: null,
@@ -441,7 +441,11 @@ export default function ScheduleBuilder({
     setSessions((current) =>
       current.map((session) =>
         session.id === updated.id
-          ? { ...updated, speakers: updated.speakers ?? session.speakers }
+          ? {
+              ...updated,
+              speakers: updated.speakers ?? session.speakers,
+              workshopMaterials: session.workshopMaterials ?? updated.workshopMaterials,
+            }
           : session
       )
     );
