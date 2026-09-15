@@ -35,6 +35,7 @@ type DirectoryEvent = {
   id: string;
   slug: string;
   name: string;
+  description?: string | null;
   status: 'PUBLISHED' | 'COMPLETED';
   startDate: Date;
   endDate: Date;
@@ -42,7 +43,11 @@ type DirectoryEvent = {
   websiteUrl: string;
   venue: null;
   _count: { registrations: number; sessions: number; tracks: number };
-  sessions: [];
+  sessions: Array<{
+    id: string;
+    recordingUrl: string | null;
+    virtualSession: { recordingUrl: string | null } | null;
+  }>;
 };
 
 function cardByHref(markup: string, href: string): HTMLAnchorElement {
@@ -53,6 +58,23 @@ function cardByHref(markup: string, href: string): HTMLAnchorElement {
     HTMLAnchorElement
   );
   return card as HTMLAnchorElement;
+}
+
+/** #2037: name comes from visible contents, not aria-label / aria-labelledby. */
+function expectNameFromVisibleText(
+  card: HTMLAnchorElement,
+  expected: { name: string; cta: string; typeChip?: string }
+): void {
+  expect(card.hasAttribute('aria-label')).toBe(false);
+  expect(card.hasAttribute('aria-labelledby')).toBe(false);
+  const text = card.textContent ?? '';
+  expect(text).toContain(expected.name);
+  expect(text).toContain(expected.cta);
+  if (expected.typeChip) expect(text).toContain(expected.typeChip);
+  const nameIndex = text.indexOf(expected.name);
+  const ctaIndex = text.lastIndexOf(expected.cta);
+  expect(nameIndex).toBeGreaterThanOrEqual(0);
+  expect(ctaIndex).toBeGreaterThan(nameIndex);
 }
 
 async function renderDirectory(event: DirectoryEvent): Promise<string> {
@@ -85,9 +107,11 @@ describe('EventsDirectory EventCard pre-platform classifier (#1948)', () => {
     const card = cardByHref(markup, '/events/upcoming-zero-zero-url');
 
     expect(card.hasAttribute('target')).toBe(false);
-    expect(card.getAttribute('aria-label')).toBe(
-      'Register: Upcoming Zero Zero Conference'
-    );
+    expectNameFromVisibleText(card, {
+      name: 'Upcoming Zero Zero Conference',
+      cta: 'Register',
+      typeChip: 'Conference',
+    });
     expect(card.innerHTML).not.toContain('https://example.test/upcoming');
   });
 
@@ -111,9 +135,11 @@ describe('EventsDirectory EventCard pre-platform classifier (#1948)', () => {
 
     expect(card.getAttribute('target')).toBe('_blank');
     expect(card.getAttribute('rel')).toBe('noopener noreferrer');
-    expect(card.getAttribute('aria-label')).toBe(
-      'View Recap: Past Zero Zero Conference'
-    );
+    expectNameFromVisibleText(card, {
+      name: 'Past Zero Zero Conference',
+      cta: 'View Recap',
+      typeChip: 'Conference',
+    });
   });
 
   it('keeps an upcoming event with real sessions native (no mutation of the upcoming conjunct can uniquely turn this red)', async () => {
@@ -135,9 +161,11 @@ describe('EventsDirectory EventCard pre-platform classifier (#1948)', () => {
     const card = cardByHref(markup, '/events/upcoming-with-sessions');
 
     expect(card.hasAttribute('target')).toBe(false);
-    expect(card.getAttribute('aria-label')).toBe(
-      'Register: Upcoming With Sessions Conference'
-    );
+    expectNameFromVisibleText(card, {
+      name: 'Upcoming With Sessions Conference',
+      cta: 'Register',
+      typeChip: 'Conference',
+    });
   });
 
   it('does not externalize a past event that has native sessions even with a websiteUrl', async () => {
@@ -158,12 +186,136 @@ describe('EventsDirectory EventCard pre-platform classifier (#1948)', () => {
     const markup = await renderDirectory(event);
     const card = cardByHref(markup, '/events/past-with-sessions');
 
-    expect(card.getAttribute('aria-label')).toBe(
-      'View Event: Past With Sessions Conference'
-    );
+    expectNameFromVisibleText(card, {
+      name: 'Past With Sessions Conference',
+      cta: 'View Event',
+      typeChip: 'Conference',
+    });
     expect(card.getAttribute('href')).toBe('/events/past-with-sessions');
     expect(card.getAttribute('href')).not.toBe(
       'https://example.test/legacy-but-native'
     );
+  });
+});
+
+describe('EventsDirectory EventCard accessible names (#2037)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.fetchDisplayMeetupEvents.mockResolvedValue([]);
+  });
+
+  it('keeps an upcoming Register CTA, event name, and type chip in the link contents', async () => {
+    const event: DirectoryEvent = {
+      id: 'evt-upcoming-named',
+      slug: 'upcoming-named',
+      name: 'Triangle AI Summit',
+      description: 'A conference for operators and builders.',
+      status: 'PUBLISHED',
+      startDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      endDate: new Date(Date.now() + 9 * 24 * 60 * 60 * 1000),
+      eventType: 'CONFERENCE',
+      websiteUrl: 'https://example.test/upcoming-named',
+      venue: null,
+      _count: { registrations: 12, sessions: 4, tracks: 2 },
+      sessions: [],
+    };
+
+    const markup = await renderDirectory(event);
+    const card = cardByHref(markup, '/events/upcoming-named');
+
+    expectNameFromVisibleText(card, {
+      name: 'Triangle AI Summit',
+      cta: 'Register',
+      typeChip: 'Conference',
+    });
+    expect(card.textContent).toContain('A conference for operators and builders.');
+    expect(card.textContent).toContain('Online');
+    expect(card.hasAttribute('target')).toBe(false);
+  });
+
+  it('keeps a past View Event CTA in the link contents', async () => {
+    const event: DirectoryEvent = {
+      id: 'evt-past-named',
+      slug: 'past-named',
+      name: 'Past Native Conference',
+      status: 'COMPLETED',
+      startDate: new Date('2020-06-01T00:00:00.000Z'),
+      endDate: new Date('2020-06-03T00:00:00.000Z'),
+      eventType: 'CONFERENCE',
+      websiteUrl: 'https://example.test/past-named',
+      venue: null,
+      _count: { registrations: 4, sessions: 2, tracks: 1 },
+      sessions: [],
+    };
+
+    const markup = await renderDirectory(event);
+    const card = cardByHref(markup, '/events/past-named');
+
+    expectNameFromVisibleText(card, {
+      name: 'Past Native Conference',
+      cta: 'View Event',
+      typeChip: 'Conference',
+    });
+    expect(card.getAttribute('href')).toBe('/events/past-named');
+  });
+
+  it('deep-links a recap card with replays and keeps Watch replays discoverable', async () => {
+    const event: DirectoryEvent = {
+      id: 'evt-recap-replays',
+      slug: 'recap-replays',
+      name: 'Replay Conference',
+      status: 'COMPLETED',
+      startDate: new Date('2025-04-01T00:00:00.000Z'),
+      endDate: new Date('2025-04-03T00:00:00.000Z'),
+      eventType: 'CONFERENCE',
+      websiteUrl: 'https://example.test/recap-replays',
+      venue: null,
+      _count: { registrations: 20, sessions: 3, tracks: 1 },
+      sessions: [
+        {
+          id: 'sess-replay-1',
+          recordingUrl: 'https://example.test/recording.mp4',
+          virtualSession: { recordingUrl: null },
+        },
+      ],
+    };
+
+    const markup = await renderDirectory(event);
+    const card = cardByHref(markup, '/events/recap-replays/recap');
+
+    expectNameFromVisibleText(card, {
+      name: 'Replay Conference',
+      cta: 'Watch replays',
+      typeChip: 'Conference',
+    });
+    expect(card.hasAttribute('target')).toBe(false);
+    expect(card.getAttribute('href')).toBe('/events/recap-replays/recap');
+  });
+
+  it('keeps an external pre-platform import on websiteUrl with target=_blank', async () => {
+    const event: DirectoryEvent = {
+      id: 'evt-import-named',
+      slug: 'import-named',
+      name: 'Imported Recap Conference',
+      status: 'COMPLETED',
+      startDate: new Date('2019-01-01T00:00:00.000Z'),
+      endDate: new Date('2019-01-03T00:00:00.000Z'),
+      eventType: 'CONFERENCE',
+      websiteUrl: 'https://example.test/imported',
+      venue: null,
+      _count: { registrations: 0, sessions: 0, tracks: 0 },
+      sessions: [],
+    };
+
+    const markup = await renderDirectory(event);
+    const card = cardByHref(markup, 'https://example.test/imported');
+
+    expect(card.getAttribute('target')).toBe('_blank');
+    expect(card.getAttribute('rel')).toBe('noopener noreferrer');
+    expectNameFromVisibleText(card, {
+      name: 'Imported Recap Conference',
+      cta: 'View Recap',
+      typeChip: 'Conference',
+    });
   });
 });

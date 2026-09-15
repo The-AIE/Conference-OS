@@ -193,8 +193,9 @@ function TracksSection({
 
         {showOutro && (
           <div className="mt-16 max-w-4xl rounded-[18px] bg-white/[0.04] p-6 sm:p-8">
+            {/* white/50, not /45: on bg-white/[0.04] over #0B1426, /45 composites to 4.40:1 — under the 4.5:1 AA floor. */}
             {config.outroEyebrow !== null && (
-              <p className="text-xs uppercase tracking-[0.18em] text-white/45">
+              <p className="text-xs uppercase tracking-[0.18em] text-white/50">
                 {config.outroEyebrow}
               </p>
             )}

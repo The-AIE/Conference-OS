@@ -94,15 +94,20 @@ describe('public page accessible link names (#270)', () => {
   it('names event cards in the shared events directory', () => {
     // The listing moved from the /events page (now a 308 to /) into the
     // shared EventsDirectory component (#657).
-    // #831: visible CTA is type-aware (Register/RSVP/View Event); aria-label
-    // still embeds the event name for accessible link naming.
+    // #831: visible CTA is type-aware (Register/RSVP/View Event); the event
+    // name must still reach the wrapping Link's accessible name.
+    // #2037: do not set aria-label={actionLabel} — that replaced the card's
+    // visible text (type chip, name, date, location, CTA) and failed WCAG
+    // 2.5.3 Label in Name. Name comes from the Link's contents.
     const directory = source('src/components/events-directory.tsx');
 
-    expect(directory).toContain('aria-label={actionLabel}');
-    expect(directory).toMatch(
+    expect(directory).not.toContain('aria-label={actionLabel}');
+    expect(directory).not.toMatch(
       /actionLabel\s*=\s*`\$\{primaryCta\}:\s*\$\{event\.name\}`/
     );
-    expect(directory).toContain('event.name');
+    expect(directory).toContain('{event.name}');
+    expect(directory).toContain('{primaryCta}');
+    expect(directory).toContain('eventCardPrimaryActionLabel');
   });
 });
 

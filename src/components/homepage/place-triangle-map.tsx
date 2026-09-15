@@ -297,7 +297,8 @@ export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector
         <div>
           {visibleSectors.map(({ sector, sectorIndex }) => (
             <div key={`${sectorIndex}:${sector.label}`} className="mb-8 last:mb-0">
-              <h3 className="text-xs uppercase tracking-[0.18em] text-white/45">{sector.label}</h3>
+              {/* white/50, not /45: on #0B1426 (place section bg-space-900), /45 composites to 4.496:1 — under the 4.5:1 AA floor. */}
+              <h3 className="text-xs uppercase tracking-[0.18em] text-white/50">{sector.label}</h3>
               <ul className="mt-3">
                 {sector.organizations.map((organization) => (
                   <li key={organization.id}>
@@ -313,8 +314,9 @@ export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector
                     >
                       <summary className="flex min-h-11 cursor-pointer list-none items-baseline justify-between gap-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF] [&::-webkit-details-marker]:hidden">
                         <span className="text-base font-medium text-white">{organization.name}</span>
+                        {/* white/50, not /45: on open:bg-white/[0.04] over #0B1426, /45 composites to 4.40:1 — under the 4.5:1 AA floor. */}
                         {organization.townLabel && (
-                          <span className="shrink-0 text-xs text-white/45">{organization.townLabel}</span>
+                          <span className="shrink-0 text-xs text-white/50">{organization.townLabel}</span>
                         )}
                       </summary>
                       <div className="pb-4">

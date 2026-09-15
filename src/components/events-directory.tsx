@@ -110,14 +110,15 @@ export async function EventsDirectory() {
       eventType: event.eventType,
       hasReplays,
     });
-    const actionLabel = `${primaryCta}: ${event.name}`;
     const featureImageUrl = eventCardFeatureImageUrl(event);
 
+    // #2037: no aria-label. `${primaryCta}: ${event.name}` hid the chip, date,
+    // location, and CTA from the accessible name (WCAG 2.5.3). Name comes from
+    // the wrapping Link's visible contents; href / target / rel stay as below.
     return (
       <Link
         href={href}
         {...linkProps}
-        aria-label={actionLabel}
         className="group relative flex flex-col rounded-xl border border-white/10 bg-space-800 p-6 shadow-sm transition-all hover:border-nebula-400/60 hover:shadow-lg hover:shadow-nebula-900/40"
       >
         <div className="mb-4 aspect-[16/9] w-full overflow-hidden rounded-lg bg-space-700">
