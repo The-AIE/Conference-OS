@@ -36,6 +36,7 @@ import {
   type OrganizerSessionSignupSummary,
 } from './components/session-signups-panel';
 import type { AcceptedTalk, ScheduleSession } from './schedule-types';
+import { modalWorkshopMaterials } from './workshop-materials-state';
 import {
   resizeEndTime,
   type SchedulePlacement,
@@ -217,12 +218,8 @@ export default function ScheduleBuilder({
   ) => {
     try {
       const updated = await updateSession(event.id, sessionId, data);
-      setSessions(
-        sessions.map((s) =>
-          s.id === sessionId
-            ? { ...s, ...updated }
-            : s
-        )
+      setSessions((current) =>
+        current.map((s) => (s.id === sessionId ? { ...s, ...updated } : s))
       );
       setSessionModal({ open: false, mode: 'create' });
       toast.success('Session updated successfully');
@@ -243,7 +240,7 @@ export default function ScheduleBuilder({
   const handleDeleteSession = async (sessionId: string) => {
     try {
       await deleteSession(sessionId);
-      setSessions(sessions.filter((s) => s.id !== sessionId));
+      setSessions((current) => current.filter((s) => s.id !== sessionId));
       setDeleteConfirm(null);
       toast.success('Session deleted successfully');
     } catch (error) {
@@ -259,8 +256,8 @@ export default function ScheduleBuilder({
   const handleTogglePublish = async (sessionId: string) => {
     try {
       const updated = await togglePublishSession(sessionId);
-      setSessions(
-        sessions.map((s) =>
+      setSessions((current) =>
+        current.map((s) =>
           s.id === sessionId ? { ...s, isPublished: updated.isPublished } : s
         )
       );
@@ -336,8 +333,8 @@ export default function ScheduleBuilder({
 
     try {
       const updated = await bulkPublishSessions(selectedIds);
-      setSessions(
-        sessions.map((s) =>
+      setSessions((current) =>
+        current.map((s) =>
           updated.some((u) => u.id === s.id)
             ? { ...s, isPublished: true }
             : s
@@ -964,19 +961,14 @@ export default function ScheduleBuilder({
             prev.map((s) => withSpeakerAccountLink(s, sessionId, clerkUserId))
           );
         }}
+        // #2001: the materials editor reads the session list, and adding or
+        // removing a material updates only that list, for the same reason.
+        workshopMaterials={modalWorkshopMaterials(sessions, sessionModal.session)}
         onWorkshopMaterialsChange={(sessionId, materials) => {
           setSessions((prev) =>
             prev.map((s) =>
               s.id === sessionId ? { ...s, workshopMaterials: materials } : s
             )
-          );
-          setSessionModal((prev) =>
-            prev.session?.id === sessionId
-              ? {
-                  ...prev,
-                  session: { ...prev.session, workshopMaterials: materials },
-                }
-              : prev
           );
         }}
       />

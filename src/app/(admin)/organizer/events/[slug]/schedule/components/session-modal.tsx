@@ -49,6 +49,13 @@ interface SessionModalProps {
     sessionId: string,
     materials: WorkshopMaterialSummary[]
   ) => void;
+  /**
+   * #2001: the session's current workshop materials, kept apart from
+   * `session`. Adding or removing a material updates this without replacing
+   * `session`, whose identity drives the form's initialization effect, so
+   * unsaved edits stay. Omitted: `session.workshopMaterials`.
+   */
+  workshopMaterials?: WorkshopMaterialSummary[];
 }
 
 const SESSION_TYPES: SessionType[] = [
@@ -74,6 +81,7 @@ export default function SessionModal({
   onUpdate,
   onDelete,
   onWorkshopMaterialsChange,
+  workshopMaterials,
   speakerClerkUserId,
   onSpeakerAccountLinkChange,
 }: SessionModalProps) {
@@ -775,7 +783,7 @@ export default function SessionModal({
             <WorkshopMaterialsEditor
               eventId={eventId}
               sessionId={session.id}
-              materials={session.workshopMaterials ?? []}
+              materials={workshopMaterials ?? session.workshopMaterials ?? []}
               onChange={(materials) =>
                 onWorkshopMaterialsChange?.(session.id, materials)
               }
