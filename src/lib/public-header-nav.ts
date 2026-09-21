@@ -157,6 +157,38 @@ export function familyParentEntries(
   );
 }
 
+/** Every event's bar links back to the calendar-first root (`/events` redirects there). */
+export const ALL_EVENTS_HREF = '/';
+
+export type ParentBarIcon = 'contact' | 'subscribe';
+export type ParentBarIconLink = NavLink & { icon: ParentBarIcon };
+
+const PARENT_BAR_ICON_LABELS: Record<string, ParentBarIcon> = {
+  contact: 'contact',
+  subscribe: 'subscribe',
+};
+
+/**
+ * Top-level parent-bar links labelled Contact or Subscribe render as icons in
+ * the utility cluster beside search; everything else stays a text link. The
+ * rows stay organizer data, so relabelling one turns it back into text.
+ */
+export function splitParentBarIcons(entries: readonly NavEntry[]): {
+  links: NavEntry[];
+  icons: ParentBarIconLink[];
+} {
+  const links: NavEntry[] = [];
+  const icons: ParentBarIconLink[] = [];
+  for (const entry of entries) {
+    const icon = isNavGroup(entry)
+      ? undefined
+      : PARENT_BAR_ICON_LABELS[entry.label.trim().toLowerCase()];
+    if (icon) icons.push({ ...(entry as NavLink), icon });
+    else links.push(entry);
+  }
+  return { links, icons };
+}
+
 export type EventBarCta = {
   href: string;
   external: boolean;

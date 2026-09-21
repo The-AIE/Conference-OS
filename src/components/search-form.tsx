@@ -10,6 +10,14 @@ import { useRouter } from 'next/navigation';
 import { Search } from 'lucide-react';
 import { MIN_SEARCH_QUERY_LENGTH } from '@/lib/search';
 
+/** False when the element or any ancestor is display: none (e.g. `hidden sm:inline-flex` on a phone). */
+export function isRendered(element: HTMLElement | null): boolean {
+  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+    if (window.getComputedStyle(node).display === 'none') return false;
+  }
+  return element !== null;
+}
+
 export type SearchFormVariant = 'public' | 'public-dark' | 'organizer';
 
 interface SearchFormProps {
@@ -97,6 +105,9 @@ export function SearchForm({
     if (!enableShortcut) return;
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        // A breakpoint-hidden form (display: none) leaves the shortcut to
+        // whichever search control is visible at this width.
+        if (!isRendered(internalInputRef.current)) return;
         event.preventDefault();
         internalInputRef.current?.focus();
       }

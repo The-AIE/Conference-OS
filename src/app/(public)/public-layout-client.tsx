@@ -22,7 +22,7 @@ import { AtaiWordmarkFilter } from '@/components/atai-wordmark-filter';
 import parentBarStyles from '@/components/atai-parent-bar.module.css';
 import eventBarStyles from '@/components/atai-event-bar.module.css';
 import { isAllThingsAiParent } from '@/lib/parent-site-appearance';
-import { Menu, X, ChevronDown } from 'lucide-react';
+import { Menu, X, ChevronDown, Mail, BellPlus } from 'lucide-react';
 import { useParams, usePathname } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
 import { SpaceBackground } from '@/components/space-background';
@@ -37,12 +37,13 @@ import {
   type NavLink,
 } from '@/lib/public-event-nav';
 import {
+  ALL_EVENTS_HREF,
   eventBarDetails,
   familyParentEntries,
   resolveEventsBar,
+  splitParentBarIcons,
 } from '@/lib/public-header-nav';
 import { DEFAULT_SITE_HEADER_LINKS } from '@/lib/nav-items';
-import { CONFERENCEOS_PRODUCT_NAME } from '@/lib/product-brand';
 import type { ResolvedCampaignPhase } from '@/lib/campaign-phase';
 import type { PublicBrandPayload } from '@/lib/public-brand';
 import { resolvePublicHeaderLogo } from '@/lib/public-header-logo';
@@ -538,9 +539,9 @@ export default function PublicLayoutClient({
   // route's mark (or the product fallback). No client /api/public/brand fetch.
   const brandReady = initialBrand.eventSlug === eventSlug;
   const currentBrand = brandReady ? initialBrand : null;
-  // #834: event mark on event surfaces, org mark on site pages, ConferenceOS
-  // product mark when neither is configured — never a rocket + "Conference"
-  // lockup. Only resolve once brandReady so first paint never flashes the
+  // #834: event mark on event surfaces, org mark on site pages. The
+  // ConferenceOS product mark is backend-only: with neither configured the
+  // header shows the event/org name as text. Only resolve once brandReady so first paint never flashes the
   // product mark while waiting for a client fetch that no longer runs.
   const brandLogoUrl = currentBrand
     ? resolvePublicHeaderLogo({
@@ -548,8 +549,7 @@ export default function PublicLayoutClient({
         orgLogo: eventSlug ? null : currentBrand.logoUrl,
       })
     : null;
-  const brandName =
-    currentBrand?.name?.trim() || CONFERENCEOS_PRODUCT_NAME;
+  const brandName = currentBrand?.name?.trim() || '';
   // Default: show native Register until brand payload arrives (matches prior
   // always-on CTA). Brand then hides for closed/past/sold-out/already-
   // registered, rewrites to external, or labels native "Buy Tickets" (#1231).
@@ -599,7 +599,7 @@ export default function PublicLayoutClient({
     ? `${currentBrand.name.trim()} — home`
     : eventSlug
       ? 'Event home'
-      : `${CONFERENCEOS_PRODUCT_NAME} home`;
+      : 'Home';
 
   // #661: template-aware shell. Default Orbit until brand payload arrives so
   // existing events keep the dark sticky nav without a flash of Broadside.
@@ -673,6 +673,11 @@ export default function PublicLayoutClient({
   const parentEntries = family
     ? familyParentEntries(family.parentNav, family.parentSiteUrl)
     : [];
+  // Contact / Subscribe sit as icons beside search on wide screens; the phone
+  // menu keeps every parent entry as a labelled link.
+  const { links: parentTextEntries, icons: parentIconEntries } =
+    splitParentBarIcons(parentEntries);
+  const allEventsCurrent = pathname === ALL_EVENTS_HREF ? ('page' as const) : undefined;
   // Use the same defaults or organizer override as the single header and
   // Navigation editor. Never append archive links outside that configuration;
   // an intentionally empty override must stay empty on desktop and mobile.
@@ -753,16 +758,39 @@ export default function PublicLayoutClient({
             className="ml-auto hidden min-w-0 flex-1 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] xl:block [&::-webkit-scrollbar]:hidden"
           >
             <div className="flex w-max min-w-full items-center justify-end gap-0.5">
-              {parentEntries.map((entry) => renderBarEntry(entry, 'parent'))}
+              {parentTextEntries.map((entry) => renderBarEntry(entry, 'parent'))}
             </div>
           </nav>
           <div className="public-parent-utilities ml-auto flex shrink-0 items-center gap-1 sm:gap-2 xl:ml-2" data-testid="parent-site-utilities">
+            {parentIconEntries.map((entry) => {
+              const Icon = entry.icon === 'contact' ? Mail : BellPlus;
+              return (
+                <NavAnchor
+                  key={`${entry.href}:${entry.label}`}
+                  href={entry.href}
+                  external={entry.external}
+                  aria-label={entry.label}
+                  title={entry.label}
+                  className={`hidden min-h-11 min-w-11 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 sm:inline-flex ${parentBarFocusClass}`}
+                >
+                  <Icon className="size-5" aria-hidden="true" />
+                </NavAnchor>
+              );
+            })}
+            <SearchForm
+              action="/search"
+              placeholder="Search"
+              variant="public"
+              compact
+              enableShortcut
+              className="hidden w-48 xl:flex"
+            />
             <SearchToggle
               action="/search"
               placeholder="Search"
               variant="public"
               headerTone="light"
-              className="public-parent-search hidden sm:inline-flex"
+              className="public-parent-search hidden sm:inline-flex xl:hidden"
             />
             <ContextualHelpPanel headerTone="light" iconOnly />
             <ConditionalUserButton
@@ -783,6 +811,15 @@ export default function PublicLayoutClient({
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex h-14 min-w-0 items-center gap-3 sm:gap-4">
+            {/* Every event's bar leads back to the full calendar. */}
+            <Link
+              href={ALL_EVENTS_HREF}
+              aria-current={allEventsCurrent}
+              className={`${navLinkClass(allEventsCurrent === 'page')} hidden min-h-11 shrink-0 items-center sm:inline-flex`}
+              data-testid="events-bar-all-events"
+            >
+              All Events
+            </Link>
             {barEvent ? (
               <Link
                 href={`/events/${barEvent.slug}`}
@@ -859,6 +896,15 @@ export default function PublicLayoutClient({
             <div className="mb-3 sm:hidden">
               <SearchForm action="/search" placeholder="Search" variant={isBroadside ? 'public' : 'public-dark'} />
             </div>
+            <Link
+              href={ALL_EVENTS_HREF}
+              aria-current={allEventsCurrent}
+              className={`${mobileNavLinkClass(allEventsCurrent === 'page')} mb-3`}
+              onClick={closeMenu}
+              data-testid="events-menu-all-events"
+            >
+              All Events
+            </Link>
             {[
               { key: 'parent', label: family.parentSiteName, entries: parentEntries },
               { key: 'event', label: barEvent?.name ?? 'Events', entries: barEntries },
@@ -954,7 +1000,8 @@ export default function PublicLayoutClient({
               {/* #837: 56px tall. max-w rises with it — at the old 8rem a
                   horizontal lockup hit the width cap first and never actually
                   got the extra height. #834: always an <img> once brand is
-                  ready; product mark when event/org logo is missing.
+                  ready; the event/org name as text when no logo is set
+                  (never the ConferenceOS product mark on public pages).
                   #1127: while soft-nav brand is not yet ready, keep a same-
                   size invisible placeholder — never flash the product mark.
                   WCAG 1.4.10: below sm the cap is 35vw. Measured 2026-09-10 on
@@ -968,6 +1015,15 @@ export default function PublicLayoutClient({
                   alt={brandName}
                   className="h-14 w-auto max-w-[35vw] object-contain sm:max-w-[15rem]"
                 />
+              ) : currentBrand && brandName ? (
+                <span
+                  className={`flex h-14 max-w-[35vw] items-center truncate text-base font-medium sm:max-w-[15rem] ${
+                    isBroadside ? 'text-stone-900' : 'text-white'
+                  }`}
+                  data-testid="public-header-brand-name"
+                >
+                  {brandName}
+                </span>
               ) : (
                 <span
                   aria-hidden="true"

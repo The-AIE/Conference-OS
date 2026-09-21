@@ -4,8 +4,6 @@
  * via any medium, is strictly prohibited.
  */
 
-import { CONFERENCEOS_MARK_PATH } from '@/lib/product-brand';
-
 function nonBlank(value: string | null | undefined): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
@@ -18,18 +16,14 @@ function nonBlank(value: string | null | undefined): string | null {
  * Priority:
  * 1. Event logo when the header is rendering an event surface
  * 2. Organization logo on site-level pages (or when the event has no mark)
- * 3. Committed ConferenceOS product mark — never a rocket + "Conference"
  *
- * Always returns a site-relative or absolute URL string the header can put
- * in an <img src>. Callers must not invent a second product asset path.
+ * Returns null when neither is set: the ConferenceOS product mark belongs to
+ * the organizer backend only and never appears on public pages, so the header
+ * falls back to the event or organization name as text.
  */
 export function resolvePublicHeaderLogo(input: {
   eventLogo?: string | null;
   orgLogo?: string | null;
-}): string {
-  return (
-    nonBlank(input.eventLogo) ??
-    nonBlank(input.orgLogo) ??
-    CONFERENCEOS_MARK_PATH
-  );
+}): string | null {
+  return nonBlank(input.eventLogo) ?? nonBlank(input.orgLogo);
 }

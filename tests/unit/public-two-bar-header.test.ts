@@ -36,7 +36,8 @@ vi.mock('@/components/search-toggle', () => ({
   SearchToggle: () => createElement('div', { 'data-testid': 'search-toggle' }),
 }));
 vi.mock('@/components/search-form', () => ({
-  SearchForm: () => createElement('div', { 'data-testid': 'search-form' }),
+  SearchForm: ({ enableShortcut }: { enableShortcut?: boolean }) =>
+    createElement('div', { 'data-testid': 'search-form', 'data-shortcut': enableShortcut ? 'true' : 'false' }),
 }));
 vi.mock('@/components/analytics-tracker', () => ({ AnalyticsTracker: () => null }));
 vi.mock('@/components/space-background', () => ({ SpaceBackground: () => null }));
@@ -44,6 +45,8 @@ vi.mock('lucide-react', () => ({
   Menu: (props: object) => createElement('svg', props),
   X: (props: object) => createElement('svg', props),
   ChevronDown: (props: object) => createElement('svg', props),
+  Mail: (props: object) => createElement('svg', props),
+  BellPlus: (props: object) => createElement('svg', props),
 }));
 
 import PublicLayoutClient from '../../src/app/(public)/public-layout-client';
@@ -321,6 +324,47 @@ describe('public shell: two bars, one family (#1983)', () => {
       const eventHeader = container.querySelector('[data-header-layout="events-bar"]')!;
       expect(eventHeader.querySelector('[data-testid="help-button"]')).toBeNull();
       expect(eventHeader.querySelector('[data-testid="user-button"]')).toBeNull();
+    }
+  });
+
+  it('moves Contact and Subscribe into icon links beside an inline search box', async () => {
+    const fam = family({
+      parentNav: [
+        { href: `${PARENT_URL}/newsletter`, label: 'News', external: true },
+        { href: `${PARENT_URL}/contact`, label: 'Contact', external: true },
+        { href: 'https://news.brand.example.org', label: 'Subscribe', external: true },
+      ],
+    });
+    await render(siteBrand(fam), '/news', '');
+    const parentNav = container.querySelector('nav[aria-label="Brand"]') as HTMLElement;
+    expect([...parentNav.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['News']);
+    const utilities = container.querySelector('[data-testid="parent-site-utilities"]')!;
+    const contact = utilities.querySelector('a[aria-label="Contact"]');
+    const subscribe = utilities.querySelector('a[aria-label="Subscribe"]');
+    expect(contact?.getAttribute('href')).toBe(`${PARENT_URL}/contact`);
+    expect(contact?.hasAttribute('target')).toBe(false);
+    expect(contact?.querySelector('svg')).not.toBeNull();
+    expect(subscribe?.getAttribute('href')).toBe('https://news.brand.example.org');
+    // #2078 review: the xl inline box owns ⌘/Ctrl+K while the toggle is hidden.
+    expect(utilities.querySelector('[data-testid="search-form"]')?.getAttribute('data-shortcut')).toBe('true');
+    // The phone menu keeps every parent entry as a labelled link.
+    const mobileParent = container.querySelector('nav[aria-labelledby="parent-mobile-heading"]')!;
+    expect([...mobileParent.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['News', 'Contact', 'Subscribe']);
+  });
+
+  it('links every events bar to All Events, outside the organizer nav', async () => {
+    for (const [brand, pathname, slug] of [
+      [featuredEventSeed(), '/events/brand-2027/schedule', 'brand-2027'],
+      [siteBrand(family()), '/', ''],
+    ] as const) {
+      await render(brand, pathname, slug);
+      const allEvents = container.querySelector('[data-testid="events-bar-all-events"]')!;
+      expect(allEvents.getAttribute('href')).toBe('/');
+      expect(allEvents.textContent).toBe('All Events');
+      expect(allEvents.closest('[data-header-layout="events-bar"]')).not.toBeNull();
+      expect(allEvents.getAttribute('aria-current')).toBe(pathname === '/' ? 'page' : null);
+      expect(container.querySelector('[data-testid="events-menu-all-events"]')?.getAttribute('href')).toBe('/');
+      expect(container.querySelector('nav[aria-label="Brand 2027"] a[href="/"]')).toBeNull();
     }
   });
 

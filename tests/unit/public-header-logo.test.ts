@@ -4,7 +4,6 @@
  * via any medium, is strictly prohibited.
  */
 import { describe, expect, it } from 'vitest';
-import { CONFERENCEOS_MARK_PATH } from '../../src/lib/product-brand';
 import { resolvePublicHeaderLogo } from '../../src/lib/public-header-logo';
 
 describe('resolvePublicHeaderLogo (#834)', () => {
@@ -26,17 +25,15 @@ describe('resolvePublicHeaderLogo (#834)', () => {
     ).toBe('/brand/space-jam-lockup.svg');
   });
 
-  it('falls back to the ConferenceOS product mark when neither logo is set', () => {
-    expect(resolvePublicHeaderLogo({ eventLogo: null, orgLogo: null })).toBe(
-      CONFERENCEOS_MARK_PATH
-    );
-    expect(resolvePublicHeaderLogo({})).toBe(CONFERENCEOS_MARK_PATH);
+  it('never falls back to the ConferenceOS product mark on public pages', () => {
+    expect(resolvePublicHeaderLogo({ eventLogo: null, orgLogo: null })).toBeNull();
+    expect(resolvePublicHeaderLogo({})).toBeNull();
   });
 
   it('treats blank and whitespace-only logos as missing', () => {
     expect(
       resolvePublicHeaderLogo({ eventLogo: '   ', orgLogo: '\t' })
-    ).toBe(CONFERENCEOS_MARK_PATH);
+    ).toBeNull();
     expect(
       resolvePublicHeaderLogo({ eventLogo: '', orgLogo: '/org.svg' })
     ).toBe('/org.svg');
@@ -49,15 +46,5 @@ describe('resolvePublicHeaderLogo (#834)', () => {
         orgLogo: 'https://cdn.example.com/org.png',
       })
     ).toBe('https://cdn.example.com/org.png');
-  });
-
-  it('returns the committed product path (not a remote conferenceos.io URL)', () => {
-    const resolved = resolvePublicHeaderLogo({
-      eventLogo: null,
-      orgLogo: null,
-    });
-    expect(resolved).toBe('/brand/conferenceos-mark.svg');
-    expect(resolved.startsWith('/')).toBe(true);
-    expect(resolved).not.toMatch(/conferenceos\.io/i);
   });
 });

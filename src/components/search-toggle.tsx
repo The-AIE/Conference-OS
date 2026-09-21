@@ -7,15 +7,7 @@
 
 import { Search } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { SearchForm, type SearchFormVariant } from '@/components/search-form';
-
-/** False when the element or any ancestor is display: none (e.g. `hidden sm:inline-flex` on a phone). */
-function isRendered(element: HTMLElement | null): boolean {
-  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
-    if (window.getComputedStyle(node).display === 'none') return false;
-  }
-  return element !== null;
-}
+import { isRendered, SearchForm, type SearchFormVariant } from '@/components/search-form';
 
 interface SearchToggleProps {
   action: string;
