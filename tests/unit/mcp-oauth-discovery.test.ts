@@ -173,6 +173,40 @@ describe("registerMcpOAuthClient", () => {
     expect(mocks.clientCreate).toHaveBeenCalledOnce();
   });
 
+  it("accepts a refresh_token request but registers authorization_code only", async () => {
+    mocks.clientCreate.mockImplementation(async ({ data }) => ({
+      ...data,
+      id: "row_2",
+      createdAt: new Date("2026-09-23T12:00:00.000Z"),
+    }));
+
+    const result = await registerMcpOAuthClient({
+      client_name: "Claude Code",
+      redirect_uris: ["http://localhost:53682/callback"],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.grant_types).toEqual(["authorization_code"]);
+    expect(mocks.clientCreate.mock.calls[0][0].data.grantTypes).toEqual([
+      "authorization_code",
+    ]);
+  });
+
+  it("still rejects other unsupported grant types", async () => {
+    const result = await registerMcpOAuthClient({
+      redirect_uris: ["http://localhost:53682/callback"],
+      grant_types: ["authorization_code", "client_credentials"],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toBe("invalid_client_metadata");
+    expect(mocks.clientCreate).not.toHaveBeenCalled();
+  });
+
   it("rejects missing redirect_uris", async () => {
     const result = await registerMcpOAuthClient({ client_name: "x" });
     expect(result.ok).toBe(false);

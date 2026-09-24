@@ -212,8 +212,12 @@ export async function registerMcpOAuthClient(
         status: 400,
       };
     }
+    // MCP clients (Claude Code among them) routinely request refresh_token
+    // alongside authorization_code. RFC 7591 §3.2.1 lets the server register
+    // a narrower set, so tolerate it here; the client is still registered for
+    // authorization_code only and no refresh token is ever issued.
     for (const g of input.grant_types) {
-      if (g !== "authorization_code") {
+      if (g !== "authorization_code" && g !== "refresh_token") {
         return {
           ok: false,
           error: "invalid_client_metadata",
