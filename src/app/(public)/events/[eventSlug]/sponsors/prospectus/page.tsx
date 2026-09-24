@@ -3,6 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import Atai2027Prospectus from "@/components/prospectus/atai-2027-prospectus";
 import { prisma } from "@/lib/db";
 import { boothAvailability } from "@/lib/services/sponsorship-read";
 import {
@@ -57,6 +58,15 @@ export default async function ProspectusPage({
   params: Promise<{ eventSlug: string }>;
 }) {
   const { eventSlug } = await params;
+  // The 2027 public prospectus is editorial HTML. Commercial terms are sent directly.
+  if (eventSlug === "all-things-ai-2027") {
+    const publishedEvent = await prisma.event.findUnique({
+      where: { slug: eventSlug },
+      select: { id: true },
+    });
+    if (!publishedEvent) notFound();
+    return <Atai2027Prospectus />;
+  }
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     include: {

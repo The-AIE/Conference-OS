@@ -3,11 +3,11 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-export const dynamic = 'force-dynamic';
+export const dynamic = "force-dynamic";
 
-import { prisma } from '@/lib/db';
-import { notFound } from 'next/navigation';
-import Link from 'next/link';
+import { prisma } from "@/lib/db";
+import { notFound } from "next/navigation";
+import Link from "next/link";
 import {
   Users,
   Medal,
@@ -17,7 +17,7 @@ import {
   HandHeart,
   CheckCircle2,
   type LucideIcon,
-} from 'lucide-react';
+} from "lucide-react";
 
 interface ScholarshipPageProps {
   params: Promise<{
@@ -30,33 +30,39 @@ const SCHOLARSHIP_CATEGORIES: Record<
   { title: string; description: string; Icon: LucideIcon }
 > = {
   UNDERREPRESENTED_IN_TECH: {
-    title: 'Underrepresented in Tech',
-    description: 'For individuals from groups underrepresented in technology including women, BIPOC, LGBTQ+, and people with disabilities.',
+    title: "Underrepresented in Tech",
+    description:
+      "For individuals from groups underrepresented in technology including women, BIPOC, LGBTQ+, and people with disabilities.",
     Icon: Users,
   },
   VETERAN: {
-    title: 'Veteran',
-    description: 'For military veterans transitioning to tech careers or looking to deepen their technical expertise.',
+    title: "Veteran",
+    description:
+      "For military veterans transitioning to tech careers or looking to deepen their technical expertise.",
     Icon: Medal,
   },
   MILITARY_FAMILY: {
-    title: 'Military Family',
-    description: 'For active duty, reserve, and military family members seeking professional development in technology.',
+    title: "Military Family",
+    description:
+      "For active duty, reserve, and military family members seeking professional development in technology.",
     Icon: HeartHandshake,
   },
   STUDENT: {
-    title: 'Student',
-    description: 'For high school, undergraduate, and graduate students pursuing technology education.',
+    title: "Student",
+    description:
+      "For high school, undergraduate, and graduate students pursuing technology education.",
     Icon: GraduationCap,
   },
   CAREER_TRANSITION: {
-    title: 'Career Transition',
-    description: 'For professionals transitioning into technology from other industries.',
+    title: "Career Transition",
+    description:
+      "For professionals transitioning into technology from other industries.",
     Icon: Repeat,
   },
   NONPROFIT_PARTNER: {
-    title: 'Nonprofit Partner',
-    description: 'For employees of nonprofit organizations and social impact organizations.',
+    title: "Nonprofit Partner",
+    description:
+      "For employees of nonprofit organizations and social impact organizations.",
     Icon: HandHeart,
   },
 };
@@ -69,12 +75,15 @@ export async function generateMetadata({
   const { eventSlug } = await params;
   const event = await prisma.event.findUnique({ where: { slug: eventSlug } });
   return {
-    title: event ? `Scholarships — ${event.name}` : 'Scholarships',
+    title: event ? `Scholarships — ${event.name}` : "Scholarships",
   };
 }
 
-export default async function ScholarshipPage({ params }: ScholarshipPageProps) {
+export default async function ScholarshipPage({
+  params,
+}: ScholarshipPageProps) {
   const { eventSlug } = await params;
+  const isAtai2027 = eventSlug === "all-things-ai-2027";
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: {
@@ -93,16 +102,41 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
         {/* Header */}
         <div className="text-center mb-12">
           <h1 className="text-4xl sm:text-5xl font-bold text-slate-900 dark:text-white mb-4">
-            {event.name} Scholarships
+            {event.name}{" "}
+            {isAtai2027 ? "Ada Lovelace Scholarships" : "Scholarships"}
           </h1>
           <p className="text-xl text-slate-600 dark:text-slate-300 mb-6">
-            We believe in making tech events accessible to everyone. Our scholarships remove barriers and support diverse voices.
+            {isAtai2027
+              ? "Ada Lovelace saw possibilities for computers beyond calculation. We see that same horizon in AI, and we want everyone to participate. These scholarships help students, career changers and people historically underrepresented in technology build practical skills."
+              : "We believe in making tech events accessible to everyone. Our scholarships remove barriers and support diverse voices."}
           </p>
+
+          {isAtai2027 && (
+            <div className="mx-auto mb-8 max-w-3xl rounded-xl bg-nebula-50 p-6 text-left text-slate-800 dark:bg-slate-800 dark:text-slate-100">
+              <p className="mb-3 text-lg font-semibold">
+                1,000+ scholarships in 2026. 500 guaranteed in 2027.
+              </p>
+              <p>
+                More scholarships may be available based on attendance and
+                sponsorship. Sponsors fund seats; a nonprofit partner selects
+                participants. Every sponsor is recognized for helping future AI
+                leaders and a diverse North Carolina workforce take part.
+              </p>
+            </div>
+          )}
 
           {!event.scholarshipOpen && (
             <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-900 rounded-lg p-4 mb-8 inline-block">
               <p className="text-amber-900 dark:text-amber-200 font-medium">
                 Scholarship applications are currently closed. Check back soon!
+                {isAtai2027 && (
+                  <Link
+                    href={`/events/${eventSlug}/save-the-date`}
+                    className="ml-2 underline underline-offset-4"
+                  >
+                    Get application announcements
+                  </Link>
+                )}
               </p>
             </div>
           )}
@@ -147,19 +181,35 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
           </h2>
           <ul className="grid md:grid-cols-2 gap-4 text-slate-700 dark:text-slate-300">
             <li className="flex items-start">
-              <CheckCircle2 className="h-5 w-5 text-nebula-600 dark:text-blue-400 mr-3 shrink-0 mt-0.5" aria-hidden="true" />
+              <CheckCircle2
+                className="h-5 w-5 text-nebula-600 dark:text-blue-400 mr-3 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
               <span>Free admission to the full conference</span>
             </li>
             <li className="flex items-start">
-              <CheckCircle2 className="h-5 w-5 text-nebula-600 dark:text-blue-400 mr-3 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Access to all sessions and workshops</span>
+              <CheckCircle2
+                className="h-5 w-5 text-nebula-600 dark:text-blue-400 mr-3 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <span>
+                {isAtai2027
+                  ? "Conference sessions; training workshop access depends on the scholarship awarded"
+                  : "Access to all sessions and workshops"}
+              </span>
             </li>
             <li className="flex items-start">
-              <CheckCircle2 className="h-5 w-5 text-nebula-600 dark:text-blue-400 mr-3 shrink-0 mt-0.5" aria-hidden="true" />
+              <CheckCircle2
+                className="h-5 w-5 text-nebula-600 dark:text-blue-400 mr-3 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
               <span>Networking opportunities with industry professionals</span>
             </li>
             <li className="flex items-start">
-              <CheckCircle2 className="h-5 w-5 text-nebula-600 dark:text-blue-400 mr-3 shrink-0 mt-0.5" aria-hidden="true" />
+              <CheckCircle2
+                className="h-5 w-5 text-nebula-600 dark:text-blue-400 mr-3 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
               <span>Included meals and refreshments</span>
             </li>
           </ul>
@@ -176,7 +226,8 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
                 When will I hear back about my application?
               </h3>
               <p className="text-slate-600 dark:text-slate-300 text-sm">
-                We review applications on a rolling basis and typically respond within 5 business days. You&apos;ll receive updates via email.
+                We review applications on a rolling basis and typically respond
+                within 5 business days. You&apos;ll receive updates via email.
               </p>
             </div>
             <div className="bg-white dark:bg-slate-800 rounded-lg p-6 border border-slate-200 dark:border-slate-700">
@@ -184,7 +235,8 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
                 Can I apply for multiple scholarship categories?
               </h3>
               <p className="text-slate-600 dark:text-slate-300 text-sm">
-                You can only submit one application, but you can select the category that best describes your situation.
+                You can only submit one application, but you can select the
+                category that best describes your situation.
               </p>
             </div>
             <div className="bg-white dark:bg-slate-800 rounded-lg p-6 border border-slate-200 dark:border-slate-700">
@@ -192,7 +244,8 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
                 Is there an application fee?
               </h3>
               <p className="text-slate-600 dark:text-slate-300 text-sm">
-                No, scholarship applications are completely free to submit. There are no hidden fees or charges.
+                No, scholarship applications are completely free to submit.
+                There are no hidden fees or charges.
               </p>
             </div>
           </div>

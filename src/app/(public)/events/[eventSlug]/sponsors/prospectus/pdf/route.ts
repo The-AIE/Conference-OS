@@ -53,6 +53,17 @@ export async function GET(
   context: { params: Promise<{ eventSlug: string }> }
 ) {
   const { eventSlug } = await context.params;
+  // Retire the public download, including requests using an old bookmark.
+  if (eventSlug === 'all-things-ai-2027') {
+    return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sponsorship opportunities — All Things AI 2027</title></head><body><main><h1>Explore All Things AI 2027 sponsorships</h1><p>Our team shares package details directly.</p><p><a href="/events/all-things-ai-2027/sponsors/prospectus">View sponsorship opportunities</a></p><p><a href="mailto:sponsors@allthingsai.org">Contact the sponsorship team</a></p></main></body></html>`, {
+      status: 410,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'private, no-store',
+        'X-Robots-Tag': 'noindex',
+      },
+    });
+  }
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: {
