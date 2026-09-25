@@ -51,6 +51,29 @@ export type McpPermission = "mcp";
 export const MCP_SCOPE_EXPENSES_WRITE = "expenses:write";
 
 /**
+ * Distinct scope for legal-document and event-policy writes (#2084).
+ * Granting event_admin or expenses:write must NOT confer legal text write.
+ * Not included in DEFAULT_SCOPES_FOR_ROLE — mint it explicitly, or obtain
+ * it by being a Clerk MCP admin (see CLERK_MCP_ADMIN_SCOPES).
+ */
+export const MCP_SCOPE_LEGAL_WRITE = "legal:write";
+
+/**
+ * Scopes stamped on a Clerk MCP admin and on the API key OAuth mints for
+ * that human. Ordinary API keys do not receive these extra scopes via
+ * DEFAULT_SCOPES_FOR_ROLE.
+ *
+ * Already-minted OAuth keys keep the scopes they were issued until the
+ * client re-authorizes. Access tokens last at most 24h. This list is not
+ * written back onto existing ApiKey rows.
+ */
+export const CLERK_MCP_ADMIN_SCOPES = [
+  "mcp",
+  MCP_SCOPE_EXPENSES_WRITE,
+  MCP_SCOPE_LEGAL_WRITE,
+] as const;
+
+/**
  * Mintable MCP roles stored on ApiKey.mcpRole.
  * Null / missing role on a key means read-only (see roleRank).
  */
@@ -171,10 +194,22 @@ export type AuthorizeResult =
  * @param ctx           the caller (from the validated API key)
  * @param targetEventId the eventId the caller passed in the tool args (or null)
  */
+export interface AuthorizeToolCallOptions {
+  /**
+   * Event-tier role, no event target (#2084 org-wide legal tools).
+   * Does not relax step 4 for callers that leave this unset.
+   * A system-wide principal (ctx.eventId === null) may omit eventId; the
+   * authorized event id is null even if the client passed one. A principal
+   * with a non-null ctx.eventId is refused here, before the handler runs.
+   */
+  noEventTarget?: boolean;
+}
+
 export function authorizeToolCall(
   tier: McpToolTier,
   ctx: McpAuthContext,
-  targetEventId: string | null
+  targetEventId: string | null,
+  options?: AuthorizeToolCallOptions
 ): AuthorizeResult {
   // 1) Role must reach the tool's tier.
   if (!roleCanReach(ctx.role, tier)) {
@@ -189,6 +224,24 @@ export function authorizeToolCall(
       code: -32003, // application-defined: forbidden
       message: `This tool requires the ${need} role or higher.`,
     };
+  }
+
+  // Org-wide tools (noEventTarget): event-tier role, but there is no event
+  // to target. Step 4 below is unchanged for every other tool — a system-wide
+  // key still must pass eventId for an ordinary event-tier call.
+  // Refusal uses ctx.eventId (the principal), not the client argument, so a
+  // system-wide caller who also passes a dummy eventId is still allowed and
+  // the authorized event id stays null.
+  if (options?.noEventTarget === true) {
+    if (ctx.eventId !== null) {
+      return {
+        ok: false,
+        code: -32003,
+        message:
+          "This tool is organization-wide and refuses event-scoped principals. Use a system-wide key (eventId null).",
+      };
+    }
+    return { ok: true, eventId: null };
   }
 
   // 2) System-tier tools are cross-event by nature; no event scoping.

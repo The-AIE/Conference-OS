@@ -19,7 +19,7 @@ import { validateApiKey } from "./api-auth";
 import { isClerkConfigured } from "./auth";
 import {
   CLERK_MCP_ADMIN_ROLE,
-  MCP_SCOPE_EXPENSES_WRITE,
+  CLERK_MCP_ADMIN_SCOPES,
   type McpAuthContext,
 } from "./mcp-acl";
 import {
@@ -191,9 +191,9 @@ async function resolveClerkViaAuthHelper(): Promise<
       keyId: userId,
       eventId: null,
       // Clerk MCP admins (publicMetadata.mcpAdmin=true) deliberately hold
-      // event_admin and may write expense/budget data. API keys still must
-      // mint expenses:write explicitly — not granted via DEFAULT_SCOPES_FOR_ROLE.
-      scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE],
+      // event_admin plus expenses:write and legal:write. API keys still must
+      // mint those scopes explicitly — not granted via DEFAULT_SCOPES_FOR_ROLE.
+      scopes: [...CLERK_MCP_ADMIN_SCOPES],
       role: CLERK_MCP_ADMIN_ROLE,
       principalType: "CLERK",
       clerkUserId: userId,
@@ -230,9 +230,9 @@ async function buildClerkMcpContext(
     keyId: userId,
     eventId: null,
     // Clerk MCP admins (publicMetadata.mcpAdmin=true) deliberately hold
-    // event_admin and may write expense/budget data. API keys still must
-    // mint expenses:write explicitly — not granted via DEFAULT_SCOPES_FOR_ROLE.
-    scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE],
+    // event_admin plus expenses:write and legal:write. API keys still must
+    // mint those scopes explicitly — not granted via DEFAULT_SCOPES_FOR_ROLE.
+    scopes: [...CLERK_MCP_ADMIN_SCOPES],
     role: CLERK_MCP_ADMIN_ROLE,
     principalType: "CLERK",
     clerkUserId: userId,

@@ -48,7 +48,7 @@ vi.mock("bcryptjs", () => ({
   },
 }));
 
-import { MCP_SCOPE_EXPENSES_WRITE } from "@/lib/mcp-acl";
+import { MCP_SCOPE_EXPENSES_WRITE, MCP_SCOPE_LEGAL_WRITE } from "@/lib/mcp-acl";
 import {
   MCP_OAUTH_CLIENT_ID_PREFIX,
   MCP_OAUTH_CODE_CHALLENGE_METHOD,
@@ -322,14 +322,17 @@ describe("exchangeAuthorizationCode (token endpoint)", () => {
     if (!result.ok) return;
     expect(result.token_type).toBe("Bearer");
     expect(result.access_token).toMatch(/^cos_[0-9a-f]{48}$/);
-    // Exact grant: connector tokens carry expenses:write (authorize-time
-    // mcpAdmin gate). Mutation-sensitive — do not loosen to toContain.
-    expect(result.scope).toBe(["mcp", MCP_SCOPE_EXPENSES_WRITE].join(" "));
+    // Exact grant: connector tokens carry expenses:write and legal:write
+    // (authorize-time mcpAdmin gate). Mutation-sensitive — do not loosen
+    // to toContain. Spelled out so a shared constant cannot hide a drop.
+    expect(result.scope).toBe(
+      ["mcp", MCP_SCOPE_EXPENSES_WRITE, MCP_SCOPE_LEGAL_WRITE].join(" ")
+    );
     expect(result.expires_in).toBeGreaterThan(0);
     expect(mocks.apiKeyCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE],
+          scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE, MCP_SCOPE_LEGAL_WRITE],
           mcpRole: "event_admin",
           eventId: null,
           createdBy: "user_mcp_admin",

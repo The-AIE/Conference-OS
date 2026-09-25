@@ -6,6 +6,7 @@
 import { isDeniedMcpTool, roleCanReach, type McpAuthContext } from "../mcp-acl";
 import { MCP_CRM_TOOLS } from "../mcp-crm";
 import { MCP_EXPENSE_TOOLS } from "../mcp-expenses";
+import { MCP_POLICY_TOOLS } from "../mcp-policies";
 import { MCP_KARMA_TOOLS } from "../mcp-karma";
 import { MCP_DESIGN_TOOLS } from "../mcp-design";
 import { MCP_INSTALL_TOOLS } from "../mcp-install-updates";
@@ -701,6 +702,24 @@ const REGISTRY: ToolDescriptor[] = [
       t.behaviorSummary,
       t.tier,
       t.write
+    ),
+  })),
+
+  // ── Legal / policies (#2084) — event policies + org-wide legal docs ──
+  ...MCP_POLICY_TOOLS.map((t) => ({
+    tier: t.tier,
+    write: t.write,
+    requiredScopes: t.requiredScopes,
+    noEventTarget: t.noEventTarget,
+    handler: t.handler,
+    def: makeDef(
+      t.name,
+      t.description,
+      t.inputSchema,
+      t.behaviorSummary,
+      t.tier,
+      t.write,
+      t.requiredScopes
     ),
   })),
 

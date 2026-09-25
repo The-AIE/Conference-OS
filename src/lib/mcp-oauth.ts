@@ -12,10 +12,15 @@
  *
  * Does NOT invent a new credential type: token exchange mints a short-lived
  * ConferenceOS API key (`cos_…`) with the same role and deliberate scopes the
- * Clerk mcpAdmin path already grants (`event_admin` + `mcp` + `expenses:write`).
- * Keys are minted only after the authorize-time mcpAdmin gate; ordinary API
- * keys still omit `expenses:write` (not in DEFAULT_SCOPES_FOR_ROLE). The
- * existing `resolveMcpAuth` path accepts that token unchanged.
+ * Clerk mcpAdmin path already grants (`event_admin` + `mcp` + `expenses:write`
+ * + `legal:write`). Keys are minted only after the authorize-time mcpAdmin
+ * gate; ordinary API keys still omit `expenses:write` and `legal:write`
+ * (not in DEFAULT_SCOPES_FOR_ROLE). The existing `resolveMcpAuth` path accepts
+ * that token unchanged.
+ *
+ * Tokens already minted keep their stored scopes until the client
+ * re-authorizes. Access tokens last at most 24h (MCP_OAUTH_ACCESS_TOKEN_TTL_MS).
+ * This module does not rewrite existing ApiKey rows.
  *
  * The mcpAdmin gate is the shared helper from `mcp-admin-metadata.ts` —
  * the same check `mcp-auth.ts` applies on the Clerk JWT path. Do not
@@ -26,7 +31,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ActorType } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { prisma } from "./db";
-import { CLERK_MCP_ADMIN_ROLE, MCP_SCOPE_EXPENSES_WRITE } from "./mcp-acl";
+import { CLERK_MCP_ADMIN_ROLE, CLERK_MCP_ADMIN_SCOPES } from "./mcp-acl";
 import {
   asPublicMetadata,
   isMcpAdminEnabled,
@@ -485,10 +490,13 @@ export type TokenResult =
 /**
  * Mint a short-lived cos_ API key with the same capability surface as a
  * Clerk mcpAdmin human: role event_admin, eventId null, scopes
- * ["mcp", expenses:write]. Callers must have already passed mcpAdmin=true
- * at authorize time — that gate is the deliberate-grant bar for write.
- * Reuses the same hashing/prefix scheme as mintApiKey. Does not expand
- * DEFAULT_SCOPES_FOR_ROLE (ordinary API keys still omit expenses:write).
+ * CLERK_MCP_ADMIN_SCOPES (mcp, expenses:write, legal:write). Callers must
+ * have already passed mcpAdmin=true at authorize time — that gate is the
+ * deliberate-grant bar for write. Reuses the same hashing/prefix scheme as
+ * mintApiKey. Does not expand DEFAULT_SCOPES_FOR_ROLE (ordinary API keys
+ * still omit expenses:write and legal:write). Existing keys are not
+ * rewritten; they keep minted scopes until the client re-authorizes
+ * (access tokens last at most 24h).
  */
 export async function mintMcpOAuthAccessToken(input: {
   clerkUserId: string;
@@ -514,7 +522,7 @@ export async function mintMcpOAuthAccessToken(input: {
         keyPrefix,
         // Match Clerk mcpAdmin session scopes (mcp-auth.ts). OAuth mints only
         // after authorize-time mcpAdmin=true — not a default API-key grant.
-        scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE],
+        scopes: [...CLERK_MCP_ADMIN_SCOPES],
         // Same role as CLERK_MCP_ADMIN_ROLE; system-wide (null eventId) like humans.
         mcpRole: CLERK_MCP_ADMIN_ROLE,
         eventId: null,
@@ -695,6 +703,6 @@ export async function exchangeAuthorizationCode(
     token_type: "Bearer",
     expires_in: minted.expiresIn,
     // Space-delimited granted scopes — must match mintMcpOAuthAccessToken.
-    scope: ["mcp", MCP_SCOPE_EXPENSES_WRITE].join(" "),
+    scope: CLERK_MCP_ADMIN_SCOPES.join(" "),
   };
 }

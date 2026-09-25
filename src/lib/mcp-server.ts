@@ -235,8 +235,11 @@ export async function handleMcpRequest(
     }
 
     // ── ACL: role tier + event scoping ──
+    // noEventTarget is per tool. It does not relax step 4 for other tools.
     const targetEventId = str(toolParams.eventId) ?? null;
-    const authz = authorizeToolCall(tool.tier, ctx, targetEventId);
+    const authz = authorizeToolCall(tool.tier, ctx, targetEventId, {
+      noEventTarget: tool.noEventTarget === true,
+    });
     if (!authz.ok) {
       return {
         jsonrpc: "2.0",

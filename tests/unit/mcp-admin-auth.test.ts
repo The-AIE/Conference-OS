@@ -11,6 +11,7 @@ import {
   isDeniedMcpTool,
   mcpAuditActor,
   MCP_SCOPE_EXPENSES_WRITE,
+  MCP_SCOPE_LEGAL_WRITE,
   MCP_TOOL_DENYLIST,
   roleCanReach,
   type McpAuthContext,
@@ -58,8 +59,10 @@ describe("Clerk content-only MCP principal", () => {
   const clerkCtx: McpAuthContext = {
     keyId: "user_abc",
     eventId: null,
-    // Mirrors resolveMcpAuth Clerk admin scopes (#1188 expenses:write grant).
-    scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE],
+    // Mirrors resolveMcpAuth Clerk admin scopes (#1188 expenses:write,
+    // #2084 legal:write). The live equality pins are in
+    // mcp-auth-resolver.test.ts and mcp-oauth-discovery.test.ts.
+    scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE, MCP_SCOPE_LEGAL_WRITE],
     role: CLERK_MCP_ADMIN_ROLE,
     principalType: "CLERK",
     clerkUserId: "user_abc",

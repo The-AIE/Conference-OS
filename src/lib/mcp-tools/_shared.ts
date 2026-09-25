@@ -80,6 +80,12 @@ export interface ToolDescriptor {
    * Enforced at tools/call via principalHasScopes — fail closed.
    */
   requiredScopes?: readonly string[];
+  /**
+   * Event-tier tool with no event target (#2084). authorizeToolCall allows
+   * a system-wide principal to omit eventId and refuses a non-null
+   * ctx.eventId before the handler. Unset for every other tool.
+   */
+  noEventTarget?: boolean;
   handler: ToolHandler;
 }
 
