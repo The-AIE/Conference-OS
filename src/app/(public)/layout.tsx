@@ -13,6 +13,7 @@ import {
   getPublicFamilyNav,
 } from '@/lib/public-brand';
 import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
+import { SiteAnalytics } from '@/components/analytics/site-analytics';
 import PublicLayoutClient from './public-layout-client';
 
 /**
@@ -63,7 +64,9 @@ export default async function PublicLayout({
       initialBrand={brand}
       initialHomepageCampaignPhase={homepageCampaignState?.phase ?? null}
     >
+      <SiteAnalytics position="before" />
       {children}
+      <SiteAnalytics position="after" />
     </PublicLayoutClient>
   );
 }

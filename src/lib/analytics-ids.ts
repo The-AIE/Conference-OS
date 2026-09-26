@@ -25,9 +25,14 @@ function match(pattern: RegExp, value: string | null | undefined): string | null
   return pattern.test(trimmed) ? trimmed : null;
 }
 
-/** GA4 measurement id (`G-XXXXXXXXXX`) or null when absent/malformed. */
+/**
+ * GA4 measurement id (`G-XXXXXXXXXX`), uppercased, or null when absent
+ * or malformed. One canonical form so config, script-id dedupe, and
+ * site/event equality all compare the same string.
+ */
 export function safeGaMeasurementId(value: string | null | undefined): string | null {
-  return match(GA_MEASUREMENT_ID, value);
+  const id = match(GA_MEASUREMENT_ID, value);
+  return id ? id.toUpperCase() : null;
 }
 
 /** Numeric Meta pixel id or null when absent/malformed. */

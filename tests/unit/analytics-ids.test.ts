@@ -15,6 +15,7 @@ import {
 describe('analytics id validation', () => {
   it('accepts vendor-shaped ids', () => {
     expect(safeGaMeasurementId(' G-ABC1234567 ')).toBe('G-ABC1234567');
+    expect(safeGaMeasurementId('g-abc1234567')).toBe('G-ABC1234567');
     expect(safeMetaPixelId('123456789012345')).toBe('123456789012345');
     expect(safeLinkedinPartnerId('1234567')).toBe('1234567');
   });
@@ -37,6 +38,7 @@ describe('analytics id validation', () => {
 
   it('normalizeAnalyticsId clears empties and throws on malformed input', () => {
     expect(normalizeAnalyticsId('gaMeasurementId', '  ')).toBeNull();
+    expect(normalizeAnalyticsId('gaMeasurementId', 'g-abc1234567')).toBe('G-ABC1234567');
     expect(normalizeAnalyticsId('metaPixelId', '123456')).toBe('123456');
     expect(() => normalizeAnalyticsId('gaMeasurementId', 'G-1\\')).toThrow(
       /Invalid gaMeasurementId/

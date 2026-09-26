@@ -272,11 +272,17 @@ describe("public event layout wiring (read, not assumed)", () => {
   });
 
   it("renders GA4 / Meta / LinkedIn from dedicated fields, not customHeadScripts", () => {
-    expect(src).toContain("safeGaMeasurementId(event.gaMeasurementId)");
-    expect(src).toContain("safeMetaPixelId(event.metaPixelId)");
+    expect(src).toContain("eventGaMeasurementId: event.gaMeasurementId");
+    expect(src).toContain("eventMetaPixelId: event.metaPixelId");
     expect(src).toContain("safeLinkedinPartnerId(event.linkedinPartnerId)");
-    expect(src).toContain("https://www.googletagmanager.com/gtag/js");
-    expect(src).toContain("https://connect.facebook.net/en_US/fbevents.js");
+    const tags = readFileSync(
+      path.join(process.cwd(), "src/lib/analytics-tags.ts"),
+      "utf8",
+    );
+    expect(tags).toContain("safeGaMeasurementId");
+    expect(tags).toContain("safeMetaPixelId");
+    expect(tags).toContain("https://www.googletagmanager.com/gtag/js");
+    expect(tags).toContain("https://connect.facebook.net/en_US/fbevents.js");
     expect(src).toContain(
       "https://snap.licdn.com/li.lms-analytics/insight.min.js",
     );

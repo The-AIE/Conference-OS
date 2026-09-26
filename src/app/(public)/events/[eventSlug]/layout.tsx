@@ -20,6 +20,10 @@ import {
   DemoOptInBanner,
   DemoRoleSelector,
 } from '@/components/demo-discovery';
+import {
+  AnalyticsSnippets,
+  siteAnalyticsEnv,
+} from '@/components/analytics/site-analytics';
 import { EventPublicFooter } from '@/components/event-public-footer';
 import { getEventFooterOverride } from '@/lib/nav-items-query';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
@@ -36,11 +40,8 @@ import {
 import { buildEventSegmentIcons } from '@/lib/event-favicon';
 import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
 import { resolveOrganizationIcons, withLegacySiteIcon } from '@/lib/site-favicon';
-import {
-  safeGaMeasurementId,
-  safeLinkedinPartnerId,
-  safeMetaPixelId,
-} from '@/lib/analytics-ids';
+import { safeLinkedinPartnerId } from '@/lib/analytics-ids';
+import { buildPublicAnalyticsPlan } from '@/lib/analytics-tags';
 
 interface EventPublicLayoutProps {
   children: ReactNode;
@@ -153,10 +154,13 @@ export default async function EventPublicLayout({
   const organization = await getOrganization();
   const { css: themeCss, fontKey } = resolveEventThemeCss(organization, event);
   const font = THEME_FONTS[fontKey] ?? null;
-  // Rendered inside inline script bodies — only vendor-shaped ids are emitted.
-  const ga = safeGaMeasurementId(event.gaMeasurementId);
-  const pixel = safeMetaPixelId(event.metaPixelId);
+  // LinkedIn stays event-only. GA4 / Meta: only ids the site layer did not configure.
   const li = safeLinkedinPartnerId(event.linkedinPartnerId);
+  const eventAnalytics = buildPublicAnalyticsPlan({
+    ...siteAnalyticsEnv(),
+    eventGaMeasurementId: event.gaMeasurementId,
+    eventMetaPixelId: event.metaPixelId,
+  });
   // Middleware-issued CSP nonce (#505) so analytics next/script tags match
   // script-src 'nonce-…' (Next also stamps its own boot scripts from the
   // request CSP header).
@@ -204,35 +208,7 @@ export default async function EventPublicLayout({
       )}
       {themeCss && <style dangerouslySetInnerHTML={{ __html: themeCss }} />}
 
-      {/* Google Analytics 4 */}
-      {ga && (
-        <>
-          <Script
-            src={`https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(ga)}`}
-            strategy="afterInteractive"
-            nonce={nonce}
-          />
-          <Script id="ga4-init" strategy="afterInteractive" nonce={nonce}>
-            {`window.dataLayer = window.dataLayer || [];
-function gtag(){dataLayer.push(arguments);}
-gtag('js', new Date());
-gtag('config', '${ga}');`}
-          </Script>
-        </>
-      )}
-
-      {/* Meta Pixel */}
-      {pixel && (
-        <Script id="meta-pixel" strategy="afterInteractive" nonce={nonce}>
-          {`!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
-n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
-t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
-document,'script','https://connect.facebook.net/en_US/fbevents.js');
-fbq('init', '${pixel}');
-fbq('track', 'PageView');`}
-        </Script>
-      )}
+      <AnalyticsSnippets snippets={eventAnalytics.event} nonce={nonce} />
 
       {/* LinkedIn Insight Tag */}
       {li && (

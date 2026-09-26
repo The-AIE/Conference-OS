@@ -27,6 +27,7 @@ import {
   validateDatabaseUrlTls,
   validateNonProductionDatabaseIsolation,
 } from '../src/lib/database-url';
+import { safeGaMeasurementId, safeMetaPixelId } from '../src/lib/analytics-ids';
 
 type Level = 'required' | 'required-prod' | 'feature';
 interface Check {
@@ -174,6 +175,10 @@ const CHECKS: Check[] = [
     validate: v => /^\+\d{8,15}$/.test(v) ? null : 'must be E.164 (+12345678900)' },
   { key: 'ANTHROPIC_API_KEY', level: 'feature', feature: 'AI support chatbot', hint: 'console.anthropic.com.' },
   { key: 'UPLOADTHING_TOKEN', level: 'feature', feature: 'Uploads (maps/photos/assets)', hint: 'uploadthing.com dashboard.' },
+  { key: 'SITE_GA_MEASUREMENT_ID', level: 'feature', feature: 'Site-wide analytics', hint: 'Optional GA4 measurement id (G-XXXXXXXX) on every public page. Server-only.',
+    validate: v => safeGaMeasurementId(v) ? null : 'expected a GA4 id like G-XXXXXXXXXX' },
+  { key: 'SITE_META_PIXEL_ID', level: 'feature', feature: 'Site-wide analytics', hint: 'Optional numeric Meta pixel id on every public page. Server-only.',
+    validate: v => safeMetaPixelId(v) ? null : 'expected a numeric pixel id' },
   { key: 'NEXT_PUBLIC_UMAMI_SCRIPT_URL', level: 'feature', feature: 'Umami analytics', hint: 'Your Umami instance script URL.' },
   { key: 'NEXT_PUBLIC_POSTHOG_KEY', level: 'feature', feature: 'PostHog product analytics', hint: 'PostHog project API key (phc_...).' },
   { key: 'NEXT_PUBLIC_UMAMI_WEBSITE_ID', level: 'feature', feature: 'Umami analytics', hint: 'Website ID from Umami.' },
