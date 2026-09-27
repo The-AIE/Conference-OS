@@ -2,6 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "node scripts/build.mjs",
   "crons": [
-    { "path": "/api/meetup/sync", "schedule": "0 13 * * *" }
+    { "path": "/api/meetup/sync", "schedule": "0 13 * * *" },
+    { "path": "/api/meetup/recordings-sync", "schedule": "15 13 * * *" }
   ]
 }

@@ -174,7 +174,10 @@ const PROTECTED_ROUTE_PATTERNS = [
  * No header, a wrong token, POST, or a sibling path still gets normal Clerk
  * protection, and the route handler re-verifies the token before any work.
  */
-const CRON_BEARER_ROUTES: ReadonlySet<string> = new Set(["/api/meetup/sync"]);
+const CRON_BEARER_ROUTES: ReadonlySet<string> = new Set([
+  "/api/meetup/sync",
+  "/api/meetup/recordings-sync",
+]);
 
 // Constant-time compare without node:crypto (not available to middleware).
 function constantTimeEqual(a: string, b: string): boolean {

@@ -44,6 +44,7 @@ Audience legend:
 | POST, GET | `/api/integrations/meta/disconnect` | platform | clerk_session | `src/app/api/integrations/meta/disconnect/route.ts` |
 | GET | `/api/invoices/{token}/pdf` | public | invoice_token | `src/app/api/invoices/[token]/pdf/route.ts` |
 | POST, GET | `/api/mcp` | mcp | mcp_dual / none (GET) | `src/app/api/mcp/route.ts` |
+| POST, GET | `/api/meetup/recordings-sync` | platform | cron_or_admin | `src/app/api/meetup/recordings-sync/route.ts` |
 | POST, GET | `/api/meetup/sync` | platform | cron_or_admin | `src/app/api/meetup/sync/route.ts` |
 | GET | `/api/og/quote-card` | public | none | `src/app/api/og/quote-card/route.tsx` |
 | GET | `/api/og/speaker-card` | public | none | `src/app/api/og/speaker-card/route.tsx` |

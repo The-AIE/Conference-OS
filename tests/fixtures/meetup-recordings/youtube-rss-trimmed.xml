@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?channel_id=UCWMq_g23I5ed4np-5HO-4uw"/>
+ <id>yt:channel:WMq_g23I5ed4np-5HO-4uw</id>
+ <yt:channelId>WMq_g23I5ed4np-5HO-4uw</yt:channelId>
+ <title>All Things AI</title>
+ <link rel="alternate" href="https://www.youtube.com/channel/UCWMq_g23I5ed4np-5HO-4uw"/>
+ <author>
+  <name>All Things AI</name>
+  <uri>https://www.youtube.com/channel/UCWMq_g23I5ed4np-5HO-4uw</uri>
+ </author>
+ <published>2025-03-28T11:35:48+00:00</published>
+ <entry>
+  <id>yt:video:1hEOLLkGb2Y</id>
+  <yt:videoId>1hEOLLkGb2Y</yt:videoId>
+  <yt:channelId>UCWMq_g23I5ed4np-5HO-4uw</yt:channelId>
+  <title>Lunch &amp; Learn: Vibe Coding, Take Two — Ship Production Apps</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=1hEOLLkGb2Y"/>
+  <author>
+   <name>All Things AI</name>
+   <uri>https://www.youtube.com/channel/UCWMq_g23I5ed4np-5HO-4uw</uri>
+  </author>
+  <published>2026-09-16T17:29:57+00:00</published>
+  <updated>2026-09-17T18:29:44+00:00</updated>
+  <media:group>
+   <media:title>Lunch &amp; Learn: Vibe Coding, Take Two — Ship Production Apps</media:title>
+   <media:content url="https://www.youtube.com/v/1hEOLLkGb2Y?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i2.ytimg.com/vi/1hEOLLkGb2Y/hqdefault.jpg" width="480" height="360"/>
+   <media:description>In Part One, you saw how AI can build a working web app from a plain-English description. This is the honest follow-up: what does it take to ship something real? An app customers actually use. An app that handles data you care about. An app that can't fall over on a Tuesday.
+
+Good news: you still don't need to become an engineer. You need a lightweight process — the same discipline professional software teams use, minus the jargon. Mark Hinkle walks through the software development lifecycle the way a business owner should hear it: a practical checklist for keeping AI-built apps from becoming AI-built messes.
+
+Recorded live on 15 September 2026 as part of the All Things AI Lunch and Learn series. Presented by Mark Hinkle, CEO of Peripety Labs, publisher of The AIE Network, and co-organizer of the All Things AI conference.
+
+What you'll take away:
+• How to tell a prototype from a production app
+• Plan, build, test, deploy, maintain — without the jargon
+• Version control, and why it's your undo button
+• Using AI to review AI-written code
+• When to bring in a professional developer
+
+Slides — https://drive.google.com/file/d/1q6jzQWiYHTxyMuKpYYiBGqtomHeSBIpY/view
+
+Part One — Vibe Coding for Business Users — https://www.youtube.com/watch?v=TgvhdSRs0FQ
+
+More Lunch and Learn replays — https://www.youtube.com/playlist?list=PLSSFNrVNTBEP5xAOMNDQMLhzxCOCyrvZv
+
+Free Lunch and Learn webinars run most Tuesdays at noon Eastern —
+https://theaie.net/events
+
+More from All Things AI — https://allthingsai.org</media:description>
+   <media:community>
+    <media:starRating count="0" average="0.00" min="1" max="5"/>
+    <media:statistics views="121"/>
+   </media:community>
+  </media:group>
+ </entry>
+</feed>

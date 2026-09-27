@@ -424,6 +424,23 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
   {
+    path: "/api/meetup/recordings-sync",
+    source: "src/app/api/meetup/recordings-sync/route.ts",
+    audience: "platform",
+    operations: [
+      {
+        method: "POST",
+        summary: "Add Meetup YouTube recordings as past virtual events",
+        auth: "cron_or_admin",
+      },
+      {
+        method: "GET",
+        summary: "Add Meetup YouTube recordings as past virtual events (GET)",
+        auth: "cron_or_admin",
+      },
+    ],
+  },
+  {
     path: "/api/meetup/sync",
     source: "src/app/api/meetup/sync/route.ts",
     audience: "platform",

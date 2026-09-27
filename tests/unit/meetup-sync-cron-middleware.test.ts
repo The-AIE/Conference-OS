@@ -52,6 +52,22 @@ describe("isCronBearerRequest", () => {
     expect(isCronBearerRequest(cronRequest(NextRequest))).toBe(true);
   });
 
+  it("accepts GET /api/meetup/recordings-sync with the matching bearer token", () => {
+    process.env.CRON_SECRET = SECRET;
+    expect(
+      isCronBearerRequest(
+        cronRequest(NextRequest, "http://localhost/api/meetup/recordings-sync"),
+      ),
+    ).toBe(true);
+    expect(
+      isCronBearerRequest(
+        cronRequest(NextRequest, "http://localhost/api/meetup/recordings-sync", {
+          authorization: "Bearer wrong",
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it("rejects missing, wrong, unprefixed, and near-miss tokens", () => {
     process.env.CRON_SECRET = SECRET;
     for (const authorization of [
@@ -180,6 +196,13 @@ describe("vercel.json crons", () => {
     expect(vercelConfig.crons).toContainEqual({
       path: "/api/meetup/sync",
       schedule: "0 13 * * *",
+    });
+  });
+
+  it("schedules the daily Meetup recordings sync after the schedule sync", () => {
+    expect(vercelConfig.crons).toContainEqual({
+      path: "/api/meetup/recordings-sync",
+      schedule: "15 13 * * *",
     });
   });
 

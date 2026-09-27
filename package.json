@@ -52,6 +52,7 @@
     "list:seeded": "tsx scripts/list-seeded.ts",
     "purge:seeded-events": "tsx scripts/purge-seeded-events.ts",
     "seed:org": "tsx scripts/seed-organization.ts",
+    "sync:meetup-recordings": "tsx scripts/sync-meetup-recordings.ts",
     "purge:ata": "tsx scripts/purge-ata-from-nonprod.ts",
     "status": "node scripts/generate-status.mjs",
     "agent:preflight": "node scripts/agent-preflight.mjs",

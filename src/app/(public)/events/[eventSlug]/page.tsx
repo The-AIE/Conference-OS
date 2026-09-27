@@ -78,6 +78,8 @@ import { JsonLdScript } from '@/components/json-ld-script';
 import { buildEventJsonLd } from '@/lib/json-ld';
 import { getOrganization } from '@/lib/organization';
 import { resolvePublicAppOrigin } from '@/lib/public-app-url';
+import { loadRecordingEventSession } from '@/lib/recording-event-server';
+import { RecordingEventView } from '@/components/recording-event-view';
 
 interface EventPageProps {
   params: Promise<{
@@ -268,6 +270,38 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     },
     canonical
   );
+
+  // A past virtual event that is one YouTube recording (Meetup lunch and
+  // learns ingested by /api/meetup/recordings-sync): the recording is the
+  // page, so it gets the recording-first view instead of conference sections.
+  const recording = await loadRecordingEventSession(event);
+  if (recording) {
+    return (
+      <EventWrapper
+        eventSlug={eventSlug}
+        agentName={event.agentName}
+        agentEnabled={event.agentEnabled}
+        agentGreeting={event.agentGreeting}
+        agentAvatarUrl={event.agentAvatarUrl}
+        supportEmail={event.supportEmail}
+      >
+        <JsonLdScript data={eventJsonLd} />
+        <RecordingEventView
+          youtubeId={recording.youtubeId}
+          event={{
+            name: event.name,
+            description: event.description,
+            startDate: event.startDate,
+            endDate: event.endDate,
+            timezone: event.timezone,
+            bannerUrl: event.bannerUrl,
+            websiteUrl: event.websiteUrl,
+          }}
+          session={recording}
+        />
+      </EventWrapper>
+    );
+  }
 
   if (
     shouldRenderComposedFeaturedEvent({

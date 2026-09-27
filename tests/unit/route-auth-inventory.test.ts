@@ -46,7 +46,7 @@ describe("route-auth inventory drift (CONVENTIONS.md §1.5)", () => {
   it("covers every src/app/api/**/route.{ts,tsx,js} exactly once", () => {
     expect(listInventoriedRouteFiles()).toEqual(diskFiles);
     expect(diskFiles).toHaveLength(Object.keys(ROUTE_AUTH_INVENTORY).length);
-    expect(diskFiles).toHaveLength(62);
+    expect(diskFiles).toHaveLength(63);
   });
 
   it("uses only the declared guard types", () => {

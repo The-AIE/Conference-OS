@@ -149,6 +149,7 @@ export const ROUTE_AUTH_INVENTORY: Record<string, RouteAuthGuardType> = {
   "src/app/api/invoices/[token]/pdf/route.ts": "capability_token",
   "src/app/api/mcp/route.ts": "api_key",
   "src/app/api/meetup/member-sync/route.ts": "cron_secret",
+  "src/app/api/meetup/recordings-sync/route.ts": "cron_secret",
   "src/app/api/meetup/sync/route.ts": "cron_secret",
   "src/app/api/oauth/authorize/route.ts": "clerk_session",
   "src/app/api/oauth/register/route.ts": "public",

@@ -39,14 +39,16 @@ type DirectoryEvent = {
   status: 'PUBLISHED' | 'COMPLETED';
   startDate: Date;
   endDate: Date;
-  eventType: 'CONFERENCE';
+  eventType: 'CONFERENCE' | 'VIRTUAL';
+  bannerUrl?: string | null;
   websiteUrl: string;
   venue: null;
   _count: { registrations: number; sessions: number; tracks: number };
   sessions: Array<{
     id: string;
     recordingUrl: string | null;
-    virtualSession: { recordingUrl: string | null } | null;
+    speakerName?: string | null;
+    virtualSession: { recordingUrl: string | null; youtubeVideoId?: string | null } | null;
   }>;
 };
 
@@ -317,5 +319,103 @@ describe('EventsDirectory EventCard accessible names (#2037)', () => {
       cta: 'View Recap',
       typeChip: 'Conference',
     });
+  });
+});
+
+describe('EventsDirectory recording-backed virtual events (meetup recordings)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.fetchDisplayMeetupEvents.mockResolvedValue([]);
+  });
+
+  const recordingEvent: DirectoryEvent = {
+    id: 'evt-recording',
+    slug: 'vibe-coding-take-two-ship-production-apps-2026-09-15',
+    name: 'Vibe Coding, Take Two: Ship Production Apps',
+    status: 'COMPLETED',
+    startDate: new Date('2026-09-15T16:00:00.000Z'),
+    endDate: new Date('2026-09-15T17:14:00.000Z'),
+    eventType: 'VIRTUAL',
+    bannerUrl: 'https://i.ytimg.com/vi/1hEOLLkGb2Y/hqdefault.jpg',
+    websiteUrl: 'https://www.meetup.com/all-things-ai-live/events/316064602/',
+    venue: null,
+    _count: { registrations: 0, sessions: 1, tracks: 0 },
+    sessions: [
+      {
+        id: 'ses-1',
+        recordingUrl: 'https://www.youtube.com/watch?v=1hEOLLkGb2Y',
+        speakerName: 'Mark Hinkle',
+        virtualSession: {
+          recordingUrl: 'https://www.youtube.com/watch?v=1hEOLLkGb2Y',
+          youtubeVideoId: '1hEOLLkGb2Y',
+        },
+      },
+    ],
+  };
+
+  it('links the archive card to the recording page with a Watch CTA and the YouTube thumbnail', async () => {
+    const markup = await renderDirectory(recordingEvent);
+    const card = cardByHref(markup, `/events/${recordingEvent.slug}`);
+
+    expect(card.hasAttribute('target')).toBe(false);
+    expectNameFromVisibleText(card, {
+      name: recordingEvent.name,
+      cta: 'Watch recording',
+      typeChip: 'Virtual',
+    });
+    const text = card.textContent ?? '';
+    expect(text).toContain('Recording');
+    expect(text).toContain('Mark Hinkle');
+    expect(text).toContain('Online');
+    expect(text).toContain('Sep 15, 2026');
+    expect(text).not.toContain('Sep 15, 2026 – Sep 15, 2026');
+    expect(text).not.toContain('Watch replays');
+    expect(text).not.toMatch(/registered/i);
+    expect(card.querySelector('img')?.getAttribute('src')).toBe(
+      'https://i.ytimg.com/vi/1hEOLLkGb2Y/hqdefault.jpg'
+    );
+    expect(markup).toContain('id="past"');
+  });
+
+  it('falls back to the YouTube thumbnail when an organizer cleared the banner', async () => {
+    const markup = await renderDirectory({ ...recordingEvent, bannerUrl: null });
+    const card = cardByHref(markup, `/events/${recordingEvent.slug}`);
+    expect(card.querySelector('img')?.getAttribute('src')).toBe(
+      'https://i.ytimg.com/vi/1hEOLLkGb2Y/hqdefault.jpg'
+    );
+  });
+
+  it('classifies a session that carries only a YouTube id (no recording URLs) as a recording', async () => {
+    const markup = await renderDirectory({
+      ...recordingEvent,
+      sessions: [
+        {
+          id: 'ses-id-only',
+          recordingUrl: null,
+          speakerName: null,
+          virtualSession: { recordingUrl: null, youtubeVideoId: '1hEOLLkGb2Y' },
+        },
+      ],
+    });
+    const card = cardByHref(markup, `/events/${recordingEvent.slug}`);
+    expect(card.textContent).toContain('Watch recording');
+
+    // The query itself must let an id-only session through.
+    const where = mocks.eventFindMany.mock.calls.at(-1)?.[0]?.include?.sessions?.where;
+    expect(where?.OR).toContainEqual({
+      virtualSession: { is: { youtubeVideoId: { not: null } } },
+    });
+  });
+
+  it('keeps a multi-session conference with replays on the /recap path', async () => {
+    const markup = await renderDirectory({
+      ...recordingEvent,
+      slug: 'big-conf',
+      name: 'Big Conference',
+      eventType: 'CONFERENCE',
+      _count: { registrations: 10, sessions: 30, tracks: 3 },
+    });
+    const card = cardByHref(markup, '/events/big-conf/recap');
+    expect(card.textContent).toContain('Watch replays');
   });
 });

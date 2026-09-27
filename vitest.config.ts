@@ -48,7 +48,7 @@ export default defineConfig({
     env: {
       TZ: 'UTC',
     },
-    include: ['tests/unit/**/*.test.ts', 'tests/spec/**/*.spec.ts'],
+    include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.mjs', 'tests/spec/**/*.spec.ts'],
     // Default stays node so action/lib suites do not pick up a DOM. Component
     // tests opt in per file with `/** @vitest-environment jsdom */` and import
     // the RTL harness from tests/helpers/component-render.ts (#1157).

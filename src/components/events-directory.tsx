@@ -17,7 +17,7 @@
 import { prisma } from '@/lib/db';
 import Link from 'next/link';
 import { format } from 'date-fns';
-import { Calendar, MapPin, Users, ArrowRight, Archive, ExternalLink, PlayCircle } from 'lucide-react';
+import { Calendar, MapPin, Mic, Users, ArrowRight, Archive, ExternalLink, PlayCircle } from 'lucide-react';
 import { fetchDisplayMeetupEvents, MEETUP_GROUP_URL } from '@/lib/meetup';
 import { formatEventCardStatsLine } from '@/lib/public-availability-messaging';
 import {
@@ -27,6 +27,11 @@ import {
   eventCardPrimaryActionLabel,
   eventCardTypeChipLabel,
 } from '@/lib/event-card-presentation';
+import {
+  formatCardDateRange,
+  recordingYoutubeId,
+  youtubeThumbnailUrl,
+} from '@/lib/recording-event';
 
 export async function EventsDirectory() {
   const events = await prisma.event.findMany({
@@ -45,9 +50,18 @@ export async function EventsDirectory() {
           OR: [
             { recordingUrl: { not: null } },
             { virtualSession: { is: { recordingUrl: { not: null } } } },
+            // Recording-backed events are keyed on the YouTube id alone, so a
+            // session with only an id must still reach recordingYoutubeId().
+            { virtualSession: { is: { youtubeVideoId: { not: null } } } },
           ],
         },
-        select: { id: true, recordingUrl: true, virtualSession: { select: { recordingUrl: true } } },
+        select: {
+          id: true,
+          recordingUrl: true,
+          speakerName: true,
+          // Recording-backed events (src/lib/recording-event.ts) key on the id.
+          virtualSession: { select: { recordingUrl: true, youtubeVideoId: true } },
+        },
         take: 5,
       },
     },
@@ -80,10 +94,21 @@ export async function EventsDirectory() {
     // their own — send those to the original recap/listing instead of an
     // empty in-app event page. Native ConferenceOS events always link in.
     const isUpcoming = event.status === 'PUBLISHED' && event.endDate >= now;
+    // A past virtual event that is one YouTube recording (Meetup lunch and
+    // learns, src/lib/meetup-recordings): the card leads to its own
+    // recording-first event page, not the multi-session /recap list.
+    const recordingId = showRegisterCta
+      ? null
+      : recordingYoutubeId({
+          status: event.status,
+          sessionCount: event._count.sessions,
+          sessions: event.sessions,
+        });
     const isPreplatformImport =
       event._count.sessions === 0 && event._count.registrations === 0 && !!event.websiteUrl && !isUpcoming;
     // #915: past cards with real recording URLs deep-link to /recap.
     const hasReplays =
+      !recordingId &&
       !showRegisterCta &&
       !isPreplatformImport &&
       eventCardHasReplays({
@@ -93,7 +118,9 @@ export async function EventsDirectory() {
             Boolean(s.virtualSession?.recordingUrl?.trim())
         ).length,
       });
-    const href = isPreplatformImport
+    const href = recordingId
+      ? `/events/${event.slug}`
+      : isPreplatformImport
       ? event.websiteUrl!
       : hasReplays
         ? `/events/${event.slug}/recap`
@@ -104,13 +131,15 @@ export async function EventsDirectory() {
 
     const typeChip = eventCardTypeChipLabel(event.eventType, event.status);
     const locationLabel = eventCardLocationLabel(event.venue);
-    const primaryCta = eventCardPrimaryActionLabel({
+    const primaryCta = recordingId ? 'Watch recording' : eventCardPrimaryActionLabel({
       isPreplatformImport,
       isUpcoming: showRegisterCta,
       eventType: event.eventType,
       hasReplays,
     });
-    const featureImageUrl = eventCardFeatureImageUrl(event);
+    const featureImageUrl =
+      eventCardFeatureImageUrl(event) ?? (recordingId ? youtubeThumbnailUrl(recordingId) : null);
+    const presenter = recordingId ? event.sessions[0]?.speakerName?.trim() || null : null;
 
     // #2037: no aria-label. `${primaryCta}: ${event.name}` hid the chip, date,
     // location, and CTA from the accessible name (WCAG 2.5.3). Name comes from
@@ -156,6 +185,12 @@ export async function EventsDirectory() {
             <div className="inline-flex rounded-full bg-rocket-400/15 px-2.5 py-0.5 text-xs font-medium text-rocket-300">
               {typeChip}
             </div>
+            {recordingId && (
+              <div className="inline-flex items-center gap-1 rounded-full bg-nebula-400/15 px-2.5 py-0.5 text-xs font-medium text-nebula-300">
+                <PlayCircle className="h-3.5 w-3.5" aria-hidden />
+                Recording
+              </div>
+            )}
             {hasReplays && (
               <div className="inline-flex items-center gap-1 rounded-full bg-nebula-400/15 px-2.5 py-0.5 text-xs font-medium text-nebula-300">
                 <PlayCircle className="h-3.5 w-3.5" aria-hidden />
@@ -171,7 +206,9 @@ export async function EventsDirectory() {
         <div className="mt-4 space-y-2 border-t border-white/10 pt-4">
           <div className="flex items-center gap-2 text-sm text-gray-400">
             <Calendar className="h-4 w-4 text-nebula-400" />
-            {format(new Date(event.startDate), 'MMM d, yyyy')} – {format(new Date(event.endDate), 'MMM d, yyyy')}
+            {recordingId
+              ? formatCardDateRange(new Date(event.startDate), new Date(event.endDate), format)
+              : `${format(new Date(event.startDate), 'MMM d, yyyy')} – ${format(new Date(event.endDate), 'MMM d, yyyy')}`}
           </div>
           {locationLabel && (
             <div className="flex items-center gap-2 text-sm text-gray-400">
@@ -179,7 +216,13 @@ export async function EventsDirectory() {
               {locationLabel}
             </div>
           )}
-          {!isPreplatformImport && (
+          {presenter && (
+            <div className="flex items-center gap-2 text-sm text-gray-400">
+              <Mic className="h-4 w-4 text-nebula-400" aria-hidden />
+              {presenter}
+            </div>
+          )}
+          {!isPreplatformImport && !recordingId && (
             <div className="flex items-center gap-2 text-sm text-gray-400">
               <Users className="h-4 w-4 text-nebula-400" />
               {formatEventCardStatsLine({
