@@ -5,9 +5,15 @@
  */
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
-import { format } from 'date-fns';
 import { prisma } from '@/lib/db';
 import { eventPageTitle } from '@/lib/page-title';
+import {
+  eventCalendarDays,
+  eventCalendarLinks,
+  formatCalendarDaysLabel,
+} from '@/lib/event-calendar';
+import { resolvePublicAppOrigin } from '@/lib/public-app-url';
+import { AddToCalendar } from '@/components/add-to-calendar';
 import { SaveTheDateClient } from './save-the-date-client';
 
 interface Props {
@@ -39,6 +45,11 @@ export default async function SaveTheDatePage({ params }: Props) {
       startDate: true,
       endDate: true,
       description: true,
+      timezone: true,
+      updatedAt: true,
+      venue: {
+        select: { name: true, address: true, city: true, state: true, zip: true },
+      },
     },
   });
 
@@ -61,8 +72,15 @@ export default async function SaveTheDatePage({ params }: Props) {
     );
   }
 
-  const dateLabel = event.startDate
-    ? format(event.startDate, event.endDate ? 'MMMM yyyy' : 'MMMM d, yyyy')
+  // Exact days in the event's own timezone — the same span the calendar
+  // file and links below carry, so the page and the calendar cannot disagree.
+  const dateLabel = formatCalendarDaysLabel(eventCalendarDays(event));
+  const calendarLinks =
+    event.status === 'DRAFT' ? null : eventCalendarLinks(event, resolvePublicAppOrigin());
+  const venueLabel = event.venue
+    ? [event.venue.name, [event.venue.city, event.venue.state].filter(Boolean).join(', ')]
+        .filter(Boolean)
+        .join(' · ')
     : null;
 
   return (
@@ -90,6 +108,23 @@ export default async function SaveTheDatePage({ params }: Props) {
             </p>
           )}
         </header>
+
+        {calendarLinks && (
+          <section
+            id="add-to-calendar"
+            aria-labelledby="add-to-calendar-heading"
+            className="mb-6 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm sm:p-8"
+          >
+            <h2 id="add-to-calendar-heading" className="text-xl font-bold text-gray-900">
+              Add it to your calendar
+            </h2>
+            <p className="mt-1 text-sm text-gray-600">
+              {dateLabel}
+              {venueLabel ? ` · ${venueLabel}` : ''}
+            </p>
+            <AddToCalendar links={calendarLinks} eventName={event.name} className="mt-4" />
+          </section>
+        )}
 
         <SaveTheDateClient
           eventSlug={event.slug}

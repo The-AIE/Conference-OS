@@ -6,6 +6,8 @@
 import { SpaceHeroBg } from "@/components/space-hero-bg";
 import { HeroBackgroundMedia } from "@/components/hero-background-media";
 import { ShareButtons } from "@/components/share-buttons";
+import { CalendarPlus } from "lucide-react";
+import Link from "next/link";
 import { NewsletterSignupForm } from "@/components/newsletter-signup-form";
 import { shouldShowHeroGetTicketsCta, shouldShowHeroSubmitTalkCta } from "@/lib/event-hero-ctas";
 import type { PublicTicketCta } from "@/lib/external-ticket";
@@ -24,6 +26,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
     venue,
     capacityAvailability,
     registrationClosed = false,
+    calendarExportAvailable = false,
     ticketSaleOpen,
     ticketCtaHref = null,
     ticketCtaExternal = false,
@@ -142,13 +145,18 @@ export function HeroSection(props: EventLandingSectionsProps) {
                   </div>
                 </div>
                 {!registrationClosed ? (
-                  <ShareButtons
-                    eventId={eventId}
-                    eventSlug={eventSlug}
-                    title={eventName}
-                    path={`/events/${eventSlug}`}
-                    variant="card"
-                  />
+                  <>
+                    <ShareButtons
+                      eventId={eventId}
+                      eventSlug={eventSlug}
+                      title={eventName}
+                      path={`/events/${eventSlug}`}
+                      variant="card"
+                    />
+                    {calendarExportAvailable ? (
+                      <AddToCalendarLink eventSlug={eventSlug} tone="broadside" />
+                    ) : null}
+                  </>
                 ) : null}
               </div>
               <div className="lg:col-span-5">
@@ -316,7 +324,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
 
           {/* #745: share only makes sense while the event is still open. */}
           {!registrationClosed ? (
-            <div className="mb-2 flex justify-center">
+            <div className="mb-2 flex flex-col items-center gap-3">
               <ShareButtons
                 eventId={eventId}
                 eventSlug={eventSlug}
@@ -324,6 +332,9 @@ export function HeroSection(props: EventLandingSectionsProps) {
                 path={`/events/${eventSlug}`}
                 variant="hero"
               />
+              {calendarExportAvailable ? (
+                <AddToCalendarLink eventSlug={eventSlug} tone="orbit" />
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -341,5 +352,29 @@ export function HeroSection(props: EventLandingSectionsProps) {
         <VenueHighlight eventSlug={eventSlug} venue={venue} emphasize={false} />
       ) : null}
     </>
+  );
+}
+
+/** Save-the-date calendar buttons live on /save-the-date; the hero links there. */
+function AddToCalendarLink({
+  eventSlug,
+  tone,
+}: {
+  eventSlug: string;
+  tone: "orbit" | "broadside";
+}) {
+  const className =
+    tone === "orbit"
+      ? "inline-flex items-center gap-1.5 text-sm font-medium text-white/80 hover:text-white hover:underline"
+      : "mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-stone-700 hover:text-stone-950 hover:underline";
+  return (
+    <Link
+      href={`/events/${eventSlug}/save-the-date#add-to-calendar`}
+      className={className}
+      data-testid="event-hero-add-to-calendar"
+    >
+      <CalendarPlus className="h-4 w-4" aria-hidden />
+      Add to calendar
+    </Link>
   );
 }

@@ -88,6 +88,11 @@ export type EventLandingSectionsProps = {
    * capacity label consistent with ticket CTAs (`isEventRegistrationClosed`).
    */
   registrationClosed?: boolean;
+  /**
+   * The event has a public calendar export (/calendar.ics; not DRAFT). Gates
+   * the hero "Add to calendar" link. Omitted/false → link hidden.
+   */
+  calendarExportAvailable?: boolean;
   scheduleIsPublished: boolean;
   /**
    * #322: socials render in EventPublicFooter (event layout), not the hero.

@@ -517,6 +517,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           }
           capacityAvailability={capacityAvailability}
           registrationClosed={registrationClosed}
+          calendarExportAvailable={event.status !== 'DRAFT'}
           scheduleIsPublished={scheduleIsPublished}
           ticketSaleOpen={showTicketsBand}
           ticketCtaHref={ticketCta.kind === 'hidden' ? null : ticketCta.href}
