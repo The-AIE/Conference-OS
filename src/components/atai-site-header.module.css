@@ -1,0 +1,53 @@
+/* All Things AI site bar: allthingsai.org's Navbar.module.css `.sky`, so the
+   events site and allthingsai.org share one header. Independent of the event
+   template and theme. */
+.sky {
+  color: #fff;
+  background: #1257db url('/brand/atai-navigation-sky-v2.svg') center / 100% 100% no-repeat;
+  box-shadow: 0 1px 0 #164dc4;
+}
+.logo { filter: url('#atai-header-wordmark'); }
+.sky a:focus-visible,
+.sky button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+/* The search pill's button sits inside SearchToggle's positioning wrapper,
+   so it gets its own hook: white on blue in every state. */
+.sky :global(.atai-site-search) > button {
+  color: #fff;
+}
+.sky :global(.atai-site-search) > button:is(:hover, :focus-visible, [aria-expanded='true']) {
+  color: #fff;
+  background-color: #104fc8;
+}
+.sky :global(.atai-site-search) > button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+/* Light dropdowns keep dark focus outlines, independent of the upper row. */
+.sky [data-nav-panel] a:focus-visible { outline-color: #0055ff; outline-offset: -2px; }
+/* The search panel is white; its field keeps the default public styling. */
+.sky [id^='search-panel-'] { color: #0f172a; }
+
+/* The phone menu is white, below both rows. */
+.menu {
+  color: #0f172a;
+  background: #fff;
+  border-top: 1px solid rgb(0 85 255 / 10%);
+}
+.menu a:focus-visible,
+.menu button:focus-visible {
+  outline: 2px solid #0055ff;
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .sky { background: Canvas; color: CanvasText; box-shadow: none; }
+  .logo { filter: none; }
+  .sky a, .sky button { color: CanvasText; }
+  .sky :global(.atai-site-search) > button { color: CanvasText; }
+  .sky a:focus-visible, .sky button:focus-visible,
+  .menu a:focus-visible, .menu button:focus-visible { outline-color: Highlight; }
+  .menu { background: Canvas; color: CanvasText; border-color: CanvasText; }
+}

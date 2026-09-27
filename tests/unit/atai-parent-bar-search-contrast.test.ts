@@ -5,19 +5,19 @@
  */
 
 /*
- * The ATA parent bar is blue (#1257db). Its utilities rules only reach direct
- * children of `.public-parent-utilities`, and SearchToggle's button sits inside
- * a positioning wrapper, so without its own hook the magnifying glass renders
- * in the light-tone stone-700 on blue (well under WCAG AA). These checks pin
- * the hook in the layout and in every colour, state and forced-colors rule.
+ * The ATA site bar is blue (#1257db). SearchToggle's button sits inside a
+ * positioning wrapper, so without its own hook the magnifying glass and the
+ * "Search (⌘K)" label could fall back to a tone colour on blue (well under
+ * WCAG AA). These checks pin the hook on the header's search pill and in every
+ * colour, state and forced-colors rule of the site-bar stylesheet.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const css = readFileSync(path.resolve(process.cwd(), 'src/components/atai-parent-bar.module.css'), 'utf8');
-const layout = readFileSync(path.resolve(process.cwd(), 'src/app/(public)/public-layout-client.tsx'), 'utf8');
-const HOOK = ':global(.public-parent-search) > button';
+const css = readFileSync(path.resolve(process.cwd(), 'src/components/atai-site-header.module.css'), 'utf8');
+const header = readFileSync(path.resolve(process.cwd(), 'src/components/atai-site-header.tsx'), 'utf8');
+const HOOK = ':global(.atai-site-search) > button';
 
 /** Rules as { selectors, body }, with the forced-colors block kept separate. */
 function rules(source: string) {
@@ -35,20 +35,24 @@ const forced = rules(css.slice(forcedStart));
 
 describe('ATA parent bar search icon contrast', () => {
   it('gives the parent-bar SearchToggle the public-parent-search hook', () => {
-    const toggle = layout.match(/<SearchToggle[\s\S]*?\/>/)?.[0] ?? '';
-    expect(toggle).toMatch(/className="[^"]*\bpublic-parent-search\b/);
+    const toggle = header.match(/<SearchToggle[\s\S]*?\/>/)?.[0] ?? '';
+    // The wrapper's className (not buttonClassName) carries the hook.
+    expect(toggle).toMatch(/\sclassName="[^"]*\batai-site-search\b/);
+    expect(toggle).toMatch(/label="Search \(⌘K\)"/);
   });
 
   it('paints the search button white on the blue bar', () => {
-    const rule = normal.find((r) => r.selectors.some((s) => s.endsWith(HOOK)));
+    const rule = normal.find((r) => r.selectors.some((s) => s === `.sky ${HOOK}`));
     expect(rule?.body).toMatch(/color:\s*#fff/);
+    const sky = normal.find((r) => r.selectors.includes('.sky'));
+    expect(sky?.body).toMatch(/#1257db/);
   });
 
   it('keeps hover, focus and open states white on the darker blue', () => {
     const rule = normal.find((r) =>
       r.selectors.some(
         (s) =>
-          s.startsWith(`.bar ${HOOK}:is(`) &&
+          s.startsWith(`.sky ${HOOK}:is(`) &&
           s.includes(':hover') &&
           s.includes(':focus-visible') &&
           s.includes("[aria-expanded='true']"),

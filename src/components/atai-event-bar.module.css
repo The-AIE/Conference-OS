@@ -12,8 +12,7 @@
 
 /* White surfaces inside the bar: reset the vars, since Broadside's !important
    nav rules read them at the element and would otherwise paint white on white. */
-.bar :global(.vt-nav-panel),
-.menu {
+.bar :global(.vt-nav-panel) {
   --vt-nav-fg: #13213a;
   --vt-nav-fg-muted: #13213a;
   --vt-nav-hover-bg: rgb(19 33 58 / 10%);
@@ -36,8 +35,7 @@
   background-color: var(--vt-nav-hover-bg);
 }
 
-.bar :global(.vt-nav-panel),
-.menu {
+.bar :global(.vt-nav-panel) {
   background-color: #fff;
   border-color: var(--vt-nav-border);
 }
@@ -65,15 +63,14 @@
 
 @media (forced-colors: active) {
   .bar,
-  .bar :global(.vt-nav-panel),
-  .menu {
+  .bar :global(.vt-nav-panel) {
     --vt-nav-bg: Canvas;
     --vt-nav-fg: CanvasText;
     --vt-nav-fg-muted: CanvasText;
     --vt-nav-hover-bg: Canvas;
     --vt-nav-border: CanvasText;
   }
-  .bar :global(.vt-nav-panel), .bar form, .menu { background-color: Canvas; }
+  .bar :global(.vt-nav-panel), .bar form { background-color: Canvas; }
   .bar form { border-color: CanvasText; }
   .bar form :is(input, svg), .bar input::placeholder { color: CanvasText; }
   .bar :is(a, button):focus-visible,

@@ -1,0 +1,238 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+/** @vitest-environment jsdom */
+
+/**
+ * The All Things AI tenant shares allthingsai.org's header and footer: the
+ * same menus and columns, links to allthingsai.org pages absolute, pages this
+ * events site owns local. Other tenants keep their own chrome.
+ */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const nav = vi.hoisted(() => ({ pathname: '/', eventSlug: '' }));
+
+vi.mock('next/navigation', () => ({
+  useParams: () => (nav.eventSlug ? { eventSlug: nav.eventSlug } : {}),
+  usePathname: () => nav.pathname,
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}));
+vi.mock('@/components/clerk-provider-wrapper', () => ({
+  ConditionalUserButton: () => createElement('a', { href: '/sign-in', 'data-testid': 'user-button' }, 'Sign in'),
+}));
+vi.mock('@/components/contextual-help-panel', () => ({
+  ContextualHelpPanel: () => createElement('button', { 'data-testid': 'help-button' }, 'Help'),
+}));
+vi.mock('@/components/search-form', () => ({
+  SearchForm: () => createElement('div', { 'data-testid': 'search-form' }),
+  isRendered: () => true,
+}));
+vi.mock('@/components/analytics-tracker', () => ({ AnalyticsTracker: () => null }));
+vi.mock('@/components/space-background', () => ({ SpaceBackground: () => null }));
+
+import PublicLayoutClient from '../../src/app/(public)/public-layout-client';
+import type { PublicBrandPayload } from '../../src/lib/public-brand';
+import { featuredEventBarState, type PublicFamilyNav } from '../../src/lib/public-header-nav';
+import { DEFAULT_VISUAL_TEMPLATE } from '../../src/lib/visual-templates';
+import {
+  ATAI_FOOTER_COLUMNS,
+  ATAI_FOOTER_LEGAL_LINKS,
+  ATAI_HEADER_GROUPS,
+} from '../../src/lib/atai-site-chrome';
+
+const EVENT = { slug: 'all-things-ai-2027', name: 'All Things AI 2027', dates: 'Apr 18–20', city: 'Raleigh' };
+
+function eventBrand(): PublicBrandPayload {
+  return {
+    eventSlug: EVENT.slug,
+    name: EVENT.name,
+    logoUrl: null,
+    registerCta: { href: `/events/${EVENT.slug}/register`, external: false, label: 'Buy Tickets' },
+    externalTicketUrl: null,
+    showRegisterCta: true,
+    cfpOpen: false,
+    visualTemplate: DEFAULT_VISUAL_TEMPLATE,
+    eventNavOverride: null,
+  };
+}
+
+function family(parentSiteUrl: string): PublicFamilyNav {
+  return {
+    parentSiteUrl,
+    parentSiteName: 'All Things AI',
+    parentLogoUrl: null,
+    parentNav: [{ href: `${parentSiteUrl}/organizer-row`, label: 'Organizer row', external: true }],
+    routeEvent: null,
+    featured: { event: EVENT, ...featuredEventBarState(eventBrand()) },
+    pastEvents: [],
+  };
+}
+
+function siteBrand(parentSiteUrl = 'https://allthingsai.org'): PublicBrandPayload {
+  return {
+    eventSlug: '',
+    name: 'All Things AI Events',
+    logoUrl: null,
+    registerCta: null,
+    externalTicketUrl: null,
+    showRegisterCta: false,
+    cfpOpen: false,
+    visualTemplate: DEFAULT_VISUAL_TEMPLATE,
+    family: family(parentSiteUrl),
+  };
+}
+
+describe('All Things AI site chrome', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  async function render(brand: PublicBrandPayload, pathname: string, eventSlug = '') {
+    nav.pathname = pathname;
+    nav.eventSlug = eventSlug;
+    await act(async () => {
+      root.render(createElement(PublicLayoutClient, { initialBrand: brand }, createElement('div', null, 'Page body')));
+    });
+  }
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('mirrors allthingsai.org: Events, Get Involved, About, with Save the date and Executive Summit after the event page', () => {
+    expect(ATAI_HEADER_GROUPS.map((g) => g.label)).toEqual(['Events', 'Get Involved', 'About']);
+    expect(ATAI_HEADER_GROUPS[0].children.map((c) => c.label)).toEqual([
+      'All Things AI 2027',
+      'Save the date',
+      'Executive Summit',
+      'Overview',
+      'Meetups',
+      'Build an Agent Day',
+      '2026 Talks',
+      'Events website',
+    ]);
+    expect(ATAI_HEADER_GROUPS[2].children.map((c) => c.label)).toEqual([
+      'Our Story',
+      'News',
+      'Advisory Board',
+      'The Industry',
+      'AI Skills for Work',
+      'Build the AI Future',
+      'Why the Triangle?',
+    ]);
+    expect(ATAI_FOOTER_COLUMNS.map((c) => c.label)).toEqual(['Conference', 'Community', 'Connect']);
+    expect(ATAI_FOOTER_LEGAL_LINKS.map((l) => l.label)).toEqual(['Privacy Policy', 'All Things Open', 'The AIE Network']);
+  });
+
+  it('points allthingsai.org pages at absolute URLs and events-site pages at local routes', () => {
+    const links = [...ATAI_HEADER_GROUPS, ...ATAI_FOOTER_COLUMNS].flatMap((g) => g.children).concat(ATAI_FOOTER_LEGAL_LINKS);
+    const local = links.filter((l) => l.href.startsWith('/')).map((l) => `${l.label} ${l.href}`);
+    expect(local.sort()).toEqual(
+      [
+        '2027 event page /events/all-things-ai-2027',
+        'All Things AI 2027 /events/all-things-ai-2027',
+        'Events website /',
+        'Save the date /events/all-things-ai-2027/save-the-date',
+      ].sort()
+    );
+    for (const link of links) {
+      if (link.href.startsWith('/')) continue;
+      expect(link.href).toMatch(/^(https:\/\/|mailto:)/);
+      if (link.href.startsWith('https://allthingsai.org')) expect(link.newTab).toBeFalsy();
+    }
+  });
+
+  it('renders the site bar with menus, contact and updates icons, and the search pill', async () => {
+    await render(siteBrand(), '/');
+    const bar = container.querySelector('[data-testid="atai-site-bar"]') as HTMLElement;
+    expect(bar).not.toBeNull();
+    expect(bar.querySelector('a[aria-label="All Things AI — Home"]')?.getAttribute('href')).toBe('https://allthingsai.org');
+    const menus = [...bar.querySelectorAll('nav[aria-label="All Things AI"] button[aria-expanded]')];
+    expect(menus.map((b) => b.textContent)).toEqual(['Events', 'Get Involved', 'About']);
+    expect(bar.querySelector('a[aria-label="Contact us"]')?.getAttribute('href')).toBe('https://allthingsai.org/contact');
+    expect(bar.querySelector('a[title="Get updates"]')?.getAttribute('href')).toBe('https://news.allthingsai.org');
+    const search = bar.querySelector('button[aria-label="Search"]');
+    expect(search?.textContent).toContain('Search (⌘K)');
+    // The organizer's parent-bar rows no longer drive the ATA header.
+    expect(container.textContent).not.toContain('Organizer row');
+    expect(container.querySelector('[data-testid="help-button"]')).toBeNull();
+  });
+
+  it('opens a menu on click with every link, closing on Escape', async () => {
+    await render(siteBrand(), '/');
+    const button = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Get Involved')!;
+    const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
+    expect(panel.hidden).toBe(true);
+    await act(async () => button.click());
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(panel.hidden).toBe(false);
+    expect([...panel.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual([
+      'https://allthingsai.org/speak',
+      'https://allthingsai.org/sponsors',
+      'https://allthingsai.org/ai-scholarships',
+      'https://allthingsai.org/partners',
+    ]);
+    await act(async () => {
+      panel.querySelector('a')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(panel.hidden).toBe(true);
+  });
+
+  it('keeps the event bar below, and a phone menu with the site groups then the event', async () => {
+    await render({ ...eventBrand(), family: family('https://allthingsai.org') }, `/events/${EVENT.slug}/schedule`, EVENT.slug);
+    const eventsBar = container.querySelector('[data-testid="events-bar"]') as HTMLElement;
+    expect(eventsBar.querySelector('[data-testid="events-bar-identity"]')?.getAttribute('href')).toBe(`/events/${EVENT.slug}`);
+    expect(eventsBar.querySelector(`a[href="/events/${EVENT.slug}/schedule"]`)).not.toBeNull();
+
+    const toggle = container.querySelector('button[aria-controls="atai-mobile-navigation"]') as HTMLButtonElement;
+    const menu = document.getElementById('atai-mobile-navigation')!;
+    expect(menu.hidden).toBe(true);
+    await act(async () => toggle.click());
+    expect(menu.hidden).toBe(false);
+    const headings = [...menu.querySelectorAll('h2')].map((h) => h.textContent);
+    expect(headings).toEqual(['Events', 'Get Involved', 'About', EVENT.name]);
+    expect(menu.querySelector('a[href="/events/all-things-ai-2027/save-the-date"]')).not.toBeNull();
+    expect(menu.querySelector('a[href="https://allthingsai.org/why-the-triangle"]')).not.toBeNull();
+    const agentDay = menu.querySelector('a[href="https://allthingsai.org/build-an-agent-day"]');
+    expect(agentDay?.textContent).toBe('Build an Agent Day');
+    expect(agentDay?.getAttribute('target')).toBeNull();
+    expect(menu.querySelector('a[aria-label="Buy tickets for this event"]')?.textContent).toBe('Buy Tickets');
+  });
+
+  it('renders the allthingsai.org footer on site pages, and the product footer elsewhere', async () => {
+    await render(siteBrand(), '/');
+    const footer = container.querySelector('[data-testid="atai-site-footer"]') as HTMLElement;
+    expect(footer).not.toBeNull();
+    expect(footer.textContent).toContain('Produced by');
+    expect(footer.textContent).toContain('The community that teaches AI and puts it to work.');
+    expect([...footer.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Conference', 'Community', 'Connect']);
+    expect(footer.querySelector('a[href="https://allthingsai.org/privacy-policy"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="public-footer"]')).toBeNull();
+
+    await render(siteBrand('https://brand.example.org'), '/');
+    expect(container.querySelector('[data-testid="atai-site-footer"]')).toBeNull();
+    expect(container.querySelector('[data-testid="public-footer"]')).not.toBeNull();
+  });
+
+  it('swaps the event footer for the site footer only for the All Things AI parent', () => {
+    const layout = readFileSync(
+      path.join(process.cwd(), 'src/app/(public)/events/[eventSlug]/layout.tsx'),
+      'utf8'
+    );
+    expect(layout).toMatch(/isAllThingsAiParent\(orgBranding\.parentSiteUrl\)/);
+    expect(layout).toMatch(/ataiFooter \? <AtaiSiteFooter \/> : \(\s*<EventPublicFooter/);
+  });
+});
