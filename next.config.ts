@@ -8,6 +8,7 @@ import {
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
 } from "./src/lib/security-headers";
+import { buildLegacyYearSubdomainRedirects } from "./src/lib/legacy-year-subdomains";
 
 /**
  * Prisma 7 emits the client as TypeScript under src/generated/prisma.
@@ -150,6 +151,10 @@ const nextConfig: NextConfig = {
     // Legacy / retired public paths (#15). Prefer 308 redirects over 404s.
     // Keep in sync with LEGACY_PATH_REDIRECTS in src/lib/not-found-suggestions.ts.
     return [
+      // Retired per-year sites (2025/2026.allthingsai.org) -> the
+      // events.allthingsai.org archive. Host-scoped, so first: nothing else
+      // on those hosts is served locally.
+      ...buildLegacyYearSubdomainRedirects(),
       { source: "/admin", destination: "/organizer", permanent: true },
       { source: "/admin/:path*", destination: "/organizer/:path*", permanent: true },
       {

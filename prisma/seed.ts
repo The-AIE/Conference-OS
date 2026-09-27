@@ -516,6 +516,9 @@ export async function seedAllThingsAi2026Archive(
       data: {
         seedBatch: null,
         eventId: archiveEvent.id,
+        // The legacy 2026.allthingsai.org talk slug; the /talk/<slug>
+        // redirect (src/lib/legacy-talk-redirect.ts) resolves by it.
+        slug: sx.slug,
         trackId: tracksByName[sx.track]?.id,
         roomId: sx.room ? roomsByName[sx.room]?.id : undefined,
         title: sx.title,
