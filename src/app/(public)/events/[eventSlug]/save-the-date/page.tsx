@@ -72,8 +72,9 @@ export default async function SaveTheDatePage({ params }: Props) {
     );
   }
 
-  // Exact days in the event's own timezone — the same span the calendar
-  // file and links below carry, so the page and the calendar cannot disagree.
+  // Exact days as the rest of the site renders them (UTC calendar days, see
+  // src/lib/event-calendar.ts) — the same span the calendar file and links
+  // below carry, so the page and the calendar cannot disagree.
   const dateLabel = formatCalendarDaysLabel(eventCalendarDays(event));
   const calendarLinks =
     event.status === 'DRAFT' ? null : eventCalendarLinks(event, resolvePublicAppOrigin());

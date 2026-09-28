@@ -6,11 +6,11 @@
 /**
  * GET /events/[eventSlug]/calendar.ics — save-the-date calendar file.
  *
- * One all-day VEVENT built from the event row (dates in the event timezone,
- * venue, description), so Apple Calendar and desktop clients get the same
+ * One all-day VEVENT built from the event row (the UTC calendar days the site
+ * renders, venue, description), so Apple Calendar and desktop clients get the same
  * entry the Google / Outlook buttons on the save-the-date page open.
  * Password-gated private events fail closed like other public event content;
- * DRAFT events are not public and 404.
+ * DRAFT events are not public and 404. Every response is `private, no-store`.
  */
 import type { NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
