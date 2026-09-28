@@ -6,26 +6,33 @@
  */
 
 /**
- * The Triangle, lit (#1983): the PLACE section's organizations as lights on a
- * map of the Triangle towns. Sector chips filter; a light or a list item opens
- * that organization's description, its AI note, and the sources for both.
+ * The Triangle, lit (#1983, #2098): one light per town. Sector chips filter
+ * the towns. The town list is the accessible control — native <details>, so
+ * every organization is in the server markup and opens without JavaScript.
+ * The SVG is a pointer mirror: lights are not tab stops.
  *
- * The list is native <details>, so every description is in the server markup
- * and opens without JavaScript; the map mirrors it for pointer users. The
- * event page's one narrative moment: the first time the map is seen, each
- * light's path draws to the venue in Raleigh, then the venue lands. The server
- * markup is the final state, so with reduced motion, or without
- * IntersectionObserver or Web Animations, nothing moves.
+ * The first time the map is seen, each town's path draws to the venue, then
+ * the venue lands. The server markup is that settled state, so with reduced
+ * motion, or without IntersectionObserver or Web Animations, nothing moves.
+ * The open town is chosen during render, not in an effect, so the first paint
+ * matches the server HTML.
  */
 
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
 import {
+  ACROSS_THE_TRIANGLE,
+  ACROSS_TOWN_KEY,
   LIGHT_HIT_RADIUS,
   VENUE,
+  defaultTown,
   mapViewBox,
-  placeLights,
   project,
+  townGroups,
+  townLightRadius,
+  townMarks,
   triangleOutline,
+  unplacedOrganizations,
+  type PlaceTownFilter,
 } from '@/components/homepage/place-map';
 
 export interface PlaceMapOrganization {
@@ -45,12 +52,17 @@ export interface PlaceMapSector {
   organizations: PlaceMapOrganization[];
 }
 
-type SectorFilter = number | 'all';
-
 /** One scroll per light click, counted so repeat clicks and later toggles never replay it. */
 interface ScrollRequest {
   id: string;
   count: number;
+}
+
+interface TownPanel {
+  townKey: string;
+  label: string;
+  count: number;
+  organizations: readonly PlaceMapOrganization[];
 }
 
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
@@ -58,10 +70,13 @@ const EASE = 'cubic-bezier(0.25, 0.1, 0.25, 1)';
 const PATH_MS = 900;
 const PATH_STAGGER_MS = 28;
 const LAND_MS = 420;
+const DIMMED_OPACITY = 0.25;
 const LINK_CLASS =
   'inline-flex min-h-11 items-center text-sm font-medium text-[#66AAFF] underline decoration-[#66AAFF]/40 underline-offset-4 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF]';
+const SUMMARY_CLASS =
+  'flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF] [&::-webkit-details-marker]:hidden';
 
-/** Paths draw from each light to the venue, then the venue lands; paused until seen. */
+/** Paths draw from each town to the venue, then the venue lands; paused until seen. */
 function prepareArrival(map: SVGSVGElement): Animation[] {
   const paths = Array.from(map.querySelectorAll<SVGElement>('[data-place-path]'));
   const venue = map.querySelector<SVGElement>('[data-place-venue]');
@@ -86,6 +101,10 @@ function prepareArrival(map: SVGSVGElement): Animation[] {
   return animations;
 }
 
+function employerCount(count: number): string {
+  return `${count} ${count === 1 ? 'employer' : 'employers'}`;
+}
+
 function ExternalLink({ href, children }: { href: string; children: string }) {
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
@@ -95,22 +114,55 @@ function ExternalLink({ href, children }: { href: string; children: string }) {
   );
 }
 
+function closeSiblingTowns(current: HTMLDetailsElement) {
+  const list = current.closest('[data-place-town-list]');
+  if (!list) return;
+  for (const node of list.querySelectorAll<HTMLDetailsElement>('details[name="place-town"]')) {
+    if (node !== current && node.open) node.open = false;
+  }
+}
+
 export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector[] }) {
-  const titleId = useId();
+  const sectorLabelId = useId();
   const mapRef = useRef<SVGSVGElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef(new Map<string, HTMLDetailsElement>());
-  const firstId = sectors[0]?.organizations[0]?.id ?? null;
-  const [filter, setFilter] = useState<SectorFilter>('all');
-  const [selectedId, setSelectedId] = useState<string | null>(firstId);
+  const [filter, setFilter] = useState<PlaceTownFilter>('all');
+  // Chosen while rendering so the server HTML and the first client paint agree.
+  const [openTownKey, setOpenTownKey] = useState<string | null>(() =>
+    defaultTown(townGroups(sectors, 'all')),
+  );
   const [scrollRequest, setScrollRequest] = useState<ScrollRequest | null>(null);
 
-  const organizations = sectors.flatMap((sector, sectorIndex) =>
-    sector.organizations.map((organization) => ({ ...organization, sectorIndex })),
-  );
-  const { lights, towns } = placeLights(organizations);
+  const allGroups = townGroups(sectors, 'all');
+  const visibleGroups = townGroups(sectors, filter);
+  const unplaced = unplacedOrganizations(sectors, filter);
+  const visibleCount = new Map(visibleGroups.map((group) => [group.townKey, group.count]));
+  const frame = mapViewBox(townMarks(allGroups));
   const venue = project(VENUE.lat, VENUE.lng);
-  const inFilter = (sectorIndex: number) => filter === 'all' || filter === sectorIndex;
-  const townCount = new Set(lights.map((light) => light.townKey)).size;
+  const lights = townMarks(allGroups).map((mark) => {
+    const count = visibleCount.get(mark.key) ?? 0;
+    return { ...mark, count, r: townLightRadius(count), active: count > 0 };
+  });
+
+  const panels: TownPanel[] = [
+    ...visibleGroups.map((group) => ({
+      townKey: group.townKey,
+      label: group.label,
+      count: group.count,
+      organizations: group.organizations,
+    })),
+    ...(unplaced.length > 0
+      ? [
+          {
+            townKey: ACROSS_TOWN_KEY,
+            label: ACROSS_THE_TRIANGLE,
+            count: unplaced.length,
+            organizations: unplaced,
+          },
+        ]
+      : []),
+  ];
 
   useEffect(() => {
     const map = mapRef.current;
@@ -146,7 +198,7 @@ export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector
     };
   }, []);
 
-  // Runs once per light click, after that click's selection has rendered open.
+  // Runs once per light click, after that click's town has rendered open.
   useEffect(() => {
     if (!scrollRequest) return;
     const item = itemRefs.current.get(scrollRequest.id);
@@ -156,33 +208,54 @@ export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector
     item.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
   }, [scrollRequest]);
 
-  const chooseFilter = (next: SectorFilter) => {
+  const chooseFilter = (next: PlaceTownFilter) => {
+    const nextGroups = townGroups(sectors, next);
     setFilter(next);
-    if (next === 'all') return;
-    const current = organizations.find((organization) => organization.id === selectedId);
-    if (!current || current.sectorIndex !== next) {
-      setSelectedId(sectors[next]?.organizations[0]?.id ?? null);
+    setOpenTownKey((current) => {
+      if (current === ACROSS_TOWN_KEY && unplacedOrganizations(sectors, next).length > 0) {
+        return current;
+      }
+      if (current && nextGroups.some((group) => group.townKey === current)) return current;
+      return defaultTown(nextGroups);
+    });
+  };
+
+  const chooseTown = (townKey: string) => {
+    setOpenTownKey(townKey);
+    setScrollRequest((previous) => ({ id: townKey, count: (previous?.count ?? 0) + 1 }));
+  };
+
+  const onTownToggle = (townKey: string) => (event: SyntheticEvent<HTMLDetailsElement>) => {
+    const details = event.currentTarget;
+    if (details.open) {
+      setOpenTownKey(townKey);
+      closeSiblingTowns(details);
+      return;
     }
+    // A sibling opening in the same turn queues its own update. Only clear the
+    // selection when this town closed and nothing else is open.
+    setOpenTownKey((current) => {
+      if (current !== townKey) return current;
+      const list = details.closest('[data-place-town-list]');
+      const otherOpen = list
+        ? [...list.querySelectorAll<HTMLDetailsElement>('details[name="place-town"]')].some(
+            (node) => node !== details && node.open,
+          )
+        : false;
+      return otherOpen ? current : null;
+    });
   };
-
-  const chooseLight = (id: string) => {
-    setSelectedId(id);
-    setScrollRequest((previous) => ({ id, count: (previous?.count ?? 0) + 1 }));
-  };
-
-  const onToggle = (id: string) => (event: SyntheticEvent<HTMLDetailsElement>) => {
-    const open = event.currentTarget.open;
-    if (open && selectedId !== id) setSelectedId(id);
-    if (!open && selectedId === id) setSelectedId(null);
-  };
-
-  const visibleSectors = sectors
-    .map((sector, sectorIndex) => ({ sector, sectorIndex }))
-    .filter(({ sectorIndex }) => inFilter(sectorIndex));
 
   return (
-    <div data-place-map className="mt-16">
-      <div role="group" aria-label="Show organizations by sector" className="flex flex-wrap gap-2">
+    <div data-place-map className="mt-6">
+      <p id={sectorLabelId} className="text-xs uppercase tracking-[0.18em] text-white/50">
+        Sector
+      </p>
+      <div
+        role="group"
+        aria-labelledby={sectorLabelId}
+        className="mt-2 flex flex-wrap gap-2"
+      >
         {(['all', ...sectors.map((_, index) => index)] as const).map((option) => (
           <button
             key={String(option)}
@@ -196,18 +269,14 @@ export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector
         ))}
       </div>
 
-      <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-start">
-        <figure className="rounded-[18px] bg-white/[0.04] p-2 sm:p-4">
+      <div className="mt-4 grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <figure className="rounded-[18px] bg-white/[0.04] p-2">
           <svg
             ref={mapRef}
-            viewBox={mapViewBox(lights, towns)}
-            role="img"
-            aria-labelledby={titleId}
-            className="h-auto w-full"
+            viewBox={frame}
+            aria-hidden="true"
+            className="mx-auto block h-auto max-h-64 w-auto max-w-full"
           >
-            <title id={titleId}>
-              {`A map of the Triangle with ${lights.length} organizations in ${townCount} towns, each with a path to the Raleigh Convention Center. Every organization is in the list beside the map.`}
-            </title>
             <polygon
               points={triangleOutline()}
               fill="none"
@@ -216,11 +285,11 @@ export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector
               strokeWidth={1.5}
               strokeLinejoin="round"
             />
-            <g aria-hidden="true">
+            <g>
               {lights.map((light) => (
                 <line
-                  key={`path:${light.id}`}
-                  data-place-path
+                  key={`path:${light.key}`}
+                  data-place-path={light.key}
                   x1={light.x}
                   y1={light.y}
                   x2={venue.x}
@@ -229,25 +298,56 @@ export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector
                   strokeDasharray="1"
                   stroke="#66AAFF"
                   strokeWidth={1}
-                  strokeOpacity={inFilter(light.sectorIndex) ? 0.16 : 0}
+                  strokeOpacity={light.active ? 0.55 : 0.12}
                   className="motion-safe:transition-[stroke-opacity] motion-safe:duration-300"
                 />
               ))}
             </g>
-            <g aria-hidden="true">
-              {towns.map((town) => (
+            <g>
+              {lights.map((light) => {
+                const selected = openTownKey === light.key;
+                return (
+                  <g
+                    key={`light:${light.key}`}
+                    data-place-light={light.key}
+                    data-selected={selected ? 'true' : 'false'}
+                    opacity={light.active ? 1 : DIMMED_OPACITY}
+                    pointerEvents={light.active ? 'auto' : 'none'}
+                    onClick={light.active ? () => chooseTown(light.key) : undefined}
+                    className={light.active ? 'cursor-pointer' : undefined}
+                  >
+                    <circle cx={light.x} cy={light.y} r={LIGHT_HIT_RADIUS} fill="transparent" />
+                    {selected && (
+                      <circle
+                        cx={light.x}
+                        cy={light.y}
+                        r={light.r + 4}
+                        fill="none"
+                        stroke="#66AAFF"
+                        strokeWidth={1.5}
+                        pointerEvents="none"
+                      />
+                    )}
+                    <circle cx={light.x} cy={light.y} r={light.r} fill="#66AAFF" />
+                  </g>
+                );
+              })}
+            </g>
+            <g>
+              {lights.map((light) => (
                 <text
-                  key={`town:${town.key}`}
-                  x={town.x}
-                  y={town.y - town.ringRadius - 10}
+                  key={`label:${light.key}`}
+                  x={light.x}
+                  y={light.y - light.r - 10}
                   textAnchor="middle"
                   className="fill-white/55 text-[14px] uppercase tracking-[0.14em]"
                 >
-                  {town.label}
+                  {light.label}
                 </text>
               ))}
             </g>
-            <g data-place-venue aria-hidden="true" style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
+            {/* After the lights, so the Raleigh light (a few units away) cannot cover the diamond. */}
+            <g data-place-venue style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
               <rect
                 x={venue.x - 7}
                 y={venue.y - 7}
@@ -258,7 +358,6 @@ export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector
               />
             </g>
             <text
-              aria-hidden="true"
               x={venue.x}
               y={venue.y + 30}
               textAnchor="middle"
@@ -266,78 +365,61 @@ export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector
             >
               The venue
             </text>
-            <g aria-hidden="true">
-              {lights.map((light) => {
-                const organization = organizations.find((candidate) => candidate.id === light.id);
-                const active = inFilter(light.sectorIndex);
-                const selected = selectedId === light.id;
-                return (
-                  <g
-                    key={`light:${light.id}`}
-                    data-place-light={light.id}
-                    onClick={active ? () => chooseLight(light.id) : undefined}
-                    className={active ? 'cursor-pointer' : 'pointer-events-none'}
-                    opacity={active ? 1 : 0.15}
-                  >
-                    <title>{organization?.name ?? ''}</title>
-                    {/* Half the minimum light spacing, so targets never overlap. */}
-                    <circle cx={light.x} cy={light.y} r={LIGHT_HIT_RADIUS} fill="transparent" />
-                    {selected && (
-                      // Decorative: it must never take a click meant for a neighboring light.
-                      <circle cx={light.x} cy={light.y} r={10} fill="none" stroke="#66AAFF" strokeWidth={1.5} pointerEvents="none" />
-                    )}
-                    <circle cx={light.x} cy={light.y} r={selected ? 6 : 4.5} fill="#66AAFF" />
-                  </g>
-                );
-              })}
-            </g>
           </svg>
         </figure>
 
-        <div>
-          {visibleSectors.map(({ sector, sectorIndex }) => (
-            <div key={`${sectorIndex}:${sector.label}`} className="mb-8 last:mb-0">
-              {/* white/50, not /45: on #0B1426 (place section bg-space-900), /45 composites to 4.496:1 — under the 4.5:1 AA floor. */}
-              <h3 className="text-xs uppercase tracking-[0.18em] text-white/50">{sector.label}</h3>
-              <ul className="mt-3">
-                {sector.organizations.map((organization) => (
-                  <li key={organization.id}>
-                    <details
-                      ref={(element) => {
-                        if (element) itemRefs.current.set(organization.id, element);
-                        else itemRefs.current.delete(organization.id);
-                      }}
-                      data-place-organization={organization.id}
-                      open={selectedId === organization.id}
-                      onToggle={onToggle(organization.id)}
-                      className="group rounded-[18px] px-4 open:bg-white/[0.04]"
-                    >
-                      <summary className="flex min-h-11 cursor-pointer list-none items-baseline justify-between gap-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF] [&::-webkit-details-marker]:hidden">
+        <div className="relative min-w-0">
+          <div
+            ref={listRef}
+            data-place-town-list
+            className="flex flex-col gap-1 lg:absolute lg:inset-0 lg:overflow-y-auto"
+          >
+            {panels.map((panel) => (
+              <details
+                key={panel.townKey}
+                ref={(element) => {
+                  if (element) itemRefs.current.set(panel.townKey, element);
+                  else itemRefs.current.delete(panel.townKey);
+                }}
+                name="place-town"
+                data-place-town={panel.townKey}
+                open={openTownKey === panel.townKey}
+                onToggle={onTownToggle(panel.townKey)}
+                className="rounded-[18px] px-3 open:bg-white/[0.04]"
+              >
+                <summary className={SUMMARY_CLASS}>
+                  <span className="text-base font-medium text-white">{panel.label}</span>
+                  <span className="shrink-0 text-xs text-white/50">
+                    · {employerCount(panel.count)}
+                  </span>
+                </summary>
+                <div data-place-org-grid className="grid grid-cols-1 gap-1 pb-3 lg:grid-cols-2">
+                  {panel.organizations.map((organization) => (
+                    <details key={organization.id} data-place-organization={organization.id} className="px-2">
+                      <summary className={SUMMARY_CLASS}>
                         <span className="text-base font-medium text-white">{organization.name}</span>
-                        {/* white/50, not /45: on open:bg-white/[0.04] over #0B1426, /45 composites to 4.40:1 — under the 4.5:1 AA floor. */}
-                        {organization.townLabel && (
-                          <span className="shrink-0 text-xs text-white/50">{organization.townLabel}</span>
-                        )}
                       </summary>
-                      <div className="pb-4">
+                      <div className="pb-3">
                         {organization.description && (
                           <p className="max-w-prose leading-relaxed text-white/70">{organization.description}</p>
                         )}
-                        {organization.aiNote && organization.aiSourceHref && (
+                        {organization.aiNote && (
                           <p className="mt-3 max-w-prose leading-relaxed text-white/70">
                             <span className="text-xs uppercase tracking-[0.18em] text-[#66AAFF]">AI at work </span>
                             {organization.aiNote}{' '}
-                            <ExternalLink href={organization.aiSourceHref}>Source</ExternalLink>
+                            {organization.aiSourceHref && (
+                              <ExternalLink href={organization.aiSourceHref}>Source</ExternalLink>
+                            )}
                           </p>
                         )}
                         <ExternalLink href={organization.sourceHref}>{organization.sourceLabel}</ExternalLink>
                       </div>
                     </details>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+                  ))}
+                </div>
+              </details>
+            ))}
+          </div>
         </div>
       </div>
     </div>

@@ -70,7 +70,7 @@ function PlaceSection({ config }: { config: PlaceConfig }) {
   const mapped = mapSectors(config);
 
   return (
-    <section aria-labelledby={headingId} className="bg-space-900 py-24 sm:py-32">
+    <section aria-labelledby={headingId} className="bg-space-900 py-16 sm:py-20">
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         {config.eyebrow && (
           <p className="text-xs uppercase tracking-[0.18em] text-[#66AAFF]">
@@ -112,16 +112,13 @@ function PlaceSection({ config }: { config: PlaceConfig }) {
         )}
 
         {config.facts.length > 0 && (
-          <ul className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {config.facts.map((fact, index) => (
-              <li
-                key={`${index}:${fact.value}:${fact.label}`}
-                className="rounded-[18px] bg-white/[0.04] p-6"
-              >
-                <p className="font-mono-stat text-3xl font-medium text-white">
+              <li key={`${index}:${fact.value}:${fact.label}`} className="p-4">
+                <p className="font-mono-stat text-2xl font-medium text-white">
                   {fact.value}
                 </p>
-                <p className="mt-2 leading-relaxed text-white/60">{fact.label}</p>
+                <p className="mt-1 text-sm leading-snug text-white/60">{fact.label}</p>
                 <SourceLink href={fact.sourceHref} label={fact.sourceLabel} />
               </li>
             ))}

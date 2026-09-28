@@ -5,10 +5,10 @@
  */
 
 /**
- * Geography for the PLACE map, "The Triangle, lit" (#1983): the towns an
- * organization can be placed in, projected from real coordinates into the
- * map's SVG space. Pure and trig-free at render time, so the server and every
- * browser put each light at exactly the same point.
+ * Geography for the PLACE map (#1983, #2098): the towns an organization can be
+ * placed in, projected from real coordinates into the map's SVG space. One
+ * light per town. Pure at render time, so the server and every browser put
+ * each light at exactly the same point.
  */
 
 export interface TriangleTown {
@@ -85,162 +85,161 @@ export function placeTownKey(value: unknown): TriangleTownKey | null {
   return town ? town.key : null;
 }
 
-export function triangleTown(key: string | null | undefined): TriangleTown | null {
+export function triangleTown(
+  key: string | null | undefined,
+): (typeof TRIANGLE_TOWNS)[number] | null {
   return TRIANGLE_TOWNS.find((town) => town.key === key) ?? null;
 }
 
 /**
- * Fixed offsets around a town for its lights: seven on an inner ring, seven on
- * an outer ring turned half a step. A table, not trigonometry, so the SVG
- * attributes are identical wherever they are computed.
+ * Transparent pointer target on a town light. The 44px targets are the town
+ * summaries beside the map: Raleigh and the venue are only a few units apart,
+ * so a CSS-sized hit circle on the light would cover the venue.
  */
-const LIGHT_OFFSETS: ReadonlyArray<readonly [number, number]> = [
-  [0, -22], [17.2, -13.7], [21.4, 4.9], [9.5, 19.8], [-9.5, 19.8], [-21.4, 4.9], [-17.2, -13.7],
-  [16.5, -34.2], [37, -8.5], [29.7, 23.7], [0, 38], [-29.7, 23.7], [-37, -8.5], [-16.5, -34.2],
-];
-const INNER_RING = 7;
-/**
- * The closest two lights may sit, anywhere on the map: twice the light's
- * click-target radius, so no light's target covers another's.
- */
-export const SPIRAL_SPACING = 18;
-export const LIGHT_HIT_RADIUS = SPIRAL_SPACING / 2;
+export const LIGHT_HIT_RADIUS = 9;
 
-/**
- * Beyond the two fixed rings, an integer square spiral around the town: ring
- * `r` walks its 8r cells top, right, bottom, left. Distinct for any count and
- * still trig-free.
- */
-function spiralOffset(step: number): readonly [number, number] {
-  let remaining = step;
-  for (let ring = 1; ; ring += 1) {
-    const side = 2 * ring;
-    if (remaining < 4 * side) {
-      const [x, y] =
-        remaining < side
-          ? [-ring + remaining, -ring]
-          : remaining < 2 * side
-            ? [ring, -ring + (remaining - side)]
-            : remaining < 3 * side
-              ? [ring - (remaining - 2 * side), ring]
-              : [-ring, ring - (remaining - 3 * side)];
-      return [x * SPIRAL_SPACING, y * SPIRAL_SPACING];
-    }
-    remaining -= 4 * side;
-  }
-}
+/** Organizations with no Triangle town, listed last and drawn with no light. */
+export const ACROSS_THE_TRIANGLE = 'Across the Triangle';
+export const ACROSS_TOWN_KEY = 'across';
 
-/** Spread `count` lights evenly: a town with two lights uses opposite slots, not neighbors. */
-export function lightOffset(index: number, count: number): readonly [number, number] {
-  if (count <= INNER_RING) {
-    return LIGHT_OFFSETS[Math.floor((index * INNER_RING) / count)];
-  }
-  if (count <= LIGHT_OFFSETS.length) return LIGHT_OFFSETS[index];
-  return spiralOffset(index);
-}
+/** `'all'` or a sector index. */
+export type PlaceTownFilter = number | 'all';
 
-/** A light's preferred slot first, then every ring slot, then the spiral outward. */
-function* candidateOffsets(index: number, count: number): Generator<readonly [number, number]> {
-  yield lightOffset(index, count);
-  yield* LIGHT_OFFSETS;
-  for (let step = 0; ; step += 1) yield spiralOffset(step);
-}
-
-export interface MapLight {
-  readonly id: string;
-  readonly sectorIndex: number;
+export interface TownGroup<T> {
   readonly townKey: TriangleTownKey;
-  readonly x: number;
-  readonly y: number;
+  readonly label: string;
+  readonly count: number;
+  readonly organizations: readonly T[];
 }
 
-export interface MapTown {
+/**
+ * One group per town that has at least one placed organization under `filter`,
+ * in `TRIANGLE_TOWNS` order. Unplaced organizations are not included.
+ */
+export function townGroups<T extends { townKey: string | null }>(
+  sectors: readonly { organizations: readonly T[] }[],
+  filter: PlaceTownFilter,
+): TownGroup<T>[] {
+  const buckets = new Map<TriangleTownKey, T[]>();
+  sectors.forEach((sector, sectorIndex) => {
+    if (filter !== 'all' && filter !== sectorIndex) return;
+    for (const organization of sector.organizations) {
+      const town = triangleTown(organization.townKey);
+      if (!town) continue;
+      const list = buckets.get(town.key) ?? [];
+      list.push(organization);
+      buckets.set(town.key, list);
+    }
+  });
+
+  const groups: TownGroup<T>[] = [];
+  for (const town of TRIANGLE_TOWNS) {
+    const organizations = buckets.get(town.key);
+    if (!organizations || organizations.length === 0) continue;
+    groups.push({
+      townKey: town.key,
+      label: town.label,
+      count: organizations.length,
+      organizations,
+    });
+  }
+  return groups;
+}
+
+/** Organizations whose town is missing or not on the Triangle, in source order. */
+export function unplacedOrganizations<T extends { townKey: string | null }>(
+  sectors: readonly { organizations: readonly T[] }[],
+  filter: PlaceTownFilter,
+): T[] {
+  const unplaced: T[] = [];
+  sectors.forEach((sector, sectorIndex) => {
+    if (filter !== 'all' && filter !== sectorIndex) return;
+    for (const organization of sector.organizations) {
+      if (!triangleTown(organization.townKey)) unplaced.push(organization);
+    }
+  });
+  return unplaced;
+}
+
+/**
+ * The town to open first: the largest count, ties broken by `TRIANGLE_TOWNS`
+ * order (earlier wins), independent of the input order.
+ */
+export function defaultTown(
+  groups: readonly { townKey: string; count: number }[],
+): string | null {
+  let best: { townKey: string; count: number } | null = null;
+  let bestOrder = Number.POSITIVE_INFINITY;
+  for (const group of groups) {
+    const order = TRIANGLE_TOWNS.findIndex((town) => town.key === group.townKey);
+    const rank = order === -1 ? Number.POSITIVE_INFINITY : order;
+    if (
+      best === null ||
+      group.count > best.count ||
+      (group.count === best.count && rank < bestOrder)
+    ) {
+      best = group;
+      bestOrder = rank;
+    }
+  }
+  return best ? best.townKey : null;
+}
+
+/** Visual radius of a town light. Monotonic in `count`; equal counts share `r`. */
+export function townLightRadius(count: number): number {
+  return 5 + 3 * Math.sqrt(Math.max(0, count));
+}
+
+export interface TownMark {
   readonly key: TriangleTownKey;
   readonly label: string;
   readonly x: number;
   readonly y: number;
-  /** How far above the town its highest light sits, so the label clears it. */
-  readonly ringRadius: number;
+  readonly r: number;
 }
 
-/**
- * Lights for every organization with a known town, grouped around that town.
- * Each light takes the first candidate slot that keeps it `SPIRAL_SPACING`
- * from every light already placed, in any town, so neighboring towns such as
- * Cary and Morrisville never share a click target.
- */
-export function placeLights(
-  organizations: ReadonlyArray<{ id: string; sectorIndex: number; townKey: string | null }>,
-): { lights: MapLight[]; towns: MapTown[] } {
-  const byTown = new Map<TriangleTownKey, Array<{ id: string; sectorIndex: number }>>();
-  for (const organization of organizations) {
-    const town = triangleTown(organization.townKey);
+/** One mark per group, at the town's projected center, sized by its count. */
+export function townMarks(
+  groups: readonly { townKey: string; count: number }[],
+): TownMark[] {
+  const marks: TownMark[] = [];
+  for (const group of groups) {
+    const town = triangleTown(group.townKey);
     if (!town) continue;
-    const key = town.key as TriangleTownKey;
-    const list = byTown.get(key) ?? [];
-    list.push({ id: organization.id, sectorIndex: organization.sectorIndex });
-    byTown.set(key, list);
-  }
-
-  const minimumSquared = SPIRAL_SPACING * SPIRAL_SPACING;
-  const lights: MapLight[] = [];
-  const towns: MapTown[] = [];
-  for (const town of TRIANGLE_TOWNS) {
-    const members = byTown.get(town.key);
-    if (!members) continue;
-    const center = project(town.lat, town.lng);
-    let highest = center.y;
-    members.forEach((member, index) => {
-      for (const [dx, dy] of candidateOffsets(index, members.length)) {
-        const x = round1(center.x + dx);
-        const y = round1(center.y + dy);
-        const clear = lights.every(
-          (placed) => (placed.x - x) * (placed.x - x) + (placed.y - y) * (placed.y - y) >= minimumSquared,
-        );
-        if (!clear) continue;
-        lights.push({ id: member.id, sectorIndex: member.sectorIndex, townKey: town.key, x, y });
-        highest = Math.min(highest, y);
-        break;
-      }
-    });
-    towns.push({
+    const point = project(town.lat, town.lng);
+    marks.push({
       key: town.key,
       label: town.mapLabel,
-      x: center.x,
-      y: center.y,
-      ringRadius: round1(Math.max(0, center.y - highest) + LIGHT_HIT_RADIUS - 9),
+      x: point.x,
+      y: point.y,
+      r: townLightRadius(group.count),
     });
   }
-  return { lights, towns };
+  return marks;
 }
 
 /** Town labels are drawn at this size, in SVG units. */
 export const LABEL_FONT_SIZE = 14;
 
 /**
- * The drawing's viewBox: the base map, grown only when a crowded town pushes a
- * light, its click target, or its label past an edge, so nothing is clipped.
- * A typical config stays exactly `0 0 MAP_WIDTH MAP_HEIGHT`.
+ * The drawing's viewBox: the base map, grown only when a light, its hit
+ * target, or its label would clip an edge. A typical config stays exactly
+ * `0 0 MAP_WIDTH MAP_HEIGHT`.
  */
-export function mapViewBox(lights: readonly MapLight[], towns: readonly MapTown[]): string {
-  const margin = LIGHT_HIT_RADIUS + 4;
+export function mapViewBox(marks: readonly TownMark[]): string {
   let minX = 0;
   let minY = 0;
   let maxX = MAP_WIDTH;
   let maxY = MAP_HEIGHT;
-  for (const light of lights) {
-    minX = Math.min(minX, light.x - margin);
-    minY = Math.min(minY, light.y - margin);
-    maxX = Math.max(maxX, light.x + margin);
-    maxY = Math.max(maxY, light.y + margin);
-  }
-  for (const town of towns) {
-    // Uppercase, letter-spaced labels run about 11 units a character; anchored at the middle.
-    const halfWidth = (town.label.length * 11) / 2 + 4;
-    const baseline = town.y - town.ringRadius - 10;
-    minX = Math.min(minX, town.x - halfWidth);
-    maxX = Math.max(maxX, town.x + halfWidth);
-    minY = Math.min(minY, baseline - LABEL_FONT_SIZE - 4);
+  for (const mark of marks) {
+    const reach = Math.max(mark.r, LIGHT_HIT_RADIUS) + 4;
+    // Uppercase, letter-spaced labels run about 11 units a character.
+    const halfWidth = (mark.label.length * 11) / 2 + 4;
+    const labelTop = mark.y - mark.r - 10 - LABEL_FONT_SIZE;
+    minX = Math.min(minX, mark.x - Math.max(reach, halfWidth));
+    maxX = Math.max(maxX, mark.x + Math.max(reach, halfWidth));
+    minY = Math.min(minY, labelTop - 4);
+    maxY = Math.max(maxY, mark.y + reach);
   }
   return [minX, minY, maxX - minX, maxY - minY].map(round1).join(' ');
 }
