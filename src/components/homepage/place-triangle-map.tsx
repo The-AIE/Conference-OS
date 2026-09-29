@@ -19,6 +19,7 @@
  */
 
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
+import { orgMarkKind, orgMarkSrc } from '@/components/homepage/org-marks';
 import {
   ACROSS_THE_TRIANGLE,
   ACROSS_TOWN_KEY,
@@ -75,6 +76,61 @@ const LINK_CLASS =
   'inline-flex min-h-11 items-center text-sm font-medium text-[#66AAFF] underline decoration-[#66AAFF]/40 underline-offset-4 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF]';
 const SUMMARY_CLASS =
   'flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF] [&::-webkit-details-marker]:hidden';
+const ORG_SUMMARY_CLASS =
+  'flex min-h-11 min-w-0 cursor-pointer list-none items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF] [&::-webkit-details-marker]:hidden';
+
+function MarkImage({ src, className }: { src: string; className: string }) {
+  return (
+    // Decorative: the organization name in this summary is the accessible name.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt=""
+      aria-hidden="true"
+      loading="lazy"
+      decoding="async"
+      className={className}
+    />
+  );
+}
+
+/**
+ * A wordmark already spells the name, so only the logo is visual and the
+ * name is sr-only. A symbol does not, so a 22px slot sits in front of the
+ * visible name. Text-only organizations share that left edge and row height.
+ */
+function OrganizationSummary({ organization }: { organization: PlaceMapOrganization }) {
+  const markSrc = orgMarkSrc(organization.sourceHref);
+  const kind = markSrc ? orgMarkKind(organization.sourceHref) : null;
+  const name = organization.name;
+  return (
+    <summary className={ORG_SUMMARY_CLASS}>
+      {markSrc && kind === 'wordmark' ? (
+        <span title={name} className="flex min-w-0 max-w-full items-center">
+          <MarkImage
+            src={markSrc}
+            className="h-[22px] w-auto max-w-[min(132px,100%)] object-contain object-left brightness-0 invert"
+          />
+          <span className="sr-only">{name}</span>
+        </span>
+      ) : (
+        <span className="flex w-full min-w-0 items-center gap-2">
+          {markSrc && kind === 'symbol' ? (
+            <span className="inline-flex size-[22px] shrink-0 items-center justify-center">
+              <MarkImage
+                src={markSrc}
+                className="size-[22px] max-w-full object-contain brightness-0 invert"
+              />
+            </span>
+          ) : null}
+          <span title={name} className="min-w-0 truncate text-base font-medium text-white">
+            {name}
+          </span>
+        </span>
+      )}
+    </summary>
+  );
+}
 
 /** Paths draw from each town to the venue, then the venue lands; paused until seen. */
 function prepareArrival(map: SVGSVGElement): Animation[] {
@@ -393,12 +449,10 @@ export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector
                     · {employerCount(panel.count)}
                   </span>
                 </summary>
-                <div data-place-org-grid className="grid grid-cols-1 gap-1 pb-3 lg:grid-cols-2">
+                <div data-place-org-grid className="grid min-w-0 grid-cols-1 gap-1 pb-3 lg:grid-cols-2">
                   {panel.organizations.map((organization) => (
-                    <details key={organization.id} data-place-organization={organization.id} className="px-2">
-                      <summary className={SUMMARY_CLASS}>
-                        <span className="text-base font-medium text-white">{organization.name}</span>
-                      </summary>
+                    <details key={organization.id} data-place-organization={organization.id} className="min-w-0 px-2">
+                      <OrganizationSummary organization={organization} />
                       <div className="pb-3">
                         {organization.description && (
                           <p className="max-w-prose leading-relaxed text-white/70">{organization.description}</p>
