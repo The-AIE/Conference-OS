@@ -14,9 +14,12 @@ import {
   type HomeHeroConfig,
   type HomeHeroCta,
 } from '@/components/homepage/home-hero-config';
+import { HeroSaveTheDateForm } from '@/components/homepage/hero-save-the-date-form';
 import { HomeHeroVideo } from '@/components/homepage/home-hero-video';
 import type { HomeRenderContext } from '@/components/homepage-renderers';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
+import { decideHeroPrimaryCta, heroCalendarLinks } from '@/lib/hero-save-the-date';
+import { resolvePublicAppOrigin } from '@/lib/public-app-url';
 
 export {
   parseHomeHeroConfig,
@@ -138,6 +141,38 @@ function NextEventStrip({ ctx }: { ctx: HomeRenderContext }) {
   );
 }
 
+/** #2104: only the primary button this hero paints, never the strip or the secondary. */
+function primaryIsSaveTheDate(ctx: HomeRenderContext, config: HomeHeroConfig): boolean {
+  if (!config.primaryCta || !ctx.featured) return false;
+  return (
+    decideHeroPrimaryCta({
+      cta: { href: config.primaryCta.href },
+      eventSlug: ctx.featured.slug,
+      publicOrigin: resolvePublicAppOrigin(),
+    }) === 'inline'
+  );
+}
+
+function homeCalendarLinks(ctx: HomeRenderContext) {
+  const event = ctx.featured;
+  if (!event) return null;
+  const updatedAt = event.updatedAt instanceof Date ? event.updatedAt : new Date(0);
+  return heroCalendarLinks(
+    {
+      slug: event.slug,
+      name: event.name,
+      description: event.description,
+      startDate: event.startDate,
+      endDate: event.endDate,
+      timezone: event.timezone,
+      status: event.status,
+      updatedAt,
+      venue: event.venue,
+    },
+    resolvePublicAppOrigin(),
+  );
+}
+
 function HomeHero({
   ctx,
   config,
@@ -147,6 +182,7 @@ function HomeHero({
 }) {
   const poster = config.media?.posterUrl ?? null;
   const video = config.media?.videoUrl ?? null;
+  const inline = primaryIsSaveTheDate(ctx, config);
 
   return (
     <section
@@ -183,11 +219,31 @@ function HomeHero({
             {config.headline}
           </h1>
           {config.subhead ? (
-            <p className="mx-auto mt-6 max-w-2xl text-base text-white/90 sm:text-lg">
+            <p
+              className={
+                inline
+                  ? 'mx-auto mt-6 hidden max-w-2xl text-base text-white/90 sm:block sm:text-lg'
+                  : 'mx-auto mt-6 max-w-2xl text-base text-white/90 sm:text-lg'
+              }
+            >
               {config.subhead}
             </p>
           ) : null}
-          {config.primaryCta || config.secondaryCta ? (
+          {inline && ctx.featured ? (
+            <div className="mt-9">
+              <HeroSaveTheDateForm
+                eventSlug={ctx.featured.slug}
+                eventName={ctx.featured.name}
+                links={homeCalendarLinks(ctx)}
+                buttonClassName={PRIMARY_CTA}
+              />
+              {config.secondaryCta ? (
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                  <HeroLink cta={config.secondaryCta} className={SECONDARY_CTA} />
+                </div>
+              ) : null}
+            </div>
+          ) : config.primaryCta || config.secondaryCta ? (
             <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
               {config.primaryCta ? (
                 <HeroLink cta={config.primaryCta} className={PRIMARY_CTA} />

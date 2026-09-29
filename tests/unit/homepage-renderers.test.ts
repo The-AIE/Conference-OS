@@ -670,7 +670,7 @@ describe('HERO campaign CTA parity', () => {
     expect(html).not.toContain('data-event-href');
   });
 
-  it("uses the owner's pre-sale label and destination for the fallback button", () => {
+  it("replaces the owner's pre-sale save-the-date button with the inline block", () => {
     const html = markup('HERO', {
       ...featuredCtx,
       featuredEventCta: {
@@ -679,9 +679,9 @@ describe('HERO campaign CTA parity', () => {
         label: 'Get the announcements',
       },
     });
-    expect(html).toMatch(
-      /<a\b[^>]*href="\/events\/helios-2027\/save-the-date"[^>]*>Get the announcements<\/a>/,
-    );
+    expect(html).toContain('data-hero-save-the-date');
+    expect(html).toContain('>Save the date<');
+    expect(html).not.toContain('>Get the announcements<');
     expect(registerButton(html)).toBeNull();
   });
 

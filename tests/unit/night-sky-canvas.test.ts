@@ -270,7 +270,15 @@ describe('SpaceHeroBg motion control (#1929)', () => {
       'utf8',
     );
 
-    expect(homepageSource.match(/<SpaceHeroBg\b/g)).toHaveLength(3);
+    const featuredHeroSource = readFileSync(
+      join(process.cwd(), 'src/components/homepage/featured-event-hero.tsx'),
+      'utf8',
+    );
+    // #2104 moved the composed HERO out of homepage-renderers. The starfield
+    // call moved with it; the other two public backgrounds stayed.
+    expect(homepageSource.match(/<SpaceHeroBg\b/g)).toHaveLength(2);
+    expect(featuredHeroSource.match(/<SpaceHeroBg\b/g)).toHaveLength(1);
+    expect(featuredHeroSource).not.toContain('NightSkyCanvas');
     expect(eventHeroSource.match(/<SpaceHeroBg\b/g)).toHaveLength(1);
     expect(homepageSource).not.toContain('NightSkyCanvas');
     expect(eventHeroSource).not.toContain('NightSkyCanvas');
