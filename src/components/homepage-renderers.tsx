@@ -13,11 +13,13 @@
 
 import Link from 'next/link';
 import { format } from 'date-fns';
-import { ArrowUpRight, Play } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { CompanyMarquee } from '@/components/company-marquee';
 import type { MarqueeEntry } from '@/components/company-marquee';
 import { ContactForm } from '@/components/contact-form';
+import { SizzleReelPlayer } from '@/components/sizzle-reel-player';
+import { mediaSrcAllowsUrl } from '@/lib/security-headers';
 import { EventsDirectory } from '@/components/events-directory';
 import { renderAudienceBand } from '@/components/homepage/audience-band';
 import { renderCommitment } from '@/components/homepage/commitment';
@@ -188,27 +190,12 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
           </div>
           {/* Click-to-play: only the poster frame loads, so the film never
               competes with the hero for LCP. */}
-          <a
-            href={ctx.reelUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="group relative block aspect-video overflow-hidden rounded-2xl border border-white/10 bg-space-800"
-            aria-label="Play sizzle reel (opens in a new tab)"
-          >
-            {ctx.org?.sizzlePosterUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={ctx.org.sizzlePosterUrl}
-                alt=""
-                className="absolute inset-0 h-full w-full object-cover opacity-60 motion-safe:transition-opacity motion-safe:group-hover:opacity-75"
-              />
-            )}
-            <span className="absolute inset-0 flex items-center justify-center">
-              <span className="flex h-20 w-20 items-center justify-center rounded-full bg-white/95 text-space-900 shadow-[0_0_0_12px_rgba(255,255,255,0.09)] motion-safe:transition-transform motion-safe:group-hover:scale-105">
-                <Play className="h-8 w-8 translate-x-0.5" fill="currentColor" />
-              </span>
-            </span>
-          </a>
+          <SizzleReelPlayer
+            videoUrl={ctx.reelUrl}
+            posterUrl={ctx.org?.sizzlePosterUrl}
+            frameClassName="group relative block aspect-video overflow-hidden rounded-2xl border border-white/10 bg-space-800"
+            playInline={mediaSrcAllowsUrl(ctx.reelUrl)}
+          />
         </div>
       </section>
     );

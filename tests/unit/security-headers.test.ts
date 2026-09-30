@@ -88,6 +88,8 @@ describe("security headers", () => {
     expect(mediaSrc).toContain("'self'");
     expect(mediaSrc).toContain("https://utfs.io");
     expect(mediaSrc).toMatch(/https:\/\/(?:\*|[a-z0-9-]+)\.ufs\.sh/);
+    // Sizzle reels live in Vercel Blob and play inline (#2113).
+    expect(mediaSrc).toContain("https://*.public.blob.vercel-storage.com");
     expect(mediaSrc).not.toContain("data:");
     expect(mediaSrc).not.toContain("blob:");
     expect(mediaSrc.split(/\s+/)).not.toContain("https:");
@@ -224,7 +226,7 @@ describe("UploadThing file host in CSP (#1854 Packet A)", () => {
     const mediaSrc = directive(csp, "media-src");
 
     expect(mediaSrc).toBe(
-      "media-src 'self' https://utfs.io https://tenant-files.ufs.sh",
+      "media-src 'self' https://utfs.io https://tenant-files.ufs.sh https://*.public.blob.vercel-storage.com",
     );
     expect(mediaSrc).not.toContain("https://*.ufs.sh");
     expect(csp).not.toContain(token);
@@ -241,7 +243,7 @@ describe("UploadThing file host in CSP (#1854 Packet A)", () => {
     const mediaSrc = directive(csp, "media-src");
 
     expect(mediaSrc).toBe(
-      "media-src 'self' https://utfs.io https://*.ufs.sh",
+      "media-src 'self' https://utfs.io https://*.ufs.sh https://*.public.blob.vercel-storage.com",
     );
     expect(mediaSrc).not.toContain("data:");
     expect(mediaSrc).not.toContain("blob:");
@@ -412,5 +414,41 @@ describe("Clerk custom Frontend API host in CSP (#1161)", () => {
     // Shared allowlist still present.
     expect(csp).toContain("https://*.clerk.accounts.dev");
     expect(csp).toContain("https://*.clerk.com");
+  });
+});
+
+describe("mediaSrcAllowsUrl (#2113)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("allows only URLs the fallback media-src would load", async () => {
+    vi.stubEnv("UPLOADTHING_TOKEN", "malformed");
+    vi.resetModules();
+    const { mediaSrcAllowsUrl } = await import("@/lib/security-headers");
+    expect(mediaSrcAllowsUrl("https://abc.public.blob.vercel-storage.com/a.mp4")).toBe(true);
+    expect(mediaSrcAllowsUrl("https://utfs.io/f/a.mp4")).toBe(true);
+    expect(mediaSrcAllowsUrl("https://any-tenant.ufs.sh/f/a.mp4")).toBe(true);
+    expect(mediaSrcAllowsUrl("/media/a.mp4")).toBe(true);
+    expect(mediaSrcAllowsUrl("https://cdn.example.com/a.mp4")).toBe(false);
+    expect(mediaSrcAllowsUrl("http://abc.public.blob.vercel-storage.com/a.mp4")).toBe(false);
+    expect(mediaSrcAllowsUrl("https://abc.public.blob.vercel-storage.com:8443/a.mp4")).toBe(false);
+    expect(mediaSrcAllowsUrl("https://evil.com/.ufs.sh/a.mp4")).toBe(false);
+    expect(mediaSrcAllowsUrl("https://ufs.sh.evil.com/a.mp4")).toBe(false);
+    expect(mediaSrcAllowsUrl("//cdn.example.com/a.mp4")).toBe(false);
+    expect(mediaSrcAllowsUrl("/\\cdn.example.com/a.mp4")).toBe(false);
+    expect(mediaSrcAllowsUrl("not a url")).toBe(false);
+  });
+
+  it("rejects other UploadThing tenants when media-src pins the app host", async () => {
+    vi.stubEnv("UPLOADTHING_TOKEN", uploadThingToken("tenant-files"));
+    vi.resetModules();
+    const { mediaSrcAllowsUrl, buildContentSecurityPolicy: buildCsp } = await import(
+      "@/lib/security-headers"
+    );
+    expect(directive(buildCsp({ nonce: "pinned" }), "media-src")).not.toContain("*.ufs.sh");
+    expect(mediaSrcAllowsUrl("https://tenant-files.ufs.sh/f/reel.mp4")).toBe(true);
+    expect(mediaSrcAllowsUrl("https://other-tenant.ufs.sh/f/reel.mp4")).toBe(false);
   });
 });

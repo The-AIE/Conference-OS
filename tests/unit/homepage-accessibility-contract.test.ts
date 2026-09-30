@@ -60,15 +60,15 @@ describe('homepage accessibility contract', () => {
   it('preserves the shared SizzleReel name and renders all information without JavaScript or hover', () => {
     const html = renderToStaticMarkup(
       createElement(SizzleReel, {
-        videoUrl: 'https://example.test/reel.mp4',
+        videoUrl: 'https://reel.public.blob.vercel-storage.com/reel.mp4',
         posterUrl: 'https://example.test/poster.jpg',
       }),
     );
 
     expect(html).toContain(
-      'aria-label="Play sizzle reel (opens in a new tab)"',
+      'aria-label="Play sizzle reel"',
     );
-    expect(html.match(/Play sizzle reel \(opens in a new tab\)/g)).toHaveLength(1);
+    expect(html.match(/Play sizzle reel/g)).toHaveLength(1);
     expect(html).toContain('Thirty seconds');
     expect(html).toContain('What it actually feels like');
     expect(html).toContain('motion-safe:transition-opacity');
@@ -79,6 +79,14 @@ describe('homepage accessibility contract', () => {
     expect(html).not.toContain(' transition group-hover:scale-105');
     expect(html).not.toContain('opacity-0');
     expect(html).not.toContain('<script');
+  });
+
+  it('keeps the new-tab sizzle link for a video host CSP media-src does not allow', () => {
+    const html = renderToStaticMarkup(
+      createElement(SizzleReel, { videoUrl: 'https://cdn.example.com/reel.mp4' }),
+    );
+    expect(html).toContain('aria-label="Play sizzle reel (opens in a new tab)"');
+    expect(html).toContain('target="_blank"');
   });
 
   it('pins NEWS small copy to a default color pair above 4.5 to 1', () => {

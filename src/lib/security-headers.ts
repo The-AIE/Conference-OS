@@ -500,6 +500,40 @@ export function validateCustomHeadScripts(
   return { ok: true };
 }
 
+/**
+ * Remote host sources for CSP `media-src` (after `'self'`). Exported so
+ * server components can decide whether a video can play inline without the
+ * browser blocking it; see `mediaSrcAllowsUrl`.
+ */
+export function mediaSrcHostSources(): string[] {
+  return [
+    // Legacy UploadThing URLs remain supported and already exist in product
+    // data. V7 uses one app-specific host; derive that exact origin when the
+    // server has valid configuration. The provider-scoped fallback is only
+    // for installs whose runtime cannot expose the app id separately.
+    "https://utfs.io",
+    UPLOADTHING_FILE_HOST
+      ? `https://${UPLOADTHING_FILE_HOST}`
+      : "https://*.ufs.sh",
+    // Sizzle reels are stored in Vercel Blob and play inline in the page
+    // (SizzleReelPlayer). Same public-blob host family img-src already trusts.
+    "https://*.public.blob.vercel-storage.com",
+  ];
+}
+
+/**
+ * True when the page's CSP `media-src` would let a <video>/<audio> load this
+ * URL: a same-origin root-relative path, or an HTTPS URL on a host from
+ * `mediaSrcHostSources()`. Anything else (another CDN, another UploadThing
+ * tenant when the host is pinned, http, protocol-relative) is false.
+ */
+export function mediaSrcAllowsUrl(url: string): boolean {
+  if (url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\")) {
+    return true;
+  }
+  return isAllowedHttpsSrc(url, mediaSrcHostSources());
+}
+
 /** Content-Security-Policy value for HTML/document responses (nonce required). */
 export function buildContentSecurityPolicy(
   options: ContentSecurityPolicyOptions,
@@ -561,18 +595,7 @@ export function buildContentSecurityPolicy(
       // Clerk serves user avatars from the Frontend API host on custom domains.
       ...withOptionalHost([], clerkFapi, "https"),
     ].join(" "),
-    [
-      "media-src",
-      "'self'",
-      // Legacy UploadThing URLs remain supported and already exist in product
-      // data. V7 uses one app-specific host; derive that exact origin when the
-      // server has valid configuration. The provider-scoped fallback is only
-      // for installs whose runtime cannot expose the app id separately.
-      "https://utfs.io",
-      UPLOADTHING_FILE_HOST
-        ? `https://${UPLOADTHING_FILE_HOST}`
-        : "https://*.ufs.sh",
-    ].join(" "),
+    ["media-src", "'self'", ...mediaSrcHostSources()].join(" "),
     [
       "font-src",
       "'self'",

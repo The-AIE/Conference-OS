@@ -188,7 +188,7 @@ const fullCtx: HomeRenderContext = {
       kind: 'company',
     },
   ],
-  reelUrl: 'https://example.test/reel.mp4',
+  reelUrl: 'https://reel.public.blob.vercel-storage.com/reel.mp4',
   heroBgImageUrl: 'https://example.test/hero.jpg',
   heroBgVideoUrl: 'https://example.test/hero.mp4',
   heroBgPosterUrl: 'https://example.test/hero-poster.jpg',
@@ -284,12 +284,12 @@ describe('each key draws its own block from ctx', () => {
 
   it('SIZZLE_REEL renders the poster and reel URLs from ctx', () => {
     const html = markup('SIZZLE_REEL');
-    expect(html).toContain('https://example.test/reel.mp4');
+    expect(html).toContain('https://reel.public.blob.vercel-storage.com/reel.mp4');
     expect(html).toContain('https://example.test/poster.jpg');
     expect(html).toContain(
-      'aria-label="Play sizzle reel (opens in a new tab)"',
+      'aria-label="Play sizzle reel"',
     );
-    expect(html.match(/Play sizzle reel \(opens in a new tab\)/g)).toHaveLength(1);
+    expect(html.match(/Play sizzle reel/g)).toHaveLength(1);
     expect(html).toContain('What It Actually');
     expect(html).toContain('motion-safe:transition-opacity');
     expect(html).toContain('motion-safe:group-hover:opacity-75');
