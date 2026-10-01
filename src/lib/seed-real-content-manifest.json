@@ -5,7 +5,7 @@
     "ata-2025-import.json: generatedFrom allthingsai-org 2025 archive modules + https://2025.allthingsai.org/schedule embedded JSON and /talk/<slug>/ speaker cards (cached 2026-07-22). Sample employers are real (Peripety Labs, Elastic, Amazon Web Services, Walmart, Twilio).",
     "talk-speakers-2025.json: speaker cards with photos at https://2025.allthingsai.org/wp-content/uploads/… — WordPress 2025 site, not a fixture.",
     "wp-schedule-2025.json: WordPress timetable scrape of the 2025 program (real talk titles and speaker names).",
-    "past-events.json: real past events with explicit source URLs (2025.allthingsai.org/about, Meetup). Included because it is sourced history, not a demo fixture.",
+    "past-events.json: real past events with explicit source URLs (2025.allthingsai.org/about, Meetup, buildanagent.io). Included because it is sourced history, not a demo fixture.",
     "NOT listed (invented / named fixtures): eventbrite-attendees.fixture.json (filename says fixture); rcc-booth-inventory.csv (booth layout helper, not speaker/employer archive)."
   ],
   "paths": [
@@ -22,6 +22,6 @@
     "prisma/seed-data/ata-2025-import.json": "1cc192030e4794a8540188cd9ec1f6d7d2e26a3bd42541b1a71c2c75f69191f4",
     "prisma/seed-data/talk-speakers-2025.json": "bcba194bbe727bafa3b93696dd901aeba41e838da75da67674f64a81172eb9cf",
     "prisma/seed-data/wp-schedule-2025.json": "7fccd6cb2c9905245b8c17b42a79c31111a87b16c8e4ad32204daa59f2d7f462",
-    "prisma/seed-data/past-events.json": "ce12ab4c70b58aedaec3f817f030256724c68457f3adbd14c3d85defed579ba5"
+    "prisma/seed-data/past-events.json": "317f290bcd7974014a0d346069afd84a482d1d9f9511764d7c606b9856b525eb"
   }
 }
