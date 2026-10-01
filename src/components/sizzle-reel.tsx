@@ -4,7 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 
-import { Play } from 'lucide-react';
+import { SizzleReelPlayer } from '@/components/sizzle-reel-player';
+import { mediaSrcAllowsUrl } from '@/lib/security-headers';
 
 export type SizzleReelProps = {
   videoUrl: string;
@@ -19,8 +20,8 @@ export type SizzleReelProps = {
 };
 
 /**
- * Click-to-play sizzle reel — only the poster loads, so the film never
- * competes with LCP. Matches the org homepage pattern in
+ * Click-to-play sizzle reel that plays inline — only the poster loads until
+ * the click, so the film never competes with LCP. Matches the org homepage pattern in
  * `src/app/(public)/page.tsx`; reusable for per-event pages (#917).
  *
  * Returns null when videoUrl is empty so callers can pass optional data
@@ -63,27 +64,12 @@ export function SizzleReel({
             {heading}
           </h2>
         </div>
-        <a
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={frameClass}
-          aria-label="Play sizzle reel (opens in a new tab)"
-        >
-          {posterUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={posterUrl}
-              alt=""
-              className="absolute inset-0 h-full w-full object-cover opacity-60 motion-safe:transition-opacity motion-safe:group-hover:opacity-75"
-            />
-          ) : null}
-          <span className="absolute inset-0 flex items-center justify-center">
-            <span className="flex h-20 w-20 items-center justify-center rounded-full bg-white/95 text-space-900 shadow-[0_0_0_12px_rgba(255,255,255,0.09)] motion-safe:transition-transform motion-safe:group-hover:scale-105">
-              <Play className="h-8 w-8 translate-x-0.5" fill="currentColor" />
-            </span>
-          </span>
-        </a>
+        <SizzleReelPlayer
+          videoUrl={url}
+          posterUrl={posterUrl}
+          frameClassName={frameClass}
+          playInline={mediaSrcAllowsUrl(url)}
+        />
       </div>
     </section>
   );
