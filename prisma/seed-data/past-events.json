@@ -30,5 +30,21 @@
       "zip": "28202"
     },
     "source": "meetup.com event listing (fetched 2026-07-17)"
+  },
+  {
+    "name": "Build An Agent Day: Charlotte",
+    "slug": "build-an-agent-day-charlotte-2026",
+    "description": "A one-day, hands-on AI agent workshop and a program of All Things AI, held in Uptown Charlotte. Business professionals, government leaders, and educators brought a workflow from their own job and built a working AI agent for it on Claude Cowork, ChatGPT Work, or Manus. Presented with All Things Open and The AIE Network, with Return My Time as co-sponsor.",
+    "startDate": "2026-07-28T08:30:00-04:00",
+    "endDate": "2026-07-28T18:00:00-04:00",
+    "websiteUrl": "https://buildanagent.io/events/charlotte-nc",
+    "venue": {
+      "name": "Dubois Center at UNC Charlotte Center City",
+      "address": "320 E. 9th Street",
+      "city": "Charlotte",
+      "state": "NC",
+      "zip": "28202"
+    },
+    "source": "buildanagent.io src/lib/cities.ts charlotte-nc entry + /events/charlotte-nc (fetched 2026-09-28)"
   }
 ]
