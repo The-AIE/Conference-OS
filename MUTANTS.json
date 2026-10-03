@@ -1,0 +1,198 @@
+[
+  {
+    "src": "src/app/(public)/events/[eventSlug]/register/inventory-core.ts",
+    "old": "{ inventoryExpiresAt: { lte: now } },",
+    "new": "{ inventoryExpiresAt: { lt: now } },",
+    "test": "tests/unit/ticket-inventory.test.ts",
+    "title": "cancels only expired PENDING rows"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/register/inventory.ts",
+    "old": "status: { in: [...INVENTORY_SOLD_STATUSES] },",
+    "new": "status: { in: ['CANCELLED'] },",
+    "test": "tests/unit/ticket-inventory.test.ts",
+    "title": "separates paid sales from active checkout holds"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/register/inventory-core.ts",
+    "old": "'GROUP_RESERVED'",
+    "new": "'CANCELLED'",
+    "test": "tests/unit/ticket-inventory.test.ts",
+    "title": "separates paid sales from active checkout holds"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/register/inventory-core.ts",
+    "old": "isolationLevel: Prisma.TransactionIsolationLevel.Serializable,",
+    "new": "isolationLevel: attempt === 1 ? Prisma.TransactionIsolationLevel.Serializable : Prisma.TransactionIsolationLevel.ReadCommitted,",
+    "test": "tests/unit/ticket-inventory.test.ts",
+    "title": "retries a PostgreSQL serialization conflict with SERIALIZABLE isolation"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/register/inventory-core.ts",
+    "old": "if (ticketOccupied >= ticketType.quantity) {",
+    "new": "if (input.data.status !== 'PENDING' && ticketOccupied >= ticketType.quantity) {",
+    "test": "tests/unit/ticket-inventory.test.ts",
+    "title": "checks ticket and event capacity before creating a PENDING hold"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/register/inventory-core.ts",
+    "old": "eventOccupied >= ticketType.event.totalCapacity",
+    "new": "input.data.status !== 'PENDING' && eventOccupied >= ticketType.event.totalCapacity",
+    "test": "tests/unit/ticket-inventory.test.ts",
+    "title": "checks ticket and event capacity before creating a PENDING hold"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/register/inventory-core.ts",
+    "old": "where: { id: ticketTypeId, eventId },",
+    "new": "where: { id: ticketTypeId },",
+    "test": "tests/unit/ticket-inventory.test.ts",
+    "title": "rejects a ticket that belongs to a different event without persisting PII"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/register/inventory-core.ts",
+    "old": "if (input.requireTicketSalesOpen && !ticketType.event.ticketSaleOpen) {",
+    "new": "if (false && input.requireTicketSalesOpen && !ticketType.event.ticketSaleOpen) {",
+    "test": "tests/unit/ticket-inventory.test.ts",
+    "title": "rejects a PENDING hold when ticket sales are closed"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/register/inventory-core.ts",
+    "old": "if (ticketType.tierGroup) {",
+    "new": "if (false && ticketType.tierGroup) {",
+    "test": "tests/unit/ticket-inventory.test.ts",
+    "title": "rejects a locked ladder tier before creating a registration"
+  },
+  {
+    "src": "src/lib/ticket-transfer.ts",
+    "old": "const token = randomBytes(32).toString('base64url');",
+    "new": "const token = 'A'.repeat(43);",
+    "test": "tests/unit/ticket-transfer.test.ts",
+    "title": "issues opaque tokens, stores deterministic hashes, and caps expiry at cutoff"
+  },
+  {
+    "src": "src/lib/ticket-transfer.ts",
+    "old": "value.lastName.length > 100 ||",
+    "new": "false && value.lastName.length > 100 ||",
+    "test": "tests/unit/ticket-transfer.test.ts",
+    "title": "normalizes a valid identity and rejects malformed or oversized input"
+  },
+  {
+    "src": "src/lib/ticket-transfer.ts",
+    "old": "if (checkInAt || status === 'CHECKED_IN') return 'Checked-in tickets cannot be transferred';",
+    "new": "if (status === 'CHECKED_IN') return 'Checked-in tickets cannot be transferred';",
+    "test": "tests/unit/ticket-transfer.test.ts",
+    "title": "blocks disabled, expired, non-confirmed, and checked-in transfers"
+  },
+  {
+    "src": "src/lib/ticket-transfer.ts",
+    "old": "return hashTransferToken(value.trim().toLowerCase());",
+    "new": "return value.trim().toLowerCase().split('').reverse().join('');",
+    "test": "tests/unit/ticket-transfer.test.ts",
+    "title": "hashes audit PII and escapes email HTML"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/confirmation/page.tsx",
+    "old": "return isTransferDeadlineOpen(cutoff, now);",
+    "new": "return cutoff.getTime() > now.getTime();",
+    "test": "tests/unit/ticket-transfer.test.ts",
+    "title": "uses the shared inclusive predicate at every cutoff and token-expiry site"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/confirmation/page.tsx",
+    "old": "return isTransferDeadlineOpen(cutoff, now);",
+    "new": "return !isTransferDeadlineOpen(cutoff, now);",
+    "test": "tests/unit/ticket-transfer.test.ts",
+    "title": "uses the shared inclusive predicate at every cutoff and token-expiry site"
+  },
+  {
+    "src": "src/lib/public-ticket-remaining.ts",
+    "old": "  return getCachedPublicTicketRemainingCounts(\n    scope.organizationId,\n    scope.eventId,\n  );",
+    "new": "  return loadPublicTicketRemainingCounts(scope);",
+    "test": "tests/unit/public-ticket-remaining.test.ts",
+    "title": "uses one tagged 60-second public cache and immediate write invalidation"
+  },
+  {
+    "src": "src/lib/public-ticket-remaining.ts",
+    "old": "        id: scope.organizationId,\n        featuredEventId: scope.eventId,",
+    "new": "        id: scope.organizationId,",
+    "test": "tests/unit/public-ticket-remaining.test.ts",
+    "title": "binds the query to both organization and featured event with a minimal select"
+  },
+  {
+    "src": "src/lib/public-ticket-remaining.ts",
+    "old": "const held = nonNegativeInteger(row?.held ?? 0);",
+    "new": "const held = row?.held ?? 0;",
+    "test": "tests/unit/public-ticket-remaining.test.ts",
+    "title": "uses occupied registrations plus active holds and clamps hostile inventory at zero"
+  },
+  {
+    "src": "src/lib/public-ticket-remaining.ts",
+    "old": "const occupied = sold + held;",
+    "new": "const occupied = Math.max(sold, held);",
+    "test": "tests/unit/public-ticket-remaining.test.ts",
+    "title": "uses occupied registrations plus active holds and clamps hostile inventory at zero"
+  },
+  {
+    "src": "src/lib/public-ticket-remaining.ts",
+    "old": "              where: {\n                quantity: { gt: 0 },\n                isComped: false,\n                isScholarship: false,\n              },",
+    "new": "              where: {\n                quantity: { gt: 0 },\n                isComped: false,\n                isScholarship: false,\n                publishRemainingCount: true,\n              },",
+    "test": "tests/unit/public-ticket-remaining.test.ts",
+    "title": "loads opt-out ladder siblings but returns only the active opted-in tier"
+  },
+  {
+    "src": "src/lib/public-ticket-remaining.ts",
+    "old": "              where: {\n                quantity: { gt: 0 },\n                isComped: false,\n                isScholarship: false,\n              },",
+    "new": "              where: {\n                quantity: { gt: 0 },\n                isComped: false,\n                isScholarship: false,\n                publishRemainingCount: true,\n              },",
+    "test": "tests/unit/public-ticket-remaining.test.ts",
+    "title": "hides an opted-in later tier while its opted-out predecessor still has capacity"
+  },
+  {
+    "src": "src/lib/public-ticket-remaining.ts",
+    "old": "        id: scope.organizationId,\n        featuredEventId: scope.eventId,",
+    "new": "        featuredEventId: scope.eventId,",
+    "test": "tests/unit/public-ticket-remaining.test.ts",
+    "title": "does not return another organization featured-event inventory"
+  },
+  {
+    "src": "src/lib/public-ticket-remaining.ts",
+    "old": "    log.warn(\n      `[ticket-remaining] schema unavailable (${error.code}); hiding public counts.`,\n    );",
+    "new": "    console.warn(\n      `[ticket-remaining] schema unavailable (${error.code}); hiding public counts.`,\n      error,\n    );",
+    "test": "tests/unit/public-ticket-remaining.test.ts",
+    "title": "degrades schema error P2021 to no rows with a sanitized warning"
+  },
+  {
+    "src": "src/lib/public-ticket-remaining.ts",
+    "old": "    log.warn(\n      `[ticket-remaining] schema unavailable (${error.code}); hiding public counts.`,\n    );",
+    "new": "    console.warn(\n      `[ticket-remaining] schema unavailable (${error.code}); hiding public counts.`,\n      error,\n    );",
+    "test": "tests/unit/public-ticket-remaining.test.ts",
+    "title": "degrades schema error P2022 to no rows with a sanitized warning"
+  },
+  {
+    "src": "src/lib/public-ticket-remaining.ts",
+    "old": "    log.warn(\n      `[ticket-remaining] schema unavailable (${error.code}); hiding public counts.`,\n    );",
+    "new": "    console.warn(\n      new Error(`[ticket-remaining] schema unavailable (${error.code}); hiding public counts.`, { cause: error }),\n    );",
+    "test": "tests/unit/public-ticket-remaining.test.ts",
+    "title": "degrades schema error P2021 to no rows with a sanitized warning"
+  },
+  {
+    "src": "src/lib/public-ticket-remaining.ts",
+    "old": "    log.warn(\n      `[ticket-remaining] schema unavailable (${error.code}); hiding public counts.`,\n    );",
+    "new": "    console.warn(\n      new Error(`[ticket-remaining] schema unavailable (${error.code}); hiding public counts.`, { cause: error }),\n    );",
+    "test": "tests/unit/public-ticket-remaining.test.ts",
+    "title": "degrades schema error P2022 to no rows with a sanitized warning"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/register/inventory-core.ts",
+    "old": "          where: occupyingInventoryWhere({ eventId }, now),",
+    "new": "          where: occupyingInventoryWhere({ ticketTypeId }, now),",
+    "test": "tests/unit/ticket-inventory.test.ts",
+    "title": "checks ticket and event capacity before creating a PENDING hold"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/register/inventory-core.ts",
+    "old": "      where: { eventId, tierGroup: ticketType.tierGroup },",
+    "new": "      where: { eventId, tierGroup: ticketType.tierGroup, id: ticketTypeId },",
+    "test": "tests/unit/ticket-inventory.test.ts",
+    "title": "rejects a locked ladder tier before creating a registration"
+  }
+]

@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   organizationFindFirst: vi.fn(),
   getTicketInventoryCounts: vi.fn(),
   revalidateTag: vi.fn(),
+  cachedReads: [] as string[][],
+  cacheKeyParts: null as null | string[],
   cacheOptions: null as null | {
     revalidate?: number;
     tags?: string[];
@@ -29,11 +31,15 @@ vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
 vi.mock('next/cache', () => ({
   unstable_cache: (
     fn: (...args: string[]) => unknown,
-    _keyParts: string[],
+    keyParts: string[],
     options: { revalidate?: number; tags?: string[] },
   ) => {
     mocks.cacheOptions = options;
-    return fn;
+    mocks.cacheKeyParts = keyParts;
+    return (...args: string[]) => {
+      mocks.cachedReads.push([...args]);
+      return fn(...args);
+    };
   },
   revalidateTag: mocks.revalidateTag,
 }));
@@ -98,8 +104,40 @@ function organization(
   };
 }
 
+function warningDump(args: unknown[]): string {
+  const parts: string[] = [];
+  const walk = (value: unknown, depth: number) => {
+    if (depth > 6 || value == null) return;
+    if (typeof value === 'string' || typeof value === 'number') {
+      parts.push(String(value));
+      return;
+    }
+    if (value instanceof Error) {
+      parts.push(value.name, value.message, value.stack ?? '');
+      walk(value.cause, depth + 1);
+      if ('errors' in value && Array.isArray((value as AggregateError).errors)) {
+        for (const nested of (value as AggregateError).errors) {
+          walk(nested, depth + 1);
+        }
+      }
+      for (const nested of Object.values(value)) walk(nested, depth + 1);
+      return;
+    }
+    if (typeof value === 'object') {
+      const rec = value as Record<string, unknown>;
+      if (typeof rec.message === 'string') parts.push(rec.message);
+      if (typeof rec.stack === 'string') parts.push(rec.stack);
+      if ('cause' in rec) walk(rec.cause, depth + 1);
+      for (const nested of Object.values(rec)) walk(nested, depth + 1);
+    }
+  };
+  for (const arg of args) walk(arg, 0);
+  return parts.join('\n');
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.cachedReads.length = 0;
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
   mocks.organizationFindFirst.mockResolvedValue(organization());
   mocks.getTicketInventoryCounts.mockResolvedValue(
@@ -119,6 +157,7 @@ afterEach(() => {
 describe('public ticket remaining counter (#1832)', () => {
   it('uses one tagged 60-second public cache and immediate write invalidation', async () => {
     expect(PUBLIC_TICKET_REMAINING_CACHE_SECONDS).toBe(60);
+    expect(mocks.cacheKeyParts).toEqual(['public-ticket-remaining-counts-v1']);
     expect(mocks.cacheOptions).toEqual({
       revalidate: 60,
       tags: [PUBLIC_TICKET_REMAINING_CACHE_TAG],
@@ -136,6 +175,13 @@ describe('public ticket remaining counter (#1832)', () => {
         eventId: 'event-1',
       }),
     ).resolves.toEqual([{ ticketTypeId: 'general', remaining: 2 }]);
+    expect(mocks.cachedReads).toEqual([['org-1', 'event-1']]);
+
+    await loadPublicTicketRemainingCounts({
+      organizationId: 'org-1',
+      eventId: 'event-1',
+    });
+    expect(mocks.cachedReads).toEqual([['org-1', 'event-1']]);
   });
 
   it('binds the query to both organization and featured event with a minimal select', async () => {
@@ -149,7 +195,7 @@ describe('public ticket remaining counter (#1832)', () => {
       select: {
         id: true,
         featuredEvent: {
-          select: expect.objectContaining({
+          select: {
             id: true,
             status: true,
             visibility: true,
@@ -158,7 +204,26 @@ describe('public ticket remaining counter (#1832)', () => {
             accessPasswordHash: true,
             externalTicketUrl: true,
             endDate: true,
-          }),
+            ticketTypes: {
+              where: {
+                quantity: { gt: 0 },
+                isComped: false,
+                isScholarship: false,
+              },
+              select: {
+                id: true,
+                quantity: true,
+                publishRemainingCount: true,
+                isComped: true,
+                isScholarship: true,
+                saleStartsAt: true,
+                saleEndsAt: true,
+                tierGroup: true,
+                tierOrder: true,
+                tierProgressionRule: true,
+              },
+            },
+          },
         },
       },
     });
@@ -167,18 +232,33 @@ describe('public ticket remaining counter (#1832)', () => {
     expect(ticketSelect).not.toHaveProperty('name');
     expect(ticketSelect).not.toHaveProperty('price');
     expect(ticketSelect).not.toHaveProperty('sold');
+    expect(
+      call.select.featuredEvent.select.ticketTypes.where,
+    ).not.toHaveProperty('publishRemainingCount');
   });
 
   it('uses occupied registrations plus active holds and clamps hostile inventory at zero', async () => {
     const rows = [
       ticket({ id: 'available' }),
       ticket({ id: 'overbooked', quantity: 1 }),
+      ticket({ id: 'additive' }),
+      ticket({ id: 'nonfinite' }),
     ];
     mocks.organizationFindFirst.mockResolvedValue(organization({}, rows));
     mocks.getTicketInventoryCounts.mockResolvedValue(
       new Map([
-        ['available', { sold: 4, held: 3, occupied: 7, remaining: 3 }],
+        ['available', { sold: 4, held: -3, occupied: 1, remaining: 9 }],
         ['overbooked', { sold: 3, held: 2, occupied: 5, remaining: -4 }],
+        ['additive', { sold: 4, held: 3, occupied: 7, remaining: 3 }],
+        [
+          'nonfinite',
+          {
+            sold: Number.POSITIVE_INFINITY,
+            held: 2.9,
+            occupied: 0,
+            remaining: 10,
+          },
+        ],
       ]),
     );
 
@@ -187,7 +267,11 @@ describe('public ticket remaining counter (#1832)', () => {
         { organizationId: 'org-1', eventId: 'event-1' },
         NOW,
       ),
-    ).resolves.toEqual([{ ticketTypeId: 'available', remaining: 3 }]);
+    ).resolves.toEqual([
+      { ticketTypeId: 'available', remaining: 6 },
+      { ticketTypeId: 'additive', remaining: 3 },
+      { ticketTypeId: 'nonfinite', remaining: 8 },
+    ]);
 
     expect(mocks.getTicketInventoryCounts).toHaveBeenCalledWith(
       rows,
@@ -260,6 +344,129 @@ describe('public ticket remaining counter (#1832)', () => {
         NOW,
       ),
     ).resolves.toEqual([{ ticketTypeId: 'general', remaining: 8 }]);
+
+    const ticketWhere =
+      mocks.organizationFindFirst.mock.calls[0]?.[0].select.featuredEvent.select
+        .ticketTypes.where;
+    expect(ticketWhere).toEqual({
+      quantity: { gt: 0 },
+      isComped: false,
+      isScholarship: false,
+    });
+    expect(ticketWhere).not.toHaveProperty('publishRemainingCount');
+  });
+
+  it('hides an opted-in later tier while its opted-out predecessor still has capacity', async () => {
+    const rows = [
+      ticket({
+        id: 'early',
+        quantity: 2,
+        publishRemainingCount: false,
+        tierGroup: 'general',
+        tierOrder: 1,
+        tierProgressionRule: 'SOLD_OUT',
+      }),
+      ticket({
+        id: 'general',
+        quantity: 10,
+        tierGroup: 'general',
+        tierOrder: 2,
+        tierProgressionRule: 'SOLD_OUT',
+      }),
+    ];
+    mocks.organizationFindFirst.mockImplementation(
+      async (query: {
+        select?: {
+          featuredEvent?: {
+            select?: { ticketTypes?: { where?: Record<string, unknown> } };
+          };
+        };
+      }) => {
+        const org = organization({}, rows);
+        const where = query.select?.featuredEvent?.select?.ticketTypes?.where;
+        const filtered = where
+          ? rows.filter((row) => {
+              if (
+                where.publishRemainingCount !== undefined &&
+                row.publishRemainingCount !== where.publishRemainingCount
+              ) {
+                return false;
+              }
+              if (where.isComped !== undefined && row.isComped !== where.isComped) {
+                return false;
+              }
+              if (
+                where.isScholarship !== undefined &&
+                row.isScholarship !== where.isScholarship
+              ) {
+                return false;
+              }
+              return true;
+            })
+          : rows;
+        return {
+          ...org,
+          featuredEvent: {
+            ...org.featuredEvent,
+            ticketTypes: filtered,
+          },
+        };
+      },
+    );
+    mocks.getTicketInventoryCounts.mockResolvedValue(
+      new Map([
+        ['early', { sold: 0, held: 0, occupied: 0, remaining: 2 }],
+        ['general', { sold: 1, held: 1, occupied: 2, remaining: 8 }],
+      ]),
+    );
+
+    await expect(
+      loadPublicTicketRemainingCounts(
+        { organizationId: 'org-1', eventId: 'event-1' },
+        NOW,
+      ),
+    ).resolves.toEqual([]);
+  });
+
+  it('does not return another organization featured-event inventory', async () => {
+    mocks.organizationFindFirst.mockImplementation(
+      async ({
+        where,
+      }: {
+        where: { id?: string; featuredEventId?: string };
+      }) => {
+        if (where.id === 'org-b' && where.featuredEventId === 'event-b') {
+          return organization({ id: 'event-b' }, [
+            ticket({ id: 'org-b-general' }),
+          ]);
+        }
+        if (where.id === 'org-a' && where.featuredEventId === 'event-a') {
+          return organization({ id: 'event-a' }, [
+            ticket({ id: 'org-a-general' }),
+          ]);
+        }
+        return null;
+      },
+    );
+    mocks.getTicketInventoryCounts.mockResolvedValue(
+      new Map([
+        ['org-b-general', { sold: 0, held: 0, occupied: 0, remaining: 10 }],
+        ['org-a-general', { sold: 0, held: 0, occupied: 0, remaining: 10 }],
+      ]),
+    );
+
+    await expect(
+      loadPublicTicketRemainingCounts(
+        { organizationId: 'org-a', eventId: 'event-b' },
+        NOW,
+      ),
+    ).resolves.toEqual([]);
+    await expect(
+      loadPublicTicketRemainingCounts(
+        { organizationId: 'org-b', eventId: 'event-b' },
+        NOW,
+      ),
+    ).resolves.toEqual([{ ticketTypeId: 'org-b-general', remaining: 10 }]);
   });
 
   it.each([
@@ -315,10 +522,10 @@ describe('public ticket remaining counter (#1832)', () => {
         ),
       ).resolves.toEqual([]);
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0]?.[0])).toContain(code);
-      expect(String(warn.mock.calls[0]?.[0])).not.toContain(
-        'private database detail',
-      );
+      expect(warn.mock.calls[0]).toHaveLength(1);
+      const dumped = warningDump(warn.mock.calls.flat());
+      expect(dumped).toContain(code);
+      expect(dumped).not.toContain('private database detail');
       warn.mockRestore();
     },
   );

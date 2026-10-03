@@ -32,8 +32,193 @@ import {
   createRegistrationInInventoryTransaction,
   getTicketInventoryCounts,
   inventoryReservationExpiresAt,
+  occupyingInventoryWhere,
   runInventoryTransaction,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
+
+type InventoryRow = {
+  id: string;
+  eventId: string;
+  ticketTypeId: string;
+  status: string;
+  inventoryExpiresAt: Date | null;
+  createdAt: Date;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+};
+
+function matchesWhere(
+  record: Record<string, unknown>,
+  where: Record<string, unknown>,
+): boolean {
+  return Object.entries(where).every(([key, predicate]) => {
+    if (key === 'OR' && Array.isArray(predicate)) {
+      return predicate.some((clause) =>
+        matchesWhere(record, clause as Record<string, unknown>),
+      );
+    }
+    if (key === 'AND' && Array.isArray(predicate)) {
+      return predicate.every((clause) =>
+        matchesWhere(record, clause as Record<string, unknown>),
+      );
+    }
+
+    const value = record[key];
+    if (predicate === null) return value === null;
+    if (predicate instanceof Date) {
+      return value instanceof Date && value.getTime() === predicate.getTime();
+    }
+    if (
+      predicate &&
+      typeof predicate === 'object' &&
+      !Array.isArray(predicate)
+    ) {
+      const filter = predicate as Record<string, unknown>;
+      if ('in' in filter) {
+        return Array.isArray(filter.in) && filter.in.includes(value);
+      }
+      const valueTime = value instanceof Date ? value.getTime() : null;
+      const boundTime = (bound: unknown) =>
+        bound instanceof Date ? bound.getTime() : null;
+      if ('gt' in filter) {
+        const bound = boundTime(filter.gt);
+        return valueTime !== null && bound !== null && valueTime > bound;
+      }
+      if ('gte' in filter) {
+        const bound = boundTime(filter.gte);
+        return valueTime !== null && bound !== null && valueTime >= bound;
+      }
+      if ('lt' in filter) {
+        const bound = boundTime(filter.lt);
+        return valueTime !== null && bound !== null && valueTime < bound;
+      }
+      if ('lte' in filter) {
+        const bound = boundTime(filter.lte);
+        return valueTime !== null && bound !== null && valueTime <= bound;
+      }
+    }
+    return value === predicate;
+  });
+}
+
+function inventoryRow(
+  id: string,
+  overrides: Partial<InventoryRow> = {},
+): InventoryRow {
+  return {
+    id,
+    eventId: 'event-1',
+    ticketTypeId: 'general',
+    status: 'PENDING',
+    inventoryExpiresAt: null,
+    createdAt: new Date('2026-07-19T03:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+function occupied(n: number, ticketTypeId: string): InventoryRow[] {
+  return Array.from({ length: n }, (_, i) =>
+    inventoryRow(`${ticketTypeId}-${i}`, {
+      ticketTypeId,
+      status: 'CONFIRMED',
+    }),
+  );
+}
+
+function expectDeniedRegistrationPersist(
+  create: { mock: { calls: unknown[] } },
+  updateMany: { mock: { calls: unknown[] } },
+  pii: string,
+) {
+  expect(create).not.toHaveBeenCalled();
+  expect(JSON.stringify(create.mock.calls)).not.toContain(pii);
+  expect(JSON.stringify(updateMany.mock.calls)).not.toContain(pii);
+}
+
+function generalTicket(overrides: Record<string, unknown> = {}) {
+  const { event, ...ticketOverrides } = overrides;
+  const eventOverrides =
+    event && typeof event === 'object' ? (event as Record<string, unknown>) : {};
+  return {
+    id: 'ticket-1',
+    name: 'General',
+    quantity: 5,
+    tierGroup: null,
+    tierOrder: null,
+    tierProgressionRule: null,
+    saleStartsAt: null,
+    saleEndsAt: null,
+    event: {
+      id: 'event-1',
+      ticketSaleOpen: true,
+      totalCapacity: 10,
+      ...eventOverrides,
+    },
+    ...ticketOverrides,
+  };
+}
+
+function createTx(options: {
+  ticket?: Record<string, unknown> | null;
+  counts?: number[];
+  occupancy?: InventoryRow[];
+  created?: { id: string; status: string };
+  ladder?: Record<string, unknown>[];
+  findFirstImpl?: (args: { where: { id?: string; eventId?: string } }) => unknown;
+}) {
+  const create = vi.fn().mockResolvedValue(
+    options.created ?? { id: 'registration-1', status: 'PENDING' },
+  );
+  const occupancy = options.occupancy;
+  const count = vi.fn();
+  if (occupancy) {
+    count.mockImplementation(async ({ where }: { where: Record<string, unknown> }) =>
+      occupancy.filter((item) =>
+        matchesWhere(item as unknown as Record<string, unknown>, where),
+      ).length,
+    );
+  } else if (options.counts && options.counts.length > 0) {
+    for (const value of options.counts) {
+      count.mockResolvedValueOnce(value);
+    }
+  } else {
+    count.mockResolvedValue(0);
+  }
+  const findFirst = options.findFirstImpl
+    ? vi.fn().mockImplementation(options.findFirstImpl)
+    : vi.fn().mockResolvedValue(options.ticket ?? null);
+  const findMany = vi.fn().mockImplementation(
+    async (args?: { where?: Record<string, unknown> }) => {
+      const ladder = options.ladder ?? [];
+      const where = args?.where;
+      if (!where) return ladder;
+      return ladder.filter((row) => matchesWhere(row, where));
+    },
+  );
+  const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+  return {
+    tx: {
+      registration: { updateMany, count, create },
+      ticketType: { findFirst, findMany },
+    } as unknown as Prisma.TransactionClient,
+    create,
+    count,
+    findFirst,
+    findMany,
+    updateMany,
+  };
+}
+
+const pendingAda = {
+  eventId: 'event-1',
+  ticketTypeId: 'ticket-1',
+  clerkUserId: 'user-1',
+  firstName: 'Ada',
+  lastName: 'Lovelace',
+  email: 'ada@example.com',
+  status: 'PENDING' as const,
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -55,12 +240,59 @@ describe('ticket inventory timing', () => {
   });
 
   it('cancels only expired PENDING rows', async () => {
-    db.updateMany.mockResolvedValue({ count: 3 });
     const now = new Date('2026-07-19T04:00:00.000Z');
+    const legacyCutoff = new Date('2026-07-19T03:15:00.000Z');
+    const rows: InventoryRow[] = [
+      inventoryRow('expired-at-now', {
+        inventoryExpiresAt: now,
+        createdAt: now,
+      }),
+      inventoryRow('legacy-at-cutoff', {
+        inventoryExpiresAt: null,
+        createdAt: legacyCutoff,
+      }),
+      inventoryRow('active-plus-one-ms', {
+        inventoryExpiresAt: new Date(now.getTime() + 1),
+        createdAt: now,
+      }),
+      inventoryRow('legacy-plus-one-ms', {
+        inventoryExpiresAt: null,
+        createdAt: new Date(legacyCutoff.getTime() + 1),
+      }),
+      inventoryRow('confirmed-paid', { status: 'CONFIRMED' }),
+      inventoryRow('checked-in-paid', { status: 'CHECKED_IN' }),
+      inventoryRow('group-reserved-paid', { status: 'GROUP_RESERVED' }),
+      inventoryRow('disputed-paid', { status: 'DISPUTED' }),
+      inventoryRow('already-cancelled', { status: 'CANCELLED' }),
+      inventoryRow('other-event-expired', {
+        eventId: 'event-2',
+        inventoryExpiresAt: now,
+        createdAt: now,
+      }),
+    ];
+
+    db.updateMany.mockImplementation(
+      async ({
+        where,
+        data,
+      }: {
+        where: Record<string, unknown>;
+        data: Partial<InventoryRow>;
+      }) => {
+        let count = 0;
+        for (const item of rows) {
+          if (matchesWhere(item as unknown as Record<string, unknown>, where)) {
+            Object.assign(item, data);
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    );
 
     await expect(
       cleanupExpiredPendingRegistrations({ eventId: 'event-1' }, now)
-    ).resolves.toBe(3);
+    ).resolves.toBe(2);
 
     expect(db.updateMany).toHaveBeenCalledWith({
       where: {
@@ -70,12 +302,24 @@ describe('ticket inventory timing', () => {
           { inventoryExpiresAt: { lte: now } },
           {
             inventoryExpiresAt: null,
-            createdAt: { lte: new Date('2026-07-19T03:15:00.000Z') },
+            createdAt: { lte: legacyCutoff },
           },
         ],
       },
       data: { status: 'CANCELLED' },
     });
+    expect(rows.map((item) => [item.id, item.status])).toEqual([
+      ['expired-at-now', 'CANCELLED'],
+      ['legacy-at-cutoff', 'CANCELLED'],
+      ['active-plus-one-ms', 'PENDING'],
+      ['legacy-plus-one-ms', 'PENDING'],
+      ['confirmed-paid', 'CONFIRMED'],
+      ['checked-in-paid', 'CHECKED_IN'],
+      ['group-reserved-paid', 'GROUP_RESERVED'],
+      ['disputed-paid', 'DISPUTED'],
+      ['already-cancelled', 'CANCELLED'],
+      ['other-event-expired', 'PENDING'],
+    ]);
     expect(db.revalidateTag).toHaveBeenCalledWith(
       'public-ticket-remaining-counts',
       { expire: 0 },
@@ -85,14 +329,55 @@ describe('ticket inventory timing', () => {
 
 describe('derived inventory counts', () => {
   it('separates paid sales from active checkout holds', async () => {
-    db.groupBy
-      .mockResolvedValueOnce([
-        { ticketTypeId: 'general', _count: { _all: 7 } },
-      ])
-      .mockResolvedValueOnce([
-        { ticketTypeId: 'general', _count: { _all: 2 } },
-        { ticketTypeId: 'vip', _count: { _all: 1 } },
-      ]);
+    const now = new Date('2026-07-19T04:00:00.000Z');
+    const rows: InventoryRow[] = [
+      inventoryRow('sold-confirmed', { status: 'CONFIRMED' }),
+      inventoryRow('sold-confirmed-2', { status: 'CONFIRMED' }),
+      inventoryRow('sold-checked-in', { status: 'CHECKED_IN' }),
+      inventoryRow('sold-checked-in-2', { status: 'CHECKED_IN' }),
+      inventoryRow('sold-disputed', { status: 'DISPUTED' }),
+      inventoryRow('sold-disputed-2', { status: 'DISPUTED' }),
+      inventoryRow('sold-group', { status: 'GROUP_RESERVED' }),
+      inventoryRow('cancelled-not-sold', { status: 'CANCELLED' }),
+      inventoryRow('cancelled-not-sold-2', { status: 'CANCELLED' }),
+      inventoryRow('hold-general-1', {
+        inventoryExpiresAt: new Date(now.getTime() + 60_000),
+        createdAt: now,
+      }),
+      inventoryRow('hold-general-2', {
+        inventoryExpiresAt: new Date(now.getTime() + 60_000),
+        createdAt: now,
+      }),
+      inventoryRow('hold-expires-at-now', {
+        inventoryExpiresAt: now,
+        createdAt: now,
+      }),
+      inventoryRow('hold-vip', {
+        ticketTypeId: 'vip',
+        inventoryExpiresAt: new Date(now.getTime() + 60_000),
+        createdAt: now,
+      }),
+      inventoryRow('other-event-sold', {
+        eventId: 'event-2',
+        status: 'CONFIRMED',
+      }),
+    ];
+
+    db.groupBy.mockImplementation(
+      async ({ where }: { where: Record<string, unknown> }) => {
+        const counts = new Map<string, number>();
+        for (const item of rows) {
+          if (!matchesWhere(item as unknown as Record<string, unknown>, where)) {
+            continue;
+          }
+          counts.set(item.ticketTypeId, (counts.get(item.ticketTypeId) ?? 0) + 1);
+        }
+        return [...counts.entries()].map(([ticketTypeId, all]) => ({
+          ticketTypeId,
+          _count: { _all: all },
+        }));
+      },
+    );
 
     const counts = await getTicketInventoryCounts(
       [
@@ -100,9 +385,42 @@ describe('derived inventory counts', () => {
         { id: 'vip', quantity: 1 },
       ],
       { eventId: 'event-1' },
-      new Date('2026-07-19T04:00:00.000Z')
+      now,
     );
 
+    expect(db.groupBy.mock.calls).toEqual([
+      [
+        {
+          by: ['ticketTypeId'],
+          where: {
+            eventId: 'event-1',
+            ticketTypeId: { in: ['general', 'vip'] },
+            status: {
+              in: ['GROUP_RESERVED', 'CONFIRMED', 'CHECKED_IN', 'DISPUTED'],
+            },
+          },
+          _count: { _all: true },
+        },
+      ],
+      [
+        {
+          by: ['ticketTypeId'],
+          where: {
+            eventId: 'event-1',
+            ticketTypeId: { in: ['general', 'vip'] },
+            status: 'PENDING',
+            OR: [
+              { inventoryExpiresAt: { gt: now } },
+              {
+                inventoryExpiresAt: null,
+                createdAt: { gt: new Date('2026-07-19T03:15:00.000Z') },
+              },
+            ],
+          },
+          _count: { _all: true },
+        },
+      ],
+    ]);
     expect(counts.get('general')).toEqual({
       sold: 7,
       held: 2,
@@ -146,9 +464,18 @@ describe('serializable reservations', () => {
       runInventoryTransaction(async (tx) => tx)
     ).resolves.toBe(transactionClient);
     expect(db.transaction).toHaveBeenCalledTimes(2);
-    expect(db.transaction.mock.calls[0][1]).toMatchObject({
-      isolationLevel: 'Serializable',
-    });
+    expect(db.transaction.mock.calls.map((call) => call[1])).toEqual([
+      {
+        isolationLevel: 'Serializable',
+        maxWait: 5_000,
+        timeout: 10_000,
+      },
+      {
+        isolationLevel: 'Serializable',
+        maxWait: 5_000,
+        timeout: 10_000,
+      },
+    ]);
     expect(db.revalidateTag).toHaveBeenCalledWith(
       'public-ticket-remaining-counts',
       { expire: 0 },
@@ -157,44 +484,74 @@ describe('serializable reservations', () => {
 
   it('checks ticket and event capacity before creating a PENDING hold', async () => {
     const now = new Date('2026-07-19T04:00:00.000Z');
-    const registration = { id: 'registration-1', status: 'PENDING' };
-    const tx = {
-      registration: {
-        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-        count: vi.fn().mockResolvedValueOnce(4).mockResolvedValueOnce(9),
-        create: vi.fn().mockResolvedValue(registration),
-      },
-      ticketType: {
-        findFirst: vi.fn().mockResolvedValue({
-          id: 'ticket-1',
-          name: 'General',
-          quantity: 5,
-          event: {
-            id: 'event-1',
-            ticketSaleOpen: true,
-            totalCapacity: 10,
-          },
-        }),
-      },
-    } as unknown as Prisma.TransactionClient;
+    const ticketFull = createTx({
+      ticket: generalTicket(),
+      occupancy: occupied(5, pendingAda.ticketTypeId),
+    });
 
     await expect(
-      createRegistrationInInventoryTransaction(tx, {
+      createRegistrationInInventoryTransaction(ticketFull.tx, {
         now,
         requireTicketSalesOpen: true,
-        data: {
-          eventId: 'event-1',
-          ticketTypeId: 'ticket-1',
-          clerkUserId: 'user-1',
-          firstName: 'Ada',
-          lastName: 'Lovelace',
-          email: 'ada@example.com',
-          status: 'PENDING',
-        },
+        data: pendingAda,
       })
-    ).resolves.toBe(registration);
+    ).rejects.toEqual(
+      expect.objectContaining({
+        code: 'TICKET_SOLD_OUT',
+      })
+    );
+    expectDeniedRegistrationPersist(
+      ticketFull.create,
+      ticketFull.updateMany,
+      pendingAda.email,
+    );
 
-    expect(tx.registration.create).toHaveBeenCalledWith({
+    const eventFull = createTx({
+      ticket: generalTicket(),
+      occupancy: [
+        ...occupied(2, pendingAda.ticketTypeId),
+        ...occupied(8, 'community'),
+      ],
+    });
+
+    await expect(
+      createRegistrationInInventoryTransaction(eventFull.tx, {
+        now,
+        requireTicketSalesOpen: true,
+        data: pendingAda,
+      })
+    ).rejects.toEqual(
+      expect.objectContaining({
+        code: 'EVENT_SOLD_OUT',
+      })
+    );
+    expectDeniedRegistrationPersist(
+      eventFull.create,
+      eventFull.updateMany,
+      pendingAda.email,
+    );
+    expect(eventFull.count).toHaveBeenCalledWith({
+      where: occupyingInventoryWhere({ ticketTypeId: pendingAda.ticketTypeId }, now),
+    });
+    expect(eventFull.count).toHaveBeenCalledWith({
+      where: occupyingInventoryWhere({ eventId: pendingAda.eventId }, now),
+    });
+
+    const available = createTx({
+      ticket: generalTicket(),
+      occupancy: [
+        ...occupied(4, pendingAda.ticketTypeId),
+        ...occupied(5, 'community'),
+      ],
+    });
+    await expect(
+      createRegistrationInInventoryTransaction(available.tx, {
+        now,
+        requireTicketSalesOpen: true,
+        data: pendingAda,
+      })
+    ).resolves.toEqual({ id: 'registration-1', status: 'PENDING' });
+    expect(available.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         status: 'PENDING',
         inventoryExpiresAt: inventoryReservationExpiresAt(now),
@@ -283,5 +640,145 @@ describe('serializable reservations', () => {
       })
     );
     expect(tx.registration.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a ticket that belongs to a different event without persisting PII', async () => {
+    const { tx, create, findFirst, updateMany } = createTx({
+      findFirstImpl: ({ where }) => {
+        const ticket = {
+          ...generalTicket({ id: 'ticket-b', event: { id: 'event-b' } }),
+          eventId: 'event-b',
+        };
+        if (where.id !== ticket.id) return null;
+        if (where.eventId && where.eventId !== 'event-b') return null;
+        return ticket;
+      },
+    });
+
+    await expect(
+      createRegistrationInInventoryTransaction(tx, {
+        requireTicketSalesOpen: true,
+        data: {
+          eventId: 'event-a',
+          ticketTypeId: 'ticket-b',
+          clerkUserId: 'user-hostile',
+          firstName: 'Hostile',
+          lastName: 'Actor',
+          email: 'hostile@example.com',
+          status: 'PENDING',
+        },
+      })
+    ).rejects.toEqual(
+      expect.objectContaining({
+        code: 'TICKET_NOT_FOUND',
+      })
+    );
+    expect(findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'ticket-b', eventId: 'event-a' },
+      }),
+    );
+    expectDeniedRegistrationPersist(create, updateMany, 'hostile@example.com');
+  });
+
+  it('rejects a PENDING hold when ticket sales are closed', async () => {
+    const { tx, create, count, updateMany } = createTx({
+      ticket: generalTicket({ event: { ticketSaleOpen: false } }),
+      counts: [0, 0],
+    });
+
+    await expect(
+      createRegistrationInInventoryTransaction(tx, {
+        requireTicketSalesOpen: true,
+        data: pendingAda,
+      })
+    ).rejects.toEqual(
+      expect.objectContaining({
+        code: 'SALES_CLOSED',
+      })
+    );
+    expect(count).not.toHaveBeenCalled();
+    expectDeniedRegistrationPersist(create, updateMany, pendingAda.email);
+  });
+
+  it('rejects a locked ladder tier before creating a registration', async () => {
+    const now = new Date('2026-07-19T04:00:00.000Z');
+    const vip = generalTicket({
+      id: 'vip',
+      name: 'VIP',
+      quantity: 10,
+      tierGroup: 'general',
+      tierOrder: 2,
+      tierProgressionRule: 'SOLD_OUT',
+    });
+    const { tx, create, findMany, updateMany } = createTx({
+      ticket: vip,
+      occupancy: occupied(1, 'early'),
+      ladder: [
+        {
+          id: 'early',
+          eventId: 'event-1',
+          name: 'Early',
+          quantity: 5,
+          tierGroup: 'general',
+          tierOrder: 1,
+          tierProgressionRule: 'SOLD_OUT',
+          saleStartsAt: null,
+          saleEndsAt: null,
+        },
+        {
+          id: 'vip',
+          eventId: 'event-1',
+          name: 'VIP',
+          quantity: 10,
+          tierGroup: 'general',
+          tierOrder: 2,
+          tierProgressionRule: 'SOLD_OUT',
+          saleStartsAt: null,
+          saleEndsAt: null,
+        },
+        {
+          id: 'other-event-early',
+          eventId: 'event-2',
+          name: 'Other Early',
+          quantity: 5,
+          tierGroup: 'general',
+          tierOrder: 1,
+          tierProgressionRule: 'SOLD_OUT',
+          saleStartsAt: null,
+          saleEndsAt: null,
+        },
+      ],
+    });
+
+    await expect(
+      createRegistrationInInventoryTransaction(tx, {
+        now,
+        requireTicketSalesOpen: true,
+        data: {
+          ...pendingAda,
+          ticketTypeId: 'vip',
+        },
+      })
+    ).rejects.toEqual(
+      expect.objectContaining({
+        code: 'TIER_LOCKED',
+      })
+    );
+    expect(findMany).toHaveBeenCalledWith({
+      where: { eventId: 'event-1', tierGroup: 'general' },
+      select: {
+        id: true,
+        name: true,
+        quantity: true,
+        tierGroup: true,
+        tierOrder: true,
+        tierProgressionRule: true,
+        saleStartsAt: true,
+        saleEndsAt: true,
+      },
+      orderBy: { tierOrder: 'asc' },
+    });
+    expectDeniedRegistrationPersist(create, updateMany, pendingAda.email);
   });
 });
