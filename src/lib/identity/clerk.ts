@@ -15,6 +15,7 @@ import {
   normalizeEmailAddress,
   normalizeVerifiedEmails,
 } from "@/lib/identity/verified-emails";
+import { captureException } from "@/lib/sentry/capture";
 
 // Production hard-assert: refuse Clerk development keys (issue #120).
 // No-op for local/preview/staging. See docs/runbooks/issue-120-clerk-production-keys.md.
@@ -94,6 +95,25 @@ class ClerkAttemptTimeoutError extends Error {
   }
 }
 
+class ClerkIdentityUnknownError extends Error {
+  constructor() {
+    super("Clerk identity subject could not be resolved");
+    this.name = "ClerkIdentityUnknownError";
+  }
+}
+
+/**
+ * Observable, non-secret report of an identity-resolution failure (#1964).
+ * `captureException` never throws; extras are stage labels only.
+ */
+function reportClerkIdentityFailure(error: unknown, stage: string): void {
+  void captureException(error, {
+    scope: "identity",
+    provider: "clerk",
+    stage,
+  });
+}
+
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer!: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
@@ -115,7 +135,13 @@ async function resolveClerkIdentity(): Promise<IdentityResolution> {
   if (!isClerkIdentityConfigured()) return { status: "unconfigured" };
 
   const { auth, currentUser } = await import("@clerk/nextjs/server");
-  const { userId } = await auth();
+  let userId: string | null;
+  try {
+    ({ userId } = await auth());
+  } catch (error) {
+    reportClerkIdentityFailure(error, "resolveActor.auth");
+    return { status: "transient_error" };
+  }
   if (!userId) return { status: "unauthenticated" };
 
   try {
@@ -144,7 +170,8 @@ async function resolveClerkIdentity(): Promise<IdentityResolution> {
       subject: userId,
       actor: user ? mapClerkUserToActor(user) : null,
     };
-  } catch {
+  } catch (error) {
+    reportClerkIdentityFailure(error, "resolveActor.profile");
     return { status: "transient_error" };
   }
 }
@@ -215,8 +242,13 @@ export const clerkIdentityProvider: IdentityProvider = {
   async getSubject() {
     if (!isClerkIdentityConfigured()) return null;
     const { auth } = await import("@clerk/nextjs/server");
-    const { userId } = await auth();
-    return userId ?? null;
+    try {
+      const { userId } = await auth();
+      return userId ?? null;
+    } catch (error) {
+      reportClerkIdentityFailure(error, "getSubject.auth");
+      throw new ClerkIdentityUnknownError();
+    }
   },
   async getActor() {
     const resolution = await resolveClerkIdentity();

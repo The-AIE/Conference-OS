@@ -97,7 +97,14 @@ export async function POST(
     }
 
     const { slug, id: sessionId } = await params;
-    const userId = await getCurrentSubject();
+    let userId: string | null = null;
+    try {
+      userId = await getCurrentSubject();
+    } catch {
+      // Identity-unknown: keep the existing anonymous-attribution path
+      // rather than a false 401. Reviews are allowed without a session.
+      userId = null;
+    }
 
     const { requirePublicEventAccess } = await import(
       "@/lib/public-event-access"

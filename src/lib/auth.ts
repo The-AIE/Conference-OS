@@ -17,11 +17,7 @@ import {
   getIdentityProvider,
   isIdentityProviderConfigured,
 } from "@/lib/identity/provider";
-import type {
-  IdentityActor,
-  IdentityProvider,
-  IdentityResolution,
-} from "@/lib/identity/types";
+import type { IdentityActor, IdentityResolution } from "@/lib/identity/types";
 
 export type UserRole =
   | "admin"
@@ -77,16 +73,74 @@ async function redirectToSignIn(returnPath?: string): Promise<never> {
   redirect(buildSignInUrl(path));
 }
 
-async function actorForSubject(
-  identity: IdentityProvider,
-  subject: string
-): Promise<IdentityActor | null> {
-  const resolution = await identity.resolveActor();
+function actorFromResolution(
+  resolution: IdentityResolution
+): IdentityActor | null {
   return resolution.status === "ok" &&
-    resolution.subject === subject &&
-    resolution.actor?.id === subject
+    resolution.actor?.id === resolution.subject
     ? resolution.actor
     : null;
+}
+
+/** Identity-unknown page target — never /sign-in, which loops on a live session. */
+function redirectToAuthRetry(returnPath: string): never {
+  const safeReturnPath = normalizeReturnPath(returnPath);
+  redirect(
+    safeReturnPath
+      ? `/auth-retry?returnPath=${encodeURIComponent(safeReturnPath)}`
+      : "/auth-retry"
+  );
+}
+
+/**
+ * Shared fail-closed page branch for IdentityResolution. Confirmed
+ * anonymous visitors still go to sign-in; identity-unknown goes to
+ * /auth-retry. Returns the confirmed `ok` resolution.
+ */
+async function requireOkIdentity(
+  returnPath?: string
+): Promise<Extract<IdentityResolution, { status: "ok" }>> {
+  const result = await resolveCurrentIdentity();
+  switch (result.status) {
+    case "ok":
+      return result;
+    case "unconfigured":
+      redirect("/setup-required");
+      break;
+    case "transient_error":
+      redirectToAuthRetry(
+        (await resolveReturnPath(returnPath)) || returnPath || ""
+      );
+      break;
+    case "unauthenticated":
+      await redirectToSignIn(returnPath);
+      break;
+  }
+  // redirect() / redirectToSignIn() throw; keep the return type honest.
+  throw new Error("identity fail-closed redirect did not throw");
+}
+
+/**
+ * Subject-only page gate (#1964). A configured provider's
+ * {@link IdentityProvider.getSubject} answer is enough: a live subject is
+ * returned without a profile lookup, a clean null goes to sign-in, and a
+ * thrown subject lookup is identity-unknown. Role and profile gates stay
+ * on {@link requireOkIdentity}.
+ */
+async function requireResolvedSubject(returnPath?: string): Promise<string> {
+  if (!isIdentityProviderConfigured()) {
+    redirect("/setup-required");
+  }
+  let subject: string | null;
+  try {
+    subject = await getIdentityProvider().getSubject();
+  } catch {
+    redirectToAuthRetry(
+      (await resolveReturnPath(returnPath)) || returnPath || ""
+    );
+  }
+  if (subject) return subject;
+  return redirectToSignIn(returnPath);
 }
 
 /** Atomic provider-neutral resolution used by guards that distinguish outages. */
@@ -97,26 +151,31 @@ export async function resolveCurrentIdentity(): Promise<IdentityResolution> {
 }
 
 export async function requireAuth(returnPath?: string) {
-  const identity = getIdentityProvider();
-  if (!identity.isConfigured()) {
-    redirect("/setup-required");
+  return requireResolvedSubject(returnPath);
+}
+
+/**
+ * One full actor resolution for a page that needs the actor, not only
+ * the subject (#1964). Confirmed anonymous goes to sign-in, unconfigured
+ * to /setup-required, and a transient auth or profile failure to
+ * /auth-retry. An `ok` resolution whose actor is missing or does not
+ * match the subject fails closed to /unauthorized. Do not follow this
+ * with {@link getCurrentUser}: a second resolve can turn that outage
+ * into /unauthorized.
+ */
+export async function requirePageActor(
+  returnPath?: string
+): Promise<IdentityActor> {
+  const result = await requireOkIdentity(returnPath);
+  const actor = actorFromResolution(result);
+  if (!actor) {
+    redirect("/unauthorized");
   }
-  const userId = await identity.getSubject();
-  if (!userId) {
-    await redirectToSignIn(returnPath);
-  }
-  return userId!;
+  return actor;
 }
 
 export async function requireRole(role: UserRole, returnPath?: string) {
-  const identity = getIdentityProvider();
-  if (!identity.isConfigured()) {
-    redirect("/setup-required");
-  }
-  const userId = await identity.getSubject();
-  if (!userId) {
-    await redirectToSignIn(returnPath);
-  }
+  const result = await requireOkIdentity(returnPath);
 
   // Read the role straight off the user object rather than
   // sessionClaims.metadata — the latter only exists if the Clerk
@@ -124,12 +183,11 @@ export async function requireRole(role: UserRole, returnPath?: string) {
   // Sessions → Customize session token → add {"metadata":
   // "{{user.public_metadata}}"}). Reading via currentUser() works
   // out of the box with zero dashboard configuration required.
-  const user = await actorForSubject(identity, userId!);
-  const userRole = user?.role;
+  const userRole = actorFromResolution(result)?.role;
   if (userRole !== role && userRole !== "admin") {
     redirect("/unauthorized");
   }
-  return userId!;
+  return result.subject;
 }
 
 export async function requireAdmin() {
@@ -142,21 +200,12 @@ export async function requireAdmin() {
  * and check-in mutations should call this.
  */
 export async function requireCheckinOrAdmin(returnPath?: string) {
-  const identity = getIdentityProvider();
-  if (!identity.isConfigured()) {
-    redirect("/setup-required");
-  }
-  const userId = await identity.getSubject();
-  if (!userId) {
-    await redirectToSignIn(returnPath);
-  }
-
-  const user = await actorForSubject(identity, userId!);
-  const userRole = user?.role;
+  const result = await requireOkIdentity(returnPath);
+  const userRole = actorFromResolution(result)?.role;
   if (userRole !== "checkin" && userRole !== "admin") {
     redirect("/unauthorized");
   }
-  return userId!;
+  return result.subject;
 }
 
 /**
@@ -203,10 +252,12 @@ export async function requireCheckinAdminOrDemoSession(
   if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
   }
-  // #1175: a signed-in user who just isn't staff/admin is an authorization
-  // problem, not a login problem — sending them to /sign-in loops forever
-  // (Clerk sees a live session and immediately bounces them right back via
-  // redirect_url). Only genuinely unauthenticated visitors reach sign-in.
+  // Identity-unknown is not a confirmed anonymous visitor — /sign-in can
+  // loop if a live session exists (#1964). Confirmed signed-in non-staff
+  // still go to /unauthorized (#1175).
+  if (identityResult?.status === "transient_error") {
+    redirectToAuthRetry(returnPath);
+  }
   if (identityResult?.status === "ok" && identityResult.subject) {
     redirect("/unauthorized");
   }
@@ -257,10 +308,12 @@ export async function requireAdminOrDemoSessionForOrganizerHome(): Promise<{
   if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
   }
-  // #1174: a signed-in non-admin is an authorization problem, not a login
-  // problem — sending them to /sign-in loops forever (Clerk sees a live
-  // session and immediately bounces them right back via redirect_url). Only
-  // genuinely unauthenticated visitors reach sign-in.
+  // Identity-unknown is not a confirmed anonymous visitor — /sign-in can
+  // loop if a live session exists (#1964). Confirmed signed-in non-admin
+  // still go to /unauthorized (#1174).
+  if (identityResult?.status === "transient_error") {
+    redirectToAuthRetry("/organizer/events");
+  }
   if (identityResult?.status === "ok" && identityResult.subject) {
     redirect("/unauthorized");
   }
@@ -277,13 +330,14 @@ export async function requireAuthOrDemoEventSponsor(
   eventSponsorId: string,
   returnPath: string
 ): Promise<{ mode: "user" | "demo"; readOnly: boolean; userId: string | null }> {
+  let identityResult: IdentityResolution | null = null;
   if (isIdentityProviderConfigured()) {
-    const result = await resolveCurrentIdentity();
-    if (result.status === "ok" && result.subject) {
+    identityResult = await resolveCurrentIdentity();
+    if (identityResult.status === "ok" && identityResult.subject) {
       return {
         mode: "user",
         readOnly: false,
-        userId: result.subject,
+        userId: identityResult.subject,
       };
     }
   }
@@ -306,25 +360,35 @@ export async function requireAuthOrDemoEventSponsor(
   if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
   }
+  if (identityResult?.status === "transient_error") {
+    redirectToAuthRetry(returnPath);
+  }
   await redirectToSignIn(returnPath);
   return { mode: "user", readOnly: false, userId: null };
 }
 
 /**
- * Route Handler variant of requireCheckinOrAdmin. Returns null when
- * authorized; otherwise the NextResponse to return immediately.
+ * Shared fail-closed API branch. Identity-unknown uses the existing 503
+ * auth-infrastructure code (`ERR_AUTH_003`), never an unauthenticated 401.
  */
+async function requireOkIdentityApi(): Promise<
+  | { error: NextResponse; result?: undefined }
+  | { error: null; result: Extract<IdentityResolution, { status: "ok" }> }
+> {
+  const result = await resolveCurrentIdentity();
+  if (result.status === "unconfigured" || result.status === "transient_error") {
+    return { error: errorResponse("ERR_AUTH_003") };
+  }
+  if (result.status === "unauthenticated") {
+    return { error: errorResponse("ERR_AUTH_001") };
+  }
+  return { error: null, result };
+}
+
 export async function requireCheckinOrAdminApi(): Promise<NextResponse | null> {
-  const identity = getIdentityProvider();
-  if (!identity.isConfigured()) {
-    return errorResponse("ERR_AUTH_003");
-  }
-  const userId = await identity.getSubject();
-  if (!userId) {
-    return errorResponse("ERR_AUTH_001");
-  }
-  const user = await actorForSubject(identity, userId);
-  const userRole = user?.role;
+  const gate = await requireOkIdentityApi();
+  if (gate.error) return gate.error;
+  const userRole = actorFromResolution(gate.result)?.role;
   if (userRole !== "checkin" && userRole !== "admin") {
     return errorResponse("ERR_AUTH_002");
   }
@@ -439,17 +503,20 @@ export async function redirectFailClosed(
   if (!identity.isConfigured()) {
     redirect("/setup-required");
   }
-  const userId = await identity.getSubject();
-  if (!userId) {
-    await redirectToSignIn(returnPath);
-  }
   if (transientError) {
-    const safeReturnPath = normalizeReturnPath(returnPath);
-    redirect(
-      safeReturnPath
-        ? `/auth-retry?returnPath=${encodeURIComponent(safeReturnPath)}`
-        : "/auth-retry"
-    );
+    redirectToAuthRetry(returnPath);
+  }
+  // Re-resolve rather than treating getSubject()'s null as anonymous:
+  // null cannot distinguish a clean visitor from an outage (#1964).
+  const result = await identity.resolveActor();
+  if (result.status === "unconfigured") {
+    redirect("/setup-required");
+  }
+  if (result.status === "transient_error") {
+    redirectToAuthRetry(returnPath);
+  }
+  if (result.status === "unauthenticated") {
+    await redirectToSignIn(returnPath);
   }
   redirect("/unauthorized");
 }
@@ -564,16 +631,9 @@ export async function requireAdminOrDemoEvent(
  * 403 wrong role).
  */
 export async function requireAdminApi(): Promise<NextResponse | null> {
-  const identity = getIdentityProvider();
-  if (!identity.isConfigured()) {
-    return errorResponse("ERR_AUTH_003");
-  }
-  const userId = await identity.getSubject();
-  if (!userId) {
-    return errorResponse("ERR_AUTH_001");
-  }
-  const user = await actorForSubject(identity, userId);
-  const userRole = user?.role;
+  const gate = await requireOkIdentityApi();
+  if (gate.error) return gate.error;
+  const userRole = actorFromResolution(gate.result)?.role;
   if (userRole !== "admin") {
     return errorResponse("ERR_AUTH_002");
   }
@@ -581,26 +641,62 @@ export async function requireAdminApi(): Promise<NextResponse | null> {
 }
 
 /**
- * Returns null when unauthenticated OR when Clerk isn't configured — never a
- * synthetic demo user. Callers must handle null explicitly.
+ * Any signed-in actor for API routes that are not role-gated (profile).
+ * Identity-unknown is 503 `ERR_AUTH_003`, not 401.
+ */
+export async function requireAuthenticatedActorApi(): Promise<
+  { error: NextResponse; user: null } | { error: null; user: IdentityActor }
+> {
+  const gate = await requireOkIdentityApi();
+  if (gate.error) return { error: gate.error, user: null };
+  const user = actorFromResolution(gate.result);
+  if (!user) {
+    return { error: errorResponse("ERR_AUTH_001"), user: null };
+  }
+  return { error: null, user };
+}
+
+/**
+ * Thrown by {@link getCurrentSubject} when identity is unknown. Distinct
+ * from a confirmed anonymous `null` so callers cannot collapse an outage
+ * into unauthenticated state (#1964).
+ */
+export class IdentityUnknownError extends Error {
+  constructor() {
+    super("Identity subject could not be resolved");
+    this.name = "IdentityUnknownError";
+  }
+}
+
+/**
+ * Confirmed subject, or `null` when the provider is unconfigured or
+ * `auth()` returned a clean `{ userId: null }`.
+ *
+ * Subject lookup does not fetch a profile. A live `auth()` session still
+ * returns its subject when the profile lookup would fail. A throw from
+ * {@link IdentityProvider.getSubject} is an auth-infrastructure failure
+ * and becomes {@link IdentityUnknownError}. Role and profile gates stay
+ * on {@link resolveCurrentIdentity}.
  */
 export async function getCurrentSubject(): Promise<string | null> {
-  const identity = getIdentityProvider();
-  if (!identity.isConfigured()) {
-    return null;
+  try {
+    return await getIdentityProvider().getSubject();
+  } catch {
+    throw new IdentityUnknownError();
   }
-  return identity.getSubject();
 }
 
 async function getCurrentActor(): Promise<IdentityActor | null> {
-  const resolution = await resolveCurrentIdentity();
-  return resolution.status === "ok" &&
-    resolution.actor?.id === resolution.subject
-    ? resolution.actor
-    : null;
+  return actorFromResolution(await resolveCurrentIdentity());
 }
 
-/** Backward-compatible name while product call sites migrate to Actor. */
+/**
+ * Best-effort actor. `null` means there is no confirmed actor (anonymous,
+ * unconfigured, identity-unknown, or subject/actor mismatch) — not a
+ * sign-in decision. Authorization boundaries must use
+ * {@link resolveCurrentIdentity} / {@link requireAuth} /
+ * {@link requireAdminApi} so identity-unknown is not a 401 or /sign-in.
+ */
 export async function getCurrentUser(): Promise<IdentityActor | null> {
   return getCurrentActor();
 }

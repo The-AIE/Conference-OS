@@ -21,7 +21,13 @@ import { registrationGrantsWorkshopAccess } from '@/lib/workshop-access';
 export async function viewerHoldsEventTicket(eventId: string): Promise<boolean> {
   if (!isIdentityProviderConfigured()) return false;
 
-  const userId = await getCurrentSubject();
+  let userId: string | null;
+  try {
+    userId = await getCurrentSubject();
+  } catch {
+    // Identity-unknown is not a confirmed viewer — fail closed (no ticket).
+    return false;
+  }
   if (!userId) return false;
 
   const registration = await prisma.registration.findFirst({

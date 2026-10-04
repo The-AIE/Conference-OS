@@ -47,6 +47,12 @@ export interface IdentityProvider {
   readonly name: string;
   isConfigured(): boolean;
   resolveActor(): Promise<IdentityResolution>;
+  /**
+   * Cheap subject lookup. `string` is a confirmed session, `null` is a
+   * confirmed anonymous visitor. Must not convert an infrastructure or
+   * programmer failure into `null` — throw (or let `resolveActor()`
+   * return `transient_error`) so authorization gates can fail closed.
+   */
   getSubject(): Promise<string | null>;
   getActor(): Promise<IdentityActor | null>;
   /**

@@ -7,7 +7,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { isClerkConfigured, getCurrentUser } from "@/lib/auth";
+import { requireAuthenticatedActorApi } from "@/lib/auth";
 import { tryAwardEligibleBadges } from "@/lib/badges";
 import {
   isProfileCompleteEnough,
@@ -19,29 +19,17 @@ import { isNextControlFlowError, parseBody } from "@/lib/api-validation";
 import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
 
 // Route Handler auth gate, matching requireAdminApi's fail-closed shape in
-// src/lib/auth.ts (503 unconfigured, 401 unauthenticated) but without a role
-// check — any signed-in user may read/edit their own profile. Reads the
-// Clerk basics off getCurrentUser() (currentUser().publicMetadata under the
-// hood — never sessionClaims.metadata, see src/lib/auth.ts).
-type ProfileUser = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
+// src/lib/auth.ts (503 unconfigured / identity-unknown, 401 unauthenticated)
+// but without a role check — any signed-in user may read/edit their own
+// profile.
+type ProfileUser = NonNullable<
+  Awaited<ReturnType<typeof requireAuthenticatedActorApi>>["user"]
+>;
 
 async function requireProfileUser(): Promise<
   { error: NextResponse; user: null } | { error: null; user: ProfileUser }
 > {
-  if (!isClerkConfigured) {
-    return {
-      error: errorResponse("ERR_AUTH_003"),
-      user: null,
-    };
-  }
-  const user = await getCurrentUser();
-  if (!user) {
-    return {
-      error: errorResponse("ERR_AUTH_001"),
-      user: null,
-    };
-  }
-  return { error: null, user };
+  return requireAuthenticatedActorApi();
 }
 
 function displayName(user: { firstName: string | null; lastName: string | null }): string | null {

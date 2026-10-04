@@ -52,6 +52,7 @@ export const ROUTE_AUTH_GUARD_MARKERS: Record<
     { text: "getCurrentSubject", call: true },
     { text: "currentUser", call: true },
     { text: "requireEventMemberAction", call: true },
+    { text: "requireAuthenticatedActorApi", call: true },
     { text: "auth", call: true },
   ],
   api_key: [
@@ -102,6 +103,7 @@ export const PUBLIC_FORBIDDEN_CALLS = [
   "getCurrentSubject",
   "currentUser",
   "requireEventMemberAction",
+  "requireAuthenticatedActorApi",
   "constructEvent",
   "verifyResendWebhookPayload",
   "validateTwilioSignature",

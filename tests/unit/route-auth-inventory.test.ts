@@ -154,6 +154,58 @@ export async function POST() {
     ]);
   });
 
+  it("accepts clerk_session when requireAuthenticatedActorApi is actually called", () => {
+    const path = "src/app/api/planted-session-actor-api/route.ts";
+    const source = `
+import { requireAuthenticatedActorApi } from "@/lib/auth";
+export async function GET() {
+  const gate = await requireAuthenticatedActorApi();
+  if (gate.error) return gate.error;
+  return Response.json({ ok: true });
+}
+`;
+    expect(
+      collectInventoryViolations({ [path]: "clerk_session" }, { [path]: source })
+    ).toEqual([]);
+  });
+
+  it("fails clerk_session when requireAuthenticatedActorApi is only imported or commented", () => {
+    const path = "src/app/api/planted-session-actor-comment/route.ts";
+    const source = `
+import { requireAuthenticatedActorApi } from "@/lib/auth";
+// requireAuthenticatedActorApi() gates this route
+export async function GET() {
+  return Response.json({ ok: true });
+}
+`;
+    expect(
+      collectInventoryViolations({ [path]: "clerk_session" }, { [path]: source })
+    ).toEqual([
+      {
+        path,
+        reason:
+          "declared clerk_session but none of getCurrentUser(, getCurrentSubject(, currentUser(, requireEventMemberAction(, requireAuthenticatedActorApi(, auth( appear as a real guard",
+      },
+    ]);
+  });
+
+  it("fails when a public inventory entry calls requireAuthenticatedActorApi", () => {
+    const path = "src/app/api/planted-public-actor-api/route.ts";
+    const source = `
+export async function GET() {
+  return requireAuthenticatedActorApi();
+}
+`;
+    expect(
+      collectInventoryViolations({ [path]: "public" }, { [path]: source })
+    ).toEqual([
+      {
+        path,
+        reason: "classified public but calls requireAuthenticatedActorApi(",
+      },
+    ]);
+  });
+
   it("fails when a public inventory entry calls requireCheckinOrAdminApi", () => {
     const path = "src/app/api/planted-public-checkin-guard/route.ts";
     const source = `

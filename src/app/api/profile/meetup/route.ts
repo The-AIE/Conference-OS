@@ -8,7 +8,7 @@ import { createLogger } from "@/lib/logger";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getCurrentUser, isClerkConfigured } from "@/lib/auth";
+import { requireAuthenticatedActorApi } from "@/lib/auth";
 import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
 import {
   readMeetupLinkForUser,
@@ -63,14 +63,7 @@ const meetupPutSchema = z.unknown().superRefine((body, ctx) => {
 const log = createLogger("profile-meetup-route");
 
 async function requireProfileUser() {
-  if (!isClerkConfigured) {
-    return { error: errorResponse("ERR_AUTH_003"), user: null as null };
-  }
-  const user = await getCurrentUser();
-  if (!user) {
-    return { error: errorResponse("ERR_AUTH_001"), user: null as null };
-  }
-  return { error: null, user };
+  return requireAuthenticatedActorApi();
 }
 
 /** GET — current user's Meetup link state (consent-aware public view). */

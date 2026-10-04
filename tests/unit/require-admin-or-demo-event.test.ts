@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const SNAPSHOT_ENV = { ...process.env };
@@ -179,8 +180,9 @@ describe("requireAdminOrDemoEvent", () => {
         digest: expect.stringContaining("NEXT_REDIRECT;replace;/unauthorized"),
       }
     );
-    // A real, clean "not admin" answer must never trigger the retry path.
-    expect(mocks.currentUser).toHaveBeenCalledTimes(1);
+    // A real, clean "not admin" answer must never trigger the #920 retry
+    // (getUserList). redirectFailClosed may re-resolve via currentUser.
+    expect(mocks.currentUser).toHaveBeenCalled();
     expect(mocks.getUserList).not.toHaveBeenCalled();
   });
 
@@ -437,5 +439,357 @@ describe("requireAdminOrDemoEvent", () => {
     await expect(requireAdminOrDemoEvent("any-event")).rejects.toMatchObject({
       digest: expect.stringContaining("NEXT_REDIRECT;replace;/sign-in"),
     });
+  });
+
+  it("Case G: thrown auth() is identity-unknown and fails closed to /auth-retry (#1964)", async () => {
+    // Thrown auth() does not establish whether a live session exists. The
+    // only truthful outcome is identity-unknown → retry, not sign-in.
+    mocks.auth.mockImplementation(() => {
+      throw new Error("no request context");
+    });
+    mocks.findUnique.mockResolvedValue({ demoMode: false });
+
+    const { requireAdminOrDemoEvent } = await freshAuth();
+    await expect(requireAdminOrDemoEvent("private-event")).rejects.toMatchObject(
+      {
+        digest: expect.stringContaining("NEXT_REDIRECT;replace;/auth-retry"),
+      }
+    );
+  });
+
+  it("Case G2: rejected auth() is identity-unknown and fails closed to /auth-retry (#1964)", async () => {
+    mocks.auth.mockRejectedValue(new Error("clerk backend unreachable"));
+    mocks.findUnique.mockResolvedValue({ demoMode: false });
+
+    const { requireAdminOrDemoEvent } = await freshAuth();
+    await expect(requireAdminOrDemoEvent("private-event")).rejects.toMatchObject(
+      {
+        digest: expect.stringContaining("NEXT_REDIRECT;replace;/auth-retry"),
+      }
+    );
+  });
+});
+
+describe("page and API gates fail closed on identity-unknown (#1964)", () => {
+  beforeEach(() => {
+    restoreEnv();
+    mocks.auth.mockReset();
+    mocks.currentUser.mockReset();
+    mocks.getUserList.mockReset();
+    mocks.findUnique.mockReset();
+    mocks.readDemoSessionCookies.mockReset();
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
+    process.env.CLERK_SECRET_KEY = "sk_test_live_configured_key";
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_live_configured_key";
+  });
+
+  afterEach(() => {
+    restoreEnv();
+    vi.clearAllMocks();
+  });
+
+  it("requireAuth: clean anonymous still routes to sign-in", async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+
+    const { requireAuth } = await freshAuth();
+    await expect(requireAuth("/organizer/events")).rejects.toMatchObject({
+      digest: expect.stringContaining("NEXT_REDIRECT;replace;/sign-in"),
+    });
+  });
+
+  it("requireAuth: thrown auth() routes to /auth-retry, not sign-in", async () => {
+    mocks.auth.mockImplementation(() => {
+      throw new Error("no request context");
+    });
+
+    const { requireAuth } = await freshAuth();
+    await expect(requireAuth("/organizer/events")).rejects.toMatchObject({
+      digest: expect.stringContaining("NEXT_REDIRECT;replace;/auth-retry"),
+    });
+  });
+
+  it("requireAuth: rejected auth() routes to /auth-retry, not sign-in", async () => {
+    mocks.auth.mockRejectedValue(new Error("clerk backend unreachable"));
+
+    const { requireAuth } = await freshAuth();
+    await expect(requireAuth("/organizer/events")).rejects.toMatchObject({
+      digest: expect.stringContaining("NEXT_REDIRECT;replace;/auth-retry"),
+    });
+  });
+
+  it("requireAdminApi: clean anonymous is 401 ERR_AUTH_001, not 503", async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+
+    const { requireAdminApi } = await freshAuth();
+    const response = await requireAdminApi();
+    expect(response).not.toBeNull();
+    expect(response!.status).toBe(401);
+    await expect(response!.json()).resolves.toMatchObject({
+      code: "ERR_AUTH_001",
+    });
+  });
+
+  it("requireAdminApi: thrown auth() is 503 ERR_AUTH_003, not 401", async () => {
+    mocks.auth.mockImplementation(() => {
+      throw new Error("no request context");
+    });
+
+    const { requireAdminApi } = await freshAuth();
+    const response = await requireAdminApi();
+    expect(response).not.toBeNull();
+    expect(response!.status).toBe(503);
+    await expect(response!.json()).resolves.toMatchObject({
+      code: "ERR_AUTH_003",
+    });
+  });
+
+  it("requireAdminApi: rejected auth() is 503 ERR_AUTH_003, not 401", async () => {
+    mocks.auth.mockRejectedValue(new Error("clerk backend unreachable"));
+
+    const { requireAdminApi } = await freshAuth();
+    const response = await requireAdminApi();
+    expect(response).not.toBeNull();
+    expect(response!.status).toBe(503);
+    await expect(response!.json()).resolves.toMatchObject({
+      code: "ERR_AUTH_003",
+    });
+  });
+
+  it("requireCheckinOrAdminApi: thrown auth() is 503 ERR_AUTH_003, not 401", async () => {
+    mocks.auth.mockImplementation(() => {
+      throw new Error("no request context");
+    });
+
+    const { requireCheckinOrAdminApi } = await freshAuth();
+    const response = await requireCheckinOrAdminApi();
+    expect(response).not.toBeNull();
+    expect(response!.status).toBe(503);
+    await expect(response!.json()).resolves.toMatchObject({
+      code: "ERR_AUTH_003",
+    });
+  });
+
+  it("requireAdminOrDemoSessionForOrganizerHome: thrown auth() routes to /auth-retry", async () => {
+    mocks.auth.mockImplementation(() => {
+      throw new Error("no request context");
+    });
+
+    const { requireAdminOrDemoSessionForOrganizerHome } = await freshAuth();
+    await expect(
+      requireAdminOrDemoSessionForOrganizerHome()
+    ).rejects.toMatchObject({
+      digest: expect.stringContaining("NEXT_REDIRECT;replace;/auth-retry"),
+    });
+  });
+
+  it("requireCheckinAdminOrDemoSession: rejected auth() routes to /auth-retry", async () => {
+    mocks.auth.mockRejectedValue(new Error("clerk backend unreachable"));
+
+    const { requireCheckinAdminOrDemoSession } = await freshAuth();
+    await expect(requireCheckinAdminOrDemoSession()).rejects.toMatchObject({
+      digest: expect.stringContaining("NEXT_REDIRECT;replace;/auth-retry"),
+    });
+  });
+
+  it("getCurrentSubject: clean anonymous is null, not thrown", async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+
+    const { getCurrentSubject } = await freshAuth();
+    await expect(getCurrentSubject()).resolves.toBeNull();
+  });
+
+  it("getCurrentSubject: thrown auth() is IdentityUnknownError, not null", async () => {
+    mocks.auth.mockImplementation(() => {
+      throw new Error("no request context");
+    });
+
+    const { getCurrentSubject, IdentityUnknownError } = await freshAuth();
+    await expect(getCurrentSubject()).rejects.toBeInstanceOf(IdentityUnknownError);
+  });
+
+  it("getCurrentSubject: rejected auth() is IdentityUnknownError, not null", async () => {
+    mocks.auth.mockRejectedValue(new Error("clerk backend unreachable"));
+
+    const { getCurrentSubject, IdentityUnknownError } = await freshAuth();
+    await expect(getCurrentSubject()).rejects.toBeInstanceOf(IdentityUnknownError);
+  });
+
+  it("getCurrentSubject: auth() subject survives a failing profile lookup", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_holder" });
+    mocks.currentUser.mockRejectedValue(new Error("profile timeout"));
+    mocks.getUserList.mockRejectedValue(new Error("profile still down"));
+
+    const { getCurrentSubject } = await freshAuth();
+    await expect(getCurrentSubject()).resolves.toBe("user_holder");
+    expect(mocks.currentUser).not.toHaveBeenCalled();
+    expect(mocks.getUserList).not.toHaveBeenCalled();
+  });
+
+  it("requireAuth: profile outage returns the subject without a profile lookup", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_admin" });
+    mocks.currentUser.mockRejectedValue(new Error("profile timeout"));
+    mocks.getUserList.mockRejectedValue(new Error("profile still down"));
+
+    const { requireAuth } = await freshAuth();
+    await expect(requireAuth("/organizer/events")).resolves.toBe("user_admin");
+    expect(mocks.currentUser).not.toHaveBeenCalled();
+    expect(mocks.getUserList).not.toHaveBeenCalled();
+  });
+
+  it("requireAuthenticatedActorApi: profile outage is 503, not a confirmed actor", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_admin" });
+    mocks.currentUser.mockRejectedValue(new Error("profile timeout"));
+    mocks.getUserList.mockRejectedValue(new Error("profile still down"));
+
+    const { requireAuthenticatedActorApi } = await freshAuth();
+    const gate = await requireAuthenticatedActorApi();
+    expect(gate.user).toBeNull();
+    expect(gate.error).not.toBeNull();
+    expect(gate.error!.status).toBe(503);
+    await expect(gate.error!.json()).resolves.toMatchObject({
+      code: "ERR_AUTH_003",
+    });
+    expect(mocks.currentUser).toHaveBeenCalledTimes(1);
+    expect(mocks.getUserList).toHaveBeenCalledTimes(1);
+  });
+
+  it("requireAuthenticatedActorApi: clean anonymous is 401 ERR_AUTH_001", async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+
+    const { requireAuthenticatedActorApi } = await freshAuth();
+    const gate = await requireAuthenticatedActorApi();
+    expect(gate.user).toBeNull();
+    expect(gate.error).not.toBeNull();
+    expect(gate.error!.status).toBe(401);
+    await expect(gate.error!.json()).resolves.toMatchObject({
+      code: "ERR_AUTH_001",
+    });
+  });
+
+  it("requireAuthenticatedActorApi: thrown auth() is 503 ERR_AUTH_003, not 401", async () => {
+    mocks.auth.mockImplementation(() => {
+      throw new Error("no request context");
+    });
+
+    const { requireAuthenticatedActorApi } = await freshAuth();
+    const gate = await requireAuthenticatedActorApi();
+    expect(gate.user).toBeNull();
+    expect(gate.error).not.toBeNull();
+    expect(gate.error!.status).toBe(503);
+    await expect(gate.error!.json()).resolves.toMatchObject({
+      code: "ERR_AUTH_003",
+    });
+  });
+
+  it("requirePageActor: one successful resolution survives a later profile outage", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_admin" });
+    mocks.currentUser.mockResolvedValueOnce({
+      id: "user_admin",
+      publicMetadata: { role: "admin" },
+    });
+    mocks.currentUser.mockRejectedValue(new Error("second resolution outage"));
+    mocks.getUserList.mockRejectedValue(new Error("profile still down"));
+
+    const { requirePageActor } = await freshAuth();
+    await expect(requirePageActor("/dashboard")).resolves.toMatchObject({
+      id: "user_admin",
+      role: "admin",
+    });
+    expect(mocks.auth).toHaveBeenCalledTimes(1);
+    expect(mocks.currentUser).toHaveBeenCalledTimes(1);
+    expect(mocks.getUserList).not.toHaveBeenCalled();
+  });
+
+  it("requirePageActor: clean anonymous signs in with the dashboard return path", async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+
+    const { requirePageActor } = await freshAuth();
+    await expect(requirePageActor("/dashboard")).rejects.toMatchObject({
+      digest: expect.stringContaining(
+        "NEXT_REDIRECT;replace;/sign-in?redirect_url=%2Fdashboard"
+      ),
+    });
+    expect(mocks.currentUser).not.toHaveBeenCalled();
+  });
+
+  it("requirePageActor: unconfigured Clerk routes to /setup-required", async () => {
+    process.env.CLERK_SECRET_KEY = ["sk", "test", "placeholder"].join("_");
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_placeholder";
+
+    const { requirePageActor } = await freshAuth();
+    await expect(requirePageActor("/dashboard")).rejects.toMatchObject({
+      digest: expect.stringContaining("NEXT_REDIRECT;replace;/setup-required"),
+    });
+    expect(mocks.auth).not.toHaveBeenCalled();
+    expect(mocks.currentUser).not.toHaveBeenCalled();
+  });
+
+  it("requirePageActor: profile outage routes to /auth-retry, not unauthorized", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_admin" });
+    mocks.currentUser.mockRejectedValue(new Error("profile timeout"));
+    mocks.getUserList.mockRejectedValue(new Error("profile still down"));
+
+    const { requirePageActor } = await freshAuth();
+    await expect(requirePageActor("/dashboard")).rejects.toMatchObject({
+      digest: expect.stringContaining(
+        "NEXT_REDIRECT;replace;/auth-retry?returnPath=%2Fdashboard"
+      ),
+    });
+  });
+
+  it("requirePageActor: thrown auth() routes to /auth-retry, not sign-in", async () => {
+    mocks.auth.mockImplementation(() => {
+      throw new Error("no request context");
+    });
+
+    const { requirePageActor } = await freshAuth();
+    await expect(requirePageActor("/dashboard")).rejects.toMatchObject({
+      digest: expect.stringContaining(
+        "NEXT_REDIRECT;replace;/auth-retry?returnPath=%2Fdashboard"
+      ),
+    });
+    expect(mocks.currentUser).not.toHaveBeenCalled();
+  });
+
+  it("requirePageActor: missing actor on an ok resolution fails closed", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_admin" });
+    mocks.currentUser.mockResolvedValue(null);
+
+    const { requirePageActor } = await freshAuth();
+    await expect(requirePageActor("/dashboard")).rejects.toMatchObject({
+      digest: expect.stringContaining("NEXT_REDIRECT;replace;/unauthorized"),
+    });
+    expect(mocks.auth).toHaveBeenCalledTimes(1);
+    expect(mocks.currentUser).toHaveBeenCalledTimes(1);
+    expect(mocks.getUserList).not.toHaveBeenCalled();
+  });
+
+  it("requirePageActor: mismatched actor fails closed to /unauthorized", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_admin" });
+    mocks.currentUser.mockResolvedValue({
+      id: "other_user",
+      publicMetadata: { role: "admin" },
+    });
+
+    const { requirePageActor } = await freshAuth();
+    await expect(requirePageActor("/dashboard")).rejects.toMatchObject({
+      digest: expect.stringContaining("NEXT_REDIRECT;replace;/unauthorized"),
+    });
+    expect(mocks.auth).toHaveBeenCalledTimes(1);
+    expect(mocks.currentUser).toHaveBeenCalledTimes(1);
+    expect(mocks.getUserList).not.toHaveBeenCalled();
+  });
+
+  it("dashboard page calls only requirePageActor", () => {
+    const source = readFileSync(
+      new URL("../../src/app/(public)/dashboard/page.tsx", import.meta.url),
+      "utf8"
+    );
+    expect(source).toContain('requirePageActor("/dashboard")');
+    expect(source).not.toMatch(/getCurrentUser\s*\(/);
+    expect(source).not.toMatch(/requireAuth\s*\(/);
   });
 });

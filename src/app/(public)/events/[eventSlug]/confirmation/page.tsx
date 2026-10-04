@@ -127,7 +127,13 @@ export default async function ConfirmationPage({
   } else {
     const bareId = (registrationId || orderId || '').trim();
     if (bareId) {
-      const userId = await getCurrentSubject();
+      let userId: string | null = null;
+      try {
+        userId = await getCurrentSubject();
+      } catch {
+        // Identity-unknown cannot prove ownership of a bare id.
+        userId = null;
+      }
       if (userId) {
         const owned = await prisma.registration.findFirst({
           where: {

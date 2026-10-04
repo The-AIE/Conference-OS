@@ -147,3 +147,11 @@ fd53a4c1af472612fde28d230521b71002f0ce08:tests/unit/meetup-sync-cron-middleware.
 
 # PR #2125: field createdByClerkId on model LinkedInAdCampaign matches linkedin-client-secret; registry fixture metadata, not a secret.
 b96cdc0c2f8e9288c8627ccf51dc9a4cb51c326d:src/lib/identity/account-reference-registry.ts:linkedin-client-secret:150
+
+# PR #1969 / issue #1964: full-history scanning still matches the
+# stripe-access-token rule on a historical fake Clerk test fixture in
+# require-admin-or-demo-event.test.ts (the unconfigured-Clerk
+# requirePageActor case that routes to /setup-required). The current source
+# no longer contains that token-shaped literal; suppressing it requires this
+# exact fingerprint. Described, not quoted, so the comment cannot self-trigger.
+42652c50f97d92a30e1c10ed461c1ca80efe7c7c:tests/unit/require-admin-or-demo-event.test.ts:stripe-access-token:721

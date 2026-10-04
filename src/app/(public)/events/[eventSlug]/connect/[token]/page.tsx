@@ -7,8 +7,9 @@
 export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
-import { getCurrentSubject } from '@/lib/auth';
+import { notFound, redirect } from 'next/navigation';
+import { getCurrentSubject, IdentityUnknownError } from '@/lib/auth';
+import { normalizeReturnPath } from '@/lib/auth-redirect';
 import {
   areMutualConnections,
   hasDirectedConnection,
@@ -56,7 +57,21 @@ export default async function ConnectPage({ params }: ConnectPageProps) {
     notFound();
   }
 
-  const userId = await getCurrentSubject();
+  let userId: string | null = null;
+  try {
+    userId = await getCurrentSubject();
+  } catch (err) {
+    if (err instanceof IdentityUnknownError) {
+      const returnPath = `/events/${event.slug}/connect/${encodeURIComponent(token)}`;
+      const safeReturnPath = normalizeReturnPath(returnPath);
+      redirect(
+        safeReturnPath
+          ? `/auth-retry?returnPath=${encodeURIComponent(safeReturnPath)}`
+          : '/auth-retry'
+      );
+    }
+    throw err;
+  }
   const db = prisma as unknown as DirectoryConnectDb;
 
   let viewerRegistrationId: string | null = null;
