@@ -402,6 +402,25 @@ function describeOwnerAttestationNearMiss(comments, ownerLogin, headSha) {
   return `a comment from ${normalize(nearest.user?.login)} matching this head SHA exists (id ${nearest.id}) but its author_association was "${nearest.author_association}", not one of: ${[...OWNER_ATTESTATION_ASSOCIATIONS].join(", ")}`;
 }
 
+// #2139: a provider's declared capabilities bound what it may authorize. A
+// routine-only reviewer's pass must not turn the status green on a schema or
+// delegated Tier-C head; merge-on-green already enforced this at merge time,
+// but the status itself must not report a false green. A provider with no
+// capabilities list keeps its historical, unrestricted behaviour.
+export function providerCapabilitiesCover(provider, classification) {
+  const caps = provider?.capabilities;
+  if (caps === undefined || caps === null) return true;
+  if (!Array.isArray(caps)) return false;
+  const required = [];
+  if (classification?.schema === true) required.push("schema");
+  if (classification?.tierC === true) required.push("tier-c-delegated");
+  if (required.length === 0) {
+    if (classification?.risk !== "routine") return false;
+    required.push("routine");
+  }
+  return required.every((capability) => caps.includes(capability));
+}
+
 export function evaluateReviewEvidence({
   headSha,
   classification,
@@ -652,6 +671,7 @@ export function evaluateReviewEvidence({
     (evidence) =>
       evidence.result === "pass" &&
       independent(evidence) &&
+      providerCapabilitiesCover(evidence.provider, classification) &&
       "head_sha" in evidence.item
   );
   if (trustedCheck && !ownerRequired) {
@@ -676,6 +696,7 @@ export function evaluateReviewEvidence({
     (evidence) =>
       evidence.result === "pass" &&
       independent(evidence) &&
+      providerCapabilitiesCover(evidence.provider, classification) &&
       !("head_sha" in evidence.item)
   );
   if (trustedComment && !ownerRequired) {

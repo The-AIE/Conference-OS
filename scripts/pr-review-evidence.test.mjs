@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
+  providerCapabilitiesCover,
   evaluateOwnerAttestationPrerequisites,
   evaluateReviewEvidence,
   priorReviewedHeads,
@@ -567,6 +568,13 @@ test("accepts the configured connector's observed actor and GitHub App identity"
       appSlug: "chatgpt-codex-connector",
       actor: "mrhinkle",
       capabilities: ["routine", "schema", "tier-c-delegated"],
+    },
+    {
+      appId: 5189740,
+      appSlug: "aie-independent-review",
+      actor: "aie-independent-review[bot]",
+      requireDistinctImplementer: true,
+      capabilities: ["routine"],
     },
   ]);
 
@@ -1922,4 +1930,160 @@ test("carryover candidates are bounded", () => {
   });
 
   assert.equal(candidates.length, 5);
+});
+
+// #2139: the independent reviewer App (Mac Mini, two-vendor review) is a
+// routine-only, separation-bound trusted comment provider.
+function independentReviewComment(overrides = {}) {
+  return evidenceComment({
+    actor: "aie-independent-review[bot]",
+    app: { id: 5189740, slug: "aie-independent-review" },
+    ...overrides,
+  });
+}
+
+test("#2139 independent reviewer App evidence satisfies a routine head", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [independentReviewComment()],
+    ownerLogin: "mrhinkle",
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["aie-agent-lanes-grok[bot]"],
+    trustConfig,
+  });
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "trusted-comment");
+  assert.deepEqual(result.capabilities, ["routine"]);
+});
+
+test("#2139 independent reviewer App fail result rejects the head", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [independentReviewComment({ result: "fail" })],
+    ownerLogin: "mrhinkle",
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["aie-agent-lanes-grok[bot]"],
+    trustConfig,
+  });
+  assert.equal(result.pass, false);
+  assert.equal(result.status, "failure");
+});
+
+test("#2139 independent reviewer App evidence never clears owner-required risk", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: OWNER_REQUIRED,
+    comments: [independentReviewComment()],
+    ownerLogin: "mrhinkle",
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["aie-agent-lanes-grok[bot]"],
+    trustConfig,
+  });
+  assert.equal(result.pass, false);
+});
+
+test("#2139 independent reviewer App cannot review a head it authored", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [independentReviewComment()],
+    ownerLogin: "mrhinkle",
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["aie-independent-review[bot]"],
+    trustConfig,
+  });
+  assert.equal(result.pass, false);
+});
+
+test("#2139 a look-alike comment without the App's identity is not evidence", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  for (const comment of [
+    independentReviewComment({ app: null }),
+    independentReviewComment({ app: { id: 5189740, slug: "other-app" } }),
+    independentReviewComment({ actor: "aie-independent-review" }),
+    independentReviewComment({ app: { id: 1, slug: "aie-independent-review" } }),
+  ]) {
+    const result = evaluateReviewEvidence({
+      headSha: HEAD_SHA,
+      classification: ROUTINE,
+      comments: [comment],
+      ownerLogin: "mrhinkle",
+      pullRequestAuthor: "mrhinkle",
+      headCommitActors: ["aie-agent-lanes-grok[bot]"],
+      trustConfig,
+    });
+    assert.equal(result.pass, false);
+  }
+});
+
+test("#2139 stale-head App evidence is not recognized as evidence for this head", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [independentReviewComment({ headSha: STALE_SHA })],
+    ownerLogin: "mrhinkle",
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["aie-agent-lanes-grok[bot]"],
+    equivalentHeads: [],
+    trustConfig,
+  });
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "none");
+});
+
+test("#2139 a routine-only provider cannot green a schema or delegated Tier-C head", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const SCHEMA = { risk: "schema", schema: true, tierC: false, majorBump: false, ownerGated: true };
+  for (const classification of [SCHEMA, DELEGATED_TIER_C]) {
+    const result = evaluateReviewEvidence({
+      headSha: HEAD_SHA,
+      classification,
+      comments: [independentReviewComment()],
+      ownerLogin: "mrhinkle",
+      pullRequestAuthor: "mrhinkle",
+      headCommitActors: ["aie-agent-lanes-grok[bot]"],
+      trustConfig,
+    });
+    assert.equal(result.pass, false, classification.risk);
+    assert.notEqual(result.status, "success", classification.risk);
+  }
+});
+
+test("#2139 a provider whose capabilities cover the risk still passes it", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const SCHEMA = { risk: "schema", schema: true, tierC: false, majorBump: false, ownerGated: true };
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: SCHEMA,
+    comments: [
+      evidenceComment({
+        actor: "mrhinkle",
+        association: "OWNER",
+        app: { id: 1144995, slug: "chatgpt-codex-connector" },
+      }),
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+  });
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "trusted-comment");
+});
+
+test("#2139 providerCapabilitiesCover maps classifications to required capabilities", () => {
+  const routineOnly = { capabilities: ["routine"] };
+  const all = { capabilities: ["routine", "schema", "tier-c-delegated"] };
+  assert.equal(providerCapabilitiesCover(routineOnly, ROUTINE), true);
+  assert.equal(providerCapabilitiesCover(routineOnly, { ...ROUTINE, schema: true }), false);
+  assert.equal(providerCapabilitiesCover(routineOnly, DELEGATED_TIER_C), false);
+  assert.equal(providerCapabilitiesCover(routineOnly, { risk: "unknown" }), false);
+  assert.equal(providerCapabilitiesCover(all, DELEGATED_TIER_C), true);
+  assert.equal(providerCapabilitiesCover({}, DELEGATED_TIER_C), true);
+  assert.equal(providerCapabilitiesCover({ capabilities: "routine" }, ROUTINE), false);
 });
