@@ -18,6 +18,10 @@ updates:
     # Dependabot alerts on these manifests still appear and are triaged by hand.
     exclude-paths:
       - ".agents/**"
+    # eslint 10 is blocked until eslint-plugin-react (pulled in by eslint-config-next) supports it; latest eslint-plugin-react 7.37.5 peers eslint up to ^9.7 and eslint 10 removed context.getFilename(); remove this ignore once eslint-plugin-react ships eslint 10 support (see closed #2020).
+    ignore:
+      - dependency-name: "eslint"
+        versions: [">=10.0.0"]
     schedule:
       interval: weekly
       day: monday
