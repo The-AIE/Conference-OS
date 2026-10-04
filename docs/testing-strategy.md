@@ -8,7 +8,7 @@ The harness ships in the repo (this doc describes what exists and what agents mu
 |---|---|---|---|---|
 | Unit (pure logic) | Vitest | `tests/unit/**` | every PR, <1s | 100% pass |
 | Spec suites (executable contracts) | Vitest `test.todo` → real | `tests/spec/**` | every PR | no `.only`; todo count must go DOWN in feature PRs |
-| Integration (routes/services + DB) | Vitest + Postgres (CI service container / Neon branch) | `tests/integration/**` | every PR | pass |
+| Integration (routes/services + DB) | Vitest + Postgres (CI service container / Neon branch) | `tests/integration/**` — **planned; the directory does not exist yet.** DB-backed behavior is currently exercised by the seeded `build-e2e` job and by unit suites that fake Prisma. | every PR (once it exists) | pass |
 | E2E + accessibility | Playwright + axe-core (critical/serious = fail) | `tests/e2e/**` | every PR after build | pass |
 | Real-session authz matrix | Playwright + isolated Clerk test instance (`AUTHZ_REQUIRE_REAL_CLERK=1`) | `tests/e2e/authz-route-guard-matrix.spec.ts` | protected lane: schedule + workflow_dispatch + main push on auth paths (`.github/workflows/clerk-authz-matrix.yml`, env `clerk-authz-ci`) | pass; missing secrets fail the lane (never skip). Secret-free PR CI still skips authenticated rows — see `docs/runbooks/clerk-authz-ci.md` (#690) |
 | Core Web Vitals / SEO / a11y budgets | Lighthouse CI (`lighthouserc.json`) | CI after boot | every PR | perf ≥0.85, a11y ≥0.95, SEO ≥0.95, LCP ≤2.5s, CLS ≤0.1 |
@@ -72,16 +72,171 @@ Collection 1's single 0.80 homepage sample demonstrates why a larger sample is
 needed. The other four samples passed the unchanged 0.85 floor, so LHCI's
 existing optimistic assertion correctly classified the collection as clean.
 
-## What exists today (2026-07-17)
+## What exists today (2026-09-16)
 
-- `vitest.config.ts`, `playwright.config.ts`, `lighthouserc.json`, `.github/workflows/ci.yml`
-- `tests/unit/parse-time-range.test.ts` — 6 passing tests incl. a property-style check over all 64 archive-fixture sessions (`src/lib/parse-time-range.ts` was extracted from the seeder to be testable — follow this pattern: pure logic gets extracted and unit-tested)
-- `tests/spec/sms-router.spec.ts` — 26 todos = the full router contract (keyword priority, double opt-in, rating parse, incident intake, idempotency, signature validation)
-- `tests/spec/auth-matrix.spec.ts` — 23 todos = role × surface matrix, IDOR seeds, lead-capture auth, agent-write safety
-- `tests/e2e/smoke.spec.ts` — render + fail-closed auth + axe-core a11y baseline (critical/serious violations fail)
-- npm scripts: `test`, `test:watch`, `test:e2e`, `test:lh`
+Inventory of the suite as it ships on `main`. Counts are reproducible with
+the commands shown; re-run them and update this section rather than trusting
+the numbers here when they matter. The original 2026-07-17 inventory (one
+unit file, two todo-only spec suites, one smoke spec) is superseded by this
+section.
 
-CI note: the pipeline is honest about current state — typecheck fails until BACKLOG S-2 lands, which is the point: the workflow defines "green" and stabilize makes it real.
+### Size at a glance
+
+| Layer | Where | Count on 2026-09-16 | Command |
+|---|---|---|---|
+| Vitest unit | `tests/unit/**` | 778 files, ~8,140 `it()`/`test()` registrations (8,180 with the 3 spec suites) | `find tests/unit -name '*.test.ts' \| wc -l`; `grep -rhoE '^\s*(it\|test)\(' tests/unit tests/spec \| wc -l` |
+| Vitest spec contracts | `tests/spec/**` | 3 suites, 13 open `test.todo` (12 SMS router, 1 auth matrix) | `grep -rc 'test\.todo(' tests/spec` |
+| jsdom component tests | `tests/unit/**` (per-file opt-in) + `tests/unit/components/` | 67 files opt into jsdom | `grep -rl 'vitest-environment jsdom' tests/unit \| wc -l` |
+| Playwright E2E | `tests/e2e/*.spec.ts` | 9 specs across 3 configured viewport projects (several run on desktop only) | `ls tests/e2e/*.spec.ts` |
+| Playwright preview smoke | `tests/preview-deploy/*.spec.ts` | 2 specs (routes, checkout) | `ls tests/preview-deploy/*.spec.ts` |
+| `node:test` script tests | `scripts/*.test.mjs` | 54 files | `ls scripts/*.test.mjs \| wc -l` |
+| k6 load | `tests/load/` | 1 script + thresholds JSON | — |
+
+### Unit layer (Vitest)
+
+Config: `vitest.config.ts`. What it pins, and why:
+
+- `include` is `tests/unit/**/*.test.ts` and `tests/spec/**/*.spec.ts`. There
+  are no co-located tests under `src/`.
+- Environment is `node` by default. Component tests opt in per file with
+  `/** @vitest-environment jsdom */`; most render through the React Testing
+  Library harness in `tests/helpers/component-render.ts` (#1157), a few call
+  `createRoot` directly.
+- `TZ=UTC` is forced in both the config process and workers so date
+  assertions cannot become vacuous on a host in the event's zone (#1406).
+- `RATE_LIMIT_DISABLED=true` by default; rate-limit suites re-enable it.
+- `NODE_ENV` is moved off `production` so React's development build (which
+  ships `act`) is the one under test.
+- `@prisma/client` resolves to `src/shims/prisma-client.ts`, which re-exports
+  the Prisma 7 generated client from `src/generated/prisma`. Most unit suites
+  fake the client; the six `*-postgres.test.ts` suites start a real PostgreSQL
+  when its binaries are present and skip otherwise.
+- `server-only` resolves to an empty module, mirroring Next's Server
+  Component condition.
+- `allowOnly: false` — a stray `.only` fails CI.
+- Coverage (`npm run test:coverage`, v8) is informational only; see
+  "Coverage instrumentation" below. No threshold is enforced.
+
+Helpers in `tests/helpers/`: `component-render.ts` (RTL harness),
+`clerk-session.ts` and `clerk-use-user.ts` (fake Clerk auth on the server and
+client), `memory-indexeddb.ts` (in-memory IndexedDB for offline-queue suites).
+
+The largest clusters by filename prefix are CRM, event, support, homepage,
+public pages, media, MCP tools, spaces, schedule, CFP, session, ticket, seed,
+and admin. Pure logic gets extracted from actions and pages into `src/lib`
+and unit-tested there; that remains the pattern to follow.
+
+### Spec suites (executable contracts)
+
+`tests/spec/sms-router.spec.ts` (router contract), `tests/spec/auth-matrix.spec.ts`
+(role × surface matrix, IDOR seeds, agent-write safety) and
+`tests/spec/auth-matrix-offline-queue.spec.ts`. Todos are the contract agents
+must implement; a feature PR must drive its todo count down, and the
+`Agent quality regression sensors` workflow blocks new todo identities
+without a `- New-spec: #<issue>` marker (see below).
+
+### E2E (Playwright)
+
+`playwright.config.ts` runs a `setup` project (`tests/e2e/clerk-global-setup.ts`)
+and then `desktop-chrome` (1280×800), `tablet` (820×1180, touch) and `mobile`
+(390×844, touch) against a built `next start` on `BASE_URL`. Specs:
+
+| Spec | Covers |
+|---|---|
+| `smoke.spec.ts` | render, fail-closed auth, axe-core baseline (critical/serious violations fail) |
+| `responsive.spec.ts` | layout across the three viewports |
+| `internal-links.spec.ts` | internal link integrity on public routes |
+| `marketing-attribution.spec.ts` | UTM / attribution capture |
+| `group-registration.spec.ts` | group registration flow |
+| `ticket-inventory.spec.ts`, `ticket-transfer.spec.ts`, `ticketing-lists.spec.ts` | ticketing inventory, transfer, and list surfaces |
+| `authz-route-guard-matrix.spec.ts` | real-session role × route matrix; runs in the protected `clerk-authz-matrix.yml` lane with `AUTHZ_REQUIRE_REAL_CLERK=1`; missing secrets fail, never skip (#690) |
+
+Helpers in `tests/e2e/helpers/` (`authz-fixtures.ts`, `authz-require.ts`,
+`authz-session.ts`) carry the authz matrix's fixtures and session plumbing.
+CI runs the suite in two shards.
+
+`playwright.preview.config.ts` is a separate deploy smoke (#1289) that runs
+`tests/preview-deploy/{routes,checkout}.spec.ts` against the live Vercel
+preview URL after the deployment reports READY, one auto-retry max, single
+Desktop Chrome project. Its `global-setup.ts` exchanges
+`VERCEL_AUTOMATION_BYPASS_SECRET` for a cookie so the header never follows
+the checkout test to Stripe.
+
+### Performance, load, and scripts
+
+- Lighthouse CI (`lighthouserc.json`) runs after the E2E build: performance
+  ≥0.85, a11y ≥0.95, SEO ≥0.95, LCP ≤2.5s, CLS ≤0.1, five collections per
+  route. Rerun policy is in "Lighthouse CI stability" above.
+- k6: `tests/load/event-day-spike.js` with the scale-acceptance bar in
+  `tests/load/scale-acceptance.thresholds.json`; the pagination criterion is
+  reported by the advisory scanner `scripts/scale-bar-check.mjs` (exits 0).
+- CI guard scripts under `scripts/` are themselves tested with `node:test`
+  (`scripts/*.test.mjs`, run in the `quality` job). Adversarial fixtures for
+  the sensors and Neon rehearsal workflows live in `tests/fixtures/`.
+
+### Where CI runs each layer
+
+`.github/workflows/ci.yml`:
+
+- `quality`: generated-file checks, doc-fact and bootstrap-doc guards, auth
+  import boundary, workflow lint, `typecheck:ci`, `lint`, the fast-lane
+  script, `npx vitest run --reporter=verbose`, `node --test scripts/*.test.mjs`,
+  `scripts/audit-check.mjs` (blocks on critical advisories only), and
+  `check:stale-test-dates`.
+- `build-e2e`: fresh Postgres → `prisma migrate deploy` → drift check →
+  `npm run seed` → `next build` → Playwright (2 shards) → Lighthouse.
+  `detect-e2e-paths` decides whether the job is required for the PR.
+
+Separate workflows guard the tests themselves: `agent-quality-sensors.yml`
+(changed-code test ratchet, spec-todo delta, test integrity, mutation-proof
+and archive-data claims — see "Agent quality regression sensors"), the
+trusted `agent-mutation-proof-verify.yml`, and the advisory
+`agent-mutation-proof-execute.yml` (which runs PR-authored code).
+
+### npm scripts
+
+`test`, `test:watch`, `test:coverage`, `test:e2e`, `test:load`, `test:lh`,
+`check:stale-test-dates`, `check:changed-code-test-ratchet`, `scale:bar:check`.
+
+### Known gaps
+
+- `tests/integration/**` from the Layers table does not exist yet.
+- Coverage is not wired into CI (see "Coverage instrumentation").
+
+## Quality audit (2026-09-16)
+
+The first audit of whether existing tests would go red, not just whether tests
+exist. Tracker: #2059 (under #1910); spec v2 and full results are on the issue.
+Follow-ups: #2060 (coverage gaps), #2061 (confirmed holes in money/auth/consent/
+inventory tests), #2062 (drop candidates), #2063 (mutation-testing tooling).
+
+**Method.** The registration oracle was Vitest's JSON reporter (collected
+titles), never a grep for `it(` — the latter under-counts `it.each` tables.
+Every verdict maps to one collected title. A `KEEP` verdict had to name the
+mutant (the one code edit that turns the test red); mutants were then executed
+in a scratch worktree. Grok classified coverage gaps and swept the 287 files
+that mock or fake the Prisma client; Codex (xhigh) judged the 12 highest-risk
+test files; Claude coordinated and merged, stricter verdict winning where the
+two disagreed.
+
+**Results at `main` adc732fc.**
+
+| Measure | Value |
+|---|---|
+| Collected cases | 9,417 in 781 files; all green in 97 s |
+| Non-UI `src/**` files at 0 % lines | 100 — 83 need a suite, 13 are mocked wherever imported, 4 thin, 0 covered elsewhere |
+| Risk files (Stripe webhook/checkout/refunds, data-subject rights, group checkout, ticket inventory/transfer/remaining, authz, api-auth, recording consent) | 173 cases: 81 KEEP (47 %), 38 call-shape-only, 18 weak-assertion, 17 author's-own-example, 14 mock-echo, 4 duplicates |
+| Codex KEEP mutants executed | 81 of 81 went red |
+| Codex "weakest three" mutants executed | 33 of 36 stayed green — confirmed holes, listed on #2061 |
+| Prisma-mock sweep | 3,210 cases in 287 files: 87 % KEEP claimed; a 5 % sample of KEEP mutants executed — 117 red, 9 green |
+| Sweep vs Codex on 147 shared cases | Codex stricter on 76 |
+| Stryker 10 with the Vitest 5 runner | no signal — executed 0 tests per mutant (#2063) |
+
+**What this does and does not prove.** The risk-file verdicts are executed
+evidence. The sweep's KEEP outside the sample is a claim with a measured ~7 %
+false rate. Coverage stays informational by policy; the audit proposes closing
+the NEEDS-SUITE and MOCKED-UNTESTED lists, not a threshold. Re-run the audit
+after #2060–#2062 land and record the deltas here.
 
 ## Generating complete test coverage ("complete number of tests")
 
