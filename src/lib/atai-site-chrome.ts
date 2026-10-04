@@ -102,7 +102,6 @@ export const ATAI_FOOTER_COLUMNS: readonly AtaiChromeGroup[] = [
     children: [
       { label: 'Newsletter', href: ATAI_NEWSLETTER_URL, newTab: true },
       { label: 'Contact Us', href: ATAI_CONTACT_URL },
-      { label: 'info@allthingsai.org', href: 'mailto:info@allthingsai.org' },
       { label: 'LinkedIn', href: 'https://www.linkedin.com/company/all-things-ai-live/', newTab: true },
       { label: 'YouTube', href: 'https://www.youtube.com/@AllThingsAILive', newTab: true },
       { label: 'X (Twitter)', href: 'https://x.com/allthingsailive', newTab: true },
