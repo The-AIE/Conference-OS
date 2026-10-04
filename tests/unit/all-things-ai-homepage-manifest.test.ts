@@ -118,7 +118,7 @@ const ROW_COUNT = EXPECTED_SECTIONS.length;
 
 /** SHA-256 of config/homepage/all-things-ai.json as approved. Update deliberately. */
 const APPROVED_MANIFEST_SHA256 =
-  "e5c2c6ba41b09fcd2edb4562b050176d3fc261eafc58f1b7194b50e2c53a6c39";
+  "43968ce1b85a54f98d1e4d07eeb08b982cd1d6b798209ca7ac444982b153b9fa";
 
 /**
  * Config keys that name tenant-internal rows. A manifest is portable content;
