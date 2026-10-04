@@ -9,6 +9,8 @@ import { Card, CardContent } from '@/components/ui/card';
 import { SearchForm } from '@/components/search-form';
 import { NotFoundReporter } from '@/components/not-found-reporter';
 import { RootNotFoundSuggestions } from '@/components/not-found-suggestions';
+import { SpaceHeroBg } from '@/components/space-hero-bg';
+import { AlienAbduction } from '@/components/alien-abduction';
 import { prisma } from '@/lib/db';
 import { isPubliclyListedEvent } from '@/lib/search/scope';
 
@@ -42,64 +44,54 @@ export default async function NotFound() {
     null;
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-12">
+    <div className="min-h-screen bg-background">
       <NotFoundReporter />
-      <Card className="w-full max-w-lg">
-        <CardContent className="p-6 text-center sm:p-12">
-          <div className="mb-4 sm:mb-6">
-            <svg
-              className="mx-auto h-16 w-16 text-muted-foreground/50 sm:h-24 sm:w-24"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={1}
-              aria-hidden
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M9.75 9.75l4.5 4.5m0-4.5l-4.5 4.5M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-              />
-            </svg>
-          </div>
-          <h1 className="mb-2 text-3xl font-bold tracking-tight sm:text-4xl">
-            404
+
+      <div className="relative overflow-hidden bg-[#0B1426] px-4 py-14 sm:py-20">
+        <SpaceHeroBg seed={4040} starCount={90} imageOpacity={0.9} />
+        <div className="relative z-10 mx-auto flex max-w-lg flex-col items-center text-center">
+          <AlienAbduction className="mb-2" />
+          <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">
+            Looks Like the Aliens Took That Page
           </h1>
-          <h2 className="mb-4 text-lg font-semibold text-muted-foreground sm:text-xl">
-            Page not found
-          </h2>
-          <p className="mx-auto mb-6 max-w-sm text-muted-foreground">
-            The page you are looking for does not exist or may have been moved.
-            Search the site or jump to a live event.
+          <p className="mx-auto mt-3 max-w-sm text-[#C8DFFF]">
+            They beamed it up before we could stop them. Search below or jump
+            to a live event.
           </p>
+        </div>
+      </div>
 
-          <div className="mx-auto mb-6 max-w-md text-left">
-            <SearchForm
-              action="/search"
-              placeholder="Search events, sessions, speakers…"
-              variant="public"
-            />
-          </div>
+      <div className="flex justify-center px-4 py-10 sm:py-12">
+        <Card className="w-full max-w-lg">
+          <CardContent className="p-6 text-center sm:p-8">
+            <div className="mx-auto mb-6 max-w-md text-left">
+              <SearchForm
+                action="/search"
+                placeholder="Search events, sessions, speakers…"
+                variant="public"
+              />
+            </div>
 
-          <RootNotFoundSuggestions liveEvents={liveEvents} />
+            <RootNotFoundSuggestions liveEvents={liveEvents} />
 
-          <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-            <Button asChild>
-              <Link href="/">Go Home</Link>
-            </Button>
-            <Button variant="outline" asChild>
-              <Link href="/events">Browse Events</Link>
-            </Button>
-            {featured ? (
-              <Button variant="outline" asChild>
-                <Link href={`/events/${featured.slug}`}>
-                  {featured.name}
-                </Link>
+            <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+              <Button asChild>
+                <Link href="/">Go Home</Link>
               </Button>
-            ) : null}
-          </div>
-        </CardContent>
-      </Card>
+              <Button variant="outline" asChild>
+                <Link href="/events">Browse Events</Link>
+              </Button>
+              {featured ? (
+                <Button variant="outline" asChild>
+                  <Link href={`/events/${featured.slug}`}>
+                    {featured.name}
+                  </Link>
+                </Button>
+              ) : null}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }
