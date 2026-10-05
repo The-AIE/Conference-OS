@@ -19,7 +19,7 @@ describe('generateAccessToken (#507)', () => {
     expect(token).toHaveLength(ACCESS_TOKEN_HEX_LENGTH);
     expect(isCryptoAccessTokenShape(token)).toBe(true);
     // cuid() tokens start with "c" and mix alphanumerics of variable length —
-    // crypto tokens must not look like that shape.
+    // crypto tokens must not look like that shape (fixed 64-char hex).
     expect(token).not.toMatch(/^c[a-z0-9]{20,28}$/i);
   });
 
