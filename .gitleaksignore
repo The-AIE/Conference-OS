@@ -145,6 +145,10 @@ f96c2e5ed5425b94f793eb52d34f24c264542f98:src/app/(admin)/organizer/events/[slug]
 fd53a4c1af472612fde28d230521b71002f0ce08:tests/unit/meetup-sync-cron-middleware.test.ts:generic-api-key:26
 fd53a4c1af472612fde28d230521b71002f0ce08:tests/unit/meetup-sync-cron-middleware.test.ts:stripe-access-token:140
 
+# #2095 / PR #2125: the linkedin-client-secret rule matched the Prisma column
+# name "createdByClerkId" (16 alphanumerics) after a "LinkedInAdCampaign"
+# model-name string in the account-reference registry. Not a secret. The line
+# now carries `gitleaks:allow`; this entry suppresses the original commit.
 # PR #2125: field createdByClerkId on model LinkedInAdCampaign matches linkedin-client-secret; registry fixture metadata, not a secret.
 b96cdc0c2f8e9288c8627ccf51dc9a4cb51c326d:src/lib/identity/account-reference-registry.ts:linkedin-client-secret:150
 

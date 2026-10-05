@@ -1,0 +1,350 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+import {
+  ACCOUNT_REFERENCE_REGISTRY,
+  JSON_FIELD_CLASSIFICATION,
+  MIN_PARSED_MODELS,
+  checkRegistryCompleteness,
+  parsePrismaSchema,
+  type AccountReferencePolicy,
+} from "@/lib/identity/account-reference-registry";
+
+const schemaPath = fileURLToPath(
+  new URL("../../prisma/schema.prisma", import.meta.url),
+);
+const schemaText = readFileSync(schemaPath, "utf8");
+
+function field(modelName: string, fieldName: string) {
+  const model = parsePrismaSchema(schemaText).models.find(
+    (candidate) => candidate.name === modelName,
+  );
+  return model?.fields.find((candidate) => candidate.name === fieldName);
+}
+
+function entry(model: string, fieldName: string, jsonPath?: string) {
+  return ACCOUNT_REFERENCE_REGISTRY.find(
+    (candidate) =>
+      candidate.model === model &&
+      candidate.field === fieldName &&
+      (jsonPath === undefined
+        ? candidate.kind !== "json-path"
+        : candidate.jsonPath === jsonPath),
+  );
+}
+
+describe("parsePrismaSchema", () => {
+  it("finds the real schema and known Clerk-id fields", () => {
+    const parsed = parsePrismaSchema(schemaText);
+    expect(parsed.models.length).toBeGreaterThan(MIN_PARSED_MODELS);
+
+    const profile = field("UserProfile", "clerkUserId");
+    expect(profile).toMatchObject({
+      typeName: "String",
+      list: false,
+      optional: false,
+    });
+
+    const registration = field("Registration", "clerkUserId");
+    expect(registration).toMatchObject({
+      typeName: "String",
+      list: false,
+      optional: true,
+    });
+
+    const mentions = field("SupportCaseNote", "mentionedClerkIds");
+    expect(mentions).toMatchObject({
+      typeName: "String",
+      list: true,
+    });
+
+    expect(profile?.fieldUnique).toBe(true);
+    const score = parsePrismaSchema(schemaText).models.find(
+      (model) => model.name === "CfpScore",
+    );
+    expect(score?.uniqueSets).toContainEqual([
+      "submissionId",
+      "reviewerClerkId",
+    ]);
+    expect(parsePrismaSchema(schemaText).problems).toEqual([]);
+  });
+
+  it("normalizes @@unique and @@id field lists, including named and sorted forms", () => {
+    const parsed = parsePrismaSchema(`
+      model SpeakerApplicant {
+        clerkUserId String
+        otherId String
+        @@unique(fields: [clerkUserId])
+        @@unique([clerkUserId(sort: Desc)])
+        @@unique([clerkUserId(length: 10)])
+        @@id([clerkUserId, otherId])
+      }
+    `);
+    const model = parsed.models.find(
+      (candidate) => candidate.name === "SpeakerApplicant",
+    );
+    expect(parsed.problems).toEqual([]);
+    expect(model?.uniqueSets).toEqual([
+      ["clerkUserId"],
+      ["clerkUserId"],
+      ["clerkUserId"],
+      ["clerkUserId", "otherId"],
+    ]);
+  });
+
+  it("fails closed when the schema text is empty or too small to be the real file", () => {
+    expect(parsePrismaSchema("").models).toEqual([]);
+    expect(
+      parsePrismaSchema("model Tiny {\n  id String @id\n}\n").models,
+    ).toHaveLength(1);
+    expect(checkRegistryCompleteness("").length).toBeGreaterThan(0);
+    expect(
+      checkRegistryCompleteness("model Tiny {\n  id String @id\n}\n").some(
+        (problem) => problem.includes("models"),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("checkRegistryCompleteness", () => {
+  it("accepts prisma/schema.prisma as checked in", () => {
+    expect(checkRegistryCompleteness(schemaText)).toEqual([]);
+  });
+
+  it("reports a Clerk-id column and a Json field added only to the schema text", () => {
+    const mutated = schemaText.replace(
+      "model Venue {\n",
+      "model Venue {\n  deletedByClerkId String?\n  extra Json?\n",
+    );
+    expect(mutated).not.toBe(schemaText);
+
+    const problems = checkRegistryCompleteness(mutated);
+    expect(problems.some((problem) => problem.includes("Venue.deletedByClerkId"))).toBe(
+      true,
+    );
+    expect(problems.some((problem) => problem.includes("Venue.extra"))).toBe(
+      true,
+    );
+  });
+
+  it("requires unique-collapse when a Clerk-id column is added to @@unique", () => {
+    const mutated = schemaText.replace(
+      "model SpeakerApplicant {",
+      "model SpeakerApplicant {\n  @@unique([clerkUserId])",
+    );
+    expect(mutated).not.toBe(schemaText);
+    const problems = checkRegistryCompleteness(mutated);
+    expect(
+      problems.some(
+        (problem) =>
+          problem.includes("SpeakerApplicant.clerkUserId") &&
+          problem.includes("unique-collapse"),
+      ),
+    ).toBe(true);
+  });
+
+  it("reports fields that Prisma accepts behind an inline block comment", () => {
+    const mutated = schemaText.replace(
+      "model Venue {\n",
+      "model Venue {\n  /* optional owner */ clerkUserId String?\n  /* metadata */ extra Json?\n",
+    );
+    expect(mutated).not.toBe(schemaText);
+    const problems = checkRegistryCompleteness(mutated);
+    expect(
+      problems.some((problem) => problem.includes("Venue.clerkUserId")),
+    ).toBe(true);
+    expect(problems.some((problem) => problem.includes("Venue.extra"))).toBe(
+      true,
+    );
+  });
+
+  it("reports a model whose declaration follows a block comment", () => {
+    const mutated = schemaText.replace(
+      "model Venue {\n",
+      "/* concealed\nowner */ model HiddenGrant {\n  clerkUserId String\n}\nmodel Venue {\n",
+    );
+    expect(mutated).not.toBe(schemaText);
+    const problems = checkRegistryCompleteness(mutated);
+    expect(
+      problems.some((problem) => problem.includes("HiddenGrant.clerkUserId")),
+    ).toBe(true);
+  });
+
+  it("reports unrecognized model and top-level lines instead of skipping them", () => {
+    const mutated = schemaText.replace(
+      "model Venue {\n",
+      "model Venue {\n  this is not prisma\n}\nbogus top level\n",
+    );
+    expect(mutated).not.toBe(schemaText);
+    const problems = checkRegistryCompleteness(mutated);
+    expect(
+      problems.some(
+        (problem) => problem.includes("Venue") && problem.includes("not prisma"),
+      ),
+    ).toBe(true);
+    expect(problems.some((problem) => problem.includes("bogus top level"))).toBe(
+      true,
+    );
+  });
+
+  it("requires unique-collapse for the named @@unique(fields:) form", () => {
+    const mutated = schemaText.replace(
+      "model SpeakerApplicant {",
+      "model SpeakerApplicant {\n  @@unique(fields: [clerkUserId])",
+    );
+    expect(mutated).not.toBe(schemaText);
+    const problems = checkRegistryCompleteness(mutated);
+    expect(
+      problems.some(
+        (problem) =>
+          problem.includes("SpeakerApplicant.clerkUserId") &&
+          problem.includes("unique-collapse"),
+      ),
+    ).toBe(true);
+  });
+
+  it("requires unique-collapse when @@unique names a field with sort args", () => {
+    const mutated = schemaText.replace(
+      "model SpeakerApplicant {",
+      "model SpeakerApplicant {\n  @@unique([clerkUserId(sort: Desc)])",
+    );
+    expect(mutated).not.toBe(schemaText);
+    const problems = checkRegistryCompleteness(mutated);
+    expect(
+      problems.some(
+        (problem) =>
+          problem.includes("SpeakerApplicant.clerkUserId") &&
+          problem.includes("unique-collapse"),
+      ),
+    ).toBe(true);
+  });
+
+  it("requires unique-collapse when a field-level @id is the Clerk-id column", () => {
+    const mutated = schemaText
+      .replace(
+        "model CfpCommunicationSettings {\n  id                    String   @id @default(cuid())\n",
+        "model CfpCommunicationSettings {\n  id                    String   @unique @default(cuid())\n",
+      )
+      .replace(
+        "  updatedByClerkId      String\n",
+        "  updatedByClerkId      String   @id\n",
+      );
+    expect(mutated).not.toBe(schemaText);
+
+    const parsed = parsePrismaSchema(mutated);
+    const model = parsed.models.find(
+      (candidate) => candidate.name === "CfpCommunicationSettings",
+    );
+    expect({
+      parseProblems: parsed.problems,
+      fieldUnique: model?.fields.find(
+        (candidate) => candidate.name === "updatedByClerkId",
+      )?.fieldUnique,
+      problems: checkRegistryCompleteness(mutated).filter((problem) =>
+        problem.includes("CfpCommunicationSettings"),
+      ),
+    }).toEqual({
+      parseProblems: [],
+      fieldUnique: true,
+      problems: [
+        "CfpCommunicationSettings.updatedByClerkId is part of a unique key but policy is move; expected unique-collapse",
+      ],
+    });
+  });
+
+  it("ignores fields: inside a quoted @@unique map and still flags the positional Clerk id", () => {
+    // emailNorm is a real SpeakerApplicant column (String @unique); no rename.
+    const probe =
+      '@@unique([clerkUserId], map: "linked_user, fields: [emailNorm]")';
+    const mutated = schemaText.replace(
+      "model SpeakerApplicant {",
+      `model SpeakerApplicant {\n  ${probe}`,
+    );
+    expect(mutated).not.toBe(schemaText);
+
+    const parsed = parsePrismaSchema(mutated);
+    const model = parsed.models.find(
+      (candidate) => candidate.name === "SpeakerApplicant",
+    );
+    expect({
+      parseProblems: parsed.problems,
+      uniqueSets: model?.uniqueSets,
+      problems: checkRegistryCompleteness(mutated).filter((problem) =>
+        problem.includes("SpeakerApplicant"),
+      ),
+    }).toEqual({
+      parseProblems: [],
+      uniqueSets: [["clerkUserId"]],
+      problems: [
+        "SpeakerApplicant.clerkUserId is part of a unique key but policy is move; expected unique-collapse",
+      ],
+    });
+  });
+
+  it("locks policies the merge planner will branch on", () => {
+    const expected: Array<[string, string, AccountReferencePolicy]> = [
+      ["Registration", "clerkUserId", "financial"],
+      ["ApiKey", "createdBy", "credential"],
+      ["McpOAuthAuthorizationCode", "clerkUserId", "credential"],
+      ["EventMember", "userId", "credential"],
+      ["Sponsor", "clerkUserId", "credential"],
+      ["PartnerOnboardingInvite", "clerkUserId", "credential"],
+      ["AuditLog", "actorId", "immutable"],
+      ["AuditLog", "entityId", "immutable"],
+      ["RateLimitBucket", "id", "not-a-clerk-id"],
+      ["DomainEvent", "actorId", "immutable"],
+      ["UserProfile", "clerkUserId", "unique-collapse"],
+      ["UserBadge", "clerkUserId", "unique-collapse"],
+      ["SupportCaseViewer", "clerkId", "unique-collapse"],
+      ["CfpScore", "reviewerClerkId", "unique-collapse"],
+      ["CfpReviewRecusal", "reviewerClerkId", "unique-collapse"],
+      ["KarmaLedgerEntry", "oneTimeKey", "unique-collapse"],
+      ["SessionSignup", "clerkUserId", "domain-collision"],
+      ["EventReview", "clerkUserId", "domain-collision"],
+      ["SessionReview", "clerkUserId", "domain-collision"],
+      ["SponsorBenefitStatus", "completedBy", "move"],
+      ["SponsorInventoryCommitment", "updatedBy", "move"],
+      ["RevenueTarget", "updatedBy", "move"],
+      ["SpeakerComm", "triggeredBy", "move"],
+      ["Broadcast", "createdBy", "move"],
+      ["SavedSegment", "createdBy", "move"],
+      ["AdAssetSet", "createdBy", "move"],
+      ["EmbedConfig", "createdBy", "move"],
+      ["MediaRegistration", "reviewedBy", "move"],
+      ["MediaPartnerApplication", "reviewedBy", "move"],
+      ["PartnerOnboardingInvite", "clerkInvitationId", "not-a-clerk-id"],
+      ["PartnerOnboardingInvite", "clerkSignInTokenId", "not-a-clerk-id"],
+      ["ScholarshipApplication", "referredBy", "not-a-clerk-id"],
+    ];
+
+    for (const [model, fieldName, policy] of expected) {
+      expect(entry(model, fieldName)?.policy).toBe(policy);
+    }
+
+    expect(entry("KarmaLedgerEntry", "oneTimeKey")?.reason.toLowerCase()).toContain(
+      "embed",
+    );
+    expect(entry("SupportCaseNote", "mentionedClerkIds")?.kind).toBe("array");
+    expect(
+      entry("KarmaLedgerEntry", "metadata", "visitorClerkId"),
+    ).toMatchObject({ kind: "json-path", policy: "domain-collision" });
+    expect(
+      entry("SupportSavedView", "filtersJson", "assignee"),
+    ).toMatchObject({ kind: "json-path", policy: "move" });
+
+    expect(
+      JSON_FIELD_CLASSIFICATION["KarmaLedgerEntry.metadata"]?.classification,
+    ).toBe("identity-bearing");
+    expect(
+      JSON_FIELD_CLASSIFICATION["SupportSavedView.filtersJson"]?.classification,
+    ).toBe("identity-bearing");
+  });
+});
