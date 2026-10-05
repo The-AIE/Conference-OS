@@ -6,7 +6,7 @@
  */
 
 import { useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CheckCircle, ArrowRight } from 'lucide-react';
 import {
@@ -14,7 +14,31 @@ import {
   cfpSubmissionSchema,
   type CfpSubmissionFormInput,
 } from '@/lib/cfp-validation';
+import {
+  CFP_STEP_FIELDS,
+  firstStepWithErrors,
+  offStepErrorMessage,
+  type CfpFieldName,
+  type CfpStep,
+} from '@/lib/cfp-form-steps';
 import { submitCfpProposal } from './actions';
+
+/** Inline zod message for one field; renders nothing when the field is clean. */
+function FieldError({
+  errors,
+  name,
+}: {
+  errors: FieldErrors<CfpSubmissionFormInput>;
+  name: CfpFieldName;
+}) {
+  const message = errors[name]?.message;
+  if (!message) return null;
+  return (
+    <p className="text-sm text-red-600 mt-1" role="alert">
+      {String(message)}
+    </p>
+  );
+}
 
 export interface CfpFormEvent {
   id: string;
@@ -47,9 +71,10 @@ export default function CfpForm({
   /** Open-state sentence from resolveCfpPublicCopy (when the CFP closes). */
   statusLine?: string;
 }) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<CfpStep>(1);
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [stepError, setStepError] = useState<string | null>(null);
   const [submitNotice, setSubmitNotice] = useState<string | null>(null);
   const [firstTimeSpeaker, setFirstTimeSpeaker] = useState(false);
   const [requestNonce] = useState(() => crypto.randomUUID());
@@ -58,14 +83,49 @@ export default function CfpForm({
     register,
     handleSubmit,
     control,
+    trigger,
     formState: { errors, isSubmitting },
   } = useForm<CfpSubmissionFormInput>({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     resolver: zodResolver(cfpSubmissionSchema) as any,
   });
 
+  /**
+   * Validate the current step's fields before moving forward (#2115). Going
+   * backwards never validates — the speaker may be returning to fix something.
+   */
+  const goToStep = async (target: CfpStep) => {
+    if (target > step) {
+      const valid = await trigger(
+        CFP_STEP_FIELDS[step] as CfpFieldName[],
+        { shouldFocus: true }
+      );
+      if (!valid) {
+        setStepError('Please fix the highlighted fields before continuing.');
+        return;
+      }
+    }
+    setStepError(null);
+    setStep(target);
+  };
+
+  /**
+   * Submit was blocked by validation. If the failing fields live on an earlier
+   * step they are unmounted and invisible, so jump back to the first one.
+   */
+  const onInvalid = (fieldErrors: FieldErrors<CfpSubmissionFormInput>) => {
+    const target = firstStepWithErrors(Object.keys(fieldErrors));
+    if (target !== null && target !== step) {
+      setStepError(offStepErrorMessage(target));
+      setStep(target);
+      return;
+    }
+    setStepError('Please fix the highlighted fields before submitting.');
+  };
+
   const onSubmit = async (data: CfpSubmissionFormInput) => {
     setSubmitError(null);
+    setStepError(null);
     try {
       const requestId = await createCfpRequestId(
         event.id,
@@ -196,10 +256,18 @@ export default function CfpForm({
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit(onSubmit)} method="post" className="bg-white rounded-lg shadow-sm border border-gray-200 p-8" noValidate>
+        <form onSubmit={handleSubmit(onSubmit, onInvalid)} method="post" className="bg-white rounded-lg shadow-sm border border-gray-200 p-8" noValidate>
           {submitError && (
             <div className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">
               {submitError}
+            </div>
+          )}
+          {stepError && (
+            <div
+              role="alert"
+              className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700"
+            >
+              {stepError}
             </div>
           )}
 
@@ -312,6 +380,7 @@ export default function CfpForm({
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="Your Company"
                   />
+                  <FieldError errors={errors} name="organization" />
                 </div>
 
                 <div>
@@ -327,6 +396,7 @@ export default function CfpForm({
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="Senior Engineer"
                   />
+                  <FieldError errors={errors} name="jobTitle" />
                 </div>
               </div>
 
@@ -343,6 +413,7 @@ export default function CfpForm({
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://linkedin.com/in/..."
                   />
+                  <FieldError errors={errors} name="linkedinUrl" />
                 </div>
 
                 <div>
@@ -357,6 +428,7 @@ export default function CfpForm({
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="@yourhandle"
                   />
+                  <FieldError errors={errors} name="xHandle" />
                 </div>
               </div>
 
@@ -373,6 +445,7 @@ export default function CfpForm({
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://yourwebsite.com"
                   />
+                  <FieldError errors={errors} name="websiteUrl" />
                 </div>
 
                 <div>
@@ -387,6 +460,7 @@ export default function CfpForm({
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://youtube.com/@yourchannel"
                   />
+                  <FieldError errors={errors} name="youtubeUrl" />
                 </div>
               </div>
 
@@ -402,12 +476,13 @@ export default function CfpForm({
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="https://yoursite.com/photo.jpg"
                 />
+                <FieldError errors={errors} name="photoUrl" />
               </div>
 
               <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => setStep(2)}
+                  onClick={() => void goToStep(2)}
                   className="inline-flex items-center gap-2 rounded-lg bg-nebula-500 px-6 py-3 font-semibold text-white hover:bg-nebula-600 transition-colors"
                 >
                   Next
@@ -536,6 +611,7 @@ export default function CfpForm({
                       </option>
                     ))}
                   </select>
+                  <FieldError errors={errors} name="trackPreference" />
                 </div>
               )}
 
@@ -551,6 +627,7 @@ export default function CfpForm({
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="Any additional notes for reviewers..."
                 />
+                <FieldError errors={errors} name="speakerNotes" />
               </div>
 
               <fieldset className="rounded-lg border border-gray-200 bg-gray-50/80 p-4">
@@ -618,14 +695,14 @@ export default function CfpForm({
               <div className="flex justify-between">
                 <button
                   type="button"
-                  onClick={() => setStep(1)}
+                  onClick={() => void goToStep(1)}
                   className="rounded-lg border-2 border-gray-300 px-6 py-3 font-semibold text-gray-700 hover:bg-gray-50 transition-colors"
                 >
                   Back
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStep(3)}
+                  onClick={() => void goToStep(3)}
                   className="inline-flex items-center gap-2 rounded-lg bg-nebula-500 px-6 py-3 font-semibold text-white hover:bg-nebula-600 transition-colors"
                 >
                   Next
@@ -668,6 +745,7 @@ export default function CfpForm({
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="Tell us about your travel needs..."
                   />
+                  <FieldError errors={errors} name="travelDetails" />
                 </div>
               )}
 
@@ -683,6 +761,7 @@ export default function CfpForm({
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="List any special equipment or AV requirements..."
                 />
+                <FieldError errors={errors} name="avNeeds" />
               </div>
 
               <div>
@@ -703,6 +782,7 @@ export default function CfpForm({
                   <option value="XL">Extra Large</option>
                   <option value="XXL">2X Large</option>
                 </select>
+                <FieldError errors={errors} name="shirtSize" />
               </div>
 
               <fieldset className="rounded-lg border border-gray-200 bg-gray-50/80 p-4">
@@ -754,7 +834,7 @@ export default function CfpForm({
               <div className="flex justify-between">
                 <button
                   type="button"
-                  onClick={() => setStep(2)}
+                  onClick={() => void goToStep(2)}
                   className="rounded-lg border-2 border-gray-300 px-6 py-3 font-semibold text-gray-700 hover:bg-gray-50 transition-colors"
                 >
                   Back

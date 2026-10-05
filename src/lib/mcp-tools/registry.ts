@@ -254,7 +254,11 @@ const REGISTRY: ToolDescriptor[] = [
       {
         type: "object",
         properties: {
-          eventId: { type: "string", description: "The event ID" },
+          eventId: {
+            type: "string",
+            description:
+              "The event ID. Required when using a system-wide key; an event-scoped key inherits its own event.",
+          },
           status: {
             type: "string",
             description: `Optional: ${CFP_STATUSES.join(", ")}`,
@@ -276,6 +280,11 @@ const REGISTRY: ToolDescriptor[] = [
       {
         type: "object",
         properties: {
+          eventId: {
+            type: "string",
+            description:
+              "The event ID the submission belongs to. Required when using a system-wide key; an event-scoped key inherits its own event.",
+          },
           submissionId: { type: "string", description: "The CFP submission ID" },
           status: { type: "string", description: CFP_STATUSES.join(", ") },
           notify: {
