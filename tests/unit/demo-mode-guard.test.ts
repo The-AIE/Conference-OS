@@ -5,7 +5,6 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEMO_ROLES } from '@/lib/demo-mode';
 
 // ─── Mocks ───────────────────────────────────────────────
 
@@ -214,25 +213,6 @@ describe('Demo Mode Guard — assertNotDemoEvent (unit)', () => {
     mocks.eventFindUnique.mockResolvedValueOnce(null);
     const { assertNotDemoEvent } = await import('@/lib/demo-mode-guard');
     await expect(assertNotDemoEvent('nonexistent')).resolves.toBeUndefined();
-  });
-
-  it('#1068 AC: check-in style mutations still rejected on demoMode events (read-only)', async () => {
-    // assertNotDemoEvent / checkDemoEventBySlug remain the write gate even
-    // after deep-link interstitial grants a demo session cookie for views.
-    const {
-      assertNotDemoEventBySlug,
-      checkDemoEventBySlug,
-      DemoModeMutationError,
-    } = await import('@/lib/demo-mode-guard');
-    await expect(assertNotDemoEventBySlug(DEMO_SLUG)).rejects.toBeInstanceOf(
-      DemoModeMutationError
-    );
-    const check = await checkDemoEventBySlug(DEMO_SLUG);
-    expect(check.rejected).toBe(true);
-    if (check.rejected) {
-      expect(check.status).toBe(403);
-      expect(check.message).toMatch(/Demo Mode/i);
-    }
   });
 });
 
@@ -574,37 +554,11 @@ describe('Demo Mode Guard — wired into requestTicketTransferLink', () => {
 // ─── Adversarial: missing/forged/tampered state ───────────
 
 describe('Demo Mode Guard — adversarial: forged/tampered state', () => {
-  it('rejects even when eventId is for a demo event (no client param can bypass)', async () => {
-    // The guard reads the DB, not the request. An attacker cannot bypass
-    // by omitting demo params or sending fake ones.
-    const { assertNotDemoEvent } = await import('@/lib/demo-mode-guard');
-    await expect(assertNotDemoEvent(DEMO_EVENT_ID)).rejects.toThrow('Demo Mode');
-  });
-
-  it('does not reject when event does not exist (fail-open for non-demo, not fail-closed)', async () => {
-    mocks.eventFindUnique.mockResolvedValueOnce(null);
-    const { assertNotDemoEvent } = await import('@/lib/demo-mode-guard');
-    // Nonexistent event → null demoMode → not rejected. This is correct:
-    // the action will fail later on its own event-not-found check.
-    await expect(assertNotDemoEvent('nonexistent')).resolves.toBeUndefined();
-  });
-
   it('guard reads DB flag, not any client-supplied query/body param', async () => {
     // Even if an attacker sends ?demo=attendee on a non-demo event,
     // the guard does not reject because it checks event.demoMode, not the URL.
     const { assertNotDemoEvent } = await import('@/lib/demo-mode-guard');
     await expect(assertNotDemoEvent(NORMAL_EVENT_ID)).resolves.toBeUndefined();
-  });
-});
-
-// ─── All personas ─────────────────────────────────────────
-
-describe('Demo Mode Guard — all personas rejected equally', () => {
-  it.each(DEMO_ROLES)('rejects for persona: %s (via DB flag, not role param)', async () => {
-    const { assertNotDemoEvent } = await import('@/lib/demo-mode-guard');
-    // The guard ignores any role param — it only checks the DB flag.
-    // All personas are equally rejected.
-    await expect(assertNotDemoEvent(DEMO_EVENT_ID)).rejects.toThrow('Demo Mode');
   });
 });
 

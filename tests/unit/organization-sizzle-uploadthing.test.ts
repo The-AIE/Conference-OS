@@ -13,7 +13,6 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UploadThingError } from 'uploadthing/server';
 import {
   ORGANIZATION_SIZZLE_POSTER_MAX_BYTES,
   ORGANIZATION_SIZZLE_VIDEO_MAX_BYTES,
@@ -404,14 +403,6 @@ describe('organizationVideo UploadThing route (#1212)', () => {
       );
       expectHostedUrl(result.url);
       expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('UploadThingError shape smoke', () => {
-    it('UploadThingError is constructible (route throws this class)', () => {
-      const err = new UploadThingError('Unauthorized');
-      expect(err).toBeInstanceOf(Error);
-      expect(String(err.message || err)).toMatch(/Unauthorized/);
     });
   });
 });

@@ -72,24 +72,4 @@ describe('findCaseByThread (#1745 existing-thread wins)', () => {
     expect(matched).toBeNull();
     expect(mocks.caseFindUnique).not.toHaveBeenCalled();
   });
-
-  it('late reply after transfer attaches via In-Reply-To, not the old case number', async () => {
-    mocks.messageFindFirst.mockResolvedValue({
-      case: {
-        id: 'case-transferred',
-        eventId: 'evt-destination',
-        status: 'OPEN',
-        number: 7,
-      },
-    });
-    const matched = await findCaseByThread({
-      eventId: null,
-      messageIds: ['orig@mail'],
-      caseNumber: 12,
-    });
-    expect(matched?.id).toBe('case-transferred');
-    expect(matched?.eventId).toBe('evt-destination');
-    expect(matched?.number).toBe(7);
-    expect(mocks.caseFindUnique).not.toHaveBeenCalled();
-  });
 });

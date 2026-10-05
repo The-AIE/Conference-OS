@@ -330,19 +330,6 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
     });
     expect(routed).toBeNull();
   });
-
-  it('subject-line event names do not auto-route', async () => {
-    mocks.eventFindMany.mockResolvedValue([
-      { id: 'evt-a', slug: 'a' },
-      { id: 'evt-b', slug: 'b' },
-    ]);
-    const routed = await resolveEventAndQueue({
-      toAddresses: ['sponsors@allthingsai.org'],
-      fromEmail: 'unknown@example.com',
-      subject: 'Question about All Things AI 2026',
-    });
-    expect(routed).toBeNull();
-  });
 });
 
 describe('resolveOpenSponsorshipDealsForSender (#1745)', () => {

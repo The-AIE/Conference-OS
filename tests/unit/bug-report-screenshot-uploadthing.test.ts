@@ -15,7 +15,6 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UploadThingError } from 'uploadthing/server';
 import { BUG_REPORT_SCREENSHOT_MAX_BYTES } from '@/lib/bug-report-screenshot-upload';
 
 const mocks = vi.hoisted(() => ({
@@ -298,14 +297,6 @@ describe('bugReportScreenshot UploadThing route (#1191)', () => {
         })
       );
       expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('UploadThingError shape smoke', () => {
-    it('UploadThingError is constructible (route throws this class)', () => {
-      const err = new UploadThingError('Unauthorized');
-      expect(err).toBeInstanceOf(Error);
-      expect(String(err.message || err)).toMatch(/Unauthorized/);
     });
   });
 });

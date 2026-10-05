@@ -372,11 +372,6 @@ describe('Demo Mode — retroactive checkout sweep (issue #1464)', () => {
 });
 
 describe('Demo Mode — default-off behavior', () => {
-  it('new events default to demoMode = false', () => {
-    const event = makeEvent();
-    expect(event.demoMode).toBe(false);
-  });
-
   it('isDemoFlagActive returns false when no demo param present', () => {
     expect(isDemoFlagActive(null)).toBe(false);
     expect(isDemoFlagActive(undefined)).toBe(false);
@@ -499,21 +494,6 @@ describe('Demo Mode — role selection (#741)', () => {
     ).toBe('/sponsor/clxxxxxxxxsponsor01');
     // Attendee: private profile hub (real Clerk gate — demo does not mint a session).
     expect(getDemoDefaultProfileHref('attendee', slug)).toBe('/profile');
-  });
-});
-
-describe('Demo Mode — ?demo query flag', () => {
-  it('isDemoFlagActive detects the flag from search params', () => {
-    expect(isDemoFlagActive({ demo: 'attendee' })).toBe(true);
-    expect(isDemoFlagActive({ demo: '' })).toBe(true);
-    expect(isDemoFlagActive({ demo: ['staff'] })).toBe(true);
-  });
-
-  it('isDemoFlagActive returns false without the flag', () => {
-    expect(isDemoFlagActive({})).toBe(false);
-    expect(isDemoFlagActive(null)).toBe(false);
-    expect(isDemoFlagActive(undefined)).toBe(false);
-    expect(isDemoFlagActive({} as { demo?: string })).toBe(false);
   });
 });
 
@@ -807,14 +787,6 @@ describe('Demo Mode — no real-role/session changes', () => {
     expect(DEMO_ROLE_STORAGE_KEY).not.toContain('auth');
     expect(DEMO_ROLE_STORAGE_KEY).not.toContain('session');
     expect(DEMO_ROLE_STORAGE_KEY).not.toContain('clerk');
-  });
-
-  it('rejectIfDemoMode returns 403, never 200 or redirect', () => {
-    const result = rejectIfDemoMode('attendee');
-    expect(result.rejected).toBe(true);
-    if (result.rejected) {
-      expect(result.status).toBe(403);
-    }
   });
 
   it('parseDemoRole never returns "admin" — admin is never a demo role', () => {

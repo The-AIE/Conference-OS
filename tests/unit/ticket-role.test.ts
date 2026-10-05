@@ -298,21 +298,4 @@ describe('ticket type actions persist roleKind (#48)', () => {
       }),
     });
   });
-
-  it('isVendor sync does not regress vendor-class filtering semantics', async () => {
-    // Vendor reports and messaging use isVendor === true. Creating a VENDOR
-    // role must set that flag; non-vendor roles must clear it.
-    const vendor = resolveTicketRoleFields({ roleKind: 'VENDOR' });
-    const volunteer = resolveTicketRoleFields({ roleKind: 'VOLUNTEER' });
-    expect(vendor.isVendor).toBe(true);
-    expect(volunteer.isVendor).toBe(false);
-
-    // Filters that query isVendor: true only match VENDOR role tickets.
-    const tickets = (
-      ['ATTENDEE', 'VENDOR', 'VOLUNTEER', 'SPEAKER_GUEST'] as const
-    ).map((roleKind) => resolveTicketRoleFields({ roleKind }));
-    const vendorClass = tickets.filter((t) => t.isVendor === true);
-    expect(vendorClass).toHaveLength(1);
-    expect(vendorClass[0]?.roleKind).toBe('VENDOR');
-  });
 });

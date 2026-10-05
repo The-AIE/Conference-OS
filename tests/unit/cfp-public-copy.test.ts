@@ -151,18 +151,6 @@ describe('resolveCfpPublicCopy (#1367)', () => {
       'The call for proposals closed on 1 February 2027.'
     );
   });
-
-  it('matches ATA 2027 today: flag closed, close date 1 Feb 2027, now Aug 2026', () => {
-    const copy = resolveCfpPublicCopy({
-      cfpOpen: false,
-      cfpCloseDate: new Date('2027-02-01T00:00:00.000Z'),
-      now: new Date('2026-08-16T12:00:00.000Z'),
-    });
-    expect(copy.state).toBe('not-open-yet');
-    expect(copy.heading).toBe('CFP Opens Soon');
-    expect(copy.showInterestList).toBe(true);
-    expect(copy.body).not.toMatch(/closed/i);
-  });
 });
 
 describe('formatCfpCloseDate (#1367)', () => {

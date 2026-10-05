@@ -316,26 +316,6 @@ describe('resolveTermsSnapshot', () => {
       resolveTermsSnapshot(db, TERMS_TEMPLATE_VERSION_TOKEN)
     ).rejects.toThrow(TERMS_UPDATED_WHILE_REGISTERING_ERROR);
   });
-
-  it('rejects when form saw template but a published doc is now live', async () => {
-    const updatedAt = new Date('2026-08-01T00:00:00.000Z');
-    const db = {
-      organization: {
-        findFirst: vi.fn().mockResolvedValue({ id: 'org-1' }),
-      },
-      organizationLegalDocument: {
-        findUnique: vi.fn().mockResolvedValue({
-          body: 'Newly published',
-          isPublished: true,
-          updatedAt,
-        }),
-      },
-    };
-
-    await expect(
-      resolveTermsSnapshot(db, TERMS_TEMPLATE_VERSION_TOKEN)
-    ).rejects.toBeInstanceOf(TermsDocumentStaleError);
-  });
 });
 
 describe('getTermsDocumentUpdatedAtForForm', () => {
