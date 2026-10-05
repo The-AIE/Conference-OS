@@ -17,7 +17,7 @@ concurrency:
 jobs:
   spec-and-test-integrity:
     name: Agent quality sensors (spec todo + test integrity)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Check out trusted base analyzer

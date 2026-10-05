@@ -144,7 +144,7 @@ permissions:
 jobs:
   provision:
     name: Neon COW provision
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
       database_url: ${{ steps.create.outputs.database_url }}
@@ -472,7 +472,7 @@ jobs:
     name: Neon COW apply
     needs: provision
     if: inputs.operation == 'create'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       DATABASE_URL: ${{ needs.provision.outputs.database_url }}
@@ -715,7 +715,7 @@ jobs:
     name: Neon COW rehearse
     needs: [provision, apply]
     if: inputs.operation == 'create'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       DATABASE_URL: ${{ needs.provision.outputs.database_url }}
@@ -856,7 +856,7 @@ jobs:
     name: Neon COW verify
     needs: [provision, apply, rehearse]
     if: inputs.operation == 'create'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       DATABASE_URL: ${{ needs.provision.outputs.database_url }}
@@ -1031,7 +1031,7 @@ jobs:
     name: Neon COW cleanup
     needs: [provision, apply, rehearse, verify]
     if: always() && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       NEON_API: https://console.neon.tech/api/v2

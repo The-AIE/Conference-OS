@@ -43,7 +43,7 @@ permissions:
 jobs:
   mutation-proof-verify:
     name: Mutation-proof verify (trusted)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     if: >
       github.event.workflow_run.path == '.github/workflows/agent-mutation-proof-execute.yml' &&

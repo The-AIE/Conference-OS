@@ -72,7 +72,7 @@ env:
 jobs:
   preview-smoke:
     name: preview-smoke
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Concurrency is on this JOB, not the workflow. GitHub emits
     # pending / in_progress / failure / error / success for the same

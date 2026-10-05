@@ -63,7 +63,7 @@ env:
 jobs:
   clerk-authz-matrix:
     name: clerk-authz-matrix
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     # Environment-scoped secrets; not available to fork PR workflows.
     environment: clerk-authz-ci

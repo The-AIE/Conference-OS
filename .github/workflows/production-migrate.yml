@@ -107,7 +107,7 @@ env:
 jobs:
   apply-production-migrations:
     name: Apply production migrations
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Per-install environment so required-reviewers, once configured by
     # the owner, cannot treat an ATA approval as a canonical-production

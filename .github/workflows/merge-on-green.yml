@@ -66,7 +66,7 @@ jobs:
     # explicit guard so forks never run the merge captain; repository ownership
     # is no longer the business fact this control relies on.
     if: github.repository == 'The-AIE/conference-os'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout trusted default-branch captain
         uses: actions/checkout@v7

@@ -85,7 +85,7 @@ jobs:
   sync-baseline:
     name: Sync schema-rehearsal-baseline migrations
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       NEON_API: https://console.neon.tech/api/v2

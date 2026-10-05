@@ -119,7 +119,7 @@ jobs:
   # ---------------------------------------------------------------------------
   detect-prisma-paths:
     name: Detect prisma/** changes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       schema: ${{ steps.detect.outputs.schema }}
     steps:
@@ -171,7 +171,7 @@ jobs:
     name: Refuse fork schema rehearsal
     needs: detect-prisma-paths
     if: needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Fail closed on fork schema PRs
         run: |
@@ -182,7 +182,7 @@ jobs:
     name: Neon schema rehearsal
     needs: detect-prisma-paths
     if: needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
-    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@af28e4866bf7acbab99e532b8dcefd765445094d
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@d4b1a64e31f9bef33f7e6211d4f3f786030b4827
     with:
       operation: create
     secrets:
@@ -193,7 +193,7 @@ jobs:
     name: Delete Neon rehearsal branch
     needs: [detect-prisma-paths, neon-schema-rehearsal]
     if: always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository
-    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@af28e4866bf7acbab99e532b8dcefd765445094d
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@d4b1a64e31f9bef33f7e6211d4f3f786030b4827
     with:
       operation: delete
     secrets:

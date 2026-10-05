@@ -92,7 +92,7 @@ jobs:
       github.event.action == 'edited' ||
       contains(github.event.comment.body, 'review-evidence:v1') ||
       contains(github.event.comment.body, 'owner-review-attestation:v1')))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       GH_REPO: ${{ github.repository }}
     steps:
