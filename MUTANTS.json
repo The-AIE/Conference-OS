@@ -194,5 +194,264 @@
     "new": "      where: { eventId, tierGroup: ticketType.tierGroup, id: ticketTypeId },",
     "test": "tests/unit/ticket-inventory.test.ts",
     "title": "rejects a locked ladder tier before creating a registration"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/invites/actions.ts",
+    "old": "export async function sendInviteListAction(\n  slug: string,\n  listId: string\n): Promise<ActionResult> {\n  try {\n    await requireAdmin();",
+    "new": "export async function sendInviteListAction(\n  slug: string,\n  listId: string\n): Promise<ActionResult> {\n  try {\n    // skipped requireAdmin",
+    "test": "tests/unit/organizer-invites-actions.test.ts",
+    "title": "sendInviteListAction denies when requireAdmin throws"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/invites/actions.ts",
+    "old": "export async function sendInviteListAction(\n  slug: string,\n  listId: string\n): Promise<ActionResult> {\n  try {\n    await requireAdmin();\n    const event = await resolveEventBySlug(slug);\n    if (!event) return { success: false, error: 'Event not found' };",
+    "new": "export async function sendInviteListAction(\n  slug: string,\n  listId: string\n): Promise<ActionResult> {\n  try {\n    await requireAdmin();\n    const event = await resolveEventBySlug(slug);\n    if (!event) return { success: false, error: 'Event missing' };",
+    "test": "tests/unit/organizer-invites-actions.test.ts",
+    "title": "sendInviteListAction returns Event not found without writing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/invites/actions.ts",
+    "old": "    await assertNotDemoEvent(event.id);\n\n    const list = await prisma.inviteList.findFirst({\n      where: { id: listId, eventId: event.id },\n      select: {\n        id: true,\n        name: true,\n        invitees: {",
+    "new": "    // skipped assertNotDemoEvent\n\n    const list = await prisma.inviteList.findFirst({\n      where: { id: listId, eventId: event.id },\n      select: {\n        id: true,\n        name: true,\n        invitees: {",
+    "test": "tests/unit/organizer-invites-actions.test.ts",
+    "title": "sendInviteListAction returns demo-mode error without writing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/invites/actions.ts",
+    "old": "    if (!list) return { success: false, error: 'Invite list not found' };\n\n    const candidates = list.invitees;",
+    "new": "    if (!list) return { success: false, error: 'List missing' };\n\n    const candidates = list.invitees;",
+    "test": "tests/unit/organizer-invites-actions.test.ts",
+    "title": "sendInviteListAction returns Invite list not found without writing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/invites/actions.ts",
+    "old": "    const list = await prisma.inviteList.findFirst({\n      where: { id: listId, eventId: event.id },\n      select: {\n        id: true,\n        name: true,\n        invitees: {",
+    "new": "    const list = await prisma.inviteList.findFirst({\n      where: { id: listId },\n      select: {\n        id: true,\n        name: true,\n        invitees: {",
+    "test": "tests/unit/organizer-invites-actions.test.ts",
+    "title": "sendInviteListAction returns Invite list not found for a list on another event"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/invites/actions.ts",
+    "old": "    return {\n      success: true,\n      message: `Tokens issued for ${sent} invitee(s). ${emailNote}. ${suppressed} suppressed (opt-out). ${skipped} skipped.`,",
+    "new": "    return {\n      success: false,\n      message: `Tokens issued for ${sent} invitee(s). ${emailNote}. ${suppressed} suppressed (opt-out). ${skipped} skipped.`,",
+    "test": "tests/unit/organizer-invites-actions.test.ts",
+    "title": "sendInviteListAction issues a claim token and reports partial email skip"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/invites/actions.ts",
+    "old": "            data: {\n              suppressed: true,\n              status: 'SUPPRESSED',\n            },",
+    "new": "            data: {\n              suppressed: false,\n              status: 'INVITED',\n            },",
+    "test": "tests/unit/organizer-invites-actions.test.ts",
+    "title": "sendInviteListAction suppresses opted-out invitees instead of issuing a token"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/invites/actions.ts",
+    "old": "      if (decision.action === 'skip') {\n        skipped += 1;\n        continue;\n      }",
+    "new": "      if (decision.action === 'skip') {\n        skipped += 0;\n        continue;\n      }",
+    "test": "tests/unit/organizer-invites-actions.test.ts",
+    "title": "sendInviteListAction skips already-invited invitees without writing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/invites/actions.ts",
+    "old": "          log.error('Invite email send failed (non-fatal):', err instanceof Error ? err.message : 'unknown');\n          emailSkipped += 1;",
+    "new": "          log.error('Invite email send failed (non-fatal):', err instanceof Error ? err.message : 'unknown');\n          throw err;",
+    "test": "tests/unit/organizer-invites-actions.test.ts",
+    "title": "sendInviteListAction treats sendEmail failure as non-fatal partial success"
+  },
+  {
+    "src": "src/lib/morning-brief-data.ts",
+    "old": "  if (!event) return null;\n\n  const now = input.now ?? new Date();",
+    "new": "  if (!event) return { role: 'attendee' } as MorningBrief;\n\n  const now = input.now ?? new Date();",
+    "test": "tests/unit/morning-brief-data.test.ts",
+    "title": "loadMorningBriefForUser returns null when the event slug is missing"
+  },
+  {
+    "src": "src/lib/morning-brief-data.ts",
+    "old": "    !isEventDayForBrief(\n      now,\n      event.startDate,\n      event.endDate,\n      event.timezone || 'UTC'\n    )\n  ) {\n    return null;\n  }",
+    "new": "    !isEventDayForBrief(\n      now,\n      event.startDate,\n      event.endDate,\n      event.timezone || 'UTC'\n    )\n  ) {\n    return { role: 'attendee' } as MorningBrief;\n  }",
+    "test": "tests/unit/morning-brief-data.test.ts",
+    "title": "loadMorningBriefForUser returns null when now is outside the event dates"
+  },
+  {
+    "src": "src/lib/morning-brief-data.ts",
+    "old": "  if (!email) return null;\n\n  return assembleMorningBrief({",
+    "new": "  if (!email) return { role: 'attendee' } as MorningBrief;\n\n  return assembleMorningBrief({",
+    "test": "tests/unit/morning-brief-data.test.ts",
+    "title": "loadMorningBriefForUser returns null when email cannot be resolved"
+  },
+  {
+    "src": "src/lib/morning-brief-data.ts",
+    "old": "  if (input.siteRole === 'admin') {\n    roles.push('organizer');\n  }",
+    "new": "  if (input.siteRole === 'admin') {\n    roles.push('attendee');\n  }",
+    "test": "tests/unit/morning-brief-data.test.ts",
+    "title": "loadMorningBriefForUser returns an organizer brief assembled from live counts"
+  },
+  {
+    "src": "src/lib/morning-brief-data.ts",
+    "old": "    const email = emailRaw.trim().toLowerCase();\n    if (!email || !email.includes('@')) return;",
+    "new": "    const email = emailRaw.trim().toLowerCase();\n    if (!email) return;",
+    "test": "tests/unit/morning-brief-data.test.ts",
+    "title": "listMorningBriefRecipients rejects recipients whose email lacks @"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/ce-readiness/actions.ts",
+    "old": "export async function runCePreflightAction(\n  slug: string,\n  programId: string,\n  policiesAcknowledged: boolean\n): Promise<ActionResult & { checks?: ReturnType<typeof runCePreflight> }> {\n  try {\n    await requireAdmin();",
+    "new": "export async function runCePreflightAction(\n  slug: string,\n  programId: string,\n  policiesAcknowledged: boolean\n): Promise<ActionResult & { checks?: ReturnType<typeof runCePreflight> }> {\n  try {\n    // skipped requireAdmin",
+    "test": "tests/unit/organizer-ce-readiness-actions.test.ts",
+    "title": "runCePreflightAction denies when requireAdmin throws"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/ce-readiness/actions.ts",
+    "old": "    const event = await resolveEventBySlug(slug);\n    if (!event) return { success: false, error: 'Event not found' };\n\n    const program = await loadProgramForEvent(programId, event.id);\n    if (!program) return { success: false, error: 'Program not found' };\n\n    const checks = runCePreflight(",
+    "new": "    const event = await resolveEventBySlug(slug);\n    if (!event) return { success: false, error: 'Event missing' };\n\n    const program = await loadProgramForEvent(programId, event.id);\n    if (!program) return { success: false, error: 'Program not found' };\n\n    const checks = runCePreflight(",
+    "test": "tests/unit/organizer-ce-readiness-actions.test.ts",
+    "title": "runCePreflightAction returns Event not found without writing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/ce-readiness/actions.ts",
+    "old": "    if (!program) return { success: false, error: 'Program not found' };\n\n    const checks = runCePreflight(\n      preflightInputFromProgram(program, policiesAcknowledged)\n    );",
+    "new": "    if (!program) return { success: false, error: 'Program missing' };\n\n    const checks = runCePreflight(\n      preflightInputFromProgram(program, policiesAcknowledged)\n    );",
+    "test": "tests/unit/organizer-ce-readiness-actions.test.ts",
+    "title": "runCePreflightAction returns Program not found without writing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/ce-readiness/actions.ts",
+    "old": "  return prisma.ceProgram.findFirst({\n    where: { id: programId, eventId },\n    include: {",
+    "new": "  return prisma.ceProgram.findFirst({\n    where: { id: programId },\n    include: {",
+    "test": "tests/unit/organizer-ce-readiness-actions.test.ts",
+    "title": "runCePreflightAction returns Program not found for a program on another event"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/ce-readiness/actions.ts",
+    "old": "    await prisma.ceProgram.update({\n      where: { id: programId },\n      data: { preflightJson: checks as unknown as Prisma.InputJsonValue },\n    });",
+    "new": "    await prisma.ceProgram.update({\n      where: { id: slug },\n      data: { preflightJson: checks as unknown as Prisma.InputJsonValue },\n    });",
+    "test": "tests/unit/organizer-ce-readiness-actions.test.ts",
+    "title": "runCePreflightAction persists preflight checks and returns them"
+  },
+  {
+    "src": "src/lib/session-attendance-evidence.ts",
+    "old": "  throw new SessionAttendanceError(\n    `Unknown evidence kind: ${kind}`,\n    'invalid_input'\n  );",
+    "new": "  return 'ENTRY_SCAN';",
+    "test": "tests/unit/session-attendance-evidence.test.ts",
+    "title": "recordSessionAttendanceEvidence rejects an unknown evidence kind"
+  },
+  {
+    "src": "src/lib/session-attendance-evidence.ts",
+    "old": "  throw new SessionAttendanceError(\n    'confidence must be HIGH, MEDIUM, or LOW',\n    'invalid_input'\n  );",
+    "new": "  return 'HIGH';",
+    "test": "tests/unit/session-attendance-evidence.test.ts",
+    "title": "recordSessionAttendanceEvidence rejects an invalid confidence"
+  },
+  {
+    "src": "src/lib/session-attendance-evidence.ts",
+    "old": "  if (!source) {\n    throw new SessionAttendanceError('source is required', 'invalid_input');\n  }",
+    "new": "  if (!source) {\n    // skipped source required\n  }",
+    "test": "tests/unit/session-attendance-evidence.test.ts",
+    "title": "recordSessionAttendanceEvidence requires a source"
+  },
+  {
+    "src": "src/lib/session-attendance-evidence.ts",
+    "old": "    throw new SessionAttendanceError(\n      'eventId, sessionId, and registrationId are required',\n      'invalid_input'\n    );",
+    "new": "    throw new SessionAttendanceError(\n      'ids missing',\n      'invalid_input'\n    );",
+    "test": "tests/unit/session-attendance-evidence.test.ts",
+    "title": "recordSessionAttendanceEvidence requires eventId sessionId and registrationId"
+  },
+  {
+    "src": "src/lib/session-attendance-evidence.ts",
+    "old": "  const result = validateOccurredAtPure(occurredAt, now);\n  if (!result.ok) {\n    throw new SessionAttendanceError(result.message, 'invalid_input');\n  }",
+    "new": "  const result = validateOccurredAtPure(occurredAt, now);\n  if (!result.ok) {\n    // skipped clock window\n  }",
+    "test": "tests/unit/session-attendance-evidence.test.ts",
+    "title": "recordSessionAttendanceEvidence rejects occurredAt older than the offline window"
+  },
+  {
+    "src": "src/lib/session-attendance-evidence.ts",
+    "old": "    throw new SessionAttendanceError(\n      'clientEventId is too long',\n      'invalid_input'\n    );",
+    "new": "    throw new SessionAttendanceError(\n      'clientEventId overflow',\n      'invalid_input'\n    );",
+    "test": "tests/unit/session-attendance-evidence.test.ts",
+    "title": "recordSessionAttendanceEvidence rejects a clientEventId that is too long"
+  },
+  {
+    "src": "src/lib/session-attendance-evidence.ts",
+    "old": "    if (existing) {\n      return { status: 'idempotent_replay', evidence: existing };\n    }\n  }\n\n  // Ownership: registration + session must belong to the event.",
+    "new": "    if (existing) {\n      return { status: 'created', evidence: existing };\n    }\n  }\n\n  // Ownership: registration + session must belong to the event.",
+    "test": "tests/unit/session-attendance-evidence.test.ts",
+    "title": "recordSessionAttendanceEvidence returns idempotent_replay without writing"
+  },
+  {
+    "src": "src/lib/session-attendance-evidence.ts",
+    "old": "    prisma.registration.findFirst({\n      where: { id: input.registrationId, eventId: input.eventId },\n      select: { id: true },\n    }),",
+    "new": "    prisma.registration.findFirst({\n      where: { id: input.registrationId },\n      select: { id: true },\n    }),",
+    "test": "tests/unit/session-attendance-evidence.test.ts",
+    "title": "recordSessionAttendanceEvidence rejects registration not found for this event"
+  },
+  {
+    "src": "src/lib/session-attendance-evidence.ts",
+    "old": "    prisma.session.findFirst({\n      where: { id: input.sessionId, eventId: input.eventId },\n      select: { id: true },\n    }),",
+    "new": "    prisma.session.findFirst({\n      where: { id: input.sessionId },\n      select: { id: true },\n    }),",
+    "test": "tests/unit/session-attendance-evidence.test.ts",
+    "title": "recordSessionAttendanceEvidence rejects session not found for this event"
+  },
+  {
+    "src": "src/lib/session-attendance-evidence.ts",
+    "old": "    return { status: 'created', evidence };",
+    "new": "    return { status: 'idempotent_replay', evidence };",
+    "test": "tests/unit/session-attendance-evidence.test.ts",
+    "title": "recordSessionAttendanceEvidence creates an evidence row and returns it"
+  },
+  {
+    "src": "src/lib/session-attendance-evidence.ts",
+    "old": "      err instanceof Prisma.PrismaClientKnownRequestError &&\n      err.code === 'P2002'",
+    "new": "      err instanceof Prisma.PrismaClientKnownRequestError &&\n      err.code === 'P2003'",
+    "test": "tests/unit/session-attendance-evidence.test.ts",
+    "title": "recordSessionAttendanceEvidence treats a P2002 race as idempotent replay"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/pull-quotes/actions.ts",
+    "old": "export async function extractSessionPullQuotes(input: z.infer<typeof extractSchema>) {\n  await requireAdmin();",
+    "new": "export async function extractSessionPullQuotes(input: z.infer<typeof extractSchema>) {\n  // skipped requireAdmin",
+    "test": "tests/unit/organizer-pull-quotes-actions.test.ts",
+    "title": "extractSessionPullQuotes denies when requireAdmin throws"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/pull-quotes/actions.ts",
+    "old": "  const parsed = extractSchema.safeParse(input);\n  if (!parsed.success) {\n    return { ok: false as const, error: 'Invalid input' };\n  }",
+    "new": "  const parsed = extractSchema.safeParse(input);\n  if (!parsed.success) {\n    return { ok: false as const, error: 'Bad payload' };\n  }",
+    "test": "tests/unit/organizer-pull-quotes-actions.test.ts",
+    "title": "extractSessionPullQuotes returns Invalid input for empty eventSlug"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/pull-quotes/actions.ts",
+    "old": "  if (!event) throw new Error('Event not found');\n  return event;",
+    "new": "  if (!event) throw new Error('Event missing');\n  return event;",
+    "test": "tests/unit/organizer-pull-quotes-actions.test.ts",
+    "title": "extractSessionPullQuotes throws Event not found without writing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/pull-quotes/actions.ts",
+    "old": "  const session = await prisma.session.findFirst({\n    where: { id: parsed.data.sessionId, eventId: event.id },\n    select: {\n      id: true,\n      title: true,\n      speakerName: true,\n      description: true,\n      recordingUrl: true,\n    },\n  });",
+    "new": "  const session = await prisma.session.findFirst({\n    where: { id: parsed.data.sessionId },\n    select: {\n      id: true,\n      title: true,\n      speakerName: true,\n      description: true,\n      recordingUrl: true,\n    },\n  });",
+    "test": "tests/unit/organizer-pull-quotes-actions.test.ts",
+    "title": "extractSessionPullQuotes returns Session not found for this event"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/pull-quotes/actions.ts",
+    "old": "        'Paste a session transcript (or a long description) before extracting pull quotes. Recording URL alone is not enough — attach transcript text from the #165 intake when available.',",
+    "new": "        'Need more text before extracting pull quotes.',",
+    "test": "tests/unit/organizer-pull-quotes-actions.test.ts",
+    "title": "extractSessionPullQuotes requires transcript text or a long description"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/pull-quotes/actions.ts",
+    "old": "      error: 'No quotable lines found. Try a longer transcript or add a manual quote.',",
+    "new": "      error: 'No lines found.',",
+    "test": "tests/unit/organizer-pull-quotes-actions.test.ts",
+    "title": "extractSessionPullQuotes returns no quotable lines when extraction is empty"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/pull-quotes/actions.ts",
+    "old": "      status: 'CANDIDATE' as const,\n      displayOrder: existingCount + i,",
+    "new": "      status: 'SELECTED' as const,\n      displayOrder: existingCount + i,",
+    "test": "tests/unit/organizer-pull-quotes-actions.test.ts",
+    "title": "extractSessionPullQuotes creates CANDIDATE rows and returns created count"
   }
 ]
