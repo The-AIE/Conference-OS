@@ -218,12 +218,32 @@ export async function GET(request: NextRequest) {
     }
     if (!session.url) return fail("Could not start group checkout");
     const linked = await prisma.groupOrder.updateMany({
-      where: { id: order.id, status: "PENDING", stripeCheckoutSessionId: null },
+      where: {
+        id: order.id,
+        status: "PENDING",
+        OR: [
+          { stripeCheckoutSessionId: null },
+          { stripeCheckoutSessionId: session.id },
+        ],
+      },
       data: { stripeCheckoutSessionId: session.id },
     });
     if (linked.count !== 1) {
-      await stripe.checkout.sessions.expire(session.id).catch(() => null);
-      return fail("Group order changed while checkout opened");
+      const current = await prisma.groupOrder.findUnique({
+        where: { id: order.id },
+        select: { stripeCheckoutSessionId: true, status: true },
+      });
+      if (current?.stripeCheckoutSessionId === session.id) {
+        // Ours is on file. Fall through when still PENDING; otherwise fail
+        // closed without expiring the stored session.
+        if (current.status !== "PENDING") {
+          return fail("Group order changed while checkout opened");
+        }
+      } else {
+        // Different or absent session — expire ours, not the stored one.
+        await stripe.checkout.sessions.expire(session.id).catch(() => null);
+        return fail("Group order changed while checkout opened");
+      }
     }
     await prisma.registration.updateMany({
       where: { groupSeat: { groupOrderId: order.id }, status: "PENDING" },

@@ -317,3 +317,130 @@ describe("Group Stripe checkout idempotency recovery (#1703)", () => {
     expect(mocks.sessionCreate).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("Group Stripe checkout concurrent session link (#1905)", () => {
+  const sharedSession = {
+    id: "cs_shared",
+    url: "https://checkout.stripe.test/group-shared",
+  };
+
+  function stubGroupOrderLoad(
+    initial: unknown,
+    refetch: unknown | Error | undefined,
+  ) {
+    mocks.groupOrderFindUnique.mockImplementation(
+      async (args: { select?: unknown } = {}) => {
+        if (args.select) {
+          if (refetch instanceof Error) throw refetch;
+          return refetch;
+        }
+        return initial;
+      },
+    );
+  }
+
+  function losingCasRequest(refetch: unknown | Error) {
+    stubGroupOrderLoad(pendingGroupOrder(), refetch);
+    mocks.sessionCreate.mockResolvedValue(sharedSession);
+    mocks.groupOrderUpdateMany.mockResolvedValue({ count: 0 });
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 3 });
+    mocks.sessionExpire.mockResolvedValue({});
+  }
+
+  it("redirects the identical-session loser and does not expire the shared session", async () => {
+    losingCasRequest({
+      stripeCheckoutSessionId: "cs_shared",
+      status: "PENDING",
+    });
+
+    const response = await GET(checkoutRequest());
+
+    expect(response.headers.get("location")).toBe(sharedSession.url);
+    expect(mocks.sessionExpire).not.toHaveBeenCalled();
+    expect(mocks.sessionCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.sessionCreate).toHaveBeenCalledWith(
+      expect.any(Object),
+      { idempotencyKey: "conference-os-group-group-order-1" },
+    );
+  });
+
+  it("expires only the losing request's own session when a different session is stored", async () => {
+    losingCasRequest({
+      stripeCheckoutSessionId: "cs_other",
+      status: "PENDING",
+    });
+
+    const response = await GET(checkoutRequest());
+    const location = response.headers.get("location") ?? "";
+
+    expect(new URL(location).pathname).toBe(
+      "/events/my-event/register/group",
+    );
+    expect(new URL(location).searchParams.get("error")).toBe(
+      "Group order changed while checkout opened",
+    );
+    expect(mocks.sessionExpire).toHaveBeenCalledTimes(1);
+    expect(mocks.sessionExpire).toHaveBeenCalledWith("cs_shared");
+    expect(mocks.sessionExpire).not.toHaveBeenCalledWith("cs_other");
+    expect(response.headers.get("location")).not.toBe(sharedSession.url);
+  });
+
+  it("fails closed without expiring when the stored session matches but the order is no longer PENDING", async () => {
+    losingCasRequest({
+      stripeCheckoutSessionId: "cs_shared",
+      status: "EXPIRED",
+    });
+
+    const response = await GET(checkoutRequest());
+    const location = response.headers.get("location") ?? "";
+
+    expect(new URL(location).pathname).toBe(
+      "/events/my-event/register/group",
+    );
+    expect(new URL(location).searchParams.get("error")).toBe(
+      "Group order changed while checkout opened",
+    );
+    expect(mocks.sessionExpire).not.toHaveBeenCalled();
+    expect(response.headers.get("location")).not.toBe(sharedSession.url);
+  });
+
+  it("fails closed without expiring when the re-fetch throws", async () => {
+    losingCasRequest(new Error("group order re-fetch failed"));
+
+    const response = await GET(checkoutRequest());
+    const location = response.headers.get("location") ?? "";
+
+    expect(new URL(location).pathname).toBe(
+      "/events/my-event/register/group",
+    );
+    expect(new URL(location).searchParams.get("error")).toMatch(
+      /Could not start group checkout/i,
+    );
+    expect(mocks.sessionExpire).not.toHaveBeenCalled();
+    expect(response.headers.get("location")).not.toBe(sharedSession.url);
+  });
+
+  it("CAS where clause matches a null or already-linked identical session", async () => {
+    stubGroupOrderLoad(pendingGroupOrder(), undefined);
+    mocks.sessionCreate.mockResolvedValue({
+      id: "cs_cas_where",
+      url: "https://checkout.stripe.test/group-cas-where",
+    });
+    mocks.groupOrderUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 3 });
+
+    await GET(checkoutRequest());
+
+    expect(mocks.groupOrderUpdateMany).toHaveBeenCalledTimes(1);
+    const updateArg = mocks.groupOrderUpdateMany.mock.calls[0][0];
+    expect(updateArg.where.OR).toEqual(
+      expect.arrayContaining([
+        { stripeCheckoutSessionId: null },
+        { stripeCheckoutSessionId: "cs_cas_where" },
+      ]),
+    );
+    expect(updateArg.where.OR).toHaveLength(2);
+    expect(updateArg.where.id).toBe("group-order-1");
+    expect(updateArg.where.status).toBe("PENDING");
+  });
+});
