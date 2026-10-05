@@ -145,7 +145,8 @@ describe('activity feed taxonomy (#790)', () => {
       })
     ).toBe('/organizer/events/demo/sponsorship?sponsorId=x');
 
-    // Reject off-site URLs from payload.href
+    // Reject off-site URLs from payload.href; fall back to the event
+    // activity page instead.
     expect(
       buildActivityHref('demo', 'media', {
         href: 'https://evil.example/phish',
