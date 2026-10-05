@@ -859,5 +859,488 @@
     "new": "                referredBy: 'kept',",
     "test": "tests/unit/data-subject-rights.test.ts",
     "title": "anonymizes PII fields, writes AuditLog, marks request COMPLETED"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    const clerkUserId = await requireAdmin();\n    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await assertNotDemoEvent(event.id);\n\n    const kind = input.kind as AttendanceEvidenceKindValue;",
+    "new": "    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await runExceptionDetectorsForEvent(event.id).catch(() => undefined);\n    const clerkUserId = await requireAdmin();\n    await assertNotDemoEvent(event.id);\n\n    const kind = input.kind as AttendanceEvidenceKindValue;",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "recordSessionScanAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    const clerkUserId = await requireAdmin();\n    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await assertNotDemoEvent(event.id);\n\n    const evidence = await correctSessionAttendanceEvidence({",
+    "new": "    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await runExceptionDetectorsForEvent(event.id).catch(() => undefined);\n    const clerkUserId = await requireAdmin();\n    await assertNotDemoEvent(event.id);\n\n    const evidence = await correctSessionAttendanceEvidence({",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "correctEvidenceAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    const clerkUserId = await requireAdmin();\n    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await assertNotDemoEvent(event.id);\n\n    const row = await resolveAttendanceException({",
+    "new": "    const clerkUserId = 'skipped';\n    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await assertNotDemoEvent(event.id);\n\n    const row = await resolveAttendanceException({",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "resolveExceptionAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    await requireAdmin();\n    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await assertNotDemoEvent(event.id);\n\n    const derive = await syncVirtualEvidenceForEvent(event.id);\n    const detectors = await runExceptionDetectorsForEvent(event.id);",
+    "new": "    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    const detectors = await runExceptionDetectorsForEvent(event.id);\n    await requireAdmin();\n    await assertNotDemoEvent(event.id);\n\n    const derive = await syncVirtualEvidenceForEvent(event.id);",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "syncVirtualEvidenceAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    await requireAdmin();\n    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await assertNotDemoEvent(event.id);\n\n    const result = await runExceptionDetectorsForEvent(event.id);",
+    "new": "    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await assertNotDemoEvent(event.id);\n\n    const result = await runExceptionDetectorsForEvent(event.id);",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "runDetectorsAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    await requireAdmin();\n    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found' };\n\n    const roster = await buildSessionRoster({",
+    "new": "    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found' };\n\n    const roster = await buildSessionRoster({",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "loadSessionRosterAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    await requireAdmin();\n    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found' };\n\n    const q = input.query.trim();",
+    "new": "    const event = await resolveEvent(input.eventSlug);\n    if (!event) return { ok: false, error: 'Event not found' };\n\n    const q = input.query.trim();",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "searchRegistrationsAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await assertNotDemoEvent(event.id);\n\n    const kind = input.kind as AttendanceEvidenceKindValue;",
+    "new": "    if (!event) return { ok: true, id: 'leaked' };\n    await assertNotDemoEvent(event.id);\n\n    const kind = input.kind as AttendanceEvidenceKindValue;",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "recordSessionScanAction returns not_found when event is missing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await assertNotDemoEvent(event.id);\n\n    const evidence = await correctSessionAttendanceEvidence({",
+    "new": "    if (!event) return { ok: true, id: 'leaked' };\n    await assertNotDemoEvent(event.id);\n\n    const evidence = await correctSessionAttendanceEvidence({",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "correctEvidenceAction returns not_found when event is missing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await assertNotDemoEvent(event.id);\n\n    const row = await resolveAttendanceException({",
+    "new": "    if (!event) return { ok: true, id: 'leaked' };\n    await assertNotDemoEvent(event.id);\n\n    const row = await resolveAttendanceException({",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "resolveExceptionAction returns not_found when event is missing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await assertNotDemoEvent(event.id);\n\n    const derive = await syncVirtualEvidenceForEvent(event.id);",
+    "new": "    if (!event) return { ok: true, id: 'leaked' };\n    await assertNotDemoEvent(event.id);\n\n    const derive = await syncVirtualEvidenceForEvent(event.id);",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "syncVirtualEvidenceAction returns not_found when event is missing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };\n    await assertNotDemoEvent(event.id);\n\n    const result = await runExceptionDetectorsForEvent(event.id);",
+    "new": "    if (!event) return { ok: true, id: 'leaked' };\n    await assertNotDemoEvent(event.id);\n\n    const result = await runExceptionDetectorsForEvent(event.id);",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "runDetectorsAction returns not_found when event is missing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    if (!event) return { ok: false, error: 'Event not found' };\n\n    const roster = await buildSessionRoster({",
+    "new": "    if (!event) return { ok: true, roster: {} as never };\n\n    const roster = await buildSessionRoster({",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "loadSessionRosterAction returns Event not found when event is missing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    if (!event) return { ok: false, error: 'Event not found' };\n\n    const q = input.query.trim();",
+    "new": "    if (!event) return { ok: true, results: [] };\n\n    const q = input.query.trim();",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "searchRegistrationsAction returns Event not found when event is missing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    await assertNotDemoEvent(event.id);\n\n    const kind = input.kind as AttendanceEvidenceKindValue;",
+    "new": "    const kind = input.kind as AttendanceEvidenceKindValue;",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "recordSessionScanAction demo guard blocks evidence write"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    await assertNotDemoEvent(event.id);\n\n    const evidence = await correctSessionAttendanceEvidence({",
+    "new": "    const evidence = await correctSessionAttendanceEvidence({",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "correctEvidenceAction demo guard blocks correction write"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    await assertNotDemoEvent(event.id);\n\n    const row = await resolveAttendanceException({",
+    "new": "    const row = await resolveAttendanceException({",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "resolveExceptionAction demo guard blocks exception write"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    await assertNotDemoEvent(event.id);\n\n    const derive = await syncVirtualEvidenceForEvent(event.id);",
+    "new": "    const derive = await syncVirtualEvidenceForEvent(event.id);",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "syncVirtualEvidenceAction demo guard blocks virtual sync"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    await assertNotDemoEvent(event.id);\n\n    const result = await runExceptionDetectorsForEvent(event.id);",
+    "new": "    const result = await runExceptionDetectorsForEvent(event.id);",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "runDetectorsAction demo guard blocks detector run"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": ": 'Evidence recorded'",
+    "new": ": 'mutated'",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "recordSessionScanAction returns recorded evidence id"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    where: { slug },",
+    "new": "    where: { id: slug },",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "recordSessionScanAction returns recorded evidence id"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    // Best-effort detector pass after writes\n    await runExceptionDetectorsForEvent(event.id).catch(() => undefined);\n\n    refresh(event.slug);\n    return {\n      ok: true,\n      id: result.evidence.id,",
+    "new": "    refresh(event.slug);\n    return {\n      ok: true,\n      id: result.evidence.id,",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "recordSessionScanAction runs detectors after evidence write"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    await runExceptionDetectorsForEvent(event.id).catch(() => undefined);\n    refresh(event.slug);\n    return {\n      ok: true,\n      id: evidence.id,\n      message: 'Correction recorded (prior evidence superseded)',",
+    "new": "    refresh(event.slug);\n    return {\n      ok: true,\n      id: evidence.id,\n      message: 'Correction recorded (prior evidence superseded)',",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "correctEvidenceAction runs detectors after correction write"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "'Scan already recorded (offline replay)'",
+    "new": "'mutated replay'",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "recordSessionScanAction reports idempotent replay message"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    if (err instanceof SessionAttendanceError) {\n      return { ok: false, error: err.message, code: err.code };\n    }\n    log.error('[attendance] recordSessionScanAction failed', err);",
+    "new": "    log.error('[attendance] recordSessionScanAction failed', err);",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "recordSessionScanAction maps SessionAttendanceError to ActionResult"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "'Correction recorded (prior evidence superseded)'",
+    "new": "'mutated correction'",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "correctEvidenceAction returns superseded correction id"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    if (err instanceof SessionAttendanceError) {\n      return { ok: false, error: err.message, code: err.code };\n    }\n    log.error('[attendance] correctEvidenceAction failed', err);",
+    "new": "    log.error('[attendance] correctEvidenceAction failed', err);",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "correctEvidenceAction maps SessionAttendanceError to ActionResult"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "message: `Exception ${input.status.toLowerCase()}`",
+    "new": "message: 'mutated exception'",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "resolveExceptionAction returns resolved exception id"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    if (err instanceof AttendanceExceptionError) {\n      return { ok: false, error: err.message, code: err.code };\n    }",
+    "new": "    if (false) {\n      return { ok: false, error: err.message, code: err.code };\n    }",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "resolveExceptionAction maps AttendanceExceptionError to ActionResult"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "Virtual sync: ${derive.created} created, ${derive.replayed} replayed, ${derive.skipped} skipped",
+    "new": "mutated sync",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "syncVirtualEvidenceAction returns created replayed skipped stats"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "Detectors: ${result.findings} findings (${result.created} new, ${result.updated} refreshed)",
+    "new": "mutated detectors",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "runDetectorsAction returns findings stats"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    if (!roster) return { ok: false, error: 'Session not found' };\n    return { ok: true, roster };",
+    "new": "    if (!roster) return { ok: false, error: 'Session not found' };\n    return { ok: false, error: 'mutated' };",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "loadSessionRosterAction returns roster from builder"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "if (!roster) return { ok: false, error: 'Session not found' };",
+    "new": "if (!roster) return { ok: true, roster: {} as never };",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "loadSessionRosterAction returns Session not found when builder is null"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "if (!q) return { ok: true, results: [] };",
+    "new": "if (!q) return { ok: false, error: 'mutated' };",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "searchRegistrationsAction returns empty results for blank query without findMany"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "checkInAt: r.checkInAt ? r.checkInAt.toISOString() : null",
+    "new": "checkInAt: null",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "searchRegistrationsAction maps registration rows including checkInAt ISO"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    await assertNotDemoEvent(event.id);\n\n    const kind = input.kind as AttendanceEvidenceKindValue;\n    const source = kind === 'MANUAL' ? 'manual' : 'scanner';",
+    "new": "    await assertNotDemoEvent(input.eventSlug);\n\n    const kind = input.kind as AttendanceEvidenceKindValue;\n    const source = kind === 'MANUAL' ? 'manual' : 'scanner';",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "recordSessionScanAction demo guard blocks evidence write"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "const derive = await syncVirtualEvidenceForEvent(event.id);",
+    "new": "const derive = await syncVirtualEvidenceForEvent(input.eventSlug);",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "syncVirtualEvidenceAction returns created replayed skipped stats"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "const detectors = await runExceptionDetectorsForEvent(event.id);",
+    "new": "const detectors = await runExceptionDetectorsForEvent(input.eventSlug);",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "syncVirtualEvidenceAction returns created replayed skipped stats"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "const result = await runExceptionDetectorsForEvent(event.id);",
+    "new": "const result = await runExceptionDetectorsForEvent(input.eventSlug);",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "runDetectorsAction returns findings stats"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    const roster = await buildSessionRoster({\n      eventId: event.id,\n      sessionId: input.sessionId,\n    });",
+    "new": "    const roster = await buildSessionRoster({\n      eventId: input.eventSlug,\n      sessionId: input.sessionId,\n    });",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "loadSessionRosterAction returns roster from builder"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "      sessionId: input.sessionId,\n    });",
+    "new": "      sessionId: 'sess-other',\n    });",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "loadSessionRosterAction returns roster from builder"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "    await requireAdmin();\n    const event = await resolveEventBySlug(slug);\n    if (!event || event.id !== eventId) {",
+    "new": "    const event = await resolveEventBySlug(slug);\n    if (!event || event.id !== eventId) {",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "createExpenseCategoryAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "export async function updateExpenseCategoryAction(\n  slug: string,\n  categoryId: string,\n  input: Partial<ExpenseCategoryFormInput>\n): Promise<ActionResult> {\n  try {\n    await requireAdmin();",
+    "new": "export async function updateExpenseCategoryAction(\n  slug: string,\n  categoryId: string,\n  input: Partial<ExpenseCategoryFormInput>\n): Promise<ActionResult> {\n  try {\n    void 0;",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "updateExpenseCategoryAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "export async function deleteExpenseCategoryAction(\n  slug: string,\n  categoryId: string\n): Promise<ActionResult> {\n  try {\n    await requireAdmin();",
+    "new": "export async function deleteExpenseCategoryAction(\n  slug: string,\n  categoryId: string\n): Promise<ActionResult> {\n  try {\n    void 0;",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "deleteExpenseCategoryAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "export async function createExpenseItemAction(\n  slug: string,\n  categoryId: string,\n  input: ExpenseItemFormInput\n): Promise<ActionResult> {\n  try {\n    await requireAdmin();",
+    "new": "export async function createExpenseItemAction(\n  slug: string,\n  categoryId: string,\n  input: ExpenseItemFormInput\n): Promise<ActionResult> {\n  try {\n    void 0;",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "createExpenseItemAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "export async function updateExpenseItemAction(\n  slug: string,\n  itemId: string,\n  input: Partial<ExpenseItemFormInput>\n): Promise<ActionResult> {\n  try {\n    await requireAdmin();",
+    "new": "export async function updateExpenseItemAction(\n  slug: string,\n  itemId: string,\n  input: Partial<ExpenseItemFormInput>\n): Promise<ActionResult> {\n  try {\n    void 0;",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "updateExpenseItemAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "export async function deleteExpenseItemAction(\n  slug: string,\n  itemId: string\n): Promise<ActionResult> {\n  try {\n    await requireAdmin();",
+    "new": "export async function deleteExpenseItemAction(\n  slug: string,\n  itemId: string\n): Promise<ActionResult> {\n  try {\n    void 0;",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "deleteExpenseItemAction requireAdmin deny writes nothing"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "if (!event || event.id !== eventId) {\n      return { success: false, error: 'Event not found' };\n    }",
+    "new": "if (!event || event.id !== eventId) {\n      return { success: true };\n    }",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "createExpenseCategoryAction rejects slug eventId mismatch without write"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "    if (!event) return { success: false, error: 'Event not found' };\n    if (!(await assertCategoryInEvent(categoryId, event.id))) {\n      return { success: false, error: 'Category not found for this event' };\n    }\n    await expenses.updateExpenseCategory(categoryId, input);",
+    "new": "    if (!event) return { success: true };\n    if (!(await assertCategoryInEvent(categoryId, event.id))) {\n      return { success: false, error: 'Category not found for this event' };\n    }\n    await expenses.updateExpenseCategory(categoryId, input);",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "updateExpenseCategoryAction returns Event not found when slug misses"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "    if (!event) return { success: false, error: 'Event not found' };\n    if (!(await assertCategoryInEvent(categoryId, event.id))) {\n      return { success: false, error: 'Category not found for this event' };\n    }\n    await expenses.deleteExpenseCategory(categoryId);",
+    "new": "    if (!event) return { success: true };\n    if (!(await assertCategoryInEvent(categoryId, event.id))) {\n      return { success: false, error: 'Category not found for this event' };\n    }\n    await expenses.deleteExpenseCategory(categoryId);",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "deleteExpenseCategoryAction returns Event not found when slug misses"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "    if (!event) return { success: false, error: 'Event not found' };\n    if (!(await assertCategoryInEvent(categoryId, event.id))) {\n      return { success: false, error: 'Category not found for this event' };\n    }\n\n    const vendorCheck = await normalizeVendorId(event.id, input.vendorId);",
+    "new": "    if (!event) return { success: true };\n    if (!(await assertCategoryInEvent(categoryId, event.id))) {\n      return { success: false, error: 'Category not found for this event' };\n    }\n\n    const vendorCheck = await normalizeVendorId(event.id, input.vendorId);",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "createExpenseItemAction returns Event not found when slug misses"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "    if (!event) return { success: false, error: 'Event not found' };\n\n    const item = await resolveItemEvent(itemId, event.id);\n    if (!item) {\n      return { success: false, error: 'Expense item not found for this event' };\n    }\n\n    const vendorCheck = await normalizeVendorId(event.id, input.vendorId);",
+    "new": "    if (!event) return { success: true };\n\n    const item = await resolveItemEvent(itemId, event.id);\n    if (!item) {\n      return { success: false, error: 'Expense item not found for this event' };\n    }\n\n    const vendorCheck = await normalizeVendorId(event.id, input.vendorId);",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "updateExpenseItemAction returns Event not found when slug misses"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "    if (!event) return { success: false, error: 'Event not found' };\n    const item = await resolveItemEvent(itemId, event.id);",
+    "new": "    if (!event) return { success: true };\n    const item = await resolveItemEvent(itemId, event.id);",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "deleteExpenseItemAction returns Event not found when slug misses"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "where: { id: categoryId, eventId }",
+    "new": "where: { id: categoryId }",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "updateExpenseCategoryAction rejects category from another event"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "where: { id: categoryId, eventId }",
+    "new": "where: { id: categoryId }",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "deleteExpenseCategoryAction rejects category from another event"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "where: { id: categoryId, eventId }",
+    "new": "where: { id: categoryId }",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "createExpenseItemAction rejects category from another event"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "where: { id: itemId, category: { eventId } }",
+    "new": "where: { id: itemId }",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "updateExpenseItemAction rejects item from another event"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "where: { id: itemId, category: { eventId } }",
+    "new": "where: { id: itemId }",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "deleteExpenseItemAction rejects item from another event"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "where: { id: vendorId, eventId }",
+    "new": "where: { id: vendorId }",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "createExpenseItemAction rejects vendor from another event"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "where: { id: vendorId, eventId }",
+    "new": "where: { id: vendorId }",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "updateExpenseItemAction rejects vendor from another event"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "    where: { slug },",
+    "new": "    where: { id: slug },",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "createExpenseCategoryAction persists name for the slug event"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "await expenses.updateExpenseCategory(categoryId, input);",
+    "new": "await expenses.updateExpenseCategory(categoryId, { name: 'mutated' });",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "updateExpenseCategoryAction persists the patch after ownership check"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "await expenses.deleteExpenseCategory(categoryId);",
+    "new": "await expenses.deleteExpenseCategory('mutated');",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "deleteExpenseCategoryAction deletes after ownership check"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "incurredOn: input.incurredOn ? new Date(input.incurredOn) : null,",
+    "new": "incurredOn: null,",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "createExpenseItemAction persists item with coerced incurredOn and cleared vendor"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "await expenses.updateExpenseItem(itemId, {",
+    "new": "await expenses.updateExpenseItem('mutated', {",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "updateExpenseItemAction persists paid flag after ownership check"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/expenses/actions.ts",
+    "old": "await expenses.deleteExpenseItem(itemId);",
+    "new": "await expenses.deleteExpenseItem('mutated');",
+    "test": "tests/unit/organizer-expenses-actions.test.ts",
+    "title": "deleteExpenseItemAction deletes after ownership check"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    const result = await recordSessionAttendanceEvidence({\n      eventId: event.id,\n      sessionId: input.sessionId,\n      registrationId: input.registrationId,\n      kind,\n      occurredAt,\n      source,\n      deviceId: input.deviceId,\n      recordedByClerkId: clerkUserId,\n      clientEventId: input.clientEventId,\n      confidence: input.confidence ?? 'HIGH',\n      reason: input.reason,\n    });\n\n    // Best-effort detector pass after writes\n    await runExceptionDetectorsForEvent(event.id).catch(() => undefined);",
+    "new": "    // Best-effort detector pass after writes\n    await runExceptionDetectorsForEvent(event.id).catch(() => undefined);\n\n    const result = await recordSessionAttendanceEvidence({\n      eventId: event.id,\n      sessionId: input.sessionId,\n      registrationId: input.registrationId,\n      kind,\n      occurredAt,\n      source,\n      deviceId: input.deviceId,\n      recordedByClerkId: clerkUserId,\n      clientEventId: input.clientEventId,\n      confidence: input.confidence ?? 'HIGH',\n      reason: input.reason,\n    });",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "recordSessionScanAction runs detectors after evidence write"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    const evidence = await correctSessionAttendanceEvidence({\n      eventId: event.id,\n      supersedeId: input.supersedeId,\n      kind: input.kind,\n      occurredAt: new Date(input.occurredAt),\n      source: 'manual',\n      recordedByClerkId: clerkUserId,\n      reason: input.reason,\n      confidence: input.confidence ?? 'HIGH',\n    });\n\n    await runExceptionDetectorsForEvent(event.id).catch(() => undefined);",
+    "new": "    await runExceptionDetectorsForEvent(event.id).catch(() => undefined);\n\n    const evidence = await correctSessionAttendanceEvidence({\n      eventId: event.id,\n      supersedeId: input.supersedeId,\n      kind: input.kind,\n      occurredAt: new Date(input.occurredAt),\n      source: 'manual',\n      recordedByClerkId: clerkUserId,\n      reason: input.reason,\n      confidence: input.confidence ?? 'HIGH',\n    });",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "correctEvidenceAction runs detectors after correction write"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/attendance/actions.ts",
+    "old": "    const derive = await syncVirtualEvidenceForEvent(event.id);\n    const detectors = await runExceptionDetectorsForEvent(event.id);",
+    "new": "    const detectors = await runExceptionDetectorsForEvent(event.id);\n    const derive = await syncVirtualEvidenceForEvent(event.id);",
+    "test": "tests/unit/organizer-attendance-actions.test.ts",
+    "title": "syncVirtualEvidenceAction returns created replayed skipped stats"
   }
 ]
