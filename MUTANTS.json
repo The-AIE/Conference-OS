@@ -593,5 +593,271 @@
     "new": "      await transition(ctx, row, 'CONFIRMED', 'registration.external_refund', {\n        stripeRefundId: refund?.id,\n        stripeChargeId: charge.id,\n        amountCents: refund?.amount ?? charge.amount_refunded,\n        amountRefundedOnCharge: charge.amount_refunded,\n      });",
     "test": "tests/unit/stripe-refund-dispute-invariants.test.ts",
     "title": "does not disturb an UNRELATED external refund on a LIVE_PAID registration -- I1-I7 still run when no PendingRefund matches"
+  },
+  {
+    "src": "src/lib/api-auth.ts",
+    "old": "const now = new Date();",
+    "new": "const now = new Date(0);",
+    "test": "tests/unit/api-auth.test.ts",
+    "title": "rejects expired or absent candidates without bcrypt work"
+  },
+  {
+    "src": "src/lib/api-auth.ts",
+    "old": "for (const key of keys) {",
+    "new": "for (const key of await prisma.apiKey.findMany({})) {",
+    "test": "tests/unit/api-auth.test.ts",
+    "title": "rejects an invalid token after checking only its prefix candidates"
+  },
+  {
+    "src": "src/lib/api-auth.ts",
+    "old": "data: { lastUsedAt: new Date() },",
+    "new": "data: { lastUsedAt: new Date(0) },",
+    "test": "tests/unit/api-auth.test.ts",
+    "title": "returns the existing auth result and records valid key use"
+  },
+  {
+    "src": "src/lib/api-auth.ts",
+    "old": "const API_KEY_PATTERN = /^cos_[0-9a-f]{48}$/;",
+    "new": "const API_KEY_PATTERN = /^cos_.{48}$/;",
+    "test": "tests/unit/api-auth.test.ts",
+    "title": "rejects a correctly sized token containing a nonhex character before database or bcrypt work"
+  },
+  {
+    "src": "src/lib/api-auth.ts",
+    "old": "{ expiresAt: { gt: now } }",
+    "new": "{ expiresAt: { gt: new Date(now.getTime() + 2) } }",
+    "test": "tests/unit/api-auth.test.ts",
+    "title": "rejects inactive keys and keys expiring at or before now, and accepts expiry one millisecond after now"
+  },
+  {
+    "src": "src/lib/api-auth.ts",
+    "old": "      matchedKey = key;\n      break;",
+    "new": "      matchedKey = key;",
+    "test": "tests/unit/api-auth.test.ts",
+    "title": "checks a prefix collision set until the matching hash is found"
+  },
+  {
+    "src": "src/lib/api-auth.ts",
+    "old": "if (!matchedKey.scopes.includes(requiredScope))",
+    "new": "if (false && !matchedKey.scopes.includes(requiredScope))",
+    "test": "tests/unit/api-auth.test.ts",
+    "title": "denies a missing scope without recording key use"
+  },
+  {
+    "src": "src/lib/api-auth.ts",
+    "old": "mcpRole: isMcpRole(matchedKey.mcpRole) ? matchedKey.mcpRole : null,",
+    "new": "mcpRole: matchedKey.mcpRole,",
+    "test": "tests/unit/api-auth.test.ts",
+    "title": "maps null, missing, and unknown MCP roles to mcpRole null"
+  },
+  {
+    "src": "src/lib/api-auth.ts",
+    "old": "await prisma.apiKey.update({",
+    "new": "void prisma.apiKey.update({",
+    "test": "tests/unit/api-auth.test.ts",
+    "title": "never returns successful authorization after apiKey.update rejects"
+  },
+  {
+    "src": "src/lib/authz.ts",
+    "old": "REVIEWER: [\"reviewer:queue\", \"cfp:review\", \"attendee:home\"],",
+    "new": "REVIEWER: [\"reviewer:queue\", \"cfp:review\", \"attendee:home\", \"reports:export\"],",
+    "test": "tests/unit/authz.test.ts",
+    "title": "denies pure REVIEWER non-CFP organizer actions"
+  },
+  {
+    "src": "src/lib/authz.ts",
+    "old": "  // Reserved for future event/org scoping \u2014 currently unused so that the\n  // signature is stable for call sites. Touching resource must not widen access.\n  void resource;",
+    "new": "  // Reserved for future event/org scoping \u2014 currently unused so that the\n  // signature is stable for call sites. Touching resource must not widen access.\n  if (typeof resource === \"string\") return true;\n  void resource;",
+    "test": "tests/unit/authz.test.ts",
+    "title": "does not widen access when a resource is supplied"
+  },
+  {
+    "src": "src/lib/authz.ts",
+    "old": "sponsor: [\"sponsor:portal\", \"attendee:home\"],",
+    "new": "sponsor: [\"sponsor:portal\", \"attendee:home\", \"reports:export\"],",
+    "test": "tests/unit/authz.test.ts",
+    "title": "scopes portal roles to their portal \\+ attendee home"
+  },
+  {
+    "src": "src/lib/authz.ts",
+    "old": "  attendee: [\"attendee:home\"],\n};",
+    "new": "  attendee: [\"attendee:home\"],\n  volunteer: [\"attendee:home\"],\n};",
+    "test": "tests/unit/authz.test.ts",
+    "title": "covers every UserRole and only listed AuthzAction values"
+  },
+  {
+    "src": "src/lib/authz.ts",
+    "old": "checkin: [\"checkin:kiosk\"],",
+    "new": "checkin: [\"checkin:kiosk\", \"event:manage\"],",
+    "test": "tests/unit/authz.test.ts",
+    "title": "does not grant checkin general organizer access"
+  },
+  {
+    "src": "src/lib/authz.ts",
+    "old": "  OWNER: [\n    \"organizer:view\",\n    \"organizer:docs\",\n    \"reports:view\",\n    \"reports:export\",\n    \"reviewer:queue\",\n    \"cfp:review\",\n    \"cfp:approve\",\n    \"event:manage\",",
+    "new": "  OWNER: [\n    \"organizer:view\",\n    \"organizer:docs\",\n    \"reports:view\",\n    \"reports:export\",\n    \"reviewer:queue\",\n    \"cfp:review\",\n    \"event:manage\",",
+    "test": "tests/unit/authz.test.ts",
+    "title": "allows OWNER/ADMIN event manage and cfp approve"
+  },
+  {
+    "src": "src/lib/authz.ts",
+    "old": "  if (!authorize(role, action)) {",
+    "new": "  if (false && !authorize(role, action)) {",
+    "test": "tests/unit/authz.test.ts",
+    "title": "rejects a signed-in attendee requesting organizer:admin with the unauthorized redirect"
+  },
+  {
+    "src": "src/lib/authz.ts",
+    "old": "  checkin: \"/checkin\",",
+    "new": "  checkin: \"/organizer\",",
+    "test": "tests/unit/authz.test.ts",
+    "title": "routes each known role to its portal home"
+  },
+  {
+    "src": "src/lib/authz.ts",
+    "old": "  if (!isEventMemberRole(role)) {\n    return false;\n  }",
+    "new": "  if (!isEventMemberRole(role)) {\n    return true;\n  }",
+    "test": "tests/unit/authz.test.ts",
+    "title": "denies missing, unknown, lowercase, and prototype-name event roles plus unknown actions"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "  const digest = createHash('sha256').update(normalized).digest('hex').slice(0, 12);",
+    "new": "  const digest = '000000000000';",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "normalizes and hashes email deterministically for anonymization"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "        await tx.dataSubjectRequest.update({",
+    "new": "        await db.dataSubjectRequest.update({",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "commits COMPLETED receipt and audit inside the same transaction as erasure"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "        await tx.auditLog.create({",
+    "new": "        await db.auditLog.create({",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "commits COMPLETED receipt and audit inside the same transaction as erasure"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "            await tx.registration.update({",
+    "new": "            await db.registration.update({",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "rolls back the already-applied registration redaction when a LATER erasure step throws"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "        status: 'FAILED',\n        notes: err instanceof Error ? err.message : 'Erasure failed',",
+    "new": "        status: 'PROCESSING',\n        notes: err instanceof Error ? err.message : 'Erasure failed',",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "an audit-insert failure rolls back the COMPLETED receipt and every erasure write"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "            await tx.scholarshipApplication.update({",
+    "new": "            await db.scholarshipApplication.update({",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "mid-transaction crash rolls back fully, leaves PROCESSING for the watchdog, and resume erases exactly once"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "          const seats = await tx.groupSeat.findMany({\n            where: {\n              OR: [\n                ...emails.map((email) => ({\n                  inviteEmail: { equals: email, mode: 'insensitive' as const },\n                })),\n                ...(registrations.length\n                  ? [{ registrationId: { in: registrations.map((r) => r.id) } }]\n                  : []),\n              ],\n            },\n          });",
+    "new": "          const seats = await tx.groupSeat.findMany({});",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "anonymizes PII fields, writes AuditLog, marks request COMPLETED"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "              data: { value: '[redacted]' },",
+    "new": "              data: { value: '[kept]' },",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "anonymizes PII fields, writes AuditLog, marks request COMPLETED"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "const liveRegs = registrations.filter((r) => !isRegistrationErased(r));",
+    "new": "const liveRegs = registrations.filter((r) => false);",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "is idempotent: second erasure is a no-op success"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "        const { registrations } = await findSubjectRegistrations(tx, subjectEmail);",
+    "new": "        const { registrations } = await findSubjectRegistrations(tx, 'grace@example.com');",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "empty-subject erasure is a COMPLETED no-op with no partial writes"
+  },
+  {
+    "src": "src/lib/recording-release-consent.ts",
+    "old": "      eventId: input.eventId,",
+    "new": "      eventId: 'evt-other',",
+    "test": "tests/unit/recording-release-consent.test.ts",
+    "title": "records AttendeeConsent evidence with purpose and version"
+  },
+  {
+    "src": "src/lib/recording-release-consent.ts",
+    "old": "  const role =\n    surface === 'cfp'\n      ? 'as a speaker / session participant'\n      : 'as a volunteer';",
+    "new": "  const role = 'as a speaker and volunteer';",
+    "test": "tests/unit/recording-release-consent.test.ts",
+    "title": "builds surface-specific disclosure text including event name"
+  },
+  {
+    "src": "src/lib/recording-release-consent.ts",
+    "old": "  if (input.granted !== true) {",
+    "new": "  if (input.granted === false) {",
+    "test": "tests/unit/recording-release-consent.test.ts",
+    "title": "rejects non-granted calls"
+  },
+  {
+    "src": "src/lib/recording-release-consent.ts",
+    "old": "    input.consentVersion ?? RECORDING_PHOTO_RELEASE_VERSION;",
+    "new": "    RECORDING_PHOTO_RELEASE_VERSION;",
+    "test": "tests/unit/recording-release-consent.test.ts",
+    "title": "persists custom disclosure text and version on the evidence row"
+  },
+  {
+    "src": "src/lib/recording-release-consent.ts",
+    "old": "  if (!email || !email.includes('@')) {",
+    "new": "  if (false && (!email || !email.includes('@'))) {",
+    "test": "tests/unit/recording-release-consent.test.ts",
+    "title": "rejects empty, whitespace-only, and missing-@ emails before insertion"
+  },
+  {
+    "src": "src/lib/recording-release-consent.ts",
+    "old": "  return row;",
+    "new": "  return { id: 'same-id' };",
+    "test": "tests/unit/recording-release-consent.test.ts",
+    "title": "appends a second concurrent grant without rewriting the first evidence row"
+  },
+  {
+    "src": "src/lib/api-auth.ts",
+    "old": "if (rl.allowed) return null;",
+    "new": "if (true) return null;",
+    "test": "tests/unit/api-auth.test.ts",
+    "title": "replaces ordinary denial with the limiter response after the failure budget is exhausted"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "  if (input.confirm !== true) {",
+    "new": "  if (input.confirm === false) {",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "rejects unconfirmed or malformed erasure before any database access"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "                taxId: null,",
+    "new": "                taxId: null,\n                amountCents: 0,",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "anonymizes PII fields, writes AuditLog, marks request COMPLETED"
+  },
+  {
+    "src": "src/lib/data-subject-rights.ts",
+    "old": "                referredBy: null,",
+    "new": "                referredBy: 'kept',",
+    "test": "tests/unit/data-subject-rights.test.ts",
+    "title": "anonymizes PII fields, writes AuditLog, marks request COMPLETED"
   }
 ]

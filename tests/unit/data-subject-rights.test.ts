@@ -295,6 +295,41 @@ function createMockDb(seed: {
     return [];
   };
 
+  type Row = Record<string, unknown>;
+  type TableBag = {
+    registrations: typeof registrations;
+    scholarships: typeof scholarships;
+    virtuals: typeof virtuals;
+    orders: typeof orders;
+    seats: typeof seats;
+    cfps: typeof cfps;
+    comms: typeof comms;
+    requests: typeof requests;
+    audits: typeof audits;
+  };
+  let throwNext: { key: string; error: Error; observe?: (t: TableBag) => void } | null = null;
+  const updateById = (rows: Row[], id: string, data: Row) => {
+    const idx = rows.findIndex((r) => r.id === id);
+    if (idx < 0) throw new Error('not found');
+    rows[idx] = { ...rows[idx], ...data };
+    return rows[idx];
+  };
+  const filterSeats = (rows: Row[], where: unknown) => {
+    const emails = extractEmailCandidates(where);
+    const regIds = new Set<string>();
+    for (const clause of (where as { OR?: Row[] } | undefined)?.OR ?? []) {
+      for (const id of (clause.registrationId as { in?: string[] } | undefined)?.in ?? []) {
+        regIds.add(id);
+      }
+    }
+    if (emails.length === 0 && regIds.size === 0) return rows;
+    return rows.filter(
+      (seat) =>
+        matchesEmailInsensitive(seat.inviteEmail as string, emails) ||
+        (typeof seat.registrationId === 'string' && regIds.has(seat.registrationId))
+    );
+  };
+
   const db = {
     registration: {
       findMany: vi.fn(async ({ where }: { where?: Record<string, unknown> }) => {
@@ -335,7 +370,30 @@ function createMockDb(seed: {
       ),
     },
     registrationAnswer: {
-      updateMany: vi.fn(async () => ({ count: 1 })),
+      updateMany: vi.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where: { registrationId: string };
+          data: Record<string, unknown>;
+        }) => {
+          let count = 0;
+          for (const reg of registrations) {
+            if (
+              reg.id === where.registrationId &&
+              Array.isArray(reg.answers)
+            ) {
+              reg.answers = reg.answers.map((answer) => ({
+                ...answer,
+                ...data,
+              })) as typeof reg.answers;
+              count += reg.answers.length;
+            }
+          }
+          return { count };
+        }
+      ),
     },
     scholarshipApplication: {
       findMany: vi.fn(async ({ where }: { where?: unknown }) => {
@@ -403,8 +461,18 @@ function createMockDb(seed: {
       ),
     },
     groupSeat: {
-      findMany: vi.fn(async () => seats),
-      update: vi.fn(async () => ({})),
+      findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+        filterSeats(seats, where)
+      ),
+      update: vi.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where: { id: string };
+          data: Record<string, unknown>;
+        }) => updateById(seats, where.id, data)
+      ),
     },
     cfpSubmission: {
       findMany: vi.fn(async ({ where }: { where?: unknown }) => {
@@ -453,34 +521,120 @@ function createMockDb(seed: {
         return row;
       }),
     },
+    _lastTx: null as null | Record<string, unknown>,
+    _throwNext(
+      key: string,
+      error: Error,
+      observe?: (tables: TableBag) => void
+    ) {
+      throwNext = { key, error, observe };
+    },
     $transaction: vi.fn(
       async (
         fn: (tx: unknown) => Promise<unknown>,
         _options?: { timeout?: number; maxWait?: number }
       ) => {
-        const snapRegs = registrations.map((r) => ({ ...r }));
-        const snapScholarships = scholarships.map((r) => ({ ...r }));
-        const snapVirtuals = virtuals.map((r) => ({ ...r }));
-        const snapOrders = orders.map((r) => ({ ...r }));
-        const snapSeats = seats.map((r) => ({ ...r }));
-        const snapCfps = cfps.map((r) => ({ ...r }));
-        const snapComms = comms.map((r) => ({ ...r }));
-        const snapRequests = requests.map((r) => ({ ...r }));
-        const snapAudits = audits.map((r) => ({ ...r }));
-        try {
-          return await fn(db);
-        } catch (error) {
-          registrations.splice(0, registrations.length, ...snapRegs);
-          scholarships.splice(0, scholarships.length, ...snapScholarships);
-          virtuals.splice(0, virtuals.length, ...snapVirtuals);
-          orders.splice(0, orders.length, ...snapOrders);
-          seats.splice(0, seats.length, ...snapSeats);
-          cfps.splice(0, cfps.length, ...snapCfps);
-          comms.splice(0, comms.length, ...snapComms);
-          requests.splice(0, requests.length, ...snapRequests);
-          audits.splice(0, audits.length, ...snapAudits);
-          throw error;
-        }
+        const t: TableBag = {
+          registrations: registrations.map((r) => ({
+            ...r,
+            answers: Array.isArray(r.answers)
+              ? r.answers.map((answer) => ({ ...answer }))
+              : r.answers,
+          })),
+          scholarships: scholarships.map((r) => ({ ...r })),
+          virtuals: virtuals.map((r) => ({ ...r })),
+          orders: orders.map((r) => ({ ...r })),
+          seats: seats.map((r) => ({ ...r })),
+          cfps: cfps.map((r) => ({ ...r })),
+          comms: comms.map((r) => ({ ...r })),
+          requests: requests.map((r) => ({ ...r })),
+          audits: audits.map((r) => ({ ...r })),
+        };
+        const touch = (key: string) => {
+          if (throwNext?.key !== key) return;
+          const hook = throwNext;
+          throwNext = null;
+          hook.observe?.(t);
+          throw hook.error;
+        };
+        const wrapUpdate = (key: string, table: Row[]) =>
+          vi.fn(async ({ where, data }: { where: { id: string }; data: Row }) => {
+            touch(key);
+            return updateById(table, where.id, data);
+          });
+        const tx = {
+          ...db,
+          registration: {
+            findMany: db.registration.findMany,
+            update: wrapUpdate('registration.update', t.registrations),
+          },
+          registrationAnswer: {
+            updateMany: vi.fn(
+              async ({ where, data }: { where: { registrationId: string }; data: Row }) => {
+                touch('registrationAnswer.updateMany');
+                let count = 0;
+                for (const reg of t.registrations) {
+                  if (reg.id === where.registrationId && Array.isArray(reg.answers)) {
+                    reg.answers = reg.answers.map((a) => ({ ...a, ...data })) as typeof reg.answers;
+                    count += reg.answers.length;
+                  }
+                }
+                return { count };
+              }
+            ),
+          },
+          scholarshipApplication: {
+            findMany: db.scholarshipApplication.findMany,
+            update: wrapUpdate('scholarshipApplication.update', t.scholarships),
+          },
+          virtualRegistration: {
+            findMany: db.virtualRegistration.findMany,
+            update: wrapUpdate('virtualRegistration.update', t.virtuals),
+          },
+          ticketOrder: {
+            findMany: db.ticketOrder.findMany,
+            update: wrapUpdate('ticketOrder.update', t.orders),
+          },
+          groupSeat: {
+            findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+              filterSeats(t.seats, where)
+            ),
+            update: wrapUpdate('groupSeat.update', t.seats),
+          },
+          cfpSubmission: {
+            findMany: db.cfpSubmission.findMany,
+            update: wrapUpdate('cfpSubmission.update', t.cfps),
+          },
+          speakerComm: {
+            findMany: db.speakerComm.findMany,
+            update: wrapUpdate('speakerComm.update', t.comms),
+          },
+          dataSubjectRequest: {
+            create: db.dataSubjectRequest.create,
+            update: wrapUpdate('dataSubjectRequest.update', t.requests),
+          },
+          auditLog: {
+            create: vi.fn(async ({ data }: { data: Row }) => {
+              touch('auditLog.create');
+              const row = { id: `audit_${t.audits.length + 1}`, ...data };
+              t.audits.push(row);
+              return row;
+            }),
+          },
+        };
+        db._lastTx = tx;
+        const result = await fn(tx);
+        const commit = <T,>(live: T[], next: T[]) => live.splice(0, live.length, ...next);
+        commit(registrations, t.registrations);
+        commit(scholarships, t.scholarships);
+        commit(virtuals, t.virtuals);
+        commit(orders, t.orders);
+        commit(seats, t.seats);
+        commit(cfps, t.cfps);
+        commit(comms, t.comms);
+        commit(requests, t.requests);
+        commit(audits, t.audits);
+        return result;
       }
     ),
     _state: {
@@ -493,8 +647,12 @@ function createMockDb(seed: {
       requests,
       audits,
       scholarships,
+      orders,
+      seats,
     },
   };
+
+  type TxSpy = { mock: { calls: unknown[][] } };
 
   return db as unknown as DataSubjectTransactionalDb &
     DataSubjectDb & {
@@ -504,8 +662,33 @@ function createMockDb(seed: {
         requests: Array<Record<string, unknown>>;
         audits: Array<Record<string, unknown>>;
         scholarships: Array<Record<string, unknown>>;
+        orders: Array<Record<string, unknown>>;
+        seats: Array<Record<string, unknown>>;
       };
+      _lastTx: Record<string, Record<string, TxSpy>> | null;
+      _throwNext: (
+        key: string,
+        error: Error,
+        observe?: (tables: TableBag) => void
+      ) => void;
     };
+}
+
+function assertTxOnlyWrites(
+  db: {
+    _lastTx: Record<string, Record<string, { mock: { calls: unknown[][] } }>> | null;
+  } & Record<string, unknown>,
+  ops: Array<[string, string]>
+) {
+  const tx = db._lastTx!;
+  expect(tx).not.toBe(db);
+  for (const [model, method] of ops) {
+    expect(tx[model][method].mock.calls.length).toBeGreaterThan(0);
+    expect(
+      (db[model] as Record<string, { mock: { calls: unknown[][] } }>)[method]
+        .mock.calls.length
+    ).toBe(0);
+  }
 }
 
 describe('data-subject pure helpers', () => {
@@ -513,8 +696,11 @@ describe('data-subject pure helpers', () => {
     expect(normalizeSubjectEmail('  Ada@Example.COM ')).toBe('ada@example.com');
     const a = anonymizeEmail('ada@example.com');
     const b = anonymizeEmail('  ADA@example.com ');
-    expect(a).toBe(b);
-    expect(a).toMatch(/^erased\+[0-9a-f]{12}@erased\.invalid$/);
+    expect(a).toBe('erased+b5fc85e55755@erased.invalid');
+    expect(b).toBe('erased+b5fc85e55755@erased.invalid');
+    const other = anonymizeEmail('grace@example.com');
+    expect(other).toBe('erased+b533d4547eaa@erased.invalid');
+    expect(a).not.toBe(other);
     expect(isAnonymizedEmail(a)).toBe(true);
     expect(isAnonymizedEmail('ada@example.com')).toBe(false);
   });
@@ -611,10 +797,52 @@ describe('exportDataSubject', () => {
 });
 
 describe('eraseDataSubject', () => {
+  it('rejects unconfirmed or malformed erasure before any database access', async () => {
+    const db = createMockDb({ registrations: [makeReg()] });
+    for (const confirm of [false, undefined, null, 0, 1, 'true'] as const) {
+      await expect(
+        eraseDataSubject(db, { ...ERASE_INPUT, confirm: confirm as never })
+      ).rejects.toThrow('Erasure requires explicit confirmation');
+    }
+    await expect(
+      eraseDataSubject(db, { ...ERASE_INPUT, subjectEmail: 'not-an-email' })
+    ).rejects.toThrow('Invalid subject email');
+    expect(db.dataSubjectRequest.create).not.toHaveBeenCalled();
+    expect(db._state.registrations[0]?.email).toBe('ada@example.com');
+    expect(db._state.requests).toHaveLength(0);
+    expect(db._state.audits).toHaveLength(0);
+  });
+
   it('anonymizes PII fields, writes AuditLog, marks request COMPLETED', async () => {
-    const subject = makeReg();
+    const inventoryExpiresAt = new Date('2026-09-20T00:00:00.000Z');
+    const subject = makeReg({
+      inventoryExpiresAt,
+      ticketOrderId: 'ord_subject',
+      status: 'PENDING',
+    });
     const other = makeOtherReg();
-    const db = createMockDb({ registrations: [subject, other] });
+    const db = createMockDb({
+      registrations: [subject, other],
+      scholarships: [makeScholarship()],
+      orders: [{
+        id: 'ord_subject',
+        purchaserEmail: 'ada@example.com',
+        purchaserFirstName: 'Ada',
+        purchaserLastName: 'Lovelace',
+        billingEmail: 'ada@example.com',
+        billingContactName: 'Ada Lovelace',
+        billingCompany: 'Analytical Engines',
+        billingAddress: '1 Street',
+        taxId: 'TAX-1',
+        amountCents: 25000,
+        currency: 'usd',
+        paymentStatus: 'PAID',
+      }],
+      seats: [
+        { id: 'seat_subject', registrationId: 'reg_subject', inviteEmail: 'ada@example.com', groupOrderId: 'go_1', claimToken: 'claim_subject' },
+        { id: 'seat_other', registrationId: 'reg_other', inviteEmail: 'grace@example.com', groupOrderId: 'go_2', claimToken: 'claim_other' },
+      ],
+    });
 
     const result = await eraseDataSubject(db, {
       subjectEmail: 'ada@example.com',
@@ -637,8 +865,40 @@ describe('eraseDataSubject', () => {
     expect(updated.transferTokenHash).toBeNull();
     // Financial / non-PII integrity preserved
     expect(updated.paidAmountCents).toBe(10000);
-    expect(updated.status).toBe('CONFIRMED');
+    expect(updated.status).toBe('PENDING');
     expect(updated.qrCode).toBe('qr_1');
+    expect(updated.inventoryExpiresAt).toEqual(inventoryExpiresAt);
+    expect(updated.ticketOrderId).toBe('ord_subject');
+    const subjectSeat = db._state.seats.find((row) => row.id === 'seat_subject')!;
+    expect(subjectSeat.registrationId).toBe('reg_subject');
+    expect(subjectSeat.groupOrderId).toBe('go_1');
+    expect(subjectSeat.claimToken).toBe('claim_subject');
+    expect(subjectSeat.inviteEmail).toBe(anonymizeEmail('ada@example.com'));
+    const otherSeat = db._state.seats.find((row) => row.id === 'seat_other')!;
+    expect(otherSeat.inviteEmail).toBe('grace@example.com');
+    expect(otherSeat.registrationId).toBe('reg_other');
+    const order = db._state.orders.find((row) => row.id === 'ord_subject')!;
+    expect(order.amountCents).toBe(25000);
+    expect(order.currency).toBe('usd');
+    expect(order.paymentStatus).toBe('PAID');
+    expect(order.purchaserFirstName).toBe(REDACTED_NAME);
+    expect(order.purchaserLastName).toBe(REDACTED_NAME);
+    expect(order.purchaserEmail).toBe(anonymizeEmail('ada@example.com'));
+    expect(order.billingCompany).toBe(REDACTED_NAME);
+    expect(order.billingContactName).toBe(REDACTED_NAME);
+    expect(order.billingEmail).toBe(anonymizeEmail('ada@example.com'));
+    expect(order.billingAddress).toBe('[redacted]');
+    expect(order.taxId).toBeNull();
+    const scholarship = db._state.scholarships[0]!;
+    expect(scholarship.firstName).toBe(REDACTED_NAME);
+    expect(scholarship.email).toBe(anonymizeEmail('ada@example.com'));
+    expect(scholarship.organization).toBeNull();
+    expect(scholarship.linkedinUrl).toBeNull();
+    expect(scholarship.xHandle).toBeNull();
+    expect(scholarship.referredBy).toBeNull();
+    expect(
+      (updated.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+    ).toEqual(['[redacted]']);
 
     // Other subject untouched
     const otherUpdated = db._state.registrations.find(
@@ -647,13 +907,6 @@ describe('eraseDataSubject', () => {
     expect(otherUpdated.firstName).toBe('Grace');
     expect(otherUpdated.email).toBe('grace@example.com');
     expect(otherUpdated.emailVerifyTokenHash).toBe('other_tok');
-
-    expect(db.registrationAnswer.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { registrationId: 'reg_subject' },
-        data: { value: '[redacted]' },
-      })
-    );
 
     const request = db._state.requests[0];
     expect(request.type).toBe('ERASURE');
@@ -664,6 +917,16 @@ describe('eraseDataSubject', () => {
     expect(audit.entityType).toBe('DataSubjectRequest');
     expect(audit.entityId).toBe(request.id);
     expect(audit.actorId).toBe('admin_1');
+
+    assertTxOnlyWrites(db, [
+      ['registration', 'update'],
+      ['registrationAnswer', 'updateMany'],
+      ['scholarshipApplication', 'update'],
+      ['ticketOrder', 'update'],
+      ['groupSeat', 'update'],
+      ['dataSubjectRequest', 'update'],
+      ['auditLog', 'create'],
+    ]);
   });
 
   it('is idempotent: second erasure is a no-op success', async () => {
@@ -697,6 +960,10 @@ describe('eraseDataSubject', () => {
     )!;
     expect(afterSecond.email).toBe(afterFirst.email);
     expect(afterSecond.firstName).toBe(REDACTED_NAME);
+    expect(afterSecond.paidAmountCents).toBe(afterFirst.paidAmountCents);
+    expect(afterSecond.status).toBe(afterFirst.status);
+    expect(afterSecond.qrCode).toBe(afterFirst.qrCode);
+    expect(afterSecond.ticketTypeId).toBe(afterFirst.ticketTypeId);
 
     // Two COMPLETED erasure requests in the ledger
     const erasureRequests = db._state.requests.filter(
@@ -736,30 +1003,45 @@ describe('eraseDataSubject', () => {
     });
     expect(statusInsideTx).toBe('COMPLETED');
     expect(auditCountInsideTx).toBe(1);
+    expect(db._lastTx).not.toBe(db);
+    const completedOnTx = db._lastTx?.dataSubjectRequest.update.mock.calls.filter(
+      (call) => {
+        const arg = call[0] as { data?: { status?: string } } | undefined;
+        return arg?.data?.status === 'COMPLETED';
+      }
+    );
+    const completedOnOuter = (
+      db.dataSubjectRequest.update as unknown as { mock: { calls: unknown[][] } }
+    ).mock.calls.filter((call) => {
+      const arg = call[0] as { data?: { status?: string } } | undefined;
+      return arg?.data?.status === 'COMPLETED';
+    });
+    expect(completedOnTx).toHaveLength(1);
+    expect(completedOnOuter).toHaveLength(0);
+    assertTxOnlyWrites(db, [
+      ['registration', 'update'],
+      ['registrationAnswer', 'updateMany'],
+      ['dataSubjectRequest', 'update'],
+      ['auditLog', 'create'],
+    ]);
     expect(db._state.requests[0]?.status).toBe('COMPLETED');
     expect(db._state.audits[0]?.action).toBe('data_subject.erasure');
   });
 
-  // Round-2 review: the original version of this test threw on the FIRST
-  // mutation, so nothing had been written yet and the "rolled back"
-  // assertions passed vacuously even against a $transaction mock with no
-  // rollback behavior. The failure is now injected AFTER the registration
-  // mutation has really applied, and the test first proves the earlier
-  // write was visible mid-tx, then proves rollback restored it.
   it('rolls back the already-applied registration redaction when a LATER erasure step throws', async () => {
     const db = createMockDb({ registrations: [makeReg()] });
-    const answersUpdate = db.registrationAnswer.updateMany as unknown as ReturnType<
-      typeof vi.fn
-    >;
     let regRedactedWhenLaterStepRan: boolean | undefined;
-    answersUpdate.mockImplementationOnce(() => {
-      // Prove the earlier registration mutation genuinely applied before
-      // the failure -- the rollback assertion below is only meaningful if
-      // there was something to roll back.
-      const reg = db._state.registrations.find((r) => r.id === 'reg_subject');
-      regRedactedWhenLaterStepRan = reg?.email !== 'ada@example.com';
-      throw new Error('mid-erasure boom');
-    });
+    let outerClientStillOriginal: boolean | undefined;
+    db._throwNext(
+      'registrationAnswer.updateMany',
+      new Error('mid-erasure boom'),
+      (txTables) => {
+        const txReg = txTables.registrations.find((r) => r.id === 'reg_subject');
+        regRedactedWhenLaterStepRan = txReg?.email !== 'ada@example.com';
+        const outer = db._state.registrations.find((r) => r.id === 'reg_subject');
+        outerClientStillOriginal = outer?.email === 'ada@example.com';
+      }
+    );
 
     await expect(
       eraseDataSubject(db, {
@@ -770,6 +1052,7 @@ describe('eraseDataSubject', () => {
     ).rejects.toThrow('mid-erasure boom');
 
     expect(regRedactedWhenLaterStepRan).toBe(true);
+    expect(outerClientStillOriginal).toBe(true);
 
     const rolledBack = db._state.registrations.find(
       (r) => r.id === 'reg_subject'
@@ -795,10 +1078,7 @@ describe('eraseDataSubject', () => {
 
   it('an audit-insert failure rolls back the COMPLETED receipt and every erasure write', async () => {
     const db = createMockDb({ registrations: [makeReg()] });
-    const auditCreate = db.auditLog.create as unknown as ReturnType<typeof vi.fn>;
-    auditCreate.mockImplementationOnce(() => {
-      throw new Error('audit boom');
-    });
+    db._throwNext('auditLog.create', new Error('audit boom'));
 
     await expect(
       eraseDataSubject(db, {
@@ -855,26 +1135,28 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
       return innerRequestUpdate(args);
     });
 
-    const scholarshipUpdate = db.scholarshipApplication.update as unknown as ReturnType<
-      typeof vi.fn
-    >;
     let registrationRedactedWhenScholarshipThrew: boolean | undefined;
-    scholarshipUpdate.mockImplementationOnce(() => {
-      const live = db._state.registrations.find((r) => r.id === 'reg_subject');
-      // Key difference vs a naive multi-transaction job: this earlier
-      // registration.update has already been issued inside the SAME
-      // atomic $transaction, so it must NOT be visible after rollback.
-      registrationRedactedWhenScholarshipThrew = live
-        ? isRegistrationErased(piiSnapshot(live))
-        : false;
-      throw new Error('simulated mid-transaction crash');
-    });
+    let outerUnchangedWhenScholarshipThrew: boolean | undefined;
+    db._throwNext(
+      'scholarshipApplication.update',
+      new Error('simulated mid-transaction crash'),
+      (txTables) => {
+        const live = txTables.registrations.find((r) => r.id === 'reg_subject');
+        registrationRedactedWhenScholarshipThrew = live
+          ? isRegistrationErased(piiSnapshot(live))
+          : false;
+        const outer = db._state.registrations.find((r) => r.id === 'reg_subject');
+        outerUnchangedWhenScholarshipThrew =
+          outer?.email === 'ada@example.com';
+      }
+    );
 
     await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(
       'simulated mid-transaction crash'
     );
 
     expect(registrationRedactedWhenScholarshipThrew).toBe(true);
+    expect(outerUnchangedWhenScholarshipThrew).toBe(true);
 
     const rolledBackReg = db._state.registrations.find(
       (r) => r.id === 'reg_subject'
@@ -955,7 +1237,7 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
   });
 
   it('empty-subject erasure is a COMPLETED no-op with no partial writes', async () => {
-    const db = createMockDb({ registrations: [] });
+    const db = createMockDb({ registrations: [makeOtherReg()] });
 
     const result = await eraseDataSubject(db, {
       subjectEmail: 'nobody@example.com',
@@ -966,7 +1248,9 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     expect(result.status).toBe('COMPLETED');
     expect(result.registrationsUpdated).toBe(0);
     expect(result.scholarshipApplicationsUpdated).toBe(0);
-    expect(db._state.registrations).toHaveLength(0);
+    expect(db._state.registrations).toHaveLength(1);
+    expect(db._state.registrations[0]?.email).toBe('grace@example.com');
+    expect(db._state.registrations[0]?.firstName).toBe('Grace');
     expect(db._state.requests).toHaveLength(1);
     expect(db._state.requests[0]?.status).toBe('COMPLETED');
     expect(String(db._state.requests[0]?.notes)).toMatch(/no matching records/i);
