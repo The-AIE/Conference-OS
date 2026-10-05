@@ -105,6 +105,13 @@ export const ERROR_CODES = {
     area: "registration",
     summary: "Checkout or register call missing registrationId/eventSlug",
   },
+  ERR_REG_005: {
+    code: "ERR_REG_005",
+    message: "This confirmation link is invalid or has expired.",
+    httpStatus: 401,
+    area: "registration",
+    summary: "Confirmation capability token missing, malformed, expired, wrong event, or registration mismatch",
+  },
 
   // ── Payments (Stripe) ───────────────────────────────────────────────
   ERR_PAY_001: {

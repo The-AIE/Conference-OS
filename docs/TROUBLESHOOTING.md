@@ -35,6 +35,7 @@ Those products should consume the same codes.
 | `ERR_REG_002` | Registration not completable | Status is not `PENDING` (cancelled/confirmed) | Start a new registration; inspect row status in DB |
 | `ERR_REG_003` | Reservation expired | Inventory hold timed out before checkout | Register again promptly; review inventory TTL settings |
 | `ERR_REG_004` | Missing register/checkout params | Client omitted `registrationId` or `eventSlug` | Fix the calling client; ensure query string is preserved |
+| `ERR_REG_005` | Confirmation capability invalid or expired | Missing, malformed, expired, wrong-event, or registration-mismatched confirmation token | Re-open the original confirmation or checkout link that includes `token=`; do not treat a bare `registrationId` as a capability |
 
 ## Payments / Stripe (`ERR_PAY_*`)
 

@@ -26,7 +26,10 @@ import {
   nativePaidCheckoutBlockedReason,
   readExternalTicketUrl,
 } from '@/lib/external-ticket';
-import { buildConfirmationUrl } from '@/lib/confirmation-token';
+import {
+  buildConfirmationUrl,
+  verifyConfirmationToken,
+} from '@/lib/confirmation-token';
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 const log = createLogger('checkout');
@@ -56,13 +59,25 @@ function isStripeIdempotencyError(error: unknown): boolean {
   );
 }
 
+function requireConfirmationCapability(
+  token: string | null,
+  eventSlug: string,
+  registrationId: string
+): boolean {
+  if (!token) return false;
+  const payload = verifyConfirmationToken(token, eventSlug);
+  if (!payload) return false;
+  return payload.rid === registrationId;
+}
+
 const checkoutQuerySchema = z.object({
   registrationId: z.string().min(1),
   eventSlug: z.string().min(1),
 });
 
 export async function GET(request: NextRequest) {
-  const origin = new URL(request.url).origin;
+  const requestUrl = new URL(request.url);
+  const origin = requestUrl.origin;
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || origin;
   try {
     const parsed = parseQuery(checkoutQuerySchema, request);
@@ -70,6 +85,7 @@ export async function GET(request: NextRequest) {
       return errorResponse('ERR_REG_004');
     }
     const { registrationId, eventSlug } = parsed;
+    const token = requestUrl.searchParams.get('token');
     const slugForRedirect = eventSlug;
     const fail = (code: ErrorCode, message?: string) =>
       NextResponse.redirect(
@@ -107,6 +123,11 @@ export async function GET(request: NextRequest) {
     // tickets are refused here.
     if (registration.event.demoMode === true) {
       if (registration.status === 'CONFIRMED') {
+        if (
+          !requireConfirmationCapability(token, eventSlug, registration.id)
+        ) {
+          return fail('ERR_REG_005');
+        }
         return NextResponse.redirect(
           buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl })
         );
@@ -132,6 +153,9 @@ export async function GET(request: NextRequest) {
 
     // Already paid/confirmed? Send straight to the confirmation page.
     if (registration.status === 'CONFIRMED') {
+      if (!requireConfirmationCapability(token, eventSlug, registration.id)) {
+        return fail('ERR_REG_005');
+      }
       return NextResponse.redirect(
         buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl })
       );
@@ -161,6 +185,11 @@ export async function GET(request: NextRequest) {
         existingSession.status === 'complete' &&
         existingSession.payment_status === 'paid'
       ) {
+        if (
+          !requireConfirmationCapability(token, eventSlug, registration.id)
+        ) {
+          return fail('ERR_REG_005');
+        }
         return NextResponse.redirect(
           buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl })
         );
@@ -253,6 +282,11 @@ export async function GET(request: NextRequest) {
           existingSession.status === 'complete' &&
           existingSession.payment_status === 'paid'
         ) {
+          if (
+            !requireConfirmationCapability(token, eventSlug, registration.id)
+          ) {
+            return fail('ERR_REG_005');
+          }
           return NextResponse.redirect(
             buildConfirmationUrl(eventSlug, registration.id, {
               baseUrl: appUrl,

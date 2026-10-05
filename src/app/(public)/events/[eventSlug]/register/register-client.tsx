@@ -40,6 +40,25 @@ import {
 } from '@/lib/ticket-tiers';
 import { formatTicketRefundTransferDeadline } from '@/lib/ticket-refund-deadline';
 
+/**
+ * Paid-checkout GET URL. Always includes registrationId and eventSlug so
+ * first-time PENDING checkout-initiation still works without a token.
+ * Sets `token` only when a non-empty confirmation capability is present.
+ */
+export function buildPaidCheckoutHref(
+  registrationId: string,
+  eventSlug: string,
+  confirmationToken?: string | null
+): string {
+  const qs = new URLSearchParams();
+  qs.set('registrationId', registrationId);
+  qs.set('eventSlug', eventSlug);
+  if (typeof confirmationToken === 'string' && confirmationToken.length > 0) {
+    qs.set('token', confirmationToken);
+  }
+  return `/api/checkout?${qs.toString()}`;
+}
+
 interface RegisterClientProps {
   event: Event;
   ticketTypes: Array<
@@ -279,7 +298,16 @@ export default function RegisterClient({
         setSuccessMessage('Registration created. Redirecting to checkout...');
         setTimeout(() => {
           router.push(
-            `/api/checkout?registrationId=${result.data!.id}&eventSlug=${event.slug}`
+            buildPaidCheckoutHref(
+              result.data!.id,
+              event.slug,
+              'confirmationToken' in result.data! &&
+                typeof (result.data as { confirmationToken?: string | null })
+                  .confirmationToken === 'string'
+                ? (result.data as { confirmationToken: string })
+                    .confirmationToken
+                : null
+            )
           );
         }, 1000);
       }

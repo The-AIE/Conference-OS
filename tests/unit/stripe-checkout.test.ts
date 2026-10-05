@@ -37,22 +37,45 @@ vi.mock('@/lib/stripe', () => ({
 }));
 
 import { GET } from '@/app/api/checkout/route';
+import {
+  CONFIRMATION_TOKEN_TTL_MS,
+  issueConfirmationToken,
+  verifyConfirmationToken,
+} from '@/lib/confirmation-token';
 
 const originalStripeKey = process.env.STRIPE_SECRET_KEY;
+const originalConfirmationSecret = process.env.CONFIRMATION_TOKEN_SECRET;
 
 beforeEach(() => {
   vi.clearAllMocks();
   process.env.STRIPE_SECRET_KEY = 'sk_test_inventory';
+  process.env.CONFIRMATION_TOKEN_SECRET = 'test-confirmation-secret-1904';
 });
 
 afterEach(() => {
   process.env.STRIPE_SECRET_KEY = originalStripeKey;
+  process.env.CONFIRMATION_TOKEN_SECRET = originalConfirmationSecret;
 });
 
-function checkoutRequest() {
-  return new NextRequest(
-    'http://localhost:3000/api/checkout?registrationId=registration-1&eventSlug=my-event'
-  );
+function checkoutRequest(query: { token?: string } = {}) {
+  const url = new URL('http://localhost:3000/api/checkout');
+  url.searchParams.set('registrationId', 'registration-1');
+  url.searchParams.set('eventSlug', 'my-event');
+  if (query.token) url.searchParams.set('token', query.token);
+  return new NextRequest(url);
+}
+
+function expectFailClosedToRegister(location: string) {
+  const url = new URL(location);
+  expect(url.pathname).toBe('/events/my-event/register');
+  expect(location).not.toContain('/confirmation');
+  expect(url.searchParams.get('error') ?? '').toContain('ERR_REG_005');
+}
+
+function matchingToken(registrationId = 'registration-1', eventSlug = 'my-event') {
+  const token = issueConfirmationToken(registrationId, eventSlug);
+  expect(token).toBeTruthy();
+  return token!;
 }
 
 const DEFAULT_TICKET_PRICE_CENTS = 29900;
@@ -283,7 +306,7 @@ describe('Stripe checkout Demo Mode guard (#1457)', () => {
     expect(mocks.sessionCreate).not.toHaveBeenCalled();
   });
 
-  it('still redirects CONFIRMED registrations on a demoMode event to confirmation', async () => {
+  it('refuses to mint a confirmation URL for a demoMode CONFIRMED registration without a capability token', async () => {
     mocks.registrationFindUnique.mockResolvedValue(
       pendingRegistration({ status: 'CONFIRMED', demoMode: true })
     );
@@ -291,9 +314,7 @@ describe('Stripe checkout Demo Mode guard (#1457)', () => {
     const response = await GET(checkoutRequest());
     const location = response.headers.get('location') ?? '';
 
-    expect(new URL(location).pathname).toBe(
-      '/events/my-event/confirmation'
-    );
+    expectFailClosedToRegister(location);
     expect(mocks.sessionCreate).not.toHaveBeenCalled();
     expect(mocks.sessionRetrieve).not.toHaveBeenCalled();
     expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
@@ -428,5 +449,136 @@ describe('Stripe checkout idempotency recovery (#1703)', () => {
       /Could not start checkout/i
     );
     expect(mocks.sessionCreate).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Stripe checkout confirmation capability (#1904)', () => {
+  it('refuses to mint a confirmation URL for a CONFIRMED registration without a capability token', async () => {
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ status: 'CONFIRMED' })
+    );
+
+    const response = await GET(checkoutRequest());
+    const location = response.headers.get('location') ?? '';
+
+    expectFailClosedToRegister(location);
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  });
+
+  it('refuses to mint a confirmation URL on paid-session return without a capability token', async () => {
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ stripeCheckoutSessionId: 'cs_paid' })
+    );
+    mocks.sessionRetrieve.mockResolvedValue({
+      id: 'cs_paid',
+      status: 'complete',
+      payment_status: 'paid',
+    });
+
+    const response = await GET(checkoutRequest());
+    const location = response.headers.get('location') ?? '';
+
+    expectFailClosedToRegister(location);
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+    expect(mocks.sessionRetrieve).toHaveBeenCalledWith('cs_paid');
+  });
+
+  it('refuses to mint a confirmation URL on idempotency-recovery paid-session return without a capability token', async () => {
+    mocks.registrationFindUnique
+      .mockResolvedValueOnce(pendingRegistration())
+      .mockResolvedValueOnce(
+        pendingRegistration({ stripeCheckoutSessionId: 'cs_twin' })
+      );
+    mocks.sessionCreate.mockRejectedValueOnce(stripeIdempotencyError());
+    mocks.sessionRetrieve.mockResolvedValue({
+      id: 'cs_twin',
+      status: 'complete',
+      payment_status: 'paid',
+    });
+
+    const response = await GET(checkoutRequest());
+    const location = response.headers.get('location') ?? '';
+
+    expectFailClosedToRegister(location);
+    expect(mocks.sessionCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.sessionRetrieve).toHaveBeenCalledWith('cs_twin');
+  });
+
+  it('refuses to mint a confirmation URL when the token rid does not match the registration', async () => {
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ status: 'CONFIRMED' })
+    );
+    const token = matchingToken('registration-2', 'my-event');
+
+    const response = await GET(checkoutRequest({ token }));
+    const location = response.headers.get('location') ?? '';
+
+    expectFailClosedToRegister(location);
+  });
+
+  it('refuses to mint a confirmation URL when the token event slug does not match', async () => {
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ status: 'CONFIRMED' })
+    );
+    const token = matchingToken('registration-1', 'other-event');
+
+    const response = await GET(checkoutRequest({ token }));
+    const location = response.headers.get('location') ?? '';
+
+    expectFailClosedToRegister(location);
+  });
+
+  it('refuses to mint a confirmation URL when the capability token is expired', async () => {
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ status: 'CONFIRMED' })
+    );
+    const token = issueConfirmationToken(
+      'registration-1',
+      'my-event',
+      Date.now() - CONFIRMATION_TOKEN_TTL_MS - 60_000
+    );
+    expect(token).toBeTruthy();
+
+    const response = await GET(checkoutRequest({ token: token! }));
+    const location = response.headers.get('location') ?? '';
+
+    expectFailClosedToRegister(location);
+  });
+
+  it('redirects a CONFIRMED registration to confirmation when the capability token matches', async () => {
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ status: 'CONFIRMED' })
+    );
+    const token = matchingToken();
+
+    const response = await GET(checkoutRequest({ token }));
+    const location = response.headers.get('location') ?? '';
+    const url = new URL(location);
+
+    expect(url.pathname).toBe('/events/my-event/confirmation');
+    const locationToken = url.searchParams.get('token');
+    expect(locationToken).toBeTruthy();
+    expect(verifyConfirmationToken(locationToken!, 'my-event')?.rid).toBe(
+      'registration-1'
+    );
+  });
+
+  it('redirects a demoMode CONFIRMED registration to confirmation when the capability token matches', async () => {
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ status: 'CONFIRMED', demoMode: true })
+    );
+    const token = matchingToken();
+
+    const response = await GET(checkoutRequest({ token }));
+    const location = response.headers.get('location') ?? '';
+    const url = new URL(location);
+
+    expect(url.pathname).toBe('/events/my-event/confirmation');
+    const locationToken = url.searchParams.get('token');
+    expect(locationToken).toBeTruthy();
+    expect(verifyConfirmationToken(locationToken!, 'my-event')?.rid).toBe(
+      'registration-1'
+    );
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
   });
 });
