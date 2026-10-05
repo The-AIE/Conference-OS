@@ -11,6 +11,7 @@ import test from "node:test";
 import { load } from "js-yaml";
 
 import {
+  branchUpdateDecision,
   decideMerge,
   evaluateMergeReviewEvidence,
   manifestMajorBumps,
@@ -18,6 +19,7 @@ import {
   REQUIRED_CHECK_NAMES,
   REQUIRED_CHECK_WORKFLOW_PATH,
   REVIEW_EVIDENCE_CONTEXT,
+  shouldRequestBranchUpdate,
   workflowMajorBumps,
 } from "./merge-on-green.mjs";
 import { evaluateReviewEvidence } from "./pr-review-evidence.mjs";
@@ -105,7 +107,12 @@ function decide(overrides = {}) {
     workflowMajorBumps:
       "workflowMajorBumps" in overrides ? overrides.workflowMajorBumps : [],
     evidence: "evidence" in overrides ? overrides.evidence : { pass: true },
+    ignoreStaleBase: overrides.ignoreStaleBase === true,
   });
+}
+
+function behindComparison() {
+  return upToDateComparison({ behind_by: 2, status: "behind" });
 }
 
 test("labels alone cannot authorize a merge: risk is recomputed from the files", () => {
@@ -515,6 +522,178 @@ test("a head that does not contain the current base tip is not merged", () => {
 
     assert.equal(decision.merge, false, JSON.stringify(overrides));
   }
+});
+
+test("ignoreStaleBase merges an otherwise eligible head that is behind", () => {
+  const behind = { baseComparison: behindComparison() };
+  const blocked = decide(behind);
+
+  assert.equal(blocked.merge, false);
+  assert.match(
+    blocked.reason,
+    /^head does not contain the current main tip d{40}, so its checks were evaluated against an older base$/
+  );
+
+  const allowed = decide({ ...behind, ignoreStaleBase: true });
+  assert.equal(allowed.merge, true);
+  assert.match(allowed.reason, /stale-base check ignored/);
+  assert.doesNotMatch(allowed.reason, /up to date with main/);
+});
+
+test("ignoreStaleBase does not bypass a non-routine owner-required classification", () => {
+  const decision = decide({
+    ignoreStaleBase: true,
+    baseComparison: behindComparison(),
+    classification: routineClassification({
+      risk: "tier-c",
+      tierC: true,
+      tierCSensitive: true,
+      ownerRequired: true,
+    }),
+  });
+
+  assert.equal(decision.merge, false);
+  assert.match(decision.reason, /explicit owner authorization/);
+  assert.doesNotMatch(decision.reason, /head does not contain the current/);
+});
+
+test("ignoreStaleBase does not bypass missing review evidence", () => {
+  const decision = decide({
+    ignoreStaleBase: true,
+    baseComparison: behindComparison(),
+    evidence: { pass: false, reason: "no passing review evidence" },
+  });
+
+  assert.equal(decision.merge, false);
+  assert.match(decision.reason, /review evidence: no passing review evidence/);
+});
+
+test("ignoreStaleBase does not bypass a failing required check", () => {
+  const decision = decide({
+    ignoreStaleBase: true,
+    baseComparison: behindComparison(),
+    checkRuns: greenChecks().map((check) =>
+      check.name === "quality" ? { ...check, conclusion: "failure" } : check
+    ),
+  });
+
+  assert.equal(decision.merge, false);
+  assert.match(decision.reason, /required check quality is completed\/failure/);
+});
+
+test("ignoreStaleBase still refuses a base tip that could not be read", () => {
+  const decision = decide({
+    ignoreStaleBase: true,
+    baseSha: null,
+    baseComparison: behindComparison(),
+  });
+
+  assert.equal(decision.merge, false);
+  assert.equal(decision.reason, "base branch tip could not be read");
+});
+
+test("a branch update is requested only for a routine PR blocked solely on a stale base", () => {
+  const behind = { baseComparison: behindComparison() };
+  const real = decide(behind);
+  const ignoring = decide({ ...behind, ignoreStaleBase: true });
+  const allowed = { dryRun: false, hasToken: true, routine: true };
+
+  assert.equal(ignoring.risk, "routine");
+  assert.equal(Object.hasOwn(decide(), "risk"), false);
+  assert.equal(shouldRequestBranchUpdate(real, ignoring, allowed), true);
+  assert.equal(
+    shouldRequestBranchUpdate(real, ignoring, { ...allowed, dryRun: true }),
+    false
+  );
+  assert.equal(
+    shouldRequestBranchUpdate(real, ignoring, { ...allowed, hasToken: false }),
+    false
+  );
+  assert.equal(
+    shouldRequestBranchUpdate(real, ignoring, { dryRun: false, hasToken: true }),
+    false
+  );
+
+  // Delegated schema can merge when it is up to date, and ignoreStaleBase would
+  // pass it while behind. It is not routine, so the captain must not update it.
+  const schemaBehind = {
+    baseComparison: behindComparison(),
+    classification: routineClassification({
+      risk: "schema",
+      schema: true,
+      ownerGated: true,
+      delegated: true,
+    }),
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-schema" }],
+    }),
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["schema"],
+      separation: "distinct",
+    },
+  };
+  const schemaReal = decide(schemaBehind);
+  const schemaIgnoring = decide({ ...schemaBehind, ignoreStaleBase: true });
+  assert.equal(schemaReal.merge, false);
+  assert.match(schemaReal.reason, /head does not contain the current/);
+  assert.equal(schemaIgnoring.merge, true);
+  assert.equal(schemaIgnoring.risk, "schema");
+  assert.equal(
+    shouldRequestBranchUpdate(schemaReal, schemaIgnoring, allowed),
+    false
+  );
+  assert.equal(
+    shouldRequestBranchUpdate(schemaReal, schemaIgnoring, {
+      ...allowed,
+      routine: false,
+    }),
+    false
+  );
+
+  const failing = {
+    baseComparison: behindComparison(),
+    checkRuns: greenChecks().map((check) =>
+      check.name === "DCO" ? { ...check, conclusion: "failure" } : check
+    ),
+  };
+  assert.equal(
+    shouldRequestBranchUpdate(
+      decide(failing),
+      decide({ ...failing, ignoreStaleBase: true }),
+      allowed
+    ),
+    false
+  );
+
+  const unreviewed = {
+    baseComparison: behindComparison(),
+    evidence: null,
+  };
+  assert.equal(
+    shouldRequestBranchUpdate(
+      decide(unreviewed),
+      decide({ ...unreviewed, ignoreStaleBase: true }),
+      allowed
+    ),
+    false
+  );
+
+  // Already eligible: merge it, do not update the branch.
+  assert.equal(
+    shouldRequestBranchUpdate(decide(), decide({ ignoreStaleBase: true }), allowed),
+    false
+  );
+
+  assert.deepEqual(branchUpdateDecision(1234, HEAD_SHA, "main"), {
+    pr: 1234,
+    headSha: HEAD_SHA,
+    merge: false,
+    update: true,
+    reason:
+      "behind main; requested branch update so checks and review evidence re-run on a current head",
+  });
 });
 
 test("two Apps publishing one check name are evaluated separately", () => {
@@ -1028,6 +1207,34 @@ function assertPullNumberDigitsGlob(run) {
   }
 }
 
+test("merge-on-green also wakes when CI or review evidence completes", async () => {
+  const workflow = load(await readFile(WORKFLOW_PATH, "utf8"));
+  const ci = load(
+    await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")
+  );
+  const evidence = load(
+    await readFile(
+      new URL("../.github/workflows/pr-review-evidence.yml", import.meta.url),
+      "utf8"
+    )
+  );
+
+  assert.equal(ci.name, "CI");
+  assert.equal(evidence.name, "PR review evidence");
+  assert.deepEqual(workflow.on.workflow_run.workflows, [ci.name, evidence.name]);
+  assert.deepEqual(workflow.on.workflow_run.types, ["completed"]);
+  assert.ok(Array.isArray(workflow.on.schedule));
+  assert.equal(workflow.on.schedule[0].cron, "*/10 * * * *");
+  assert.ok(workflow.on.workflow_dispatch);
+  assert.equal(workflow.jobs.merge["runs-on"], "ubuntu-24.04");
+  assert.equal(workflow.concurrency.group, "merge-on-green");
+  assert.equal(workflow.concurrency["cancel-in-progress"], false);
+  assert.match(
+    workflow.jobs.merge.steps[0].with.ref,
+    /github\.event\.repository\.default_branch/
+  );
+});
+
 test("the workflow merges from trusted default-branch code, serialized, and never uses GitHub auto-merge", async () => {
   const workflow = await readFile(WORKFLOW_PATH, "utf8");
   const doc = load(workflow);
@@ -1168,6 +1375,12 @@ test("the merge call pins the reviewed head", async () => {
 
   assert.match(script, /"--match-head-commit"/);
   assert.match(script, /"--squash"/);
+  // A stale routine head is updated with the same captain token, pinned to the
+  // evaluated SHA, and that call is not a merge.
+  assert.match(script, /repos\/\$\{repo\}\/pulls\/\$\{pullNumber\}\/update-branch/);
+  assert.match(script, /expected_head_sha=\$\{expectedHeadSha\}/);
+  assert.match(script, /"--method",\s*\n?\s*"PUT"/);
+  assert.match(script, /shouldRequestBranchUpdate\(/);
   // The base is re-read immediately before the merge, because GitHub's merge API
   // pins only the head and `main` has no merge queue.
   assert.match(

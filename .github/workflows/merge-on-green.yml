@@ -6,6 +6,21 @@ name: Merge routine PRs on green
 # green, and the `review-evidence` status must have passed at the exact current
 # head through an independent reviewer.
 #
+# Triggers. The ten-minute schedule is only a backstop: GitHub throttles
+# `*/10` far below that (measured 2026-10-04, one run every 3–4 hours, and the
+# sweep merged none of about eighteen eligible pull requests). `workflow_run`
+# starts the same sweep when the workflows named "CI" and "PR review evidence"
+# complete — those `name:` values, not the filenames — because that is when a
+# head can newly satisfy the gates. `workflow_dispatch` stays the manual path.
+# A completion event does not execute pull-request code: the job below still
+# checks out the default branch and runs only that trusted captain.
+#
+# A routine pull request blocked solely because its head does not contain the
+# current base tip is not merged and is not left for a human. The captain asks
+# GitHub to update that branch so checks and review evidence re-run on a new
+# head. The up-to-date requirement for an actual merge is unchanged, and
+# non-routine or owner-gated pull requests are never updated here.
+#
 # Risk is recomputed from the diff between the two pinned SHAs at merge time
 # rather than read off labels or the mutable pull-request file list: labels are
 # editable by anyone with triage rights, and a major dependency bump is derived
@@ -21,9 +36,9 @@ name: Merge routine PRs on green
 # not start workflow runs from events created by GITHUB_TOKEN, so merging with it
 # would silently skip every post-merge workflow on main (ci.yml, status-refresh,
 # the Clerk authorization matrix). Without that secret the sweep still reports
-# its decisions but merges nothing — configuring the identity is an owner
-# decision, and a merge that suppresses main's verification lifecycle is worse
-# than a slow queue.
+# its decisions but merges nothing and updates no branches. Configuring the
+# identity is an owner decision, and a merge that suppresses main's
+# verification lifecycle is worse than a slow queue.
 # https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs
 
 on:
@@ -43,10 +58,16 @@ on:
         required: false
         type: boolean
         default: false
+  workflow_run:
+    # Exact `name:` of ci.yml and pr-review-evidence.yml. A rename of either
+    # workflow silently stops these wakes; the unit test locks the strings.
+    workflows: ["CI", "PR review evidence"]
+    types: [completed]
 
 permissions:
   # The built-in token performs only authenticated reads. The dedicated merge
-  # identity is injected into the one exact-head merge subprocess below.
+  # identity is injected only into the exact-head merge and branch-update
+  # subprocesses.
   contents: read
   pull-requests: read
   issues: read

@@ -355,6 +355,12 @@ export function decideMerge({
   // the two pinned SHAs.
   baseSha = null,
   baseComparison = null,
+  // Skip ONLY the "head does not contain the current base tip" refusal.
+  // A missing base SHA and every later gate still block. Returning merge:true
+  // with this set is not authorization to merge a stale head: main() merges
+  // only the decision taken with this flag left false, and uses the true
+  // result to request a branch update for a routine pull request.
+  ignoreStaleBase = false,
   // `null` when the pull request touches `package.json` and the manifests at the
   // two pinned SHAs could not be compared; an array of the major bumps found
   // otherwise. Absent manifest changes, an empty array.
@@ -452,8 +458,9 @@ export function decideMerge({
     return block("base branch tip could not be read");
   }
   if (
-    Number(baseComparison?.behind_by) !== 0 ||
-    normalize(baseComparison?.base_commit?.sha) !== normalize(baseSha)
+    !ignoreStaleBase &&
+    (Number(baseComparison?.behind_by) !== 0 ||
+      normalize(baseComparison?.base_commit?.sha) !== normalize(baseSha))
   ) {
     return block(
       `head does not contain the current ${baseRef} tip ${normalize(baseSha)}, so its checks were evaluated against an older base`
@@ -550,12 +557,68 @@ export function decideMerge({
     );
   }
 
-  return {
+  // The stale-base check is the only one this flag skips, so a pass here must
+  // not claim the head contains the base tip. Callers that merge read the
+  // decision taken with the flag left false.
+  const baseClause = ignoreStaleBase
+    ? "stale-base check ignored"
+    : `up to date with ${baseRef} at ${normalize(baseSha)}`;
+  const decision = {
     merge: true,
     headSha,
     baseSha: normalize(baseSha),
-    reason: `routine by recomputed risk, up to date with ${baseRef} at ${normalize(baseSha)}, every required gate green, and review evidence passed at ${headSha}`,
+    reason: `routine by recomputed risk, ${baseClause}, every required gate green, and review evidence passed at ${headSha}`,
   };
+  // Only the stale-base probe carries risk. The merge decision that is logged
+  // and acted on leaves this off, so a delegated pass cannot be mistaken for
+  // a routine one by the branch-update helper.
+  if (ignoreStaleBase) decision.risk = classification?.risk ?? null;
+  return decision;
+}
+
+// True only when the real decision refused solely because the head is behind
+// the base, the same inputs would merge with that one check skipped, and the
+// caller is allowed to ask GitHub to update the branch. Dry-run, a missing
+// captain token, and anything that is not routine (including owner-gated and
+// delegated schema / Tier-C) never update. This does not authorize a merge.
+export function shouldRequestBranchUpdate(
+  realDecision,
+  ignoringStaleDecision,
+  options = {}
+) {
+  if (options.dryRun !== false) return false;
+  if (options.hasToken !== true) return false;
+  if (options.routine !== true) return false;
+  if (realDecision?.merge !== false) return false;
+  if (ignoringStaleDecision?.merge !== true) return false;
+  // `routine: true` from the caller is not enough: a delegated schema or
+  // Tier-C pass also returns merge:true once the stale-base check is skipped.
+  if (ignoringStaleDecision.risk !== "routine") return false;
+  return (
+    typeof realDecision.reason === "string" &&
+    realDecision.reason.startsWith("head does not contain the current ")
+  );
+}
+
+export function branchUpdateDecision(pullNumber, headSha, baseRef) {
+  return {
+    pr: pullNumber,
+    headSha,
+    merge: false,
+    update: true,
+    reason: `behind ${baseRef}; requested branch update so checks and review evidence re-run on a current head`,
+  };
+}
+
+function branchUpdateFailureReason(error) {
+  const parts = [error?.stderr, error?.message];
+  let detail = "";
+  for (const part of parts) {
+    if (typeof part !== "string") continue;
+    detail = part.replace(/\s+/g, " ").trim();
+    if (detail.length > 0) break;
+  }
+  return `branch update failed: ${(detail || "unknown error").slice(0, 500)}`;
 }
 
 async function ghJson(path, { paginate = false } = {}) {
@@ -756,6 +819,32 @@ async function mergePullRequest(repo, pullRequest, headSha) {
   );
 }
 
+// Same identity as mergePullRequest. `expected_head_sha` makes a head that
+// moved since the decision a 422 instead of an update against the wrong
+// commit. The new head is not merged in this run; checks and review evidence
+// have to pass on it first.
+async function updatePullRequestBranch(repo, pullNumber, expectedHeadSha) {
+  const mergeToken = process.env.MERGE_CAPTAIN_TOKEN;
+  if (!mergeToken) {
+    throw new Error("MERGE_CAPTAIN_TOKEN is required for a branch update");
+  }
+  await execFileAsync(
+    "gh",
+    [
+      "api",
+      "--method",
+      "PUT",
+      `repos/${repo}/pulls/${pullNumber}/update-branch`,
+      "-f",
+      `expected_head_sha=${expectedHeadSha}`,
+    ],
+    {
+      encoding: "utf8",
+      env: { ...process.env, GH_TOKEN: mergeToken },
+    }
+  );
+}
+
 async function main(argv) {
   // No default cap: a bounded sweep starves every eligible pull request sitting
   // behind that many permanently blocked ones. `--limit` remains available for a
@@ -868,7 +957,7 @@ async function main(argv) {
       );
       continue;
     }
-    const decision = decideMerge({
+    const decisionInputs = {
       pullRequest,
       statuses,
       checkRuns,
@@ -879,7 +968,39 @@ async function main(argv) {
       majorBumps,
       workflowMajorBumps,
       evidence,
+    };
+    const decision = decideMerge(decisionInputs);
+    const ignoringStaleDecision = decideMerge({
+      ...decisionInputs,
+      ignoreStaleBase: true,
     });
+    // Update only; do not merge this head. A 409/422 (head moved, already
+    // updating, conflicts) is one logged decision, then the sweep continues.
+    if (
+      shouldRequestBranchUpdate(decision, ignoringStaleDecision, {
+        dryRun: args.dryRun,
+        hasToken: Boolean(process.env.MERGE_CAPTAIN_TOKEN),
+        routine: classification?.risk === "routine",
+      })
+    ) {
+      try {
+        await updatePullRequestBranch(args.repo, pullRequest.number, headSha);
+        process.stdout.write(
+          `${JSON.stringify(branchUpdateDecision(pullRequest.number, headSha, args.baseRef))}\n`
+        );
+      } catch (error) {
+        process.stdout.write(
+          `${JSON.stringify({
+            pr: pullRequest.number,
+            headSha,
+            merge: false,
+            update: false,
+            reason: branchUpdateFailureReason(error),
+          })}\n`
+        );
+      }
+      continue;
+    }
     process.stdout.write(
       `${JSON.stringify({ pr: pullRequest.number, headSha, ...decision })}\n`
     );
