@@ -56,11 +56,59 @@ import { bulkRefundRegistrations } from '@/app/(admin)/organizer/events/[slug]/t
 /** Mirrors server-action cap (not exported from "use server" module). */
 const BULK_REFUND_MAX_BATCH = 20;
 
+type MemoryRow = Record<string, unknown>;
+
+const registrationTable: MemoryRow[] = [];
+const auditTable: MemoryRow[] = [];
+
+function isPlainObject(value: unknown): value is MemoryRow {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function matchesWhere(row: MemoryRow, where: unknown): boolean {
+  if (!isPlainObject(where)) return true;
+  for (const [key, expected] of Object.entries(where)) {
+    const actual = row[key];
+    if (isPlainObject(expected)) {
+      if ('in' in expected && Array.isArray(expected.in)) {
+        if (!expected.in.includes(actual)) return false;
+        continue;
+      }
+      if ('not' in expected) {
+        if (actual === expected.not) return false;
+        continue;
+      }
+    }
+    if (actual !== expected) return false;
+  }
+  return true;
+}
+
+function applySelect(row: MemoryRow, select: unknown): MemoryRow {
+  if (!isPlainObject(select)) return { ...row };
+  const out: MemoryRow = {};
+  for (const [key, spec] of Object.entries(select)) {
+    if (spec === false) continue;
+    if (spec === true) {
+      out[key] = row[key];
+      continue;
+    }
+    if (isPlainObject(spec)) {
+      const nested = row[key];
+      const nestedSelect = isPlainObject(spec.select) ? spec.select : spec;
+      out[key] =
+        nested == null ? nested : applySelect(nested as MemoryRow, nestedSelect);
+    }
+  }
+  return out;
+}
+
 function paidReg(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
   return {
     id: 'reg-ok',
+    eventId: 'event-1',
     status: 'CONFIRMED',
     stripePaymentId: 'pi_ok',
     paidAmountCents: 14900,
@@ -72,31 +120,56 @@ function paidReg(
 
 /**
  * findMany is used twice: (1) selected registrations, (2) live siblings by PI.
- * Route by presence of stripePaymentId filter so tests don't depend on call order.
+ * The fake applies `where` and `select` to an in-memory table so a mutant
+ * that drops `eventId` or `groupSeat` is visible in the returned rows.
  */
 function mockFindMany(args: {
   selected: Record<string, unknown>[];
   siblings?: Array<{ id: string; stripePaymentId: string | null }>;
 }) {
-  mocks.registrationFindMany.mockImplementation(
-    async (query: { where?: { stripePaymentId?: unknown; id?: unknown } }) => {
-      if (query?.where && 'stripePaymentId' in (query.where ?? {})) {
-        return args.siblings ?? [];
-      }
-      return args.selected;
+  registrationTable.length = 0;
+  for (const row of args.selected) {
+    registrationTable.push({ eventId: 'event-1', ...row });
+  }
+  for (const sibling of args.siblings ?? []) {
+    if (!registrationTable.some((row) => row.id === sibling.id)) {
+      registrationTable.push({
+        eventId: 'event-1',
+        status: 'CONFIRMED',
+        ...sibling,
+      });
     }
-  );
+  }
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  registrationTable.length = 0;
+  auditTable.length = 0;
   mocks.requireAdmin.mockResolvedValue('admin_clerk_1');
   mocks.eventFindUnique.mockResolvedValue({
     id: 'event-1',
     slug: 'test-conf',
   });
-  mocks.auditLogCreate.mockResolvedValue({ id: 'audit_1' });
-  mocks.registrationUpdate.mockResolvedValue({});
+  mocks.registrationFindMany.mockImplementation(
+    async (query: { where?: unknown; select?: unknown }) =>
+      registrationTable
+        .filter((row) => matchesWhere(row, query?.where))
+        .map((row) => applySelect(row, query?.select))
+  );
+  mocks.auditLogCreate.mockImplementation(async ({ data }: { data: MemoryRow }) => {
+    const row = { id: `audit_${auditTable.length + 1}`, ...data };
+    auditTable.push(row);
+    return row;
+  });
+  mocks.registrationUpdate.mockImplementation(
+    async ({ where, data }: { where: { id: string }; data: MemoryRow }) => {
+      const row = registrationTable.find((item) => item.id === where.id);
+      if (!row) throw new Error(`registration ${where.id} not found`);
+      Object.assign(row, data);
+      return { ...row };
+    }
+  );
   // Default: interactive transaction runs callback with tx mirrors of mocks
   mocks.transaction.mockImplementation(
     async (fn: (tx: unknown) => Promise<unknown>) =>
@@ -115,36 +188,49 @@ describe('bulkRefundRegistrations (#20)', () => {
     mockFindMany({
       selected: [
         paidReg({
-          id: 'reg-ok',
-          stripePaymentId: 'pi_ok',
-          paidAmountCents: 10000,
-        }),
-        paidReg({
           id: 'reg-fail',
           stripePaymentId: 'pi_fail',
           paidAmountCents: 10000,
           email: 'fail@example.com',
         }),
+        paidReg({
+          id: 'reg-ok',
+          stripePaymentId: 'pi_ok',
+          paidAmountCents: 10000,
+        }),
+        paidReg({
+          id: 'reg-ok-2',
+          stripePaymentId: 'pi_ok_2',
+          paidAmountCents: 8000,
+          email: 'ok2@example.com',
+        }),
       ],
       siblings: [
-        { id: 'reg-ok', stripePaymentId: 'pi_ok' },
         { id: 'reg-fail', stripePaymentId: 'pi_fail' },
+        { id: 'reg-ok', stripePaymentId: 'pi_ok' },
+        { id: 'reg-ok-2', stripePaymentId: 'pi_ok_2' },
       ],
     });
 
     mocks.refundsCreate
+      .mockRejectedValueOnce(new Error('Stripe: charge already refunded'))
       .mockResolvedValueOnce({ id: 're_success_1' })
-      .mockRejectedValueOnce(new Error('Stripe: charge already refunded'));
+      .mockResolvedValueOnce({ id: 're_success_2' });
 
     const result = await bulkRefundRegistrations({
       eventId: 'event-1',
-      registrationIds: ['reg-ok', 'reg-fail'],
+      registrationIds: ['reg-fail', 'reg-ok', 'reg-ok-2'],
       reason: 'Event cancelled — proactive refunds',
     });
 
     expect(result).toEqual({
       data: {
         results: [
+          {
+            registrationId: 'reg-fail',
+            ok: false,
+            error: 'Stripe: charge already refunded',
+          },
           {
             registrationId: 'reg-ok',
             ok: true,
@@ -153,26 +239,36 @@ describe('bulkRefundRegistrations (#20)', () => {
             amountCents: 10000,
           },
           {
-            registrationId: 'reg-fail',
-            ok: false,
-            error: 'Stripe: charge already refunded',
+            registrationId: 'reg-ok-2',
+            ok: true,
+            refundId: 're_success_2',
+            previousStatus: 'CONFIRMED',
+            amountCents: 8000,
           },
         ],
       },
     });
 
+    expect(registrationTable.find((row) => row.id === 'reg-fail')?.status).toBe(
+      'CONFIRMED'
+    );
+    expect(registrationTable.find((row) => row.id === 'reg-ok')?.status).toBe(
+      'CANCELLED'
+    );
+    expect(registrationTable.find((row) => row.id === 'reg-ok-2')?.status).toBe(
+      'CANCELLED'
+    );
+
     // Success path still ran: AuditLog FIRST then registration cancelled
-    expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
-    expect(mocks.registrationUpdate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditLogCreate).toHaveBeenCalledTimes(2);
+    expect(mocks.registrationUpdate).toHaveBeenCalledTimes(2);
     expect(mocks.auditLogCreate.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.registrationUpdate.mock.invocationCallOrder[0]
     );
-    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
-      where: { id: 'reg-ok' },
-      data: { status: 'CANCELLED' },
-    });
-    expect(mocks.auditLogCreate).toHaveBeenCalledWith({
-      data: {
+    // Persisted audit rows (not spy args): refund id, never the PaymentIntent.
+    expect(auditTable).toEqual([
+      {
+        id: 'audit_1',
         actorType: 'HUMAN',
         actorId: 'admin_clerk_1',
         action: 'registration.refund',
@@ -188,12 +284,39 @@ describe('bulkRefundRegistrations (#20)', () => {
           reason: 'Event cancelled — proactive refunds',
         },
       },
-    });
+      {
+        id: 'audit_2',
+        actorType: 'HUMAN',
+        actorId: 'admin_clerk_1',
+        action: 'registration.refund',
+        entityType: 'Registration',
+        entityId: 'reg-ok-2',
+        diff: {
+          previousStatus: 'CONFIRMED',
+          status: 'CANCELLED',
+          eventId: 'event-1',
+          stripePaymentId: 'pi_ok_2',
+          stripeRefundId: 're_success_2',
+          amountCents: 8000,
+          reason: 'Event cancelled — proactive refunds',
+        },
+      },
+    ]);
 
-    // Both Stripe refunds were attempted (partial failure does not short-circuit)
-    expect(mocks.refundsCreate).toHaveBeenCalledTimes(2);
+    // All Stripe refunds were attempted (partial failure does not short-circuit)
+    expect(mocks.refundsCreate).toHaveBeenCalledTimes(3);
     expect(mocks.refundsCreate).toHaveBeenNthCalledWith(
       1,
+      expect.objectContaining({
+        payment_intent: 'pi_fail',
+        amount: 10000,
+      }),
+      expect.objectContaining({
+        idempotencyKey: 'conference-os-refund-reg-fail',
+      })
+    );
+    expect(mocks.refundsCreate).toHaveBeenNthCalledWith(
+      2,
       expect.objectContaining({
         payment_intent: 'pi_ok',
         amount: 10000,
@@ -203,13 +326,13 @@ describe('bulkRefundRegistrations (#20)', () => {
       })
     );
     expect(mocks.refundsCreate).toHaveBeenNthCalledWith(
-      2,
+      3,
       expect.objectContaining({
-        payment_intent: 'pi_fail',
-        amount: 10000,
+        payment_intent: 'pi_ok_2',
+        amount: 8000,
       }),
       expect.objectContaining({
-        idempotencyKey: 'conference-os-refund-reg-fail',
+        idempotencyKey: 'conference-os-refund-reg-ok-2',
       })
     );
   });
@@ -294,6 +417,12 @@ describe('bulkRefundRegistrations (#20)', () => {
       expect.objectContaining({
         idempotencyKey: 'conference-os-refund-seat-1',
       })
+    );
+    expect(registrationTable.find((row) => row.id === 'seat-1')?.status).toBe(
+      'CANCELLED'
+    );
+    expect(registrationTable.find((row) => row.id === 'seat-2')?.status).toBe(
+      'CONFIRMED'
     );
   });
 
@@ -405,15 +534,26 @@ describe('bulkRefundRegistrations (#20)', () => {
           paidAmountCents: null,
           groupSeat: null,
         }),
+        paidReg({
+          id: 'seat-shared',
+          stripePaymentId: 'pi_shared',
+          paidAmountCents: null,
+          groupSeat: null,
+          email: 'shared@example.com',
+        }),
       ],
-      siblings: [{ id: 'reg-legacy', stripePaymentId: 'pi_solo' }],
+      siblings: [
+        { id: 'reg-legacy', stripePaymentId: 'pi_solo' },
+        { id: 'seat-shared', stripePaymentId: 'pi_shared' },
+        { id: 'seat-other', stripePaymentId: 'pi_shared' },
+      ],
     });
 
     mocks.refundsCreate.mockResolvedValue({ id: 're_full' });
 
     const result = await bulkRefundRegistrations({
       eventId: 'event-1',
-      registrationIds: ['reg-legacy'],
+      registrationIds: ['reg-legacy', 'seat-shared'],
       reason: 'legacy full',
     });
 
@@ -425,9 +565,15 @@ describe('bulkRefundRegistrations (#20)', () => {
             ok: true,
             refundId: 're_full',
           },
+          {
+            registrationId: 'seat-shared',
+            ok: false,
+            error: expect.stringMatching(/Shared PaymentIntent|manual/i),
+          },
         ],
       },
     });
+    expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
     expect(mocks.refundsCreate).toHaveBeenCalledWith(
       expect.objectContaining({ payment_intent: 'pi_solo' }),
       expect.any(Object)
@@ -438,5 +584,78 @@ describe('bulkRefundRegistrations (#20)', () => {
       unknown
     >;
     expect(createArg).not.toHaveProperty('amount');
+    expect(registrationTable.find((row) => row.id === 'reg-legacy')?.status).toBe(
+      'CANCELLED'
+    );
+    expect(
+      registrationTable.find((row) => row.id === 'seat-shared')?.status
+    ).toBe('CONFIRMED');
+  });
+
+  it('refuses an ID belonging to another event and does not refund it', async () => {
+    mockFindMany({
+      selected: [
+        paidReg({
+          id: 'reg-foreign',
+          eventId: 'event-other',
+          stripePaymentId: 'pi_foreign',
+          paidAmountCents: 5000,
+        }),
+      ],
+    });
+
+    const result = await bulkRefundRegistrations({
+      eventId: 'event-1',
+      registrationIds: ['reg-foreign'],
+      reason: 'wrong event',
+    });
+
+    expect(result).toEqual({
+      data: {
+        results: [
+          {
+            registrationId: 'reg-foreign',
+            ok: false,
+            error: 'Registration not found for this event',
+          },
+        ],
+      },
+    });
+    expect(mocks.refundsCreate).not.toHaveBeenCalled();
+    expect(registrationTable.find((row) => row.id === 'reg-foreign')?.status).toBe(
+      'CONFIRMED'
+    );
+  });
+
+  it('refunds the immutable paid amount when group unit price disagrees', async () => {
+    mockFindMany({
+      selected: [
+        paidReg({
+          id: 'seat-paid',
+          stripePaymentId: 'pi_group',
+          paidAmountCents: 5000,
+          groupSeat: { groupOrder: { unitPriceCents: 29900 } },
+        }),
+      ],
+      siblings: [
+        { id: 'seat-paid', stripePaymentId: 'pi_group' },
+        { id: 'seat-2', stripePaymentId: 'pi_group' },
+      ],
+    });
+    mocks.refundsCreate.mockResolvedValue({ id: 're_paid' });
+
+    const result = await bulkRefundRegistrations({
+      eventId: 'event-1',
+      registrationIds: ['seat-paid'],
+      reason: 'paid wins',
+    });
+
+    expect(result).toMatchObject({
+      data: { results: [{ registrationId: 'seat-paid', ok: true, amountCents: 5000 }] },
+    });
+    expect(mocks.refundsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ payment_intent: 'pi_group', amount: 5000 }),
+      expect.any(Object)
+    );
   });
 });

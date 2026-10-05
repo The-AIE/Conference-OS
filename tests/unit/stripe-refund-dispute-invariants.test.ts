@@ -18,6 +18,8 @@ import { RegistrationStatus } from '@prisma/client';
 import { createMemoryIdempotencyStore } from '@/lib/idempotency';
 import { transferUnavailableReason } from '@/lib/ticket-transfer';
 import { registrationGrantsWorkshopAccess } from '@/lib/workshop-access';
+import { reconcileCheckInScan } from '@/lib/checkin-reconciliation';
+import { activityRowId } from '@/lib/activity-write';
 import {
   createMemoryPaymentStateStore,
   createPrismaPaymentStateStore,
@@ -349,21 +351,24 @@ describe('I2 — partial refunds never silently degrade', () => {
   it('violates I2 if an ambiguous group partial cancels a seat', async () => {
     const ambiguous = refundFixture({
       id: 're_amb',
-      amount: 5000,
+      amount: 8000,
       payment_intent: 'pi_group',
       charge: 'ch_g',
       metadata: {},
     });
     const charge = chargeFixture({
       id: 'ch_g',
-      amount: 20000,
-      amount_refunded: 5000,
+      amount: 16000,
+      amount_refunded: 8000,
       refunded: false,
       payment_intent: 'pi_group',
     });
     const { store } = await apply(
       eventFixture('refund.updated', { id: 're_amb' }),
-      groupRegs(),
+      [
+        { ...groupRegs()[0], paidAmountCents: 8000 },
+        { ...groupRegs()[1], paidAmountCents: 8000 },
+      ],
       reader({
         refunds: { re_amb: ambiguous },
         charges: { ch_g: charge },
@@ -487,6 +492,41 @@ describe('I3 — dispute freezes, never deletes', () => {
       })
     ).toBe('Only confirmed tickets can be transferred');
     expect(registrationGrantsWorkshopAccess('user_1', status)).toBe(false);
+
+    const db = prisma as unknown as {
+      registration: {
+        findFirst: ReturnType<typeof vi.fn>;
+        updateMany: ReturnType<typeof vi.fn>;
+      };
+    };
+    db.registration.findFirst = vi.fn(async () => ({
+      id: 'reg_solo',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      email: 'ada@example.com',
+      avatarUrl: null,
+      status: 'DISPUTED',
+      checkInAt: null,
+      clerkUserId: 'user_1',
+      ticketType: { name: 'General' },
+    }));
+    db.registration.updateMany = vi.fn(async () => ({ count: 0 }));
+    const now = new Date('2026-07-19T16:00:00.000Z');
+    const scan = await reconcileCheckInScan(
+      'evt_1',
+      {
+        clientScanId: 'scan-1',
+        scannedAt: '2026-07-19T15:55:00.000Z',
+        qrCode: 'qr-1',
+      },
+      now
+    );
+    expect(scan).toMatchObject({
+      status: 'conflict',
+      code: 'REGISTRATION_DISPUTED',
+    });
+    expect(db.registration.updateMany).not.toHaveBeenCalled();
+    expect(db.registration.findFirst).toHaveBeenCalled();
   });
 
   it('closure won restores CONFIRMED when the charge is still held', async () => {
@@ -544,6 +584,38 @@ describe('I3 — dispute freezes, never deletes', () => {
       store: opened.store,
       stripe: reader({
         disputes: { dp_1: disputeFixture({ status: 'lost' }) },
+        charges: {
+          ch_1: chargeFixture({
+            amount_refunded: 0,
+            refunded: false,
+          }),
+        },
+      }),
+      idempotencyStore: idempotency,
+    });
+    expect(opened.store.registrations[0].status).toBe('CANCELLED');
+  });
+
+  it('a won dispute cannot restore a fully refunded charge', async () => {
+    const idempotency = createMemoryIdempotencyStore();
+    const opened = await apply(
+      eventFixture('charge.dispute.created', { id: 'dp_1' }, 'evt_open_won'),
+      [soloReg()],
+      reader({
+        disputes: { dp_1: disputeFixture() },
+        charges: { ch_1: chargeFixture() },
+      }),
+      idempotency
+    );
+    await handlePaymentLifecycleEvent({
+      event: eventFixture(
+        'charge.dispute.closed',
+        { id: 'dp_1' },
+        'evt_won_refunded'
+      ),
+      store: opened.store,
+      stripe: reader({
+        disputes: { dp_1: disputeFixture({ status: 'won' }) },
         charges: {
           ch_1: chargeFixture({
             amount_refunded: 12000,
@@ -796,15 +868,22 @@ describe('I7 — audit trail carries the Stripe event id', () => {
   });
 
   it('rolls back the registration write when the audit write fails inside the transition transaction', async () => {
-    const committed = {
-      status: 'CONFIRMED' as RegistrationStatus,
+    const table = {
+      registrations: [
+        {
+          id: 'reg_solo',
+          eventId: 'evt_1',
+          status: 'CONFIRMED' as RegistrationStatus,
+          stripePaymentId: 'pi_solo',
+          paidAmountCents: 12000,
+        },
+      ],
       audits: [] as Array<{
         action: string;
         entityId: string;
         diff: Record<string, unknown>;
       }>,
     };
-    let stagedStatus: RegistrationStatus | null = null;
 
     function lazyPrismaOp<T>(run: () => T): Promise<T> {
       return {
@@ -831,20 +910,16 @@ describe('I7 — audit trail carries the Stripe event id', () => {
       $transaction: ReturnType<typeof vi.fn>;
     };
 
-    db.registration.findMany = vi.fn(async () => [
-      {
-        id: 'reg_solo',
-        eventId: 'evt_1',
-        status: committed.status,
-        stripePaymentId: 'pi_solo',
-        paidAmountCents: 12000,
-      },
-    ]);
+    db.registration.findMany = vi.fn(async () =>
+      table.registrations.map((row) => ({ ...row }))
+    );
     db.registration.update = vi.fn(
       (args: { where: { id: string }; data: { status: RegistrationStatus } }) =>
         lazyPrismaOp(() => {
-          stagedStatus = args.data.status;
-          return { id: args.where.id, status: args.data.status };
+          const row = table.registrations.find((item) => item.id === args.where.id);
+          if (!row) throw new Error('missing registration');
+          row.status = args.data.status;
+          return { id: row.id, status: row.status };
         })
     );
     db.auditLog.create = vi.fn(() =>
@@ -852,21 +927,24 @@ describe('I7 — audit trail carries the Stripe event id', () => {
         throw new Error('audit write failed');
       })
     );
-    db.auditLog.findMany = vi.fn(async () => committed.audits);
+    db.auditLog.findMany = vi.fn(async () => table.audits.map((row) => ({ ...row })));
     db.$transaction = vi.fn(async (ops: Promise<unknown>[]) => {
       if (!Array.isArray(ops)) {
         throw new Error('expected array-form $transaction');
       }
-      stagedStatus = null;
+      const snapshot = {
+        registrations: table.registrations.map((row) => ({ ...row })),
+        audits: table.audits.map((row) => ({ ...row })),
+      };
       try {
         const results = [];
         for (const op of ops) {
           results.push(await op);
         }
-        if (stagedStatus) committed.status = stagedStatus;
         return results;
       } catch (error) {
-        stagedStatus = null;
+        table.registrations = snapshot.registrations;
+        table.audits = snapshot.audits;
         throw error;
       }
     });
@@ -886,8 +964,8 @@ describe('I7 — audit trail carries the Stripe event id', () => {
       })
     ).rejects.toThrow('audit write failed');
 
-    expect(committed.status).toBe('CONFIRMED');
-    expect(committed.audits).toHaveLength(0);
+    expect(table.registrations[0]?.status).toBe('CONFIRMED');
+    expect(table.audits).toHaveLength(0);
     expect(db.$transaction).toHaveBeenCalledTimes(1);
     expect(db.$transaction.mock.calls[0][0]).toHaveLength(2);
   });
@@ -993,6 +1071,14 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
     const store = createMemoryPaymentStateStore([cancelledReg], [
       pendingRefundFixture(),
     ]);
+    const innerResolve = store.resolvePendingRefund.bind(store);
+    store.resolvePendingRefund = async (input) => {
+      const row = store.pendingRefunds.find(
+        (item) => item.stripeRefundId === input.stripeRefundId
+      );
+      if (row) row.status = 'PENDING';
+      return innerResolve(input);
+    };
     const stripeReader = reader({
       charges: { ch_1: chargeFixture() },
       refunds: { re_1: refundFixture({ status: 'succeeded' }) },
@@ -1009,8 +1095,23 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
       stripe: stripeReader,
       idempotencyStore: createMemoryIdempotencyStore(),
     });
+    await handlePaymentLifecycleEvent({
+      event: eventFixture('refund.failed', { id: 're_1' }, 'evt_conflict'),
+      store,
+      stripe: reader({
+        charges: { ch_1: chargeFixture() },
+        refunds: {
+          re_1: refundFixture({
+            status: 'failed',
+            failure_reason: 'stolen_card',
+          }),
+        },
+      }),
+      idempotencyStore: createMemoryIdempotencyStore(),
+    });
     const resolved = await store.findPendingRefund('re_1');
     expect(resolved?.status).toBe('SUCCEEDED');
+    expect(resolved?.status).not.toBe('FAILED');
     // The terminal feed activity is written exactly once; neither delivery
     // touches the registration/AuditLog transition machinery.
     expect(store.registrations[0].status).toBe('CANCELLED');
@@ -1036,12 +1137,22 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
     );
 
     expect(store.refundActivities).toHaveLength(1);
+    const name = 'registration.captured_payment_rejected';
+    const idempotencyKey = `${name}:group:order_1`;
+    expect(store.refundActivities[0].id).toBe(
+      'act_03adae6f1515c0ea3ef9e3a767acfd9e'
+    );
+    expect(store.refundActivities[0].id).toBe(
+      activityRowId('evt_1', name, idempotencyKey)
+    );
+    expect(store.refundActivities[0].id).not.toBe(
+      activityRowId('evt_1', name, `${idempotencyKey}:terminal`)
+    );
     expect(store.refundActivities[0].payload).toMatchObject({
       summary: 'Captured payment not confirmed: group order is CANCELLED (refunded)',
       subjectKind: 'group_order',
       subjectId: 'order_1',
-      idempotencyKey:
-        'registration.captured_payment_rejected:group:order_1',
+      idempotencyKey,
       refundStatus: 'succeeded',
     });
   });
@@ -1207,6 +1318,9 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
       reader({ charges: { ch_1: full } })
     );
     expect(result.transitions).toHaveLength(1);
+    expect(result.transitions[0]?.to).toBe('CANCELLED');
+    expect(store.registrations[0].status).toBe('CANCELLED');
     expect(store.audits).toHaveLength(1);
+    expect(store.audits[0]?.action).toBe('registration.external_refund');
   });
 });

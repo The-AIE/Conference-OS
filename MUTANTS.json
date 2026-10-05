@@ -453,5 +453,145 @@
     "new": "      status: 'SELECTED' as const,\n      displayOrder: existingCount + i,",
     "test": "tests/unit/organizer-pull-quotes-actions.test.ts",
     "title": "extractSessionPullQuotes creates CANDIDATE rows and returns created count"
+  },
+  {
+    "src": "src/app/api/webhooks/stripe/route.ts",
+    "old": "if (!Number.isInteger(amount) || amount == null || amount < 0)",
+    "new": "if (false)",
+    "test": "tests/unit/stripe-webhook.test.ts",
+    "title": "rejects a paid session without a trustworthy total amount"
+  },
+  {
+    "src": "src/app/(public)/events/[eventSlug]/register/inventory-core.ts",
+    "old": "isolationLevel: Prisma.TransactionIsolationLevel.Serializable,",
+    "new": "isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,",
+    "test": "tests/unit/stripe-webhook.test.ts",
+    "title": "does not oversell when a paid webhook arrives after inventory was reassigned"
+  },
+  {
+    "src": "src/app/api/webhooks/stripe/route.ts",
+    "old": "        status: 'CONFIRMED',\n        stripePaymentId,\n        paidAmountCents: paidAmount,\n        stripeCheckoutSessionId: session.id,\n        inventoryExpiresAt: null,",
+    "new": "        status: 'CANCELLED',\n        stripePaymentId,\n        paidAmountCents: paidAmount,\n        stripeCheckoutSessionId: session.id,\n        inventoryExpiresAt: null,",
+    "test": "tests/unit/stripe-webhook.test.ts",
+    "title": "confirms a delayed payment when serialized capacity is still available"
+  },
+  {
+    "src": "src/app/api/webhooks/stripe/route.ts",
+    "old": "      return { registration, newlyConfirmed: false };\n    }\n    // #1464: a registration that is already CANCELLED",
+    "new": "      await tx.registration.updateMany({ where: { id: registration.id }, data: { status: 'CANCELLED' } });\n      return { registration, newlyConfirmed: false };\n    }\n    // #1464: a registration that is already CANCELLED",
+    "test": "tests/unit/stripe-webhook.test.ts",
+    "title": "does not demote a CONFIRMED registration when the event is in demoMode"
+  },
+  {
+    "src": "src/app/api/webhooks/stripe/route.ts",
+    "old": "          await recordActivity({\n            eventId: confirmation.registration.eventId,",
+    "new": "          await recordActivity({\n            eventId: '',",
+    "test": "tests/unit/stripe-webhook.test.ts",
+    "title": "records a durable REFUND-FAILED reconciliation signal and acks when the refund throws"
+  },
+  {
+    "src": "src/app/api/webhooks/stripe/route.ts",
+    "old": "  const attempts = 3;",
+    "new": "  const attempts = 1;",
+    "test": "tests/unit/stripe-webhook.test.ts",
+    "title": "retries a transient PendingRefund upsert failure instead of silently losing the reconciliation record"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts",
+    "old": "        results.push({\n          registrationId,\n          ok: false,\n          error: message,\n        });",
+    "new": "        results.push({\n          registrationId,\n          ok: false,\n          error: message,\n        });\n        break;",
+    "test": "tests/unit/bulk-refund.test.ts",
+    "title": "refunds successes independently when one Stripe call fails \\(partial failure\\)"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts",
+    "old": "                  stripeRefundId: refund.id,",
+    "new": "                  stripeRefundId: registration.stripePaymentId,",
+    "test": "tests/unit/bulk-refund.test.ts",
+    "title": "refunds successes independently when one Stripe call fails \\(partial failure\\)"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts",
+    "old": "        groupSeat: {\n          select: {\n            groupOrder: {\n              select: { unitPriceCents: true },\n            },\n          },\n        },",
+    "new": "        groupSeat: false,",
+    "test": "tests/unit/bulk-refund.test.ts",
+    "title": "passes per-seat amount for group seats sharing a PaymentIntent"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts",
+    "old": "      if (sharesPaymentIntent && amountCents == null) {",
+    "new": "      if (false) {",
+    "test": "tests/unit/bulk-refund.test.ts",
+    "title": "allows a full refund \\(no amount\\) only when the PI is unique and amount unknown"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts",
+    "old": "      where: {\n        id: { in: registrationIds },\n        eventId: input.eventId,\n      },",
+    "new": "      where: {\n        id: { in: registrationIds },\n      },",
+    "test": "tests/unit/bulk-refund.test.ts",
+    "title": "refuses an ID belonging to another event and does not refund it"
+  },
+  {
+    "src": "src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts",
+    "old": "    return registration.paidAmountCents;",
+    "new": "    return null;",
+    "test": "tests/unit/bulk-refund.test.ts",
+    "title": "refunds the immutable paid amount when group unit price disagrees"
+  },
+  {
+    "src": "src/lib/registration-payment-state.ts",
+    "old": "  if (amountMatches.length === 1) {",
+    "new": "  if (amountMatches.length >= 1) {",
+    "test": "tests/unit/stripe-refund-dispute-invariants.test.ts",
+    "title": "violates I2 if an ambiguous group partial cancels a seat"
+  },
+  {
+    "src": "src/lib/checkin-reconciliation.ts",
+    "old": "  if (registration.status === RegistrationStatus.DISPUTED) {",
+    "new": "  if (false) {",
+    "test": "tests/unit/stripe-refund-dispute-invariants.test.ts",
+    "title": "violates I3 if a disputed ticket can still check in or transfer"
+  },
+  {
+    "src": "src/lib/registration-payment-state.ts",
+    "old": "  const restore = disputeWasWon(dispute.status) && moneyHeld;",
+    "new": "  const restore = moneyHeld;",
+    "test": "tests/unit/stripe-refund-dispute-invariants.test.ts",
+    "title": "closure lost finalizes CANCELLED and does not leave a live ticket"
+  },
+  {
+    "src": "src/lib/registration-payment-state.ts",
+    "old": "  const restore = disputeWasWon(dispute.status) && moneyHeld;",
+    "new": "  const restore = disputeWasWon(dispute.status);",
+    "test": "tests/unit/stripe-refund-dispute-invariants.test.ts",
+    "title": "a won dispute cannot restore a fully refunded charge"
+  },
+  {
+    "src": "src/lib/registration-payment-state.ts",
+    "old": "      await prisma.$transaction([\n        prisma.registration.update({",
+    "new": "      await prisma.$transaction([\n        await prisma.registration.update({",
+    "test": "tests/unit/stripe-refund-dispute-invariants.test.ts",
+    "title": "rolls back the registration write when the audit write fails inside the transition transaction"
+  },
+  {
+    "src": "src/lib/registration-payment-state.ts",
+    "old": "  if (pending.status !== 'PENDING') {",
+    "new": "  if (false) {",
+    "test": "tests/unit/stripe-refund-dispute-invariants.test.ts",
+    "title": "is a clean no-op redelivery once already resolved -- does not re-fire or flip status back"
+  },
+  {
+    "src": "src/lib/registration-payment-state.ts",
+    "old": "    id: activityRowId(pending.eventId, name, idempotencyKey),",
+    "new": "    id: activityRowId(pending.eventId, name, `${idempotencyKey}:terminal`),",
+    "test": "tests/unit/stripe-refund-dispute-invariants.test.ts",
+    "title": "uses the existing group-order activity identity and terminalizes the group feed row"
+  },
+  {
+    "src": "src/lib/registration-payment-state.ts",
+    "old": "      await transition(ctx, row, 'CANCELLED', 'registration.external_refund', {\n        stripeRefundId: refund?.id,\n        stripeChargeId: charge.id,\n        amountCents: refund?.amount ?? charge.amount_refunded,\n        amountRefundedOnCharge: charge.amount_refunded,\n      });",
+    "new": "      await transition(ctx, row, 'CONFIRMED', 'registration.external_refund', {\n        stripeRefundId: refund?.id,\n        stripeChargeId: charge.id,\n        amountCents: refund?.amount ?? charge.amount_refunded,\n        amountRefundedOnCharge: charge.amount_refunded,\n      });",
+    "test": "tests/unit/stripe-refund-dispute-invariants.test.ts",
+    "title": "does not disturb an UNRELATED external refund on a LIVE_PAID registration -- I1-I7 still run when no PendingRefund matches"
   }
 ]

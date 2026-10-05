@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   domainEventFindUnique: vi.fn(),
   domainEventUpdate: vi.fn(),
   domainEventCreateMany: vi.fn(),
+  domainEventCreate: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -47,6 +48,7 @@ vi.mock('@/lib/db', () => ({
       findUnique: mocks.domainEventFindUnique,
       update: mocks.domainEventUpdate,
       createMany: mocks.domainEventCreateMany,
+      create: mocks.domainEventCreate,
     },
   },
 }));
@@ -77,7 +79,13 @@ vi.mock('@/lib/activity-write-server', async (importOriginal) => {
   >();
   return {
     ...actual,
-    recordActivity: mocks.recordActivity,
+    recordActivity: async (
+      input: Parameters<(typeof actual)['recordActivity']>[0],
+      db?: Parameters<(typeof actual)['recordActivity']>[1]
+    ) => {
+      mocks.recordActivity(input);
+      return actual.recordActivity(input, db);
+    },
   };
 });
 
@@ -85,8 +93,132 @@ import { POST } from '@/app/api/webhooks/stripe/route';
 
 const originalWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
+type MemoryRow = Record<string, unknown>;
+
+const durableActivities: MemoryRow[] = [];
+const pendingRefundRows: MemoryRow[] = [];
+
+function isPlainObject(value: unknown): value is MemoryRow {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
+}
+
+function matchesWhere(row: MemoryRow, where: unknown): boolean {
+  if (!isPlainObject(where)) return true;
+  for (const [key, expected] of Object.entries(where)) {
+    if (key === 'OR' && Array.isArray(expected)) {
+      if (!expected.some((part) => matchesWhere(row, part))) return false;
+      continue;
+    }
+    const actual = row[key];
+    if (isPlainObject(expected)) {
+      if ('in' in expected && Array.isArray(expected.in)) {
+        if (!expected.in.includes(actual)) return false;
+        continue;
+      }
+      if ('not' in expected) {
+        if (actual === expected.not) return false;
+        continue;
+      }
+      if ('gt' in expected) {
+        const bound =
+          expected.gt instanceof Date ? expected.gt.getTime() : Number(expected.gt);
+        const value = actual instanceof Date ? actual.getTime() : Number(actual);
+        if (!(value > bound)) return false;
+        continue;
+      }
+    }
+    if (actual !== expected) return false;
+  }
+  return true;
+}
+
+function createInventoryMemory(seed: { registrations: MemoryRow[] }) {
+  const registrations = seed.registrations.map((row) => ({ ...row }));
+  let serialChain = Promise.resolve();
+
+  function liveClient(countSource?: MemoryRow[]) {
+    const sourceForCount = countSource ?? registrations;
+    return {
+      registration: {
+        findUnique: async ({ where }: { where: { id: string } }) => {
+          const row = registrations.find((item) => item.id === where.id);
+          return row ? { ...row } : null;
+        },
+        count: async ({ where }: { where: unknown }) =>
+          sourceForCount.filter((row) => matchesWhere(row, where)).length,
+        update: async ({
+          where,
+          data,
+        }: {
+          where: { id: string };
+          data: MemoryRow;
+        }) => {
+          const row = registrations.find((item) => item.id === where.id);
+          if (!row) throw new Error(`registration ${where.id} not found`);
+          Object.assign(row, data);
+          return { ...row };
+        },
+        updateMany: async ({ where, data }: { where: unknown; data: MemoryRow }) => {
+          let count = 0;
+          for (const row of registrations) {
+            if (matchesWhere(row, where)) {
+              Object.assign(row, data);
+              count += 1;
+            }
+          }
+          return { count };
+        },
+      },
+      groupOrder: {
+        findUnique: mocks.groupOrderFindUnique,
+        update: mocks.groupOrderUpdate,
+      },
+      pendingRefund: {
+        findUnique: mocks.pendingRefundFindUnique,
+        updateMany: mocks.pendingRefundUpdateMany,
+      },
+      domainEvent: {
+        findUnique: mocks.domainEventFindUnique,
+        update: mocks.domainEventUpdate,
+        createMany: mocks.domainEventCreateMany,
+        create: mocks.domainEventCreate,
+      },
+    };
+  }
+
+  async function transaction(
+    operation: (tx: ReturnType<typeof liveClient>) => Promise<unknown>,
+    options?: { isolationLevel?: string }
+  ) {
+    if (options?.isolationLevel === 'Serializable') {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const previous = serialChain;
+      serialChain = previous.then(
+        () => gate,
+        () => gate
+      );
+      await previous.catch(() => undefined);
+      try {
+        return await operation(liveClient());
+      } finally {
+        release();
+      }
+    }
+    const snapshot = registrations.map((row) => ({ ...row }));
+    await Promise.resolve();
+    return operation(liveClient(snapshot));
+  }
+
+  return { registrations, transaction };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  durableActivities.length = 0;
+  pendingRefundRows.length = 0;
   process.env.STRIPE_WEBHOOK_SECRET = 'whsec_inventory';
   // Default: refunds succeed. #1569 reject paths refund the captured payment;
   // tests that assert pending/failed outcomes override this per case. Stripe's
@@ -97,11 +229,55 @@ beforeEach(() => {
   // tests reflect realistic no-op behavior; the dedicated race tests below
   // override this per-case to prove the fix actually closes the race.
   mocks.refundsRetrieve.mockResolvedValue({ status: 'pending' });
-  mocks.pendingRefundFindUnique.mockResolvedValue(null);
-  mocks.pendingRefundUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.pendingRefundFindUnique.mockImplementation(async (query: { where?: { stripeRefundId?: string } }) => {
+    const id = query?.where?.stripeRefundId;
+    const row = pendingRefundRows.find((item) => item.stripeRefundId === id);
+    return row ? { ...row } : null;
+  });
+  mocks.pendingRefundUpdateMany.mockImplementation(async ({
+    where,
+    data,
+  }: {
+    where: MemoryRow;
+    data: MemoryRow;
+  }) => {
+    let count = 0;
+    for (const row of pendingRefundRows) {
+      if (matchesWhere(row, where)) {
+        Object.assign(row, data);
+        count += 1;
+      }
+    }
+    return { count };
+  });
+  mocks.pendingRefundUpsert.mockImplementation(async ({
+    where,
+    create,
+    update,
+  }: {
+    where: { stripeRefundId: string };
+    create: MemoryRow;
+    update: MemoryRow;
+  }) => {
+    const existing = pendingRefundRows.find(
+      (item) => item.stripeRefundId === where.stripeRefundId
+    );
+    if (existing) {
+      Object.assign(existing, update);
+      return { ...existing };
+    }
+    const row = { ...create };
+    pendingRefundRows.push(row);
+    return { ...row };
+  });
   mocks.domainEventFindUnique.mockResolvedValue(null);
   mocks.domainEventUpdate.mockResolvedValue({ id: 'activity-1' });
   mocks.domainEventCreateMany.mockResolvedValue({ count: 1 });
+  mocks.domainEventCreate.mockImplementation(async ({ data }: { data: MemoryRow }) => {
+    const row = { id: data.id ?? `act_${durableActivities.length + 1}`, ...data };
+    durableActivities.push(row);
+    return { id: row.id };
+  });
   mocks.transaction.mockImplementation(
     async (operation: (tx: unknown) => Promise<unknown>) =>
       operation({
@@ -123,6 +299,7 @@ beforeEach(() => {
           findUnique: mocks.domainEventFindUnique,
           update: mocks.domainEventUpdate,
           createMany: mocks.domainEventCreateMany,
+          create: mocks.domainEventCreate,
         },
       })
   );
@@ -371,10 +548,15 @@ describe('Stripe inventory webhook', () => {
         },
       },
     });
+    mocks.registrationFindUnique.mockResolvedValue(pendingRegistration());
 
     const response = await POST(webhookRequest());
+    const body = await response.json();
 
     expect(response.status).toBe(500);
+    expect(body).toMatchObject({ code: 'ERR_API_004' });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.registrationFindUnique).not.toHaveBeenCalled();
     expect(mocks.registrationUpdate).not.toHaveBeenCalled();
   });
 
@@ -437,42 +619,81 @@ describe('Stripe inventory webhook', () => {
   });
 
   it('does not oversell when a paid webhook arrives after inventory was reassigned', async () => {
-    mocks.constructEvent.mockReturnValue(completedEvent());
-    mocks.registrationFindUnique.mockResolvedValue(
-      pendingRegistration({
-        inventoryExpiresAt: new Date(Date.now() - 1_000),
+    const expired = new Date(Date.now() - 1_000);
+    const mem = createInventoryMemory({
+      registrations: [
+        pendingRegistration({
+          id: 'registration-1',
+          stripeCheckoutSessionId: 'cs_a',
+          inventoryExpiresAt: expired,
+        }),
+        pendingRegistration({
+          id: 'registration-2',
+          stripeCheckoutSessionId: 'cs_b',
+          inventoryExpiresAt: expired,
+        }),
+      ],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent
+      .mockReturnValueOnce({
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: 'cs_a',
+            payment_status: 'paid',
+            amount_total: 12000,
+            payment_intent: 'pi_a',
+            metadata: { registrationId: 'registration-1', eventId: 'event-1' },
+          },
+        },
       })
+      .mockReturnValueOnce({
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: 'cs_b',
+            payment_status: 'paid',
+            amount_total: 12000,
+            payment_intent: 'pi_b',
+            metadata: { registrationId: 'registration-2', eventId: 'event-1' },
+          },
+        },
+      });
+
+    const [first, second] = await Promise.all([
+      POST(webhookRequest()),
+      POST(webhookRequest()),
+    ]);
+
+    const confirmed = mem.registrations.filter(
+      (row) => row.status === 'CONFIRMED'
     );
-    mocks.registrationCount
-      .mockResolvedValueOnce(1)
-      .mockResolvedValueOnce(1);
-
-    const response = await POST(webhookRequest());
-
-    expect(response.status).toBe(500);
-    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
+    expect(confirmed).toHaveLength(1);
+    expect([first.status, second.status].sort()).toEqual([200, 500]);
+    expect(
+      mem.registrations.filter((row) => row.status === 'PENDING')
+    ).toHaveLength(1);
   });
 
   it('confirms a delayed payment when serialized capacity is still available', async () => {
-    mocks.constructEvent.mockReturnValue(completedEvent());
-    mocks.registrationFindUnique.mockResolvedValue(
-      pendingRegistration({
-        inventoryExpiresAt: new Date(Date.now() - 1_000),
-      })
-    );
-    mocks.registrationCount
-      .mockResolvedValueOnce(0)
-      .mockResolvedValueOnce(0);
-    mocks.registrationUpdate.mockResolvedValue({
-      id: 'registration-1',
-      eventId: 'event-1',
-      status: 'CONFIRMED',
+    const mem = createInventoryMemory({
+      registrations: [
+        pendingRegistration({
+          inventoryExpiresAt: new Date(Date.now() - 1_000),
+        }),
+      ],
     });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedEvent());
 
     const response = await POST(webhookRequest());
 
     expect(response.status).toBe(200);
-    expect(mocks.registrationUpdate).toHaveBeenCalledTimes(1);
+    expect(mem.registrations[0]?.status).toBe('CONFIRMED');
+    expect(mem.registrations[0]?.paidAmountCents).toBe(12000);
+    expect(mem.registrations[0]?.stripePaymentId).toBe('pi_test_1');
+    expect(mem.registrations[0]?.inventoryExpiresAt).toBeNull();
   });
 });
 
@@ -526,25 +747,27 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
   });
 
   it('does not demote a CONFIRMED registration when the event is in demoMode', async () => {
-    mocks.constructEvent.mockReturnValue(completedEvent());
-    mocks.registrationFindUnique.mockResolvedValue({
-      ...pendingRegistration({
-        event: { totalCapacity: 1, demoMode: true },
-      }),
-      status: 'CONFIRMED',
-      stripePaymentId: 'pi_test_1',
-      paidAmountCents: 12000,
+    const mem = createInventoryMemory({
+      registrations: [
+        {
+          ...pendingRegistration({
+            event: { totalCapacity: 1, demoMode: true },
+          }),
+          status: 'CONFIRMED',
+          stripePaymentId: 'pi_test_1',
+          paidAmountCents: 12000,
+        },
+      ],
     });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedEvent());
 
     const response = await POST(webhookRequest());
 
     expect(response.status).toBe(200);
-    const cancelledUpdates = mocks.registrationUpdate.mock.calls.filter(
-      (call) =>
-        (call[0] as { data?: { status?: string } } | undefined)?.data
-          ?.status === 'CANCELLED'
-    );
-    expect(cancelledUpdates).toHaveLength(0);
+    expect(mem.registrations[0]?.status).toBe('CONFIRMED');
+    expect(mem.registrations[0]?.stripePaymentId).toBe('pi_test_1');
+    expect(mem.registrations[0]?.paidAmountCents).toBe(12000);
   });
 
   it('records payment ids on an already-CANCELLED demoMode registration instead of 500', async () => {
@@ -672,16 +895,15 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
 
     expect(response.status).toBe(200);
     expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
-    expect(mocks.recordActivity).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: 'registration.captured_payment_rejected',
-        summary: expect.stringContaining('REFUND FAILED'),
-        fields: expect.objectContaining({
-          refundStatus: 'failed',
-          code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
-        }),
-      })
+    const stored = durableActivities.find(
+      (row) => row.name === 'registration.captured_payment_rejected'
     );
+    expect(stored).toBeDefined();
+    expect(stored?.eventId).toBe('event-1');
+    const payload = stored?.payload as MemoryRow | undefined;
+    expect(payload?.refundStatus).toBe('failed');
+    expect(payload?.code).toBe('ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED');
+    expect(String(payload?.summary ?? '')).toContain('REFUND FAILED');
   });
 
   it('treats a Stripe-rejected (status: failed) refund as failed, not refunded', async () => {
@@ -955,15 +1177,31 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
       paidAmountCents: 12000,
     });
     mocks.refundsCreate.mockResolvedValue({ id: 're_flaky', status: 'pending' });
-    // Fails once (a transient write error), then succeeds on retry.
-    mocks.pendingRefundUpsert
-      .mockRejectedValueOnce(new Error('transient write failure'))
-      .mockResolvedValueOnce(undefined);
+    const persist = mocks.pendingRefundUpsert.getMockImplementation();
+    let upsertAttempts = 0;
+    mocks.pendingRefundUpsert.mockImplementation(async (args) => {
+      upsertAttempts += 1;
+      if (upsertAttempts === 1) {
+        throw new Error('transient write failure');
+      }
+      if (!persist) throw new Error('missing pendingRefund upsert implementation');
+      return persist(args);
+    });
 
     const response = await POST(webhookRequest());
 
     expect(response.status).toBe(200);
     expect(mocks.pendingRefundUpsert).toHaveBeenCalledTimes(2);
+    expect(pendingRefundRows).toEqual([
+      expect.objectContaining({
+        stripeRefundId: 're_flaky',
+        paymentIntentId: 'pi_test_1',
+        subjectKind: 'REGISTRATION',
+        subjectId: 'registration-1',
+        eventId: 'event-1',
+        status: 'PENDING',
+      }),
+    ]);
   });
 
   it('refunds and cancels a PENDING group order paid on a demoMode event', async () => {
