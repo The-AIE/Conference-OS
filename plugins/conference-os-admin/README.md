@@ -8,8 +8,8 @@ role permissions, confirmation points, and audit logging. This plugin is the
 from in-app **promotion playbooks** (`src/lib/promotions/skills/`), which
 generate paid-ad asset packs.
 
-ConferenceOS is proprietary software (not open source). These skills are
-licensed with the product — not an OSI public license.
+ConferenceOS is open source under the GNU Affero General Public License v3.0
+or later (AGPL-3.0-or-later). These skills ship under the same license.
 
 ## Who it's for
 

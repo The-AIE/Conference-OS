@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 /**
- * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
- * Unauthorized copying, modification, or distribution of this file,
- * via any medium, is strictly prohibited.
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Pack the organizer skills library (plugins/conference-os-admin) into a
  * standalone zip for distribution / conferenceos.io lead magnet.
@@ -60,12 +59,15 @@ try {
     path.join(bundleRoot, "LICENSE-NOTICE.txt"),
     [
       "ConferenceOS Organizer Skills Library",
-      "Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.",
+      "Copyright (c) 2026 Mark R. Hinkle",
+      "SPDX-License-Identifier: AGPL-3.0-or-later",
       "",
-      "This bundle is proprietary software provided for use with ConferenceOS.",
-      "It is licensed, not sold. ConferenceOS is not open source.",
-      "See the ConferenceOS LICENSE, EULA, and CONTRIBUTING terms in the product",
-      "repository for ownership and contribution rules.",
+      "This bundle is part of ConferenceOS and is free software: you can",
+      "redistribute it and/or modify it under the terms of the GNU Affero General",
+      "Public License as published by the Free Software Foundation, either",
+      "version 3 of the License, or (at your option) any later version.",
+      "It is distributed WITHOUT ANY WARRANTY. See the LICENSE file in the",
+      "ConferenceOS repository or <https://www.gnu.org/licenses/agpl-3.0.html>.",
       "",
     ].join("\n")
   );

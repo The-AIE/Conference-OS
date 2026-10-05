@@ -2,9 +2,9 @@
   "name": "conference-os",
   "version": "1.0.0",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-or-later",
   "author": "Mark R. Hinkle",
-  "copyright": "Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.",
+  "copyright": "Copyright (c) 2026 Mark R. Hinkle",
   "scripts": {
     "dev": "next dev -p 3111",
     "predev": "node scripts/gen-organizer-nav.mjs && node scripts/gen-report-registry.mjs",

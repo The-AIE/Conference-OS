@@ -88,5 +88,16 @@ live, and the agent write surface is incomplete. See
 
 ## Ownership and license
 
-ConferenceOS is proprietary software owned by Mark R. Hinkle, Copyright (c) 2026. All Rights Reserved. It is licensed, not sold. See [`LICENSE`](./LICENSE),
-[`docs/EULA.md`](./docs/EULA.md), and [`CONTRIBUTING.md`](./CONTRIBUTING.md).
+Copyright (c) 2026 Mark R. Hinkle. ConferenceOS is open source software
+licensed under the [GNU Affero General Public License v3.0 or later](./LICENSE)
+(`AGPL-3.0-or-later`).
+
+In plain terms: you can run, study, modify, and redistribute ConferenceOS. If
+you modify it and let people use your modified version over a network (for
+example, hosting it for your own conference), you must offer those users the
+source code of your modified version under the same license (AGPL section 13).
+
+Contributions are accepted under the Developer Certificate of Origin; see
+[`CONTRIBUTING.md`](./CONTRIBUTING.md). The ConferenceOS and All Things AI names
+and logos are not licensed under the AGPL. Operator terms shown at first-run
+setup live in [`docs/EULA.md`](./docs/EULA.md).

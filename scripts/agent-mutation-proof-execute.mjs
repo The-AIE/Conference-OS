@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 
 /**
- * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
- * Unauthorized copying, modification, or distribution of this file,
- * via any medium, is strictly prohibited.
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Advisory mutation-proof executor (#1487). Runs from the PR head on an
  * unprivileged pull_request rail. Parse-only claim checking stays in

@@ -1,7 +1,6 @@
 /**
- * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
- * Unauthorized copying, modification, or distribution of this file,
- * via any medium, is strictly prohibited.
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';

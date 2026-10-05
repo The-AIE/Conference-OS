@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Bounded Playwright browser + OS-deps install for GitHub Actions.
-# Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+# Copyright (c) 2026 Mark R. Hinkle
+# SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # #1397 / #1415 / #1423 / #1433: apt/dpkg is not kill-safe, so a wedged
 # install must still fail the job in bounded time.

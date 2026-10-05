@@ -25,22 +25,26 @@ all differ from your training data. Read the relevant guide in
 `node_modules/next/dist/docs/` before writing any code. Heed deprecation
 notices.
 
-## Proprietary / IP posture
+## License / IP posture
 
-ConferenceOS is proprietary software owned by **Mark R. Hinkle**:
-Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved. It is licensed, not
-sold; `LICENSE`, `docs/EULA.md`, `AUTHORSHIP.md`, and `CONTRIBUTING.md` are the
-authoritative ownership and contribution terms.
+ConferenceOS is open source under the **GNU Affero General Public License
+v3.0 or later** (`AGPL-3.0-or-later`), Copyright (c) 2026 Mark R. Hinkle
+(owner decision on #1071). `LICENSE`, `docs/EULA.md`, `AUTHORSHIP.md`, and
+`CONTRIBUTING.md` are the authoritative license and contribution terms.
 
-1. **Never describe ConferenceOS as open source and never add an OSI or other
-   public software license.** Factual references to third-party open-source
-   projects are fine, but must not imply ConferenceOS itself is open source.
+1. **Never add a different or additional license, and never add terms that
+   restrict AGPL rights** (no "no hosting", "no modification", or
+   "no reverse engineering" clauses in code, docs, or the setup terms).
+   Trademarks (ConferenceOS, All Things AI names and logos) are not licensed
+   by the AGPL.
 2. **Every new first-party `.ts`, `.tsx`, `.mjs`, or `.js` source file carries
-   the standard copyright header.** Stage new files, run
+   the standard copyright + `SPDX-License-Identifier: AGPL-3.0-or-later`
+   header.** Stage new files, run
    `node scripts/add-copyright-headers.mjs`, review, restage. Safe to rerun;
    preserves shebangs and `use client` / `use server` directives.
-3. **Sign every commit** (`git commit -s`) — contributions are accepted only
-   under the IP-assignment CLA in `CONTRIBUTING.md`, the DCO check enforces
+3. **Sign every commit** (`git commit -s`) — contributions are accepted under
+   the Developer Certificate of Origin in `CONTRIBUTING.md` (no CLA or IP
+   assignment), the DCO check enforces
    the trailer, and the `prepare-commit-msg` hook (installed by `postinstall`
    via `scripts/setup-hooks.sh`) backstops it.
 4. **Do not imply unfinished legal controls are live** (first-run EULA

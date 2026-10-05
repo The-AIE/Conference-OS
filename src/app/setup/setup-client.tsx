@@ -1,8 +1,7 @@
 "use client";
 /**
- * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
- * Unauthorized copying, modification, or distribution of this file,
- * via any medium, is strictly prohibited.
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
 import { useEffect, useState, useTransition } from "react";
@@ -329,7 +328,7 @@ export default function SetupClient() {
           <CardDescription>
             No admin account exists yet. As the first user, you can claim the
             admin role — the rest of setup is admin-only. Review and accept the
-            EULA to continue.
+            license and operator terms to continue.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -378,7 +377,7 @@ export default function SetupClient() {
             </div>
             <div
               role="region"
-              aria-label="End-User License Agreement"
+              aria-label="License and operator terms"
               tabIndex={0}
               className="h-64 overflow-y-auto rounded-lg border bg-background p-4 text-xs leading-relaxed text-foreground/90 whitespace-pre-wrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -400,7 +399,7 @@ export default function SetupClient() {
             />
             <div className="space-y-1">
               <Label htmlFor="eula-accept" className="cursor-pointer font-normal">
-                I have read and accept the EULA (version {EULA_VERSION})
+                I have read and accept the license and operator terms (version {EULA_VERSION})
               </Label>
               {alreadyAcceptedEula && (
                 <p id="eula-already-accepted" className="text-xs text-muted-foreground">

@@ -1,7 +1,6 @@
 /**
- * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
- * Unauthorized copying, modification, or distribution of this file,
- * via any medium, is strictly prohibited.
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -157,7 +156,7 @@ describe("claimAdminRole EULA gate", () => {
     expect(result).toEqual({
       success: false,
       error:
-        "You must accept the End-User License Agreement to complete setup.",
+        "You must accept the license and operator terms to complete setup.",
     });
     expect(mocks.eulaCreate).not.toHaveBeenCalled();
     expect(mocks.updateUserMetadata).not.toHaveBeenCalled();
@@ -168,7 +167,7 @@ describe("claimAdminRole EULA gate", () => {
 
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toMatch(/End-User License Agreement/i);
+      expect(result.error).toMatch(/license and operator terms/i);
     }
     expect(mocks.eulaCreate).not.toHaveBeenCalled();
     expect(mocks.updateUserMetadata).not.toHaveBeenCalled();

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Shared helpers for release-manager scripts.
-# Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+# Copyright (c) 2026 Mark R. Hinkle
+# SPDX-License-Identifier: AGPL-3.0-or-later
 
 set -euo pipefail
 

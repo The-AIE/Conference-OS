@@ -1,8 +1,7 @@
 'use client';
 /**
- * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
- * Unauthorized copying, modification, or distribution of this file,
- * via any medium, is strictly prohibited.
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
 import {
@@ -1488,7 +1487,13 @@ export default function PublicLayoutClient({
                 </a>{' '}
                 — the first AI-native, agent-run conference operating system.
               </p>
-              <p>&copy; 2026 ConferenceOS. All rights reserved.</p>
+              <p>
+                &copy; 2026 Mark R. Hinkle. ConferenceOS is open source under the{' '}
+                <a href="https://www.gnu.org/licenses/agpl-3.0.html" className="underline" rel="license noopener noreferrer" target="_blank">
+                  GNU AGPLv3
+                </a>
+                .
+              </p>
             </div>
           </div>
         </footer>

@@ -1,7 +1,6 @@
 /**
- * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
- * Unauthorized copying, modification, or distribution of this file,
- * via any medium, is strictly prohibited.
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 // See src/app/(public)/page.tsx for why this changed from force-dynamic to ISR —
 // same fix, same reasoning (this route is one of the two Lighthouse CI

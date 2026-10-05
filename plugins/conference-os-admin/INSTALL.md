@@ -8,8 +8,8 @@ These skills drive a **live ConferenceOS deployment** over MCP. You need:
 3. An MCP-capable agent (Claude Code, Cursor, or any MCP client)  
 4. This skills folder installed where your agent loads `SKILL.md` files  
 
-ConferenceOS is proprietary software. The skills are for authorized use with
-your deployment — not an open-source product license.
+ConferenceOS, including these skills, is open source under the GNU Affero
+General Public License v3.0 or later (AGPL-3.0-or-later).
 
 ## 1. Mint credentials (never paste keys into chat)
 

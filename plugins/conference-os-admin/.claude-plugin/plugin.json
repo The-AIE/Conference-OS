@@ -5,6 +5,6 @@
   "author": { "name": "Mark R. Hinkle", "url": "https://github.com/mrhinkle" },
   "homepage": "https://conferenceos.io/organizer-skills",
   "repository": "https://github.com/The-AIE/conference-os",
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-or-later",
   "keywords": ["conference-os", "admin", "operations", "mcp", "events", "organizer-skills"]
 }
