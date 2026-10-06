@@ -493,7 +493,7 @@ export default function PublicLayoutClient({
   const [menuSession, setMenuSession] = useState(0);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileMenuRef = useRef<HTMLElement | null>(null);
-  const [, setHomepageCampaignPhase] = useState(
+  const [homepageCampaignPhase, setHomepageCampaignPhase] = useState(
     initialHomepageCampaignPhase,
   );
   const params = useParams();
@@ -576,11 +576,17 @@ export default function PublicLayoutClient({
     registerCtaLabel === 'Buy Tickets'
       ? 'Buy tickets for this event'
       : 'Register for this event';
-  const showHeaderCta = Boolean(eventSlug) && showRegisterCta;
-  const headerCtaHref = registerHref;
-  const headerCtaExternal = registerExternal;
-  const headerCtaLabel = registerCtaLabel;
-  const headerCtaAriaLabel = registerCtaAriaLabel;
+  const homepageCampaignCta =
+    brandReady && !eventSlug && pathname === '/'
+      ? homepageCampaignPhase?.primaryCta ?? null
+      : null;
+  const showHeaderCta = eventSlug
+    ? showRegisterCta
+    : homepageCampaignCta !== null;
+  const headerCtaHref = homepageCampaignCta?.href ?? registerHref;
+  const headerCtaExternal = homepageCampaignCta?.external ?? registerExternal;
+  const headerCtaLabel = homepageCampaignCta?.text ?? registerCtaLabel;
+  const headerCtaAriaLabel = homepageCampaignCta?.text ?? registerCtaAriaLabel;
   // #851: fail-closed — omit Submit a Talk until brand payload confirms CFP open.
   const cfpOpen = currentBrand?.cfpOpen === true;
   // #832: an organizer-configured override takes over the header nav for
@@ -683,7 +689,15 @@ export default function PublicLayoutClient({
   // Navigation editor. Never append archive links outside that configuration;
   // an intentionally empty override must stay empty on desktop and mobile.
   const barEntries = eventsBar?.eventNav ?? [];
-  const barCta = eventsBar?.cta ?? null;
+  const barCta =
+    !eventSlug && homepageCampaignCta
+      ? {
+          href: homepageCampaignCta.href,
+          external: Boolean(homepageCampaignCta.external),
+          label: homepageCampaignCta.text,
+          ariaLabel: homepageCampaignCta.text,
+        }
+      : eventsBar?.cta ?? null;
   const barCtaCurrent =
     eventSlug && barCta && !barCta.external && isNavItemActive(pathname, { href: barCta.href })
       ? ('page' as const)
@@ -1328,7 +1342,17 @@ export default function PublicLayoutClient({
                   linkClassName={mobileNavLinkClass}
                   onNavigate={closeMenu}
                 />
-
+                {homepageCampaignCta ? (
+                  <NavAnchor
+                    href={homepageCampaignCta.href}
+                    external={homepageCampaignCta.external}
+                    className={mobileRegisterCtaClass}
+                    aria-label={homepageCampaignCta.text}
+                    onClick={() => setSidebarOpen(false)}
+                  >
+                    {homepageCampaignCta.text}
+                  </NavAnchor>
+                ) : null}
               </nav>
             </div>
           )}

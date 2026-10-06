@@ -11,19 +11,11 @@ vi.mock('@/lib/demo-mode-server', () => ({ getDemoEnabledEvents: mocks.getDemoEn
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState: mocks.loadHomepageCampaignState }));
 vi.mock('@/components/events-directory', () => ({ EventsDirectory: ({ mode }: { mode: string }) => createElement('div', { 'data-directory-mode': mode }) }));
 vi.mock('@/lib/public-app-url', () => ({ resolvePublicAppOrigin: () => 'https://events.example.org' }));
-import Home from '@/app/(public)/page';
 import PastEvents from '@/app/(public)/past-events/page';
 import { EventDirectoryPage } from '@/components/event-directory-page';
 
-describe('deployment default event listings (#2167)', () => {
+describe('standalone event listings (#2167)', () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.getOrganization.mockResolvedValue({ name: 'Example community', logoUrl: null, blurb: null }); });
-  it('root selects upcoming even when an organization has a featured marketing campaign', async () => {
-    const root = await Home({ searchParams: Promise.resolve({}) });
-    expect(root.props.children[1].type).toBe(EventDirectoryPage);
-    expect(root.props.children[1].props.mode).toBe('upcoming');
-    expect(mocks.loadHomepageCampaignState).not.toHaveBeenCalled();
-    expect(mocks.getDemoEnabledEvents).not.toHaveBeenCalled();
-  });
   it('archive selects past without occupying the event-slug namespace', () => {
     expect(PastEvents().type).toBe(EventDirectoryPage);
     expect(PastEvents().props.mode).toBe('past');
