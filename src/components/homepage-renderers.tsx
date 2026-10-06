@@ -125,6 +125,8 @@ export interface HomeRenderContext {
   posts: HomePost[];
   pastSpeakers: PastSpeaker[];
   marqueeItems: MarqueeEntry[];
+  /** Event-scoped organizations for the featured event's hero strip. */
+  attendeeOrganizations: MarqueeEntry[];
   reelUrl: string | null;
   heroBgImageUrl: string | null;
   heroBgVideoUrl: string | null;

@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { format } from 'date-fns';
 import { ArrowUpRight, Calendar, MapPin } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { CompanyMarquee } from '@/components/company-marquee';
 import { CountdownTimer } from '@/components/countdown-timer';
 import { heroHasStillMedia, renderHeroMedia } from '@/components/homepage/hero-media';
 import { HeroSaveTheDateForm } from '@/components/homepage/hero-save-the-date-form';
@@ -129,12 +130,12 @@ export function renderFeaturedEventHero(
   const inline = saveTheDateInline(ctx);
   const subhead = ctx.featured ? (ctx.org?.heroSubhead ?? ctx.featured.description) : null;
 
-  return (
-    <section
-      className="relative flex min-h-[calc(100vh-4rem)] items-center justify-center overflow-hidden"
-      style={{ backgroundColor: '#0B1426' }}
-      data-page-hero
-    >
+  const hero = (
+      <section
+        className="relative flex min-h-[calc(100vh-4rem)] items-center justify-center overflow-hidden"
+        style={{ backgroundColor: '#0B1426' }}
+        data-page-hero
+      >
       {heroHasStillMedia(ctx, config) ? null : (
         <SpaceHeroBg seed={42} starCount={45} shootingStarCount={2} preload />
       )}
@@ -259,6 +260,27 @@ export function renderFeaturedEventHero(
       </div>
 
       <div className="absolute bottom-0 left-0 right-0 h-32 bg-gradient-to-t from-[#0B1426] to-transparent" />
-    </section>
+      </section>
+  );
+
+  if (!ctx.onFeaturedEventPage || !ctx.featured || ctx.attendeeOrganizations.length === 0) {
+    return hero;
+  }
+
+  return (
+    <>
+      {hero}
+      <section
+        className="border-b border-white/10 bg-space-900 py-8"
+        style={{ backgroundColor: '#0B1426' }}
+        aria-label={`Organizations at ${ctx.featured.name}`}
+        data-testid="attendee-orgs-marquee"
+      >
+        <p className="mb-4 text-center text-xs uppercase tracking-widest text-white/55">
+          Organizations at {ctx.featured.name}
+        </p>
+        <CompanyMarquee items={ctx.attendeeOrganizations} />
+      </section>
+    </>
   );
 }

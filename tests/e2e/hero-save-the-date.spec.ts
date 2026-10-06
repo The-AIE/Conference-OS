@@ -71,6 +71,7 @@ const ctx = {
   posts: [],
   pastSpeakers: [],
   marqueeItems: [],
+  attendeeOrganizations: [],
   reelUrl: null,
   heroBgImageUrl: null,
   heroBgVideoUrl: null,

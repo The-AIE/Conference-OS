@@ -21,9 +21,14 @@
  */
 
 import type { Metadata } from 'next';
+import Image from 'next/image';
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { prisma } from '@/lib/db';
+import {
+  ATAI_2027_RALEIGH_GALLERY,
+  isAllThingsAi2027,
+} from '@/lib/atai-2027-public-content';
 
 export const revalidate = 60;
 
@@ -31,7 +36,23 @@ export const revalidate = 60;
 async function loadAboutData() {
   try {
     return await prisma.organization.findFirst({
-      include: { featuredEvent: { include: { venue: true } } },
+      select: {
+        name: true,
+        tagline: true,
+        blurb: true,
+        location: true,
+        contactEmail: true,
+        featuredEvent: {
+          select: {
+            name: true,
+            slug: true,
+            startDate: true,
+            endDate: true,
+            description: true,
+            venue: { select: { name: true, city: true } },
+          },
+        },
+      },
     });
   } catch {
     // A missing table must degrade, not 500 — same contract as the homepage.
@@ -63,6 +84,7 @@ export default async function AboutPage() {
 
   const eyebrow = org ? `About ${org.name}` : 'About ConferenceOS';
   const heading = org?.tagline ?? 'Events organized with clarity';
+  const showAtaiGallery = isAllThingsAi2027(org?.name, event?.slug);
 
   return (
     <section
@@ -123,6 +145,37 @@ export default async function AboutPage() {
               private organizer tools or attendee information.
             </p>
           </>
+        )}
+
+        {showAtaiGallery && (
+          <section className="mt-14" aria-labelledby="raleigh-gallery-heading">
+            <h2 id="raleigh-gallery-heading" className="text-2xl font-semibold">
+              All Things AI brings people together in Raleigh
+            </h2>
+            <p className="mt-3 text-base leading-7 text-white/75">
+              Our conference is part of a year-round community of builders,
+              business leaders, and curious learners. Come for the ideas, stay
+              for the people and the city we call home.
+            </p>
+            <div className="mt-7 grid gap-5 sm:grid-cols-2">
+              {ATAI_2027_RALEIGH_GALLERY.map((photo) => (
+                <figure key={photo.src} className="overflow-hidden rounded-xl bg-white/5">
+                  <Image
+                    src={photo.src}
+                    alt={photo.alt}
+                    width={photo.width}
+                    height={photo.height}
+                    className="aspect-[3/2] w-full object-cover"
+                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 480px"
+                  />
+                  <figcaption className="flex flex-wrap justify-between gap-x-3 gap-y-1 px-4 py-3 text-sm text-white/75">
+                    <span>{photo.caption}</span>
+                    {'credit' in photo && <span>{photo.credit}</span>}
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          </section>
         )}
 
         <div className="mt-10 flex flex-wrap gap-4">

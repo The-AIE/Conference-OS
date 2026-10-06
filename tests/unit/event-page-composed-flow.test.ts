@@ -17,12 +17,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
+  attendeeOrganizationsLoader,
   buildHomeRenderContext,
   findUnique,
   getOrganization,
   loadHomepageCampaignState,
   standardLoaderCalls,
 } = vi.hoisted(() => ({
+  attendeeOrganizationsLoader: vi.fn(),
   buildHomeRenderContext: vi.fn(),
   findUnique: vi.fn(),
   getOrganization: vi.fn(),
@@ -81,7 +83,7 @@ vi.mock('@/lib/event-reviews-data', () => ({
 }));
 vi.mock('@/lib/public-preview-queries', () => ({
   countEventPublishedSessions: async () => 0,
-  loadEventAttendeeOrganizationsPage: async () => ({ items: [], nextCursor: null }),
+  loadEventAttendeeOrganizationsPage: attendeeOrganizationsLoader,
   loadEventCommunityPartners: async () => [],
   loadEventFeaturedKeynotes: async () => [],
   loadEventFeaturedSessions: async () => {
@@ -197,6 +199,8 @@ describe('featured event page composition (#1973)', () => {
     buildHomeRenderContext.mockResolvedValue({ flowMarker: 'ctx' });
     getOrganization.mockResolvedValue(null);
     standardLoaderCalls.length = 0;
+    attendeeOrganizationsLoader.mockReset();
+    attendeeOrganizationsLoader.mockResolvedValue({ items: [], nextCursor: null });
     findUnique.mockResolvedValue(event());
   });
 
@@ -224,6 +228,7 @@ describe('featured event page composition (#1973)', () => {
     expect(buildHomeRenderContext).toHaveBeenCalledWith(state, {
       featuredEventCta: null,
       onFeaturedEventPage: true,
+      attendeeOrganizations: [],
     });
     expect(html).toContain('data-mock="EventWrapper"');
     expect(html).toContain('data-mock="PhaseBridge"');
@@ -237,6 +242,34 @@ describe('featured event page composition (#1973)', () => {
     expect(html).not.toContain('data-mock="TestimonialsSection"');
     // …and none of its queries ran.
     expect(standardLoaderCalls).toEqual([]);
+    expect(attendeeOrganizationsLoader).toHaveBeenCalledWith({ eventId: EVENT_ID });
+  });
+
+  it('passes curated attendee organizations to the composed event hero', async () => {
+    attendeeOrganizationsLoader.mockResolvedValue({
+      items: [
+        { name: 'IBM', logoUrl: 'https://example.test/ibm.svg' },
+        { name: 'Fidelity Investments', logoUrl: 'https://example.test/fidelity.svg' },
+      ],
+      nextCursor: null,
+    });
+    const state = campaignState();
+    loadHomepageCampaignState.mockResolvedValue(state);
+
+    await render();
+
+    expect(buildHomeRenderContext).toHaveBeenCalledWith(state, {
+      featuredEventCta: null,
+      onFeaturedEventPage: true,
+      attendeeOrganizations: [
+        { name: 'IBM', imageUrl: 'https://example.test/ibm.svg', kind: 'company' },
+        {
+          name: 'Fidelity Investments',
+          imageUrl: 'https://example.test/fidelity.svg',
+          kind: 'company',
+        },
+      ],
+    });
   });
 
   it('hands the composed hero the external ticket URL, never this page (#1973 r2)', async () => {
@@ -250,6 +283,7 @@ describe('featured event page composition (#1973)', () => {
     expect(buildHomeRenderContext).toHaveBeenCalledWith(state, {
       featuredEventCta: { href: 'https://tickets.example/helios', external: true },
       onFeaturedEventPage: true,
+      attendeeOrganizations: [],
     });
   });
 
@@ -276,6 +310,7 @@ describe('featured event page composition (#1973)', () => {
     expect(buildHomeRenderContext).toHaveBeenCalledWith(state, {
       featuredEventCta: { href: '/events/helios-2027/register', external: false },
       onFeaturedEventPage: true,
+      attendeeOrganizations: [],
     });
   });
 
@@ -299,6 +334,7 @@ describe('featured event page composition (#1973)', () => {
         label: 'Get the announcements',
       },
       onFeaturedEventPage: true,
+      attendeeOrganizations: [],
     });
   });
 

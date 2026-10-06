@@ -79,6 +79,7 @@ function context(programDays: unknown): HomeRenderContext {
     posts: [],
     pastSpeakers: [],
     marqueeItems: [],
+    attendeeOrganizations: [],
     reelUrl: null,
     heroBgImageUrl: null,
     heroBgVideoUrl: null,

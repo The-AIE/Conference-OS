@@ -187,6 +187,7 @@ const fullCtx: HomeRenderContext = {
       kind: 'company',
     },
   ],
+  attendeeOrganizations: [],
   reelUrl: 'https://reel.public.blob.vercel-storage.com/reel.mp4',
   heroBgImageUrl: 'https://example.test/hero.jpg',
   heroBgVideoUrl: 'https://example.test/hero.mp4',
@@ -217,6 +218,7 @@ const minimalCtx: HomeRenderContext = {
   posts: [],
   pastSpeakers: [],
   marqueeItems: [],
+  attendeeOrganizations: [],
   reelUrl: null,
   heroBgImageUrl: null,
   heroBgVideoUrl: null,
@@ -618,6 +620,32 @@ describe('HERO campaign CTA parity', () => {
     expect(html).toContain('>Get tickets</a>');
     expect(html).toContain('href="/events/helios-2027/schedule"');
     expect(html).toContain('>View schedule</a>');
+  });
+
+  it('renders attendee organizations below the featured event hero only on that event page', () => {
+    const attendeeOrganizations = [
+      { name: 'IBM', imageUrl: 'https://example.test/ibm.svg', kind: 'company' as const },
+      {
+        name: 'Fidelity Investments',
+        imageUrl: 'https://example.test/fidelity.svg',
+        kind: 'company' as const,
+      },
+    ];
+    const eventPageHtml = markup('HERO', {
+      ...featuredCtx,
+      onFeaturedEventPage: true,
+      attendeeOrganizations,
+    });
+    const heroEnd = eventPageHtml.indexOf('</section>');
+    const marquee = eventPageHtml.indexOf('data-testid="attendee-orgs-marquee"');
+
+    expect(marquee).toBeGreaterThan(heroEnd);
+    expect(eventPageHtml).toContain('aria-label="Organizations at Helios Summit 2027"');
+    expect(eventPageHtml).toContain('Organizations at Helios Summit 2027');
+    expect(eventPageHtml).toContain('data-mock="CompanyMarquee" data-count="2"');
+
+    const rootHtml = markup('HERO', { ...featuredCtx, attendeeOrganizations });
+    expect(rootHtml).not.toContain('data-testid="attendee-orgs-marquee"');
   });
 
   // #1973: on the featured event's own page the fallback button must never be

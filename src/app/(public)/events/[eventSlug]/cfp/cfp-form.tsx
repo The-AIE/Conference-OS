@@ -192,6 +192,23 @@ export default function CfpForm({
           {statusLine ? (
             <p className="text-lg text-gray-600 mb-2">{statusLine}</p>
           ) : null}
+          <p className="mt-4 text-base text-gray-600">
+            Need help shaping your proposal? Read our{' '}
+            <a
+              href="https://staging.allthingsai.org/speakers/submission-faq"
+              className="font-medium text-nebula-700 underline underline-offset-2 hover:text-nebula-800"
+            >
+              guide to giving a great talk
+            </a>{' '}
+            and browse the{' '}
+            <a
+              href="https://staging.allthingsai.org/speakers/resources"
+              className="font-medium text-nebula-700 underline underline-offset-2 hover:text-nebula-800"
+            >
+              presentation resources
+            </a>
+            .
+          </p>
         </div>
 
         {pastTalkExamples.length > 0 && (

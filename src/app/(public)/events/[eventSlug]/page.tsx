@@ -322,7 +322,18 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       heroCtaLabel: event.pageConfig?.heroCtaLabel,
       heroCtaHref: event.pageConfig?.heroCtaHref,
     });
-    const ctx = await buildHomeRenderContext(campaignState, { featuredEventCta, onFeaturedEventPage: true });
+    const attendeeOrgsPage = await loadEventAttendeeOrganizationsPage({
+      eventId: event.id,
+    });
+    const ctx = await buildHomeRenderContext(campaignState, {
+      featuredEventCta,
+      onFeaturedEventPage: true,
+      attendeeOrganizations: attendeeOrgsPage.items.map((org) => ({
+        name: org.name,
+        imageUrl: org.logoUrl,
+        kind: 'company' as const,
+      })),
+    });
     return (
       <EventWrapper
         eventSlug={eventSlug}

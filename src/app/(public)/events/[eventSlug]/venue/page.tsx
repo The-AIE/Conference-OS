@@ -6,8 +6,15 @@ export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
+import Image from 'next/image';
 import Link from 'next/link';
 import { MapPin } from 'lucide-react';
+import {
+  ATAI_2027_RALEIGH_GALLERY,
+  ATAI_2027_ROOM_TO_GROW,
+  getAtai2027VenueHero,
+  isAllThingsAi2027Event,
+} from '@/lib/atai-2027-public-content';
 
 interface VenuePageProps {
   params: Promise<{
@@ -61,6 +68,8 @@ export default async function VenuePage({ params }: VenuePageProps) {
   }
 
   const venue = event.venue;
+  const hero = getAtai2027VenueHero({ eventSlug, venue });
+  const showAtaiGallery = isAllThingsAi2027Event(eventSlug);
 
   return (
     <div className="bg-white py-16">
@@ -84,6 +93,71 @@ export default async function VenuePage({ params }: VenuePageProps) {
 
         <h1 className="text-3xl font-bold text-gray-900 mb-2">Venue</h1>
         <p className="text-gray-600 mb-10">{event.name}</p>
+
+        {hero && (
+          <figure className="mb-12 overflow-hidden rounded-2xl bg-gray-950">
+            <Image
+              src={hero.src}
+              alt={hero.alt}
+              width={hero.width}
+              height={hero.height}
+              priority
+              className="max-h-[34rem] w-full object-cover"
+              sizes="100vw"
+            />
+            <figcaption className="flex flex-wrap justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm text-white/80 sm:px-6">
+              <span>{hero.caption}</span>
+              <span>{hero.credit}</span>
+            </figcaption>
+          </figure>
+        )}
+
+        {showAtaiGallery && (
+          <section
+            className="mb-12 grid gap-8 overflow-hidden rounded-2xl bg-[#0B1426] text-white md:grid-cols-[1.1fr_0.9fr]"
+            aria-labelledby="room-to-grow-heading"
+          >
+            <div className="p-6 sm:p-8 lg:p-10">
+              <p className="text-sm font-semibold uppercase tracking-[0.18em] text-[#8bc0ff]">
+                Raleigh is growing with us
+              </p>
+              <h2
+                id="room-to-grow-heading"
+                className="mt-3 text-2xl font-bold sm:text-3xl"
+              >
+                Room to grow
+              </h2>
+              <p className="mt-4 max-w-xl leading-7 text-white/75">
+                The convention-center expansion begins with the relocated Red
+                Hat Amphitheater, bringing another place to gather to downtown.
+                We’re excited to grow alongside a city making room for more
+                ideas, events, and community.
+              </p>
+              <a
+                href={ATAI_2027_ROOM_TO_GROW.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-5 inline-flex min-h-11 items-center font-medium text-[#8bc0ff] underline underline-offset-4 hover:text-white"
+              >
+                See the amphitheater project
+              </a>
+            </div>
+            <figure className="flex flex-col bg-black/20">
+              <Image
+                src={ATAI_2027_ROOM_TO_GROW.src}
+                alt={ATAI_2027_ROOM_TO_GROW.alt}
+                width={ATAI_2027_ROOM_TO_GROW.width}
+                height={ATAI_2027_ROOM_TO_GROW.height}
+                className="h-full min-h-64 w-full object-cover"
+                sizes="(max-width: 768px) 100vw, 45vw"
+              />
+              <figcaption className="flex flex-wrap justify-between gap-x-3 gap-y-1 px-4 py-3 text-sm text-white/75">
+                <span>{ATAI_2027_ROOM_TO_GROW.caption}</span>
+                <span>{ATAI_2027_ROOM_TO_GROW.credit}</span>
+              </figcaption>
+            </figure>
+          </section>
+        )}
 
         {!venue ? (
           <p className="text-gray-500">
@@ -207,6 +281,43 @@ export default async function VenuePage({ params }: VenuePageProps) {
               <p className="text-gray-500">
                 Floor maps will be published closer to the event.
               </p>
+            )}
+
+            {showAtaiGallery && (
+              <section className="mt-14" aria-labelledby="raleigh-gallery-heading">
+                <h2
+                  id="raleigh-gallery-heading"
+                  className="mb-2 text-2xl font-bold text-gray-900"
+                >
+                  Explore downtown Raleigh
+                </h2>
+                <p className="mb-7 max-w-3xl text-gray-600">
+                  The conference continues beyond the convention center. Find
+                  a welcoming downtown, a lively local community, and plenty to
+                  discover nearby.
+                </p>
+                <div className="grid gap-5 sm:grid-cols-2">
+                  {ATAI_2027_RALEIGH_GALLERY.map((photo) => (
+                    <figure
+                      key={photo.src}
+                      className="overflow-hidden rounded-xl border border-gray-200 bg-white"
+                    >
+                      <Image
+                        src={photo.src}
+                        alt={photo.alt}
+                        width={photo.width}
+                        height={photo.height}
+                        className="aspect-[3/2] w-full object-cover"
+                        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 600px"
+                      />
+                      <figcaption className="flex flex-wrap justify-between gap-x-3 gap-y-1 px-4 py-3 text-sm text-gray-600">
+                        <span>{photo.caption}</span>
+                        {'credit' in photo && <span>{photo.credit}</span>}
+                      </figcaption>
+                    </figure>
+                  ))}
+                </div>
+              </section>
             )}
           </>
         )}

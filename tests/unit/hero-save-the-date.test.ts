@@ -71,6 +71,7 @@ function featuredContext(overrides: Partial<HomeRenderContext> = {}): HomeRender
     posts: [],
     pastSpeakers: [],
     marqueeItems: [],
+    attendeeOrganizations: [],
     reelUrl: null,
     heroBgImageUrl: null,
     heroBgVideoUrl: null,

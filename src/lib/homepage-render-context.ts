@@ -45,6 +45,8 @@ export interface BuildHomeRenderContextOptions {
   } | null;
   /** Set by the featured event's own page so nothing links back to itself. */
   readonly onFeaturedEventPage?: boolean;
+  /** Curated attendee organizations shown only on the featured event page. */
+  readonly attendeeOrganizations?: MarqueeEntry[];
 }
 
 export async function buildHomeRenderContext(
@@ -173,6 +175,7 @@ export async function buildHomeRenderContext(
     posts,
     pastSpeakers,
     marqueeItems,
+    attendeeOrganizations: options.attendeeOrganizations ?? [],
     reelUrl,
     heroBgImageUrl,
     heroBgVideoUrl,

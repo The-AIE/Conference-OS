@@ -43,6 +43,8 @@ describe('public About page (#751)', () => {
     // the organizer's own site. Identity now comes from the Organization
     // singleton, so it is editable at /organizer/organization.
     expect(aboutPage).toContain('prisma.organization.findFirst');
+    expect(aboutPage).toContain('select: {');
+    expect(aboutPage).toContain('contactEmail: true');
     expect(aboutPage).toContain('org?.tagline');
     expect(aboutPage).toContain('org.blurb');
     // ...and a fresh install with no Organization row still renders.
