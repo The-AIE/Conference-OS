@@ -23,6 +23,7 @@ import type { PublicBrandPayload } from '@/lib/public-brand';
 export type PublicFamilyEvent = {
   slug: string;
   name: string;
+  logoUrl?: string | null;
   /** "Apr 18–21" in the event's own timezone; null when dates are unusable. */
   dates: string | null;
   city: string | null;
@@ -45,7 +46,7 @@ export type PublicFamilyNav = {
    */
   featured: FeaturedEventsBar | null;
   /** Recent public event identities for soft navigation; does not add menu entries. */
-  pastEvents: Array<{ slug: string; name: string }>;
+  pastEvents: Array<{ slug: string; name: string; logoUrl?: string | null }>;
 };
 
 /** What the events bar shows: identity, the event's own nav, its ticket CTA. */
@@ -254,7 +255,7 @@ export function resolveEventsBar(
   if (featured && featured.event.slug === route.slug) return featured;
   const listed = family.pastEvents.find((event) => event.slug === route.slug);
   return {
-    event: listed ? { slug: listed.slug, name: listed.name, dates: null, city: null } : null,
+    event: listed ? { ...listed, dates: null, city: null } : null,
     eventNav: route.nav,
     cta: route.cta,
   };

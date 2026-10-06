@@ -71,7 +71,7 @@ const SITE_NAV = [
 ];
 /** The featured event's bar for eventRow(): Eventbrite tickets, so an external Register CTA. */
 const FEATURED_2027_BAR = {
-  event: { slug: 'brand-2027', name: 'Brand 2027', dates: 'Apr 18–21', city: 'Raleigh' },
+  event: { slug: 'brand-2027', name: 'Brand 2027', logoUrl: '/events/brand-2027/logo.svg', dates: 'Apr 18–21', city: 'Raleigh' },
   eventNav: publicEventNav('brand-2027', {
     externalTicketUrl: 'https://www.eventbrite.com/brand-2027',
     showRegister: true,
@@ -180,6 +180,7 @@ describe('brand payload: parent site and events bar (#1983)', () => {
     expect(brand?.family?.routeEvent).toEqual({
       slug: 'brand-2026',
       name: 'Brand 2026',
+      logoUrl: '/events/brand-2027/logo.svg',
       dates: 'Apr 27–28',
       city: 'Raleigh',
     });
@@ -260,7 +261,7 @@ describe('Past events menu query (#1983)', () => {
     expect(PAST_EVENTS_NAV_LIMIT).toBe(6);
     expect(mocks.eventFindMany).toHaveBeenCalledWith({
       where: pastEventsNavWhere(now, 'evt_2027'),
-      select: { slug: true, name: true },
+      select: { slug: true, name: true, logoUrl: true },
       orderBy: [{ endDate: 'desc' }, { id: 'desc' }],
       take: PAST_EVENTS_NAV_LIMIT,
     });

@@ -37,11 +37,11 @@ export function pastEventsNavWhere(
 export async function loadPastEventsNav(
   featuredEventId: string | null,
   now: Date = new Date()
-): Promise<Array<{ slug: string; name: string }>> {
+): Promise<Array<{ slug: string; name: string; logoUrl?: string | null }>> {
   try {
     return await prisma.event.findMany({
       where: pastEventsNavWhere(now, featuredEventId),
-      select: { slug: true, name: true },
+      select: { slug: true, name: true, logoUrl: true },
       orderBy: [{ endDate: 'desc' }, { id: 'desc' }],
       take: PAST_EVENTS_NAV_LIMIT,
     });

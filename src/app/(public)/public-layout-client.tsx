@@ -769,9 +769,9 @@ export default function PublicLayoutClient({
                 className="vt-events-identity flex min-h-11 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-3 text-sm xl:max-w-sm xl:flex-none"
                 data-testid="events-bar-identity"
               >
-                {brandReady && currentBrand?.logoUrl && (
+                {(barEvent.logoUrl || (brandReady && currentBrand?.logoUrl)) && (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={currentBrand.logoUrl} alt="" className="h-8 w-auto max-w-24 object-contain" />
+                  <img src={barEvent.logoUrl || currentBrand?.logoUrl || undefined} alt="" className="h-8 w-auto max-w-24 object-contain" />
                 )}
                 <span className="max-w-full truncate font-medium">{barEvent.name}</span>
                 {eventBarDetails(barEvent) ? (
@@ -950,6 +950,10 @@ export default function PublicLayoutClient({
                 className="vt-events-identity flex min-h-11 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-3 text-sm sm:text-base xl:max-w-sm xl:flex-none"
                 data-testid="events-bar-identity"
               >
+                {eventSlug && (barEvent.logoUrl || (brandReady && currentBrand?.logoUrl)) && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={barEvent.logoUrl || currentBrand?.logoUrl || undefined} alt="" className="h-8 w-auto max-w-24 object-contain" />
+                )}
                 <span className={`max-w-full truncate font-medium ${isBroadside ? 'text-stone-900' : 'text-white'}`}>
                   {barEvent.name}
                 </span>
@@ -1117,7 +1121,7 @@ export default function PublicLayoutClient({
                 there now, and `/events` is a 308 back to it (#657). */}
             <Link
               href={eventSlug ? `/events/${eventSlug}` : '/'}
-              className="vt-nav-brand flex min-h-11 min-w-0 shrink-0 items-center gap-2"
+              className="vt-nav-brand flex min-h-11 min-w-0 max-w-[35vw] shrink-0 items-center gap-2 sm:max-w-[22rem]"
               aria-label={logoLabel}
             >
               {/* #837: 56px tall. max-w rises with it — at the old 8rem a
@@ -1132,12 +1136,15 @@ export default function PublicLayoutClient({
                   457px at 360–414px wide and hid the menu button; 35vw fits
                   brand + Sign in + help + menu at 360, 375, 390 and 414px. */}
               {brandLogoUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
+                <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={brandLogoUrl}
-                  alt={brandName}
-                  className="h-14 w-auto max-w-[35vw] object-contain sm:max-w-[15rem]"
+                  alt={eventSlug ? '' : brandName}
+                  className={eventSlug ? 'h-8 w-auto max-w-[40%] shrink-0 object-contain' : 'h-14 w-auto max-w-[35vw] object-contain sm:max-w-[15rem]'}
                 />
+                {eventSlug && <span className="min-w-0 truncate text-sm font-medium">{brandName}</span>}
+                </>
               ) : currentBrand && brandName ? (
                 <span
                   className={`flex h-14 max-w-[35vw] items-center truncate text-base font-medium sm:max-w-[15rem] ${

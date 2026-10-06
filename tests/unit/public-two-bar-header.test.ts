@@ -271,6 +271,29 @@ describe('public shell: two bars, one family (#1983)', () => {
     expect(container.querySelector('#home-mobile-navigation nav[aria-label="Primary mobile"]')).not.toBeNull();
   });
 
+  it('preserves the destination logo when the shared layout still has the home seed', async () => {
+    const seed = siteBrand();
+    const featured = featuredBar();
+    featured.event = { ...featured.event, logoUrl: '/events/brand-2027/custom.svg' };
+    await render({ ...seed, family: family({ featured }) }, '/events/brand-2027', 'brand-2027');
+    expect(container.querySelector('[data-testid="events-bar-identity"] img')?.getAttribute('src')).toBe('/events/brand-2027/custom.svg');
+  });
+
+  it('shows an optional event logo beside the name in both header variants', async () => {
+    for (const familyEnabled of [false, true]) {
+      for (const logoUrl of ['/events/custom/logo.svg', null]) {
+        const brand = { ...eventBrand(), logoUrl, ...(familyEnabled ? { family: family() } : {}) };
+        await render(brand, '/events/brand-2027', 'brand-2027');
+        const identity = familyEnabled
+          ? container.querySelector('[data-testid="events-bar-identity"]')!
+          : container.querySelector('a[aria-label="Brand 2027 — home"]')!;
+        expect(identity.textContent).toContain('Brand 2027');
+        expect(identity.getAttribute('href')).toBe('/events/brand-2027');
+        expect(identity.querySelector('img')?.getAttribute('src') ?? null).toBe(logoUrl);
+      }
+    }
+  });
+
   it('renders the parent bar items with a disclosure dropdown, parent-site links in the same tab', async () => {
     await render(featuredEventSeed(), '/events/brand-2027', 'brand-2027');
     const parentNav = container.querySelector('nav[aria-label="Brand"]') as HTMLElement;

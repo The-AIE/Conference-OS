@@ -11,11 +11,16 @@ vi.mock('@/lib/demo-mode-server', () => ({ getDemoEnabledEvents: mocks.getDemoEn
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState: mocks.loadHomepageCampaignState }));
 vi.mock('@/components/events-directory', () => ({ EventsDirectory: ({ mode }: { mode: string }) => createElement('div', { 'data-directory-mode': mode }) }));
 vi.mock('@/lib/public-app-url', () => ({ resolvePublicAppOrigin: () => 'https://events.example.org' }));
+import UpcomingEvents from '@/app/(public)/upcoming-events/page';
 import PastEvents from '@/app/(public)/past-events/page';
 import { EventDirectoryPage } from '@/components/event-directory-page';
 
 describe('standalone event listings (#2167)', () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.getOrganization.mockResolvedValue({ name: 'Example community', logoUrl: null, blurb: null }); });
+  it('upcoming listing has its own route without replacing the homepage', () => {
+    expect(UpcomingEvents().type).toBe(EventDirectoryPage);
+    expect(UpcomingEvents().props.mode).toBe('upcoming');
+  });
   it('archive selects past without occupying the event-slug namespace', () => {
     expect(PastEvents().type).toBe(EventDirectoryPage);
     expect(PastEvents().props.mode).toBe('past');
@@ -24,7 +29,7 @@ describe('standalone event listings (#2167)', () => {
     const html = renderToStaticMarkup(await EventDirectoryPage({ mode }));
     expect(html).toContain('Example community');
     expect(html).toContain(`data-directory-mode="${mode}"`);
-    expect(html).toContain('href="/"');
+    expect(html).toContain('href="/upcoming-events"');
     expect(html).toContain('href="/past-events"');
     expect(html).not.toContain('All Things AI');
     expect(html).not.toContain('<main');

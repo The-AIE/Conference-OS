@@ -21,12 +21,9 @@ const source = readFileSync(
 
 describe('public header mobile reflow', () => {
   it('caps the brand logo to the viewport below sm and keeps the desktop cap', () => {
-    const logo = source.match(/<img\s+src=\{brandLogoUrl\}[\s\S]*?className="([^"]+)"/);
-    expect(logo).not.toBeNull();
-    const classes = logo![1].split(/\s+/);
-    expect(classes).toContain('max-w-[35vw]');
-    expect(classes).toContain('sm:max-w-[15rem]');
-    expect(classes).not.toContain('max-w-[15rem]');
-    expect(classes).toContain('object-contain');
+    expect(source).toContain('max-w-[35vw] shrink-0 items-center gap-2 sm:max-w-[22rem]');
+    expect(source).toContain("'h-8 w-auto max-w-[40%] shrink-0 object-contain'");
+    expect(source).toContain("'h-14 w-auto max-w-[35vw] object-contain sm:max-w-[15rem]'");
+
   });
 });

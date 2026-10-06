@@ -359,6 +359,7 @@ async function loadEventBrand(
     event: {
       slug: event.slug,
       name: event.name,
+      logoUrl: event.logoUrl,
       dates: formatEventBarDates(event.startDate, event.endDate, event.timezone),
       city: event.venue?.city?.trim() || null,
     },

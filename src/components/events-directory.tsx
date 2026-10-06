@@ -144,16 +144,17 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
       eventCardFeatureImageUrl(event) ?? (recordingId ? youtubeThumbnailUrl(recordingId) : null);
     const presenter = recordingId ? event.sessions[0]?.speakerName?.trim() || null : null;
 
+    // A full event navigation loads the matching public-layout brand seed.
     // #2037: no aria-label. `${primaryCta}: ${event.name}` hid the chip, date,
     // location, and CTA from the accessible name (WCAG 2.5.3). Name comes from
     // the wrapping Link's visible contents; href / target / rel stay as below.
     return (
-      <Link
+      <a
         href={href}
         {...linkProps}
-        className="group relative flex flex-col rounded-xl border border-white/10 bg-space-800 p-6 shadow-sm transition-all hover:border-nebula-400/60 hover:shadow-lg hover:shadow-nebula-900/40"
+        className={`group relative rounded-xl border border-white/10 bg-space-800 p-6 shadow-sm transition-all hover:border-nebula-400/60 hover:shadow-lg hover:shadow-nebula-900/40 ${showRegisterCta ? "grid gap-6 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : "flex flex-col"}`}
       >
-        <div className="mb-4 aspect-[16/9] w-full overflow-hidden rounded-lg bg-space-700">
+        <div className={`aspect-[16/9] w-full overflow-hidden rounded-lg bg-space-700 ${showRegisterCta ? "self-start" : "mb-4"}`}>
           {featureImageUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -183,9 +184,10 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
             </div>
           )}
         </div>
+        <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex-1">
           <div className="mb-2 flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-full bg-rocket-400/15 px-2.5 py-0.5 text-xs font-medium text-rocket-300">
+            <div className={showRegisterCta ? "text-xs font-medium text-rocket-300" : "inline-flex rounded-full bg-rocket-400/15 px-2.5 py-0.5 text-xs font-medium text-rocket-300"}>
               {typeChip}
             </div>
             {recordingId && (
@@ -239,7 +241,8 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
         <div className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-nebula-300 transition-all group-hover:gap-2">
           {primaryCta} <ArrowRight className="h-4 w-4" />
         </div>
-      </Link>
+        </div>
+      </a>
     );
   }
 
@@ -250,8 +253,12 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
             read twice in a row to screen readers (PR #830 review). Meetups
             and Archive keep theirs — the page doesn't title those. */}
         {mode !== 'past' && <section aria-label="Upcoming events">
+          {mode === 'all' && <nav aria-label="Event listings" className="mb-6 flex flex-wrap gap-6 text-sm font-medium">
+            <Link href="/upcoming-events" className="inline-flex min-h-11 items-center text-nebula-300 underline-offset-4 hover:underline">Upcoming events</Link>
+            <Link href="/past-events" className="inline-flex min-h-11 items-center text-nebula-300 underline-offset-4 hover:underline">Past events</Link>
+          </nav>}
           {upcoming.length > 0 ? (
-            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-6">
               {upcoming.map((event) => (
                 <EventCard key={event.id} event={event} showRegisterCta />
               ))}

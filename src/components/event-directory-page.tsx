@@ -28,7 +28,7 @@ export async function EventDirectoryPage({ mode }: { mode: 'upcoming' | 'past' }
             <p className="mt-3 text-gray-300">{mode === 'upcoming' ? 'Find your next event.' : 'Explore previous events and available recordings.'}</p>
           </div>
           <nav aria-label="Event listings" className="flex flex-wrap gap-4 text-sm font-medium">
-            <Link href="/" aria-current={mode === 'upcoming' ? 'page' : undefined} className="inline-flex min-h-11 items-center text-nebula-300 underline underline-offset-4">Upcoming events</Link>
+            <Link href="/upcoming-events" aria-current={mode === 'upcoming' ? 'page' : undefined} className="inline-flex min-h-11 items-center text-nebula-300 underline underline-offset-4">Upcoming events</Link>
             <Link href="/past-events" id={mode === 'upcoming' ? 'past' : undefined} aria-current={mode === 'past' ? 'page' : undefined} className="inline-flex min-h-11 items-center text-nebula-300 underline underline-offset-4">Past events</Link>
           </nav>
         </div>
