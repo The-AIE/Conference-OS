@@ -7,7 +7,7 @@
 
 import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   eventFindMany: vi.fn(),
@@ -416,5 +416,66 @@ describe('EventsDirectory recording-backed virtual events (meetup recordings)', 
     });
     const card = cardByHref(markup, '/events/big-conf/recap');
     expect(card.textContent).toContain('Watch replays');
+  });
+});
+
+describe('separate upcoming and past directories (#2167)', () => {
+  const now = new Date('2026-10-05T16:00:00Z');
+  const event = (slug: string, start: string, end: string, status: 'PUBLISHED' | 'COMPLETED' = 'PUBLISHED'): DirectoryEvent => ({
+    id: slug, slug, name: slug, startDate: new Date(start), endDate: new Date(end), status,
+    eventType: 'CONFERENCE', websiteUrl: '', venue: null,
+    _count: { registrations: 1, sessions: 0, tracks: 0 }, sessions: [],
+  });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    mocks.fetchDisplayMeetupEvents.mockResolvedValue([]);
+    mocks.eventFindMany.mockResolvedValue([
+      event('later-event', '2027-05-01', '2027-05-03'),
+      event('ended-event', '2026-10-01', '2026-10-05T15:59:59Z'),
+      event('running-event', '2026-10-04', '2026-10-06'),
+      event('at-end-event', '2026-10-05', '2026-10-05T16:00:00Z'),
+      event('completed-future-event', '2027-04-01', '2027-04-02', 'COMPLETED'),
+    ]);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('shows only published events that have not ended, soonest first', async () => {
+    const html = renderToStaticMarkup(await EventsDirectory({ mode: 'upcoming' }));
+    expect(html).toContain('running-event');
+    expect(html).toContain('at-end-event');
+    expect(html).toContain('later-event');
+    expect(html.indexOf('running-event')).toBeLessThan(html.indexOf('at-end-event'));
+    expect(html.indexOf('at-end-event')).toBeLessThan(html.indexOf('later-event'));
+    expect(html).not.toContain('ended-event');
+    expect(html).not.toContain('completed-future-event');
+    expect(html).not.toContain('Archive');
+    expect(mocks.eventFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      status: 'PUBLISHED', endDate: { gte: now }, OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
+    }) }));
+  });
+
+  it('archives ended and completed events without loading upcoming meetups', async () => {
+    const html = renderToStaticMarkup(await EventsDirectory({ mode: 'past' }));
+    expect(html).toContain('ended-event');
+    expect(html).toContain('completed-future-event');
+    expect(html.indexOf('completed-future-event')).toBeLessThan(html.indexOf('ended-event'));
+    expect(html).not.toContain('running-event');
+    expect(html).not.toContain('at-end-event');
+    expect(html).not.toContain('later-event');
+    expect(html).not.toContain('Upcoming events');
+    expect(mocks.fetchDisplayMeetupEvents).not.toHaveBeenCalled();
+    expect(mocks.eventFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
+      AND: [{ OR: [{ status: 'COMPLETED' }, { status: 'PUBLISHED', endDate: { lt: now } }] }],
+    }) }));
+  });
+
+  it.each(['upcoming', 'past'] as const)('has an honest empty state for %s', async (mode) => {
+    mocks.eventFindMany.mockResolvedValue([]);
+    const html = renderToStaticMarkup(await EventsDirectory({ mode }));
+    expect(html).toContain(mode === 'upcoming' ? 'No upcoming events published' : 'No past events published');
+    expect(html).not.toContain('/events/undefined');
   });
 });

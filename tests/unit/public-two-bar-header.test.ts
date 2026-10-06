@@ -275,7 +275,7 @@ describe('public shell: two bars, one family (#1983)', () => {
     await render(featuredEventSeed(), '/events/brand-2027', 'brand-2027');
     const parentNav = container.querySelector('nav[aria-label="Brand"]') as HTMLElement;
     expect(parentNav).not.toBeNull();
-    expect([...parentNav.querySelectorAll(':scope > div > a')].map((a) => a.textContent)).toEqual(['News']);
+    expect([...parentNav.querySelectorAll(':scope > div > a')].map((a) => a.textContent)).toEqual(['Events', 'News']);
 
     const toggle = parentNav.querySelector(
       'button[aria-controls="parent-nav-group-get-involved"]'
@@ -297,27 +297,14 @@ describe('public shell: two bars, one family (#1983)', () => {
     expect(container.querySelector('#event-nav-group-participate')).not.toBeNull();
   });
 
-  it('leads with the featured event and its nav without adding archive links', async () => {
-    await render(siteBrand(family()), '/news', '');
-
-    expectFeaturedEventsBar();
-    const eventsNav = container.querySelector('nav[aria-label="Brand 2027"]') as HTMLElement;
-    const labels = [...eventsNav.querySelectorAll(':scope > div > a, :scope > div > div > button')].map((el) =>
-      el.textContent?.trim()
-    );
-    expect(labels).toEqual([
-      'Participate',
-      'Schedule',
-      'Speakers',
-      'Sponsors',
-      'Partners',
-      'Event Info',
-    ]);
-    expect(eventsNav.querySelector('a[href="/news"]')).toBeNull();
-
-    expect(container.querySelector('#event-nav-group-past-events')).toBeNull();
-    expect(container.querySelector('#event-mobile-navigation a[href="/speakers"]')).toBeNull();
-    expect(container.querySelector('#event-mobile-navigation a[href="/events/brand-2026"]')).toBeNull();
+  it('keeps organization pages free of featured event navigation', async () => {
+    for (const pathname of ['/', '/past-events', '/news', '/speakers']) {
+      await render(siteBrand(family()), pathname, '');
+      expect(container.querySelector('[data-testid="events-bar-identity"]')).toBeNull();
+      expect(container.querySelector('nav[aria-label="Brand 2027"]')).toBeNull();
+      expect(container.querySelector('a[aria-label="Buy tickets for this event"]')).toBeNull();
+      expect(container.querySelector('[data-header-layout="organization"]')).not.toBeNull();
+    }
   });
 
   it.each(['orbit', 'broadside'] as const)('puts search, Help and signed-out/in controls in the white parent bar (%s)', async (template) => {
@@ -348,7 +335,7 @@ describe('public shell: two bars, one family (#1983)', () => {
     });
     await render(siteBrand(fam), '/news', '');
     const parentNav = container.querySelector('nav[aria-label="Brand"]') as HTMLElement;
-    expect([...parentNav.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['News']);
+    expect([...parentNav.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['Events', 'News']);
     const utilities = container.querySelector('[data-testid="parent-site-utilities"]')!;
     const contact = utilities.querySelector('a[aria-label="Contact"]');
     const subscribe = utilities.querySelector('a[aria-label="Subscribe"]');
@@ -363,19 +350,15 @@ describe('public shell: two bars, one family (#1983)', () => {
     expect([...mobileParent.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['News', 'Contact', 'Subscribe']);
   });
 
-  it('links every events bar to All Events, outside the organizer nav', async () => {
+  it('puts the directory link in the parent bar and leaves event identity local', async () => {
     for (const [brand, pathname, slug] of [
       [featuredEventSeed(), '/events/brand-2027/schedule', 'brand-2027'],
       [siteBrand(family()), '/', ''],
     ] as const) {
       await render(brand, pathname, slug);
-      const allEvents = container.querySelector('[data-testid="events-bar-all-events"]')!;
-      expect(allEvents.getAttribute('href')).toBe('/');
-      expect(allEvents.textContent).toBe('All Events');
-      expect(allEvents.closest('[data-header-layout="events-bar"]')).not.toBeNull();
-      expect(allEvents.getAttribute('aria-current')).toBe(pathname === '/' ? 'page' : null);
+      expect(container.querySelector('[data-testid="events-bar-all-events"]')).toBeNull();
+      expect(container.querySelector('[data-testid="parent-site-bar"] a[href="/"]')?.textContent).toBe('Events');
       expect(container.querySelector('[data-testid="events-menu-all-events"]')?.getAttribute('href')).toBe('/');
-      expect(container.querySelector('nav[aria-label="Brand 2027"] a[href="/"]')).toBeNull();
     }
   });
 
@@ -389,10 +372,10 @@ describe('public shell: two bars, one family (#1983)', () => {
     expect(identity.textContent).toContain('Apr 18–21, Raleigh');
   });
 
-  it('keeps the featured event navigation on the speaker archive without adding archive links', async () => {
+  it('does not put featured event navigation on the speaker archive', async () => {
     await render(siteBrand(family({ pastEvents: [] })), '/speakers', '');
     expect(container.querySelector('#event-nav-group-past-events')).toBeNull();
-    expectFeaturedEventsBar();
+    expect(container.querySelector('[data-testid="events-bar-identity"]')).toBeNull();
   });
 
   it.each(['orbit', 'broadside'] as const)('honors editor visibility, order and optional archive groups on event and site pages (%s)', async (template) => {
@@ -419,6 +402,11 @@ describe('public shell: two bars, one family (#1983)', () => {
     ];
     for (const [brand, pathname, slug] of cases) {
       await render(brand, pathname, slug);
+      if (!slug) {
+        expect(container.querySelector('nav[aria-label="Brand 2027"]')).toBeNull();
+        expect(container.querySelector('a[href="/events/brand-2027/schedule"]')).toBeNull();
+        continue;
+      }
       const desktop = container.querySelector('nav[aria-label="Brand 2027"]')!;
       expect([...desktop.querySelectorAll(':scope > div > a, :scope > div > div > button')].map((el) => el.textContent?.trim())).toEqual([
         'Past speakers', 'Program', 'Past events',
@@ -443,6 +431,11 @@ describe('public shell: two bars, one family (#1983)', () => {
       [{ ...siteBrand(fam), visualTemplate: template }, '/', ''],
     ] as const) {
       await render(brand, pathname, slug);
+      if (!slug) {
+        expect(container.querySelector('nav[aria-label="Brand 2027"]')).toBeNull();
+        expect(container.querySelector('[data-testid="events-bar-identity"]')).toBeNull();
+        continue;
+      }
       expect(container.querySelector('nav[aria-label="Brand 2027"]')?.querySelectorAll('a, button')).toHaveLength(0);
       expect(container.querySelector('nav[aria-labelledby="event-mobile-heading"]')?.querySelectorAll('a, button')).toHaveLength(0);
       expect(container.querySelector('[data-testid="events-bar-identity"]')?.textContent).toContain('Brand 2027');
@@ -461,7 +454,7 @@ describe('public shell: two bars, one family (#1983)', () => {
   });
 
   describe('soft navigation keeps the layout seed (Next reuses shared layouts)', () => {
-    it('event page → /speakers: the featured identity, event nav and CTA stay', async () => {
+    it('event page → /speakers removes event identity, nav and CTA', async () => {
       const seed = featuredEventSeed();
       await render(seed, '/events/brand-2027/schedule', 'brand-2027');
       const bar = container.querySelector('[data-testid="parent-site-bar"]');
@@ -470,7 +463,8 @@ describe('public shell: two bars, one family (#1983)', () => {
       // Same seed, new route params: follow a speaker archive link in page content.
       await render(seed, '/speakers', '');
       expect(container.querySelector('[data-testid="parent-site-bar"]')).toBe(bar);
-      expectFeaturedEventsBar();
+      expect(container.querySelector('[data-testid="events-bar-identity"]')).toBeNull();
+      expect(container.querySelector('a[aria-label="Buy tickets for this event"]')).toBeNull();
       expect(container.querySelector('nav[aria-label="Brand 2027"] a[href="/speakers"]')).toBeNull();
     });
 
@@ -478,7 +472,7 @@ describe('public shell: two bars, one family (#1983)', () => {
       const seed = siteBrand(family());
       await render(seed, '/', '');
       const bar = container.querySelector('[data-testid="parent-site-bar"]');
-      expectFeaturedEventsBar();
+      expect(container.querySelector('[data-testid="events-bar-identity"]')).toBeNull();
 
       await render(seed, '/events/brand-2027/schedule', 'brand-2027');
       expect(container.querySelector('[data-testid="parent-site-bar"]')).toBe(bar);
@@ -608,7 +602,7 @@ describe('public shell: two bars, one family (#1983)', () => {
   });
 
   it('positions an events-bar menu inside the blurred sticky header, not a bar-height too low', async () => {
-    await render(siteBrand(family()), '/', '');
+    await render(featuredEventSeed(), '/events/brand-2027', 'brand-2027');
     const rect = (top: number, left: number, height: number, width: number) =>
       ({ top, left, bottom: top + height, right: left + width, height, width, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
 
@@ -668,7 +662,7 @@ describe('public shell: two bars, one family (#1983)', () => {
     const html = renderToStaticMarkup(shell(siteBrand(family())));
     const skip = html.indexOf('Skip to main content');
     const bar = html.indexOf('data-testid="parent-site-bar"');
-    const header = html.indexOf('data-header-layout="events-bar"');
+    const header = html.indexOf('data-header-layout="organization"');
     expect(skip).toBeGreaterThan(-1);
     expect(bar).toBeGreaterThan(skip);
     expect(header).toBeGreaterThan(bar);

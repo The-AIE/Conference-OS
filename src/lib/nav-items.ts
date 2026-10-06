@@ -57,7 +57,7 @@ export const DEFAULT_SITE_FOOTER_LEGAL_LINKS: readonly NavLink[] = [
  */
 export const DEFAULT_SITE_FOOTER_EVENTS_LINKS: readonly NavLink[] = [
   { href: '/#events', label: 'Upcoming Events' },
-  { href: '/#past', label: 'Past Events' },
+  { href: '/past-events', label: 'Past Events' },
   { href: '/speakers', label: 'Speakers' },
 ];
 

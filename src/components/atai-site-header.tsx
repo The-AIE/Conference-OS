@@ -50,12 +50,12 @@ function DesktopGroup({
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelId = `atai-site-menu-${group.label.toLowerCase().replace(/\W+/g, '-')}`;
-  const active = group.children.some((child) => isAtaiLinkCurrent(pathname, child));
+  const active = group.href === '/' ? pathname === '/' || pathname.startsWith('/events/') || pathname === '/past-events' : group.children.some((child) => isAtaiLinkCurrent(pathname, child));
   return (
     <div
-      className="relative"
-      onMouseEnter={() => onOpenChange(true)}
-      onMouseLeave={() => onOpenChange(false)}
+      className="relative flex items-center"
+      onMouseEnter={group.href ? undefined : () => onOpenChange(true)}
+      onMouseLeave={group.href ? undefined : () => onOpenChange(false)}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onOpenChange(false);
       }}
@@ -66,16 +66,18 @@ function DesktopGroup({
         buttonRef.current?.focus();
       }}
     >
+      {group.href && <AtaiChromeAnchor link={{ label: group.label, href: group.href }} current={pathname === group.href} className={topLinkClass(active)} onClick={() => onOpenChange(false)}>{group.label}</AtaiChromeAnchor>}
       <button
         ref={buttonRef}
         type="button"
         className={topLinkClass(active)}
+        aria-label={group.href ? `Browse ${group.label.toLowerCase()}` : undefined}
         aria-expanded={open}
         aria-controls={panelId}
         aria-current={active ? 'true' : undefined}
         onClick={() => onOpenChange(!open)}
       >
-        {group.label}
+        {group.href ? null : group.label}
         <ChevronDown
           size={14}
           aria-hidden="true"
@@ -229,7 +231,7 @@ export function AtaiMobileSiteMenu({ pathname, onNavigate }: { pathname: string;
     <nav aria-label="All Things AI mobile" data-testid="atai-mobile-site-menu">
       {ATAI_HEADER_GROUPS.map((group) => (
         <div key={group.label} className="border-b border-[#0F172A]/5 py-3">
-          <h2 className="mb-1 block text-[11px] tracking-widest text-[#0F172A]/65 uppercase">{group.label}</h2>
+          <h2 className="mb-1 block text-[11px] tracking-widest text-[#0F172A]/65 uppercase">{group.href ? <AtaiChromeAnchor link={{ label: group.label, href: group.href }} current={pathname === group.href} onClick={onNavigate} className="inline-flex min-h-11 items-center">{group.label}</AtaiChromeAnchor> : group.label}</h2>
           {group.children.map((child) => {
             const current = isAtaiLinkCurrent(pathname, child);
             return (

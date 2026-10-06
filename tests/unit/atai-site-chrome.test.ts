@@ -121,7 +121,8 @@ describe('All Things AI site chrome', () => {
       'Meetups',
       'Build an Agent Day',
       '2026 Talks',
-      'Events website',
+      'Upcoming events',
+      'Past events',
     ]);
     expect(ATAI_HEADER_GROUPS[2].children.map((c) => c.label)).toEqual([
       'Our Story',
@@ -143,7 +144,9 @@ describe('All Things AI site chrome', () => {
       [
         '2027 event page /events/all-things-ai-2027',
         'All Things AI 2027 /events/all-things-ai-2027',
-        'Events website /',
+        'Upcoming events /',
+        'Past events /past-events',
+        'Events /',
         'Save the date /events/all-things-ai-2027/save-the-date',
       ].sort()
     );
@@ -160,7 +163,9 @@ describe('All Things AI site chrome', () => {
     expect(bar).not.toBeNull();
     expect(bar.querySelector('a[aria-label="All Things AI — Home"]')?.getAttribute('href')).toBe('https://allthingsai.org');
     const menus = [...bar.querySelectorAll('nav[aria-label="All Things AI"] button[aria-expanded]')];
-    expect(menus.map((b) => b.textContent)).toEqual(['Events', 'Get Involved', 'About']);
+    expect(menus.map((b) => b.getAttribute('aria-label') || b.textContent)).toEqual(['Browse events', 'Get Involved', 'About']);
+    expect(bar.querySelector('nav a[href="/"]')?.textContent).toBe('Events');
+    expect(container.querySelector('[data-testid="events-bar"]')).toBeNull();
     expect(bar.querySelector('a[aria-label="Contact us"]')?.getAttribute('href')).toBe('https://allthingsai.org/contact');
     expect(bar.querySelector('a[title="Get updates"]')?.getAttribute('href')).toBe('https://news.allthingsai.org');
     const search = bar.querySelector('button[aria-label="Search"]');
@@ -175,7 +180,10 @@ describe('All Things AI site chrome', () => {
     const button = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Get Involved')!;
     const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
     expect(panel.hidden).toBe(true);
-    await act(async () => button.click());
+    await act(async () => {
+      button.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      button.click();
+    });
     expect(button.getAttribute('aria-expanded')).toBe('true');
     expect(panel.hidden).toBe(false);
     expect([...panel.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual([

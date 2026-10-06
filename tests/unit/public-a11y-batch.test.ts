@@ -293,7 +293,7 @@ describe('public a11y batch (#403–#405)', () => {
     expect(main?.textContent).toContain('Homepage body');
   });
 
-  it('keeps the request-scoped homepage CTA identical in desktop and mobile header', async () => {
+  it('keeps featured-event campaign CTAs off the directory header', async () => {
     navMocks.pathname = '/';
     navMocks.eventSlug = '';
     await act(async () => {
@@ -324,12 +324,7 @@ describe('public a11y batch (#403–#405)', () => {
     const links = Array.from(
       container.querySelectorAll<HTMLAnchorElement>('a[href="#subscribe"]'),
     );
-    expect(links).toHaveLength(2);
-    expect(links.map((link) => link.textContent)).toEqual([
-      'Join updates',
-      'Join updates',
-    ]);
-    expect(links.every((link) => link.getAttribute('aria-label') === 'Join updates')).toBe(true);
+    expect(links).toHaveLength(0);
   });
 
   it('does not leak the homepage phase CTA onto an event header', async () => {

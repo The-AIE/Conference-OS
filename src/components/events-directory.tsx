@@ -32,12 +32,18 @@ import {
   youtubeThumbnailUrl,
 } from '@/lib/recording-event';
 
-export async function EventsDirectory() {
+export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcoming' | 'past' } = {}) {
+  const now = new Date();
   const events = await prisma.event.findMany({
     where: {
       status: { in: ['PUBLISHED', 'COMPLETED'] },
       // #116: private events are unlisted (link-only).
       OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
+      ...(mode === 'upcoming' ? { status: 'PUBLISHED' as const, endDate: { gte: now } } : {}),
+      ...(mode === 'past' ? { AND: [{ OR: [
+        { status: 'COMPLETED' as const },
+        { status: 'PUBLISHED' as const, endDate: { lt: now } },
+      ] }] } : {}),
     },
     include: {
       venue: true,
@@ -67,9 +73,7 @@ export async function EventsDirectory() {
     orderBy: { startDate: 'desc' },
   });
 
-  const meetupEvents = await fetchDisplayMeetupEvents();
-
-  const now = new Date();
+  const meetupEvents = mode === 'past' ? [] : await fetchDisplayMeetupEvents();
   // endDate, not startDate: an in-progress multi-day conference is the single
   // most important thing on the site home — it must stay in Upcoming until it
   // actually ends, not slide into the archive on day one (PR #830 review).
@@ -245,7 +249,7 @@ export async function EventsDirectory() {
             ("Upcoming Events" on the site home). A second "Upcoming" h2 here
             read twice in a row to screen readers (PR #830 review). Meetups
             and Archive keep theirs — the page doesn't title those. */}
-        <section aria-label="Upcoming events">
+        {mode !== 'past' && <section aria-label="Upcoming events">
           {upcoming.length > 0 ? (
             <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
               {upcoming.map((event) => (
@@ -256,7 +260,7 @@ export async function EventsDirectory() {
           ) : (
             <p className="text-gray-400">No upcoming events published right now — check back soon.</p>
           )}
-        </section>
+        </section>}
 
         {meetupEvents.length > 0 && (
           <section className="mt-16">
@@ -307,14 +311,15 @@ export async function EventsDirectory() {
           </section>
         )}
 
-        {past.length > 0 && (
+        {mode !== 'upcoming' && (past.length > 0 || mode === 'past') && (
           /* id="past" so links that used to reach the archive at
              /events?filter=past have a target now that /events 308s to / (#657). */
-          <section id="past" className="mt-16">
-            <div className="mb-6 flex items-center gap-2">
+          <section id="past" aria-label="Past events" className={mode === 'all' ? 'mt-16' : undefined}>
+            {mode === 'all' && <div className="mb-6 flex items-center gap-2">
               <Archive className="h-5 w-5 text-gray-500" />
               <h2 className="text-2xl font-bold text-white">Archive</h2>
-            </div>
+            </div>}
+            {past.length === 0 && <p className="text-gray-400">No past events published yet.</p>}
             <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
               {past.map((event) => (
                 <EventCard key={event.id} event={event} />

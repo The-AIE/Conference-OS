@@ -49,18 +49,18 @@ const phase = Object.freeze({
 });
 
 describe('public layout homepage campaign handoff', () => {
-  it('passes the exact cached phase object to the root homepage header', async () => {
+  it('does not attach a featured-event campaign to the upcoming directory', async () => {
     mocks.pathname = '/';
     mocks.getPublicBrand.mockResolvedValue({ eventSlug: '' });
     mocks.loadHomepageCampaignState.mockResolvedValue({ phase });
 
     const element = await PublicLayout({ children: 'Homepage' });
 
-    expect(mocks.loadHomepageCampaignState).toHaveBeenCalledOnce();
-    expect(element.props.initialHomepageCampaignPhase).toBe(phase);
+    expect(mocks.loadHomepageCampaignState).not.toHaveBeenCalled();
+    expect(element.props.initialHomepageCampaignPhase).toBeUndefined();
   });
 
-  it.each(['/news', '/about', '/events/helios']) (
+  it.each(['/past-events', '/news', '/about', '/events/helios']) (
     'does not emit a homepage phase into the header on %s',
     async (pathname) => {
       vi.clearAllMocks();
@@ -72,7 +72,7 @@ describe('public layout homepage campaign handoff', () => {
       const element = await PublicLayout({ children: 'Other page' });
 
       expect(mocks.loadHomepageCampaignState).not.toHaveBeenCalled();
-      expect(element.props.initialHomepageCampaignPhase).toBeNull();
+      expect(element.props.initialHomepageCampaignPhase).toBeUndefined();
     },
   );
 });

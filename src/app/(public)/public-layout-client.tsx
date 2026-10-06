@@ -25,7 +25,6 @@ import {
 import { AtaiSiteFooter } from '@/components/atai-site-footer';
 import eventBarStyles from '@/components/atai-event-bar.module.css';
 import {
-  ATAI_2027_EVENT_HREF,
   ATAI_CONTACT_URL,
   ATAI_NEWSLETTER_URL,
 } from '@/lib/atai-site-chrome';
@@ -494,7 +493,7 @@ export default function PublicLayoutClient({
   const [menuSession, setMenuSession] = useState(0);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileMenuRef = useRef<HTMLElement | null>(null);
-  const [homepageCampaignPhase, setHomepageCampaignPhase] = useState(
+  const [, setHomepageCampaignPhase] = useState(
     initialHomepageCampaignPhase,
   );
   const params = useParams();
@@ -577,17 +576,11 @@ export default function PublicLayoutClient({
     registerCtaLabel === 'Buy Tickets'
       ? 'Buy tickets for this event'
       : 'Register for this event';
-  const homepageCampaignCta =
-    brandReady && !eventSlug && pathname === '/'
-      ? homepageCampaignPhase?.primaryCta ?? null
-      : null;
-  const showHeaderCta = eventSlug
-    ? showRegisterCta
-    : homepageCampaignCta !== null;
-  const headerCtaHref = homepageCampaignCta?.href ?? registerHref;
-  const headerCtaExternal = homepageCampaignCta?.external ?? registerExternal;
-  const headerCtaLabel = homepageCampaignCta?.text ?? registerCtaLabel;
-  const headerCtaAriaLabel = homepageCampaignCta?.text ?? registerCtaAriaLabel;
+  const showHeaderCta = Boolean(eventSlug) && showRegisterCta;
+  const headerCtaHref = registerHref;
+  const headerCtaExternal = registerExternal;
+  const headerCtaLabel = registerCtaLabel;
+  const headerCtaAriaLabel = registerCtaAriaLabel;
   // #851: fail-closed — omit Submit a Talk until brand payload confirms CFP open.
   const cfpOpen = currentBrand?.cfpOpen === true;
   // #832: an organizer-configured override takes over the header nav for
@@ -690,15 +683,7 @@ export default function PublicLayoutClient({
   // Navigation editor. Never append archive links outside that configuration;
   // an intentionally empty override must stay empty on desktop and mobile.
   const barEntries = eventsBar?.eventNav ?? [];
-  const barCta =
-    !eventSlug && homepageCampaignCta
-      ? {
-          href: homepageCampaignCta.href,
-          external: Boolean(homepageCampaignCta.external),
-          label: homepageCampaignCta.text,
-          ariaLabel: homepageCampaignCta.text,
-        }
-      : eventsBar?.cta ?? null;
+  const barCta = eventsBar?.cta ?? null;
   const barCtaCurrent =
     eventSlug && barCta && !barCta.external && isNavItemActive(pathname, { href: barCta.href })
       ? ('page' as const)
@@ -760,17 +745,9 @@ export default function PublicLayoutClient({
         onToggleMenu={toggleMenu}
         onMenuKeyDown={onMenuKeyDown}
       />
-      <div className={`border-b ${eventBarStyles.bar}`} data-testid="events-bar">
+      {eventSlug && <div className={`border-b ${eventBarStyles.bar}`} data-testid="events-bar">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-12 min-w-0 items-center gap-3 sm:gap-4">
-            <Link
-              href={ALL_EVENTS_HREF}
-              aria-current={allEventsCurrent}
-              className={`${navLinkClass(allEventsCurrent === 'page')} hidden min-h-11 shrink-0 items-center sm:inline-flex`}
-              data-testid="events-bar-all-events"
-            >
-              All Events
-            </Link>
+          <div className="flex min-h-12 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1 sm:gap-x-4">
             {barEvent ? (
               <Link
                 href={`/events/${barEvent.slug}`}
@@ -778,6 +755,10 @@ export default function PublicLayoutClient({
                 className="vt-events-identity flex min-h-11 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-3 text-sm xl:max-w-sm xl:flex-none"
                 data-testid="events-bar-identity"
               >
+                {brandReady && currentBrand?.logoUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={currentBrand.logoUrl} alt="" className="h-8 w-auto max-w-24 object-contain" />
+                )}
                 <span className="max-w-full truncate font-medium">{barEvent.name}</span>
                 {eventBarDetails(barEvent) ? (
                   <span className="max-w-full truncate text-xs">{eventBarDetails(barEvent)}</span>
@@ -788,9 +769,9 @@ export default function PublicLayoutClient({
             )}
             <nav
               aria-label={barEvent?.name ?? 'Events'}
-              className="ml-auto hidden min-w-0 flex-1 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] lg:block [&::-webkit-scrollbar]:hidden"
+              className="order-3 hidden w-full min-w-0 lg:block xl:order-none xl:w-auto xl:flex-1"
             >
-              <div className="flex w-max min-w-full items-center justify-end gap-0.5">
+              <div className="flex flex-wrap items-center justify-end gap-0.5">
                 {barEntries.map((entry) => renderBarEntry(entry, 'event'))}
               </div>
             </nav>
@@ -807,7 +788,7 @@ export default function PublicLayoutClient({
             ) : null}
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* Phone/tablet menu, below both rows. It scrolls itself; the fallback
           top (7rem = 64px site bar + 48px events bar) is the unscrolled case. */}
@@ -819,19 +800,11 @@ export default function PublicLayoutClient({
         className={`max-h-[calc(100vh_-_var(--events-menu-top,7rem))] ${mobileMenuScrollClass} px-4 py-3 shadow-lg supports-[height:100dvh]:max-h-[calc(100dvh_-_var(--events-menu-top,7rem))] lg:hidden ${ataiMenuClassName} ${sidebarOpen ? '' : 'hidden'}`}
       >
         <AtaiMobileSiteMenu pathname={pathname} onNavigate={closeMenu} />
-        <nav aria-labelledby="atai-event-mobile-heading" className="border-b border-[#0F172A]/5 py-3">
+        {eventSlug && <nav aria-labelledby="atai-event-mobile-heading" className="border-b border-[#0F172A]/5 py-3">
           <h2 id="atai-event-mobile-heading" className="mb-1 block text-[11px] tracking-widest text-[#0F172A]/65 uppercase">
             {barEvent?.name ?? 'Events'}
           </h2>
-          <Link
-            href={ALL_EVENTS_HREF}
-            aria-current={allEventsCurrent}
-            className={ataiMobileLinkClass(allEventsCurrent === 'page')}
-            onClick={closeMenu}
-            data-testid="events-menu-all-events"
-          >
-            All Events
-          </Link>
+          <Link href={`/events/${eventSlug}`} onClick={closeMenu} className={ataiMobileLinkClass(pathname === `/events/${eventSlug}`)}>Event overview</Link>
           <MobileNavEntries
             entries={barEntries}
             idPrefix="event-mobile-group"
@@ -840,17 +813,17 @@ export default function PublicLayoutClient({
             linkClassName={(active) => `${ataiMobileLinkClass(active)} justify-between`}
             onNavigate={closeMenu}
           />
-        </nav>
+        </nav>}
         <div className="space-y-3 pt-4 pb-1">
-          <NavAnchor
-            href={barCta?.href ?? ATAI_2027_EVENT_HREF}
+          {barCta && <NavAnchor
+            href={barCta.href}
             external={barCta?.external}
             aria-label={barCta?.ariaLabel}
             onClick={closeMenu}
             className="flex min-h-11 w-full items-center justify-center rounded-full bg-[#0055FF] px-5 py-3.5 text-sm font-semibold text-white"
           >
-            {barCta?.label ?? 'Get 2027 updates'}
-          </NavAnchor>
+            {barCta.label}
+          </NavAnchor>}
           <a
             href={ATAI_NEWSLETTER_URL}
             target="_blank"
@@ -902,6 +875,7 @@ export default function PublicLayoutClient({
             className="ml-auto hidden min-w-0 flex-1 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] xl:block [&::-webkit-scrollbar]:hidden"
           >
             <div className="flex w-max min-w-full items-center justify-end gap-0.5">
+              <Link href="/" aria-current={pathname === '/' ? 'page' : undefined} className={parentBarLinkClass(pathname === '/' || pathname === '/past-events' || Boolean(eventSlug))}>Events</Link>
               {parentTextEntries.map((entry) => renderBarEntry(entry, 'parent'))}
             </div>
           </nav>
@@ -951,19 +925,10 @@ export default function PublicLayoutClient({
         }`}
         data-nav-variant={isBroadside ? 'editorial-light' : 'compact-dark'}
         data-testid="public-header"
-        data-header-layout="events-bar"
+        data-header-layout={eventSlug ? "events-bar" : "organization"}
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex h-14 min-w-0 items-center gap-3 sm:gap-4">
-            {/* Every event's bar leads back to the full calendar. */}
-            <Link
-              href={ALL_EVENTS_HREF}
-              aria-current={allEventsCurrent}
-              className={`${navLinkClass(allEventsCurrent === 'page')} hidden min-h-11 shrink-0 items-center sm:inline-flex`}
-              data-testid="events-bar-all-events"
-            >
-              All Events
-            </Link>
             {barEvent ? (
               <Link
                 href={`/events/${barEvent.slug}`}
@@ -985,14 +950,14 @@ export default function PublicLayoutClient({
                 ) : null}
               </Link>
             ) : (
-              <div className="min-w-0 flex-1" aria-hidden="true" />
+              <Link href={eventSlug ? `/events/${eventSlug}` : '/'} className="min-w-0 flex-1 truncate font-medium">{brandName || (eventSlug ? 'Event overview' : 'Events')}</Link>
             )}
             <nav
               aria-label={barEvent?.name ?? 'Events'}
               className="ml-auto hidden min-w-0 flex-1 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] xl:block [&::-webkit-scrollbar]:hidden"
             >
               <div className="flex w-max min-w-full items-center justify-end gap-0.5">
-                {barEntries.map((entry) => renderBarEntry(entry, 'event'))}
+                {(eventSlug ? barEntries : items).map((entry) => renderBarEntry(entry, 'event'))}
               </div>
             </nav>
             {barCta ? (
@@ -1051,7 +1016,7 @@ export default function PublicLayoutClient({
             </Link>
             {[
               { key: 'parent', label: family.parentSiteName, entries: parentEntries },
-              { key: 'event', label: barEvent?.name ?? 'Events', entries: barEntries },
+              { key: 'event', label: barEvent?.name ?? 'Events', entries: eventSlug ? barEntries : items },
             ].map((section, index) => (
               <nav
                 key={section.key}
@@ -1224,6 +1189,7 @@ export default function PublicLayoutClient({
                 (#1231). On event pages this is its own logical row above the
                 primary nav; on site pages it still trails the Primary nav. */}
             <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+              {eventSlug && <Link href="/" className={navLinkClass(false)}>Events</Link>}
               {showHeaderCta ? (
                 <NavAnchor
                   href={headerCtaHref}
@@ -1362,17 +1328,7 @@ export default function PublicLayoutClient({
                   linkClassName={mobileNavLinkClass}
                   onNavigate={closeMenu}
                 />
-                {homepageCampaignCta ? (
-                  <NavAnchor
-                    href={homepageCampaignCta.href}
-                    external={homepageCampaignCta.external}
-                    className={mobileRegisterCtaClass}
-                    aria-label={homepageCampaignCta.text}
-                    onClick={() => setSidebarOpen(false)}
-                  >
-                    {homepageCampaignCta.text}
-                  </NavAnchor>
-                ) : null}
+
               </nav>
             </div>
           )}

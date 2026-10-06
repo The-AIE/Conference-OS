@@ -29,7 +29,7 @@ export type AtaiChromeLink = {
   newTab?: boolean;
 };
 
-export type AtaiChromeGroup = { label: string; children: AtaiChromeLink[] };
+export type AtaiChromeGroup = { label: string; href?: string; children: AtaiChromeLink[] };
 
 const site = (path: string) => `${ATAI_SITE_URL}${path}`;
 
@@ -37,6 +37,7 @@ const site = (path: string) => `${ATAI_SITE_URL}${path}`;
 export const ATAI_HEADER_GROUPS: readonly AtaiChromeGroup[] = [
   {
     label: 'Events',
+    href: '/',
     children: [
       { label: 'All Things AI 2027', href: ATAI_2027_EVENT_HREF },
       { label: 'Save the date', href: `${ATAI_2027_EVENT_HREF}/save-the-date` },
@@ -47,7 +48,8 @@ export const ATAI_HEADER_GROUPS: readonly AtaiChromeGroup[] = [
       { label: 'Build an Agent Day', href: site('/build-an-agent-day') },
       { label: '2026 Talks', href: site('/sessions') },
       // allthingsai.org's "Events website" link: this site's calendar.
-      { label: 'Events website', href: '/' },
+      { label: 'Upcoming events', href: '/' },
+      { label: 'Past events', href: '/past-events' },
     ],
   },
   {
@@ -87,7 +89,7 @@ export const ATAI_FOOTER_COLUMNS: readonly AtaiChromeGroup[] = [
   {
     label: 'Community',
     children: [
-      { label: 'Events', href: site('/events') },
+      { label: 'Events', href: '/' },
       { label: 'Meetups', href: site('/meetups') },
       { label: 'Webinars', href: site('/webinars') },
       { label: 'The Industry', href: site('/ai-industry') },

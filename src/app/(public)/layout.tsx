@@ -11,7 +11,6 @@ import {
   getPublicBrand,
   getPublicFamilyNav,
 } from '@/lib/public-brand';
-import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
 import { SiteAnalytics } from '@/components/analytics/site-analytics';
 import PublicLayoutClient from './public-layout-client';
 
@@ -38,18 +37,13 @@ export default async function PublicLayout({
     h.get('next-url')?.trim() ||
     '';
   const eventSlug = eventSlugFromPathname(pathname);
-  const isHomepage = pathname === '/';
   // #1231 / #1211: SSR path respects the signed-in viewer's registration so
   // the header ticket CTA hides once they already hold a seat. The JSON brand
   // API does not pass this flag (public cache must stay viewer-agnostic).
-  const [resolvedBrand, homepageCampaignState] = await Promise.all([
-    // #1983: only the SSR shell asks for the parent bar + events bar.
-    getPublicBrand(eventSlug, {
-      respectViewerRegistration: true,
-      includeFamilyNav: true,
-    }),
-    isHomepage ? loadHomepageCampaignState() : Promise.resolve(null),
-  ]);
+  const resolvedBrand = await getPublicBrand(eventSlug, {
+    respectViewerRegistration: true,
+    includeFamilyNav: true,
+  });
   const brand = resolvedBrand ?? emptyPublicBrand(eventSlug);
   // #1983: an unknown event slug still seeds the family bars, so a tenant with
   // a parent site never drops to the single header for the rest of the visit.
@@ -61,7 +55,6 @@ export default async function PublicLayout({
   return (
     <PublicLayoutClient
       initialBrand={brand}
-      initialHomepageCampaignPhase={homepageCampaignState?.phase ?? null}
     >
       <SiteAnalytics position="before" />
       {children}

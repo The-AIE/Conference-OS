@@ -236,7 +236,7 @@ const NO_EVENTS_BAR: PublicFamilyEventsBar = { event: null, eventNav: [], cta: n
  * The events bar for the live route. The public layout's seed is fixed at the
  * last hard load (Next keeps shared layouts across soft navigations), so the
  * seed's route event is used only while it still matches the route:
- * - a site-level route gets the featured event's bar;
+ * - a site-level route has no event bar;
  * - the seeded event route gets its own identity, route nav and CTA;
  * - the featured event's route gets the featured bar;
  * - any other event route keeps its own nav and CTA, named from recent events
@@ -247,7 +247,7 @@ export function resolveEventsBar(
   route: { slug: string; seedSlug: string; nav: readonly NavEntry[]; cta: EventBarCta | null }
 ): PublicFamilyEventsBar {
   const { featured, routeEvent } = family;
-  if (!route.slug) return featured ?? NO_EVENTS_BAR;
+  if (!route.slug) return NO_EVENTS_BAR;
   if (route.slug === route.seedSlug && routeEvent?.slug === route.slug) {
     return { event: routeEvent, eventNav: route.nav, cta: route.cta };
   }

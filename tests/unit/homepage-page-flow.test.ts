@@ -12,7 +12,8 @@
  * nothing it omits appears. A page that calls the loader and then discards the
  * result fails every case.
  *
- * The page is rendered for real (`await Home(...)` → renderToStaticMarkup);
+ * Marketing composition is rendered through the real context builder and registry;
+ * #2167 moves the root to the directory and preserves this registry for event pages.
  * only the database-backed loaders and the client/async child components
  * are mocked, exactly as in homepage-renderers.test.ts.
  */
@@ -145,7 +146,11 @@ vi.mock('@/components/demo-discovery', () => ({
   DemoDiscovery: () => createElement('div', { 'data-mock': 'DemoDiscovery' }),
 }));
 
-import Home from '@/app/(public)/page';
+import { buildHomeRenderContext } from '@/lib/homepage-render-context';
+import { renderHomepage } from '@/lib/homepage-compose';
+import { RENDERERS } from '@/components/homepage-renderers';
+import { EventDirectoryPage } from '@/components/event-directory-page';
+vi.mock('@/lib/organization', () => ({ getOrganization: async () => (await loadHomepageData()).organization }));
 
 const HELIOS_FEATURED_EVENT = Object.freeze({
     id: 'event-1',
@@ -234,14 +239,15 @@ function resolvedState(
 }
 
 async function renderHome(): Promise<string> {
-  const element = await Home({ searchParams: Promise.resolve({}) });
-  return renderToStaticMarkup(element);
+  const state = await loadHomepageCampaignState();
+  const ctx = await buildHomeRenderContext(state);
+  return renderToStaticMarkup(createElement('div', null, renderHomepage(state.plan, RENDERERS, ctx)));
 }
 
 const HERO_MARK = 'data-mock="SpaceHeroBg"';
 const NEWS_MARK = 'id="news"';
 
-describe('homepage page data flow (#1846 lane B2)', () => {
+describe('marketing registry composition data flow (#1846, preserved by #2167)', () => {
   beforeEach(() => {
     loadHomepageCampaignState.mockReset();
     loadHomepageSectionData.mockReset();
@@ -387,7 +393,7 @@ describe('homepage page data flow (#1846 lane B2)', () => {
     const html = await renderHome();
 
     expect(html).not.toContain('<section');
-    expect(html).toContain('min-h-screen');
+    expect(html).toBe('<div></div>');
   });
 
   it('does not link from SITE_DIRECTORY to omitted registry sections', async () => {
@@ -436,7 +442,7 @@ describe('homepage JSON-LD (#2007)', () => {
 
   it('renders Organization and WebSite JSON-LD when an Organization row exists', async () => {
     loadHomepageCampaignState.mockResolvedValue(resolvedState([row('HERO', 0)]));
-    const html = await renderHome();
+    const html = renderToStaticMarkup(await EventDirectoryPage({ mode: 'upcoming' }));
     const blocks = parseJsonLd(html);
     const types = blocks.map((block) => block['@type']);
 
@@ -459,7 +465,7 @@ describe('homepage JSON-LD (#2007)', () => {
     loadHomepageCampaignState.mockResolvedValue(
       resolvedState([row('HERO', 0)], null, null),
     );
-    const html = await renderHome();
+    const html = renderToStaticMarkup(await EventDirectoryPage({ mode: 'upcoming' }));
 
     expect(html).not.toContain('application/ld+json');
     expect(html).not.toContain('"@type":"Organization"');
