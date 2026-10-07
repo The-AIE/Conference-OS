@@ -37,7 +37,6 @@ const site = (path: string) => `${ATAI_SITE_URL}${path}`;
 export const ATAI_HEADER_GROUPS: readonly AtaiChromeGroup[] = [
   {
     label: 'Events',
-    href: '/',
     children: [
       { label: 'All Things AI 2027', href: ATAI_2027_EVENT_HREF },
       { label: 'Save the date', href: `${ATAI_2027_EVENT_HREF}/save-the-date` },

@@ -163,10 +163,17 @@ describe('All Things AI site chrome', () => {
     expect(bar).not.toBeNull();
     expect(bar.querySelector('a[aria-label="All Things AI — Home"]')?.getAttribute('href')).toBe('https://allthingsai.org');
     const menus = [...bar.querySelectorAll('nav[aria-label="All Things AI"] button[aria-expanded]')];
-    expect(menus.map((b) => b.getAttribute('aria-label') || b.textContent)).toEqual(['Get Involved', 'About']);
-    expect(bar.querySelector('nav a[href="/"]')?.textContent).toBe('Events');
-    expect(bar.querySelector('nav a[href="/"]')?.className).not.toMatch(/rounded|border|bg-/);
+    // One pill button per menu (Events / Get Involved / About) — no split
+    // "Events" link + chevron-only "Browse events" control.
+    expect(menus.map((b) => b.getAttribute('aria-label') || b.textContent)).toEqual([
+      'Events',
+      'Get Involved',
+      'About',
+    ]);
     expect(bar.querySelector('button[aria-label="Browse events"]')).toBeNull();
+    expect(menus[0]?.className).toMatch(/rounded-full/);
+    expect(menus[0]?.className).toMatch(/border/);
+    expect(bar.querySelector('nav[aria-label="All Things AI"] > a[href="/"]')).toBeNull();
     expect(container.querySelector('[data-testid="events-bar"]')).toBeNull();
     expect(bar.querySelector('a[aria-label="Contact us"]')?.getAttribute('href')).toBe('https://allthingsai.org/contact');
     expect(bar.querySelector('a[title="Get updates"]')?.getAttribute('href')).toBe('https://news.allthingsai.org');
@@ -213,10 +220,9 @@ describe('All Things AI site chrome', () => {
     expect(menu.hidden).toBe(false);
     const headings = [...menu.querySelectorAll('h2')].map((h) => h.textContent);
     expect(headings).toEqual(['Events', 'Get Involved', 'About', EVENT.name]);
-    expect(menu.querySelector('[data-testid="atai-mobile-site-menu"] a[href="/"]')?.textContent).toBe('Events');
+    expect(menu.querySelector('[data-testid="atai-mobile-site-menu"] a[href="/"]')?.textContent).toBe('Upcoming events');
     expect(menu.querySelector('a[href="https://allthingsai.org/why-the-triangle"]')).not.toBeNull();
-    const agentDay = menu.querySelector('a[href="https://allthingsai.org/build-an-agent-day"]');
-    expect(agentDay).toBeNull();
+    expect(menu.querySelector('a[href="https://allthingsai.org/build-an-agent-day"]')).not.toBeNull();
     expect(menu.querySelector('a[aria-label="Buy tickets for this event"]')?.textContent).toBe('Buy Tickets');
   });
 

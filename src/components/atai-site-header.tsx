@@ -30,8 +30,8 @@ import styles from './atai-site-header.module.css';
 export const ATAI_HEADER_LOGO_SRC = '/brand/allthingsai-horizontal.png';
 
 const topLinkClass = (active: boolean) =>
-  `inline-flex min-h-11 items-center gap-1 px-3 text-[14px] xl:text-[15px] font-medium whitespace-nowrap text-white underline-offset-4 transition-colors duration-150 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 ${
-    active ? 'underline' : ''
+  `inline-flex min-h-11 items-center gap-1 rounded-full border px-3 text-[14px] xl:text-[15px] font-medium whitespace-nowrap text-white transition-colors duration-150 hover:bg-[#104fc8] focus-visible:outline-2 focus-visible:outline-offset-2 ${
+    active ? 'border-[#8bbcff]' : 'border-transparent'
   }`;
 
 const iconButtonClass =
@@ -50,10 +50,15 @@ function DesktopGroup({
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelId = `atai-site-menu-${group.label.toLowerCase().replace(/\W+/g, '-')}`;
-  const active = group.href === '/' ? pathname === '/' || pathname.startsWith('/events/') || pathname === '/past-events' || pathname === '/upcoming-events' : group.children.some((child) => isAtaiLinkCurrent(pathname, child));
-  if (group.href) {
-    return <AtaiChromeAnchor link={{ label: group.label, href: group.href }} current={pathname === group.href} className={topLinkClass(pathname === group.href)} onClick={() => onOpenChange(false)}>{group.label}</AtaiChromeAnchor>;
-  }
+  // One control per group (label + chevron), matching allthingsai.org Navbar —
+  // never a separate link pill beside a chevron-only "Browse …" button.
+  const active =
+    group.children.some((child) => isAtaiLinkCurrent(pathname, child)) ||
+    (group.label === 'Events' &&
+      (pathname === '/' ||
+        pathname.startsWith('/events/') ||
+        pathname === '/past-events' ||
+        pathname === '/upcoming-events'));
   return (
     <div
       className="relative flex items-center"
@@ -90,7 +95,7 @@ function DesktopGroup({
           data-nav-panel=""
           className="min-w-[15rem] rounded-lg border border-[#0F172A]/5 bg-white py-2 shadow-[0_8px_30px_rgba(15,23,42,0.12)]"
         >
-          {(group.href ? [] : group.children).map((child) => {
+          {group.children.map((child) => {
             const current = isAtaiLinkCurrent(pathname, child);
             return (
               <AtaiChromeAnchor
@@ -232,8 +237,8 @@ export function AtaiMobileSiteMenu({ pathname, onNavigate }: { pathname: string;
     <nav aria-label="All Things AI mobile" data-testid="atai-mobile-site-menu">
       {ATAI_HEADER_GROUPS.map((group) => (
         <div key={group.label} className="border-b border-[#0F172A]/5 py-3">
-          <h2 className="mb-1 block text-[11px] tracking-widest text-[#0F172A]/65 uppercase">{group.href ? <AtaiChromeAnchor link={{ label: group.label, href: group.href }} current={pathname === group.href} onClick={onNavigate} className="inline-flex min-h-11 items-center">{group.label}</AtaiChromeAnchor> : group.label}</h2>
-          {(group.href ? [] : group.children).map((child) => {
+          <h2 className="mb-1 block text-[11px] tracking-widest text-[#0F172A]/65 uppercase">{group.label}</h2>
+          {group.children.map((child) => {
             const current = isAtaiLinkCurrent(pathname, child);
             return (
               <AtaiChromeAnchor
