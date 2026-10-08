@@ -26,7 +26,7 @@ describe('analytics id validation', () => {
   });
 
   it('rejects script-breaking payloads', () => {
-    // A trailing backslash escapes the closing quote of the inline JS string.
+    // A trailing backslash escapes the closing quote of the inline JS string literal.
     expect(safeGaMeasurementId('G-ABC1234\\')).toBeNull();
     expect(safeGaMeasurementId("G-1');alert(1);//")).toBeNull();
     expect(safeMetaPixelId('123\\')).toBeNull();
