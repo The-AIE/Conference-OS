@@ -112,6 +112,22 @@ rule applies operationally.
 
 ## Owner list (the only human gates)
 
+*Merge-gate carve-outs (Mark, 2026-10-05; standing, not tied to 1.0):* the
+owner gate on pull requests applies ONLY to (a) agent rule and control-plane
+files — `AGENTS.md`/`CLAUDE.md` anywhere, `.grok/`, `.codex/`,
+`.agents/gate.json`, `.github/review-evidence-trust.json`, and the
+merge-on-green, review-evidence, and classifier scripts and workflows; (b)
+secrets, Stripe, billing, checkout, payments, and api-key paths; and (c) schema
+and migration changes (`prisma/schema.prisma`, `prisma/migrations/`, or the
+`owner-gate-schema` label). These need Mark's owner attestation at the exact
+head and are never auto-merged. Every other Tier-C change — including the
+label-only `owner-gate-tierc` case — and every major-version bump is delegated:
+an independent trusted provider with the `tier-c-delegated` capability (such
+as the `aie-independent-review` App) clears `review-evidence`, and
+merge-on-green may land it once every gate is green. `needs-mark` and
+`decision` labels remain human holds. `scripts/pr-risk-classifier.mjs` is the
+machine definition of these carve-outs.
+
 *Pre-1.0 delegations:* the owner approved the delegations marked below on
 2026-08-21 for the run-up to the 1.0 launch (2026-09-15); they expire at 1.0
 unless renewed. "Delegated Tier-C review" means the trusted-provider path
@@ -119,15 +135,16 @@ with two independent adversarial reviews — the owner sees the diff at merge
 but is not a pre-merge gate.
 
 - **Money** — live-mode Stripe configuration and keys, pricing commitments,
-  anything that could charge a real card. *Delegated until 1.0:* test-mode
-  billing code changes ride delegated Tier-C review.
+  anything that could charge a real card. Secrets, Stripe, billing, checkout,
+  payments, and api-key code paths are owner-gated at merge (carve-out (b)).
 - **Legal** — licensing, EULA, trademarks, contracts.
 - **Production promotion** — the per-release go/no-go decision. *Delegated
   until 1.0:* once the owner records "ship it" for a named release, agents
   execute the full `docs/RELEASING.md` sequence, including the
   `production-migrate` dispatch. Never force-push `release`.
 - **Destructive or irreversible Production data/schema operations**, and any
-  ad-hoc Production data mutation outside a claimed, logged task.
+  ad-hoc Production data mutation outside a claimed, logged task. Schema and
+  migration PRs are owner-gated at merge (carve-out (c)).
 - **Secret values** — never read, print, create, or rotate one. Adding or
   renaming an env var *name* is fine.
 - **Auth and consent boundaries** — any change to consent *policy*: what we
@@ -137,19 +154,20 @@ but is not a pre-merge gate.
   (`docs/MCP-RBAC.md`). Owner correction 2026-08-22: dashboard configuration is
   delegated; consent policy is not.
 - **Control-plane files** — anything that defines or enforces the merge
-  rules: this file (`AGENTS.md`) and `.agents/gate.json`, the review-evidence
-  and merge workflows, `.github/review-evidence-trust.json`,
-  `scripts/merge-on-green.mjs`, and the gate scripts. Changes ride normal
-  reviewed PRs with the owner in the loop. *Delegated until 1.0:* the
+  rules: this file (`AGENTS.md`), any `CLAUDE.md`, `.grok/`, `.codex/`, and
+  `.agents/gate.json`, the review-evidence and merge workflows,
+  `.github/review-evidence-trust.json`, `scripts/merge-on-green.mjs`, and the
+  gate scripts. Changes ride normal reviewed PRs with the owner's attestation
+  (carve-out (a)). *Delegated until 1.0:* the
   enforcement fixes filed as #1455, #1458, and #1463 are pre-authorized as
   filed — implement behind delegated Tier-C review.
 - **Outward-facing acts** — sending attendee email/SMS, publishing a public
   launch.
 - **Style commitments and major-version PRs** — naming, pricing-page copy,
   and brand-level taste decisions. *Delegated until 1.0:* small-bore UI/UX
-  and copy changes ride the normal review gate, and major dependency bumps
-  merge on green CI plus an adversarial review of the changelog and breaking
-  changes. When unsure whether a change is brand-level, flag it for the
+  and copy changes ride the normal review gate. Major dependency and workflow
+  action bumps are not owner-gated (2026-10-05): they merge on green CI plus an
+  independent `tier-c-delegated` review of the changelog and breaking changes. When unsure whether a change is brand-level, flag it for the
   owner rather than self-approving.
 
 Everything else — failing tests, flaky CI, merge conflicts, unclear docs —

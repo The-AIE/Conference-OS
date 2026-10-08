@@ -413,6 +413,11 @@ export function providerCapabilitiesCover(provider, classification) {
   const required = [];
   if (classification?.schema === true) required.push("schema");
   if (classification?.tierC === true) required.push("tier-c-delegated");
+  // A major-version bump is delegated risk (2026-10-05): the same
+  // tier-c-delegated capability authorizes it.
+  if (classification?.majorBump === true && !required.includes("tier-c-delegated")) {
+    required.push("tier-c-delegated");
+  }
   if (required.length === 0) {
     if (classification?.risk !== "routine") return false;
     required.push("routine");
@@ -502,10 +507,13 @@ export function evaluateReviewEvidence({
     classification?.schema === true ||
     classification?.tierC === true ||
     classification?.majorBump === true;
+  // Owner gate carve-outs (2026-10-05): control/agent-rule files and
+  // secrets/billing (tierCSensitive) and schema/migrations. A major-version
+  // bump or a label-only Tier-C head is delegated to a capable provider.
   const ownerRequired =
     classification?.ownerRequired === true ||
     classification?.tierCSensitive === true ||
-    classification?.majorBump === true;
+    classification?.schema === true;
 
   const ownerEvidence = newest([
     ...comments.flatMap((comment) => {
@@ -772,8 +780,8 @@ export function evaluateReviewEvidence({
   );
   const baseReason = ownerGated
     ? ownerRequired
-      ? "awaiting explicit owner attestation for the current head SHA; owner-gated risk is authorized by Mark only (trusted-provider review does not satisfy secrets/billing-surface Tier-C or major-version bump gates — see docs/runbooks/merge-cadence.md)"
-      : "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA; delegated risk requires a matching-capability provider review (Claude/Codex for schema and auth/consent/security-surface Tier-C, per delegation — see docs/runbooks/merge-cadence.md)"
+      ? "awaiting explicit owner attestation for the current head SHA; owner-gated risk is authorized by Mark only (trusted-provider review does not satisfy agent-rule/control-plane, secrets/billing, or schema/migration gates — see docs/runbooks/merge-cadence.md)"
+      : "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA; delegated risk (Tier-C outside the owner carve-outs, or a major-version bump) requires a provider review with the tier-c-delegated capability — see docs/runbooks/merge-cadence.md"
     : "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA";
   return {
     pass: false,

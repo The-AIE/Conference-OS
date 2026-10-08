@@ -180,14 +180,84 @@ test("Tier-C delegation distinguishes delegated and sensitive surfaces (2026-08-
   assert.equal(billingSurface.delegated, false);
 });
 
-test("label-only Tier-C metadata is conservatively sensitive", () => {
+test("label-only Tier-C metadata is delegated, not owner-required (Mark 2026-10-05)", () => {
   const result = classifyPullRequestRisk(["docs/README.md"], {
     prLabels: ["owner-gate-tierc"],
   });
 
-  assert.equal(result.tierCSensitive, true);
-  assert.equal(result.ownerRequired, true);
-  assert.equal(result.delegated, false);
+  assert.equal(result.tierC, true);
+  assert.equal(result.tierCReason, "delegated");
+  assert.equal(result.tierCSensitive, false);
+  assert.equal(result.ownerRequired, false);
+  assert.equal(result.delegated, true);
+
+  // The same holds when the label arrives through a linked issue.
+  const linked = classifyPullRequestRisk(["src/lib/claims.ts"], {
+    linkedIssueLabels: ["owner-gate-tierc"],
+  });
+  assert.equal(linked.ownerRequired, false);
+  assert.equal(linked.delegated, true);
+});
+
+test("owner gate carve-outs (Mark 2026-10-05): only control files, secrets/billing, and schema need the owner", () => {
+  const ownerRequired = [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "plugins/conference-os-dev/AGENTS.md",
+    "docs/CLAUDE.md",
+    ".grok/settings.json",
+    ".codex/config.toml",
+    ".agents/gate.json",
+    ".github/review-evidence-trust.json",
+    ".github/workflows/merge-on-green.yml",
+    ".github/workflows/pr-review-evidence.yml",
+    "scripts/merge-on-green.mjs",
+    "scripts/pr-review-evidence.mjs",
+    "scripts/pr-risk-classifier.mjs",
+    "src/lib/stripe-client.ts",
+    "src/lib/secret-store.ts",
+    "src/lib/api-key-rotation.ts",
+    "src/app/checkout/page.tsx",
+    "src/app/billing/page.tsx",
+    "src/lib/payments/refund.ts",
+    "src/app/api/webhooks/stripe/route.ts",
+    "prisma/schema.prisma",
+    "prisma/migrations/20261005000000_add/migration.sql",
+  ];
+  for (const file of ownerRequired) {
+    const result = classifyPullRequestRisk([file]);
+    assert.equal(result.ownerRequired, true, file);
+    assert.equal(result.delegated, false, file);
+    assert.equal(result.ownerGated, true, file);
+  }
+  const schemaLabel = classifyPullRequestRisk(["src/app/page.tsx"], {
+    prLabels: ["owner-gate-schema"],
+  });
+  assert.equal(schemaLabel.ownerRequired, true);
+
+  const delegated = [
+    "src/middleware.ts",
+    "src/lib/mcp-acl.ts",
+    "src/lib/auth/session.ts",
+    "src/lib/consent-banner.tsx",
+    "src/lib/esp/beehiiv.ts",
+    ".github/workflows/security-gate.yml",
+    ".github/workflows/pr-risk-triage.yml",
+  ];
+  for (const file of delegated) {
+    const result = classifyPullRequestRisk([file]);
+    assert.equal(result.tierC, true, file);
+    assert.equal(result.ownerRequired, false, file);
+    assert.equal(result.delegated, true, file);
+  }
+
+  const majorBump = classifyPullRequestRisk(["package.json"], {
+    prLabels: ["owner-gate-major-bump"],
+  });
+  assert.equal(majorBump.majorBump, true);
+  assert.equal(majorBump.risk, "major-bump");
+  assert.equal(majorBump.ownerRequired, false);
+  assert.equal(majorBump.delegated, true);
 });
 
 test("owner-gate-sensitive always escalates delegated Tier-C work", () => {

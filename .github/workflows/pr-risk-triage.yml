@@ -3,10 +3,13 @@ name: PR risk triage
 # Event-driven, not polled: classify and label a PR whenever its risk-relevant
 # state changes. This workflow never merges a PR, enables auto-merge, or executes
 # pull-request code. Every class still requires authenticated exact-head review
-# evidence and a merge-captain decision. Schema and delegated Tier-C PRs are
-# delegated-gated (authorized by an independent trusted provider, including
-# Devin, Claude, or Codex, not the owner personally);
-# secrets/billing Tier-C and major bumps remain owner-gated (Mark).
+# evidence and a merge-captain decision. Owner gate carve-outs (Mark,
+# 2026-10-05): ONLY agent-rule/control-plane files, secrets/billing paths, and
+# schema/migrations are owner-gated (Mark). Every other Tier-C PR, including the
+# label-only owner-gate-tierc case, and major bumps are delegated-gated
+# (authorized by an independent trusted provider with the tier-c-delegated
+# capability, such as the aie-independent-review App) and may be landed by
+# merge-on-green once green.
 
 on:
   # `pull_request_target` keeps the write-capable triage logic on trusted
@@ -64,16 +67,16 @@ jobs:
           reasons=""
           if [ "$SCHEMA" = "true" ]; then
             gh pr edit "$PR_NUMBER" --add-label owner-gate-schema
-            reasons="schema (delegated-gated: authorized by an independent trusted provider with the schema capability, including Devin; merging applies committed migrations via \`prisma migrate deploy\`)"
+            reasons="schema (owner-gated: Mark; merging applies committed migrations via \`prisma migrate deploy\`)"
           else
             gh pr edit "$PR_NUMBER" --remove-label owner-gate-schema >/dev/null 2>&1 || true
           fi
           if [ "$TIERC" = "true" ]; then
             gh pr edit "$PR_NUMBER" --add-label owner-gate-tierc
             if [ "$TIER_C_REASON" = "sensitive" ] || [ "$OWNER_REQUIRED" = "true" ]; then
-              reasons="${reasons:+$reasons, }Tier-C sensitive (owner-gated: Mark)"
+              reasons="${reasons:+$reasons, }Tier-C owner carve-out: agent-rule/control-plane or secrets/billing (owner-gated: Mark)"
             else
-              reasons="${reasons:+$reasons, }Tier-C delegated-gated (authorized by an independent trusted provider with the tier-c-delegated capability, including Devin)"
+              reasons="${reasons:+$reasons, }Tier-C delegated-gated (authorized by an independent trusted provider with the tier-c-delegated capability, such as the aie-independent-review App; merge-on-green may land it once green)"
             fi
           else
             gh pr edit "$PR_NUMBER" --remove-label owner-gate-tierc >/dev/null 2>&1 || true

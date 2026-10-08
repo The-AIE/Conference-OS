@@ -28,7 +28,7 @@
       "appSlug": "aie-independent-review",
       "actor": "aie-independent-review[bot]",
       "requireDistinctImplementer": true,
-      "capabilities": ["routine"]
+      "capabilities": ["routine", "tier-c-delegated"]
     }
   ]
 }

@@ -30,6 +30,10 @@ const TIER_C_CONTROL_FILES = new Set([
   "scripts/pr-review-evidence.mjs",
   "scripts/pr-risk-classifier.mjs",
 ]);
+// Agent rule files anywhere in the tree, and the vendor agent-config roots.
+// They instruct agents, so a change to them is control plane (owner-required).
+const AGENT_RULE_FILE_NAMES = new Set(["agents.md", "claude.md"]);
+const AGENT_RULE_ROOTS = [".grok/", ".codex/"];
 // Delegated control-plane (Mark, 2026-08-24): peripheral triage/carryover that
 // SCHEDULES or ANNOTATES but does not decide gating, merging, or who is a trusted
 // reviewer. These ride an independent cross-vendor review (owner sees the diff at
@@ -45,6 +49,17 @@ const TIER_C_GATE_LABEL = "owner-gate-tierc";
 const OWNER_REQUIRED_GATE_LABEL = "owner-gate-sensitive";
 const MAJOR_BUMP_GATE_LABEL = "owner-gate-major-bump";
 
+// Owner gate carve-outs (Mark, 2026-10-05): the owner is required ONLY for
+//   (a) agent rule and control-plane files (AGENTS.md, CLAUDE.md, .grok/,
+//       .codex/, .agents/gate.json, the trust file, and the merge-on-green,
+//       review-evidence, and classifier scripts and workflows),
+//   (b) secrets, Stripe, billing, checkout, payments, and api-key paths, and
+//   (c) schema and migration changes (prisma/schema.prisma, prisma/migrations/,
+//       or the owner-gate-schema label).
+// Every other Tier-C change, including the label-only owner-gate-tierc case and
+// major-version bumps, is delegated: an independent trusted provider with the
+// tier-c-delegated capability authorizes it and merge-on-green may land it.
+//
 // Tier C splits into two reasons that carry different authorization rules
 // (docs/runbooks/merge-cadence.md "Tier C fast path"):
 //
@@ -108,9 +123,15 @@ export function classifyPullRequestRisk(files, metadata = {}) {
     (file) =>
       file === "prisma/schema.prisma" || file.startsWith("prisma/migrations/")
   );
-  const tierCSensitiveFiles = normalized.filter(
+  const controlFiles = normalized.filter(
     (file) =>
       TIER_C_CONTROL_FILES.has(file) ||
+      AGENT_RULE_FILE_NAMES.has(file.split("/").pop().toLowerCase()) ||
+      AGENT_RULE_ROOTS.some((root) => file.toLowerCase().startsWith(root))
+  );
+  const tierCSensitiveFiles = normalized.filter(
+    (file) =>
+      controlFiles.includes(file) ||
       TIER_C_SENSITIVE_PATTERNS.some((pattern) => pattern.test(file))
   );
   const tierCDelegatedFiles = normalized.filter(
@@ -128,10 +149,10 @@ export function classifyPullRequestRisk(files, metadata = {}) {
   const ownerRequiredByMetadata = gateLabels.includes(OWNER_REQUIRED_GATE_LABEL);
   const tierC =
     tierCFiles.length > 0 || tierCByMetadata || ownerRequiredByMetadata;
+  // The label-only owner-gate-tierc case is delegated Tier-C (2026-10-05); only
+  // carve-out files or the explicit owner-gate-sensitive label are sensitive.
   const tierCSensitive =
-    tierCSensitiveFiles.length > 0 ||
-    (tierCByMetadata && tierCFiles.length === 0) ||
-    ownerRequiredByMetadata;
+    tierCSensitiveFiles.length > 0 || ownerRequiredByMetadata;
   const tierCReason = tierC
     ? tierCSensitive
       ? "sensitive"
@@ -140,7 +161,9 @@ export function classifyPullRequestRisk(files, metadata = {}) {
   const majorBump = gateLabels.includes(MAJOR_BUMP_GATE_LABEL);
   const schema = schemaFiles.length > 0 || schemaByMetadata;
   const ownerGated = schema || tierC || majorBump;
-  const ownerRequired = tierCSensitive || majorBump;
+  // Owner required only for the carve-outs: control files and secrets/billing
+  // (tierCSensitive) and schema/migrations. Major bumps are delegated.
+  const ownerRequired = tierCSensitive || schema;
   const delegated = ownerGated && !ownerRequired;
 
   return {

@@ -136,14 +136,14 @@ test("labels alone cannot authorize a merge: risk is recomputed from the files",
   }
 });
 
-test("delegated schema risk requires matching schema capability", () => {
+test("schema risk is owner-required: capable provider evidence cannot merge it (2026-10-05 carve-out)", () => {
   const classification = routineClassification({
     risk: "schema",
     schema: true,
     ownerGated: true,
-    delegated: true,
+    ownerRequired: true,
   });
-  const merged = decide({
+  const refused = decide({
     classification,
     pullRequest: routinePullRequest({
       labels: [{ name: "owner-gate-schema" }],
@@ -151,11 +151,27 @@ test("delegated schema risk requires matching schema capability", () => {
     evidence: {
       pass: true,
       authorizedBy: "provider",
-      capabilities: ["schema"],
+      capabilities: ["schema", "tier-c-delegated"],
       separation: "distinct",
     },
   });
-  assert.equal(merged.merge, true);
+  assert.equal(refused.merge, false);
+  assert.match(refused.reason, /owner authorization/);
+  // Even when only the schema flag is set (ownerRequired not precomputed).
+  const flagOnly = decide({
+    classification: routineClassification({
+      risk: "schema",
+      schema: true,
+      ownerGated: true,
+      delegated: true,
+    }),
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-schema" }],
+    }),
+    evidence: { pass: true, authorizedBy: "owner", capabilities: null },
+  });
+  assert.equal(flagOnly.merge, false);
+  assert.match(flagOnly.reason, /owner authorization/);
 
   const blocked = decide({
     classification,
@@ -208,20 +224,20 @@ test("delegated Tier-C risk requires tier-c-delegated capability", () => {
 
 test("delegated risk blocks provider evidence without proven implementer separation", () => {
   const classification = routineClassification({
-    risk: "schema",
-    schema: true,
+    risk: "tier-c",
+    tierC: true,
     ownerGated: true,
     delegated: true,
   });
   const blocked = decide({
     classification,
     pullRequest: routinePullRequest({
-      labels: [{ name: "owner-gate-schema" }],
+      labels: [{ name: "owner-gate-tierc" }],
     }),
     evidence: {
       pass: true,
       authorizedBy: "provider",
-      capabilities: ["schema"],
+      capabilities: ["tier-c-delegated"],
       separation: "unenforced",
     },
   });
@@ -254,13 +270,13 @@ test("owner-required risk blocks regardless of review evidence", () => {
 test("owner evidence may authorize delegated risk", () => {
   const decision = decide({
     classification: routineClassification({
-      risk: "schema",
-      schema: true,
+      risk: "tier-c",
+      tierC: true,
       ownerGated: true,
       delegated: true,
     }),
     pullRequest: routinePullRequest({
-      labels: [{ name: "owner-gate-schema" }],
+      labels: [{ name: "owner-gate-tierc" }],
     }),
     evidence: { pass: true, authorizedBy: "owner", capabilities: null },
   });
@@ -303,8 +319,8 @@ test("owner-gated auto-merge recognizes a mrhinkle attestation on The-AIE/confer
   );
 
   const classification = routineClassification({
-    risk: "schema",
-    schema: true,
+    risk: "tier-c",
+    tierC: true,
     ownerGated: true,
     delegated: true,
   });
@@ -337,7 +353,7 @@ test("owner-gated auto-merge recognizes a mrhinkle attestation on The-AIE/confer
   const decision = decide({
     classification,
     pullRequest: routinePullRequest({
-      labels: [{ name: "owner-gate-schema" }],
+      labels: [{ name: "owner-gate-tierc" }],
     }),
     evidence: recognized,
   });
@@ -395,16 +411,73 @@ test("#1743: merge captain enforces exact-head prerequisites on owner evidence",
   assert.equal(greenRehearsal.evidenceType, "owner-attestation");
 });
 
-test("a major dependency bump is owner-gated even when nothing is labelled", () => {
+test("a major dependency bump is delegated risk even when nothing is labelled (2026-10-05)", () => {
   // `classifyPullRequestRisk` can only infer a major bump from
   // `owner-gate-major-bump`, which a triage actor can remove, so severity is
-  // derived from the manifests at the two pinned SHAs instead.
+  // derived from the manifests at the two pinned SHAs instead. A major bump no
+  // longer needs the owner, but routine-only evidence cannot land it.
   const bumped = decide({
     majorBumps: ["next 16.2.12 -> 17.0.0"],
   });
 
   assert.equal(bumped.merge, false);
-  assert.match(bumped.reason, /major dependency bump.*owner authorization/);
+  assert.match(bumped.reason, /delegated risk major-bump.*tier-c-delegated/);
+
+  const routineOnly = decide({
+    majorBumps: ["next 16.2.12 -> 17.0.0"],
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["routine"],
+      separation: "distinct",
+    },
+  });
+  assert.equal(routineOnly.merge, false);
+
+  const carried = decide({
+    majorBumps: ["next 16.2.12 -> 17.0.0"],
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["routine", "tier-c-delegated"],
+      separation: "distinct",
+      carriedFrom: "b".repeat(40),
+    },
+  });
+  assert.equal(carried.merge, false);
+  assert.match(carried.reason, /exact current head/);
+
+  const capable = decide({
+    majorBumps: ["next 16.2.12 -> 17.0.0"],
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["routine", "tier-c-delegated"],
+      separation: "distinct",
+    },
+  });
+  assert.equal(capable.merge, true);
+  assert.match(capable.reason, /^delegated by recomputed risk/);
+
+  // A labelled major bump (owner-gate-major-bump) is delegated too.
+  const labelled = decide({
+    classification: routineClassification({
+      risk: "major-bump",
+      majorBump: true,
+      ownerGated: true,
+      delegated: true,
+    }),
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-major-bump" }],
+    }),
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["tier-c-delegated"],
+      separation: "distinct",
+    },
+  });
+  assert.equal(labelled.merge, true);
 
   // Unreadable manifests are unproven, not routine.
   const unproven = decide({ majorBumps: null });
@@ -480,13 +553,24 @@ test("workflow action changes are gated by immutable SHA or semver major", () =>
   );
 });
 
-test("a major workflow action change is owner-gated", () => {
+test("a major workflow action change is delegated risk (2026-10-05)", () => {
   const bumped = decide({
     workflowMajorBumps: [".github/workflows/ci.yml: actions/setup-node v3 -> v4"],
   });
 
   assert.equal(bumped.merge, false);
-  assert.match(bumped.reason, /major workflow action change.*owner authorization/);
+  assert.match(bumped.reason, /delegated risk major-bump.*tier-c-delegated/);
+
+  const capable = decide({
+    workflowMajorBumps: [".github/workflows/ci.yml: actions/setup-node v3 -> v4"],
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["tier-c-delegated"],
+      separation: "distinct",
+    },
+  });
+  assert.equal(capable.merge, true);
 });
 
 test("the captain's own control plane is not routine", () => {
@@ -619,23 +703,23 @@ test("a branch update is requested only for a routine PR blocked solely on a sta
     false
   );
 
-  // Delegated schema can merge when it is up to date, and ignoreStaleBase would
+  // Delegated Tier-C can merge when it is up to date, and ignoreStaleBase would
   // pass it while behind. It is not routine, so the captain must not update it.
   const schemaBehind = {
     baseComparison: behindComparison(),
     classification: routineClassification({
-      risk: "schema",
-      schema: true,
+      risk: "tier-c",
+      tierC: true,
       ownerGated: true,
       delegated: true,
     }),
     pullRequest: routinePullRequest({
-      labels: [{ name: "owner-gate-schema" }],
+      labels: [{ name: "owner-gate-tierc" }],
     }),
     evidence: {
       pass: true,
       authorizedBy: "provider",
-      capabilities: ["schema"],
+      capabilities: ["tier-c-delegated"],
       separation: "distinct",
     },
   };
@@ -644,7 +728,7 @@ test("a branch update is requested only for a routine PR blocked solely on a sta
   assert.equal(schemaReal.merge, false);
   assert.match(schemaReal.reason, /head does not contain the current/);
   assert.equal(schemaIgnoring.merge, true);
-  assert.equal(schemaIgnoring.risk, "schema");
+  assert.equal(schemaIgnoring.risk, "delegated");
   assert.equal(
     shouldRequestBranchUpdate(schemaReal, schemaIgnoring, allowed),
     false
@@ -795,21 +879,21 @@ test("merges a routine PR whose gates are all green", () => {
   assert.equal(decision.headSha, HEAD_SHA);
 });
 
-test("schema owner-gate merges with matching exact-head Devin evidence", () => {
+test("delegated Tier-C merges with matching exact-head provider evidence", () => {
   const decision = decide({
     classification: routineClassification({
-      risk: "schema",
-      schema: true,
+      risk: "tier-c",
+      tierC: true,
       ownerGated: true,
       delegated: true,
     }),
     pullRequest: routinePullRequest({
-      labels: [{ name: "owner-gate-schema" }],
+      labels: [{ name: "owner-gate-tierc" }],
     }),
     evidence: {
       pass: true,
       authorizedBy: "provider",
-      capabilities: ["schema"],
+      capabilities: ["tier-c-delegated"],
       separation: "distinct",
     },
   });
@@ -817,21 +901,21 @@ test("schema owner-gate merges with matching exact-head Devin evidence", () => {
   assert.equal(decision.merge, true);
 });
 
-test("schema owner-gate refuses stale-head evidence", () => {
+test("delegated Tier-C refuses stale-head evidence", () => {
   const decision = decide({
     classification: routineClassification({
-      risk: "schema",
-      schema: true,
+      risk: "tier-c",
+      tierC: true,
       ownerGated: true,
       delegated: true,
     }),
     pullRequest: routinePullRequest({
-      labels: [{ name: "owner-gate-schema" }],
+      labels: [{ name: "owner-gate-tierc" }],
     }),
     evidence: {
       pass: true,
       authorizedBy: "provider",
-      capabilities: ["schema"],
+      capabilities: ["tier-c-delegated"],
       separation: "distinct",
       carriedFrom: "b".repeat(40),
     },

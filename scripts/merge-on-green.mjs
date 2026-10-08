@@ -393,29 +393,27 @@ export function decideMerge({
       `dependency severity could not be proven from ${MANIFEST_PATH} at the pinned SHAs`
     );
   }
-  if (majorBumps.length > 0) {
-    return block(
-      `major dependency bump (${majorBumps.join(", ")}) requires explicit owner authorization`
-    );
-  }
   if (workflowMajorBumps === null) {
     return block(
       "workflow action severity could not be proven from changed workflow files at the pinned SHAs"
     );
   }
-  if (workflowMajorBumps.length > 0) {
-    return block(
-      `major workflow action change (${workflowMajorBumps.join(", ")}) requires explicit owner authorization`
-    );
-  }
+  // Owner gate carve-outs (Mark, 2026-10-05): a major dependency or workflow
+  // action bump is no longer owner-gated. It is delegated risk: it merges only
+  // on exact-head evidence from an independent provider with the
+  // tier-c-delegated capability (enforced below), never on routine evidence.
+  const majorBumpDetected =
+    majorBumps.length > 0 ||
+    workflowMajorBumps.length > 0 ||
+    classification.majorBump === true;
   const labels = labelNames(pullRequest);
   const ownerRequired =
     classification.ownerRequired === true ||
     classification.tierCSensitive === true ||
-    classification.majorBump === true;
+    classification.schema === true;
   if (ownerRequired) {
     return block(
-      "recomputed risk requires explicit owner authorization (secrets/billing Tier-C or major-version bump); the captain does not auto-merge owner-required risk"
+      "recomputed risk requires explicit owner authorization (agent-rule/control-plane files, secrets/billing paths, or schema/migrations); the captain does not auto-merge owner-required risk"
     );
   }
   const requiredCaps = [];
@@ -434,25 +432,26 @@ export function decideMerge({
       );
     }
   } else {
-    if (labels.includes(`${OWNER_GATE_LABEL_PREFIX}-major-bump`)) {
-      return block(
-        "recomputed risk is delegated but an owner-gate-major-bump label is present; requires owner authorization"
-      );
-    }
-    if (classification.schema === true) requiredCaps.push("schema");
     if (classification.tierC === true && classification.tierCSensitive !== true) {
       requiredCaps.push("tier-c-delegated");
     }
+    // Label-derived risk: a tier-c head must carry owner-gate-tierc; a
+    // major-bump head is classified from its owner-gate-major-bump label, so
+    // that label is present by construction.
     const requiredLabel =
-      classification.schema === true
-        ? `${OWNER_GATE_LABEL_PREFIX}-schema`
-        : `${OWNER_GATE_LABEL_PREFIX}-tierc`;
+      classification.tierC === true
+        ? `${OWNER_GATE_LABEL_PREFIX}-tierc`
+        : `${OWNER_GATE_LABEL_PREFIX}-major-bump`;
     if (!labels.includes(requiredLabel)) {
       return block(
         `recomputed risk is ${classification.risk} but the ${requiredLabel} label is not present; risk triage has not gated this head`
       );
     }
   }
+  if (majorBumpDetected && !requiredCaps.includes("tier-c-delegated")) {
+    requiredCaps.push("tier-c-delegated");
+  }
+  const delegatedRisk = requiredCaps.length > 0;
 
   if (!FULL_SHA_PATTERN.test(normalize(baseSha))) {
     return block("base branch tip could not be read");
@@ -485,7 +484,7 @@ export function decideMerge({
     );
   }
   if (
-    classification.risk !== "routine" &&
+    delegatedRisk &&
     (evidence.carriedFrom ||
       (evidence.reviewedHead &&
         normalize(evidence.reviewedHead) !== headSha))
@@ -495,7 +494,7 @@ export function decideMerge({
     );
   }
   if (
-    classification.risk !== "routine" &&
+    delegatedRisk &&
     !(
       evidence.authorizedBy === "owner" ||
       (Array.isArray(evidence.capabilities) &&
@@ -506,7 +505,7 @@ export function decideMerge({
     )
   ) {
     return block(
-      `review evidence for delegated risk ${classification.risk} did not come from an independent provider with ${requiredCaps.join(", ")} capability; provider independence was not proven`
+      `review evidence for delegated risk ${majorBumpDetected && classification.risk === "routine" ? "major-bump" : classification.risk} did not come from an independent provider with ${requiredCaps.join(", ")} capability; provider independence was not proven`
     );
   }
 
@@ -567,12 +566,14 @@ export function decideMerge({
     merge: true,
     headSha,
     baseSha: normalize(baseSha),
-    reason: `routine by recomputed risk, ${baseClause}, every required gate green, and review evidence passed at ${headSha}`,
+    reason: `${delegatedRisk ? "delegated" : "routine"} by recomputed risk, ${baseClause}, every required gate green, and review evidence passed at ${headSha}`,
   };
   // Only the stale-base probe carries risk. The merge decision that is logged
   // and acted on leaves this off, so a delegated pass cannot be mistaken for
   // a routine one by the branch-update helper.
-  if (ignoreStaleBase) decision.risk = classification?.risk ?? null;
+  if (ignoreStaleBase) {
+    decision.risk = delegatedRisk ? "delegated" : (classification?.risk ?? null);
+  }
   return decision;
 }
 

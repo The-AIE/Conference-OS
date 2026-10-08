@@ -4,7 +4,9 @@ name: Dependabot risk triage
 # GitHub's official metadata action to read the actual semver bump, then applies
 # advisory labels. Policy: docs/runbooks/backlog-triage.md (Dependabot section).
 # - patch/minor → `routine` (expedited merge when green; group PR is minor+patch only)
-# - major → `owner-gate-major-bump` (owner decision within 14 days)
+# - major → `owner-gate-major-bump` (delegated since 2026-10-05: an independent
+#   provider with the tier-c-delegated capability clears it; no owner decision.
+#   The label name is kept because the classifier reads it.)
 # This workflow never merges or enables auto-merge; the merge captain applies the
 # policy. Dependency PRs still follow authenticated exact-head review rules in
 # docs/runbooks/merge-cadence.md.
@@ -46,7 +48,7 @@ jobs:
         if: steps.metadata.outcome == 'failure'
         run: echo "::warning::Dependabot metadata unavailable (unverified commit signature); skipping advisory labels. Triage this PR manually per docs/runbooks/backlog-triage.md."
 
-      - name: Label major bumps for owner review
+      - name: Label major bumps for delegated review
         if: steps.metadata.outputs.update-type == 'version-update:semver-major'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -57,7 +59,7 @@ jobs:
           gh pr edit "$PR_NUMBER" --remove-label routine >/dev/null 2>&1 || true
           gh pr edit "$PR_NUMBER" --add-label owner-gate-major-bump
           if ! gh pr view "$PR_NUMBER" --json comments -q '.comments[].body' | grep -q "major version bump"; then
-            gh pr comment "$PR_NUMBER" --body "🔒 Major version bump (${{ steps.metadata.outputs.dependency-names }}: ${{ steps.metadata.outputs.previous-version }} → ${{ steps.metadata.outputs.new-version }}). Needs authenticated exact-head review evidence and explicit owner authorization before landing."
+            gh pr comment "$PR_NUMBER" --body "🔒 Major version bump (${{ steps.metadata.outputs.dependency-names }}: ${{ steps.metadata.outputs.previous-version }} → ${{ steps.metadata.outputs.new-version }}). Delegated risk: needs authenticated exact-head review evidence from an independent provider with the tier-c-delegated capability (for example the aie-independent-review App); merge-on-green may land it once every gate is green. No owner authorization is required."
           fi
 
       - name: Label patch/minor bumps for review
