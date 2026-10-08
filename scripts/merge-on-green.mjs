@@ -576,16 +576,21 @@ export function decideMerge({
   return decision;
 }
 
-// True only when the real decision refused solely because the head is behind
-// the base, the same inputs would merge with that one check skipped, and the
-// caller is allowed to ask GitHub to update the branch. Dry-run, a missing
-// captain token, and anything that is not routine (including owner-gated and
-// delegated schema / Tier-C) never update. This does not authorize a merge.
+// True only when the caller opts in (`updateEnabled: true`), the real decision
+// refused solely because the head is behind the base, the same inputs would
+// merge with that one check skipped, and the caller is allowed to ask GitHub
+// to update the branch. The opt-in stays off: GitHub's update-branch merge
+// commit has no Signed-off-by trailer and is attributed to the captain token,
+// which is the repository owner, so DCO fails and review-evidence cannot
+// accept the new head for owner attestation. Dry-run, a missing captain token,
+// and anything that is not routine (including owner-gated and delegated schema
+// / Tier-C) never update. This does not authorize a merge.
 export function shouldRequestBranchUpdate(
   realDecision,
   ignoringStaleDecision,
   options = {}
 ) {
+  if (options.updateEnabled !== true) return false;
   if (options.dryRun !== false) return false;
   if (options.hasToken !== true) return false;
   if (options.routine !== true) return false;
@@ -974,13 +979,16 @@ async function main(argv) {
       ...decisionInputs,
       ignoreStaleBase: true,
     });
-    // Update only; do not merge this head. A 409/422 (head moved, already
-    // updating, conflicts) is one logged decision, then the sweep continues.
+    // Update only when explicitly opted in; do not merge this head. Off by
+    // default: the update-branch merge commit is unsigned and owner-attributed.
+    // A 409/422 (head moved, already updating, conflicts) is one logged
+    // decision, then the sweep continues.
     if (
       shouldRequestBranchUpdate(decision, ignoringStaleDecision, {
         dryRun: args.dryRun,
         hasToken: Boolean(process.env.MERGE_CAPTAIN_TOKEN),
         routine: classification?.risk === "routine",
+        updateEnabled: process.env.MERGE_CAPTAIN_UPDATE_BRANCH === "true",
       })
     ) {
       try {

@@ -596,7 +596,12 @@ test("a branch update is requested only for a routine PR blocked solely on a sta
   const behind = { baseComparison: behindComparison() };
   const real = decide(behind);
   const ignoring = decide({ ...behind, ignoreStaleBase: true });
-  const allowed = { dryRun: false, hasToken: true, routine: true };
+  const allowed = {
+    dryRun: false,
+    hasToken: true,
+    routine: true,
+    updateEnabled: true,
+  };
 
   assert.equal(ignoring.risk, "routine");
   assert.equal(Object.hasOwn(decide(), "risk"), false);
@@ -694,6 +699,44 @@ test("a branch update is requested only for a routine PR blocked solely on a sta
     reason:
       "behind main; requested branch update so checks and review evidence re-run on a current head",
   });
+});
+
+test("a branch update is never requested unless updateEnabled is explicitly true", () => {
+  // Otherwise-eligible stale routine PR: behind, would merge if the base check
+  // were skipped, dry-run off, token present, risk routine. Absent or false
+  // opt-in must still refuse. GitHub's update-branch commit is unsigned and
+  // owner-attributed, which fails DCO and blocks owner attestation.
+  const behind = { baseComparison: behindComparison() };
+  const real = decide(behind);
+  const ignoring = decide({ ...behind, ignoreStaleBase: true });
+  const eligible = { dryRun: false, hasToken: true, routine: true };
+
+  assert.equal(real.merge, false);
+  assert.match(real.reason, /head does not contain the current/);
+  assert.equal(ignoring.merge, true);
+  assert.equal(ignoring.risk, "routine");
+  assert.equal(shouldRequestBranchUpdate(real, ignoring, eligible), false);
+  assert.equal(
+    shouldRequestBranchUpdate(real, ignoring, {
+      ...eligible,
+      updateEnabled: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRequestBranchUpdate(real, ignoring, {
+      ...eligible,
+      updateEnabled: "true",
+    }),
+    false
+  );
+  assert.equal(
+    shouldRequestBranchUpdate(real, ignoring, {
+      ...eligible,
+      updateEnabled: true,
+    }),
+    true
+  );
 });
 
 test("two Apps publishing one check name are evaluated separately", () => {
@@ -1375,12 +1418,19 @@ test("the merge call pins the reviewed head", async () => {
 
   assert.match(script, /"--match-head-commit"/);
   assert.match(script, /"--squash"/);
-  // A stale routine head is updated with the same captain token, pinned to the
-  // evaluated SHA, and that call is not a merge.
+  // A stale routine head can be updated with the same captain token, pinned to
+  // the evaluated SHA, and that call is not a merge. The call stays off unless
+  // MERGE_CAPTAIN_UPDATE_BRANCH is exactly "true": the update-branch commit is
+  // unsigned and owner-attributed.
   assert.match(script, /repos\/\$\{repo\}\/pulls\/\$\{pullNumber\}\/update-branch/);
   assert.match(script, /expected_head_sha=\$\{expectedHeadSha\}/);
   assert.match(script, /"--method",\s*\n?\s*"PUT"/);
   assert.match(script, /shouldRequestBranchUpdate\(/);
+  assert.match(script, /if \(options\.updateEnabled !== true\) return false/);
+  assert.match(
+    script,
+    /updateEnabled: process\.env\.MERGE_CAPTAIN_UPDATE_BRANCH === "true"/
+  );
   // The base is re-read immediately before the merge, because GitHub's merge API
   // pins only the head and `main` has no merge queue.
   assert.match(

@@ -15,11 +15,14 @@ name: Merge routine PRs on green
 # A completion event does not execute pull-request code: the job below still
 # checks out the default branch and runs only that trusted captain.
 #
-# A routine pull request blocked solely because its head does not contain the
-# current base tip is not merged and is not left for a human. The captain asks
-# GitHub to update that branch so checks and review evidence re-run on a new
-# head. The up-to-date requirement for an actual merge is unchanged, and
-# non-routine or owner-gated pull requests are never updated here.
+# Branch auto-update is disabled. GitHub's update-branch merge commit is
+# unsigned (no Signed-off-by trailer, so DCO fails) and owner-attributed: it is
+# authored by the MERGE_CAPTAIN_TOKEN identity, the repository owner. An
+# owner-attributed head cannot be accepted by the review-evidence gate for
+# owner attestation, so a stale pull request updated this way stays stuck.
+# Stale pull requests must be updated by their author or bot: Dependabot
+# rebases its own pull requests, and agent lanes merge main via bot-commit.sh.
+# The up-to-date requirement for an actual merge is unchanged.
 #
 # Risk is recomputed from the diff between the two pinned SHAs at merge time
 # rather than read off labels or the mutable pull-request file list: labels are
@@ -36,8 +39,8 @@ name: Merge routine PRs on green
 # not start workflow runs from events created by GITHUB_TOKEN, so merging with it
 # would silently skip every post-merge workflow on main (ci.yml, status-refresh,
 # the Clerk authorization matrix). Without that secret the sweep still reports
-# its decisions but merges nothing and updates no branches. Configuring the
-# identity is an owner decision, and a merge that suppresses main's
+# its decisions but merges nothing. Branch updates stay off regardless.
+# Configuring the identity is an owner decision, and a merge that suppresses main's
 # verification lifecycle is worse than a slow queue.
 # https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs
 
