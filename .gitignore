@@ -12,6 +12,7 @@
 
 # testing
 /coverage
+/verification/runs/
 /test-results/
 /playwright-report/
 /playwright-report-preview/

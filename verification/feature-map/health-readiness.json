@@ -1,0 +1,48 @@
+{
+  "id": "health-readiness",
+  "title": "Public health endpoint",
+  "summary": "Read-only liveness probe that ConferenceOS exposes for monitors without a database call.",
+  "subFeatures": ["liveness", "head-probe"],
+  "entryPoints": [
+    {
+      "kind": "http",
+      "method": "GET",
+      "path": "/api/health",
+      "description": "Public liveness JSON. It does not require auth and does not touch the database.",
+      "expect": {
+        "httpStatus": 200,
+        "jsonEquals": { "ok": true, "status": "healthy" }
+      }
+    },
+    {
+      "kind": "http",
+      "method": "HEAD",
+      "path": "/api/health",
+      "description": "Header-only liveness probe on the same public route.",
+      "expect": { "httpStatus": 200 }
+    }
+  ],
+  "harness": {
+    "launch": "node verification/cli.mjs launch --owner <owner-id> --json",
+    "doctor": "node verification/cli.mjs doctor --owner <owner-id> --run <run-id> --json",
+    "drive": "node verification/cli.mjs drive health-readiness --owner <owner-id> --run <run-id> --json",
+    "evidence": "node verification/cli.mjs evidence --owner <owner-id> --run <run-id> --json",
+    "cleanup": "node verification/cli.mjs cleanup --owner <owner-id> --run <run-id> --json"
+  },
+  "success": {
+    "httpStatus": 200,
+    "jsonEquals": { "ok": true, "status": "healthy" }
+  },
+  "endState": "GET /api/health returned the public healthy JSON and HEAD /api/health returned 200. The response body was not copied into evidence beyond the matched markers.",
+  "preconditions": [
+    "doctor passed for this owner and run",
+    "the listener pid is the owned server or its child",
+    "doctor classified the target as nonproduction"
+  ],
+  "gotchas": [
+    "/api/health is the no-database liveness route in src/app/api/health/route.ts. /api/status and the public /status page open a database connection, so this feature does not call them.",
+    "A body other than ok true and status healthy fails closed. The kit does not store unexpected response bodies.",
+    "HEAD has no body. Only GET is checked for the JSON contract."
+  ],
+  "mutation": "read-only"
+}

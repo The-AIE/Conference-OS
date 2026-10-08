@@ -35,7 +35,7 @@ const migrateAll = process.argv.includes("--migrate-all");
 
 const listCmd = migrateAll
   ? `git grep -l --fixed-strings "via any medium, is strictly prohibited."`
-  : `git ls-files -- 'src/*.ts' 'src/*.tsx' 'src/**/*.ts' 'src/**/*.tsx' 'prisma/*.ts' 'prisma/**/*.ts' 'scripts/*.ts' 'scripts/*.mjs' 'scripts/*.js' 'tests/**/*.ts' | grep -v '\\.d\\.ts$'`;
+  : `git ls-files -- 'src/*.ts' 'src/*.tsx' 'src/**/*.ts' 'src/**/*.tsx' 'prisma/*.ts' 'prisma/**/*.ts' 'scripts/*.ts' 'scripts/*.mjs' 'scripts/*.js' 'tests/**/*.ts' 'verification/**/*.mjs' 'verification/**/*.js' | grep -v '\\.d\\.ts$'`;
 
 const files = execSync(listCmd, { cwd: process.cwd(), encoding: "utf8" })
   .split("\n")

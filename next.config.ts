@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { isIP } from "node:net";
 import path from "node:path";
 import type { NextConfig } from "next";
@@ -57,6 +58,27 @@ const sentryDsn =
   process.env.NEXT_PUBLIC_SENTRY_DSN?.trim() ||
   "";
 
+/**
+ * Git revision captured while `next build` loads this config. Turbopack and
+ * webpack inline `env` values into the bundle, so `next start` cannot swap
+ * in a later checkout or a runtime env echo. Empty when git is unavailable;
+ * the verification kit then fails closed.
+ */
+function conferenceOsBuildRevision(): string {
+  try {
+    const sha = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+    return /^[0-9a-f]{40}$/.test(sha) ? sha : "";
+  } catch {
+    return "";
+  }
+}
+
+const conferenceOsBuildRevisionValue = conferenceOsBuildRevision();
+
 const nextConfig: NextConfig = {
   // The dynamic legacy favicon route serves one of these exact local ICO files.
   outputFileTracingIncludes: {
@@ -83,13 +105,11 @@ const nextConfig: NextConfig = {
 
   // Forward server DSN to the browser build only when set. The DSN is public
   // by design (it only authorizes event *ingest*, not project admin).
-  ...(sentryDsn
-    ? {
-        env: {
-          NEXT_PUBLIC_SENTRY_DSN: sentryDsn,
-        },
-      }
-    : {}),
+  // CONFERENCEOS_BUILD_REVISION is a non-secret build stamp, not a runtime read.
+  env: {
+    ...(sentryDsn ? { NEXT_PUBLIC_SENTRY_DSN: sentryDsn } : {}),
+    CONFERENCEOS_BUILD_REVISION: conferenceOsBuildRevisionValue,
+  },
 
   images: {
     remotePatterns: [

@@ -1,0 +1,19 @@
+{
+  "id": "unexpected",
+  "title": "Unexpected feature",
+  "subFeatures": ["extra"],
+  "entryPoints": [
+    {
+      "kind": "http",
+      "method": "GET",
+      "path": "/unexpected",
+      "expect": { "httpStatus": 200 }
+    }
+  ],
+  "harness": { "drive": "node verification/cli.mjs drive unexpected --json" },
+  "success": { "httpStatus": 200 },
+  "endState": "This file is not in the index.",
+  "preconditions": ["doctor passed"],
+  "gotchas": ["Must fail the extra-entry check."],
+  "mutation": "read-only"
+}

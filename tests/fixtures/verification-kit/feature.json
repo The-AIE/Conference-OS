@@ -1,0 +1,24 @@
+{
+  "id": "public-home",
+  "title": "Public homepage",
+  "subFeatures": ["site-chrome"],
+  "entryPoints": [
+    {
+      "kind": "ui",
+      "method": "GET",
+      "path": "/",
+      "expect": {
+        "httpStatus": 200,
+        "bodyIncludes": ["id=\"main-content\""]
+      }
+    }
+  ],
+  "harness": {
+    "drive": "node verification/cli.mjs drive public-home --json"
+  },
+  "success": { "httpStatus": 200 },
+  "endState": "The fixture homepage was observed.",
+  "preconditions": ["doctor passed"],
+  "gotchas": ["Fixture only."],
+  "mutation": "read-only"
+}

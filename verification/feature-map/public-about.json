@@ -1,0 +1,43 @@
+{
+  "id": "public-about",
+  "title": "Public About page",
+  "summary": "Safe public ConferenceOS page that renders the site shell without a database write.",
+  "subFeatures": ["site-chrome", "about-fallback", "public-footer"],
+  "entryPoints": [
+    {
+      "kind": "ui",
+      "method": "GET",
+      "path": "/about",
+      "description": "Public About page, including the site header, main landmark, about heading, and footer.",
+      "expect": {
+        "httpStatus": 200,
+        "bodyIncludes": ["id=\"main-content\"", "id=\"about-heading\"", "ConferenceOS"]
+      }
+    }
+  ],
+  "harness": {
+    "launch": "node verification/cli.mjs launch --owner <owner-id> --json",
+    "doctor": "node verification/cli.mjs doctor --owner <owner-id> --run <run-id> --json",
+    "drive": "node verification/cli.mjs drive public-about --owner <owner-id> --run <run-id> --json",
+    "evidence": "node verification/cli.mjs evidence --owner <owner-id> --run <run-id> --json",
+    "cleanup": "node verification/cli.mjs cleanup --owner <owner-id> --run <run-id> --json"
+  },
+  "success": {
+    "httpStatus": 200,
+    "bodyIncludes": ["id=\"main-content\"", "id=\"about-heading\"", "ConferenceOS"],
+    "ui": "Playwright loads the owned loopback origin and sees the main landmark."
+  },
+  "endState": "The owned instance returned /about over loopback. No form was submitted and no database write was requested.",
+  "preconditions": [
+    "doctor passed for this owner and run",
+    "the instance revision and profile match the run manifest",
+    "doctor classified the target as nonproduction"
+  ],
+  "gotchas": [
+    "Drive /about, not /. The About page catches a database failure and still renders. The homepage can return 500 when the database is unreachable because an event query is not caught.",
+    "With no organization row the page describes ConferenceOS. The public layout still renders the main landmark and the ConferenceOS footer either way.",
+    "Drive only the owned loopback origin. The kit refuses Production markers and shared ports, including the dev server port 3111.",
+    "Do not follow registration, checkout, or account links from this page during a kit drive."
+  ],
+  "mutation": "read-only"
+}

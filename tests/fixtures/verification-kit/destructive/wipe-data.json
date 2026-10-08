@@ -1,0 +1,27 @@
+{
+  "id": "wipe-data",
+  "title": "Destructive fixture",
+  "summary": "A mapped destructive action that the kit must plan and never perform.",
+  "subFeatures": ["wipe"],
+  "entryPoints": [
+    {
+      "kind": "http",
+      "method": "GET",
+      "path": "/wipe",
+      "description": "Fixture route that must not be requested when mutation is destructive.",
+      "expect": { "httpStatus": 200 }
+    }
+  ],
+  "harness": {
+    "launch": "node verification/cli.mjs launch --owner <owner-id> --json",
+    "doctor": "node verification/cli.mjs doctor --owner <owner-id> --run <run-id> --json",
+    "drive": "node verification/cli.mjs drive wipe-data --owner <owner-id> --run <run-id> --json",
+    "evidence": "node verification/cli.mjs evidence --owner <owner-id> --run <run-id> --json",
+    "cleanup": "node verification/cli.mjs cleanup --owner <owner-id> --run <run-id> --json"
+  },
+  "success": { "httpStatus": 200 },
+  "endState": "This must never run.",
+  "preconditions": ["doctor passed"],
+  "gotchas": ["Destructive fixture. Dry-run only."],
+  "mutation": "destructive"
+}

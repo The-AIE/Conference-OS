@@ -193,10 +193,39 @@ and archive-data claims — see "Agent quality regression sensors"), the
 trusted `agent-mutation-proof-verify.yml`, and the advisory
 `agent-mutation-proof-execute.yml` (which runs PR-authored code).
 
+### Project-local verification kit
+
+`verification/` is the builder self-check for a running ConferenceOS instance.
+`node verification/cli.mjs --help` lists `launch`, `doctor`, `drive <feature-id>`,
+`evidence`, `cleanup`, and `feature-map`. `npm run verify` is the same entry.
+Affected feature ids from `verification/feature-map/` belong in the acceptance
+brief. Builders drive those ids on an owned loopback instance after `doctor`
+passes. The committed map exercises the public About page (`public-about`, `GET /about`)
+and the no-database health route (`health-readiness`, `GET` and `HEAD /api/health`).
+`/about` still renders when the database is unreachable. `/` can return 500 in
+that case, so the kit does not treat the homepage as the safe probe.
+
+The kit fails closed on Production database hosts and deployment markers,
+ambiguous ownership, shared ports (including the dev port 3111), unsafe
+cleanup, and feature-map drift. Cleanup signals only the recorded pid and
+keeps the evidence directory. Launch and doctor require the built
+`x-conferenceos-revision` header to match the checkout (a stale or unstamped
+build is refused); env files follow Next dotenv rules, including inline
+comments; UI drives keep Playwright engine, page, selector, and
+screenshot-hash evidence after cleanup. `--dry-run` plans durable or external
+mutation and does not perform it. Destructive drives refuse without
+`--dry-run` and still do not run when it is set.
+
+This self-check does not replace `quality`, `build-e2e-required`, DCO, review
+evidence, merge-on-green, the Integration Preview, or an authorized `release`
+promotion. Focused kit tests live in `scripts/verification-kit.test.mjs` and
+fixtures in `tests/fixtures/verification-kit/`.
+
 ### npm scripts
 
 `test`, `test:watch`, `test:coverage`, `test:e2e`, `test:load`, `test:lh`,
-`check:stale-test-dates`, `check:changed-code-test-ratchet`, `scale:bar:check`.
+`check:stale-test-dates`, `check:changed-code-test-ratchet`, `scale:bar:check`,
+`verify`.
 
 ### Known gaps
 
