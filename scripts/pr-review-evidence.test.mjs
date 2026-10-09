@@ -246,7 +246,7 @@ test("major dependency bump is delegated risk and stays pending when evidence is
   assert.doesNotMatch(result.reason, /authorized by Mark only/);
 });
 
-test("schema and control/secrets surfaces remain owner-gated when evidence is missing", () => {
+test("schema and control/secrets surfaces are delegated risk when evidence is missing (D-014)", () => {
   for (const classification of [
     { risk: "schema", schema: true, tierC: false, majorBump: false, ownerGated: true },
     { ...TIER_C, tierCSensitive: true },
@@ -258,7 +258,8 @@ test("schema and control/secrets surfaces remain owner-gated when evidence is mi
       trustConfig: TRUST_CONFIG,
     });
     assert.equal(result.pass, false, classification.risk);
-    assert.match(result.reason, /owner-gated risk/, classification.risk);
+    assert.match(result.reason, /delegated risk/, classification.risk);
+    assert.match(result.reason, /owner is not required/, classification.risk);
   }
 });
 
@@ -302,7 +303,7 @@ test("accepts fresh exact-head evidence from a configured comment provider", () 
   assert.equal(result.separation, "unenforced");
 });
 
-test("trusted-provider PASS does not satisfy owner-required risk", () => {
+test("trusted-provider PASS satisfies former owner-required risk when its capabilities cover it (D-014)", () => {
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
     classification: OWNER_REQUIRED,
@@ -311,9 +312,9 @@ test("trusted-provider PASS does not satisfy owner-required risk", () => {
     trustConfig: TRUST_CONFIG,
   });
 
-  assert.equal(result.pass, false);
-  assert.equal(result.status, "pending");
-  assert.equal(result.evidenceType, "none");
+  assert.equal(result.pass, true);
+  assert.equal(result.status, "success");
+  assert.equal(result.evidenceType, "trusted-check");
 });
 
 test("does not let an older provider PASS mask a newer failure", () => {
@@ -591,7 +592,7 @@ test("accepts the configured connector's observed actor and GitHub App identity"
       appSlug: "aie-independent-review",
       actor: "aie-independent-review[bot]",
       requireDistinctImplementer: true,
-      capabilities: ["routine", "tier-c-delegated"],
+      capabilities: ["routine", "tier-c-delegated", "schema"],
     },
   ]);
 
@@ -1972,7 +1973,7 @@ test("#2139 independent reviewer App evidence satisfies a routine head", async (
   });
   assert.equal(result.pass, true);
   assert.equal(result.evidenceType, "trusted-comment");
-  assert.deepEqual(result.capabilities, ["routine", "tier-c-delegated"]);
+  assert.deepEqual(result.capabilities, ["routine", "tier-c-delegated", "schema"]);
 });
 
 test("#2139 independent reviewer App fail result rejects the head", async () => {
@@ -1990,7 +1991,7 @@ test("#2139 independent reviewer App fail result rejects the head", async () => 
   assert.equal(result.status, "failure");
 });
 
-test("#2139 independent reviewer App evidence never clears owner-required risk", async () => {
+test("#2139 independent reviewer App evidence clears former owner-required risk (D-014)", async () => {
   const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
@@ -2001,7 +2002,8 @@ test("#2139 independent reviewer App evidence never clears owner-required risk",
     headCommitActors: ["aie-agent-lanes-grok[bot]"],
     trustConfig,
   });
-  assert.equal(result.pass, false);
+  assert.equal(result.pass, true);
+  assert.equal(result.authorizedBy, "provider");
 });
 
 test("#2139 independent reviewer App cannot review a head it authored", async () => {
@@ -2055,9 +2057,10 @@ test("#2139 stale-head App evidence is not recognized as evidence for this head"
   assert.equal(result.evidenceType, "none");
 });
 
-test("2026-10-05 independent reviewer App clears delegated Tier-C and major bumps, never schema or sensitive", async () => {
+test("D-014: independent reviewer App clears delegated Tier-C, major bumps, schema and sensitive heads", async () => {
   const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
-  for (const classification of [DELEGATED_TIER_C, MAJOR_BUMP]) {
+  const SCHEMA = { risk: "schema", schema: true, tierC: false, majorBump: false, ownerGated: true };
+  for (const classification of [DELEGATED_TIER_C, MAJOR_BUMP, SCHEMA, { ...TIER_C, tierCSensitive: true }]) {
     const result = evaluateReviewEvidence({
       headSha: HEAD_SHA,
       classification,
@@ -2069,20 +2072,6 @@ test("2026-10-05 independent reviewer App clears delegated Tier-C and major bump
     });
     assert.equal(result.pass, true, classification.risk);
     assert.equal(result.authorizedBy, "provider", classification.risk);
-  }
-  const SCHEMA = { risk: "schema", schema: true, tierC: false, majorBump: false, ownerGated: true };
-  for (const classification of [SCHEMA, { ...TIER_C, tierCSensitive: true }]) {
-    const result = evaluateReviewEvidence({
-      headSha: HEAD_SHA,
-      classification,
-      comments: [independentReviewComment()],
-      ownerLogin: "mrhinkle",
-      pullRequestAuthor: "mrhinkle",
-      headCommitActors: ["aie-agent-lanes-grok[bot]"],
-      trustConfig,
-    });
-    assert.equal(result.pass, false, classification.risk);
-    assert.notEqual(result.status, "success", classification.risk);
   }
 });
 

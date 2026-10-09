@@ -4,7 +4,11 @@
     {
       "actor": "coderabbitai[bot]",
       "requireDistinctImplementer": true,
-      "capabilities": ["routine", "schema", "tier-c-delegated"]
+      "capabilities": [
+        "routine",
+        "schema",
+        "tier-c-delegated"
+      ]
     }
   ],
   "rejectOnlyReviewProviders": [
@@ -13,7 +17,11 @@
       "appSlug": "devin-ai-integration",
       "actor": "devin-ai-integration[bot]",
       "requireDistinctImplementer": true,
-      "capabilities": ["routine", "schema", "tier-c-delegated"]
+      "capabilities": [
+        "routine",
+        "schema",
+        "tier-c-delegated"
+      ]
     }
   ],
   "trustedCommentProviders": [
@@ -21,14 +29,22 @@
       "appId": 1144995,
       "appSlug": "chatgpt-codex-connector",
       "actor": "mrhinkle",
-      "capabilities": ["routine", "schema", "tier-c-delegated"]
+      "capabilities": [
+        "routine",
+        "schema",
+        "tier-c-delegated"
+      ]
     },
     {
       "appId": 5189740,
       "appSlug": "aie-independent-review",
       "actor": "aie-independent-review[bot]",
       "requireDistinctImplementer": true,
-      "capabilities": ["routine", "tier-c-delegated"]
+      "capabilities": [
+        "routine",
+        "tier-c-delegated",
+        "schema"
+      ]
     }
   ]
 }

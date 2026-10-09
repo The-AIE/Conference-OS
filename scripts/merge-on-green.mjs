@@ -407,41 +407,37 @@ export function decideMerge({
     workflowMajorBumps.length > 0 ||
     classification.majorBump === true;
   const labels = labelNames(pullRequest);
-  const ownerRequired =
-    classification.ownerRequired === true ||
-    classification.tierCSensitive === true ||
-    classification.schema === true;
-  if (ownerRequired) {
-    return block(
-      "recomputed risk requires explicit owner authorization (agent-rule/control-plane files, secrets/billing paths, or schema/migrations); the captain does not auto-merge owner-required risk"
-    );
-  }
+  // The owner is out of the review loop (Gibson D-014, 2026-10-08): no
+  // recomputed risk class requires owner authorization. Schema heads merge on
+  // provider evidence with the `schema` capability, Tier-C and major bumps on
+  // `tier-c-delegated`; the former ownerRequired / tierCSensitive flags and
+  // the owner-gate-* labels are informational.
   const requiredCaps = [];
   if (classification.risk === "routine") {
-    const ownerGate = labels.filter((name) =>
-      name.startsWith(OWNER_GATE_LABEL_PREFIX)
-    );
-    if (ownerGate.length > 0) {
-      return block(
-        `owner-gated label(s) (${ownerGate.join(", ")}) present but files recompute as routine; requires re-triage or owner authorization`
-      );
-    }
     if (!labels.includes(ROUTINE_LABEL)) {
       return block(
         "not classified routine; risk triage has not labelled this head, or it is not routine"
       );
     }
   } else {
-    if (classification.tierC === true && classification.tierCSensitive !== true) {
+    // D-014: schema heads need provider evidence with the `schema` capability;
+    // Tier-C heads, the former sensitive carve-outs included, need
+    // `tier-c-delegated`. The owner-gate-* labels still name the class.
+    if (classification.schema === true) {
+      requiredCaps.push("schema");
+    }
+    if (classification.tierC === true) {
       requiredCaps.push("tier-c-delegated");
     }
-    // Label-derived risk: a tier-c head must carry owner-gate-tierc; a
-    // major-bump head is classified from its owner-gate-major-bump label, so
-    // that label is present by construction.
+    // Label-derived risk: a schema head carries owner-gate-schema, a tier-c
+    // head owner-gate-tierc, and a major-bump head owner-gate-major-bump (by
+    // construction of the classifier).
     const requiredLabel =
-      classification.tierC === true
-        ? `${OWNER_GATE_LABEL_PREFIX}-tierc`
-        : `${OWNER_GATE_LABEL_PREFIX}-major-bump`;
+      classification.schema === true
+        ? `${OWNER_GATE_LABEL_PREFIX}-schema`
+        : classification.tierC === true
+          ? `${OWNER_GATE_LABEL_PREFIX}-tierc`
+          : `${OWNER_GATE_LABEL_PREFIX}-major-bump`;
     if (!labels.includes(requiredLabel)) {
       return block(
         `recomputed risk is ${classification.risk} but the ${requiredLabel} label is not present; risk triage has not gated this head`

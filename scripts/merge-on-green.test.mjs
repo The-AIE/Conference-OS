@@ -136,7 +136,7 @@ test("labels alone cannot authorize a merge: risk is recomputed from the files",
   }
 });
 
-test("schema risk is owner-required: capable provider evidence cannot merge it (2026-10-05 carve-out)", () => {
+test("schema risk merges on provider evidence with the schema capability; the owner is not required (D-014)", () => {
   const classification = routineClassification({
     risk: "schema",
     schema: true,
@@ -155,9 +155,10 @@ test("schema risk is owner-required: capable provider evidence cannot merge it (
       separation: "distinct",
     },
   });
-  assert.equal(refused.merge, false);
-  assert.match(refused.reason, /owner authorization/);
-  // Even when only the schema flag is set (ownerRequired not precomputed).
+  assert.equal(refused.merge, true);
+  assert.match(refused.reason, /delegated by recomputed risk/);
+  // An owner attestation is still honoured when present (never required, D-014);
+  // a provider without the schema capability is refused below.
   const flagOnly = decide({
     classification: routineClassification({
       risk: "schema",
@@ -170,8 +171,7 @@ test("schema risk is owner-required: capable provider evidence cannot merge it (
     }),
     evidence: { pass: true, authorizedBy: "owner", capabilities: null },
   });
-  assert.equal(flagOnly.merge, false);
-  assert.match(flagOnly.reason, /owner authorization/);
+  assert.equal(flagOnly.merge, true);
 
   const blocked = decide({
     classification,
@@ -245,7 +245,7 @@ test("delegated risk blocks provider evidence without proven implementer separat
   assert.match(blocked.reason, /independent provider|independence/);
 });
 
-test("owner-required risk blocks regardless of review evidence", () => {
+test("an owner attestation on former owner-required risk is honoured though never required (D-014)", () => {
   const decision = decide({
     classification: routineClassification({
       risk: "tier-c",
@@ -264,7 +264,7 @@ test("owner-required risk blocks regardless of review evidence", () => {
     },
   });
 
-  assert.equal(decision.merge, false);
+  assert.equal(decision.merge, true);
 });
 
 test("owner evidence may authorize delegated risk", () => {
@@ -624,7 +624,7 @@ test("ignoreStaleBase merges an otherwise eligible head that is behind", () => {
   assert.doesNotMatch(allowed.reason, /up to date with main/);
 });
 
-test("ignoreStaleBase does not bypass a non-routine owner-required classification", () => {
+test("ignoreStaleBase does not bypass a non-routine classification that lacks its gate label or evidence (D-014)", () => {
   const decision = decide({
     ignoreStaleBase: true,
     baseComparison: behindComparison(),
@@ -637,7 +637,7 @@ test("ignoreStaleBase does not bypass a non-routine owner-required classificatio
   });
 
   assert.equal(decision.merge, false);
-  assert.match(decision.reason, /explicit owner authorization/);
+  assert.match(decision.reason, /owner-gate-tierc label is not present|tier-c-delegated capability/);
   assert.doesNotMatch(decision.reason, /head does not contain the current/);
 });
 
@@ -925,7 +925,7 @@ test("delegated Tier-C refuses stale-head evidence", () => {
   assert.match(decision.reason, /exact current head/);
 });
 
-test("sensitive Tier-C remains blocked despite Devin delegated evidence", () => {
+test("sensitive Tier-C merges on independent delegated evidence (D-014)", () => {
   const decision = decide({
     classification: routineClassification({
       risk: "tier-c",
@@ -945,8 +945,8 @@ test("sensitive Tier-C remains blocked despite Devin delegated evidence", () => 
     },
   });
 
-  assert.equal(decision.merge, false);
-  assert.match(decision.reason, /owner authorization|owner-required/i);
+  assert.equal(decision.merge, true);
+  assert.match(decision.reason, /delegated by recomputed risk/);
 });
 
 test("delegated Tier-C self-review remains blocked", () => {
@@ -972,14 +972,14 @@ test("delegated Tier-C self-review remains blocked", () => {
   assert.match(decision.reason, /independent provider|independence/);
 });
 
-test("routine and major owner-gate labels remain blocked", () => {
+test("owner-gate labels on a routine head are informational, not holds (D-014)", () => {
   for (const label of ["owner-gate-schema", "owner-gate-tierc", "owner-gate-major-bump"]) {
     const decision = decide({
       pullRequest: { labels: [{ name: "routine" }, { name: label }] },
     });
 
-    assert.equal(decision.merge, false, label);
-    assert.match(decision.reason, /owner authorization/);
+    assert.doesNotMatch(decision.reason, /owner authorization/, label);
+    assert.equal(decision.merge, true, label);
   }
 });
 

@@ -376,10 +376,16 @@ test("#1340 regression: a PR-body edit that adds an owner-gated closing issue mu
   );
 
   const headSha = "a".repeat(40);
+  // D-014 (owner out of the loop): the linked issue no longer makes the head
+  // owner-required, but it still strengthens the classification to Tier-C,
+  // which a routine-only provider cannot cover. The re-evaluation on `edited`
+  // therefore still matters, for the same reason: the same head and evidence
+  // stop being sufficient once the linked issue changes the required capability.
   const provider = {
     actor: "review-bot[bot]",
     appId: 84,
     appSlug: "trusted-comment-reviewer",
+    capabilities: ["routine"],
   };
   const trustConfig = { trustedCommentProviders: [provider] };
   const passingComment = {
@@ -403,7 +409,7 @@ test("#1340 regression: a PR-body edit that adds an owner-gated closing issue mu
   assert.equal(
     after.status,
     "pending",
-    "the same head/evidence must stop being sufficient once the linked issue makes it owner-required — this is exactly what a changes.base-only guard on `edited` would miss"
+    "the same head/evidence must stop being sufficient once the linked issue strengthens the required capability (owner-gate-sensitive → Tier-C needs tier-c-delegated; D-014) — this is exactly what a changes.base-only guard on `edited` would miss"
   );
 });
 
