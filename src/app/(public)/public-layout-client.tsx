@@ -769,10 +769,6 @@ export default function PublicLayoutClient({
                 className="vt-events-identity flex min-h-11 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-3 text-sm xl:max-w-sm xl:flex-none"
                 data-testid="events-bar-identity"
               >
-                {(barEvent.logoUrl || (brandReady && currentBrand?.logoUrl)) && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={barEvent.logoUrl || currentBrand?.logoUrl || undefined} alt="" className="h-8 w-auto max-w-24 object-contain" />
-                )}
                 <span className="max-w-full truncate font-medium">{barEvent.name}</span>
                 {eventBarDetails(barEvent) ? (
                   <span className="max-w-full truncate text-xs">{eventBarDetails(barEvent)}</span>
