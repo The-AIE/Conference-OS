@@ -25,6 +25,7 @@ import {
 import { AtaiSiteFooter } from '@/components/atai-site-footer';
 import eventBarStyles from '@/components/atai-event-bar.module.css';
 import {
+  ATAI_2027_EVENT_HREF,
   ATAI_CONTACT_URL,
   ATAI_NEWSLETTER_URL,
 } from '@/lib/atai-site-chrome';
@@ -825,6 +826,14 @@ export default function PublicLayoutClient({
           />
         </nav>}
         <div className="space-y-3 pt-4 pb-1">
+          <Link
+            href={ATAI_2027_EVENT_HREF}
+            onClick={closeMenu}
+            aria-current={pathname === ATAI_2027_EVENT_HREF ? 'page' : undefined}
+            className="flex min-h-11 w-full items-center justify-center rounded-full bg-[#0055FF] px-5 py-3.5 text-sm font-semibold text-white hover:bg-[#0044CC]"
+          >
+            Get 2027 updates
+          </Link>
           {barCta && <NavAnchor
             href={barCta.href}
             external={barCta?.external}
@@ -841,7 +850,7 @@ export default function PublicLayoutClient({
             onClick={closeMenu}
             className="flex min-h-11 w-full items-center justify-center rounded-full border border-[#0055FF]/40 px-5 py-3.5 text-sm font-semibold text-[#0055FF]"
           >
-            Subscribe to Newsletter
+            Subscribe
             <span className="sr-only"> (opens in a new tab)</span>
           </a>
           <a

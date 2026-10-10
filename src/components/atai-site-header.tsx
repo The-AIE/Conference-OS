@@ -6,8 +6,9 @@
 
 /**
  * All Things AI site bar for the events site: the allthingsai.org header
- * (logo; Events / Get Involved / About menus; contact and updates icons; the
- * "Search (⌘K)" pill), so every All Things AI property shares one header.
+ * (logo; Events / Get Involved / About menus; News, Subscribe, and
+ * Get 2027 updates; contact and updates icons; the "Search (⌘K)" pill),
+ * so every All Things AI property shares one header.
  * Rendered only for the All Things AI parent tenant (isAllThingsAiParent);
  * the event's own bar sits below it. Links come from `atai-site-chrome.ts`.
  */
@@ -19,8 +20,10 @@ import { AtaiWordmarkFilter } from '@/components/atai-wordmark-filter';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { SearchToggle } from '@/components/search-toggle';
 import {
+  ATAI_2027_EVENT_HREF,
   ATAI_CONTACT_URL,
   ATAI_HEADER_GROUPS,
+  ATAI_NEWS_HREF,
   ATAI_NEWSLETTER_URL,
   isAtaiLinkCurrent,
   type AtaiChromeGroup,
@@ -36,6 +39,42 @@ const topLinkClass = (active: boolean) =>
 
 const iconButtonClass =
   'inline-flex h-11 w-11 items-center justify-center rounded-full border border-transparent text-white transition-colors duration-150 hover:bg-[#104fc8]';
+
+/** allthingsai.org's top-level "News" text link, to the right of the menus. */
+const newsLinkClass =
+  'inline-flex min-h-11 items-center gap-1 rounded px-1 text-[13px] font-medium whitespace-nowrap text-white transition-colors duration-150 hover:bg-[#104fc8] 2xl:text-sm';
+
+/** Outline pill. White text on the blue bar, transparent fill, #8bbcff border. */
+const subscribePillClass =
+  'inline-flex items-center rounded-full border border-[#8bbcff] bg-transparent px-4 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors duration-150 hover:bg-white/10';
+
+/** Solid white pill with the dark blue label, matching allthingsai.org. */
+const updatesPillClass =
+  'inline-flex items-center rounded-full bg-white px-5 py-2 text-sm font-semibold whitespace-nowrap text-[#0B3A99] transition-colors duration-150 hover:bg-[#E6F0FF]';
+
+/** News, Subscribe, and Get 2027 updates. Desktop sits beside the menus; the phone row is the same controls, visible without opening the menu. */
+function AtaiParentActions({ pathname }: { pathname: string }) {
+  return (
+    <>
+      <AtaiChromeAnchor link={{ label: 'News', href: ATAI_NEWS_HREF }} className={newsLinkClass}>
+        News
+      </AtaiChromeAnchor>
+      <AtaiChromeAnchor
+        link={{ label: 'Subscribe', href: ATAI_NEWSLETTER_URL, newTab: true }}
+        className={subscribePillClass}
+      >
+        Subscribe
+      </AtaiChromeAnchor>
+      <AtaiChromeAnchor
+        link={{ label: 'Get 2027 updates', href: ATAI_2027_EVENT_HREF }}
+        current={pathname === ATAI_2027_EVENT_HREF}
+        className={updatesPillClass}
+      >
+        Get 2027 updates
+      </AtaiChromeAnchor>
+    </>
+  );
+}
 
 function DesktopGroup({
   group,
@@ -168,7 +207,7 @@ export function AtaiSiteBar({
             />
           </a>
 
-          <nav ref={navRef} aria-label="All Things AI" className="ml-auto hidden items-center gap-3 lg:flex xl:gap-6">
+          <nav ref={navRef} aria-label="All Things AI" className="ml-auto hidden items-center gap-2 lg:flex xl:gap-3 2xl:gap-6">
             {ATAI_HEADER_GROUPS.map((group) => (
               <DesktopGroup
                 key={group.label}
@@ -184,7 +223,11 @@ export function AtaiSiteBar({
             ))}
           </nav>
 
-          <div className="ml-4 hidden shrink-0 items-center gap-1 lg:flex xl:ml-6">
+          <div className="ml-3 hidden shrink-0 items-center gap-2 lg:flex xl:ml-4 xl:gap-3" data-testid="atai-parent-ctas">
+            <AtaiParentActions pathname={pathname} />
+          </div>
+
+          <div className="ml-1 hidden shrink-0 items-center gap-1 lg:flex">
             <a href={ATAI_CONTACT_URL} aria-label="Contact us" title="Contact us" className={iconButtonClass}>
               <Mail size={22} strokeWidth={1.75} aria-hidden="true" />
             </a>
@@ -208,7 +251,7 @@ export function AtaiSiteBar({
             label="Search (⌘K)"
             labelClassName="hidden lg:inline"
             className="atai-site-search ml-auto shrink-0 lg:ml-3"
-            buttonClassName="inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-full text-white transition-colors duration-150 hover:bg-[#104fc8] lg:w-auto lg:justify-start lg:border lg:border-white/70 lg:px-4 lg:text-[15px] xl:min-w-[13rem]"
+            buttonClassName="inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-full text-white transition-colors duration-150 hover:bg-[#104fc8] lg:w-auto lg:justify-start lg:border lg:border-white/70 lg:px-4 lg:text-[15px] 2xl:min-w-[13rem]"
           />
 
           <ConditionalUserButton signInClassName="ml-1 inline-flex min-h-11 shrink-0 items-center rounded-full px-3 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-[#104fc8]" />
@@ -225,6 +268,12 @@ export function AtaiSiteBar({
           >
             {menuOpen ? <X size={22} aria-hidden="true" /> : <Menu size={22} aria-hidden="true" />}
           </button>
+        </div>
+        <div
+          className="flex items-center justify-end gap-2 overflow-x-auto pb-3 lg:hidden [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          data-testid="atai-parent-ctas-mobile"
+        >
+          <AtaiParentActions pathname={pathname} />
         </div>
       </div>
     </div>
@@ -257,6 +306,13 @@ export function AtaiMobileSiteMenu({ pathname, onNavigate }: { pathname: string;
           })}
         </div>
       ))}
+      <AtaiChromeAnchor
+        link={{ label: 'News', href: ATAI_NEWS_HREF }}
+        onClick={onNavigate}
+        className="flex min-h-11 items-center border-b border-[#0F172A]/5 py-3 text-base font-semibold text-[#0F172A]"
+      >
+        News
+      </AtaiChromeAnchor>
     </nav>
   );
 }

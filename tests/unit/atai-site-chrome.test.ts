@@ -168,6 +168,30 @@ describe('All Things AI site chrome', () => {
     expect(container.querySelector('[data-testid="events-bar"]')).toBeNull();
     expect(bar.querySelector('a[aria-label="Contact us"]')?.getAttribute('href')).toBe('https://allthingsai.org/contact');
     expect(bar.querySelector('a[title="Get updates"]')?.getAttribute('href')).toBe('https://news.allthingsai.org');
+    const ctas = bar.querySelector('[data-testid="atai-parent-ctas"]') as HTMLElement;
+    const news = [...ctas.querySelectorAll('a')].find((a) => a.textContent === 'News');
+    expect(news?.getAttribute('href')).toBe('https://allthingsai.org/newsletter');
+    expect(news?.className).toMatch(/text-white/);
+    const mobileCtas = bar.querySelector('[data-testid="atai-parent-ctas-mobile"]') as HTMLElement;
+    expect(mobileCtas.className).toMatch(/lg:hidden/);
+    expect([...mobileCtas.querySelectorAll('a')].map((a) => a.textContent?.replace(/\s*\(opens in a new tab\)/, ''))).toEqual([
+      'News',
+      'Subscribe',
+      'Get 2027 updates',
+    ]);
+    const subscribe = [...ctas.querySelectorAll('a')].find((a) => a.textContent?.startsWith('Subscribe'));
+    const updates = [...ctas.querySelectorAll('a')].find((a) => a.textContent === 'Get 2027 updates');
+    expect(subscribe?.getAttribute('href')).toBe('https://news.allthingsai.org');
+    expect(subscribe?.getAttribute('target')).toBe('_blank');
+    expect(subscribe?.className).toMatch(/border-\[#8bbcff\]/);
+    expect(subscribe?.className).toMatch(/rounded-full/);
+    expect(subscribe?.className).toMatch(/bg-transparent/);
+    expect(subscribe?.className).toMatch(/text-white/);
+    expect(updates?.getAttribute('href')).toBe('/events/all-things-ai-2027');
+    expect(updates?.className).toMatch(/bg-white/);
+    expect(updates?.className).toMatch(/text-\[#0B3A99\]/);
+    expect(updates?.className).toMatch(/rounded-full/);
+    expect(bar.querySelector('a[href="/sign-in"]')?.textContent).toBe('Sign in');
     const search = bar.querySelector('button[aria-label="Search"]');
     expect(search?.textContent).toContain('Search (⌘K)');
     // The organizer's parent-bar rows no longer drive the ATA header.
@@ -214,6 +238,15 @@ describe('All Things AI site chrome', () => {
     expect(menu.querySelector('a[href="https://allthingsai.org/why-the-triangle"]')).not.toBeNull();
     expect(menu.querySelector('a[href="https://allthingsai.org/build-the-ai-future"]')).not.toBeNull();
     expect(menu.querySelector('a[aria-label="Buy tickets for this event"]')?.textContent).toBe('Buy Tickets');
+    const mobileNews = menu.querySelector('[data-testid="atai-mobile-site-menu"] > a');
+    expect(mobileNews?.textContent).toBe('News');
+    expect(mobileNews?.getAttribute('href')).toBe('https://allthingsai.org/newsletter');
+    const mobileUpdates = [...menu.querySelectorAll('a')].find((a) => a.textContent === 'Get 2027 updates');
+    expect(mobileUpdates?.getAttribute('href')).toBe('/events/all-things-ai-2027');
+    expect(mobileUpdates?.className).toMatch(/rounded-full/);
+    const mobileSubscribe = [...menu.querySelectorAll('a')].find((a) => a.textContent?.startsWith('Subscribe'));
+    expect(mobileSubscribe?.getAttribute('href')).toBe('https://news.allthingsai.org');
+    expect(mobileSubscribe?.className).toMatch(/rounded-full/);
   });
 
   it('renders the allthingsai.org footer on site pages, and the product footer elsewhere', async () => {

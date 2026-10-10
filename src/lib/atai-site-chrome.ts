@@ -19,6 +19,10 @@
 export const ATAI_SITE_URL = 'https://allthingsai.org';
 export const ATAI_NEWSLETTER_URL = 'https://news.allthingsai.org';
 export const ATAI_CONTACT_URL = `${ATAI_SITE_URL}/contact`;
+/** allthingsai.org's top-level "News" link — a local archive page, distinct
+ * from ATAI_NEWSLETTER_URL (the Beehiiv subscribe destination "Subscribe"/
+ * "Newsletter" links point to). */
+export const ATAI_NEWS_HREF = `${ATAI_SITE_URL}/newsletter`;
 /** shared/site-facts.json conference2027.eventPageUrl, as a local route. */
 export const ATAI_2027_EVENT_HREF = '/events/all-things-ai-2027';
 
