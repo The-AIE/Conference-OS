@@ -111,24 +111,17 @@ describe('All Things AI site chrome', () => {
     container.remove();
   });
 
-  it('mirrors allthingsai.org: Events, Get Involved, About, with Save the date and Executive Summit after the event page', () => {
+  it('mirrors allthingsai.org: Events, Get Involved, About', () => {
     expect(ATAI_HEADER_GROUPS.map((g) => g.label)).toEqual(['Events', 'Get Involved', 'About']);
     expect(ATAI_HEADER_GROUPS[0].children.map((c) => c.label)).toEqual([
       'All Things AI 2027',
-      'Save the date',
-      'Executive Summit',
       'Overview',
       'Meetups',
-      'Build an Agent Day',
       '2026 Talks',
       'Upcoming events',
-      'Past events',
     ]);
     expect(ATAI_HEADER_GROUPS[2].children.map((c) => c.label)).toEqual([
       'Our Story',
-      'News',
-      'Advisory Board',
-      'The Industry',
       'AI Skills for Work',
       'Build the AI Future',
       'Why the Triangle?',
@@ -145,9 +138,7 @@ describe('All Things AI site chrome', () => {
         '2027 event page /events/all-things-ai-2027',
         'All Things AI 2027 /events/all-things-ai-2027',
         'Upcoming events /',
-        'Past events /past-events',
         'Events /',
-        'Save the date /events/all-things-ai-2027/save-the-date',
       ].sort()
     );
     for (const link of links) {
@@ -198,7 +189,6 @@ describe('All Things AI site chrome', () => {
     expect([...panel.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual([
       'https://allthingsai.org/speak',
       'https://allthingsai.org/sponsors',
-      'https://allthingsai.org/ai-scholarships',
       'https://allthingsai.org/partners',
     ]);
     await act(async () => {
@@ -222,7 +212,7 @@ describe('All Things AI site chrome', () => {
     expect(headings).toEqual(['Events', 'Get Involved', 'About', EVENT.name]);
     expect(menu.querySelector('[data-testid="atai-mobile-site-menu"] a[href="/"]')?.textContent).toBe('Upcoming events');
     expect(menu.querySelector('a[href="https://allthingsai.org/why-the-triangle"]')).not.toBeNull();
-    expect(menu.querySelector('a[href="https://allthingsai.org/build-an-agent-day"]')).not.toBeNull();
+    expect(menu.querySelector('a[href="https://allthingsai.org/build-the-ai-future"]')).not.toBeNull();
     expect(menu.querySelector('a[aria-label="Buy tickets for this event"]')?.textContent).toBe('Buy Tickets');
   });
 

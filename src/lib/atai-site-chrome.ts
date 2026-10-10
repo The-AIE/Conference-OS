@@ -33,22 +33,21 @@ export type AtaiChromeGroup = { label: string; href?: string; children: AtaiChro
 
 const site = (path: string) => `${ATAI_SITE_URL}${path}`;
 
-/** Header menus, in allthingsai.org order: Events, Get Involved, About. */
+/**
+ * Header menus, in allthingsai.org order: Events, Get Involved, About.
+ * #2217: verified against the live site 2026-10-10 — re-check there, not
+ * here, before trusting this list again.
+ */
 export const ATAI_HEADER_GROUPS: readonly AtaiChromeGroup[] = [
   {
     label: 'Events',
     children: [
       { label: 'All Things AI 2027', href: ATAI_2027_EVENT_HREF },
-      { label: 'Save the date', href: `${ATAI_2027_EVENT_HREF}/save-the-date` },
-      // allthingsai.org's page until the summit has its own event here.
-      { label: 'Executive Summit', href: site('/executive-summit') },
       { label: 'Overview', href: site('/events') },
       { label: 'Meetups', href: site('/meetups') },
-      { label: 'Build an Agent Day', href: site('/build-an-agent-day') },
       { label: '2026 Talks', href: site('/sessions') },
       // allthingsai.org's "Events website" link: this site's calendar.
       { label: 'Upcoming events', href: '/' },
-      { label: 'Past events', href: '/past-events' },
     ],
   },
   {
@@ -56,7 +55,6 @@ export const ATAI_HEADER_GROUPS: readonly AtaiChromeGroup[] = [
     children: [
       { label: 'Speak', href: site('/speak') },
       { label: 'Sponsor', href: site('/sponsors') },
-      { label: 'Scholarships', href: site('/ai-scholarships') },
       { label: 'Partner With Us', href: site('/partners') },
     ],
   },
@@ -64,9 +62,6 @@ export const ATAI_HEADER_GROUPS: readonly AtaiChromeGroup[] = [
     label: 'About',
     children: [
       { label: 'Our Story', href: site('/about') },
-      { label: 'News', href: site('/newsletter') },
-      { label: 'Advisory Board', href: site('/advisory-board') },
-      { label: 'The Industry', href: site('/ai-industry') },
       { label: 'AI Skills for Work', href: site('/ai-fluency') },
       { label: 'Build the AI Future', href: site('/build-the-ai-future') },
       { label: 'Why the Triangle?', href: site('/why-the-triangle') },
@@ -88,20 +83,25 @@ export const ATAI_FOOTER_COLUMNS: readonly AtaiChromeGroup[] = [
   {
     label: 'Community',
     children: [
+      { label: 'Newsletter', href: ATAI_NEWSLETTER_URL, newTab: true },
       { label: 'Events', href: '/' },
       { label: 'Meetups', href: site('/meetups') },
       { label: 'Webinars', href: site('/webinars') },
-      { label: 'The Industry', href: site('/ai-industry') },
+      { label: 'The Industry', href: site('/industry') },
+      { label: 'AI Skills for Work', href: site('/ai-fluency') },
       { label: 'Community Partners', href: site('/partners') },
       { label: 'Advisory Board', href: site('/advisory-board') },
+      { label: 'Contact Us', href: ATAI_CONTACT_URL },
       { label: 'Speakers', href: site('/speakers') },
+      { label: 'Session Archive', href: site('/sessions') },
+      { label: 'AI Calendar', href: site('/ai-calendar') },
+      { label: 'FAQ', href: site('/#faq') },
     ],
   },
   {
     label: 'Connect',
     children: [
-      { label: 'Newsletter', href: ATAI_NEWSLETTER_URL, newTab: true },
-      { label: 'Contact Us', href: ATAI_CONTACT_URL },
+      { label: 'info@allthingsai.org', href: 'mailto:info@allthingsai.org' },
       { label: 'LinkedIn', href: 'https://www.linkedin.com/company/all-things-ai-live/', newTab: true },
       { label: 'YouTube', href: 'https://www.youtube.com/@AllThingsAILive', newTab: true },
       { label: 'X (Twitter)', href: 'https://x.com/allthingsailive', newTab: true },
