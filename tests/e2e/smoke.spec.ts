@@ -188,6 +188,9 @@ test('schedule table links each session to its detail page with breadcrumbs', as
   await expect(breadcrumb.locator('[aria-current="page"]')).toHaveText(title!);
 });
 
+// Title kept for test-integrity continuity: since #2230 a signed-out cold load
+// shows the sign-up gate (the form needs an account); the form itself is
+// covered by unit tests.
 test('CFP supports a cold direct load and hydrates the proposal form', async ({ page }) => {
   const pageErrors: Error[] = [];
   page.on('pageerror', (error) => pageErrors.push(error));
@@ -195,12 +198,13 @@ test('CFP supports a cold direct load and hydrates the proposal form', async ({ 
   const response = await page.goto('/events/all-things-ai-2027/cfp');
   expect(response?.status()).toBe(200);
   await expect(
-    page.getByRole('heading', { level: 1, name: 'Submit a Talk Proposal' })
+    page.getByRole('heading', { level: 1, name: 'Create your speaker account to submit' })
   ).toBeVisible();
-
-  const firstName = page.locator('input[name="firstName"]');
-  await firstName.fill('Cold Start');
-  await expect(firstName).toHaveValue('Cold Start');
+  await expect(page.getByRole('link', { name: 'Sign up to submit' })).toHaveAttribute(
+    'href',
+    /\/sign-up\?redirect_url=/
+  );
+  await expect(page.locator('input[name="firstName"]')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
 

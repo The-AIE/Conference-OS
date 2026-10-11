@@ -9,7 +9,7 @@ import {
   MODERATION_REJECTION_MESSAGE,
   detectDisallowedContent,
 } from '@/lib/moderation';
-import { optionalHttpUrlSchema } from '@/lib/url-validation';
+import { httpUrlSchema, optionalHttpUrlSchema } from '@/lib/url-validation';
 import { RECORDING_RELEASE_REQUIRED_MESSAGE } from '@/lib/recording-release-consent';
 
 export const CFP_URL_MAX_LENGTH = 2_048;
@@ -48,13 +48,22 @@ const optionalText = (maximum: number) =>
     .transform((value) => value || undefined)
     .optional();
 
+/** Required http(s) URL with a clear message when left blank. */
+const requiredHttpUrl = (label: string, maximum: number, kind?: 'image' | 'link') =>
+  z
+    .string({ error: () => `${label} is required` })
+    .trim()
+    .min(1, `${label} is required`)
+    .pipe(httpUrlSchema(label, maximum, kind));
+
 const optionalEnum = <T extends readonly [string, ...string[]]>(values: T) =>
   z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.enum(values).optional()
   );
 
-export const cfpSubmissionSchema = z
+function buildCfpSubmissionSchema(profileRequired: boolean) {
+  return z
   .object({
     firstName: requiredText(1, 100, 'First name is required and must be 100 characters or fewer'),
     lastName: requiredText(1, 100, 'Last name is required and must be 100 characters or fewer'),
@@ -64,10 +73,18 @@ export const cfpSubmissionSchema = z
       .max(254, 'Email must be 254 characters or fewer')
       .email('Valid email is required'),
     bio: requiredText(50, 10_000, 'Bio must be 50 to 10,000 characters'),
-    photoUrl: optionalHttpUrlSchema('Photo URL', CFP_URL_MAX_LENGTH, 'image'),
-    organization: optionalText(200),
-    jobTitle: optionalText(200),
-    linkedinUrl: optionalHttpUrlSchema('LinkedIn URL', CFP_URL_MAX_LENGTH),
+    photoUrl: profileRequired
+      ? requiredHttpUrl('Photo URL', CFP_URL_MAX_LENGTH, 'image')
+      : optionalHttpUrlSchema('Photo URL', CFP_URL_MAX_LENGTH, 'image'),
+    organization: profileRequired
+      ? requiredText(1, 200, 'Organization is required (200 characters max)')
+      : optionalText(200),
+    jobTitle: profileRequired
+      ? requiredText(1, 200, 'Job title is required (200 characters max)')
+      : optionalText(200),
+    linkedinUrl: profileRequired
+      ? requiredHttpUrl('LinkedIn URL', CFP_URL_MAX_LENGTH)
+      : optionalHttpUrlSchema('LinkedIn URL', CFP_URL_MAX_LENGTH),
     xHandle: optionalText(100),
     youtubeUrl: optionalHttpUrlSchema('YouTube URL', CFP_URL_MAX_LENGTH),
     websiteUrl: optionalHttpUrlSchema('Website URL', CFP_URL_MAX_LENGTH),
@@ -111,6 +128,17 @@ export const cfpSubmissionSchema = z
       }
     }
   });
+}
+
+/** New proposals: the speaker profile (photo, organization, job title, LinkedIn) is required. */
+export const cfpSubmissionSchema = buildCfpSubmissionSchema(true);
+
+/**
+ * Replay recognition only (never used to create): proposals committed before
+ * the profile fields became required carry a payload without them, and a
+ * retry of that exact request must still resolve to the existing submission.
+ */
+export const cfpLegacyReplaySchema = buildCfpSubmissionSchema(false);
 
 export type CfpSubmissionData = z.infer<typeof cfpSubmissionSchema>;
 export type CfpSubmissionFormInput = z.input<typeof cfpSubmissionSchema>;

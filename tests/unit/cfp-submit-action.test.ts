@@ -4,7 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cfpSubmissionSchema, createCfpRequestId } from '@/lib/cfp-validation';
+import { cfpLegacyReplaySchema, cfpSubmissionSchema, createCfpRequestId } from '@/lib/cfp-validation';
 
 const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
@@ -70,6 +70,10 @@ const validProposal = {
   lastName: 'Lovelace',
   email: 'ada@example.com',
   bio: 'B'.repeat(50),
+  photoUrl: 'https://example.com/ada.jpg',
+  organization: 'Analytical Engines',
+  jobTitle: 'Mathematician',
+  linkedinUrl: 'https://www.linkedin.com/in/ada',
   talkTitle: 'Computing beyond arithmetic',
   talkAbstract: 'A'.repeat(100),
   talkFormat: 'SESSION',
@@ -103,7 +107,7 @@ describe('submitCfpProposal input boundary', () => {
       cfpSubmissionSchema.parse(validProposal),
       REQUEST_NONCE
     );
-    mocks.getCurrentUser.mockResolvedValue(null);
+    mocks.getCurrentUser.mockResolvedValue({ id: 'user_1', email: 'ada@example.com', verifiedEmails: ['ada@example.com'], firstName: 'Ada', lastName: 'Lovelace', imageUrl: null, role: 'USER' });
     mocks.assertNotBot.mockResolvedValue({ ok: true });
     mocks.eventFindUnique.mockResolvedValue({
       id: 'event-1',
@@ -127,6 +131,30 @@ describe('submitCfpProposal input boundary', () => {
     mocks.notifySlackCfpSubmission.mockResolvedValue(undefined);
     mocks.resolveAvatarUrl.mockReturnValue(null);
   });
+
+  it('rejects a new proposal from a signed-out caller before any write', async () => {
+    mocks.getCurrentUser.mockResolvedValue(null);
+
+    await expect(
+      submitCfpProposal('event-1', requestId, validProposal)
+    ).resolves.toEqual({
+      success: false,
+      error: 'Sign in or create an account to submit a proposal',
+    });
+    expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
+  });
+
+  it.each(['photoUrl', 'organization', 'jobTitle', 'linkedinUrl'])(
+    'rejects a proposal missing the required speaker detail %s',
+    async (field) => {
+      const { [field]: _omit, ...rest } = validProposal as Record<string, unknown>;
+      void _omit;
+      await expect(
+        submitCfpProposal('event-1', requestId, rest)
+      ).resolves.toMatchObject({ success: false });
+      expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
+    }
+  );
 
   it('rejects a bot-classified request before any database or provider call (#960)', async () => {
     mocks.assertNotBot.mockResolvedValue({ ok: false, error: 'blocked' });
@@ -324,6 +352,55 @@ describe('submitCfpProposal input boundary', () => {
     });
   });
 
+  describe('pre-requirement payloads (no photo/organization/job title/LinkedIn)', () => {
+    const legacyProposal = {
+      firstName: validProposal.firstName,
+      lastName: validProposal.lastName,
+      email: validProposal.email,
+      bio: validProposal.bio,
+      talkTitle: validProposal.talkTitle,
+      talkAbstract: validProposal.talkAbstract,
+      talkFormat: validProposal.talkFormat,
+      talkLevel: validProposal.talkLevel,
+      trackPreference: validProposal.trackPreference,
+      travelNeeds: false,
+      recordingRelease: true,
+    };
+
+    it('still resolves a retry of an already-committed submission', async () => {
+      requestId = await createCfpRequestId(
+        'event-1',
+        cfpLegacyReplaySchema.parse(legacyProposal),
+        REQUEST_NONCE
+      );
+      mocks.cfpSubmissionFindUnique.mockResolvedValue(storedSubmission());
+      mocks.notifyCfpReceived.mockResolvedValue({
+        emailed: false,
+        commType: 'CFP_RECEIVED',
+        alreadySent: true,
+      });
+
+      await expect(
+        submitCfpProposal('event-1', requestId, legacyProposal)
+      ).resolves.toMatchObject({ success: true });
+      expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
+    });
+
+    it('never creates a new submission', async () => {
+      requestId = await createCfpRequestId(
+        'event-1',
+        cfpLegacyReplaySchema.parse(legacyProposal),
+        REQUEST_NONCE
+      );
+      mocks.cfpSubmissionFindUnique.mockResolvedValue(null);
+
+      await expect(
+        submitCfpProposal('event-1', requestId, legacyProposal)
+      ).resolves.toMatchObject({ success: false });
+      expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
+    });
+  });
+
   it('replays a committed submission after the CFP closes and its track is removed', async () => {
     mocks.cfpSubmissionFindUnique.mockResolvedValue(storedSubmission());
     mocks.eventFindUnique.mockResolvedValue({
@@ -472,10 +549,6 @@ describe('submitCfpProposal input boundary', () => {
 
   it('hides the notice from anonymous and unverified callers without counting (#2001)', async () => {
     mocks.cfpEmailMatchQuery.mockResolvedValue([{ id: 'earlier-1' }]);
-    const anonymous = await submitCfpProposal('event-1', requestId, validProposal);
-    expect(anonymous.success).toBe(true);
-    expect(anonymous.data).not.toHaveProperty('notice');
-
     mocks.getCurrentUser.mockResolvedValue(verifiedCaller('someone-else@example.com'));
     const otherAccount = await submitCfpProposal('event-1', requestId, validProposal);
     expect(otherAccount.success).toBe(true);

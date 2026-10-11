@@ -64,8 +64,11 @@ export default function CfpForm({
   event,
   pastTalkExamples = [],
   statusLine,
+  defaults,
 }: {
   event: CfpFormEvent;
+  /** Prefill from the signed-in account; the speaker can edit every value. */
+  defaults?: Partial<Pick<CfpSubmissionFormInput, 'firstName' | 'lastName' | 'email' | 'photoUrl'>>;
   pastTalkExamples?: CfpPastTalkExample[];
   /** Open-state sentence from resolveCfpPublicCopy (when the CFP closes). */
   statusLine?: string;
@@ -87,6 +90,7 @@ export default function CfpForm({
   } = useForm<CfpSubmissionFormInput>({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     resolver: zodResolver(cfpSubmissionSchema) as any,
+    defaultValues: defaults,
   });
 
   /**
@@ -385,12 +389,14 @@ export default function CfpForm({
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div>
                   <label htmlFor="cfp-organization" className="block text-sm font-medium text-gray-700 mb-1">
-                    Organization
+                    Organization *
                   </label>
                   <input
                     {...register('organization')}
                     id="cfp-organization"
                     name="organization"
+                    required
+                    aria-required="true"
                     type="text"
                     autoComplete="organization"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
@@ -401,12 +407,14 @@ export default function CfpForm({
 
                 <div>
                   <label htmlFor="cfp-job-title" className="block text-sm font-medium text-gray-700 mb-1">
-                    Job Title
+                    Job Title *
                   </label>
                   <input
                     {...register('jobTitle')}
                     id="cfp-job-title"
                     name="jobTitle"
+                    required
+                    aria-required="true"
                     type="text"
                     autoComplete="organization-title"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
@@ -419,12 +427,14 @@ export default function CfpForm({
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div>
                   <label htmlFor="cfp-linkedin" className="block text-sm font-medium text-gray-700 mb-1">
-                    LinkedIn URL
+                    LinkedIn URL *
                   </label>
                   <input
                     {...register('linkedinUrl')}
                     id="cfp-linkedin"
                     name="linkedinUrl"
+                    required
+                    aria-required="true"
                     type="url"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://linkedin.com/in/..."
@@ -482,12 +492,14 @@ export default function CfpForm({
 
               <div>
                 <label htmlFor="cfp-photo" className="block text-sm font-medium text-gray-700 mb-1">
-                  Photo URL
+                  Photo URL *
                 </label>
                 <input
                   {...register('photoUrl')}
                   id="cfp-photo"
                   name="photoUrl"
+                    required
+                    aria-required="true"
                   type="url"
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="https://yoursite.com/photo.jpg"

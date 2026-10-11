@@ -19,6 +19,7 @@ import { notifyDiscordCfpSubmission } from '@/lib/integrations/discord-notificat
 import {
   cfpEventIdSchema,
   cfpRequestIdSchema,
+  cfpLegacyReplaySchema,
   cfpSubmissionSchema,
   matchesCfpRequestId,
 } from '@/lib/cfp-validation';
@@ -91,11 +92,24 @@ export async function submitCfpProposal(
     const parsedEventId = cfpEventIdSchema.safeParse(eventId);
     const parsedRequestId = cfpRequestIdSchema.safeParse(requestId);
     const parsedData = cfpSubmissionSchema.safeParse(data);
-    if (!parsedEventId.success || !parsedRequestId.success || !parsedData.success) {
+    if (!parsedEventId.success || !parsedRequestId.success) {
       return { success: false, error: 'Check the highlighted proposal fields and try again' };
     }
 
-    const input = parsedData.data;
+    // A payload missing the now-required profile fields is acceptable only as
+    // a replay of a submission that already exists under this exact request ID.
+    let parsedInput = parsedData.success ? parsedData.data : null;
+    let legacyReplayOnly = false;
+    if (!parsedInput) {
+      const legacy = cfpLegacyReplaySchema.safeParse(data);
+      if (!legacy.success) {
+        return { success: false, error: 'Check the highlighted proposal fields and try again' };
+      }
+      parsedInput = legacy.data;
+      legacyReplayOnly = true;
+    }
+
+    const input = parsedInput;
     if (
       !(await matchesCfpRequestId(
         parsedRequestId.data,
@@ -122,6 +136,9 @@ export async function submitCfpProposal(
         talkLevel: true,
       },
     });
+    if (legacyReplayOnly && !submission) {
+      return { success: false, error: 'Check the highlighted proposal fields and try again' };
+    }
     // Track brand-new creates so karma is not re-awarded on request-id replay.
     let createdThisRequest = false;
 
@@ -176,6 +193,14 @@ export async function submitCfpProposal(
       }
 
       const currentUser = await getCurrentUserOrTestIdentity().catch(() => null);
+      // New proposals require an account: the speaker profile is tied to a
+      // signed-in identity (replays of an already-created submission skip this).
+      if (!currentUser) {
+        return {
+          success: false,
+          error: 'Sign in or create an account to submit a proposal',
+        };
+      }
 
       // The payload-bound request ID is also the primary key, so concurrent
       // double-clicks resolve through the database's atomic uniqueness check.

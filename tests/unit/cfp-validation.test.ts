@@ -20,6 +20,10 @@ const validProposal = {
   lastName: ' Lovelace ',
   email: ' ada@example.com ',
   bio: 'B'.repeat(50),
+  photoUrl: 'https://example.com/ada.jpg',
+  organization: 'Analytical Engines',
+  jobTitle: 'Mathematician',
+  linkedinUrl: 'https://www.linkedin.com/in/ada',
   talkTitle: 'Computing beyond arithmetic',
   talkAbstract: 'A'.repeat(100),
   talkFormat: 'SESSION' as const,
@@ -33,9 +37,8 @@ describe('shared CFP validation', () => {
   it('trims and normalizes valid client/server input', () => {
     const parsed = cfpSubmissionSchema.parse({
       ...validProposal,
-      organization: '   ',
+      organization: '  Analytical Engines  ',
       websiteUrl: ' https://example.com ',
-      linkedinUrl: '',
     });
 
     expect(parsed).toEqual(
@@ -43,13 +46,24 @@ describe('shared CFP validation', () => {
         firstName: 'Ada',
         lastName: 'Lovelace',
         email: 'ada@example.com',
-        organization: undefined,
+        organization: 'Analytical Engines',
         websiteUrl: 'https://example.com/',
-        linkedinUrl: undefined,
         recordingRelease: true,
       })
     );
   });
+
+  it.each(['photoUrl', 'organization', 'jobTitle', 'linkedinUrl'])(
+    'requires the speaker detail %s',
+    (field) => {
+      expect(
+        cfpSubmissionSchema.safeParse({ ...validProposal, [field]: '' }).success
+      ).toBe(false);
+      const without = { ...validProposal } as Record<string, unknown>;
+      delete without[field];
+      expect(cfpSubmissionSchema.safeParse(without).success).toBe(false);
+    }
+  );
 
   it('rejects missing or false recording/photo release (#795)', () => {
     expect(

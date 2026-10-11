@@ -6,6 +6,7 @@ import { AlertCircle } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/db';
+import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { loadPastTalkExamples } from '@/lib/cfp-past-talks';
 import { resolveCfpPublicCopy } from '@/lib/cfp-public-copy';
 import CfpForm from './cfp-form';
@@ -78,6 +79,51 @@ export default async function CfpPage({ params }: CfpPageProps) {
     );
   }
 
+  const user = await getCurrentUserOrTestIdentity().catch(() => null);
+  if (!user) {
+    const returnTo = encodeURIComponent(`/events/${event.slug}/cfp`);
+    return (
+      <div className="min-h-screen bg-gray-50 py-12">
+        <div className="mx-auto max-w-xl px-4 sm:px-6">
+          <div className="rounded-xl border border-gray-200 bg-white p-8 text-center shadow-sm">
+            <h1 className="text-2xl font-bold text-gray-900">
+              Create your speaker account to submit
+            </h1>
+            <p className="mt-3 text-gray-600">
+              {event.name} speakers submit from a free account. Sign up or sign
+              in first, then add your speaker details and your talk. It takes
+              about ten minutes.
+            </p>
+            <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+              <Link
+                href={`/sign-up?redirect_url=${returnTo}`}
+                className="inline-flex min-h-11 items-center justify-center rounded-lg bg-nebula-600 px-6 py-2 font-semibold text-white hover:bg-nebula-700"
+              >
+                Sign up to submit
+              </Link>
+              <Link
+                href={`/sign-in?redirect_url=${returnTo}`}
+                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-gray-300 px-6 py-2 font-semibold text-gray-800 hover:bg-gray-50"
+              >
+                I already have an account
+              </Link>
+            </div>
+            <p className="mt-6 text-sm text-gray-500">
+              Not sure what makes a good talk?{' '}
+              <a
+                href="https://allthingsai.org/speak"
+                className="font-semibold text-nebula-700 underline"
+              >
+                Read the speaker guide
+              </a>
+              .
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const pastTalkExamples = await loadPastTalkExamples({
     eventId: event.id,
     limit: 5,
@@ -91,6 +137,12 @@ export default async function CfpPage({ params }: CfpPageProps) {
       }}
       pastTalkExamples={pastTalkExamples}
       statusLine={copy.body}
+      defaults={{
+        firstName: user.firstName ?? undefined,
+        lastName: user.lastName ?? undefined,
+        email: user.email,
+        photoUrl: user.imageUrl ?? undefined,
+      }}
     />
   );
 }

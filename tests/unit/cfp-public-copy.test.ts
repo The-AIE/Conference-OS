@@ -18,6 +18,7 @@ const PAST_CLOSE = new Date('2025-02-01T00:00:00.000Z');
 const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
   loadPastTalkExamples: vi.fn(),
+  getUser: vi.fn(),
   notFound: vi.fn(() => {
     throw new Error('NEXT_NOT_FOUND');
   }),
@@ -29,6 +30,10 @@ vi.mock('@/lib/db', () => ({
 
 vi.mock('@/lib/cfp-past-talks', () => ({
   loadPastTalkExamples: mocks.loadPastTalkExamples,
+}));
+
+vi.mock('@/lib/test-mode-server', () => ({
+  getCurrentUserOrTestIdentity: mocks.getUser,
 }));
 
 vi.mock('next/navigation', () => ({ notFound: mocks.notFound }));
@@ -181,10 +186,32 @@ describe('public CFP page wiring (#1367)', () => {
     vi.clearAllMocks();
     vi.useFakeTimers({ now: NOW });
     mocks.loadPastTalkExamples.mockResolvedValue([]);
+    mocks.getUser.mockResolvedValue({
+      id: 'user_1',
+      email: 'ada@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      imageUrl: null,
+    });
   });
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('open + signed out shows the sign-up gate, not the form', async () => {
+    mockEvent({ cfpOpen: true, cfpCloseDate: FUTURE_CLOSE });
+    mocks.getUser.mockResolvedValue(null);
+
+    const markup = renderToStaticMarkup(await CfpPage({ params }));
+
+    expect(markup).toContain('Create your speaker account to submit');
+    expect(markup).toContain(
+      `/sign-up?redirect_url=${encodeURIComponent(`/events/${EVENT_SLUG}/cfp`)}`
+    );
+    expect(markup).toContain('https://allthingsai.org/speak');
+    expect(markup).not.toContain('name="firstName"');
+    expect(mocks.loadPastTalkExamples).not.toHaveBeenCalled();
   });
 
   it('not-open-yet shows the status card and interest list, not the form', async () => {
