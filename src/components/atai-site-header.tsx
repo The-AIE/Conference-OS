@@ -14,14 +14,13 @@
  */
 
 import { useEffect, useRef, useState, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowUpRight, BellPlus, ChevronDown, Mail, Menu, X } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Mail, Menu, X } from 'lucide-react';
 import { AtaiChromeAnchor } from '@/components/atai-chrome-anchor';
 import { AtaiWordmarkFilter } from '@/components/atai-wordmark-filter';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { SearchToggle } from '@/components/search-toggle';
 import {
   ATAI_2027_EVENT_HREF,
-  ATAI_CONTACT_URL,
   ATAI_HEADER_GROUPS,
   ATAI_NEWS_HREF,
   ATAI_NEWSLETTER_URL,
@@ -32,10 +31,11 @@ import styles from './atai-site-header.module.css';
 
 export const ATAI_HEADER_LOGO_SRC = '/brand/allthingsai-horizontal.png';
 
-const topLinkClass = (active: boolean) =>
-  `inline-flex min-h-11 items-center gap-1 rounded-full border px-3 text-[14px] xl:text-[15px] font-medium whitespace-nowrap text-white transition-colors duration-150 hover:bg-[#104fc8] focus-visible:outline-2 focus-visible:outline-offset-2 ${
-    active ? 'border-[#8bbcff]' : 'border-transparent'
-  }`;
+// Plain text/chevron, no active-state border — matches allthingsai.org's own
+// Events/Get Involved/About buttons, which never carry an outline, current
+// page or not.
+const topLinkClass =
+  'inline-flex min-h-11 items-center gap-1 rounded-full border border-transparent px-3 text-[14px] xl:text-[15px] font-medium whitespace-nowrap text-white transition-colors duration-150 hover:bg-[#104fc8] focus-visible:outline-2 focus-visible:outline-offset-2';
 
 const iconButtonClass =
   'inline-flex h-11 w-11 items-center justify-center rounded-full border border-transparent text-white transition-colors duration-150 hover:bg-[#104fc8]';
@@ -44,26 +44,20 @@ const iconButtonClass =
 const newsLinkClass =
   'inline-flex min-h-11 items-center gap-1 rounded px-1 text-[13px] font-medium whitespace-nowrap text-white transition-colors duration-150 hover:bg-[#104fc8] 2xl:text-sm';
 
-/** Outline pill. White text on the blue bar, transparent fill, #8bbcff border. */
-const subscribePillClass =
-  'inline-flex items-center rounded-full border border-[#8bbcff] bg-transparent px-4 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors duration-150 hover:bg-white/10';
-
 /** Solid white pill with the dark blue label, matching allthingsai.org. */
 const updatesPillClass =
   'inline-flex items-center rounded-full bg-white px-5 py-2 text-sm font-semibold whitespace-nowrap text-[#0B3A99] transition-colors duration-150 hover:bg-[#E6F0FF]';
 
-/** News, Subscribe, and Get 2027 updates. Desktop sits beside the menus; the phone row is the same controls, visible without opening the menu. */
+/**
+ * News and Get 2027 updates. Desktop sits beside the menus; the phone row is
+ * the same controls, visible without opening the menu. Subscribe is not a
+ * separate pill here — the envelope icon in the icon row covers it.
+ */
 function AtaiParentActions({ pathname }: { pathname: string }) {
   return (
     <>
       <AtaiChromeAnchor link={{ label: 'News', href: ATAI_NEWS_HREF }} className={newsLinkClass}>
         News
-      </AtaiChromeAnchor>
-      <AtaiChromeAnchor
-        link={{ label: 'Subscribe', href: ATAI_NEWSLETTER_URL, newTab: true }}
-        className={subscribePillClass}
-      >
-        Subscribe
       </AtaiChromeAnchor>
       <AtaiChromeAnchor
         link={{ label: 'Get 2027 updates', href: ATAI_2027_EVENT_HREF }}
@@ -91,6 +85,9 @@ function DesktopGroup({
   const panelId = `atai-site-menu-${group.label.toLowerCase().replace(/\W+/g, '-')}`;
   // One control per group (label + chevron), matching allthingsai.org Navbar —
   // never a separate link pill beside a chevron-only "Browse …" button.
+  // `aria-current` still reflects the current section for assistive tech;
+  // the visual border was dropped (topLinkClass never varies), since
+  // allthingsai.org's own buttons never carry one either.
   const active =
     group.children.some((child) => isAtaiLinkCurrent(pathname, child)) ||
     (group.label === 'Events' &&
@@ -116,7 +113,7 @@ function DesktopGroup({
       <button
         ref={buttonRef}
         type="button"
-        className={topLinkClass(active)}
+        className={topLinkClass}
         aria-expanded={open}
         aria-controls={panelId}
         aria-current={active ? 'true' : undefined}
@@ -228,18 +225,15 @@ export function AtaiSiteBar({
           </div>
 
           <div className="ml-1 hidden shrink-0 items-center gap-1 lg:flex">
-            <a href={ATAI_CONTACT_URL} aria-label="Contact us" title="Contact us" className={iconButtonClass}>
-              <Mail size={22} strokeWidth={1.75} aria-hidden="true" />
-            </a>
             <a
               href={ATAI_NEWSLETTER_URL}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Get updates: subscribe to the newsletter (opens in a new tab)"
-              title="Get updates"
+              aria-label="Subscribe to the newsletter (opens in a new tab)"
+              title="Subscribe"
               className={iconButtonClass}
             >
-              <BellPlus size={22} strokeWidth={1.75} aria-hidden="true" />
+              <Mail size={22} strokeWidth={1.75} aria-hidden="true" />
             </a>
           </div>
 
@@ -254,7 +248,9 @@ export function AtaiSiteBar({
             buttonClassName="inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-full text-white transition-colors duration-150 hover:bg-[#104fc8] lg:w-auto lg:justify-start lg:border lg:border-white/70 lg:px-4 lg:text-[15px] 2xl:min-w-[13rem]"
           />
 
-          <ConditionalUserButton signInClassName="ml-1 inline-flex min-h-11 shrink-0 items-center rounded-full px-3 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-[#104fc8]" />
+          <div className="ml-4 shrink-0">
+            <ConditionalUserButton signInClassName="inline-flex min-h-11 shrink-0 items-center rounded-full px-3 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-[#104fc8]" />
+          </div>
 
           <button
             ref={menuButtonRef}

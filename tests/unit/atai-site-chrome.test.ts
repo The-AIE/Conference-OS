@@ -166,8 +166,11 @@ describe('All Things AI site chrome', () => {
     expect(menus[0]?.className).toMatch(/border/);
     expect(bar.querySelector('nav[aria-label="All Things AI"] > a[href="/"]')).toBeNull();
     expect(container.querySelector('[data-testid="events-bar"]')).toBeNull();
-    expect(bar.querySelector('a[aria-label="Contact us"]')?.getAttribute('href')).toBe('https://allthingsai.org/contact');
-    expect(bar.querySelector('a[title="Get updates"]')?.getAttribute('href')).toBe('https://news.allthingsai.org');
+    const subscribeIcon = bar.querySelector('a[title="Subscribe"]');
+    expect(subscribeIcon?.getAttribute('href')).toBe('https://news.allthingsai.org');
+    expect(subscribeIcon?.getAttribute('target')).toBe('_blank');
+    expect(bar.querySelector('a[aria-label="Contact us"]')).toBeNull();
+    expect(bar.querySelector('a[title="Get updates"]')).toBeNull();
     const ctas = bar.querySelector('[data-testid="atai-parent-ctas"]') as HTMLElement;
     const news = [...ctas.querySelectorAll('a')].find((a) => a.textContent === 'News');
     expect(news?.getAttribute('href')).toBe('https://allthingsai.org/newsletter');
@@ -176,17 +179,10 @@ describe('All Things AI site chrome', () => {
     expect(mobileCtas.className).toMatch(/lg:hidden/);
     expect([...mobileCtas.querySelectorAll('a')].map((a) => a.textContent?.replace(/\s*\(opens in a new tab\)/, ''))).toEqual([
       'News',
-      'Subscribe',
       'Get 2027 updates',
     ]);
-    const subscribe = [...ctas.querySelectorAll('a')].find((a) => a.textContent?.startsWith('Subscribe'));
+    expect([...ctas.querySelectorAll('a')].some((a) => a.textContent?.startsWith('Subscribe'))).toBe(false);
     const updates = [...ctas.querySelectorAll('a')].find((a) => a.textContent === 'Get 2027 updates');
-    expect(subscribe?.getAttribute('href')).toBe('https://news.allthingsai.org');
-    expect(subscribe?.getAttribute('target')).toBe('_blank');
-    expect(subscribe?.className).toMatch(/border-\[#8bbcff\]/);
-    expect(subscribe?.className).toMatch(/rounded-full/);
-    expect(subscribe?.className).toMatch(/bg-transparent/);
-    expect(subscribe?.className).toMatch(/text-white/);
     expect(updates?.getAttribute('href')).toBe('/events/all-things-ai-2027');
     expect(updates?.className).toMatch(/bg-white/);
     expect(updates?.className).toMatch(/text-\[#0B3A99\]/);
