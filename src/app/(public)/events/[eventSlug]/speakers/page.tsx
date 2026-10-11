@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import { SpeakerCard, type SpeakerCardTalk } from "@/components/speaker-card";
@@ -300,10 +301,58 @@ export default async function SpeakersPage({
       )}
 
       {publicSessions.length === 0 && (
-        <p className="py-12 text-center text-muted-foreground">
-          Speakers will be announced soon. Stay tuned!
+        <p className="py-8 text-center text-muted-foreground">
+          Speakers will be announced soon.
         </p>
       )}
+
+      <section
+        className="mx-auto mt-8 max-w-3xl rounded-xl border border-nebula-200 bg-nebula-50/60 p-6 sm:p-8"
+        aria-labelledby="speak-cta-heading"
+      >
+        <h2 id="speak-cta-heading" className="text-2xl font-bold text-gray-900">
+          Speak at {event.name}
+        </h2>
+        <p className="mt-3 text-gray-700">
+          We want talks from people who have shipped AI at work: what you
+          built, what broke, and what you would do differently. Our audience is
+          practitioners, buyers, and the executives who sign off, so the best
+          talks give them something they can use on Monday.
+        </p>
+        <p className="mt-3 text-gray-700">
+          Create a free speaker account, add your profile, and submit your
+          talk. Not sure what a strong proposal looks like?{" "}
+          <a
+            href="https://allthingsai.org/speak"
+            className="font-semibold text-nebula-700 underline hover:text-nebula-800"
+          >
+            See what makes a good talk
+          </a>
+          .
+        </p>
+        <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+          {event.cfpOpen ? (
+            <Link
+              href={`/events/${event.slug}/cfp`}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-nebula-600 px-6 py-2 font-semibold text-white hover:bg-nebula-700"
+            >
+              Submit a talk
+            </Link>
+          ) : (
+            <>
+              <Link
+                href={`/events/${event.slug}/speak`}
+                className="inline-flex min-h-11 items-center justify-center rounded-lg bg-nebula-600 px-6 py-2 font-semibold text-white hover:bg-nebula-700"
+              >
+                Get notified when the CFP opens
+              </Link>
+              <span className="text-sm text-gray-600">
+                The call for speakers opens soon.
+              </span>
+            </>
+          )}
+        </div>
+      </section>
     </div>
   );
 }
