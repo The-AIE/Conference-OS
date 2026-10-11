@@ -45,6 +45,7 @@ vi.mock('lucide-react', () => ({
   X: (props: object) => createElement('svg', props),
   ChevronDown: (props: object) => createElement('svg', props),
   Mail: (props: object) => createElement('svg', props),
+  Bell: (props: object) => createElement('svg', props),
   BellPlus: (props: object) => createElement('svg', props),
 }));
 

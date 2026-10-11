@@ -14,7 +14,7 @@
  */
 
 import { useEffect, useRef, useState, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowUpRight, ChevronDown, Mail, Menu, X } from 'lucide-react';
+import { ArrowUpRight, Bell, ChevronDown, Menu, X } from 'lucide-react';
 import { AtaiChromeAnchor } from '@/components/atai-chrome-anchor';
 import { AtaiWordmarkFilter } from '@/components/atai-wordmark-filter';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
@@ -233,7 +233,7 @@ export function AtaiSiteBar({
               title="Subscribe"
               className={iconButtonClass}
             >
-              <Mail size={22} strokeWidth={1.75} aria-hidden="true" />
+              <Bell size={22} strokeWidth={1.75} aria-hidden="true" />
             </a>
           </div>
 
