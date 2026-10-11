@@ -767,12 +767,12 @@ export default function PublicLayoutClient({
               <Link
                 href={`/events/${barEvent.slug}`}
                 aria-current={pathname === `/events/${barEvent.slug}` ? 'page' : undefined}
-                className="vt-events-identity flex min-h-11 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-3 text-sm xl:max-w-sm xl:flex-none"
+                className="vt-events-identity flex min-h-11 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-3 text-sm lg:max-w-[14rem] lg:flex-none xl:max-w-sm"
                 data-testid="events-bar-identity"
               >
                 <span className="max-w-full truncate font-medium">{barEvent.name}</span>
                 {eventBarDetails(barEvent) ? (
-                  <span className="max-w-full truncate text-xs">{eventBarDetails(barEvent)}</span>
+                  <span className="hidden max-w-full truncate text-xs xl:inline">{eventBarDetails(barEvent)}</span>
                 ) : null}
               </Link>
             ) : (
@@ -780,7 +780,7 @@ export default function PublicLayoutClient({
             )}
             <nav
               aria-label={barEvent?.name ?? 'Events'}
-              className="order-3 hidden w-full min-w-0 lg:block xl:order-none xl:w-auto xl:flex-1"
+              className="hidden min-w-0 lg:block lg:flex-1"
             >
               <div className="flex flex-wrap items-center justify-end gap-0.5">
                 {barEntries.map((entry) => renderBarEntry(entry, 'event'))}
