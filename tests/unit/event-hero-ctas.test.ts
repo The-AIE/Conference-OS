@@ -173,6 +173,37 @@ describe('CompanyMarquee empty-state omission (#322)', () => {
   });
 });
 
+describe('CompanyMarquee vector marks', () => {
+  it('renders SVG marks as grey silhouettes without a white tile', () => {
+    const html = renderToStaticMarkup(
+      createElement(CompanyMarquee, {
+        items: [{ name: 'IBM', imageUrl: '/org-marks/ibm.com.svg', kind: 'company' as const }],
+      })
+    );
+    expect(html).toContain('brightness(0)');
+    expect(html).not.toContain('bg-white');
+  });
+
+  it('keeps arbitrary SVG logos (not org marks) on the white tile', () => {
+    const html = renderToStaticMarkup(
+      createElement(CompanyMarquee, {
+        items: [{ name: 'Acme', imageUrl: 'https://cdn.example.com/acme.svg', kind: 'company' as const }],
+      })
+    );
+    expect(html).toContain('bg-white');
+    expect(html).not.toContain('brightness(0)');
+  });
+
+  it('keeps raster logos on the white tile', () => {
+    const html = renderToStaticMarkup(
+      createElement(CompanyMarquee, {
+        items: [{ name: 'Acme', imageUrl: '/acme.jpg', kind: 'company' as const }],
+      })
+    );
+    expect(html).toContain('bg-white');
+  });
+});
+
 describe('CompanyMarquee speedSeconds (2026-08-08 follow-up to #1176)', () => {
   const oneItem = [{ name: 'Acme', imageUrl: null, kind: 'company' as const }];
 

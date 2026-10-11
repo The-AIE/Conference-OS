@@ -28,6 +28,9 @@ import { Pause, Play } from 'lucide-react';
  * every logo correctly regardless of source format. Company marks and
  * fallback names sit on equal-size white tiles at full opacity, so opaque
  * and transparent artwork share the same background in either variant.
+ * Exception (Mark, 2026-10-11): the single-color /org-marks/*.svg set drops the white tile
+ * and render as a grey silhouette — transparent vectors tint safely, and
+ * black-on-white boxes read as harsh against the dark strip.
  *
  * CSS animation (.ata-ticker-track) drives the scroll; a visible
  * pause/resume button satisfies WCAG 2.2.2 (Pause, Stop, Hide) for content
@@ -49,6 +52,21 @@ type MarqueeVariant = 'orbit' | 'broadside';
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const COMPANY_TILE_CLASS =
   'h-20 w-52 shrink-0 rounded-lg bg-white p-4 sm:h-24 sm:w-60';
+// Transparent single-color vector marks (public/org-marks/*.svg) skip the
+// white tile and render as a flat grey silhouette that contrasts with the
+// strip background: light grey on the dark orbit variant, mid grey on the
+// light broadside variant.
+const MARK_CLASS = 'h-16 w-44 shrink-0 object-contain sm:h-20 sm:w-52';
+const MARK_TONE: Record<MarqueeVariant, string> = {
+  orbit: '[filter:brightness(0)_invert(1)] opacity-60 hover:opacity-90',
+  broadside: '[filter:brightness(0)] opacity-50 hover:opacity-80',
+};
+
+// Only the vetted single-color set under /org-marks/ — an arbitrary .svg
+// (e.g. a multicolor sponsor logo) would be flattened by the filter.
+function isVectorMark(url: string): boolean {
+  return /\/org-marks\/[^/?#]+\.svg(?:[?#].*)?$/i.test(url);
+}
 
 function subscribeToReducedMotionChange(callback: () => void): () => void {
   if (typeof window === 'undefined' || !window.matchMedia) return () => {};
@@ -107,6 +125,23 @@ function MarqueeItem({
         className={`h-10 w-10 shrink-0 rounded-full border object-cover opacity-80 transition-opacity duration-150 hover:opacity-100 ${
           isBroadside ? 'border-stone-300' : 'border-white/15'
         }`}
+        onError={() => setErrored(true)}
+      />
+    );
+  }
+
+  if (entry.imageUrl && !errored && isVectorMark(entry.imageUrl)) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={entry.imageUrl}
+        alt={entry.name}
+        title={entry.name}
+        width={240}
+        height={96}
+        loading="lazy"
+        decoding="async"
+        className={`${MARK_CLASS} ${MARK_TONE[variant]} transition-opacity duration-150`}
         onError={() => setErrored(true)}
       />
     );
