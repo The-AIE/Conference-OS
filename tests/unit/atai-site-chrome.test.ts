@@ -130,6 +130,7 @@ describe('All Things AI site chrome', () => {
     ]);
     expect(ATAI_HEADER_GROUPS[2].children.map((c) => c.label)).toEqual([
       'Our Story',
+      'How We Dogfood AI',
       'News',
       'Advisory Board',
       'The Industry',
