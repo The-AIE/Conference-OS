@@ -9,11 +9,13 @@ import { SpeakerCard, type SpeakerCardTalk } from "@/components/speaker-card";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 import { resolveVisualTemplate } from "@/lib/visual-templates";
+import { directorySpeakerIdentities } from "@/lib/public-speaker-people";
 import {
   linkedSpeakerProfile,
   resolveSpeakerDisplay,
   soleLinkedAccount,
   speakerSnapshot,
+  strictSpeakerNameKey,
   type LinkedSpeakerProfiles,
 } from "@/lib/speaker-display";
 import { loadLinkedSpeakerProfiles } from "@/lib/speaker-linked-profiles";
@@ -41,8 +43,20 @@ type SessionRow = {
   sessionType: string;
   startTime: Date;
   speakerName: string | null;
+  speakerTitle?: string | null;
+  speakerCompany?: string | null;
   speakerPhoto: string | null;
   speakerClerkUserId: string | null;
+  speakers?: ReadonlyArray<{
+    name: string;
+    title?: string | null;
+    company?: string | null;
+    imageUrl?: string | null;
+    linkedinUrl?: string | null;
+    bio?: string | null;
+    displayOrder?: number | null;
+    clerkUserId?: string | null;
+  }> | null;
   room: { name: string } | null;
   cfpSubmission: {
     organization: string | null;
@@ -93,9 +107,6 @@ function groupSpeakers(
   const byName = new Map<string, GroupedSpeaker>();
 
   for (const session of sessions) {
-    const name = session.speakerName?.trim();
-    if (!name) continue;
-    const key = name.toLowerCase();
     const talk: SpeakerCardTalk = {
       title: session.title,
       sessionType: session.sessionType,
@@ -103,31 +114,33 @@ function groupSpeakers(
       roomName: session.room?.name ?? null,
       sessionId: session.id,
     };
-    const existing = byName.get(key);
-    if (existing) {
-      existing.talks.push(talk);
-      if (session.sessionType === "KEYNOTE") existing.isKeynote = true;
-      if (!existing.photo && session.speakerPhoto) {
-        existing.photo = session.speakerPhoto;
+    for (const person of directorySpeakerIdentities(session)) {
+      const key = strictSpeakerNameKey(person.name);
+      if (!key) continue;
+      const existing = byName.get(key);
+      if (existing) {
+        if (!existing.talks.some((item) => item.sessionId === session.id)) {
+          existing.talks.push(talk);
+        }
+        if (session.sessionType === "KEYNOTE") existing.isKeynote = true;
+        if (!existing.photo && person.photo) existing.photo = person.photo;
+        if (!existing.jobTitle && person.jobTitle) existing.jobTitle = person.jobTitle;
+        if (!existing.organization && person.organization) {
+          existing.organization = person.organization;
+        }
+        existing.linkedAccounts.push(person.clerkUserId);
+      } else {
+        byName.set(key, {
+          name: person.name,
+          photo: person.photo,
+          jobTitle: person.jobTitle,
+          organization: person.organization,
+          isKeynote: session.sessionType === "KEYNOTE",
+          talks: [talk],
+          clerkUserId: null,
+          linkedAccounts: [person.clerkUserId],
+        });
       }
-      if (!existing.jobTitle && session.cfpSubmission?.jobTitle) {
-        existing.jobTitle = session.cfpSubmission.jobTitle;
-      }
-      if (!existing.organization && session.cfpSubmission?.organization) {
-        existing.organization = session.cfpSubmission.organization;
-      }
-      existing.linkedAccounts.push(session.speakerClerkUserId);
-    } else {
-      byName.set(key, {
-        name,
-        photo: session.speakerPhoto,
-        jobTitle: session.cfpSubmission?.jobTitle ?? null,
-        organization: session.cfpSubmission?.organization ?? null,
-        isKeynote: session.sessionType === "KEYNOTE",
-        talks: [talk],
-        clerkUserId: null,
-        linkedAccounts: [session.speakerClerkUserId],
-      });
     }
   }
 
@@ -158,11 +171,15 @@ export default async function SpeakersPage({
       sessions: {
         where: {
           isPublished: true,
-          speakerName: { not: null },
           sessionType: { notIn: ["BREAK", "LUNCH", "NETWORKING"] },
+          OR: [
+            { speakerName: { not: null } },
+            { speakers: { some: {} } },
+          ],
         },
         include: {
           room: true,
+          speakers: { orderBy: { displayOrder: "asc" } },
           cfpSubmission: {
             select: {
               organization: true,
@@ -190,7 +207,10 @@ export default async function SpeakersPage({
       )
     : [];
   const profiles = await loadLinkedSpeakerProfiles(
-    publicSessions.map((session) => session.speakerClerkUserId),
+    publicSessions.flatMap((session) => [
+      session.speakerClerkUserId,
+      ...(session.speakers ?? []).map((row) => row.clerkUserId),
+    ]),
   );
   const grouped = groupSpeakers(publicSessions, profiles);
   const keynotes = grouped.filter((s) => s.isKeynote);

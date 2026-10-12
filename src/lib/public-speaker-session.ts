@@ -6,13 +6,21 @@ import 'server-only';
 
 import { cache } from 'react';
 import { prisma } from '@/lib/db';
+import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { slugify } from '@/lib/slug';
+import {
+  peopleOnSession,
+  sessionHasSpeakerRows,
+  type PublicSpeakerPerson,
+  type PublicSpeakerSessionSource,
+} from '@/lib/public-speaker-people';
 import {
   linkedSpeakerProfile,
   resolveSpeakerDisplay,
   soleLinkedAccount,
   speakerSnapshot,
+  strictSpeakerNameKey,
   type SpeakerDisplay,
 } from '@/lib/speaker-display';
 import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
@@ -41,6 +49,20 @@ const publicSpeakerSessionSelect = {
       xHandle: true,
       timezone: true,
       scheduleStatus: true,
+      startDate: true,
+      endDate: true,
+    },
+  },
+  speakers: {
+    select: {
+      name: true,
+      title: true,
+      company: true,
+      imageUrl: true,
+      linkedinUrl: true,
+      bio: true,
+      displayOrder: true,
+      clerkUserId: true,
     },
   },
 } as const;
@@ -101,10 +123,87 @@ async function resolvePublicSpeakerDisplay(
   return resolveSpeakerDisplay(snapshot, linkedSpeakerProfile(profiles, linkedId));
 }
 
+type WindowedEvent = {
+  startDate?: Date | string | null;
+  endDate?: Date | string | null;
+};
+
 /**
- * Resolve a public speaker profile by Session.id or by slugified speaker name
- * (e.g. "dr-nebula-vex"). Returns all published sessions for that speaker
- * within the event, newest-first by start time.
+ * Event.startDate and Event.endDate are required in the schema. A caller that
+ * did not select them (or a unit fixture that omits them) skips the window so
+ * a partial event cannot hide every session.
+ */
+function sessionInEventWindow(
+  session: { startTime: Date; endTime: Date },
+  event: WindowedEvent,
+): boolean {
+  if (event.startDate == null || event.endDate == null) return true;
+  return isSessionWithinEventWindow(
+    session.startTime,
+    session.endTime,
+    event.startDate,
+    event.endDate,
+  );
+}
+
+function personOnSession(
+  session: PublicSpeakerSessionSource,
+  strictKey: string,
+): PublicSpeakerPerson | undefined {
+  return peopleOnSession(session).find(
+    (person) => strictSpeakerNameKey(person.name) === strictKey,
+  );
+}
+
+/**
+ * #2001 for a resolved person. By session id, only that session's own link
+ * counts (the first SessionSpeaker row when the session has rows, otherwise
+ * Session.speakerClerkUserId). By name, soleLinkedAccount across the person's
+ * sessions: two different accounts show the snapshot only.
+ */
+async function resolvePersonDisplay(
+  sessions: readonly (PublicSpeakerSessionSource & { id: string })[],
+  strictKey: string,
+  ownSessionId?: string,
+): Promise<SpeakerDisplay> {
+  const appearances = sessions.flatMap((session) => {
+    const person = personOnSession(session, strictKey);
+    return person ? [{ ...person, sessionId: session.id }] : [];
+  });
+  const own = ownSessionId
+    ? appearances.find((person) => person.sessionId === ownSessionId)
+    : undefined;
+  const linkedId = ownSessionId
+    ? (own?.clerkUserId ?? null)
+    : soleLinkedAccount(appearances.map((person) => person.clerkUserId));
+  // By session id the requested session is always the snapshot source; a
+  // missing linked account on that row must not fall through to an earlier
+  // appearance's fields (Codex review, #2258 round 1).
+  const primary = own ?? appearances[0];
+  const snapshot = speakerSnapshot({
+    photo: primary?.photo ?? null,
+    company: primary?.company ?? null,
+    jobTitle: primary?.jobTitle ?? null,
+    bio: primary?.bio ?? null,
+    linkedinUrl: primary?.linkedinUrl ?? null,
+    xHandle: primary?.xHandle ?? null,
+  });
+  if (!linkedId || !primary) return snapshot;
+  const profiles = await loadLinkedSpeakerProfiles([linkedId]);
+  return resolveSpeakerDisplay(snapshot, linkedSpeakerProfile(profiles, linkedId));
+}
+
+/**
+ * Resolve a public speaker profile by Session.id or by slugify(name).
+ *
+ * Session.id on a multi-row session is the first named SessionSpeaker by
+ * displayOrder (ascending; ties keep query order). The joined flat
+ * speakerName ("A & B") does not resolve when the session has rows: the URL
+ * key is slugify of each row's name. A session with zero rows still resolves
+ * by slugify(speakerName).
+ *
+ * Sessions are startTime ascending. Unpublished sessions, draft schedules,
+ * and sessions outside the event window are omitted.
  */
 async function findPublicEventSpeakerUncached(
   eventSlug: string,
@@ -112,27 +211,58 @@ async function findPublicEventSpeakerUncached(
 ) {
   const bySession = await findPublicSpeakerSessionUncached(eventSlug, speakerKey);
   if (bySession) {
+    if (!sessionHasSpeakerRows(bySession)) {
+      const peers = await prisma.session.findMany({
+        where: {
+          event: { slug: eventSlug },
+          isPublished: true,
+          speakerName: bySession.speakerName,
+        },
+        select: publicSpeakerSessionSelect,
+        orderBy: { startTime: 'asc' },
+      });
+      const published = peers.filter(
+        (session) =>
+          isSchedulePublished(session.event.scheduleStatus) &&
+          sessionInEventWindow(session, bySession.event),
+      );
+      return published.length > 0
+        ? {
+            speakerName: bySession.speakerName!,
+            speakerSlug: slugify(bySession.speakerName!),
+            sessions: published,
+            event: bySession.event,
+            display: await resolvePublicSpeakerDisplay(published, bySession),
+          }
+        : null;
+    }
+
+    const anchor = peopleOnSession(bySession)[0];
+    if (!anchor) return null;
+    const strictKey = strictSpeakerNameKey(anchor.name);
     const peers = await prisma.session.findMany({
       where: {
         event: { slug: eventSlug },
         isPublished: true,
-        speakerName: bySession.speakerName,
+        OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
       },
       select: publicSpeakerSessionSelect,
       orderBy: { startTime: 'asc' },
     });
-    const published = peers.filter((session) =>
-      isSchedulePublished(session.event.scheduleStatus)
+    const published = peers.filter(
+      (session) =>
+        isSchedulePublished(session.event.scheduleStatus) &&
+        sessionInEventWindow(session, bySession.event) &&
+        personOnSession(session, strictKey),
     );
-    return published.length > 0
-      ? {
-          speakerName: bySession.speakerName!,
-          speakerSlug: slugify(bySession.speakerName!),
-          sessions: published,
-          event: bySession.event,
-          display: await resolvePublicSpeakerDisplay(published, bySession),
-        }
-      : null;
+    if (published.length === 0) return null;
+    return {
+      speakerName: anchor.name,
+      speakerSlug: slugify(anchor.name),
+      sessions: published,
+      event: bySession.event,
+      display: await resolvePersonDisplay(published, strictKey, bySession.id),
+    };
   }
 
   const event = await prisma.event.findUnique({
@@ -144,6 +274,8 @@ async function findPublicEventSpeakerUncached(
       xHandle: true,
       timezone: true,
       scheduleStatus: true,
+      startDate: true,
+      endDate: true,
     },
   });
   if (!event || !isSchedulePublished(event.scheduleStatus)) return null;
@@ -152,25 +284,47 @@ async function findPublicEventSpeakerUncached(
     where: {
       event: { slug: eventSlug },
       isPublished: true,
-      speakerName: { not: null },
       sessionType: { notIn: ['BREAK', 'LUNCH', 'NETWORKING'] },
+      OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
     },
     select: publicSpeakerSessionSelect,
     orderBy: { startTime: 'asc' },
   });
 
-  const matched = candidates.filter(
+  const visible = candidates.filter(
     (session) =>
-      session.speakerName && slugify(session.speakerName) === speakerKey
+      isSchedulePublished(session.event.scheduleStatus) &&
+      sessionInEventWindow(session, event),
   );
+  const slugHit = visible.find((session) =>
+    peopleOnSession(session).some((person) => slugify(person.name) === speakerKey),
+  );
+  if (!slugHit) return null;
+  const anchor = peopleOnSession(slugHit).find(
+    (person) => slugify(person.name) === speakerKey,
+  );
+  if (!anchor) return null;
+  const strictKey = strictSpeakerNameKey(anchor.name);
+  const matched = visible.filter((session) => personOnSession(session, strictKey));
   if (matched.length === 0) return null;
 
+  if (matched.every((session) => !sessionHasSpeakerRows(session))) {
+    return {
+      speakerName: matched[0]!.speakerName!,
+      speakerSlug: speakerKey,
+      sessions: matched,
+      event,
+      display: await resolvePublicSpeakerDisplay(matched),
+    };
+  }
+
+  const displayPerson = personOnSession(matched[0]!, strictKey) ?? anchor;
   return {
-    speakerName: matched[0]!.speakerName!,
+    speakerName: displayPerson.name,
     speakerSlug: speakerKey,
     sessions: matched,
     event,
-    display: await resolvePublicSpeakerDisplay(matched),
+    display: await resolvePersonDisplay(matched, strictKey),
   };
 }
 
