@@ -5,16 +5,19 @@
  */
 
 /**
- * #1232: event footer link-column editor. Columns are top-level NavItem
+ * #1232 / #2282: footer link-column editor. Columns are top-level NavItem
  * groups (href `#`); links nest under them — the same parent/child shape
  * the header editor uses for dropdown groups. Drag-and-drop reorders both
  * columns and links-within-a-column via `@dnd-kit/core` (already a project
  * dependency; no new package).
  *
- * Empty DB state is seeded from `defaultEventFooterNav()` with synthetic
- * `seed:…` ids (Default badge). The first mutation materializes the full
- * working set via `materializeEventFooterNav` so a single edit cannot flip
- * the public null→rows contract to a one-item override (#1223 pattern).
+ * `scope="EVENT"` edits one event (requires `eventId`). `scope="SITE"`
+ * edits the All Things AI site footer and takes no event id.
+ *
+ * Empty DB state is seeded by the page with synthetic `seed:…` ids
+ * (Default badge). The first mutation materializes the full working set
+ * so a single edit cannot flip the public null→rows contract to a
+ * one-item override (#1223 pattern).
  */
 
 import {
@@ -48,6 +51,7 @@ import {
 import {
   deleteNavItem,
   materializeEventFooterNav,
+  materializeSiteFooterNav,
   reorderNavSiblings,
   upsertNavItem,
   type MaterializeEventFooterNavItem,
@@ -59,8 +63,11 @@ import {
 } from '@/lib/nav-items';
 
 export interface EventFooterEditorProps {
-  eventId: string;
-  eventSlug: string;
+  /** SITE = All Things AI site footer (#2282). EVENT = one event's columns. */
+  scope?: 'SITE' | 'EVENT';
+  /** Required when scope is EVENT. */
+  eventId?: string;
+  eventSlug?: string;
   title?: string;
   description?: string;
   initialRows: NavItemRow[];
@@ -151,8 +158,9 @@ function DraggableRow({
 }
 
 export function EventFooterEditor({
+  scope = 'EVENT',
   eventId,
-  eventSlug: _eventSlug,
+  eventSlug,
   title = 'Event footer columns',
   description,
   initialRows,
@@ -180,10 +188,14 @@ export function EventFooterEditor({
   async function materializeWorkingSet(
     nextRows: NavItemRow[]
   ): Promise<{ ok: boolean; error?: string }> {
-    return materializeEventFooterNav({
-      eventId,
-      items: toMaterializeItems(nextRows),
-    });
+    const items = toMaterializeItems(nextRows);
+    if (scope === 'SITE') {
+      return materializeSiteFooterNav({ items });
+    }
+    if (!eventId) {
+      return { ok: false, error: 'Missing event context.' };
+    }
+    return materializeEventFooterNav({ eventId, items });
   }
 
   function closeForm() {
@@ -293,9 +305,9 @@ export function EventFooterEditor({
 
       const result = await upsertNavItem({
         id: editingId ?? undefined,
-        scope: 'EVENT',
+        scope,
         placement: 'FOOTER',
-        eventId,
+        eventId: scope === 'EVENT' ? eventId : null,
         parentId: editingId
           ? existing?.parentId ?? null
           : draft.isColumn
@@ -333,9 +345,9 @@ export function EventFooterEditor({
 
       const result = await upsertNavItem({
         id: row.id,
-        scope: 'EVENT',
+        scope,
         placement: 'FOOTER',
-        eventId,
+        eventId: scope === 'EVENT' ? eventId : null,
         parentId: row.parentId,
         label: row.label,
         href: row.href,
@@ -547,8 +559,9 @@ export function EventFooterEditor({
 
       {columns.length === 0 ? (
         <p className="rounded-md border border-dashed border-gray-700 px-3 py-6 text-center text-sm text-gray-500">
-          No footer columns yet — the public site is showing its built-in flat
-          link list.
+          {scope === 'SITE'
+            ? 'No footer columns saved — the public site is showing its built-in columns.'
+            : 'No footer columns yet — the public site is showing its built-in flat link list.'}
         </p>
       ) : (
         <DndContext
@@ -715,7 +728,9 @@ export function EventFooterEditor({
                     placeholder={
                       draft.external
                         ? 'https://example.com'
-                        : `/events/${_eventSlug}/schedule`
+                        : scope === 'SITE'
+                          ? '/ or https://allthingsai.org/…'
+                          : `/events/${eventSlug ?? ''}/schedule`
                     }
                     onChange={(e) =>
                       setDraft((d) => ({ ...d, href: e.target.value }))

@@ -239,7 +239,7 @@ export function validateInternalHref(
   };
 }
 
-/** Basic shape check for an external href (organizer marked it "external"). */
+/** Basic shape check for an https href. `http://` is rejected. */
 export function validateExternalHref(hrefInput: string): HrefValidationResult {
   const href = hrefInput.trim();
   if (href.length === 0) {
@@ -257,17 +257,54 @@ export function validateExternalHref(hrefInput: string): HrefValidationResult {
   return { ok: true };
 }
 
-/** Single entry point the editor and server actions both call before saving. */
+/**
+ * `mailto:` links (the ATA footer contact address). Requires an address.
+ * Query strings such as `?subject=` are allowed; the address itself cannot
+ * contain whitespace.
+ */
+export function validateMailtoHref(hrefInput: string): HrefValidationResult {
+  const href = hrefInput.trim();
+  if (!href.toLowerCase().startsWith('mailto:')) {
+    return { ok: false, reason: 'Email links must start with mailto:.' };
+  }
+  const address = href.slice(href.indexOf(':') + 1).split('?')[0]?.trim() ?? '';
+  const at = address.indexOf('@');
+  if (
+    at <= 0 ||
+    at !== address.lastIndexOf('@') ||
+    at === address.length - 1 ||
+    /\s/.test(address)
+  ) {
+    return { ok: false, reason: 'Email links need an address.' };
+  }
+  return { ok: true };
+}
+
+/**
+ * Single entry point the editor and server actions both call before saving.
+ *
+ * `external` means "open in a new tab", not "absolute URL". Same-tab https
+ * and mailto links (the All Things AI footer, #2282) are valid with
+ * `external: false`. New-tab links use `external: true` and must still be
+ * https or mailto. `http://` is rejected either way.
+ */
 export function validateNavHref(
   scope: 'SITE' | 'EVENT',
-  href: string,
+  hrefInput: string,
   external: boolean,
   eventSlug?: string
 ): HrefValidationResult {
+  const href = hrefInput.trim();
   // A bare "#" is the editor's placeholder for a group label that is not
   // itself a link (its children carry the real destinations) — always
   // valid, regardless of scope, and never collides with a real route.
-  if (href.trim() === '#') return { ok: true };
+  if (href === '#') return { ok: true };
+  if (href.toLowerCase().startsWith('mailto:')) {
+    return validateMailtoHref(href);
+  }
+  if (/^https?:\/\//i.test(href)) {
+    return validateExternalHref(href);
+  }
   return external
     ? validateExternalHref(href)
     : validateInternalHref(scope, href, eventSlug);

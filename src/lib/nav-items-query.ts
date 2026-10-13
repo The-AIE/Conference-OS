@@ -87,6 +87,22 @@ export async function getSiteFooterLegalLinks(): Promise<NavLink[]> {
   return flattenToLinks(buildNavTree(rows));
 }
 
+/**
+ * #2282: null-vs-rows read for the All Things AI legal bar.
+ * `getSiteFooterLegalLinks` falls back to the product homepage's legal
+ * links, which are a different list from `ATAI_FOOTER_LEGAL_LINKS`. This
+ * getter stays null when nothing is saved so the ATA footer can keep its
+ * own defaults. An array (possibly empty) is an explicit configuration.
+ * The product homepage keeps using `getSiteFooterLegalLinks`.
+ */
+export async function getSiteFooterLegalOverride(): Promise<NavLink[] | null> {
+  const rows = await fetchRows({ scope: 'SITE', placement: 'FOOTER_LEGAL' });
+  if (rows === null || rows.length === 0) {
+    return null;
+  }
+  return flattenToLinks(buildNavTree(rows));
+}
+
 export async function getSiteFooterEventsLinks(): Promise<NavLink[]> {
   const rows = await fetchRows({ scope: 'SITE', placement: 'FOOTER_EVENTS' });
   if (rows === null || rows.length === 0) {
@@ -123,6 +139,22 @@ export async function getEventFooterOverride(
   eventId: string
 ): Promise<NavEntry[] | null> {
   const rows = await fetchRows({ scope: 'EVENT', placement: 'FOOTER', eventId });
+  if (rows === null || rows.length === 0) {
+    return null;
+  }
+  return buildNavTree(rows);
+}
+
+/**
+ * #2282: organizer override for the All Things AI site footer columns.
+ * Same null-vs-rows contract as `getEventFooterOverride`:
+ * - `null` → no SITE FOOTER rows (or the read failed); `AtaiSiteFooter`
+ *   falls back to `ATAI_FOOTER_COLUMNS`
+ * - `NavEntry[]` (possibly empty) → rows exist; groups are columns in
+ *   sibling `order`, hidden rows omitted
+ */
+export async function getSiteFooterOverride(): Promise<NavEntry[] | null> {
+  const rows = await fetchRows({ scope: 'SITE', placement: 'FOOTER' });
   if (rows === null || rows.length === 0) {
     return null;
   }

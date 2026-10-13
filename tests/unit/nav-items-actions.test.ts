@@ -77,6 +77,7 @@ import {
   deleteNavItem,
   materializeEventFooterNav,
   materializeEventHeaderNav,
+  materializeSiteFooterNav,
   moveNavItem,
   reorderNavSiblings,
   upsertNavItem,
@@ -1102,5 +1103,163 @@ describe('upsertNavItem — PARENT_BAR placement (#1983)', () => {
     });
     expect(crossSection).toEqual({ ok: false, error: 'A group and its links must be in the same section.' });
     expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('SITE FOOTER (#2282)', () => {
+  it('accepts a SITE FOOTER column and a same-tab https child, and revalidates public layouts', async () => {
+    const column = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'FOOTER',
+      label: 'Conference',
+      href: '#',
+      external: false,
+      visible: true,
+    });
+    expect(column).toEqual({ ok: true });
+    expect(mocks.navItemCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        scope: 'SITE',
+        placement: 'FOOTER',
+        eventId: null,
+        parentId: null,
+        href: '#',
+      }),
+    });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/', 'layout');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/events/[eventSlug]', 'layout');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/organizer/admin/navigation');
+
+    mocks.navItemFindUnique.mockResolvedValue({
+      parentId: null,
+      scope: 'SITE',
+      placement: 'FOOTER',
+      eventId: null,
+      href: '#',
+    });
+    const child = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'FOOTER',
+      parentId: 'col',
+      label: 'Meetups',
+      href: 'https://allthingsai.org/meetups',
+      external: false,
+      visible: true,
+    });
+    expect(child).toEqual({ ok: true });
+
+    const mailto = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'FOOTER',
+      parentId: 'col',
+      label: 'Email',
+      href: 'mailto:info@allthingsai.org',
+      external: false,
+      visible: true,
+    });
+    expect(mailto).toEqual({ ok: true });
+  });
+
+  it('still rejects a second nesting level on SITE FOOTER', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({
+      parentId: 'col',
+      scope: 'SITE',
+      placement: 'FOOTER',
+      eventId: null,
+      href: '#',
+    });
+    const nested = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'FOOTER',
+      parentId: 'already-a-child',
+      label: 'Too deep',
+      href: '/about',
+      external: false,
+      visible: true,
+    });
+    expect(nested.ok).toBe(false);
+    expect(nested.error).toMatch(/one level deep/i);
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+
+  it('materializeSiteFooterNav persists the full list as SITE FOOTER rows', async () => {
+    mocks.navItemCount.mockResolvedValue(0);
+    let createSeq = 0;
+    mocks.navItemCreate.mockImplementation(async () => {
+      createSeq += 1;
+      return { id: `real-${createSeq}` };
+    });
+
+    const result = await materializeSiteFooterNav({
+      items: [
+        {
+          tempId: 'seed:top:0',
+          parentTempId: null,
+          label: 'Connect',
+          href: '#',
+          external: false,
+          visible: true,
+          order: 0,
+        },
+        {
+          tempId: 'seed:top:0:child:0',
+          parentTempId: 'seed:top:0',
+          label: 'Email',
+          href: 'mailto:info@allthingsai.org',
+          external: false,
+          visible: true,
+          order: 0,
+        },
+        {
+          tempId: 'seed:top:0:child:1',
+          parentTempId: 'seed:top:0',
+          label: 'LinkedIn',
+          href: 'https://www.linkedin.com/company/all-things-ai-live/',
+          external: true,
+          visible: true,
+          order: 1,
+        },
+      ],
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(mocks.navItemCreate).toHaveBeenCalledTimes(3);
+    for (const call of mocks.navItemCreate.mock.calls) {
+      const data = (call[0] as { data: { scope: string; placement: string; eventId: string | null } }).data;
+      expect(data.scope).toBe('SITE');
+      expect(data.placement).toBe('FOOTER');
+      expect(data.eventId).toBeNull();
+    }
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/', 'layout');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/events/[eventSlug]', 'layout');
+  });
+
+  it('rejects a nested group when materializing the site footer', async () => {
+    const result = await materializeSiteFooterNav({
+      items: [
+        {
+          tempId: 'col',
+          parentTempId: null,
+          label: 'Connect',
+          href: '#',
+          external: false,
+          visible: true,
+          order: 0,
+        },
+        {
+          tempId: 'nested-group',
+          parentTempId: 'col',
+          label: 'More',
+          href: '#',
+          external: false,
+          visible: true,
+          order: 0,
+        },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/top-level/i);
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });

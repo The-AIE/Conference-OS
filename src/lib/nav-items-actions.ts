@@ -51,7 +51,11 @@ async function revalidateFor({ scope, eventSlug }: RevalidateTarget) {
     // existing 60s HTTP cache is the accepted staleness window, unchanged
     // by #832. The footer IS an ISR page (`export const revalidate = 60`
     // in page.tsx); force it fresh immediately after an edit.
+    // #2282: the All Things AI site footer is also rendered by the public
+    // layout and by every event layout, so both layouts refresh.
     revalidatePath('/');
+    revalidatePath('/', 'layout');
+    revalidatePath('/events/[eventSlug]', 'layout');
     revalidatePath('/organizer/admin/navigation');
     return;
   }
@@ -225,6 +229,8 @@ async function createNew(
   if (input.placement === 'PARENT_BAR' && input.scope !== 'SITE') {
     return { ok: false, error: 'Parent site bar links are site-wide only.' };
   }
+  // #2282: FOOTER is valid for SITE (All Things AI columns) and EVENT
+  // (per-event columns). Depth stays one group level, enforced below.
   const eventId = input.scope === 'EVENT' ? input.eventId ?? null : null;
   const eventSlug = await resolveEventSlug(tx, input.scope, eventId);
   if (input.scope === 'EVENT' && !eventSlug) {
@@ -744,28 +750,21 @@ export interface MaterializeEventFooterNavItem {
   order: number;
 }
 
-export async function materializeEventFooterNav(input: {
-  eventId: string;
-  items: MaterializeEventFooterNavItem[];
-}): Promise<NavItemActionResult> {
-  await requireAdmin();
-
-  if (!input.eventId) {
-    return { ok: false, error: 'Missing event context.' };
-  }
-  if (input.items.length === 0) {
+/** Shape checks shared by the event and site footer first-save actions. */
+function rejectFooterMaterializeShape(
+  items: MaterializeEventFooterNavItem[]
+): NavItemActionResult | null {
+  if (items.length === 0) {
     return {
       ok: false,
       error: 'Nothing to save — add at least one link before saving defaults.',
     };
   }
-
-  // Validate client-side parent links before opening a transaction.
-  const tempIds = new Set(input.items.map((item) => item.tempId));
-  if (tempIds.size !== input.items.length) {
+  const tempIds = new Set(items.map((item) => item.tempId));
+  if (tempIds.size !== items.length) {
     return { ok: false, error: 'Duplicate temporary ids in the save payload.' };
   }
-  for (const item of input.items) {
+  for (const item of items) {
     if (item.parentTempId !== null && !tempIds.has(item.parentTempId)) {
       return { ok: false, error: 'A nested link points at a missing parent.' };
     }
@@ -773,144 +772,148 @@ export async function materializeEventFooterNav(input: {
       return { ok: false, error: 'Groups can only be top-level.' };
     }
   }
+  return null;
+}
 
-  try {
-    const result = await prisma.$transaction(
-      async (tx): Promise<TxResult> => {
-        const event = await tx.event.findUnique({
-          where: { id: input.eventId },
-          select: { slug: true },
-        });
-        if (!event) {
-          return { ok: false, error: 'Event not found.' };
-        }
+/**
+ * Writes a full footer column set. Callers have already confirmed the
+ * scope's event (when EVENT) and that the payload's parent links are
+ * well-formed. Validates every item before the first create so a later
+ * failure cannot commit a partial footer (CodeRabbit finding on #1236).
+ */
+async function persistFooterMaterialization(
+  tx: TxClient,
+  input: {
+    scope: 'SITE' | 'EVENT';
+    eventId: string | null;
+    eventSlug: string | null;
+    items: MaterializeEventFooterNavItem[];
+  }
+): Promise<TxResult> {
+  const existingCount = await tx.navItem.count({
+    where: {
+      scope: input.scope,
+      placement: 'FOOTER',
+      eventId: input.scope === 'EVENT' ? input.eventId : null,
+    },
+  });
+  if (existingCount > 0) {
+    return {
+      ok: false,
+      error: 'Footer was already saved — refresh the page and try again.',
+    };
+  }
 
-        const existingCount = await tx.navItem.count({
-          where: {
-            scope: 'EVENT',
-            placement: 'FOOTER',
-            eventId: input.eventId,
-          },
-        });
-        if (existingCount > 0) {
-          return {
-            ok: false,
-            error:
-              'Footer was already saved — refresh the page and try again.',
-          };
-        }
+  const tops = input.items
+    .filter((item) => item.parentTempId === null)
+    .slice()
+    .sort((a, b) => a.order - b.order);
+  const children = input.items
+    .filter((item) => item.parentTempId !== null)
+    .slice()
+    .sort((a, b) => a.order - b.order);
+  const topsByTempId = new Map(tops.map((item) => [item.tempId, item]));
 
-        // Parents (columns) first so children can resolve real parentIds.
-        const tops = input.items
-          .filter((item) => item.parentTempId === null)
-          .slice()
-          .sort((a, b) => a.order - b.order);
-        const children = input.items
-          .filter((item) => item.parentTempId !== null)
-          .slice()
-          .sort((a, b) => a.order - b.order);
-        const topsByTempId = new Map(tops.map((item) => [item.tempId, item]));
-
-        // Validate every item fully before any tx.navItem.create() call. A
-        // Prisma interactive transaction only rolls back on throw — an
-        // early `return { ok: false }` after some creates already ran would
-        // commit a partial footer and permanently block retries behind the
-        // existingCount guard above (CodeRabbit finding on #1236).
-        for (const item of tops) {
-          const label = item.label.trim();
-          if (label.length === 0) {
-            return { ok: false, error: 'Label is required.' };
-          }
-          if (label.length > MAX_LABEL_LENGTH) {
-            return {
-              ok: false,
-              error: `Label must be ${MAX_LABEL_LENGTH} characters or fewer.`,
-            };
-          }
-          const hrefCheck = validateNavHref(
-            'EVENT',
-            item.href.trim(),
-            item.external,
-            event.slug
-          );
-          if (!hrefCheck.ok) {
-            return { ok: false, error: hrefCheck.reason };
-          }
-        }
-        for (const item of children) {
-          const label = item.label.trim();
-          if (label.length === 0) {
-            return { ok: false, error: 'Label is required.' };
-          }
-          if (label.length > MAX_LABEL_LENGTH) {
-            return {
-              ok: false,
-              error: `Label must be ${MAX_LABEL_LENGTH} characters or fewer.`,
-            };
-          }
-          const hrefCheck = validateNavHref(
-            'EVENT',
-            item.href.trim(),
-            item.external,
-            event.slug
-          );
-          if (!hrefCheck.ok) {
-            return { ok: false, error: hrefCheck.reason };
-          }
-          const parentItem = topsByTempId.get(item.parentTempId!);
-          if (!parentItem) {
-            return { ok: false, error: 'A nested link points at a missing parent.' };
-          }
-          if (parentItem.href.trim() !== '#') {
-            return { ok: false, error: 'Only a group can hold nested links.' };
-          }
-        }
-
-        // Every item validated with zero writes so far — now create for real.
-        const realIdByTemp = new Map<string, string>();
-        for (const item of tops) {
-          const href = item.href.trim();
-          const created = await tx.navItem.create({
-            data: {
-              scope: 'EVENT',
-              placement: 'FOOTER',
-              eventId: input.eventId,
-              parentId: null,
-              label: item.label.trim(),
-              href,
-              external: href === '#' ? false : item.external,
-              visible: item.visible,
-              order: item.order,
-            },
-            select: { id: true },
-          });
-          realIdByTemp.set(item.tempId, created.id);
-        }
-        for (const item of children) {
-          const parentRealId = realIdByTemp.get(item.parentTempId!);
-          if (!parentRealId) {
-            return { ok: false, error: 'A nested link points at a missing parent.' };
-          }
-          await tx.navItem.create({
-            data: {
-              scope: 'EVENT',
-              placement: 'FOOTER',
-              eventId: input.eventId,
-              parentId: parentRealId,
-              label: item.label.trim(),
-              href: item.href.trim(),
-              external: item.external,
-              visible: item.visible,
-              order: item.order,
-            },
-          });
-        }
-
-        return { ok: true, scope: 'EVENT', eventSlug: event.slug };
-      },
-      { isolationLevel: 'Serializable' }
+  for (const item of tops) {
+    const label = item.label.trim();
+    if (label.length === 0) {
+      return { ok: false, error: 'Label is required.' };
+    }
+    if (label.length > MAX_LABEL_LENGTH) {
+      return {
+        ok: false,
+        error: `Label must be ${MAX_LABEL_LENGTH} characters or fewer.`,
+      };
+    }
+    const hrefCheck = validateNavHref(
+      input.scope,
+      item.href.trim(),
+      item.external,
+      input.eventSlug ?? undefined
     );
+    if (!hrefCheck.ok) {
+      return { ok: false, error: hrefCheck.reason };
+    }
+  }
+  for (const item of children) {
+    const label = item.label.trim();
+    if (label.length === 0) {
+      return { ok: false, error: 'Label is required.' };
+    }
+    if (label.length > MAX_LABEL_LENGTH) {
+      return {
+        ok: false,
+        error: `Label must be ${MAX_LABEL_LENGTH} characters or fewer.`,
+      };
+    }
+    const hrefCheck = validateNavHref(
+      input.scope,
+      item.href.trim(),
+      item.external,
+      input.eventSlug ?? undefined
+    );
+    if (!hrefCheck.ok) {
+      return { ok: false, error: hrefCheck.reason };
+    }
+    const parentItem = topsByTempId.get(item.parentTempId!);
+    if (!parentItem) {
+      return { ok: false, error: 'A nested link points at a missing parent.' };
+    }
+    if (parentItem.href.trim() !== '#') {
+      return { ok: false, error: 'Only a group can hold nested links.' };
+    }
+  }
 
+  const realIdByTemp = new Map<string, string>();
+  for (const item of tops) {
+    const href = item.href.trim();
+    const created = await tx.navItem.create({
+      data: {
+        scope: input.scope,
+        placement: 'FOOTER',
+        eventId: input.eventId,
+        parentId: null,
+        label: item.label.trim(),
+        href,
+        external: href === '#' ? false : item.external,
+        visible: item.visible,
+        order: item.order,
+      },
+      select: { id: true },
+    });
+    realIdByTemp.set(item.tempId, created.id);
+  }
+  for (const item of children) {
+    const parentRealId = realIdByTemp.get(item.parentTempId!);
+    // Returning an error here would commit the columns already created:
+    // Prisma interactive transactions commit on a normal return. Throw so
+    // the transaction rolls back. The checks above make this unreachable.
+    if (!parentRealId) {
+      throw new Error('A nested link points at a missing parent.');
+    }
+    await tx.navItem.create({
+      data: {
+        scope: input.scope,
+        placement: 'FOOTER',
+        eventId: input.eventId,
+        parentId: parentRealId,
+        label: item.label.trim(),
+        href: item.href.trim(),
+        external: item.external,
+        visible: item.visible,
+        order: item.order,
+      },
+    });
+  }
+
+  return { ok: true, scope: input.scope, eventSlug: input.eventSlug };
+}
+
+async function commitFooterMaterialization(
+  run: (tx: TxClient) => Promise<TxResult>
+): Promise<NavItemActionResult> {
+  try {
+    const result = await prisma.$transaction(run, { isolationLevel: 'Serializable' });
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
       return { ok: true };
@@ -925,4 +928,55 @@ export async function materializeEventFooterNav(input: {
     }
     throw error;
   }
+}
+
+export async function materializeEventFooterNav(input: {
+  eventId: string;
+  items: MaterializeEventFooterNavItem[];
+}): Promise<NavItemActionResult> {
+  await requireAdmin();
+
+  if (!input.eventId) {
+    return { ok: false, error: 'Missing event context.' };
+  }
+  const shapeError = rejectFooterMaterializeShape(input.items);
+  if (shapeError) return shapeError;
+
+  return commitFooterMaterialization(async (tx) => {
+    const event = await tx.event.findUnique({
+      where: { id: input.eventId },
+      select: { slug: true },
+    });
+    if (!event) {
+      return { ok: false, error: 'Event not found.' };
+    }
+    return persistFooterMaterialization(tx, {
+      scope: 'EVENT',
+      eventId: input.eventId,
+      eventSlug: event.slug,
+      items: input.items,
+    });
+  });
+}
+
+/**
+ * #2282: first save of the All Things AI site footer columns. Same
+ * full-list contract as `materializeEventFooterNav`, with no event id.
+ * Refuses when any SITE FOOTER rows already exist.
+ */
+export async function materializeSiteFooterNav(input: {
+  items: MaterializeEventFooterNavItem[];
+}): Promise<NavItemActionResult> {
+  await requireAdmin();
+  const shapeError = rejectFooterMaterializeShape(input.items);
+  if (shapeError) return shapeError;
+
+  return commitFooterMaterialization((tx) =>
+    persistFooterMaterialization(tx, {
+      scope: 'SITE',
+      eventId: null,
+      eventSlug: null,
+      items: input.items,
+    })
+  );
 }

@@ -7,20 +7,86 @@
  * FooterSection ("Produced by" band; brand column; Conference / Community /
  * Connect columns; legal bar), so every All Things AI property shares one
  * footer. Rendered only for the All Things AI parent tenant
- * (isAllThingsAiParent), on site pages and event pages alike. Links come from
- * `atai-site-chrome.ts`.
+ * (isAllThingsAiParent), on site pages and event pages alike.
+ *
+ * Columns, the legal bar, the brand blurb, and the region line are props
+ * from the server layouts (#2282). Omitted or null props keep the built-in
+ * copy in `atai-site-chrome.ts`. An empty array is an explicit organizer
+ * configuration and does not fall back. "Powered by ConferenceOS" is fixed.
  */
 
 import { ArrowUpRight } from 'lucide-react';
 import { AtaiChromeAnchor } from '@/components/atai-chrome-anchor';
 import { SpaceBackground } from '@/components/space-background';
-import { ATAI_FOOTER_COLUMNS, ATAI_FOOTER_LEGAL_LINKS } from '@/lib/atai-site-chrome';
+import {
+  ATAI_FOOTER_COLUMNS,
+  ATAI_FOOTER_LEGAL_LINKS,
+  type AtaiChromeGroup,
+  type AtaiChromeLink,
+} from '@/lib/atai-site-chrome';
+import { type NavEntry, type NavGroup, type NavLink } from '@/lib/nav-items';
 
 const columnLinkClass =
   'inline-flex min-h-6 items-center gap-1 text-sm text-white/60 transition-colors duration-150 hover:text-white';
 const legalLinkClass = 'text-xs text-white/60 transition-colors duration-150 hover:text-white/85';
 
-export function AtaiSiteFooter() {
+const DEFAULT_BLURB = 'The community that teaches AI and puts it to work.';
+const DEFAULT_REGION = 'North Carolina\u2019s Research Triangle';
+
+export interface AtaiSiteFooterProps {
+  /**
+   * SITE FOOTER tree from `getSiteFooterOverride`. Null or omitted →
+   * `ATAI_FOOTER_COLUMNS`. An array (including empty) is what was saved.
+   */
+  columns?: readonly NavEntry[] | null;
+  /**
+   * SITE FOOTER_LEGAL links from `getSiteFooterLegalOverride`. Null or
+   * omitted → `ATAI_FOOTER_LEGAL_LINKS`.
+   */
+  legalLinks?: readonly NavLink[] | null;
+  /** Organization.blurb. Blank falls back to the built-in sentence. */
+  blurb?: string | null;
+  /** Organization.location. Blank falls back to the built-in region line. */
+  regionLine?: string | null;
+}
+
+function toChromeLink(link: NavLink): AtaiChromeLink {
+  return {
+    label: link.label,
+    href: link.href,
+    ...(link.external ? { newTab: true } : {}),
+  };
+}
+
+function isColumn(entry: NavEntry): entry is NavGroup {
+  return 'children' in entry;
+}
+
+function columnsFromNav(entries: readonly NavEntry[]): AtaiChromeGroup[] {
+  return entries.flatMap((entry): AtaiChromeGroup[] => {
+    if (isColumn(entry)) {
+      if (entry.children.length === 0) return [];
+      return [{ label: entry.label, children: entry.children.map(toChromeLink) }];
+    }
+    return [{ label: entry.label, children: [toChromeLink(entry)] }];
+  });
+}
+
+function textOr(value: string | null | undefined, fallback: string): string {
+  const trimmed = value?.trim() ?? '';
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+export function AtaiSiteFooter({
+  columns,
+  legalLinks,
+  blurb,
+  regionLine,
+}: AtaiSiteFooterProps) {
+  const footerColumns = columns == null ? ATAI_FOOTER_COLUMNS : columnsFromNav(columns);
+  const footerLegal = legalLinks == null ? ATAI_FOOTER_LEGAL_LINKS : legalLinks.map(toChromeLink);
+  const footerBlurb = textOr(blurb, DEFAULT_BLURB);
+  const footerRegion = textOr(regionLine, DEFAULT_REGION);
   return (
     <footer
       className="vt-public-footer relative overflow-hidden bg-[#0B1426] text-white"
@@ -92,12 +158,12 @@ export function AtaiSiteFooter() {
               className="mb-4 h-7 w-auto brightness-0 invert"
             />
             <p className="mb-4 max-w-xs text-sm leading-relaxed text-white/60">
-              The community that teaches AI and puts it to work.
+              {footerBlurb}
             </p>
-            <p className="text-xs text-white/60">North Carolina&rsquo;s Research Triangle</p>
+            <p className="text-xs text-white/60">{footerRegion}</p>
           </div>
 
-          {ATAI_FOOTER_COLUMNS.map((column) => (
+          {footerColumns.map((column) => (
             <div key={column.label}>
               <h2 className="mb-4 text-sm font-bold tracking-wider text-white uppercase">{column.label}</h2>
               <ul className="space-y-3">
@@ -131,7 +197,7 @@ export function AtaiSiteFooter() {
               </a>
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              {ATAI_FOOTER_LEGAL_LINKS.map((link, index) => (
+              {footerLegal.map((link, index) => (
                 <span key={link.label} className="flex items-center gap-4">
                   {index > 0 ? <span className="text-white/10" aria-hidden="true">|</span> : null}
                   <AtaiChromeAnchor link={link} className={legalLinkClass} />

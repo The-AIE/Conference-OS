@@ -12,6 +12,11 @@ import {
   getPublicFamilyNav,
 } from '@/lib/public-brand';
 import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
+import {
+  getSiteFooterLegalOverride,
+  getSiteFooterOverride,
+} from '@/lib/nav-items-query';
+import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
 import { SiteAnalytics } from '@/components/analytics/site-analytics';
 import PublicLayoutClient from './public-layout-client';
 
@@ -42,14 +47,19 @@ export default async function PublicLayout({
   // #1231 / #1211: SSR path respects the signed-in viewer's registration so
   // the header ticket CTA hides once they already hold a seat. The JSON brand
   // API does not pass this flag (public cache must stay viewer-agnostic).
-  const [resolvedBrand, homepageCampaignState] = await Promise.all([
-    // #1983: only the SSR shell asks for the parent bar + events bar.
-    getPublicBrand(eventSlug, {
-      respectViewerRegistration: true,
-      includeFamilyNav: true,
-    }),
-    isHomepage ? loadHomepageCampaignState() : Promise.resolve(null),
-  ]);
+  const [resolvedBrand, homepageCampaignState, siteFooterColumns, siteFooterLegal, orgBranding] =
+    await Promise.all([
+      // #1983: only the SSR shell asks for the parent bar + events bar.
+      getPublicBrand(eventSlug, {
+        respectViewerRegistration: true,
+        includeFamilyNav: true,
+      }),
+      isHomepage ? loadHomepageCampaignState() : Promise.resolve(null),
+      // #2282: null means the ATA footer keeps its built-in columns / legal bar.
+      getSiteFooterOverride(),
+      getSiteFooterLegalOverride(),
+      getCachedOrgRootBranding(),
+    ]);
   const brand = resolvedBrand ?? emptyPublicBrand(eventSlug);
   // #1983: an unknown event slug still seeds the family bars, so a tenant with
   // a parent site never drops to the single header for the rest of the visit.
@@ -62,6 +72,12 @@ export default async function PublicLayout({
     <PublicLayoutClient
       initialBrand={brand}
       initialHomepageCampaignPhase={homepageCampaignState?.phase ?? null}
+      ataiFooter={{
+        columns: siteFooterColumns,
+        legalLinks: siteFooterLegal,
+        blurb: orgBranding.blurb,
+        regionLine: orgBranding.location ?? null,
+      }}
     >
       <SiteAnalytics position="before" />
       {children}

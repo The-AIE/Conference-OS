@@ -28,6 +28,21 @@ vi.mock('@/lib/homepage-campaign-server', () => ({
   loadHomepageCampaignState: mocks.loadHomepageCampaignState,
 }));
 
+vi.mock('@/lib/nav-items-query', () => ({
+  getSiteFooterOverride: async () => null,
+  getSiteFooterLegalOverride: async () => null,
+}));
+
+vi.mock('@/lib/organization-root-branding', () => ({
+  getCachedOrgRootBranding: async () => ({
+    faviconUrl: null,
+    name: null,
+    tagline: null,
+    blurb: null,
+    location: null,
+  }),
+}));
+
 vi.mock('@/app/(public)/public-layout-client', () => ({
   default: () => null,
 }));

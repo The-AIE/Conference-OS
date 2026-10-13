@@ -16,7 +16,11 @@ vi.mock('@/lib/theme', () => ({ THEME_FONTS: {} }));
 vi.mock('@/lib/event-theme-css', () => ({ resolveEventThemeCss: vi.fn() }));
 vi.mock('@/components/demo-discovery', () => ({ DemoOptInBanner: () => null, DemoRoleSelector: () => null }));
 vi.mock('@/components/event-public-footer', () => ({ EventPublicFooter: () => null }));
-vi.mock('@/lib/nav-items-query', () => ({ getEventFooterOverride: vi.fn() }));
+vi.mock('@/lib/nav-items-query', () => ({
+  getEventFooterOverride: vi.fn(),
+  getSiteFooterOverride: vi.fn(),
+  getSiteFooterLegalOverride: vi.fn(),
+}));
 vi.mock('@/lib/demo-mode-session-server', () => ({ readDemoSessionCookies: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ logWarn: vi.fn() }));
 vi.mock('@/lib/security-headers', () => ({ CSP_NONCE_HEADER: 'x-csp-nonce', sanitizeAndNonceCustomHeadScripts: vi.fn() }));
@@ -75,7 +79,7 @@ describe('actual event metadata', () => {
     expect(mocks.org).not.toHaveBeenCalled(); expect(mocks.event).not.toHaveBeenCalled();
   });
   it('uses the existing invalidation tag and a fresh shared cache key', () => {
-    expect(mocks.cacheCalls).toContainEqual([['organization-root-branding-v2'], { revalidate: 60, tags: ['organization-favicon'] }]);
+    expect(mocks.cacheCalls).toContainEqual([['organization-root-branding-v3'], { revalidate: 60, tags: ['organization-favicon'] }]);
   });
   it('degrades to empty branding on lookup failure', async () => {
     mocks.org.mockRejectedValue(new Error('database unavailable'));

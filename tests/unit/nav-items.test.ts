@@ -4,6 +4,9 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ataiFooterColumnsAsNavGroups } from '@/lib/atai-site-chrome';
 import {
   buildNavTree,
   defaultEventFooterFlatLinks,
@@ -277,5 +280,45 @@ describe('default event footer (#1232)', () => {
     // Round-trip through buildNavTree restores the column tree.
     const tree = buildNavTree(seeded);
     expect(tree).toEqual(columns);
+  });
+});
+
+describe('All Things AI site footer seed (#2282)', () => {
+  it('seeds the editor from the built-in columns and round-trips them', () => {
+    const columns = ataiFooterColumnsAsNavGroups();
+    expect(columns.map((column) => column.label)).toEqual([
+      'Conference',
+      'Community',
+      'Connect',
+    ]);
+    const email = columns
+      .flatMap((column) => column.children)
+      .find((link) => link.href.startsWith('mailto:'));
+    expect(email?.external).toBeUndefined();
+    const linkedin = columns
+      .flatMap((column) => column.children)
+      .find((link) => link.label === 'LinkedIn');
+    expect(linkedin?.external).toBe(true);
+    const meetups = columns
+      .flatMap((column) => column.children)
+      .find((link) => link.label === 'Meetups');
+    expect(meetups?.external).toBeUndefined();
+    expect(meetups?.href).toBe('https://allthingsai.org/meetups');
+
+    const seeded = seedRowsFromNavEntries(columns);
+    expect(rowsAreSeededDefaults(seeded)).toBe(true);
+    expect(buildNavTree(seeded)).toEqual(columns);
+  });
+
+  it('the site navigation page seeds SITE footer columns from that list', () => {
+    const page = readFileSync(
+      join(process.cwd(), 'src/app/(admin)/organizer/admin/navigation/page.tsx'),
+      'utf8'
+    );
+    expect(page).toContain("listNavItemRows({ scope: 'SITE', placement: 'FOOTER' })");
+    expect(page).toContain('seedRowsFromNavEntries(ataiFooterColumnsAsNavGroups())');
+    expect(page).toContain('scope="SITE"');
+    expect(page).toContain('Site footer columns');
+    expect(page).toContain('placement="FOOTER_LEGAL"');
   });
 });

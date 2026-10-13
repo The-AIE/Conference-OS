@@ -129,6 +129,26 @@ export const ATAI_FOOTER_COLUMNS: readonly AtaiChromeGroup[] = [
   },
 ];
 
+/**
+ * Footer columns as nav groups the site-footer editor can seed.
+ * `external` is set only when the public link opens in a new tab. Same-tab
+ * https and mailto links stay non-external so the first save keeps today's
+ * tab behavior (`external` means new tab, not "absolute URL").
+ */
+export function ataiFooterColumnsAsNavGroups(): Array<{
+  label: string;
+  children: Array<{ label: string; href: string; external?: boolean }>;
+}> {
+  return ATAI_FOOTER_COLUMNS.map((column) => ({
+    label: column.label,
+    children: column.children.map((link) => ({
+      label: link.label,
+      href: link.href,
+      ...(link.newTab ? { external: true } : {}),
+    })),
+  }));
+}
+
 /** Footer bottom-bar links, after the copyright line. */
 export const ATAI_FOOTER_LEGAL_LINKS: readonly AtaiChromeLink[] = [
   { label: 'Privacy Policy', href: site('/privacy-policy') },

@@ -26,7 +26,11 @@ import {
 import { EventPublicFooter } from '@/components/event-public-footer';
 import { AtaiSiteFooter } from '@/components/atai-site-footer';
 import { isAllThingsAiParent } from '@/lib/parent-site-appearance';
-import { getEventFooterOverride } from '@/lib/nav-items-query';
+import {
+  getEventFooterOverride,
+  getSiteFooterLegalOverride,
+  getSiteFooterOverride,
+} from '@/lib/nav-items-query';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 import { logWarn } from '@/lib/logger';
 import {
@@ -125,9 +129,11 @@ export default async function EventPublicLayout({
 
   const visualTemplate = resolveVisualTemplate(event.features);
   // #1232: null → hardcoded flat links; array → organizer footer columns.
-  const [footerNav, orgBranding] = await Promise.all([
+  const [footerNav, orgBranding, siteFooterColumns, siteFooterLegal] = await Promise.all([
     getEventFooterOverride(event.id),
     getCachedOrgRootBranding(),
+    getSiteFooterOverride(),
+    getSiteFooterLegalOverride(),
   ]);
   // All Things AI shares one footer across its sites, event pages included.
   const ataiFooter = isAllThingsAiParent(orgBranding.parentSiteUrl);
@@ -261,7 +267,14 @@ s.parentNode.insertBefore(b,s)})(window.lintrk);`}
       {/* #322: site-wide event footer on every public event page (socials,
           branding, standard links). Replaces the minimal public-layout
           footer for event routes (see (public)/layout.tsx). */}
-      {ataiFooter ? <AtaiSiteFooter /> : (
+      {ataiFooter ? (
+        <AtaiSiteFooter
+          columns={siteFooterColumns}
+          legalLinks={siteFooterLegal}
+          blurb={orgBranding.blurb}
+          regionLine={orgBranding.location ?? null}
+        />
+      ) : (
       <EventPublicFooter
         eventSlug={eventSlug}
         eventName={event.name}

@@ -7,6 +7,7 @@ import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ataiFooterColumnsAsNavGroups } from '@/lib/atai-site-chrome';
 import {
   defaultEventFooterNav,
   seedRowsFromNavEntries,
@@ -16,6 +17,7 @@ import {
 const actionMocks = vi.hoisted(() => ({
   deleteNavItem: vi.fn(),
   materializeEventFooterNav: vi.fn(),
+  materializeSiteFooterNav: vi.fn(),
   reorderNavSiblings: vi.fn(),
   upsertNavItem: vi.fn(),
   refresh: vi.fn(),
@@ -28,6 +30,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/nav-items-actions', () => ({
   deleteNavItem: actionMocks.deleteNavItem,
   materializeEventFooterNav: actionMocks.materializeEventFooterNav,
+  materializeSiteFooterNav: actionMocks.materializeSiteFooterNav,
   reorderNavSiblings: actionMocks.reorderNavSiblings,
   upsertNavItem: actionMocks.upsertNavItem,
 }));
@@ -108,9 +111,11 @@ describe('EventFooterEditor first-save materialize (#1232)', () => {
       }
     ).IS_REACT_ACT_ENVIRONMENT = true;
     actionMocks.materializeEventFooterNav.mockResolvedValue({ ok: true });
+    actionMocks.materializeSiteFooterNav.mockResolvedValue({ ok: true });
     actionMocks.upsertNavItem.mockResolvedValue({ ok: true });
     actionMocks.refresh.mockReset();
     actionMocks.materializeEventFooterNav.mockClear();
+    actionMocks.materializeSiteFooterNav.mockClear();
     actionMocks.upsertNavItem.mockClear();
   });
 
@@ -173,5 +178,56 @@ describe('EventFooterEditor first-save materialize (#1232)', () => {
     expect(payload.items.find((i) => i.label === 'Speakers')?.visible).toBe(
       true
     );
+  });
+
+  it('a SITE footer first save persists every seeded ATA column', async () => {
+    const seeded = seedRowsFromNavEntries(ataiFooterColumnsAsNavGroups());
+    actionMocks.materializeSiteFooterNav.mockResolvedValue({ ok: true });
+
+    await act(async () => {
+      root.render(
+        createElement(EventFooterEditor, {
+          scope: 'SITE',
+          title: 'Site footer columns',
+          initialRows: seeded,
+        })
+      );
+    });
+
+    const hideMeetups = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[aria-label]')
+    ).find((button) => button.getAttribute('aria-label') === 'Hide Meetups');
+    expect(hideMeetups).toBeDefined();
+
+    await act(async () => {
+      hideMeetups?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(actionMocks.materializeEventFooterNav).not.toHaveBeenCalled();
+    expect(actionMocks.upsertNavItem).not.toHaveBeenCalled();
+    expect(actionMocks.materializeSiteFooterNav).toHaveBeenCalledTimes(1);
+    const payload = actionMocks.materializeSiteFooterNav.mock.calls[0]![0] as {
+      eventId?: string;
+      items: Array<{ label: string; href: string; external: boolean; visible: boolean }>;
+    };
+    expect(payload.eventId).toBeUndefined();
+    expect(payload.items.length).toBe(seeded.length);
+    expect(payload.items.map((item) => item.label)).toEqual(
+      expect.arrayContaining(['Conference', 'Community', 'Connect', 'Meetups', 'LinkedIn'])
+    );
+    const meetups = payload.items.find((item) => item.label === 'Meetups');
+    expect(meetups?.visible).toBe(false);
+    expect(meetups?.href).toBe('https://allthingsai.org/meetups');
+    expect(meetups?.external).toBe(false);
+    const email = payload.items.find((item) => item.label === 'info@allthingsai.org');
+    expect(email?.href).toBe('mailto:info@allthingsai.org');
+    expect(email?.external).toBe(false);
+    const linkedin = payload.items.find((item) => item.label === 'LinkedIn');
+    expect(linkedin?.external).toBe(true);
+    expect(linkedin?.visible).toBe(true);
   });
 });

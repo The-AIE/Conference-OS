@@ -281,6 +281,8 @@ describe('All Things AI site chrome', () => {
       'utf8'
     );
     expect(layout).toMatch(/isAllThingsAiParent\(orgBranding\.parentSiteUrl\)/);
-    expect(layout).toMatch(/ataiFooter \? <AtaiSiteFooter \/> : \(\s*<EventPublicFooter/);
+    expect(layout).toMatch(/ataiFooter \? \(\s*<AtaiSiteFooter/);
+    expect(layout).toMatch(/<EventPublicFooter/);
+    expect(layout).toContain('getSiteFooterOverride()');
   });
 });

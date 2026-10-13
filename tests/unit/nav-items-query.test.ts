@@ -28,6 +28,8 @@ import {
   getEventHeaderNavOverride,
   getSiteFooterEventsLinks,
   getSiteFooterLegalLinks,
+  getSiteFooterLegalOverride,
+  getSiteFooterOverride,
   getSiteHeaderNav,
   getSiteParentBarNav,
 } from '@/lib/nav-items-query';
@@ -61,6 +63,8 @@ describe('navigation read fallbacks', () => {
     );
     await expect(getEventHeaderNavOverride('evt_1')).resolves.toBeNull();
     await expect(getEventFooterOverride('evt_1')).resolves.toBeNull();
+    await expect(getSiteFooterOverride()).resolves.toBeNull();
+    await expect(getSiteFooterLegalOverride()).resolves.toBeNull();
   });
 
   it('preserves an explicitly empty configuration when rows are all hidden', async () => {
@@ -71,6 +75,8 @@ describe('navigation read fallbacks', () => {
     await expect(getSiteFooterLegalLinks()).resolves.toEqual([]);
     await expect(getEventHeaderNavOverride('evt_1')).resolves.toEqual([]);
     await expect(getEventFooterOverride('evt_1')).resolves.toEqual([]);
+    await expect(getSiteFooterOverride()).resolves.toEqual([]);
+    await expect(getSiteFooterLegalOverride()).resolves.toEqual([]);
   });
 
   it('fails soft to shipped defaults when the database read fails', async () => {
@@ -85,6 +91,8 @@ describe('navigation read fallbacks', () => {
     );
     await expect(getEventHeaderNavOverride('evt_1')).resolves.toBeNull();
     await expect(getEventFooterOverride('evt_1')).resolves.toBeNull();
+    await expect(getSiteFooterOverride()).resolves.toBeNull();
+    await expect(getSiteFooterLegalOverride()).resolves.toBeNull();
   });
 });
 
@@ -126,6 +134,132 @@ describe('getEventFooterOverride null-vs-rows contract (#1232)', () => {
         label: 'Conference',
         children: [{ href: '/events/demo/schedule', label: 'Schedule' }],
       },
+    ]);
+  });
+});
+
+describe('getSiteFooterOverride null-vs-rows contract (#2282)', () => {
+  it('returns null when zero SITE FOOTER rows exist', async () => {
+    mocks.findMany.mockResolvedValue([]);
+    await expect(getSiteFooterOverride()).resolves.toBeNull();
+    expect(mocks.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { scope: 'SITE', placement: 'FOOTER' },
+      })
+    );
+  });
+
+  it('returns visible columns in sibling order and drops hidden ones', async () => {
+    mocks.findMany.mockResolvedValue([
+      {
+        id: 'hidden-col',
+        label: 'Secret',
+        href: '#',
+        visible: false,
+        external: false,
+        order: 0,
+        parentId: null,
+      },
+      {
+        id: 'community',
+        label: 'Community',
+        href: '#',
+        visible: true,
+        external: false,
+        order: 2,
+        parentId: null,
+      },
+      {
+        id: 'conference',
+        label: 'Conference',
+        href: '#',
+        visible: true,
+        external: false,
+        order: 0,
+        parentId: null,
+      },
+      {
+        id: 'hidden-link',
+        label: 'Hidden link',
+        href: '/about',
+        visible: false,
+        external: false,
+        order: 0,
+        parentId: 'conference',
+      },
+      {
+        id: 'later',
+        label: '2026 Conference',
+        href: '/events/all-things-ai-2026',
+        visible: true,
+        external: false,
+        order: 1,
+        parentId: 'conference',
+      },
+      {
+        id: 'sooner',
+        label: 'All Things AI 2027',
+        href: 'https://allthingsai.org/conference',
+        visible: true,
+        external: false,
+        order: 0,
+        parentId: 'conference',
+      },
+      {
+        id: 'meetups',
+        label: 'Meetups',
+        href: 'https://allthingsai.org/meetups',
+        visible: true,
+        external: false,
+        order: 0,
+        parentId: 'community',
+      },
+    ]);
+
+    await expect(getSiteFooterOverride()).resolves.toEqual([
+      {
+        label: 'Conference',
+        children: [
+          { href: 'https://allthingsai.org/conference', label: 'All Things AI 2027' },
+          { href: '/events/all-things-ai-2026', label: '2026 Conference' },
+        ],
+      },
+      {
+        label: 'Community',
+        children: [
+          { href: 'https://allthingsai.org/meetups', label: 'Meetups' },
+        ],
+      },
+    ]);
+  });
+
+  it('returns saved legal links and null when none exist', async () => {
+    mocks.findMany.mockResolvedValue([]);
+    await expect(getSiteFooterLegalOverride()).resolves.toBeNull();
+
+    mocks.findMany.mockResolvedValue([
+      {
+        id: 'privacy',
+        label: 'Privacy Policy',
+        href: 'https://allthingsai.org/privacy-policy',
+        visible: true,
+        external: false,
+        order: 1,
+        parentId: null,
+      },
+      {
+        id: 'conduct',
+        label: 'Code of Conduct',
+        href: 'https://allthingsai.org/code-of-conduct',
+        visible: true,
+        external: false,
+        order: 0,
+        parentId: null,
+      },
+    ]);
+    await expect(getSiteFooterLegalOverride()).resolves.toEqual([
+      { href: 'https://allthingsai.org/code-of-conduct', label: 'Code of Conduct' },
+      { href: 'https://allthingsai.org/privacy-policy', label: 'Privacy Policy' },
     ]);
   });
 });

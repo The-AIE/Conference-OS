@@ -14,6 +14,8 @@ export type OrgRootBranding = {
   name: string | null;
   tagline: string | null;
   blurb: string | null;
+  /** Free-text Organization.location. Null when unset. */
+  location?: string | null;
 };
 
 const EMPTY_ORG_BRANDING: OrgRootBranding = {
@@ -21,6 +23,7 @@ const EMPTY_ORG_BRANDING: OrgRootBranding = {
   name: null,
   tagline: null,
   blurb: null,
+  location: null,
 };
 
 /**
@@ -40,13 +43,21 @@ export const getCachedOrgRootBranding = unstable_cache(
       const name = org.name?.trim() || null;
       const tagline = org.tagline?.trim() || null;
       const blurb = org.blurb?.trim() || null;
+      const location = org.location?.trim() || null;
 
-      return { faviconUrl, name, tagline, blurb, parentSiteUrl: org.parentSiteUrl ?? null };
+      return {
+        faviconUrl,
+        name,
+        tagline,
+        blurb,
+        location,
+        parentSiteUrl: org.parentSiteUrl ?? null,
+      };
     } catch {
       // DB down / missing table: degrade to product defaults, never 500.
       return EMPTY_ORG_BRANDING;
     }
   },
-  ["organization-root-branding-v2"],
+  ["organization-root-branding-v3"],
   { revalidate: 60, tags: ["organization-favicon"] }
 );

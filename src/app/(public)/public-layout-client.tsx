@@ -22,7 +22,7 @@ import {
   AtaiSiteBar,
   ataiMenuClassName,
 } from '@/components/atai-site-header';
-import { AtaiSiteFooter } from '@/components/atai-site-footer';
+import { AtaiSiteFooter, type AtaiSiteFooterProps } from '@/components/atai-site-footer';
 import eventBarStyles from '@/components/atai-event-bar.module.css';
 import {
   ATAI_2027_EVENT_HREF,
@@ -78,6 +78,11 @@ interface PublicLayoutClientProps {
   initialBrand: PublicBrandPayload;
   /** Request-scoped root-homepage phase resolved by the server layout. */
   initialHomepageCampaignPhase?: ResolvedCampaignPhase | null;
+  /**
+   * #2282: server-loaded All Things AI footer. Omitted in tests, which then
+   * render the built-in columns. Only the ATA parent tenant reads this.
+   */
+  ataiFooter?: AtaiSiteFooterProps;
 }
 
 /**
@@ -488,6 +493,7 @@ export default function PublicLayoutClient({
   children,
   initialBrand,
   initialHomepageCampaignPhase = null,
+  ataiFooter,
 }: PublicLayoutClientProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // #2039: bumped on every open, so a reopened menu starts with its groups collapsed.
@@ -1437,7 +1443,7 @@ export default function PublicLayoutClient({
           from the event layout (#322) so socials/branding/links are event-
           scoped and we do not double-foot. Orbit keeps star field; Broadside
           is ink-on-paper. */}
-      {!eventSlug && isAtaiParent ? <AtaiSiteFooter /> : null}
+      {!eventSlug && isAtaiParent ? <AtaiSiteFooter {...ataiFooter} /> : null}
       {!eventSlug && !isAtaiParent ? (
         <footer
           className={`vt-public-footer relative overflow-hidden border-t ${
