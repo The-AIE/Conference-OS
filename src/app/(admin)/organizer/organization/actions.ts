@@ -6,6 +6,7 @@
 
 import { revalidatePath, updateTag } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
+import { ORG_ROOT_BRANDING_CACHE_TAG } from '@/lib/organization-root-branding';
 import {
   type OrganizationFieldErrors,
   type OrganizationFormInput,
@@ -103,7 +104,7 @@ export async function saveOrganization(
   revalidatePath('/organizer/support/sponsors');
   // Root layout caches Organization.faviconUrl for <link rel="icon"> (#746).
   // updateTag: Server Action read-your-own-writes (Next 16 cache API).
-  updateTag('organization-favicon');
+  updateTag(ORG_ROOT_BRANDING_CACHE_TAG);
 
   return { ok: true };
 }

@@ -27,9 +27,16 @@ const EMPTY_ORG_BRANDING: OrgRootBranding = {
 };
 
 /**
+ * Tag for {@link getCachedOrgRootBranding}. Organization saves and the site
+ * footer MCP write both invalidate this so blurb and location do not stay
+ * cached for the 60s TTL.
+ */
+export const ORG_ROOT_BRANDING_CACHE_TAG = "organization-favicon";
+
+/**
  * Cached so root metadata does not force every page fully dynamic (#746).
- * Loads favicon + name/tagline/blurb in one round-trip; revalidated via the
- * existing `organization-favicon` tag on org save.
+ * Loads favicon + name/tagline/blurb in one round-trip; revalidated via
+ * {@link ORG_ROOT_BRANDING_CACHE_TAG} on org save.
  */
 export const getCachedOrgRootBranding = unstable_cache(
   async (): Promise<OrgRootBranding> => {
@@ -59,5 +66,5 @@ export const getCachedOrgRootBranding = unstable_cache(
     }
   },
   ["organization-root-branding-v3"],
-  { revalidate: 60, tags: ["organization-favicon"] }
+  { revalidate: 60, tags: [ORG_ROOT_BRANDING_CACHE_TAG] }
 );

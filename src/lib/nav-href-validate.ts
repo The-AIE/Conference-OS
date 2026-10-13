@@ -159,6 +159,26 @@ function stripHash(href: string): string {
 }
 
 /**
+ * Schemes that must never be stored as a nav href (#2285 review).
+ * `//evil.com` starts with `/`, so the internal allow-list would only reject
+ * it when it fails to match a route — a later route pattern could accept it.
+ * `data:` is a valid URL to `new URL` and is not https.
+ * Returns the refusal reason, or null when the href may continue.
+ */
+function disallowedNavScheme(href: string): string | null {
+  const trimmed = href.trim();
+  if (trimmed.startsWith('//')) {
+    return 'Protocol-relative links are not allowed.';
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('data:')) return 'data: links are not allowed.';
+  if (lower.startsWith('javascript:') || lower.startsWith('vbscript:')) {
+    return 'This link scheme is not allowed.';
+  }
+  return null;
+}
+
+/**
  * Validates an internal href for the given nav scope. `eventSlug` is
  * required (and used) for EVENT scope only — SITE hrefs never carry an
  * event slug since they render on non-event pages, but a SITE-scope href
@@ -172,6 +192,8 @@ export function validateInternalHref(
   eventSlug?: string
 ): HrefValidationResult {
   const href = hrefInput.trim();
+  const blocked = disallowedNavScheme(href);
+  if (blocked) return { ok: false, reason: blocked };
   if (href.length === 0) {
     return { ok: false, reason: 'Enter a link.' };
   }
@@ -242,6 +264,8 @@ export function validateInternalHref(
 /** Basic shape check for an https href. `http://` is rejected. */
 export function validateExternalHref(hrefInput: string): HrefValidationResult {
   const href = hrefInput.trim();
+  const blocked = disallowedNavScheme(href);
+  if (blocked) return { ok: false, reason: blocked };
   if (href.length === 0) {
     return { ok: false, reason: 'Enter a link.' };
   }
@@ -295,6 +319,8 @@ export function validateNavHref(
   eventSlug?: string
 ): HrefValidationResult {
   const href = hrefInput.trim();
+  const blocked = disallowedNavScheme(href);
+  if (blocked) return { ok: false, reason: blocked };
   // A bare "#" is the editor's placeholder for a group label that is not
   // itself a link (its children carry the real destinations) — always
   // valid, regardless of scope, and never collides with a real route.

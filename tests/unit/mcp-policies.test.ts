@@ -75,7 +75,11 @@ const txClient = {
   auditLog: { create: mockAuditLogCreate },
 };
 
-vi.mock("next/cache", () => ({ revalidatePath: mockRevalidatePath }));
+vi.mock("next/cache", () => ({
+  revalidatePath: mockRevalidatePath,
+  // site-footer-write.ts is loaded with the MCP registry and imports this.
+  revalidateTag: vi.fn(),
+}));
 
 vi.mock("../../src/lib/db", () => ({
   prisma: {

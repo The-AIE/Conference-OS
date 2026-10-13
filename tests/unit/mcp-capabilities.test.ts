@@ -145,6 +145,7 @@ describe("listMcpCapabilities", () => {
         "add_homepage_section",
         "set_homepage_order",
         "update_homepage_section_config",
+        "update_site_footer",
       ])
     );
   });
@@ -205,6 +206,8 @@ describe("listMcpCapabilities", () => {
     expect(readOnly).not.toContain("update_track");
     expect(readOnly).not.toContain("update_speaker");
     expect(readOnly).not.toContain("create_event");
+    expect(readOnly).not.toContain("get_site_footer");
+    expect(readOnly).not.toContain("update_site_footer");
 
     const speaker = toolsForRole("speaker_admin").map((t) => t.name);
     expect(speaker).toContain("update_speaker");
@@ -238,6 +241,9 @@ describe("listMcpCapabilities", () => {
     expect(event).not.toContain("add_homepage_section");
     expect(event).not.toContain("set_homepage_order");
     expect(event).not.toContain("update_homepage_section_config");
+    // #2283: the site footer is SITE scope. event_admin never sees it.
+    expect(event).not.toContain("get_site_footer");
+    expect(event).not.toContain("update_site_footer");
 
     const cos = toolsForRole("cos_admin").map((t) => t.name);
     expect(cos).toContain("create_api_key");
@@ -245,6 +251,8 @@ describe("listMcpCapabilities", () => {
     expect(cos).toContain("add_homepage_section");
     expect(cos).toContain("set_homepage_order");
     expect(cos).toContain("update_homepage_section_config");
+    expect(cos).toContain("get_site_footer");
+    expect(cos).toContain("update_site_footer");
     expect(cos.length).toBe(MCP_TOOLS.length);
   });
 

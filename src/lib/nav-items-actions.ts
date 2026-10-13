@@ -33,6 +33,13 @@ import type { NavPlacement, NavScope, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { validateNavHref } from '@/lib/nav-href-validate';
+import {
+  NAV_LABEL_MAX_LENGTH,
+  commitSiteFooterReplacement,
+  parseSiteFooterReplacement,
+  revalidateSiteFooterPaths,
+  validateFooterMaterializeItems,
+} from '@/lib/site-footer-write';
 
 export interface NavItemActionResult {
   ok: boolean;
@@ -53,10 +60,7 @@ async function revalidateFor({ scope, eventSlug }: RevalidateTarget) {
     // in page.tsx); force it fresh immediately after an edit.
     // #2282: the All Things AI site footer is also rendered by the public
     // layout and by every event layout, so both layouts refresh.
-    revalidatePath('/');
-    revalidatePath('/', 'layout');
-    revalidatePath('/events/[eventSlug]', 'layout');
-    revalidatePath('/organizer/admin/navigation');
+    revalidateSiteFooterPaths();
     return;
   }
   if (eventSlug) {
@@ -81,7 +85,7 @@ export interface UpsertNavItemInput {
   visible: boolean;
 }
 
-const MAX_LABEL_LENGTH = 60;
+const MAX_LABEL_LENGTH = NAV_LABEL_MAX_LENGTH;
 /**
  * Prisma's own mapped error code for a transaction write-conflict/
  * serialization failure (thrown by Prisma Client itself, not the raw
@@ -812,57 +816,12 @@ async function persistFooterMaterialization(
     .filter((item) => item.parentTempId !== null)
     .slice()
     .sort((a, b) => a.order - b.order);
-  const topsByTempId = new Map(tops.map((item) => [item.tempId, item]));
-
-  for (const item of tops) {
-    const label = item.label.trim();
-    if (label.length === 0) {
-      return { ok: false, error: 'Label is required.' };
-    }
-    if (label.length > MAX_LABEL_LENGTH) {
-      return {
-        ok: false,
-        error: `Label must be ${MAX_LABEL_LENGTH} characters or fewer.`,
-      };
-    }
-    const hrefCheck = validateNavHref(
-      input.scope,
-      item.href.trim(),
-      item.external,
-      input.eventSlug ?? undefined
-    );
-    if (!hrefCheck.ok) {
-      return { ok: false, error: hrefCheck.reason };
-    }
-  }
-  for (const item of children) {
-    const label = item.label.trim();
-    if (label.length === 0) {
-      return { ok: false, error: 'Label is required.' };
-    }
-    if (label.length > MAX_LABEL_LENGTH) {
-      return {
-        ok: false,
-        error: `Label must be ${MAX_LABEL_LENGTH} characters or fewer.`,
-      };
-    }
-    const hrefCheck = validateNavHref(
-      input.scope,
-      item.href.trim(),
-      item.external,
-      input.eventSlug ?? undefined
-    );
-    if (!hrefCheck.ok) {
-      return { ok: false, error: hrefCheck.reason };
-    }
-    const parentItem = topsByTempId.get(item.parentTempId!);
-    if (!parentItem) {
-      return { ok: false, error: 'A nested link points at a missing parent.' };
-    }
-    if (parentItem.href.trim() !== '#') {
-      return { ok: false, error: 'Only a group can hold nested links.' };
-    }
-  }
+  const checked = validateFooterMaterializeItems(
+    input.scope,
+    input.eventSlug,
+    input.items
+  );
+  if (!checked.ok) return checked;
 
   const realIdByTemp = new Map<string, string>();
   for (const item of tops) {
@@ -979,4 +938,20 @@ export async function materializeSiteFooterNav(input: {
       items: input.items,
     })
   );
+}
+
+/**
+ * #2283: replace-all save of the All Things AI site footer. Cookie admins
+ * call this; MCP calls `commitSiteFooterReplacement` directly after its
+ * own API-key check. Neither path has a second href validator.
+ */
+export async function replaceSiteFooterNav(
+  input: unknown
+): Promise<NavItemActionResult> {
+  await requireAdmin();
+  const parsed = parseSiteFooterReplacement(input);
+  if (!parsed.ok) return parsed;
+  const result = await commitSiteFooterReplacement(parsed.value);
+  if (!result.ok) return { ok: false, error: result.error };
+  return { ok: true };
 }

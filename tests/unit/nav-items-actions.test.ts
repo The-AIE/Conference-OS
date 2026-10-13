@@ -38,6 +38,8 @@ vi.mock('@/lib/auth', () => ({
 
 vi.mock('next/cache', () => ({
   revalidatePath: mocks.revalidatePath,
+  // site-footer-write.ts (imported by the actions) also imports revalidateTag.
+  revalidateTag: vi.fn(),
 }));
 
 const txClient = {

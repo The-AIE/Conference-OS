@@ -57,6 +57,9 @@ vi.mock('@/lib/db', () => ({
 vi.mock('next/cache', () => ({
   revalidatePath: mocks.revalidatePath,
   updateTag: mocks.updateTag,
+  // organization/actions.ts imports organization-root-branding, which
+  // calls unstable_cache at module load.
+  unstable_cache: (fn: unknown) => fn,
 }));
 
 import { ORGANIZATION_TEXT_FIELDS } from '@/lib/organization';

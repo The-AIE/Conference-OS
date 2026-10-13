@@ -234,4 +234,22 @@ describe('validateNavHref', () => {
     expect(validateNavHref('SITE', 'http://allthingsai.org/meetups', true).ok).toBe(false);
     expect(validateNavHref('SITE', 'javascript:alert(1)', false).ok).toBe(false);
   });
+
+  // #2285 Codex review: these must be refused by the scheme check itself.
+  // `//evil.com` starts with "/" so an allow-list miss is not the guard.
+  it('rejects data: URLs (#2285)', () => {
+    for (const external of [false, true]) {
+      const result = validateNavHref('SITE', 'data:text/html,hello', external);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.reason).toMatch(/data:/i);
+    }
+  });
+
+  it('rejects protocol-relative URLs (#2285)', () => {
+    for (const external of [false, true]) {
+      const result = validateNavHref('SITE', '//evil.com', external);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.reason).toMatch(/protocol-relative/i);
+    }
+  });
 });
