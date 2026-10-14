@@ -167,6 +167,18 @@ describe('HOME_HERO renderer (#1983)', () => {
     expect(html).toMatch(/<div[^>]*class="[^"]*invisible[^"]*"[^>]*aria-hidden="true"/);
   });
 
+  it('reserves no countdown space when the featured event has already started (#2292)', () => {
+    const started = {
+      ...featured,
+      startDate: new Date('2020-04-18T12:00:00Z'),
+      endDate: new Date('2020-04-20T12:00:00Z'),
+    };
+    const html = markup(FULL, context({ featured: started }));
+    expect(html).toContain('data-home-hero-next-event');
+    expect(html).not.toContain('data-countdown-pending');
+    expect(html).not.toContain('Counting down to');
+  });
+
   it('server markup never carries a video or the autoplay attribute (reduced-motion safe)', () => {
     const html = markup(FULL);
     expect(html).not.toContain('<video');

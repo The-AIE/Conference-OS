@@ -8,6 +8,7 @@ import { ArrowUpRight, Calendar, MapPin } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { preload } from 'react-dom';
 import { CountdownTimer } from '@/components/countdown-timer';
+import { hasNotStarted } from '@/lib/countdown-reserve';
 import { HERO_MEDIA_SCRIM } from '@/components/homepage/hero-media';
 import {
   parseHomeHeroConfig,
@@ -134,6 +135,7 @@ function NextEventStrip({ ctx }: { ctx: HomeRenderContext }) {
           targetDate={new Date(event.startDate).toISOString()}
           eventName={event.name}
           eventHref={null}
+          reserveSpace={hasNotStarted(event.startDate)}
         />
         {cta ? <HeroLink cta={cta} className={SECONDARY_CTA} /> : null}
       </div>
