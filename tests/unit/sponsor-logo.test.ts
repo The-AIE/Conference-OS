@@ -55,7 +55,7 @@ describe("isPlaceholderSponsorLogoUrl", () => {
     expect(isPlaceholderSponsorLogoUrl(REAL_CDN)).toBe(false);
     expect(isPlaceholderSponsorLogoUrl(LOCAL_HAND)).toBe(false);
     expect(
-      isPlaceholderSponsorLogoUrl("/sponsors/seed/openai.svg")
+      isPlaceholderSponsorLogoUrl("/sponsors/space-jam/nova-foundry.svg")
     ).toBe(false);
   });
 });

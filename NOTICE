@@ -1,4 +1,4 @@
-ConferenceOS
+ConferenceOS — https://conferenceos.io
 Copyright (c) 2026 Mark R. Hinkle
 
 This program is free software: you can redistribute it and/or modify it under
@@ -13,7 +13,7 @@ PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 Network use (AGPL section 13): if you modify ConferenceOS and let users
 interact with it over a network, you must offer those users the Corresponding
 Source of your modified version. The public footer's "Source code" link reads
-NEXT_PUBLIC_SOURCE_CODE_URL for this purpose.
+NEXT_PUBLIC_SOURCE_CODE_URL for this purpose (default: https://conferenceos.io).
 
 Trademarks: "ConferenceOS" and the ConferenceOS logo are trademarks of
 Mark R. Hinkle. "All Things AI" and its logos are trademarks of their owner.
@@ -131,13 +131,18 @@ Copyright 2011 The Montserrat Project Authors
 License: SIL Open Font License 1.1. Full text: public/fonts/OFL.txt
 
 ------------------------------------------------------------------------------
-5. Organization marks, sponsor logos, and event imagery
+5. Demo imagery, event marks, and venue floor plans
 ------------------------------------------------------------------------------
-Files: public/org-marks/, public/sponsors/, public/partners/, public/events/,
-       public/brand/, public/2027/, public/avatars/, public/venues/
-Logos and marks of third-party organizations remain trademarks of their
-owners and are used only to identify those organizations. They are NOT
-licensed under the AGPL and no right to use them is granted. Provenance for
-public/org-marks is recorded in public/org-marks/SOURCES.md (some paths come
-from Simple Icons, CC0 1.0). Replace these assets with your own when you run
-your own events.
+Demo sponsor logos, partner logos, speaker portraits, and event art for the
+fictional demo events (public/sponsors/space-jam, public/sponsors/orbital-summit,
+public/partners/space-jam, public/avatars/space-jam, public/events/ai-space-jam,
+public/events/orbital-summit-2026) were generated for this project and depict
+no real company or person. They are covered by the AGPL with the rest of the
+repository.
+
+All Things AI and AIE Network names and logos (public/brand, public/sponsors)
+are trademarks of their owner and are not licensed under the AGPL.
+
+Floor plans under public/venues/raleigh-convention-center depict a real venue
+and are included as sample venue maps only. They are not licensed under the
+AGPL; replace them with your own venue's maps.

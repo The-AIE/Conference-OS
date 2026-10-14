@@ -1,5 +1,7 @@
 # Trademark policy
 
+Project home: [conferenceos.io](https://conferenceos.io).
+
 ConferenceOS code is open source under the GNU Affero General Public License,
 version 3 or later (see [`LICENSE`](./LICENSE)). The license covers the code.
 It does not cover the names and logos. AGPL section 7(e) lets a licensor
@@ -10,8 +12,8 @@ decline to grant trademark rights, and this project does.
 - **ConferenceOS™** and the ConferenceOS logo are trademarks of Mark R. Hinkle.
 - **All Things AI** and its logos are trademarks of their owner and appear in
   this repository only because ConferenceOS runs that event.
-- Sponsor, partner, and organization logos under `public/` belong to their
-  owners. See [`NOTICE`](./NOTICE).
+- Demo sponsor, partner, and speaker images under `public/` are generated for
+  fictional demo events. See [`NOTICE`](./NOTICE).
 
 ## What you can do without asking
 

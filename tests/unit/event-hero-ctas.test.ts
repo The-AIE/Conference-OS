@@ -177,7 +177,7 @@ describe('CompanyMarquee vector marks', () => {
   it('renders SVG marks as grey silhouettes without a white tile', () => {
     const html = renderToStaticMarkup(
       createElement(CompanyMarquee, {
-        items: [{ name: 'IBM', imageUrl: '/org-marks/ibm.com.svg', kind: 'company' as const }],
+        items: [{ name: 'Cascade Compute', imageUrl: '/org-marks/cascade-compute.svg', kind: 'company' as const }],
       })
     );
     expect(html).toContain('brightness(0)');
