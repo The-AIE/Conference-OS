@@ -85,6 +85,147 @@ export type EventImageCandidateFile = {
 };
 
 /**
+ * Fields `upload_event_image` may set (#2278). Distinct from
+ * {@link EventImageKind}, which is the organizer presign route's
+ * banner|logo|hero set. hero / heroPoster / banner / sizzlePoster share
+ * the 8MB cap; logo stays at 4MB.
+ *
+ * Organization homepage images are not in this set.
+ */
+export const EVENT_IMAGE_FIELD_KINDS = [
+  'hero',
+  'heroPoster',
+  'logo',
+  'banner',
+  'sizzlePoster',
+] as const;
+
+export type EventImageFieldKind = (typeof EVENT_IMAGE_FIELD_KINDS)[number];
+
+export type AllowedEventImageContentType = 'image/png' | 'image/jpeg' | 'image/webp';
+
+/**
+ * Decoded-byte cap for an image inlined as `dataBase64` on the MCP tool.
+ * Vercel serverless request bodies top out near 4.5MB. Base64 expands by
+ * about 4/3, so an 8MB file (~11MB of JSON) cannot arrive. Callers use
+ * `sourceUrl` for anything larger, up to {@link maxBytesForEventImageField}.
+ */
+export const EVENT_IMAGE_INLINE_BASE64_MAX_BYTES = 3 * 1024 * 1024;
+
+export function isEventImageFieldKind(value: string): value is EventImageFieldKind {
+  return (EVENT_IMAGE_FIELD_KINDS as readonly string[]).includes(value);
+}
+
+export function maxBytesForEventImageField(kind: EventImageFieldKind): number {
+  return kind === 'logo'
+    ? EVENT_IMAGE_LOGO_MAX_BYTES
+    : EVENT_IMAGE_BANNER_HERO_MAX_BYTES;
+}
+
+/**
+ * Sniff a PNG, JPEG, or WebP signature. Anything else — SVG, GIF, PDF,
+ * or unsniffable bytes — returns null. Declared Content-Type is ignored
+ * here; {@link validateEventImageBytes} is what rejects a mismatch.
+ */
+export function sniffAllowedEventImageType(
+  bytes: Uint8Array
+): AllowedEventImageContentType | null {
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return 'image/jpeg';
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+function declaredImageType(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const ct = value.split(';')[0]?.trim().toLowerCase() ?? '';
+  return ct.length > 0 ? ct : null;
+}
+
+export type EventImageBytesResult =
+  | { ok: true; contentType: AllowedEventImageContentType }
+  | { ok: false; error: string };
+
+/**
+ * Validate actual image bytes for one event image field.
+ * The declared type is not trusted: magic bytes must be png, jpeg, or
+ * webp, and a non-empty declared type that disagrees is rejected.
+ * An empty declared type is allowed and the sniffed type is used.
+ */
+export function validateEventImageBytes(args: {
+  kind: EventImageFieldKind;
+  bytes: Uint8Array;
+  declaredContentType?: string | null;
+}): EventImageBytesResult {
+  if (!args.bytes || args.bytes.byteLength <= 0) {
+    return { ok: false, error: 'Image is empty' };
+  }
+  const cap = maxBytesForEventImageField(args.kind);
+  if (args.bytes.byteLength > cap) {
+    return {
+      ok: false,
+      error: `Image is ${args.bytes.byteLength} bytes, which exceeds the ${cap} byte cap for ${args.kind}`,
+    };
+  }
+  const sniffed = sniffAllowedEventImageType(args.bytes);
+  if (!sniffed) {
+    return {
+      ok: false,
+      error:
+        'Image bytes are not a PNG, JPEG, or WebP file. SVG and other types are rejected.',
+    };
+  }
+  const declared = declaredImageType(args.declaredContentType);
+  if (declared && declared !== sniffed) {
+    return {
+      ok: false,
+      error: `Declared content type ${declared} does not match the file signature ${sniffed}`,
+    };
+  }
+  return { ok: true, contentType: sniffed };
+}
+
+export function eventImageInlineTooLargeMessage(decodedBytes: number): string {
+  return (
+    `dataBase64 decodes to ${decodedBytes} bytes, which exceeds the ` +
+    `${EVENT_IMAGE_INLINE_BASE64_MAX_BYTES} byte (3MB) inline cap. ` +
+    'Vercel serverless request bodies are about 4.5MB, so an 8MB image cannot be sent as base64. ' +
+    'Use sourceUrl for larger files (up to 8MB for hero, heroPoster, banner, and sizzlePoster; 4MB for logo).'
+  );
+}
+
+/**
  * Validate client-declared upload candidates BEFORE presigning (defense in
  * depth on top of the exact route declaration — `type` is client-supplied).
  */

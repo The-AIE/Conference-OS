@@ -123,6 +123,33 @@ export function buildPatch(
   return out;
 }
 
+/**
+ * AuditLog row shape shared by the root-client `audit()` helper and by
+ * writers that insert the row on their own transaction client. One shape:
+ * a hand-built twin drifts, and a drift is how an audit failure stops
+ * rolling the entity write back. `actorType` comes from `mcpAuditActor`.
+ */
+export function auditLogCreateData(
+  ctx: McpAuthContext,
+  action: string,
+  entityType: string,
+  entityId: string,
+  diff: Record<string, unknown>
+): Prisma.AuditLogCreateInput {
+  const actor = mcpAuditActor(ctx);
+  return {
+    actorType: actor.actorType,
+    actorId: actor.actorId,
+    action,
+    entityType,
+    entityId,
+    diff: {
+      ...diff,
+      principalType: ctx.principalType ?? "API_KEY",
+    } as Prisma.InputJsonValue,
+  };
+}
+
 export async function audit(
   ctx: McpAuthContext,
   action: string,
@@ -133,15 +160,10 @@ export async function audit(
   const actor = mcpAuditActor(ctx);
   await prisma.auditLog.create({
     data: {
+      ...auditLogCreateData(ctx, action, entityType, entityId, diff),
+      // Same value the helper set. The auth-matrix forwarding scan reads
+      // this call for `actorType: actor.actorType` and does not follow helpers.
       actorType: actor.actorType,
-      actorId: actor.actorId,
-      action,
-      entityType,
-      entityId,
-      diff: {
-        ...diff,
-        principalType: ctx.principalType ?? "API_KEY",
-      } as Prisma.InputJsonValue,
     },
   });
 }

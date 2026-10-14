@@ -138,6 +138,7 @@ describe("listMcpCapabilities", () => {
         "update_track",
         "upsert_faq",
         "update_event_page_config",
+        "upload_event_image",
         "update_event_travel_content",
         "create_event",
         "create_api_key",
@@ -215,6 +216,7 @@ describe("listMcpCapabilities", () => {
     expect(speaker).not.toContain("create_session");
     expect(speaker).not.toContain("update_track");
     expect(speaker).not.toContain("update_event_page_config");
+    expect(speaker).not.toContain("upload_event_image");
     expect(speaker).not.toContain("update_event_travel_content");
     expect(speaker).not.toContain("update_event");
 
@@ -233,6 +235,7 @@ describe("listMcpCapabilities", () => {
     expect(event).toContain("create_session");
     expect(event).toContain("update_track");
     expect(event).toContain("update_event_page_config");
+    expect(event).toContain("upload_event_image");
     expect(event).toContain("update_event_travel_content");
     expect(event).not.toContain("create_api_key");
     // #1970: the Organization is a per-deployment singleton; an event-scoped

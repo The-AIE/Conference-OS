@@ -385,11 +385,25 @@ export function parseFetchableUrl(raw: string): URL {
  * Callers MUST invoke this before `deps.fetch`. Tests assert fetch is not
  * called when this throws.
  */
+export type AssertSafeRemoteUrlOptions = {
+  /**
+   * Reject every non-https URL before DNS. The ingest job still allows
+   * http: when this is omitted. `upload_event_image` sets it.
+   */
+  httpsOnly?: boolean;
+};
+
 export async function assertSafeRemoteUrl(
   raw: string,
-  lookup: LookupFn
+  lookup: LookupFn,
+  options?: AssertSafeRemoteUrlOptions
 ): Promise<ValidatedRemoteUrl> {
   const url = parseFetchableUrl(raw);
+  if (options?.httpsOnly && url.protocol !== 'https:') {
+    throw new UnsafeRemoteUrlError(
+      `URL scheme '${url.protocol}' is not https`
+    );
+  }
   let addresses: string[];
   try {
     addresses = await lookup(url.hostname);
@@ -952,25 +966,55 @@ async function readBoundedBody(
   return out;
 }
 
+export type FetchRemoteAssetOptions = {
+  /**
+   * Stop reading once the body exceeds this many bytes and cancel the
+   * stream. Omit to use the kind default (8MB for images).
+   */
+  maxBytes?: number;
+  /** Reject non-https URLs, including redirect targets, before DNS. */
+  httpsOnly?: boolean;
+  /** Override the Accept header. */
+  accept?: string;
+  /** Override the User-Agent. Defaults to the ingest job's agent. */
+  userAgent?: string;
+};
+
+export type RemoteAssetBytes = {
+  bytes: Uint8Array;
+  /** Content-Type media type with parameters stripped; empty when absent. */
+  headerContentType: string;
+  finalUrl: string;
+};
+
 /**
  * Download a remote asset only after the SSRF gate passes. Redirect
  * targets are re-checked and re-pinned before each hop. The TCP
  * connection is bound to the validated DNS addresses via an undici
  * Agent whose `lookup` never re-queries the resolver, while Host/SNI
  * still use the original hostname.
+ *
+ * `maxBytes` is the streaming cap. The ingest job omits it and keeps
+ * the per-kind default. Callers that need a tighter cap (a 4MB logo)
+ * pass it explicitly; the reader cancels the body once that cap is
+ * crossed.
  */
-export async function fetchRemoteAsset(
+export async function fetchRemoteAssetBytes(
   rawUrl: string,
   deps: Pick<IngestDeps, 'fetch' | 'lookup'>,
-  kind: AssetKind,
-  hops = 0
-): Promise<{ bytes: Uint8Array; contentType: string; finalUrl: string }> {
+  options: FetchRemoteAssetOptions & { maxBytes: number; hops?: number }
+): Promise<RemoteAssetBytes> {
+  const hops = options.hops ?? 0;
   if (hops > MAX_REDIRECTS) {
     throw new UnsafeRemoteUrlError(`too many redirects (max ${MAX_REDIRECTS})`);
   }
+  if (!Number.isFinite(options.maxBytes) || options.maxBytes <= 0) {
+    throw new Error('maxBytes must be a positive finite number');
+  }
   const { url: safe, addresses } = await assertSafeRemoteUrl(
     rawUrl,
-    deps.lookup
+    deps.lookup,
+    { httpsOnly: options.httpsOnly === true }
   );
   const dispatcher = createPinnedDispatcher(addresses);
   try {
@@ -979,8 +1023,9 @@ export async function fetchRemoteAsset(
       redirect: 'manual',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       headers: {
-        Accept: kind === 'image' ? 'image/*,*/*;q=0.1' : '*/*',
-        'User-Agent': 'ConferenceOS-ingest-external-images/1.0',
+        Accept: options.accept ?? '*/*',
+        'User-Agent':
+          options.userAgent ?? 'ConferenceOS-ingest-external-images/1.0',
       },
       dispatcher,
     } as RequestInit);
@@ -990,27 +1035,57 @@ export async function fetchRemoteAsset(
         throw new Error(`redirect ${response.status} with no Location header`);
       }
       const next = new URL(location, safe.href);
-      return fetchRemoteAsset(next.href, deps, kind, hops + 1);
+      return fetchRemoteAssetBytes(next.href, deps, {
+        ...options,
+        hops: hops + 1,
+      });
     }
     if (!response.ok) {
       throw new Error(
         `HTTP ${response.status} fetching ${redactUrlForDisplay(safe.href)}`
       );
     }
-    const bytes = await readBoundedBody(response, maxBytesForKind(kind));
+    const bytes = await readBoundedBody(response, options.maxBytes);
     if (bytes.byteLength === 0) {
       throw new Error('remote file was empty');
     }
-    const contentType = resolveContentType({
-      kind,
-      headerType: headerContentType(response.headers.get('content-type')),
-      sniffed: sniffContentType(bytes),
-      url: safe.href,
-    });
-    return { bytes, contentType, finalUrl: safe.href };
+    return {
+      bytes,
+      headerContentType: headerContentType(response.headers.get('content-type')),
+      finalUrl: safe.href,
+    };
   } finally {
     await dispatcher.close().catch(() => undefined);
   }
+}
+
+export async function fetchRemoteAsset(
+  rawUrl: string,
+  deps: Pick<IngestDeps, 'fetch' | 'lookup'>,
+  kind: AssetKind,
+  hops = 0,
+  options?: FetchRemoteAssetOptions
+): Promise<{ bytes: Uint8Array; contentType: string; finalUrl: string }> {
+  const downloaded = await fetchRemoteAssetBytes(rawUrl, deps, {
+    maxBytes: options?.maxBytes ?? maxBytesForKind(kind),
+    httpsOnly: options?.httpsOnly,
+    accept:
+      options?.accept ??
+      (kind === 'image' ? 'image/*,*/*;q=0.1' : '*/*'),
+    userAgent: options?.userAgent,
+    hops,
+  });
+  const contentType = resolveContentType({
+    kind,
+    headerType: downloaded.headerContentType,
+    sniffed: sniffContentType(downloaded.bytes),
+    url: downloaded.finalUrl,
+  });
+  return {
+    bytes: downloaded.bytes,
+    contentType,
+    finalUrl: downloaded.finalUrl,
+  };
 }
 
 export async function defaultUploadFile(input: {

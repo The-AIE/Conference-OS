@@ -13,6 +13,7 @@ import { MCP_SITE_FOOTER_TOOLS } from "./site-footer";
 import { TRACK_ICON_TOKENS } from "../../components/homepage/track-icon-tokens";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
 import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, listTracks, updateTrack, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, addHomepageSectionTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
+import { uploadEventImageTool } from "./upload-event-image";
 
 const REGISTRY: ToolDescriptor[] = [
   // ── read ──
@@ -492,6 +493,68 @@ const REGISTRY: ToolDescriptor[] = [
         },
       },
       "PATCH over the same validators + updatedAt-guarded transaction the organizer UI uses (parseSectionConfig, SSRF-safe URL normalizers, hex accent check). Omitted fields keep their current value; send null to clear one. Audits MCP_UPDATE_EVENT_PAGE_CONFIG. Requires event_admin or higher.",
+      "event",
+      true
+    ),
+  },
+  {
+    tier: "event",
+    write: true,
+    handler: uploadEventImageTool,
+    def: makeDef(
+      "upload_event_image",
+      "Upload a PNG, JPEG, or WebP image to this install's UploadThing app and, by default, store the URL on one event image field. kind: hero (EventPageConfig.heroImageUrl), heroPoster (EventPageConfig.heroPosterUrl), logo (EventPageConfig.logoUrl), banner (Event.bannerUrl), or sizzlePoster (Event.sizzlePosterUrl). Organization homepage images are not accepted. Provide exactly one source: sourceUrl (https only; the server fetches it) or dataBase64 plus contentType plus filename. dataBase64 is capped at 3MB of decoded bytes (3145728) because Vercel serverless request bodies are about 4.5MB and base64 expands by about 4/3, so an 8MB image cannot be inlined — use sourceUrl for larger files, up to 8MB for hero, heroPoster, banner, and sizzlePoster, and 4MB for logo. Bytes are sniffed; SVG is rejected; a non-empty declared type or response Content-Type that disagrees with the sniffed type is rejected. apply defaults to true. dryRun validates and fetches or decodes only (no upload, no write) and returns url and key as null. expectedUpdatedAt, when omitted, is pinned to the target row read at the start of the call: EventPageConfig.updatedAt for hero, heroPoster, and logo; Event.updatedAt for banner and sizzlePoster. The write is a compare-and-swap on that timestamp (null means the EventPageConfig row must not exist yet). A conflict, a rejected UploadThing URL, or a failed audit deletes the uploaded file by its key. When apply is true the field write and the audit row commit in one transaction, so an audit failure rolls the field back before that delete. Empty eventId uses the API key's scoped event. Requires event_admin or higher. Audits MCP_UPLOAD_EVENT_IMAGE.",
+      {
+        type: "object",
+        properties: {
+          eventId: {
+            type: "string",
+            description:
+              "Event ID. Empty string or omitted uses the API key's scoped event. Required for a system-wide key.",
+          },
+          kind: {
+            type: "string",
+            description:
+              "hero, heroPoster, logo, banner, or sizzlePoster. Organization homepage images are not accepted.",
+          },
+          sourceUrl: {
+            type: "string",
+            description:
+              "https URL the server fetches. Required path for files over the 3MB dataBase64 cap, up to 8MB (4MB for logo). http, credentials, IP literals, and private DNS answers are rejected.",
+          },
+          dataBase64: {
+            type: "string",
+            description:
+              "Base64 image bytes. Decoded payload must be at most 3MB (3145728 bytes). Use sourceUrl above that.",
+          },
+          contentType: {
+            type: "string",
+            description:
+              "Declared type for dataBase64 (image/png, image/jpeg, or image/webp). Must match the sniffed bytes. Do not send this with sourceUrl.",
+          },
+          filename: {
+            type: "string",
+            description: "Filename for dataBase64. Do not send this with sourceUrl.",
+          },
+          apply: {
+            type: "boolean",
+            description:
+              "When true (default), write the UploadThing URL onto the kind's field. When false, upload only.",
+          },
+          dryRun: {
+            type: "boolean",
+            description:
+              "When true, validate and fetch or decode only. No upload and no write. url and key are null. Default false.",
+          },
+          expectedUpdatedAt: {
+            type: ["string", "null"],
+            description:
+              "ISO timestamp of the target row's updatedAt: EventPageConfig.updatedAt for hero, heroPoster, and logo; Event.updatedAt for banner and sizzlePoster. Omit to pin to the row read at the start of this call. null means the EventPageConfig row must not exist yet (create). For banner and sizzlePoster, null conflicts because the Event row already exists.",
+          },
+        },
+        required: ["kind"],
+      },
+      "Uploads to this install's UploadThing app (server holds the token) and compare-and-swaps exactly one image column. Does not rewrite EventPageSection rows. dataBase64 decoded cap is 3MB; sourceUrl carries larger files up to 8MB (logo 4MB). https only. png/jpeg/webp by magic bytes, never SVG. A failed field write or a failed audit deletes the uploaded key. When apply is true the audit row commits in the same transaction as the field, so an audit failure rolls the field back. Audits MCP_UPLOAD_EVENT_IMAGE. Requires event_admin or higher. Organization homepage images and video are out of scope.",
       "event",
       true
     ),

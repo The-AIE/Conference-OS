@@ -240,6 +240,66 @@ describe('SSRF guard', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('httpsOnly rejects http before DNS or fetch', async () => {
+    const lookup = vi.fn();
+    const fetchMock = vi.fn();
+    await expect(
+      fetchRemoteAsset(
+        'http://cdn.example.org/a.png',
+        { fetch: fetchMock, lookup },
+        'image',
+        0,
+        { httpsOnly: true }
+      )
+    ).rejects.toThrow(/not https/);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('cancels the stream once an explicit byte cap is exceeded', async () => {
+    let cancelled = false;
+    let sent = 0;
+    const lookup = vi.fn(async () => [PUBLIC_IP]);
+    // More than one chunk past the cap, so the source is still open when
+    // the reader cancels. A body that ends on the overflowing chunk can
+    // close before cancel() and would hide a missing abort.
+    const total = 20_000;
+    const fetchMock = vi.fn(async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent >= total) {
+            controller.close();
+            return;
+          }
+          const n = Math.min(1000, total - sent);
+          const chunk = new Uint8Array(n);
+          if (sent === 0) chunk.set(PNG.subarray(0, Math.min(PNG.length, n)));
+          controller.enqueue(chunk);
+          sent += n;
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      });
+    });
+    await expect(
+      fetchRemoteAsset(
+        'https://cdn.example.org/a.png',
+        { fetch: fetchMock as unknown as typeof fetch, lookup },
+        'image',
+        0,
+        { maxBytes: 2048 }
+      )
+    ).rejects.toThrow(/2048 byte cap/);
+    expect(cancelled).toBe(true);
+    expect(sent).toBeLessThan(total);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('does not follow a redirect onto a private address', async () => {
     const lookup = vi.fn(async (hostname: string) => {
       if (hostname === 'cdn.example.org') return [PUBLIC_IP];

@@ -6,11 +6,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   EVENT_IMAGE_BANNER_HERO_MAX_BYTES,
+  EVENT_IMAGE_INLINE_BASE64_MAX_BYTES,
   EVENT_IMAGE_LOGO_MAX_BYTES,
   isAllowedEventImageContentType,
   isAllowedEventImageSize,
+  isEventImageFieldKind,
   isEventImageKind,
+  maxBytesForEventImageField,
   maxBytesForEventImageKind,
+  sniffAllowedEventImageType,
+  validateEventImageBytes,
   validateEventImageUploadCandidate,
 } from '@/lib/event-image-upload';
 
@@ -125,6 +130,75 @@ describe('event-image-upload helpers (#1099)', () => {
       expect(isEventImageKind('logo')).toBe(true);
       expect(isEventImageKind('hero')).toBe(true);
       expect(isEventImageKind('avatar')).toBe(false);
+      expect(isEventImageKind('heroPoster')).toBe(false);
+      expect(isEventImageKind('sizzlePoster')).toBe(false);
     });
+  });
+});
+
+const PNG = Uint8Array.from(
+  Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64'
+  )
+);
+const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+const WEBP = Uint8Array.from([
+  0x52, 0x49, 0x46, 0x46, 0x1a, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+]);
+
+describe('validateEventImageBytes (#2278)', () => {
+  it('caps hero, heroPoster, banner, and sizzlePoster at 8MB and logo at 4MB', () => {
+    expect(EVENT_IMAGE_INLINE_BASE64_MAX_BYTES).toBe(3 * 1024 * 1024);
+    for (const kind of ['hero', 'heroPoster', 'banner', 'sizzlePoster'] as const) {
+      expect(maxBytesForEventImageField(kind)).toBe(EVENT_IMAGE_BANNER_HERO_MAX_BYTES);
+      expect(isEventImageFieldKind(kind)).toBe(true);
+    }
+    expect(maxBytesForEventImageField('logo')).toBe(EVENT_IMAGE_LOGO_MAX_BYTES);
+  });
+
+  it('accepts sniffed png, jpeg, and webp and rejects SVG and a declared mismatch', () => {
+    expect(sniffAllowedEventImageType(PNG)).toBe('image/png');
+    expect(sniffAllowedEventImageType(JPEG)).toBe('image/jpeg');
+    expect(sniffAllowedEventImageType(WEBP)).toBe('image/webp');
+    expect(validateEventImageBytes({ kind: 'hero', bytes: PNG }).ok).toBe(true);
+    expect(
+      validateEventImageBytes({
+        kind: 'hero',
+        bytes: PNG,
+        declaredContentType: 'image/png; charset=binary',
+      })
+    ).toEqual({ ok: true, contentType: 'image/png' });
+
+    const svg = Uint8Array.from(Buffer.from('<svg><script>alert(1)</script></svg>'));
+    const svgResult = validateEventImageBytes({
+      kind: 'banner',
+      bytes: svg,
+      declaredContentType: 'image/svg+xml',
+    });
+    expect(svgResult.ok).toBe(false);
+
+    const mismatch = validateEventImageBytes({
+      kind: 'logo',
+      bytes: PNG,
+      declaredContentType: 'image/jpeg',
+    });
+    expect(mismatch.ok).toBe(false);
+    if (!mismatch.ok) expect(mismatch.error).toMatch(/does not match/);
+
+    const garbage = validateEventImageBytes({
+      kind: 'hero',
+      bytes: Uint8Array.from(Buffer.from('not-an-image')),
+      declaredContentType: 'image/jpeg',
+    });
+    expect(garbage.ok).toBe(false);
+  });
+
+  it('rejects an over-cap payload even when the magic bytes are a real PNG', () => {
+    const over = new Uint8Array(EVENT_IMAGE_LOGO_MAX_BYTES + 1);
+    over.set(PNG);
+    const result = validateEventImageBytes({ kind: 'logo', bytes: over });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/4194305|byte cap/);
   });
 });
