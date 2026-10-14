@@ -71,13 +71,9 @@ npm run build
 tiebreaker when two documents disagree.** Read it first — it carries the
 precedence rule (executable code beats prose) and a table of settled facts.
 
-Then read [`AGENTS.md`](./AGENTS.md) before making changes. The
-concurrent-worktree protocol is documented in
-[`docs/concurrent-agents.md`](./docs/concurrent-agents.md); current review and
-merge authority is
-[`docs/handoff-claude-merge-2026-07-26.md`](./docs/handoff-claude-merge-2026-07-26.md);
-canonical production facts live in
-[`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md).
+Then read [`AGENTS.md`](./AGENTS.md) before making changes — it is the
+contributor guide for people and coding agents alike. Canonical deployment
+facts live in [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md).
 
 ## Product maturity
 

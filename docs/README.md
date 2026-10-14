@@ -40,13 +40,11 @@ suspect.
 ### If you are an agent about to change the repo
 | Goal | Read |
 |---|---|
-| Rules of engagement, IP posture | [`../AGENTS.md`](../AGENTS.md) |
-| Worktrees, claims, not clobbering others | [`concurrent-agents.md`](./concurrent-agents.md) |
-| Current review→merge authority | [`handoff-claude-merge-2026-07-26.md`](./handoff-claude-merge-2026-07-26.md) |
+| Setup, gates, conventions, license rules, PR expectations | [`../AGENTS.md`](../AGENTS.md) |
 | Deploy + schema apply path | [`DEPLOYMENT.md`](./DEPLOYMENT.md), [`runbooks/production-setup.md`](./runbooks/production-setup.md) |
-| Changing `prisma/schema.prisma` | [`runbooks/query-indexes.md`](./runbooks/query-indexes.md), the `cos-schema` workflow |
+| Changing `prisma/schema.prisma` | [`runbooks/query-indexes.md`](./runbooks/query-indexes.md), and the schema rules in [`../AGENTS.md`](../AGENTS.md) |
 | Test gates | [`testing-strategy.md`](./testing-strategy.md) |
-| Shipping an organizer/attendee-facing change | Update the relevant [`user/`](./user/) guide before the issue closes. Convention (Mark, 2026-08-03, issue #989), not a hard CI gate like the API catalog's — a feature still churning through review rounds shouldn't get user-facing prose written against behavior that's still moving. |
+| Shipping an organizer/attendee-facing change | Update the relevant [`user/`](./user/) guide before the issue closes. Convention (issue #989), not a hard CI gate like the API catalog's — a feature still churning through review rounds shouldn't get user-facing prose written against behavior that's still moving. |
 
 ### If something is on fire
 | Goal | Read |

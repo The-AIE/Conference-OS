@@ -80,7 +80,7 @@ npm run dev         # or preview URL of a nonprod deploy
 - Backlog item: [`docs/FEATURE-BACKLOG.md`](../FEATURE-BACKLOG.md) § B35
 - Organizer / attendee / speaker / sponsor guides: [`docs/user/`](../user/)
 - Pipeline implementation plan: [`pipeline-spec.md`](./pipeline-spec.md)
-- Concurrent agent rules: [`docs/concurrent-agents.md`](../concurrent-agents.md)
+- Contributor rules: [`AGENTS.md`](../../AGENTS.md)
 
 ## What this PR deliberately does **not** do
 

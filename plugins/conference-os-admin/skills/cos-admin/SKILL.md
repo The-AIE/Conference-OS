@@ -67,4 +67,4 @@ if they already named the task).
 - Anything touching money, consent, or PII is sensitive. Confirm scope and
   audience before any write and preserve attendee consent.
 - To change **code** (features, fixes, schema, deploys) rather than event data,
-  this is the wrong suite — use the `conference-os-dev` plugin and run `cos`.
+  this is the wrong suite — follow the repository's `AGENTS.md` instead.

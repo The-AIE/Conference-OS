@@ -243,10 +243,10 @@ inventory tests), #2062 (drop candidates), #2063 (mutation-testing tooling).
 titles), never a grep for `it(` — the latter under-counts `it.each` tables.
 Every verdict maps to one collected title. A `KEEP` verdict had to name the
 mutant (the one code edit that turns the test red); mutants were then executed
-in a scratch worktree. Grok classified coverage gaps and swept the 287 files
-that mock or fake the Prisma client; Codex (xhigh) judged the 12 highest-risk
-test files; Claude coordinated and merged, stricter verdict winning where the
-two disagreed.
+in a scratch worktree. One AI reviewer classified coverage gaps and swept the
+287 files that mock or fake the Prisma client; a second, independent reviewer
+judged the 12 highest-risk test files; a coordinator merged the results,
+stricter verdict winning where the two disagreed.
 
 **Results at `main` adc732fc.**
 
@@ -255,10 +255,10 @@ two disagreed.
 | Collected cases | 9,417 in 781 files; all green in 97 s |
 | Non-UI `src/**` files at 0 % lines | 100 — 83 need a suite, 13 are mocked wherever imported, 4 thin, 0 covered elsewhere |
 | Risk files (Stripe webhook/checkout/refunds, data-subject rights, group checkout, ticket inventory/transfer/remaining, authz, api-auth, recording consent) | 173 cases: 81 KEEP (47 %), 38 call-shape-only, 18 weak-assertion, 17 author's-own-example, 14 mock-echo, 4 duplicates |
-| Codex KEEP mutants executed | 81 of 81 went red |
-| Codex "weakest three" mutants executed | 33 of 36 stayed green — confirmed holes, listed on #2061 |
+| Risk-file KEEP mutants executed | 81 of 81 went red |
+| Risk-file "weakest three" mutants executed | 33 of 36 stayed green — confirmed holes, listed on #2061 |
 | Prisma-mock sweep | 3,210 cases in 287 files: 87 % KEEP claimed; a 5 % sample of KEEP mutants executed — 117 red, 9 green |
-| Sweep vs Codex on 147 shared cases | Codex stricter on 76 |
+| Sweep vs risk-file review on 147 shared cases | risk-file review stricter on 76 |
 | Stryker 10 with the Vitest 5 runner | no signal — executed 0 tests per mutant (#2063) |
 
 **What this does and does not prove.** The risk-file verdicts are executed
@@ -282,12 +282,8 @@ Rules: no silent caps (if a generator samples, it logs what it skipped); every b
 `npm run test:coverage` (`vitest run --coverage`, `@vitest/coverage-v8`) is
 run locally today — CI's "Unit + spec tests" step still runs plain
 `npx vitest run --reporter=verbose`, no `--coverage`. Wiring it into CI is a
-tracked follow-up (the `cos-agent-lanes` GitHub App's token lacks the
-`workflows` permission scope needed to push a `.github/workflows/ci.yml`
-change; expanding that scope or a manual push are both Mark's call, not
-routine execution — see `docs/runbooks/merge-cadence.md`'s "Devin Review as
-default review-evidence" section for the same class of App-permission
-limitation). Once wired, it will print a line/statement/branch/function
+tracked follow-up (it needs a `.github/workflows/ci.yml` change, which is a
+maintainer decision). Once wired, it will print a line/statement/branch/function
 percentage. **This is not the completeness signal above and enforces no
 threshold** — a spec/matrix suite intentionally reads as "low coverage" by a
 line-counting tool while a formally-specified
@@ -354,13 +350,13 @@ coverage. Same-title `it`/`test` replacements and moves are recognized. Lower
 recognizable assertion counts and new lint, TypeScript, or
 coverage-suppression directives are advisory warnings only. Issue links are
 syntax-checked traceability metadata, not authenticated approval or proof that
-the linked issue authorizes the change. The merge captain reviews the issue and
+the linked issue authorizes the change. The merging maintainer reviews the issue and
 warnings in context and must not describe a clean heuristic result as proof
 that coverage stayed equivalent.
 
 ## Agentic QA toolchain (suggested)
 
-See `docs/runbooks/agent-qa-playbook.md` for the full loop. Short version:
+Short version:
 
 - **Implementers (Tier A/B):** receive the spec suite + exact file list; must end with `npx vitest run` green and todo-count reduced. Cheap models are fine because the tests define done.
 - **Reviewer agents (Tier C):** every branch gets (1) a correctness review against the spec suite, (2) an adversarial verify pass (try to construct a failing input), (3) a security lens on any endpoint touched (auth matrix rows for it exist?).

@@ -74,7 +74,7 @@ Before this run (per recon), prod had a single `Event` row (`id cmnkb1jzt000ccbq
 
 Run them:
 ```
-cd /Users/mrhinkle/conference-os
+cd conference-os
 npm test                                   # Vitest unit suite (profile-validation, meetup, + existing)
 node --test scripts/import-ata-2026-sessions.test.mjs   # import-mapping unit tests
 npm run test:e2e                           # Playwright, incl. a11y (axe-core) checks

@@ -17,7 +17,7 @@ Turn agent quality policy into enforceable feedforward/feedback so multi-agent v
 - **AQ-6** Harness-steering write-back checklist (docs).
 - **AQ-7** Weekly AI-ready pure-extraction process (docs).
 - **Touches:** `scripts/agent-*.mjs` (coordinate with any live harness claim), `.github/pull_request_template.md`, CI optional, runbooks.
-- **Effort:** Small packages; ship one PR per AQ id. Prefer Codex; cross-vendor review on the harness itself.
+- **Effort:** Small packages; ship one PR per AQ id; independent review on the harness itself.
 - **No schema.**
 
 ## B1. Default profile avatar from OAuth login

@@ -91,8 +91,7 @@ stripe-recommendations patterns) locked in the issue:
 Stripe's Node SDK and API drift. Before writing or reviewing code that
 depends on a specific Stripe parameter name, field shape, or event semantics,
 pull current docs via Context7 (confirmed indexed: `/websites/stripe`,
-`/stripe/stripe-node`) rather than relying on trained knowledge — see fleet
-doctrine item 9 (`docs/process/fleet-doctrine-2026-08-10.md`). This verifies
+`/stripe/stripe-node`) rather than relying on trained knowledge. This verifies
 API shape, not domain logic — it would not have caught the shared-PaymentIntent
 bug above, which was a logic error, not a wrong parameter name.
 
@@ -130,8 +129,6 @@ confirm a `pending` refund's eventual outcome synchronously, so:
 
 ## Related
 
-- `docs/process/fleet-doctrine-2026-08-10.md` — review-process doctrine this
-  runbook's "caught by review" claims trace back to.
 - Issue #1293 — external refund/dispute webhook handling
   (`registration-payment-state.ts`; implemented, not just designed).
 - Issue #92 (closed) — the original "Stripe is test-mode, rotate the key at

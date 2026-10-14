@@ -22,7 +22,7 @@ A UI review isn't "does it look nice" — it's "can a first-time user complete t
 
 ## Workflow
 1. Identify the flow's goal in one sentence ("a first-time attendee registers for a scholarship").
-2. Walk it as that user would — no prior knowledge of the codebase. Use screenshots (`computer` / `read_page` via claude-in-chrome, or a Playwright script) at every step, not just a code read. A UI bug only a code reader would catch is a different finding than one a real user hits.
+2. Walk it as that user would — no prior knowledge of the codebase. Use screenshots (a browser-automation tool or a Playwright script) at every step, not just a code read. A UI bug only a code reader would catch is a different finding than one a real user hits.
 3. Score each of the 10 heuristics below PASS / FAIL / N/A with one concrete example each.
 4. Run the WCAG 2.2 floor checklist.
 5. File findings using the Output Format below, ranked by severity.

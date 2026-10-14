@@ -34,7 +34,7 @@ Ground every decision in how production actually works **today** (Phase A, N = 1
 | One shared Production Neon for **all** events | Schema change is global. There is no per-event schema version. A bad migration affects every live site at once. |
 | Prisma does **not** ship automatic down-migrations | “Rollback” means **code/deploy rollback**. Schema stays; old code must tolerate the newer **additive** schema. Destructive schema cannot be rolled back by re-pointing a tag. |
 | Schema edits are **additive-only** by policy | New models / optional-or-defaulted columns / new enum values / new indexes. Renames, drops, and NOT NULL without default require Mark’s explicit plan — never casual. |
-| Serialize schema merges | One open-PR-body schema claimant at a time (plus cos-schema). Never merge two schema PRs concurrently. |
+| Serialize schema merges | One open-PR-body schema claimant at a time (see `AGENTS.md`). Never merge two schema PRs concurrently. |
 
 Local `npm run build` **never** applies schema. Only Vercel invoking `scripts/build.mjs` with a recognized `VERCEL_ENV` does.
 
@@ -44,7 +44,7 @@ Local `npm run build` **never** applies schema. Only Vercel invoking `scripts/bu
 
 | Decision | Authority |
 |---|---|
-| Additive schema PR merge during normal (non-freeze) window | Owner or delegated reviewer after green gate + cos-schema serialization; Tier C still needs cos-review |
+| Additive schema PR merge during normal (non-freeze) window | Owner or delegated reviewer after green gate + schema serialization; Tier C still needs cos-review |
 | Any **non-additive** schema (rename / drop / narrow / required column on existing table) | **Mark only**, with written expand/contract plan and staging rehearsal |
 | Schema-touching promote **during freeze** (live event) | **Mark only**; must be HOTFIX-now and still additive |
 | Prod data mutation / manual SQL on Production | Forbidden outside a claimed, logged, Mark-approved task — never as “rollback” |
@@ -105,7 +105,7 @@ Copy into the PR or an ops note and check each box.
 
 - [ ] Open PR body claim names the **models** touched; no concurrent schema claimant
 - [ ] No other open schema PR about to merge  
-- [ ] cos-schema / cos-review completed for Tier C  
+- [ ] schema / Tier C review completed for Tier C  
 
 ### Diff and migrations
 
@@ -228,7 +228,7 @@ Something wrong after schema-touching promote?
 
 | Gate | Behavior |
 |---|---|
-| cos-schema | Additive-only edits; single claimant; drift check before prod-minded merge |
+| Schema review | Additive-only edits; single claimant; drift check before prod-minded merge |
 | cos-review | Tier C (schema/money/auth/security) before merge |
 | `scripts/build.mjs` | Hard-fail non-additive SQL; migrate deploy; zero-drift |
 | Freeze window | Block non-hotfix promotes; block all non-additive schema |

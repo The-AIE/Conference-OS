@@ -40,7 +40,7 @@ advances for multi-version live reality.
 |---|---|---|---|
 | **G-SEC** | Security gate | Hard-fail critical dependency CVEs (`npm audit`) + leaked secrets (gitleaks); report high/OSV | `.github/workflows/security-gate.yml`; `npm run security:gate`; required by `release.yml` before GitHub Release |
 | **G-CI** | Green integration | `prisma generate`, `npm run typecheck:ci`, focused tests, risk-appropriate lint; `npm run build` before merge to `main` | PR checks + agent gate in `AGENTS.md` / merge-cadence |
-| **G-SCH** | cos-schema | Schema claim serialization + migration present + additive-diff discipline + deploy guard awareness | Open PR body claim naming `prisma/schema.prisma` models; `.github/workflows/schema-migration-guard.yml`; `scripts/build.mjs` additive guard + `prisma migrate deploy` (#89 path); human schema review |
+| **G-SCH** | schema review | Schema claim serialization + migration present + additive-diff discipline + deploy guard awareness | Open PR body claim naming `prisma/schema.prisma` models; `.github/workflows/schema-migration-guard.yml`; `scripts/build.mjs` additive guard + `prisma migrate deploy` (#89 path); human schema review |
 | **G-REV** | cos-review | Independent human/agent Tier C review — implementer does **not** self-merge | Reviewer other than author; required for money/consent/auth/security/schema/architecture |
 | **G-OWN** | Owner authorization | Explicit Mark (owner) approval for production pin advance, destructive schema, or freeze-window exception | Documented in promote task / PR approval from owner |
 | **G-REH** | Staging rehearsal | Exercise target pin on nonproduction (`conference-os-nonprod` / Preview) before production pin advance | Operator runbook (#462); identity check that DB is nonprod |
@@ -141,8 +141,8 @@ For any **production pin advance** (Phase A global pin or Phase B site pin):
 
 ### 4.2 Agent protocol (summary)
 
-1. **Claim** exact scope in the open PR body before mutating work (the
-   concurrent-agents protocol); `docs/active-work.md` is historical only.
+1. **Claim** exact scope in the open PR body before mutating work (see
+   `AGENTS.md`).
 2. **Schema claim** is exclusive. Additive-only edits; no reformat/rename of
    unrelated lines.
 3. **Pin advance** is a separate claimed operation from feature implementation.

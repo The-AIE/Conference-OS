@@ -202,7 +202,7 @@ Rule of thumb: a convention that isn't lint-enforced or drift-tested doesn't exi
 
 ## Appendix: Retrofit batches (lane briefs)
 
-Each batch = one worktree-isolated lane, disjoint file scope, cross-vendor review per FLEET.md, normal cos-development gates. Acceptance criteria are the oracle — if `tsc --noEmit`, `eslint`, and the full test suite pass and the criteria are met, the batch is done.
+Each batch = one worktree-isolated branch, disjoint file scope, independent review, and the normal gates in `AGENTS.md`. Acceptance criteria are the oracle — if `tsc --noEmit`, `eslint`, and the full test suite pass and the criteria are met, the batch is done.
 
 **Batch A — API boundary** (§1): add `src/lib/api-validation.ts` (`parseBody`/`parseQuery`) and `src/lib/schemas.ts` (shared field validators, consolidating the 12 existing zod files' repeated shapes — pure consolidation, typecheck is the oracle); convert all 55 routes to zod validation + registry error responses + try/catch; fix the 401/403/400 drift; add `route-auth-inventory.ts` + drift test; move the one test-only export out of `invoices/[token]/pdf`. *Criteria: 0 `typeof` validation chains in route files; 0 raw error `NextResponse.json` in routes; inventory test green and covering 55/55.* **Scope note:** routes only — the 60 non-zod `actions.ts` files are NOT in scope; whether server actions get a schema boundary is a judgment call bundled with the `requireEventForAction` design below.
 

@@ -157,6 +157,6 @@ relevant backfill script runs (see
 `scripts/backfill-field-encryption.ts` for the ad-channel fields,
 `scripts/backfill-slack-webhook-encryption.ts` for Slack specifically,
 `#95` for the umbrella tracking issue). Corrected during #658's PR review
-after two independent findings (Codex cross-vendor review) traced the
+after two independent findings (independent cross-vendor review) traced the
 actual `connection.ts` source and `field-encryption.md`'s own inventory,
 which directly contradicted this section as originally written.

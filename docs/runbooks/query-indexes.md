@@ -78,4 +78,4 @@ runtime app path always goes through `src/lib/db.ts`.
 - Parent scale epic: #70 / FEATURE-BACKLOG B29
 - Load-test suite: #100
 - Production schema apply: [DEPLOYMENT.md](../DEPLOYMENT.md)
-- Concurrent schema edits: [concurrent-agents.md](../concurrent-agents.md)
+- Schema change rules: [AGENTS.md](../../AGENTS.md)

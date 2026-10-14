@@ -1,6 +1,6 @@
 # Research: Agentic Code Quality (2026-07-26)
 
-Audience: Mark + implementers (Codex preferred). This is research and gap
+Audience: maintainers and implementers. This is research and gap
 analysis, not a merge. Executable work packages live in
 `docs/design/agent-quality-contract.md`.
 
@@ -33,7 +33,7 @@ heavier inferential sensors only on a stable exact head.
 Sources summarized (not exhaustive): Thoughtworks harness engineering, CodeScene
 agentic patterns, OpenAI harness engineering notes, Armin Ronacher agentic
 coding recommendations, Anthropic 2026 agentic coding trends, multi-agent
-isolation / worktree practice, ConferenceOS fleet doctrine.
+isolation / worktree practice, and this project's own review experience.
 
 1. **Never let an agent grade its own homework.** Cross-vendor review (writer ≠
    reviewer platform) catches family blind spots. Agentic quality control —
@@ -54,20 +54,18 @@ isolation / worktree practice, ConferenceOS fleet doctrine.
    the rule into preflight/tests/skills once — do not re-scold the next agent
    with a longer essay.
 7. **Context rot is real.** Bound sessions; checkpoint by SHA; one issue → one
-   PR → exit. Mega-coordinators burn tokens and ship nothing (see efficiency
-   runbook Hermes sample).
+   PR → exit. Mega-coordinators burn tokens and ship nothing.
 
 ## What ConferenceOS already has (do not rebuild)
 
 | Pattern | Where it lives |
 |---|---|
-| Outer instructions | `AGENTS.md`, `docs/CODEX-HANDOFF.md`, fleet card |
+| Outer instructions | `AGENTS.md` |
 | Deterministic preflight + dispatch | `scripts/agent-preflight.mjs`, `agent-dispatch-packet.mjs` |
-| Worktree + claim protocol | `docs/concurrent-agents.md`, open PR body claims |
-| Spec → implement → adversarial | `docs/testing-strategy.md`, `docs/runbooks/agent-qa-playbook.md` |
-| Exact-head merge gate | `docs/runbooks/merge-cadence.md` |
-| Cross-vendor doctrine | Fleet card, PR template adversarial reviewer fields |
-| Cost / context bounds | `docs/runbooks/agent-efficiency.md` |
+| Worktree + claim protocol | `AGENTS.md`, open PR body claims |
+| Spec → implement → adversarial | `docs/testing-strategy.md` |
+| Exact-head merge gate | `.github/workflows/pr-review-evidence.yml` |
+| Independent-review doctrine | PR template adversarial reviewer fields |
 | Production schema guard | `scripts/build.mjs`, `docs/DEPLOYMENT.md` |
 | Multi-lens review skills | `.agents/skills/dev-*-reviewer` |
 
@@ -116,7 +114,7 @@ These are the highest-ROI holes relative to the patterns above:
   documented “not refuted after N attempts.”
 - Schema: nonprod drift → serialized merge → guarded Production apply only.
 
-### Layer C — human / merge captain
+### Layer C — human maintainer
 
 - Product intent, hard blocks (secrets, pricing, legal, schema, Production
   writes), final exact-head merge, harness steering when failures repeat.
@@ -146,7 +144,6 @@ These are the highest-ROI holes relative to the patterns above:
 
 ## Pointers
 
-- Work packages for Codex: `docs/design/agent-quality-contract.md`
-- Efficiency / routing (existing): `docs/runbooks/agent-efficiency.md`
-- QA roles and adversarial prompts: `docs/runbooks/agent-qa-playbook.md`
-- Merge gate: `docs/runbooks/merge-cadence.md`
+- Work packages: `docs/design/agent-quality-contract.md`
+- Testing strategy: `docs/testing-strategy.md`
+- Contributor rules and gates: `AGENTS.md`

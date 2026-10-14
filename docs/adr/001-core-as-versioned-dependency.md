@@ -368,7 +368,7 @@ Suggested ownership after merge:
 | #460 | Checklist fires on pin advance with schema delta |
 | #462 | Promote interface: `(site, fromTag, toTag) → rehearse → promote → rollback` |
 | #464 | Pin record = exact tag string; no code-selection semantics |
-| #465 | cos-schema/cos-review on pin advances that include schema or Tier C |
+| #465 | schema/Tier C review on pin advances that include schema or Tier C |
 | #466 | Git-tag pin proof on one site; extraction not in scope |
 
 ---

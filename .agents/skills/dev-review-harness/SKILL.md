@@ -17,7 +17,7 @@ One reviewer wearing four hats in sequence tends to lead with whichever hat they
 ## When to Use
 - "Review this," "audit the app," "check for errors and UX issues," "is this ready to ship"
 - Before any production deploy that touches auth, payments, or a new user-facing flow
-- As the standing final step after any multi-agent implementation harness (see `docs/agent-harness.md`)
+- As the standing final step after any multi-agent implementation run
 
 ## The Four Lenses (run all four, every time — don't skip one because the diff "looks" UI-only or "looks" backend-only; the lenses regularly find issues outside their obvious domain)
 1. `dev-ui-ux-reviewer` — Nielsen's 10 heuristics + WCAG 2.2
@@ -28,7 +28,7 @@ One reviewer wearing four hats in sequence tends to lead with whichever hat they
 ## Workflow
 **Small diff (single PR, one session):** read each of the four SKILL.md files, walk the diff through all four checklists yourself in sequence, synthesize.
 
-**Large change (multi-file feature, prod-impacting, or output of another harness):** use the `Workflow` tool to run the four lenses as parallel agents against the live app/diff, each agent instructed to load and follow the matching SKILL.md, then a synthesis agent merges + dedupes + ranks. This mirrors the `Verify` phase pattern already used in this repo's implementation harness (see `docs/agent-harness.md`) — reuse that pattern rather than inventing a new one.
+**Large change (multi-file feature, prod-impacting, or output of another harness):** run the four lenses as parallel agents (or sub-agents, if your tool supports them) against the live app/diff, each agent instructed to load and follow the matching SKILL.md, then a synthesis agent merges + dedupes + ranks.
 
 **Always, regardless of size:** verify a finding against the actual running app/prod (screenshot, curl, query) before reporting it — a finding that only exists in a code read, not in the live behavior, gets flagged as unverified rather than reported as fact.
 
@@ -43,4 +43,4 @@ A single report: findings table (ranked), then a one-line heuristic verdict per 
 
 ## See Also
 - `dev-ui-ux-reviewer`, `dev-security-reviewer`, `dev-performance-reviewer`, `dev-code-quality-reviewer` — the four lenses
-- `docs/agent-harness.md` — this repo's multi-agent implementation-harness pattern, which this review harness is designed to follow as its final phase
+- `AGENTS.md` — the repository's contributor guide and gates

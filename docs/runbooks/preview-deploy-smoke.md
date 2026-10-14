@@ -50,7 +50,7 @@ protected Preview. Missing/invalid secret → the lane fails closed at
 ### Provision or rotate (OWNER-ONLY)
 
 Secret creation, rotation, and propagation are owner-only operations under
-repository and fleet policy. Agents may verify a secret's *existence* by name
+repository policy. Agents may verify a secret's *existence* by name
 and may prepare these commands, but the owner runs them. (The 2026-08-15
 initial provisioning was performed under the owner's explicit per-instance
 authorization; that authorization was one-time and is not standing policy.)

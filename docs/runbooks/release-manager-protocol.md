@@ -6,7 +6,7 @@
 **Gate matrix:** [`docs/release-architecture/release-gating-matrix.md`](../release-architecture/release-gating-matrix.md)  
 **Staged promote:** [`docs/release-architecture/staged-promotion-pipeline.md`](../release-architecture/staged-promotion-pipeline.md)  
 **Automation:** `scripts/release-manager/`  
-**Agent skill:** `release-manager` (Claude) / this runbook for any vendor
+**Agent skill:** `.agents/skills/release-manager` / this runbook for any agent or human
 
 This protocol is the operator charter for **everything a Release Manager may do**
 to keep Production deliberate, reviewable, and recoverable — **except rotating
@@ -131,7 +131,7 @@ source is wired up — that's a deliberate, larger decision, not a doc fix.
 **Currently live:** `required_status_checks.contexts = [quality,
 build-e2e-required, DCO]` only, `enforce_admins: false`,
 `required_approving_review_count: 0`. `review-evidence` is real (see
-`docs/runbooks/merge-cadence.md`) but is not in the required list, so it's
+`.github/workflows/pr-review-evidence.yml`) but is not in the required list, so it's
 informational, not a merge gate, until/unless harden mode is applied.
 
 ### 4.1 Required status check contexts (harden-mode target)
@@ -284,7 +284,7 @@ Never edit Production data by hand as a "fix."
 
 ---
 
-## 9. Merge captain rules (every PR)
+## 9. Merge rules (every PR)
 
 Before any merge to `main` or `release`:
 
@@ -292,7 +292,7 @@ Before any merge to `main` or `release`:
 2. No "merge while checks are still pending"  
 3. Independent review for Tier C (money / consent / auth / security / schema)  
 4. Schema PRs: Neon rehearsal job green (uses short-lived branch URI; **not** key rotation)  
-5. Cross-vendor: author ≠ sole reviewer  
+5. Independent review: author ≠ sole reviewer  
 
 If branch protection is not yet applied, the Release Manager **acts as soft gate**
 (refuse to merge, request re-run) and runs **harden** ASAP.
