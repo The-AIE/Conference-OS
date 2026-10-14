@@ -96,8 +96,12 @@ In plain terms: you can run, study, modify, and redistribute ConferenceOS. If
 you modify it and let people use your modified version over a network (for
 example, hosting it for your own conference), you must offer those users the
 source code of your modified version under the same license (AGPL section 13).
+Set `NEXT_PUBLIC_SOURCE_CODE_URL` to your repository at build time and the
+public footer's "Source code" link will point there.
 
 Contributions are accepted under the Developer Certificate of Origin; see
 [`CONTRIBUTING.md`](./CONTRIBUTING.md). The ConferenceOS and All Things AI names
-and logos are not licensed under the AGPL. Operator terms shown at first-run
-setup live in [`docs/EULA.md`](./docs/EULA.md).
+and logos are not licensed under the AGPL; see [`TRADEMARKS.md`](./TRADEMARKS.md).
+Third-party material bundled in this repository is listed with its license in
+[`NOTICE`](./NOTICE). Operator terms shown at first-run setup live in
+[`docs/EULA.md`](./docs/EULA.md).

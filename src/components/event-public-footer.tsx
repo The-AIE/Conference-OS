@@ -12,6 +12,7 @@ import {
   type NavLink,
 } from '@/lib/nav-items';
 import { isNavGroup } from '@/lib/public-event-nav';
+import { COPYRIGHT_NOTICE, LICENSE_NAME, LICENSE_URL, sourceCodeUrl } from '@/lib/legal/notices';
 import {
   resolveVisualTemplate,
   type VisualTemplateId,
@@ -266,11 +267,15 @@ export function EventPublicFooter({
             — the first AI-native, agent-run conference operating system.
           </p>
           <p>
-            &copy; {new Date().getFullYear()} Mark R. Hinkle. ConferenceOS is open source under the{' '}
-            <a href="https://www.gnu.org/licenses/agpl-3.0.html" className="underline" rel="license noopener noreferrer" target="_blank">
-              GNU AGPLv3
+            {COPYRIGHT_NOTICE}. ConferenceOS is open source under the{' '}
+            <a href={LICENSE_URL} className="underline" rel="license noopener noreferrer" target="_blank">
+              {LICENSE_NAME}
             </a>
-            .
+            {' '}·{' '}
+            <a href={sourceCodeUrl()} className="underline" rel="noopener noreferrer" target="_blank">
+              Source code
+            </a>
+            . ConferenceOS is a trademark of Mark R. Hinkle.
           </p>
         </div>
       </div>

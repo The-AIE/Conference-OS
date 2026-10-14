@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Mark R. Hinkle
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Prove that the repository's narrow historical suppressions do not turn the
 # hard-fail secret scan into a false green. The planted value is synthetic and
 # assembled at runtime so no credential-shaped literal enters git history.

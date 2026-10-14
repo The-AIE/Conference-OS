@@ -21,7 +21,7 @@
 
 ---
 
-Conference OS is a full-stack, proprietary conference management platform. This guide walks you through setting up the project locally and creating your first event.
+Conference OS is a full-stack, open source conference management platform, licensed under the GNU AGPL-3.0-or-later. This guide walks you through setting up the project locally and creating your first event.
 
 ## Prerequisites
 

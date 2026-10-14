@@ -1,6 +1,7 @@
 /**
  * Copyright (c) 2026 Mark R. Hinkle
- * SPDX-License-Identifier: AGPL-3.0-or-later
+ * Portions Copyright (c) 2023 shadcn (shadcn/ui, MIT License; see NOTICE)
+ * SPDX-License-Identifier: AGPL-3.0-or-later AND MIT
  */
 import * as React from "react"
 

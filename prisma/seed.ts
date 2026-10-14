@@ -852,42 +852,42 @@ async function seedDatabase(prisma: PrismaClient) {
   });
 
   // ─── SPONSORS ──────────────────────────────────────────
-  const openai = await prisma.sponsor.create({
+  const aether = await prisma.sponsor.create({
     data: {
       seedBatch,
-      companyName: 'OpenAI', website: 'https://openai.com',
-      logoUrl: '/sponsors/seed/openai.svg',
-      description: 'AI research and deployment company',
-      contactName: 'Dana Li', contactEmail: 'events@openai.com',
+      companyName: 'Aether Compute', website: 'https://example.com/aether-compute',
+      logoUrl: '/sponsors/space-jam/aether-compute.svg',
+      description: 'Fictional GPU cloud for model training and inference',
+      contactName: 'Dana Li', contactEmail: 'events@aether-compute.example.com',
     },
   });
 
-  const anthropic = await prisma.sponsor.create({
+  const kepler = await prisma.sponsor.create({
     data: {
       seedBatch,
-      companyName: 'Anthropic', website: 'https://anthropic.com',
-      logoUrl: '/sponsors/seed/anthropic.svg',
-      description: 'AI safety company building reliable AI systems',
-      contactName: 'Tom Nguyen', contactEmail: 'partnerships@anthropic.com',
+      companyName: 'Kepler Intelligence', website: 'https://example.com/kepler-intelligence',
+      logoUrl: '/sponsors/space-jam/kepler-intelligence.svg',
+      description: 'Fictional applied AI lab building reliable assistants',
+      contactName: 'Tom Nguyen', contactEmail: 'partnerships@kepler-intelligence.example.com',
     },
   });
 
-  const databricks = await prisma.sponsor.create({
+  const nova = await prisma.sponsor.create({
     data: {
       seedBatch,
-      companyName: 'Databricks', website: 'https://databricks.com',
-      logoUrl: '/sponsors/seed/databricks.svg',
-      description: 'Data and AI platform',
-      contactName: 'Nina Patel', contactEmail: 'events@databricks.com',
+      companyName: 'Nova Foundry', website: 'https://example.com/nova-foundry',
+      logoUrl: '/sponsors/space-jam/nova-foundry.svg',
+      description: 'Fictional data and AI platform',
+      contactName: 'Nina Patel', contactEmail: 'events@nova-foundry.example.com',
     },
   });
 
   // ─── EVENT SPONSORS ────────────────────────────────────
   await prisma.eventSponsor.createMany({
     data: [
-      { eventId: event.id, sponsorId: openai.id, tierId: platinum.id, boothNumber: 'A-1', paid: true, seedBatch },
-      { eventId: event.id, sponsorId: anthropic.id, tierId: gold.id, boothNumber: 'B-1', paid: true, seedBatch },
-      { eventId: event.id, sponsorId: databricks.id, tierId: silver.id, paid: true, seedBatch },
+      { eventId: event.id, sponsorId: aether.id, tierId: platinum.id, boothNumber: 'A-1', paid: true, seedBatch },
+      { eventId: event.id, sponsorId: kepler.id, tierId: gold.id, boothNumber: 'B-1', paid: true, seedBatch },
+      { eventId: event.id, sponsorId: nova.id, tierId: silver.id, paid: true, seedBatch },
     ],
   });
 

@@ -1,6 +1,6 @@
 # Conference OS — Feature List
 
-> **A comprehensive, proprietary conference management platform**
+> **A comprehensive, open source conference management platform (AGPL-3.0-or-later)**
 >
 > ## ⚠️ Stale — last updated 2026-03-19, over 1,000 commits ago
 >

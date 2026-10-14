@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Mark R. Hinkle
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Promote a verified main SHA to release and optionally tag.
 # Defaults to dry-run. Pass --apply to push.
 #

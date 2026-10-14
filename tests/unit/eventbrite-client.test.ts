@@ -202,7 +202,7 @@ describe("EventbriteClient", () => {
   });
 
   describe("parseRateLimitResetSeconds", () => {
-    it("parses the reset= token out of a real x-rate-limit header", () => {
+    it("parses the reset= token out of an x-rate-limit header (shape copied from Eventbrite, values fake)", () => {
       expect(
         parseRateLimitResetSeconds(
           "token:EXAMPLETOKEN0000000A 2000/2000 reset=1963s, key:EXAMPLEKEY00000000 2000/2000 reset=1963s",

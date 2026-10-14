@@ -519,7 +519,7 @@ outcomes and making governance enforcement as strong as the written doctrine.
 
 ### The product
 
-ConferenceOS is a proprietary conference operating system. One organization
+ConferenceOS is an open source (AGPL-3.0-or-later) conference operating system. One organization
 can use one deployment to run multiple events while keeping event operations
 properly scoped. The product brings together public event pages, calls for
 proposals, speaker review, schedules, tickets and registration, check-in,

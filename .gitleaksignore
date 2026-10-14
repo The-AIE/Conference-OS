@@ -30,10 +30,12 @@ c82a3a35ecbdb30003cd3c5c8a03a8685f7f12d0:.gitleaksignore:generic-api-key:13
 # every one of the following by reading the actual matched text (not just
 # the redacted CI log) — all fourteen are literal placeholder strings in
 # docs/skills/test fixtures, never real credentials:
-#   - eventbrite-client.test.ts: a fabricated rate-limit-header value in a
-#     parser unit test — not real API-key material. (Quoting the literal
-#     here would itself retrigger the rule against this file's own diff, per
-#     the #1249 entry above — described, not quoted.)
+#   - eventbrite-client.test.ts: CORRECTION (2026-10-14, #2289): this was
+#     NOT fabricated. #1227 copied a live Eventbrite x-rate-limit header
+#     (OAuth token + app key) from a real curl. The tree now uses fake
+#     values; the credential must be revoked, and the public repo's history
+#     is scrubbed by scripts/oss/scrub-public-history.sh. The entries stay
+#     only because this private repo's history cannot be rewritten.
 #   - promotions-client.tsx:105: not a secret at all — a false match on a
 #     component prop assignment (LinkedIn-campaigns state initializer), not
 #     a credential value.
