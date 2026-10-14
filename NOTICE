@@ -94,7 +94,9 @@ SOFTWARE.
 ------------------------------------------------------------------------------
 3. shadcn/ui components
 ------------------------------------------------------------------------------
-Files: src/components/ui/* (generated from shadcn/ui, then modified)
+Files: src/components/ui/{badge,button,card,input,label,select,table,textarea}.tsx
+       (generated from shadcn/ui, then modified; each file is marked
+       SPDX-License-Identifier: AGPL-3.0-or-later AND MIT)
 Source: https://github.com/shadcn-ui/ui
 License: MIT
 
@@ -136,7 +138,7 @@ License: SIL Open Font License 1.1. Full text: public/fonts/OFL.txt
 Demo sponsor logos, partner logos, speaker portraits, and event art for the
 fictional demo events (public/sponsors/space-jam, public/sponsors/orbital-summit,
 public/partners/space-jam, public/avatars/space-jam, public/events/ai-space-jam,
-public/events/orbital-summit-2026) were generated for this project and depict
+public/events/orbital-summit-2026, public/alien-abduction.webp) were generated for this project and depict
 no real company or person. They are covered by the AGPL with the rest of the
 repository.
 

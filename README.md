@@ -96,8 +96,8 @@ In plain terms: you can run, study, modify, and redistribute ConferenceOS. If
 you modify it and let people use your modified version over a network (for
 example, hosting it for your own conference), you must offer those users the
 source code of your modified version under the same license (AGPL section 13).
-Set `NEXT_PUBLIC_SOURCE_CODE_URL` to your repository and the public footer's
-"Source code" link will point there.
+Set `NEXT_PUBLIC_SOURCE_CODE_URL` to your repository at build time and the
+public footer's "Source code" link will point there.
 
 Contributions are accepted under the Developer Certificate of Origin; see
 [`CONTRIBUTING.md`](./CONTRIBUTING.md). The ConferenceOS and All Things AI names

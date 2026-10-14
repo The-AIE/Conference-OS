@@ -15,8 +15,9 @@
 export const LICENSE_HEADER_PATHSPECS = [
   "src/*.ts", "src/*.tsx", "src/**/*.ts", "src/**/*.tsx", "src/**/*.css",
   "prisma/*.ts", "prisma/**/*.ts", ":!prisma/migrations",
-  "scripts/*.ts", "scripts/*.mjs", "scripts/*.js", "scripts/*.sh", "scripts/**/*.sh",
-  "tests/**/*.ts", "tests/**/*.tsx",
+  "scripts/*.ts", "scripts/*.mjs", "scripts/*.js", "scripts/*.sh",
+  "scripts/**/*.ts", "scripts/**/*.mjs", "scripts/**/*.js", "scripts/**/*.sh",
+  "tests/**/*.ts", "tests/**/*.tsx", "tests/**/*.mjs", "tests/**/*.js",
   "verification/**/*.mjs", "verification/**/*.js",
   ":(glob)*.config.ts", ":(glob)*.config.mjs",
   ":!*.d.ts",
