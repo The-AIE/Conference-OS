@@ -150,7 +150,33 @@ describe('HOME_HERO renderer (#1983)', () => {
     expect(html).toContain(`href="${MEETUP}"`);
     expect(html).not.toContain('target="_blank"');
     expect(html).toMatch(/<img[^>]*src="\/brand\/hero-poster\.webp"[^>]*alt="Attendees at All Things AI"/);
-    expect(html).not.toContain('font-bold');
+    // The hero's own type is never bold. The next-event strip's countdown has
+    // its own treatment and now server-renders a placeholder (#2292).
+    expect(html.slice(0, html.indexOf('data-home-hero-next-event'))).not.toContain('font-bold');
+  });
+
+  it('fetches the poster (the LCP element) at high priority (#2292)', () => {
+    const html = markup(FULL);
+    expect(html).toMatch(/<img[^>]*src="\/brand\/hero-poster\.webp"[^>]*fetchPriority="high"/);
+    expect(html).not.toMatch(/<img[^>]*src="\/brand\/hero-poster\.webp"[^>]*loading="lazy"/);
+  });
+
+  it('reserves the countdown space in server markup so hydration does not shift the hero (#2292)', () => {
+    const html = markup(FULL);
+    expect(html).toContain('data-countdown-pending="true"');
+    expect(html).toMatch(/<div[^>]*class="[^"]*invisible[^"]*"[^>]*aria-hidden="true"/);
+  });
+
+  it('reserves no countdown space when the featured event has already started (#2292)', () => {
+    const started = {
+      ...featured,
+      startDate: new Date('2020-04-18T12:00:00Z'),
+      endDate: new Date('2020-04-20T12:00:00Z'),
+    };
+    const html = markup(FULL, context({ featured: started }));
+    expect(html).toContain('data-home-hero-next-event');
+    expect(html).not.toContain('data-countdown-pending');
+    expect(html).not.toContain('Counting down to');
   });
 
   it('server markup never carries a video or the autoplay attribute (reduced-motion safe)', () => {

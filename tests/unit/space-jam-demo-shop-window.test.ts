@@ -117,4 +117,11 @@ describe('speaker surfaces use bleed portraits, not circular avatars (#918)', ()
     expect(directory).toContain('eventCardFeatureImageUrl');
     expect(directory).toContain('data-testid="event-card-feature"');
   });
+
+  it('event card feature images load lazily below the hero (#2292)', () => {
+    const directory = source('src/components/events-directory.tsx');
+    const img = directory.slice(directory.indexOf('src={featureImageUrl}'), directory.indexOf('data-testid="event-card-feature"'));
+    expect(img).toContain('loading="lazy"');
+    expect(img).toContain('decoding="async"');
+  });
 });
