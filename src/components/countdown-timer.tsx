@@ -10,7 +10,17 @@
  * brand blue, dark space section.
  */
 
+import { useSyncExternalStore } from 'react';
 import { useCountdown } from '@/lib/hooks/use-countdown';
+
+const noopSubscribe = () => () => {};
+
+/** False on the server and during hydration, true after. */
+function useHydrated(): boolean {
+  return useSyncExternalStore(noopSubscribe, () => true, () => false);
+}
+
+const UNIT_LABELS = ['Days', 'Hours', 'Min', 'Sec'] as const;
 
 interface CountdownTimerProps {
   targetDate: string; // ISO string
@@ -21,15 +31,17 @@ interface CountdownTimerProps {
 
 export function CountdownTimer({ targetDate, eventName, eventHref }: CountdownTimerProps) {
   const remaining = useCountdown(targetDate);
+  const hydrated = useHydrated();
 
-  if (!remaining) return null;
-
-  const units: Array<[string, number]> = [
-    ['Days', remaining.days],
-    ['Hours', remaining.hours],
-    ['Min', remaining.minutes],
-    ['Sec', remaining.seconds],
-  ];
+  // #2292: the clock never renders on the server (no stale time in HTML), but
+  // returning null there made the countdown pop in after hydration and shift
+  // the hero. Until hydration, hold its space with invisible digits.
+  if (!remaining && hydrated) return null;
+  const pending = !remaining;
+  const values = remaining
+    ? [remaining.days, remaining.hours, remaining.minutes, remaining.seconds]
+    : [0, 0, 0, 0];
+  const units = UNIT_LABELS.map((label, i) => [label, values[i]] as const);
 
   return (
     <div className="text-center">
@@ -41,7 +53,11 @@ export function CountdownTimer({ targetDate, eventName, eventHref }: CountdownTi
       ) : (
         <p className="mb-4 text-lg font-bold text-white">{eventName}</p>
       )}
-      <div className="flex items-center justify-center gap-3 sm:gap-6">
+      <div
+        className={`flex items-center justify-center gap-3 sm:gap-6${pending ? ' invisible' : ''}`}
+        aria-hidden={pending || undefined}
+        data-countdown-pending={pending || undefined}
+      >
         {units.map(([label, value]) => (
           <div key={label} className="flex flex-col items-center">
             {/* Smaller than the hero's primary button on desktop: the reason to

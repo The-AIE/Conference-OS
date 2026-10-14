@@ -160,6 +160,9 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
             <img
               src={featureImageUrl}
               alt=""
+              // #2292: cards sit below the hero; eager loads cost ~1.2 MB on first paint.
+              loading="lazy"
+              decoding="async"
               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transform-none motion-reduce:transition-none"
               data-testid="event-card-feature"
             />

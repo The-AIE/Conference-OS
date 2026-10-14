@@ -4,11 +4,18 @@
  */
 
 import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from '../helpers/component-render';
 
+const clock = vi.hoisted(() => ({
+  remaining: { days: 219, hours: 4, minutes: 5, seconds: 6 } as
+    | { days: number; hours: number; minutes: number; seconds: number }
+    | null,
+}));
+
 vi.mock('@/lib/hooks/use-countdown', () => ({
-  useCountdown: () => ({ days: 219, hours: 4, minutes: 5, seconds: 6 }),
+  useCountdown: () => clock.remaining,
 }));
 
 import { CountdownTimer } from '@/components/countdown-timer';
@@ -35,5 +42,27 @@ describe('CountdownTimer', () => {
     expect(container.querySelector('a')).toBeNull();
     expect(container.textContent).toContain('All Things AI 2027');
     expect(container.textContent).toContain('219');
+  });
+
+  it('holds its space with invisible, aria-hidden digits in server markup (#2292)', () => {
+    // The real hook's server snapshot is null: no stale clock in HTML.
+    clock.remaining = null;
+    const html = renderToStaticMarkup(
+      createElement(CountdownTimer, { ...BASE, eventHref: null }),
+    );
+    expect(html).toContain('All Things AI 2027');
+    expect(html).toContain('data-countdown-pending="true"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toMatch(/class="[^"]*invisible/);
+    clock.remaining = { days: 219, hours: 4, minutes: 5, seconds: 6 };
+  });
+
+  it('renders nothing after hydration once the event has started', () => {
+    clock.remaining = null;
+    const { container } = render(
+      createElement(CountdownTimer, { ...BASE, eventHref: null }),
+    );
+    expect(container.innerHTML).toBe('');
+    clock.remaining = { days: 219, hours: 4, minutes: 5, seconds: 6 };
   });
 });
