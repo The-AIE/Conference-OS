@@ -291,10 +291,11 @@ describe('All Things AI site footer seed (#2282)', () => {
       'Community',
       'Connect',
     ]);
-    const email = columns
+    const contact = columns
       .flatMap((column) => column.children)
-      .find((link) => link.href.startsWith('mailto:'));
-    expect(email?.external).toBeUndefined();
+      .find((link) => link.label === 'Contact Us');
+    expect(contact?.href).toBe('https://allthingsai.org/contact');
+    expect(contact?.external).toBeUndefined();
     const linkedin = columns
       .flatMap((column) => column.children)
       .find((link) => link.label === 'LinkedIn');

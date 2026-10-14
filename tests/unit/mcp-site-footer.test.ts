@@ -296,10 +296,11 @@ describe('get_site_footer (#2283)', () => {
       .flatMap((column) => column.links)
       .find((link) => link.label === 'Newsletter');
     expect(newsletter?.external).toBe(true);
-    const email = result.columns
+    const contact = result.columns
       .flatMap((column) => column.links)
-      .find((link) => link.href.startsWith('mailto:'));
-    expect(email?.external).toBe(false);
+      .find((link) => link.label === 'Contact Us');
+    expect(contact?.href).toBe('https://allthingsai.org/contact');
+    expect(contact?.external).toBe(false);
     expect(result.blurb).toBeNull();
     expect(result.regionLine).toBeNull();
     expect(JSON.stringify(result)).not.toContain('Powered by ConferenceOS');

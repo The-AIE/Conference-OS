@@ -87,14 +87,19 @@ export const ATAI_HEADER_GROUPS: readonly AtaiChromeGroup[] = [
   },
 ];
 
-/** Footer link columns, in allthingsai.org order: Conference, Community, Connect. */
+/**
+ * Footer link columns. Mirrors the live allthingsai.org footer as of
+ * 2026-10-14. These are defaults organizers can override (#2282 editor,
+ * #2283 MCP). Event pages this site owns (Keystone, 2026, 2025) stay local
+ * routes in the same tab; on allthingsai.org those three leave the site.
+ */
 export const ATAI_FOOTER_COLUMNS: readonly AtaiChromeGroup[] = [
   {
     label: 'Conference',
     children: [
       { label: 'All Things AI 2027', href: site('/conference') },
-      { label: '2027 event page', href: ATAI_2027_EVENT_HREF },
-      // Mark, 2026-10-11: the year archives live on this site now.
+      { label: 'ATAI Executive Summit', href: site('/executive-summit') },
+      { label: 'Keystone Executive Summit', href: '/events/keystone-ai-leadership-summit-2027' },
       { label: '2026 Conference', href: '/events/all-things-ai-2026' },
       { label: '2025 Conference', href: '/events/all-things-open-ai-2025' },
     ],
@@ -102,29 +107,23 @@ export const ATAI_FOOTER_COLUMNS: readonly AtaiChromeGroup[] = [
   {
     label: 'Community',
     children: [
-      { label: 'Newsletter', href: ATAI_NEWSLETTER_URL, newTab: true },
-      { label: 'Events', href: '/' },
+      { label: 'Events', href: site('/events') },
       { label: 'Meetups', href: site('/meetups') },
-      { label: 'Webinars', href: site('/webinars') },
-      { label: 'The Industry', href: site('/industry') },
-      { label: 'AI Skills for Work', href: site('/ai-fluency') },
+      { label: 'Sponsors', href: site('/sponsors') },
       { label: 'Community Partners', href: site('/partners') },
       { label: 'Advisory Board', href: site('/advisory-board') },
-      { label: 'Contact Us', href: ATAI_CONTACT_URL },
       { label: 'Speakers', href: site('/speakers') },
-      { label: 'Session Archive', href: site('/sessions') },
-      { label: 'AI Calendar', href: site('/ai-calendar') },
-      { label: 'FAQ', href: site('/#faq') },
     ],
   },
   {
     label: 'Connect',
     children: [
-      { label: 'info@allthingsai.org', href: 'mailto:info@allthingsai.org' },
+      { label: 'Contact Us', href: ATAI_CONTACT_URL },
+      { label: 'Newsletter', href: ATAI_NEWSLETTER_URL, newTab: true },
+      { label: 'Webinars', href: site('/webinars') },
       { label: 'LinkedIn', href: 'https://www.linkedin.com/company/all-things-ai-live/', newTab: true },
       { label: 'YouTube', href: 'https://www.youtube.com/@AllThingsAILive', newTab: true },
       { label: 'X (Twitter)', href: 'https://x.com/allthingsailive', newTab: true },
-      { label: 'AI Meetup', href: 'https://www.meetup.com/all-things-ai-live/', newTab: true },
     ],
   },
 ];

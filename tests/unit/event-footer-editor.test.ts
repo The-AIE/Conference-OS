@@ -223,9 +223,9 @@ describe('EventFooterEditor first-save materialize (#1232)', () => {
     expect(meetups?.visible).toBe(false);
     expect(meetups?.href).toBe('https://allthingsai.org/meetups');
     expect(meetups?.external).toBe(false);
-    const email = payload.items.find((item) => item.label === 'info@allthingsai.org');
-    expect(email?.href).toBe('mailto:info@allthingsai.org');
-    expect(email?.external).toBe(false);
+    const contact = payload.items.find((item) => item.label === 'Contact Us');
+    expect(contact?.href).toBe('https://allthingsai.org/contact');
+    expect(contact?.external).toBe(false);
     const linkedin = payload.items.find((item) => item.label === 'LinkedIn');
     expect(linkedin?.external).toBe(true);
     expect(linkedin?.visible).toBe(true);

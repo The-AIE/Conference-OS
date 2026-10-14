@@ -147,10 +147,9 @@ describe('All Things AI site chrome', () => {
     const local = links.filter((l) => l.href.startsWith('/')).map((l) => `${l.label} ${l.href}`);
     expect(local.sort()).toEqual(
       [
-        '2027 event page /events/all-things-ai-2027',
         'Save the Date for ATAI 2027 /events/all-things-ai-2027/save-the-date',
         'All Events /',
-        'Events /',
+        'Keystone Executive Summit /events/keystone-ai-leadership-summit-2027',
         '2026 Conference /events/all-things-ai-2026',
         '2025 Conference /events/all-things-open-ai-2025',
       ].sort()
@@ -160,6 +159,51 @@ describe('All Things AI site chrome', () => {
       expect(link.href).toMatch(/^(https:\/\/|mailto:)/);
       if (link.href.startsWith('https://allthingsai.org')) expect(link.newTab).toBeFalsy();
     }
+  });
+
+  it('pins every live allthingsai.org footer column link as of 2026-10-14', () => {
+    const pinned = ATAI_FOOTER_COLUMNS.map((column) => ({
+      label: column.label,
+      children: column.children.map((link) => ({
+        label: link.label,
+        href: link.href,
+        newTab: link.newTab === true,
+      })),
+    }));
+    expect(pinned).toEqual([
+      {
+        label: 'Conference',
+        children: [
+          { label: 'All Things AI 2027', href: 'https://allthingsai.org/conference', newTab: false },
+          { label: 'ATAI Executive Summit', href: 'https://allthingsai.org/executive-summit', newTab: false },
+          { label: 'Keystone Executive Summit', href: '/events/keystone-ai-leadership-summit-2027', newTab: false },
+          { label: '2026 Conference', href: '/events/all-things-ai-2026', newTab: false },
+          { label: '2025 Conference', href: '/events/all-things-open-ai-2025', newTab: false },
+        ],
+      },
+      {
+        label: 'Community',
+        children: [
+          { label: 'Events', href: 'https://allthingsai.org/events', newTab: false },
+          { label: 'Meetups', href: 'https://allthingsai.org/meetups', newTab: false },
+          { label: 'Sponsors', href: 'https://allthingsai.org/sponsors', newTab: false },
+          { label: 'Community Partners', href: 'https://allthingsai.org/partners', newTab: false },
+          { label: 'Advisory Board', href: 'https://allthingsai.org/advisory-board', newTab: false },
+          { label: 'Speakers', href: 'https://allthingsai.org/speakers', newTab: false },
+        ],
+      },
+      {
+        label: 'Connect',
+        children: [
+          { label: 'Contact Us', href: 'https://allthingsai.org/contact', newTab: false },
+          { label: 'Newsletter', href: 'https://news.allthingsai.org', newTab: true },
+          { label: 'Webinars', href: 'https://allthingsai.org/webinars', newTab: false },
+          { label: 'LinkedIn', href: 'https://www.linkedin.com/company/all-things-ai-live/', newTab: true },
+          { label: 'YouTube', href: 'https://www.youtube.com/@AllThingsAILive', newTab: true },
+          { label: 'X (Twitter)', href: 'https://x.com/allthingsailive', newTab: true },
+        ],
+      },
+    ]);
   });
 
   it('renders the site bar with menus, contact and updates icons, and the search pill', async () => {
