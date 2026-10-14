@@ -134,7 +134,7 @@ with `TicketType.isVirtual`) and the daily Beehiiv → COS reconcile both use
 read-then-create; concurrent paths for the same session + email can insert
 duplicate rows. Mitigate in a follow-up: additive
 `@@unique([virtualSessionId, email])` plus upsert on both creation paths
-(#578). Schema change must go through the `cos-schema` claimant (not this
+(#578). Schema change must go through the single schema claimant (not this
 PR / #469).
 
 ## Re-audit checklist (when enabling ops)

@@ -13,7 +13,6 @@ This document is the single source of truth for what "passes" means. It is refer
 - `docs/SECURITY-CHECKLIST.md` (QA adjacency)
 - `docs/testing-strategy.md` (load layer)
 - `docs/runbooks/scale-acceptance-gate.md` (detailed scenario matrix and thresholds)
-- `docs/runbooks/agent-qa-playbook.md`
 
 **Related work**
 

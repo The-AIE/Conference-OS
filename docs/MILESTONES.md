@@ -120,68 +120,15 @@ from this list.
 
 ---
 
-## Agent rules
+## Working on milestone issues
 
-1. **Claim scope** in an open PR body before mutating; one worktree per session
-   (`docs/concurrent-agents.md`).
-2. Work **Mercury (1.0)** issues. **Earth (3.0)** (the `later`-labeled parking lot) is skip-by-default
-   unless Mark explicitly re-prioritizes an item. **Venus (2.0)** is empty — nothing to pull yet.
-3. **Schema** stays single-claimant and additive-only.
-4. **Tier C** (encryption, consent, auth) needs review — not a firehose merge.
-5. Re-check the milestone board before fan-out; this doc can lag GitHub by a day.
-
----
-
-## Fleet efficiency contract
-
-Milestones choose *what* to work on. This contract keeps **velocity up, quality held, and tokens
-down**. Full doctrine: `docs/runbooks/agent-efficiency.md`.
-
-### Before any model call
-
-**Caveat (2026-07-30, unresolved):** both scripts below still key off the old `M0`–`M3`
-milestone scheme (see the known-gap callout at the top of this doc) and have not been updated
-for Mercury/Venus/Earth. Their milestone-derived output/gating may be wrong for any issue
-milestoned after today's reorg — verify against `gh issue view <n> --json milestone,labels`
-before trusting a PASS or a FAIL from step 2 on milestone grounds specifically.
-
-```bash
-# 1) Live board
-node scripts/generate-status.mjs
-
-# 2) Deterministic gate — exit 1 means do not dispatch
-node scripts/agent-preflight.mjs --issue <n>
-
-# 3) Bounded worker brief (one issue → one PR contract)
-node scripts/agent-dispatch-packet.mjs --issue <n>
-```
-
-Paste the dispatch packet into the worker. Do **not** paste the full backlog, green CI logs, or a
-re-summary of `AGENTS.md`.
-
-### Parallelism and review depth
-
-| Phase | Mutating lanes | Model | Review |
-|-------|----------------:|-------|--------|
-| **Mercury (1.0)** | up to 3 | mid default | full on consent/encryption; spot-check rest |
-| **Venus (2.0)** | up to 2, non-overlapping lanes only (active since 2026-08-06 — see change log) | mid default | full on schema/Tier C; spot-check rest |
-| **Earth (3.0)** | 0 (skip-by-default parking lot) | — | — |
-
-### Session shape
-
-- **Worker:** one issue → one worktree → one PR → exit with the PASS/FAIL contract.
-- **Coordinator:** dispatch + merge queue only; checkpoint before half context; never accumulate a
-  multi-issue merge train in one session.
-- **Push** is a review checkpoint, not an autosave (see agent-efficiency runbook).
-
-### Preflight flags (escape hatches)
-
-| Flag | When |
-|------|------|
-| `--allow-later` | Mark re-prioritized an Earth (3.0)-milestoned/`later`-labeled issue |
-| `--allow-claimed` | Taking over a dead claim (confirm first) |
-| `--allow-existing-pr` | Continuing work on an already-open PR |
-| `--force` on dispatch-packet | Inspect packet despite blockers |
+1. Pick issues from **Mercury (1.0)** first. **Earth (3.0)** (the `later`-labeled parking lot) is
+   skip-by-default unless a maintainer re-prioritizes an item.
+2. Follow [`AGENTS.md`](../AGENTS.md) for setup, the gates, schema rules, and PR expectations.
+3. **Schema** changes stay additive-only, one schema PR at a time.
+4. Security-sensitive work (encryption, consent, auth, payments) gets a full review, not a
+   spot check.
+5. Re-check the milestone board on GitHub before starting; this doc can lag GitHub by a day.
 
 ---
 
@@ -190,8 +137,8 @@ re-summary of `AGENTS.md`.
 | Date | Change |
 |------|--------|
 | 2026-07-30 | Reorganized again per Mark: **1.0 → Mercury (1.0)**, new **Venus (2.0)** reserved empty for the next release, all `later`-labeled open issues (10) → **Earth (3.0)**. Everything else open (46 issues, excluding meta #673) → Mercury. 1.0/1.1/Enhancements/Mars/Uranus milestones closed (all now 0 open). |
-| 2026-08-06 | **Venus is no longer empty in practice.** Production Hub (#969–#972 closed; #973 Playbook in flight), Beehiiv onboarding (#79), demo shop-window (#918), CRM epic (#875, schema-gated), and related Venus-milestone issues are active next-release work. Prefer Mercury for launch path, but agents may take **non-overlapping Venus lanes** while Mercury PRs sit in CI/review. Track live claims in `docs/fleet-board.md` + open PR bodies — not this table's open counts (always re-query GitHub). |
+| 2026-08-06 | **Venus is no longer empty in practice.** Production Hub (#969–#972 closed; #973 Playbook in flight), Beehiiv onboarding (#79), demo shop-window (#918), CRM epic (#875, schema-gated), and related Venus-milestone issues are active next-release work. Prefer Mercury for launch path, but agents may take **non-overlapping Venus lanes** while Mercury PRs sit in CI/review. Track live work in open PR bodies — not this table's open counts (always re-query GitHub). |
 | 2026-07-27 | Ticket Tailor chosen as the ticketing platform after a ten-platform evaluation; #781–#785 rescoped, Luma epic (#512–#514) superseded to Enhancements. Spec at `docs/integrations/ticket-tailor.md`. |
 | 2026-07-27 | Replaced M0–M3 with **1.0 / 1.1 / Enhancements**; M0–M3 closed. Ticket sales deferred to ~Oct 2026, which moved the entire money path out of the near term. Scope doc: `docs/MVP-1.0.md`. |
 | 2026-07-26 | Created M0–M3; parked CE/Credly, matchmaking, ads, 10k, reminders, hotel, walkthroughs, IP legal, AI recap, demo avatars into M3. |
-| 2026-07-26 | Agent efficiency harness: `agent-preflight`, `agent-dispatch-packet`, milestone-filtered `generate-status`, fleet efficiency contract. |
+| 2026-07-26 | Agent efficiency harness: `agent-preflight`, `agent-dispatch-packet`, milestone-filtered `generate-status`. |

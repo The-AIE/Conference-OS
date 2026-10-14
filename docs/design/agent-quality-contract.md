@@ -1,6 +1,8 @@
 # Design: Agent Quality Contract
 
-**Status:** suggestions for implementation (Codex / next worker)  
+**Status:** historical design proposal (2026-07-26). Some runbooks and
+platform names cited below described the original author's private agent setup
+and have since been removed from the tree; they are kept here as written.  
 **Date:** 2026-07-26  
 **Research:** `docs/research/agentic-code-quality.md`  
 **Owner decision needed:** none for AQ-1–AQ-5 (enforce existing policy); AQ-6–AQ-7 may need Mark if they change merge rules or spend.
@@ -44,7 +46,7 @@ Each package is one issue-sized PR. Close criteria are exact. Prefer
   Verify: <commands + pass/fail>
   Todo_delta: <spec todos before→after or n/a>
   Tier_C: yes|no
-  Reviewer_platform: <claude|codex|grok|vercel-agent|human|n/a>
+  Reviewer_platform: <ai-agent|human|n/a>
   Blocker: <none or one line>
   ```
 
@@ -74,10 +76,10 @@ Each package is one issue-sized PR. Close criteria are exact. Prefer
 **Scope:**
 
 - Update `.github/pull_request_template.md`:
-  - Implementer platform: `claude | codex | grok | hermes | human`
+  - Implementer platform: `ai-agent | human`
   - Reviewer platform: must differ when Tier is B or C (or always for Tier C)
   - Exact-head SHA of the review (must match “Head SHA” under verification)
-  - Link/URL to review comment or `CODEX REVIEW RESULT` / Vercel Agent
+  - Link/URL to the review comment
 - Keep existing exact-head checkboxes; do not delete them.
 - Optionally add a short “Agent quality” subsection pointing at
   `docs/design/agent-quality-contract.md`.
@@ -224,7 +226,7 @@ Create with `gh issue create` when ready; labels: `agent-harness`,
 | AQ-6 | Harness steering write-back checklist | S | — |
 | AQ-7 | AI-ready surface weekly pure-extraction process | S | — |
 
-## Implementation notes for Codex
+## Implementation notes
 
 1. Read `docs/research/agentic-code-quality.md` once; do not re-research.
 2. Check open PR body claims before touching `scripts/agent-*.mjs` — if

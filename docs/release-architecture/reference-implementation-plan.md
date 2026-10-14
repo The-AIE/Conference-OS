@@ -17,7 +17,7 @@ Prove epic #293 on **one** consumer path end to end:
 > **Pin** an exact core version → **run** production on that pin → **stage** an
 > upgrade → **promote** or **roll back** deliberately.
 
-This is a **proving run**, not a fleet rollout. Prefer the current production
+This is a **proving run**, not a multi-site rollout. Prefer the current production
 ConferenceOS deployment as the first “site” (Phase A git-tag pin per ADR-001).
 Do **not** require package extraction or a second Vercel project for the proof.
 

@@ -14,7 +14,8 @@ or later (AGPL-3.0-or-later). These skills ship under the same license.
 ## Who it's for
 
 Organizers and operators (and their agents). To change **code** (features,
-fixes, schema, deploys), use the `conference-os-dev` plugin instead.
+fixes, schema, deploys), follow the repository's
+[`AGENTS.md`](../../AGENTS.md) instead.
 
 ## Install (Claude Code plugin)
 

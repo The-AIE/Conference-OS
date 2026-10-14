@@ -248,8 +248,8 @@ a backstop.
 
 Run it **yourself** rather than delegating to an agent session. Not because an
 agent would mishandle it, but because there is no reason for 50 production
-secrets to exist in a transcript — and Claude Code's own classifier will block
-the pull anyway.
+secrets to exist in a transcript — and many coding agents' own safety checks will
+block the pull anyway.
 
 ## 5. Reading a value back
 

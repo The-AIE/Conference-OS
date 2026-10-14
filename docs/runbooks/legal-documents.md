@@ -67,5 +67,3 @@ doesn't get "simplified" back into this shape later:
 
 - Issue/PR #20, #1288, #1291 — the legal-entity-fields and
   TermsAcceptance/clickwrap lanes.
-- `docs/process/fleet-doctrine-2026-08-10.md` — the review doctrine that
-  caught the version-binding gap before merge.

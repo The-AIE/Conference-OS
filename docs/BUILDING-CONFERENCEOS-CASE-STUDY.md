@@ -1027,8 +1027,8 @@ recovery operation from a stash.
 A git worktree gives each mutating session its own directory and branch while
 sharing repository objects. This stops file-level collisions. An issue
 assignment and a unique pull-request claim stop two agents from solving the
-same logical problem. The full protocol is in
-[concurrent-agents.md](./concurrent-agents.md).
+same logical problem. The full protocol is reproduced in the PDF evidence
+appendices.
 
 ### Vendor diversity and role routing
 
@@ -1077,8 +1077,8 @@ Each role has a different incentive and authority:
 
 If the reviewer fixes the candidate, that reviewer becomes an implementer for
 the new head and a new independent review is needed. If the merge captain
-repairs the branch, the same problem occurs. The complete state machine is in
-[three-role-pr-workflow.md](./runbooks/three-role-pr-workflow.md).
+repairs the branch, the same problem occurs. The complete state machine is
+reproduced in the PDF evidence appendices.
 
 ### Bot authorship and provenance
 
@@ -1807,7 +1807,7 @@ bounded documentation contract. The measurements use these definitions:
 | Workflow volume | GitHub Actions `workflow_runs` created from 2026-07-01 through the snapshot, grouped by workflow and current conclusion |
 | Authenticated review | Issue comments containing a syntactically valid `review-evidence:v1` block whose `performed_via_github_app.slug` is `chatgpt-codex-connector`; grouped by exact head, result, and PR |
 | CodeRabbit and Devin coverage | GitHub PR review records and review-thread comments through the snapshot, grouped by authenticated bot login, review commit, state, and PR; comments are feedback events, not deduplicated bugs |
-| Outcome-ledger findings | Parsed records in `docs/process/outcome-ledger.jsonl`; enumerated must-fix and other-catch records are reported separately from summary-only rounds |
+| Outcome-ledger findings | Parsed records in the outcome ledger (PDF evidence appendix J); enumerated must-fix and other-catch records are reported separately from summary-only rounds |
 | Snyk use | Recorded Snyk scan issues, `.snyk` policy, security workflow configuration, and a dated sample of GitHub Actions logs; no secret value was read |
 | Dependabot flow | GitHub PRs authored by `dependabot[bot]`, resolved by the snapshot; merged and closed-unmerged are reported separately |
 | Governance exceptions | Post-snapshot 1.0 closeout audit of exact owner commands, independent exact-head evidence, merge records, and machine-accepted markers; excluded from the dated throughput totals |
@@ -1833,14 +1833,14 @@ figures.
 | Complete user and role manual | [user/README.md](./user/README.md) |
 | Agent operations in the product | [user/using-agents.md](./user/using-agents.md) |
 | Repository rules and owner gates | [AGENTS.md](../AGENTS.md) |
-| Concurrent-agent protocol | [concurrent-agents.md](./concurrent-agents.md) |
-| Implementer/reviewer/merge roles | [three-role-pr-workflow.md](./runbooks/three-role-pr-workflow.md) |
+| Concurrent-agent protocol | PDF evidence appendix B |
+| Implementer/reviewer/merge roles | PDF evidence appendix C |
 | Testing philosophy | [testing-strategy.md](./testing-strategy.md) |
 | MCP permissions | [MCP-RBAC.md](./MCP-RBAC.md) |
 | Deployment topology | [DEPLOYMENT.md](./DEPLOYMENT.md) |
 | Release and rollback | [RELEASING.md](./RELEASING.md) |
 | Known risks | [RISKS.md](./RISKS.md) |
-| AI fleet doctrine | [fleet-doctrine-2026-08-10.md](./process/fleet-doctrine-2026-08-10.md) |
+| AI fleet doctrine | PDF evidence appendix F |
 | Documentation index and precedence | [README.md](./README.md) |
 
 ### PDF evidence appendices
@@ -1851,15 +1851,15 @@ following authoritative repository files as evidence appendices:
 
 1. [`AGENTS.md`](../AGENTS.md) — ownership, safety, green-gate, and authority
    rules;
-2. [`concurrent-agents.md`](./concurrent-agents.md) — worktree and concurrency
+2. `concurrent-agents.md` — worktree and concurrency
    isolation;
-3. [`three-role-pr-workflow.md`](./runbooks/three-role-pr-workflow.md) — writer,
+3. `three-role-pr-workflow.md` — writer,
    reviewer, and merge-captain separation;
 4. [`testing-strategy.md`](./testing-strategy.md) — verification philosophy and
    test layers;
-5. [`merge-cadence.md`](./runbooks/merge-cadence.md) — exact-head review,
+5. `merge-cadence.md` — exact-head review,
    provider, owner-gate, and merge policy;
-6. [`fleet-doctrine-2026-08-10.md`](./process/fleet-doctrine-2026-08-10.md) —
+6. `fleet-doctrine-2026-08-10.md` —
    the measured process redesign;
 7. [`agentic-code-quality.md`](./research/agentic-code-quality.md) — research
    and observed quality risks;
@@ -1867,13 +1867,14 @@ following authoritative repository files as evidence appendices:
    machine-checkable controls;
 9. [`backlog-triage.md`](./runbooks/backlog-triage.md) — decision and Dependabot
    policy; and
-10. [`outcome-ledger.jsonl`](./process/outcome-ledger.jsonl) — the raw, dated
+10. `outcome-ledger.jsonl` — the raw, dated
     review-outcome sample, rendered as monospaced evidence.
 
-These appendices are deliberately not copied into this Markdown file. They
-remain single-source repository documents and are assembled only when the PDF
-is built. The PDF records the source commit so a recipient can tell which
-version of every appendix they received.
+These appendices are deliberately not copied into this Markdown file. The
+internal process documents among them (items 2, 3, 5, 6, and 10) were removed
+from the open source tree because they described the original author's private
+agent setup rather than how to contribute; the committed PDF preserves them as
+of its recorded source commit, and git history holds the originals.
 
 ### The central lesson
 

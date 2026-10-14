@@ -46,7 +46,25 @@ function git(...args) {
 mkdirSync(tempDir, { recursive: true });
 mkdirSync(outputDir, { recursive: true });
 
-const sourceCommit = git("rev-parse", "HEAD");
+// Several appendix sources were removed from the open source tree. Set
+// CONFERENCEOS_PDF_SOURCE_COMMIT to a commit that still has them (the commit
+// recorded in the committed PDF) and they are read from git at that commit.
+const sourceCommit = git("rev-parse", process.env.CONFERENCEOS_PDF_SOURCE_COMMIT ?? "HEAD");
+
+function readAppendixSource(source) {
+  const absolute = join(repoRoot, source);
+  if (!process.env.CONFERENCEOS_PDF_SOURCE_COMMIT && existsSync(absolute)) {
+    return readFileSync(absolute, "utf8");
+  }
+  try {
+    return git("show", `${sourceCommit}:${source}`);
+  } catch {
+    throw new Error(
+      `Appendix source ${source} is not in commit ${sourceCommit}. ` +
+        "Set CONFERENCEOS_PDF_SOURCE_COMMIT to the source commit recorded in output/pdf/conferenceos-build-case-study.pdf.",
+    );
+  }
+}
 const generatedAt = new Date().toISOString();
 const mainPath = join(repoRoot, "docs", "BUILDING-CONFERENCEOS-CASE-STUDY.md");
 const sections = [
@@ -56,8 +74,7 @@ const sections = [
 ];
 
 for (const [letter, title, source, format] of appendices) {
-  const absolute = join(repoRoot, source);
-  const body = readFileSync(absolute, "utf8").trimEnd();
+  const body = readAppendixSource(source).trimEnd();
   sections.push(`\n<div class="appendix-break"></div>\n\n# Appendix ${letter}: ${title}\n\n_Source: \`${source}\` at commit \`${sourceCommit}\`._\n`);
   if (format === "jsonl") {
     const records = body

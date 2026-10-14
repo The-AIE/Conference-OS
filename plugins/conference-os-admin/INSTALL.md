@@ -57,7 +57,7 @@ Confirm with `tools/list` — you should see only the tools your role allows.
 
 ## 3. Install skills
 
-### Claude Code plugin (from the private repo marketplace)
+### Claude Code plugin (from the repo marketplace)
 
 ```
 /plugin marketplace add The-AIE/conference-os

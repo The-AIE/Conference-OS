@@ -5,7 +5,7 @@
 **Backlog:** implemented by #1290
 **Why this doc exists:** raised 2026-08-10 as one of three build-process improvements
 ("if I had unlimited compute, ranked by leverage") after a session that ran 5 concurrent
-Grok lanes and hit real hand-serialization overhead from schema-touching PRs. This is the
+agent lanes and hit real hand-serialization overhead from schema-touching PRs. This is the
 one item of the three that touches the live migration mechanism against a shared,
 prod-adjacent database — too much blast radius to implement blind. The other two
 (continuous backlog scoping, parallel multi-lens PR review) are lower-risk and are being

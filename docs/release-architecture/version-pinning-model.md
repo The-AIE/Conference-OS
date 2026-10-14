@@ -325,7 +325,7 @@ Prefer in order (least invasive first):
 4. Optional DB *audit* row of pin changes — **never** a code selector; still future
 
 Any schema for pin history requires the migration checklist (#460) and
-cos-schema / cos-review ([release-gating-matrix.md](./release-gating-matrix.md)).
+schema / Tier C review ([release-gating-matrix.md](./release-gating-matrix.md)).
 
 ---
 

@@ -1,8 +1,8 @@
-# Batch schema plan for the next fleet wave — 2026-07-23
+# Batch schema plan — 2026-07-23
 
 **Status:** Approved design (Fable, delegated design authority)
 **Scope:** Design only. No `prisma/schema.prisma` edits, no migrations, no app code.
-**Claim:** `schema-batch-design` in `docs/active-work.md`.
+**Claim:** `schema-batch-design` (historical claim ledger, since retired).
 
 ---
 
@@ -19,7 +19,7 @@ churn in the `Event` model block).
 This document is the ONE coherent design pass for every schema-relevant issue
 in the next wave. Implementation agents build against the shapes below instead
 of inventing their own. Rules of engagement (unchanged, from `AGENTS.md`,
-`cos-schema`, and `docs/release-architecture/migration-safety-checklist.md`):
+`AGENTS.md` schema rules, and `docs/release-architecture/migration-safety-checklist.md`):
 
 - **Additive only.** New models, optional-or-defaulted columns, new enum
   values, new indexes. Never rename/reformat/drop existing lines. Follow the

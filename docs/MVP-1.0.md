@@ -170,7 +170,7 @@ disclosure — a ToS clause doesn't qualify. That stays in #785.
 
 Roughly 20.5 agent-days plus ~1.5 days of owner switch-flipping.
 
-At the fleet contract's 3 mutating lanes, with only #95 needing Tier C serialization:
+At 3 parallel work lanes, with only #95 needing Tier C serialization:
 
 - **Week 1 — build.** Three lanes: (1) B + #784, (2) C, (3) G. Bugs and #723 fill gaps. You flip
   Clerk/DNS/Neon in parallel. ~7 working days of lane time, so a week is achievable running hot.

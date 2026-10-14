@@ -1,7 +1,7 @@
 # Backlog triage by decision
 
 **Issue:** #777  
-**Audience:** Mark (owner decisions), merge captains, fleet coordinators  
+**Audience:** the project owner (decisions), maintainers, and anyone triaging issues  
 **Goal:** Turn the GitHub issue inbox into a **plan**. Every open issue must have a
 **decision**, not only a future implementation path.
 
@@ -43,7 +43,7 @@ Every open issue older than **14 days** must sit in exactly one bucket:
 |-------|-----|
 | `blocks-launch` | Only for **money-taking / real-registration launch** gates. Never process work. See below. |
 | `priority:P0` | Ordering *within* Build; does not replace a milestone. |
-| `mini-pool` / `agent-claimed` | Fleet routing only; not product priority. |
+| `mini-pool` / `agent-claimed` | Agent work-routing labels only; not product priority. |
 | `owner-gate-*` | PR / issue risk gates; not backlog decisions. |
 
 Do **not** create `decision:build` style labels unless Mark asks. Milestone +
@@ -75,9 +75,9 @@ pool*, not “maybe next week if someone is bored.”
 
 | Rule | Detail |
 |------|--------|
-| Dispatch | `scripts/agent-preflight.mjs` / `evaluatePreflight` **block** `later` and historical M3 unless `--allow-later` (Mark re-prioritized). |
+| Dispatch | `scripts/agent-preflight.mjs` / `evaluatePreflight` **block** `later` and historical M3 unless `--allow-later` (the owner re-prioritized). |
 | Status view | `node scripts/generate-status.mjs` default view hides parked/M3; use `--include-later` for the full set. |
-| #699 | Fleet control-plane dispatcher (#699) **must** exclude `later` (and `proposal` / status mirrors). Current preflight is the enforceable stand-in until #699 lands; do not re-introduce `later` into any new dispatch queue. |
+| #699 | Control-plane dispatcher (#699) **must** exclude `later` (and `proposal` / status mirrors). Current preflight is the enforceable stand-in until #699 lands; do not re-introduce `later` into any new dispatch queue. |
 | vs `wontfix` | Use **`later`** when the idea remains valid. Use **`wontfix`** when the idea is rejected or obsolete. Do not leave forever-parked ghosts that should be declines. |
 | Re-entry | Remove `later`, assign an active milestone (1.0 / 1.1), comment the decision date, then dispatch. |
 
@@ -132,7 +132,7 @@ then apply Build / Park / Decline.
 
 Canonical config: `.github/dependabot.yml`  
 Semver labeling: `.github/workflows/dependabot-risk-triage.yml`  
-Merge lifecycle: `docs/runbooks/merge-cadence.md`, `docs/CODEX-HANDOFF.md`
+Merge lifecycle: `AGENTS.md`, `docs/RELEASING.md`
 
 ### Rules
 
@@ -208,7 +208,7 @@ console.log("later", byLabel["later"] || 0);
 console.log("proposal", byLabel["proposal"] || 0);
 '
 
-# Status (active fleet vs parked)
+# Status (active vs parked)
 node scripts/generate-status.mjs
 node scripts/generate-status.mjs --include-later | head -100
 ```
@@ -299,9 +299,9 @@ node scripts/agent-dispatch-packet.mjs --issue <n>
 - Never claim `later`, `proposal`, or status-report mirrors.  
 - Prefer **1.0** then **1.1** over open-ended Enhancements.  
 - `--allow-later` only when Mark re-prioritized in writing.  
-- Closing by **decision** (`wontfix`) is success for triage agents with Mark’s OK.
+- Closing by **decision** (`wontfix`) is success for triage agents with the owner’s OK.
 
-Related: `docs/MILESTONES.md`, `docs/runbooks/agent-efficiency.md`,
+Related: `docs/MILESTONES.md`,
 `docs/RISKS.md`, `docs/BACKLOG.md`, issue #699 (control plane).
 
 ---

@@ -74,12 +74,11 @@ fails when a sign-off is missing, malformed, or belongs to someone other than
 the commit author. For a human author, a `Co-Authored-By` trailer may document
 AI assistance, but it does not replace that author's own sign-off.
 
-### Agent-lane commits
+### Owner-operated bot commits
 
 Mark R. Hinkle, as the owner, authorizes commits authored by the automation
-identities he operates for this repository — currently the three GitHub App
-lane-bot identities in `STATE.md`'s per-lane registry: `cos-agent-lanes[bot]`,
-`aie-agent-lanes-grok[bot]`, and `aie-agent-lanes-mini[bot]` — to carry that
+identities he operates for this repository — GitHub App bot accounts
+installed on this repository by the owner — to carry that
 identity's own `Signed-off-by` trailer, so the trailer continues to match the
 commit author. Such a commit is
 made at the owner's direction and under his review, and the owner makes the

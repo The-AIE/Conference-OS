@@ -155,8 +155,8 @@ data residency, cost at very large scale) — not by default.
   than a naive URL rewrite in exchange for being safe to resume/retry.
 - **Not Tier C** under the current (2026-08-10, until-1.0) policy — this
   is infrastructure/storage plumbing, not money/consent/auth logic, so it
-  was never gated by the suspended rule either way. Normal fleet flow
-  (Grok implements, cross-vendor review, Claude merges) applies without
+  was never gated by the suspended rule either way. Normal flow
+  (implement, independent review, maintainer merge) applies without
   any policy change needed.
 
 ## Sequencing
@@ -183,7 +183,7 @@ the exact reservation/finalize request-response shape, the redirect-
 handling rule for the inbound-attachment fetch, the two CSP origins, and
 the per-record migration manifest (now enumerated above, but the actual
 manifest-generation script still needs writing). Treat this doc as scoped
-and estimated, not as a spec ready for a single Grok dispatch — the
+and estimated, not as a spec ready for a single implementation pass — the
 implementer's first task should be turning §"What the migration actually
 involves" into that concrete manifest and request/response contract
 before writing the upload routes themselves. Keep the dependency

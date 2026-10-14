@@ -255,7 +255,7 @@ npx prisma migrate deploy
 > `npx prisma migrate dev --name <change>` on a local or Neon branch database to
 > generate the migration, then commit it. See
 > [docs/runbooks/query-indexes.md](docs/runbooks/query-indexes.md) and the
-> `cos-schema` workflow for the additive-only rules.
+> schema rules in [AGENTS.md](AGENTS.md) for the additive-only rules.
 
 ## 5. Configure Clerk Roles
 

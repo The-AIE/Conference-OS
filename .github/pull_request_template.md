@@ -28,7 +28,7 @@ Closes #
 - [ ] Focused tests added/run where warranted
 - [ ] DCO, quality, and build-e2e checks are green
 - [ ] Canonical `conference-os-vercel` preview is READY and exercised
-- [ ] Exact-head human review passed: Vercel Agent, or the documented additional Codex gate reviewer (`CODEX REVIEW RESULT`)
+- [ ] Exact-head review passed: a maintainer, or an automated reviewer the maintainers have configured, approved the final head
 - [ ] Machine `review-evidence` status is green through a configured trusted comment or explicit owner attestation
 - `review-evidence` status and authenticated evidence URL:
 - Gate provider/reviewer identity (metadata only):
