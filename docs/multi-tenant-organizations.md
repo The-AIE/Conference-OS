@@ -87,7 +87,7 @@ Schema-delta §P describes a future `EventRole` grid (per-event OWNER|ADMIN|STAF
 ### 3.4 Product and legal posture
 
 - Positioning: “one organization with multiple events”; do not call the product multi-tenant SaaS.
-- Proprietary install / EULA / bootstrap path is the supported way a second org runs the software: **their own install**, not a row in our DB.
+- Open source (AGPL) install / operator terms / bootstrap path is the supported way a second org runs the software: **their own install**, not a row in our DB.
 - Production schema deploys serialize through guarded Vercel builds (`docs/concurrent-agents.md` Rule 5). A tenancy migration is a **prod schema event** and must not ship unsupervised.
 
 ---

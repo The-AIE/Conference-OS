@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Mark R. Hinkle
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Point this clone's core.hooksPath at the repo-managed .githooks directory.
 # Safe to re-run; no-ops outside a git working tree (e.g. some install paths).
 # Part of #587: make missing Signed-off-by trailers impossible locally, not

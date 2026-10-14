@@ -83,9 +83,10 @@ staff.
   audit logging, or integration configuration.
 - Describe the deployment model as **one organization with multiple events**.
   Do not call the current product a multi-tenant SaaS.
-- Do not describe ConferenceOS as open source. The proprietary posture in
-  [`../AGENTS.md`](../AGENTS.md), [`../LICENSE`](../LICENSE), and
-  [`EULA.md`](./EULA.md) controls.
+- ConferenceOS is open source under the GNU AGPL-3.0-or-later. Say "open
+  source" (never hyphenated) and name the license. The names and logos are
+  not licensed: [`../LICENSE`](../LICENSE), [`../TRADEMARKS.md`](../TRADEMARKS.md),
+  and [`EULA.md`](./EULA.md) control.
 - The word **first** is the approved category position **in owned copy only**
   (README, site, decks, attribution). It is **not** substantiated as a
   competitive claim — see [Competitive substantiation](#competitive-substantiation)

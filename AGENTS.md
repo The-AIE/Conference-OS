@@ -31,15 +31,18 @@ ConferenceOS is open source under the **GNU Affero General Public License
 v3.0 or later** (`AGPL-3.0-or-later`), Copyright (c) 2026 Mark R. Hinkle
 (owner decision on #1071). `LICENSE`, `docs/EULA.md`, `AUTHORSHIP.md`, and
 `CONTRIBUTING.md` are the authoritative license and contribution terms.
+`NOTICE` lists third-party material and `TRADEMARKS.md` is the name/logo policy.
 
 1. **Never add a different or additional license, and never add terms that
    restrict AGPL rights** (no "no hosting", "no modification", or
    "no reverse engineering" clauses in code, docs, or the setup terms).
    Trademarks (ConferenceOS, All Things AI names and logos) are not licensed
-   by the AGPL.
-2. **Every new first-party `.ts`, `.tsx`, `.mjs`, or `.js` source file carries
-   the standard copyright + `SPDX-License-Identifier: AGPL-3.0-or-later`
-   header.** Stage new files, run
+   by the AGPL; see `TRADEMARKS.md`. Any third-party file you add (copied
+   code, fonts, logos, skills) gets an entry in `NOTICE` with its license.
+2. **Every new first-party `.ts`, `.tsx`, `.mjs`, `.js`, `.css`, or `.sh`
+   source file carries the standard copyright +
+   `SPDX-License-Identifier: AGPL-3.0-or-later` header** (Prisma migrations
+   excluded; `tests/unit/license-headers.test.ts` enforces it). Stage new files, run
    `node scripts/add-copyright-headers.mjs`, review, restage. Safe to rerun;
    preserves shebangs and `use client` / `use server` directives.
 3. **Sign every commit** (`git commit -s`) — contributions are accepted under

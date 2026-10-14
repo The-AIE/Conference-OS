@@ -55,6 +55,7 @@ import { DEFAULT_SITE_HEADER_LINKS } from '@/lib/nav-items';
 import type { ResolvedCampaignPhase } from '@/lib/campaign-phase';
 import type { PublicBrandPayload } from '@/lib/public-brand';
 import { resolvePublicHeaderLogo } from '@/lib/public-header-logo';
+import { COPYRIGHT_NOTICE, LICENSE_NAME, LICENSE_URL, sourceCodeUrl } from '@/lib/legal/notices';
 import {
   DEFAULT_VISUAL_TEMPLATE,
   isVisualTemplateId,
@@ -1486,11 +1487,15 @@ export default function PublicLayoutClient({
                 — the first AI-native, agent-run conference operating system.
               </p>
               <p>
-                &copy; 2026 Mark R. Hinkle. ConferenceOS is open source under the{' '}
-                <a href="https://www.gnu.org/licenses/agpl-3.0.html" className="underline" rel="license noopener noreferrer" target="_blank">
-                  GNU AGPLv3
+                {COPYRIGHT_NOTICE}. ConferenceOS is open source under the{' '}
+                <a href={LICENSE_URL} className="underline" rel="license noopener noreferrer" target="_blank">
+                  {LICENSE_NAME}
                 </a>
-                .
+                {' '}·{' '}
+                <a href={sourceCodeUrl()} className="underline" rel="noopener noreferrer" target="_blank">
+                  Source code
+                </a>
+                . ConferenceOS is a trademark of Mark R. Hinkle.
               </p>
             </div>
           </div>

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Mark R. Hinkle
+# SPDX-License-Identifier: AGPL-3.0-or-later
 set -euo pipefail
 
 # #1846 lane B2: rendered-document parity of the no-row homepage against the

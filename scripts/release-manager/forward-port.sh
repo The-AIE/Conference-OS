@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Mark R. Hinkle
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Forward-port a hotfix commit onto main (Release Manager).
 # Defaults to dry-run. Pass --apply to cherry-pick and push a branch/PR path.
 #

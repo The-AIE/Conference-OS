@@ -10,14 +10,18 @@
 // script on purpose; run manually with `node scripts/add-copyright-headers.mjs`.
 import { readFileSync, writeFileSync } from "node:fs";
 import { execSync } from "node:child_process";
+import { LICENSE_HEADER_MARKER, LICENSE_HEADER_PATHSPECS } from "./license-header-paths.mjs";
 
 const HEADER_TS = `/**
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 `;
+const HEADER_HASH = `# Copyright (c) 2026 Mark R. Hinkle
+# SPDX-License-Identifier: AGPL-3.0-or-later
+`;
 
-const MARKER = "SPDX-License-Identifier: AGPL-3.0-or-later";
+const MARKER = LICENSE_HEADER_MARKER;
 
 // Legacy block body (the lines between `/**` and ` */`) from the
 // pre-open-source era. Replaced in place so file layout is preserved.
@@ -29,13 +33,15 @@ const CURRENT_BODY =
   " * Copyright (c) 2026 Mark R. Hinkle\n" +
   " * SPDX-License-Identifier: AGPL-3.0-or-later\n";
 
+const STAMP_PATHSPECS = LICENSE_HEADER_PATHSPECS.map((p) => `'${p}'`).join(" ");
+
 // Pass --migrate-all to rewrite the legacy block in every tracked file,
 // not just the stamping globs below.
 const migrateAll = process.argv.includes("--migrate-all");
 
 const listCmd = migrateAll
   ? `git grep -l --fixed-strings "via any medium, is strictly prohibited."`
-  : `git ls-files -- 'src/*.ts' 'src/*.tsx' 'src/**/*.ts' 'src/**/*.tsx' 'prisma/*.ts' 'prisma/**/*.ts' 'scripts/*.ts' 'scripts/*.mjs' 'scripts/*.js' 'tests/**/*.ts' 'verification/**/*.mjs' 'verification/**/*.js' | grep -v '\\.d\\.ts$'`;
+  : `git ls-files -- ${STAMP_PATHSPECS}`;
 
 const files = execSync(listCmd, { cwd: process.cwd(), encoding: "utf8" })
   .split("\n")
@@ -54,6 +60,16 @@ for (const file of files) {
   }
   if (content.includes(MARKER) || migrateAll) {
     skipped++;
+    continue;
+  }
+  if (file.endsWith(".sh")) {
+    const shebang = content.match(/^#!.*\n/);
+    writeFileSync(
+      file,
+      shebang ? shebang[0] + HEADER_HASH + content.slice(shebang[0].length) : HEADER_HASH + content,
+      "utf8"
+    );
+    stamped++;
     continue;
   }
   // Shebang lines and directive comments (e.g. "use client", "use server")
