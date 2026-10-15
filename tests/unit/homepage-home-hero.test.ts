@@ -220,6 +220,13 @@ describe('HOME_HERO renderer (#1983)', () => {
     );
   });
 
+  it('lays the strip out on a fixed grid at lg so a font swap cannot reflow it (#2297)', () => {
+    const html = markup(FULL);
+    const strip = html.slice(html.indexOf('data-home-hero-next-event'));
+    expect(strip).toMatch(/class="[^"]*\blg:grid\b[^"]*lg:grid-cols-\[minmax\(0,1fr\)_auto_auto\]/);
+    expect(strip).not.toContain('lg:justify-between');
+  });
+
   it('omits the strip when disabled or when nothing is featured', () => {
     expect(markup({ ...FULL, showNextEvent: false })).not.toContain('data-home-hero-next-event');
     expect(markup(FULL, context({ featured: null }))).not.toContain('data-home-hero-next-event');

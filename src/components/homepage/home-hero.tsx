@@ -114,8 +114,11 @@ function NextEventStrip({ ctx }: { ctx: HomeRenderContext }) {
       data-home-hero-next-event
       className="relative z-10 border-t border-white/10 bg-[#0B1426]/85"
     >
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-8 gap-y-4 px-4 py-5 sm:px-6 lg:justify-between lg:px-8">
-        <p className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm text-white/90">
+      {/* #2297: at lg a fixed grid, not flex-wrap. The wrapping row sat on a
+          width boundary, so the web-font swap moved the countdown and CTA
+          between rows (desktop CLS 0.49). Only the info column reflows now. */}
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-8 gap-y-4 px-4 py-5 sm:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:px-8">
+        <p className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm text-white/90 lg:justify-start">
           <span className="font-medium text-white">{event.name}</span>
           <span className="inline-flex items-center gap-2">
             <Calendar aria-hidden="true" className="h-4 w-4 shrink-0 text-[#66AAFF]" />
