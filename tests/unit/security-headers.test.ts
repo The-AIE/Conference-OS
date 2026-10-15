@@ -13,6 +13,7 @@ import {
   resolveClerkFrontendApiHost,
   resolveUploadThingFileHost,
   resolveSentryIngestHost,
+  metaCapiGatewayHostSources,
   SENSITIVE_SURFACE_CACHE,
 } from "@/lib/security-headers";
 
@@ -303,6 +304,41 @@ describe("Sentry ingest host in CSP connect-src (#2300)", () => {
     vi.resetModules();
     const { buildContentSecurityPolicy: buildCsp } = await import("@/lib/security-headers");
     expect(directive(buildCsp({ nonce: "sentryNoDsn" }), "connect-src")).not.toContain("sentry");
+  });
+});
+
+describe("Meta Conversions API Gateway hosts in CSP connect-src (#2293)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("keeps only exact DNS hostnames", () => {
+    expect(
+      metaCapiGatewayHostSources(
+        " GW-1.us-central1.run.app ,fh-abc.ecs.us-west-2.on.aws,*.run.app,https://x.example.com,10.0.0.1,host:8443,,bad_host.example",
+      ),
+    ).toEqual(["https://gw-1.us-central1.run.app", "https://fh-abc.ecs.us-west-2.on.aws"]);
+    expect(metaCapiGatewayHostSources(undefined)).toEqual([]);
+  });
+
+  it("adds exactly the configured gateway hosts and nothing broader", async () => {
+    vi.stubEnv("META_CAPI_GATEWAY_HOSTS", "gw-1.us-central1.run.app,fh-abc.ecs.us-west-2.on.aws");
+    vi.resetModules();
+    const { buildContentSecurityPolicy: buildCsp } = await import("@/lib/security-headers");
+    const tokens = directive(buildCsp({ nonce: "metaCapiHosts" }), "connect-src").split(/\s+/);
+    expect(tokens).toContain("https://gw-1.us-central1.run.app");
+    expect(tokens).toContain("https://fh-abc.ecs.us-west-2.on.aws");
+    expect(tokens.some((t) => t.includes("*.run.app") || t.includes("*.on.aws"))).toBe(false);
+  });
+
+  it("leaves connect-src unchanged when unset", async () => {
+    vi.stubEnv("META_CAPI_GATEWAY_HOSTS", "");
+    vi.resetModules();
+    const { buildContentSecurityPolicy: buildCsp } = await import("@/lib/security-headers");
+    const connectSrc = directive(buildCsp({ nonce: "metaCapiUnset" }), "connect-src");
+    expect(connectSrc).not.toContain("run.app");
+    expect(connectSrc).not.toContain("on.aws");
   });
 });
 

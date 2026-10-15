@@ -648,6 +648,8 @@ export function buildContentSecurityPolicy(
       "https://utfs.io",
       // Browser Sentry envelopes (#2300): this install's exact DSN host only.
       ...withOptionalHost([], SENTRY_INGEST_HOST, "https"),
+      // Meta Pixel Conversions API Gateway (#2293): exact env-listed hosts only.
+      ...metaCapiGatewayHostSources(),
       "wss://*.clerk.accounts.dev",
       // Custom FAPI: HTTPS API calls + Clerk client websocket.
       ...withOptionalHost([], clerkFapi, "https"),
@@ -692,6 +694,27 @@ const PERMISSIONS_POLICY =
  * policy), which would break nonce-only script-src. CSP is set per-request in
  * middleware (#505). HSTS and other transport headers stay here (#501).
  */
+/**
+ * Meta Pixel Conversions API Gateway endpoints (#2293). A pixel with a CAPI
+ * Gateway posts events from the browser to the gateway host Meta lists in the
+ * pixel's signals config (customer-hosted, e.g. `*.run.app`, `*.on.aws`). They
+ * are per install, so they come from env, not code: META_CAPI_GATEWAY_HOSTS is
+ * a comma-separated list of exact hostnames. Wildcards, IPs, schemes, ports
+ * and paths are dropped, so nothing broader than the named hosts is allowed.
+ */
+export function metaCapiGatewayHostSources(
+  raw: string | undefined = process.env.META_CAPI_GATEWAY_HOSTS
+): string[] {
+  return (raw ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter((h) =>
+      /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(h)
+    )
+    .filter((h) => !isIPv4Literal(h))
+    .map((h) => `https://${h}`);
+}
+
 /**
  * Per-install image asset hosts (#1100, #1116).
  *
