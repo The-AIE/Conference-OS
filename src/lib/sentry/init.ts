@@ -63,11 +63,22 @@ function trimEnv(name: string): string {
 }
 
 /**
+ * Next inlines `process.env.NEXT_PUBLIC_*` into client bundles only when the
+ * reference is a literal property access; `process.env[name]` stays a lookup
+ * on an empty object in the browser (#2300). Public values are therefore
+ * read literally; server-only values may use trimEnv.
+ */
+function trimValue(value: string | undefined): string {
+  return value?.trim() ?? "";
+}
+
+/**
  * Resolve the DSN from env. Server/edge prefer SENTRY_DSN; client bundles
- * only see NEXT_PUBLIC_* unless next.config forwards the value at build time.
+ * see NEXT_PUBLIC_SENTRY_DSN, which next.config forwards at build time.
  */
 export function getSentryDsn(): string | undefined {
-  const dsn = trimEnv("SENTRY_DSN") || trimEnv("NEXT_PUBLIC_SENTRY_DSN");
+  const dsn =
+    trimValue(process.env.SENTRY_DSN) || trimValue(process.env.NEXT_PUBLIC_SENTRY_DSN);
   return dsn || undefined;
 }
 
@@ -77,9 +88,10 @@ export function isSentryConfigured(): boolean {
 
 function resolveSentryEnvironment(): string {
   return (
-    trimEnv("NEXT_PUBLIC_APP_ENV") ||
+    trimValue(process.env.NEXT_PUBLIC_APP_ENV) ||
     trimEnv("VERCEL_ENV") ||
-    trimEnv("NODE_ENV") ||
+    trimValue(process.env.NEXT_PUBLIC_VERCEL_ENV) ||
+    trimValue(process.env.NODE_ENV) ||
     "development"
   );
 }

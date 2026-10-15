@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildSentryInitOptions,
@@ -129,5 +131,19 @@ describe("Sentry init helper (#589)", () => {
     expect(scrubbed.request?.cookies).toBeUndefined();
     expect(scrubbed.request?.headers).toBeUndefined();
     expect(scrubbed.request?.url).toBe("/api/checkout");
+  });
+});
+
+describe("client-visible Sentry env reads (#2300)", () => {
+  // Next inlines NEXT_PUBLIC_* into browser bundles only for literal
+  // `process.env.NAME` access. A dynamic `process.env[name]` read compiles to
+  // a lookup on an empty object, so the browser never saw the DSN.
+  const source = readFileSync(join(process.cwd(), "src/lib/sentry/init.ts"), "utf8");
+
+  it("reads every NEXT_PUBLIC_* variable as a literal property access", () => {
+    expect(source).not.toMatch(/trimEnv\(\s*["']NEXT_PUBLIC_/);
+    expect(source).not.toMatch(/process\.env\[\s*["']NEXT_PUBLIC_/);
+    expect(source).toContain("process.env.NEXT_PUBLIC_SENTRY_DSN");
+    expect(source).toContain("process.env.NEXT_PUBLIC_APP_ENV");
   });
 });

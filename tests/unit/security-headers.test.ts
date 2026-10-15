@@ -12,6 +12,7 @@ import {
   PUBLIC_MARKETING_ASSET_CACHE,
   resolveClerkFrontendApiHost,
   resolveUploadThingFileHost,
+  resolveSentryIngestHost,
   SENSITIVE_SURFACE_CACHE,
 } from "@/lib/security-headers";
 
@@ -259,6 +260,49 @@ describe("UploadThing file host in CSP (#1854 Packet A)", () => {
     expect(mediaSrc.split(/\s+/)).not.toContain("https:");
     expect(mediaSrc.split(/\s+/)).not.toContain("*");
     expect(mediaSrc).not.toContain("uploadthing.com");
+  });
+});
+
+describe("Sentry ingest host in CSP connect-src (#2300)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("resolves only the exact https DNS host of a DSN", () => {
+    expect(resolveSentryIngestHost("https://abc123@o450.ingest.us.sentry.io/1234")).toBe(
+      "o450.ingest.us.sentry.io",
+    );
+    for (const dsn of [
+      undefined,
+      "",
+      "not a url",
+      "http://abc@o1.ingest.sentry.io/1",
+      "https://abc@127.0.0.1/1",
+      "https://abc@o1.ingest.sentry.io:8443/1",
+      "https://abc@localhost/1",
+    ]) {
+      expect(resolveSentryIngestHost(dsn)).toBeNull();
+    }
+  });
+
+  it("allows exactly the configured DSN host, never a Sentry wildcard", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", "https://abc123@o450.ingest.us.sentry.io/1234");
+    vi.resetModules();
+    const { buildContentSecurityPolicy: buildCsp } = await import("@/lib/security-headers");
+    const connectSrc = directive(buildCsp({ nonce: "sentryIngestHost" }), "connect-src");
+
+    expect(connectSrc.split(/\s+/)).toContain("https://o450.ingest.us.sentry.io");
+    expect(connectSrc).not.toContain("*.sentry.io");
+    expect(connectSrc).not.toContain("abc123");
+  });
+
+  it("leaves connect-src unchanged when no DSN is configured", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", "");
+    vi.stubEnv("SENTRY_DSN", "");
+    vi.resetModules();
+    const { buildContentSecurityPolicy: buildCsp } = await import("@/lib/security-headers");
+    expect(directive(buildCsp({ nonce: "sentryNoDsn" }), "connect-src")).not.toContain("sentry");
   });
 });
 
