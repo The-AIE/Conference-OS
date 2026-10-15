@@ -31,8 +31,18 @@ function manualSchedule() {
   };
 }
 
+/**
+ * Dispatch a synthetic window error. It is cancelled after dispatch so the
+ * test runner does not count it as an unhandled error of its own.
+ */
 function raise(error: unknown) {
-  window.dispatchEvent(new ErrorEvent("error", { error, message: String(error) }));
+  const event = new ErrorEvent("error", { error, message: String(error), cancelable: true });
+  const swallow = (e: Event) => {
+    if (e === event) e.preventDefault();
+  };
+  window.addEventListener("error", swallow);
+  window.dispatchEvent(event);
+  window.removeEventListener("error", swallow);
 }
 
 beforeEach(() => {
