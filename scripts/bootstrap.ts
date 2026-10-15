@@ -27,6 +27,7 @@ import {
   validateNonProductionDatabaseIsolation,
 } from '../src/lib/database-url';
 import { safeGaMeasurementId, safeMetaPixelId } from '../src/lib/analytics-ids';
+import { parseMetaCapiGatewayHosts } from '../src/lib/meta-capi-gateway';
 
 type Level = 'required' | 'required-prod' | 'feature';
 interface Check {
@@ -178,6 +179,11 @@ const CHECKS: Check[] = [
     validate: v => safeGaMeasurementId(v) ? null : 'expected a GA4 id like G-XXXXXXXXXX' },
   { key: 'SITE_META_PIXEL_ID', level: 'feature', feature: 'Site-wide analytics', hint: 'Optional numeric Meta pixel id on every public page. Server-only.',
     validate: v => safeMetaPixelId(v) ? null : 'expected a numeric pixel id' },
+  { key: 'META_CAPI_GATEWAY_HOSTS', level: 'feature', feature: 'Site-wide analytics', hint: "Optional comma-separated Meta Conversions API Gateway hostnames from the pixel's signals config; added to CSP connect-src.",
+    validate: v => {
+      const { rejected } = parseMetaCapiGatewayHosts(v);
+      return rejected.length ? `not exact hostnames (no scheme, port, wildcard or IP): ${rejected.join(', ')}` : null;
+    } },
   { key: 'NEXT_PUBLIC_UMAMI_SCRIPT_URL', level: 'feature', feature: 'Umami analytics', hint: 'Your Umami instance script URL.' },
   { key: 'NEXT_PUBLIC_POSTHOG_KEY', level: 'feature', feature: 'PostHog product analytics', hint: 'PostHog project API key (phc_...).' },
   { key: 'NEXT_PUBLIC_UMAMI_WEBSITE_ID', level: 'feature', feature: 'Umami analytics', hint: 'Website ID from Umami.' },
