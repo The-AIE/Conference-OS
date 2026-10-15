@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseMetaCapiGatewayHosts } from "@/lib/meta-capi-gateway";
 import {
   buildContentSecurityPolicy,
   buildSecurityHeaders,
@@ -320,6 +321,23 @@ describe("Meta Conversions API Gateway hosts in CSP connect-src (#2293)", () => 
       ),
     ).toEqual(["https://gw-1.us-central1.run.app", "https://fh-abc.ecs.us-west-2.on.aws"]);
     expect(metaCapiGatewayHostSources(undefined)).toEqual([]);
+  });
+
+  it("rejects every IP form, and bootstrap rejects exactly what runtime drops", () => {
+    for (const ip of ["10.0.0.1", "127.1", "0x7f000001", "2130706433", "[::1]", "::1"]) {
+      expect(metaCapiGatewayHostSources(ip)).toEqual([]);
+      expect(parseMetaCapiGatewayHosts(ip).rejected).toEqual([ip]);
+    }
+    const mixed = "gw.example.run.app, 10.0.0.1 ,*.on.aws";
+    const parsed = parseMetaCapiGatewayHosts(mixed);
+    expect(parsed.hosts).toEqual(["gw.example.run.app"]);
+    expect(parsed.rejected).toEqual(["10.0.0.1", "*.on.aws"]);
+    expect(metaCapiGatewayHostSources(mixed)).toEqual(["https://gw.example.run.app"]);
+  });
+
+  it("cannot inject a new CSP directive or token", () => {
+    expect(metaCapiGatewayHostSources("a.example.com; script-src *")).toEqual([]);
+    expect(metaCapiGatewayHostSources("a.example.com b.example.com")).toEqual([]);
   });
 
   it("adds exactly the configured gateway hosts and nothing broader", async () => {

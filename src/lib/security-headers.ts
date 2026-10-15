@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { parseMetaCapiGatewayHosts } from "./meta-capi-gateway";
+
 /**
  * Standard security headers for ConferenceOS responses.
  *
@@ -705,14 +707,7 @@ const PERMISSIONS_POLICY =
 export function metaCapiGatewayHostSources(
   raw: string | undefined = process.env.META_CAPI_GATEWAY_HOSTS
 ): string[] {
-  return (raw ?? "")
-    .split(",")
-    .map((h) => h.trim().toLowerCase())
-    .filter((h) =>
-      /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(h)
-    )
-    .filter((h) => !isIPv4Literal(h))
-    .map((h) => `https://${h}`);
+  return parseMetaCapiGatewayHosts(raw).hosts.map((h) => `https://${h}`);
 }
 
 /**
