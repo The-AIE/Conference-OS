@@ -9,6 +9,7 @@
  */
 
 import { isSentryConfigured } from "@/lib/sentry/init";
+import { deferredSentryReady } from "@/lib/sentry/lazy-client";
 
 /**
  * Report an exception to Sentry when configured. Never throws.
@@ -19,6 +20,10 @@ export async function captureException(
 ): Promise<void> {
   if (!isSentryConfigured()) return;
   try {
+    // Browser: the SDK is initialized lazily (#2299); wait for it so the
+    // event is not captured against an uninitialized client and dropped.
+    const ready = deferredSentryReady();
+    if (ready && !(await ready)) return;
     const Sentry = await import("@sentry/nextjs");
     if (context && Object.keys(context).length > 0) {
       Sentry.withScope((scope) => {

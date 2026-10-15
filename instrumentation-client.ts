@@ -5,15 +5,16 @@
 
 /**
  * Browser Sentry init (Next.js instrumentation-client convention).
- * initSentry no-ops without a DSN so behavior matches an unconfigured deploy.
+ * The SDK loads when the browser is idle (#2299) and no-ops without a DSN,
+ * so behavior matches an unconfigured deploy.
  */
 
-import * as Sentry from "@sentry/nextjs";
 import { initBotId } from "botid/client/core";
 import { BOTID_PROTECTED_PATHS } from "./src/lib/bot-protection-paths";
-import { initSentry, isSentryConfigured } from "./src/lib/sentry/init";
+import { isSentryConfigured } from "./src/lib/sentry/init";
+import { startDeferredSentry } from "./src/lib/sentry/lazy-client";
 
-const active = initSentry(Sentry);
+const sentry = startDeferredSentry(() => import("@sentry/nextjs"));
 
 /**
  * Vercel BotID (#951) — Phase 1 highest-risk public flows. Path list lives
@@ -28,10 +29,8 @@ initBotId({
   protect: BOTID_PROTECTED_PATHS.map(({ path, method }) => ({ path, method })),
 });
 
-/** Instrument App Router navigations only when Sentry is live. */
-export const onRouterTransitionStart = active
-  ? Sentry.captureRouterTransitionStart
-  : undefined;
+/** Instrument App Router navigations once Sentry is live; a no-op before. */
+export const onRouterTransitionStart = sentry.onRouterTransitionStart;
 
 // Re-export for callers that want a sync configured check on the client.
 export { isSentryConfigured };
