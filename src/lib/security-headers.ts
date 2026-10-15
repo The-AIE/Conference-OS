@@ -163,6 +163,32 @@ const UPLOADTHING_FILE_HOST = resolveUploadThingFileHost(
   process.env.UPLOADTHING_TOKEN,
 );
 
+const SENTRY_INGEST_HOSTNAME_RE =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/**
+ * Host the browser Sentry SDK posts envelopes to, from this install's DSN
+ * (#2300). Only the exact DSN host is allowed in connect-src, never a
+ * wildcard. Null when no DSN is configured or it is not a plain https URL
+ * with a DNS hostname, so an unconfigured install's policy is unchanged.
+ */
+export function resolveSentryIngestHost(dsn: string | undefined): string | null {
+  if (typeof dsn !== "string" || !dsn.trim()) return null;
+  try {
+    const url = new URL(dsn.trim());
+    if (url.protocol !== "https:" || url.port) return null;
+    const host = url.hostname.toLowerCase();
+    if (!SENTRY_INGEST_HOSTNAME_RE.test(host) || isIPv4Literal(host)) return null;
+    return host;
+  } catch {
+    return null;
+  }
+}
+
+const SENTRY_INGEST_HOST = resolveSentryIngestHost(
+  process.env.NEXT_PUBLIC_SENTRY_DSN || process.env.SENTRY_DSN,
+);
+
 /** Append `scheme://host` when host is set and not already present. */
 function withOptionalHost(
   sources: readonly string[],
@@ -620,6 +646,8 @@ export function buildContentSecurityPolicy(
       "https://vitals.vercel-insights.com",
       "https://*.uploadthing.com",
       "https://utfs.io",
+      // Browser Sentry envelopes (#2300): this install's exact DSN host only.
+      ...withOptionalHost([], SENTRY_INGEST_HOST, "https"),
       "wss://*.clerk.accounts.dev",
       // Custom FAPI: HTTPS API calls + Clerk client websocket.
       ...withOptionalHost([], clerkFapi, "https"),
