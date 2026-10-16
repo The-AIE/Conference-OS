@@ -7,14 +7,15 @@
 import { createLogger } from "@/lib/logger";
 import type { Prisma, RegistrationStatus } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { unstable_rethrow } from 'next/navigation';
+import { requireAdmin, requireAdminOrDemoEvent } from '@/lib/auth';
 import {
   pushSavedSegmentToCrm,
   type CrmBulkSyncResult,
   type PushSavedSegmentToCrmResult,
 } from '@/lib/crm/sync';
 import { prisma } from '@/lib/db';
-import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
+import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import {
   buildSegmentRegistrationWhere,
   clampSegmentMatchPage,
@@ -30,6 +31,8 @@ const log = createLogger("slug-segments-actions");
 interface ActionResult {
   success: boolean;
   error?: string;
+  /** Demo preview or a demoMode event rejected the mutation. UI shows the notice. */
+  readOnly?: boolean;
   id?: string;
   count?: number;
 }
@@ -37,6 +40,7 @@ interface ActionResult {
 export interface PushSegmentToCrmActionResult {
   success: boolean;
   error?: string;
+  readOnly?: boolean;
   segmentId?: string;
   segmentName?: string;
   membershipCount?: number;
@@ -61,6 +65,7 @@ export type SegmentMatchRow = {
 export type SegmentMatchesResult = {
   success: boolean;
   error?: string;
+  readOnly?: boolean;
   count?: number;
   page?: number;
   pageSize?: number;
@@ -79,12 +84,54 @@ function refresh(slug: string) {
   revalidatePath(`/organizer/events/${slug}/segments`);
 }
 
+/**
+ * Next.js uses thrown errors for redirect() / notFound(). A catch that
+ * returns error.message turns that into the literal banner text
+ * "NEXT_REDIRECT" (#2307). Re-throw those before any application handling.
+ */
+function segmentActionFailure(
+  error: unknown,
+  fallback: string,
+  logLabel: string
+): { success: false; readOnly: true } | { success: false; error: string } {
+  unstable_rethrow(error);
+  if (error instanceof DemoModeMutationError) {
+    return { success: false, readOnly: true };
+  }
+  log.error(`${logLabel} failed:`, error);
+  return {
+    success: false,
+    error: error instanceof Error ? error.message : fallback,
+  };
+}
+
+/** Demo preview may read. Admins still pass through requireAdmin. */
+async function authorizeSegmentRead(slug: string): Promise<void> {
+  const access = await requireAdminOrDemoEvent(slug);
+  if (access.readOnly) return;
+  await requireAdmin();
+}
+
+/**
+ * Demo preview cannot mutate. Returns the read-only result, or null when
+ * the caller should continue with requireAdmin.
+ */
+async function demoWriteRejection(
+  slug: string
+): Promise<{ success: false; readOnly: true } | null> {
+  const access = await requireAdminOrDemoEvent(slug);
+  if (access.readOnly) return { success: false, readOnly: true };
+  return null;
+}
+
 export async function createSegmentAction(
   slug: string,
   eventId: string,
   input: { name: string; definition: unknown }
 ): Promise<ActionResult> {
   try {
+    const blocked = await demoWriteRejection(slug);
+    if (blocked) return blocked;
     const userId = await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
@@ -118,11 +165,11 @@ export async function createSegmentAction(
     refresh(slug);
     return { success: true, id: segment.id };
   } catch (error) {
-    log.error('createSegmentAction failed:', error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Failed to create segment',
-    };
+    return segmentActionFailure(
+      error,
+      'Failed to create segment',
+      'createSegmentAction'
+    );
   }
 }
 
@@ -132,6 +179,8 @@ export async function updateSegmentAction(
   input: { name: string; definition: unknown }
 ): Promise<ActionResult> {
   try {
+    const blocked = await demoWriteRejection(slug);
+    if (blocked) return blocked;
     await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
@@ -169,11 +218,11 @@ export async function updateSegmentAction(
     refresh(slug);
     return { success: true, id: segmentId };
   } catch (error) {
-    log.error('updateSegmentAction failed:', error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Failed to update segment',
-    };
+    return segmentActionFailure(
+      error,
+      'Failed to update segment',
+      'updateSegmentAction'
+    );
   }
 }
 
@@ -182,6 +231,8 @@ export async function deleteSegmentAction(
   segmentId: string
 ): Promise<ActionResult> {
   try {
+    const blocked = await demoWriteRejection(slug);
+    if (blocked) return blocked;
     await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
@@ -199,11 +250,11 @@ export async function deleteSegmentAction(
     refresh(slug);
     return { success: true, id: segmentId };
   } catch (error) {
-    log.error('deleteSegmentAction failed:', error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Failed to delete segment',
-    };
+    return segmentActionFailure(
+      error,
+      'Failed to delete segment',
+      'deleteSegmentAction'
+    );
   }
 }
 
@@ -217,7 +268,7 @@ export async function previewSegmentCountAction(
   definition: unknown
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await authorizeSegmentRead(slug);
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -232,12 +283,11 @@ export async function previewSegmentCountAction(
     const count = await prisma.registration.count({ where });
     return { success: true, count };
   } catch (error) {
-    log.error('previewSegmentCountAction failed:', error);
-    return {
-      success: false,
-      error:
-        error instanceof Error ? error.message : 'Failed to preview segment count',
-    };
+    return segmentActionFailure(
+      error,
+      'Failed to preview segment count',
+      'previewSegmentCountAction'
+    );
   }
 }
 
@@ -252,6 +302,8 @@ export async function pushSegmentToCrmAction(
   options: { provider?: string } = {},
 ): Promise<PushSegmentToCrmActionResult> {
   try {
+    const blocked = await demoWriteRejection(slug);
+    if (blocked) return blocked;
     await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event) {
@@ -279,14 +331,11 @@ export async function pushSegmentToCrmAction(
       result: outcome.result,
     };
   } catch (error) {
-    log.error('pushSegmentToCrmAction failed:', error);
-    return {
-      success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : 'Failed to push segment to CRM',
-    };
+    return segmentActionFailure(
+      error,
+      'Failed to push segment to CRM',
+      'pushSegmentToCrmAction'
+    );
   }
 }
 
@@ -303,7 +352,7 @@ export async function querySegmentMatchesAction(
   page: number = 1
 ): Promise<SegmentMatchesResult> {
   try {
-    await requireAdmin();
+    await authorizeSegmentRead(slug);
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -365,13 +414,10 @@ export async function querySegmentMatchesAction(
       })),
     };
   } catch (error) {
-    log.error('querySegmentMatchesAction failed:', error);
-    return {
-      success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : 'Failed to load matching registrations',
-    };
+    return segmentActionFailure(
+      error,
+      'Failed to load matching registrations',
+      'querySegmentMatchesAction'
+    );
   }
 }

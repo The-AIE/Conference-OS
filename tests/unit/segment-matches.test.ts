@@ -15,6 +15,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireAdminOrDemoEvent: vi.fn(),
   eventFindUnique: vi.fn(),
   registrationCount: vi.fn(),
   registrationFindMany: vi.fn(),
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
+  requireAdminOrDemoEvent: mocks.requireAdminOrDemoEvent,
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -34,9 +36,18 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-vi.mock('@/lib/demo-mode-guard', () => ({
-  assertNotDemoEvent: vi.fn().mockResolvedValue(undefined),
-}));
+vi.mock('@/lib/demo-mode-guard', () => {
+  class DemoModeMutationError extends Error {
+    constructor(message = 'Mutations are not permitted in Demo Mode.') {
+      super(message);
+      this.name = 'DemoModeMutationError';
+    }
+  }
+  return {
+    DemoModeMutationError,
+    assertNotDemoEvent: vi.fn().mockResolvedValue(undefined),
+  };
+});
 
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
@@ -55,6 +66,10 @@ const definition = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireAdmin.mockResolvedValue('admin_1');
+  mocks.requireAdminOrDemoEvent.mockResolvedValue({
+    mode: 'admin',
+    readOnly: false,
+  });
   mocks.eventFindUnique.mockResolvedValue({
     id: 'event_1',
     slug: 'acme-2027',

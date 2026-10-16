@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Eye,
   Filter,
   Pencil,
   Plus,
@@ -222,6 +223,7 @@ export default function SegmentsManager({
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [readOnlyNotice, setReadOnlyNotice] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   // Filter bar state (always visible — people query surface)
@@ -277,7 +279,16 @@ export default function SegmentsManager({
         if (seq !== querySeq.current) return;
         setMatchLoading(false);
         setMatchQueried(true);
+        if (result.readOnly) {
+          setReadOnlyNotice(true);
+          setError(null);
+          setMatchCount(null);
+          setMatchRows([]);
+          setMatchTotalPages(0);
+          return;
+        }
         if (!result.success) {
+          setReadOnlyNotice(false);
           setError(result.error || 'Failed to load matches');
           setMatchCount(null);
           setMatchRows([]);
@@ -387,9 +398,16 @@ export default function SegmentsManager({
             })
           : await createSegmentAction(slug, eventId, { name, definition: def });
       if (!result.success) {
+        if (result.readOnly) {
+          setReadOnlyNotice(true);
+          setError(null);
+          return;
+        }
+        setReadOnlyNotice(false);
         setError(result.error || 'Failed to save segment');
         return;
       }
+      setReadOnlyNotice(false);
       setSaveOpen(false);
       if (result.id) {
         setLoadedSegmentId(result.id);
@@ -405,8 +423,15 @@ export default function SegmentsManager({
     startTransition(async () => {
       const result = await deleteSegmentAction(slug, segment.id);
       if (!result.success) {
+        if (result.readOnly) {
+          setReadOnlyNotice(true);
+          setError(null);
+          return;
+        }
+        setReadOnlyNotice(false);
         setError(result.error || 'Failed to delete segment');
       } else {
+        setReadOnlyNotice(false);
         if (loadedSegmentId === segment.id) {
           setLoadedSegmentId(null);
           setLoadSelect('');
@@ -432,9 +457,16 @@ export default function SegmentsManager({
       try {
         const outcome = await pushSegmentToCrmAction(slug, segment.id);
         if (!outcome.success) {
+          if (outcome.readOnly) {
+            setReadOnlyNotice(true);
+            setError(null);
+            return;
+          }
+          setReadOnlyNotice(false);
           setError(outcome.error || 'Failed to push segment to CRM');
           return;
         }
+        setReadOnlyNotice(false);
         const r = outcome.result;
         const n = outcome.membershipCount ?? r?.total ?? 0;
         if (n === 0) {
@@ -472,9 +504,16 @@ export default function SegmentsManager({
         definition: segment.definition,
       });
       if (!result.success) {
+        if (result.readOnly) {
+          setReadOnlyNotice(true);
+          setError(null);
+          return;
+        }
+        setReadOnlyNotice(false);
         setError(result.error || 'Failed to rename segment');
         return;
       }
+      setReadOnlyNotice(false);
       setEditingId(null);
       router.refresh();
     });
@@ -500,6 +539,22 @@ export default function SegmentsManager({
           </p>
         </div>
       </div>
+
+      {readOnlyNotice ? (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-lg border border-yellow-500/30 bg-yellow-900/20 px-3 py-2 text-sm text-yellow-100"
+        >
+          <Eye className="h-4 w-4 shrink-0 text-yellow-400" aria-hidden={true} />
+          <span>
+            <strong className="font-semibold">Demo — read only</strong>
+            <span className="text-yellow-100/70">
+              {' '}
+              · Viewing organizer data. Sign in as an admin to make changes.
+            </span>
+          </span>
+        </div>
+      ) : null}
 
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
