@@ -11,21 +11,46 @@ concurrency:
   # signal are not abandoned mid-flight.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Repo has outgrown Node's default ~2GB heap: quality (tsc/lint) and the
-# Next.js build OOM on default runners since the 2026-07-29 support/CRM
-# slate merged. Standard GitHub runners have 16GB; 6GB heap headroom.
+# Repo has outgrown Node's default ~2GB heap: quality (tsc), the separate lint
+# job, and the Next.js build OOM on default runners since the 2026-07-29
+# support/CRM slate merged. Standard GitHub runners have 16GB; 6GB heap headroom.
 env:
   NODE_OPTIONS: --max-old-space-size=6144
 
 jobs:
-  # quality is intentionally NOT path-filtered. Typecheck/lint/unit still matter
-  # for docs/scripts/workflow changes that touch repo scripts or config. The
+  # quality is intentionally NOT path-filtered. Typecheck and unit tests still
+  # matter for docs/scripts/workflow changes that touch repo scripts or config.
+  # ESLint runs in the separate `lint` job, also with no path filter.
   # The active-work isolation check is blocking: a PR without the required
   # claim/worktree metadata can collide with another live lane even when the
   # remaining code-quality checks pass (#1739). Only the expensive build-e2e
   # job is gated by detect-e2e-paths (issue #648).
   # Do not "simplify" by adding paths-ignore at the workflow level — that would
   # skip quality on doc PRs.
+  # ESLint is its own job so it runs in parallel with `quality` (#2310).
+  # No `needs`, no `if`, no matrix, no path filter: every pull request and
+  # every push to main lints. The check name is the job id `lint`.
+  # ESLint results are deliberately NOT cached. --cache-strategy content
+  # validates each linted file's own bytes; it does not invalidate an
+  # unchanged consumer when a shared type, exported declaration, tsconfig,
+  # or import-resolved dependency changes. A warm restore can therefore
+  # PASS a type-aware lint that a cold run would FAIL — a false-pass on
+  # the `lint` job. Exact-key-only caching would never hit.
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run lint
+
   quality:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -125,22 +150,16 @@ jobs:
         # Named script + raised heap: full-repo tsc has OOM'd on default runner
         # memory during large schema/PR waves (see fleet notes / #889 CI).
         run: npm run typecheck:ci
-      # ESLint results are deliberately NOT cached. --cache-strategy content
-      # validates each linted file's own bytes; it does not invalidate an
-      # unchanged consumer when a shared type, exported declaration, tsconfig,
-      # or import-resolved dependency changes. A warm restore can therefore
-      # PASS a type-aware lint that a cold run would FAIL — a false-pass on
-      # the required `quality` gate. Exact-key-only caching would never hit.
-      - name: Lint
-        run: npm run lint
       # Fast lane (#1686): docs/markdown/non-quality-workflow diffs skip only
       # this vitest step (~12 min of the job); tests/**-only diffs run the
-      # changed files plus a fixed smoke set. Every sensor, lint, typecheck,
+      # changed files plus a fixed smoke set. Every sensor, typecheck,
       # and the repository-script tests above/below still run on every lane —
       # those are the checks that can actually fail for docs/workflow diffs.
-      # The classifier answers `full` to every doubt (non-PR events, missing
-      # merge base, classification error) and hard-forces `full` when this
-      # workflow or the classifier itself changed (self-guard).
+      # ESLint does not run in this job: the separate lint job runs it
+      # unconditionally, on every lane and every event. The classifier answers
+      # `full` to every doubt (non-PR events, missing merge base, classification
+      # error) and hard-forces `full` when this workflow or the classifier
+      # itself changed (self-guard).
       - name: Quality fast-lane decision
         id: fast_lane
         env:
@@ -427,13 +446,31 @@ jobs:
   # honest terminal states: a legitimate path skip, or collective success of
   # every required matrix shard. Detection failures, cancellations, failures,
   # and any unexpected/non-success state fail closed.
+  #
+  # This job also enforces ESLint (#2311). Lint left the `quality` job in
+  # #2310 and runs as its own check. Branch protection on main requires
+  # `quality` and `build-e2e-required`, not `lint`, and adding a context is
+  # an admin setting a pull request cannot change. `build-e2e-required` is
+  # already required and already runs `if: always()` after its needs, so a
+  # lint result other than `success` (failed, skipped, cancelled, or empty)
+  # turns this required check red. Lint finishes in a few minutes, before
+  # e2e, so listing it in `needs` does not lengthen the aggregate. Adding
+  # `lint` itself to branch protection stays optional hardening.
   build-e2e-required:
     name: build-e2e-required
-    needs: [detect-e2e-paths, build-e2e]
+    needs: [detect-e2e-paths, build-e2e, lint]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - name: Enforce lint result
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+        run: |
+          if [ "$LINT_RESULT" != "success" ]; then
+            echo "::error::build-e2e-required requires needs.lint.result=success; got '${LINT_RESULT:-<empty>}'"
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
           fetch-depth: 1

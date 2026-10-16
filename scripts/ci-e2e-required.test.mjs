@@ -52,7 +52,7 @@ function enforceRequiredE2EStep(doc) {
 test("build-e2e-required is a stable always-running aggregate", () => {
   assert.match(
     workflow,
-    /^  build-e2e-required:\n    name: build-e2e-required\n    needs: \[detect-e2e-paths, build-e2e\]\n    if: always\(\)$/m
+    /^  build-e2e-required:\n    name: build-e2e-required\n    needs: \[detect-e2e-paths, build-e2e, lint\]\n    if: always\(\)$/m
   );
   assert.match(
     workflow,

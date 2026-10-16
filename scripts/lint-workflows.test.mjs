@@ -177,7 +177,7 @@ test("quality checkout does not persist credentials for PR-authored npm/vitest (
   assert.equal(
     checkout.with?.["persist-credentials"],
     false,
-    "quality runs PR-authored npm ci / prisma / eslint / vitest; the job token must not sit in .git/config"
+    "quality runs PR-authored npm ci / prisma / vitest; the job token must not sit in .git/config"
   );
 });
 
@@ -256,8 +256,92 @@ test("#1538 named-workflow checkouts set persist-credentials: false; origin fetc
   }
   assert.equal(
     checkoutCount,
-    15,
-    "the 10 named workflows have 15 checkouts (14 previously lacking persist-credentials plus security-gate sast)"
+    16,
+    "the 10 named workflows have 16 checkouts (14 previously lacking persist-credentials, plus security-gate sast, plus the lint job in ci.yml #2310)"
+  );
+});
+
+test("lint job runs npm run lint on every CI event and quality does not (#2310)", () => {
+  const doc = load(ciYaml);
+  const lint = doc.jobs?.lint;
+  assert.ok(lint && typeof lint === "object", "missing lint job");
+  assert.equal(lint.name, undefined, "check name must be the job id lint");
+  assert.equal(lint.needs, undefined, "lint must not wait on another job");
+  assert.equal(lint.if, undefined, "lint must be unconditional");
+  assert.equal(lint.strategy, undefined, "lint must not be a matrix");
+  assert.equal(lint["runs-on"], "ubuntu-24.04");
+  assert.equal(lint["timeout-minutes"], 10);
+  assert.equal(lint["continue-on-error"], undefined);
+  assert.deepEqual(lint.permissions, { contents: "read" });
+
+  const checkout = (lint.steps ?? []).find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      String(step.uses ?? "").startsWith("actions/checkout@")
+  );
+  assert.ok(checkout, "lint job must check out the tree");
+  assert.equal(checkout.with?.["persist-credentials"], false);
+  assert.equal(
+    checkout.with?.["fetch-depth"],
+    undefined,
+    "lint keeps the default checkout depth"
+  );
+
+  const runs = (lint.steps ?? []).map((step) => String(step?.run ?? ""));
+  assert.ok(runs.includes("npm ci"));
+  assert.ok(runs.includes("npx prisma generate"));
+  assert.ok(runs.includes("npm run lint"));
+  assert.equal(
+    runs.some((run) => /--cache\b/.test(run)),
+    false,
+    "eslint stays uncached"
+  );
+
+  const qualityRuns = (doc.jobs?.quality?.steps ?? []).map((step) =>
+    String(step?.run ?? "")
+  );
+  assert.equal(
+    qualityRuns.includes("npm run lint"),
+    false,
+    "quality must not run npm run lint"
+  );
+});
+
+test("build-e2e-required fails closed unless lint succeeded (#2311)", () => {
+  const doc = load(ciYaml);
+  const job = doc.jobs?.["build-e2e-required"];
+  assert.ok(job && typeof job === "object", "missing build-e2e-required");
+  const needs = Array.isArray(job.needs) ? job.needs : [job.needs];
+  assert.ok(needs.includes("lint"), "build-e2e-required needs must include lint");
+  assert.ok(needs.includes("detect-e2e-paths"));
+  assert.ok(needs.includes("build-e2e"));
+
+  const step = (job.steps ?? []).find(
+    (entry) => entry && entry.name === "Enforce lint result"
+  );
+  assert.ok(step, "missing Enforce lint result step");
+  assert.equal(
+    step["continue-on-error"],
+    undefined,
+    "lint enforcement must fail the job"
+  );
+  assert.equal(step.if, undefined, "the lint gate must not be skippable");
+  const run = String(step.run ?? "");
+  assert.doesNotMatch(run, /\|\|\s*true/);
+  assert.equal(step.env?.LINT_RESULT, "${{ needs.lint.result }}");
+  assert.match(run, /\$LINT_RESULT/);
+  assert.match(run, /!= "success"/);
+  assert.match(run, /exit 1/);
+
+  const e2e = (job.steps ?? []).find(
+    (entry) => entry && entry.name === "Enforce required E2E result"
+  );
+  assert.ok(e2e, "e2e enforcement step must remain");
+  const steps = job.steps ?? [];
+  assert.ok(
+    steps.indexOf(step) < steps.indexOf(e2e),
+    "lint enforcement is its own step before the e2e step"
   );
 });
 

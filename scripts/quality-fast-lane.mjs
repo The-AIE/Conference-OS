@@ -9,10 +9,12 @@
  *
  * Decides whether the required `quality` job may skip the ~12-minute
  * `Unit + spec tests` step for this diff. Everything else in quality —
- * typecheck, lint, every doc/workflow/boundary sensor, and the
+ * typecheck, every doc/workflow/boundary sensor, and the
  * repository-script tests — ALWAYS runs regardless of lane: those are
  * exactly the checks that can fail for docs- and workflow-only diffs
- * (the false-green class the issue warns about).
+ * (the false-green class the issue warns about). ESLint is not part of
+ * this job; the `lint` CI job runs `npm run lint` unconditionally, on
+ * every lane and every event.
  *
  * Lanes, most→least conservative:
  *   full       — run the entire vitest suite (the default, and the answer

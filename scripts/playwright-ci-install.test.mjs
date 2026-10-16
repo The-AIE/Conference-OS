@@ -355,7 +355,7 @@ test("ci.yml calls the helper and keeps the bounded-failure properties", () => {
 test("build-e2e-required remains a required aggregate (gate not weakened)", () => {
   assert.match(
     workflow,
-    /^  build-e2e-required:\n    name: build-e2e-required\n    needs: \[detect-e2e-paths, build-e2e\]\n    if: always\(\)$/m
+    /^  build-e2e-required:\n    name: build-e2e-required\n    needs: \[detect-e2e-paths, build-e2e, lint\]\n    if: always\(\)$/m
   );
 });
 
