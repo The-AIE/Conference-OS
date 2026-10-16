@@ -203,6 +203,102 @@ describe("security headers", () => {
   });
 });
 
+/**
+ * #2185: GA4 with Google signals. connect-src and img-src gain only the
+ * hosts the issue lists. Each entry is a CSP host-source, so it matches
+ * every path on that origin (including /g/collect). This test checks hosts,
+ * not paths.
+ */
+describe("GA4 Google tag hosts in CSP (#2185)", () => {
+  const CONNECT_ADDED = [
+    "https://*.google-analytics.com",
+    "https://*.analytics.google.com",
+    "https://www.google.com",
+    "https://stats.g.doubleclick.net",
+  ] as const;
+  const IMG_ADDED = [
+    "https://www.google-analytics.com",
+    "https://*.google-analytics.com",
+    "https://www.google.com",
+  ] as const;
+  // Broader Google tag hosts the issue does not allow.
+  const NOT_ALLOWED = [
+    "https://*.google.com",
+    "https://*.g.doubleclick.net",
+    "https://*.doubleclick.net",
+    "https://google.com",
+    "https://pagead2.googlesyndication.com",
+    "https://www.googleadservices.com",
+    "https://googleads.g.doubleclick.net",
+    "https://ad.doubleclick.net",
+    "https://www.google.co.uk",
+    "http://www.google.com",
+  ] as const;
+
+  function sources(csp: string, name: string): string[] {
+    return directive(csp, name).split(/\s+/).slice(1);
+  }
+
+  it("allows the issue's Google tag hosts once, and no broader Google host", () => {
+    const csp = buildContentSecurityPolicy({ nonce: "ga4CspNonce" });
+    const connect = sources(csp, "connect-src");
+    const img = sources(csp, "img-src");
+    const script = sources(csp, "script-src");
+    const frame = sources(csp, "frame-src");
+
+    for (const host of CONNECT_ADDED) {
+      expect.soft(
+        connect.filter((source) => source === host),
+        `connect-src must list ${host} exactly once`,
+      ).toHaveLength(1);
+    }
+    for (const host of IMG_ADDED) {
+      expect.soft(
+        img.filter((source) => source === host),
+        `img-src must list ${host} exactly once`,
+      ).toHaveLength(1);
+    }
+
+    // Hosts that were already allowlisted stay. connect-src keeps the exact
+    // GA4 origins; img-src keeps the tag manager pixel host.
+    for (const host of [
+      "https://www.google-analytics.com",
+      "https://analytics.google.com",
+      "https://www.googletagmanager.com",
+      "https://region1.google-analytics.com",
+    ]) {
+      expect(connect.filter((source) => source === host)).toHaveLength(1);
+    }
+    expect(img.filter((source) => source === "https://www.googletagmanager.com")).toHaveLength(1);
+
+    // connect-only hosts stay out of img-src.
+    expect(img).not.toContain("https://*.analytics.google.com");
+    expect(img).not.toContain("https://analytics.google.com");
+    expect(img).not.toContain("https://stats.g.doubleclick.net");
+    expect(img).not.toContain("https://region1.google-analytics.com");
+
+    // New hosts stay out of script-src and frame-src. script-src already
+    // allowlists the exact https://www.google-analytics.com loader host,
+    // which is why that origin is not in this list.
+    for (const host of CONNECT_ADDED) {
+      expect(script, `script-src must not list ${host}`).not.toContain(host);
+      expect(frame, `frame-src must not list ${host}`).not.toContain(host);
+    }
+
+    for (const host of NOT_ALLOWED) {
+      expect(connect, `connect-src must not list ${host}`).not.toContain(host);
+      expect(img, `img-src must not list ${host}`).not.toContain(host);
+      expect(script, `script-src must not list ${host}`).not.toContain(host);
+      expect(frame, `frame-src must not list ${host}`).not.toContain(host);
+    }
+
+    expect(connect).not.toContain("https:");
+    expect(connect).not.toContain("*");
+    expect(img).not.toContain("https:");
+    expect(img).not.toContain("*");
+  });
+});
+
 describe("UploadThing file host in CSP (#1854 Packet A)", () => {
   afterEach(() => {
     vi.unstubAllEnvs();

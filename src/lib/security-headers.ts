@@ -605,6 +605,10 @@ export function buildContentSecurityPolicy(
       "https://*.clerk.accounts.dev",
       "https://www.facebook.com",
       "https://www.googletagmanager.com",
+      // #2185: GA4 / Google signals image beacons (g/collect and tag pixels).
+      "https://www.google-analytics.com",
+      "https://*.google-analytics.com",
+      "https://www.google.com",
       "https://*.public.blob.vercel-storage.com",
       "https://utfs.io",
       "https://*.ufs.sh",
@@ -640,6 +644,13 @@ export function buildContentSecurityPolicy(
       "https://analytics.google.com",
       "https://www.googletagmanager.com",
       "https://region1.google-analytics.com",
+      // #2185: GA4 / Google signals. Regional analytics hosts, www.google.com
+      // (g/collect), and the exact DoubleClick stats host. Not *.google.com
+      // and not *.doubleclick.net.
+      "https://*.google-analytics.com",
+      "https://*.analytics.google.com",
+      "https://www.google.com",
+      "https://stats.g.doubleclick.net",
       "https://*.facebook.com",
       "https://www.facebook.com",
       "https://px.ads.linkedin.com",
