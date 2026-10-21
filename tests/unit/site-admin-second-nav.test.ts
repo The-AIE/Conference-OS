@@ -27,6 +27,7 @@ const EXPECTED_TOOL_HREFS = [
   '/organizer/admin/integrations',
   '/organizer/admin/esp',
   '/organizer/admin/navigation',
+  '/organizer/admin/announcement',
   '/organizer/admin/demo-mode',
   '/organizer/admin/qa-mode',
   '/organizer/admin/test-mode',
@@ -109,7 +110,7 @@ describe('site admin second-level nav (#1729)', () => {
     expect(backLinks.length).toBeGreaterThan(0);
     expect(backLinks.some((a) => a.textContent?.includes('Site administration'))).toBe(true);
 
-    expect(EXPECTED_TOOL_HREFS).toHaveLength(13);
+    expect(EXPECTED_TOOL_HREFS).toHaveLength(14);
   });
 
   it('marks the matching tool as the current page and not its siblings', async () => {

@@ -10,6 +10,7 @@ import { MCP_KARMA_TOOLS } from "../mcp-karma";
 import { MCP_DESIGN_TOOLS } from "../mcp-design";
 import { MCP_INSTALL_TOOLS } from "../mcp-install-updates";
 import { MCP_SITE_FOOTER_TOOLS } from "./site-footer";
+import { MCP_SITE_ANNOUNCEMENT_TOOLS } from "./site-announcement";
 import { TRACK_ICON_TOKENS } from "../../components/homepage/track-icon-tokens";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
 import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, listTracks, updateTrack, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, addHomepageSectionTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
@@ -764,6 +765,22 @@ const REGISTRY: ToolDescriptor[] = [
 
   // ── All Things AI site footer (#2283) — site-wide, cos_admin only ──
   ...MCP_SITE_FOOTER_TOOLS.map((t) => ({
+    tier: t.tier,
+    write: t.write,
+    noEventTarget: t.noEventTarget,
+    handler: t.handler,
+    def: makeDef(
+      t.name,
+      t.description,
+      t.inputSchema,
+      t.behaviorSummary,
+      t.tier,
+      t.write
+    ),
+  })),
+
+  // ── Site-wide announcement strip — cos_admin only ──
+  ...MCP_SITE_ANNOUNCEMENT_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
     noEventTarget: t.noEventTarget,

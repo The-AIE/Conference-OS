@@ -233,18 +233,10 @@ describe('All Things AI site chrome', () => {
     const news = [...ctas.querySelectorAll('a')].find((a) => a.textContent === 'News');
     expect(news?.getAttribute('href')).toBe('https://allthingsai.org/newsletter');
     expect(news?.className).toMatch(/text-white/);
-    const mobileCtas = bar.querySelector('[data-testid="atai-parent-ctas-mobile"]') as HTMLElement;
-    expect(mobileCtas.className).toMatch(/lg:hidden/);
-    expect([...mobileCtas.querySelectorAll('a')].map((a) => a.textContent?.replace(/\s*\(opens in a new tab\)/, ''))).toEqual([
-      'News',
-      'Get 2027 updates',
-    ]);
+    // News joins the hamburger on phones; no second row of links under the bar.
+    expect(bar.querySelector('[data-testid="atai-parent-ctas-mobile"]')).toBeNull();
     expect([...ctas.querySelectorAll('a')].some((a) => a.textContent?.startsWith('Subscribe'))).toBe(false);
-    const updates = [...ctas.querySelectorAll('a')].find((a) => a.textContent === 'Get 2027 updates');
-    expect(updates?.getAttribute('href')).toBe('/events/all-things-ai-2027');
-    expect(updates?.className).toMatch(/bg-white/);
-    expect(updates?.className).toMatch(/text-\[#0B3A99\]/);
-    expect(updates?.className).toMatch(/rounded-full/);
+    expect([...ctas.querySelectorAll('a')].some((a) => a.textContent === 'Get 2027 updates')).toBe(false);
     expect(bar.querySelector('a[href="/sign-in"]')?.textContent).toBe('Sign in');
     const search = bar.querySelector('button[aria-label="Search"]');
     expect(search?.textContent).toContain('Search (⌘K)');
@@ -296,9 +288,7 @@ describe('All Things AI site chrome', () => {
     const mobileNews = menu.querySelector('[data-testid="atai-mobile-site-menu"] > a');
     expect(mobileNews?.textContent).toBe('News');
     expect(mobileNews?.getAttribute('href')).toBe('https://allthingsai.org/newsletter');
-    const mobileUpdates = [...menu.querySelectorAll('a')].find((a) => a.textContent === 'Get 2027 updates');
-    expect(mobileUpdates?.getAttribute('href')).toBe('/events/all-things-ai-2027');
-    expect(mobileUpdates?.className).toMatch(/rounded-full/);
+    expect([...menu.querySelectorAll('a')].some((a) => a.textContent === 'Get 2027 updates')).toBe(false);
     const mobileSubscribe = [...menu.querySelectorAll('a')].find((a) => a.textContent?.startsWith('Subscribe'));
     expect(mobileSubscribe?.getAttribute('href')).toBe('https://news.allthingsai.org');
     expect(mobileSubscribe?.className).toMatch(/rounded-full/);

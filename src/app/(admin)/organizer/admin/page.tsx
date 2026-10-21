@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
 import { requireAuthorized } from '@/lib/authz';
-import { Award, Building2, Calendar, ClipboardCheck, Eye, FileText, FlaskConical, Globe, KeyRound, Mail, MapPin, Palette, Plug, RefreshCw, Server, ShieldCheck, Signpost, Sparkles, Users } from 'lucide-react';
+import { Award, Building2, Calendar, ClipboardCheck, Eye, FileText, FlaskConical, Globe, KeyRound, Mail, Megaphone, MapPin, Palette, Plug, RefreshCw, Server, ShieldCheck, Signpost, Sparkles, Users } from 'lucide-react';
 
 /**
  * Whole-site Administration landing (#274).
@@ -268,6 +268,19 @@ export default async function SiteAdminPage() {
               <p className="mt-1 text-sm text-gray-400">
                 This deployment&apos;s version/build SHA and environment — read-only
                 identity of what is running now.
+              </p>
+            </div>
+          </Link>
+          <Link
+            href="/organizer/admin/announcement"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <Megaphone className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">Site announcement</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                An optional strip above the header on every public page, with
+                color presets and a link.
               </p>
             </div>
           </Link>

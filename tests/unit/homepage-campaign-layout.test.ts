@@ -33,6 +33,10 @@ vi.mock('@/lib/nav-items-query', () => ({
   getSiteFooterLegalOverride: async () => null,
 }));
 
+vi.mock('@/lib/site-announcement-public', () => ({
+  getPublicSiteAnnouncement: async () => null,
+}));
+
 vi.mock('@/lib/organization-root-branding', () => ({
   getCachedOrgRootBranding: async () => ({
     faviconUrl: null,

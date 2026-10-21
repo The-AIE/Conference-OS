@@ -15,6 +15,7 @@ import {
   FlaskConical,
   KeyRound,
   Mail,
+  Megaphone,
   Plug,
   RefreshCw,
   Server,
@@ -32,7 +33,7 @@ export type SiteAdminToolNavItem = {
   icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
 };
 
-/** The 13 tools nested under `/organizer/admin/*` (#1729). Titles match the index cards. */
+/** The 14 tools nested under `/organizer/admin/*` (#1729). Titles match the index cards. */
 export const SITE_ADMIN_TOOL_NAV: readonly SiteAdminToolNavItem[] = [
   { href: '/organizer/admin/karma', title: 'Karma activities', icon: Sparkles },
   { href: '/organizer/admin/badges', title: 'Achievement badges', icon: Award },
@@ -42,6 +43,7 @@ export const SITE_ADMIN_TOOL_NAV: readonly SiteAdminToolNavItem[] = [
   { href: '/organizer/admin/integrations', title: 'Integrations', icon: Plug },
   { href: '/organizer/admin/esp', title: 'ESP', icon: Mail },
   { href: '/organizer/admin/navigation', title: 'Navigation', icon: Signpost },
+  { href: '/organizer/admin/announcement', title: 'Site announcement', icon: Megaphone },
   { href: '/organizer/admin/demo-mode', title: 'Demo Mode', icon: Eye },
   { href: '/organizer/admin/qa-mode', title: 'QA walkthrough', icon: ClipboardCheck },
   { href: '/organizer/admin/test-mode', title: 'Test Mode', icon: FlaskConical },

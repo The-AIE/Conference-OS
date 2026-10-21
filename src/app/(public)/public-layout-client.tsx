@@ -22,10 +22,11 @@ import {
   AtaiSiteBar,
   ataiMenuClassName,
 } from '@/components/atai-site-header';
+import { SiteAnnouncementBanner } from '@/components/site-announcement-banner';
+import type { SiteAnnouncementView } from '@/lib/site-announcement';
 import { AtaiSiteFooter, type AtaiSiteFooterProps } from '@/components/atai-site-footer';
 import eventBarStyles from '@/components/atai-event-bar.module.css';
 import {
-  ATAI_2027_EVENT_HREF,
   ATAI_CONTACT_URL,
   ATAI_NEWSLETTER_URL,
 } from '@/lib/atai-site-chrome';
@@ -84,6 +85,8 @@ interface PublicLayoutClientProps {
    * render the built-in columns. Only the ATA parent tenant reads this.
    */
   ataiFooter?: AtaiSiteFooterProps;
+  /** Server-loaded site-wide announcement strip; null or omitted renders nothing. */
+  announcement?: SiteAnnouncementView | null;
 }
 
 /**
@@ -495,6 +498,7 @@ export default function PublicLayoutClient({
   initialBrand,
   initialHomepageCampaignPhase = null,
   ataiFooter,
+  announcement = null,
 }: PublicLayoutClientProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // #2039: bumped on every open, so a reopened menu starts with its groups collapsed.
@@ -833,14 +837,6 @@ export default function PublicLayoutClient({
           />
         </nav>}
         <div className="space-y-3 pt-4 pb-1">
-          <Link
-            href={ATAI_2027_EVENT_HREF}
-            onClick={closeMenu}
-            aria-current={pathname === ATAI_2027_EVENT_HREF ? 'page' : undefined}
-            className="flex min-h-11 w-full items-center justify-center rounded-full bg-[#0055FF] px-5 py-3.5 text-sm font-semibold text-white hover:bg-[#0044CC]"
-          >
-            Get 2027 updates
-          </Link>
           {barCta && <NavAnchor
             href={barCta.href}
             external={barCta?.external}
@@ -1102,6 +1098,8 @@ export default function PublicLayoutClient({
       >
         Skip to main content
       </a>
+
+      {announcement ? <SiteAnnouncementBanner announcement={announcement} /> : null}
 
       {/* Header — flex children use min-w-0 + overflow-x-auto so the 9-item
           event nav never expands document width (a11y overflow contract).
