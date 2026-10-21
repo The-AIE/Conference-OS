@@ -231,6 +231,7 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/setup-required",
   "/robots.txt",
   "/sitemap.xml",
+  "/llms-full.txt",
   "/sign-in(.*)",
   "/sign-up(.*)",
   "/api/health",
