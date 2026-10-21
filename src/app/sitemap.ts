@@ -4,6 +4,7 @@
  */
 import type { MetadataRoute } from "next";
 import { prisma } from "@/lib/db";
+import { isSchedulePublished } from "@/lib/schedule-visibility";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 import {
   eventPublicOrigin,
@@ -27,10 +28,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ];
 
   try {
-    // Published events and their public subpages
+    // Published and past events and their public subpages
     const events = await prisma.event.findMany({
       where: {
-        status: "PUBLISHED",
+        // COMPLETED events are the public past-event archives (talks, speakers,
+        // sponsors); they stay indexable.
+        status: { in: ["PUBLISHED", "COMPLETED"] },
         // #116: private events are excluded from the sitemap (noindex + unlisted).
         OR: [{ visibility: null }, { visibility: "PUBLIC" }],
       },
@@ -41,6 +44,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         scholarshipOpen: true,
         ticketSaleOpen: true,
         customDomain: true,
+        status: true,
+        scheduleStatus: true,
+        justificationConfig: { select: { enabled: true } },
         // #662: only surface /faq when at least one published FaqItem exists,
         // matching the public page's isPublished filter (drafts stay private).
         _count: {
@@ -67,7 +73,46 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         { path: "", changeFrequency: "weekly", priority: 0.8 },
         { path: "/schedule", changeFrequency: "daily", priority: 0.7 },
         { path: "/speakers", changeFrequency: "weekly", priority: 0.7 },
+        // Public informational pages that render for every published event
+        // and carry no noindex or off-page canonical.
+        { path: "/tracks", changeFrequency: "weekly", priority: 0.6 },
+        { path: "/venue", changeFrequency: "monthly", priority: 0.6 },
+        { path: "/sponsors", changeFrequency: "weekly", priority: 0.6 },
+        { path: "/sponsors/prospectus", changeFrequency: "monthly", priority: 0.5 },
+        { path: "/partners", changeFrequency: "monthly", priority: 0.4 },
+        { path: "/get-involved", changeFrequency: "monthly", priority: 0.5 },
+        { path: "/speak", changeFrequency: "monthly", priority: 0.5 },
+        { path: "/volunteers", changeFrequency: "monthly", priority: 0.4 },
+        { path: "/offsite", changeFrequency: "weekly", priority: 0.4 },
+        { path: "/policies", changeFrequency: "monthly", priority: 0.3 },
       ];
+
+      // These pages call notFound() unless their condition holds, so list them
+      // only then (the sitemap must never emit a 404).
+      if (event.justificationConfig?.enabled) {
+        pathSuffixes.push({
+          path: "/convince-your-boss",
+          changeFrequency: "monthly",
+          priority: 0.5,
+        });
+      }
+      if (
+        event.status === "COMPLETED" &&
+        isSchedulePublished(event.scheduleStatus)
+      ) {
+        pathSuffixes.push({
+          path: "/recap",
+          changeFrequency: "weekly",
+          priority: 0.4,
+        });
+      }
+      if (event.status !== "COMPLETED") {
+        pathSuffixes.push({
+          path: "/save-the-date",
+          changeFrequency: "monthly",
+          priority: 0.4,
+        });
+      }
 
       if (event.ticketSaleOpen) {
         pathSuffixes.push({
