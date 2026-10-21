@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   pathname: '/',
   getPublicBrand: vi.fn(),
   loadHomepageCampaignState: vi.fn(),
-  getPublicSiteAnnouncement: vi.fn(async () => null),
+  getPublicSiteAnnouncement: vi.fn(async (): Promise<unknown> => null),
 }));
 
 vi.mock('next/headers', () => ({
