@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   pathname: '/',
   getPublicBrand: vi.fn(),
   loadHomepageCampaignState: vi.fn(),
+  getPublicSiteAnnouncement: vi.fn(async () => null),
 }));
 
 vi.mock('next/headers', () => ({
@@ -34,7 +35,7 @@ vi.mock('@/lib/nav-items-query', () => ({
 }));
 
 vi.mock('@/lib/site-announcement-public', () => ({
-  getPublicSiteAnnouncement: async () => null,
+  getPublicSiteAnnouncement: () => mocks.getPublicSiteAnnouncement(),
 }));
 
 vi.mock('@/lib/organization-root-branding', () => ({
@@ -94,4 +95,15 @@ describe('public layout homepage campaign handoff', () => {
       expect(element.props.initialHomepageCampaignPhase).toBeNull();
     },
   );
+
+  it('hands the cached site announcement to the shell, and null when there is none', async () => {
+    const announcement = { enabled: true, headline: 'Hello' };
+    mocks.pathname = '/news';
+    mocks.getPublicBrand.mockResolvedValue({ eventSlug: '' });
+    mocks.getPublicSiteAnnouncement.mockResolvedValueOnce(announcement);
+    expect((await PublicLayout({ children: 'x' })).props.announcement).toBe(announcement);
+
+    mocks.getPublicSiteAnnouncement.mockResolvedValueOnce(null);
+    expect((await PublicLayout({ children: 'x' })).props.announcement).toBeNull();
+  });
 });

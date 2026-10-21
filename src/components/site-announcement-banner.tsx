@@ -18,7 +18,7 @@ export function SiteAnnouncementBanner({ announcement }: { announcement: SiteAnn
   const { headline, message, detail, linkLabel, linkHref, align } = announcement;
   const colors = resolveAnnouncementColors(announcement);
   const style = { backgroundColor: colors.background, color: colors.text, '--announcement-fg': colors.text } as CSSProperties;
-  const className = `block px-4 py-2 text-[13px] leading-snug sm:text-sm focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[var(--announcement-fg)] ${
+  const className = `block px-4 py-2 text-[13px] leading-snug [overflow-wrap:anywhere] sm:text-sm focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[var(--announcement-fg)] ${
     align === 'LEFT' ? 'text-left' : 'text-center'
   }`;
   const separator = (
@@ -27,12 +27,12 @@ export function SiteAnnouncementBanner({ announcement }: { announcement: SiteAnn
   const parts: ReactNode[] = [];
   if (headline) parts.push(<span key="headline" className="font-bold">{headline}</span>);
   if (message) parts.push(<span key="message">{message}</span>);
-  if (detail) parts.push(<span key="detail" className="whitespace-nowrap">{detail}</span>);
+  if (detail) parts.push(<span key="detail" className="sm:whitespace-nowrap">{detail}</span>);
   const content = (
     <>
       {parts.flatMap((part, index) => (index === 0 ? [part] : [' ', <span key={`sep-${index}`}>{separator}</span>, ' ', part]))}
       {linkHref && linkLabel ? (
-        <span className="ml-1 font-semibold whitespace-nowrap underline underline-offset-2">{linkLabel} →</span>
+        <span className="ml-1 font-semibold underline sm:whitespace-nowrap underline-offset-2">{linkLabel} →</span>
       ) : null}
     </>
   );

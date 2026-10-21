@@ -52,4 +52,20 @@ describe('SiteAnnouncementBanner', () => {
     expect(el.style.backgroundColor).toBe('rgb(0, 0, 0)');
     expect(el.querySelector('p')!.className).toContain('text-left');
   });
+
+  it('wraps long organizer text on narrow screens instead of widening the page', () => {
+    const el = render({
+      headline: 'H'.repeat(80),
+      message: 'm'.repeat(200),
+      detail: 'd'.repeat(80),
+      linkLabel: 'l'.repeat(40),
+      linkHref: '/events/all-things-ai-2027',
+    });
+    const a = el.querySelector('a')!;
+    expect(a.className).toContain('[overflow-wrap:anywhere]');
+    // No-wrap only from the sm breakpoint up.
+    for (const part of [...el.querySelectorAll('span')]) {
+      expect(part.className.split(' ')).not.toContain('whitespace-nowrap');
+    }
+  });
 });
