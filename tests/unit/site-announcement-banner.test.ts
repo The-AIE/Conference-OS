@@ -63,9 +63,9 @@ describe('SiteAnnouncementBanner', () => {
     });
     const a = el.querySelector('a')!;
     expect(a.className).toContain('[overflow-wrap:anywhere]');
-    // No-wrap only from the sm breakpoint up.
-    for (const part of [...el.querySelectorAll('span')]) {
-      expect(part.className.split(' ')).not.toContain('whitespace-nowrap');
+    // No breakpoint may force a single line: that would overflow at 640px.
+    for (const node of [el, ...el.querySelectorAll('*')]) {
+      expect(node.getAttribute('class') ?? '').not.toMatch(/whitespace-nowrap|text-nowrap/);
     }
   });
 });

@@ -27,12 +27,12 @@ export function SiteAnnouncementBanner({ announcement }: { announcement: SiteAnn
   const parts: ReactNode[] = [];
   if (headline) parts.push(<span key="headline" className="font-bold">{headline}</span>);
   if (message) parts.push(<span key="message">{message}</span>);
-  if (detail) parts.push(<span key="detail" className="sm:whitespace-nowrap">{detail}</span>);
+  if (detail) parts.push(<span key="detail">{detail}</span>);
   const content = (
     <>
       {parts.flatMap((part, index) => (index === 0 ? [part] : [' ', <span key={`sep-${index}`}>{separator}</span>, ' ', part]))}
       {linkHref && linkLabel ? (
-        <span className="ml-1 font-semibold underline sm:whitespace-nowrap underline-offset-2">{linkLabel} →</span>
+        <span className="ml-1 font-semibold underline underline-offset-2">{linkLabel} →</span>
       ) : null}
     </>
   );
