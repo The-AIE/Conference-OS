@@ -335,6 +335,22 @@ describe('All Things AI site chrome', () => {
     expect(container.querySelector('[data-testid="atai-parent-ctas-mobile"]')).not.toBeNull();
   });
 
+  it('keeps the 2027 call to action when the announcement does not carry that link', async () => {
+    for (const announcement of [
+      { ...EMPTY_SITE_ANNOUNCEMENT, enabled: true, headline: 'Maintenance tonight' },
+      { ...EMPTY_SITE_ANNOUNCEMENT, enabled: true, headline: 'Read', linkLabel: 'More', linkHref: 'https://allthingsai.org/newsletter' },
+    ]) {
+      await render(siteBrand(), '/', '', announcement);
+      expect(container.querySelector('[data-testid="site-announcement"]')).not.toBeNull();
+      const bar = container.querySelector('[data-testid="atai-site-bar"]') as HTMLElement;
+      expect([...bar.querySelectorAll('a')].filter((a) => a.textContent === 'Get 2027 updates')).toHaveLength(2);
+      const toggle = container.querySelector('button[aria-controls="atai-mobile-navigation"]') as HTMLButtonElement;
+      await act(async () => toggle.click());
+      const menu = document.getElementById('atai-mobile-navigation')!;
+      expect([...menu.querySelectorAll('a')].some((a) => a.textContent === 'Get 2027 updates')).toBe(true);
+    }
+  });
+
   it('renders the allthingsai.org footer on site pages, and the product footer elsewhere', async () => {
     await render(siteBrand(), '/');
     const footer = container.querySelector('[data-testid="atai-site-footer"]') as HTMLElement;

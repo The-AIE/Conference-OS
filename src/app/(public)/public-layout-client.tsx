@@ -501,6 +501,9 @@ export default function PublicLayoutClient({
   ataiFooter,
   announcement = null,
 }: PublicLayoutClientProps) {
+  // The 2027 pill yields only to an announcement that carries the same link;
+  // a text-only notice or a link elsewhere keeps the pill in place.
+  const announcementReplacesUpdatesCta = announcement?.linkHref === ATAI_2027_EVENT_HREF;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // #2039: bumped on every open, so a reopened menu starts with its groups collapsed.
   const [menuSession, setMenuSession] = useState(0);
@@ -771,7 +774,7 @@ export default function PublicLayoutClient({
         menuButtonRef={menuButtonRef}
         onToggleMenu={toggleMenu}
         onMenuKeyDown={onMenuKeyDown}
-        showUpdatesCta={!announcement}
+        showUpdatesCta={!announcementReplacesUpdatesCta}
       />
       {eventSlug && <div className={`border-b ${eventBarStyles.bar}`} data-testid="events-bar">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -839,7 +842,7 @@ export default function PublicLayoutClient({
           />
         </nav>}
         <div className="space-y-3 pt-4 pb-1">
-          {!announcement && (
+          {!announcementReplacesUpdatesCta && (
             <Link
               href={ATAI_2027_EVENT_HREF}
               onClick={closeMenu}
