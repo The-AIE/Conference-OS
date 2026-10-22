@@ -18,6 +18,7 @@ import {
 } from '@/lib/nav-items-query';
 import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
 import { SiteAnalytics } from '@/components/analytics/site-analytics';
+import { getPublicSiteAnnouncement } from '@/lib/site-announcement-public';
 import PublicLayoutClient from './public-layout-client';
 
 /**
@@ -47,7 +48,7 @@ export default async function PublicLayout({
   // #1231 / #1211: SSR path respects the signed-in viewer's registration so
   // the header ticket CTA hides once they already hold a seat. The JSON brand
   // API does not pass this flag (public cache must stay viewer-agnostic).
-  const [resolvedBrand, homepageCampaignState, siteFooterColumns, siteFooterLegal, orgBranding] =
+  const [resolvedBrand, homepageCampaignState, siteFooterColumns, siteFooterLegal, orgBranding, announcement] =
     await Promise.all([
       // #1983: only the SSR shell asks for the parent bar + events bar.
       getPublicBrand(eventSlug, {
@@ -59,6 +60,7 @@ export default async function PublicLayout({
       getSiteFooterOverride(),
       getSiteFooterLegalOverride(),
       getCachedOrgRootBranding(),
+      getPublicSiteAnnouncement(),
     ]);
   const brand = resolvedBrand ?? emptyPublicBrand(eventSlug);
   // #1983: an unknown event slug still seeds the family bars, so a tenant with
@@ -72,6 +74,7 @@ export default async function PublicLayout({
     <PublicLayoutClient
       initialBrand={brand}
       initialHomepageCampaignPhase={homepageCampaignState?.phase ?? null}
+      announcement={announcement}
       ataiFooter={{
         columns: siteFooterColumns,
         legalLinks: siteFooterLegal,

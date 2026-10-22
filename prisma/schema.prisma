@@ -2464,6 +2464,47 @@ model SiteIntegrationSettings {
   updatedAt     DateTime     @updatedAt
 }
 
+enum SiteAnnouncementPreset {
+  ORANGE
+  BLUE
+  NAVY
+  LIGHT
+  GREEN
+  CUSTOM
+}
+
+enum SiteAnnouncementAlign {
+  CENTER
+  LEFT
+}
+
+/// Optional site-wide announcement strip above the public header. SINGLETON
+/// (id "site"): absent row or enabled=false means no strip, so an install that
+/// never opens the editor is unchanged. Edited in Site administration and
+/// over MCP (get_site_announcement / update_site_announcement); both go
+/// through src/lib/site-announcement-write.ts. Colors are the preset's, or
+/// backgroundColor/textColor when preset is CUSTOM (contrast-checked on write).
+model SiteAnnouncement {
+  id              String                   @id @default("site")
+  enabled         Boolean                  @default(false)
+  /// Bold lead-in, e.g. "All Things AI 2027".
+  headline        String?
+  /// Main sentence.
+  message         String?
+  /// Trailing fact that never wraps mid-phrase, e.g. a date and place.
+  detail          String?
+  /// Call-to-action text; shown only with linkHref.
+  linkLabel       String?
+  /// Local path or absolute https URL; the whole strip is the link when set.
+  linkHref        String?
+  preset          SiteAnnouncementPreset   @default(ORANGE)
+  backgroundColor String?
+  textColor       String?
+  align           SiteAnnouncementAlign    @default(CENTER)
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+}
+
 /// A person an organizer has added as a CFP reviewer for an event. Reviewers
 /// may score submissions (CfpScore) but CANNOT approve talks — approval
 /// (status → ACCEPTED/DECLINED) stays organizer/admin-only. Additive.
