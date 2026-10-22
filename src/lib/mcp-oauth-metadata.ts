@@ -76,5 +76,5 @@ export function buildAuthorizationServerMetadata(origin: string) {
 /** WWW-Authenticate challenge pointing clients at protected-resource metadata. */
 export function buildMcpWwwAuthenticate(origin: string): string {
   const metadataUrl = `${origin}${MCP_OAUTH_PATHS.protectedResource}`;
-  return `Bearer FAKESECRET_g3h4i5j6k7l8m9n0o1p2="${metadataUrl}", scope="mcp"`;
+  return `Bearer resource_metadata="${metadataUrl}", scope="mcp"`;
 }
