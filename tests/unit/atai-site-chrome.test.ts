@@ -39,6 +39,7 @@ import PublicLayoutClient from '../../src/app/(public)/public-layout-client';
 import type { PublicBrandPayload } from '../../src/lib/public-brand';
 import { featuredEventBarState, type PublicFamilyNav } from '../../src/lib/public-header-nav';
 import { DEFAULT_VISUAL_TEMPLATE } from '../../src/lib/visual-templates';
+import { EMPTY_SITE_ANNOUNCEMENT, type SiteAnnouncementView } from '../../src/lib/site-announcement';
 import {
   ATAI_FOOTER_COLUMNS,
   ATAI_FOOTER_LEGAL_LINKS,
@@ -91,11 +92,16 @@ describe('All Things AI site chrome', () => {
   let container: HTMLDivElement;
   let root: Root;
 
-  async function render(brand: PublicBrandPayload, pathname: string, eventSlug = '') {
+  async function render(
+    brand: PublicBrandPayload,
+    pathname: string,
+    eventSlug = '',
+    announcement: SiteAnnouncementView | null = null
+  ) {
     nav.pathname = pathname;
     nav.eventSlug = eventSlug;
     await act(async () => {
-      root.render(createElement(PublicLayoutClient, { initialBrand: brand }, createElement('div', null, 'Page body')));
+      root.render(createElement(PublicLayoutClient, { initialBrand: brand, announcement }, createElement('div', null, 'Page body')));
     });
   }
 
@@ -233,10 +239,15 @@ describe('All Things AI site chrome', () => {
     const news = [...ctas.querySelectorAll('a')].find((a) => a.textContent === 'News');
     expect(news?.getAttribute('href')).toBe('https://allthingsai.org/newsletter');
     expect(news?.className).toMatch(/text-white/);
-    // News joins the hamburger on phones; no second row of links under the bar.
-    expect(bar.querySelector('[data-testid="atai-parent-ctas-mobile"]')).toBeNull();
+    // News joins the hamburger on phones; the phone row under the bar carries only the 2027 pill.
+    const mobileCtas = bar.querySelector('[data-testid="atai-parent-ctas-mobile"]') as HTMLElement;
+    expect(mobileCtas.className).toMatch(/lg:hidden/);
+    expect([...mobileCtas.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['Get 2027 updates']);
     expect([...ctas.querySelectorAll('a')].some((a) => a.textContent?.startsWith('Subscribe'))).toBe(false);
-    expect([...ctas.querySelectorAll('a')].some((a) => a.textContent === 'Get 2027 updates')).toBe(false);
+    const updates = [...ctas.querySelectorAll('a')].find((a) => a.textContent === 'Get 2027 updates');
+    expect(updates?.getAttribute('href')).toBe('/events/all-things-ai-2027');
+    expect(updates?.className).toMatch(/bg-white/);
+    expect(container.querySelector('[data-testid="site-announcement"]')).toBeNull();
     expect(bar.querySelector('a[href="/sign-in"]')?.textContent).toBe('Sign in');
     const search = bar.querySelector('button[aria-label="Search"]');
     expect(search?.textContent).toContain('Search (⌘K)');
@@ -288,10 +299,37 @@ describe('All Things AI site chrome', () => {
     const mobileNews = menu.querySelector('[data-testid="atai-mobile-site-menu"] > a');
     expect(mobileNews?.textContent).toBe('News');
     expect(mobileNews?.getAttribute('href')).toBe('https://allthingsai.org/newsletter');
-    expect([...menu.querySelectorAll('a')].some((a) => a.textContent === 'Get 2027 updates')).toBe(false);
+    const mobileUpdates = [...menu.querySelectorAll('a')].find((a) => a.textContent === 'Get 2027 updates');
+    expect(mobileUpdates?.getAttribute('href')).toBe('/events/all-things-ai-2027');
     const mobileSubscribe = [...menu.querySelectorAll('a')].find((a) => a.textContent?.startsWith('Subscribe'));
     expect(mobileSubscribe?.getAttribute('href')).toBe('https://news.allthingsai.org');
     expect(mobileSubscribe?.className).toMatch(/rounded-full/);
+  });
+
+  it('hands the 2027 call to action to an active announcement, and takes it back when there is none', async () => {
+    const announcement: SiteAnnouncementView = {
+      ...EMPTY_SITE_ANNOUNCEMENT,
+      enabled: true,
+      headline: 'All Things AI 2027',
+      linkLabel: 'Get 2027 updates',
+      linkHref: '/events/all-things-ai-2027',
+    };
+    await render(siteBrand(), '/', '', announcement);
+    const strip = container.querySelector('[data-testid="site-announcement"]') as HTMLElement;
+    expect(strip.querySelector('a')?.getAttribute('href')).toBe('/events/all-things-ai-2027');
+    const bar = container.querySelector('[data-testid="atai-site-bar"]') as HTMLElement;
+    expect(strip.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The pill, its phone row, and the menu button are gone: one 2027 call to action, in the strip.
+    expect(bar.querySelector('[data-testid="atai-parent-ctas-mobile"]')).toBeNull();
+    expect(bar.textContent).not.toContain('Get 2027 updates');
+    const toggle = container.querySelector('button[aria-controls="atai-mobile-navigation"]') as HTMLButtonElement;
+    await act(async () => toggle.click());
+    const menu = document.getElementById('atai-mobile-navigation')!;
+    expect([...menu.querySelectorAll('a')].some((a) => a.textContent === 'Get 2027 updates')).toBe(false);
+
+    await render(siteBrand(), '/', '', null);
+    expect(container.querySelector('[data-testid="site-announcement"]')).toBeNull();
+    expect(container.querySelector('[data-testid="atai-parent-ctas-mobile"]')).not.toBeNull();
   });
 
   it('renders the allthingsai.org footer on site pages, and the product footer elsewhere', async () => {

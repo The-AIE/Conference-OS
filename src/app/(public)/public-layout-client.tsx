@@ -27,6 +27,7 @@ import type { SiteAnnouncementView } from '@/lib/site-announcement';
 import { AtaiSiteFooter, type AtaiSiteFooterProps } from '@/components/atai-site-footer';
 import eventBarStyles from '@/components/atai-event-bar.module.css';
 import {
+  ATAI_2027_EVENT_HREF,
   ATAI_CONTACT_URL,
   ATAI_NEWSLETTER_URL,
 } from '@/lib/atai-site-chrome';
@@ -770,6 +771,7 @@ export default function PublicLayoutClient({
         menuButtonRef={menuButtonRef}
         onToggleMenu={toggleMenu}
         onMenuKeyDown={onMenuKeyDown}
+        showUpdatesCta={!announcement}
       />
       {eventSlug && <div className={`border-b ${eventBarStyles.bar}`} data-testid="events-bar">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -837,6 +839,16 @@ export default function PublicLayoutClient({
           />
         </nav>}
         <div className="space-y-3 pt-4 pb-1">
+          {!announcement && (
+            <Link
+              href={ATAI_2027_EVENT_HREF}
+              onClick={closeMenu}
+              aria-current={pathname === ATAI_2027_EVENT_HREF ? 'page' : undefined}
+              className="flex min-h-11 w-full items-center justify-center rounded-full bg-[#0055FF] px-5 py-3.5 text-sm font-semibold text-white hover:bg-[#0044CC]"
+            >
+              Get 2027 updates
+            </Link>
+          )}
           {barCta && <NavAnchor
             href={barCta.href}
             external={barCta?.external}

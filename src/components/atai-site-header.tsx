@@ -7,7 +7,7 @@
 /**
  * All Things AI site bar for the events site: the allthingsai.org header
  * (logo; Events / Get Involved / About menus; News and Subscribe;
- * contact and updates icons; the "Search (⌘K)" pill),
+ * Get 2027 updates until a site announcement replaces it; contact and updates icons; the "Search (⌘K)" pill),
  * so every All Things AI property shares one header.
  * Rendered only for the All Things AI parent tenant (isAllThingsAiParent);
  * the event's own bar sits below it. Links come from `atai-site-chrome.ts`.
@@ -20,6 +20,7 @@ import { AtaiWordmarkFilter } from '@/components/atai-wordmark-filter';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { SearchToggle } from '@/components/search-toggle';
 import {
+  ATAI_2027_EVENT_HREF,
   ATAI_HEADER_GROUPS,
   ATAI_NEWS_HREF,
   ATAI_NEWSLETTER_URL,
@@ -42,6 +43,26 @@ const iconButtonClass =
 /** allthingsai.org's top-level "News" text link, to the right of the menus. */
 const newsLinkClass =
   'inline-flex min-h-11 items-center gap-1 rounded px-1 text-[13px] font-medium whitespace-nowrap text-white transition-colors duration-150 hover:bg-[#104fc8] 2xl:text-sm';
+
+/** Solid white pill with the dark blue label, matching allthingsai.org. */
+const updatesPillClass =
+  'inline-flex items-center rounded-full bg-white px-5 py-2 text-sm font-semibold whitespace-nowrap text-[#0B3A99] transition-colors duration-150 hover:bg-[#E6F0FF]';
+
+/**
+ * The 2027 pill. Shown only while no site announcement is active; an enabled
+ * announcement carries the same call to action in the strip above the header.
+ */
+function AtaiUpdatesPill({ pathname }: { pathname: string }) {
+  return (
+    <AtaiChromeAnchor
+      link={{ label: 'Get 2027 updates', href: ATAI_2027_EVENT_HREF }}
+      current={pathname === ATAI_2027_EVENT_HREF}
+      className={updatesPillClass}
+    >
+      Get 2027 updates
+    </AtaiChromeAnchor>
+  );
+}
 
 function DesktopGroup({
   group,
@@ -135,6 +156,7 @@ export function AtaiSiteBar({
   menuButtonRef,
   onToggleMenu,
   onMenuKeyDown,
+  showUpdatesCta,
 }: {
   pathname: string;
   /** The parent site URL; the logo returns there, same tab. */
@@ -144,6 +166,8 @@ export function AtaiSiteBar({
   menuButtonRef: RefObject<HTMLButtonElement | null>;
   onToggleMenu: () => void;
   onMenuKeyDown: (event: ReactKeyboardEvent) => void;
+  /** True while no site announcement is active, so the 2027 pill stays. */
+  showUpdatesCta: boolean;
 }) {
   // The pathname a menu was opened on, so navigating closes it without an effect.
   const [openMenu, setOpenMenu] = useState<{ label: string; at: string } | null>(null);
@@ -197,6 +221,7 @@ export function AtaiSiteBar({
             <AtaiChromeAnchor link={{ label: 'News', href: ATAI_NEWS_HREF }} className={newsLinkClass}>
               News
             </AtaiChromeAnchor>
+            {showUpdatesCta ? <AtaiUpdatesPill pathname={pathname} /> : null}
           </div>
 
           <div className="ml-1 hidden shrink-0 items-center gap-1 lg:flex">
@@ -240,6 +265,11 @@ export function AtaiSiteBar({
             {menuOpen ? <X size={22} aria-hidden="true" /> : <Menu size={22} aria-hidden="true" />}
           </button>
         </div>
+        {showUpdatesCta ? (
+          <div className="flex items-center justify-end pb-3 lg:hidden" data-testid="atai-parent-ctas-mobile">
+            <AtaiUpdatesPill pathname={pathname} />
+          </div>
+        ) : null}
       </div>
     </div>
   );
