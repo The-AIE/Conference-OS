@@ -25,7 +25,7 @@
  * whitespace-only string because it is truthy.
  *
  * OAuth access tokens minted before legal:write keep their old scopes until
- * the client re-authorizes (at most 24h). This module does not rewrite them.
+ * the client re-authorizes (24h by default; see mcp-oauth-ttl.ts). This module does not rewrite them.
  *
  * revalidatePath is the same call the organizer actions make. Public policy
  * and legal routes are force-dynamic, so that call is not evidence the live
@@ -860,7 +860,7 @@ const PLAIN_TEXT =
   "Built-in and custom policy bodies are plain text rendered with whitespace-pre-wrap, not markdown.";
 
 const TOKEN_LAG =
-  "OAuth tokens minted before legal:write keep their previous scopes until the client re-authorizes (at most 24 hours).";
+  "OAuth tokens minted before legal:write keep their previous scopes until the client re-authorizes (sign-ins last 24 hours by default).";
 
 export const MCP_POLICY_TOOLS: readonly McpPolicyToolFragment[] = [
   {

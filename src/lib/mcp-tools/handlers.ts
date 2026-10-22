@@ -53,6 +53,49 @@ function rethrowSchedulePlacement(error: unknown): never {
   throw error;
 }
 
+/**
+ * The caller's own identity and how long the connection has left, so an agent
+ * can say "your sign-in expires in 3 hours" instead of failing at the cliff.
+ * Returns nothing secret: no key hash, prefix or token.
+ */
+export async function whoami(
+  _params: Record<string, unknown>,
+  ctx: McpAuthContext
+) {
+  const base = {
+    principal: ctx.principalType ?? "API_KEY",
+    role: ctx.role,
+    eventId: ctx.eventId,
+    scopes: ctx.scopes,
+  };
+  if (isContentOnlyPrincipal(ctx)) {
+    // Clerk session/JWT: the session lifetime is owned by Clerk, not by us.
+    return {
+      ...base,
+      userId: ctx.clerkUserId ?? null,
+      expiresAt: null,
+      secondsRemaining: null,
+      note: "Signed in through Clerk; the session lifetime is managed by Clerk.",
+    };
+  }
+  const key = await prisma.apiKey.findUnique({
+    where: { id: ctx.keyId },
+    select: { name: true, createdAt: true, expiresAt: true },
+  });
+  const expiresAt = key?.expiresAt ?? null;
+  return {
+    ...base,
+    keyId: ctx.keyId,
+    name: key?.name ?? null,
+    issuedAt: key?.createdAt.toISOString() ?? null,
+    expiresAt: expiresAt ? expiresAt.toISOString() : null,
+    secondsRemaining: expiresAt
+      ? Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000))
+      : null,
+    note: expiresAt ? null : "This key does not expire.",
+  };
+}
+
 export async function getEventInfo(
   params: Record<string, unknown>,
   _ctx: McpAuthContext,

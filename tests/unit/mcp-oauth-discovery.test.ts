@@ -8,7 +8,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   clientCreate: vi.fn(),
@@ -57,6 +57,7 @@ import {
   exchangeAuthorizationCode,
   hashAuthorizationCode,
   isAllowedRedirectUri,
+  mintMcpOAuthAccessToken,
   pkceS256Challenge,
   registerMcpOAuthClient,
   resolveMcpOAuthOrigin,
@@ -416,5 +417,50 @@ describe("hashAuthorizationCode", () => {
   it("is stable SHA-256 hex", () => {
     const h = hashAuthorizationCode("abc");
     expect(h).toBe(createHash("sha256").update("abc", "utf8").digest("hex"));
+  });
+});
+
+describe("mintMcpOAuthAccessToken lifetime", () => {
+  const now = Date.parse("2026-10-22T12:00:00Z");
+  const H = 3600_000;
+
+  beforeEach(() => {
+    mocks.apiKeyCreate.mockReset().mockResolvedValue({ id: "key_1" });
+    mocks.auditLogCreate.mockReset().mockResolvedValue({});
+    mocks.bcryptHash.mockReset().mockResolvedValue("hash");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function mint() {
+    const out = await mintMcpOAuthAccessToken({
+      clerkUserId: "user_1",
+      clientId: "mcp_oauth_x",
+      now,
+    });
+    if (!out.ok) throw new Error(out.error);
+    const data = mocks.apiKeyCreate.mock.calls[0][0].data;
+    return { expiresIn: out.expiresIn, expiresAt: data.expiresAt as Date };
+  }
+
+  it("expires after 24h by default, expires_in matching the stored key", async () => {
+    const { expiresIn, expiresAt } = await mint();
+    expect(expiresIn).toBe(24 * 3600);
+    expect(expiresAt).toEqual(new Date(now + 24 * H));
+  });
+
+  it("uses MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS for both values", async () => {
+    vi.stubEnv("MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS", "48");
+    const { expiresIn, expiresAt } = await mint();
+    expect(expiresIn).toBe(48 * 3600);
+    expect(expiresAt).toEqual(new Date(now + 48 * H));
+  });
+
+  it("clamps an oversized value to 720h", async () => {
+    vi.stubEnv("MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS", "100000");
+    const { expiresIn, expiresAt } = await mint();
+    expect(expiresIn).toBe(720 * 3600);
+    expect(expiresAt).toEqual(new Date(now + 720 * H));
   });
 });

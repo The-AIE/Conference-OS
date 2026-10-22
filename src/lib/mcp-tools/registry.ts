@@ -12,11 +12,24 @@ import { MCP_INSTALL_TOOLS } from "../mcp-install-updates";
 import { MCP_SITE_FOOTER_TOOLS } from "./site-footer";
 import { TRACK_ICON_TOKENS } from "../../components/homepage/track-icon-tokens";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
-import { getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, listTracks, updateTrack, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, addHomepageSectionTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
+import { whoami, getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, listTracks, updateTrack, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, addHomepageSectionTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
 import { uploadEventImageTool } from "./upload-event-image";
 
 const REGISTRY: ToolDescriptor[] = [
   // ── read ──
+  {
+    tier: "read",
+    write: false,
+    handler: whoami,
+    def: makeDef(
+      "whoami",
+      "Returns who you are signed in as and when this connection expires",
+      { type: "object", properties: {} },
+      "Returns the caller's principal type, role, event scope, scopes, and expiry (expiresAt, secondsRemaining). API keys and OAuth sign-ins report their expiry; Clerk sessions report none. Never returns secrets.",
+      "read",
+      false
+    ),
+  },
   {
     tier: "read",
     write: false,

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   requireAuthorized: vi.fn(),
   eventFindMany: vi.fn(),
   memberFindMany: vi.fn(),
+  apiKeyFindMany: vi.fn(),
   scanSiteAccessAccounts: vi.fn(),
   lookupAccessAccountsByIds: vi.fn(),
   lookupAccessAccountsByEmails: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     event: { findMany: mocks.eventFindMany },
     eventMember: { findMany: mocks.memberFindMany },
+    apiKey: { findMany: mocks.apiKeyFindMany },
   },
 }));
 vi.mock("@/lib/mcp-admin-users", () => ({
@@ -407,12 +409,56 @@ describe("account snapshot age bound on the page", () => {
 
 describe("pages that point at Users & roles", () => {
   it("MCP access keeps the connection instructions and links to Users & roles instead of a 200-user list", async () => {
+    mocks.apiKeyFindMany.mockResolvedValue([]);
     const text = decode(renderToStaticMarkup(await McpAccessAdminPage()));
 
     expect(text).toContain('href="/organizer/admin/users"');
     expect(text).toContain("Connect a client");
     expect(text).not.toContain("Enable MCP admin");
     expect(mocks.scanSiteAccessAccounts).not.toHaveBeenCalled();
+  });
+
+  it("MCP access states the sign-in lifetimes and lists recent OAuth sign-ins", async () => {
+    mocks.apiKeyFindMany.mockResolvedValue([
+      {
+        id: "k1",
+        name: "MCP OAuth · mcp_oauth_abc",
+        createdBy: "user_1",
+        createdAt: new Date("2026-10-22T09:00:00Z"),
+        expiresAt: new Date(Date.now() + 3 * 3600_000 + 5 * 60_000),
+        lastUsedAt: null,
+        isActive: true,
+      },
+      {
+        id: "k2",
+        name: "MCP OAuth · mcp_oauth_def",
+        createdBy: "user_2",
+        createdAt: new Date("2026-10-20T09:00:00Z"),
+        expiresAt: new Date("2026-10-21T09:00:00Z"),
+        lastUsedAt: null,
+        isActive: false,
+      },
+    ]);
+    mocks.lookupAccessAccountsByIds.mockResolvedValue([
+      { id: "user_1", firstName: "Mark", lastName: "Hinkle", email: "m@example.com" },
+    ]);
+
+    const text = decode(renderToStaticMarkup(await McpAccessAdminPage()));
+
+    expect(text).toContain("Sign-in lifetimes");
+    expect(text).toContain("24 hours");
+    expect(text).toContain("10 minutes");
+    expect(text).toContain("Mark Hinkle");
+    expect(text).toMatch(/3 hours (4|5) minutes? left/);
+    expect(text).toContain("Revoked");
+    // A person whose name cannot be resolved still shows by id.
+    expect(text).toContain("user_2");
+  });
+
+  it("MCP access says so when nobody has signed in yet", async () => {
+    mocks.apiKeyFindMany.mockResolvedValue([]);
+    const text = decode(renderToStaticMarkup(await McpAccessAdminPage()));
+    expect(text).toContain("No one has signed in to MCP");
   });
 
   it("the admin index lists Users & roles under Available now, not Coming next", async () => {

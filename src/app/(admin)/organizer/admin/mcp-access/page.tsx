@@ -7,7 +7,14 @@ export const dynamic = "force-dynamic";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { requireAuthorized } from "@/lib/authz";
+import { listMcpOAuthConnections } from "@/lib/mcp-oauth-connections";
+import {
+  MCP_OAUTH_CODE_TTL_MS,
+  formatDuration,
+  mcpOAuthAccessTokenTtlMs,
+} from "@/lib/mcp-oauth-ttl";
 import { McpConnectInstructions } from "./connect-instructions";
+import { McpConnections } from "./connections";
 
 export const metadata = {
   title: "MCP admin access",
@@ -32,6 +39,8 @@ export default async function McpAccessAdminPage() {
     requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host") ?? "";
   const proto = host.startsWith("localhost") ? "http" : "https";
   const mcpEndpoint = host ? `${proto}://${host}/api/mcp` : "/api/mcp";
+
+  const connections = await listMcpOAuthConnections();
 
   return (
     <div>
@@ -79,7 +88,16 @@ export default async function McpAccessAdminPage() {
         </Link>
       </section>
 
-      <McpConnectInstructions endpoint={mcpEndpoint} />
+      <McpConnections
+        connections={connections}
+        accessTokenLifetime={formatDuration(mcpOAuthAccessTokenTtlMs())}
+        signInWindow={formatDuration(MCP_OAUTH_CODE_TTL_MS)}
+      />
+
+      <McpConnectInstructions
+        endpoint={mcpEndpoint}
+        accessTokenLifetime={formatDuration(mcpOAuthAccessTokenTtlMs())}
+      />
     </div>
   );
 }

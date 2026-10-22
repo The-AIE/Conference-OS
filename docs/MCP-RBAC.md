@@ -84,7 +84,8 @@ When an event-scoped key omits `eventId`, it is inherited from the key.
 
 ## Tools by tier
 
-**Read (any authenticated principal):** `get_event_info`, `list_sessions`,
+**Read (any authenticated principal):** `whoami` (your role and when this
+connection expires), `get_event_info`, `list_sessions`,
 `list_speakers`, `get_registration_status`, `search_faq`, `get_venue_info`,
 `list_sponsors`, `list_saved_segments`, `evaluate_saved_segment`,
 `list_tracks`.

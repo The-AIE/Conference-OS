@@ -18,7 +18,7 @@
  * that token unchanged.
  *
  * Tokens already minted keep their stored scopes until the client
- * re-authorizes. Access tokens last at most 24h (MCP_OAUTH_ACCESS_TOKEN_TTL_MS).
+ * re-authorizes. Access tokens last 24h by default (mcp-oauth-ttl.ts; MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS overrides).
  * This module does not rewrite existing ApiKey rows.
  *
  * The mcpAdmin gate is the shared helper from `mcp-admin-metadata.ts` —
@@ -31,6 +31,7 @@ import type { ActorType } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { prisma } from "./db";
 import { CLERK_MCP_ADMIN_ROLE, CLERK_MCP_ADMIN_SCOPES } from "./mcp-acl";
+import { MCP_OAUTH_CODE_TTL_MS, mcpOAuthAccessTokenTtlMs } from "./mcp-oauth-ttl";
 import {
   asPublicMetadata,
   isMcpAdminEnabled,
@@ -55,12 +56,6 @@ export {
 
 /** Opaque client_id prefix so logs and UI can identify OAuth clients. */
 export const MCP_OAUTH_CLIENT_ID_PREFIX = "mcp_oauth_";
-
-/** Authorization codes live 10 minutes (OAuth 2.1 guidance: short-lived). */
-const MCP_OAUTH_CODE_TTL_MS = 10 * 60 * 1000;
-
-/** Access tokens (cos_ keys) expire after 24 hours. */
-const MCP_OAUTH_ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** Only S256 PKCE is accepted (OAuth 2.1 / MCP requirement). */
 export const MCP_OAUTH_CODE_CHALLENGE_METHOD = "S256" as const;
@@ -495,7 +490,7 @@ export type TokenResult =
  * mintApiKey. Does not expand DEFAULT_SCOPES_FOR_ROLE (ordinary API keys
  * still omit expenses:write and legal:write). Existing keys are not
  * rewritten; they keep minted scopes until the client re-authorizes
- * (access tokens last at most 24h).
+ * (access tokens last 24h by default; see mcp-oauth-ttl.ts).
  */
 export async function mintMcpOAuthAccessToken(input: {
   clerkUserId: string;
@@ -507,8 +502,9 @@ export async function mintMcpOAuthAccessToken(input: {
 > {
   try {
     const now = input.now ?? Date.now();
-    const expiresIn = Math.floor(MCP_OAUTH_ACCESS_TOKEN_TTL_MS / 1000);
-    const expiresAt = new Date(now + MCP_OAUTH_ACCESS_TOKEN_TTL_MS);
+    const ttlMs = mcpOAuthAccessTokenTtlMs();
+    const expiresIn = Math.floor(ttlMs / 1000);
+    const expiresAt = new Date(now + ttlMs);
     const token = `cos_${randomBytes(24).toString("hex")}`;
     const keyHash = await bcrypt.hash(token, 10);
     const keyPrefix = token.slice(0, 12);

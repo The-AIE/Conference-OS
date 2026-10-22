@@ -63,7 +63,7 @@ export const MCP_SCOPE_LEGAL_WRITE = "legal:write";
  * DEFAULT_SCOPES_FOR_ROLE.
  *
  * Already-minted OAuth keys keep the scopes they were issued until the
- * client re-authorizes. Access tokens last at most 24h. This list is not
+ * client re-authorizes. Access tokens last 24h by default (mcp-oauth-ttl.ts). This list is not
  * written back onto existing ApiKey rows.
  */
 export const CLERK_MCP_ADMIN_SCOPES = [

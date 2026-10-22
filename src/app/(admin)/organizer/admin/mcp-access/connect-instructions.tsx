@@ -22,7 +22,13 @@
  * is pasted into a consumer app. Vendor menu names drift, so those sections
  * describe the action rather than promising an exact settings path.
  */
-export function McpConnectInstructions({ endpoint }: { endpoint: string }) {
+export function McpConnectInstructions({
+  endpoint,
+  accessTokenLifetime,
+}: {
+  endpoint: string;
+  accessTokenLifetime: string;
+}) {
   return (
     <section className="mt-10 rounded-lg border border-gray-700 bg-gray-900/40 p-5">
       <h2 className="text-lg font-semibold text-white">Connect a client</h2>
@@ -30,7 +36,10 @@ export function McpConnectInstructions({ endpoint }: { endpoint: string }) {
         This install answers MCP requests at{' '}
         <code className="text-blue-300">{endpoint}</code> over JSON-RPC 2.0.
         Access is rate-limited to 60 requests per minute per principal, and
-        every call is written to the audit log.
+        every call is written to the audit log. Signing in from the Claude or
+        ChatGPT apps lasts {accessTokenLifetime}; after that the client shows
+        &ldquo;Needs authentication&rdquo; and you sign in again. API keys last
+        until their own expiry.
       </p>
 
       <h3 className="mt-5 text-sm font-semibold text-gray-200">
