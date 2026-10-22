@@ -15,11 +15,20 @@ Its event data, role-scoped access, API surface, and audit trail are designed so
 an authorized agent can understand an event, answer operational questions, and
 increasingly carry out approved work in plain language.
 
-The agent operations surface is still expanding. Current MCP tools provide
-event-scoped reads for event details, schedules, speakers, registrations,
-venues, FAQs, and sponsors. Write-capable operations remain in development and
-must not be represented as complete; see
-[`docs/user/using-agents.md`](./docs/user/using-agents.md) for current status.
+The agent operations surface is role-filtered and still expanding. Any
+authenticated MCP key can read event details, schedules, speakers,
+registrations, venues, FAQs, and sponsors. Keys with a writing role also get
+write tools, for example for sessions, speakers, call-for-papers status, event
+settings, FAQs, sponsor-record notes and pipeline stages, expenses, policies,
+and site content. Sponsor-record, expense, and policy writes default to dry-run
+until confirmed.
+
+Coverage is partial. Attendee check-in, ticketing, broadcast send, report
+exports, and most sponsor changes are not on MCP yet, so the agent write
+surface must not be represented as complete. A key's `tools/list` response is
+the authoritative list of what it may do; see
+[`docs/user/using-agents.md`](./docs/user/using-agents.md) and
+[`docs/MCP-RBAC.md`](./docs/MCP-RBAC.md) for current status.
 
 ## Product model
 
