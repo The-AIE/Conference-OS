@@ -32,6 +32,7 @@ describe('site announcement validation', () => {
 
   it('rejects over-long text, bad enums, bad colors, and unsafe links', () => {
     expect(parseSiteAnnouncementPatch({ headline: 'x'.repeat(81) }).ok).toBe(false);
+    expect(parseSiteAnnouncementPatch({ linkHref: 'https://example.com/' + 'a'.repeat(2048) }).ok).toBe(false);
     expect(parseSiteAnnouncementPatch({ preset: 'RED' }).ok).toBe(false);
     expect(parseSiteAnnouncementPatch({ align: 'RIGHT' }).ok).toBe(false);
     expect(parseSiteAnnouncementPatch({ enabled: 'yes' }).ok).toBe(false);

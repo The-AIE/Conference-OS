@@ -247,6 +247,8 @@ describe('All Things AI site chrome', () => {
     const updates = [...ctas.querySelectorAll('a')].find((a) => a.textContent === 'Get 2027 updates');
     expect(updates?.getAttribute('href')).toBe('/events/all-things-ai-2027');
     expect(updates?.className).toMatch(/bg-white/);
+    expect(updates?.className).toMatch(/text-\[#0B3A99\]/);
+    expect(updates?.className).toMatch(/rounded-full/);
     expect(container.querySelector('[data-testid="site-announcement"]')).toBeNull();
     expect(bar.querySelector('a[href="/sign-in"]')?.textContent).toBe('Sign in');
     const search = bar.querySelector('button[aria-label="Search"]');
@@ -301,6 +303,7 @@ describe('All Things AI site chrome', () => {
     expect(mobileNews?.getAttribute('href')).toBe('https://allthingsai.org/newsletter');
     const mobileUpdates = [...menu.querySelectorAll('a')].find((a) => a.textContent === 'Get 2027 updates');
     expect(mobileUpdates?.getAttribute('href')).toBe('/events/all-things-ai-2027');
+    expect(mobileUpdates?.className).toMatch(/rounded-full/);
     const mobileSubscribe = [...menu.querySelectorAll('a')].find((a) => a.textContent?.startsWith('Subscribe'));
     expect(mobileSubscribe?.getAttribute('href')).toBe('https://news.allthingsai.org');
     expect(mobileSubscribe?.className).toMatch(/rounded-full/);

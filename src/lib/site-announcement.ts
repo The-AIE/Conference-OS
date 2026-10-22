@@ -17,7 +17,7 @@ export type AnnouncementPreset = (typeof ANNOUNCEMENT_PRESETS)[number];
 export const ANNOUNCEMENT_ALIGNS = ['CENTER', 'LEFT'] as const;
 export type AnnouncementAlign = (typeof ANNOUNCEMENT_ALIGNS)[number];
 
-export const ANNOUNCEMENT_MAX = { headline: 80, message: 200, detail: 80, linkLabel: 40 } as const;
+export const ANNOUNCEMENT_MAX = { headline: 80, message: 200, detail: 80, linkLabel: 40, linkHref: 2048 } as const;
 /** WCAG AA for normal text. */
 export const ANNOUNCEMENT_MIN_CONTRAST = 4.5;
 
@@ -120,6 +120,9 @@ export function parseSiteAnnouncementPatch(raw: Record<string, unknown>): SiteAn
       return { ok: false, error: 'linkHref must be text or null.' };
     }
     const href = (raw.linkHref ?? '').trim();
+    if (href.length > ANNOUNCEMENT_MAX.linkHref) {
+      return { ok: false, error: `linkHref must be ${ANNOUNCEMENT_MAX.linkHref} characters or fewer.` };
+    }
     if (href === '') {
       value.linkHref = null;
     } else {

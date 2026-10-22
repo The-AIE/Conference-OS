@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({
   row: null as Record<string, unknown> | null,
+  findUnique: vi.fn(),
+  upsert: vi.fn(),
   audits: [] as Array<Record<string, unknown>>,
   revalidateTag: vi.fn(),
   revalidatePath: vi.fn(),
@@ -14,10 +16,8 @@ const store = vi.hoisted(() => ({
 vi.mock('@/lib/db', () => {
   const tx = {
     siteAnnouncement: {
-      findUnique: vi.fn(async () => (store.row ? { ...store.row } : null)),
-      upsert: vi.fn(async ({ create, update }: { create: Record<string, unknown>; update: Record<string, unknown> }) => {
-        store.row = store.row ? { ...store.row, ...update } : { ...create };
-      }),
+      findUnique: store.findUnique,
+      upsert: store.upsert,
     },
     auditLog: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -55,6 +55,12 @@ const eventAdmin: McpAuthContext = { ...cosAdmin, role: 'event_admin' };
 beforeEach(() => {
   store.row = null;
   store.audits = [];
+  store.findUnique.mockReset().mockImplementation(async () => (store.row ? { ...store.row } : null));
+  store.upsert
+    .mockReset()
+    .mockImplementation(async ({ create, update }: { create: Record<string, unknown>; update: Record<string, unknown> }) => {
+      store.row = store.row ? { ...store.row, ...update } : { ...create };
+    });
   store.revalidateTag.mockClear();
   store.revalidatePath.mockClear();
 });
@@ -75,6 +81,9 @@ describe('site announcement MCP tools', () => {
     await expect(updateSiteAnnouncementTool({ enabled: false }, eventScoped, null)).rejects.toThrow(/event-scoped/);
     await expect(updateSiteAnnouncementTool({ enabled: false }, eventAdmin, null)).rejects.toThrow(/Administrator/);
     await expect(getSiteAnnouncementTool({}, eventScoped, null)).rejects.toThrow(/event-scoped/);
+    // Not a read, not a write: a refused principal never reaches Prisma.
+    expect(store.findUnique).not.toHaveBeenCalled();
+    expect(store.upsert).not.toHaveBeenCalled();
     expect(store.row).toBeNull();
   });
 
