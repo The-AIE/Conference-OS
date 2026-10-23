@@ -197,7 +197,7 @@ Give accepted speakers a one-click way to announce their session across their so
   - **Public speaker page as the share target.** Each speaker gets a public page (`/events/[slug]/speakers/[slug]`) carrying the OG card as its social meta image, so even a bare link unfurls into the branded card. Doubles as the canonical "here's what I'm speaking on" page that syncs automatically when details change.
   - **Bonus, low-cost:** an "announced?" flag per speaker in the admin speaker list so the organizer can nudge the ones who haven't shared — and, via ContentStudio (already connected), optionally queue the event's own amplification of each speaker.
 - **Touches:** @vercel/og card route, public speaker page + OG meta, speaker portal share panel, acceptance email template, UTM link builder, admin speaker-list "announced" column.
-- **Depends on:** rides directly on the speaker portal (Phase 1 #4); B1 (avatar) feeds the card photo; pairs with the allthingsai.org widget/API (Phase 4 #12) since the public speaker page is exactly what the marketing site wants to embed.
+- **Depends on:** rides directly on the speaker portal (Phase 1 #4); B1 (avatar) feeds the card photo; pairs with the organization-site widget/API (Phase 4 #12) since the public speaker page is exactly what the marketing site wants to embed.
 - **Effort:** Medium. The @vercel/og card + public page is the bulk; the copy kit is templating.
 
 - **Architecture decision (headshot → card): deterministic Vercel pipeline, NOT an agent.** Card composition is deterministic templating — do not delegate it to an agent (adds latency, per-image cost, and nondeterministic output for no gain). Split the pipeline by the runtime constraint that forces it:
@@ -233,7 +233,7 @@ A public "speak at [event]" capture that runs *before* the CFP formally opens, s
 
 ## B19. Track-page talk-highlight widgets
 
-Reusable widgets that surface selected talks on track pages (and embeddable on allthingsai.org), so a track isn't just a flat list — you can feature the headline sessions and give each track a real landing surface.
+Reusable widgets that surface selected talks on track pages (and embeddable on the organization's marketing site), so a track isn't just a flat list — you can feature the headline sessions and give each track a real landing surface.
 
 - **How:** A `featured` flag (or `featureRank`) on Session so organizers pick which talks highlight per track. Build a small set of composable widgets — a "featured talks" grid/carousel, a per-track session listing, a single-talk spotlight card — each fed by the public read API (Phase 4 #12) so they render both in-app on track pages and as embeds on the marketing site via the same `<script>`/iframe mechanism. Reuse the B16 speaker-card OG art for the spotlight visuals. "A couple of widgets" to start: featured-talks grid + per-track listing; spotlight card is the third if wanted.
 - **Guard:** every widget honors B20's schedule/publish state — a widget must never leak a session that's still in draft.
@@ -264,7 +264,7 @@ A single clean, monochromatic social-icon set used consistently everywhere a soc
 
 Every session gets a cool, on-theme feature image (see `/events/[slug]/sessions`). Rather than sourcing stock or making each by hand, generate a curated library (~100) of AI-themed images across the tracks and give organizers a gallery to pick from per session — with the option to generate a fresh one on demand.
 
-- **Theme/style:** people interacting with AI in business, development, building/making, robots — all modern, cinematic, high-contrast. All Things AI palette (nebula blue #307fe2, rocket orange #ef8b39, deep #0B1426). The definitive style is being codified in a `skill.md` from an approved sample set.
+- **Theme/style:** people interacting with AI in business, development, building/making, robots — all modern, cinematic, high-contrast. Sample palette (primary #307fe2, accent #ef8b39, deep #0B1426), the Launchpad preset in `src/lib/theme.ts`. The definitive style is being codified in a `skill.md` from an approved sample set.
 - **Tag taxonomy (from real 2026 seed tracks):** Keynote, Deep Thoughts, AI Users, AI Executives, Case Study/Demo, AI Governance/Security/Compliance, AI in the Enterprise, AI Engineers, AI Builders, Workshop. Gallery images tag to these so they filter to the right track in the picker.
 - **Progress (2026-07-18):** `prompt-library.json` built — 200 image slots, 20 per track, cycling through 60 unique track/framing/subject prompt variants with a locked style suffix. A validation wave of 20 images (2/track) was generated with flux-2 pro 2K 16:9 and approved; ~180 image slots remain to reach 200. Two flux 500-errors on the first pass were retried successfully (0 credits on failures). Note: flux occasionally renders faint garbled on-screen text despite the negative — add a stronger no-text constraint (or post-crop) for hero-grade picks.
 - **How:**
@@ -272,7 +272,7 @@ Every session gets a cool, on-theme feature image (see `/events/[slug]/sessions`
   - **Gallery picker.** In the session editor, a "choose feature image" gallery filtered by theme/track; click to assign. Plus a "generate one for this session" button that runs the Kie pipeline live with the session's title/track woven into the prompt (async job + status, per the B16 architecture decision — deterministic where possible, generation as an observable job, not an agent).
   - **Reuse guard:** track which library images are already assigned so the same hero doesn't appear on ten sessions (show "used" state, prefer unused).
   - **Fallback:** an on-brand generated default if a session has no image, so `/sessions` never shows a blank card.
-- **Ties in:** shares the generation/asset plumbing with B16 (speaker cards) and the OG-image work; the codified `skill.md` becomes a reusable AIE skill like the existing `all-things-ai-images`.
+- **Ties in:** shares the generation/asset plumbing with B16 (speaker cards) and the OG-image work; the codified `skill.md` becomes a reusable image-prompt skill.
 - **Touches:** Kie.ai batch script, asset model + theme tags, session editor gallery UI, live-generate action, `/sessions` + card fallback, new `skill.md`.
 - **Effort:** Medium. Generation + gallery UI; the style codification is the gating creative step.
 
@@ -412,7 +412,7 @@ Ship the attendee-facing experience as an installable app (PWA) and, if it's a s
 
 Inside the conference interface, "Home" (logo click, Home nav item, breadcrumbs root) must go to the **event home page** (`/events/[slug]`), not the main marketing website. When someone is inside an event, their sense of "home" is that event, and bouncing them to the top-level site loses their context.
 
-- **How:** the public event layout's logo/Home links target `/events/[slug]` instead of `/`. The main-site link still exists but as a separate, clearly-labeled affordance (e.g., a small "All Things AI" / network link), not the primary home action. Breadcrumb roots (B30) start at the event, not the site. Keep it conference-agnostic — the "home" is always the current event's landing page.
+- **How:** the public event layout's logo/Home links target `/events/[slug]` instead of `/`. The main-site link still exists but as a separate, clearly-labeled affordance (e.g., a small organization-name / network link), not the primary home action. Breadcrumb roots (B30) start at the event, not the site. Keep it conference-agnostic — the "home" is always the current event's landing page.
 - **Ties:** B24 (logo — the logo *is* the home link, so fix both together), B30 (breadcrumb root).
 - **Effort:** Small.
 
@@ -436,7 +436,7 @@ Automatically produce narrated video walkthroughs of each feature, regenerable w
 
 ## B36. Beehiiv Community + Webinar integration
 
-Wire ConferenceOS into Beehiiv's Community and Webinar products so the conference, its community, and its virtual sessions are one connected experience instead of three silos. (Confirmed available: Beehiiv Community — channels, members, posts, DMs, a Luma events calendar, and a PWA; and native Webinars on paid Website-Builder plans.) Anchor publication for All Things AI: **"All Things AI Live"** (`pub_bd7e7fdc-b1d2-4571-8385-c88f5ab3073e`).
+Wire ConferenceOS into Beehiiv's Community and Webinar products so the conference, its community, and its virtual sessions are one connected experience instead of three silos. (Confirmed available: Beehiiv Community — channels, members, posts, DMs, a Luma events calendar, and a PWA; and native Webinars on paid Website-Builder plans.) The anchor publication id comes from the organizer's Beehiiv settings. Do not copy a publication id into this doc; a missing id means the integration is not configured.
 
 - **Community:**
   - *Membership sync:* on registration, sync the attendee to the event's Beehiiv community (subscriber + community member) respecting B8 opt-in — extends the ESP-sync pattern already in the stack (Beehiiv/Kit/Mailchimp). Registrants get community access as a ticket benefit; roles map (e.g. speakers/organizers → elevated community roles via `update_community_member_roles`).
@@ -453,7 +453,7 @@ Let an organizer either spin up a conference website *inside* ConferenceOS, or p
 
 - **Per-event `siteMode`: BUILTIN | HEADLESS | HYBRID.**
   - *BUILTIN:* ConferenceOS generates and hosts the full public site — landing, schedule, speakers, sponsors, register, CFP — themed from the per-event branding (B24 logo + colors) and stood up by the first-run wizard (Phase 4 #13). The non-technical path; optional starter templates to pick from ("load a staged website" as a template gallery).
-  - *HEADLESS / bring-your-own:* the organizer runs their own staged site (e.g. allthingsai.org — React/Vite/Vercel) and ConferenceOS is the back-end: exposes the public read API + embeddable widgets (Phase 4 #12, B19) plus hosted register/CFP/checkout so the external site renders live conference data without duplicating it.
+  - *HEADLESS / bring-your-own:* the organizer runs their own staged site (for example example.org — React/Vite/Vercel) and ConferenceOS is the back-end: exposes the public read API + embeddable widgets (Phase 4 #12, B19) plus hosted register/CFP/checkout so the external site renders live conference data without duplicating it.
   - *HYBRID:* external marketing site for the front page, built-in ConferenceOS pages for register/CFP/schedule (embedded or linked) — the common real-world case.
 - **How:** a `siteMode` (+ external base URL / allowed embed origins) in event settings; the public routes and the API/widget layer respect it. In HEADLESS, built-in marketing pages are suppressed but functional endpoints (register/CFP/API) stay live and CORS-allow the external origin.
 - **Ties:** Phase 4 #12 (API/widgets) + #13 (setup wizard), B19 (widgets), B24 (branding/logo), B34 (home routing differs per mode).
@@ -550,8 +550,8 @@ Turn conference learning into defensible completion evidence and reduce the prom
 
 ## Known bugs (triage)
 
-- **CFP page throws an error until reload** — `/events/[slug]/cfp` (e.g. `/events/all-things-ai-2027/cfp`) errors on first load, then works after a manual refresh (reported 2026-07-18). Smells like a first-render/hydration or data-fetch race — a server/client boundary throwing on initial paint (undefined data before the fetch resolves, a `use`/suspense boundary without a fallback, or an env/DB read that only warms on the second hit). Repro, check the server logs + browser console on first hit vs. reload, and add the missing loading/error boundary or guard the undefined access. Fold the fix into the B15 form/error-handling pass (this is exactly the "friendly error path instead of a blank throw" case) and, once B4a exists, make sure it files into ErrorReport. Priority: high — it's on the public CFP entry point.
-- **Register page 404s on first load** — `/events/[slug]/register` (e.g. `/events/all-things-ai-2027/register`) returns a 404 on first load, then resolves on reload (reported 2026-07-18). **Almost certainly the same root cause as the CFP first-load bug** — a Next.js dynamic-route cold-start issue: the page isn't pre-generated so it 404s until on-demand ISR generates it, OR a data fetch spuriously calls `notFound()`/throws before data resolves on the cold hit. Investigate both public routes together — likely one fix (correct `generateStaticParams`/`dynamic`/`revalidate` config, or guard the notFound-on-undefined path). High priority — it's the registration entry point, i.e. revenue. Fold into the same fix pass as the CFP bug.
+- **CFP page throws an error until reload** — `/events/[slug]/cfp` (e.g. `/events/example-conf-2027/cfp`) errors on first load, then works after a manual refresh (reported 2026-07-18). Smells like a first-render/hydration or data-fetch race — a server/client boundary throwing on initial paint (undefined data before the fetch resolves, a `use`/suspense boundary without a fallback, or an env/DB read that only warms on the second hit). Repro, check the server logs + browser console on first hit vs. reload, and add the missing loading/error boundary or guard the undefined access. Fold the fix into the B15 form/error-handling pass (this is exactly the "friendly error path instead of a blank throw" case) and, once B4a exists, make sure it files into ErrorReport. Priority: high — it's on the public CFP entry point.
+- **Register page 404s on first load** — `/events/[slug]/register` (e.g. `/events/example-conf-2027/register`) returns a 404 on first load, then resolves on reload (reported 2026-07-18). **Almost certainly the same root cause as the CFP first-load bug** — a Next.js dynamic-route cold-start issue: the page isn't pre-generated so it 404s until on-demand ISR generates it, OR a data fetch spuriously calls `notFound()`/throws before data resolves on the cold hit. Investigate both public routes together — likely one fix (correct `generateStaticParams`/`dynamic`/`revalidate` config, or guard the notFound-on-undefined path). High priority — it's the registration entry point, i.e. revenue. Fold into the same fix pass as the CFP bug.
 
 ---
 

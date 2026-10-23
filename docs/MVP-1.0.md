@@ -1,13 +1,13 @@
-# ConferenceOS 1.0 — MVP scope (All Things AI 2027)
+# ConferenceOS 1.0 — MVP scope (Example Conf 2027)
 
 **Decided 2026-07-26 (Mark).** Supersedes the M0–M3 execution plan. M0–M3 are closed.
 
 ## The definition
 
-> **1.0 = ConferenceOS runs All Things AI day to day — organizers, staff, speakers, media,
+> **1.0 = ConferenceOS runs Example Conf day to day — organizers, staff, speakers, media,
 > sponsors — plus the year-round webinar funnel. Tickets are sold somewhere else, behind a link.**
 
-The event is Mar 23–24 2027 at the Raleigh Convention Center, but **ticket sales do not open
+The design event is a two-day conference at Example Hall, but **ticket sales do not open
 until ~October 2026**. That single fact is what makes 1.0 small: everything about taking money,
 importing guests, and reconciling orders moves to 1.1 and stops blocking the near term.
 
@@ -21,14 +21,14 @@ being installable by other organizers, or a complete integration catalog.
    stays native with Stripe Checkout" decision.
 2. **Comped registration stays native.** Media, staff, volunteers, and comped speakers write
    `Registration` rows directly in ConferenceOS — no money, so no third party, and they get real
-   QR badges for the RCC door.
+   QR badges for the venue door.
 3. **Webinars are a link plus an import.** Publish the WebinarJam registration link; import the
    registrant CSV back; log it in the activity database. No in-app player, no webinar API.
 4. **Media get a form and a page, not a role.** Tokenized access, no ACL changes.
 5. **Releases are collected at the point of commitment**, not afterward — photo and recording
    release rides the terms of service, the CFP submission, and the volunteer signup. A release
    captured when someone commits is far stronger evidence than one chased down later.
-6. **ATA first, product second.** Multi-tenant and install polish is post-1.0.
+6. **Design event first, product second.** Multi-tenant and install polish is post-1.0.
 
 ---
 
@@ -36,7 +36,7 @@ being installable by other organizers, or a complete integration catalog.
 
 | Milestone | Open | Meaning |
 |---|---:|---|
-| **1.0 — All Things AI** | 22 | Near term. Run the event, run the webinars. |
+| **1.0 — Example Conf** | 22 | Near term. Run the event, run the webinars. |
 | **1.1 — Ticketing (Oct 2026)** | 10 | Paid ticketing. Needed before sales open, not before. |
 | **Enhancements** | 79 | Real product work, unscheduled. |
 
@@ -106,7 +106,7 @@ activity model is the failure mode here.
 | #99 | Custom domain + email subdomain, off `.vercel.app` | 0.5d | Mark + agent |
 | #229 | Restrict legacy Neon resource + rotate credentials | 0.5d | Mark |
 | #97 | SPF/DKIM/DMARC + warm-up (PR #693 in flight) | 0.5d | agent |
-| #101 | Decommission puce Vercel project + orphaned Neon DB | 0.5d | agent |
+| #101 | Decommission the disconnected duplicate Vercel project + orphaned Neon DB | 0.5d | agent |
 | #95, #638 | PII encryption at rest + legacy backfill | 2d | agent (**Tier C**) |
 | #103 | Manual WCAG 2.1 AA / screen-reader pass | 1.5d | agent |
 
@@ -175,7 +175,7 @@ At 3 parallel work lanes, with only #95 needing Tier C serialization:
 - **Week 1 — build.** Three lanes: (1) B + #784, (2) C, (3) G. Bugs and #723 fill gaps. You flip
   Clerk/DNS/Neon in parallel. ~7 working days of lane time, so a week is achievable running hot.
 - **Week 2 — bulletproof.** #95/#638 Tier C review, #103 WCAG pass, #724 docs, then a full dress
-  rehearsal: create ATA 2027 in prod, click the ticket link out and back, approve a media
+  rehearsal: create Example Conf 2027 in a nonproduction database, click the ticket link out and back, approve a media
   application end to end, run one live webinar, import the registrants, confirm every action shows
   up in the activity feed.
 
@@ -242,7 +242,7 @@ consent with clear disclosure, stored with the exact text as evidence. If Ticket
 render compliant language, fall back to a ConferenceOS opt-in surface — not a weaker disclosure.
 `Registration.smsConsent`/`smsConsentAt`/`smsConsentSource` already exist for the trail.
 
-**Open question:** does ATA check in at the door with ConferenceOS QR or Ticket Tailor's app?
+**Open question:** does Example Conf check in at the door with ConferenceOS QR or Ticket Tailor's app?
 Recommendation is COS — media, staff, and volunteers are all comped and registered natively, so
 they have no Ticket Tailor record to scan.
 
@@ -264,7 +264,7 @@ they have no Ticket Tailor record to scan.
 
 ### Worth revisiting
 
-- **#233 / #69 RBAC.** Cut as EPICs. ATA still gives accounts to staff, volunteers, and sponsors —
+- **#233 / #69 RBAC.** Cut as EPICs. The design event still gives accounts to staff, volunteers, and sponsors —
   role boundaries in production with real PII behind them. G's tokenized media page dodges this for
   press but not for the rest. A ~2-day slice (default-deny on organizer routes plus a `STAFF` role)
   is defensible in 1.0. **Not counted in the 21 — add 2 days if you take it.**

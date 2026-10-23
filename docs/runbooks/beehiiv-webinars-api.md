@@ -24,9 +24,9 @@ Community membership / channels / posts are **out of scope** here (see #21).
 |---|---|
 | [developers.beehiiv.com/llms.txt](https://developers.beehiiv.com/llms.txt) | Full API index: publications, subscriptions, posts, segments, tiers, webhooks, etc. **No “webinar” resource.** |
 | OpenAPI (`/openapi.json`, `/openapi.yaml`) | Same catalog; zero paths matching webinar / live session / registrant-for-webinar. |
-| Product UI (All Things AI Live / Beehiiv Webinars) | Webinars exist as a product feature with registration pages; **programmatic control is not exposed on public API v2.** |
+| Product UI (Beehiiv Webinars) | Webinars exist as a product feature with registration pages; **programmatic control is not exposed on public API v2.** |
 
-Implication for the All Things AI Live plan: webinars can still be run and linked
+Implication for an organizer's webinar plan: webinars can still be run and linked
 manually via registration/join URLs. Deep automation (create webinar, push
 registrants, pull attendance/recording) **degrades** until Beehiiv ships those
 routes (or grants a private/beta API).

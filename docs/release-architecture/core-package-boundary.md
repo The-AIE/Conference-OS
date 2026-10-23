@@ -38,7 +38,7 @@ in ADR-001 are green. Until then, **core version = monorepo semver tag**
 | **Gray zone** | Modules that mix both; listed with an explicit promote/split plan. |
 
 **Hard truth today:** almost all “event-site” content that looks custom is still
-**in the monorepo source** (e.g. All Things AI homepage copy). Changing it
+**in the monorepo source** (tenant-shaped assets and voice copy that still ship in tree). Changing it
 requires a deploy of the same pin unit as core. The boundary below names what
 *belongs* on each side so Phase B/C can move event-site content out of the pin
 without guessing.
@@ -59,7 +59,7 @@ app routes          ──may import──▶  core public + local route helpers
 | Rule | Detail |
 |---|---|
 | **Event-site → core** | Allowed. Pages, themes, seed scripts, and deploy glue call domain libs, services, and shared UI. |
-| **Core → event-site** | **Forbidden.** Core must not import ATA logos, past-speaker rosters, homepage marketing FAQ, org-specific seed JSON, or deploy-only env defaults that encode one brand. |
+| **Core → event-site** | **Forbidden.** Core must not import tenant logos, past-speaker rosters, homepage marketing FAQ, org-specific seed JSON, or deploy-only env defaults that encode one brand. |
 | **Core public vs internal** | Until package extraction: treat `src/lib/**` pure helpers + `src/lib/services/**` + stable Zod contracts as the *intended* public surface; route files and `*.runner.ts` / generated barrels are consumers, not publishers. |
 | **App Router routes** | `src/app/**` is **consumer shell** (core-owned *framework* + event-site *content*). A route may be core (generic registration flow) while its default copy/assets are event-site. |
 | **Generated code** | `src/app/(admin)/organizer/_nav/generated.ts`, `src/lib/reports/generated/**` are **core build artifacts** produced by `npm run gen:nav` / `gen:reports` — not hand-edited event-site. |
@@ -69,7 +69,7 @@ app routes          ──may import──▶  core public + local route helpers
 | Asset | Owner | Notes |
 |---|---|---|
 | `prisma/schema.prisma` | **Core** | Single product schema (~108 models). Additive-only discipline during live events (`docs/RELEASING.md`, #89). |
-| `prisma/migrations/**` | **Core** | Applied per install DB on pin advance via `scripts/build.mjs` + `prisma migrate deploy`. |
+| `prisma/migrations/**` | **Core** | Install production hosts refuse build-time `prisma migrate deploy` (#1290, #1420). The apply is `production-migrate`. Preview and Development still apply in the Vercel build when drift is pending. A missing or unparseable `DATABASE_URL` does not apply. |
 | Event/Ticket/Session/… **rows** | **Event-site / ops data** | Not versioned with core semver; restored via seed/import/backup, not by pinning an older tag. |
 | `prisma/seed.ts`, `prisma/seed-data/**` | **Gray → event-site** | Seed *runners* may stay in repo as core tooling; **payloads** (past events, 2026 sessions/speakers) are event-site content. |
 | Destructive / multi-version schema in one DB | **Rejected** | ADR-001 Option D; install-per-DB only. |
@@ -83,7 +83,7 @@ Ties to migration safety checklist sibling (**#460**) and prod history (**#89**)
 | Edit Event row / `EventPageConfig` / theme colors in DB | No |
 | Toggle `Event.features` flags in organizer UI | No |
 | Replace Vercel env values (keys, URLs) | No (ops; document in release notes if behavior changes) |
-| Change hard-coded homepage FAQ in `src/app/page.tsx` | **Yes** (source is still in the pin unit) |
+| Change a hard-coded homepage in source | **Yes**, if one is added. `src/app/page.tsx` is not in this tree. |
 | Add Prisma model / migration | **Yes** (schema-touching core) |
 | Fix pure domain bug in `src/lib/*-core.ts` | **Yes** (patch of core) |
 
@@ -170,30 +170,28 @@ already is (or is only pretending to be) event-site.
 | Secrets / service keys | Vercel env (Clerk, Stripe, Resend, Twilio, Neon, …) | Per deploy; never in core source |
 | Deploy target pin | `release` / exact `vX.Y.Z` (ADR-001) | Ops inventory later (#464) |
 
-### Hard-coded All Things AI / first-tenant surface (in-repo but event-site *by ownership*)
+### First-tenant surface (in-repo but event-site *by ownership*)
 
-These files implement **one org’s marketing site and content** inside the
-monorepo. They ship with core today; boundary says they **belong** on the
-event-site side and should not be imported by domain engines.
+The one-customer homepage route, brand-logo constant, static speaker roster,
+and named-conference ETL scripts were removed from this tree. What remains
+below still ships with core and **belongs** on the event-site side. Domain
+engines must not import it.
 
 | Path | What it is |
 |---|---|
-| `src/app/page.tsx` | Homepage: explicit port of allthingsai.org copy, FAQ, stats, “Produced by” ATO badge |
-| `src/lib/brand.ts` | `ATA_LOGO_URL` CloudFront wordmark |
-| `src/lib/past-speakers-data.ts` | Ported 2025/2026 speaker roster (~127), not DB-native |
-| `src/lib/company-logos.ts` | Curated company→domain map for marquee (Clearbit disabled) |
-| `src/lib/content-voice.ts` + `promotions/prohibited-words.ts` / `voice-profile.ts` | AIE Network editorial voice — org style guide embedded in product |
+| `src/lib/company-logos.ts` | Curated company→domain map for the marquee |
+| `src/lib/content-voice.ts` + `src/lib/promotions/prohibited-words.ts` / `voice-profile.ts` | One organization's editorial voice embedded in the product |
 | `src/components/past-speakers.tsx`, `company-marquee.tsx`, `space-hero-bg.tsx`, `space-background.tsx` | Homepage-oriented presentation |
-| `src/app/ata-fonts.css`, `public/fonts/**`, `public/hero-space-bg*.webp` | Brand typography and hero art |
-| `public/sponsors/allthingsopen.svg`, `public/sponsors/aie-network-white.svg` | First-tenant partner marks |
-| `public/venues/raleigh-convention-center/**` | Venue floor assets for a specific venue |
-| `src/app/globals.css` (brand tokens) | Shared app chrome heavily tuned to ATA dark space aesthetic |
+| Font stylesheet under `src/app/` (filename still carries a tenant prefix; a rename lane owns it), `public/fonts/**`, `public/hero-space-bg*.webp` | Brand typography and hero art |
+| Partner SVGs under `public/sponsors/` | First-tenant partner marks |
+| One venue folder under `public/venues/` | Floor assets for a single venue |
+| `src/app/globals.css` (brand tokens) | Shared app chrome still tuned to one design customer's palette |
 
 ### Event-specific scripts and seed payloads
 
 | Path | Classification |
 |---|---|
-| `scripts/import-all-things-ai-2027-*.mjs`, `import-ata-2026-*.mjs`, `ata-2026-mapping.mjs`, `extract-ata-2026-source.mjs`, `configure-all-things-ai-2027-*.mjs`, `import-2026-tracks-to-2027.mjs`, `import-past-events.mjs` | **Event-site ops** — first-tenant ETL |
+| `scripts/import-past-events.mjs` | Generic past-event importer. Named-conference ETL scripts were removed from this tree. |
 | `scripts/seed-ai-space-jam*.ts` | **Demo/event-site** fixture content |
 | `scripts/seed-demo.ts`, `seed-expenses.ts`, `seed-prospectus.ts` | Dev/demo fixtures (platform tooling shape, event-site payloads) |
 | `prisma/seed-data/past-events.json`, `sessions-2026.json`, `speakers-2026.json` | **Event-site content** shipped in repo |
@@ -240,18 +238,17 @@ These are the highest-value cleanup targets before any Phase C extraction.
 
 | Module / area | Why it straddles | What would have to move |
 |---|---|---|
-| **`src/app/page.tsx` + homepage components** | Platform root route *is* the ATA marketing site | Split: generic multi-event marketing shell (core) vs org copy/assets/FAQ (event-site package or CMS/DB). Until then treat homepage as first-tenant overlay. |
-| **`src/lib/brand.ts`** | Hard-coded ATA logo URL imported by core-ish UI | Replace with Event/org branding fields + optional install-level brand config; delete constant from core imports. |
-| **`src/lib/past-speakers-data.ts`** | Large static roster in lib/ | Event-site data file, CMS, or `Event` history import — not importable from domain engines. |
+| **Homepage route + brand constant** | Removed from this tree. Do not reintroduce a tenant homepage or a hard-coded logo URL in core. | If a marketing shell returns, keep org copy, FAQ, and logos in event data or config. |
+| **`src/lib/past-speakers-data.ts`** | Removed. A static roster does not belong in core. | Event history stays in the database. |
 | **`src/lib/company-logos.ts`** | Curated first-tenant company list | Same: data/config, not domain. |
-| **`src/lib/content-voice.ts` / promotions voice** | Product feature + AIE style guide fused | Core: generic prohibited-word *engine*; event-site: word list + voice profile per install. |
-| **`src/lib/homepage-data.ts`** | Generic Prisma loaders for “published events” (core) used only by ATA homepage | Keep loaders as core API; stop coupling them to brand-specific presentation. |
-| **`src/lib/theme.ts` + Event theme fields** | Engine is core; defaults and ATA CSS variables live in globals | Keep engine; move default palette / font choice to install or Event config. |
-| **`src/lib/event-page-config.ts`** | Default section order and labels are product defaults (core); hero copy is event-site | Already mostly correct — ensure defaults stay generic (no ATA strings). |
-| **`prisma/seed.ts` + `seed-data/**`** | Seeder harness vs ATA JSON | Split harness (core scripts) from tenant JSON (event-site / private ops repo). |
-| **`scripts/import-*ata*` / `configure-all-things-ai-*`** | Live next to platform scripts | Relocate to ops/runbook repo or `scripts/tenants/all-things-ai/` and document as non-core. |
+| **`src/lib/content-voice.ts` / promotions voice** | Product feature fused with one organization's style guide | Core: generic prohibited-word engine; event-site: word list and voice profile per install. |
+| **`src/lib/homepage-data.ts`** | Generic Prisma loaders for published events | Keep loaders as core API; do not couple them to one brand's presentation. |
+| **`src/lib/theme.ts` + Event theme fields** | Engine is core; one customer's palette still lives in globals | Keep the engine; move the default palette and font choice to install or Event config. |
+| **`src/lib/event-page-config.ts`** | Default section order and labels are product defaults (core); hero copy is event-site | Defaults stay generic. No tenant name in the defaults. |
+| **`prisma/seed.ts` + `seed-data/**`** | Seeder harness vs tenant JSON | Split the harness (core scripts) from tenant JSON (event-site or a private ops repo). |
+| **Named-conference import scripts** | Removed from this tree. `scripts/import-past-events.mjs` remains. | Do not put a named tenant's ETL back next to platform scripts. |
 | **`public/hero-space-bg*` / venue images / partner SVGs** | Static brand assets in app `public/` | Per-site asset bucket or `public/tenants/<slug>/`. |
-| **`src/app/globals.css` + `ata-fonts.css`** | Global design system tuned to one brand | Core design tokens (neutral) + event-site theme CSS variables injected from config. |
+| **`src/app/globals.css` + the public font stylesheet** | Global design system tuned to one brand. The font file's name still carries a tenant prefix. | Core design tokens (neutral) + event-site theme CSS variables injected from config. |
 | **ESP providers under `src/lib/esp/providers/*`** | Provider adapters are core; Beehiiv attendance maps may encode event-specific virtual session IDs | Keep adapters core; store event maps in DB (`EventIntegration` / config), not modules. |
 | **`src/lib/promotions/channels/**`** | Channel implementations = core; ad account IDs / creative = site | Credentials and campaign content stay in env + DB. |
 | **Demo mode (`demo-mode*.ts`, demo seeds)** | Platform capability with fixture brand content | Keep demo *switch* in core; fixture narrative as optional seed pack. |
@@ -262,7 +259,7 @@ These are the highest-value cleanup targets before any Phase C extraction.
    `@/lib/brand`, `past-speakers-data`, or homepage-only components.
 2. Prisma schema or migrations encoding a single tenant’s marketing strings as
    required defaults.
-3. Core tests depending on ATA-specific seed JSON (prefer synthetic fixtures).
+3. Core tests depending on one tenant's seed JSON (prefer synthetic fixtures).
 
 ---
 
@@ -299,7 +296,7 @@ Do **not** use this inventory as permission to:
 | Phase | What this boundary means in practice |
 |---|---|
 | **A — N = 1** | Entire monorepo tag is the pin. Boundary is documentation + review checklist for new PRs (“does this hard-code a tenant?”). |
-| **B — N ≥ 2** | Same monorepo tags; each deploy pins a tag. Event-site *data* and env differ; hard-coded ATA modules still force either shared branding or a later extract. |
+| **B — N ≥ 2** | Same monorepo tags; each deploy pins a tag. Event-site *data* and env differ; hard-coded tenant modules still force either shared branding or a later extract. |
 | **C — package extract** | Only after #456 (this doc) accepted, #458 versioning live, and ≥2 real deploys: extract core public surface; leave event-site shell + assets per install. |
 
 ---

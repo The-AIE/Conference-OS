@@ -1,7 +1,9 @@
 # Runbook: custom domain + email deliverability (#99, #97)
 
-**Audience:** Mark — GoDaddy DNS owner for `conferenceos.io`, Vercel team Owner
-on `the-aie`, Resend account owner.
+**Audience:** the DNS owner for the install's apex, the Vercel team Owner for
+the project named in the runtime install map, and the Resend account owner.
+The team slug is not stored in this file. Read it from the Vercel project.
+Do not guess it.
 
 **Agents:** documentation and code only. **Do not** create or paste API keys, do
 not change Vercel Production environment variables, and do not edit DNS. Verify
@@ -12,132 +14,145 @@ Related: [#99](https://github.com/The-AIE/conference-os/issues/99) ·
 [`production-setup.md`](./production-setup.md) ·
 [`issue-120-clerk-production-keys.md`](./issue-120-clerk-production-keys.md)
 
+The names below use the fictional zone `example.org`. They are not this
+install's hosts. A lookup against `example.org` does not verify the install.
+
 ---
 
 ## 0. The two hosts, and why they are different
 
-Verified live 2026-07-26:
+An install may split a marketing apex and the application origin across two
+deployments. When it does, they are **two different deployments**. The apex
+is canonical for the brand site. The application origin is canonical for the
+app. Everything the app generates — canonical tags, sitemap, robots, OG
+images, invite links, CFP reviewer links, morning-brief links — must use the
+application origin.
 
-| Host | Serves | Vercel project |
-|---|---|---|
-| `conferenceos.io` (apex) | Marketing site — "Put AI on your event operations team" | separate deployment |
-| `demo.conferenceos.io` | **The application** — CNAME → `a8726d4dd3af28bf.vercel-dns-016.com`, HTTP 200, valid cert | `conference-os-vercel` |
-
-These are **two different deployments**. The apex is canonical for the *brand*;
-`demo.conferenceos.io` is canonical for the *app*. Everything the app generates
-— canonical tags, sitemap, robots, OG images, invite links, CFP reviewer links,
-morning-brief links — must use `demo.conferenceos.io`.
-
-So:
+Set that origin in Vercel → the canonical project (`conference-os-vercel` in
+the example map) → Settings → Environment Variables → **Production**:
 
 ```
-NEXT_PUBLIC_APP_URL = https://demo.conferenceos.io
+NEXT_PUBLIC_APP_URL = https://<app-public-origin>
 ```
 
-Set in Vercel → `conference-os-vercel` → Settings → Environment Variables →
-**Production**. No trailing slash (`scripts/bootstrap.ts` checks this).
+No trailing slash (`scripts/bootstrap.ts` checks this). The origin is the
+one the project serves. It is not copied into this file. If you have not
+read it from the project, stop. Do not invent a host.
 
 `src/lib/public-app-url.ts` prefers `NEXT_PUBLIC_APP_URL`, then
-`VERCEL_PROJECT_PRODUCTION_URL`, then `VERCEL_URL`, and only then falls back to
-the compiled-in default. The default is now `https://demo.conferenceos.io` so a
-missing env var degrades to the right host instead of a `.vercel.app` one that
-crawlers would index.
+`VERCEL_PROJECT_PRODUCTION_URL`, then `VERCEL_URL`, and only then falls back
+to `DEFAULT_PUBLIC_APP_ORIGIN`. As of 2026-10-12 that constant still names an
+operator hostname. Clearing it is a code change, not this doc. A missing
+`NEXT_PUBLIC_APP_URL` falls through to that constant. It is not proof the
+install origin was configured, and it is not a reason to skip setting the
+variable.
+
+Do not record CNAME targets in this file. Re-check with `dig` against the
+install's own names. A failed lookup is unverified.
 
 ### Naming caveat, recorded not resolved
 
-`demo.` in the hostname reads as "not the real thing" to both people and search
-engines. That is fine while this instance *is* the showcase, and per-event
-custom domains are already scaffolded ([#3](https://github.com/The-AIE/conference-os/issues/3),
-`src/lib/custom-domain-core.ts`). If paying customers are ever pointed at this
-host directly, revisit it — SEO authority accrued on `demo.` does not transfer
-for free.
+A `demo.` label reads as "not the real thing" to both people and search
+engines. That can be acceptable while the hostname is only a showcase.
+Per-event custom domains are scaffolded
+([#3](https://github.com/The-AIE/conference-os/issues/3),
+`src/lib/custom-domain-core.ts`). If paying customers are pointed at a
+showcase label directly, revisit it. SEO authority accrued on that label
+does not transfer for free.
 
 ---
 
-## 1. Sending domain: `send.conferenceos.io`
+## 1. Sending domain: `send.example.org`
 
 A **subdomain**, deliberately, not the apex. If a warm-up or a large send goes
 badly, the reputation damage is contained and the apex is unaffected.
 
-> **Watch the spelling.** It is `send.conferenceos.io`. `conferencos.io`
-> (missing the second `e`) is **NXDOMAIN** — it is not a domain you own. A
+> **Watch the spelling.** A one-character typo of the apex is NXDOMAIN. A
 > Resend domain created against that string will never verify, and the failure
-> mode is silent: sends simply do not authenticate.
+> mode is silent: sends simply do not authenticate. Confirm the name with
+> `dig` before you create it.
 
 ### Step 1 — create it in Resend
 
-Resend → Domains → Add Domain → `send.conferenceos.io`. Resend then displays
-**three** records. Their values are generated per-domain, so they are not
-reproduced here — copy them from Resend at the time.
+Resend → Domains → Add Domain → `send.example.org` (your sending subdomain).
+Resend then displays **three** records. Their values are generated
+per-domain, so they are not reproduced here — copy them from Resend at the
+time. A missing Resend panel is a stop, not a reason to invent the values.
 
-| Type | Host (as typed in GoDaddy) | Value |
+| Type | Host (as typed at the DNS host) | Value |
 |---|---|---|
 | `TXT` | `send` | `v=spf1 include:amazonses.com ~all` (Resend shows the exact include) |
 | `CNAME` | `resend._domainkey.send` | the DKIM target Resend shows |
 | `MX` | `send` | `feedback-smtp.<region>.amazonses.com` priority `10` |
 
-### Step 2 — add them at GoDaddy
+### Step 2 — add them at the DNS host
 
-GoDaddy → `conferenceos.io` → DNS → Manage Zones.
+If the DNS host is GoDaddy: GoDaddy → the apex zone → DNS → Manage Zones.
+Other DNS hosts have the same relative-name trap.
 
-**GoDaddy-specific gotchas, in the order they usually bite:**
+**Gotchas, in the order they usually bite:**
 
-1. **Enter host names relative to the zone.** GoDaddy appends the domain. Type
-   `send`, not `send.conferenceos.io` — typing the full name yields
-   `send.conferenceos.io.conferenceos.io`. This is the single most common
-   failure here.
-2. GoDaddy's UI sometimes rejects an `MX` on a subdomain until the
-   corresponding `A`/`CNAME` exists. Add the DKIM `CNAME` first.
-3. Default TTL is 1 hour. Lower it to 600s **before** you start if you want
-   fast iteration on mistakes.
-4. GoDaddy silently keeps a parking `A` record on some zones. Confirm nothing
-   else answers for `send`.
+1. **Enter host names relative to the zone** when the UI appends the apex.
+   Type `send`, not `send.example.org` — typing the full name yields
+   `send.example.org.example.org`. This is the single most common failure
+   here.
+2. Some UIs reject an `MX` on a subdomain until the corresponding `A`/`CNAME`
+   exists. Add the DKIM `CNAME` first.
+3. Default TTL is often 1 hour. Lower it to 600s **before** you start if you
+   want fast iteration on mistakes.
+4. A parking `A` record on the zone can keep answering for `send`. Confirm
+   nothing else answers for that name.
 
 ### Step 3 — verify (mine, no secrets needed)
 
 ```bash
-dig +short TXT send.conferenceos.io
-dig +short CNAME resend._domainkey.send.conferenceos.io
-dig +short MX send.conferenceos.io
+dig +short TXT send.example.org
+dig +short CNAME resend._domainkey.send.example.org
+dig +short MX send.example.org
 ```
 
+Substitute the install's sending subdomain. An empty answer is unverified.
 Then press **Verify** in Resend. All three must show verified before any send.
 
 ---
 
-## 2. DMARC — there is already a record, and it is working against us
+## 2. DMARC — check the live record before you trust it
 
-Verified live 2026-07-26:
-
-```
-_dmarc.conferenceos.io  TXT  "v=DMARC1; p=quarantine; adkim=r; aspf=r;
-                               rua=mailto:dmarc_rua@onsecureserver.net;"
-conferenceos.io         TXT  (none)
-```
-
-This is a **GoDaddy-supplied default**, and the combination is actively bad:
+Some registrars publish a default `_dmarc` TXT with `p=quarantine` and an
+`rua` mailbox the operator does not read, and publish no SPF TXT on the apex.
+That combination is actively bad:
 
 - `p=quarantine` instructs receivers to quarantine mail that fails DMARC.
-- There is **no SPF record on the domain at all**, so anything sending as
-  `@conferenceos.io` today has nothing to pass SPF with.
-- `rua` points at GoDaddy's aggregate collector, so **nobody at this company
-  ever sees a report**. We are enforcing a policy we cannot observe.
+- With no SPF record, mail from the apex has nothing to pass SPF with.
+- An `rua` the operator does not read means the policy is unobserved.
 
-Two mitigating facts: `adkim=r` / `aspf=r` are **relaxed**, so a DKIM signature
-on `send.conferenceos.io` aligns with the organizational domain and passes; and
+Read the live TXT before changing it:
+
+```bash
+dig +short TXT _dmarc.example.org
+dig +short TXT example.org
+```
+
+A missing or unparseable answer is unverified. Do not publish a replacement
+from this file until you have read the current record. The 2026-07-26
+observation of one install's exact TXT was removed because it named that
+install. It is not the current record.
+
+Two facts that still hold for a relaxed policy: `adkim=r` / `aspf=r` let a
+DKIM signature on `send.example.org` align with the organizational domain;
 DMARC at the organizational domain covers the subdomain, so no separate
 `_dmarc.send` record is required.
 
 ### What to change
 
-1. **Point `rua` somewhere you read.** Replace
-   `dmarc_rua@onsecureserver.net` with an address you monitor. Without this,
-   warm-up is flying blind.
+1. **Point `rua` somewhere you read.** Without a mailbox you monitor, warm-up
+   is flying blind.
 2. **Relax to `p=none` for the warm-up window**, then tighten. Enforcing
-   `quarantine` before SPF/DKIM are verified risks quarantining our own first
+   `quarantine` before SPF/DKIM are verified risks quarantining the first
    real sends.
 
-Suggested replacement for `_dmarc` during warm-up:
+Suggested replacement for `_dmarc` during warm-up, after you have read the
+current record:
 
 ```
 v=DMARC1; p=none; adkim=r; aspf=r; rua=mailto:<address-you-read>; pct=100
@@ -146,16 +161,16 @@ v=DMARC1; p=none; adkim=r; aspf=r; rua=mailto:<address-you-read>; pct=100
 Tighten to `p=quarantine`, then `p=reject`, once aggregate reports show
 authenticated mail passing for a week or two.
 
-3. **Decide about apex SPF.** If nothing sends as `@conferenceos.io` (only
-   `@send.conferenceos.io`), the cleanest posture is an explicit "this domain
+3. **Decide about apex SPF.** If nothing sends as `@example.org` (only
+   `@send.example.org`), the cleanest posture is an explicit "this domain
    sends no mail" record on the apex:
 
 ```
-conferenceos.io  TXT  v=spf1 -all
+example.org  TXT  v=spf1 -all
 ```
 
-Only add that if you are certain no other service — GoDaddy webmail, a CRM,
-a newsletter tool — sends as the apex. If anything does, enumerate it first.
+Only add that if you are certain no other service sends as the apex. If
+anything does, enumerate it first.
 
 ---
 
@@ -168,8 +183,9 @@ The domain gates three other launch blockers, because each is bound to the host:
    the Production instance needs `clerk.` / `accounts.` CNAMEs on the app host.
    See [`issue-120-clerk-production-keys.md`](./issue-120-clerk-production-keys.md).
 3. **Stripe** ([#92](https://github.com/The-AIE/conference-os/issues/92)) —
-   the webhook endpoint is `https://demo.conferenceos.io/api/webhooks/stripe`;
-   its signing secret is host-specific.
+   the webhook endpoint is `https://<app-public-origin>/api/webhooks/stripe`;
+   its signing secret is host-specific. An origin you have not read from the
+   project is not the webhook URL.
 4. **Warm-up** ([#97](https://github.com/The-AIE/conference-os/issues/97)) —
    only after all three records verify.
 
@@ -180,16 +196,18 @@ Doing 2–4 before 1 means redoing them.
 ## 4. Evidence
 
 Fill in as each step completes. An empty row means unverified, not assumed.
+The 2026-07-26 rows that named this install's hosts and a DNS target were
+removed on 2026-10-12. They are not a current pass.
 
 | Date | Check | Result |
 |---|---|---|
-| 2026-07-26 | `demo.conferenceos.io` resolves + HTTP 200 + valid cert | PASS (CNAME → `a8726d4dd3af28bf.vercel-dns-016.com`) |
-| 2026-07-26 | apex serves a separate marketing deployment | CONFIRMED |
-| 2026-07-26 | `conferencos.io` (typo) ownership | NXDOMAIN — not ours |
-| | `NEXT_PUBLIC_APP_URL` set to `https://demo.conferenceos.io` in Production | |
-| | `send.conferenceos.io` SPF TXT present | |
+| | App origin resolves + HTTP 200 + valid cert | |
+| | Apex, if split, serves a separate marketing deployment | |
+| | Sending-subdomain spelling confirmed with `dig` (a typo is NXDOMAIN) | |
+| | `NEXT_PUBLIC_APP_URL` set to the app origin in Production, no trailing slash | |
+| | Sending subdomain SPF TXT present | |
 | | `resend._domainkey.send` CNAME present | |
-| | `send.conferenceos.io` MX present | |
+| | Sending subdomain MX present | |
 | | Resend reports the domain verified | |
 | | `_dmarc` `rua` points at a monitored address | |
 | | `_dmarc` relaxed to `p=none` for warm-up | |

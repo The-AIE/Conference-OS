@@ -1,6 +1,6 @@
 # Runbook: Restrict legacy Neon Marketplace resource + rotate credentials (#229)
 
-**Audience:** Mark (Vercel team Owner on `the-aie`).  
+**Audience:** Mark (Vercel team Owner of the canonical install).  
 **Agents:** investigation, documentation, and app-side fail-closed guards only.
 **Do not** change Marketplace Allowed Environments, rotate Neon passwords,
 rewrite Production env values, or redeploy Production from this issue unless
@@ -13,7 +13,7 @@ Related:
 
 - Blocks-launch issue: [#229](https://github.com/The-AIE/conference-os/issues/229)
 - Predecessor isolation: [#88](https://github.com/The-AIE/conference-os/issues/88)
-  (Preview/Development cut over to `conference-os-nonprod`)
+  (Preview/Development cut over to `the nonproduction resource named in the runtime install map`)
 - Canonical deploy map: [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
 - Install / operator notes: [`docs/runbooks/production-setup.md`](./production-setup.md)
 - Risk register: [`docs/RISKS.md`](../RISKS.md)
@@ -26,7 +26,7 @@ Related:
 
 Issue #88 moved **project-level** Production Neon aliases to Production scope
 and pointed Preview/Development `DATABASE_URL` at a separate Neon resource
-(`conference-os-nonprod`). That is necessary but not sufficient.
+(`the nonproduction resource named in the runtime install map`). That is necessary but not sufficient.
 
 The **legacy Neon Marketplace resource** attached to Vercel project
 `conference-os-vercel` still reported **Allowed Environments: All
@@ -46,18 +46,17 @@ file.
 
 ## 1. What “legacy Neon Marketplace resource” means
 
-| Label | Live identity (2026-07-23 inventory) | Role |
+| Label | Where to read it | Role |
 |---|---|---|
-| **Legacy / Production Neon Marketplace resource** | Vercel integration resource name **`neon-aquamarine-mountain`** (Neon product, integration `neon`) | Production database. Docs also name Neon project `quiet-dust-32833531` / endpoint host marker `ep-noisy-wildflower-amb4t05z` (see `docs/DEPLOYMENT.md`, seed guards). |
-| **Nonproduction Neon Marketplace resource** | Vercel integration resource name **`conference-os-nonprod`** | Preview + Development. Neon project id fingerprint `late-bird-18331789`; pooled host fingerprint `ep-little-sound-avxpucoh…` (Development pull, redacted). |
+| **Canonical production Neon Marketplace resource** | The production project named in the runtime install map (sample `projectName` `example-conf-production` is not a live resource) | Production database. The host the guards refuse is that map's `neon.production.endpointFingerprint`, not the sample sentinel. |
+| **Nonproduction Neon Marketplace resource** | The nonproduction project named in the same map | Preview + Development. Its fingerprint is the map's preview `endpointFingerprint`. |
 | **Canonical app variable** | Unprefixed **`DATABASE_URL`** | The only DB URL the application and Prisma read (`prisma/schema.prisma` → `env("DATABASE_URL")`). |
 | **Historical doc name `conferenceos_*`** | **Not present** in the live env list as of 2026-07-23 | #88 / older docs referred to Production integration aliases as `conferenceos_DATABASE_URL`, `conferenceos_POSTGRES_URL`, etc. Live Production now carries the **unprefixed** Neon Marketplace set scoped to Production only (see inventory below). Treat “legacy `conferenceos_*`” in older text as “Production Neon Marketplace sidecar vars.” |
 
 ### Vercel project
 
-- Team: **the-aie**
-- Project: **`conference-os-vercel`** (`prj_w7ADWVbL…`)
-- Do **not** use deprecated project `conference-os` (puce)
+- Team and project: the canonical install in the runtime map (sample key `conference-os-vercel`). Do not copy a sample project id.
+- Do **not** use the deprecated duplicate Vercel project. Its id is not stored in this file.
 
 ### Application code safety (guards — issue #229)
 
@@ -66,7 +65,7 @@ file.
 | Prisma datasource | `url = env("DATABASE_URL")` only — no hardcoded host or password |
 | Canonical resolver | `getCanonicalDatabaseUrl()` reads **only** unprefixed `DATABASE_URL`. Never falls back to `conferenceos_*`, `POSTGRES_URL`, or `POSTGRES_PRISMA_URL` |
 | Legacy-alias-only misconfig | If `DATABASE_URL` is unset but a sidecar/legacy URL key is set, startup throws a loud error (`assertCanonicalDatabaseUrlSource`) |
-| Non-Production host isolation | If `VERCEL_ENV` is `preview` / `development` (or unset) and the host matches Production marker `ep-noisy-wildflower-amb4t05z`, runtime and Vercel build **fail closed** (`assertNonProductionDatabaseIsolation` / `assertBuildDatabaseIsolation`) |
+| Non-Production host isolation | If `VERCEL_ENV` is `preview` / `development` (or unset) and the host matches an install production fingerprint from the runtime map, runtime and Vercel build **fail closed** (`assertNonProductionDatabaseIsolation` / `assertBuildDatabaseIsolation`). A missing or example-valued map does not make every host safe. |
 | Seed prod guard | Host marker in `prisma/seed.ts` / `scripts/seed-demo.ts` — host identity only, not a credential |
 | Build script | `scripts/build.mjs` uses environment-scoped `DATABASE_URL`; logs hostname only; refuses Production host outside Production |
 | Bootstrap doctor | Auth failures print rotation guidance (`databaseAuthFailureHint`); flags Production host outside prod |
@@ -83,8 +82,9 @@ build/runtime guard fails loudly instead of silently serving Production data.
 
 ## 2. What must be rotated (names only)
 
-Rotate the **database role password** managed by Marketplace resource
-`neon-aquamarine-mountain` (Neon project `quiet-dust-32833531` / db `neondb`).
+Rotate the **database role password** on the canonical production database
+from the runtime map (`neon.production`; example database name `neondb`).
+Do not rotate the example sentinel.
 After rotation, every secret that embeds that password must be refreshed.
 
 ### Production — rotate / refresh these (Production scope only)
@@ -102,7 +102,7 @@ After rotation, every secret that embeds that password must be refreshed.
 
 | Resource / key | Why |
 |---|---|
-| `conference-os-nonprod` Marketplace resource | Separate nonprod; leave passwords unless independently compromised. |
+| `the nonproduction resource named in the runtime install map` Marketplace resource | Separate nonprod; leave passwords unless independently compromised. |
 | Preview / Development `DATABASE_URL` | Must stay on nonprod; only re-check host fingerprints. |
 | `COS_NONPROD_*` | Nonprod sidecars; out of scope. |
 | Clerk, Stripe, Resend, etc. | Unrelated secrets. |
@@ -121,7 +121,7 @@ After rotation, every secret that embeds that password must be refreshed.
 
 ## 3. Live environment inventory (names only — 2026-07-23)
 
-Read-only: `vercel env list` after linking `the-aie/conference-os-vercel`.
+Read-only: `vercel env list` after linking the canonical project from the runtime map.
 Values were never copied into git.
 
 ### Production (legacy resource sidecar + canonical)
@@ -158,9 +158,8 @@ resource) or historical `conferenceos_*`.
 
 ### Development
 
-- `DATABASE_URL` → verified host fingerprint
-  `ep-little-sound-avxpucoh-pooler…` / project `late-bird-18331789`
-  (nonprod)
+- `DATABASE_URL` → the canonical install's preview fingerprint from the
+  runtime map (pooled host). The example sentinels are not that host.
 - Full `COS_NONPROD_*` set shared with Preview
 - Must **not** contain Production Neon sidecar vars
 
@@ -197,18 +196,18 @@ cannot repaint nonproduction.
 
 ### Step A — Preflight (read-only, ~10 min)
 
-1. Confirm you are a **Vercel team Owner** on `the-aie` (Member/Developer
+1. Confirm you are a **Vercel team Owner** of the canonical install (Member/Developer
    cannot change Marketplace Allowed Environments).
-2. Open **Vercel → Team the-aie → Project `conference-os-vercel` →
+2. Open **Vercel → the canonical project from the runtime map →**
    Settings → Environment Variables**.
 3. Record **names + scopes only** (screenshot OK if values are masked):
    - Production has unprefixed `DATABASE_URL` + Neon sidecar set, Production-only.
    - Preview/Development have `DATABASE_URL` + `COS_NONPROD_*` only for DB.
    - Zero `conferenceos_*` anywhere (expected post-#88).
 4. Open **Integrations / Storage** (Marketplace resources) and identify:
-   - `neon-aquamarine-mountain` → Production resource (this runbook’s target)
-   - `conference-os-nonprod` → leave alone (nonprod)
-5. Open the **`neon-aquamarine-mountain`** resource detail and note current
+   - the canonical production Marketplace resource → this runbook’s target
+   - the nonproduction Marketplace resource → leave alone
+5. Open the canonical production resource detail and note current
    **Allowed Environments** (issue states it was **All environments**).
 6. Optional redacted identity check (no secret printout):
    ```bash
@@ -224,19 +223,20 @@ cannot repaint nonproduction.
 
 **Stop conditions (do not proceed):**
 
-- Preview or Development `DATABASE_URL` host matches Production endpoint marker
-  `ep-noisy-wildflower-amb4t05z` → reopen #88; fix isolation first.
+- Preview or Development `DATABASE_URL` host matches the canonical production
+  fingerprint from the runtime map → reopen #88; fix isolation first. A
+  missing map, or a host you could not read, is not "isolated".
 - You are not Owner → hand off; do not partial-edit project env vars as a
   substitute for the resource-level control.
 - An active production incident or freeze window is open → defer rotation.
 
 ### Step B — Restrict Allowed Environments (Owner UI)
 
-1. Vercel → Marketplace / Storage → resource **`neon-aquamarine-mountain`**.
+1. Vercel → Marketplace / Storage → the canonical production resource from the runtime map.
 2. Set **Allowed Environments** from **All environments** to
    **Production environment only**.
 3. Save. Re-open the panel and screenshot the new setting (no secrets).
-4. Do **not** change Allowed Environments on `conference-os-nonprod` (it must
+4. Do **not** change Allowed Environments on `the nonproduction resource named in the runtime install map` (it must
    remain Preview + Development).
 
 ### Step C — Confirm project-level aliases still Production-only
@@ -252,7 +252,7 @@ cannot repaint nonproduction.
 
 Preferred path (keeps Marketplace wiring consistent):
 
-1. From the **`neon-aquamarine-mountain`** resource (or Neon console for the
+1. From the canonical production Marketplace resource (or Neon console for the
    same project), **reset / rotate** the database role password (or use Neon’s
    “reset password” / connection-string reissue for `neondb_owner` or the
    role the integration manages).
@@ -294,8 +294,8 @@ Hard rules:
 | Check | How | Pass criteria |
 |---|---|---|
 | `DATABASE_URL` scope | Vercel env UI | Production only |
-| Host fingerprint | Build log hostname **or** dashboard masked URL | Matches Production marker `ep-noisy-wildflower-amb4t05z` (or updated Production endpoint if Neon renamed it — then update seed markers + `PRODUCTION_DATABASE_HOST_MARKER` in a **separate** claimed PR) |
-| Non-mutating health | `GET https://conference-os-vercel.vercel.app/` (or production domain) | 200; site renders |
+| Host fingerprint | Build log hostname **or** dashboard masked URL | Matches the canonical `neon.production.endpointFingerprint` from the runtime map. If Neon renames the endpoint, update that map. Do not write the new host into this file. The example sentinel is not the marker. |
+| Non-mutating health | GET the canonical project's public origin | 200; site renders |
 | Optional DB ping | `ALLOW_PRODUCTION_DATABASE_URL=1 npm run bootstrap -- --prod` with **Production** env pulled into a throwaway file, then delete the file | Connects; doctor does not fail on missing `DATABASE_URL` |
 | Sidecar scopes | Env UI | All Production Neon sidecar keys still Production-only |
 
@@ -303,7 +303,7 @@ Hard rules:
 
 | Check | Pass criteria |
 |---|---|
-| Preview `DATABASE_URL` host | **Not** Production marker; matches nonprod fingerprint family (`ep-little-sound-avxpucoh…` / project `late-bird-18331789` or current `conference-os-nonprod` endpoint) |
+| Preview `DATABASE_URL` host | **Not** a production fingerprint from the runtime map; matches that install's preview fingerprint. An example sentinel is not a pass. |
 | Development `DATABASE_URL` host | Same nonprod resource |
 | No Production sidecar names in Preview/Development | Zero unprefixed `POSTGRES_*` / `PG*` / `NEON_PROJECT_ID` from the Production resource; zero `conferenceos_*` |
 | `COS_NONPROD_*` present | Preview + Development only (expected) |
@@ -312,7 +312,7 @@ Hard rules:
 
 #### F3. Negative checks
 
-- Marketplace resource `neon-aquamarine-mountain` Allowed Environments =
+- The canonical production Marketplace resource's Allowed Environments =
   **Production only** (re-read after 5 minutes; no UI revert).
 - A forced “sync env” / reconnect of the resource does **not** create new
   Production keys under Preview (spot-check env list after any sync).
@@ -340,7 +340,7 @@ Then close #229 acceptance criteria checkboxes.
 | Cannot obtain new password / locked out of Neon | Use Vercel Owner + Neon account recovery; PITR is for data loss, not for “remember old password.” |
 | Preview build fails: “refuses Production Neon host” | **Isolation working as designed.** Remove Production host from Preview `DATABASE_URL`; restore nonprod URL; redeploy. Investigate Marketplace resync. |
 | Preview suddenly points at Production host (pre-guard deploys) | **Incident:** remove Production-scoped leakage from Preview env, redeploy Preview, reopen #88, delay credential invalidation until isolation is restored if still mid-rotate. |
-| Wrong resource restricted (`conference-os-nonprod`) | Undo Allowed Environments on nonprod to Preview+Development; leave Production resource restricted. |
+| Wrong resource restricted (`the nonproduction resource named in the runtime install map`) | Undo Allowed Environments on nonprod to Preview+Development; leave Production resource restricted. |
 | Need to abort mid-rotation before password reset | Stop; no rollback needed if password not yet rotated. If Allowed Environments already Production-only, **leave it** — that is the desired end state. |
 | Need to abort **after** password reset but env not refreshed | Prioritize refreshing Production `DATABASE_URL` + redeploy; outage continues until that completes. |
 
@@ -353,7 +353,7 @@ Never “fix” isolation by pasting Production `DATABASE_URL` into Preview.
 | Field | Value |
 |---|---|
 | Executed by | _Mark / date UTC_ |
-| Resource restricted | `neon-aquamarine-mountain` |
+| Resource restricted | _canonical production resource name from the runtime map_ |
 | Allowed Environments after | _Production only_ |
 | Credential rotation completed | _yes/no + date UTC_ |
 | Predecessor secrets invalidated | _yes/no_ |
@@ -372,7 +372,7 @@ Never “fix” isolation by pasting Production `DATABASE_URL` into Preview.
 
 - #89 Production `_prisma_migrations` reconciliation
 - #90 full PITR restore drill
-- Decommission of deprecated Vercel project `conference-os` (puce) / orphan Neon (#101)
+- Decommission of the deprecated duplicate Vercel project / orphan Neon (#101). Its project id is not stored in this file.
 - Changing Prisma schema or seed data
 - Updating Production host marker constants if Neon renames the endpoint
   (separate claimed PR: `PRODUCTION_DATABASE_HOST_MARKER` in

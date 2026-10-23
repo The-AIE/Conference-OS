@@ -1,15 +1,20 @@
 # Runbook: isolated ConferenceOS demo refresh (#1061)
 
-Use this runbook to provision or deliberately refresh the persistent
-`demo.conferenceos.io` shop window. The demo is a separate Vercel project with
-its own Neon database. It must never use Production Neon or the shared
-`conference-os-nonprod` Preview pool.
+Use this runbook to provision or deliberately refresh the persistent demo
+shop window. The demo is a separate Vercel project (`conference-os-demo`)
+with its own Neon database. It must never use the canonical production
+endpoint or the canonical install's nonproduction preview pool. The public
+origin is the alias that project serves. It is not stored in this file.
 
 ## Safety boundaries
 
-- Canonical Production is `conference-os-vercel` + Neon endpoint fingerprint
-  `ep-noisy-wildflower-amb4t05z`. Do not change either one in this runbook.
-- The deprecated `conference-os` (puce) Vercel project stays disconnected.
+- Canonical Production is the `conference-os-vercel` install. Its endpoint
+  fingerprint is that install's `neon.production.endpointFingerprint` in the
+  runtime install map. The sample sentinel `ep-example-prod` is not that
+  host. Do not change the canonical install in this runbook. A missing or
+  example-valued map does not identify it.
+- The deprecated duplicate Vercel project stays disconnected. Its project id
+  and public alias are not stored in this tree. Do not reconnect it.
 - Never paste a connection string, password, Clerk secret, or payment secret in
   git, chat, logs, screenshots, or an issue comment. Record hostnames and
   endpoint fingerprints only.
@@ -26,9 +31,10 @@ its own Neon database. It must never use Production Neon or the shared
   demo data operations outside a **claimed, logged task**.
 - **`npm run purge:demo -- --apply` now refuses demo production unless
   `SEED_FORCE=1`.** `scripts/purge-demo-data.ts` resolves against every
-  install production fingerprint, including demo production
-  `ep-divine-mud-aub01pjx` (previously omitted because `pinBranch` is
-  `null`). Dry-run (`npm run purge:demo` with no `--apply`) is unchanged.
+  install production fingerprint, including the demo install's production
+  fingerprint. An older pin-only set omitted it because `pinBranch` is
+  `null`. The sample sentinel `ep-example-demo` is not that host.
+  Dry-run (`npm run purge:demo` with no `--apply`) is unchanged.
   Purging a production-scoped database must be deliberate (#1470). To
   apply against the dedicated demo database:
 
@@ -41,16 +47,19 @@ its own Neon database. It must never use Production Neon or the shared
 This is an Owner control-plane step because it creates credentials and may
 affect Neon billing.
 
-1. In Vercel, open team **The AIE Network** → project
-   **`conference-os-demo`** → **Storage**.
-2. Create a new Neon Postgres resource named **`conference-os-demo`** in
-   `aws-us-east-1`. Connect it to **`conference-os-demo` only** and allow the
-   **Production** environment only. For Preview, use the separate
-   **`conference-os-demo-staging`** resource with Preview scope only. Do not
-   select `conference-os-vercel` or the deprecated puce project.
+1. In the Vercel team that owns **`conference-os-demo`**, open that project
+   → **Storage**. The team slug is not stored in this file. If you cannot
+   read it from the Vercel project, stop. Do not guess a team.
+2. Create a new Neon Postgres resource and connect it to
+   **`conference-os-demo` only**, **Production** environment only. For
+   Preview, use a separate resource with Preview scope only. Do not select
+   `conference-os-vercel` or the deprecated duplicate project. Do not copy a
+   project name or region from `config/install-database-map.example.json`.
 3. In the Neon resource, confirm the application connection is pooled
-   (PgBouncer). Record only its `ep-...` endpoint fingerprint in the Demo
-   environment section of `docs/DEPLOYMENT.md`; never record the URL.
+   (PgBouncer). Record only its endpoint fingerprint in the runtime install
+   map (`conference-os-demo` → `neon.production.endpointFingerprint`). Do not
+   write the host into this file or into `docs/DEPLOYMENT.md`. Never record
+   the URL.
 4. In `conference-os-demo` → **Settings → Environment Variables**, verify:
 
    - `DATABASE_URL` is the dedicated pooled demo URL in Production only;
@@ -62,8 +71,8 @@ affect Neon billing.
    - no Clerk variable value begins `pk_live_` or `sk_live_`.
 
 5. Only after the dedicated resource is attached and `DATABASE_URL` points to
-   its endpoint, disconnect **`conference-os-nonprod`** from
-   **`conference-os-demo` only**. Re-list integrations and prove
+   its endpoint, disconnect the canonical install's nonproduction Neon
+   resource from **`conference-os-demo` only**. Re-list integrations and prove
    `conference-os-vercel` still has its intended Production and nonproduction
    resources.
 
@@ -76,12 +85,12 @@ Do not deploy, migrate, or seed an ambiguous target.
    intended Mercury merges **and that matches the migration set already applied
    on the dedicated demo databases**. Record the full 40-character SHA.
 2. **Do not redeploy the historical cutover pin**
-   (`3afd40a93bc3ec2fecd3d7d1be05ce2e06ccc44b` /
-   `dpl_HE8jK2jS69E2icMUGoEDd7D5Qxmy`) against a database that has already
-   received later migrations. That pin only knew 74 migrations; both demo
-   databases now carry the full 83-migration set. Redeploying it fails the
-   additive-only drift gate with DROP-shaped SQL and leaves the previous alias
-   in place.
+   (`3afd40a93bc3ec2fecd3d7d1be05ce2e06ccc44b`) against a database that has
+   already received later migrations. The Vercel deployment id from that
+   cutover is not stored in this tree. That pin only knew the migration set
+   at that SHA. Redeploying it onto a database with later migrations fails
+   the additive-only drift gate with DROP-shaped SQL and leaves the previous
+   alias in place. Count `prisma/migrations/` rather than a stored total.
 3. **Authorization gate — before deploying, not after.** Demo aliases are
    Vercel Production targets. If this deploy promotes a **new** SHA (not
    simply restoring the already-authorized pin after credential-rotation
@@ -94,19 +103,22 @@ Do not deploy, migrate, or seed an ambiguous target.
    Production-scoped demo `DATABASE_URL`:
 
    ```bash
-   # From the claimed worktree, project linked to conference-os-demo
-   vercel deploy --prod --scope the-aie
+   # From the claimed worktree, project linked to conference-os-demo.
+   # Read the team slug from that Vercel project. If it is unknown, stop.
+   # Omitting --scope can target the wrong team.
+   vercel deploy --prod --scope <vercel-team-slug>
    ```
 
 5. Inspect the build log. It must log only the demo database hostname (never a
    secret), pass the non-Production database isolation check, and scan committed
    migrations. The demo **Production** build does **not** apply migrations — it
-   never has, per #1420 Option A, same as canonical and ATA. Expect the refuse
+   never has, per #1420 Option A, same as the canonical install and every other install production database. Expect the refuse
    line (`matches protected install production marker <marker>; refusing
    build-time migrate deploy (#1097 / #1375)`). Do **not** expect the
    shared-production skip line (`skipping migrate deploy in the Vercel build
-   (#1290)`): that applies only when `DATABASE_URL` fingerprints as
-   `ep-noisy-wildflower-amb4t05z` (#1365). If additive drift is pending, the
+   (#1290)`): that line is for the canonical install's production
+   fingerprint from the runtime map (`neon.production.endpointFingerprint`).
+   The example sentinel `ep-example-prod` is not that host (#1365). If additive drift is pending, the
    build also logs `<N> pending additive change(s) deferred to the
    post-release production-migrate workflow (#1290)`. Rehearse and then
    dispatch `production-migrate` with `install: conference-os-demo` and the
@@ -116,8 +128,10 @@ Do not deploy, migrate, or seed an ambiguous target.
    (#1759). `db push` is no longer the apply path and must never be
    reintroduced (#89).
 6. Confirm the new deployment is `READY` and that
-   `https://demo.conferenceos.io/api/status` reports database + auth
-   **operational** before treating the refresh as complete. A READY
+   `GET https://<demo-public-origin>/api/status` reports database + auth
+   **operational** before treating the refresh as complete. The origin is
+   the alias that project serves. It is not stored in this file. An
+   unreachable or unparseable status is unverified, not operational. A READY
    deployment with those two services operational does **not** prove schema
    parity: #1756 was exactly this case (Ready deployment, Prisma P2022 on
    render, homepage falling back to a static page that masked the error).
@@ -128,9 +142,12 @@ Do not deploy, migrate, or seed an ambiguous target.
 As a credential-safety step after provisioning (or after any suspected
 credential exposure):
 
-1. Reset `neondb_owner` on **both** demo Neon projects
-   (`spring-meadow-12232651` Production-scoped,
-   `soft-sunset-92466014` Preview-scoped) via Neon Console or the Neon API
+1. Reset `neondb_owner` on **both** demo Neon projects. Read the project ids
+   from the runtime install map key `conference-os-demo`:
+   `neon.production.projectId` and `neon.preview.projectId`. The example
+   file's `example-demo-1234` and `example-demo-preview-1234` are not live
+   projects. A missing, unparseable, or example-valued map means stop. Do
+   not call Neon. Use Neon Console or the Neon API
    `POST /projects/{id}/branches/{branch}/roles/neondb_owner/reset_password`.
    Never print or commit the new password.
 2. The Vercel Marketplace Neon integration auto-syncs rotated credentials into
@@ -140,8 +157,8 @@ credential exposure):
 3. **Redeploy Production** so the running deployment loads the new env. A
    password rotate without redeploy leaves `/api/status` database **outage**
    until the next READY Production deployment.
-4. Re-check `https://demo.conferenceos.io/api/status` (database + auth
-   operational). Optional services (jobs, payments, email, SMS) may remain
+4. Re-check `GET https://<demo-public-origin>/api/status` (database + auth
+   operational). An unreachable or unparseable status is unverified. Optional services (jobs, payments, email, SMS) may remain
    `not_configured` on the shop window.
 
 ## Seed or refresh AI Space Jam
@@ -152,25 +169,43 @@ credential exposure):
   Do not run the Production-scope demo seed without that claim.
 - Work from an **isolated git worktree** dedicated to this task. Leave the
   shared checkout read-only.
-- Confirm `DEMO_DATABASE_HOST_MARKER` matches the fingerprint in
-  `docs/DEPLOYMENT.md`.
+- Confirm `DEMO_DATABASE_HOST_MARKER` matches the demo production
+  `endpointFingerprint` in the runtime install map. The example sentinel
+  `ep-example-demo` is not that value. Do not copy a sentinel into the env.
 
 Obtain a short-lived Production connection string **without putting secrets on
-the shell history**. Preferred: `neonctl connection-string` for Neon project
-`spring-meadow-12232651` (pooled). `vercel env pull` may return empty
-`DATABASE_URL` for Marketplace-injected secrets even when the live deployment
-is healthy — do not treat an empty pull as proof the DB is missing.
+the shell history**. Preferred: `neonctl connection-string` for the demo
+production project id from the runtime map (pooled). Do not pass
+`example-demo-1234`, `org-example-00000000`, or `ep-example-demo`. Those are
+sentinels in `config/install-database-map.example.json`. A missing,
+unparseable, or example-valued map means stop before `neonctl`. `vercel env
+pull` may return empty `DATABASE_URL` for Marketplace-injected secrets even
+when the live deployment is healthy. An empty pull is not proof the database
+is missing, and it is not a connection string.
 
 ```bash
-# From the claimed worktree only
+# From the claimed worktree only.
+# Export these from the runtime install map key conference-os-demo first.
+# Example sentinels are refused. An unset value stops the script.
 set -euo pipefail
-MARKER=ep-divine-mud-aub01pjx   # fingerprint from docs/DEPLOYMENT.md
+: "${DEMO_PROJECT_ID:?set neon.production.projectId from the runtime map}"
+: "${NEON_ORG_ID:?set neonOrgId from the runtime map}"
+: "${MARKER:?set neon.production.endpointFingerprint from the runtime map}"
+case "$DEMO_PROJECT_ID" in
+  example-*) echo "example project id is not a live project" >&2; exit 1;;
+esac
+case "$NEON_ORG_ID" in
+  org-example-*) echo "example org id is not a live org" >&2; exit 1;;
+esac
+case "$MARKER" in
+  ep-example*) echo "example fingerprint is not a live host" >&2; exit 1;;
+esac
 CS_FILE=$(mktemp)
 chmod 600 "$CS_FILE"
 trap 'rm -f "$CS_FILE"' EXIT   # clean up on any exit path, including failure
 neonctl connection-string \
-  --project-id spring-meadow-12232651 \
-  --org-id org-purple-math-31407388 \
+  --project-id "$DEMO_PROJECT_ID" \
+  --org-id "$NEON_ORG_ID" \
   --pooled > "$CS_FILE"
 # Prove host matches the documented fingerprint before any write
 node -e '
