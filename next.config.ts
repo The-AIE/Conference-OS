@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { isIP } from "node:net";
 import path from "node:path";
 import type { NextConfig } from "next";
-import { withSentryConfig } from "@sentry/nextjs";
+import { withSentryConfig } from "@sentry/nextjs/config";
 import { withBotId } from "botid/next/config";
 import {
   buildSecurityHeaders,
@@ -341,8 +341,7 @@ const sentryWrappedConfig = sentryDsn
       silent: !process.env.CI,
       // Avoid widening upload surface / noise when token is absent.
       widenClientFileUpload: false,
-      disableLogger: true,
-      automaticVercelMonitors: false,
+      bundleSizeOptimizations: { excludeDebugStatements: true },
     })
   : nextConfig;
 
