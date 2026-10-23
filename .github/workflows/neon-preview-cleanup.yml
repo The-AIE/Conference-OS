@@ -34,7 +34,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NEON_PROJECT_ID: late-bird-18331789
   # Never delete these: default/long-lived branches and the schema rehearsal baseline.
   # Both the bare and `preview/`-prefixed spellings are listed because only
   # `preview/*` names are ever considered for deletion — a bare entry alone would
@@ -46,12 +45,20 @@ env:
 jobs:
   cleanup:
     runs-on: ubuntu-24.04
+    # Every Neon project the integration creates preview/* branches in. The ATA
+    # project (conference-os-ata) was missing and had grown to 157 branches
+    # against a 25-branch plan allowance.
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [late-bird-18331789, flat-wind-42132327]
     steps:
       - name: Delete Neon branches with no open PR
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          NEON_PROJECT_ID: ${{ matrix.project }}
         run: |
           set -euo pipefail
           if [ -z "${NEON_API_KEY:-}" ]; then
@@ -92,7 +99,7 @@ jobs:
           done < /tmp/branches.tsv
 
           remaining=$(api "$base" | jq '.branches | length')
-          echo "Deleted $deleted stale preview branch(es); $remaining remain." >> "$GITHUB_STEP_SUMMARY"
+          echo "Project $NEON_PROJECT_ID: deleted $deleted stale preview branch(es); $remaining remain." >> "$GITHUB_STEP_SUMMARY"
           if [ "$failed" -gt 0 ]; then
             echo "$failed deletion(s) failed — branches are still billing." >> "$GITHUB_STEP_SUMMARY"
             exit 1
