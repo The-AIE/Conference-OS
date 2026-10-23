@@ -5,7 +5,6 @@
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { prisma } from '@/lib/db';
-import { eventPageTitle } from '@/lib/page-title';
 import {
   eventCalendarDays,
   eventCalendarLinks,
@@ -14,6 +13,7 @@ import {
 import { resolvePublicAppOrigin } from '@/lib/public-app-url';
 import { AddToCalendar } from '@/components/add-to-calendar';
 import { SaveTheDateClient } from './save-the-date-client';
+import { EVENT_METADATA_SELECT, eventSubpageMetadata } from "@/lib/event-metadata";
 
 interface Props {
   params: Promise<{ eventSlug: string }>;
@@ -23,14 +23,17 @@ export async function generateMetadata({ params }: Props) {
   const { eventSlug } = await params;
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    select: { name: true },
+    select: EVENT_METADATA_SELECT,
   });
-  return {
-    title: event ? eventPageTitle('Save the date', event.name) : 'Save the date',
-    description: event
-      ? `Get notified when ${event.name} tickets and updates go live.`
-      : 'Save the date for this event.',
-  };
+  if (!event) {
+    return { title: 'Save the date', description: 'Save the date for this event.' };
+  }
+  return eventSubpageMetadata(
+    event,
+    'Save the date',
+    '/save-the-date',
+    `Get notified when ${event.name} tickets and updates go live.`
+  );
 }
 
 export default async function SaveTheDatePage({ params }: Props) {

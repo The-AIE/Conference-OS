@@ -10,7 +10,7 @@ vi.mock('@/lib/organization', () => ({ getOrganization: mocks.getOrganization })
 vi.mock('@/lib/demo-mode-server', () => ({ getDemoEnabledEvents: mocks.getDemoEnabledEvents }));
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState: mocks.loadHomepageCampaignState }));
 vi.mock('@/components/events-directory', () => ({ EventsDirectory: ({ mode }: { mode: string }) => createElement('div', { 'data-directory-mode': mode }) }));
-vi.mock('@/lib/public-app-url', () => ({ resolvePublicAppOrigin: () => 'https://events.example.org' }));
+vi.mock('@/lib/public-app-url', () => ({ resolvePublicAppOrigin: () => 'https://events.example.org', publicAppUrl: (p: string) => 'https://events.example.org' + p }));
 import UpcomingEvents from '@/app/(public)/upcoming-events/page';
 import PastEvents from '@/app/(public)/past-events/page';
 import { EventDirectoryPage } from '@/components/event-directory-page';

@@ -10,11 +10,27 @@ import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { loadPastTalkExamples } from '@/lib/cfp-past-talks';
 import { resolveCfpPublicCopy } from '@/lib/cfp-public-copy';
 import CfpForm from './cfp-form';
+import { EVENT_METADATA_SELECT, eventSubpageMetadata } from "@/lib/event-metadata";
 
 interface CfpPageProps {
   params: Promise<{
     eventSlug: string;
   }>;
+}
+
+export async function generateMetadata({ params }: CfpPageProps) {
+  const { eventSlug } = await params;
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: EVENT_METADATA_SELECT,
+  });
+  if (!event) return { title: 'Event Not Found' };
+  return eventSubpageMetadata(
+    event,
+    'Call for Proposals',
+    '/cfp',
+    `Submit a talk proposal for ${event.name}.`
+  );
 }
 
 export default async function CfpPage({ params }: CfpPageProps) {

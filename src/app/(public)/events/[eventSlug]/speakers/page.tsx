@@ -19,6 +19,7 @@ import {
   type LinkedSpeakerProfiles,
 } from "@/lib/speaker-display";
 import { loadLinkedSpeakerProfiles } from "@/lib/speaker-linked-profiles";
+import { EVENT_METADATA_SELECT, eventSubpageMetadata } from "@/lib/event-metadata";
 
 export async function generateMetadata({
   params,
@@ -28,13 +29,15 @@ export async function generateMetadata({
   const { eventSlug } = await params;
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    select: { name: true },
+    select: EVENT_METADATA_SELECT,
   });
   if (!event) return { title: "Event Not Found" };
-  return {
-    title: `Speakers — ${event.name}`,
-    description: `Meet the speakers at ${event.name}`,
-  };
+  return eventSubpageMetadata(
+    event,
+    "Speakers",
+    "/speakers",
+    `Meet the speakers at ${event.name}`
+  );
 }
 
 type SessionRow = {

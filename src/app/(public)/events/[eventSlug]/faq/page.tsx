@@ -8,6 +8,7 @@ import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { HelpCircle } from 'lucide-react';
+import { EVENT_METADATA_SELECT, eventSubpageMetadata } from "@/lib/event-metadata";
 
 interface FaqPageProps {
   params: Promise<{
@@ -41,11 +42,18 @@ export async function generateMetadata({ params }: FaqPageProps) {
   const { eventSlug } = await params;
   const data = await loadFaq(eventSlug);
   if (!data) return { title: 'Event Not Found' };
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: EVENT_METADATA_SELECT,
+  });
+  if (!event) return { title: 'Event Not Found' };
 
-  return {
-    title: `FAQ | ${data.event.name}`,
-    description: `Answers to common questions about ${data.event.name} — tickets, schedule, venue, and getting help on site.`,
-  };
+  return eventSubpageMetadata(
+    event,
+    'FAQ',
+    '/faq',
+    `Answers to common questions about ${data.event.name} — tickets, schedule, venue, and getting help on site.`
+  );
 }
 
 /**

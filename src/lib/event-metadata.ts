@@ -6,6 +6,7 @@
 import type { Metadata } from "next";
 import { format } from "date-fns";
 import { publicAppUrl, resolvePublicAppOrigin } from "@/lib/public-app-url";
+import { eventPageTitle } from "@/lib/page-title";
 import {
   eventPublicOrigin,
   normalizeCustomDomain,
@@ -118,7 +119,7 @@ export function buildEventMetadata(
     ? `${origin}${canonicalPath === "/" ? "" : canonicalPath}` || origin
     : publicAppUrl(path);
   const section = options?.section?.trim();
-  const title = section ? `${section} · ${event.name}` : event.name;
+  const title = section ? eventPageTitle(section, event.name) : event.name;
   const description = buildDescription(event);
 
   const imageCandidate =
@@ -156,5 +157,42 @@ export function buildEventMetadata(
       description,
       ...(images ? { images: [imageCandidate!] } : {}),
     },
+  };
+}
+
+/** Prisma `select` that gives buildEventMetadata everything it can use. */
+export const EVENT_METADATA_SELECT = {
+  name: true,
+  slug: true,
+  description: true,
+  bannerUrl: true,
+  logoUrl: true,
+  startDate: true,
+  endDate: true,
+  customDomain: true,
+  venue: { select: { name: true, city: true, state: true } },
+} as const;
+
+/**
+ * Metadata for an event subpage (`/events/{slug}/{subpath}`): canonical, OG and
+ * Twitter tags plus the shared `Section — Event` title (#2186, #2187).
+ * `description` replaces the generic event blurb when the page has its own.
+ */
+export function eventSubpageMetadata(
+  event: EventMetadataSource,
+  section: string,
+  subpath: string,
+  description?: string
+): Metadata {
+  const meta = buildEventMetadata(event, {
+    section,
+    path: `/events/${event.slug}${subpath}`,
+  });
+  if (!description) return meta;
+  return {
+    ...meta,
+    description,
+    openGraph: { ...meta.openGraph, description },
+    twitter: { ...meta.twitter, description },
   };
 }

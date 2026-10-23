@@ -15,6 +15,7 @@ import {
   getAtai2027VenueHero,
   isAllThingsAi2027Event,
 } from '@/lib/atai-2027-public-content';
+import { EVENT_METADATA_SELECT, eventSubpageMetadata } from "@/lib/event-metadata";
 
 interface VenuePageProps {
   params: Promise<{
@@ -26,21 +27,21 @@ export async function generateMetadata({ params }: VenuePageProps) {
   const { eventSlug } = await params;
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    select: { name: true, venue: { select: { name: true } } },
+    select: EVENT_METADATA_SELECT,
   });
 
   if (!event) {
     return { title: 'Event Not Found' };
   }
 
-  return {
-    title: event.venue
-      ? `Venue - ${event.venue.name} | ${event.name}`
-      : `Venue | ${event.name}`,
-    description: event.venue
+  return eventSubpageMetadata(
+    event,
+    'Venue',
+    '/venue',
+    event.venue
       ? `${event.venue.name} venue details and floor maps for ${event.name}`
-      : `Venue information for ${event.name}`,
-  };
+      : `Venue information for ${event.name}`
+  );
 }
 
 function floorPlanLabel(url: string): string {

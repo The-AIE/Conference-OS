@@ -14,7 +14,7 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
-import { buildEventMetadata } from "@/lib/event-metadata";
+import { buildEventMetadata, eventSubpageMetadata } from "@/lib/event-metadata";
 import { generateMetadata } from "@/app/(public)/events/[eventSlug]/page";
 
 const PLATFORM_ORIGIN = "https://conference-os-ata.vercel.app";
@@ -136,7 +136,7 @@ describe("buildEventMetadata", () => {
       { section: "Schedule", path: "/events/ai-space-jam/schedule" }
     );
 
-    expect(metadata.title).toBe("Schedule · AI Space Jam");
+    expect(metadata.title).toBe("Schedule — AI Space Jam");
     expect(metadata.alternates?.canonical).toBe(
       "https://app.example.com/events/ai-space-jam/schedule"
     );
@@ -247,5 +247,45 @@ describe("event page generateMetadata (#2006)", () => {
     expect(metadata.openGraph?.url).toBe(
       `${PLATFORM_ORIGIN}/events/ai-space-jam`
     );
+  });
+});
+
+describe("eventSubpageMetadata (#2186, #2187)", () => {
+  const originalAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_APP_URL = PLATFORM_ORIGIN;
+  });
+  afterEach(() => {
+    if (originalAppUrl === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+    else process.env.NEXT_PUBLIC_APP_URL = originalAppUrl;
+  });
+
+  const event = { name: "AI Space Jam", slug: "ai-space-jam", bannerUrl: "/b.png" };
+
+  it.each([
+    ["Speakers", "/speakers"],
+    ["FAQ", "/faq"],
+    ["Sponsors", "/sponsors"],
+    ["Venue", "/venue"],
+    ["Save the date", "/save-the-date"],
+    ["Register", "/register"],
+    ["Call for Proposals", "/cfp"],
+  ])("%s emits a self-referencing canonical, OG image and em-dash title", (section, sub) => {
+    const m = eventSubpageMetadata(event, section, sub);
+    expect(m.alternates?.canonical).toBe(`${PLATFORM_ORIGIN}/events/ai-space-jam${sub}`);
+    expect(m.title).toBe(`${section} — AI Space Jam`);
+    expect(m.openGraph?.images).toBeTruthy();
+  });
+
+  it("uses the custom domain for the canonical and keeps a page-specific description", () => {
+    const m = eventSubpageMetadata(
+      { ...event, customDomain: CUSTOM_DOMAIN },
+      "Speakers",
+      "/speakers",
+      "Meet the speakers"
+    );
+    expect(m.alternates?.canonical).toBe(`https://${CUSTOM_DOMAIN}/speakers`);
+    expect(m.description).toBe("Meet the speakers");
+    expect(m.openGraph?.description).toBe("Meet the speakers");
   });
 });

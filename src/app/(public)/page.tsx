@@ -54,8 +54,11 @@ import {
   buildOrganizationJsonLd,
   buildWebSiteJsonLd,
 } from '@/lib/json-ld';
-import { resolvePublicAppOrigin } from '@/lib/public-app-url';
+import { publicAppUrl, resolvePublicAppOrigin } from '@/lib/public-app-url';
 import { HomepageCampaignPhaseBridge } from './homepage-campaign-phase-client';
+
+/** Self-referencing canonical for the site home (#2187). */
+export const metadata = { alternates: { canonical: publicAppUrl('/') } };
 
 export default async function Home({
   searchParams,

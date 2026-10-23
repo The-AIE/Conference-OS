@@ -26,6 +26,7 @@ import {
   readExternalTicketUrl,
 } from '@/lib/external-ticket';
 import { getTermsDocumentUpdatedAtForForm } from '@/lib/terms-acceptance';
+import { EVENT_METADATA_SELECT, eventSubpageMetadata } from "@/lib/event-metadata";
 
 interface RegisterPageProps {
   params: Promise<{
@@ -40,10 +41,12 @@ export async function generateMetadata({
   params: Promise<{ eventSlug: string }>;
 }) {
   const { eventSlug } = await params;
-  const event = await prisma.event.findUnique({ where: { slug: eventSlug } });
-  return {
-    title: event ? `Register — ${event.name}` : 'Register',
-  };
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: EVENT_METADATA_SELECT,
+  });
+  if (!event) return { title: 'Register' };
+  return eventSubpageMetadata(event, 'Register', '/register');
 }
 
 export default async function RegisterPage({

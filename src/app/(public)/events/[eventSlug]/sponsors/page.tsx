@@ -5,11 +5,11 @@
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { eventPageTitle } from "@/lib/page-title";
 import { publicSponsorPath } from "@/lib/sponsor-public-path";
 import { isCommunityPartnerTier } from "@/lib/community-partners-core";
 import { resolvePublicSponsorLogoUrl } from "@/lib/sponsor-logo";
 import { filterPublicEventSponsors } from "@/lib/public-sponsors";
+import { EVENT_METADATA_SELECT, eventSubpageMetadata } from "@/lib/event-metadata";
 /* eslint-disable @next/next/no-img-element */
 
 export async function generateMetadata({
@@ -20,13 +20,15 @@ export async function generateMetadata({
   const { eventSlug } = await params;
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    select: { name: true },
+    select: EVENT_METADATA_SELECT,
   });
   if (!event) return { title: "Event Not Found" };
-  return {
-    title: eventPageTitle("Sponsors", event.name),
-    description: `The companies powering ${event.name}`,
-  };
+  return eventSubpageMetadata(
+    event,
+    "Sponsors",
+    "/sponsors",
+    `The companies powering ${event.name}`
+  );
 }
 
 export default async function SponsorsPage({
