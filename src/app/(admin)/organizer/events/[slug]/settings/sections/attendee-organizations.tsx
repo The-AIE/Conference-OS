@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { urlFieldError } from '@/lib/url-field-guard';
+import { HostedImageField } from '@/components/hosted-image-field';
 import {
   createAttendeeOrganization,
   deleteAttendeeOrganization,
@@ -33,24 +34,10 @@ interface AttendeeOrganizationsSectionProps {
  * #322: organizer CRUD for the public event hero logo marquee.
  * Empty list → marquee omitted on the public page (no placeholders).
  *
- * Logo field is a plain HTTPS URL (same pattern as branding/logo fields),
- * NOT a file upload — a deliberate, documented judgment call from the round-1
- * Codex review, still open for the next round:
- *
- * Issue #322's acceptance criteria literally said "name + logo upload," and
- * this codebase now has a working UploadThing pipeline (#972 Production Hub
- * attachments) with exactly the exact-MIME-allowlist pattern (no SVG) this
- * field would want. Wiring it here would still be schema-free — an upload
- * flow can populate this same `logoUrl String?` field — but the router
- * lives in `src/app/api/uploadthing/core.ts`, which is a #972 Production Hub
- * file this round is explicitly scoped to leave untouched. Bolting on a
- * second FileRouter (new auth check, new MIME allowlist, new client upload
- * button) to reuse the *pattern* without touching that file is a real option,
- * but it is new Tier-C-adjacent surface area (auth + upload + persistence)
- * on top of the four HIGH + five MEDIUM fixes already landing in this round,
- * and it deserves its own focused review rather than being squeezed in here.
- * Kept URL-only for round 1; the next review round should decide whether to
- * spend that upload-wiring effort now.
+ * #2280: the logo uses the shared HostedImageField (#1220) — upload a file
+ * through the existing UploadThing `eventImage` route (kind `logo`) or paste
+ * an https URL. Either way it lands in the same `logoUrl String?` column, so
+ * no schema change; the URL guard below still runs before the server action.
  */
 export default function AttendeeOrganizationsSection({
   eventId,
@@ -203,6 +190,7 @@ export default function AttendeeOrganizationsSection({
             <AttendeeOrgRow
               key={org.id}
               org={org}
+              eventId={eventId}
               index={index}
               total={orgs.length}
               disabled={isBusy}
@@ -235,19 +223,14 @@ export default function AttendeeOrganizationsSection({
             />
           </div>
           <div>
-            <label
-              htmlFor="attendee-org-new-logo"
-              className="mb-1 block text-xs font-medium text-gray-400"
-            >
-              Logo URL (optional)
-            </label>
-            <input
+            <HostedImageField
+              eventId={eventId}
+              kind="logo"
               id="attendee-org-new-logo"
-              type="url"
+              label="Logo (optional) — upload or paste a URL"
               value={newLogoUrl}
-              onChange={(e) => setNewLogoUrl(e.target.value)}
-              placeholder="https://example.com/logo.svg"
-              className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
+              onChange={setNewLogoUrl}
+              placeholder="https://example.com/logo.png"
               disabled={isBusy}
             />
           </div>
@@ -277,6 +260,7 @@ export default function AttendeeOrganizationsSection({
 
 function AttendeeOrgRow({
   org,
+  eventId,
   index,
   total,
   disabled,
@@ -285,6 +269,7 @@ function AttendeeOrgRow({
   onDelete,
 }: {
   org: AttendeeOrganizationDto;
+  eventId: string;
   index: number;
   total: number;
   disabled: boolean;
@@ -331,28 +316,16 @@ function AttendeeOrgRow({
           className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
           disabled={disabled}
         />
-        <input
-          type="url"
+        <HostedImageField
+          eventId={eventId}
+          kind="logo"
+          id={`attendee-org-logo-${org.id}`}
+          label={`Logo for ${org.name}`}
           value={logoUrl}
-          onChange={(e) => setLogoUrl(e.target.value)}
-          aria-label={`Logo URL for ${org.name}`}
-          placeholder="https://example.com/logo.svg"
-          className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
+          onChange={setLogoUrl}
+          placeholder="https://example.com/logo.png"
           disabled={disabled}
         />
-        {logoUrl.trim() ? (
-          <div
-            className="inline-block rounded-md p-2"
-            style={{ background: '#0b1426' }}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={logoUrl.trim()}
-              alt=""
-              className="h-6 w-auto max-w-[120px] object-contain"
-            />
-          </div>
-        ) : null}
       </div>
       <div className="flex shrink-0 flex-row gap-2 sm:flex-col">
         <button

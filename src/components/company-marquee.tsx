@@ -49,6 +49,18 @@ export interface MarqueeEntry {
 
 type MarqueeVariant = 'orbit' | 'broadside';
 
+/**
+ * #2280: opt-in grayscale for curated attendee-organization strips, so logos
+ * from many sources read as one wall. `grayscale()` only desaturates — unlike
+ * the retired brightness tint (#1176) it is safe on opaque JPEGs and keeps the
+ * white tile. Hover restores color. Callers that omit `tone` stay full color.
+ */
+export type MarqueeTone = 'color' | 'grayscale';
+// contrast-150 pulls mid-tone marks (Google, Cisco, Oracle) back to near
+// black after desaturation; the white tile stays white.
+const GRAYSCALE_CLASS =
+  'grayscale contrast-150 transition-[filter] duration-200 hover:grayscale-0 hover:contrast-100';
+
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const COMPANY_TILE_CLASS =
   'h-20 w-52 shrink-0 rounded-lg bg-white p-4 sm:h-24 sm:w-60';
@@ -101,11 +113,14 @@ function useReducedMotion(): boolean {
 function MarqueeItem({
   entry,
   variant,
+  tone,
 }: {
   entry: MarqueeEntry;
   variant: MarqueeVariant;
+  tone: MarqueeTone;
 }) {
   const [errored, setErrored] = useState(false);
+  const toneClass = tone === 'grayscale' ? ` ${GRAYSCALE_CLASS}` : '';
   const isBroadside = variant === 'broadside';
 
   if (entry.kind === 'person') {
@@ -158,7 +173,7 @@ function MarqueeItem({
         height={96}
         loading="lazy"
         decoding="async"
-        className={`${COMPANY_TILE_CLASS} object-contain`}
+        className={`${COMPANY_TILE_CLASS} object-contain${toneClass}`}
         onError={() => setErrored(true)}
       />
     );
@@ -176,10 +191,12 @@ function MarqueeItem({
 function MarqueeItems({
   items,
   variant,
+  tone,
   ariaHidden = false,
 }: {
   items: MarqueeEntry[];
   variant: MarqueeVariant;
+  tone: MarqueeTone;
   ariaHidden?: boolean;
 }) {
   return (
@@ -191,6 +208,7 @@ function MarqueeItems({
           key={`${ariaHidden ? 'dup' : 'live'}-${entry.name}-${i}`}
           entry={entry}
           variant={variant}
+          tone={tone}
         />
       ))}
     </>
@@ -200,10 +218,13 @@ function MarqueeItems({
 export function CompanyMarquee({
   items,
   variant = 'orbit',
+  tone = 'color',
   speedSeconds,
 }: {
   items: MarqueeEntry[];
   variant?: MarqueeVariant;
+  /** #2280: 'grayscale' desaturates company logo tiles; default full color. */
+  tone?: MarqueeTone;
   /**
    * Full loop duration in seconds — lower is faster. Defaults to at least
    * 220s and grows with the roster so adding historical organizations does
@@ -232,7 +253,7 @@ export function CompanyMarquee({
   if (reducedMotion) {
     return (
       <div className="flex flex-wrap items-center justify-center gap-x-10 gap-y-4 px-4 py-2 sm:gap-x-16">
-        <MarqueeItems items={items} variant={variant} />
+        <MarqueeItems items={items} variant={variant} tone={tone} />
       </div>
     );
   }
@@ -254,7 +275,7 @@ export function CompanyMarquee({
           onMouseEnter={() => setHovering(true)}
           onMouseLeave={() => setHovering(false)}
         >
-          <MarqueeItems items={items} variant={variant} />
+          <MarqueeItems items={items} variant={variant} tone={tone} />
           {/* Seamless-loop duplicate: identical content, visual only.
               aria-hidden keeps assistive tech from announcing each
               organization twice (Codex MEDIUM). */}
@@ -262,7 +283,7 @@ export function CompanyMarquee({
             aria-hidden="true"
             className="flex items-center gap-10 sm:gap-16"
           >
-            <MarqueeItems items={items} variant={variant} ariaHidden />
+            <MarqueeItems items={items} variant={variant} tone={tone} ariaHidden />
           </div>
         </div>
       </div>

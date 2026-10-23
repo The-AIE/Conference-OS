@@ -321,7 +321,7 @@ export function AttendeeOrganizationsMarquee({
       >
         Organizations at {eventName}
       </p>
-      <CompanyMarquee items={items} variant={variant} />
+      <CompanyMarquee items={items} variant={variant} tone="grayscale" />
     </section>
   );
 }
