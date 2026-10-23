@@ -61,11 +61,11 @@ implementation: [`runbooks/backlog-triage.md`](./runbooks/backlog-triage.md)
 (#777).
 
 **Owner-gated launch configuration** — keys, DNS, env vars, workflow dispatches,
-and the decisions behind them — is tracked in
-[`LAUNCH-CHECKLIST.md`](./LAUNCH-CHECKLIST.md), not as issues (Mark, 2026-08-17).
+and the decisions behind them — is not an issue queue (Mark, 2026-08-17).
 Those tasks cannot be merged and are blocked on the owner rather than on review
 capacity, so keeping them in the issue queue overstated the milestone. Code work
-stays on the **ATA Launch** milestone as issues and PRs.
+stays on GitHub issues and PRs. A single customer's launch checklist is not
+kept in this tree.
 
 ## Facts that are settled, so nothing should contradict them
 
@@ -92,6 +92,7 @@ against code; if you find prose disagreeing with a row here, the prose is wrong.
 
 ## Archive
 
-Superseded docs move to `docs/archive/<date>/` with their content intact. They
-are never deleted, and they are not authoritative — nothing outside the archive
-should link to them for a current fact.
+Superseded product docs move to `docs/archive/<date>/` with their content intact.
+They are not authoritative — nothing outside the archive should link to them
+for a current fact. A note whose content is one customer's production operations
+is removed from this tree rather than rewritten as if it were another tenant.

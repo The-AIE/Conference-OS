@@ -40,7 +40,7 @@ Search covers every account, including people who have no access yet.
 ## Add an organizer
 
 1. Under **Add organizer**, enter the person's email address.
-2. Choose **Access**: an event and role, such as **ATA 2027 · Admin**, or
+2. Choose **Access**: an event and role, such as **Example Conf 2027 · Admin**, or
    **Site admin (all events)**.
 3. Choose **Add**.
 

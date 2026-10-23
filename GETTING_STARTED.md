@@ -229,7 +229,7 @@ These enable additional features. The app runs without them — features gracefu
 | `TWILIO_PHONE_NUMBER` | Twilio | Console > Phone Numbers (buy one, ~$1/mo) |
 | `TWILIO_MESSAGING_SERVICE_SID` | Twilio | Console > Messaging > Services (preferred sender; `.env.example`) |
 | `INNGEST_EVENT_KEY` / `INNGEST_SIGNING_KEY` | Inngest | app.inngest.com → keys (scheduled work) |
-| `INNGEST_APP_ID` | Inngest | Per-Vercel-project app id; blank defaults to `conference-os` (live ATA) |
+| `INNGEST_APP_ID` | Inngest | Per-Vercel-project app id; blank defaults to `conference-os` (`src/inngest/client.ts`) |
 | `NANO_BANANA_API_KEY` | Nano Banana | Dashboard > API Keys |
 
 Names absent from `.env.example` / `scripts/bootstrap.ts` (e.g. former
@@ -301,8 +301,8 @@ Prisma Studio runs at [http://localhost:5555](http://localhost:5555).
 1. Navigate to [http://localhost:3111/organizer/events](http://localhost:3111/organizer/events)
 2. Click **Create Event**
 3. Fill in:
-   - **Event Name** — e.g., "All Things AI 2026"
-   - **URL Slug** — auto-generated from the name (e.g., `all-things-ai-2026`)
+   - **Event Name** — e.g., "Example Conf 2026"
+   - **URL Slug** — auto-generated from the name (e.g., `example-conf-2026`)
    - **Start/End Dates** — when the conference runs
    - **Status** — keep as "Draft" until you're ready to publish
 4. Click **Create Event**
@@ -387,14 +387,14 @@ conference-os/
 └── vercel.json                # buildCommand only (no crons key — Inngest schedules work)
 ```
 
-## Subdomain Routing
+## Custom domains
 
-In production, each event can have its own subdomain:
+An event can serve on its own hostname when `Event.customDomain` is set.
+`src/middleware.ts` rewrites that host through `mapCustomDomainPath`
+(`src/lib/custom-domain-core.ts`). `next.config.ts` does not route slug
+subdomains.
 
-- `all-things-ai-2026.conference-os.com` routes to the event landing page
-- The main domain (`conference-os.com`) shows the event directory
-
-This is configured in `next.config.ts`. For local development, events are accessed at `localhost:3111/[slug]`.
+Locally, open the event at `http://localhost:3111/events/example-conf-2026`.
 
 ## REST API
 

@@ -122,7 +122,7 @@ Copy into the PR or an ops note and check each box.
 
 - [ ] Diff shows **only** intended additive operations  
 - [ ] `npx prisma generate` + `npm run typecheck:ci` clean for **new** errors vs branch point
-- [ ] Preview / staging deploy on **`conference-os-nonprod`** has run migrate deploy successfully (build logs: additive gate + zero-drift)  
+- [ ] Preview / staging deploy on **`the nonproduction resource named in the runtime install map`** has run migrate deploy successfully (build logs: additive gate + zero-drift)  
 
 ### Staging rehearsal (required for schema-touching prod promote)
 
@@ -254,7 +254,7 @@ Paste under **Schema or production-data impact** in `.github/pull_request_templa
 - [ ] Additive-only (or Mark-approved expand/contract plan linked)
 - [ ] Freeze check: no live event / or HOTFIX-now only
 - [ ] Drift preview inspected (nonprod); only intended ops
-- [ ] Staging/Preview rehearsal on conference-os-nonprod passed
+- [ ] Staging/Preview rehearsal on the nonproduction resource named in the runtime install map passed
 - [ ] Backfill plan: n/a / linked
 - [ ] Rollback: previous deploy/tag identified; additive so old code tolerates DB
 - [ ] Authorizer: <name> (required if freeze or non-additive)

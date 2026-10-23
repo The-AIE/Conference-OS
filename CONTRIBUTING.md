@@ -100,6 +100,6 @@ committer identity when one is missing. After `npm install` / `npm ci`,
 `.githooks`. Prefer `git commit -s` still; run `bash scripts/setup-hooks.sh`
 once if you skip install so unsigned commits never leave the machine.
 
-The ConferenceOS and All Things AI names and logos are not licensed under the AGPL; forks should use their own names and branding.
+The ConferenceOS names and logos are not licensed under the AGPL; forks should use their own names and branding.
 
 Contact: **mrhinkle@peripety.com**

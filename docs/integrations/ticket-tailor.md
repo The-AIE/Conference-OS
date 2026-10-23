@@ -110,7 +110,7 @@ surface. **Do not ship a weaker disclosure to save a step.**
 
 Also configure: ticket types matching COS tiers, sale windows, a media/comp ticket type if any
 comps run through Ticket Tailor rather than natively, and branding/CSS so checkout matches the
-ATA look.
+event's theme.
 
 ---
 
@@ -183,7 +183,7 @@ for inventory reasons, but the default is native.
 
 ## 7. Check-in — decide before building
 
-**Open question: does ATA check in at the door with ConferenceOS QR, or Ticket Tailor's app?**
+**Open question: does Example Conf check in at the door with ConferenceOS QR, or Ticket Tailor's app?**
 
 - **ConferenceOS owns the door** (recommended if you want printed badges): COS QR scans against
   the imported registration; optionally `POST` to `/v1/check_ins` so Ticket Tailor's dashboard
@@ -246,12 +246,12 @@ every field (#723 pattern).
 
 Before any code. Free account, no fee until you sell.
 
-1. Create the ATA 2027 event with two ticket tiers
+1. Create the Example Conf 2027 event with two ticket tiers
 2. Add an attendee question (meal choice) and a waiver
 3. Buy a test ticket
 4. `GET /v1/issued_tickets` — **are the answers in the payload?**
 5. `GET /v1/checkout_forms` — can questions be enumerated for mapping?
-6. Look at checkout on a phone — good enough for the ATA brand?
+6. Look at checkout on a phone — good enough for the event's theme?
 
 Steps 4 and 5 settle §2's open assumption and §5's mapping design. Step 6 settles the only axis
 where Luma beat Ticket Tailor.

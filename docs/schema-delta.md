@@ -208,7 +208,7 @@ Extend `prisma/seed.ts`: ~200 faker attendees with mixed `SmsContact` states (pe
 
 ## J. Marketing site & featured content (added 2026-07-17)
 
-- `Event` gains hero fields: `heroHeadline?`, `heroSubhead?`, `heroImageUrl?`, `themeTokens Json?` (design-token JSON; default = "Launchpad" All Things AI theme: primary #307fe2, accent #ef8b39, dark space-motif hero)
+- `Event` gains hero fields: `heroHeadline?`, `heroSubhead?`, `heroImageUrl?`, `themeTokens Json?` (design-token JSON; default = Launchpad: primary #307fe2, accent #ef8b39, dark hero)
 - `Session.isFeatured Boolean @default(false)` + `featuredOrder Int?` — drives homepage featured-speakers grid
 - `EventSponsor.isFeatured Boolean @default(false)` — pins to top of marquee
 
@@ -322,7 +322,7 @@ Partners get a public directory section (like sponsors, unpaid tier). LEADERs ca
 ```
 model OrgSettings {        // singleton — the organization behind all events
   id            String @id @default(cuid())
-  name          String            // "All Things AI"
+  name          String            // "Example Conf"
   tagline       String?           // "Your Launchpad for AI in Business"
   logoUrl       String?
   heroHeadline  String?
@@ -337,7 +337,7 @@ model OrgSettings {        // singleton — the organization behind all events
 }
 ```
 
-IA: `/` = org home (allthingsai.org format: hero, save-the-date for next event, value props, FAQ, newsletter CTA). `/[eventSlug]` = event sites; year slugs (`/2026`) act as the archive showcase (COMPLETED events render recap-mode: speakers, sessions w/ slides + recordings, sponsors, testimonials). `/organizer` = admin console (renamed from `/admin`; redirect kept).
+IA: `/` = org home (hero, save-the-date for next event, value props, FAQ, newsletter CTA). `/[eventSlug]` = event sites; year slugs (`/2026`) act as the archive showcase (COMPLETED events render recap-mode: speakers, sessions w/ slides + recordings, sponsors, testimonials). `/organizer` = admin console (renamed from `/admin`; redirect kept).
 
 ## P. Roles, permissions & badges
 
@@ -400,7 +400,7 @@ No schema. Env: `NEXT_PUBLIC_UMAMI_SCRIPT_URL`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID`. 
 model PhotoAlbum {   // per event/year: staged archives + highlights
   id        String @id @default(cuid())
   eventId   String
-  title     String        // "All Things AI 2026 — Day 1"
+  title     String        // "Example Conf 2026 — Day 1"
   description String?
   coverUrl  String?
   isPublished Boolean @default(false)
@@ -580,7 +580,7 @@ Flow: report via web form (anonymous-capable, on the CoC page) or SMS keyword (t
 model SponsorContract {
   id             String @id @default(cuid())
   eventSponsorId String
-  title          String              // "ATA 2027 Gold Sponsorship Agreement"
+  title          String              // "Example Conf 2027 Gold Sponsorship Agreement"
   documentUrl    String?             // uploaded PDF, or generated from template
   templateBody   String?             // markdown template w/ merge fields (tier, price, benefits)
   status         ContractStatus @default(DRAFT) // DRAFT|SENT|SIGNED|COUNTERSIGNED|VOID
@@ -646,7 +646,7 @@ Uses the existing `ANTHROPIC_API_KEY` — no new key needed (one env var powers 
 ## AE. Conference socials + on-site info (added 2026-07-17, final)
 
 - `Event` already has `xHandle`, `linkedinUrl`, `hashtag` — extend with `socials Json` ({youtube, instagram, bluesky, mastodon, tiktok, discord/slack community}) and `hashtags String[]` (primary + track/day tags). Rendered: footer + event header icons, share buttons pre-filled with hashtags (speaker cards, session pages, "I'm attending" share), OG tags. Optional hashtag wall on the event page embedding recent posts (feature flag `social_wall`; API-availability dependent — X API is paid, start with "share" out-links + curated embeds).
-- **Wi-Fi + on-site info in the attendee experience** (`Venue.wifiNetwork/wifiPassword` exist): "My Schedule" PWA gets an event-day info card — Wi-Fi (tap-to-copy password), venue address/maps link, emergency contact, code of conduct link, help desk location. Shown only to registered attendees, only when the event is live (feature flag `onsite_info`); included in the day-of welcome SMS ("Wi-Fi: AllThingsAI-2027 / pw in app").
+- **Wi-Fi + on-site info in the attendee experience** (`Venue.wifiNetwork/wifiPassword` exist): "My Schedule" PWA gets an event-day info card — Wi-Fi (tap-to-copy password), venue address/maps link, emergency contact, code of conduct link, help desk location. Shown only to registered attendees, only when the event is live (feature flag `onsite_info`); included in the day-of welcome SMS ("Wi-Fi: ExampleConf-2027 / pw in app").
 
 ### AD.1 Configuration panel — required vs optional services
 

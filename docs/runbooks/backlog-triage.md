@@ -32,7 +32,7 @@ Every open issue older than **14 days** must sit in exactly one bucket:
 
 | Decision | Meaning | GitHub representation | In agent dispatch pool? |
 |----------|---------|------------------------|-------------------------|
-| **Build** | We will implement this in a named execution window | Open + **active** milestone (`1.0 — All Things AI`, `1.1 — Ticketing (Oct 2026)`, or a future launch window) · not `later` · not `proposal` | **Yes** (subject to preflight: not `agent-claimed` / `mini-pool` / status mirror) |
+| **Build** | We will implement this in a named execution window | Open + **active** milestone (`1.0 — General Release`, `Mercury (shipped 2026-08)`, or a future launch window) · not `later` · not `proposal` | **Yes** (subject to preflight: not `agent-claimed` / `mini-pool` / status mirror) |
 | **Park** | Real idea, not now | Open + label **`later`** · preferably milestone **Enhancements** (or historical M3) · short park reason in the issue body | **No** |
 | **Decline** | Will not build (as stated) | Closed + label **`wontfix`** · one-line reason | **No** |
 | **Needs decision** | Ambiguous product/ops call | Open + label **`proposal`** · assignee Mark (or comment `@` Mark) · optional milestone | **No** until re-labeled |
@@ -56,7 +56,7 @@ Live product boards (2026-07-27) are:
 
 | Live milestone | Role |
 |----------------|------|
-| **1.0 — All Things AI** | Near-term launch / MVP path — **Build** |
+| **1.0 — General Release** | Near-term launch / MVP path — **Build** |
 | **1.1 — Ticketing (Oct 2026)** | Paid ticketing window — **Build** (time-boxed) |
 | **Enhancements** | Default parking lot for non-MVP product — treat like **Park** unless Mark promotes to 1.0/1.1 |
 

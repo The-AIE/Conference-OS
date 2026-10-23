@@ -1,9 +1,11 @@
 # Runbook: Stripe payments
 
-**Status:** production is test-mode only as of 2026-08-10 (verified: publishable
-key on the canonical deploy is `pk_test_...`; the ATA install has no Stripe
-env vars configured at all and fails closed on checkout). No real money moves
-through this code today. Read this before that changes.
+**Status:** the canonical deploy was test-mode only as of 2026-08-10 (publishable
+key prefix `pk_test_...`). An install with `STRIPE_SECRET_KEY` unset fails closed
+on checkout (`getStripe` throws `ERR_PAY_001`). A missing or unreadable
+`/api/status` payments component is unverified, not proof that sales are closed.
+No real money moves through this code until live keys are set on purpose. Read
+this before that changes.
 
 ## The one thing to never forget: shared PaymentIntents on group orders
 

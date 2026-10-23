@@ -29,7 +29,7 @@ taking real registrations/payments.
 
 | Control | Issue |
 |---|---|
-| Preview and Development now use the separate `conference-os-nonprod` Neon resource; legacy Production aliases and all unsafe/unverified predecessor credentials are removed from both scopes, while Production's canonical database and data were not changed | #88 |
+| Preview and Development now use the separate `the nonproduction resource named in the runtime install map` Neon resource; legacy Production aliases and all unsafe/unverified predecessor credentials are removed from both scopes, while Production's canonical database and data were not changed | #88 |
 
 ## High — data integrity, security, deliverability, reliability
 
@@ -62,7 +62,7 @@ taking real registrations/payments.
 |---|---|
 | Concurrency protocol adoption inconsistent — caused a schema clobber + cross-branch build break this week | #104 |
 | Long-lived branches can stale `main`; controlled by the live weekday merge-cadence report, exact-head gates, WIP brake, and branch-cleanup runbook | #105 |
-| Deprecated puce Vercel project + orphaned Neon DB still exist (git already disconnected) | #101 |
+| Deprecated duplicate Vercel project + orphaned Neon DB still exist (git already disconnected; project id is not stored here) | #101 |
 
 ## The meta-risk
 

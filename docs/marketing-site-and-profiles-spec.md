@@ -4,9 +4,9 @@ Added 2026-07-17 per Mark. Extends the SMS-suite build plan; schema additions ar
 
 ## 1. Public site: marketing + conference in one
 
-Each event's public site (`/[eventSlug]`) defaults to the All Things AI look and works as a marketing site year-round, not just a conference brochure.
+Each event's public site (`/[eventSlug]`) defaults to the Launchpad theme and works as a marketing site year-round, not just a conference brochure.
 
-**Default theme ("Launchpad")** — modeled on allthingsai.org: dark space-motif hero over a light body, Nebula Blue `#307fe2` primary, Rocket Orange `#ef8b39` accent. Ships as the built-in default in the theme system (this revives the parked `EventTheme` work in minimal form: a design-token JSON per event with one strong default, not a full visual editor yet).
+**Default theme ("Launchpad")** — dark hero over a light body, primary `#307fe2`, accent `#ef8b39` (`src/lib/theme.ts`). Ships as the built-in default in the theme system (this revives the parked `EventTheme` work in minimal form: a design-token JSON per event with one strong default, not a full visual editor yet).
 
 **Homepage sections (top to bottom), all data-driven and individually toggleable per event:**
 
@@ -66,7 +66,7 @@ Community partners (meetups, user groups, nonprofits — unpaid) get their own p
 
 ## 7. Default venue
 
-The seeder's default venue is the **Raleigh Convention Center** (500 S Salisbury St, Raleigh, NC 27601 — 500,000 sq ft; 150,000 sq ft exhibit hall; 32,617 sq ft ballroom; ~20 meeting rooms). Seed rooms: Grand Ballroom A–C (main stage, 2,000), Meeting Rooms 201/202 (breakouts), Meeting Room 301 (workshop), Exhibit Hall A (expo). Sources: [raleighconvention.com/the-facility](https://www.raleighconvention.com/the-facility).
+The seeder's sample venue is **Example Hall** (a fictional venue: one main hall, two breakout rooms, one workshop room, one exhibit hall). Do not seed a real venue address from this spec.
 
 ## 8. Where this lands in the build plan
 
@@ -85,7 +85,7 @@ All items below are tracked in `docs/BACKLOG.md` and modeled in `docs/schema-del
 
 ## Information architecture (revised)
 
-- **`/` = organization home** in the allthingsai.org format (hero "Your Launchpad for AI in Business"-style, save-the-date for the next event, value props, FAQ, newsletter CTA, meetup feed). Backed by `OrgSettings`.
+- **`/` = organization home** (hero, save-the-date for the next event, value props, FAQ, newsletter CTA, meetup feed). Backed by `OrgSettings`. The hero headline is the organization's own copy.
 - **`/[eventSlug]`** = event sites; **year slugs (`/2026`)** render COMPLETED events as the **showcase/archive**: speakers, full schedule with slides + recordings, sponsors, photo albums, highlights, testimonials. This is the multi-event CMS — every year keeps its URL forever (SEO compounding).
 - **`/organizer`** = the admin console (renamed from `/admin`, redirect kept).
 - **`/go/[campaign]`** = conversion-optimized ad landing pages (CampaignPage, §R).
@@ -98,7 +98,7 @@ All items below are tracked in `docs/BACKLOG.md` and modeled in `docs/schema-del
 
 ## Content & community
 
-- **Photo albums** per event year (staff-curated) + **highlights** on archive pages (recap video embeds, stats, best sessions). 2025/2026 photo assets exist in the allthingsai-org repo (`client/public/2025/`, `/2026/`) and can be imported.
+- **Photo albums** per event year (staff-curated) + **highlights** on archive pages (recap video embeds, stats, best sessions). Photo assets belong to the organizer; this tree does not ship a tenant photo archive.
 - **Attendee photo sharing with staff approval**: submissions land in a moderation queue (PENDING → APPROVED renders in the album); EXIF-stripped, re-encoded, no SVG.
 - **Testimonials from profiles**: any member can submit a testimonial from their profile page; same moderation queue as SMS testimonials; approved testimonials can display on their public profile and the testimonials wall.
 - **Staff notes** on every profile type (attendee, speaker, sponsor, partner, scholarship) — internal only, append-only, audited.

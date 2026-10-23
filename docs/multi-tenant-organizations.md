@@ -18,7 +18,7 @@ This document is the plan for a **future, carefully reviewed** multi-tenancy eff
 Swoogo sells a **Sub-accounts** add-on: keep data and events separated across teams, regions, or customers. ConferenceOS today is **multi-event, single-org**:
 
 - Many `Event` rows in one Postgres database (Neon).
-- One implicit organization (the installer — currently All Things AI / Peripety Labs ops).
+- One implicit organization (the installer — for example Example Conf).
 - One Clerk application; organizer power is a **global** `publicMetadata.role === "admin"` (see `src/lib/auth.ts`), not org-scoped membership.
 - Planned `OrgSettings` singleton (schema-delta §O; first-run setup tracked as #28) is **one row for the whole install**, not one row per tenant.
 - Install contract (`.env.example` + `npm run bootstrap` + [`runbooks/production-setup.md`](./runbooks/production-setup.md)) assumes **one deploy = one organization**.
@@ -109,7 +109,7 @@ Schema-delta §P describes a future `EventRole` grid (per-event OWNER|ADMIN|STAF
 
 - Self-hosted or single-tenant hosted for a second organizer.
 - Agencies that can run one install per client.
-- Internal multi-event use (ATA 2025, 2026, dinners, cohorts) — already supported via `Event`.
+- Internal multi-event use (several years, dinners, cohorts) — already supported via `Event`.
 
 ### Option B — True multi-tenant (shared deploy, row-level tenants)
 
@@ -119,7 +119,7 @@ Schema-delta §P describes a future `EventRole` grid (per-event OWNER|ADMIN|STAF
 |---|---|
 | Swoogo-like sub-accounts / B2B SaaS packaging | Touches **auth, most models, jobs, webhooks, search, exports, MCP** |
 | One ops plane for many small customers | Isolation bugs are **security incidents** (IDOR, wrong Stripe account, cross-tenant SMS) |
-| Shared platform marketing site possible | Migration of live All Things AI data + secrets model |
+| Shared platform marketing site possible | Migration of a live install's data + secrets model |
 | | Clerk Organizations (or equivalent) + billing + onboarding product work |
 
 ### Option C — Soft multi-tenant (org model without enforcement)
@@ -184,7 +184,7 @@ Event
 //   (c) is explicitly platform-scoped (ConferenceOS operator only)
 ```
 
-**Backfill for the existing install:** create Organization `"default"` (or “All Things AI”), set `Event.organizationId` for all events, attach existing admins as OWNER/ADMIN members. Singleton `OrgSettings` becomes `Organization` settings (1:1 or merged).
+**Backfill for the existing install:** create Organization `"default"` (or the installer's display name, for example "Example Conf"), set `Event.organizationId` for all events, attach existing admins as OWNER/ADMIN members. Singleton `OrgSettings` becomes `Organization` settings (1:1 or merged).
 
 ### 6.2 Auth and request context
 

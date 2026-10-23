@@ -65,7 +65,7 @@
 |---------|-------------|
 | **Theme Editor** | Visual editor with color pickers (primary, secondary, accent, background, text) and font selectors |
 | **Live Preview** | Real-time preview panel showing how theme changes look before saving |
-| **Theme Templates** | Save themes as reusable templates; 3 built-in templates (All Things AI, Dark Conference, Clean & Minimal) |
+| **Theme Templates** | Save themes as reusable templates; built-in presets in `src/lib/theme.ts` (Launchpad, Dark Conference, Clean & Minimal, Corporate) |
 | **Year-to-Year Porting** | Clone themes between events for consistent branding across years |
 | **CSS Variable Injection** | Themes applied via CSS custom properties for full layout control |
 | **20+ Font Options** | Web-safe and Google Fonts including Inter, Verdana, Georgia, Fira Code, and more |

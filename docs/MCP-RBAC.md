@@ -166,7 +166,7 @@ The `create_api_key` MCP tool (callable only by a `cos_admin` **API key**) and
 the shared `mintApiKey()` helper in `src/lib/api-keys.ts` mint role-scoped keys.
 
 ```json
-{ "name": "ATA 2026 schedule bot", "mcpRole": "event_admin", "eventId": "evt_..." }
+{ "name": "Example Conf schedule bot", "mcpRole": "event_admin", "eventId": "evt_..." }
 ```
 
 Both return the token **once**. Only its bcrypt hash is stored; it cannot be

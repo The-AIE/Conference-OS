@@ -1,7 +1,7 @@
 # Runbook: Replace Clerk development keys in Production (#120)
 
-**Audience:** Mark (Vercel team Owner on `the-aie` + Clerk Production instance
-admin).  
+**Audience:** the Vercel team Owner for `conference-os-vercel` and the Clerk
+Production instance admin. The team slug is not stored in this file.  
 **Agents:** code guard and documentation only. **Do not** create, rotate, copy,
 or paste real Clerk keys. **Do not** change Vercel Production environment
 variables from an agent session.
@@ -97,10 +97,12 @@ Rules:
 ## 2. Preconditions
 
 - [ ] Clerk dashboard access for the ConferenceOS application
-- [ ] Vercel team Owner (or env-var write) on project **`conference-os-vercel`**
-  (team **the-aie**)
-- [ ] Production domain known:
-  `https://conference-os-vercel.vercel.app` (plus any custom domains)
+- [ ] Vercel team Owner (or env-var write) on project **`conference-os-vercel`**.
+  The team slug is not stored in this file. If you cannot read it from the
+  Vercel project, stop. Do not guess a team.
+- [ ] Production origin known: the public origin that project serves, plus any
+  custom domains. Do not copy a host from this file. An unknown origin means
+  stop before adding Clerk allowed origins.
 - [ ] Maintenance window optional but recommended for first cutover (signed-in
   sessions on the old development instance will not carry over)
 
@@ -114,17 +116,16 @@ Rules:
 2. Switch to the **Production** instance (not Development).
 3. Enable the same OAuth providers you rely on in Development (Google,
    Microsoft, GitHub, LinkedIn as applicable — see production-setup §2).
-4. Under **Domains / Allowed origins**, add:
-   - `https://conference-os-vercel.vercel.app`
-   - any custom Production hostnames (and satellite domains if using #3 custom
-     event domains)
+4. Under **Domains / Allowed origins**, add the install's public origins
+   (and satellite domains if using #3 custom event domains). An origin you
+   have not read from the project is not an allowed origin.
 5. Copy **only** into your password manager / Vercel UI (not chat):
    - Publishable key → must start with `pk_live_`
    - Secret key → must start with `sk_live_`
 
 ### 3.2 Set Vercel Production env (atomic)
 
-1. Vercel → **the-aie** → **conference-os-vercel** → Settings → Environment
+1. Vercel → the team that owns **conference-os-vercel** → that project → Settings → Environment
    Variables.
 2. For **Production** scope only (leave Preview/Development on test keys):
    - Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` = `pk_live_…`

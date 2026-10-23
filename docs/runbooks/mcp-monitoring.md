@@ -50,7 +50,7 @@ retry backoff delays the failure signal past the next 5-minute tick.
 | 1 | Ensure Inngest is live on the deployment (`INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_APP_ID`, app URL registered) so the `mcp-synthetic-check` cron actually runs. See [uptime-status.md](./uptime-status.md) §3 and [production-setup.md](./production-setup.md). |
 | 2 | Mint a dedicated `cos_…` API key for the synthetic check only (do not reuse a human or agent key). See **Minting the key** below. |
 | 3 | Set Vercel env **`MCP_SYNTHETIC_CHECK_API_KEY`** = that raw token (Production at minimum). Redeploy so the serverless functions pick it up. |
-| 4 | (Recommended) Repeat step 2–3 **per Vercel project** that should self-check: `conference-os-vercel` (Production), and if desired `conference-os-demo` / `conference-os-ata`. Each deployment resolves its own public origin and hits its own `/api/mcp`. |
+| 4 | (Recommended) Repeat step 2–3 **per Vercel project** that should self-check: `conference-os-vercel` (Production), and if desired `conference-os-demo` and the pinned install's `vercelProject` from the install map. Each deployment resolves its own public origin and hits its own `/api/mcp`. |
 | 5 | (Recommended) Wire Sentry / Inngest alerts per §3–4 so a failed run pages a human. |
 
 ### Env vars
@@ -61,7 +61,7 @@ retry backoff delays the failure signal past the next 5-minute tick.
 | `VERCEL_URL` / `NEXT_PUBLIC_APP_URL` (fallbacks) | Auto on Vercel | Probe origin via `resolveMcpSyntheticCheckOrigin`: **`VERCEL_URL` first** (current deploy), then `NEXT_PUBLIC_APP_URL`, then `VERCEL_PROJECT_PRODUCTION_URL`, then localhost. |
 | `SENTRY_DSN` | For Sentry capture paths elsewhere | See [error-tracking.md](./error-tracking.md). Job failures today primarily surface in **Inngest + structured logs** — see §3. |
 | `INNGEST_EVENT_KEY` / `INNGEST_SIGNING_KEY` | For the cron to run | Without Inngest, the check never executes. |
-| `INNGEST_APP_ID` | Per Vercel project | Blank defaults to `conference-os` (live `conference-os-ata`). |
+| `INNGEST_APP_ID` | Per Vercel project | Blank defaults to `conference-os` (`src/inngest/client.ts`). Set a distinct id on every other project. |
 
 **Never hardcode** API keys, DSNs, or org slugs in source.
 

@@ -1,7 +1,7 @@
 # Form & field integrity — Playwright test plan
 
 **Status:** plan, not yet implemented. Written 2026-08-08 after a live walkthrough of
-`events.allthingsai.org` produced fifteen defects (#1209–#1223), most of them forms and fields that
+A production install's public origin produced fifteen defects (#1209–#1223), most of them forms and fields that
 looked fine and did not work.
 
 ## Why this plan exists

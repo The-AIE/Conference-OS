@@ -28,7 +28,7 @@ DNS, rotate a leaked key, or pay the bill. Those need account access.
 
 | Service | What breaks without a second owner | Status |
 | --- | --- | --- |
-| Vercel team `the-aie` | Deploys, env vars, domains, **and Neon** (see 0.2) | ☐ needs 2nd Owner |
+| Vercel team that owns the install (slug is not stored in this file) | Deploys, env vars, domains, **and Neon** (see 0.2) | ☐ needs 2nd Owner |
 | GitHub `The-AIE/conference-os` | Source, CI, branch protection | ☐ needs 2nd admin |
 | Neon | Nothing independently — gated by Vercel (0.2) | ⚠ no standalone path |
 | Stripe | Payouts, refunds, key rotation, dispute handling | ☐ needs 2nd member |
@@ -46,9 +46,13 @@ relying on any export.
 Verified 2026-07-26:
 
 ```
-neonctl orgs list  →  org-purple-math-31407388   "Vercel: The AIE Network"   (only org)
+neonctl orgs list  →  one org, Vercel-Marketplace-managed (id not stored here)
 neonctl me         →  Projects Limit: 0
 ```
+
+Re-run both commands. An empty or unparseable org list does not mean there
+is a standalone Neon login. The org id observed on 2026-07-26 is not stored
+in this file.
 
 The Neon organization is **Vercel-Marketplace-managed**. There is no separate
 Neon account that owns the database, and Mark's personal Neon login has no
@@ -67,11 +71,13 @@ Recovery also needs:
 - **Neon PITR window** — confirm the retention period on the current plan and
   record it here: `☐ ____ days`. Beyond that window there is no restore point.
 - **Migration history.** Production migration history was reconciled with
-  `prisma/migrations/` on 2026-07-22 (issue #89, closed), and the build applies
-  committed migrations with `prisma migrate deploy`. A successor **can** rebuild
-  production's schema by replaying `prisma/migrations/` against an empty
-  database. `prisma/schema.prisma` plus that directory are the schema of record;
-  the live database is no longer the only copy.
+  `prisma/migrations/` on 2026-07-22 (issue #89, closed). That date is not
+  the current migration count; count the directory. The Vercel build does
+  not apply migrations to an install production host (#1290, #1420). A
+  missing or unparseable `DATABASE_URL` does not apply. A successor rebuilds
+  schema by replaying `prisma/migrations/` through `production-migrate`
+  against an empty database, not by assuming the Vercel build did it.
+  `prisma/schema.prisma` plus that directory are the schema of record.
 
 ---
 

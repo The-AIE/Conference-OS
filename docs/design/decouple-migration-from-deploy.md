@@ -73,7 +73,7 @@ migration are decoupled in time, not just in code).
 
 Go further than (b): give schema changes their own promotion path, separate from code
 promotion — apply and verify a migration against a staging/rehearsal database first (the
-existing `conference-os-nonprod` separation already gives a start here), then promote the
+existing `the nonproduction resource named in the runtime install map` separation already gives a start here), then promote the
 *migration* to production on its own schedule, decoupled from any specific code deploy.
 This is closer to `docs/release-architecture/staged-promotion-pipeline.md` (#462,
 already-designed rehearsal → freeze → promote → verify → rollback pipeline) — likely the

@@ -42,7 +42,7 @@ node scripts/generate-status.mjs
 
 | Milestone | Exit when… | Target |
 |-----------|------------|--------|
-| **1.0** (closed) | ConferenceOS runs All Things AI day to day — organizers, staff, speakers, media, sponsors — plus the year-round webinar funnel. Tickets are sold elsewhere behind a link. | ~2 weeks |
+| **1.0** (closed) | ConferenceOS runs Example Conf day to day — organizers, staff, speakers, media, sponsors — plus the year-round webinar funnel. Tickets are sold elsewhere behind a link. | ~2 weeks |
 | **1.1** (closed) | Paid ticketing works end to end through Ticket Tailor: registrants import, answers map, check-in agrees. | before sales open, ~Oct 2026 |
 | **Enhancements** (closed) | Explicit parking lot — **not** a success criterion | unscheduled |
 
@@ -51,7 +51,7 @@ node scripts/generate-status.mjs
 
 ---
 
-## 1.0 — All Things AI (closed; scope lives on in Mercury (1.0) now)
+## 1.0 — Example Conf (closed; scope lives on in Mercury (1.0) now)
 
 **Theme:** run the event and the webinars. Do not sell tickets.
 

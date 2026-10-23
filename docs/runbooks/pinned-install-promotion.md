@@ -23,18 +23,24 @@ One customer install =
 Mainline merges to `main` and even promotions of the canonical `release`
 branch have zero effect on an install until someone advances its pin branch.
 
-## Live installs
+## Sample row (not a live inventory)
+
+A real install's project, pin branch, and origin come from the runtime
+install map. The committed sample is fictional. A missing or example-valued
+map does not identify an install. The example pinned entry uses
+`vercelProject` `example-install`, `slug` `pinned`, `pinBranch`
+`pinned/release`, and `branchPrefix` `pinned/`.
 
 | Install | Vercel project | Pin branch | Domain |
 | --- | --- | --- | --- |
-| All Things AI | `conference-os-ata` (`prj_t24vsP1kOklbmse8E53xR3pTej9d`) | `ata/release` | events.allthingsai.org |
+| Example Conf (fictional sample) | `example-install` (sample `vercelProject`, not a live project) | `pinned/release` (sample `pinBranch`) | the install's own origin, not stored here |
 
 ## Novice path (Updates panel)
 
 Site admins who should not need git use the in-app **Updates** panel:
 
 1. Open **Administration → Updates** (`/organizer/admin/updates`) on the
-   install (for ATA: `https://events.allthingsai.org/organizer/admin/updates`).
+   install (`https://<install-public-origin>/organizer/admin/updates`).
 2. The page shows the **running version** (build SHA + date, same identity as
    `/api/status`), the **blessed release** tip, skew age, and a short changelog.
 3. If an update is available, press **Update**. That advances the install's
@@ -175,7 +181,7 @@ completed a newer promotion).
 
 ## Hard rules
 
-- **Never delete a pin branch.** The `ata/release` branch was deleted from
+- **Never delete a pin branch.** The `pinned/release` branch was deleted from
   origin after the 2026-07-25 deploy; the install then froze silently on a
   stale build for 12 days with no branch left to audit or advance. Pin
   branches are permanent install state, not feature branches to clean up.
@@ -189,16 +195,19 @@ completed a newer promotion).
 
 ## New install checklist
 
-1. Create the Vercel project (framework Next.js, team the-aie), link the repo.
+1. Create the Vercel project (framework Next.js) in the team that will own the install. The team slug is not stored in this file. Read it from the Vercel account. If you cannot read it, stop. Do not guess a team. Link the repo.
 2. Set Production Branch to `<install>/release`.
 3. Provision a dedicated database; configure the full env-var set (see
    [DEPLOYMENT.md](../DEPLOYMENT.md) for the canonical variable inventory).
    Never reuse another install's or the canonical project's database.
 4. Push the pin branch at the chosen release ancestor; verify the Production
    deployment goes READY and the domain serves it.
-5. Add the install to the table above.
-6. Either disable feature-branch preview builds (Vercel Ignored Build Step:
-   "Only build production", as `conference-os-ata` does today) **or** give
+5. Record the install in the runtime install map. Do not add a live
+   project id or hostname to this file.
+6. Set the Ignored Build Step so Production and branches under the
+   install's `branchPrefix` build, and every other branch skips (see
+   [DEPLOYMENT.md](../DEPLOYMENT.md)). The exact shell is the live
+   `commandForIgnoringBuildStep`, not a command stored here. **Or** give
    Preview a throwaway database distinct from the install production
    database. Add the install production host to
    `config/protected-database-hosts.json` / `PROTECTED_DATABASE_HOSTS`.
@@ -212,9 +221,8 @@ marquee logos, and slide decks from **its own storage** (UploadThing, via
 the same provider as the #1099 `eventImage` route). `IMAGE_REMOTE_HOSTS`
 (#1100) is a bridge for legacy/CDN hosts so `next/image` will still render
 them — it is not the destination. A database dump plus install-owned
-storage should be enough to stand the site up; URLs that still point at a
-third-party deployment (historically `allthingsai-org.vercel.app`) or the
-dying Vercel Blob store are a portability risk.
+storage should be enough to stand the site up. URLs that still point at
+another deployment or a retiring blob store are a portability risk.
 
 Audit (no fetches, no writes):
 
@@ -231,5 +239,5 @@ node scripts/ingest-external-images.mjs --live
 node scripts/ingest-external-images.mjs --live --allow-protected-db
 ```
 
-After a successful ATA run, zero image URLs should point at
-`allthingsai-org.vercel.app`.
+After a successful re-host, image URLs should point at that install's own
+storage. This tree does not name a third-party host to compare against.

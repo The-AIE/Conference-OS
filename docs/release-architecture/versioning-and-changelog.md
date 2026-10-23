@@ -196,7 +196,7 @@ escalated as hotfix.
 - None
 
 ## Event-site / content
-- None (no ATA homepage / brand constant changes)
+- None (no tenant homepage / brand constant changes)
 
 ## Raw commits
 <!-- leave workflow-generated list below -->

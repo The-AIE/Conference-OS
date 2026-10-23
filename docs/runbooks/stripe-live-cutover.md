@@ -1,109 +1,80 @@
-# Runbook: Stripe LIVE-mode cutover for ATA production (#1366)
+# Runbook: Stripe LIVE-mode cutover (#1366)
 
 This is the operational go-live runbook: what the **owner** does by hand to turn
-on real-money Stripe payments on `events.allthingsai.org`, and what "closed"
-looks like today so nobody mistakes drift for a decision. It complements, and
-does not repeat, `docs/runbooks/stripe-payments.md`, which documents how the
-payment *code* behaves (shared PaymentIntents, refund ordering, idempotency).
-Read that one for code behavior; read this one to actually flip the switch.
+on real-money Stripe payments for one install, and how to tell an unset Stripe
+environment from a decision to stay closed. It complements, and does not
+repeat, `docs/runbooks/stripe-payments.md`, which documents how the payment
+*code* behaves (shared PaymentIntents, refund ordering, idempotency). Read
+that one for code behavior; read this one to actually flip the switch.
 
 **Do not execute the "Owner-only cutover" section as an agent.** Issue #1366
 splits this work into agent-safe preparation (this document) and owner-only
 actions (provisioning the Stripe account, entering LIVE keys, enabling the
 production webhook, authorizing real-money collection, running a real
 purchase/refund). Mark decided on 2026-08-28 that Stripe is **not** required
-for the 2026-09-15 ATA launch (#1348) — this is post-launch readiness work,
-not a launch blocker.
+for the then-scheduled launch (#1348). This is readiness work, not a launch
+blocker. It is not a reading of any one install's live status.
 
-## Current state (reverified live, 2026-09-03)
+## How to read the current state
 
-`https://events.allthingsai.org/api/status` is a public, unauthenticated
-endpoint (`src/app/api/status/route.ts:16-20`, "Never requires auth (#10,
-#385)") that reports configuration state without exposing secret values. A
-live query on 2026-09-03 returned:
+Query `https://<install-origin>/api/status`. The route is public and
+unauthenticated (`src/app/api/status/route.ts`) and reports configuration
+without secret values.
 
-```json
-{
-  "version": "f3ba417",
-  "components": [
-    { "id": "payments", "status": "not_configured",
-      "description": "Stripe credentials are not configured." }
-  ]
-}
-```
+`payments.status` of `not_configured` means `STRIPE_SECRET_KEY` and
+`NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` are not both set. `isStripeConfigured()`
+in `src/lib/status.ts` requires both. Every checkout entry point calls
+`getStripe()` (`src/lib/stripe.ts`), which throws `ERR_PAY_001` when
+`STRIPE_SECRET_KEY` is unset, so checkout fails closed. That is not the same
+thing as an owner decision to keep sales closed, and it is not proof the
+install is in test mode.
 
-**Sales are closed today: Stripe is entirely unconfigured on the ATA
-production install, not merely test-mode.** `isStripeConfigured()`
-(`src/lib/status.ts:102-107`) requires both `STRIPE_SECRET_KEY` and
-`NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` to be non-empty; neither is set. Every
-checkout entry point calls `getStripe()` (`src/lib/stripe.ts:10-22`), which
-throws `ERR_PAY_001` if `STRIPE_SECRET_KEY` is unset — checkout fails closed,
-not silently degraded. This supersedes the "test-mode only" status line in
-`docs/runbooks/stripe-payments.md` (last updated 2026-08-10) for the ATA
-install specifically; that file's code-behavior documentation is still
-accurate, only its "current status" framing has moved from test-mode to
-fully-unconfigured.
-
-**Deployed revision reverified against this documentation pass:** the live
-`version` field above (`f3ba417`) is the deployed commit's short SHA
-(`resolveStatusVersion`, `src/lib/status.ts:146,161` — 7-char
-`VERCEL_GIT_COMMIT_SHA`). Full SHA:
-`f3ba41790c30ac67008da38491e7cc87f4455271` (a merge commit onto a
-`promote-ata-v1` branch, not directly on `main`). Diffing that revision
-against `origin/main` for every file this runbook cites —
-`src/app/api/webhooks/stripe/route.ts`, `src/lib/registration-payment-state.ts`,
-`src/lib/stripe-mode.ts`, `src/lib/status.ts` — produced **zero differences**
-(`git diff f3ba417 origin/main -- <those paths>`, run 2026-09-03). The code
-paths described below match what's actually live, not just what's on `main`.
-Re-run that diff before relying on this runbook again if meaningful time has
-passed; do not assume this equivalence still holds without re-checking.
+A failed fetch, a non-JSON body, or a response with no `payments` component
+is **unverified**. Do not treat that as `not_configured` or as sales closed.
+Re-query before a cutover or a rollback and record the response you actually
+got. Do not paste an old status reading into this runbook as if it were
+current.
 
 ## Code paths (agent-safe preparation item 1)
 
 **Checkout entry points** — both call `getStripe()` and create a Checkout
 Session in `mode: 'payment'`:
-- `src/app/api/checkout/route.ts:196` (single-registration checkout,
-  `stripe.checkout.sessions.create` at lines 235 and 270 for two branches)
-- `src/app/api/checkout/group/route.ts:158` (group order checkout,
-  `stripe.checkout.sessions.create` at lines 189 and 213)
+- `src/app/api/checkout/route.ts` (single-registration checkout)
+- `src/app/api/checkout/group/route.ts` (group order checkout)
+
+Line numbers move. Re-read the file before citing one.
 
 **Webhook handler** — `src/app/api/webhooks/stripe/route.ts`:
 - Verifies the signature with `STRIPE_WEBHOOK_SECRET`
-  (`route.ts:630-640`, `stripe.webhooks.constructEvent`); if the env var is
-  unset it logs an error and fails closed (`route.ts:631-632`).
+  (`stripe.webhooks.constructEvent`). If the env var is unset the handler
+  logs an error and fails closed.
 - Branches on `event.type` for the checkout lifecycle:
-  `checkout.session.completed` (`route.ts:665`),
-  `checkout.session.expired` (`route.ts:1020`),
-  `payment_intent.payment_failed` (`route.ts:1050`).
-- Routes payment-lifecycle events (`route.ts:648`,
-  `isPaymentLifecycleEventType`) into
+  `checkout.session.completed`, `checkout.session.expired`,
+  `payment_intent.payment_failed`.
+- Routes payment-lifecycle events (`isPaymentLifecycleEventType`) into
   `src/lib/registration-payment-state.ts`, which implements the external
   refund/dispute state machine (#1293) and the reject-and-refund
   reconciliation path (#1583/#1584) documented in
   `docs/runbooks/stripe-payments.md`.
 - Any event type not in the known set is rejected loudly, not silently
-  ignored (`route.ts:1068-1070`, `isKnownStripeWebhookEventType`) — this is
-  invariant I6 in `registration-payment-state.ts:16`, "Unknown events are
-  ignored loudly."
+  ignored (`isKnownStripeWebhookEventType`) — invariant I6 in
+  `registration-payment-state.ts`, "Unknown events are ignored loudly."
 
 ## Production webhook URL and event types (agent-safe preparation item 2)
 
-**Webhook URL:** `https://events.allthingsai.org/api/webhooks/stripe` — the
+**Webhook URL:** `https://<install-origin>/api/webhooks/stripe` — the
 route file `src/app/api/webhooks/stripe/route.ts` maps to `/api/webhooks/stripe`
-under Next's App Router; `events.allthingsai.org` is the ATA production
-install's domain (`docs/DEPLOYMENT.md:5`, "Customer installs (e.g.
-`conference-os-ata` / events.allthingsai.org)").
+under Next's App Router. Use the install's own origin, not a sample host.
 
 **Event types to subscribe, exactly this list** — the full known-type set is
 the union of two arrays, both in `src/lib/registration-payment-state.ts`:
 
-Checkout lifecycle (`CHECKOUT_STRIPE_EVENT_TYPES`, lines 42-46):
+Checkout lifecycle (`CHECKOUT_STRIPE_EVENT_TYPES`, re-read 2026-10-12):
 - `checkout.session.completed`
 - `checkout.session.expired`
 - `payment_intent.payment_failed`
 
-Payment lifecycle / external refunds & disputes (`PAYMENT_LIFECYCLE_EVENT_TYPES`,
-lines 48-55):
+Payment lifecycle / external refunds & disputes (`PAYMENT_LIFECYCLE_EVENT_TYPES`):
 - `charge.refunded`
 - `refund.created`
 - `refund.updated`
@@ -126,8 +97,8 @@ in this file, git history, or an issue/PR comment.
 ### Key entry
 1. In the Stripe Dashboard, switch to **Live mode** and obtain the LIVE
    secret key (`sk_live_<redacted>`) and LIVE publishable key
-   (`pk_live_<redacted>`) for the account that will process ATA payments.
-2. On the `conference-os-ata` Vercel project's **Production** environment
+   (`pk_live_<redacted>`) for the account that will process that install's payments.
+2. On that install's Vercel project's **Production** environment
    only (never Preview/Development — those must stay on test keys per
    `docs/runbooks/stripe-payments.md`'s test-mode discipline), set:
    - `STRIPE_SECRET_KEY` = the LIVE secret key
@@ -139,18 +110,17 @@ in this file, git history, or an issue/PR comment.
 
 ### Webhook creation
 1. In the Stripe Dashboard (Live mode), create a webhook endpoint pointing at
-   `https://events.allthingsai.org/api/webhooks/stripe` (confirmed above).
+   `https://<install-origin>/api/webhooks/stripe`.
 2. Subscribe exactly the nine event types listed in the previous section —
    no more, no fewer.
 3. Copy the webhook's **signing secret** (`whsec_<redacted>`) into
    `STRIPE_WEBHOOK_SECRET` on the same Vercel Production environment.
 
 ### Verification (do this before treating cutover as complete)
-1. Re-query `https://events.allthingsai.org/api/status` and confirm
-   `payments.status` reads `operational`, not `not_configured` — this is the
-   same public endpoint used above to confirm the current closed state, so
-   it's also the confirmation instrument for the open state.
-2. Trigger a real low-risk purchase against a real ATA ticket type (per
+1. Re-query `https://<install-origin>/api/status` and confirm
+   `payments.status` reads `operational`, not `not_configured`. A missing
+   or failed status response does not confirm the open state.
+2. Trigger a real low-risk purchase against a real ticket type on that install (per
    issue #1366's acceptance criteria) and confirm in the Stripe Dashboard
    that `checkout.session.completed` delivered successfully to the new
    webhook endpoint (200 response, no retries pending).
@@ -168,7 +138,8 @@ Sales can be closed again without deleting any transaction history:
    revert them to test keys) on the Vercel Production environment and
    redeploy. `getStripe()` (`src/lib/stripe.ts:10-22`) throws `ERR_PAY_001`
    the moment `STRIPE_SECRET_KEY` is unset, so checkout fails closed
-   immediately — the same mechanism that keeps sales closed today.
+   immediately. Unset `STRIPE_SECRET_KEY` is fail-closed; it is not a stored
+   claim that sales are closed on any particular install.
 2. The webhook endpoint in the Stripe Dashboard can be disabled or deleted
    independently; existing `Registration`, `AuditLog`, and `PendingRefund`
    rows are untouched by either action.
@@ -177,11 +148,10 @@ Sales can be closed again without deleting any transaction history:
 
 ## Confirm sales remain closed until go-live (agent-safe preparation item 4)
 
-Confirmed live above: `payments.status` = `not_configured` as of
-2026-09-03T14:26:10Z. This is the fail-closed default, not a flag someone
-has to remember to leave off — there is no code path that lets checkout
-proceed while `STRIPE_SECRET_KEY` is unset. Re-run the curl in "Current
-state" above at any time to reconfirm; it requires no credentials.
+There is no code path that lets checkout proceed while `STRIPE_SECRET_KEY`
+is unset: `getStripe()` throws `ERR_PAY_001`. That default is not a stored
+reading of any install. Re-query `https://<install-origin>/api/status`
+before treating sales as closed. A failed query is unverified.
 
 ## What this document does not cover
 

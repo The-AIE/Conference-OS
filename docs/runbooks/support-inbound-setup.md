@@ -45,9 +45,9 @@ subdomain if you can avoid it:
 
 | Role | Example | Notes |
 |---|---|---|
-| App | `demo.conferenceos.io` | Existing app host |
-| Sending | `send.conferenceos.io` | SPF/DKIM/DMARC for outbound |
-| **Receiving (support)** | `support.conferenceos.io` | MX → Resend only |
+| App | `app.example.org` | The install's public origin. Not a live host in this file. |
+| Sending | `send.example.org` | SPF/DKIM/DMARC for outbound |
+| **Receiving (support)** | `support.example.org` | MX → Resend only |
 
 Using a separate receiving subdomain:
 

@@ -269,7 +269,7 @@ Minimum operator-visible workflow (even before any admin UI):
 1. **Read current pin** (§7)
 2. **Select candidate** tag from GitHub Releases / changelog (#458)
 3. **Open or use a tracked promote task** (issue/PR) naming `fromTag` → `toTag`
-4. **Rehearse** on Preview / nonprod (`conference-os-nonprod`)
+4. **Rehearse** on Preview / nonprod (`the nonproduction resource named in the runtime install map`)
 5. **Pass gates** ([release-gating-matrix.md](./release-gating-matrix.md))
 6. **Execute promote** (git/Vercel only — no silent background job)
 7. **Record** new pin in release notes / inventory
@@ -319,7 +319,7 @@ Scaffolding and promote dry-run: [tenant-upgrade-pipeline.md](../runbooks/tenant
 
 Prefer in order (least invasive first):
 
-1. Ops inventory markdown/table under `docs/release-architecture/` or runbook — **done for live installs** in [pinned-install-promotion.md](../runbooks/pinned-install-promotion.md)
+1. Ops inventory markdown/table under `docs/release-architecture/` or runbook — the sample shape is in [pinned-install-promotion.md](../runbooks/pinned-install-promotion.md). Live project ids stay in the runtime install map, not in that file. A missing map does not mean there are no installs.
 2. Documented env `CORE_VERSION` for scripts that *echo* the declared pin — convention only; not wired as a deploy controller
 3. Optional admin “About / version” read of build-time `CORE_VERSION` or git SHA — **not required**; `/api/status` already exposes deployed SHA (see §7.2)
 4. Optional DB *audit* row of pin changes — **never** a code selector; still future

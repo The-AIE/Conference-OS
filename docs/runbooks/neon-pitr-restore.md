@@ -22,13 +22,21 @@ history past Free-plan limits is a Neon billing / console action Mark owns.**
 
 ## Canonical projects
 
-| Role | Neon project id | Name | Notes |
-|---|---|---|---|
-| **Production** | `quiet-dust-32833531` | `neon-aquamarine-mountain` | Vercel Production `DATABASE_URL`. Primary branch `main` (`br-hidden-smoke-amb9efx6`). |
-| **Nonprod** | `late-bird-18331789` | `conference-os-nonprod` | Preview + Development only. Drill target. |
+Read both ids from the runtime install map (canonical install
+`conference-os-vercel`). `config/install-database-map.example.json` is
+fictional. Its sentinels are not live hosts. A missing, unparseable, or
+example-valued map does not identify a database, and the drill refuses
+an `example-` project id.
+
+| Role | Map field | Notes |
+|---|---|---|
+| **Production** | `neon.production.projectId` | Vercel Production `DATABASE_URL`. Primary branch is `neon.production.branch`. |
+| **Nonprod** | `neon.preview.projectId` | Preview + Development only. Drill target. |
 
 Never copy Production credentials into Preview/Development. See
-[DEPLOYMENT.md](../DEPLOYMENT.md).
+[DEPLOYMENT.md](../DEPLOYMENT.md). The example file's project ids
+(`example-prod-1234`, `example-preview-1234`) and org id
+(`org-example-00000000`) are not live.
 
 ## Current plan limits (as of Neon docs)
 
@@ -74,8 +82,8 @@ What it **never** does:
 
 - Restore or rewrite production `main`.
 - Touch Vercel env vars.
-- Run against `quiet-dust-32833531` without `--allow-prod-branch` (and that flag
-  still only creates a disposable **child** branch).
+- Run against the production project id without `--allow-prod-branch` (and that flag
+  still only creates a disposable **child** branch). An `example-` project id is refused.
 
 Record the JSON receipt (timestamp + branch id + steps) in the release notes or
 a freeze checklist comment so “we rehearsed restore” is evidence, not folklore.
@@ -92,8 +100,9 @@ These cannot be completed from application code.
 
 ### A. Upgrade Neon off Free (required for multi-day PITR)
 
-1. Open [Neon Console](https://console.neon.tech) as the org that owns
-   `quiet-dust-32833531` (Vercel: The AIE Network / `org-purple-math-31407388`).
+1. Open [Neon Console](https://console.neon.tech) as the org that owns the
+   canonical production project. The org id is `neonOrgId` in the runtime
+   map. The example file's `org-example-00000000` is not a live org.
 2. **Billing → change plan** → **Launch** (enough for 7-day history) or
    **Scale** (up to 30 days).
 3. Confirm subscription is no longer `free_v3`.
@@ -104,7 +113,7 @@ runbook encodes.
 
 ### B. Set production history window ≥ 7 days
 
-1. Project `quiet-dust-32833531` → **Settings → Instant restore**.
+1. The canonical production project → **Settings → Instant restore**.
 2. Set **History window** to **at least 7 days** (168 hours).
 3. Save.
 4. Re-run `npm run neon:pitr-status` until exit 0.
@@ -126,13 +135,15 @@ inspection** before rewriting production.
 
 ```bash
 # Disposable child of production at a point in time (does NOT change main)
+# NEON_PROJECT_ID = canonical neon.production.projectId from the runtime map.
+# Do not pass an example- sentinel. The drill and these commands refuse it.
 neonctl branches create \
-  --project-id quiet-dust-32833531 \
+  --project-id "$NEON_PROJECT_ID" \
   --name recover-inspect-$(date -u +%Y%m%dT%H%MZ) \
   --parent "main@2026-07-20T18:00:00Z"
 
 neonctl connection-string recover-inspect-… \
-  --project-id quiet-dust-32833531 \
+  --project-id "$NEON_PROJECT_ID" \
   --database-name neondb --pooled
 ```
 
@@ -150,7 +161,7 @@ name first:
 
 ```bash
 neonctl branches restore main ^self@2026-07-20T18:00:00Z \
-  --project-id quiet-dust-32833531 \
+  --project-id "$NEON_PROJECT_ID" \
   --preserve-under-name "main_pre_restore_$(date -u +%Y%m%dT%H%MZ)"
 ```
 

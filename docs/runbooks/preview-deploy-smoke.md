@@ -22,7 +22,7 @@ died at Vercel deployment protection before executing a single test.
 
 ```bash
 gh workflow run preview-deploy-smoke.yml --repo The-AIE/conference-os \
-  --ref <branch> -f preview_url=https://conference-os-vercel-<hash>-the-aie.vercel.app \
+  --ref <branch> -f preview_url=https://<preview-host> \
   -f preview_sha=<40-char-deployed-sha>
 ```
 
@@ -42,7 +42,8 @@ done
 
 `VERCEL_AUTOMATION_BYPASS_SECRET` (GitHub Actions repo secret) holds the
 Vercel **Protection Bypass for Automation** value for project
-`conference-os-vercel` (team `the-aie`). The workflow sends it as the
+`conference-os-vercel`. The team slug is not stored in this file. Read it
+from the Vercel project. Do not guess it. The workflow sends it as the
 `x-vercel-protection-bypass` header so headless Playwright can reach the
 protected Preview. Missing/invalid secret → the lane fails closed at
 "Require protection-bypass secret".
@@ -55,7 +56,7 @@ and may prepare these commands, but the owner runs them. (The 2026-08-15
 initial provisioning was performed under the owner's explicit per-instance
 authorization; that authorization was one-time and is not standing policy.)
 
-UI path: Vercel → team `the-aie` → `conference-os-vercel` → Settings →
+UI path: Vercel → the team that owns `conference-os-vercel` → that project → Settings →
 Deployment Protection → Protection Bypass for Automation → Add/Regenerate;
 copy the value into the repo secret.
 
@@ -65,8 +66,8 @@ locate the Vercel CLI auth store accordingly):
 
 ```bash
 TOKEN=$(python3 -c "import json; print(json.load(open('$HOME/Library/Application Support/com.vercel.cli/auth.json'))['token'])")
-TEAM=team_uY30O2yqZCvo3E2BptyJQmXi   # the-aie
-PROJ=prj_w7ADWVbLol3E43ZbCRSBVb1vA5X7 # conference-os-vercel
+TEAM=<vercel-team-id>    # read from the Vercel project; slug and id are not stored in this tree
+PROJ=<vercel-project-id> # conference-os-vercel; the id is not stored in this tree
 curl -sS -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{}' "https://api.vercel.com/v1/projects/$PROJ/protection-bypass?teamId=$TEAM" \
   | python3 -c "import json,sys; print(list((json.load(sys.stdin).get('protectionBypass') or {}).keys())[0])" \

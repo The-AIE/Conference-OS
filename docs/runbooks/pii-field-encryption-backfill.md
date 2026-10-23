@@ -122,7 +122,7 @@ Only after dry-run review and backup:
 npx tsx scripts/backfill-field-encryption.ts --apply
 ```
 
-Production Neon host (`ep-noisy-wildflower-amb4t05z`) is refused unless:
+A production Neon host from the install map (`neon.production.endpointFingerprint`) is refused unless:
 
 ```bash
 BACKFILL_FORCE=1 npx tsx scripts/backfill-field-encryption.ts --apply

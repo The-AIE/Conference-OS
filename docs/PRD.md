@@ -75,8 +75,8 @@ in the stitched-together alternative (Eventbrite + Sessionize + Sched + spreadsh
 inbox). They cannot afford implementation consultants, training programs, or a per-module
 fee stack. Their scarcest resource is organizer hours.
 
-**Design customer: All Things AI** (Mar 23–24 2027, Raleigh Convention Center). The 1.0
-release is defined as ConferenceOS running this event day to day. Building against a real
+**Design customer: Example Conf** (a two-day event at a fictional venue, Example Hall). The 1.0
+release is defined as ConferenceOS running this event day to day. Building against one
 event with real deadlines is the forcing function that keeps the product honest;
 generalizing to other organizers is an explicit later phase (§8).
 
@@ -125,7 +125,7 @@ capability-level on purpose.)
 |---|---|---|
 | **Event & program management** | Shipped | Multi-event lifecycle (Draft → Published → Completed), CFP, sessions, speaker records — one record per person, no re-keying |
 | **Registration — comped/native** | Shipped | Staff, volunteers, media, comped speakers register natively and get real QR badges |
-| **Registration — paid ticketing** | Deferred (1.1+) | 1.0 standing decision: tickets sell behind a third-party link (`externalTicketUrl`); native Stripe checkout returns when ATA sales open |
+| **Registration — paid ticketing** | Deferred (1.1+) | 1.0 standing decision: tickets sell behind a third-party link (`externalTicketUrl`); native Stripe checkout returns when the design event's sales open |
 | **Public attendee experience** | Shipped | Responsive web schedule, session and speaker pages, event info/policies — no app download required |
 | **Sponsors & promoters** | Partial | Sponsor management and promoter roles exist; sponsor lead capture / badge scanning is an acknowledged gap |
 | **Communications** | Shipped | Email and SMS messaging (SMS is shipped even though older copy says otherwise) |
@@ -165,7 +165,7 @@ live event.
 
 | Metric | Definition | Gate |
 |---|---|---|
-| **ATA 2027 runs on it** | All Things AI operated day to day in ConferenceOS — organizers, staff, speakers, media, sponsors, webinar funnel — with zero fallback to spreadsheets or prior tools | 1.0 ship criterion |
+| **Example Conf runs on it** | The design event operated day to day in ConferenceOS — organizers, staff, speakers, media, sponsors, webinar funnel — with zero fallback to spreadsheets or prior tools | 1.0 ship criterion |
 | **Setup in an afternoon** | Time from blank instance to a published event with CFP and registration live, in one working session, without professional services | Productization credibility |
 | **Agent-operation share** | Percent of routine operations performed by authorized agents (vs. manual UI work) during live operation of the design event | Proves the category claim |
 | **External adoption** | Paying external organizers by a target date (number and date set at the productization decision, §8) | Business gate, post-1.0 |
@@ -176,12 +176,12 @@ than an assumption.
 
 ## 8. Roadmap
 
-- **1.0 — All Things AI readiness** *(active)*. Everything required for the design
+- **1.0 — Example Conf readiness** *(active)*. Everything required for the design
   customer to run day-to-day operations plus the year-round webinar funnel. Scope is
   fixed by the standing decisions above.
 - **2.0 — next release** *(scope not yet committed)*. Candidate themes already specified
   or in flight: production/project-management hub for event build-out, support & CRM
-  slate, and the return of native paid ticketing when ATA sales open (~Oct 2026).
+  slate, and the return of native paid ticketing when the design event's sales open (~Oct 2026).
 - **Parking lot.** Deliberately deferred epics (matchmaking, ads, scale polish,
   automation builder) — reconsidered only against a real customer need.
 - **Productization — the decided shape** *(direction set 2026-08-05 at the portfolio
@@ -215,9 +215,9 @@ Live execution boards (counts, issues, sequencing) are in
    security posture substituting for one), PII encryption at rest incomplete, and no
    named customer references. None block 1.0 (we are our own customer); all block
    productization.
-4. **Single design customer.** Building for ATA keeps the product honest but risks
+4. **Single design customer.** Building for Example Conf keeps the product honest but risks
    overfitting to one event's shape. Mitigation: the standing-decision discipline —
-   every ATA-specific shortcut is recorded as a decision with its reversal condition.
+   every design-customer shortcut is recorded as a decision with its reversal condition.
 5. **Documentation decay.** The repo moves faster than its prose (≈1,000 commits in the
    first eleven days). The feature inventory must be regenerated from code, and this PRD
    confines itself to capability-level claims to stay durable.

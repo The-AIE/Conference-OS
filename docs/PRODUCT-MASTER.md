@@ -44,8 +44,8 @@ generated > prose). *(Note: `docs/FEATURE-BACKLOG.md` references a phased
 - **Unslotted: 39 open** — freshest thinking; EventBrite import cluster
   (#1141–#1147), open-source proposal (#1071), tenant design contract (#1152),
   media library, productization plumbing.
-- **Design customer:** All Things AI, Mar 23–24 2027, Raleigh Convention
-  Center; ticket sales open ~Oct 2026.
+- **Design customer:** Example Conf, a two-day event at Example Hall;
+  ticket sales open ~Oct 2026.
 
 ## 3. Roadmap map — themes → stage → where tracked
 
@@ -61,7 +61,7 @@ clusters into eight themes. Stage vocabulary: **Shipped** · **1.0** (Mercury)
 | 3 | **Day-of operations** — Production Hub, run-of-show, shift management, kiosk + badge printing | 2.0 candidate (hub); ideas beyond | EPIC #974, #973; R-9, F-28 |
 | 4 | **Sponsor ROI** — lead capture/scan PWA, booth toolkit, contracts e-sign, virtual booths | Idea (acknowledged gap G3) | F-30, F-39, F-35, F-36, F-29 |
 | 5 | **AI-native surfaces** — matchmaking, session summaries, help agent, tenant design contract for agents | Idea; #1152 specified | R-4, R-5, #983, #1152; F-38 AI layer |
-| 6 | **Media & content engine** — media room, speaker cards, photo albums, ATA archive migration | Parked (media room) + active EPIC | #771/#792/#793; EPIC #1049; #1110, #1133, #1101 |
+| 6 | **Media & content engine** — media room, speaker cards, photo albums, archive migration | Parked (media room) + active EPIC | #771/#792/#793; EPIC #1049; #1110, #1133, #1101 |
 | 7 | **Productization** — AGPL-3.0 open-source release (decided, see §4), install/update panel, version pinning, staged promotion, security posture | Decided direction; execution unscheduled | #1071 (release prep), #1096, #1125, #464, #462; PRD §9 risk 3 |
 | 8 | **Integrations** — Beehiiv, Monday.com, Luma, EventBrite import, Meetup | Mixed: EventBrite cluster active; rest parked/idea | #1141–#1147; #513/#514, #22; F-18, B36–B43 |
 | 9 | **Event marketing engine** — campaign landing pages (cnsvs.net pattern via chatterbuilt landing-template), promotions surface over the shared skills-layer ad pipeline (creator/reviewer gates, HookLedger doctrine); channels shipped | 2.0 candidate; channels Shipped | #979, #1153; #438/#440 shipped; B44; F-13 |
@@ -75,7 +75,7 @@ writes — 1.0-track, the product story's biggest credibility risk until shipped
 |---|---|---|
 | Commit Venus (2.0) scope as a release definition | Open — five EPICs are candidates, nothing committed | MILESTONES.md, PRD §8 |
 | Open-source under AGPL-3.0 | **DECIDED at portfolio level** (Mark, 2026-08-05 — chatterbuilt `DECISIONS.md` #34; license reversed from Apache-2.0 to AGPL-3.0 on 2026-08-28 to close the hosted-competitor loophole, same reasoning as Firecrawl.dev): open-source ConferenceOS under AGPL-3.0; revenue = the ConferenceOS integration package sold as part of Chatterbuilt. Release prep/execution is what remains open | [#1071](https://github.com/The-AIE/conference-os/issues/1071) |
-| Native ticketing return timing | Standing decision: ~Oct 2026 when ATA sales open | MVP-1.0.md, theme 1 |
+| Native ticketing return timing | Standing decision: ~Oct 2026 when the design event's sales open | MVP-1.0.md, theme 1 |
 | Productization gate — when does "sellable to others" become scheduled work? | Explicitly post-1.0-metrics; not scheduled | PRD §8 |
 | Business model / pricing | Deliberately absent from the PRD (2026-08-07) | — |
 

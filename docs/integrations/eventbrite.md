@@ -108,21 +108,21 @@ Full CLI reference: run the script with no args, or read the header of
 # 1. Safe default — dry-run against a fixture (no EventBrite API calls, no
 #    DB writes; it may still READ the database when DATABASE_URL is set)
 npx tsx scripts/import-eventbrite-attendees.ts \
-  --event all-things-ai-2025 \
+  --event example-conf-2025 \
   --fixture prisma/seed-data/eventbrite-attendees.fixture.json
 
 # 2. Dry-run against live EventBrite (read-only API; still no DB writes).
 #    CLERK_SECRET_KEY is required for an accurate would-link vs would-create
 #    plan — without it every attendee is reported as clerk=would-create.
 EVENTBRITE_API_TOKEN=… CLERK_SECRET_KEY=… npx tsx scripts/import-eventbrite-attendees.ts \
-  --event all-things-ai-2025 \
+  --event example-conf-2025 \
   --eventbrite-event <ebEventId> \
   --dry-run
 
 # 3. Live write (nonproduction; protected hosts refused without force).
 #    CLERK_SECRET_KEY is required — live throws if it is missing.
 EVENTBRITE_API_TOKEN=… CLERK_SECRET_KEY=… npx tsx scripts/import-eventbrite-attendees.ts \
-  --event all-things-ai-2025 \
+  --event example-conf-2025 \
   --eventbrite-event <ebEventId> \
   --live
 ```

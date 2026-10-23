@@ -2,7 +2,7 @@
 
 Audience: a human operator **or an AI agent** standing up Conference OS from scratch. Follow top to bottom; every step is verifiable. Validate at any point with `npm run bootstrap` (add `-- --prod` to enforce production requirements, including live-mode Clerk and Stripe key prefixes). Security posture (TLS, Clerk live keys, secrets encryption key, DB isolation, security headers): `npm run harden` (add `-- --prod` for production grading, `-- --json` for agents, `-- --fix` for self-owned process-local auto-fixes only). Site Admin → Site hardening runs the same report on demand. Variable reference: `.env.example`.
 
-Current known deployment: Vercel project `conference-os-vercel` (team `the-aie`), Neon Postgres (us-east-1). It is the canonical live demo and deploys the `release` branch to Production; `main` produces the Integration Preview. See [DEPLOYMENT.md](../DEPLOYMENT.md) for the authoritative environment and maturity status.
+Current shape: Vercel project `conference-os-vercel`. The team slug is not stored in this file; read it from the Vercel project and do not guess it. Neon project, region, and endpoint come from the runtime install map. It deploys the `release` branch to Production; `main` produces the Integration Preview. See [DEPLOYMENT.md](../DEPLOYMENT.md) for the authoritative environment and maturity status. This sentence is not a live host list.
 
 ## 0. Prerequisites
 
@@ -10,38 +10,44 @@ Accounts: Vercel (Pro recommended — cron + faster builds), Neon, Clerk, Stripe
 
 ## 1. Database (Neon)
 
-Project: `quiet-dust-32833531` (`neon-aquamarine-mountain`, team `the-aie`, region `aws-us-east-1`).
+The Neon project id, project name, branch, and endpoint fingerprint come
+from the canonical install (`conference-os-vercel`) in the runtime install
+map: `neon.production` for Production and `neon.preview` for Preview and
+Development. The example file's ids (`example-prod-1234`,
+`example-conf-production`, `example-preview-1234`, `ep-example-prod`,
+`ep-example-nonprod`, `example-branch`) are not live hosts. A missing,
+unparseable, or example-valued map does not identify a database.
 
-- Neon database branch `main` (`br-hidden-smoke-amb9efx6`, host
-  `ep-noisy-wildflower-amb4t05z-pooler...`) is **production**. This database
-  branch name is unrelated to the Git branch: only Vercel deployments sourced
-  from Git `release` receive its Production-scoped connection string.
-- Vercel Preview and Development use the separate `conference-os-nonprod` Neon
-  resource. Its canonical `DATABASE_URL` is scoped only to those environments;
-  Production remains on `main` above.
-- Default Preview plus the active `staging`, `stabilize/queue-1-2026-07-17`,
-  and `design/homepage-events-2026-07-17` overrides use that isolated resource.
-  Confirm the deployed `DATABASE_URL` identity before using it; do not infer
-  isolation from a branch name.
-- Local development must pull the Development-scoped environment or use another
-  independently verified nonproduction database. A stale `.env` is not proof of
-  isolation.
+- The production database branch name in the example map is `main`. That
+  name is unrelated to Git: only Vercel deployments sourced from Git
+  `release` receive the Production-scoped connection string.
+- Preview and Development use the canonical install's preview database.
+  Confirm the deployed `DATABASE_URL` identity before using it; do not
+  infer isolation from a branch name.
+- Local development must pull the Development-scoped environment or use
+  another independently verified nonproduction database. A stale `.env`
+  is not proof of isolation.
 
-To get a branch's pooled connection string: `neonctl connection-string --project-id quiet-dust-32833531 --branch <name> --database-name neondb --pooled`.
+To get a branch's pooled connection string, pass the runtime map's
+`neon.production.projectId` (never the example sentinel):
+
+```bash
+neonctl connection-string --project-id "$NEON_PROJECT_ID" --branch <name> --database-name neondb --pooled
+```
 
 ### Backups / PITR (#90)
 
 Neon **instant restore** is the production backup mechanism (no separate app-level dump job). Free plan history is only **6 hours** — too short for event week.
 
-1. **Mark (billing/console):** upgrade the Neon org off Free if needed, then set project `quiet-dust-32833531` → **Settings → Instant restore** → history window **≥ 7 days**.
-2. **Anyone with `neonctl` or `NEON_API_KEY`:** `npm run neon:pitr-status` (must exit 0 before freeze).
-3. **Rehearse restore on nonprod only:** `npm run neon:restore-drill` (creates + deletes a disposable PITR branch on `late-bird-18331789`; never rewrites prod `main`).
+1. **Mark (billing/console):** upgrade the Neon org off Free if needed, then set the canonical install's production project (id from the runtime install map) → **Settings → Instant restore** → history window **≥ 7 days**. The sample id `example-prod-1234` is not a live project.
+2. **Anyone with `neonctl` or `NEON_API_KEY`:** `npm run neon:pitr-status` (must exit 0 before freeze). A missing or example-valued map is a refusal, not a pass.
+3. **Rehearse restore on the nonproduction project only:** `npm run neon:restore-drill` (creates and deletes a disposable PITR branch; never rewrites production `main`). The drill refuses the example map and refuses a production project id unless `--allow-prod-branch` (disposable child only).
 
 Full emergency steps and freeze checklist: [neon-pitr-restore.md](./neon-pitr-restore.md).
 
-Production migration history was reconciled with `prisma/migrations/` on 2026-07-22 (issue #89, closed). Production now runs `prisma migrate deploy` as part of every guarded build; do not run it manually against production outside the `scripts/build.mjs` path below.
+Production migration history was reconciled with `prisma/migrations/` on 2026-07-22 (issue #89, closed). The production Vercel build does **not** run `prisma migrate deploy` (#1290). `scripts/build.mjs` keeps a read-only additive drift check. The apply is the `production-migrate` workflow (`scripts/apply-production-migrations.mjs`). Every install production fingerprint refuses the build-time apply (#1420). A missing or unparseable `DATABASE_URL` skips the apply and fails closed. Do not run `migrate deploy` by hand against production outside that workflow.
 
-The canonical Vercel build runs `node scripts/build.mjs`. It performs a read-only schema diff as an additive-only gate — rejecting destructive SQL, unknown SQL, and a required field with no default (NOT NULL with a DEFAULT is allowed) before any write — then applies via `prisma migrate deploy` (full migration history, issue #89). Do not bypass that guard, and never reintroduce the historical `db push` apply path it replaced.
+The canonical Vercel build runs `node scripts/build.mjs`. It performs a read-only schema diff as an additive-only gate — rejecting destructive SQL, unknown SQL, and a required field with no default (NOT NULL with a DEFAULT is allowed) before any write. Preview and Development still apply with `prisma migrate deploy` inside that build when additive drift is pending (#678). Do not bypass that guard, and never reintroduce the historical `db push` apply path it replaced.
 
 Every pull request must also prove that a clean database can be reproduced from
 the committed migration history. CI runs the following immediately after
@@ -89,8 +95,10 @@ The unprefixed `DATABASE_URL` is canonical. Legacy `conferenceos_*` credentials
 from the Production resource are project-scoped to Production only and must
 never be substituted in Preview or Development. (Live inventory 2026-07-23:
 `conferenceos_*` keys are gone; Production uses the unprefixed Neon Marketplace
-sidecar set on Production scope only. The Marketplace resource name is
-`neon-aquamarine-mountain`; nonprod is `conference-os-nonprod`.) A Vercel team
+sidecar set on Production scope only. The Marketplace resource names are
+not stored in this file. Read them from the runtime install map. The example
+file's `example-conf-production` is not a live resource. A missing or
+example-valued map does not identify one.) A Vercel team
 Owner must also set that legacy resource's **Allowed Environments** setting to
 **Production environment only**, rotate those credentials, and then reverify
 all three environment scopes. Procedure:
@@ -134,7 +142,7 @@ webhook): **[email-deliverability.md](./email-deliverability.md)** (#97).
 
 ## 5. Jobs & events (Inngest) — Phase 1+
 
-1. Create Inngest app → `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`. Set `INNGEST_APP_ID` per Vercel project (blank defaults to `conference-os` for `conference-os-ata`).
+1. Create Inngest app → `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`. Set `INNGEST_APP_ID` per Vercel project. A blank value defaults to `conference-os` (`src/inngest/client.ts`). Set a distinct id on every other project.
 2. After the `/api/inngest` route ships, register the deployment URL in the Inngest dashboard.
 3. Until then, cron endpoints are guarded by `CRON_SECRET` (`openssl rand -hex 32`).
 
@@ -183,7 +191,7 @@ webhook): **[email-deliverability.md](./email-deliverability.md)** (#97).
 ## 9. Vercel project configuration
 
 1. Project → Settings → Environment Variables: enter everything from `.env.example` (Production scope; put test keys in Preview scope). Never commit secrets.
-2. Build command: `node scripts/build.mjs` (the guarded schema path — additive-diff gate, then `prisma migrate deploy`; issue #89 resolved 2026-07-22). Do not replace it with a bare `prisma migrate deploy`, and never reintroduce `db push` outside this script.
+2. Build command: `node scripts/build.mjs` (the guarded schema path — additive-diff gate, then `prisma migrate deploy` only when the host is not an install production fingerprint; issue #89 resolved 2026-07-22, production apply is `production-migrate` per #1290). Do not replace it with a bare `prisma migrate deploy`, and never reintroduce `db push` outside this script.
 3. Domains: attach the real domain; set `NEXT_PUBLIC_APP_URL` to match.
 4. Enable Vercel Speed Insights (RUM) + set up Lighthouse CI budgets in GitHub Actions (BACKLOG S-6).
 5. Deploy. Verify: `/` renders, `/organizer` requires sign-in, Stripe webhook test event returns 200.
@@ -215,7 +223,7 @@ Three environments, one promotion path:
 | | development | staging | production |
 |---|---|---|---|
 | Where | local | dedicated Vercel deployment (or `staging` branch env scope) | Vercel production |
-| DB | Production-isolated shared `conference-os-nonprod` resource; verify scope before use | Production-isolated shared `conference-os-nonprod` resource; verify branch override | canonical Neon Production branch |
+| DB | Production-isolated nonproduction resource named in the runtime install map; verify scope before use | Production-isolated nonproduction resource named in the runtime install map; verify branch override | canonical Neon Production branch |
 | `NEXT_PUBLIC_APP_ENV` | development | staging | production |
 | Stripe | sk_test_ | sk_test_ | sk_live_ |
 | Twilio | test credentials / magic numbers | test credentials | live + A2P campaign |

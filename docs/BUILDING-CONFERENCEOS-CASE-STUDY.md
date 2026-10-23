@@ -730,12 +730,11 @@ promise that every backend or provider is active.
 
 A read-only browser check of the ConferenceOS application on 2026-08-31
 provided a second kind of evidence alongside the fictional-data screenshots.
-Reader-facing product links are the [public ConferenceOS
-site](https://conferenceos.io/) and the separate [ConferenceOS
-demo](https://demo.conferenceos.io/); environment-specific deployment hostnames
-are intentionally omitted from this shareable edition. The observed home page
-presented the current All Things AI 2027 event and
-the archived All Things AI 2026 event. The current event exposed registration,
+Reader-facing product links are the public product origin and the separate
+demo origin. Environment-specific deployment hostnames are not stored in
+this edition. The observed home page
+presented the current Example Conf 2027 event and
+the archived Example Conf 2026 event. The current event exposed registration,
 CFP, sessions, speakers, sponsors, tracks, venue, and policies. Its schedule
 showed two days, rooms, timezone, three tracks, and both grid and table views.
 The global directory listed 71 speakers across published events, while the

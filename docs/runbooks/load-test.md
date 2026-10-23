@@ -21,7 +21,10 @@ Related:
 
 1. **Never spike Production.** Use local `next start`, a Vercel Preview, or
    another isolated nonproduction origin whose `DATABASE_URL` is **not** the
-   Production Neon endpoint (`ep-noisy-wildflower-amb4t05z`).
+   canonical production Neon endpoint from the install map
+   (`neon.production.endpointFingerprint`; the example sentinel is
+   `ep-example-prod`, which is not a live host). A missing map is not
+   permission to run the load test.
 2. **Default script is GET-only.** It does not create registrations, charge
    cards, or check people in. Optional check-in writes require explicit
    `CHECKIN_API_KEY` + `CHECKIN_QR` env vars and a nonproduction event.
@@ -82,7 +85,7 @@ export BASE_URL=https://conference-os-….vercel.app
 
 Ensure the event slug exists on that environment:
 
-- Seeded fixture: `all-things-ai-2027` (main seed)
+- Seeded fixture: `example-conf-2027` (main seed)
 - Demo loader: `conferenceos-demo` (`npm run seed:demo` on **isolated** DB only)
 
 ### 4.2 Profiles
@@ -108,7 +111,7 @@ k6 run tests/load/event-day-spike.js
 
 # Spike a Preview with a known slug
 BASE_URL=https://your-preview.vercel.app \
-EVENT_SLUG=all-things-ai-2027 \
+EVENT_SLUG=example-conf-2027 \
 PROFILE=spike \
 k6 run tests/load/event-day-spike.js
 
@@ -125,7 +128,7 @@ Environment variables:
 | Var | Default | Notes |
 |---|---|---|
 | `BASE_URL` | `http://127.0.0.1:3000` | No trailing slash required |
-| `EVENT_SLUG` | `all-things-ai-2027` | Public event slug |
+| `EVENT_SLUG` | `example-conf-2027` | Public event slug |
 | `PROFILE` | `spike` | `smoke` \| `spike` \| `peak` |
 | `THINK_SECONDS` | `1` | Pause between iterations per VU |
 | `CHECKIN_API_KEY` | _(empty)_ | Enables write probe when set with QR |

@@ -66,8 +66,11 @@ Clerk keys #120, domain #99, deliverability #97, backups #90, EULA #107, GDPR
 3. Vercel deploys `release` to Production. Wait for the exact promoted SHA to
    report READY and exercise critical Production paths. If the release
    includes schema changes, dispatch **Actions → `production-migrate`** from
-   the default branch (`main`). Choose the `install` (canonical
-   `conference-os-vercel` or `conference-os-ata`). For the first run of a
+   the default branch (`main`). The `install` input is a key of the
+   runtime install map (canonical key `conference-os-vercel`). An unknown
+   key fails closed. The example file's pinned `slug` is `pinned`; that
+   slug is what `promote-install.mjs --site` accepts, and it is not the
+   workflow key. Read the key from the map you loaded. For the first run of a
    given span, set `rehearsal_target` to a Neon branch cloned from that
    install's production branch and inspect the log before an empty
    `rehearsal_target` apply against live production. The workflow is
@@ -151,7 +154,8 @@ Ship a fix to production **without** dragging in unfinished `main` work:
     `npm run neon:restore-drill` (save the JSON receipt).
   - On-call has skimmed [docs/runbooks/neon-pitr-restore.md](./runbooks/neon-pitr-restore.md).
   - If status fails on Free / 6h history: Mark upgrades Neon and sets
-    **Settings → Instant restore** on `quiet-dust-32833531` (not automatable).
+    **Settings → Instant restore** on the canonical production Neon project
+    from the runtime install map (not the example sentinel, and not automatable).
 - Full operator checklist for schema-touching work during or near freeze:
   [migration-safety-checklist.md](./release-architecture/migration-safety-checklist.md).
   Freeze signal + promote stages:
@@ -217,8 +221,10 @@ production apply from the Vercel build while keeping single-branch deploy.
   build keeps the additive/destructive drift CHECK in `scripts/build.mjs` but
   does not apply. Preview/dev still apply in the build when drift is pending
   (#678).
-- Prod = Neon `quiet-dust-32833531` (Vercel Marketplace resource
-  `neon-aquamarine-mountain`); staging/preview = `late-bird-18331789`
-  (Marketplace resource `conference-os-nonprod`). Owner-only restriction +
+- Production and preview Neon project ids are the canonical install's
+  `neon.production.projectId` and `neon.preview.projectId` in the runtime
+  install map. The example file's `example-prod-1234`,
+  `example-conf-production`, and `example-preview-1234` are not live ids.
+  A missing or example-valued map does not identify a database. Owner-only restriction +
   credential rotation for the Production resource: #229 and
   `docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md`.

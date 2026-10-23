@@ -75,7 +75,7 @@ Logo-pack deliverable/task overdue 3 days
 ### Deal detail wireframe
 
 ```text
-Northstar Cloud / All Things AI 2027
+Northstar Cloud / Example Conf 2027
 --------------------------------------------------------------------------
 Relationship                    Work and conversation
 Primary: Lena Ortiz             Open case: #1038
