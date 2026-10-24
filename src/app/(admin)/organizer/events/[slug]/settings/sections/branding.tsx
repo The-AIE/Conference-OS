@@ -226,12 +226,12 @@ export default function BrandingSection({ event, siteIcons }: BrandingSectionPro
         )}
       </div>
 
-      {/* Official shared site icons are edited in organization settings. */}
+      {/* Organization-level icons, when the settings page passes them. */}
       {siteIcons ? (
         <div className="rounded-lg border border-gray-700 bg-gray-800/50 p-4">
           <h3 className="text-sm font-medium text-gray-200">Favicon / tab icon</h3>
           <p className="mt-1 text-sm text-gray-300">
-            This event uses the All Things AI site favicon. Update it in{' '}
+            This event uses the organization site favicon. Update it in{' '}
             <a href="/organizer/organization" className="text-blue-300 underline">site settings</a>.
           </p>
           {/* eslint-disable-next-line @next/next/no-img-element -- exact favicon preview */}

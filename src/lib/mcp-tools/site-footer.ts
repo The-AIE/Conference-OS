@@ -161,7 +161,7 @@ export const MCP_SITE_FOOTER_TOOLS: readonly McpSiteFooterTool[] = [
           type: "array",
           items: { type: "object" },
           description:
-            "Optional full legal-bar list: { label, href, external?, visible? }. Omit to leave the legal links unchanged. An empty array deletes the saved legal links. The All Things AI bar then uses ATAI_FOOTER_LEGAL_LINKS. The product homepage uses its own built-in list (DEFAULT_SITE_FOOTER_LEGAL_LINKS). Saved rows are shared by both.",
+            "Optional full legal-bar list: { label, href, external?, visible? }. Omit to leave the legal links unchanged. An empty array deletes the saved legal links. The next read then uses the product list (DEFAULT_SITE_FOOTER_LEGAL_LINKS). Saved rows are shared with the homepage legal column.",
         },
         blurb: {
           type: ["string", "null"],

@@ -5,18 +5,15 @@
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
-import { resolveOrganizationIcons } from '@/lib/site-favicon';
 
 export const dynamic = 'force-dynamic';
 
-/** Legacy browser probes receive ICO bytes, never an organizer-supplied redirect. */
+/**
+ * Legacy browser probes receive the product ICO bytes, never an
+ * organizer-supplied redirect. A missing file rejects the request.
+ */
 export async function GET() {
-  const selection = resolveOrganizationIcons(await getCachedOrgRootBranding());
-  // Literal paths allow Next's file tracer to include both possible assets.
-  const bytes = selection.kind === 'atai-bundle'
-    ? await readFile(join(process.cwd(), 'public/brand/atai-favicon-v1/favicon.ico'))
-    : await readFile(join(process.cwd(), 'public/icons/favicon-default.ico'));
+  const bytes = await readFile(join(process.cwd(), 'public/icons/favicon-default.ico'));
   return new Response(new Uint8Array(bytes), {
     headers: {
       'Content-Type': 'image/vnd.microsoft.icon',

@@ -140,6 +140,8 @@ describe('All Things AI de-branding stays de-branded', () => {
     'src/app/(public)/events/page.tsx',
     // #1127: shell chrome moved to the client companion of the server layout.
     'src/app/(public)/public-layout-client.tsx',
+    // Site-page footer markup lives in this component, which the shell mounts.
+    'src/components/parent-site-footer.tsx',
     'src/components/events-directory.tsx',
   ];
 
@@ -161,13 +163,12 @@ describe('All Things AI de-branding stays de-branded', () => {
   }
 
   it('attributes the platform in the footer, as a real link', () => {
-    // The homepage moved into (public) (#657), so attribution renders once,
-    // from the layout footer — the page's own copyright bar was removed.
-    // #1127: footer chrome is in public-layout-client.tsx.
-    const layout = source('src/app/(public)/public-layout-client.tsx');
+    // The homepage moved into (public) (#657), so attribution renders once.
+    // The site footer is ParentSiteFooter, which the public shell mounts.
+    const footer = source('src/components/parent-site-footer.tsx');
 
-    expect(layout).toContain('https://conferenceos.io');
-    expect(layout).toContain('Powered by ConferenceOS');
+    expect(footer).toContain('https://conferenceos.io');
+    expect(footer).toContain('Powered by ConferenceOS');
   });
 
   it('falls back to the event name, not a conference logo, on bannerless cards', () => {

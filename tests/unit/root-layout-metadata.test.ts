@@ -236,21 +236,45 @@ describe("generateMetadata (#1162)", () => {
 });
 
 
-describe('official ATA root favicon metadata (#2027)', () => {
-  it('uses all five staging counterparts with no generic or shortcut candidate', async () => {
+describe('root favicon follows the organization favicon URL', () => {
+  it.each([
+    'https://allthingsai.org',
+    'https://example.org',
+  ])('uses that one URL for parent %s and does not expand a kit', async (parentSiteUrl) => {
     mocks.getOrganization.mockResolvedValue({
-      name: 'All Things AI', parentSiteUrl: 'https://allthingsai.org',
-      faviconUrl: '/brand/allthingsai-favicon.svg', tagline: null, blurb: null,
+      name: 'Example Conf',
+      parentSiteUrl,
+      faviconUrl: '/brand/allthingsai-favicon.svg',
+      tagline: null,
+      blurb: null,
     });
     const { icons } = await generateMetadata();
     expect(icons).toEqual({
       icon: [
-        { url: '/brand/atai-favicon-v1/favicon.ico', sizes: '48x48' },
-        { url: '/brand/atai-favicon-v1/favicon.svg', type: 'image/svg+xml' },
-        { url: '/brand/atai-favicon-v1/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
-        { url: '/brand/atai-favicon-v1/favicon-16x16.png', sizes: '16x16', type: 'image/png' },
+        { url: '/favicon.ico', sizes: '64x64', type: 'image/x-icon' },
+        { url: '/brand/allthingsai-favicon.svg' },
       ],
-      apple: [{ url: '/brand/atai-favicon-v1/apple-touch-icon.png', sizes: '180x180' }],
+      apple: [{ url: '/brand/allthingsai-favicon.svg' }],
+      shortcut: [{ url: '/brand/allthingsai-favicon.svg' }],
+    });
+  });
+
+  it('uses the product icons when the favicon URL is missing', async () => {
+    mocks.getOrganization.mockResolvedValue({
+      name: 'Example Conf',
+      parentSiteUrl: 'https://allthingsai.org',
+      faviconUrl: null,
+      tagline: null,
+      blurb: null,
+    });
+    const { icons } = await generateMetadata();
+    expect(icons).toEqual({
+      icon: [
+        { url: '/favicon.ico', sizes: '64x64', type: 'image/x-icon' },
+        { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+        { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+      ],
+      apple: [{ url: '/icons/apple-touch-icon.png', sizes: '180x180' }],
     });
   });
 });

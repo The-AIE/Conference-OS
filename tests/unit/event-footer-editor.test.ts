@@ -7,7 +7,6 @@ import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ataiFooterColumnsAsNavGroups } from '@/lib/atai-site-chrome';
 import {
   defaultEventFooterNav,
   seedRowsFromNavEntries,
@@ -180,8 +179,16 @@ describe('EventFooterEditor first-save materialize (#1232)', () => {
     );
   });
 
-  it('a SITE footer first save persists every seeded ATA column', async () => {
-    const seeded = seedRowsFromNavEntries(ataiFooterColumnsAsNavGroups());
+  it('a SITE footer first save persists every seeded column', async () => {
+    const seeded = seedRowsFromNavEntries([
+      {
+        label: 'Visit',
+        children: [
+          { href: '/about', label: 'About' },
+          { href: 'https://example.org/news', label: 'News', external: true },
+        ],
+      },
+    ]);
     actionMocks.materializeSiteFooterNav.mockResolvedValue({ ok: true });
 
     await act(async () => {
@@ -194,13 +201,13 @@ describe('EventFooterEditor first-save materialize (#1232)', () => {
       );
     });
 
-    const hideMeetups = Array.from(
+    const hideAbout = Array.from(
       container.querySelectorAll<HTMLButtonElement>('button[aria-label]')
-    ).find((button) => button.getAttribute('aria-label') === 'Hide Meetups');
-    expect(hideMeetups).toBeDefined();
+    ).find((button) => button.getAttribute('aria-label') === 'Hide About');
+    expect(hideAbout).toBeDefined();
 
     await act(async () => {
-      hideMeetups?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      hideAbout?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await act(async () => {
       await Promise.resolve();
@@ -217,17 +224,15 @@ describe('EventFooterEditor first-save materialize (#1232)', () => {
     expect(payload.eventId).toBeUndefined();
     expect(payload.items.length).toBe(seeded.length);
     expect(payload.items.map((item) => item.label)).toEqual(
-      expect.arrayContaining(['Conference', 'Community', 'Connect', 'Meetups', 'LinkedIn'])
+      expect.arrayContaining(['Visit', 'About', 'News'])
     );
-    const meetups = payload.items.find((item) => item.label === 'Meetups');
-    expect(meetups?.visible).toBe(false);
-    expect(meetups?.href).toBe('https://allthingsai.org/meetups');
-    expect(meetups?.external).toBe(false);
-    const contact = payload.items.find((item) => item.label === 'Contact Us');
-    expect(contact?.href).toBe('https://allthingsai.org/contact');
-    expect(contact?.external).toBe(false);
-    const linkedin = payload.items.find((item) => item.label === 'LinkedIn');
-    expect(linkedin?.external).toBe(true);
-    expect(linkedin?.visible).toBe(true);
+    const about = payload.items.find((item) => item.label === 'About');
+    expect(about?.visible).toBe(false);
+    expect(about?.href).toBe('/about');
+    expect(about?.external).toBe(false);
+    const news = payload.items.find((item) => item.label === 'News');
+    expect(news?.href).toBe('https://example.org/news');
+    expect(news?.external).toBe(true);
+    expect(news?.visible).toBe(true);
   });
 });

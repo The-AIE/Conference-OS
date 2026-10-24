@@ -6,7 +6,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ataiFooterColumnsAsNavGroups } from '@/lib/atai-site-chrome';
 import {
   buildNavTree,
   defaultEventFooterFlatLinks,
@@ -283,43 +282,18 @@ describe('default event footer (#1232)', () => {
   });
 });
 
-describe('All Things AI site footer seed (#2282)', () => {
-  it('seeds the editor from the built-in columns and round-trips them', () => {
-    const columns = ataiFooterColumnsAsNavGroups();
-    expect(columns.map((column) => column.label)).toEqual([
-      'Conference',
-      'Community',
-      'Connect',
-    ]);
-    const contact = columns
-      .flatMap((column) => column.children)
-      .find((link) => link.label === 'Contact Us');
-    expect(contact?.href).toBe('https://allthingsai.org/contact');
-    expect(contact?.external).toBeUndefined();
-    const linkedin = columns
-      .flatMap((column) => column.children)
-      .find((link) => link.label === 'LinkedIn');
-    expect(linkedin?.external).toBe(true);
-    const meetups = columns
-      .flatMap((column) => column.children)
-      .find((link) => link.label === 'Meetups');
-    expect(meetups?.external).toBeUndefined();
-    expect(meetups?.href).toBe('https://allthingsai.org/meetups');
-
-    const seeded = seedRowsFromNavEntries(columns);
-    expect(rowsAreSeededDefaults(seeded)).toBe(true);
-    expect(buildNavTree(seeded)).toEqual(columns);
-  });
-
-  it('the site navigation page seeds SITE footer columns from that list', () => {
+describe('site footer editor (#2282)', () => {
+  it('lists SITE footer columns without a compiled-in menu', () => {
     const page = readFileSync(
       join(process.cwd(), 'src/app/(admin)/organizer/admin/navigation/page.tsx'),
       'utf8'
     );
     expect(page).toContain("listNavItemRows({ scope: 'SITE', placement: 'FOOTER' })");
-    expect(page).toContain('seedRowsFromNavEntries(ataiFooterColumnsAsNavGroups())');
+    expect(page).not.toContain('atai-site-chrome');
+    expect(page).not.toContain('ataiFooterColumnsAsNavGroups');
     expect(page).toContain('scope="SITE"');
     expect(page).toContain('Site footer columns');
     expect(page).toContain('placement="FOOTER_LEGAL"');
+    expect(page).toContain('initialRows={footerColumnRows}');
   });
 });

@@ -88,12 +88,12 @@ export async function getSiteFooterLegalLinks(): Promise<NavLink[]> {
 }
 
 /**
- * #2282: null-vs-rows read for the All Things AI legal bar.
+ * #2282: null-vs-rows read for saved site-footer legal links.
  * `getSiteFooterLegalLinks` falls back to the product homepage's legal
- * links, which are a different list from `ATAI_FOOTER_LEGAL_LINKS`. This
- * getter stays null when nothing is saved so the ATA footer can keep its
- * own defaults. An array (possibly empty) is an explicit configuration.
- * The product homepage keeps using `getSiteFooterLegalLinks`.
+ * links. This getter stays null when nothing is saved, so a caller can
+ * tell "no rows" from an explicit list. An array (possibly empty) is an
+ * explicit configuration. The product homepage keeps using
+ * `getSiteFooterLegalLinks`.
  */
 export async function getSiteFooterLegalOverride(): Promise<NavLink[] | null> {
   const rows = await fetchRows({ scope: 'SITE', placement: 'FOOTER_LEGAL' });
@@ -146,10 +146,10 @@ export async function getEventFooterOverride(
 }
 
 /**
- * #2282: organizer override for the All Things AI site footer columns.
+ * #2282: organizer override for the site footer columns.
  * Same null-vs-rows contract as `getEventFooterOverride`:
- * - `null` → no SITE FOOTER rows (or the read failed); `AtaiSiteFooter`
- *   falls back to `ATAI_FOOTER_COLUMNS`
+ * - `null` → no SITE FOOTER rows (or the read failed). The public product
+ *   footer does not render these columns.
  * - `NavEntry[]` (possibly empty) → rows exist; groups are columns in
  *   sibling `order`, hidden rows omitted
  */

@@ -24,13 +24,7 @@ import {
   siteAnalyticsEnv,
 } from '@/components/analytics/site-analytics';
 import { EventPublicFooter } from '@/components/event-public-footer';
-import { AtaiSiteFooter } from '@/components/atai-site-footer';
-import { isAllThingsAiParent } from '@/lib/parent-site-appearance';
-import {
-  getEventFooterOverride,
-  getSiteFooterLegalOverride,
-  getSiteFooterOverride,
-} from '@/lib/nav-items-query';
+import { getEventFooterOverride } from '@/lib/nav-items-query';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 import { logWarn } from '@/lib/logger';
 import {
@@ -43,8 +37,7 @@ import {
   resolveEventAccessGate,
 } from '@/lib/event-access-server';
 import { buildEventSegmentIcons } from '@/lib/event-favicon';
-import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
-import { resolveOrganizationIcons, withLegacySiteIcon } from '@/lib/site-favicon';
+import { withLegacySiteIcon } from '@/lib/site-favicon';
 import { safeLinkedinPartnerId } from '@/lib/analytics-ids';
 import { buildPublicAnalyticsPlan } from '@/lib/analytics-tags';
 
@@ -56,10 +49,10 @@ interface EventPublicLayoutProps {
 /**
  * Private events are never indexable (#116).
  *
- * Explicitly set icons (#843), sharing the official ATA site kit when selected.
- * Otherwise preserve per-event icons: root layout injects Organization.faviconUrl
- * into metadata.icons, and Next only applies leaf `icon.tsx` when no ancestor
- * set icons — so without this override every event tab shows the site mark.
+ * Explicitly set icons (#843). Preserve per-event icons: root layout injects
+ * Organization.faviconUrl into metadata.icons, and Next only applies leaf
+ * `icon.tsx` when no ancestor set icons — so without this override every
+ * event tab shows the site mark.
  */
 export async function generateMetadata({
   params,
@@ -69,14 +62,11 @@ export async function generateMetadata({
   const { eventSlug } = await params;
   // Validate the slug for every brand before any lookup.
   const eventIcons = buildEventSegmentIcons(eventSlug);
-  const [event, branding] = await Promise.all([
-    prisma.event.findUnique({ where: { slug: eventSlug }, select: { visibility: true } }),
-    getCachedOrgRootBranding(),
-  ]);
-  const selection = resolveOrganizationIcons(branding);
-  const icons = selection.kind === 'atai-bundle'
-    ? selection.icons
-    : withLegacySiteIcon(eventIcons);
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { visibility: true },
+  });
+  const icons = withLegacySiteIcon(eventIcons);
   if (isPrivateVisibility(event?.visibility)) {
     return { robots: { index: false, follow: false }, icons };
   }
@@ -129,14 +119,7 @@ export default async function EventPublicLayout({
 
   const visualTemplate = resolveVisualTemplate(event.features);
   // #1232: null → hardcoded flat links; array → organizer footer columns.
-  const [footerNav, orgBranding, siteFooterColumns, siteFooterLegal] = await Promise.all([
-    getEventFooterOverride(event.id),
-    getCachedOrgRootBranding(),
-    getSiteFooterOverride(),
-    getSiteFooterLegalOverride(),
-  ]);
-  // All Things AI shares one footer across its sites, event pages included.
-  const ataiFooter = isAllThingsAiParent(orgBranding.parentSiteUrl);
+  const footerNav = await getEventFooterOverride(event.id);
 
   // #116: PRIVATE + password → gate all public event pages behind unlock cookie.
   const onAccessPath = await isEventAccessPath(eventSlug);
@@ -267,14 +250,6 @@ s.parentNode.insertBefore(b,s)})(window.lintrk);`}
       {/* #322: site-wide event footer on every public event page (socials,
           branding, standard links). Replaces the minimal public-layout
           footer for event routes (see (public)/layout.tsx). */}
-      {ataiFooter ? (
-        <AtaiSiteFooter
-          columns={siteFooterColumns}
-          legalLinks={siteFooterLegal}
-          blurb={orgBranding.blurb}
-          regionLine={orgBranding.location ?? null}
-        />
-      ) : (
       <EventPublicFooter
         eventSlug={eventSlug}
         eventName={event.name}
@@ -287,7 +262,6 @@ s.parentNode.insertBefore(b,s)})(window.lintrk);`}
         visualTemplate={visualTemplate}
         footerNav={footerNav}
       />
-      )}
     </div>
   );
 }

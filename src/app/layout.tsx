@@ -140,9 +140,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const copy = resolveRootMetadataCopy(branding);
 
   const selection = resolveOrganizationIcons(branding);
-  const icons = selection.kind === 'atai-bundle'
-    ? selection.icons
-    : withLegacySiteIcon(selection.kind === 'custom' ? selection.icons : DEFAULT_ICONS);
+  const icons = withLegacySiteIcon(selection.kind === 'custom' ? selection.icons : DEFAULT_ICONS);
 
   return {
     metadataBase: new URL(resolvePublicAppOrigin()),

@@ -5,17 +5,15 @@
 export const dynamic = 'force-dynamic';
 
 import { requireAuthorized } from '@/lib/authz';
-import { ataiFooterColumnsAsNavGroups } from '@/lib/atai-site-chrome';
-import { seedRowsFromNavEntries } from '@/lib/nav-items';
 import { listNavItemRows } from '@/lib/nav-items-query';
 import { NavItemEditor } from '@/components/organizer/nav-item-editor';
 import { EventFooterEditor } from '@/components/organizer/event-footer-editor';
 
 /**
  * #832 / #2282: site-level navigation editor — the header links shown on
- * every non-event page, the All Things AI site footer columns, plus the
- * two literal footer columns ("Legal" and "Events") on the homepage's
- * site-directory section.
+ * every non-event page, the site footer columns, plus the two literal
+ * footer columns ("Legal" and "Events") on the homepage's site-directory
+ * section.
  */
 export default async function SiteNavigationPage() {
   await requireAuthorized('organizer:admin');
@@ -28,14 +26,6 @@ export default async function SiteNavigationPage() {
     listNavItemRows({ scope: 'SITE', placement: 'FOOTER_EVENTS' }),
   ]);
 
-  // #2282: zero SITE FOOTER rows → seed the editor from the built-in ATA
-  // columns. The first save persists the full list.
-  const siteFooterRows =
-    footerColumnRows.length > 0
-      ? footerColumnRows
-      : seedRowsFromNavEntries(ataiFooterColumnsAsNavGroups());
-  const showingSeededSiteFooter = footerColumnRows.length === 0;
-
   return (
     <div>
       <div className="mb-8">
@@ -44,10 +34,10 @@ export default async function SiteNavigationPage() {
         </p>
         <h1 className="mt-1 text-3xl font-bold text-white">Navigation</h1>
         <p className="mt-2 max-w-2xl text-gray-400">
-          Choose what appears in the site header, the All Things AI site
-          footer, and the two footer columns below the homepage&apos;s fat
-          footer. Leave a section empty to keep its built-in defaults —
-          nothing here is required.
+          Choose what appears in the site header, the site footer columns, and
+          the two footer columns below the homepage&apos;s fat footer. Leave
+          a section empty to keep its built-in defaults — nothing here is
+          required.
         </p>
       </div>
 
@@ -71,18 +61,14 @@ export default async function SiteNavigationPage() {
         <EventFooterEditor
           scope="SITE"
           title="Site footer columns"
-          description={
-            showingSeededSiteFooter
-              ? 'Default columns are a preview of the All Things AI site footer. The first edit saves the entire list, so nothing is dropped. Until then, the public site still shows these built-in columns.'
-              : 'These columns replace the built-in columns on the All Things AI site footer. Legal links are the section below. Powered by ConferenceOS stays fixed.'
-          }
-          initialRows={siteFooterRows}
+          description="Saved columns are the site footer override. With no rows, nothing is saved. The public product footer stays the fixed ConferenceOS footer. Legal links are the section below."
+          initialRows={footerColumnRows}
         />
         <NavItemEditor
           scope="SITE"
           placement="FOOTER_LEGAL"
           title='Footer — "Legal" column'
-          description="The homepage's site-directory footer, Legal column. When this list has rows, the All Things AI footer legal bar uses them too. An empty list keeps each surface on its own built-in links."
+          description="The homepage's site-directory footer, Legal column. Saved rows are also the site footer legal override. An empty list keeps the product legal links."
           initialRows={legalRows}
         />
         <NavItemEditor

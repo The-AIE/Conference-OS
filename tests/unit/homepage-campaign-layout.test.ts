@@ -31,7 +31,7 @@ vi.mock('@/lib/homepage-campaign-server', () => ({
 
 vi.mock('@/lib/nav-items-query', () => ({
   getSiteFooterOverride: async () => null,
-  getSiteFooterLegalOverride: async () => null,
+  getSiteFooterLegalLinks: async () => [],
 }));
 
 vi.mock('@/lib/site-announcement-public', () => ({

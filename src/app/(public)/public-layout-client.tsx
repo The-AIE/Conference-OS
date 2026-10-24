@@ -17,25 +17,14 @@ import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
 import { SearchToggle } from '@/components/search-toggle';
-import {
-  AtaiMobileSiteMenu,
-  AtaiSiteBar,
-  ataiMenuClassName,
-} from '@/components/atai-site-header';
+import { ParentSiteBar } from '@/components/parent-site-header';
+import { ParentSiteFooter } from '@/components/parent-site-footer';
+import { parentSiteChrome } from '@/lib/parent-site-chrome';
 import { SiteAnnouncementBanner } from '@/components/site-announcement-banner';
 import type { SiteAnnouncementView } from '@/lib/site-announcement';
-import { AtaiSiteFooter, type AtaiSiteFooterProps } from '@/components/atai-site-footer';
-import eventBarStyles from '@/components/atai-event-bar.module.css';
-import {
-  ATAI_2027_EVENT_HREF,
-  ATAI_CONTACT_URL,
-  ATAI_NEWSLETTER_URL,
-} from '@/lib/atai-site-chrome';
-import { isAllThingsAiParent } from '@/lib/parent-site-appearance';
 import { Menu, X, ChevronDown, Mail, BellPlus } from 'lucide-react';
 import { useParams, usePathname } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
-import { SpaceBackground } from '@/components/space-background';
 import { HomepageCampaignPhaseProvider } from './homepage-campaign-phase-client';
 import {
   publicEventNav,
@@ -57,7 +46,6 @@ import { DEFAULT_SITE_HEADER_LINKS } from '@/lib/nav-items';
 import type { ResolvedCampaignPhase } from '@/lib/campaign-phase';
 import type { PublicBrandPayload } from '@/lib/public-brand';
 import { resolvePublicHeaderLogo } from '@/lib/public-header-logo';
-import { COPYRIGHT_NOTICE, LICENSE_NAME, LICENSE_URL, sourceCodeUrl } from '@/lib/legal/notices';
 import {
   DEFAULT_VISUAL_TEMPLATE,
   isVisualTemplateId,
@@ -81,13 +69,16 @@ interface PublicLayoutClientProps {
   initialBrand: PublicBrandPayload;
   /** Request-scoped root-homepage phase resolved by the server layout. */
   initialHomepageCampaignPhase?: ResolvedCampaignPhase | null;
-  /**
-   * #2282: server-loaded All Things AI footer. Omitted in tests, which then
-   * render the built-in columns. Only the ATA parent tenant reads this.
-   */
-  ataiFooter?: AtaiSiteFooterProps;
   /** Server-loaded site-wide announcement strip; null or omitted renders nothing. */
   announcement?: SiteAnnouncementView | null;
+  /** Organizer-saved SITE footer columns; null or omitted renders the product footer only. */
+  siteFooterColumns?: readonly NavEntry[] | null;
+  /** Organizer-saved SITE legal links; null or omitted renders none. */
+  siteFooterLegal?: readonly NavLink[] | null;
+  /** Organization.blurb for the footer; blank renders nothing. */
+  footerBlurb?: string | null;
+  /** Organization.location for the footer region line; blank renders nothing. */
+  footerRegionLine?: string | null;
 }
 
 /**
@@ -498,12 +489,12 @@ export default function PublicLayoutClient({
   children,
   initialBrand,
   initialHomepageCampaignPhase = null,
-  ataiFooter,
   announcement = null,
+  siteFooterColumns = null,
+  siteFooterLegal = null,
+  footerBlurb = null,
+  footerRegionLine = null,
 }: PublicLayoutClientProps) {
-  // The 2027 pill yields only to an announcement that carries the same link;
-  // a text-only notice or a link elsewhere keeps the pill in place.
-  const announcementReplacesUpdatesCta = announcement?.linkHref === ATAI_2027_EVENT_HREF;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // #2039: bumped on every open, so a reopened menu starts with its groups collapsed.
   const [menuSession, setMenuSession] = useState(0);
@@ -680,8 +671,10 @@ export default function PublicLayoutClient({
   // Next keeps this layout's seed across soft navigations, so the events bar
   // comes from the route-independent family payload (the featured event's bar
   // ships on every route); the route brand is used only while it matches.
-  const family = initialBrand.family ?? null;
-  const isAtaiParent = isAllThingsAiParent(family?.parentSiteUrl);
+  // One parent bar, for every tenant whose parent URL resolves. A missing or
+  // rejected URL is the single header below, not a second bar.
+  const chrome = parentSiteChrome(initialBrand.family);
+  const family = chrome && initialBrand.family ? { ...initialBrand.family, ...chrome } : null;
   const eventsBar = family
     ? resolveEventsBar(family, {
         slug: eventSlug,
@@ -752,170 +745,21 @@ export default function PublicLayoutClient({
     );
   };
 
-  // All Things AI: the allthingsai.org header (site bar) above the event's own
-  // bar, both sticky, so every All Things AI property shares one header. The
-  // phone menu lists the site menus the way allthingsai.org does, then the event.
-  const ataiMobileLinkClass = (active: boolean) =>
-    `flex min-h-11 w-full items-center py-2.5 text-base font-medium wrap-anywhere ${
-      active ? 'text-[#0055FF]' : 'text-[#0F172A]/80 hover:text-[#0055FF]'
-    }`;
-  const ataiHeader = family && isAtaiParent ? (
-    <header
-      className="vt-public-header sticky top-0 z-40"
-      data-nav-variant={isBroadside ? 'editorial-light' : 'compact-dark'}
-      data-testid="public-header"
-      data-header-layout="atai-site"
-    >
-      <AtaiSiteBar
-        pathname={pathname}
-        homeHref={family.parentSiteUrl}
-        menuOpen={sidebarOpen}
-        menuControls="atai-mobile-navigation"
-        menuButtonRef={menuButtonRef}
-        onToggleMenu={toggleMenu}
-        onMenuKeyDown={onMenuKeyDown}
-        showUpdatesCta={!announcementReplacesUpdatesCta}
-      />
-      {eventSlug && <div className={`border-b ${eventBarStyles.bar}`} data-testid="events-bar">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex min-h-12 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1 sm:gap-x-4">
-            {barEvent ? (
-              <Link
-                href={`/events/${barEvent.slug}`}
-                aria-current={pathname === `/events/${barEvent.slug}` ? 'page' : undefined}
-                className="vt-events-identity flex min-h-11 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-3 text-sm lg:max-w-[14rem] lg:flex-none xl:max-w-sm"
-                data-testid="events-bar-identity"
-              >
-                <span className="max-w-full truncate font-medium">{barEvent.name}</span>
-                {eventBarDetails(barEvent) ? (
-                  <span className="hidden max-w-full truncate text-xs xl:inline">{eventBarDetails(barEvent)}</span>
-                ) : null}
-              </Link>
-            ) : (
-              <div className="min-w-0 flex-1" aria-hidden="true" />
-            )}
-            <nav
-              aria-label={barEvent?.name ?? 'Events'}
-              className="hidden min-w-0 lg:block lg:flex-1"
-            >
-              <div className="flex flex-wrap items-center justify-end gap-0.5">
-                {barEntries.map((entry) => renderBarEntry(entry, 'event'))}
-              </div>
-            </nav>
-            {barCta ? (
-              <NavAnchor
-                href={barCta.href}
-                external={barCta.external}
-                className={`${barCtaClass} shrink-0`}
-                aria-label={barCta.ariaLabel}
-                aria-current={barCtaCurrent}
-              >
-                {barCta.label}
-              </NavAnchor>
-            ) : null}
-          </div>
-        </div>
-      </div>}
 
-      {/* Phone/tablet menu, below both rows. It scrolls itself; the fallback
-          top (7rem = 64px site bar + 48px events bar) is the unscrolled case. */}
-      <div
-        ref={setMobileMenu}
-        id="atai-mobile-navigation"
-        hidden={!sidebarOpen}
-        onKeyDown={onMenuKeyDown}
-        className={`max-h-[calc(100vh_-_var(--events-menu-top,7rem))] ${mobileMenuScrollClass} px-4 py-3 shadow-lg supports-[height:100dvh]:max-h-[calc(100dvh_-_var(--events-menu-top,7rem))] lg:hidden ${ataiMenuClassName} ${sidebarOpen ? '' : 'hidden'}`}
-      >
-        <AtaiMobileSiteMenu pathname={pathname} onNavigate={closeMenu} />
-        {eventSlug && <nav aria-labelledby="atai-event-mobile-heading" className="border-b border-[#0F172A]/5 py-3">
-          <h2 id="atai-event-mobile-heading" className="mb-1 block text-[11px] tracking-widest text-[#0F172A]/65 uppercase">
-            {barEvent?.name ?? 'Events'}
-          </h2>
-          <Link href={`/events/${eventSlug}`} onClick={closeMenu} className={ataiMobileLinkClass(pathname === `/events/${eventSlug}`)}>Event overview</Link>
-          <MobileNavEntries
-            entries={barEntries}
-            idPrefix="event-mobile-group"
-            key={menuResetKey}
-            pathname={pathname}
-            linkClassName={(active) => `${ataiMobileLinkClass(active)} justify-between`}
-            onNavigate={closeMenu}
-          />
-        </nav>}
-        <div className="space-y-3 pt-4 pb-1">
-          {!announcementReplacesUpdatesCta && (
-            <Link
-              href={ATAI_2027_EVENT_HREF}
-              onClick={closeMenu}
-              aria-current={pathname === ATAI_2027_EVENT_HREF ? 'page' : undefined}
-              className="flex min-h-11 w-full items-center justify-center rounded-full bg-[#0055FF] px-5 py-3.5 text-sm font-semibold text-white hover:bg-[#0044CC]"
-            >
-              Get 2027 updates
-            </Link>
-          )}
-          {barCta && <NavAnchor
-            href={barCta.href}
-            external={barCta?.external}
-            aria-label={barCta?.ariaLabel}
-            onClick={closeMenu}
-            className="flex min-h-11 w-full items-center justify-center rounded-full bg-[#0055FF] px-5 py-3.5 text-sm font-semibold text-white"
-          >
-            {barCta.label}
-          </NavAnchor>}
-          <a
-            href={ATAI_NEWSLETTER_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={closeMenu}
-            className="flex min-h-11 w-full items-center justify-center rounded-full border border-[#0055FF]/40 px-5 py-3.5 text-sm font-semibold text-[#0055FF]"
-          >
-            Subscribe
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
-          <a
-            href={ATAI_CONTACT_URL}
-            onClick={closeMenu}
-            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-[#0F172A]/15 px-5 py-3.5 text-sm font-semibold text-[#0F172A]"
-          >
-            <Mail size={16} aria-hidden="true" />
-            Contact us
-          </a>
-        </div>
-      </div>
-    </header>
-  ) : null;
-
-  const familyHeader = family && !isAtaiParent ? (
+  const familyHeader = family ? (
     <>
       {/* #1983 parent-site bar: thin, not sticky, with optional parent branding. Its fixed h-11
           is in the server-rendered markup, so no layout shift on hydration. */}
-      <div className="border-b border-slate-200 bg-white" data-parent-bar="" data-testid="parent-site-bar">
-        <div className="mx-auto flex h-11 max-w-7xl min-w-0 items-center gap-2 px-4 sm:gap-3 sm:px-6 lg:px-8">
-          {/* The brand logo links to the parent site, same tab, on every page. */}
-          <a
-            href={family.parentSiteUrl}
-            aria-label={`${family.parentSiteName} home`}
-            className={`public-parent-brand flex min-h-11 min-w-0 max-w-[35vw] shrink-0 items-center rounded-md sm:max-w-[10rem] ${parentBarFocusClass}`}
-          >
-            {family.parentLogoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={family.parentLogoUrl}
-                alt=""
-                className="public-parent-logo h-7 w-auto max-w-[35vw] object-contain sm:max-w-[10rem]"
-              />
-            ) : (
-              <span className="truncate text-sm font-medium text-slate-900">{family.parentSiteName}</span>
-            )}
-          </a>
-          <nav
-            aria-label={family.parentSiteName}
-            className="ml-auto hidden min-w-0 flex-1 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] xl:block [&::-webkit-scrollbar]:hidden"
-          >
-            <div className="flex w-max min-w-full items-center justify-end gap-0.5">
-              <Link href="/" aria-current={pathname === '/' ? 'page' : undefined} className={parentBarLinkClass(pathname === '/' || pathname === '/past-events' || Boolean(eventSlug))}>Events</Link>
-              {parentTextEntries.map((entry) => renderBarEntry(entry, 'parent'))}
-            </div>
-          </nav>
+      <ParentSiteBar
+        parentSiteUrl={family.parentSiteUrl}
+        parentSiteName={family.parentSiteName}
+        parentLogoUrl={family.parentLogoUrl}
+        eventsLinkCurrent={pathname === '/'}
+        eventsLinkActive={pathname === '/' || pathname === '/past-events' || Boolean(eventSlug)}
+        linkClassName={parentBarLinkClass}
+        focusClassName={parentBarFocusClass}
+        desktopEntries={parentTextEntries.map((entry) => renderBarEntry(entry, 'parent'))}
+        utilities={
           <div className="public-parent-utilities ml-auto flex shrink-0 items-center gap-1 sm:gap-2 xl:ml-2" data-testid="parent-site-utilities">
             {parentIconEntries.map((entry) => {
               const Icon = entry.icon === 'contact' ? Mail : BellPlus;
@@ -952,8 +796,8 @@ export default function PublicLayoutClient({
               signInClassName={`inline-flex min-h-11 items-center rounded-md px-2 text-sm font-medium whitespace-nowrap text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 ${parentBarFocusClass}`}
             />
           </div>
-        </div>
-      </div>
+        }
+      />
 
       {/* #1983 events bar: the sticky header, led by the event identity. */}
       <header
@@ -1123,7 +967,7 @@ export default function PublicLayoutClient({
           #1231: event pages use two rows — utility cluster (CTA/Search/Help/
           Avatar) above the primary nav links. Site pages stay single-row.
           #1983: tenants with a parent site render familyHeader instead. */}
-      {ataiHeader ?? familyHeader ?? (
+      {familyHeader ?? (
       <header
         className={`vt-public-header sticky top-0 z-40 border-b backdrop-blur ${
           isBroadside
@@ -1156,10 +1000,10 @@ export default function PublicLayoutClient({
                   (never the ConferenceOS product mark on public pages).
                   #1127: while soft-nav brand is not yet ready, keep a same-
                   size invisible placeholder — never flash the product mark.
-                  WCAG 1.4.10: below sm the cap is 35vw. Measured 2026-09-10 on
-                  /events/all-things-ai-2027: the 240px logo pushed the page to
-                  457px at 360–414px wide and hid the menu button; 35vw fits
-                  brand + Sign in + help + menu at 360, 375, 390 and 414px. */}
+                  WCAG 1.4.10: below sm the cap is 35vw. Measured 2026-09-10:
+                  a 240px logo pushed the page to 457px at 360–414px wide and
+                  hid the menu button; 35vw fits brand + Sign in + help + menu
+                  at 360, 375, 390 and 414px. */}
               {brandLogoUrl ? (
                 <>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1455,65 +1299,8 @@ export default function PublicLayoutClient({
 
       {/* Footer — site-level pages only. Event routes render EventPublicFooter
           from the event layout (#322) so socials/branding/links are event-
-          scoped and we do not double-foot. Orbit keeps star field; Broadside
-          is ink-on-paper. */}
-      {!eventSlug && isAtaiParent ? <AtaiSiteFooter {...ataiFooter} /> : null}
-      {!eventSlug && !isAtaiParent ? (
-        <footer
-          className={`vt-public-footer relative overflow-hidden border-t ${
-            isBroadside
-              ? 'border-stone-200 bg-[#f5f2eb] text-stone-600'
-              : 'border-white/10 bg-space-900 text-gray-400'
-          }`}
-          data-testid="public-footer"
-        >
-          {!isBroadside ? (
-            <div className="vt-footer-starfield">
-              <SpaceBackground
-                starCount={25}
-                shootingStarCount={0}
-                showConstellations={false}
-                seed={512}
-              />
-            </div>
-          ) : null}
-          <div className="relative z-10 mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-            <div className="flex flex-col items-center gap-3 text-center text-sm">
-              {/* Real anchor, not a JS-injected link: every public page is a
-                  topically relevant backlink to the marketing site, and crawlers
-                  need it in the server-rendered payload. Deliberately not
-                  nofollowed — that would defeat the purpose. Destination is
-                  conferenceos.io; we do not own the .com. */}
-              <p>
-                <a
-                  href="https://conferenceos.io"
-                  target="_blank"
-                  rel="noopener"
-                  className={
-                    isBroadside
-                      ? 'underline decoration-stone-400 underline-offset-2 transition-colors hover:text-stone-900'
-                      : 'underline decoration-white/30 underline-offset-2 transition-colors hover:text-white'
-                  }
-                >
-                  Powered by ConferenceOS
-                </a>{' '}
-                — the first AI-native, agent-run conference operating system.
-              </p>
-              <p>
-                {COPYRIGHT_NOTICE}. ConferenceOS is open source under the{' '}
-                <a href={LICENSE_URL} className="underline" rel="license noopener noreferrer" target="_blank">
-                  {LICENSE_NAME}
-                </a>
-                {' '}·{' '}
-                <a href={sourceCodeUrl()} className="underline" rel="noopener noreferrer" target="_blank">
-                  Source code
-                </a>
-                . ConferenceOS is a trademark of Mark R. Hinkle.
-              </p>
-            </div>
-          </div>
-        </footer>
-      ) : null}
+          scoped and we do not double-foot. */}
+      {!eventSlug ? <ParentSiteFooter isBroadside={isBroadside} columns={siteFooterColumns} legalLinks={siteFooterLegal} blurb={footerBlurb} regionLine={footerRegionLine} /> : null}
       </div>
     </HomepageCampaignPhaseProvider>
   );

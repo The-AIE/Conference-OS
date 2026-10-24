@@ -128,7 +128,7 @@ import { getSiteFooterTool, updateSiteFooterTool } from '@/lib/mcp-tools/site-fo
 import { replaceSiteFooterNav } from '@/lib/nav-items-actions';
 import { ORG_ROOT_BRANDING_CACHE_TAG } from '@/lib/organization-root-branding';
 import { siteFooterBrandingCacheTag } from '@/lib/site-footer-write';
-import { ATAI_FOOTER_COLUMNS, ATAI_FOOTER_LEGAL_LINKS } from '@/lib/atai-site-chrome';
+import { DEFAULT_SITE_FOOTER_LEGAL_LINKS } from '@/lib/nav-items';
 
 const cosAdmin: McpAuthContext = {
   keyId: 'key_cos',
@@ -278,29 +278,17 @@ describe('get_site_footer (#2283)', () => {
     expect(store.reads).toBe(0);
   });
 
-  it('reports the built-in columns and legal links when nothing is saved', async () => {
+  it('reports no columns and the product legal links when nothing is saved', async () => {
     store.org = { id: 'org-1', blurb: null, location: null };
     const result = await getSiteFooterTool({}, cosAdmin, null);
     expect(result.source).toEqual({ columns: 'default', legalLinks: 'default' });
-    expect(result.columns.map((column) => column.label)).toEqual(
-      ATAI_FOOTER_COLUMNS.map((column) => column.label)
-    );
-    expect(result.columns[0]?.links.map((link) => link.href)).toEqual(
-      ATAI_FOOTER_COLUMNS[0]?.children.map((link) => link.href)
-    );
+    expect(result.columns).toEqual([]);
     expect(result.legalLinks.map((link) => link.label)).toEqual(
-      ATAI_FOOTER_LEGAL_LINKS.map((link) => link.label)
+      DEFAULT_SITE_FOOTER_LEGAL_LINKS.map((link) => link.label)
     );
-    expect(result.legalLinks.map((link) => link.label)).not.toContain('Terms of Service');
-    const newsletter = result.columns
-      .flatMap((column) => column.links)
-      .find((link) => link.label === 'Newsletter');
-    expect(newsletter?.external).toBe(true);
-    const contact = result.columns
-      .flatMap((column) => column.links)
-      .find((link) => link.label === 'Contact Us');
-    expect(contact?.href).toBe('https://allthingsai.org/contact');
-    expect(contact?.external).toBe(false);
+    expect(result.legalLinks.map((link) => link.href)).toEqual(
+      DEFAULT_SITE_FOOTER_LEGAL_LINKS.map((link) => link.href)
+    );
     expect(result.blurb).toBeNull();
     expect(result.regionLine).toBeNull();
     expect(JSON.stringify(result)).not.toContain('Powered by ConferenceOS');
@@ -540,9 +528,7 @@ describe('update_site_footer (#2283)', () => {
     seedSavedFooter();
     const result = await updateSiteFooterTool({ columns: [] }, cosAdmin, null);
     expect(result.source.columns).toBe('default');
-    expect(result.columns.map((item) => item.label)).toEqual(
-      ATAI_FOOTER_COLUMNS.map((item) => item.label)
-    );
+    expect(result.columns).toEqual([]);
     expect(store.rows.some((row) => row.placement === 'FOOTER')).toBe(false);
     expect(result.source.legalLinks).toBe('db');
     expect(result.legalLinks.map((link) => link.label)).toEqual(['Old legal']);
@@ -557,7 +543,7 @@ describe('update_site_footer (#2283)', () => {
     );
     expect(result.source.legalLinks).toBe('default');
     expect(result.legalLinks.map((link) => link.label)).toEqual(
-      ATAI_FOOTER_LEGAL_LINKS.map((link) => link.label)
+      DEFAULT_SITE_FOOTER_LEGAL_LINKS.map((link) => link.label)
     );
     expect(store.rows.some((row) => row.placement === 'FOOTER_LEGAL')).toBe(false);
     expect(result.source.columns).toBe('db');

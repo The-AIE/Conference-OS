@@ -12,16 +12,13 @@
  * footer materializer uses — there is no second validator.
  *
  * "Powered by ConferenceOS" is not a field here. It stays a fixed anchor in
- * `AtaiSiteFooter`.
+ * `ParentSiteFooter`.
  */
 
 import { revalidatePath, revalidateTag } from 'next/cache';
 import type { NavPlacement, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
-import {
-  ATAI_FOOTER_COLUMNS,
-  ATAI_FOOTER_LEGAL_LINKS,
-} from '@/lib/atai-site-chrome';
+import { DEFAULT_SITE_FOOTER_LEGAL_LINKS } from '@/lib/nav-items';
 import { validateNavHref } from '@/lib/nav-href-validate';
 
 /**
@@ -167,29 +164,17 @@ function toLink(row: FooterRow): SiteFooterLinkView {
   };
 }
 
+/** The product footer does not ship tenant columns. Unsaved means none. */
 function defaultColumns(): SiteFooterColumnView[] {
-  return ATAI_FOOTER_COLUMNS.map((column, order) => ({
-    id: `default:column:${order}`,
-    label: column.label,
-    visible: true,
-    order,
-    links: column.children.map((link, linkOrder) => ({
-      id: `default:column:${order}:link:${linkOrder}`,
-      label: link.label,
-      href: link.href,
-      external: link.newTab === true,
-      visible: true,
-      order: linkOrder,
-    })),
-  }));
+  return [];
 }
 
 function defaultLegalLinks(): SiteFooterLinkView[] {
-  return ATAI_FOOTER_LEGAL_LINKS.map((link, order) => ({
+  return DEFAULT_SITE_FOOTER_LEGAL_LINKS.map((link, order) => ({
     id: `default:legal:${order}`,
     label: link.label,
     href: link.href,
-    external: link.newTab === true,
+    external: link.external === true,
     visible: true,
     order,
   }));
