@@ -1,0 +1,74 @@
+{
+  "_example": true,
+  "_comment": "FICTIONAL. This file is the open-source sample, not a live install. Neon project ids and endpoint fingerprints use the example- / ep-example- sentinels and must not be copied into a real map. Runtime resolution order: INSTALL_DATABASE_MAP_JSON (the JSON document), else INSTALL_DATABASE_MAP_PATH (an uncommitted file), else config/install-database-map.json (gitignored local file), else this example. In a Vercel build (VERCEL=1, or VERCEL_ENV production|preview — even when VITEST is set) or in CI when VERCEL_ENV is absent and the unit runner is not running, a missing, unparseable, or example-valued map fails the database guard. Local npm run dev warns and continues. The install keys match .github/workflows/production-migrate.yml choice options; renaming a key without that workflow (lane C2, not this change) fails assertCommittedWorkflowInstallChoices. The pinned entry's vercelProject is example-install; its key stays conference-os-ata until lane C2 renames the workflow choice. pinBranch and branchPrefix are neutral. PROTECTED_DATABASE_HOSTS may only add hosts.",
+  "neonOrgId": "org-example-00000000",
+  "defaultDatabaseName": "neondb",
+  "installs": {
+    "conference-os-vercel": {
+      "slug": "canonical",
+      "vercelProject": "conference-os-vercel",
+      "pinBranch": "release",
+      "controlledApplyBranch": "release",
+      "branchPrefix": null,
+      "neon": {
+        "production": {
+          "projectId": "example-prod-1234",
+          "projectName": "example-conf-production",
+          "branch": "main",
+          "endpointFingerprint": "ep-example-prod"
+        },
+        "preview": {
+          "projectId": "example-preview-1234",
+          "projectName": "example-conf-preview",
+          "branch": "main",
+          "previewBranchPrefix": "preview/",
+          "endpointFingerprint": "ep-example-nonprod"
+        }
+      }
+    },
+    "conference-os-ata": {
+      "slug": "pinned",
+      "vercelProject": "example-install",
+      "pinBranch": "pinned/release",
+      "controlledApplyBranch": "pinned/release",
+      "branchPrefix": "pinned/",
+      "neon": {
+        "production": {
+          "projectId": "example-pinned-1234",
+          "projectName": "example-conf-pinned",
+          "branch": "main",
+          "endpointFingerprint": "ep-example-pinned"
+        },
+        "preview": {
+          "projectId": "example-pinned-1234",
+          "projectName": "example-conf-pinned",
+          "branch": "main",
+          "previewBranchPrefix": "preview/",
+          "endpointFingerprint": "ep-example-stage"
+        }
+      }
+    },
+    "conference-os-demo": {
+      "slug": "demo",
+      "vercelProject": "conference-os-demo",
+      "pinBranch": null,
+      "controlledApplyBranch": "release",
+      "branchPrefix": null,
+      "neon": {
+        "production": {
+          "projectId": "example-demo-1234",
+          "projectName": "example-conf-demo",
+          "branch": "main",
+          "endpointFingerprint": "ep-example-demo"
+        },
+        "preview": {
+          "projectId": "example-demo-preview-1234",
+          "projectName": "example-conf-demo-staging",
+          "branch": "main",
+          "previewBranchPrefix": "preview/",
+          "endpointFingerprint": "ep-example-sandbox"
+        }
+      }
+    }
+  }
+}
