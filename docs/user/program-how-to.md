@@ -45,6 +45,14 @@ contact channel.
 available, and every submission remains scoped to the event. Closing the CFP
 stops new submissions; it does not delete existing proposals.
 
+When Beehiiv is the deployment email provider, a new proposal also adds the
+submitter to that publication. The tag defaults to "{event start year}
+Speaker Submissions" (the year of the event start, in the event timezone).
+Override the list on the event **ESP** page under **CFP submission tags**
+(comma-separated). Leave it blank to keep the default. A Beehiiv failure
+does not reject the proposal. The form tells the speaker they will receive
+speaker-program email about the event. There is no separate checkbox.
+
 ## Invite and manage reviewers
 
 1. In **CFP → Reviewers**, add the reviewer's email and optional name.

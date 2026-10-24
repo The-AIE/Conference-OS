@@ -190,6 +190,56 @@ describe("preserveKnownConfigKeys", () => {
       expect(result).toEqual({ notes: "kept" });
     }
   });
+
+  it("preserves a canonical cfpSubmissionTags list and drops a malformed one (#2309)", () => {
+    const kept = preserveKnownConfigKeys(
+      {
+        cfpSubmissionTags: ["  2027 Speaker Submissions  ", "2027 Speaker Submissions", "Alumni"],
+        signupRouting: {
+          registrationSignupFlowId: "flow_reg",
+          apiKey: "must-not-survive",
+        },
+        notes: "kept",
+      },
+      "beehiiv",
+    );
+    expect(kept.cfpSubmissionTags).toEqual(["2027 Speaker Submissions", "Alumni"]);
+    expect(kept.signupRouting).toEqual({ registrationSignupFlowId: "flow_reg" });
+    expect(kept.notes).toBe("kept");
+    expect(JSON.stringify(kept)).not.toMatch(/must-not-survive|apiKey/);
+
+    expect(() =>
+      preserveKnownConfigKeys(
+        { cfpSubmissionTags: { tag: "nope" }, notes: "kept" },
+        "beehiiv",
+      ),
+    ).not.toThrow();
+    expect(
+      preserveKnownConfigKeys(
+        { cfpSubmissionTags: { tag: "nope" }, notes: "kept" },
+        "beehiiv",
+      ),
+    ).toEqual({ notes: "kept" });
+    expect(
+      preserveKnownConfigKeys(
+        { cfpSubmissionTags: ["Alpha", 1], notes: "kept" },
+        "beehiiv",
+      ),
+    ).toEqual({ notes: "kept" });
+  });
+
+  it("does not preserve cfpSubmissionTags when the caller is about to write that key (#2309)", () => {
+    const result = preserveKnownConfigKeys(
+      {
+        cfpSubmissionTags: ["Old"],
+        signupRouting: { newsletterBoxSignupFlowId: "flow_1" },
+      },
+      "beehiiv",
+      new Set(["cfpSubmissionTags"]),
+    );
+    expect(result.cfpSubmissionTags).toBeUndefined();
+    expect(result.signupRouting).toEqual({ newsletterBoxSignupFlowId: "flow_1" });
+  });
 });
 
 // #988 PR #1012 round 3: the first attempted fix for the same collision

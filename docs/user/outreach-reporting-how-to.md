@@ -122,6 +122,9 @@ surface. It does not bypass ticket eligibility or registration rules.
 5. Compare a sample and count before enabling a sync.
 6. Record the direction and ownership of the sync so operators know which
    system is authoritative.
+7. On the event ESP page, set **CFP submission tags** if new talk proposals
+   should wear something other than the default "{event start year} Speaker
+   Submissions". Leave the field blank to keep that default.
 
 An account toggle permits supported connection tests or status management; it
 does not authorize new ad spend, pricing, audience expansion, or campaign

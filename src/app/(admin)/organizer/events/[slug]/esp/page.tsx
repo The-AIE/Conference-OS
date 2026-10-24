@@ -15,6 +15,10 @@ import {
   CUSTOM_QUESTION_MAPPING_ENABLED,
   parseStoredFieldMappings,
 } from "@/lib/esp/field-mapping";
+import {
+  defaultCfpSubmissionTags,
+  parseCfpSubmissionTags,
+} from "@/lib/esp/cfp-submission-tags";
 import { reconstructSignupRoutingConfig } from "@/lib/esp/signup-routing";
 import { resolveBeehiivSubscribeTarget } from "@/lib/esp/newsletter-subscribe";
 import { BeehiivProvider } from "@/lib/esp/providers/beehiiv";
@@ -65,6 +69,8 @@ export default async function EspPage(props: EspPageProps) {
       id: true,
       name: true,
       slug: true,
+      startDate: true,
+      timezone: true,
       espEnabled: true,
       espProvider: true,
       espListId: true,
@@ -161,6 +167,16 @@ export default async function EspPage(props: EspPageProps) {
   const initialSelectedRegistrationFlowId =
     storedSignupRouting?.registrationSignupFlowId ?? null;
 
+  const initialCfpSubmissionTags =
+    parseCfpSubmissionTags(
+      (fieldMappingIntegration?.config as Record<string, unknown> | null)
+        ?.cfpSubmissionTags,
+    ) ?? [];
+  const cfpSubmissionTagDefault =
+    event.startDate instanceof Date && !Number.isNaN(event.startDate.getTime())
+      ? defaultCfpSubmissionTags(event.startDate, event.timezone)[0]
+      : "";
+
   const signupRoutingTarget = resolveBeehiivSubscribeTarget({
     slug: event.slug,
     ...siteBinding,
@@ -189,7 +205,8 @@ export default async function EspPage(props: EspPageProps) {
         </p>
         <h1 className="mt-1 text-3xl font-bold text-white">{event.name}</h1>
         <p className="text-gray-400">
-          Per-event sync, field mapping, and signup routing. Provider and list
+          Per-event sync, field mapping, signup routing, and CFP submission
+          tags. Provider and list
           ID are deployment-wide — edit under{" "}
           <Link
             href="/organizer/admin/esp"
@@ -226,6 +243,8 @@ export default async function EspPage(props: EspPageProps) {
         initialSelectedSignupFlowId={initialSelectedFlowId}
         initialSelectedRegistrationFlowId={initialSelectedRegistrationFlowId}
         signupFlowsError={signupFlowsError}
+        initialCfpSubmissionTags={initialCfpSubmissionTags}
+        cfpSubmissionTagDefault={cfpSubmissionTagDefault}
       />
     </div>
   );

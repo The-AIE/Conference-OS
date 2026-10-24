@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => ({
   notifyCfpReceived: vi.fn(),
   notifySlackCfpSubmission: vi.fn(),
   resolveAvatarUrl: vi.fn(),
+  subscribeCfpSubmitterToEsp: vi.fn(),
+  after: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -62,6 +64,12 @@ vi.mock('@/lib/integrations/discord-notifications', () => ({
   notifyDiscordAnnouncement: vi.fn(),
   retryFailedDiscordRegistrationConfirmation: vi.fn(),
 }));
+vi.mock('@/lib/esp/cfp-submission-subscribe', () => ({
+  subscribeCfpSubmitterToEsp: mocks.subscribeCfpSubmitterToEsp,
+}));
+// Same shape as tests/unit/registration-recovery-email.test.ts: record the
+// callback and do not run it until the assertion asks.
+vi.mock('next/server', () => ({ after: mocks.after }));
 
 import { submitCfpProposal } from '../../src/app/(public)/events/[eventSlug]/cfp/actions';
 
@@ -130,6 +138,7 @@ describe('submitCfpProposal input boundary', () => {
     mocks.notifyCfpReceived.mockResolvedValue({ emailed: true, commType: 'CFP_RECEIVED' });
     mocks.notifySlackCfpSubmission.mockResolvedValue(undefined);
     mocks.resolveAvatarUrl.mockReturnValue(null);
+    mocks.subscribeCfpSubmitterToEsp.mockResolvedValue({ status: 'skipped' });
   });
 
   it('rejects a new proposal from a signed-out caller before any write', async () => {
@@ -669,5 +678,133 @@ describe('submitCfpProposal input boundary', () => {
         eventName: 'Cosmic\r\nBcc: attacker@example.com\u0000 2027',
       })
     );
+  });
+
+  it('schedules Beehiiv subscribe once after the response and still succeeds when that helper throws (#2309)', async () => {
+    mocks.subscribeCfpSubmitterToEsp.mockRejectedValue(new Error('beehiiv down'));
+
+    await expect(submitCfpProposal('event-1', requestId, validProposal)).resolves.toEqual({
+      success: true,
+      data: {
+        submissionId: requestId,
+        message: 'Your CFP submission has been received successfully',
+      },
+    });
+    // The provider work is not part of the response.
+    expect(mocks.subscribeCfpSubmitterToEsp).not.toHaveBeenCalled();
+    expect(mocks.after).toHaveBeenCalledTimes(1);
+
+    await expect(mocks.after.mock.calls[0][0]()).rejects.toThrow('beehiiv down');
+    expect(mocks.subscribeCfpSubmitterToEsp).toHaveBeenCalledTimes(1);
+    expect(mocks.subscribeCfpSubmitterToEsp).toHaveBeenCalledWith({
+      submissionId: requestId,
+      verifiedAccountEmails: ['ada@example.com'],
+    });
+  });
+
+  it('stores a proposal that uses someone else\'s email and passes only the account\'s verified emails (#2309)', async () => {
+    mocks.getCurrentUser.mockResolvedValue({
+      id: 'user_1',
+      email: 'owner@example.com',
+      verifiedEmails: ['owner@example.com'],
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      imageUrl: null,
+      role: 'USER',
+    });
+
+    await expect(submitCfpProposal('event-1', requestId, validProposal)).resolves.toMatchObject({
+      success: true,
+      data: { submissionId: requestId },
+    });
+    expect(mocks.cfpSubmissionCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.after).toHaveBeenCalledTimes(1);
+    await mocks.after.mock.calls[0][0]();
+    expect(mocks.subscribeCfpSubmitterToEsp).toHaveBeenCalledWith({
+      submissionId: requestId,
+      verifiedAccountEmails: ['owner@example.com'],
+    });
+    const passed = mocks.subscribeCfpSubmitterToEsp.mock.calls[0][0] as {
+      verifiedAccountEmails: string[];
+    };
+    expect(passed.verifiedAccountEmails).not.toContain('ada@example.com');
+  });
+
+  it('passes a case-different proposal email that matches the account (#2309)', async () => {
+    const proposal = { ...validProposal, email: 'ADA@Example.com' };
+    requestId = await createCfpRequestId(
+      'event-1',
+      cfpSubmissionSchema.parse(proposal),
+      REQUEST_NONCE
+    );
+
+    await expect(submitCfpProposal('event-1', requestId, proposal)).resolves.toMatchObject({
+      success: true,
+    });
+    await mocks.after.mock.calls[0][0]();
+    expect(mocks.subscribeCfpSubmitterToEsp).toHaveBeenCalledWith({
+      submissionId: requestId,
+      verifiedAccountEmails: ['ada@example.com'],
+    });
+  });
+
+  it('does not crash when the identity has an email and no verifiedEmails array (#2309)', async () => {
+    mocks.getCurrentUser.mockResolvedValue({
+      id: 'test-mode-attendee',
+      email: 'attendee@test-mode.conferenceos.invalid',
+      firstName: 'Test',
+      lastName: 'Attendee',
+      imageUrl: null,
+      role: 'attendee',
+    });
+
+    await expect(submitCfpProposal('event-1', requestId, validProposal)).resolves.toMatchObject({
+      success: true,
+    });
+    await mocks.after.mock.calls[0][0]();
+    expect(mocks.subscribeCfpSubmitterToEsp).toHaveBeenCalledWith({
+      submissionId: requestId,
+      verifiedAccountEmails: ['attendee@test-mode.conferenceos.invalid'],
+    });
+  });
+
+  it('does not subscribe on a request-id replay (#2309)', async () => {
+    mocks.cfpSubmissionFindUnique.mockResolvedValue(storedSubmission());
+    mocks.notifyCfpReceived.mockResolvedValue({
+      emailed: false,
+      commType: 'CFP_RECEIVED',
+      alreadySent: true,
+    });
+
+    await expect(submitCfpProposal('event-1', requestId, validProposal)).resolves.toMatchObject({
+      success: true,
+    });
+    expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
+    expect(mocks.after).not.toHaveBeenCalled();
+    expect(mocks.subscribeCfpSubmitterToEsp).not.toHaveBeenCalled();
+  });
+
+  it('does not subscribe when a concurrent create loses the uniqueness race (#2309)', async () => {
+    mocks.cfpSubmissionFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(storedSubmission());
+    mocks.cfpSubmissionCreate.mockRejectedValue(
+      Object.assign(new Error('duplicate'), { code: 'P2002' })
+    );
+
+    await expect(submitCfpProposal('event-1', requestId, validProposal)).resolves.toMatchObject({
+      success: true,
+    });
+    expect(mocks.after).not.toHaveBeenCalled();
+    expect(mocks.subscribeCfpSubmitterToEsp).not.toHaveBeenCalled();
+  });
+
+  it('does not subscribe when the proposal is rejected before a write (#2309)', async () => {
+    await expect(
+      submitCfpProposal('event-1', requestId, { ...validProposal, talkFormat: 'WEBINAR' })
+    ).resolves.toMatchObject({ success: false });
+    expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
+    expect(mocks.after).not.toHaveBeenCalled();
+    expect(mocks.subscribeCfpSubmitterToEsp).not.toHaveBeenCalled();
   });
 });

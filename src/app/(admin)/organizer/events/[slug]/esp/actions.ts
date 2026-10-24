@@ -30,6 +30,7 @@ import type {
   BeehiivSignupFlowSummary,
 } from "@/lib/esp/providers/beehiiv";
 import { reconstructSignupRoutingConfig } from "@/lib/esp/signup-routing";
+import { saveBeehiivCfpSubmissionTagsAction as saveBeehiivCfpSubmissionTagsImpl } from "./actions/cfp-submission-tags";
 
 const log = createLogger("slug-esp-actions");
 
@@ -727,4 +728,14 @@ export async function saveBeehiivSignupRoutingAction(
           : "Failed to save signup routing configuration",
     };
   }
+}
+
+// #2309. The implementation lives in ./actions/cfp-submission-tags so this file
+// stays under the 800-line actions budget. "use server" files may not
+// re-export, so this is a local async wrapper.
+export async function saveBeehiivCfpSubmissionTagsAction(
+  eventSlug: string,
+  tagsText: string,
+): Promise<Awaited<ReturnType<typeof saveBeehiivCfpSubmissionTagsImpl>>> {
+  return saveBeehiivCfpSubmissionTagsImpl(eventSlug, tagsText);
 }

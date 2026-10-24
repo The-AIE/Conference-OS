@@ -15,6 +15,7 @@ import type {
   SourceFieldDescriptor,
 } from "@/lib/esp/field-mapping";
 import type { BeehiivSignupFlowSummary } from "@/lib/esp/providers/beehiiv";
+import CfpSubmissionTagsEditor from "./cfp-submission-tags-editor";
 import FieldMappingEditor from "./field-mapping-editor";
 import SignupRoutingEditor from "./signup-routing-editor";
 
@@ -57,6 +58,9 @@ interface EspDashboardProps {
   initialSelectedSignupFlowId: string | null;
   initialSelectedRegistrationFlowId?: string | null;
   signupFlowsError?: string;
+  initialCfpSubmissionTags?: string[];
+  /** Shown as placeholder and help text when the tag list is blank. */
+  cfpSubmissionTagDefault?: string;
 }
 
 function statusBadgeClasses(status: BeehiivConnectionStatus): string {
@@ -89,6 +93,8 @@ export default function EspDashboard({
   initialSelectedSignupFlowId,
   initialSelectedRegistrationFlowId = null,
   signupFlowsError,
+  initialCfpSubmissionTags = [],
+  cfpSubmissionTagDefault = "",
 }: EspDashboardProps) {
   const router = useRouter();
   const [isSyncing, setIsSyncing] = useState(false);
@@ -289,6 +295,12 @@ export default function EspDashboard({
         initialSelectedFlowId={initialSelectedSignupFlowId}
         initialSelectedRegistrationFlowId={initialSelectedRegistrationFlowId}
         flowsError={signupFlowsError}
+      />
+
+      <CfpSubmissionTagsEditor
+        eventSlug={event.slug}
+        initialTags={initialCfpSubmissionTags}
+        defaultTag={cfpSubmissionTagDefault}
       />
 
       {/* Sync Statistics Card */}

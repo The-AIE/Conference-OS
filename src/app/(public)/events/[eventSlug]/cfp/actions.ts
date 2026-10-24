@@ -25,10 +25,12 @@ import {
 } from '@/lib/cfp-validation';
 import { normalizeSafeText } from '@/lib/input-security';
 import { recordRecordingPhotoRelease } from '@/lib/recording-release-consent';
+import { subscribeCfpSubmitterToEsp } from '@/lib/esp/cfp-submission-subscribe';
 import { tryAwardEligibleBadges } from '@/lib/badges';
 import { tryAwardKarma } from '@/lib/karma';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import { revalidatePath } from 'next/cache';
+import { after } from 'next/server';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
@@ -38,6 +40,7 @@ import { parseCfpCommunicationSettingsInput } from '@/lib/cfp-templates';
 import { sendEmail } from '@/lib/resend';
 import { findIdsByEmail } from '@/lib/people/email-match';
 import { callerHasVerifiedEmail } from '@/lib/people/normalize';
+import { actorVerifiedEmails } from '@/lib/identity/verified-emails';
 import type { VerifiedEmailSource } from '@/lib/identity/verified-emails';
 
 const log = createLogger("eventslug-cfp-actions");
@@ -244,6 +247,26 @@ export async function submitCfpProposal(
           },
         });
         createdThisRequest = true;
+
+        // #2309: schedule the Beehiiv push after the response so two provider
+        // round trips cannot hold the speaker's submit. Only `after()`
+        // registration is caught here; the helper never throws. This line
+        // runs only after create succeeded, so a replay never schedules it.
+        try {
+          // Captured before the callback: `submission` is a let, so TS will
+          // not narrow it inside a closure that runs after this function.
+          // The helper refuses an address this account has not verified.
+          const submissionId = submission.id;
+          const verifiedAccountEmails = actorVerifiedEmails(currentUser);
+          after(() =>
+            subscribeCfpSubmitterToEsp({ submissionId, verifiedAccountEmails }),
+          );
+        } catch (error) {
+          log.error('Failed to schedule CFP submitter ESP subscribe:', error, {
+            eventSlug: event.slug,
+            submissionId: submission.id,
+          });
+        }
 
         // #795: evidence row for recording/photo release at CFP commit.
         try {

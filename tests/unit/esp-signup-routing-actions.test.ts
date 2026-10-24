@@ -83,6 +83,7 @@ vi.mock("@/lib/esp/providers/beehiiv", () => ({
 
 import {
   getBeehiivSignupRoutingConfigAction,
+  saveBeehiivCfpSubmissionTagsAction,
   saveBeehiivSignupRoutingAction,
 } from "../../src/app/(admin)/organizer/events/[slug]/esp/actions";
 
@@ -334,5 +335,133 @@ describe("saveBeehiivSignupRoutingAction", () => {
     // come from the SAME read (inside the transaction), so a retry re-runs
     // both together instead of retrying the write against a stale merge.
     expect(mocks.eventIntegrationFindUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves an existing cfpSubmissionTags list when saving signup routing (#2309)", async () => {
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        fieldMappings: [
+          { id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" },
+        ],
+        cfpSubmissionTags: ["  2027 Speaker Submissions  ", "Alumni"],
+      },
+    });
+
+    const result = await saveBeehiivSignupRoutingAction(SLUG, "flow_1");
+
+    expect(result.success).toBe(true);
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0];
+    expect(call.update.config).toEqual({
+      fieldMappings: [
+        { id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" },
+      ],
+      cfpSubmissionTags: ["2027 Speaker Submissions", "Alumni"],
+      signupRouting: { newsletterBoxSignupFlowId: "flow_1" },
+    });
+  });
+
+  it("drops a malformed cfpSubmissionTags value instead of crashing (#2309)", async () => {
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        cfpSubmissionTags: { tag: "nope" },
+        fieldMappings: [
+          { id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" },
+        ],
+      },
+    });
+
+    const result = await saveBeehiivSignupRoutingAction(SLUG, "flow_1");
+
+    expect(result.success).toBe(true);
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0];
+    expect(call.update.config.cfpSubmissionTags).toBeUndefined();
+    expect(call.update.config.fieldMappings).toEqual([
+      { id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" },
+    ]);
+    expect(call.update.config.signupRouting).toEqual({
+      newsletterBoxSignupFlowId: "flow_1",
+    });
+  });
+});
+
+const FIELD_MAPPING = [
+  { id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" },
+];
+
+describe("saveBeehiivCfpSubmissionTagsAction", () => {
+  it("rejects a non-admin", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("not admin"));
+    const result = await saveBeehiivCfpSubmissionTagsAction(SLUG, "Alumni");
+    expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.eventIntegrationUpsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-string payload", async () => {
+    const result = await saveBeehiivCfpSubmissionTagsAction(
+      SLUG,
+      42 as unknown as string,
+    );
+    expect(result).toEqual({ success: false, error: "Invalid CFP submission tags" });
+    expect(mocks.eventIntegrationUpsert).not.toHaveBeenCalled();
+  });
+
+  it("returns Event not found for an unknown slug", async () => {
+    mocks.eventFindUnique.mockResolvedValue(null);
+    const result = await saveBeehiivCfpSubmissionTagsAction(SLUG, "Alumni");
+    expect(result).toEqual({ success: false, error: "Event not found" });
+  });
+
+  it("preserves signupRouting and fieldMappings when saving tags (#2309)", async () => {
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        signupRouting: {
+          newsletterBoxSignupFlowId: "flow_1",
+          registrationSignupFlowId: "flow_reg",
+          apiKey: "must-not-survive",
+        },
+        fieldMappings: FIELD_MAPPING,
+        notes: "organizer note",
+      },
+    });
+
+    const result = await saveBeehiivCfpSubmissionTagsAction(
+      SLUG,
+      " Alpha , Alpha, Beta ",
+    );
+
+    expect(result).toEqual({ success: true, tags: ["Alpha", "Beta"] });
+    expect(mocks.listSignupFlows).not.toHaveBeenCalled();
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0];
+    expect(call.update.config).toEqual({
+      notes: "organizer note",
+      fieldMappings: FIELD_MAPPING,
+      signupRouting: {
+        newsletterBoxSignupFlowId: "flow_1",
+        registrationSignupFlowId: "flow_reg",
+      },
+      cfpSubmissionTags: ["Alpha", "Beta"],
+    });
+    expect(JSON.stringify(call.update.config)).not.toMatch(/must-not-survive|apiKey/);
+  });
+
+  it("deletes the tag key when the field is blank and still keeps sibling keys", async () => {
+    mocks.eventFindUnique.mockResolvedValue(DISCONNECTED_EVENT);
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        cfpSubmissionTags: ["Old"],
+        signupRouting: { newsletterBoxSignupFlowId: "flow_1" },
+        fieldMappings: FIELD_MAPPING,
+      },
+    });
+
+    const result = await saveBeehiivCfpSubmissionTagsAction(SLUG, "  ,  ");
+
+    expect(result).toEqual({ success: true, tags: [] });
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0];
+    expect(call.update.config.cfpSubmissionTags).toBeUndefined();
+    expect(call.update.config.signupRouting).toEqual({
+      newsletterBoxSignupFlowId: "flow_1",
+    });
+    expect(call.update.config.fieldMappings).toEqual(FIELD_MAPPING);
   });
 });

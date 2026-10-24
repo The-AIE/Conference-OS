@@ -171,6 +171,9 @@ describe('shared CFP validation', () => {
     expect(form).toContain('submitCfpProposal(event.id, requestId, data)');
     expect(form).not.toContain('const cfpFormSchema =');
     expect(form).toContain('recordingRelease');
+    expect(form).toContain(
+      'By submitting, you agree to receive speaker-program email about {event.name}.',
+    );
     expect(action).toContain("cfpSubmissionSchema");
     expect(action).toContain("from '@/lib/cfp-validation'");
     expect(action).toContain('recordRecordingPhotoRelease');

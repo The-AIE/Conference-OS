@@ -13,6 +13,7 @@
  * integration ids automatically fall back to GENERIC_CONFIG_FIELDS.
  */
 
+import { parseCfpSubmissionTags } from "@/lib/esp/cfp-submission-tags";
 import { reconstructPlausibleFieldMappingsArray } from "@/lib/esp/field-mapping";
 import { reconstructSignupRoutingConfig } from "@/lib/esp/signup-routing";
 
@@ -347,6 +348,11 @@ const KNOWN_FOREIGN_CONFIG_KEYS: Readonly<
     // integration row alongside the ESP-config form and the field-mapping
     // engine above. Same reconstruct-not-preserve discipline.
     signupRouting: (value) => reconstructSignupRoutingConfig(value),
+    // #2309: tags applied when a new CFP submission is pushed to Beehiiv,
+    // written by saveBeehiivCfpSubmissionTagsAction on this same row.
+    // Same reconstruct-not-preserve discipline: a non-array or an array
+    // that is not entirely strings is dropped rather than stored raw.
+    cfpSubmissionTags: (value) => parseCfpSubmissionTags(value),
   },
 };
 

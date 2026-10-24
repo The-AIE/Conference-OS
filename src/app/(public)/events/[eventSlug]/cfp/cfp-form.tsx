@@ -859,6 +859,10 @@ export default function CfpForm({
                 </dl>
               </div>
 
+              <p className="text-sm text-gray-600">
+                By submitting, you agree to receive speaker-program email about {event.name}.
+              </p>
+
               <div className="flex justify-between">
                 <button
                   type="button"

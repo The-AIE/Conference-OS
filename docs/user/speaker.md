@@ -20,6 +20,10 @@ session proposal form._
    and learning outcome.
 5. Review every field before submitting and keep the confirmation.
 
+Next to the submit button, the form says that submitting agrees to
+speaker-program email about the event. That sentence is the notice. There
+is no separate checkbox.
+
 Submit only material you are authorized to present. Do not put confidential
 employer information, secrets, attendee data, or private contact information in
 the abstract.
