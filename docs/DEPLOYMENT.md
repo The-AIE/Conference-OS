@@ -214,10 +214,11 @@ database.
 Build Step** (Settings → Build and Deployment). The live command is the
 project field `commandForIgnoringBuildStep` on `GET /v9/projects/{id}`
 (writable with the same projects API). It is not dashboard-only and it
-is not "only verifiable behaviourally." `scripts/ata-preview-rule.mjs`
-reconciles this file, [`docs/runbooks/ata-upgrade.md`](./runbooks/ata-upgrade.md)
-§1, and `scripts/rehearse-install-upgrade.mjs`; `node scripts/ata-preview-rule.mjs --live`
-re-reads the API (needs `VERCEL_TOKEN`; not part of the default test run).
+is not "only verifiable behaviourally." Re-read it from the API
+(needs a Vercel token) and compare it with this file,
+[`docs/runbooks/ata-upgrade.md`](./runbooks/ata-upgrade.md) §1, and
+`scripts/rehearse-install-upgrade.mjs`. The script that automated that
+comparison is being retired with the ATA split.
 
 Vercel semantics: **exit 1 = BUILD, exit 0 = SKIP.** The two projects
 do **not** share a rule.
@@ -274,7 +275,8 @@ PR-branch noise.
   live `commandForIgnoringBuildStep` no longer matches this file. Do not
   treat it as a deliberate pass. Do **not** promote an ATA release, skip
   a rehearsal deployment, or assume a preview-clone migration check ran.
-  Re-read the setting (`node scripts/ata-preview-rule.mjs --live`) and
+  Re-read the setting (`GET /v9/projects/{id}`, field
+  `commandForIgnoringBuildStep`) and
   obtain a READY rehearsal preview before any ATA release promotion.
 - **`ata/*` branch** on `conference-os-demo`: expected skip. Demo has no
   `ata/*` exception.

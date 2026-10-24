@@ -76,7 +76,7 @@ no useful error beyond the build log. That prefix is a live Vercel project
 setting, not something this repo enforces: `scripts/rehearse-install-upgrade.mjs`
 keeps rehearsal names under `ata/` because of it, and the rehearsal path
 skips silently if the setting changes. Re-read with
-`node scripts/ata-preview-rule.mjs --live` (needs `VERCEL_TOKEN`).
+`GET /v9/projects/{id}` and compare `commandForIgnoringBuildStep` (needs a Vercel token).
 
 ## 2. Safe upgrade testing (Preview-branch database cloning)
 
