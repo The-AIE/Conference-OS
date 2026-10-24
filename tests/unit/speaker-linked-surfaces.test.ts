@@ -5,7 +5,7 @@
 
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
@@ -622,5 +622,78 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
     const years = await loadSpeakerWallSessions([], 24);
     expect(years[0]!.rows).toEqual([pastRow('a1', 'user_alex_a')]);
     expectNoAlexProfile(years);
+  });
+});
+
+describe('event speakers page CFP invitation keeps linked cards (#2079)', () => {
+  const NOW = new Date('2026-10-15T15:00:00.000Z');
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function renderInvitation(options: {
+    cfpOpen: boolean;
+    status?: string;
+    broadside?: boolean;
+    cfpCloseDate?: Date | null;
+  }) {
+    mocks.eventFindUnique.mockResolvedValue({
+      slug: 'ata-2026',
+      name: 'Northwind Summit',
+      scheduleStatus: 'PUBLISHED',
+      startDate: new Date('2027-04-20T15:00:00.000Z'),
+      endDate: new Date('2027-04-22T22:00:00.000Z'),
+      timezone: 'America/New_York',
+      status: options.status ?? 'PUBLISHED',
+      eventType: 'CONFERENCE',
+      features: options.broadside ? { visual_template: 'broadside' } : null,
+      cfpOpen: options.cfpOpen,
+      cfpCloseDate: options.cfpCloseDate === undefined
+        ? new Date('2027-01-01T00:00:00.000Z')
+        : options.cfpCloseDate,
+      sessions: [
+        {
+          id: 'sess-ada',
+          title: 'Ada talk',
+          sessionType: 'TALK',
+          startTime: new Date('2027-04-20T15:00:00.000Z'),
+          endTime: new Date('2027-04-20T16:00:00.000Z'),
+          speakerName: 'Ada Lovelace',
+          speakerPhoto: 'https://cdn.example.com/ada.jpg',
+          speakerClerkUserId: 'user_ada',
+          room: null,
+          cfpSubmission: { organization: 'Imported Co', jobTitle: 'Imported Title' },
+          speakers: [],
+        },
+      ],
+    });
+    return renderToStaticMarkup(
+      await EventSpeakersPage({ params: Promise.resolve({ eventSlug: 'ata-2026' }) }),
+    );
+  }
+
+  it('shows the invitation beside a linked speaker card on both templates', async () => {
+    for (const broadside of [false, true]) {
+      const markup = await renderInvitation({ cfpOpen: true, broadside });
+      expect(markup).toContain(`data-card="Ada Lovelace|${OWN_PHOTO}|Own Title|Own Company"`);
+      expect(markup).toContain('Call for proposals is open');
+      expect(markup).toContain('href="/events/ata-2026/cfp"');
+      expect(markup).toContain('href="/profile"');
+      expect(markup).toContain(broadside ? 'portrait-editorial' : 'flip-dense');
+    }
+  });
+
+  it('keeps the linked card and drops both CTAs when the event is cancelled', async () => {
+    const markup = await renderInvitation({ cfpOpen: true, status: 'CANCELLED' });
+    expect(markup).toContain(`data-card="Ada Lovelace|${OWN_PHOTO}|Own Title|Own Company"`);
+    expect(markup).not.toContain('Call for proposals is open');
+    expect(markup).not.toContain('href="/events/ata-2026/cfp"');
+    expect(markup).not.toContain('href="/profile"');
+    expect(markup).not.toContain('href="/events/ata-2026/speak"');
   });
 });

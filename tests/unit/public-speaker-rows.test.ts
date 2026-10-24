@@ -5,7 +5,7 @@
 
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
@@ -814,6 +814,290 @@ describe('event speaker directory (#2258)', () => {
       { scheduleStatus: 'DRAFT' },
     );
     expect(cards(draft)).toEqual([]);
-    expect(draft).toContain('Speakers will be announced soon.');
+    expect(draft).toContain('No speakers are listed for this event.');
+    expect(draft).not.toContain('announced after selections');
+    expect(draft).not.toContain('Speakers will be announced soon.');
+  });
+});
+
+describe('speakers page CFP invitation (#2079)', () => {
+  const NOW = new Date('2026-10-15T15:00:00.000Z');
+  const START = new Date('2027-04-20T15:00:00.000Z');
+  const END = new Date('2027-04-22T22:00:00.000Z');
+  const CLOSE = new Date('2027-01-01T00:00:00.000Z');
+  const SLUG = 'northwind-summit';
+
+  const talk = {
+    id: 'sess-ada',
+    title: 'Compilers',
+    sessionType: 'TALK',
+    startTime: new Date('2027-04-20T15:00:00.000Z'),
+    endTime: new Date('2027-04-20T16:00:00.000Z'),
+    speakerName: 'Ada Lovelace',
+    speakerPhoto: null,
+    speakerClerkUserId: null,
+    speakers: [],
+    room: null,
+    cfpSubmission: null,
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function renderSpeakers(options: {
+    sessions?: Array<Record<string, unknown>>;
+    cfpOpen?: boolean;
+    cfpCloseDate?: Date | null;
+    status?: string;
+    startDate?: Date;
+    endDate?: Date;
+    eventType?: string;
+    broadside?: boolean;
+  }) {
+    mocks.eventFindUnique.mockResolvedValue({
+      slug: SLUG,
+      name: 'Northwind Summit',
+      scheduleStatus: 'PUBLISHED',
+      startDate: options.startDate ?? START,
+      endDate: options.endDate ?? END,
+      timezone: 'America/New_York',
+      status: options.status ?? 'PUBLISHED',
+      eventType: options.eventType ?? 'CONFERENCE',
+      features: options.broadside ? { visual_template: 'broadside' } : null,
+      cfpOpen: options.cfpOpen ?? false,
+      cfpCloseDate: options.cfpCloseDate === undefined ? CLOSE : options.cfpCloseDate,
+      sessions: options.sessions ?? [],
+    });
+    return renderToStaticMarkup(
+      await EventSpeakersPage({ params: Promise.resolve({ eventSlug: SLUG }) }),
+    );
+  }
+
+  function expectNoSubmitCta(markup: string) {
+    expect(markup).not.toContain('Call for proposals is open');
+    expect(markup).not.toContain('Submit a talk');
+    expect(markup).not.toContain(`/events/${SLUG}/cfp`);
+    expect(markup).not.toContain('href="/profile"');
+    expect(markup).not.toContain('data-cfp-invitation');
+  }
+
+  it.each([false, true])('open with speakers=%s shows the invitation and both CTAs', async (withSpeakers) => {
+    for (const broadside of [false, true]) {
+      const markup = await renderSpeakers({
+        cfpOpen: true,
+        sessions: withSpeakers ? [talk] : [],
+        broadside,
+      });
+      expect(markup).toContain(broadside ? 'portrait-editorial' : 'flip-dense');
+      expect(markup).toContain('Call for proposals is open');
+      expect(markup).toContain('best and brightest speakers for Northwind Summit');
+      expect(markup).toContain('through December 2026');
+      expect(markup).toContain('after the first of the year');
+      expect(markup).toContain('The 2027 speaker lineup will be announced after selections.');
+      expect(markup).toContain(`href="/events/${SLUG}/cfp"`);
+      expect(markup).toContain('href="/profile"');
+      expect(markup).toContain('Submit a talk');
+      expect(markup).toContain('Create or manage your profile');
+      expect(markup).not.toContain('Speak at Northwind Summit');
+      expect(markup).not.toContain(`/events/${SLUG}/speak`);
+      expect(markup).not.toContain('allthingsai.org');
+      if (withSpeakers) {
+        expect(markup).toContain('data-card="Ada Lovelace');
+      } else {
+        expect(markup).not.toContain('data-card=');
+      }
+    }
+  });
+
+  it('keeps the interest-list CTA and hides the submit CTA before the call opens', async () => {
+    const markup = await renderSpeakers({ cfpOpen: false, cfpCloseDate: CLOSE });
+    expectNoSubmitCta(markup);
+    expect(markup).toContain(`href="/events/${SLUG}/speak"`);
+    expect(markup).toContain('Get notified when the CFP opens');
+    expect(markup).toContain('hasn&#x27;t opened yet');
+    expect(markup).not.toContain('The call for speakers opens soon.');
+    expect(markup).toContain('The 2027 speaker lineup will be announced after selections.');
+  });
+
+  it.each([
+    ['closed toggle', { cfpOpen: false, cfpCloseDate: new Date('2020-01-01T00:00:00.000Z') }],
+    ['expired close with cfpOpen', { cfpOpen: true, cfpCloseDate: new Date('2026-10-01T00:00:00.000Z') }],
+    ['COMPLETED', { cfpOpen: true, status: 'COMPLETED' }],
+    ['CANCELLED', { cfpOpen: true, status: 'CANCELLED' }],
+    ['past endDate', { cfpOpen: true, endDate: new Date('2026-09-01T00:00:00.000Z') }],
+  ] as const)('hides every CFP CTA when %s', async (_name, overrides) => {
+    for (const broadside of [false, true]) {
+      const markup = await renderSpeakers({ ...overrides, broadside, sessions: [talk] });
+      expectNoSubmitCta(markup);
+      expect(markup).not.toContain(`/events/${SLUG}/speak`);
+      expect(markup).not.toContain('Get notified when the CFP opens');
+      expect(markup).not.toContain('opens soon');
+      expect(markup).not.toContain('announced after selections');
+      if (_name === 'past endDate') {
+        expect(markup).not.toContain('data-card=');
+        expect(markup).toContain('No speakers are listed for this event.');
+      } else if (_name === 'COMPLETED' || _name === 'CANCELLED') {
+        expect(markup).toContain('data-card="Ada Lovelace');
+        expect(markup).not.toContain('No speakers are listed for this event.');
+      } else {
+        expect(markup).toContain('data-card="Ada Lovelace');
+        expect(markup).not.toContain('No speakers are listed for this event.');
+      }
+    }
+  });
+
+  describe('CFP-disabled event types keep the original empty state', () => {
+    function expectNoCfpClaim(markup: string) {
+      expectNoSubmitCta(markup);
+      expect(markup).not.toContain(`/events/${SLUG}/speak`);
+      expect(markup).not.toContain('announced after selections');
+      expect(markup).not.toContain('Submit a talk');
+    }
+
+    it.each([
+      ['cfpOpen false', false],
+      ['cfpOpen true', true],
+    ] as const)(
+      'WEBINAR with %s and no sessions shows the original empty line on default and broadside',
+      async (_label, cfpOpen) => {
+        for (const broadside of [false, true]) {
+          const markup = await renderSpeakers({
+            cfpOpen,
+            eventType: 'WEBINAR',
+            broadside,
+            sessions: [],
+          });
+          expect(markup).toContain(broadside ? 'portrait-editorial' : 'flip-dense');
+          expect(markup).toContain('Speakers will be announced soon.');
+          expect(markup).not.toContain('No speakers are listed for this event.');
+          expectNoCfpClaim(markup);
+        }
+      },
+    );
+
+    it.each([
+      ['cfpOpen false', false],
+      ['cfpOpen true', true],
+    ] as const)(
+      'WEBINAR with %s and sessions shows cards without a lineup or empty line on default and broadside',
+      async (_label, cfpOpen) => {
+        for (const broadside of [false, true]) {
+          const markup = await renderSpeakers({
+            cfpOpen,
+            eventType: 'WEBINAR',
+            broadside,
+            sessions: [talk],
+          });
+          expect(markup).toContain(broadside ? 'portrait-editorial' : 'flip-dense');
+          expect(markup).toContain('data-card="Ada Lovelace');
+          expect(markup).not.toContain('Speakers will be announced soon.');
+          expect(markup).not.toContain('No speakers are listed for this event.');
+          expectNoCfpClaim(markup);
+        }
+      },
+    );
+
+    it.each([
+      ['COMPLETED', { status: 'COMPLETED' as const, cfpOpen: true }],
+      ['CANCELLED', { status: 'CANCELLED' as const, cfpOpen: true }],
+      ['event-ended', { cfpOpen: true, endDate: new Date('2026-09-01T00:00:00.000Z') }],
+    ] as const)(
+      'WEBINAR %s with no sessions keeps the original empty line on default and broadside',
+      async (_reason, overrides) => {
+        for (const broadside of [false, true]) {
+          const markup = await renderSpeakers({
+            ...overrides,
+            eventType: 'WEBINAR',
+            broadside,
+            sessions: [],
+          });
+          expect(markup).toContain('Speakers will be announced soon.');
+          expect(markup).not.toContain('No speakers are listed for this event.');
+          expectNoCfpClaim(markup);
+        }
+      },
+    );
+  });
+
+  describe('lineup line only while the roster is still unannounced', () => {
+    const pastTalk = {
+      ...talk,
+      startTime: new Date('2026-03-23T14:00:00.000Z'),
+      endTime: new Date('2026-03-23T15:00:00.000Z'),
+    };
+    const pastStart = new Date('2026-03-23T00:00:00.000Z');
+    const pastEnd = new Date('2026-03-25T23:00:00.000Z');
+
+    it.each([
+      ['not-open', { cfpOpen: false, cfpCloseDate: CLOSE }],
+      ['closed', { cfpOpen: false, cfpCloseDate: new Date('2020-01-01T00:00:00.000Z') }],
+    ] as const)(
+      'case 2: %s with no sessions shows the lineup line on default and broadside',
+      async (_name, overrides) => {
+        for (const broadside of [false, true]) {
+          const markup = await renderSpeakers({ ...overrides, broadside, sessions: [] });
+          expect(markup).toContain(broadside ? 'portrait-editorial' : 'flip-dense');
+          expect(markup).toContain('The 2027 speaker lineup will be announced after selections.');
+          expect(markup).not.toContain('No speakers are listed for this event.');
+          expect(markup).not.toContain('Speakers will be announced soon.');
+          expect(markup).not.toContain('data-card=');
+        }
+      },
+    );
+
+    it.each([
+      ['not-open', { cfpOpen: false, cfpCloseDate: CLOSE }],
+      ['closed', { cfpOpen: true, cfpCloseDate: new Date('2026-10-01T00:00:00.000Z') }],
+    ] as const)(
+      'case 3: %s with sessions omits the lineup line on default and broadside',
+      async (_name, overrides) => {
+        for (const broadside of [false, true]) {
+          const markup = await renderSpeakers({ ...overrides, broadside, sessions: [talk] });
+          expect(markup).toContain(broadside ? 'portrait-editorial' : 'flip-dense');
+          expect(markup).toContain('data-card="Ada Lovelace');
+          expect(markup).not.toContain('announced after selections');
+          expect(markup).not.toContain('No speakers are listed for this event.');
+        }
+      },
+    );
+
+    it.each(['event-completed', 'event-cancelled', 'event-ended'] as const)(
+      'case 4: %s omits the lineup line with sessions and lists none without them',
+      async (reason) => {
+        const overrides =
+          reason === 'event-completed'
+            ? { status: 'COMPLETED' as const, cfpOpen: true }
+            : reason === 'event-cancelled'
+              ? { status: 'CANCELLED' as const, cfpOpen: true }
+              : {
+                  status: 'PUBLISHED' as const,
+                  cfpOpen: true,
+                  startDate: pastStart,
+                  endDate: pastEnd,
+                };
+        for (const broadside of [false, true]) {
+          const withSessions = await renderSpeakers({
+            ...overrides,
+            broadside,
+            sessions: [reason === 'event-ended' ? pastTalk : talk],
+          });
+          expect(withSessions).toContain(broadside ? 'portrait-editorial' : 'flip-dense');
+          expect(withSessions).toContain('data-card="Ada Lovelace');
+          expect(withSessions).not.toContain('announced after selections');
+          expect(withSessions).not.toContain('No speakers are listed for this event.');
+
+          const empty = await renderSpeakers({ ...overrides, broadside, sessions: [] });
+          expect(empty).not.toContain('announced after selections');
+          expect(empty).toContain('No speakers are listed for this event.');
+          expect(empty).not.toContain('Speakers will be announced soon.');
+          expect(empty).not.toContain('data-card=');
+        }
+      },
+    );
   });
 });

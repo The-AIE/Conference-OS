@@ -33,6 +33,7 @@ import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
 import { notifyCfpReceived, notifyCfpStatusChange } from '@/lib/cfp-comms';
+import { cfpIneligibleMessage, resolveCfpEligibility } from '@/lib/cfp-eligibility';
 import { parseCfpCommunicationSettingsInput } from '@/lib/cfp-templates';
 import { sendEmail } from '@/lib/resend';
 import { findIdsByEmail } from '@/lib/people/email-match';
@@ -151,6 +152,9 @@ export async function submitCfpProposal(
         slug: true,
         cfpOpen: true,
         cfpCloseDate: true,
+        status: true,
+        endDate: true,
+        timezone: true,
         tracks: { select: { id: true, name: true } },
       },
     });
@@ -171,17 +175,17 @@ export async function submitCfpProposal(
     }
 
     if (!submission) {
-      if (!event.cfpOpen) {
+      const eligibility = resolveCfpEligibility({
+        cfpOpen: event.cfpOpen,
+        cfpCloseDate: event.cfpCloseDate,
+        status: event.status,
+        endDate: event.endDate,
+        now: new Date(),
+      });
+      if (!eligibility.eligible) {
         return {
           success: false,
-          error: 'CFP is not currently open for this event',
-        };
-      }
-
-      if (event.cfpCloseDate && new Date() > event.cfpCloseDate) {
-        return {
-          success: false,
-          error: 'CFP submission deadline has passed',
+          error: cfpIneligibleMessage(eligibility.reason),
         };
       }
 

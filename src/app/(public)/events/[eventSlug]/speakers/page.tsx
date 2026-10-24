@@ -6,6 +6,9 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import { SpeakerCard, type SpeakerCardTalk } from "@/components/speaker-card";
+import { resolveCfpEligibility } from "@/lib/cfp-eligibility";
+import { buildCfpInvitationCopy, resolveCfpPublicCopy } from "@/lib/cfp-public-copy";
+import { getEventTypeCapabilities } from "@/lib/event-type";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 import { resolveVisualTemplate } from "@/lib/visual-templates";
@@ -220,6 +223,45 @@ export default async function SpeakersPage({
   const regularSpeakers = grouped.filter((s) => !s.isKeynote);
   const visualTemplate = resolveVisualTemplate(event.features);
   const isBroadside = visualTemplate === "broadside";
+  const now = new Date();
+  const showCfp = getEventTypeCapabilities(event.eventType).showCfp;
+  const eligibility = resolveCfpEligibility({
+    cfpOpen: event.cfpOpen,
+    cfpCloseDate: event.cfpCloseDate,
+    status: event.status,
+    endDate: event.endDate,
+    now,
+  });
+  const cfpCopy = resolveCfpPublicCopy({
+    cfpOpen: event.cfpOpen,
+    cfpCloseDate: event.cfpCloseDate,
+    status: event.status,
+    endDate: event.endDate,
+    now,
+  });
+  const invitation = buildCfpInvitationCopy({
+    eventName: event.name,
+    eventSlug: event.slug,
+    cfpCloseDate: event.cfpCloseDate,
+    startDate: event.startDate,
+    timezone: event.timezone,
+  });
+  const showInvitation = showCfp && eligibility.eligible;
+  const showInterestList = showCfp && eligibility.reason === "not-open";
+  // The lineup sentence is a CFP claim, so every branch requires showCfp.
+  // A future lineup is also false once the event is over or the roster is
+  // already on the page. Types that hide the CFP keep the original empty line.
+  const showPendingLineup =
+    showCfp &&
+    (eligibility.reason === "not-open" || eligibility.reason === "closed") &&
+    publicSessions.length === 0;
+  const showEmptyRoster =
+    showCfp &&
+    (eligibility.reason === "event-ended" ||
+      eligibility.reason === "event-completed" ||
+      eligibility.reason === "event-cancelled") &&
+    publicSessions.length === 0;
+  const showSpeakersComingSoon = !showCfp && publicSessions.length === 0;
 
   return (
     <div
@@ -252,6 +294,73 @@ export default async function SpeakersPage({
           {event.name}
         </p>
       </div>
+
+      {showInvitation ? (
+        <section
+          className={
+            isBroadside
+              ? "mb-12 rounded-xl border border-stone-300 bg-white p-6 sm:p-8"
+              : "mx-auto mb-10 max-w-3xl rounded-xl border border-nebula-200 bg-nebula-50/60 p-6 text-center sm:p-8"
+          }
+          aria-labelledby="cfp-invitation-heading"
+          data-cfp-invitation="open"
+        >
+          <h2
+            id="cfp-invitation-heading"
+            className={
+              isBroadside
+                ? "text-3xl text-stone-950"
+                : "text-2xl font-bold text-gray-900"
+            }
+          >
+            {invitation.heading}
+          </h2>
+          <p
+            className={
+              isBroadside ? "mt-3 text-stone-700" : "mt-3 text-gray-700"
+            }
+          >
+            {invitation.body}
+          </p>
+          <div
+            className={
+              isBroadside
+                ? "mt-5 flex flex-col gap-3 sm:flex-row sm:items-center"
+                : "mt-5 flex flex-col items-center gap-3 sm:flex-row sm:justify-center"
+            }
+          >
+            <Link
+              href={invitation.primaryCta.href}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-nebula-600 px-6 py-2 font-semibold text-white hover:bg-nebula-700"
+            >
+              {invitation.primaryCta.label}
+            </Link>
+            <Link
+              href={invitation.secondaryCta.href}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-gray-300 bg-white px-6 py-2 font-semibold text-gray-800 hover:bg-gray-50"
+            >
+              {invitation.secondaryCta.label}
+            </Link>
+          </div>
+          <p
+            className={
+              isBroadside ? "mt-4 text-sm text-stone-600" : "mt-4 text-sm text-gray-600"
+            }
+          >
+            {invitation.lineup}
+          </p>
+        </section>
+      ) : showPendingLineup ? (
+        <p className="py-8 text-center text-muted-foreground">{invitation.lineup}</p>
+      ) : showEmptyRoster ? (
+        <p className="py-8 text-center text-muted-foreground">
+          No speakers are listed for this event.
+        </p>
+      ) : showSpeakersComingSoon ? (
+        <p className="py-8 text-center text-muted-foreground">
+          Speakers will be announced soon.
+        </p>
+      ) : null}
 
       {keynotes.length > 0 && (
         <section className="mb-14" aria-labelledby="keynote-speakers-heading">
@@ -323,59 +432,42 @@ export default async function SpeakersPage({
         </section>
       )}
 
-      {publicSessions.length === 0 && (
-        <p className="py-8 text-center text-muted-foreground">
-          Speakers will be announced soon.
-        </p>
-      )}
-
-      <section
-        className="mx-auto mt-8 max-w-3xl rounded-xl border border-nebula-200 bg-nebula-50/60 p-6 sm:p-8"
-        aria-labelledby="speak-cta-heading"
-      >
-        <h2 id="speak-cta-heading" className="text-2xl font-bold text-gray-900">
-          Speak at {event.name}
-        </h2>
-        <p className="mt-3 text-gray-700">
-          We want talks from people who have shipped AI at work: what you
-          built, what broke, and what you would do differently. Our audience is
-          practitioners, buyers, and the executives who sign off, so the best
-          talks give them something they can use on Monday.
-        </p>
-        <p className="mt-3 text-gray-700">
-          Create a free speaker account, add your profile, and submit your
-          talk. Not sure what a strong proposal looks like?{" "}
-          <a
-            href="https://allthingsai.org/speak"
-            className="font-semibold text-nebula-700 underline hover:text-nebula-800"
-          >
-            See what makes a good talk
-          </a>
-          .
-        </p>
-        <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
-          {event.cfpOpen ? (
+      {showInterestList && (
+        <section
+          className="mx-auto mt-8 max-w-3xl rounded-xl border border-nebula-200 bg-nebula-50/60 p-6 sm:p-8"
+          aria-labelledby="speak-cta-heading"
+        >
+          <h2 id="speak-cta-heading" className="text-2xl font-bold text-gray-900">
+            Speak at {event.name}
+          </h2>
+          <p className="mt-3 text-gray-700">
+            We want talks from people who have shipped AI at work: what you
+            built, what broke, and what you would do differently. Our audience is
+            practitioners, buyers, and the executives who sign off, so the best
+            talks give them something they can use on Monday.
+          </p>
+          <p className="mt-3 text-gray-700">
+            Create a free speaker account, add your profile, and submit your
+            talk. Not sure what a strong proposal looks like?{" "}
+            <a
+              href="https://allthingsai.org/speak"
+              className="font-semibold text-nebula-700 underline hover:text-nebula-800"
+            >
+              See what makes a good talk
+            </a>
+            .
+          </p>
+          <p className="mt-3 text-gray-700">{cfpCopy.body}</p>
+          <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
             <Link
-              href={`/events/${event.slug}/cfp`}
+              href={`/events/${event.slug}/speak`}
               className="inline-flex min-h-11 items-center justify-center rounded-lg bg-nebula-600 px-6 py-2 font-semibold text-white hover:bg-nebula-700"
             >
-              Submit a talk
+              Get notified when the CFP opens
             </Link>
-          ) : (
-            <>
-              <Link
-                href={`/events/${event.slug}/speak`}
-                className="inline-flex min-h-11 items-center justify-center rounded-lg bg-nebula-600 px-6 py-2 font-semibold text-white hover:bg-nebula-700"
-              >
-                Get notified when the CFP opens
-              </Link>
-              <span className="text-sm text-gray-600">
-                The call for speakers opens soon.
-              </span>
-            </>
-          )}
-        </div>
-      </section>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

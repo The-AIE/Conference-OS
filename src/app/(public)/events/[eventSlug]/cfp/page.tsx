@@ -44,6 +44,8 @@ export default async function CfpPage({ params }: CfpPageProps) {
       slug: true,
       cfpOpen: true,
       cfpCloseDate: true,
+      status: true,
+      endDate: true,
       tracks: {
         select: { id: true, name: true },
         orderBy: { name: 'asc' },
@@ -56,6 +58,8 @@ export default async function CfpPage({ params }: CfpPageProps) {
   const copy = resolveCfpPublicCopy({
     cfpOpen: event.cfpOpen,
     cfpCloseDate: event.cfpCloseDate,
+    status: event.status,
+    endDate: event.endDate,
     now: new Date(),
   });
 

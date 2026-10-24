@@ -401,6 +401,58 @@ describe('submitCfpProposal input boundary', () => {
     });
   });
 
+  it.each([
+    ['not open', { cfpOpen: false, cfpCloseDate: null, status: 'PUBLISHED', endDate: new Date('2027-06-01T00:00:00.000Z') }, 'CFP is not currently open for this event'],
+    ['past the close instant', { cfpOpen: true, cfpCloseDate: new Date('2020-01-01T00:00:00.000Z'), status: 'PUBLISHED', endDate: new Date('2027-06-01T00:00:00.000Z') }, 'CFP submission deadline has passed'],
+    ['already ended', { cfpOpen: true, cfpCloseDate: new Date('2027-06-01T00:00:00.000Z'), status: 'PUBLISHED', endDate: new Date('2020-01-01T00:00:00.000Z') }, 'This event has ended'],
+    ['cancelled', { cfpOpen: true, cfpCloseDate: null, status: 'CANCELLED', endDate: new Date('2027-06-01T00:00:00.000Z') }, 'This event has been cancelled'],
+    ['completed', { cfpOpen: true, cfpCloseDate: null, status: 'COMPLETED', endDate: new Date('2027-06-01T00:00:00.000Z') }, 'This event is completed'],
+  ] as const)('rejects a new proposal when the event is %s and does not create a submission', async (_name, eventFields, error) => {
+    mocks.eventFindUnique.mockResolvedValue({
+      id: 'event-1',
+      name: 'Cosmic 2027',
+      slug: 'cosmic-2027',
+      tracks: [{ id: 'track-ai', name: 'AI & Society' }],
+      ...eventFields,
+    });
+
+    await expect(submitCfpProposal('event-1', requestId, validProposal)).resolves.toEqual({
+      success: false,
+      error,
+    });
+    expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
+  });
+
+  it('still accepts a committed request-id replay after the event is completed and the deadline has passed', async () => {
+    mocks.cfpSubmissionFindUnique.mockResolvedValue(storedSubmission());
+    mocks.eventFindUnique.mockResolvedValue({
+      id: 'event-1',
+      name: 'Cosmic 2027',
+      slug: 'cosmic-2027',
+      cfpOpen: true,
+      cfpCloseDate: new Date('2020-01-01T00:00:00.000Z'),
+      status: 'COMPLETED',
+      endDate: new Date('2020-06-01T00:00:00.000Z'),
+      timezone: 'America/New_York',
+      tracks: [],
+    });
+    mocks.notifyCfpReceived.mockResolvedValue({
+      emailed: false,
+      commType: 'CFP_RECEIVED',
+      alreadySent: true,
+    });
+
+    await expect(submitCfpProposal('event-1', requestId, validProposal)).resolves.toEqual({
+      success: true,
+      data: {
+        submissionId: requestId,
+        message: 'Your CFP submission has been received successfully',
+      },
+    });
+    expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
+  });
+
   it('replays a committed submission after the CFP closes and its track is removed', async () => {
     mocks.cfpSubmissionFindUnique.mockResolvedValue(storedSubmission());
     mocks.eventFindUnique.mockResolvedValue({
