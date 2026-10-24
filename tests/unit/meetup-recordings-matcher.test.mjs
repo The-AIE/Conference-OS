@@ -2,9 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-// Vendored from mrhinkle/allthingsai-org tools/content-sync/test/recordings.test.mjs @ fb3a3f0.
-// Only the imports changed (vitest's test(), the vendored module path, the fixture path).
-// It pins the matcher conference-os runs in src/lib/meetup-recordings/source/recordings.mjs.
+// Pins the matcher conference-os runs in src/lib/meetup-recordings/source/recordings.mjs.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "vitest";
@@ -14,16 +12,23 @@ import {
   normalizeMeetupUrl,
   parseYoutubeRss,
   sharedTokenCount,
-  syncRecordings,
+  syncRecordings as syncRecordingsWithSource,
   titleOverlap,
-  YOUTUBE_RSS_URL,
+  youtubeRssUrlForChannel,
   MEETUP_GQL_URL,
 } from "../../src/lib/meetup-recordings/source/recordings.mjs";
 
+const SOURCE = {
+  meetupGroup: "example-conf",
+  youtubeChannelId: "UCexampleconfchannelidx1",
+};
+const RSS_URL = youtubeRssUrlForChannel(SOURCE.youtubeChannelId);
+const syncRecordings = (opts = {}) => syncRecordingsWithSource({ ...SOURCE, ...opts });
+
 const RSS_VIBE = "Lunch &amp; Learn: Vibe Coding, Take Two — Ship Production Apps";
 const RSS_TOKENOMICS = "Lunch &amp; Learn: Tokenomics 101 — Why Your AI Bill Keeps Climbing";
-const RSS_GRANITE = "Building Agents with Granite Workshop | BJ Hargrave of IBM";
-const RSS_TALK = "Agents Don't Ship Themselves | Darko Mesaros | AWS";
+const RSS_GRANITE = "Building Agents with Granite Workshop | Alex Example of Acme";
+const RSS_TALK = "Agents Don't Ship Themselves | Sam Example | Acme";
 const MEETUP_VIBE = "Lunch and Learn: Vibe Coding, Take Two — Drop the Vibes, Ship Production Apps";
 const MEETUP_TOKENOMICS = "Lunch and Learn: Tokenomics 101";
 const MEETUP_GRANITE = "Lunch & Learn: Building Agents with Granite Workshop";
@@ -35,13 +40,13 @@ An app customers actually use. An app that handles data you care about.
 
 const TOKENOMICS_DESC = `Leaders across industries are moving fast on AI, but very few can explain why the bill keeps climbing while the plan price stays the same. That gap is tokenomics, and it is quietly shaping what AI actually costs your team.
 
-In this Lunch and Learn, Don Shin breaks down how these tools bill by consumption and the habits that stretch a paid plan or a free tier a lot further.
+In this Lunch and Learn, Alex Example breaks down how these tools bill by consumption and the habits that stretch a paid plan or a free tier a lot further.
 
 This webinar will present a brief primer on tokenomics across three horizons.`;
 
-const GRANITE_DESC = `In this workshop, we will explore writing AI agents using IBM Granite AI models.
+const GRANITE_DESC = `In this workshop, we will explore writing AI agents using sample models.
 
-**This event is conducted in partnership with IBM, [All Things Open](https://allthingsopen.org), and [The AIE Network](https://theaie.net).**`;
+**This event is conducted in partnership with Acme, [Example Conf](https://example.org/partners), and [Example Lab](https://example.org/lab).**`;
 
 const rss = (...entries) =>
   `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">${entries.join("")}</feed>`;
@@ -67,7 +72,7 @@ function event({ id, title, dateTime, eventType = "ONLINE", eventUrl, descriptio
     title,
     dateTime,
     eventType,
-    eventUrl: eventUrl ?? `https://www.meetup.com/all-things-ai-live/events/${id}/`,
+    eventUrl: eventUrl ?? `https://www.meetup.com/example-conf/events/${id}/`,
     description: description ?? "A useful session about the topic at hand.",
   };
 }
@@ -104,9 +109,9 @@ const HAND = Object.freeze({
   format: "Lunch and learn",
   recordedOn: "2026-09-15",
   durationMinutes: 74,
-  presenter: { name: "Mark Hinkle", affiliation: "Peripety Labs" },
+  presenter: { name: "Alex Example", affiliation: "Acme" },
   summary: "hand-written summary that must not change",
-  meetupUrl: "https://www.meetup.com/all-things-ai-live/events/316064602/",
+  meetupUrl: "https://www.meetup.com/example-conf/events/316064602/",
 });
 
 test("the two real pairs match and Granite (63 days) does not", async () => {
@@ -238,7 +243,7 @@ test("an RSS non-200 fails the run and never treats that as no recordings", asyn
         fetchImpl: fetchFor({
           rssBody: rss(),
           byUrl: {
-            [YOUTUBE_RSS_URL]: async () => response("nope", { status: 500 }),
+            [RSS_URL]: async () => response("nope", { status: 500 }),
           },
         }),
       }),
@@ -294,13 +299,57 @@ test("a match with nothing usable left in the description is unmatched as no_sum
   assert.deepEqual(unmatched, [{ youtubeId: "1hEOLLkGb2Y", reason: "no_summary" }]);
 });
 
-test("eventUrl is normalised with a trailing slash and rejected when it is not this group", () => {
+test("eventUrl for a different group than the configured one is rejected", async () => {
   assert.equal(
-    normalizeMeetupUrl("https://www.meetup.com/all-things-ai-live/events/316064602"),
-    "https://www.meetup.com/all-things-ai-live/events/316064602/"
+    normalizeMeetupUrl("https://www.meetup.com/other-group/events/316064602/", "example-conf"),
+    null,
   );
-  assert.equal(normalizeMeetupUrl("https://www.meetup.com/all-things-ai-live/events/316064602/"), "https://www.meetup.com/all-things-ai-live/events/316064602/");
-  assert.equal(normalizeMeetupUrl("https://www.meetup.com/other-group/events/316064602/"), null);
+  assert.equal(
+    normalizeMeetupUrl("https://www.meetup.com/example-conf/events/316064602/", "example-conf"),
+    "https://www.meetup.com/example-conf/events/316064602/",
+  );
+  await assert.rejects(
+    () =>
+      syncRecordings({
+        previous: previousOf([]),
+        syncedAt: "2026-09-25T11:00:00.000Z",
+        fetchImpl: fetchFor({
+          rssBody: rss(entry({ id: "1hEOLLkGb2Y", title: RSS_VIBE, published: "2026-09-16T17:29:57+00:00" })),
+          pages: [
+            gqlPage([
+              event({
+                id: "316064602",
+                title: MEETUP_VIBE,
+                dateTime: "2026-09-15T12:00:00-04:00",
+                eventUrl: "https://www.meetup.com/other-group/events/316064602/",
+                description: VIBE_DESC,
+              }),
+            ]),
+          ],
+        }),
+      }),
+    (err) => {
+      assert.equal(err.name, "ContentSyncError");
+      assert.equal(err.code, "API_BAD_SHAPE");
+      assert.equal(err.details?.field, "eventUrl");
+      return true;
+    },
+  );
+});
+
+test("eventUrl is normalised with a trailing slash and rejected when it is not a meetup event", () => {
+  assert.equal(
+    normalizeMeetupUrl("https://www.meetup.com/example-conf/events/316064602"),
+    "https://www.meetup.com/example-conf/events/316064602/"
+  );
+  assert.equal(normalizeMeetupUrl("https://www.meetup.com/example-conf/events/316064602/"), "https://www.meetup.com/example-conf/events/316064602/");
+  assert.equal(
+    normalizeMeetupUrl("https://www.meetup.com/acme-events/events/316064602"),
+    "https://www.meetup.com/acme-events/events/316064602/"
+  );
+  assert.equal(normalizeMeetupUrl("https://evil.example/events/316064602/"), null);
+  assert.equal(normalizeMeetupUrl("https://www.meetup.com/example-conf/events/not-a-number/"), null);
+  assert.equal(normalizeMeetupUrl("https://www.meetup.com/Example-Conf/events/1/"), null);
 });
 
 test("a missing trailing slash on eventUrl still matches and is stored with the slash", async () => {
@@ -315,14 +364,14 @@ test("a missing trailing slash on eventUrl still matches and is stored with the 
             id: "316064602",
             title: MEETUP_VIBE,
             dateTime: "2026-09-15T12:00:00-04:00",
-            eventUrl: "https://www.meetup.com/all-things-ai-live/events/316064602",
+            eventUrl: "https://www.meetup.com/example-conf/events/316064602",
             description: VIBE_DESC,
           }),
         ]),
       ],
     }),
   });
-  assert.equal(payload.recordings[0].meetupUrl, "https://www.meetup.com/all-things-ai-live/events/316064602/");
+  assert.equal(payload.recordings[0].meetupUrl, "https://www.meetup.com/example-conf/events/316064602/");
 });
 
 test("a video absent from the RSS is never added, even when Meetup has a matching event", async () => {
@@ -427,13 +476,13 @@ test("the Meetup request is POST JSON with no credentials, and the RSS URL is th
       return response(gqlPage([]));
     },
   });
-  assert.equal(rssUrl, YOUTUBE_RSS_URL);
+  assert.equal(rssUrl, RSS_URL);
   assert.equal(meetup.url, MEETUP_GQL_URL);
   assert.equal(meetup.init.method, "POST");
   assert.equal(meetup.init.redirect, "manual");
   assert.equal(meetup.init.headers.Authorization, undefined);
   const body = JSON.parse(meetup.init.body);
-  assert.equal(body.variables.u, "all-things-ai-live");
+  assert.equal(body.variables.u, "example-conf");
   assert.match(body.query, /status:PAST/);
   assert.match(body.query, /sort:DESC/);
   assert.match(body.query, /afterDateTime:\$d/);
@@ -693,6 +742,55 @@ test("meetup pagination is capped at two recent pages", async () => {
   assert.equal(err?.code, "API_BAD_SHAPE");
   assert.equal(err?.details?.reason, "truncated");
   assert.equal(meetupCalls, 2);
+});
+
+test("a missing or malformed meetup group or channel does not fetch", async () => {
+  let fetches = 0;
+  const fetchImpl = async () => {
+    fetches += 1;
+    throw new Error("fetch should not run");
+  };
+  const cases = [
+    {},
+    { meetupGroup: "", youtubeChannelId: SOURCE.youtubeChannelId },
+    { meetupGroup: SOURCE.meetupGroup, youtubeChannelId: "" },
+    { meetupGroup: "Example Conf", youtubeChannelId: SOURCE.youtubeChannelId },
+    { meetupGroup: SOURCE.meetupGroup, youtubeChannelId: "not-a-channel" },
+  ];
+  for (const opts of cases) {
+    fetches = 0;
+    await assert.rejects(
+      () => syncRecordingsWithSource({ previous: { recordings: [] }, fetchImpl, ...opts }),
+      (err) => {
+        assert.equal(err.name, "ContentSyncError");
+        assert.equal(err.code, "API_BAD_SHAPE");
+        return true;
+      }
+    );
+    assert.equal(fetches, 0);
+  }
+});
+
+test("the Meetup query uses the caller group, not a built-in slug", async () => {
+  let body;
+  let rssUrl;
+  await syncRecordingsWithSource({
+    meetupGroup: "acme-events",
+    youtubeChannelId: SOURCE.youtubeChannelId,
+    previous: { recordings: [] },
+    fetchImpl: async (url, init) => {
+      if (String(url).includes("videos.xml")) {
+        rssUrl = String(url);
+        return response(
+          rss(entry({ id: "aaaaaaaaaaa", title: "Example Conf Office Hours", published: "2026-09-16T12:00:00+00:00" }))
+        );
+      }
+      body = JSON.parse(init.body);
+      return response(gqlPage([]));
+    },
+  });
+  assert.equal(rssUrl, youtubeRssUrlForChannel(SOURCE.youtubeChannelId));
+  assert.equal(body.variables.u, "acme-events");
 });
 
 test("the recordings source fails closed when its shared time budget is exceeded", { timeout: 8_000 }, async () => {

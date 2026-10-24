@@ -16,6 +16,7 @@ import {
   syncMeetupRecordings,
   type MeetupRecording,
 } from "@/lib/meetup-recordings";
+import { normalizeMeetupUrl } from "@/lib/meetup-recordings/source/recordings.mjs";
 
 // ─── In-memory stand-in for the Prisma surface the sync touches ───
 //
@@ -113,46 +114,89 @@ function fakeDb(
   return { db: db as never, events, writes, lockSql, raw: { ...db, event: { ...db.event, ...forbidden } } };
 }
 
-const SEED = MEETUP_RECORDINGS_SEED;
+/** Shipped seed. Empty is a reviewed list, not a parse failure. */
+const SHIPPED = MEETUP_RECORDINGS_SEED;
+
+const RECORDINGS_SOURCE = {
+  meetupGroup: "example-conf",
+  youtubeChannelId: "UCexampleconfchannelidx1",
+} as const;
+
+/** Local stand-in for a deployment's reviewed rows. Not the file the product ships. */
+const FIXTURES: MeetupRecording[] = [
+  {
+    youtubeId: "ExConfVid01",
+    title: "Ship a Small App",
+    format: "Lunch and learn",
+    recordedOn: "2026-09-15",
+    durationMinutes: 74,
+    presenter: { name: "Alex Example", affiliation: "Acme" },
+    summary: "A walkthrough of shipping a small app for Example Conf attendees.",
+    meetupUrl: "https://www.meetup.com/example-conf/events/316064602/",
+  },
+  {
+    youtubeId: "ExConfWork1",
+    title: "Prompt Library Workshop",
+    format: "Workshop",
+    recordedOn: "2026-01-06",
+    durationMinutes: 90,
+    presenter: { name: "Sam Example", affiliation: "Acme" },
+    summary: "A hands-on workshop for building a shared prompt library.",
+    meetupUrl: "https://www.meetup.com/example-conf/events/316064603/",
+    materials: { label: "Notes", url: "https://example.org/workshop-notes" },
+  },
+  {
+    youtubeId: "ExConfNoSpk",
+    title: "Community Check-in",
+    format: "Lunch and learn",
+    recordedOn: "2026-03-03",
+    durationMinutes: null,
+    presenter: null,
+    summary: "An open check-in with no named presenter.",
+    meetupUrl: "https://www.meetup.com/example-conf/events/316064604/",
+  },
+];
 
 describe("seed list", () => {
-  it("ships the nine reviewed allthingsai-org recordings, all well-formed", () => {
-    expect(SEED).toHaveLength(9);
-    SEED.forEach((r, i) => expect(() => assertRecording(r, i)).not.toThrow());
-    expect(new Set(SEED.map((r) => r.youtubeId)).size).toBe(9);
-    expect(new Set(SEED.map((r) => recordingEventSlug(r))).size).toBe(9);
+  it("ships an empty reviewed list", () => {
+    expect(SHIPPED).toEqual([]);
+  });
+
+  it("still rejects a malformed row when the shipped list is empty", () => {
+    expect(() => assertRecording({ ...FIXTURES[0], summary: " " }, 0)).toThrow();
+    expect(() => assertRecording({ ...FIXTURES[0], youtubeId: "short" }, 0)).toThrow();
   });
 });
 
 describe("recordingEventCreateData", () => {
-  const vibe = SEED.find((r) => r.youtubeId === "1hEOLLkGb2Y")!;
-  const workshop = SEED.find((r) => r.youtubeId === "fhn3VzJ7Yno")!;
+  const talk = FIXTURES[0];
+  const workshop = FIXTURES[1];
 
   it("models a recording as a COMPLETED virtual event with the YouTube thumbnail", () => {
-    const data = recordingEventCreateData(vibe, "slug");
+    const data = recordingEventCreateData(talk, "slug");
     expect(data).toMatchObject({
-      name: "Vibe Coding, Take Two: Ship Production Apps",
+      name: "Ship a Small App",
       status: "COMPLETED",
       scheduleStatus: "PUBLISHED",
       visibility: "PUBLIC",
       eventType: "VIRTUAL",
       eventFormat: "VIRTUAL",
-      bannerUrl: "https://i.ytimg.com/vi/1hEOLLkGb2Y/hqdefault.jpg",
-      websiteUrl: "https://www.meetup.com/all-things-ai-live/events/316064602/",
-      description: vibe.summary,
+      bannerUrl: "https://i.ytimg.com/vi/ExConfVid01/hqdefault.jpg",
+      websiteUrl: "https://www.meetup.com/example-conf/events/316064602/",
+      description: talk.summary,
     });
     const session = data.sessions.create[0];
     expect(session).toMatchObject({
-      speakerName: "Mark Hinkle",
-      speakerCompany: "Peripety Labs",
-      recordingUrl: "https://www.youtube.com/watch?v=1hEOLLkGb2Y",
+      speakerName: "Alex Example",
+      speakerCompany: "Acme",
+      recordingUrl: "https://www.youtube.com/watch?v=ExConfVid01",
       isPublished: true,
       sessionType: "TALK",
       tags: ["Lunch and learn"],
     });
     expect(session.virtualSession.create).toMatchObject({
       provider: "YOUTUBE_LIVE",
-      youtubeVideoId: "1hEOLLkGb2Y",
+      youtubeVideoId: "ExConfVid01",
       status: "ENDED",
     });
     // 74 minutes long, starting noon Eastern.
@@ -164,53 +208,71 @@ describe("recordingEventCreateData", () => {
     expect(recordingStart("2026-01-06").toISOString()).toBe("2026-01-06T17:00:00.000Z");
     const data = recordingEventCreateData(workshop, "slug");
     expect(data.sessions.create[0].sessionType).toBe("WORKSHOP");
-    expect(data.sessions.create[0].slidesUrl).toBe("https://github.com/mrhinkle/VibeCoding-a-Website");
+    expect(data.sessions.create[0].slidesUrl).toBe("https://example.org/workshop-notes");
   });
 
   it("leaves the speaker empty when the presenter is unknown", () => {
-    const noPresenter = SEED.find((r) => r.presenter === null)!;
+    const noPresenter = FIXTURES.find((r) => r.presenter === null)!;
     const session = recordingEventCreateData(noPresenter, "slug").sessions.create[0];
     expect(session.speakerName).toBeNull();
     expect(session.speakerCompany).toBeNull();
   });
 
   it("builds readable, date-suffixed slugs", () => {
-    expect(recordingEventSlug(vibe)).toBe("vibe-coding-take-two-ship-production-apps-2026-09-15");
+    expect(recordingEventSlug(talk)).toBe("ship-a-small-app-2026-09-15");
   });
 });
 
 describe("assertRecording", () => {
-  const good = SEED[0];
+  const good = FIXTURES[0];
   it.each([
     ["youtubeId", { ...good, youtubeId: "short" }],
     ["recordedOn", { ...good, recordedOn: "Sep 15" }],
-    ["meetupUrl", { ...good, meetupUrl: "https://www.meetup.com/other-group/events/1/" }],
+    ["meetupUrl", { ...good, meetupUrl: "https://evil.example/events/1/" }],
     ["summary", { ...good, summary: " " }],
     ["format", { ...good, format: "Keynote" }],
   ])("rejects a bad %s instead of skipping it", (_field, row) => {
     expect(() => assertRecording(row, 0)).toThrow();
+  });
+
+  it("accepts any well-formed meetup group and rejects a non-numeric event id", () => {
+    expect(normalizeMeetupUrl("https://www.meetup.com/acme-events/events/42")).toBe(
+      "https://www.meetup.com/acme-events/events/42/",
+    );
+    expect(normalizeMeetupUrl("https://www.meetup.com/example-conf/events/1/")).toBe(
+      "https://www.meetup.com/example-conf/events/1/",
+    );
+    expect(normalizeMeetupUrl("https://evil.example/meetup/events/1/")).toBeNull();
+    expect(normalizeMeetupUrl("https://www.meetup.com/example-conf/events/not-a-number/")).toBeNull();
+    expect(() =>
+      assertRecording(
+        { ...good, meetupUrl: "https://www.meetup.com/example-conf/events/not-a-number/" },
+        0,
+      ),
+    ).toThrow();
+    expect(() => assertRecording({ ...good, meetupUrl: "https://www.meetup.com/acme-events/events/42" }, 0)).not.toThrow();
   });
 });
 
 describe("createMissingRecordingEvents (idempotent, add-only)", () => {
   it("creates every seed row once; a second run writes nothing", async () => {
     const { db, events, writes } = fakeDb();
-    const first = await createMissingRecordingEvents(SEED, { db });
-    expect(first.created).toHaveLength(9);
-    expect(events).toHaveLength(9);
+    const first = await createMissingRecordingEvents(FIXTURES, { db });
+    expect(first.created).toHaveLength(FIXTURES.length);
+    expect(events).toHaveLength(FIXTURES.length);
 
-    const second = await createMissingRecordingEvents(SEED, { db });
+    const second = await createMissingRecordingEvents(FIXTURES, { db });
     expect(second.created).toHaveLength(0);
-    expect(second.existing).toHaveLength(9);
-    expect(writes.create).toBe(9);
+    expect(second.existing).toHaveLength(FIXTURES.length);
+    expect(writes.create).toBe(FIXTURES.length);
   });
 
   it("never rewrites an existing event: hand edits win", async () => {
     const { db, events, raw } = fakeDb();
-    await createMissingRecordingEvents(SEED.slice(0, 1), { db });
+    await createMissingRecordingEvents(FIXTURES.slice(0, 1), { db });
     events[0].name = "Organizer edited title";
     await createMissingRecordingEvents(
-      [{ ...SEED[0], title: "Upstream renamed it", summary: "Upstream rewrote it" }],
+      [{ ...FIXTURES[0], title: "Upstream renamed it", summary: "Upstream rewrote it" }],
       { db },
     );
     expect(events).toHaveLength(1);
@@ -222,15 +284,15 @@ describe("createMissingRecordingEvents (idempotent, add-only)", () => {
 
   it("dry-run plans the same slugs and writes nothing", async () => {
     const { db, events } = fakeDb();
-    const plan = await createMissingRecordingEvents(SEED, { db, dryRun: true });
-    expect(plan.created.map((c) => c.slug)).toEqual(SEED.map((r) => recordingEventSlug(r)));
+    const plan = await createMissingRecordingEvents(FIXTURES, { db, dryRun: true });
+    expect(plan.created.map((c) => c.slug)).toEqual(FIXTURES.map((r) => recordingEventSlug(r)));
     expect(events).toHaveLength(0);
   });
 
   it("falls back to a youtubeId-suffixed slug when the readable one is taken", async () => {
     const { db } = fakeDb();
-    const a: MeetupRecording = { ...SEED[0] };
-    const b: MeetupRecording = { ...SEED[0], youtubeId: "abcdefghijk" };
+    const a: MeetupRecording = { ...FIXTURES[0] };
+    const b: MeetupRecording = { ...FIXTURES[0], youtubeId: "abcdefghijk" };
     const result = await createMissingRecordingEvents([a, b], { db });
     expect(result.created.map((c) => c.slug)).toEqual([
       recordingEventSlug(a),
@@ -251,7 +313,7 @@ const TALK_ID = "talkTalkTa1";
 const FEED = rss(
   entry(NEW_ID, "Lunch &amp; Learn: Prompt Libraries for Small Teams", "2026-09-24T18:00:00+00:00"),
   entry(TALK_ID, "Agents Don't Ship Themselves | Darko Mesaros | AWS", "2026-09-23T18:00:00+00:00"),
-  entry("1hEOLLkGb2Y", "Lunch &amp; Learn: Vibe Coding, Take Two — Ship Production Apps", "2026-09-16T18:00:00+00:00"),
+  entry("ExConfVid01", "Lunch &amp; Learn: Ship a Small App", "2026-09-16T18:00:00+00:00"),
 );
 const MEETUP = {
   data: {
@@ -265,7 +327,7 @@ const MEETUP = {
               title: "Lunch and Learn: Prompt Libraries for Small Teams",
               dateTime: "2026-09-22T12:00:00-04:00",
               eventType: "ONLINE",
-              eventUrl: "https://www.meetup.com/all-things-ai-live/events/316100001/",
+              eventUrl: "https://www.meetup.com/example-conf/events/316100001/",
               description:
                 "Build a shared prompt library your whole team can use. We cover naming, versioning and review.\n\n**Free to attend.** RSVP for the link.",
             },
@@ -288,15 +350,27 @@ function fakeFetch({ rssStatus = 200, meetupStatus = 200 } = {}) {
   }) as unknown as typeof fetch;
 }
 
+function runSync(opts: {
+  db: ReturnType<typeof fakeDb>["db"];
+  fetchImpl?: typeof fetch;
+  dryRun?: boolean;
+}) {
+  return syncMeetupRecordings({
+    seedRecordings: FIXTURES,
+    ...RECORDINGS_SOURCE,
+    ...opts,
+  });
+}
+
 describe("syncMeetupRecordings", () => {
   it("backfills the seed, adds the new matched video, and leaves the talk out", async () => {
     const { db, events } = fakeDb();
-    const result = await syncMeetupRecordings({ db, fetchImpl: fakeFetch() });
-    expect(result.backfilled).toHaveLength(9);
+    const result = await runSync({ db, fetchImpl: fakeFetch() });
+    expect(result.backfilled).toHaveLength(FIXTURES.length);
     expect(result.added.map((a) => a.youtubeId)).toEqual([NEW_ID]);
     expect(result.added[0].slug).toBe("prompt-libraries-for-small-teams-2026-09-22");
     expect(result.unmatched).toEqual([{ youtubeId: TALK_ID, reason: "no_match" }]);
-    expect(events).toHaveLength(10);
+    expect(events).toHaveLength(FIXTURES.length + 1);
     const added = events.find((e) => e.slug === result.added[0].slug)!;
     expect(added.bannerUrl).toBe(`https://i.ytimg.com/vi/${NEW_ID}/hqdefault.jpg`);
     expect(added.eventType).toBe("VIRTUAL");
@@ -305,19 +379,19 @@ describe("syncMeetupRecordings", () => {
 
   it("is idempotent: the second run adds nothing", async () => {
     const { db, events, writes } = fakeDb();
-    await syncMeetupRecordings({ db, fetchImpl: fakeFetch() });
-    const again = await syncMeetupRecordings({ db, fetchImpl: fakeFetch() });
+    await runSync({ db, fetchImpl: fakeFetch() });
+    const again = await runSync({ db, fetchImpl: fakeFetch() });
     expect(again.backfilled).toHaveLength(0);
     expect(again.added).toHaveLength(0);
-    expect(events).toHaveLength(10);
-    expect(writes.create).toBe(10);
+    expect(events).toHaveLength(FIXTURES.length + 1);
+    expect(writes.create).toBe(FIXTURES.length + 1);
   });
 
   it("dry-run reports the full plan and writes nothing", async () => {
     const { db, events } = fakeDb();
-    const plan = await syncMeetupRecordings({ db, fetchImpl: fakeFetch(), dryRun: true });
+    const plan = await runSync({ db, fetchImpl: fakeFetch(), dryRun: true });
     expect(plan.dryRun).toBe(true);
-    expect(plan.backfilled).toHaveLength(9);
+    expect(plan.backfilled).toHaveLength(FIXTURES.length);
     expect(plan.added.map((a) => a.youtubeId)).toEqual([NEW_ID]);
     expect(events).toHaveLength(0);
   });
@@ -329,7 +403,7 @@ describe("syncMeetupRecordings", () => {
     "%s fails the run and writes nothing, not even the missing seed rows",
     async (_label, opts) => {
       const { db, events, raw } = fakeDb(); // every seed row is missing
-      await expect(syncMeetupRecordings({ db, fetchImpl: fakeFetch(opts) })).rejects.toMatchObject({
+      await expect(runSync({ db, fetchImpl: fakeFetch(opts) })).rejects.toMatchObject({
         name: "ContentSyncError",
       });
       expect(events).toHaveLength(0);
@@ -337,17 +411,38 @@ describe("syncMeetupRecordings", () => {
     },
   );
 
+  it.each([
+    ["a missing group", { meetupGroup: "", youtubeChannelId: RECORDINGS_SOURCE.youtubeChannelId }],
+    ["a missing channel", { meetupGroup: RECORDINGS_SOURCE.meetupGroup, youtubeChannelId: "" }],
+    ["a malformed group", { meetupGroup: "Example Conf", youtubeChannelId: RECORDINGS_SOURCE.youtubeChannelId }],
+    ["a malformed channel", { meetupGroup: RECORDINGS_SOURCE.meetupGroup, youtubeChannelId: "not-a-channel" }],
+  ])("%s fails before any fetch or write", async (_label, source) => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error("fetch should not run");
+    }) as unknown as typeof fetch;
+    const { db, events, raw } = fakeDb();
+    await expect(
+      syncMeetupRecordings({
+        db,
+        fetchImpl,
+        seedRecordings: FIXTURES,
+        ...source,
+      }),
+    ).rejects.toMatchObject({ name: "ContentSyncError", code: "API_BAD_SHAPE" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(events).toHaveLength(0);
+    expect(raw.$transaction).not.toHaveBeenCalled();
+  });
+
   it("a write failure part-way through rolls back every event from that run", async () => {
-    const { db, events } = fakeDb([], { failOnCreate: (_data, index) => index === 4 });
-    await expect(syncMeetupRecordings({ db, fetchImpl: fakeFetch() })).rejects.toThrow(
-      "db write failed",
-    );
+    const { db, events } = fakeDb([], { failOnCreate: (_data, index) => index === 1 });
+    await expect(runSync({ db, fetchImpl: fakeFetch() })).rejects.toThrow("db write failed");
     expect(events).toHaveLength(0);
   });
 
   it("writes seed + matches in one transaction under the advisory lock", async () => {
     const { db, raw, lockSql } = fakeDb();
-    await syncMeetupRecordings({ db, fetchImpl: fakeFetch() });
+    await runSync({ db, fetchImpl: fakeFetch() });
     expect(raw.$transaction).toHaveBeenCalledTimes(1);
     expect(lockSql).toEqual([`SELECT pg_advisory_xact_lock(${MEETUP_RECORDINGS_LOCK_KEY})`]);
   });
@@ -355,23 +450,23 @@ describe("syncMeetupRecordings", () => {
   it("two overlapping runs create exactly one event per video", async () => {
     const { db, events } = fakeDb();
     const [a, b] = await Promise.all([
-      syncMeetupRecordings({ db, fetchImpl: fakeFetch() }),
-      syncMeetupRecordings({ db, fetchImpl: fakeFetch() }),
+      runSync({ db, fetchImpl: fakeFetch() }),
+      runSync({ db, fetchImpl: fakeFetch() }),
     ]);
-    expect(events).toHaveLength(10);
+    expect(events).toHaveLength(FIXTURES.length + 1);
     const ids = events.map((e) => e.sessions.create[0].virtualSession.create.youtubeVideoId);
-    expect(new Set(ids).size).toBe(10);
+    expect(new Set(ids).size).toBe(FIXTURES.length + 1);
     const created = [a, b].map((r) => r.backfilled.length + r.added.length).sort();
-    expect(created).toEqual([0, 10]);
+    expect(created).toEqual([0, FIXTURES.length + 1]);
   });
 
   it("non-vacuity: without the lock the same overlap would duplicate", async () => {
     const { db, events } = fakeDb([], { honorLock: false });
     await Promise.all([
-      syncMeetupRecordings({ db, fetchImpl: fakeFetch() }),
-      syncMeetupRecordings({ db, fetchImpl: fakeFetch() }),
+      runSync({ db, fetchImpl: fakeFetch() }),
+      runSync({ db, fetchImpl: fakeFetch() }),
     ]);
-    expect(events.length).toBeGreaterThan(10);
+    expect(events.length).toBeGreaterThan(FIXTURES.length + 1);
   });
 
 });

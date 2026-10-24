@@ -8,13 +8,14 @@
  * extract-meetup-history.mjs
  *
  * Regenerates prisma/seed-data/meetup-history.json: every PAST event of the
- * All Things AI (Live) Meetup group, from Meetup's public GraphQL API
+ * Meetup group named by MEETUP_GROUP_URLNAME, from Meetup's public GraphQL API
  * (gql-ext, no token needed for a public group's past events).
  *
  * Classification is a human decision and is never inferred here. Each entry
  * carries `hostedBy`:
- *   - "all-things-ai": All Things AI hosts, presents, or co-hosts it under its
- *     own name. Only these rows are backfilled into MeetupEvent.
+ *   - the deployment's MEETUP_HOSTED_CLASS (a lowercase slug such as
+ *     "example-conf"): this deployment hosts, presents, or co-hosts it.
+ *     Only rows with that exact class are backfilled into MeetupEvent.
  *   - "partner": another organization hosts it and we promote it, or
  *     registration happens on their system. Kept for the record, never
  *     backfilled, and excluded from anything that counts our events.
@@ -37,9 +38,16 @@ export const MEETUP_HISTORY_PATH = path.resolve(
   "seed-data",
   "meetup-history.json",
 );
-const GROUP_URLNAME = "all-things-ai-live";
+/** The deployment's Meetup group (the urlname in its meetup.com address). Required. */
+function groupUrlname() {
+  const value = (process.env.MEETUP_GROUP_URLNAME ?? "").trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(value)) {
+    throw new Error("MEETUP_GROUP_URLNAME is not configured");
+  }
+  return value;
+}
 const GQL_URL = "https://api.meetup.com/gql-ext";
-const QUERY = `query($after: String) { groupByUrlname(urlname: "${GROUP_URLNAME}") { events(status: PAST, first: 50, after: $after) { totalCount pageInfo { hasNextPage endCursor } edges { node { id title dateTime eventUrl eventType venues { name city } rsvps { totalCount } } } } } }`;
+const queryFor = (groupName) => `query($after: String) { groupByUrlname(urlname: "${groupName}") { events(status: PAST, first: 50, after: $after) { totalCount pageInfo { hasNextPage endCursor } edges { node { id title dateTime eventUrl eventType venues { name city } rsvps { totalCount } } } } } }`;
 
 /** Meetup's iCal UID for an event id; the daily sync keys MeetupEvent on it. */
 export function meetupIdFor(eventId) {
@@ -83,12 +91,13 @@ export function serializeHistory(doc) {
 
 async function fetchPastEvents() {
   const nodes = [];
+  const query = queryFor(groupUrlname());
   let after = null;
   for (;;) {
     const res = await fetch(GQL_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: QUERY, variables: { after } }),
+      body: JSON.stringify({ query, variables: { after } }),
     });
     if (!res.ok) throw new Error(`Meetup GraphQL HTTP ${res.status}`);
     const json = await res.json();
@@ -115,8 +124,8 @@ async function main() {
   console.log(`past events: ${events.length}`, counts);
   if (!process.argv.includes("--write")) return;
   const doc = {
-    source: `Meetup gql-ext groupByUrlname("${GROUP_URLNAME}") events(status: PAST)`,
-    rule: 'hostedBy "all-things-ai" = All Things AI hosts, presents, or co-hosts it under its own name; "partner" = another organization hosts it and we promote it, or registration is on their system.',
+    source: `Meetup gql-ext groupByUrlname("${groupUrlname()}") events(status: PAST)`,
+    rule: 'hostedBy equal to MEETUP_HOSTED_CLASS means this deployment hosts, presents, or co-hosts the event; "partner" means another organization hosts it; "unreviewed" is not backfilled. A missing class fails closed.',
     events,
   };
   writeFileSync(MEETUP_HISTORY_PATH, serializeHistory(doc));

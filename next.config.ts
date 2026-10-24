@@ -13,7 +13,6 @@ import {
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
 } from "./src/lib/security-headers";
-import { buildLegacyYearSubdomainRedirects } from "./src/lib/legacy-year-subdomains";
 
 /**
  * Prisma 7 emits the client as TypeScript under src/generated/prisma.
@@ -139,7 +138,7 @@ const nextConfig: NextConfig = {
       // banners, and sponsor logos from their own hosts; hardcoding any of
       // them here would be install branding in shared code. Each deployment
       // declares its hosts as a comma-separated list, e.g.
-      //   IMAGE_REMOTE_HOSTS="allthingsai-org.vercel.app,assets.example.org"
+      //   IMAGE_REMOTE_HOSTS="cdn.example.org,assets.example.org"
       //
       // Read at BUILD time — remotePatterns is compiled into the app, so
       // changing this variable requires a redeploy, not just a restart.
@@ -175,10 +174,6 @@ const nextConfig: NextConfig = {
     // Legacy / retired public paths (#15). Prefer 308 redirects over 404s.
     // Keep in sync with LEGACY_PATH_REDIRECTS in src/lib/not-found-suggestions.ts.
     return [
-      // Retired per-year sites (2025/2026.allthingsai.org) -> the
-      // events.allthingsai.org archive. Host-scoped, so first: nothing else
-      // on those hosts is served locally.
-      ...buildLegacyYearSubdomainRedirects(),
       { source: "/admin", destination: "/organizer", permanent: true },
       { source: "/admin/:path*", destination: "/organizer/:path*", permanent: true },
       {

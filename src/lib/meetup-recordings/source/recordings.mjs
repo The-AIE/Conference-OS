@@ -2,36 +2,51 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-// Vendored verbatim from mrhinkle/allthingsai-org tools/content-sync/recordings.mjs @ fb3a3f0.
-// Keep in lockstep with that file; conference-os-specific code lives in ../index.ts.
+// Matcher for public YouTube RSS plus Meetup past-event GraphQL.
+// Conference-os-specific wiring (which group, which channel) lives in ../index.ts.
 /**
- * recordings.mjs — lunch-and-learn recordings for /webinars, from two public
- * sources: the YouTube channel RSS (what is public) and Meetup's past-event
- * GraphQL (the description and event date).
+ * recordings.mjs — recordings from two public sources: a YouTube channel RSS
+ * (what is public) and Meetup's past-event GraphQL (the description and date).
  *
  * ADD-ONLY. Hand edits always win. The sync never removes or rewrites an
  * existing entry, keyed by youtubeId. A video that falls off the RSS stays in
  * the file; a Meetup description that changed is ignored for entries already
  * present. New rows are the only writes.
  *
- * THE PUBLISH GATE IS MARK'S. Private and unlisted videos never appear in
- * https://www.youtube.com/feeds/videos.xml?channel_id=UCWMq_g23I5ed4np-5HO-4uw,
- * so a video not in that feed is never added. Conference talks and testimonials
- * live on the same channel; they stay out unless they match an ONLINE Meetup
- * event on title overlap inside the 45-day window.
+ * Private and unlisted videos never appear in the channel's public RSS, so a
+ * video not in that feed is never added. Other videos on the same channel stay
+ * out unless they match an ONLINE Meetup event on title overlap inside the
+ * 45-day window.
  *
- * CANNOT-EVALUATE IS A FAILURE. A non-200, a GraphQL `errors` array, or a
- * wrong-shaped body fails the run and leaves the file untouched. That is never
- * reported as "no recordings".
+ * CANNOT-EVALUATE IS A FAILURE. A missing group or channel, a non-200, a
+ * GraphQL `errors` array, or a wrong-shaped body fails the run and leaves the
+ * file untouched. That is never reported as "no recordings".
  */
 import { ContentSyncError } from "./errors.mjs";
 import { fetchText } from "./http.mjs";
 import { toOffsetIso } from "./tz.mjs";
 import { codePointOfCharRef, xmlEntryElements, XmlWellFormedError } from "./xml.mjs";
 
-export const YOUTUBE_RSS_URL = "https://www.youtube.com/feeds/videos.xml?channel_id=UCWMq_g23I5ed4np-5HO-4uw";
 export const MEETUP_GQL_URL = "https://www.meetup.com/gql2";
-export const MEETUP_GROUP = "all-things-ai-live";
+const YOUTUBE_RSS_PREFIX = "https://www.youtube.com/feeds/videos.xml?channel_id=";
+const YOUTUBE_CHANNEL_RE = /^UC[A-Za-z0-9_-]{22}$/;
+const MEETUP_GROUP_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** Public Atom feed for one channel. A missing or malformed id throws. */
+export function youtubeRssUrlForChannel(channelId) {
+  if (typeof channelId !== "string" || !YOUTUBE_CHANNEL_RE.test(channelId)) {
+    throw new ContentSyncError("API_BAD_SHAPE", { source: "youtube", field: "channelId" });
+  }
+  return `${YOUTUBE_RSS_PREFIX}${channelId}`;
+}
+
+/** Meetup group urlname. A missing or malformed slug throws; it is never guessed. */
+export function assertMeetupGroup(meetupGroup) {
+  if (typeof meetupGroup !== "string" || !MEETUP_GROUP_RE.test(meetupGroup)) {
+    throw new ContentSyncError("API_BAD_SHAPE", { source: "meetup", field: "meetupGroup" });
+  }
+  return meetupGroup;
+}
 export const TIME_ZONE = "America/New_York";
 /** Video published, as a calendar date, must fall 0–45 days after the event. */
 export const MATCH_WINDOW_DAYS = 45;
@@ -66,13 +81,13 @@ export const MEETUP_MAX_PAGES = 2;
 export const RECORDINGS_BUDGET_MS = 60_000;
 
 const MEETUP_QUERY = `query($u:String!,$c:String,$d:DateTime){groupByUrlname(urlname:$u){events(first:30,status:PAST,sort:DESC,after:$c,filter:{afterDateTime:$d}){pageInfo{hasNextPage endCursor}edges{node{id title dateTime eventType eventUrl description}}}}}`;
-const MEETUP_URL = /^https:\/\/www\.meetup\.com\/all-things-ai-live\/events\/\d+\/$/;
+const MEETUP_EVENT_URL = /^https:\/\/www\.meetup\.com\/([a-z0-9]+(?:-[a-z0-9]+)*)\/events\/\d+\/$/;
 const YOUTUBE_ID = /^[\w-]{11}$/;
 const STOPWORDS = new Set(["a", "an", "the", "and", "or", "of", "to", "for", "in", "on", "at", "with", "your", "you", "how", "why", "what"]);
 const BOILERPLATE = /lunch\s*(&|and)\s*learn\s+series|application form|\brsvp\b|video link|free to attend|https?:\/\//i;
 const BANNED_SENTENCE = /\bfree\b|hour-long|replay/i;
 const ABOUT =
-  "Recordings of the All Things AI (Live) Meetup group's online lunch and learns and workshops, published on the All Things AI YouTube channel (@allthingsailive). Newest first. The daily content sync adds an entry when a new video is public on YouTube and matches an online Meetup event (title overlap and published 0–45 days after the event). Hand edits always win: the sync never removes or rewrites an existing entry. durationMinutes and presenter stay null until a person fills them in. See docs/webinar-recordings.md.";
+  "Reviewed recordings for this deployment. Newest first. The sync adds an entry when a public YouTube video matches an online Meetup event (title overlap and published 0-45 days after the event). Hand edits always win: the sync never removes or rewrites an existing entry. durationMinutes and presenter stay null until a person fills them in.";
 
 const DEFAULTS = Object.freeze({ timeoutMs: 15_000, maxResponseBytes: 5 * 1024 * 1024 });
 const API_CODES = Object.freeze({
@@ -294,11 +309,16 @@ export function recordingFormat(meetupTitle) {
   return /workshop/i.test(meetupTitle) ? "Workshop" : "Lunch and learn";
 }
 
-export function normalizeMeetupUrl(url) {
+export function normalizeMeetupUrl(url, meetupGroup) {
   if (typeof url !== "string") return null;
   const trimmed = url.trim();
   const withSlash = trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
-  return MEETUP_URL.test(withSlash) ? withSlash : null;
+  const match = MEETUP_EVENT_URL.exec(withSlash);
+  if (!match) return null;
+  // A caller that knows its group must not accept another group's event.
+  // Omitting the group keeps the shape check used for stored rows.
+  if (meetupGroup != null && match[1] !== meetupGroup) return null;
+  return withSlash;
 }
 
 export function stripMarkdown(text) {
@@ -402,18 +422,19 @@ export function parseYoutubeRss(body) {
   return videos;
 }
 
-function parseMeetupPage(raw) {
+function parseMeetupPage(raw, meetupGroup) {
+  const group = assertMeetupGroup(meetupGroup);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new ContentSyncError("API_BAD_SHAPE", { source: "meetup", field: "root" });
   }
   if (Array.isArray(raw.errors) && raw.errors.length > 0) {
     throw new ContentSyncError("API_BAD_SHAPE", { source: "meetup", field: "errors" });
   }
-  const group = raw.data?.groupByUrlname;
-  if (!group || typeof group !== "object") {
+  const groupNode = raw.data?.groupByUrlname;
+  if (!groupNode || typeof groupNode !== "object") {
     throw new ContentSyncError("API_BAD_SHAPE", { source: "meetup", field: "groupByUrlname" });
   }
-  const events = group.events;
+  const events = groupNode.events;
   if (!events || typeof events !== "object") {
     throw new ContentSyncError("API_BAD_SHAPE", { source: "meetup", field: "events" });
   }
@@ -445,7 +466,7 @@ function parseMeetupPage(raw) {
     if (!node || typeof node !== "object" || Array.isArray(node)) {
       throw new ContentSyncError("API_BAD_SHAPE", { source: "meetup", field: "node" });
     }
-    const meetupUrl = normalizeMeetupUrl(node.eventUrl);
+    const meetupUrl = normalizeMeetupUrl(node.eventUrl, group);
     const recordedOn = typeof node.dateTime === "string" ? dayInZone(node.dateTime) : null;
     if (typeof node.title !== "string" || !node.title.trim()) {
       throw new ContentSyncError("API_BAD_SHAPE", { source: "meetup", field: "title" });
@@ -476,19 +497,22 @@ function parseMeetupPage(raw) {
   };
 }
 
-export async function fetchYoutubeRss({ fetchImpl, url = YOUTUBE_RSS_URL, signal, timeoutMs = DEFAULTS.timeoutMs } = {}) {
+export async function fetchYoutubeRss({ fetchImpl, url, signal, timeoutMs = DEFAULTS.timeoutMs } = {}) {
+  const channelId = typeof url === "string" && url.startsWith(YOUTUBE_RSS_PREFIX) ? url.slice(YOUTUBE_RSS_PREFIX.length) : "";
+  const feedUrl = youtubeRssUrlForChannel(channelId);
   return fetchText({
     source: "youtube",
-    url,
+    url: feedUrl,
     fetchImpl,
     signal,
     timeoutMs,
     maxResponseBytes: DEFAULTS.maxResponseBytes,
-    headers: { Accept: "application/atom+xml, application/xml, text/xml;q=0.9", "User-Agent": "allthingsai.org content sync" },
+    headers: { Accept: "application/atom+xml, application/xml, text/xml;q=0.9", "User-Agent": "conference-os recordings sync" },
   });
 }
 
-export async function fetchMeetupPastPage({ fetchImpl, url = MEETUP_GQL_URL, cursor = null, afterDateTime, signal, timeoutMs = DEFAULTS.timeoutMs } = {}) {
+export async function fetchMeetupPastPage({ fetchImpl, url = MEETUP_GQL_URL, meetupGroup, cursor = null, afterDateTime, signal, timeoutMs = DEFAULTS.timeoutMs } = {}) {
+  const group = assertMeetupGroup(meetupGroup);
   const text = await fetchText({
     source: "meetup",
     url,
@@ -500,9 +524,9 @@ export async function fetchMeetupPastPage({ fetchImpl, url = MEETUP_GQL_URL, cur
     headers: {
       Accept: "application/json",
       "Content-Type": "application/json",
-      "User-Agent": "allthingsai.org content sync",
+      "User-Agent": "conference-os recordings sync",
     },
-    body: JSON.stringify({ query: MEETUP_QUERY, variables: { u: MEETUP_GROUP, c: cursor, d: afterDateTime } }),
+    body: JSON.stringify({ query: MEETUP_QUERY, variables: { u: group, c: cursor, d: afterDateTime } }),
     codes: API_CODES,
   });
   let raw;
@@ -511,7 +535,7 @@ export async function fetchMeetupPastPage({ fetchImpl, url = MEETUP_GQL_URL, cur
   } catch {
     throw new ContentSyncError("API_BAD_JSON", { source: "meetup" });
   }
-  return parseMeetupPage(raw);
+  return parseMeetupPage(raw, group);
 }
 
 function shiftDay(day, deltaDays) {
@@ -530,7 +554,8 @@ function budgetError(limit) {
   return new ContentSyncError("SOURCE_BUDGET", { source: "recordings", limit });
 }
 
-export async function fetchMeetupPastEvents({ fetchImpl, url = MEETUP_GQL_URL, afterDateTime, signal, deadline, budgetMs = RECORDINGS_BUDGET_MS } = {}) {
+export async function fetchMeetupPastEvents({ fetchImpl, url = MEETUP_GQL_URL, meetupGroup, afterDateTime, signal, deadline, budgetMs = RECORDINGS_BUDGET_MS } = {}) {
+  const group = assertMeetupGroup(meetupGroup);
   const events = [];
   let cursor = null;
   for (let page = 0; page < MEETUP_MAX_PAGES; page += 1) {
@@ -539,6 +564,7 @@ export async function fetchMeetupPastEvents({ fetchImpl, url = MEETUP_GQL_URL, a
     const { nodes, hasNextPage, endCursor } = await fetchMeetupPastPage({
       fetchImpl,
       url,
+      meetupGroup: group,
       cursor,
       afterDateTime,
       signal,
@@ -621,13 +647,18 @@ export function buildPayload(recordings, { checkedAt } = {}) {
  * Returns the previous payload object unchanged when nothing was added, so an
  * unchanged run is byte-identical and the cron commits nothing.
  */
-export async function syncRecordings({ previous, syncedAt = new Date().toISOString(), fetchImpl, budgetMs = RECORDINGS_BUDGET_MS } = {}) {
+export async function syncRecordings({ previous, syncedAt = new Date().toISOString(), fetchImpl, budgetMs = RECORDINGS_BUDGET_MS, meetupGroup, youtubeChannelId } = {}) {
+  // Validate before any fetch. A missing group or channel is not "no videos".
+  const source = {
+    meetupGroup: assertMeetupGroup(meetupGroup),
+    youtubeRssUrl: youtubeRssUrlForChannel(youtubeChannelId),
+  };
   const existing = existingList(previous);
   const controller = new AbortController();
   const deadline = Date.now() + budgetMs;
   const timer = setTimeout(() => controller.abort(), budgetMs);
   try {
-    return await syncRecordingsWithinBudget({ previous, existing, syncedAt, fetchImpl, signal: controller.signal, deadline, budgetMs });
+    return await syncRecordingsWithinBudget({ previous, existing, syncedAt, fetchImpl, signal: controller.signal, deadline, budgetMs, source });
   } catch (err) {
     if (controller.signal.aborted || Date.now() >= deadline) throw budgetError(budgetMs);
     throw err;
@@ -636,10 +667,11 @@ export async function syncRecordings({ previous, syncedAt = new Date().toISOStri
   }
 }
 
-async function syncRecordingsWithinBudget({ previous, existing, syncedAt, fetchImpl, signal, deadline, budgetMs }) {
+async function syncRecordingsWithinBudget({ previous, existing, syncedAt, fetchImpl, signal, deadline, budgetMs, source }) {
   if (signal.aborted || Date.now() >= deadline) throw budgetError(budgetMs);
   const rssBody = await fetchYoutubeRss({
     fetchImpl,
+    url: source.youtubeRssUrl,
     signal,
     timeoutMs: Math.min(DEFAULTS.timeoutMs, Math.max(1, deadline - Date.now())),
   });
@@ -647,7 +679,7 @@ async function syncRecordingsWithinBudget({ previous, existing, syncedAt, fetchI
   const videos = parseYoutubeRss(rssBody);
   const afterDateTime = matchCutoff(videos);
   const events = afterDateTime
-    ? await fetchMeetupPastEvents({ fetchImpl, afterDateTime, signal, deadline, budgetMs })
+    ? await fetchMeetupPastEvents({ fetchImpl, meetupGroup: source.meetupGroup, afterDateTime, signal, deadline, budgetMs })
     : [];
 
   const knownIds = new Set(existing.map((r) => r && r.youtubeId).filter((id) => typeof id === "string"));

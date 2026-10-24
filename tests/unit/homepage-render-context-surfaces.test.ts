@@ -21,7 +21,7 @@ vi.mock('@/lib/homepage-data', () => ({
     sponsors,
     organization: {
       id: 'org-1',
-      name: 'All Things AI',
+      name: 'Example Conf',
       tagline: null,
       featuredEvent: null,
       featuredSpeakerNames: [],
@@ -80,18 +80,16 @@ describe('buildHomeRenderContext surface selection (#1983)', () => {
     expect([...ctx.plannedSectionTypes]).toEqual(['AUDIENCE_BAND']);
   });
 
-  it('shows the AITP chapter once despite the two imported names, on both surfaces', async () => {
+  it('keeps distinct organizations that share a word, on both surfaces', async () => {
     sponsors.push(
-      { companyName: 'Association of IT Professionals – Research Triangle Park', logoUrl: '/2025/aitp.jpg' },
-      { companyName: 'Association of IT Professionals Research Triangle', logoUrl: '/2026/aitp.png' },
-      { companyName: 'AITP Research Triangle', logoUrl: '/aitp.png' },
-      { companyName: 'AITP Charlotte', logoUrl: '/charlotte.png' },
-      { companyName: 'AITP', logoUrl: '/national.png' },
+      { companyName: 'Acme Research', logoUrl: '/acme-research.png' },
+      { companyName: 'Acme Labs', logoUrl: '/acme-labs.png' },
+      { companyName: 'Example Conf', logoUrl: '/example-conf.png' },
     );
     for (const onFeaturedEventPage of [false, true]) {
       const ctx = await buildHomeRenderContext(STATE, { onFeaturedEventPage });
       expect(ctx.marqueeItems.map((item) => item.name)).toEqual([
-        'AITP', 'AITP Charlotte', 'AITP Research Triangle',
+        'Acme Labs', 'Acme Research', 'Example Conf',
       ]);
     }
   });

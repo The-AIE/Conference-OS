@@ -20,16 +20,16 @@ import {
 const log = createLogger("meetup-recordings-sync");
 
 /**
- * Adds All Things AI (Live) Meetup recordings from the public YouTube channel
- * as past VIRTUAL events (see src/lib/meetup-recordings). Same contract as
+ * Adds Meetup recordings from the deployment's public YouTube channel as
+ * past VIRTUAL events (see src/lib/meetup-recordings). Same contract as
  * /api/meetup/sync, the Meetup schedule sync: Vercel Cron calls GET with
  * `Authorization: Bearer $CRON_SECRET` (vercel.json `crons`); an admin can call
  * GET or POST from a signed-in session. `?dryRun=1` fetches and matches but
  * writes nothing.
  *
- * Off unless MEETUP_RECORDINGS_SYNC_ENABLED=1 is set on the deployment, because
- * vercel.json crons fire on every project built from this repo and only the
- * All Things AI install should grow these events.
+ * Off unless MEETUP_RECORDINGS_SYNC_ENABLED=1 is set, because vercel.json
+ * crons fire on every project built from this repo. When it is on, the group
+ * and channel still have to be configured; a missing one fails the run.
  */
 function verifyCronSecret(provided: string | null, expected: string | undefined): boolean {
   if (!provided || !expected) return false;

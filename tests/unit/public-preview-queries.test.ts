@@ -120,15 +120,15 @@ describe('public preview query shapes (#1698)', () => {
     );
   });
 
-  it('deduplicates across years beyond the old 24-row boundary and keeps the latest logo', async () => {
+  it('deduplicates the same organization across years past the old 24-row boundary and keeps the newer logo', async () => {
     const sponsor = (id: string, companyName: string, year: number) => ({
       id, companyName, website: null, logoUrl: `/logos/${id}.png`,
       events: [{ event: { startDate: new Date(Date.UTC(year, 3, 1)) } }],
     });
     mocks.sponsorFindMany.mockResolvedValue([
-      sponsor('old', 'Acorn Labs', 2025),
+      sponsor('old', 'Acme', 2025),
       ...Array.from({ length: 35 }, (_, i) => sponsor(`company-${i}`, `Company ${i}`, 2026)),
-      sponsor('new', 'Obot.ai', 2026),
+      sponsor('new', 'Acme', 2026),
     ]);
     const page = await loadSitewideSponsorsPreview();
     expect(page.items).toHaveLength(36);

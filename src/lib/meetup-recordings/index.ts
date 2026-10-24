@@ -5,25 +5,26 @@
 /**
  * Meetup recordings → past VIRTUAL events.
  *
- * The All Things AI (Live) Meetup group records its online lunch and learns and
- * workshops to the public YouTube channel. Each recording becomes a COMPLETED
- * Event (eventType VIRTUAL, eventFormat VIRTUAL) with one published Session and
- * a VirtualSession that carries the YouTube id — so it lands in the events
- * archive with its thumbnail and gets a recording-first event page.
+ * A deployment's Meetup group records online sessions to a public YouTube
+ * channel. Each recording becomes a COMPLETED Event (eventType VIRTUAL,
+ * eventFormat VIRTUAL) with one published Session and a VirtualSession that
+ * carries the YouTube id, so it lands in the events archive with its
+ * thumbnail and gets a recording-first event page.
  *
  * Same shape as the Meetup schedule sync (src/lib/meetup.ts + meetup-history.ts):
  *
  * 1. Backfill the reviewed seed list (prisma/seed-data/meetup-recordings.json),
  *    create-only, exactly like backfillHostedMeetupHistory.
  * 2. Pull the channel RSS + Meetup past events and match them with the
- *    matcher vendored from allthingsai-org (./source/recordings.mjs — title
- *    overlap ≥ 0.6 with ≥ 2 shared tokens, video published 0–45 days after an
- *    ONLINE event). Create an event for every new match.
+ *    matcher (./source/recordings.mjs — title overlap ≥ 0.6 with ≥ 2 shared
+ *    tokens, video published 0–45 days after an ONLINE event). Create an
+ *    event for every new match. The group and channel come from the caller;
+ *    a missing one fails the run.
  *
  * ADD-ONLY, keyed by youtubeId (VirtualSession.youtubeVideoId). An existing
  * recording event is never rewritten or deleted, so organizer edits always
  * win. To hide one, set the event CANCELLED or PRIVATE — deleting it lets the
- * next run add it back, same as removing a row from the allthingsai-org file.
+ * next run add it back, same as removing a row from the reviewed seed.
  *
  * CANNOT-EVALUATE IS A FAILURE. Any fetch or parse problem throws a
  * ContentSyncError before a single write; it is never reported as "no new
@@ -38,7 +39,13 @@ import {
   youtubeWatchUrl,
 } from "../recording-event";
 import { ContentSyncError } from "./source/errors.mjs";
-import { syncRecordings, normalizeMeetupUrl, TIME_ZONE } from "./source/recordings.mjs";
+import {
+  syncRecordings,
+  normalizeMeetupUrl,
+  TIME_ZONE,
+  assertMeetupGroup,
+  youtubeRssUrlForChannel,
+} from "./source/recordings.mjs";
 import { wallClockToEpoch } from "./source/tz.mjs";
 
 export { describeError } from "./source/errors.mjs";
@@ -64,6 +71,10 @@ export const MEETUP_RECORDINGS_SEED: readonly MeetupRecording[] = (
 
 /** Env flag that turns the sync on for a deployment (name only, not a secret). */
 export const MEETUP_RECORDINGS_SYNC_ENV = "MEETUP_RECORDINGS_SYNC_ENABLED";
+/** Meetup group urlname. Required when a sync actually runs. Not a secret. */
+export const MEETUP_RECORDINGS_GROUP_ENV = "MEETUP_RECORDINGS_GROUP";
+/** YouTube channel id (UC + 22 characters). Required when a sync actually runs. */
+export const MEETUP_RECORDINGS_CHANNEL_ENV = "MEETUP_RECORDINGS_YOUTUBE_CHANNEL_ID";
 
 export function isMeetupRecordingsSyncEnabled(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -336,12 +347,23 @@ export async function syncMeetupRecordings({
   dryRun = false,
   fetchImpl,
   seedRecordings = MEETUP_RECORDINGS_SEED,
+  meetupGroup = process.env[MEETUP_RECORDINGS_GROUP_ENV],
+  youtubeChannelId = process.env[MEETUP_RECORDINGS_CHANNEL_ENV],
 }: {
   db: Db;
   dryRun?: boolean;
   fetchImpl?: typeof fetch;
   seedRecordings?: readonly MeetupRecording[];
+  meetupGroup?: string;
+  youtubeChannelId?: string;
 }): Promise<MeetupRecordingsSyncResult> {
+  // Fail before any read or write. An unset group or channel is not an
+  // empty match list, and it must not fall back to some other install.
+  // Empty string fails the same shape check as a missing value.
+  const group = assertMeetupGroup(meetupGroup ?? "");
+  const channelId = youtubeChannelId ?? "";
+  youtubeRssUrlForChannel(channelId);
+
   seedRecordings.forEach((r, i) => assertRecording(r, i));
 
   // What the matcher treats as already published: the database plus the seed
@@ -355,7 +377,12 @@ export async function syncMeetupRecordings({
   for (const r of previous.recordings) knownIds.add(r.youtubeId);
 
   // Throws ContentSyncError on any fetch/parse failure — nothing is written.
-  const { payload, unmatched } = await syncRecordings({ previous, fetchImpl });
+  const { payload, unmatched } = await syncRecordings({
+    previous,
+    fetchImpl,
+    meetupGroup: group,
+    youtubeChannelId: channelId,
+  });
   const fresh = (payload.recordings as MeetupRecording[]).filter(
     (r) => r && !knownIds.has(r.youtubeId),
   );

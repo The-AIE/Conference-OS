@@ -20,6 +20,7 @@ import {
 import {
   buildCountRules,
   buildTrackRecordData,
+  countsAsHosted,
   fillSummaryTokens,
   ribbonSentence,
   type TrackRecordData,
@@ -36,15 +37,16 @@ function entry(meetupId: string, dateTime: string, hostedBy: MeetupHistoryEntry[
   return { meetupId, title: meetupId, dateTime, location: null, url: 'https://www.meetup.com/', rsvpCount: 0, hostedBy, note: null };
 }
 
+const HOSTED = 'example-conf';
 const HISTORY = [
-  entry('hosted-2023', '2023-05-16T23:00:00.000Z', 'all-things-ai'),
+  entry('hosted-2023', '2023-05-16T23:00:00.000Z', HOSTED),
   entry('partner-2025', '2025-10-01T21:00:00.000Z', 'partner'),
   entry('unreviewed-2025', '2025-10-15T21:00:00.000Z', 'unreviewed'),
-  entry('hosted-last', '2025-11-04T17:00:00.000Z', 'all-things-ai'),
+  entry('hosted-last', '2025-11-04T17:00:00.000Z', HOSTED),
 ];
-const RULES = buildCountRules(HISTORY, hostedMeetupHistory(HISTORY), partnerMeetupIds(HISTORY));
+const RULES = buildCountRules(HISTORY, hostedMeetupHistory(HISTORY, HOSTED), partnerMeetupIds(HISTORY));
 
-function row(meetupId: string, dateTime: string, url = `https://www.meetup.com/all-things-ai-live/events/${meetupId}/`) {
+function row(meetupId: string, dateTime: string, url = `https://www.meetup.com/example-conf/events/${meetupId}/`) {
   return { meetupId, title: `Title ${meetupId}`, dateTime: new Date(dateTime), url };
 }
 
@@ -61,7 +63,7 @@ describe('TRACK_RECORD config parser', () => {
         extra: 'dropped',
         formats: [{ title: ' Lunch & Learns ', detail: ' online, Tuesdays ', x: 1 }, { title: 'No detail' }],
         membership: { value: ' 5,025 ', label: ' members on Meetup ', source: ' Meetup group page ' },
-        cta: { label: ' Join All Things AI (Live) ', href: ' https://www.meetup.com/all-things-ai-live/ ' },
+        cta: { label: ' Join Example Conf ', href: ' https://www.meetup.com/example-conf/ ' },
       }),
     ).toEqual({
       eyebrow: 'Track record',
@@ -69,7 +71,7 @@ describe('TRACK_RECORD config parser', () => {
       summary: '{hostedCount} events since {since}',
       formats: [{ title: 'Lunch & Learns', detail: 'online, Tuesdays' }],
       membership: { value: '5,025', label: 'members on Meetup', source: 'Meetup group page' },
-      cta: { label: 'Join All Things AI (Live)', href: 'https://www.meetup.com/all-things-ai-live/' },
+      cta: { label: 'Join Example Conf', href: 'https://www.meetup.com/example-conf/' },
     });
     expect(parseTrackRecordConfig({ cta: { label: 'Events', href: '/events' } }).cta).toEqual({ label: 'Events', href: '/events' });
   });
@@ -102,6 +104,27 @@ describe('TRACK_RECORD counting rules', () => {
   it('returns nothing when no row counts', () => {
     expect(build([row('partner-2025', '2025-10-01T21:00:00.000Z')])).toBeNull();
     expect(build([])).toBeNull();
+  });
+
+  it('counts nothing when the reviewed history is empty, even if meetups are synced', () => {
+    const emptyRules = buildCountRules([], hostedMeetupHistory([], HOSTED), partnerMeetupIds([]));
+    expect(emptyRules.historyIds.size).toBe(0);
+    expect(Number.isFinite(emptyRules.historyLatest)).toBe(false);
+    expect(
+      buildTrackRecordData({
+        meetups: [row('synced-after-review', '2025-12-02T17:00:00.000Z')],
+        conferences: [],
+        rules: emptyRules,
+        now: NOW,
+      }),
+    ).toBeNull();
+  });
+
+  it('does not open the newer-than-review window when every reviewed date is unparseable', () => {
+    const broken = [entry('hosted-last', 'not-a-date', HOSTED)];
+    const rules = buildCountRules(broken, hostedMeetupHistory(broken, HOSTED), partnerMeetupIds(broken));
+    expect(countsAsHosted(row('synced-after-review', '2025-12-02T17:00:00.000Z'), rules)).toBe(false);
+    expect(countsAsHosted(row('hosted-last', '2025-11-04T17:00:00.000Z'), rules)).toBe(true);
   });
 
   it('lists at most three upcoming non-partner events, soonest first, linking only https', () => {
@@ -166,7 +189,7 @@ describe('TRACK_RECORD renderer', () => {
       summary: '{hostedCount} events hosted on Meetup since {since}.',
       formats: [{ title: 'Lunch & Learns', detail: 'online' }],
       membership: { value: '5,025', label: 'members on Meetup', source: 'Meetup group page' },
-      cta: { label: 'Join All Things AI (Live)', href: 'https://www.meetup.com/all-things-ai-live/' },
+      cta: { label: 'Join Example Conf', href: 'https://www.meetup.com/example-conf/' },
     });
     expect(html.match(/<h2/g)).toHaveLength(1);
     expect(html).not.toContain('<h1');
@@ -177,10 +200,10 @@ describe('TRACK_RECORD renderer', () => {
     // The ribbon sentence counts only the window; the 2023 event is outside it.
     expect(html).toContain('1 event in the last 52 weeks, including the conference week of March 23.');
     expect(html).toContain('Lunch &amp; Learns');
-    expect(html).toContain('href="https://www.meetup.com/all-things-ai-live/events/next-1/"');
+    expect(html).toContain('href="https://www.meetup.com/example-conf/events/next-1/"');
     expect(html).toContain('Tue 13 Jan 2026');
     expect(html).toContain('Meetup group page');
-    expect(html).toContain('href="https://www.meetup.com/all-things-ai-live/"');
+    expect(html).toContain('href="https://www.meetup.com/example-conf/"');
     expect(html).not.toContain('font-bold');
   });
 
@@ -197,13 +220,13 @@ describe('TRACK_RECORD loader', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
-  it('counts the committed history, excludes partners, and asks for published or completed conferences', async () => {
+  it('returns no track record when the reviewed history is empty, even if meetups are synced', async () => {
     MEETUPS.mockResolvedValue([
       row('event_293560842@meetup.com', '2023-05-16T23:00:00.000Z'),
       row('event_298532839@meetup.com', '2024-01-25T21:30:00.000Z'),
     ]);
     const result = await loadTrackRecordData(ARGS);
-    expect(result.trackRecord).toMatchObject({ hostedCount: 1, since: 'May 2023' });
+    expect(result).toEqual({});
     expect(EVENTS).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ eventType: 'CONFERENCE', status: { in: ['PUBLISHED', 'COMPLETED'] } }),

@@ -70,22 +70,29 @@ export function buildCountRules(
     hostedIds: new Set(hosted.map((entry) => entry.meetupId)),
     historyIds: new Set(history.map((entry) => entry.meetupId)),
     partnerIds,
-    historyLatest: times.length > 0 ? Math.max(...times) : Number.NEGATIVE_INFINITY,
+    // No reviewed row: there is no "newer than the last review" window.
+    // -Infinity would count every synced meetup as hosted.
+    historyLatest: times.length > 0 ? Math.max(...times) : Number.NaN,
   };
 }
 
 /**
- * Partner events never count. A reviewed hosted event counts. An event the
- * committed history doesn't know counts only when it is newer than the last
- * review; one the history knows but didn't classify as ours never does.
+ * Partner events never count. An empty reviewed history counts nothing:
+ * there is no window of "newer than the last review". A reviewed hosted
+ * event counts. An event the history doesn't know counts only when it is
+ * newer than the last reviewed row. One the history knows but didn't
+ * classify as hosted never does. A history whose dates do not parse does
+ * not open that window either.
  */
 export function countsAsHosted(
   row: Pick<TrackRecordMeetupRow, 'meetupId' | 'dateTime'>,
   rules: CountRules,
 ): boolean {
   if (rules.partnerIds.has(row.meetupId)) return false;
+  if (rules.historyIds.size === 0) return false;
   if (rules.hostedIds.has(row.meetupId)) return true;
   if (rules.historyIds.has(row.meetupId)) return false;
+  if (!Number.isFinite(rules.historyLatest)) return false;
   return row.dateTime.getTime() > rules.historyLatest;
 }
 

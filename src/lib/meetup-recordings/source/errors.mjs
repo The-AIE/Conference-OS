@@ -2,8 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-// Vendored verbatim from mrhinkle/allthingsai-org tools/content-sync/errors.mjs @ fb3a3f0.
-// Keep in lockstep with that file; conference-os-specific code lives in ../index.ts.
+// The only error type the recordings sync raises on purpose.
+// Conference-os-specific orchestration lives in ../index.ts.
 /**
  * errors.mjs — the only error type the content syncs raise on purpose.
  *

@@ -4,9 +4,9 @@
  */
 
 /**
- * Meetup history (#1983). The home page shows our track record, so only the
- * events All Things AI hosted may count. Partner events stay in the file with
- * a reason and never reach MeetupEvent through the backfill.
+ * Meetup history (#1983). Only rows classified as hosted by this deployment
+ * may count. Partner and unreviewed rows never reach MeetupEvent through
+ * the backfill. The shipped file is empty.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -22,6 +22,7 @@ import {
   backfillHostedMeetupHistory,
   hostedMeetupHistory,
   partnerMeetupIds,
+  type MeetupHistoryEntry,
 } from '@/lib/meetup-history';
 import { syncMeetupEvents } from '@/lib/meetup';
 import {
@@ -32,8 +33,27 @@ import {
 } from '../../scripts/extract-meetup-history.mjs';
 
 const FILE = path.join(process.cwd(), 'prisma', 'seed-data', 'meetup-history.json');
-const byTitle = (prefix: string) =>
-  MEETUP_HISTORY.filter((entry) => entry.title.startsWith(prefix));
+
+function entry(partial: Partial<MeetupHistoryEntry> & Pick<MeetupHistoryEntry, 'meetupId' | 'hostedBy'>): MeetupHistoryEntry {
+  return {
+    title: partial.title ?? partial.meetupId,
+    dateTime: partial.dateTime ?? '2024-01-01T00:00:00.000Z',
+    location: partial.location ?? null,
+    url: partial.url ?? `https://www.meetup.com/example-conf/events/${partial.meetupId}/`,
+    rsvpCount: partial.rsvpCount ?? 1,
+    note: partial.note ?? null,
+    ...partial,
+  };
+}
+
+const HOSTED = 'example-conf';
+
+const CLASSIFIED: MeetupHistoryEntry[] = [
+  entry({ meetupId: 'event_1@meetup.com', title: 'Example Conf Office Hours', hostedBy: HOSTED, dateTime: '2024-01-01T00:00:00.000Z' }),
+  entry({ meetupId: 'event_2@meetup.com', title: 'Partner Summit', hostedBy: 'partner', note: 'Hosted by Acme.', dateTime: '2024-02-01T00:00:00.000Z' }),
+  entry({ meetupId: 'event_3@meetup.com', title: 'Still Unreviewed', hostedBy: 'unreviewed', dateTime: '2024-03-01T00:00:00.000Z' }),
+  entry({ meetupId: 'event_4@meetup.com', title: 'Example Conf Workshop', hostedBy: HOSTED, dateTime: '2024-04-01T00:00:00.000Z' }),
+];
 
 beforeEach(() => {
   mocks.createMany.mockReset().mockResolvedValue({ count: 3 });
@@ -41,67 +61,115 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
 describe('committed Meetup history', () => {
-  it('lists each past event once, in date order, keyed like the daily sync', () => {
-    const ids = MEETUP_HISTORY.map((entry) => entry.meetupId);
-    expect(ids.length).toBeGreaterThan(0);
-    expect(new Set(ids).size).toBe(ids.length);
-    for (const entry of MEETUP_HISTORY) {
-      expect(entry.meetupId).toMatch(/^event_\d+@meetup\.com$/);
-      expect(entry.url).toMatch(/^https:\/\/www\.meetup\.com\/all-things-ai-live\/events\/\d+\/$/);
-      expect(new Date(entry.dateTime).toISOString()).toBe(entry.dateTime);
-      expect(Number.isInteger(entry.rsvpCount)).toBe(true);
-    }
-    const dates = MEETUP_HISTORY.map((entry) => entry.dateTime);
-    expect([...dates].sort()).toEqual(dates);
+  it('ships no events until a deployment adds reviewed rows', () => {
+    expect(MEETUP_HISTORY).toEqual([]);
+    expect(hostedMeetupHistory()).toEqual([]);
+    expect(partnerMeetupIds().size).toBe(0);
   });
 
   it('is exactly what the extractor writes, so the file is never hand-formatted', () => {
     const raw = readFileSync(FILE, 'utf8');
     expect(serializeHistory(JSON.parse(raw))).toBe(raw);
+    expect(JSON.parse(raw).events).toEqual([]);
+  });
+});
+
+describe('classification', () => {
+  it('counts only the hosted class, and a partner row without a note is still excluded', () => {
+    expect(hostedMeetupHistory(CLASSIFIED, HOSTED).map((row) => row.meetupId)).toEqual([
+      'event_1@meetup.com',
+      'event_4@meetup.com',
+    ]);
+    expect([...partnerMeetupIds(CLASSIFIED)]).toEqual(['event_2@meetup.com']);
+    const silentPartner = entry({
+      meetupId: 'event_9@meetup.com',
+      hostedBy: 'partner',
+      note: '   ',
+    });
+    expect(hostedMeetupHistory([silentPartner], HOSTED)).toEqual([]);
+    expect(partnerMeetupIds([silentPartner]).has('event_9@meetup.com')).toBe(true);
   });
 
-  it('is fully classified, and every partner row says why', () => {
-    expect(MEETUP_HISTORY.filter((entry) => entry.hostedBy === 'unreviewed')).toEqual([]);
-    for (const entry of MEETUP_HISTORY.filter((e) => e.hostedBy === 'partner')) {
-      expect(entry.note?.trim()).toBeTruthy();
-    }
-    expect(hostedMeetupHistory().length + partnerMeetupIds().size).toBe(MEETUP_HISTORY.length);
+  it('does not treat an unknown classification as hosted', () => {
+    const unknown = entry({
+      meetupId: 'event_8@meetup.com',
+      hostedBy: 'mystery' as MeetupHistoryEntry['hostedBy'],
+    });
+    expect(hostedMeetupHistory([unknown], HOSTED)).toEqual([]);
+    expect(partnerMeetupIds([unknown]).size).toBe(0);
   });
 
-  it('keeps partner events out of what we hosted', () => {
-    for (const prefix of ['Agent Con Raleigh', 'Major League Hacking AI Roadshow', 'Frontier OOO:', 'The Triangle AI Summit']) {
-      const rows = byTitle(prefix);
-      expect(rows.length, prefix).toBeGreaterThan(0);
-      expect(rows.every((row) => row.hostedBy === 'partner'), prefix).toBe(true);
-    }
-    for (const prefix of ['All Things AI Launchpad', 'Lunch and Learn: Tokenomics 101', 'Raleigh AI Meet and Greet']) {
-      const rows = byTitle(prefix);
-      expect(rows.length, prefix).toBeGreaterThan(0);
-      expect(rows.every((row) => row.hostedBy === 'all-things-ai'), prefix).toBe(true);
-    }
+  it('includes a row whose classification is the configured tenant class', () => {
+    const row = entry({ meetupId: 'event_10@meetup.com', title: 'Example Conf Office Hours', hostedBy: 'example-conf' });
+    expect(hostedMeetupHistory([row], 'example-conf').map((item) => item.meetupId)).toEqual(['event_10@meetup.com']);
+    vi.stubEnv('MEETUP_HOSTED_CLASS', 'example-conf');
+    expect(hostedMeetupHistory([row]).map((item) => item.meetupId)).toEqual(['event_10@meetup.com']);
+  });
+
+  it('throws when the hosted classification is missing, blank, or reserved', () => {
+    const row = entry({ meetupId: 'event_11@meetup.com', hostedBy: 'example-conf' });
+    const wordHosted = entry({ meetupId: 'event_12@meetup.com', hostedBy: 'hosted' });
+    expect(() => hostedMeetupHistory([row])).toThrow(/MEETUP_HOSTED_CLASS/);
+    expect(() => hostedMeetupHistory([row], '')).toThrow(/MEETUP_HOSTED_CLASS/);
+    expect(() => hostedMeetupHistory([row], '   ')).toThrow(/MEETUP_HOSTED_CLASS/);
+    expect(() => hostedMeetupHistory([row], 'partner')).toThrow(/MEETUP_HOSTED_CLASS/);
+    expect(() => hostedMeetupHistory([row], 'unreviewed')).toThrow(/MEETUP_HOSTED_CLASS/);
+    expect(() => hostedMeetupHistory([wordHosted])).toThrow(/MEETUP_HOSTED_CLASS/);
+    expect(() => hostedMeetupHistory([wordHosted], '')).toThrow(/MEETUP_HOSTED_CLASS/);
   });
 });
 
 describe('backfillHostedMeetupHistory', () => {
+  it('inserts nothing when the shipped history is empty, and does not call createMany', async () => {
+    await expect(backfillHostedMeetupHistory(undefined, new Date('2026-09-11T12:00:00.000Z'))).resolves.toBe(0);
+    expect(mocks.createMany).not.toHaveBeenCalled();
+  });
+
   it('inserts only hosted rows, create-only, with the sync time', async () => {
     const now = new Date('2026-09-11T12:00:00.000Z');
-    await expect(backfillHostedMeetupHistory(undefined, now)).resolves.toBe(3);
+    mocks.createMany.mockResolvedValue({ count: 2 });
+    await expect(backfillHostedMeetupHistory(undefined, now, CLASSIFIED, HOSTED)).resolves.toBe(2);
 
     expect(mocks.createMany).toHaveBeenCalledTimes(1);
     const { data, skipDuplicates } = mocks.createMany.mock.calls[0][0];
     expect(skipDuplicates).toBe(true);
-    expect(data).toHaveLength(hostedMeetupHistory().length);
-    const partners = partnerMeetupIds();
+    expect(data.map((row: { meetupId: string }) => row.meetupId)).toEqual([
+      'event_1@meetup.com',
+      'event_4@meetup.com',
+    ]);
     for (const row of data) {
-      expect(partners.has(row.meetupId)).toBe(false);
       expect(row.dateTime).toBeInstanceOf(Date);
       expect(row.description).toBeNull();
       expect(row.syncedAt).toBe(now);
     }
+  });
+
+  it('inserts a row classified as the configured tenant, and refuses to guess when the class is missing', async () => {
+    const now = new Date('2026-09-11T12:00:00.000Z');
+    const row = entry({ meetupId: 'event_10@meetup.com', hostedBy: 'example-conf' });
+    mocks.createMany.mockResolvedValue({ count: 1 });
+    await expect(backfillHostedMeetupHistory(undefined, now, [row], 'example-conf')).resolves.toBe(1);
+    expect(mocks.createMany.mock.calls[0][0].data.map((item: { meetupId: string }) => item.meetupId)).toEqual([
+      'event_10@meetup.com',
+    ]);
+
+    mocks.createMany.mockClear();
+    vi.unstubAllEnvs();
+    await expect(backfillHostedMeetupHistory(undefined, now, [row])).rejects.toThrow(/MEETUP_HOSTED_CLASS/);
+    await expect(backfillHostedMeetupHistory(undefined, now, [row], '')).rejects.toThrow(/MEETUP_HOSTED_CLASS/);
+    await expect(backfillHostedMeetupHistory(undefined, now, [row], '   ')).rejects.toThrow(/MEETUP_HOSTED_CLASS/);
+    expect(mocks.createMany).not.toHaveBeenCalled();
+  });
+
+  it('does not insert when every row is unreviewed or a partner', async () => {
+    const rows = CLASSIFIED.filter((row) => row.hostedBy !== HOSTED);
+    await expect(backfillHostedMeetupHistory(undefined, new Date(), rows, HOSTED)).resolves.toBe(0);
+    expect(mocks.createMany).not.toHaveBeenCalled();
   });
 });
 
@@ -113,7 +181,7 @@ describe('syncMeetupEvents', () => {
       'UID:event_999@meetup.com',
       'DTSTART:20990101T170000Z',
       'SUMMARY:Future Lunch and Learn',
-      'URL:https://www.meetup.com/all-things-ai-live/events/999/',
+      'URL:https://www.meetup.com/example-conf/events/999/',
       'END:VEVENT',
       'END:VCALENDAR',
     ].join('\r\n');
@@ -121,16 +189,16 @@ describe('syncMeetupEvents', () => {
 
     const result = await syncMeetupEvents('https://example.test/ical');
 
-    expect(mocks.createMany).toHaveBeenCalledTimes(1);
+    expect(mocks.createMany).not.toHaveBeenCalled();
     expect(mocks.upsert).toHaveBeenCalledTimes(1);
-    expect(result.backfilled).toBe(3);
+    expect(result.backfilled).toBe(0);
     expect(result.upserted).toBe(1);
   });
 });
 
 describe('extract-meetup-history helpers', () => {
   it('maps venue, online, and id the way the file expects', () => {
-    const base = { id: '123', title: ' Talk ', dateTime: '2025-05-14T18:00:00-04:00', eventUrl: 'https://www.meetup.com/all-things-ai-live/events/123/', rsvps: { totalCount: 7 } };
+    const base = { id: '123', title: ' Talk ', dateTime: '2025-05-14T18:00:00-04:00', eventUrl: 'https://www.meetup.com/example-conf/events/123/', rsvps: { totalCount: 7 } };
     expect(toHistoryEntry({ ...base, eventType: 'PHYSICAL', venues: [{ name: 'Boxyard RTP', city: 'Durham' }] })).toEqual({
       meetupId: meetupIdFor('123'),
       title: 'Talk',

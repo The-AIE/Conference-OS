@@ -2,8 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-// Vendored verbatim from mrhinkle/allthingsai-org tools/content-sync/recordings.d.mts @ fb3a3f0.
-// Keep in lockstep with that file; conference-os-specific code lives in ../index.ts.
+// Recordings-sync helper. Callers in ../index.ts own deployment configuration.
 export type YoutubeVideo = { youtubeId: string; title: string; published: string; publishedDay: string };
 export type MeetupPastEvent = {
   id: string;
@@ -33,10 +32,10 @@ export type RecordingsPayload = {
   recordings: unknown[];
 };
 
-export const YOUTUBE_RSS_URL: string;
 export const MEETUP_GQL_URL: string;
-export const MEETUP_GROUP: string;
 export const TIME_ZONE: string;
+export function youtubeRssUrlForChannel(channelId: string): string;
+export function assertMeetupGroup(meetupGroup: string): string;
 export const MATCH_WINDOW_DAYS: 45;
 export const TITLE_OVERLAP_MIN: number;
 export const MIN_SHARED_TOKENS: number;
@@ -51,22 +50,24 @@ export function titleOverlap(a: string, b: string): number;
 export function sharedTokenCount(a: string, b: string): number;
 export function displayTitle(meetupTitle: string): string;
 export function recordingFormat(meetupTitle: string): "Lunch and learn" | "Workshop";
-export function normalizeMeetupUrl(url: string): string | null;
+export function normalizeMeetupUrl(url: string, meetupGroup?: string): string | null;
 export function stripMarkdown(text: string): string;
 export function excerptSummary(description: string): string | null;
 export function parseYoutubeRss(body: string): YoutubeVideo[];
-export function fetchYoutubeRss(options?: { fetchImpl?: typeof fetch; url?: string; signal?: AbortSignal; timeoutMs?: number }): Promise<string>;
-export function fetchMeetupPastPage(options?: {
+export function fetchYoutubeRss(options: { fetchImpl?: typeof fetch; url: string; signal?: AbortSignal; timeoutMs?: number }): Promise<string>;
+export function fetchMeetupPastPage(options: {
   fetchImpl?: typeof fetch;
   url?: string;
+  meetupGroup: string;
   cursor?: string | null;
   afterDateTime?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
 }): Promise<{ nodes: MeetupPastEvent[]; hasNextPage: boolean; endCursor: string | null }>;
-export function fetchMeetupPastEvents(options?: {
+export function fetchMeetupPastEvents(options: {
   fetchImpl?: typeof fetch;
   url?: string;
+  meetupGroup: string;
   afterDateTime?: string;
   signal?: AbortSignal;
   deadline?: number;
@@ -74,9 +75,11 @@ export function fetchMeetupPastEvents(options?: {
 }): Promise<MeetupPastEvent[]>;
 export function matchCutoff(videos: readonly { publishedDay?: string }[]): string | null;
 export function buildPayload(recordings: readonly unknown[], options?: { checkedAt?: string }): RecordingsPayload;
-export function syncRecordings(options?: {
+export function syncRecordings(options: {
   previous?: unknown;
   syncedAt?: string;
   fetchImpl?: typeof fetch;
   budgetMs?: number;
+  meetupGroup: string;
+  youtubeChannelId: string;
 }): Promise<{ payload: RecordingsPayload; added: number; unmatched: UnmatchedRecording[] }>;

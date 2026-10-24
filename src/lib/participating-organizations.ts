@@ -17,42 +17,26 @@ function nameKey(name: string): string {
     .replace(/\s+/g, ' ');
 }
 
-// Confirmed names in prisma/seed-data/ata-2025-import.json, across both years.
-// Rebrand evidence: https://obot.ai/blog/acorn-labs-is-now-obot-ai/
-// Torc evidence: https://www.torc.dev/blog/the-next-chapter-in-global-talent-sourcing-torc-and-randstad-digital-unite
-// Keep aliases explicit: shared domains, parent brands and fuzzy name matches
-// can describe distinct organizations, chapters, or university departments.
-const ALIAS_GROUPS = [
-  ['obot.ai', 'obot ai', 'acorn labs'],
-  ['aitp research triangle', 'aitp research triangle park',
-    'association of it professionals - research triangle park',
-    'association of it professionals research triangle park',
-    'association of it professionals research triangle'],
-  ['open invention network', 'open invention network (oin)'],
-  ['producttank triangle', 'producttank triangle meetup group'],
-  ['randstad digital powered by torc', 'torc'],
-] as const;
+/**
+ * Optional tenant aliases. The default is empty: two rows merge only when
+ * their normalized names are equal. A caller may pass a map of normalized
+ * alias to normalized canonical name. The map is data, not a guess from a
+ * shared website or a logo URL.
+ */
+export const DEFAULT_ORGANIZATION_ALIASES: ReadonlyMap<string, string> = new Map();
 
-const ALIASES = new Map<string, string>(
-  ALIAS_GROUPS.flatMap(([canonical, ...aliases]) =>
-    [canonical, ...aliases].map((alias) => [alias, canonical] as const)),
-);
+const NON_ORGANIZATIONS = new Set([
+  'independent',
+  'author & speaker',
+  'independent researcher',
+]);
 
-function isImportedRtpChapter(row: ParticipatingOrganizationInput): boolean {
-  try {
-    const url = new URL(row.website ?? '');
-    if (url.hostname === 'community.womeninbio.org' &&
-        url.pathname.replace(/\/$/, '') === '/clubs/view/rtp') return true;
-  } catch { /* Missing or invalid URLs are not identity evidence. */ }
-  // The older public import names the RTP chapter simply "Women In Bio".
-  // This exact asset identifies that import when no website was retained.
-  return row.logoUrl === 'https://allthingsai-org.vercel.app/2025/sponsors/women-in-bio.jpg';
-}
-
-export function participatingOrganizationKey(row: ParticipatingOrganizationInput): string {
+export function participatingOrganizationKey(
+  row: ParticipatingOrganizationInput,
+  aliases: ReadonlyMap<string, string> = DEFAULT_ORGANIZATION_ALIASES,
+): string {
   const key = nameKey(row.companyName);
-  if (key === 'women in bio' && isImportedRtpChapter(row)) return 'women in bio rtp';
-  return ALIASES.get(key) ?? key;
+  return aliases.get(key) ?? key;
 }
 
 export function hasOrganizationLogo(row: ParticipatingOrganizationInput): boolean {
@@ -62,10 +46,9 @@ export function hasOrganizationLogo(row: ParticipatingOrganizationInput): boolea
 function participationTime(row: ParticipatingOrganizationInput): number {
   const eventTime = row.latestEventDate?.getTime();
   if (eventTime !== undefined && Number.isFinite(eventTime)) return eventTime;
-  // Legacy imports may have no retained event link. Use only the known
-  // archive's year path, never arbitrary digits in a logo filename or URL.
-  const year = row.logoUrl?.match(/^https:\/\/allthingsai-org\.vercel\.app\/(20\d{2})\/sponsors\//)?.[1];
-  return year ? Date.UTC(Number(year), 0, 1) : 0;
+  // A missing or invalid date is not evidence. A year embedded in a logo
+  // URL is not a date either: an unreadable clock must not rank a row.
+  return 0;
 }
 
 function stableRowKey(row: ParticipatingOrganizationInput): string {
@@ -73,21 +56,20 @@ function stableRowKey(row: ParticipatingOrganizationInput): string {
 }
 
 /**
- * One display entry across event years; prefer the newest dated usable logo.
+ * One display entry per organization; prefer the newest dated usable logo.
  * Unknown or equal dates use a stable tie-break, not an inferred year.
- * Bare Women In Bio names without chapter evidence are deliberately retained.
+ * Rows whose normalized name is empty, or is a role label rather than an
+ * organization, are dropped.
  */
 export function deduplicateParticipatingOrganizations<T extends ParticipatingOrganizationInput>(
   rows: readonly T[],
+  aliases: ReadonlyMap<string, string> = DEFAULT_ORGANIZATION_ALIASES,
 ): T[] {
   const groups = new Map<string, T>();
-  for (const [index, row] of rows.entries()) {
-    const key = participatingOrganizationKey(row);
-    if (!key || ['independent', 'author & speaker', 'independent researcher'].includes(key)) continue;
-    // A chapter-less umbrella name cannot establish that two rows describe
-    // the same chapter. Preserve them until identity evidence is available.
-    const groupKey = key === 'women in bio' ? `${key}:${row.id ?? index}` : key;
-    const previous = groups.get(groupKey);
+  for (const row of rows) {
+    const key = participatingOrganizationKey(row, aliases);
+    if (!key || NON_ORGANIZATIONS.has(key)) continue;
+    const previous = groups.get(key);
     const usable = hasOrganizationLogo(row);
     const previousUsable = previous ? hasOrganizationLogo(previous) : false;
     const dateDifference = previous ? participationTime(row) - participationTime(previous) : 0;
@@ -95,11 +77,11 @@ export function deduplicateParticipatingOrganizations<T extends ParticipatingOrg
         (usable && !previousUsable) ||
         (usable === previousUsable && (dateDifference > 0 ||
           (dateDifference === 0 && stableRowKey(row).localeCompare(stableRowKey(previous)) < 0)))) {
-      groups.set(groupKey, row);
+      groups.set(key, row);
     }
   }
   return [...groups.values()].sort((a, b) =>
-    participatingOrganizationKey(a).localeCompare(participatingOrganizationKey(b)) ||
+    participatingOrganizationKey(a, aliases).localeCompare(participatingOrganizationKey(b, aliases)) ||
       stableRowKey(a).localeCompare(stableRowKey(b)),
   );
 }

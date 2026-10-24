@@ -485,7 +485,7 @@ describe("All Things AI 2026 archive is unmarked real data", () => {
     );
     expect(archiveSessions.length).toBeGreaterThan(0);
     expect(archiveSessions.every((w) => w.data.seedBatch === null)).toBe(true);
-    // Legacy /talk/<slug> redirects resolve by the persisted source slug.
+    // The archive persists each source session slug.
     expect(
       archiveSessions.every(
         (w) => typeof w.data.slug === "string" && w.data.slug.length > 0
