@@ -26,7 +26,7 @@ Add these as **repository** GitHub Actions secrets
 | Secret | Value | Where to get it |
 |---|---|---|
 | `NEON_API_KEY` | Neon API key (Bearer token) | [Neon Console → Account → API keys](https://console.neon.tech/app/settings/api-keys) — org or personal key with branch create/delete on the **nonproduction** project |
-| `NEON_PROJECT_ID` | Nonproduction Neon project id | Neon Console → `the nonproduction resource named in the runtime install map` → Settings (also on the Vercel Preview / Development scope as `NEON_PROJECT_ID`). Rehearsals never point at Production. |
+| `NEON_PROJECT_ID` | Nonproduction Neon project id | Neon Console → `the nonproduction resource named in the committed install map` → Settings (also on the Vercel Preview / Development scope as `NEON_PROJECT_ID`). Rehearsals never point at Production. |
 
 Until both secrets are set, **any PR that changes `prisma/**` fails** the
 `Neon schema rehearsal` job with an explicit error naming the missing secret(s).

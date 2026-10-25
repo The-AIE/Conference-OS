@@ -1,5 +1,5 @@
 {
   "_example": true,
-  "_comment": "NOT READ AT RUNTIME. Documentation snapshot of the fictional example install map: canonical slug plus every install with a non-empty pinBranch, using neon.production.endpointFingerprint. Demo (pinBranch null) is omitted here on purpose; the env guard's all-production set still includes it. The live denylist is derived from the install map resolved via INSTALL_DATABASE_MAP_JSON or INSTALL_DATABASE_MAP_PATH. PROTECTED_DATABASE_HOSTS (comma-separated) may only ADD hosts; it never replaces the derived set. These fingerprints are fictional (ep-example-*). Do not put live infrastructure ids in this file.",
+  "_comment": "NOT READ AT RUNTIME. Documentation snapshot of the fictional example install map: canonical slug plus every install with a non-empty pinBranch, using neon.production.endpointFingerprint. Demo (pinBranch null) is omitted here on purpose; the env guard's all-production set still includes it. The live denylist is derived from the committed config/install-database-map.json. PROTECTED_DATABASE_HOSTS (comma-separated) may only ADD hosts; it never replaces the derived set. These fingerprints are fictional (ep-example-*). Do not put live infrastructure ids in this file.",
   "hosts": ["ep-example-prod", "ep-example-pinned"]
 }

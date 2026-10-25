@@ -40,7 +40,7 @@ upgrades.”
 | Stage env | What it is | Database | Notes |
 |---|---|---|---|
 | **Local** | Developer machine | Local or verified nonprod URL only | `npm run build` does **not** apply schema |
-| **Preview / PR** | Vercel Preview deployment per branch | `the nonproduction resource named in the runtime install map` | Schema may apply via `scripts/build.mjs` + `migrate deploy` against **nonprod** |
+| **Preview / PR** | Vercel Preview deployment per branch | `the nonproduction resource named in the committed install map` | Schema may apply via `scripts/build.mjs` + `migrate deploy` against **nonprod** |
 | **Staging (F-44)** | Named Preview / staging behavior (`NEXT_PUBLIC_APP_ENV`) | Same nonprod resource family | Isolated from Production credentials; remaining F-44 gaps: staging-safe payments/SMS, fuller journey coverage |
 | **Production** | `conference-os-vercel` production | Shared Production Neon (all events) | **One pin for all live events** |
 
@@ -101,7 +101,7 @@ before stage 5.
 | | |
 |---|---|
 | **Purpose** | Prove migrate + app behavior on a **non-production** database before touching prod. |
-| **Environment** | Vercel Preview or staging deployment; DB = `the nonproduction resource named in the runtime install map` (or approved nonprod). |
+| **Environment** | Vercel Preview or staging deployment; DB = `the nonproduction resource named in the committed install map` (or approved nonprod). |
 | **Entry** | Candidate pin/SHA built; DATABASE identity check proves **not** Production host. |
 | **Actions** | Deploy candidate; confirm build logs (additive gate, `migrate deploy`, zero-drift); smoke critical paths; run any backfill dry-run on nonprod. |
 | **Exit** | READY preview; smokes pass; schema checklist draft filled if migrations present. |

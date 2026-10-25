@@ -10,7 +10,7 @@ origin is the alias that project serves. It is not stored in this file.
 
 - Canonical Production is the `conference-os-vercel` install. Its endpoint
   fingerprint is that install's `neon.production.endpointFingerprint` in the
-  runtime install map. The sample sentinel `ep-example-prod` is not that
+  committed install map. The sample sentinel `ep-example-prod` is not that
   host. Do not change the canonical install in this runbook. A missing or
   example-valued map does not identify it.
 - The deprecated duplicate Vercel project stays disconnected. Its project id
@@ -143,7 +143,7 @@ As a credential-safety step after provisioning (or after any suspected
 credential exposure):
 
 1. Reset `neondb_owner` on **both** demo Neon projects. Read the project ids
-   from the runtime install map key `conference-os-demo`:
+   from the committed install map key `conference-os-demo`:
    `neon.production.projectId` and `neon.preview.projectId`. The example
    file's `example-demo-1234` and `example-demo-preview-1234` are not live
    projects. A missing, unparseable, or example-valued map means stop. Do
@@ -170,7 +170,7 @@ credential exposure):
 - Work from an **isolated git worktree** dedicated to this task. Leave the
   shared checkout read-only.
 - Confirm `DEMO_DATABASE_HOST_MARKER` matches the demo production
-  `endpointFingerprint` in the runtime install map. The example sentinel
+  `endpointFingerprint` in the committed install map. The example sentinel
   `ep-example-demo` is not that value. Do not copy a sentinel into the env.
 
 Obtain a short-lived Production connection string **without putting secrets on
@@ -185,7 +185,7 @@ is missing, and it is not a connection string.
 
 ```bash
 # From the claimed worktree only.
-# Export these from the runtime install map key conference-os-demo first.
+# Export these from the committed install map key conference-os-demo first.
 # Example sentinels are refused. An unset value stops the script.
 set -euo pipefail
 : "${DEMO_PROJECT_ID:?set neon.production.projectId from the runtime map}"

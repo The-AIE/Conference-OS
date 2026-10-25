@@ -109,7 +109,6 @@ export function parseArgs(argv) {
     else if (a === "--name") out.name = need(argv, ++i, a);
     else if (a === "--logs-only") out.logsOnly = need(argv, ++i, a);
     else if (a === "--scope") out.scope = need(argv, ++i, a);
-    else if (a === "--map") out.mapPath = need(argv, ++i, a);
     else if (a === "--wait-ms") out.waitMs = Number(need(argv, ++i, a));
     else if (a.startsWith("--name=")) out.name = a.slice("--name=".length);
     else if (a.startsWith("--logs-only=")) out.logsOnly = a.slice("--logs-only=".length);
@@ -380,8 +379,6 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       branch,
       "--target",
       "preview",
-      "--map",
-      opts.mapPath,
     ]);
     const resolved = deps.resolveDb
       ? deps.resolveDb(resolveOpts)

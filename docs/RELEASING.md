@@ -67,7 +67,7 @@ Clerk keys #120, domain #99, deliverability #97, backups #90, EULA #107, GDPR
    report READY and exercise critical Production paths. If the release
    includes schema changes, dispatch **Actions → `production-migrate`** from
    the default branch (`main`). The `install` input is a key of the
-   runtime install map (canonical key `conference-os-vercel`). An unknown
+   committed install map (canonical key `conference-os-vercel`). An unknown
    key fails closed. The example file's pinned `slug` is `pinned`; that
    slug is what `promote-install.mjs --site` accepts, and it is not the
    workflow key. Read the key from the map you loaded. For the first run of a
@@ -155,7 +155,7 @@ Ship a fix to production **without** dragging in unfinished `main` work:
   - On-call has skimmed [docs/runbooks/neon-pitr-restore.md](./runbooks/neon-pitr-restore.md).
   - If status fails on Free / 6h history: Mark upgrades Neon and sets
     **Settings → Instant restore** on the canonical production Neon project
-    from the runtime install map (not the example sentinel, and not automatable).
+    from the committed install map (not the example sentinel, and not automatable).
 - Full operator checklist for schema-touching work during or near freeze:
   [migration-safety-checklist.md](./release-architecture/migration-safety-checklist.md).
   Freeze signal + promote stages:
@@ -225,6 +225,6 @@ production apply from the Vercel build while keeping single-branch deploy.
   `neon.production.projectId` and `neon.preview.projectId` in the runtime
   install map. The example file's `example-prod-1234`,
   `example-conf-production`, and `example-preview-1234` are not live ids.
-  A missing or example-valued map does not identify a database. Owner-only restriction +
+  Forks replace the example file with their own committed map. Owner-only restriction +
   credential rotation for the Production resource: #229 and
   `docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md`.

@@ -29,7 +29,7 @@ taking real registrations/payments.
 
 | Control | Issue |
 |---|---|
-| Preview and Development now use the separate `the nonproduction resource named in the runtime install map` Neon resource; legacy Production aliases and all unsafe/unverified predecessor credentials are removed from both scopes, while Production's canonical database and data were not changed | #88 |
+| Preview and Development now use the separate `the nonproduction resource named in the committed install map` Neon resource; legacy Production aliases and all unsafe/unverified predecessor credentials are removed from both scopes, while Production's canonical database and data were not changed | #88 |
 
 ## High — data integrity, security, deliverability, reliability
 

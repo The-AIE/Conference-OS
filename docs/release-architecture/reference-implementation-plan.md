@@ -34,7 +34,7 @@ Do **not** require package extraction or a second Vercel project for the proof.
 | P5 | Migration safety checklist exists (#460) | Checklist file path recorded on promote task |
 | P6 | Staged promote runbook exists (#462) | Rehearsal → promote → rollback steps agreed |
 | P7 | Core boundary inventory exists or waived for Phase A (#456) | Phase A proof may proceed on “whole monorepo = core”; note waiver |
-| P8 | Nonprod identity verified | Preview/Development use `the nonproduction resource named in the runtime install map`; never Production URL |
+| P8 | Nonprod identity verified | Preview/Development use `the nonproduction resource named in the committed install map`; never Production URL |
 | P9 | No live-event freeze **or** proof limited to freeze-safe paths only | Calendar check; if freeze active, only hotfix/rollback drills on prod |
 | P10 | Security gate green path understood | `npm run security:gate` + `security-gate.yml` |
 
@@ -52,7 +52,7 @@ improvise a second pin mechanism.
 | **Site name** | `conference-os` (canonical production) |
 | **Vercel project** | `conference-os-vercel` (team slug is not stored in this file) |
 | **Production domain** | the public origin that project serves; not stored here |
-| **Production DB** | Neon production endpoint from the runtime install map (see `docs/DEPLOYMENT.md`). A missing or example-valued map does not identify it. |
+| **Production DB** | Neon production endpoint from the committed install map (see `docs/DEPLOYMENT.md`). A missing or example-valued map does not identify it. |
 | **Nonprod** | Vercel Preview plus the nonproduction Neon resource named in the runtime map |
 | **Pin unit** | Exact git tag `vX.Y.Z` |
 | **Events on site** | All `Event` rows share this pin (global pin) |
@@ -115,7 +115,7 @@ Preview deployment of the PR.
 1. Deploy or use a Vercel **Preview** of `toTag` (or the PR/SHA that will become
    `toTag`).
 2. **Identity check (hard stop if failed):** prove Preview `DATABASE_URL` host
-   is `the nonproduction resource named in the runtime install map` (or approved nonprod), **not** Production
+   is `the nonproduction resource named in the committed install map` (or approved nonprod), **not** Production
    (`docs/DEPLOYMENT.md`).
 3. Exercise a short smoke path appropriate to the delta:
    - Always: boot, sign-in surface, one public event page, one admin read

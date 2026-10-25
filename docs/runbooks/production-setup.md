@@ -2,7 +2,7 @@
 
 Audience: a human operator **or an AI agent** standing up Conference OS from scratch. Follow top to bottom; every step is verifiable. Validate at any point with `npm run bootstrap` (add `-- --prod` to enforce production requirements, including live-mode Clerk and Stripe key prefixes). Security posture (TLS, Clerk live keys, secrets encryption key, DB isolation, security headers): `npm run harden` (add `-- --prod` for production grading, `-- --json` for agents, `-- --fix` for self-owned process-local auto-fixes only). Site Admin → Site hardening runs the same report on demand. Variable reference: `.env.example`.
 
-Current shape: Vercel project `conference-os-vercel`. The team slug is not stored in this file; read it from the Vercel project and do not guess it. Neon project, region, and endpoint come from the runtime install map. It deploys the `release` branch to Production; `main` produces the Integration Preview. See [DEPLOYMENT.md](../DEPLOYMENT.md) for the authoritative environment and maturity status. This sentence is not a live host list.
+Current shape: Vercel project `conference-os-vercel`. The team slug is not stored in this file; read it from the Vercel project and do not guess it. Neon project, region, and endpoint come from the committed install map. It deploys the `release` branch to Production; `main` produces the Integration Preview. See [DEPLOYMENT.md](../DEPLOYMENT.md) for the authoritative environment and maturity status. This sentence is not a live host list.
 
 ## 0. Prerequisites
 
@@ -39,7 +39,7 @@ neonctl connection-string --project-id "$NEON_PROJECT_ID" --branch <name> --data
 
 Neon **instant restore** is the production backup mechanism (no separate app-level dump job). Free plan history is only **6 hours** — too short for event week.
 
-1. **Mark (billing/console):** upgrade the Neon org off Free if needed, then set the canonical install's production project (id from the runtime install map) → **Settings → Instant restore** → history window **≥ 7 days**. The sample id `example-prod-1234` is not a live project.
+1. **Mark (billing/console):** upgrade the Neon org off Free if needed, then set the canonical install's production project (id from the committed install map) → **Settings → Instant restore** → history window **≥ 7 days**. The sample id `example-prod-1234` is not a live project.
 2. **Anyone with `neonctl` or `NEON_API_KEY`:** `npm run neon:pitr-status` (must exit 0 before freeze). A missing or example-valued map is a refusal, not a pass.
 3. **Rehearse restore on the nonproduction project only:** `npm run neon:restore-drill` (creates and deletes a disposable PITR branch; never rewrites production `main`). The drill refuses the example map and refuses a production project id unless `--allow-prod-branch` (disposable child only).
 
@@ -96,7 +96,7 @@ from the Production resource are project-scoped to Production only and must
 never be substituted in Preview or Development. (Live inventory 2026-07-23:
 `conferenceos_*` keys are gone; Production uses the unprefixed Neon Marketplace
 sidecar set on Production scope only. The Marketplace resource names are
-not stored in this file. Read them from the runtime install map. The example
+not stored in this file. Read them from the committed install map. The example
 file's `example-conf-production` is not a live resource. A missing or
 example-valued map does not identify one.) A Vercel team
 Owner must also set that legacy resource's **Allowed Environments** setting to
@@ -223,7 +223,7 @@ Three environments, one promotion path:
 | | development | staging | production |
 |---|---|---|---|
 | Where | local | dedicated Vercel deployment (or `staging` branch env scope) | Vercel production |
-| DB | Production-isolated nonproduction resource named in the runtime install map; verify scope before use | Production-isolated nonproduction resource named in the runtime install map; verify branch override | canonical Neon Production branch |
+| DB | Production-isolated nonproduction resource named in the committed install map; verify scope before use | Production-isolated nonproduction resource named in the committed install map; verify branch override | canonical Neon Production branch |
 | `NEXT_PUBLIC_APP_ENV` | development | staging | production |
 | Stripe | sk_test_ | sk_test_ | sk_live_ |
 | Twilio | test credentials / magic numbers | test credentials | live + A2P campaign |

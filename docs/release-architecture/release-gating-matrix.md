@@ -43,7 +43,7 @@ advances for multi-version live reality.
 | **G-SCH** | schema review | Schema claim serialization + migration present + additive-diff discipline + deploy guard awareness | Open PR body claim naming `prisma/schema.prisma` models; `.github/workflows/schema-migration-guard.yml`; `scripts/build.mjs` additive guard + `prisma migrate deploy` (#89 path); human schema review |
 | **G-REV** | cos-review | Independent human/agent Tier C review — implementer does **not** self-merge | Reviewer other than author; required for money/consent/auth/security/schema/architecture |
 | **G-OWN** | Owner authorization | Explicit Mark (owner) approval for production pin advance, destructive schema, or freeze-window exception | Documented in promote task / PR approval from owner |
-| **G-REH** | Staging rehearsal | Exercise target pin on nonproduction (`the nonproduction resource named in the runtime install map` / Preview) before production pin advance | Operator runbook (#462); identity check that DB is nonprod |
+| **G-REH** | Staging rehearsal | Exercise target pin on nonproduction (`the nonproduction resource named in the committed install map` / Preview) before production pin advance | Operator runbook (#462); identity check that DB is nonprod |
 | **G-MIG** | Migration safety checklist | Checklist from #460 before any pin advance that carries schema delta | Operator completes checklist; links evidence on promote task |
 | **G-FRZ** | Freeze-window check | Is a live event in progress? Non-hotfix promotes blocked; schema additive-only | Operator + RELEASING freeze rules |
 | **G-PIN** | Pin advance discipline | Exact `fromTag` → `toTag`; never auto-latest; inventory/release notes updated | [version-pinning-model.md](./version-pinning-model.md) |

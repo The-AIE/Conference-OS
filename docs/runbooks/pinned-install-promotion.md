@@ -25,9 +25,9 @@ branch have zero effect on an install until someone advances its pin branch.
 
 ## Sample row (not a live inventory)
 
-A real install's project, pin branch, and origin come from the runtime
-install map. The committed sample is fictional. A missing or example-valued
-map does not identify an install. The example pinned entry uses
+A real install's project, pin branch, and origin come from the committed
+install map (`config/install-database-map.json`). The example file is a
+fictional template for forks. The example pinned entry uses
 `vercelProject` `example-install`, `slug` `pinned`, `pinBranch`
 `pinned/release`, and `branchPrefix` `pinned/`.
 
@@ -202,7 +202,7 @@ completed a newer promotion).
    Never reuse another install's or the canonical project's database.
 4. Push the pin branch at the chosen release ancestor; verify the Production
    deployment goes READY and the domain serves it.
-5. Record the install in the runtime install map. Do not add a live
+5. Record the install in the committed install map. Do not add a live
    project id or hostname to this file.
 6. Set the Ignored Build Step so Production and branches under the
    install's `branchPrefix` build, and every other branch skips (see

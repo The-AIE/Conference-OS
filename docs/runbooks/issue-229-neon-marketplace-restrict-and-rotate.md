@@ -13,7 +13,7 @@ Related:
 
 - Blocks-launch issue: [#229](https://github.com/The-AIE/conference-os/issues/229)
 - Predecessor isolation: [#88](https://github.com/The-AIE/conference-os/issues/88)
-  (Preview/Development cut over to `the nonproduction resource named in the runtime install map`)
+  (Preview/Development cut over to `the nonproduction resource named in the committed install map`)
 - Canonical deploy map: [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
 - Install / operator notes: [`docs/runbooks/production-setup.md`](./production-setup.md)
 - Risk register: [`docs/RISKS.md`](../RISKS.md)
@@ -26,7 +26,7 @@ Related:
 
 Issue #88 moved **project-level** Production Neon aliases to Production scope
 and pointed Preview/Development `DATABASE_URL` at a separate Neon resource
-(`the nonproduction resource named in the runtime install map`). That is necessary but not sufficient.
+(`the nonproduction resource named in the committed install map`). That is necessary but not sufficient.
 
 The **legacy Neon Marketplace resource** attached to Vercel project
 `conference-os-vercel` still reported **Allowed Environments: All
@@ -48,7 +48,7 @@ file.
 
 | Label | Where to read it | Role |
 |---|---|---|
-| **Canonical production Neon Marketplace resource** | The production project named in the runtime install map (sample `projectName` `example-conf-production` is not a live resource) | Production database. The host the guards refuse is that map's `neon.production.endpointFingerprint`, not the sample sentinel. |
+| **Canonical production Neon Marketplace resource** | The production project named in the committed install map (sample `projectName` `example-conf-production` is not a live resource) | Production database. The host the guards refuse is that map's `neon.production.endpointFingerprint`, not the sample sentinel. |
 | **Nonproduction Neon Marketplace resource** | The nonproduction project named in the same map | Preview + Development. Its fingerprint is the map's preview `endpointFingerprint`. |
 | **Canonical app variable** | Unprefixed **`DATABASE_URL`** | The only DB URL the application and Prisma read (`prisma/schema.prisma` → `env("DATABASE_URL")`). |
 | **Historical doc name `conferenceos_*`** | **Not present** in the live env list as of 2026-07-23 | #88 / older docs referred to Production integration aliases as `conferenceos_DATABASE_URL`, `conferenceos_POSTGRES_URL`, etc. Live Production now carries the **unprefixed** Neon Marketplace set scoped to Production only (see inventory below). Treat “legacy `conferenceos_*`” in older text as “Production Neon Marketplace sidecar vars.” |
@@ -102,7 +102,7 @@ After rotation, every secret that embeds that password must be refreshed.
 
 | Resource / key | Why |
 |---|---|
-| `the nonproduction resource named in the runtime install map` Marketplace resource | Separate nonprod; leave passwords unless independently compromised. |
+| `the nonproduction resource named in the committed install map` Marketplace resource | Separate nonprod; leave passwords unless independently compromised. |
 | Preview / Development `DATABASE_URL` | Must stay on nonprod; only re-check host fingerprints. |
 | `COS_NONPROD_*` | Nonprod sidecars; out of scope. |
 | Clerk, Stripe, Resend, etc. | Unrelated secrets. |
@@ -236,7 +236,7 @@ cannot repaint nonproduction.
 2. Set **Allowed Environments** from **All environments** to
    **Production environment only**.
 3. Save. Re-open the panel and screenshot the new setting (no secrets).
-4. Do **not** change Allowed Environments on `the nonproduction resource named in the runtime install map` (it must
+4. Do **not** change Allowed Environments on `the nonproduction resource named in the committed install map` (it must
    remain Preview + Development).
 
 ### Step C — Confirm project-level aliases still Production-only
@@ -340,7 +340,7 @@ Then close #229 acceptance criteria checkboxes.
 | Cannot obtain new password / locked out of Neon | Use Vercel Owner + Neon account recovery; PITR is for data loss, not for “remember old password.” |
 | Preview build fails: “refuses Production Neon host” | **Isolation working as designed.** Remove Production host from Preview `DATABASE_URL`; restore nonprod URL; redeploy. Investigate Marketplace resync. |
 | Preview suddenly points at Production host (pre-guard deploys) | **Incident:** remove Production-scoped leakage from Preview env, redeploy Preview, reopen #88, delay credential invalidation until isolation is restored if still mid-rotate. |
-| Wrong resource restricted (`the nonproduction resource named in the runtime install map`) | Undo Allowed Environments on nonprod to Preview+Development; leave Production resource restricted. |
+| Wrong resource restricted (`the nonproduction resource named in the committed install map`) | Undo Allowed Environments on nonprod to Preview+Development; leave Production resource restricted. |
 | Need to abort mid-rotation before password reset | Stop; no rollback needed if password not yet rotated. If Allowed Environments already Production-only, **leave it** — that is the desired end state. |
 | Need to abort **after** password reset but env not refreshed | Prioritize refreshing Production `DATABASE_URL` + redeploy; outage continues until that completes. |
 

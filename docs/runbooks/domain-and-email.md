@@ -1,7 +1,7 @@
 # Runbook: custom domain + email deliverability (#99, #97)
 
 **Audience:** the DNS owner for the install's apex, the Vercel team Owner for
-the project named in the runtime install map, and the Resend account owner.
+the project named in the committed install map, and the Resend account owner.
 The team slug is not stored in this file. Read it from the Vercel project.
 Do not guess it.
 

@@ -98,7 +98,6 @@ export function parseArgs(argv) {
       out.branch = need(argv, ++i, a);
     else if (a === "--target") out.target = need(argv, ++i, a).toLowerCase();
     else if (a === "--scope" || a === "-S") out.scope = need(argv, ++i, a);
-    else if (a === "--map") out.mapPath = need(argv, ++i, a);
     else if (a === "--export") out.exportName = need(argv, ++i, a);
     else if (a === "--neon-project-id") out.neonProjectId = need(argv, ++i, a);
     else if (a === "--neon-branch") out.neonBranch = need(argv, ++i, a);
@@ -107,7 +106,6 @@ export function parseArgs(argv) {
     else if (a.startsWith("--target="))
       out.target = a.slice("--target=".length).toLowerCase();
     else if (a.startsWith("--scope=")) out.scope = a.slice("--scope=".length);
-    else if (a.startsWith("--map=")) out.mapPath = a.slice("--map=".length);
     else if (a.startsWith("--export=")) out.exportName = a.slice("--export=".length);
     else if (a.startsWith("-")) {
       throw new Error(`Unknown flag: ${a}`);
@@ -586,7 +584,6 @@ Options:
   --unpooled          Request the direct (non-pooler) Neon URL
   --neon-project-id   Bypass the install map
   --neon-branch       Bypass the install map
-  --map PATH          Alternate install-database-map.json
   --allow-protected   Do not warn when the resolved host is a protected Production marker
 
 Solves the three failure modes documented in docs/runbooks/ata-upgrade.md:

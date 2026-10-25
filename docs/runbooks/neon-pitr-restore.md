@@ -22,7 +22,7 @@ history past Free-plan limits is a Neon billing / console action Mark owns.**
 
 ## Canonical projects
 
-Read both ids from the runtime install map (canonical install
+Read both ids from the committed install map (canonical install
 `conference-os-vercel`). `config/install-database-map.example.json` is
 fictional. Its sentinels are not live hosts. A missing, unparseable, or
 example-valued map does not identify a database, and the drill refuses

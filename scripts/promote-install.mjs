@@ -103,7 +103,6 @@ export function parseArgs(argv) {
     else if (a === "--checklist" || a === "--schemaChecklistPath")
       out.schemaChecklistPath = need(argv, ++i, a);
     else if (a === "--authorizer") out.authorizer = need(argv, ++i, a);
-    else if (a === "--map") out.mapPath = need(argv, ++i, a);
     else if (a === "--repo") out.repo = need(argv, ++i, a);
     else if (a.startsWith("--site=")) out.site = a.slice("--site=".length);
     else if (a.startsWith("--target=")) out.targetVersion = a.slice("--target=".length);
