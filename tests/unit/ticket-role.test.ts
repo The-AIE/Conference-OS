@@ -130,7 +130,7 @@ describe('ticket type actions persist roleKind (#48)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue('admin_1');
-    mocks.eventFindUnique.mockResolvedValue({ slug: 'ata-2026' });
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'example-conf-2026' });
     // #198 ladder validation loads event siblings before create/update.
     mocks.ticketTypeFindMany.mockResolvedValue([]);
     mocks.getTicketInventoryCounts.mockResolvedValue(

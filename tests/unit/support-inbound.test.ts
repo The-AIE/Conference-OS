@@ -67,11 +67,11 @@ describe('support parse helpers', () => {
     expect(
       inboundRoutingAddresses({
         to: ['sponsors@support.example.com'],
-        received_for: ['ata-sponsors@support.example.com'],
+        received_for: ['example-sponsors@support.example.com'],
       }),
     ).toEqual([
       'sponsors@support.example.com',
-      'ata-sponsors@support.example.com',
+      'example-sponsors@support.example.com',
     ]);
     expect(
       inboundRoutingAddresses({

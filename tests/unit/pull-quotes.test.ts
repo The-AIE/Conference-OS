@@ -82,13 +82,13 @@ describe('canTransitionPullQuoteStatus', () => {
 
 describe('buildPullQuoteCardUrls', () => {
   it('builds relative and absolute card paths', () => {
-    const rel = buildPullQuoteCardUrls(null, 'ata-2026', 'quote_one');
+    const rel = buildPullQuoteCardUrls(null, 'example-conf-2026', 'quote_one');
     expect(rel.cardImage).toBe(
-      '/api/og/quote-card?eventSlug=ata-2026&quoteId=quote_one',
+      '/api/og/quote-card?eventSlug=example-conf-2026&quoteId=quote_one',
     );
-    const abs = buildPullQuoteCardUrls('https://events.example', 'ata-2026', 'quote_one');
+    const abs = buildPullQuoteCardUrls('https://events.example', 'example-conf-2026', 'quote_one');
     expect(abs.cardImage).toBe(
-      'https://events.example/api/og/quote-card?eventSlug=ata-2026&quoteId=quote_one',
+      'https://events.example/api/og/quote-card?eventSlug=example-conf-2026&quoteId=quote_one',
     );
     expect(abs.downloadName).toContain('quote_one');
   });

@@ -67,7 +67,7 @@ const PREVIEW = {
 };
 
 const BANNER_PROPS = {
-  slug: 'ata-2027',
+  slug: 'example-conf-2027',
   eventId: 'evt1',
   projectId: 'proj1',
   eventStartDay: '2027-04-15',
@@ -165,7 +165,7 @@ describe('ReanchorBanner', () => {
       shift!.click();
     });
     expect(actionMocks.apply).toHaveBeenCalledWith(
-      'ata-2027',
+      'example-conf-2027',
       'evt1',
       'proj1',
       PREVIEW.proposalHash
@@ -191,7 +191,7 @@ describe('ReanchorBanner', () => {
       shift!.click();
     });
     expect(actionMocks.apply).toHaveBeenCalledWith(
-      'ata-2027',
+      'example-conf-2027',
       'evt1',
       'proj1',
       PREVIEW.proposalHash

@@ -39,7 +39,7 @@ const SOURCE = {
   eventId: 'evt-src',
   queueId: 'q-src',
   number: 12,
-  event: { id: 'evt-src', slug: 'ata-2025' },
+  event: { id: 'evt-src', slug: 'example-conf-2025' },
 };
 
 const EXPECTED = {
@@ -68,10 +68,10 @@ describe('transferSupportCaseToEvent (#1745)', () => {
     mocks.eventFindUnique.mockImplementation(
       async (args: { where: { id: string } }) => {
         if (args.where.id === 'evt-dst') {
-          return { id: 'evt-dst', slug: 'ata-2026' };
+          return { id: 'evt-dst', slug: 'example-conf-2026' };
         }
         if (args.where.id === 'evt-src') {
-          return { id: 'evt-src', slug: 'ata-2025' };
+          return { id: 'evt-src', slug: 'example-conf-2025' };
         }
         return null;
       },
@@ -130,8 +130,8 @@ describe('transferSupportCaseToEvent (#1745)', () => {
     expect(result).toEqual({
       ok: true,
       caseId: 'case-1',
-      sourceEventSlug: 'ata-2025',
-      destinationEventSlug: 'ata-2026',
+      sourceEventSlug: 'example-conf-2025',
+      destinationEventSlug: 'example-conf-2026',
       destinationNumber: 42,
     });
     // P2002 aborts the first transaction; retry starts a second one.
@@ -198,7 +198,7 @@ describe('transferSupportCaseToEvent (#1745)', () => {
       eventId: 'evt-B',
       queueId: 'q-B',
       number: 99,
-      event: { id: 'evt-B', slug: 'ata-other' },
+      event: { id: 'evt-B', slug: 'example-conf-other' },
     });
     mocks.txCaseUpdateMany.mockResolvedValue({ count: 0 });
 
@@ -248,7 +248,7 @@ describe('transferSupportCaseToEvent (#1745)', () => {
       eventId: 'evt-src',
       queueId: 'q-src',
       number: 12,
-      event: { id: 'evt-src', slug: 'ata-2025' },
+      event: { id: 'evt-src', slug: 'example-conf-2025' },
     };
     mocks.transaction.mockImplementation(async (fn: (tx: {
       supportCase: {

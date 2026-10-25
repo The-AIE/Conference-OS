@@ -98,7 +98,7 @@ describe('referral-core pure helpers', () => {
 
   it('builds tracked URLs with ref + UTM', () => {
     const absolute = buildTrackedShareUrl(
-      'https://example.com/events/ata',
+      'https://example.com/events/example-conf',
       'ABC12345',
       'linkedin'
     );
@@ -108,7 +108,7 @@ describe('referral-core pure helpers', () => {
     expect(absolute).toContain('utm_content=ABC12345');
 
     const relative = buildTrackedShareUrl(
-      '/events/ata/register?x=1',
+      '/events/example-conf/register?x=1',
       'ABC12345',
       'link'
     );
@@ -175,8 +175,8 @@ describe('ensureReferral + recordShareIntent', () => {
       clerkUserId: 'user_ref',
       eventId: 'evt_1',
       channel: 'linkedin',
-      pageUrl: 'https://example.com/events/ata',
-      title: 'ATA',
+      pageUrl: 'https://example.com/events/example-conf',
+      title: 'Example Conf',
     });
 
     expect(first.ok).toBe(true);
@@ -206,8 +206,8 @@ describe('ensureReferral + recordShareIntent', () => {
       clerkUserId: 'user_ref',
       eventId: 'evt_1',
       channel: 'linkedin',
-      pageUrl: 'https://example.com/events/ata',
-      title: 'ATA',
+      pageUrl: 'https://example.com/events/example-conf',
+      title: 'Example Conf',
     });
     expect(second.ok).toBe(true);
     if (!second.ok || second.anonymous) throw new Error('expected signed-in');
@@ -249,8 +249,8 @@ describe('ensureReferral + recordShareIntent', () => {
       clerkUserId: null,
       eventId: 'evt_1',
       channel: 'facebook',
-      pageUrl: 'https://example.com/events/ata',
-      title: 'ATA',
+      pageUrl: 'https://example.com/events/example-conf',
+      title: 'Example Conf',
     });
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error('expected ok');

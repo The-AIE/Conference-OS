@@ -82,14 +82,14 @@ describe('speaker account link state in the session modal (#2001 round 2)', () =
       ok: true,
       linked: true,
       clerkUserId: 'user_ada',
-      eventSlug: 'ata-2026',
+      eventSlug: 'example-conf-2026',
       message: 'Linked. The speaker\'s profile details now show on public speaker pages.',
     });
     actions.unlink.mockResolvedValue({
       ok: true,
       linked: false,
       clerkUserId: null,
-      eventSlug: 'ata-2026',
+      eventSlug: 'example-conf-2026',
       message: 'Unlinked. Public speaker pages show the imported details again.',
     });
     render(createElement(ScheduleHarness));

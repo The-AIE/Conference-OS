@@ -40,8 +40,8 @@ describe('transferSupportCaseEventAction (#1745)', () => {
     vi.resetAllMocks();
     mocks.requireAdmin.mockResolvedValue('admin-1');
     mocks.eventFindUnique
-      .mockResolvedValueOnce({ id: 'evt-src', slug: 'ata-2025', name: '2025' })
-      .mockResolvedValueOnce({ id: 'evt-dst', slug: 'ata-2026' });
+      .mockResolvedValueOnce({ id: 'evt-src', slug: 'example-conf-2025', name: '2025' })
+      .mockResolvedValueOnce({ id: 'evt-dst', slug: 'example-conf-2026' });
     mocks.caseFindFirst.mockResolvedValue({
       id: 'case-1',
       eventId: 'evt-src',
@@ -51,8 +51,8 @@ describe('transferSupportCaseEventAction (#1745)', () => {
     mocks.transfer.mockResolvedValue({
       ok: true,
       caseId: 'case-1',
-      sourceEventSlug: 'ata-2025',
-      destinationEventSlug: 'ata-2026',
+      sourceEventSlug: 'example-conf-2025',
+      destinationEventSlug: 'example-conf-2026',
       destinationNumber: 8,
     });
   });
@@ -60,7 +60,7 @@ describe('transferSupportCaseEventAction (#1745)', () => {
   it('rejects when requireAdmin fails (actor is not admin)', async () => {
     mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
     const result = await transferSupportCaseEventAction(
-      'ata-2025',
+      'example-conf-2025',
       'case-1',
       'evt-dst',
     );
@@ -71,10 +71,10 @@ describe('transferSupportCaseEventAction (#1745)', () => {
   it('rejects when the destination event is missing', async () => {
     mocks.eventFindUnique.mockReset();
     mocks.eventFindUnique
-      .mockResolvedValueOnce({ id: 'evt-src', slug: 'ata-2025', name: '2025' })
+      .mockResolvedValueOnce({ id: 'evt-src', slug: 'example-conf-2025', name: '2025' })
       .mockResolvedValueOnce(null);
     const result = await transferSupportCaseEventAction(
-      'ata-2025',
+      'example-conf-2025',
       'case-1',
       'missing',
     );
@@ -87,7 +87,7 @@ describe('transferSupportCaseEventAction (#1745)', () => {
 
   it('refreshes both source and destination inbox surfaces', async () => {
     const result = await transferSupportCaseEventAction(
-      'ata-2025',
+      'example-conf-2025',
       'case-1',
       'evt-dst',
       'Wrong year',
@@ -103,10 +103,10 @@ describe('transferSupportCaseEventAction (#1745)', () => {
       expectedNumber: 12,
     });
     expect(mocks.revalidatePath).toHaveBeenCalledWith(
-      '/organizer/events/ata-2025/support',
+      '/organizer/events/example-conf-2025/support',
     );
     expect(mocks.revalidatePath).toHaveBeenCalledWith(
-      '/organizer/events/ata-2026/support',
+      '/organizer/events/example-conf-2026/support',
     );
     expect(mocks.revalidatePath).toHaveBeenCalledWith(
       '/organizer/support/sponsors',

@@ -25,7 +25,7 @@ vi.mock(
 import SupportQueueToolbar from '../../src/app/(admin)/organizer/events/[slug]/support/queue-toolbar';
 
 const baseProps = {
-  slug: 'ata',
+  slug: 'example-conf',
   queueFilter: 'general',
   statusFilter: 'open' as const,
   assigneeFilter: 'all',

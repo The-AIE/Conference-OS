@@ -87,11 +87,11 @@ const TODD = {
 function memberRow(overrides: Record<string, unknown>) {
   return {
     id: "mem_1",
-    eventId: "evt_ata",
+    eventId: "evt_example_conf",
     email: "someone@example.com",
     userId: null,
     role: "ADMIN",
-    event: { name: "ATA 2027", slug: "ata-2027" },
+    event: { name: "Example Conf 2027", slug: "example-conf-2027" },
     ...overrides,
   };
 }
@@ -105,7 +105,7 @@ beforeEach(() => {
   // The account snapshot is module state; start every test without one.
   resetSiteAccessSnapshotForTests();
   mocks.requireAuthorized.mockResolvedValue("user_mark");
-  mocks.eventFindMany.mockResolvedValue([{ id: "evt_ata", name: "ATA 2027", slug: "ata-2027" }]);
+  mocks.eventFindMany.mockResolvedValue([{ id: "evt_example_conf", name: "Example Conf 2027", slug: "example-conf-2027" }]);
   mocks.memberFindMany.mockResolvedValue([
     memberRow({ id: "mem_mark", email: "mrhinkle@peripety.com", userId: "user_mark", role: "OWNER" }),
     memberRow({ id: "mem_todd", email: "todd@example.com", userId: "user_todd", role: "ADMIN" }),
@@ -142,8 +142,8 @@ describe("Users & roles page", () => {
     for (const column of ["Site", "Events", "MCP"]) {
       expect(table).toMatch(new RegExp(`<th scope="col"[^>]*>${column}</th>`));
     }
-    expect(table).toContain("ATA 2027 · Owner");
-    expect(table).toContain("ATA 2027 · Reviewer");
+    expect(table).toContain("Example Conf 2027 · Owner");
+    expect(table).toContain("Example Conf 2027 · Reviewer");
     expect(table).toContain("Invited, hasn't signed in yet");
     expect(table).toContain("3 people");
     expect(table).toContain("checked across all 3,660 accounts");
@@ -366,14 +366,14 @@ describe("account snapshot age bound on the page", () => {
         // Once for the 0:00 cache, once in this render's loader (already done).
         expect(mocks.lookupAccessAccountsByIds).toHaveBeenCalledTimes(2);
         vi.setSystemTime(new Date("2026-09-12T15:05:09Z"));
-        return [{ id: "evt_ata", name: "ATA 2027", slug: "ata-2027" }];
+        return [{ id: "evt_example_conf", name: "Example Conf 2027", slug: "example-conf-2027" }];
       });
 
       const text = decode(renderToStaticMarkup(await UsersAndRolesPage()));
 
       expect(text).toMatch(EXPIRED_ALERT);
       expect(text).not.toContain("checked across all");
-      expect(text).toContain("ATA 2027 · Owner");
+      expect(text).toContain("Example Conf 2027 · Owner");
       expect(mocks.scanSiteAccessAccounts).toHaveBeenCalledTimes(1);
     });
 

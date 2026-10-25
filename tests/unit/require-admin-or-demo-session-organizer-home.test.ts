@@ -106,7 +106,7 @@ describe("requireAdminOrDemoSessionForOrganizerHome", () => {
 
   it("redirects authenticated user with no actor row to /unauthorized (not /sign-in) (#1174)", async () => {
     // status ok + subject present, but actor null / non-admin identity —
-    // same production shape as owner with missing admin role in ATA prod.
+    // same production shape as owner with missing admin role on the pinned install.
     mocks.auth.mockResolvedValue({ userId: "user_no_role" });
     mocks.currentUser.mockResolvedValue({
       id: "user_no_role",

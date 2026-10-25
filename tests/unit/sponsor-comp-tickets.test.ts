@@ -149,8 +149,8 @@ describe("claim token issue + hash", () => {
     const reason = compClaimUnavailableReason({
       status: "CLAIMED",
       claimTokenExpiresAt: null,
-      eventSlug: "ata-2026",
-      expectedEventSlug: "ata-2026",
+      eventSlug: "example-conf-2026",
+      expectedEventSlug: "example-conf-2026",
     });
     expect(reason).toMatch(/already been claimed/i);
   });
@@ -159,8 +159,8 @@ describe("claim token issue + hash", () => {
     const reason = compClaimUnavailableReason({
       status: "ALLOCATED",
       claimTokenExpiresAt: new Date("2020-01-01T00:00:00Z"),
-      eventSlug: "ata-2026",
-      expectedEventSlug: "ata-2026",
+      eventSlug: "example-conf-2026",
+      expectedEventSlug: "example-conf-2026",
       now: new Date("2026-07-22T00:00:00Z"),
     });
     expect(reason).toMatch(/expired/i);
@@ -170,8 +170,8 @@ describe("claim token issue + hash", () => {
     const reason = compClaimUnavailableReason({
       status: "REVOKED",
       claimTokenExpiresAt: null,
-      eventSlug: "ata-2026",
-      expectedEventSlug: "ata-2026",
+      eventSlug: "example-conf-2026",
+      expectedEventSlug: "example-conf-2026",
     });
     expect(reason).toMatch(/revoked/i);
   });
@@ -181,7 +181,7 @@ describe("claim token issue + hash", () => {
       status: "SENT",
       claimTokenExpiresAt: null,
       eventSlug: "other",
-      expectedEventSlug: "ata-2026",
+      expectedEventSlug: "example-conf-2026",
     });
     expect(reason).toMatch(/not valid for this event/i);
   });
@@ -191,8 +191,8 @@ describe("claim token issue + hash", () => {
       compClaimUnavailableReason({
         status: "ALLOCATED",
         claimTokenExpiresAt: new Date("2099-01-01T00:00:00Z"),
-        eventSlug: "ata-2026",
-        expectedEventSlug: "ata-2026",
+        eventSlug: "example-conf-2026",
+        expectedEventSlug: "example-conf-2026",
         now: new Date("2026-07-22T00:00:00Z"),
       })
     ).toBeNull();
@@ -200,8 +200,8 @@ describe("claim token issue + hash", () => {
       compClaimUnavailableReason({
         status: "SENT",
         claimTokenExpiresAt: null,
-        eventSlug: "ata-2026",
-        expectedEventSlug: "ata-2026",
+        eventSlug: "example-conf-2026",
+        expectedEventSlug: "example-conf-2026",
       })
     ).toBeNull();
   });
@@ -209,10 +209,10 @@ describe("claim token issue + hash", () => {
 
 describe("claim URL helpers", () => {
   it("builds public claim path and absolute URL", () => {
-    const path = buildCompClaimPath("ata-2026", "abc");
-    expect(path).toBe("/events/ata-2026/sponsor-claim/abc");
-    expect(buildCompClaimUrl("ata-2026", "tok123", "https://app.example")).toBe(
-      "https://app.example/events/ata-2026/sponsor-claim/tok123"
+    const path = buildCompClaimPath("example-conf-2026", "abc");
+    expect(path).toBe("/events/example-conf-2026/sponsor-claim/abc");
+    expect(buildCompClaimUrl("example-conf-2026", "tok123", "https://app.example")).toBe(
+      "https://app.example/events/example-conf-2026/sponsor-claim/tok123"
     );
   });
 });
@@ -264,8 +264,8 @@ describe("claim redemption (token → Registration, reuse rejected)", () => {
     };
     const first = simulateClaim(seat, {
       rawToken: token,
-      eventSlug: "ata-2026",
-      expectedEventSlug: "ata-2026",
+      eventSlug: "example-conf-2026",
+      expectedEventSlug: "example-conf-2026",
     });
     expect(first.ok).toBe(true);
     if (!first.ok) return;
@@ -278,8 +278,8 @@ describe("claim redemption (token → Registration, reuse rejected)", () => {
       { ...seat, status: "CLAIMED" },
       {
         rawToken: token,
-        eventSlug: "ata-2026",
-        expectedEventSlug: "ata-2026",
+        eventSlug: "example-conf-2026",
+        expectedEventSlug: "example-conf-2026",
       }
     );
     expect(second.ok).toBe(false);
@@ -299,8 +299,8 @@ describe("claim redemption (token → Registration, reuse rejected)", () => {
       },
       {
         rawToken: token,
-        eventSlug: "ata-2026",
-        expectedEventSlug: "ata-2026",
+        eventSlug: "example-conf-2026",
+        expectedEventSlug: "example-conf-2026",
         now: new Date("2026-07-22T00:00:00Z"),
       }
     );
@@ -319,8 +319,8 @@ describe("claim redemption (token → Registration, reuse rejected)", () => {
       },
       {
         rawToken: issueCompClaimToken().token,
-        eventSlug: "ata-2026",
-        expectedEventSlug: "ata-2026",
+        eventSlug: "example-conf-2026",
+        expectedEventSlug: "example-conf-2026",
       }
     );
     expect(result.ok).toBe(false);

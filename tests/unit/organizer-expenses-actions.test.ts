@@ -60,7 +60,7 @@ import {
   updateExpenseItemAction,
 } from '@/app/(admin)/organizer/events/[slug]/expenses/actions';
 
-const SLUG = 'ata-2027';
+const SLUG = 'example-conf-2027';
 const EVENT = { id: 'evt-1', slug: SLUG };
 const FOREIGN_EVENT_ID = 'evt-other';
 const FOREIGN_CATEGORY_ID = 'cat-x';
@@ -81,7 +81,7 @@ type LookupArgs = {
   };
 };
 
-/** Slug lookup only; `where: { id: slug }` with slug ata-2027 misses evt-1. */
+/** Slug lookup only; `where: { id: slug }` with slug example-conf-2027 misses evt-1. */
 function eventForWhere({ where }: LookupArgs = {}) {
   return where?.slug === SLUG ? EVENT : null;
 }

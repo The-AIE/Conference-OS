@@ -237,7 +237,7 @@ describe("sponsorship read boundary queries", () => {
       eventId: "event_1",
       customBenefits: { compTicketAllotment: 4.9 },
       tier: { ticketsIncluded: 2 },
-      event: { slug: "ata-2026" },
+      event: { slug: "example-conf-2026" },
       compTickets: [
         { status: "CLAIMED" },
         { status: "SENT" },
@@ -248,7 +248,7 @@ describe("sponsorship read boundary queries", () => {
     await expect(getCompTicketUsage("event_sponsor_1")).resolves.toMatchObject({
       eventSponsorId: "event_sponsor_1",
       eventId: "event_1",
-      eventSlug: "ata-2026",
+      eventSlug: "example-conf-2026",
       tierTicketsIncluded: 2,
       overrideAllotment: 4,
       allotment: 4,

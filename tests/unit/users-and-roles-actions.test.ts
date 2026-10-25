@@ -70,7 +70,7 @@ vi.mock("@/lib/logger", () => ({
 
 import * as actions from "../../src/app/(admin)/organizer/admin/users/actions";
 
-const EVENT = { id: "evt_ata", name: "ATA 2027", slug: "ata-2027" };
+const EVENT = { id: "evt_example_conf", name: "Example Conf 2027", slug: "example-conf-2027" };
 const ADMIN_ACCOUNT = {
   id: "user_admin",
   email: "mrhinkle@peripety.com",
@@ -157,7 +157,7 @@ describe("Users & roles actions are admin-gated", () => {
     ["searchAccessAction", () => actions.searchAccessAction("ada")],
     [
       "addOrganizerAction",
-      () => actions.addOrganizerAction({ email: "ada@example.com", access: "event:evt_ata:ADMIN" }),
+      () => actions.addOrganizerAction({ email: "ada@example.com", access: "event:evt_example_conf:ADMIN" }),
     ],
     [
       "addOrganizerAction",
@@ -180,13 +180,13 @@ describe("Users & roles actions are admin-gated", () => {
     [
       "changeEventRoleAction",
       () =>
-        actions.changeEventRoleAction({ eventId: "evt_ata", email: "ada@example.com", role: "OWNER" }),
+        actions.changeEventRoleAction({ eventId: "evt_example_conf", email: "ada@example.com", role: "OWNER" }),
     ],
     [
       "removeEventMembershipAction",
       () =>
         actions.removeEventMembershipAction({
-          eventId: "evt_ata",
+          eventId: "evt_example_conf",
           email: "ada@example.com",
           confirmed: true,
         }),
@@ -428,13 +428,13 @@ describe("event team access from Users & roles", () => {
 
     const result = await actions.addOrganizerAction({
       email: " Todd@Example.com ",
-      access: "event:evt_ata:ADMIN",
+      access: "event:evt_example_conf:ADMIN",
     });
 
     expect(result.success).toBe(true);
     expect(mocks.memberFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { eventId_email: { eventId: "evt_ata", email: "todd@example.com" } },
+        where: { eventId_email: { eventId: "evt_example_conf", email: "todd@example.com" } },
       })
     );
     expect(mocks.memberUpdate).toHaveBeenCalledWith({
@@ -454,18 +454,18 @@ describe("event team access from Users & roles", () => {
   it("creates one ACTIVE row for someone who has never been on the team, account or not", async () => {
     const result = await actions.addOrganizerAction({
       email: "reviewer@duke.edu",
-      access: "event:evt_ata:REVIEWER",
+      access: "event:evt_example_conf:REVIEWER",
     });
 
     expect(result).toEqual({
       success: true,
-      message: "Added reviewer@duke.edu to ATA 2027 as Reviewer.",
+      message: "Added reviewer@duke.edu to Example Conf 2027 as Reviewer.",
     });
     expect(mocks.memberCreate).toHaveBeenCalledTimes(1);
     expect(mocks.memberCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          eventId: "evt_ata",
+          eventId: "evt_example_conf",
           email: "reviewer@duke.edu",
           role: "REVIEWER",
           status: "ACTIVE",
@@ -479,14 +479,14 @@ describe("event team access from Users & roles", () => {
 
   it("changes a role on an ACTIVE membership with a literal email match and audits it", async () => {
     const result = await actions.changeEventRoleAction({
-      eventId: "evt_ata",
+      eventId: "evt_example_conf",
       email: "Ada@Example.com",
       role: "OWNER",
     });
 
     expect(result.success).toBe(true);
     expect(mocks.memberFindFirst).toHaveBeenCalledWith({
-      where: { eventId: "evt_ata", email: "ada@example.com", status: "ACTIVE" },
+      where: { eventId: "evt_example_conf", email: "ada@example.com", status: "ACTIVE" },
       select: { id: true, role: true },
     });
     expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
@@ -498,21 +498,21 @@ describe("event team access from Users & roles", () => {
 
   it("soft-removes a membership only after confirmation, and audits it", async () => {
     const unconfirmed = await actions.removeEventMembershipAction({
-      eventId: "evt_ata",
+      eventId: "evt_example_conf",
       email: "ada@example.com",
     });
     expect(unconfirmed.success).toBe(false);
     expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
 
     const result = await actions.removeEventMembershipAction({
-      eventId: "evt_ata",
+      eventId: "evt_example_conf",
       email: "ada@example.com",
       confirmed: true,
     });
 
     expect(result.success).toBe(true);
     expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
-      where: { eventId: "evt_ata", email: "ada@example.com", status: "ACTIVE" },
+      where: { eventId: "evt_example_conf", email: "ada@example.com", status: "ACTIVE" },
       data: { status: "REMOVED" },
     });
     expect(mocks.auditCreate).toHaveBeenCalledWith({

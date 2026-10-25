@@ -87,8 +87,8 @@ describe('upsertAdsChannelToggles ESP preservation (#1219 fix round)', () => {
     mocks.eventFindMany.mockResolvedValue([
       {
         id: 'evt_1',
-        slug: 'atai',
-        name: 'ATAI',
+        slug: 'example-conf',
+        name: 'Example Conf',
         espEnabled: true,
         espProvider: 'BEEHIIV',
         espListId: 'pub_live_list',

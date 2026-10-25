@@ -123,7 +123,7 @@ function eventFor(
   scheduleStatus: EventFixture['scheduleStatus'] = 'PUBLISHED',
 ): EventFixture {
   return {
-    name: 'All Things AI 2026',
+    name: 'Example Conf 2026',
     slug,
     hashtag: null,
     xHandle: null,
@@ -581,7 +581,7 @@ describe('event speaker directory (#2258)', () => {
   ) => {
     mocks.eventFindUnique.mockResolvedValue({
       slug,
-      name: 'All Things AI 2026',
+      name: 'Example Conf 2026',
       scheduleStatus: 'PUBLISHED',
       startDate: EVENT_START,
       endDate: EVENT_END,

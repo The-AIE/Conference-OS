@@ -191,7 +191,7 @@ describe('support queue query (#891)', () => {
       { queue: 'sponsors', priority: 'HIGH_OR_URGENT', sla: 'breached' },
       { field: 'priority', dir: 'desc' },
     );
-    const href = supportListHref('ata', state, { queue: 'all' });
+    const href = supportListHref('example-conf', state, { queue: 'all' });
     const params = new URL(href, 'https://example.test').searchParams;
 
     expect(params.get('queue')).toBe('all');
