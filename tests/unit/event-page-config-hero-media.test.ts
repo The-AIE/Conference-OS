@@ -16,8 +16,8 @@ import { describe, expect, it } from 'vitest';
 import { resolveEventPageConfig } from '@/lib/event-page-config';
 
 const FALLBACK = {
-  name: 'All Things AI 2027',
-  description: 'The friendliest AI conference.',
+  name: 'Example Conf 2027',
+  description: 'A fictional sample conference.',
   logoUrl: 'https://cdn.example.com/event-logo.svg',
   bannerUrl: 'https://cdn.example.com/banner.jpg',
   themeAccentColor: '#ef8b39',

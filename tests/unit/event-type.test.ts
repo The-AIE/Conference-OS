@@ -336,7 +336,7 @@ describe('event-type capabilities + section defaults (#117)', () => {
 
     const resolved = resolveEventPageConfig(
       null,
-      { name: 'All Things AI' },
+      { name: 'Example Conf' },
       ALL_DATA,
       'CONFERENCE'
     );

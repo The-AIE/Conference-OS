@@ -23,16 +23,16 @@ import { hasNotStarted } from '@/lib/countdown-reserve';
 
 const BASE = {
   targetDate: '2027-04-18T13:00:00.000Z',
-  eventName: 'All Things AI 2027',
+  eventName: 'Example Conf 2027',
 };
 
 describe('CountdownTimer', () => {
   it('links the event name when given a destination', () => {
     const { container } = render(
-      createElement(CountdownTimer, { ...BASE, eventHref: '/events/all-things-ai-2027' }),
+      createElement(CountdownTimer, { ...BASE, eventHref: '/events/example-conf-2027' }),
     );
     expect(container.querySelector('a')?.getAttribute('href')).toBe(
-      '/events/all-things-ai-2027',
+      '/events/example-conf-2027',
     );
   });
 
@@ -41,7 +41,7 @@ describe('CountdownTimer', () => {
       createElement(CountdownTimer, { ...BASE, eventHref: null }),
     );
     expect(container.querySelector('a')).toBeNull();
-    expect(container.textContent).toContain('All Things AI 2027');
+    expect(container.textContent).toContain('Example Conf 2027');
     expect(container.textContent).toContain('219');
   });
 
@@ -51,7 +51,7 @@ describe('CountdownTimer', () => {
     const html = renderToStaticMarkup(
       createElement(CountdownTimer, { ...BASE, eventHref: null, reserveSpace: true }),
     );
-    expect(html).toContain('All Things AI 2027');
+    expect(html).toContain('Example Conf 2027');
     expect(html).toContain('data-countdown-pending="true"');
     expect(html).toContain('aria-hidden="true"');
     expect(html).toMatch(/class="[^"]*invisible/);

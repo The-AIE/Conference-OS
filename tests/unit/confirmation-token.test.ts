@@ -16,13 +16,13 @@ const NOW = Date.parse('2026-07-29T12:00:00.000Z');
 
 describe('confirmation capability token', () => {
   it('round-trips a token scoped to registration + event slug', () => {
-    const token = issueConfirmationToken('reg_1', 'all-things-ai', NOW, undefined, ENV);
+    const token = issueConfirmationToken('reg_1', 'example-conf', NOW, undefined, ENV);
     expect(token).toBeTruthy();
-    const payload = verifyConfirmationToken(token!, 'all-things-ai', NOW, ENV);
+    const payload = verifyConfirmationToken(token!, 'example-conf', NOW, ENV);
     expect(payload).toEqual({
       kind: 'confirm',
       rid: 'reg_1',
-      es: 'all-things-ai',
+      es: 'example-conf',
       exp: NOW + CONFIRMATION_TOKEN_TTL_MS,
     });
   });

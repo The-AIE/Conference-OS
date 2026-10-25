@@ -37,8 +37,8 @@ describe('contact-form-core (#1123)', () => {
   });
 
   it('builds a triage-friendly subject line', () => {
-    expect(contactSubject({ category: 'Speak', orgName: 'All Things AI' })).toBe(
-      '[Contact · Speak] All Things AI',
+    expect(contactSubject({ category: 'Speak', orgName: 'Example Conf' })).toBe(
+      '[Contact · Speak] Example Conf',
     );
     expect(contactSubject({ category: 'General' })).toBe(
       '[Contact · General] Website',
@@ -68,13 +68,13 @@ describe('contact-form-core (#1123)', () => {
       visitorEmail: 'ada@example.com',
       visitorName: 'Ada',
       message: 'Sponsorship question',
-      orgName: 'All Things AI',
+      orgName: 'Example Conf',
       caseNumber: 42,
       caseUrl:
-        'https://events.example/organizer/events/ata/support/cases/case-42?x=<unsafe>',
+        'https://events.example/organizer/events/example-conf/support/cases/case-42?x=<unsafe>',
     });
 
-    expect(result.subject).toBe('[CASE-42] [Contact · Sponsor] All Things AI');
+    expect(result.subject).toBe('[CASE-42] [Contact · Sponsor] Example Conf');
     expect(result.text).toContain(
       'Open [CASE-42] in the support desk to reply',
     );

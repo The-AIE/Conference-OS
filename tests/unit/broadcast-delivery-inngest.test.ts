@@ -203,7 +203,7 @@ describe('runBroadcastDelivery fan-out', () => {
       smsBody: null,
       audienceLabel: 'All classes (950)',
       eventId: 'event_1',
-      event: { id: 'event_1', name: 'All Things AI', slug: 'all-things-ai' },
+      event: { id: 'event_1', name: 'Example Conf', slug: 'example-conf' },
     });
     mocks.broadcastUpdateMany.mockResolvedValue({ count: 1 });
     mocks.broadcastRecipientCount.mockResolvedValue(0);
@@ -280,7 +280,7 @@ describe('runBroadcastChunkDelivery per-recipient step memoization', () => {
       smsBody: null,
       audienceLabel: 'All classes (2)',
       eventId: 'event_1',
-      event: { id: 'event_1', name: 'All Things AI', slug: 'all-things-ai' },
+      event: { id: 'event_1', name: 'Example Conf', slug: 'example-conf' },
     });
     mocks.broadcastUpdateMany.mockResolvedValue({ count: 1 });
     mocks.broadcastRecipientCount.mockResolvedValue(0);
@@ -1059,7 +1059,7 @@ describe('originalFailedRunIdFromFailureEvent', () => {
       smsBody: null,
       audienceLabel: 'All',
       eventId: 'event_1',
-      event: { id: 'event_1', name: 'All Things AI', slug: 'all-things-ai' },
+      event: { id: 'event_1', name: 'Example Conf', slug: 'example-conf' },
     });
     mocks.broadcastUpdateMany.mockResolvedValue({ count: 1 });
     mocks.broadcastRecipientCount.mockResolvedValue(0);

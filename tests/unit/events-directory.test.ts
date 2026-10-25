@@ -329,24 +329,24 @@ describe('EventsDirectory recording-backed virtual events (meetup recordings)', 
 
   const recordingEvent: DirectoryEvent = {
     id: 'evt-recording',
-    slug: 'vibe-coding-take-two-ship-production-apps-2026-09-15',
-    name: 'Vibe Coding, Take Two: Ship Production Apps',
+    slug: 'example-conf-workshop-2026-09-15',
+    name: 'Example Conf Workshop',
     status: 'COMPLETED',
     startDate: new Date('2026-09-15T16:00:00.000Z'),
     endDate: new Date('2026-09-15T17:14:00.000Z'),
     eventType: 'VIRTUAL',
-    bannerUrl: 'https://i.ytimg.com/vi/1hEOLLkGb2Y/hqdefault.jpg',
-    websiteUrl: 'https://www.meetup.com/all-things-ai-live/events/316064602/',
+    bannerUrl: 'https://i.ytimg.com/vi/exconfvid01/hqdefault.jpg',
+    websiteUrl: 'https://example.org/events/example-workshop',
     venue: null,
     _count: { registrations: 0, sessions: 1, tracks: 0 },
     sessions: [
       {
         id: 'ses-1',
-        recordingUrl: 'https://www.youtube.com/watch?v=1hEOLLkGb2Y',
-        speakerName: 'Mark Hinkle',
+        recordingUrl: 'https://www.youtube.com/watch?v=exconfvid01',
+        speakerName: 'Avery Quinn',
         virtualSession: {
-          recordingUrl: 'https://www.youtube.com/watch?v=1hEOLLkGb2Y',
-          youtubeVideoId: '1hEOLLkGb2Y',
+          recordingUrl: 'https://www.youtube.com/watch?v=exconfvid01',
+          youtubeVideoId: 'exconfvid01',
         },
       },
     ],
@@ -364,14 +364,14 @@ describe('EventsDirectory recording-backed virtual events (meetup recordings)', 
     });
     const text = card.textContent ?? '';
     expect(text).toContain('Recording');
-    expect(text).toContain('Mark Hinkle');
+    expect(text).toContain('Avery Quinn');
     expect(text).toContain('Online');
     expect(text).toContain('Sep 15, 2026');
     expect(text).not.toContain('Sep 15, 2026 – Sep 15, 2026');
     expect(text).not.toContain('Watch replays');
     expect(text).not.toMatch(/registered/i);
     expect(card.querySelector('img')?.getAttribute('src')).toBe(
-      'https://i.ytimg.com/vi/1hEOLLkGb2Y/hqdefault.jpg'
+      'https://i.ytimg.com/vi/exconfvid01/hqdefault.jpg'
     );
     expect(markup).toContain('id="past"');
   });
@@ -380,7 +380,7 @@ describe('EventsDirectory recording-backed virtual events (meetup recordings)', 
     const markup = await renderDirectory({ ...recordingEvent, bannerUrl: null });
     const card = cardByHref(markup, `/events/${recordingEvent.slug}`);
     expect(card.querySelector('img')?.getAttribute('src')).toBe(
-      'https://i.ytimg.com/vi/1hEOLLkGb2Y/hqdefault.jpg'
+      'https://i.ytimg.com/vi/exconfvid01/hqdefault.jpg'
     );
   });
 
@@ -392,7 +392,7 @@ describe('EventsDirectory recording-backed virtual events (meetup recordings)', 
           id: 'ses-id-only',
           recordingUrl: null,
           speakerName: null,
-          virtualSession: { recordingUrl: null, youtubeVideoId: '1hEOLLkGb2Y' },
+          virtualSession: { recordingUrl: null, youtubeVideoId: 'exconfvid01' },
         },
       ],
     });

@@ -187,8 +187,8 @@ describe('event navigation', () => {
         createElement(
           EventWorkspaceShell,
           {
-            eventName: 'All Things AI',
-            eventSlug: 'all-things-ai',
+            eventName: 'Example Conf',
+            eventSlug: 'example-conf',
           } as ComponentProps<typeof EventWorkspaceShell>,
           createElement('p', null, 'Event content')
         )
@@ -199,7 +199,7 @@ describe('event navigation', () => {
       container.querySelectorAll<HTMLAnchorElement>('a[href="/organizer/events"]')
     );
     expect(backLinks.length).toBeGreaterThan(0);
-    expect(container.textContent).toContain('All Things AI');
+    expect(container.textContent).toContain('Example Conf');
     expect(container.textContent).toContain('Event workspace');
   });
 

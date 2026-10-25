@@ -108,14 +108,14 @@ import {
 const context: BroadcastDeliveryContext = {
   broadcastId: 'broadcast_1',
   eventId: 'event_1',
-  eventName: 'All Things AI',
-  eventSlug: 'all-things-ai',
+  eventName: 'Example Conf',
+  eventSlug: 'example-conf',
   audienceLabel: 'All classes (2)',
   subject: 'Event update',
   html: '<div>Hello</div>',
   text: 'Hello',
-  from: '"All Things AI" <noreply@conferenceos.app>',
-  smsText: 'All Things AI: Hello\nReply STOP to unsubscribe.',
+  from: '"Example Conf" <noreply@conferenceos.app>',
+  smsText: 'Example Conf: Hello\nReply STOP to unsubscribe.',
   resendConfig: {
     replyTo: 'support@example.com',
     replyToVendor: 'vendors@example.com',
@@ -173,7 +173,7 @@ describe('loadBroadcastDeliveryContext', () => {
       smsBody: null,
       audienceLabel: 'All',
       eventId: 'event_1',
-      event: { id: 'event_1', name: 'All Things AI', slug: 'all-things-ai' },
+      event: { id: 'event_1', name: 'Example Conf', slug: 'example-conf' },
     });
 
     await expect(loadBroadcastDeliveryContext('broadcast_1')).resolves.toEqual({
@@ -193,7 +193,7 @@ describe('loadBroadcastDeliveryContext', () => {
       smsBody: null,
       audienceLabel: 'All classes (1)',
       eventId: 'event_1',
-      event: { id: 'event_1', name: 'All Things AI', slug: 'all-things-ai' },
+      event: { id: 'event_1', name: 'Example Conf', slug: 'example-conf' },
     });
 
     const loaded = await loadBroadcastDeliveryContext('broadcast_1');

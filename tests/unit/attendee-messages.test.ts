@@ -250,16 +250,16 @@ describe('messagePreview', () => {
 describe('buildPeerNotificationContent', () => {
   it('includes preview and reply link, not raw emails', () => {
     const content = buildPeerNotificationContent({
-      eventName: 'All Things AI',
+      eventName: 'Example Conf',
       senderFirstName: 'Ada',
       senderLastName: 'Lovelace',
       body: 'Looking forward to meeting at the workshop.',
-      replyUrl: 'https://example.com/events/ata/me/messages/reg-from',
+      replyUrl: 'https://example.com/events/example-conf/me/messages/reg-from',
     });
     expect(content.subject).toContain('Ada Lovelace');
     expect(content.text).toContain('Reply in the app');
     expect(content.text).toContain(
-      'https://example.com/events/ata/me/messages/reg-from'
+      'https://example.com/events/example-conf/me/messages/reg-from'
     );
     expect(content.html).toContain('Reply in ConferenceOS');
     expect(content.text).not.toMatch(/@example\.com/);
@@ -289,8 +289,8 @@ describe('sendPeerMessage', () => {
     const { db } = makeDb({ profiles: {} });
     const result = await sendPeerMessage(db, makePrefDb(), {
       eventId: 'evt-1',
-      eventSlug: 'ata',
-      eventName: 'All Things AI',
+      eventSlug: 'example-conf',
+      eventName: 'Example Conf',
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'Hi Grace!',
@@ -306,8 +306,8 @@ describe('sendPeerMessage', () => {
     const { db } = makeDb({ profiles: { 'reg-to': 'NOBODY' } });
     const result = await sendPeerMessage(db, makePrefDb(), {
       eventId: 'evt-1',
-      eventSlug: 'ata',
-      eventName: 'All Things AI',
+      eventSlug: 'example-conf',
+      eventName: 'Example Conf',
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'Hi Grace!',
@@ -320,8 +320,8 @@ describe('sendPeerMessage', () => {
     const { db } = makeDb({ profiles: { 'reg-to': 'MUTUAL_ONLY' } });
     const result = await sendPeerMessage(db, makePrefDb(), {
       eventId: 'evt-1',
-      eventSlug: 'ata',
-      eventName: 'All Things AI',
+      eventSlug: 'example-conf',
+      eventName: 'Example Conf',
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'Hi Grace!',
@@ -336,8 +336,8 @@ describe('sendPeerMessage', () => {
     });
     const result = await sendPeerMessage(db, makePrefDb(), {
       eventId: 'evt-1',
-      eventSlug: 'ata',
-      eventName: 'All Things AI',
+      eventSlug: 'example-conf',
+      eventName: 'Example Conf',
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'Looking forward to the keynote.',
@@ -365,8 +365,8 @@ describe('sendPeerMessage', () => {
 
     const result = await sendPeerMessage(db, makePrefDb(), {
       eventId: 'evt-1',
-      eventSlug: 'ata',
-      eventName: 'All Things AI',
+      eventSlug: 'example-conf',
+      eventName: 'Example Conf',
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'See you at the workshop.',
@@ -401,8 +401,8 @@ describe('sendPeerMessage', () => {
     });
     const result = await sendPeerMessage(db, makePrefDb(), {
       eventId: 'evt-1',
-      eventSlug: 'ata',
-      eventName: 'All Things AI',
+      eventSlug: 'example-conf',
+      eventName: 'Example Conf',
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'Thanks for reaching out!',
@@ -414,8 +414,8 @@ describe('sendPeerMessage', () => {
     const { db } = makeDb({ profiles: { 'reg-from': 'EVERYONE' } });
     const result = await sendPeerMessage(db, makePrefDb(), {
       eventId: 'evt-1',
-      eventSlug: 'ata',
-      eventName: 'All Things AI',
+      eventSlug: 'example-conf',
+      eventName: 'Example Conf',
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-from',
       body: 'Hi me',
@@ -450,8 +450,8 @@ describe('sendPeerMessage', () => {
     });
     const result = await sendPeerMessage(db, makePrefDb(), {
       eventId: 'evt-1',
-      eventSlug: 'ata',
-      eventName: 'All Things AI',
+      eventSlug: 'example-conf',
+      eventName: 'Example Conf',
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'Wrong event',
@@ -463,11 +463,11 @@ describe('sendPeerMessage', () => {
 
 describe('deliverPeerNotification push leg', () => {
   const content = buildPeerNotificationContent({
-    eventName: 'All Things AI',
+    eventName: 'Example Conf',
     senderFirstName: 'Ada',
     senderLastName: 'Lovelace',
     body: 'Looking forward to meeting at the workshop.',
-    replyUrl: 'https://example.com/events/ata/me/messages/reg-from',
+    replyUrl: 'https://example.com/events/example-conf/me/messages/reg-from',
   });
 
   beforeEach(() => {
@@ -488,7 +488,7 @@ describe('deliverPeerNotification push leg', () => {
       toEmail: 'grace@example.com',
       toPhone: null,
       smsConsent: null,
-      replyUrl: 'https://example.com/events/ata/me/messages/reg-from',
+      replyUrl: 'https://example.com/events/example-conf/me/messages/reg-from',
       threadKey: 'reg-from-reg-to',
       content,
     });
@@ -507,7 +507,7 @@ describe('deliverPeerNotification push leg', () => {
       {
         title: 'New message on ConferenceOS',
         body: 'Open the app to read and reply.',
-        url: 'https://example.com/events/ata/me/messages/reg-from',
+        url: 'https://example.com/events/example-conf/me/messages/reg-from',
         tag: 'peer-message-reg-from-reg-to',
       },
       expect.objectContaining({ category: 'community' })
@@ -531,7 +531,7 @@ describe('deliverPeerNotification push leg', () => {
       toEmail: 'grace@example.com',
       toPhone: null,
       smsConsent: null,
-      replyUrl: 'https://example.com/events/ata/me/messages/reg-from',
+      replyUrl: 'https://example.com/events/example-conf/me/messages/reg-from',
       threadKey: 'reg-from-reg-to',
       content,
     });
@@ -559,7 +559,7 @@ describe('deliverPeerNotification push leg', () => {
       toEmail: 'grace@example.com',
       toPhone: null,
       smsConsent: null,
-      replyUrl: 'https://example.com/events/ata/me/messages/reg-from',
+      replyUrl: 'https://example.com/events/example-conf/me/messages/reg-from',
       threadKey: 'reg-from-reg-to',
       content,
     });
@@ -582,7 +582,7 @@ describe('deliverPeerNotification push leg', () => {
       toEmail: 'grace@example.com',
       toPhone: null,
       smsConsent: null,
-      replyUrl: 'https://example.com/events/ata/me/messages/reg-from',
+      replyUrl: 'https://example.com/events/example-conf/me/messages/reg-from',
       threadKey: 'reg-from-reg-to',
       content,
     });

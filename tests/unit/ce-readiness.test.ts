@@ -139,7 +139,7 @@ describe("attendee copy", () => {
     const copy = generateAttendeeCopy(
       {
         programName: "CPE Day",
-        eventName: "All Things AI",
+        eventName: "Example Conf",
         approvals: [
           {
             body: "NASBA",

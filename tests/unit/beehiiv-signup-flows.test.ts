@@ -111,7 +111,7 @@ describe("BeehiivProvider — signup flows / subscribe forms (#79)", () => {
           {
             id: "form_1",
             publication_id: "pub_test",
-            name: "AllThingsAI.org Subscribe Form",
+            name: "Example Conf Subscribe Form",
             editor_url: "https://app.beehiiv.com/subscribe_form_builder/form_1",
           },
         ],
@@ -126,7 +126,7 @@ describe("BeehiivProvider — signup flows / subscribe forms (#79)", () => {
     expect(forms).toEqual([
       {
         id: "form_1",
-        name: "AllThingsAI.org Subscribe Form",
+        name: "Example Conf Subscribe Form",
         editorUrl: "https://app.beehiiv.com/subscribe_form_builder/form_1",
       },
     ]);

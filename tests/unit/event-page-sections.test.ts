@@ -18,8 +18,8 @@ import {
 } from '@/lib/event-page-config';
 
 const FALLBACK = {
-  name: 'All Things AI 2027',
-  description: 'The friendliest AI conference.',
+  name: 'Example Conf 2027',
+  description: 'A fictional sample conference.',
   logoUrl: null,
   bannerUrl: null,
   themeAccentColor: '#ef8b39',
@@ -467,7 +467,7 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
     mocks.requireAdmin.mockResolvedValue('admin_user_1');
     mocks.eventFindUnique.mockResolvedValue({
       id: 'evt-1',
-      slug: 'ata-2027',
+      slug: 'example-conf-2027',
       eventType: 'CONFERENCE',
       pageConfig: {
         sections: null,
@@ -543,7 +543,7 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
     });
     expect(result.sections[0].sectionKey).toBe('sponsors');
     expect(result.configUpdatedAt).toBe(T1_ISO);
-    expect(mocks.revalidatePath).toHaveBeenCalledWith('/events/ata-2027');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/events/example-conf-2027');
   });
 
   it('persists visibility toggles and keeps other sections', async () => {
@@ -580,8 +580,8 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
       logoUrl: null,
       heroImageUrl: null,
       accentColor: null,
-      sizzleVideoUrl: '/events/ata-2027/sizzle.mp4',
-      sizzlePosterUrl: '/events/ata-2027/sizzle.jpg',
+      sizzleVideoUrl: '/events/example-conf-2027/sizzle.mp4',
+      sizzlePosterUrl: '/events/example-conf-2027/sizzle.jpg',
       expectedUpdatedAt: T0_ISO,
     });
 
@@ -589,8 +589,8 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
     expect(mocks.eventUpdate).toHaveBeenCalledWith({
       where: { id: 'evt-1' },
       data: {
-        sizzleVideoUrl: '/events/ata-2027/sizzle.mp4',
-        sizzlePosterUrl: '/events/ata-2027/sizzle.jpg',
+        sizzleVideoUrl: '/events/example-conf-2027/sizzle.mp4',
+        sizzlePosterUrl: '/events/example-conf-2027/sizzle.jpg',
       },
     });
   });
@@ -702,7 +702,7 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
     // Pre-check on the event load fails before the transaction.
     mocks.eventFindUnique.mockResolvedValue({
       id: 'evt-1',
-      slug: 'ata-2027',
+      slug: 'example-conf-2027',
       eventType: 'CONFERENCE',
       pageConfig: { sections: null, updatedAt: T1 },
       pageSections: DEFAULT_ROWS,
@@ -743,7 +743,7 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
     // Event findUnique for reorder / save sees the store's current revision.
     mocks.eventFindUnique.mockImplementation(async () => ({
       id: 'evt-1',
-      slug: 'ata-2027',
+      slug: 'example-conf-2027',
       eventType: 'CONFERENCE',
       pageConfig: {
         sections: store.configSections,

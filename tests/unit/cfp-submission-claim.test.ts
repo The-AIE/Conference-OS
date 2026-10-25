@@ -142,7 +142,7 @@ beforeEach(() => {
         id: candidate.id,
         talkTitle: candidate.talkTitle,
         status: "SUBMITTED",
-        event: { name: "All Things AI 2026", slug: "all-things-ai-2026" },
+        event: { name: "Example Conf 2026", slug: "example-conf-2026" },
         session: null,
       })),
   );

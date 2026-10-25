@@ -32,6 +32,7 @@ describe('standalone event listings (#2167)', () => {
     expect(html).toContain('href="/upcoming-events"');
     expect(html).toContain('href="/past-events"');
     expect(html).not.toContain('All Things AI');
+    expect(html).not.toContain('href="/events/');
     expect(html).not.toContain('<main');
     expect(mocks.loadHomepageCampaignState).not.toHaveBeenCalled();
   });

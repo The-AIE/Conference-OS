@@ -17,7 +17,7 @@ vi.mock("@/lib/db", () => ({
 import { buildEventMetadata, eventSubpageMetadata } from "@/lib/event-metadata";
 import { generateMetadata } from "@/app/(public)/events/[eventSlug]/page";
 
-const PLATFORM_ORIGIN = "https://conference-os-ata.vercel.app";
+const PLATFORM_ORIGIN = "https://app.example.org";
 const CUSTOM_DOMAIN = "events.example.com";
 
 type MetadataEventRow = {
@@ -47,7 +47,7 @@ function metadataEventRow(
     endDate: new Date("2026-09-11T12:00:00.000Z"),
     websiteUrl: null,
     customDomain: null,
-    venue: { city: "Durham", state: "NC", name: "Carolina Theatre" },
+    venue: { city: "Example City", state: "EX", name: "Example Hall" },
     pageConfig: { heroImageUrl: null },
     ...overrides,
   };
@@ -98,12 +98,12 @@ describe("buildEventMetadata", () => {
       logoUrl: "/logo.png",
       startDate: new Date("2026-09-10T12:00:00.000Z"),
       endDate: new Date("2026-09-11T12:00:00.000Z"),
-      venue: { city: "Durham", state: "NC", name: "Carolina Theatre" },
+      venue: { city: "Example City", state: "EX", name: "Example Hall" },
     });
 
     expect(metadata.title).toBe("AI Space Jam");
     expect(metadata.description).toContain("Agents run the conference");
-    expect(metadata.description).toContain("Durham, NC");
+    expect(metadata.description).toContain("Example City, EX");
     expect(metadata.alternates?.canonical).toBe(
       "https://app.example.com/events/ai-space-jam"
     );
@@ -172,10 +172,10 @@ describe("buildEventMetadata", () => {
     expect(metadata.alternates?.canonical).toBe(`https://${CUSTOM_DOMAIN}`);
     expect(metadata.openGraph?.url).toBe(`https://${CUSTOM_DOMAIN}`);
     expect(String(metadata.alternates?.canonical)).not.toContain(
-      "conference-os-ata.vercel.app"
+      "app.example.org"
     );
     expect(String(metadata.openGraph?.url)).not.toContain(
-      "conference-os-ata.vercel.app"
+      "app.example.org"
     );
   });
 
@@ -230,7 +230,7 @@ describe("event page generateMetadata (#2006)", () => {
     expect(metadata.alternates?.canonical).toBe(`https://${CUSTOM_DOMAIN}`);
     expect(metadata.openGraph?.url).toBe(`https://${CUSTOM_DOMAIN}`);
     expect(String(metadata.alternates?.canonical)).not.toContain(
-      "conference-os-ata.vercel.app"
+      "app.example.org"
     );
   });
 

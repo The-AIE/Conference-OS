@@ -33,9 +33,9 @@ describe("normalizeCustomDomain", () => {
   });
 
   it("accepts valid apex and subdomain hosts", () => {
-    expect(normalizeCustomDomain("allthingsai.org")).toBe("allthingsai.org");
-    expect(normalizeCustomDomain("2027.allthingsai.org")).toBe(
-      "2027.allthingsai.org",
+    expect(normalizeCustomDomain("example.org")).toBe("example.org");
+    expect(normalizeCustomDomain("2027.example.org")).toBe(
+      "2027.example.org",
     );
   });
 });

@@ -49,8 +49,8 @@ describe('createEvent config wiring (#277)', () => {
 
   it('persists eventFormat and venueId from the create form', async () => {
     const result = await createEvent({
-      name: 'All Things AI 2028',
-      slug: 'all-things-ai-2028',
+      name: 'Example Conf 2028',
+      slug: 'example-conf-2028',
       startDate: new Date('2028-04-01T12:00:00.000Z'),
       endDate: new Date('2028-04-02T20:00:00.000Z'),
       status: 'DRAFT',

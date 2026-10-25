@@ -52,17 +52,17 @@ describe("campaign landing page rollup (#979)", () => {
     const views = [
       {
         visitorId: "v-ops",
-        path: "/events/all-things-ai/c/ops",
+        path: "/events/example-conf/c/ops",
         gclid: "g-1",
       },
       {
         visitorId: "v-ops-2",
-        path: "/events/all-things-ai/c/ops",
+        path: "/events/example-conf/c/ops",
         utmCampaign: "ops-track",
       },
       {
         visitorId: "v-exec",
-        path: "/events/all-things-ai/c/exec",
+        path: "/events/example-conf/c/exec",
         fbclid: "f-1",
       },
     ];
@@ -71,7 +71,7 @@ describe("campaign landing page rollup (#979)", () => {
       pages,
       registrations,
       views,
-      { lastTouch: true, eventSlug: "all-things-ai" },
+      { lastTouch: true, eventSlug: "example-conf" },
     );
 
     expect(rows).toEqual([
@@ -126,17 +126,17 @@ describe("campaign landing page rollup (#979)", () => {
       [
         {
           visitorId: "v-cross",
-          path: "/events/all-things-ai/register",
+          path: "/events/example-conf/register",
           createdAt: new Date("2026-08-09T12:00:00.000Z"),
           gclid: "g-from-event-a",
         },
         {
           visitorId: "v-cross",
-          path: "/events/all-things-ai/c/exec",
+          path: "/events/example-conf/c/exec",
           createdAt: new Date("2026-08-09T13:00:00.000Z"),
         },
       ],
-      { lastTouch: true, eventSlug: "all-things-ai" },
+      { lastTouch: true, eventSlug: "example-conf" },
     );
 
     expect(rows.map((row) => row.registrations)).toEqual([0, 0]);
@@ -160,12 +160,12 @@ describe("campaign landing page rollup (#979)", () => {
       [
         {
           visitorId: "v-late-view",
-          path: "/events/all-things-ai/c/ops",
+          path: "/events/example-conf/c/ops",
           createdAt: new Date("2026-08-11T12:00:00.000Z"),
           gclid: "g-after-registration",
         },
       ],
-      { lastTouch: true, eventSlug: "all-things-ai" },
+      { lastTouch: true, eventSlug: "example-conf" },
     );
 
     expect(rows.find((row) => row.slug === "ops")).toMatchObject({
@@ -191,18 +191,18 @@ describe("campaign landing page rollup (#979)", () => {
       [
         {
           visitorId: "v-multi",
-          path: "/events/all-things-ai/c/ops",
+          path: "/events/example-conf/c/ops",
           createdAt: new Date("2026-08-10T10:00:00.000Z"),
           gclid: "g-ops",
         },
         {
           visitorId: "v-multi",
-          path: "/events/all-things-ai/c/exec",
+          path: "/events/example-conf/c/exec",
           createdAt: new Date("2026-08-10T14:00:00.000Z"),
           gclid: "g-exec",
         },
       ],
-      { lastTouch: true, eventSlug: "all-things-ai" },
+      { lastTouch: true, eventSlug: "example-conf" },
     );
 
     expect(rows).toEqual([
@@ -256,13 +256,13 @@ describe("campaign landing page rollup (#979)", () => {
       [
         {
           visitorId: "v-shared",
-          path: "/events/all-things-ai/c/ops",
+          path: "/events/example-conf/c/ops",
           createdAt: new Date("2026-08-10T10:00:00.000Z"),
           gclid: "g-shared",
           utmCampaign: "spring-sale",
         },
       ],
-      { lastTouch: true, eventSlug: "all-things-ai" },
+      { lastTouch: true, eventSlug: "example-conf" },
     );
 
     expect(
@@ -306,7 +306,7 @@ describe("campaign landing page rollup (#979)", () => {
         },
       ],
       [],
-      { lastTouch: true, eventSlug: "all-things-ai" },
+      { lastTouch: true, eventSlug: "example-conf" },
     );
 
     expect(
@@ -338,7 +338,7 @@ describe("campaign landing page rollup (#979)", () => {
         },
       ],
       [],
-      { lastTouch: true, eventSlug: "all-things-ai" },
+      { lastTouch: true, eventSlug: "example-conf" },
     );
 
     expect(rows[0]).toMatchObject({
@@ -362,14 +362,14 @@ describe("campaign landing page rollup (#979)", () => {
     const viewExec = {
       id: "view-exec",
       visitorId: "v-tie",
-      path: "/events/all-things-ai/c/exec",
+      path: "/events/example-conf/c/exec",
       createdAt: sameInstant,
       gclid: "g-exec",
     };
     const viewOps = {
       id: "view-ops",
       visitorId: "v-tie",
-      path: "/events/all-things-ai/c/ops",
+      path: "/events/example-conf/c/ops",
       createdAt: sameInstant,
       gclid: "g-ops",
     };
@@ -377,7 +377,7 @@ describe("campaign landing page rollup (#979)", () => {
     const run = (views: typeof viewExec[]) =>
       attributeRegistrationsToCampaignPages(pages, [registration], views, {
         lastTouch: true,
-        eventSlug: "all-things-ai",
+        eventSlug: "example-conf",
       });
 
     const forward = run([viewExec, viewOps]);
@@ -411,7 +411,7 @@ describe("campaign landing page rollup (#979)", () => {
         },
       ],
       [],
-      { lastTouch: true, eventSlug: "all-things-ai" },
+      { lastTouch: true, eventSlug: "example-conf" },
     );
 
     expect(rows[0]).toMatchObject({

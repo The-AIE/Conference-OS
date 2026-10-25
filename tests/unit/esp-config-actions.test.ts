@@ -235,7 +235,7 @@ describe("updateEspConfigAction (#658 deprecated event write path)", () => {
       form({
         espEnabled: "on",
         espProvider: "BEEHIIV",
-        espListId: "pub_allthingsai",
+        espListId: "pub_exampleconf",
         apiKey: SECRET_KEY,
         token: SECRET_KEY,
       }),

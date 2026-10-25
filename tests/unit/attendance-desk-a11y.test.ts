@@ -40,8 +40,8 @@ import { AttendanceDeskClient } from '../../src/app/(admin)/organizer/events/[sl
 const baseProps = {
   event: {
     id: 'evt-1',
-    slug: 'ata-2026',
-    name: 'All Things AI 2026',
+    slug: 'example-conf-2026',
+    name: 'Example Conf 2026',
     timezone: 'America/New_York',
   },
   exceptions: [

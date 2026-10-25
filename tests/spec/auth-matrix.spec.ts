@@ -396,16 +396,16 @@ describe('role matrix on /organizer', () => {
     expect(authorizeEventMember('REVIEWER', 'cfp:approve')).toBe(false);
     expect(authorizeEventMember('REVIEWER', 'organizer:view')).toBe(false);
     expect(authorizeEventMember('REVIEWER', 'reports:view')).toBe(false);
-    expect(isReviewerAllowedOrganizerPath('/organizer/events/ata/cfp')).toBe(
+    expect(isReviewerAllowedOrganizerPath('/organizer/events/example-conf/cfp')).toBe(
       true
     );
     expect(
-      isReviewerAllowedOrganizerPath('/organizer/events/ata/cfp/review')
+      isReviewerAllowedOrganizerPath('/organizer/events/example-conf/cfp/review')
     ).toBe(true);
-    expect(isReviewerAllowedOrganizerPath('/organizer/events/ata/tickets')).toBe(
+    expect(isReviewerAllowedOrganizerPath('/organizer/events/example-conf/tickets')).toBe(
       false
     );
-    expect(isReviewerAllowedOrganizerPath('/organizer/events/ata/settings')).toBe(
+    expect(isReviewerAllowedOrganizerPath('/organizer/events/example-conf/settings')).toBe(
       false
     );
   });
@@ -500,27 +500,27 @@ describe('portal boundaries (IDOR seeds)', () => {
     const NOW = Date.parse('2026-07-29T12:00:00.000Z');
     const token = issueConfirmationToken(
       'reg_ada',
-      'all-things-ai',
+      'example-conf',
       NOW,
       undefined,
       ENV
     );
     expect(token).toBeTruthy();
     expect(
-      verifyConfirmationToken(token!, 'all-things-ai', NOW, ENV)?.rid
+      verifyConfirmationToken(token!, 'example-conf', NOW, ENV)?.rid
     ).toBe('reg_ada');
     expect(verifyConfirmationToken(token!, 'other-event', NOW, ENV)).toBeNull();
     const other = issueConfirmationToken(
       'reg_other',
-      'all-things-ai',
+      'example-conf',
       NOW,
       undefined,
       ENV
     )!;
-    expect(verifyConfirmationToken(other, 'all-things-ai', NOW, ENV)?.rid).toBe(
+    expect(verifyConfirmationToken(other, 'example-conf', NOW, ENV)?.rid).toBe(
       'reg_other'
     );
-    expect(verifyConfirmationToken(other, 'all-things-ai', NOW, ENV)?.rid).not.toBe(
+    expect(verifyConfirmationToken(other, 'example-conf', NOW, ENV)?.rid).not.toBe(
       'reg_ada'
     );
 
@@ -545,15 +545,15 @@ describe('portal boundaries (IDOR seeds)', () => {
       compClaimUnavailableReason({
         status: 'CLAIMED',
         claimTokenExpiresAt: null,
-        eventSlug: 'ata-2026',
-        expectedEventSlug: 'ata-2026',
+        eventSlug: 'example-conf-2026',
+        expectedEventSlug: 'example-conf-2026',
       })
     ).toMatch(/already been claimed/i);
     expect(
       compClaimUnavailableReason({
         status: 'SENT',
         claimTokenExpiresAt: null,
-        eventSlug: 'ata-2026',
+        eventSlug: 'example-conf-2026',
         expectedEventSlug: 'other-event',
       })
     ).toMatch(/not valid for this event/i);
@@ -564,8 +564,8 @@ describe('portal boundaries (IDOR seeds)', () => {
         suppressed: false,
         claimTokenHash: 'hash',
         claimTokenExpiresAt: null,
-        eventSlug: 'ata-2026',
-        expectedEventSlug: 'ata-2026',
+        eventSlug: 'example-conf-2026',
+        expectedEventSlug: 'example-conf-2026',
         registrationId: 'reg_1',
       })
     ).toMatch(/already been used/i);
@@ -595,8 +595,8 @@ describe('portal boundaries (IDOR seeds)', () => {
     });
     const EVENT = {
       id: 'evt_1',
-      name: 'ATA 2026',
-      slug: 'ata-2026',
+      name: 'Example Conf 2026',
+      slug: 'example-conf-2026',
       startDate: new Date('2026-09-01T00:00:00.000Z'),
       endDate: new Date('2026-09-02T00:00:00.000Z'),
       timezone: 'UTC',

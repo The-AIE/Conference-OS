@@ -209,28 +209,28 @@ describe('event icon ImageResponse routes (#1752)', () => {
 
   it('Icon and AppleIcon route handlers return sized PNGs', async () => {
     mocks.findUnique.mockResolvedValue({
-      name: 'All Things AI',
+      name: 'Example Conf',
       logoUrl: null,
       themeDarkBg: '#0b1426',
       themePrimaryColor: '#307fe2',
     });
 
     const icon32 = await Icon({
-      params: Promise.resolve({ eventSlug: 'all-things-ai-2026' }),
+      params: Promise.resolve({ eventSlug: 'example-conf-2026' }),
       id: Promise.resolve('32'),
     });
     expect(pngIhdr(await pngFrom(icon32))).toEqual({ width: 32, height: 32 });
 
     const icon192 = await Icon({
-      params: Promise.resolve({ eventSlug: 'all-things-ai-2026' }),
+      params: Promise.resolve({ eventSlug: 'example-conf-2026' }),
       id: Promise.resolve('192'),
     });
     expect(pngIhdr(await pngFrom(icon192))).toEqual({ width: 192, height: 192 });
 
     const apple = await AppleIcon({
-      params: Promise.resolve({ eventSlug: 'all-things-ai-2026' }),
+      params: Promise.resolve({ eventSlug: 'example-conf-2026' }),
     });
     expect(pngIhdr(await pngFrom(apple))).toEqual({ width: 180, height: 180 });
-    expect(letterChild(mocks.lastRender.element)).toBe('A');
+    expect(letterChild(mocks.lastRender.element)).toBe('E');
   });
 });

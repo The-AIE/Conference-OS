@@ -42,7 +42,7 @@ const populatedSections = parseCampaignLandingSections({
   proofStrip: { items: [{ label: "Attendees", value: "1,200" }] },
   valueProp: { headline: "Why this room", body: "Practitioners only." },
   faq: {
-    items: [{ question: "Is it in person?", answer: "Yes, in Durham." }],
+    items: [{ question: "Is it in person?", answer: "Yes, in Example City." }],
   },
   ctaBand: { headline: "Save your seat", ctaLabel: "Get tickets" },
 });
@@ -56,8 +56,8 @@ describe("campaign landing public render (#979)", () => {
   it("renders only populated sections and omits empty ones", () => {
     const html = renderToStaticMarkup(
       createElement(CampaignLandingView, {
-        eventName: "All Things AI",
-        eventSlug: "all-things-ai",
+        eventName: "Example Conf",
+        eventSlug: "example-conf",
         title: "Operator track",
         audienceLabel: "For builders",
         sections: parseCampaignLandingSections({
@@ -68,7 +68,7 @@ describe("campaign landing public render (#979)", () => {
           ctaBand: {},
         }),
         registerHref:
-          "/events/all-things-ai/register?utm_campaign=ops&gclid=abc",
+          "/events/example-conf/register?utm_campaign=ops&gclid=abc",
       }),
     );
 
@@ -83,20 +83,20 @@ describe("campaign landing public render (#979)", () => {
   });
 
   it("passes current UTM and click params through register CTAs", () => {
-    const registerHref = buildCampaignRegisterHref("all-things-ai", {
+    const registerHref = buildCampaignRegisterHref("example-conf", {
       utm_source: "google",
       utm_campaign: "ops-track",
       gclid: "Cjw123",
       fbclid: "IwAR456",
     });
     expect(registerHref).toBe(
-      "/events/all-things-ai/register?utm_source=google&utm_campaign=ops-track&gclid=Cjw123&fbclid=IwAR456",
+      "/events/example-conf/register?utm_source=google&utm_campaign=ops-track&gclid=Cjw123&fbclid=IwAR456",
     );
 
     const html = renderToStaticMarkup(
       createElement(CampaignLandingView, {
-        eventName: "All Things AI",
-        eventSlug: "all-things-ai",
+        eventName: "Example Conf",
+        eventSlug: "example-conf",
         title: "Operator track",
         audienceLabel: "For builders",
         sections: populatedSections,
@@ -105,10 +105,10 @@ describe("campaign landing public render (#979)", () => {
     );
 
     expect(html).toContain(
-      "href=\"/events/all-things-ai/register?utm_source=google&amp;utm_campaign=ops-track&amp;gclid=Cjw123&amp;fbclid=IwAR456\"",
+      "href=\"/events/example-conf/register?utm_source=google&amp;utm_campaign=ops-track&amp;gclid=Cjw123&amp;fbclid=IwAR456\"",
     );
     expect(
-      html.match(/href="\/events\/all-things-ai\/register\?/g)?.length,
+      html.match(/href="\/events\/example-conf\/register\?/g)?.length,
     ).toBeGreaterThanOrEqual(2);
     expect(html).toContain("gclid=Cjw123");
     expect(html).toContain("utm_campaign=ops-track");
@@ -120,8 +120,8 @@ describe("campaign landing public route 404s (#979)", () => {
     vi.clearAllMocks();
     mocks.eventFindUnique.mockResolvedValue({
       id: "evt_1",
-      name: "All Things AI",
-      slug: "all-things-ai",
+      name: "Example Conf",
+      slug: "example-conf",
     });
   });
 
@@ -130,7 +130,7 @@ describe("campaign landing public route 404s (#979)", () => {
     await expect(
       CampaignLandingPublicPage({
         params: Promise.resolve({
-          eventSlug: "all-things-ai",
+          eventSlug: "example-conf",
           pageSlug: "missing",
         }),
       }),
@@ -148,7 +148,7 @@ describe("campaign landing public route 404s (#979)", () => {
     await expect(
       CampaignLandingPublicPage({
         params: Promise.resolve({
-          eventSlug: "all-things-ai",
+          eventSlug: "example-conf",
           pageSlug: "draft",
         }),
       }),
@@ -165,7 +165,7 @@ describe("campaign landing public route 404s (#979)", () => {
     await expect(
       CampaignLandingPublicPage({
         params: Promise.resolve({
-          eventSlug: "all-things-ai",
+          eventSlug: "example-conf",
           pageSlug: "old",
         }),
       }),
@@ -184,7 +184,7 @@ describe("campaign landing public route 404s (#979)", () => {
     });
     const result = await CampaignLandingPublicPage({
       params: Promise.resolve({
-        eventSlug: "all-things-ai",
+        eventSlug: "example-conf",
         pageSlug: "ops",
       }),
       searchParams: Promise.resolve({
@@ -195,7 +195,7 @@ describe("campaign landing public route 404s (#979)", () => {
     const html = renderToStaticMarkup(result);
     expect(html).toContain("Come build");
     expect(html).toContain(
-      "/events/all-things-ai/register?utm_campaign=ops-track&amp;gclid=g-1",
+      "/events/example-conf/register?utm_campaign=ops-track&amp;gclid=g-1",
     );
     expect(mocks.notFound).not.toHaveBeenCalled();
   });

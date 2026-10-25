@@ -224,22 +224,22 @@ describe('CompanyMarquee speedSeconds (2026-08-08 follow-up to #1176)', () => {
 
 describe('hero headline override fallback (#322)', () => {
   const FALLBACK = {
-    name: 'All Things AI 2027',
-    description: 'The friendliest AI conference.',
+    name: 'Example Conf 2027',
+    description: 'A fictional sample conference.',
   };
 
   it('falls back to event name when heroHeadline is unset', () => {
     const resolved = resolveEventPageConfig(null, FALLBACK, { hero: true });
-    expect(resolved.heroHeadline).toBe('All Things AI 2027');
+    expect(resolved.heroHeadline).toBe('Example Conf 2027');
   });
 
   it('uses organizer override when set', () => {
     const resolved = resolveEventPageConfig(
-      { heroHeadline: 'Your Launchpad for AI in Business.' },
+      { heroHeadline: 'A sample headline for this year.' },
       FALLBACK,
       { hero: true }
     );
-    expect(resolved.heroHeadline).toBe('Your Launchpad for AI in Business.');
+    expect(resolved.heroHeadline).toBe('A sample headline for this year.');
   });
 
   it('treats blank override as unset and falls back to event name', () => {
@@ -248,7 +248,7 @@ describe('hero headline override fallback (#322)', () => {
       FALLBACK,
       { hero: true }
     );
-    expect(resolved.heroHeadline).toBe('All Things AI 2027');
+    expect(resolved.heroHeadline).toBe('Example Conf 2027');
   });
 });
 
@@ -262,11 +262,11 @@ describe('formatEventFormatLabel / buildHeroMetaChips', () => {
   it('builds supporting meta chips in name · date · format order', () => {
     expect(
       buildHeroMetaChips({
-        eventName: 'All Things AI 2027',
+        eventName: 'Example Conf 2027',
         dateRange: 'March 22 – 23, 2027',
         eventFormatLabel: 'In person',
       })
-    ).toEqual(['All Things AI 2027', 'March 22 – 23, 2027', 'In person']);
+    ).toEqual(['Example Conf 2027', 'March 22 – 23, 2027', 'In person']);
   });
 
   it('skips empty chips', () => {

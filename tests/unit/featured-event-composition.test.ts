@@ -63,24 +63,24 @@ describe('shouldRenderComposedFeaturedEvent (#1973)', () => {
 describe('resolveComposedHeroCta (#1973)', () => {
   const PRE_SALE = {
     heroCtaLabel: 'Get the announcements',
-    heroCtaHref: '/events/all-things-ai-2027/save-the-date',
+    heroCtaHref: '/events/example-conf-2027/save-the-date',
   };
 
   it('prefers registration whenever the standard hero gate shows it', () => {
     expect(
       resolveComposedHeroCta({
         showRegister: true,
-        ticketCta: { kind: 'native', href: '/events/all-things-ai-2027/register' },
+        ticketCta: { kind: 'native', href: '/events/example-conf-2027/register' },
         ...PRE_SALE,
       }),
-    ).toEqual({ href: '/events/all-things-ai-2027/register', external: false });
+    ).toEqual({ href: '/events/example-conf-2027/register', external: false });
     expect(
       resolveComposedHeroCta({
         showRegister: true,
-        ticketCta: { kind: 'external', href: 'https://tickets.example/ata' },
+        ticketCta: { kind: 'external', href: 'https://tickets.example/example-conf' },
         ...PRE_SALE,
       }),
-    ).toEqual({ href: 'https://tickets.example/ata', external: true });
+    ).toEqual({ href: 'https://tickets.example/example-conf', external: true });
   });
 
   it("falls back to the owner's pre-sale CTA while registration is hidden", () => {
@@ -91,7 +91,7 @@ describe('resolveComposedHeroCta (#1973)', () => {
         ...PRE_SALE,
       }),
     ).toEqual({
-      href: '/events/all-things-ai-2027/save-the-date',
+      href: '/events/example-conf-2027/save-the-date',
       external: false,
       label: 'Get the announcements',
     });
@@ -100,16 +100,16 @@ describe('resolveComposedHeroCta (#1973)', () => {
         showRegister: false,
         ticketCta: { kind: 'hidden' },
         heroCtaLabel: 'Join the list',
-        heroCtaHref: 'https://list.example/ata',
+        heroCtaHref: 'https://list.example/example-conf',
       }),
-    ).toEqual({ href: 'https://list.example/ata', external: true, label: 'Join the list' });
+    ).toEqual({ href: 'https://list.example/example-conf', external: true, label: 'Join the list' });
   });
 
   it('returns no button without a registration destination or a complete CTA', () => {
     for (const pageCta of [
       { heroCtaLabel: null, heroCtaHref: null },
       { heroCtaLabel: 'Get the announcements', heroCtaHref: '  ' },
-      { heroCtaLabel: '   ', heroCtaHref: '/events/all-things-ai-2027/save-the-date' },
+      { heroCtaLabel: '   ', heroCtaHref: '/events/example-conf-2027/save-the-date' },
       { heroCtaLabel: undefined, heroCtaHref: undefined },
     ]) {
       expect(
@@ -120,7 +120,7 @@ describe('resolveComposedHeroCta (#1973)', () => {
     expect(
       resolveComposedHeroCta({
         showRegister: false,
-        ticketCta: { kind: 'native', href: '/events/all-things-ai-2027/register' },
+        ticketCta: { kind: 'native', href: '/events/example-conf-2027/register' },
         heroCtaLabel: null,
         heroCtaHref: null,
       }),

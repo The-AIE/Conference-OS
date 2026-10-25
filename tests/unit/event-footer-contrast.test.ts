@@ -35,11 +35,11 @@ import { EventPublicFooter } from '@/components/event-public-footer';
 const COLUMN_NAV = [
   {
     label: 'Conference',
-    children: [{ href: '/events/all-things-ai-2027', label: 'Overview' }],
+    children: [{ href: '/events/example-conf-2027', label: 'Overview' }],
   },
   {
     label: 'Community',
-    children: [{ href: '/events/all-things-ai-2027/speakers', label: 'Speakers' }],
+    children: [{ href: '/events/example-conf-2027/speakers', label: 'Speakers' }],
   },
 ];
 
@@ -129,8 +129,8 @@ function renderFooter(
 ): HTMLDivElement {
   const markup = renderToStaticMarkup(
     createElement(EventPublicFooter, {
-      eventSlug: 'all-things-ai-2027',
-      eventName: 'All Things AI 2027',
+      eventSlug: 'example-conf-2027',
+      eventName: 'Example Conf 2027',
       visualTemplate: 'orbit',
       footerNav: COLUMN_NAV,
       ...props,
@@ -181,21 +181,21 @@ describe('event footer column heading contrast (#2051)', () => {
     expect(headingClassTokens(container)).toContain('text-gray-400');
   });
 
-  it('keeps gray-500 under 4.5:1 on the ATA/Launchpad footer background', () => {
+  it('keeps gray-500 under 4.5:1 on the Launchpad footer background', () => {
     expect(launchpad.themeDarkBg.toLowerCase()).toBe('#0b1426');
     expect(space900).toEqual(hexToRgb('#0b1426'));
     expect(contrastRatio(gray500, space900)).toBeLessThan(4.5);
   });
 
-  it('pins gray-400 above 4.5:1 on ATA/Launchpad and the other dark orbit surfaces', () => {
+  it('pins gray-400 above 4.5:1 on Launchpad and the other dark orbit surfaces', () => {
     const darkSurfaces: Array<{ name: string; rgb: readonly number[] }> = [
-      { name: 'globals space-900 / ATA unthemed', rgb: space900 },
+      { name: 'globals space-900 / unthemed', rgb: space900 },
       { name: 'launchpad themeDarkBg', rgb: hexToRgb(launchpad.themeDarkBg) },
     ];
     for (const preset of THEME_PRESETS) {
       // Orbit footers are dark-mission. The minimal preset's light themeDarkBg
       // also paints the event name `text-white` onto space-900 — a broken
-      // pairing, not the ATA 2027 path. Skip it rather than require a token
+      // pairing, not one event theme path. Skip it rather than require a token
       // that cannot pass on both #0b1426 and #f8fafc.
       if (preset.id === 'minimal') continue;
       darkSurfaces.push({

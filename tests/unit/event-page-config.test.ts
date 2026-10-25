@@ -14,8 +14,8 @@ import {
 import { getReadableTextColor } from '@/lib/theme';
 
 const FALLBACK = {
-  name: 'All Things AI 2027',
-  description: 'The friendliest AI conference.',
+  name: 'Example Conf 2027',
+  description: 'A fictional sample conference.',
   logoUrl: 'https://cdn.example.com/event-logo.svg',
   bannerUrl: 'https://cdn.example.com/banner.jpg',
   themeAccentColor: '#ef8b39',
@@ -93,8 +93,8 @@ describe('resolveEventPageConfig — merge + per-field fallback', () => {
     expect(resolved.sections).toEqual(
       DEFAULT_SECTION_ORDER.filter((k) => k !== 'about')
     );
-    expect(resolved.heroHeadline).toBe('All Things AI 2027');
-    expect(resolved.heroSubhead).toBe('The friendliest AI conference.');
+    expect(resolved.heroHeadline).toBe('Example Conf 2027');
+    expect(resolved.heroSubhead).toBe('A fictional sample conference.');
     expect(resolved.heroCtaLabel).toBeNull();
     expect(resolved.heroCtaHref).toBeNull();
     expect(resolved.aboutBody).toBeNull();
@@ -110,7 +110,7 @@ describe('resolveEventPageConfig — merge + per-field fallback', () => {
         heroHeadline: 'Build the future',
         heroSubhead: '  ',
         heroCtaLabel: 'Get tickets',
-        heroCtaHref: '/events/ata-2027/register',
+        heroCtaHref: '/events/example-conf-2027/register',
         aboutBody: '## Why attend\n\nBecause it matters.',
         logoUrl: 'https://cdn.example.com/override-logo.png',
         heroImageUrl: null,
@@ -123,9 +123,9 @@ describe('resolveEventPageConfig — merge + per-field fallback', () => {
 
     expect(resolved.heroHeadline).toBe('Build the future');
     // blank override falls back to event description
-    expect(resolved.heroSubhead).toBe('The friendliest AI conference.');
+    expect(resolved.heroSubhead).toBe('A fictional sample conference.');
     expect(resolved.heroCtaLabel).toBe('Get tickets');
-    expect(resolved.heroCtaHref).toBe('/events/ata-2027/register');
+    expect(resolved.heroCtaHref).toBe('/events/example-conf-2027/register');
     expect(resolved.aboutBody).toBe('## Why attend\n\nBecause it matters.');
     expect(resolved.logoUrl).toBe('https://cdn.example.com/override-logo.png');
     // null override falls back to banner

@@ -20,7 +20,7 @@ const completeProfile = {
   bio: 'I build conference tooling for organizers and speakers.',
   workplace: 'Acme',
   jobTitle: 'Engineer',
-  city: 'Durham',
+  city: 'Example City',
   state: 'NC',
 };
 
@@ -36,7 +36,7 @@ function baseInput(
   overrides: Partial<OnboardingStateInput> = {}
 ): OnboardingStateInput {
   return {
-    eventSlug: 'all-things-ai-2026',
+    eventSlug: 'example-conf-2026',
     profile: incompleteProfile,
     registration: {
       emailVerifiedAt: null,
@@ -48,7 +48,7 @@ function baseInput(
     hasCapacityLimitedSessions: true,
     speakerCount: 3,
     sponsorCount: 2,
-    communityUrl: 'https://www.meetup.com/all-things-ai-live/',
+    communityUrl: 'https://example.org/community',
     ...overrides,
   };
 }
@@ -68,7 +68,7 @@ describe('buildOnboardingChecklist', () => {
     expect(byId.build_agenda?.optional).toBe(false);
     expect(byId.explore_speakers?.optional).toBe(true);
     expect(byId.explore_sponsors?.optional).toBe(true);
-    expect(byId.join_community?.href).toContain('meetup.com');
+    expect(byId.join_community?.href).toContain('example.org/community');
 
     expect(checklist.requiredDone).toBe(0);
     expect(checklist.requiredTotal).toBe(3); // profile, email, agenda
@@ -100,7 +100,7 @@ describe('buildOnboardingChecklist', () => {
     expect(byId.build_agenda?.done).toBe(true);
     // #421: done agenda deep-links to My Agenda, not the full schedule.
     expect(byId.build_agenda?.href).toBe(
-      '/events/all-things-ai-2026/me/agenda'
+      '/events/example-conf-2026/me/agenda'
     );
 
     expect(checklist.requiredDone).toBe(checklist.requiredTotal);
@@ -184,13 +184,13 @@ describe('buildOnboardingChecklist', () => {
     );
     expect(byId.complete_profile?.href).toBe('/profile');
     expect(byId.build_agenda?.href).toBe(
-      '/events/all-things-ai-2026/schedule'
+      '/events/example-conf-2026/schedule'
     );
     expect(byId.explore_speakers?.href).toBe(
-      '/events/all-things-ai-2026/speakers'
+      '/events/example-conf-2026/speakers'
     );
     expect(byId.explore_sponsors?.href).toBe(
-      '/events/all-things-ai-2026/sponsors'
+      '/events/example-conf-2026/sponsors'
     );
   });
 });
@@ -213,14 +213,14 @@ describe('withRegistrationHrefs / pass summary', () => {
       const checklist = buildOnboardingChecklist(baseInput());
       const patched = withRegistrationHrefs(
         checklist,
-        'all-things-ai-2026',
+        'example-conf-2026',
         'reg_abc123'
       );
       const email = patched.items.find((i) => i.id === 'verify_email');
 
       // Token form — bare Registration.id must not unlock attendee PII.
       expect(email?.href).toContain(
-        '/events/all-things-ai-2026/confirmation?token='
+        '/events/example-conf-2026/confirmation?token='
       );
       expect(email?.href).not.toContain('registrationId=');
       expect(email?.href).not.toContain('reg_abc123');
@@ -233,13 +233,13 @@ describe('withRegistrationHrefs / pass summary', () => {
       const nowMs = fixedNow.getTime();
       const payload = verifyConfirmationToken(
         token!,
-        'all-things-ai-2026',
+        'example-conf-2026',
         nowMs
       );
       expect(payload).toEqual({
         kind: 'confirm',
         rid: 'reg_abc123',
-        es: 'all-things-ai-2026',
+        es: 'example-conf-2026',
         exp: nowMs + CONFIRMATION_TOKEN_TTL_MS,
       });
       expect(payload!.exp).toBeGreaterThan(nowMs);
@@ -254,20 +254,20 @@ describe('withRegistrationHrefs / pass summary', () => {
     const prev = process.env.CONFIRMATION_TOKEN_SECRET;
     process.env.CONFIRMATION_TOKEN_SECRET = 'test-onboarding-confirm-secret';
     try {
-      const href = resolveConfirmationHref('all-things-ai-2026', 'reg_abc123');
+      const href = resolveConfirmationHref('example-conf-2026', 'reg_abc123');
       const token = new URL(href, 'http://localhost').searchParams.get('token');
       expect(token).toBeTruthy();
 
       const now = Date.now();
       expect(
-        verifyConfirmationToken(token!, 'all-things-ai-2026', now)
-      ).toMatchObject({ rid: 'reg_abc123', es: 'all-things-ai-2026' });
+        verifyConfirmationToken(token!, 'example-conf-2026', now)
+      ).toMatchObject({ rid: 'reg_abc123', es: 'example-conf-2026' });
 
       // Expired past TTL
       expect(
         verifyConfirmationToken(
           token!,
-          'all-things-ai-2026',
+          'example-conf-2026',
           now + CONFIRMATION_TOKEN_TTL_MS + 1
         )
       ).toBeNull();
@@ -277,7 +277,7 @@ describe('withRegistrationHrefs / pass summary', () => {
       expect(
         verifyConfirmationToken(
           `${body}.not-a-valid-sig`,
-          'all-things-ai-2026',
+          'example-conf-2026',
           now
         )
       ).toBeNull();
@@ -290,11 +290,11 @@ describe('withRegistrationHrefs / pass summary', () => {
   it('builds an onboarding pass summary from registration + event', () => {
     const pass = buildOnboardingPassSummary({
       event: {
-        name: 'All Things AI',
-        slug: 'all-things-ai-2026',
+        name: 'Example Conf',
+        slug: 'example-conf-2026',
         startDate: new Date('2026-10-01T14:00:00Z'),
         endDate: new Date('2026-10-02T22:00:00Z'),
-        venue: { name: 'Durham Convention Center', city: 'Durham', state: 'NC' },
+        venue: { name: 'Example Hall', city: 'Example City', state: 'EX' },
       },
       registration: {
         id: 'reg_1',
@@ -313,7 +313,7 @@ describe('withRegistrationHrefs / pass summary', () => {
     expect(pass.ticketTypeName).toBe('General Admission');
     expect(pass.emailVerified).toBe(true);
     expect(pass.phoneVerified).toBe(false);
-    expect(pass.venueCity).toBe('Durham');
+    expect(pass.venueCity).toBe('Example City');
     expect(pass.qrCode).toBe('qr_xyz');
   });
 });

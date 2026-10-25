@@ -52,18 +52,18 @@ describe('Discord webhook boundary', () => {
 
   it('formats content fallback and embeds within Discord limits', () => {
     const payload = formatDiscordMessage({
-      eventName: 'All Things AI',
+      eventName: 'Example Conf',
       title: 'Schedule update',
       body: 'Doors open at 8:00 AM.',
       details: [{ label: 'Audience', value: 'Confirmed attendees' }],
     });
 
     expect(payload.content).toBe(
-      'All Things AI: Schedule update — Doors open at 8:00 AM.'
+      'Example Conf: Schedule update — Doors open at 8:00 AM.'
     );
     expect(payload.embeds).toEqual([
       {
-        title: 'All Things AI: Schedule update',
+        title: 'Example Conf: Schedule update',
         description: 'Doors open at 8:00 AM.',
         fields: [
           {

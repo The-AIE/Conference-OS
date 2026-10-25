@@ -46,7 +46,7 @@ describe('updateEventTicketConfig (#1399)', () => {
     mocks.requireAdmin.mockResolvedValue('admin-1');
     stored = {
       id: 'event-1',
-      slug: 'all-things-ai-2026',
+      slug: 'example-conf-2026',
       totalCapacity: 100,
       ticketSaleOpen: false,
       externalTicketUrl: null,
