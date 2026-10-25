@@ -30,8 +30,8 @@ function mockNextEvent(body: Record<string, unknown> | null) {
 }
 
 const EVENT = {
-  name: 'All Things AI 2027',
-  slug: 'all-things-ai-2027',
+  name: 'Example Conf 2027',
+  slug: 'example-conf-2027',
   startDate: '2027-04-18T13:00:00.000Z',
 };
 
@@ -52,19 +52,19 @@ describe('StickyCountdownBar', () => {
   });
 
   it("links to the CTA and shows its label, even on the event's own page", async () => {
-    pathname.current = '/events/all-things-ai-2027';
+    pathname.current = '/events/example-conf-2027';
     mockNextEvent({
       ...EVENT,
       cta: {
         label: 'Get the announcements',
-        href: '/events/all-things-ai-2027/save-the-date',
+        href: '/events/example-conf-2027/save-the-date',
         external: false,
       },
     });
     const container = await renderBar();
     const link = container.querySelector('a');
 
-    expect(link?.getAttribute('href')).toBe('/events/all-things-ai-2027/save-the-date');
+    expect(link?.getAttribute('href')).toBe('/events/example-conf-2027/save-the-date');
     expect(link?.getAttribute('target')).toBeNull();
     expect(container.querySelector('[data-countdown-cta]')?.textContent).toContain(
       'Get the announcements',
@@ -74,7 +74,7 @@ describe('StickyCountdownBar', () => {
   it('opens an external CTA in a new tab', async () => {
     mockNextEvent({
       ...EVENT,
-      cta: { label: 'Get tickets', href: 'https://tickets.example.test/ata', external: true },
+      cta: { label: 'Get tickets', href: 'https://tickets.example.test/example-conf', external: true },
     });
     const link = (await renderBar()).querySelector('a');
 
@@ -83,16 +83,16 @@ describe('StickyCountdownBar', () => {
   });
 
   it('never links to the page it is on when there is no CTA', async () => {
-    pathname.current = '/events/all-things-ai-2027';
+    pathname.current = '/events/example-conf-2027';
     mockNextEvent({ ...EVENT, cta: null });
     const container = await renderBar();
 
     expect(container.querySelector('a')).toBeNull();
-    expect(container.textContent).toContain('All Things AI 2027');
+    expect(container.textContent).toContain('Example Conf 2027');
   });
 
   it('stays hidden while the page hero is on screen and appears once it scrolls away', async () => {
-    pathname.current = '/events/all-things-ai-2027';
+    pathname.current = '/events/example-conf-2027';
     mockNextEvent({ ...EVENT, cta: null });
     const hero = document.createElement('section');
     hero.setAttribute('data-page-hero', '');
@@ -127,7 +127,7 @@ describe('StickyCountdownBar', () => {
   });
 
   it('reads only the newest record when the observer batches enter and leave', async () => {
-    pathname.current = '/events/all-things-ai-2027';
+    pathname.current = '/events/example-conf-2027';
     mockNextEvent({ ...EVENT, cta: null });
     const hero = document.createElement('section');
     hero.setAttribute('data-page-hero', '');
@@ -167,6 +167,6 @@ describe('StickyCountdownBar', () => {
     mockNextEvent({ ...EVENT });
     const link = (await renderBar()).querySelector('a');
 
-    expect(link?.getAttribute('href')).toBe('/events/all-things-ai-2027');
+    expect(link?.getAttribute('href')).toBe('/events/example-conf-2027');
   });
 });

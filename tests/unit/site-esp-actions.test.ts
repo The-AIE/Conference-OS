@@ -84,7 +84,7 @@ describe("site ESP admin actions (#658)", () => {
       form({
         espEnabled: "on",
         espProvider: "BEEHIIV",
-        espListId: "pub_allthingsai",
+        espListId: "pub_exampleconf",
         webinarApiKey: "new-webinar-key-abc",
         apiKey: "bh_live_should_be_ignored",
       }),
@@ -93,7 +93,7 @@ describe("site ESP admin actions (#658)", () => {
     expect(mocks.upsertSiteIntegrationSettings).toHaveBeenCalledWith({
       espEnabled: true,
       espProvider: "BEEHIIV",
-      espListId: "pub_allthingsai",
+      espListId: "pub_exampleconf",
       webinarApiKey: "new-webinar-key-abc",
     });
     expect(JSON.stringify(result)).not.toContain("bh_live");

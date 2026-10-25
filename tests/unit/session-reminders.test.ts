@@ -77,30 +77,30 @@ describe('buildReminderEmailSubject / bodies', () => {
     expect(
       buildReminderEmailSubject({
         sessionTitle: 'Intro to Agents',
-        eventName: 'All Things AI',
+        eventName: 'Example Conf',
         minutesBefore: 15,
       })
-    ).toBe('Starting in 15 min: Intro to Agents · All Things AI');
+    ).toBe('Starting in 15 min: Intro to Agents · Example Conf');
   });
 
   it('builds text and html with room and speaker', () => {
     const { html, text } = buildReminderEmailBodies({
       attendeeName: 'Mark',
       sessionTitle: 'Intro to Agents',
-      eventName: 'All Things AI',
-      eventSlug: 'all-things-ai-2026',
+      eventName: 'Example Conf',
+      eventSlug: 'example-conf-2026',
       sessionStartTime: '2026-09-12T16:00:00.000Z',
       roomName: 'Ballroom A',
-      speakerLabel: 'Ada Lovelace',
+      speakerLabel: 'Alex Rivera',
       minutesBefore: 15,
       timezone: 'UTC',
       baseUrl: 'https://example.com',
     });
     expect(text).toContain('Hi Mark');
     expect(text).toContain('Ballroom A');
-    expect(text).toContain('Ada Lovelace');
+    expect(text).toContain('Alex Rivera');
     expect(text).toContain(
-      'https://example.com/events/all-things-ai-2026/me/agenda'
+      'https://example.com/events/example-conf-2026/me/agenda'
     );
     expect(html).toContain('Intro to Agents');
     expect(html).toContain('Ballroom A');
@@ -127,17 +127,17 @@ describe('buildReminderSmsBody', () => {
   it('includes lead time, title, room, and agenda link', () => {
     const body = buildReminderSmsBody({
       sessionTitle: 'Intro to Agents',
-      eventName: 'All Things AI',
-      eventSlug: 'all-things-ai-2026',
+      eventName: 'Example Conf',
+      eventSlug: 'example-conf-2026',
       minutesBefore: 15,
       roomName: 'Ballroom A',
       baseUrl: 'https://example.com',
     });
     expect(body).toContain('Starting in 15 min: Intro to Agents');
     expect(body).toContain('Where: Ballroom A');
-    expect(body).toContain('All Things AI');
+    expect(body).toContain('Example Conf');
     expect(body).toContain(
-      'https://example.com/events/all-things-ai-2026/me/agenda'
+      'https://example.com/events/example-conf-2026/me/agenda'
     );
     expect(body.length).toBeLessThanOrEqual(480);
   });
@@ -145,15 +145,15 @@ describe('buildReminderSmsBody', () => {
   it('omits the room line when absent', () => {
     const body = buildReminderSmsBody({
       sessionTitle: 'Intro to Agents',
-      eventName: 'All Things AI',
-      eventSlug: 'all-things-ai-2026',
+      eventName: 'Example Conf',
+      eventSlug: 'example-conf-2026',
       minutesBefore: 5,
       roomName: null,
       baseUrl: null,
     });
     expect(body).toContain('Starting in 5 min: Intro to Agents');
     expect(body).not.toContain('Where:');
-    expect(body).toContain('/events/all-things-ai-2026/me/agenda');
+    expect(body).toContain('/events/example-conf-2026/me/agenda');
   });
 });
 
@@ -161,19 +161,19 @@ describe('buildReminderPushPayload', () => {
   it('builds a title, body, deep link, and per-signup tag', () => {
     const payload = buildReminderPushPayload({
       sessionTitle: 'Intro to Agents',
-      eventName: 'All Things AI',
-      eventSlug: 'all-things-ai-2026',
+      eventName: 'Example Conf',
+      eventSlug: 'example-conf-2026',
       minutesBefore: 15,
       roomName: 'Ballroom A',
       baseUrl: 'https://example.com',
       signupId: 'signup-1',
     });
     expect(payload.title).toBe(
-      'Starting in 15 min: Intro to Agents · All Things AI'
+      'Starting in 15 min: Intro to Agents · Example Conf'
     );
-    expect(payload.body).toBe('All Things AI · Ballroom A');
+    expect(payload.body).toBe('Example Conf · Ballroom A');
     expect(payload.url).toBe(
-      'https://example.com/events/all-things-ai-2026/me/agenda'
+      'https://example.com/events/example-conf-2026/me/agenda'
     );
     expect(payload.tag).toBe('session-reminder-signup-1');
   });
@@ -181,14 +181,14 @@ describe('buildReminderPushPayload', () => {
   it('falls back to a relative URL and drops the room when absent', () => {
     const payload = buildReminderPushPayload({
       sessionTitle: 'Intro to Agents',
-      eventName: 'All Things AI',
-      eventSlug: 'all-things-ai-2026',
+      eventName: 'Example Conf',
+      eventSlug: 'example-conf-2026',
       minutesBefore: 5,
       roomName: null,
       baseUrl: null,
       signupId: 'signup-2',
     });
-    expect(payload.body).toBe('All Things AI');
-    expect(payload.url).toBe('/events/all-things-ai-2026/me/agenda');
+    expect(payload.body).toBe('Example Conf');
+    expect(payload.url).toBe('/events/example-conf-2026/me/agenda');
   });
 });

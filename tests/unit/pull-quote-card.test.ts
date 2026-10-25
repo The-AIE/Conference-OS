@@ -70,18 +70,18 @@ describe('quote-card-data API', () => {
       session: {
         id: 'session-one',
         title: 'Eval as Product',
-        speakerName: 'Ada Lovelace',
+        speakerName: 'Alex Rivera',
         speakerTitle: 'Engineer',
-        speakerCompany: 'Analytical Engines',
+        speakerCompany: 'Acme Corp',
         isPublished: true,
       },
       event: {
-        name: 'All Things AI',
+        name: 'Example Conf',
         slug: 'event-one',
         logoUrl: null,
         themePrimaryColor: '#307fe2',
         themeAccentColor: '#ef8b39',
-        hashtag: 'AllThingsAI',
+        hashtag: 'ExampleConf',
       },
     });
 
@@ -92,7 +92,7 @@ describe('quote-card-data API', () => {
     );
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.speakerName).toBe('Ada Lovelace');
+    expect(body.speakerName).toBe('Alex Rivera');
     expect(body.eventSlug).toBe('event-one');
     expect(body.quoteText).toContain('model evaluation');
   });
@@ -126,15 +126,15 @@ describe('quote-card OG route', () => {
       new Response(
         JSON.stringify({
           quoteText: 'Open source thrives when governance is clear.',
-          speakerName: 'Ada Lovelace',
+          speakerName: 'Alex Rivera',
           speakerTitle: 'Engineer',
-          speakerCompany: 'Analytical Engines',
+          speakerCompany: 'Acme Corp',
           sessionTitle: 'Governance',
-          eventName: 'All Things AI',
+          eventName: 'Example Conf',
           eventSlug: 'event-one',
           themePrimaryColor: null,
           themeAccentColor: null,
-          hashtag: 'AllThingsAI',
+          hashtag: 'ExampleConf',
         }),
         { status: 200 },
       ),

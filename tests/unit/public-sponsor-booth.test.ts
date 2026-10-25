@@ -23,7 +23,7 @@ const baseEs = {
   id: "es-1",
   logoUrl: null as string | null,
   boothNumber: "A12",
-  event: { name: "All Things AI", slug: "ata-2026" },
+  event: { name: "Example Conf", slug: "example-conf-2026" },
   sponsor: {
     companyName: "Acme AI",
     website: "https://acme.example",

@@ -11,37 +11,37 @@ import {
   receivingDomainsFromInboundAddresses,
 } from '@/lib/support/plus-tag';
 
-const RECEIVING = ['support.allthingsai.org', 'support.example.com'];
+const RECEIVING = ['support.example.org', 'support.example.com'];
 
 describe('parseSponsorsPlusEventSlug (#1745)', () => {
   it('extracts the event slug from a plus-address on a receiving domain', () => {
     expect(
       parseSponsorsPlusEventSlug(
-        'sponsors+ata-2026@support.allthingsai.org',
+        'sponsors+example-conf-2026@support.example.org',
         RECEIVING,
       ),
-    ).toBe('ata-2026');
+    ).toBe('example-conf-2026');
     expect(
       parseSponsorsPlusEventSlug(
-        'Sponsors+ATA-2026@Support.Example.COM',
+        'Sponsors+Example-Conf-2026@Support.Example.COM',
         RECEIVING,
       ),
-    ).toBe('ata-2026');
+    ).toBe('example-conf-2026');
   });
 
   it('rejects generic sponsors addresses without a plus-tag', () => {
     expect(
-      parseSponsorsPlusEventSlug('sponsors@allthingsai.org', RECEIVING),
+      parseSponsorsPlusEventSlug('sponsors@example.org', RECEIVING),
     ).toBeNull();
     expect(
       parseSponsorsPlusEventSlug(
-        'sponsors+ata@support.allthingsai.org',
+        'sponsors+example-conf@support.example.org',
         RECEIVING,
       ),
-    ).toBe('ata');
+    ).toBe('example-conf');
     expect(
       parseSponsorsPlusEventSlug(
-        'tickets+ata-2026@support.example.com',
+        'tickets+example-conf-2026@support.example.com',
         RECEIVING,
       ),
     ).toBeNull();
@@ -50,13 +50,13 @@ describe('parseSponsorsPlusEventSlug (#1745)', () => {
   it('rejects a plus-tag whose domain is not a receiving domain', () => {
     expect(
       parseSponsorsPlusEventSlug(
-        'sponsors+ata-2026@attacker.example',
+        'sponsors+example-conf-2026@attacker.example',
         RECEIVING,
       ),
     ).toBeNull();
     expect(
       parseSponsorsPlusEventSlug(
-        'sponsors+ata-2026@support.allthingsai.org',
+        'sponsors+example-conf-2026@support.example.org',
         [],
       ),
     ).toBeNull();
@@ -66,16 +66,16 @@ describe('parseSponsorsPlusEventSlug (#1745)', () => {
     expect(
       firstSponsorsPlusEventSlug(
         [
-          'sponsors+ata-2026@support.example.com',
+          'sponsors+example-conf-2026@support.example.com',
           'cc-someone@example.com',
         ],
         RECEIVING,
       ),
-    ).toBe('ata-2026');
+    ).toBe('example-conf-2026');
     expect(
       firstSponsorsPlusEventSlug(
         [
-          'sponsors+ata-2026@support.example.com',
+          'sponsors+example-conf-2026@support.example.com',
           'sponsors+other@support.example.com',
         ],
         RECEIVING,
@@ -85,10 +85,10 @@ describe('parseSponsorsPlusEventSlug (#1745)', () => {
 
   it('does not honor a plus-tag that only appears on CC', () => {
     const routing = inboundRoutingAddresses({
-      to: ['sponsors@support.allthingsai.org'],
-      received_for: ['sponsors@support.allthingsai.org'],
+      to: ['sponsors@support.example.org'],
+      received_for: ['sponsors@support.example.org'],
     });
-    expect(routing).toEqual(['sponsors@support.allthingsai.org']);
+    expect(routing).toEqual(['sponsors@support.example.org']);
     expect(
       firstSponsorsPlusEventSlug(routing, RECEIVING),
     ).toBeNull();
@@ -106,12 +106,12 @@ describe('receivingDomainsFromInboundAddresses (#1745)', () => {
     expect(
       receivingDomainsFromInboundAddresses(
         [
-          'ata-sponsors@support.allthingsai.org',
+          'desk-sponsors@support.example.org',
           'orbital-general@support.example.com',
           null,
         ],
-        ['support.allthingsai.org', '  Support.Example.COM  '],
+        ['support.example.org', '  Support.Example.COM  '],
       ).sort(),
-    ).toEqual(['support.allthingsai.org', 'support.example.com']);
+    ).toEqual(['support.example.com', 'support.example.org']);
   });
 });

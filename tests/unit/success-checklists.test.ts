@@ -23,7 +23,7 @@ const completeProfile = {
   bio: 'I build conference tooling for organizers and speakers.',
   workplace: 'Acme',
   jobTitle: 'Engineer',
-  city: 'Durham',
+  city: 'Example City',
   state: 'NC',
 };
 
@@ -43,7 +43,7 @@ function attendeeBase(
   overrides: Partial<AttendeeSuccessInput> = {}
 ): AttendeeSuccessInput {
   return {
-    eventSlug: 'all-things-ai-2026',
+    eventSlug: 'example-conf-2026',
     registrationId: 'reg_1',
     profile: incompleteProfile,
     registration: {
@@ -68,7 +68,7 @@ function speakerBase(
   overrides: Partial<SpeakerSuccessInput> = {}
 ): SpeakerSuccessInput {
   return {
-    eventSlug: 'all-things-ai-2026',
+    eventSlug: 'example-conf-2026',
     cfp: {
       status: 'ACCEPTED',
       bio: null,
@@ -87,7 +87,7 @@ function sponsorBase(
 ): SponsorSuccessInput {
   return {
     eventSponsorId: 'es_1',
-    eventSlug: 'all-things-ai-2026',
+    eventSlug: 'example-conf-2026',
     sponsor: { companyName: 'Acme Corp', logoUrl: null },
     eventSponsorLogoUrl: null,
     booths: [],
@@ -99,8 +99,8 @@ function sponsorBase(
 }
 
 const cleanRequiredLegalDocuments = [
-  { docType: 'TERMS' as const, isPublished: true, body: 'All Things AI Terms of Service.' },
-  { docType: 'PRIVACY' as const, isPublished: true, body: 'All Things AI Privacy Policy.' },
+  { docType: 'TERMS' as const, isPublished: true, body: 'Example Conf Terms of Service.' },
+  { docType: 'PRIVACY' as const, isPublished: true, body: 'Example Conf Privacy Policy.' },
   {
     docType: 'REFUNDS' as const,
     isPublished: true,
@@ -112,7 +112,7 @@ function organizerBase(
   overrides: Partial<OrganizerSuccessInput> = {}
 ): OrganizerSuccessInput {
   return {
-    eventSlug: 'all-things-ai-2026',
+    eventSlug: 'example-conf-2026',
     event: {
       status: 'DRAFT',
       scheduleStatus: 'DRAFT',
@@ -606,13 +606,13 @@ describe('buildOrganizerSuccessChecklist', () => {
     const checklist = buildOrganizerSuccessChecklist(organizerBase());
     const m = byId(checklist.items);
     expect(m.configure_tickets?.href).toBe(
-      '/organizer/events/all-things-ai-2026/tickets'
+      '/organizer/events/example-conf-2026/tickets'
     );
     expect(m.has_broadcast?.href).toBe(
-      '/organizer/events/all-things-ai-2026/messaging'
+      '/organizer/events/example-conf-2026/messaging'
     );
     expect(m.has_checkins?.href).toBe(
-      '/organizer/events/all-things-ai-2026/checkin'
+      '/organizer/events/example-conf-2026/checkin'
     );
     expect(m.legal_documents_ready?.href).toBe('/organizer/legal');
   });
@@ -630,7 +630,7 @@ describe('buildOrganizerSuccessChecklist', () => {
     const checklist = buildOrganizerSuccessChecklist(
       organizerBase({
         legalDocuments: [
-          { docType: 'TERMS', isPublished: true, body: 'ATA terms.' },
+          { docType: 'TERMS', isPublished: true, body: 'Example Conf terms.' },
           { docType: 'PRIVACY', isPublished: false, body: 'Draft privacy text.' },
           { docType: 'REFUNDS', isPublished: true, body: 'Refunds until 30 days out.' },
         ],
@@ -651,7 +651,7 @@ describe('buildOrganizerSuccessChecklist', () => {
             isPublished: true,
             body: 'These Terms are a template. Have counsel adapt this document.',
           },
-          { docType: 'PRIVACY', isPublished: true, body: 'ATA privacy policy.' },
+          { docType: 'PRIVACY', isPublished: true, body: 'Example Conf privacy policy.' },
           { docType: 'REFUNDS', isPublished: true, body: 'Refunds until 30 days out.' },
         ],
       })
@@ -666,7 +666,7 @@ describe('buildOrganizerSuccessChecklist', () => {
     const checklist = buildOrganizerSuccessChecklist(
       organizerBase({
         legalDocuments: [
-          { docType: 'TERMS', isPublished: true, body: 'ATA terms.' },
+          { docType: 'TERMS', isPublished: true, body: 'Example Conf terms.' },
           {
             docType: 'PRIVACY',
             isPublished: true,

@@ -34,7 +34,7 @@ describe('public page accessible link names (#270)', () => {
     const renderers = source('src/components/homepage-renderers.tsx');
 
     // Social links are icon-only, so each needs its own label. The old
-    // partner-logo assertions were dropped with the All Things AI branding:
+    // partner-logo assertions were dropped when compiled-in conference branding was removed:
     // those links no longer exist, and the site name now comes from the
     // Organization record rather than being compiled in.
     expect(renderers).toContain('aria-label="LinkedIn"');
@@ -118,12 +118,12 @@ describe('configurable footer link rendering (#832)', () => {
   });
 });
 
-describe('All Things AI de-branding stays de-branded', () => {
+describe('retired conference brands stay out of public surfaces', () => {
   /**
    * Comments are stripped before asserting. Several of these files carry an
-   * honest provenance note explaining that the page used to be a port of
-   * allthingsai.org — that documentation is worth keeping. The guard is about
-   * what reaches the browser, not what the source explains about its own past.
+   * honest provenance note about an earlier branded port. That documentation
+   * is worth keeping. The guard is about what reaches the browser, not what
+   * the source explains about its own past.
    */
   const shipped = (relativePath: string) =>
     source(relativePath)
@@ -172,8 +172,8 @@ describe('All Things AI de-branding stays de-branded', () => {
   });
 
   it('falls back to the event name, not a conference logo, on bannerless cards', () => {
-    // The ATA wordmark used to fill this slot, branding every organizer's
-    // bannerless event — and the demo — as All Things AI. The listing lives
+    // A conference wordmark used to fill this slot, branding every organizer's
+    // bannerless event — and the demo — as one tenant. The listing lives
     // in the shared EventsDirectory now (#657).
     const directory = source('src/components/events-directory.tsx');
 

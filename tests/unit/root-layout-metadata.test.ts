@@ -107,23 +107,23 @@ describe("resolveRootMetadataCopy (#1162)", () => {
   it("uses organization name (+ tagline) for title / og / site_name and blurb for descriptions", () => {
     const copy = resolveRootMetadataCopy({
       faviconUrl: null,
-      name: "All Things AI",
-      tagline: "Durham's AI community conference",
+      name: "Example Conf",
+      tagline: "A community conference for builders",
       blurb: "A conference for builders shipping real AI in the enterprise.",
     });
 
     expect(copy.title).toBe(
-      "All Things AI — Durham's AI community conference"
+      "Example Conf — A community conference for builders"
     );
     expect(copy.ogTitle).toBe(
-      "All Things AI — Durham's AI community conference"
+      "Example Conf — A community conference for builders"
     );
     expect(copy.twitterTitle).toBe(
-      "All Things AI — Durham's AI community conference"
+      "Example Conf — A community conference for builders"
     );
-    expect(copy.siteName).toBe("All Things AI");
-    expect(copy.applicationName).toBe("All Things AI");
-    expect(copy.appleWebAppTitle).toBe("All Things AI");
+    expect(copy.siteName).toBe("Example Conf");
+    expect(copy.applicationName).toBe("Example Conf");
+    expect(copy.appleWebAppTitle).toBe("Example Conf");
     expect(copy.description).toBe(
       "A conference for builders shipping real AI in the enterprise."
     );
@@ -138,14 +138,14 @@ describe("resolveRootMetadataCopy (#1162)", () => {
   it("falls back per-field when only the org name is set", () => {
     const copy = resolveRootMetadataCopy({
       faviconUrl: null,
-      name: "All Things AI",
+      name: "Example Conf",
       tagline: null,
       blurb: null,
     });
 
-    expect(copy.title).toBe("All Things AI");
-    expect(copy.ogTitle).toBe("All Things AI");
-    expect(copy.siteName).toBe("All Things AI");
+    expect(copy.title).toBe("Example Conf");
+    expect(copy.ogTitle).toBe("Example Conf");
+    expect(copy.siteName).toBe("Example Conf");
     // Unset blurb keeps product description defaults.
     expect(copy.description).toBe(ROOT_METADATA_DEFAULTS.description);
     expect(copy.ogDescription).toBe(ROOT_METADATA_DEFAULTS.ogDescription);
@@ -171,31 +171,31 @@ describe("generateMetadata (#1162)", () => {
 
   it("reflects organization branding in title, description, and og:site_name", async () => {
     mocks.getOrganization.mockResolvedValue({
-      name: "All Things AI",
+      name: "Example Conf",
       tagline: "The community conference",
-      blurb: "Talks, workshops, and builders in Durham, NC.",
-      faviconUrl: "https://cdn.example.com/ata-favicon.png",
+      blurb: "Talks, workshops, and builders in Example City.",
+      faviconUrl: "https://cdn.example.com/example-favicon.png",
     });
 
     const metadata = await generateMetadata();
 
-    expect(metadata.title).toBe("All Things AI — The community conference");
+    expect(metadata.title).toBe("Example Conf — The community conference");
     expect(metadata.description).toBe(
-      "Talks, workshops, and builders in Durham, NC."
+      "Talks, workshops, and builders in Example City."
     );
-    expect(metadata.openGraph?.siteName).toBe("All Things AI");
+    expect(metadata.openGraph?.siteName).toBe("Example Conf");
     expect(metadata.openGraph?.title).toBe(
-      "All Things AI — The community conference"
+      "Example Conf — The community conference"
     );
     expect(metadata.openGraph?.description).toBe(
-      "Talks, workshops, and builders in Durham, NC."
+      "Talks, workshops, and builders in Example City."
     );
-    expect(metadata.applicationName).toBe("All Things AI");
-    expect(metadata.appleWebApp).toMatchObject({ title: "All Things AI" });
+    expect(metadata.applicationName).toBe("Example Conf");
+    expect(metadata.appleWebApp).toMatchObject({ title: "Example Conf" });
     expect(metadata.icons).toEqual({
-      icon: [{ url: "/favicon.ico", sizes: "64x64", type: "image/x-icon" }, { url: "https://cdn.example.com/ata-favicon.png" }],
-      apple: [{ url: "https://cdn.example.com/ata-favicon.png" }],
-      shortcut: [{ url: "https://cdn.example.com/ata-favicon.png" }],
+      icon: [{ url: "/favicon.ico", sizes: "64x64", type: "image/x-icon" }, { url: "https://cdn.example.com/example-favicon.png" }],
+      apple: [{ url: "https://cdn.example.com/example-favicon.png" }],
+      shortcut: [{ url: "https://cdn.example.com/example-favicon.png" }],
     });
   });
 
@@ -238,13 +238,13 @@ describe("generateMetadata (#1162)", () => {
 
 describe('root favicon follows the organization favicon URL', () => {
   it.each([
-    'https://allthingsai.org',
+    'https://acme.example',
     'https://example.org',
   ])('uses that one URL for parent %s and does not expand a kit', async (parentSiteUrl) => {
     mocks.getOrganization.mockResolvedValue({
       name: 'Example Conf',
       parentSiteUrl,
-      faviconUrl: '/brand/allthingsai-favicon.svg',
+      faviconUrl: '/brand/example-favicon.svg',
       tagline: null,
       blurb: null,
     });
@@ -252,17 +252,17 @@ describe('root favicon follows the organization favicon URL', () => {
     expect(icons).toEqual({
       icon: [
         { url: '/favicon.ico', sizes: '64x64', type: 'image/x-icon' },
-        { url: '/brand/allthingsai-favicon.svg' },
+        { url: '/brand/example-favicon.svg' },
       ],
-      apple: [{ url: '/brand/allthingsai-favicon.svg' }],
-      shortcut: [{ url: '/brand/allthingsai-favicon.svg' }],
+      apple: [{ url: '/brand/example-favicon.svg' }],
+      shortcut: [{ url: '/brand/example-favicon.svg' }],
     });
   });
 
   it('uses the product icons when the favicon URL is missing', async () => {
     mocks.getOrganization.mockResolvedValue({
       name: 'Example Conf',
-      parentSiteUrl: 'https://allthingsai.org',
+      parentSiteUrl: 'https://acme.example',
       faviconUrl: null,
       tagline: null,
       blurb: null,

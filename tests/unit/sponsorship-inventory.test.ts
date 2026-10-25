@@ -221,7 +221,7 @@ describe('buildBenefitMatrix', () => {
 describe('renderProspectusPdf', () => {
   it('renders a valid multi-section prospectus PDF', () => {
     const pdf = renderProspectusPdf({
-      eventName: 'All Things AI 2027',
+      eventName: 'Example Conf 2027',
       showAvailability: true,
       supportEmail: 'sponsors@ai-space-jam.demo',
       tiers: [

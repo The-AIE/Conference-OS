@@ -34,7 +34,7 @@ function makeConsent(
     clerkUserId: 'user_1',
     attendeeEmail: 'ada@example.com',
     purpose: SPONSOR_DATA_SHARING_PURPOSE,
-    consentText: buildSponsorConsentText('All Things AI'),
+    consentText: buildSponsorConsentText('Example Conf'),
     consentVersion: SPONSOR_CONSENT_VERSION,
     granted: true,
     scope: buildDefaultSponsorConsentScope(),
@@ -161,8 +161,8 @@ describe('sponsor consent pure helpers', () => {
   });
 
   it('builds stable disclosure text including event name', () => {
-    const text = buildSponsorConsentText('All Things AI 2026');
-    expect(text).toContain('All Things AI 2026');
+    const text = buildSponsorConsentText('Example Conf 2026');
+    expect(text).toContain('Example Conf 2026');
     expect(text).toContain('optional');
     expect(text).toContain('sponsors');
     expect(text).toContain('withdraw');
@@ -343,7 +343,7 @@ describe('discloseConsenteeAttendees (consent-gated + audit)', () => {
         {
           id: 'reg_ada',
           firstName: 'Ada',
-          lastName: 'Lovelace',
+          lastName: 'Rivera',
           email: 'ada@example.com',
           organization: 'Analytical Engines',
           jobTitle: 'Mathematician',
@@ -421,7 +421,7 @@ describe('discloseConsenteeAttendees (consent-gated + audit)', () => {
         {
           id: 'reg_ada',
           firstName: 'Ada',
-          lastName: 'Lovelace',
+          lastName: 'Rivera',
           email: 'ada@example.com',
           organization: null,
           jobTitle: null,
@@ -462,7 +462,7 @@ describe('discloseConsenteeAttendees (consent-gated + audit)', () => {
         {
           id: 'reg_ada',
           firstName: 'Ada',
-          lastName: 'Lovelace',
+          lastName: 'Rivera',
           email: 'ada@example.com',
           organization: null,
           jobTitle: null,
@@ -483,7 +483,7 @@ describe('discloseConsenteeAttendees (consent-gated + audit)', () => {
       {
         registrationId: 'r1',
         firstName: 'Ada',
-        lastName: 'Lovelace',
+        lastName: 'Rivera',
         email: 'ada@example.com',
         organization: 'Analytical, Engines',
         jobTitle: 'Mathematician',

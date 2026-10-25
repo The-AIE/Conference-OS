@@ -14,38 +14,38 @@ import {
 describe('registration confirmation email (#20)', () => {
   it('includes event name, date, and refund policy link in subject and body', () => {
     const content = buildRegistrationConfirmationEmailContent({
-      firstName: 'Ada',
-      lastName: 'Lovelace',
-      eventName: 'All Things AI',
+      firstName: 'Alex',
+      lastName: 'Rivera',
+      eventName: 'Example Conf',
       eventStartDate: new Date('2026-09-15T14:00:00.000Z'),
       ticketName: 'General Admission',
       registrationId: 'reg_123',
       refundsUrl: 'https://example.com/refunds',
       confirmationUrl:
-        'https://example.com/events/all-things-ai/confirmation?token=abc.sig',
+        'https://example.com/events/example-conf/confirmation?token=abc.sig',
     });
 
-    expect(content.subject).toContain('All Things AI');
-    expect(content.html).toContain('All Things AI');
+    expect(content.subject).toContain('Example Conf');
+    expect(content.html).toContain('Example Conf');
     expect(content.html).toMatch(/September 15, 2026|September 15/);
     expect(content.html).toContain('https://example.com/refunds');
     expect(content.html).toMatch(/refund policy/i);
     expect(content.text).toContain('Refund policy: https://example.com/refunds');
-    expect(content.text).toContain('All Things AI');
+    expect(content.text).toContain('Example Conf');
   });
 
   it('includes the computed refund/transfer deadline when the event timezone is provided', () => {
     const content = buildRegistrationConfirmationEmailContent({
-      firstName: 'Ada',
-      lastName: 'Lovelace',
-      eventName: 'All Things AI',
+      firstName: 'Alex',
+      lastName: 'Rivera',
+      eventName: 'Example Conf',
       eventStartDate: new Date('2026-03-27T13:00:00.000Z'),
       eventTimezone: 'America/New_York',
       ticketName: 'General Admission',
       registrationId: 'reg_123',
       refundsUrl: 'https://example.com/refunds',
       confirmationUrl:
-        'https://example.com/events/all-things-ai/confirmation?token=abc.sig',
+        'https://example.com/events/example-conf/confirmation?token=abc.sig',
     });
 
     expect(content.html).toContain('through March 20, 2026');
@@ -57,11 +57,11 @@ describe('registration confirmation email (#20)', () => {
 
     const result = await sendRegistrationConfirmationEmail({
       to: 'ada@example.com',
-      firstName: 'Ada',
-      lastName: 'Lovelace',
-      eventName: 'All Things AI',
+      firstName: 'Alex',
+      lastName: 'Rivera',
+      eventName: 'Example Conf',
       eventStartDate: new Date('2026-09-15T14:00:00.000Z'),
-      eventSlug: 'all-things-ai',
+      eventSlug: 'example-conf',
       registrationId: 'reg_123',
       ticketName: 'General Admission',
       appOrigin: 'https://example.com',
@@ -72,7 +72,7 @@ describe('registration confirmation email (#20)', () => {
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
         to: 'ada@example.com',
-        subject: expect.stringContaining('All Things AI'),
+        subject: expect.stringContaining('Example Conf'),
         html: expect.stringContaining('/refunds'),
         text: expect.stringContaining('Refund policy:'),
         idempotencyKey: 'registration-confirmation:reg_123',
@@ -99,9 +99,9 @@ describe('registration confirmation email (#20)', () => {
         to: 'guest@example.com',
         firstName: 'Guest',
         lastName: 'Buyer',
-        eventName: 'All Things AI',
+        eventName: 'Example Conf',
         eventStartDate: new Date('2026-09-15T14:00:00.000Z'),
-        eventSlug: 'all-things-ai',
+        eventSlug: 'example-conf',
         registrationId: 'reg_guest_99',
         ticketName: 'GA',
         appOrigin: 'https://example.com',
@@ -115,10 +115,10 @@ describe('registration confirmation email (#20)', () => {
       };
       // Must carry signed token query param for guest capability
       expect(payload.html).toMatch(
-        /\/events\/all-things-ai\/confirmation\?token=/
+        /\/events\/example-conf\/confirmation\?token=/
       );
       expect(payload.text).toMatch(
-        /\/events\/all-things-ai\/confirmation\?token=/
+        /\/events\/example-conf\/confirmation\?token=/
       );
       // Must NOT fall back to bare registrationId capability (guests break)
       expect(payload.html).not.toMatch(/registrationId=reg_guest_99/);
@@ -143,8 +143,8 @@ describe('registration confirmation email (#20)', () => {
     // event date rendered server-local and the deadline event-local, the pair
     // read as an eight-day window; both must be event-local.
     const content = buildRegistrationConfirmationEmailContent({
-      firstName: 'Ada',
-      lastName: 'Lovelace',
+      firstName: 'Alex',
+      lastName: 'Rivera',
       eventName: 'Cross Midnight Summit',
       eventStartDate: new Date('2026-03-16T03:00:00.000Z'),
       eventTimezone: 'America/New_York',
@@ -167,8 +167,8 @@ describe('registration confirmation email (#20)', () => {
     // not claim host-independence on its own — the pin does that for the
     // whole suite.
     const content = buildRegistrationConfirmationEmailContent({
-      firstName: 'Ada',
-      lastName: 'Lovelace',
+      firstName: 'Alex',
+      lastName: 'Rivera',
       eventName: 'Antipodean Summit',
       eventStartDate: new Date('2026-03-15T22:00:00.000Z'),
       eventTimezone: 'Pacific/Auckland',

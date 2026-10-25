@@ -165,7 +165,7 @@ describe('Resend email adapter', () => {
 
   it('uses RESEND_FROM_EMAIL when set', async () => {
     process.env.RESEND_API_KEY = 'test-key';
-    process.env.RESEND_FROM_EMAIL = '  Conference OS <support@allthingsai.org>  ';
+    process.env.RESEND_FROM_EMAIL = '  Conference OS <support@example.org>  ';
     mocks.send.mockResolvedValue({ data: { id: 'email-5' }, error: null });
 
     await sendEmail({
@@ -176,7 +176,7 @@ describe('Resend email adapter', () => {
 
     expect(mocks.send).toHaveBeenCalledWith(
       expect.objectContaining({
-        from: 'Conference OS <support@allthingsai.org>',
+        from: 'Conference OS <support@example.org>',
       }),
       { idempotencyKey: undefined }
     );
@@ -184,7 +184,7 @@ describe('Resend email adapter', () => {
 
   it('lets an explicit from argument override RESEND_FROM_EMAIL', async () => {
     process.env.RESEND_API_KEY = 'test-key';
-    process.env.RESEND_FROM_EMAIL = 'Conference OS <support@allthingsai.org>';
+    process.env.RESEND_FROM_EMAIL = 'Conference OS <support@example.org>';
     mocks.send.mockResolvedValue({ data: { id: 'email-6' }, error: null });
 
     await sendEmail({

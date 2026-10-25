@@ -37,8 +37,8 @@ function eventFixture(overrides: Partial<Event> = {}): Event & {
 } {
   return {
     id: 'event-1',
-    slug: 'all-things-ai-2026',
-    name: 'All Things AI 2026',
+    slug: 'example-conf-2026',
+    name: 'Example Conf 2026',
     description: null,
     startDate: new Date('2026-09-15T16:00:00.000Z'),
     endDate: new Date('2026-09-16T22:00:00.000Z'),

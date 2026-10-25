@@ -148,12 +148,12 @@ function mockPastSessionTable(table: PastSessionFixture[]) {
 }
 
 describe('site speaker directory (#2001)', () => {
-  const event = { name: 'ATA 2026', slug: 'ata-2026', startDate: new Date('2026-03-23') };
+  const event = { name: 'Example Conf 2026', slug: 'example-conf-2026', startDate: new Date('2026-03-23') };
   const sessions: DirectorySessionInput[] = [
     {
       id: 's1',
       title: 'Linked talk',
-      speakerName: 'Ada Lovelace',
+      speakerName: 'Alex Rivera',
       speakerPhoto: 'https://cdn.example.com/ada.jpg',
       speakerClerkUserId: 'user_ada',
       sessionType: 'TALK',
@@ -162,7 +162,7 @@ describe('site speaker directory (#2001)', () => {
         organization: 'Imported Co',
         jobTitle: 'Imported Title',
         photoUrl: null,
-        linkedinUrl: 'https://linkedin.com/in/ada',
+        linkedinUrl: 'https://example.org/in/alex-rivera',
         xHandle: null,
         youtubeUrl: null,
         websiteUrl: null,
@@ -171,7 +171,7 @@ describe('site speaker directory (#2001)', () => {
     {
       id: 's2',
       title: 'Unlinked talk',
-      speakerName: 'Grace Hopper',
+      speakerName: 'Jordan Chen',
       speakerPhoto: 'https://cdn.example.com/grace.jpg',
       sessionType: 'TALK',
       event,
@@ -185,11 +185,11 @@ describe('site speaker directory (#2001)', () => {
     const unlinked = buildDirectorySpeakers(sessions);
 
     expect(linked[0]).toMatchObject({
-      name: 'Ada Lovelace',
+      name: 'Alex Rivera',
       photo: OWN_PHOTO,
       organization: 'Own Company',
       jobTitle: 'Own Title',
-      linkedinUrl: 'https://linkedin.com/in/ada',
+      linkedinUrl: 'https://example.org/in/alex-rivera',
       xHandle: 'ada_own',
     });
     expect(unlinked[0]).toMatchObject({ photo: 'https://cdn.example.com/ada.jpg', organization: 'Imported Co' });
@@ -218,8 +218,8 @@ describe('event speakers page (#2001)', () => {
 
   const renderPage = async (sessions: ReturnType<typeof row>[]) => {
     mocks.eventFindUnique.mockResolvedValue({
-      slug: 'ata-2026',
-      name: 'All Things AI 2026',
+      slug: 'example-conf-2026',
+      name: 'Example Conf 2026',
       scheduleStatus: 'PUBLISHED',
       startDate: new Date('2026-03-23T00:00:00Z'),
       endDate: new Date('2026-03-25T00:00:00Z'),
@@ -227,33 +227,33 @@ describe('event speakers page (#2001)', () => {
       sessions,
     });
     return renderToStaticMarkup(
-      await EventSpeakersPage({ params: Promise.resolve({ eventSlug: 'ata-2026' }) }),
+      await EventSpeakersPage({ params: Promise.resolve({ eventSlug: 'example-conf-2026' }) }),
     );
   };
 
   it("renders a linked speaker's profile values and an unlinked speaker's snapshot", async () => {
     const markup = await renderPage([
-      row('s1', 'Ada Lovelace', 'user_ada', { organization: 'Imported Co', jobTitle: 'Imported Title' }),
-      row('s2', 'Grace Hopper', null, { organization: 'Navy', jobTitle: 'Rear Admiral' }),
+      row('s1', 'Alex Rivera', 'user_ada', { organization: 'Imported Co', jobTitle: 'Imported Title' }),
+      row('s2', 'Jordan Chen', null, { organization: 'Acme Corp', jobTitle: 'Engineer' }),
     ]);
-    expect(markup).toContain(`data-card="Ada Lovelace|${OWN_PHOTO}|Own Title|Own Company"`);
-    expect(markup).toContain('data-card="Grace Hopper|https://cdn.example.com/s2.jpg|Rear Admiral|Navy"');
+    expect(markup).toContain(`data-card="Alex Rivera|${OWN_PHOTO}|Own Title|Own Company"`);
+    expect(markup).toContain('data-card="Jordan Chen|https://cdn.example.com/s2.jpg|Engineer|Acme Corp"');
     expect(mocks.userProfileFindMany).toHaveBeenCalledTimes(1);
   });
 
   it('makes no profile query when no speaker is linked', async () => {
     const markup = await renderPage([
-      row('s2', 'Grace Hopper', null, { organization: 'Navy', jobTitle: 'Rear Admiral' }),
+      row('s2', 'Jordan Chen', null, { organization: 'Acme Corp', jobTitle: 'Engineer' }),
     ]);
-    expect(markup).toContain('data-card="Grace Hopper|https://cdn.example.com/s2.jpg|Rear Admiral|Navy"');
+    expect(markup).toContain('data-card="Jordan Chen|https://cdn.example.com/s2.jpg|Engineer|Acme Corp"');
     expect(mocks.userProfileFindMany).not.toHaveBeenCalled();
   });
 });
 
 describe('speaker profile page lookup (#2001)', () => {
   const event = {
-    name: 'All Things AI 2026',
-    slug: 'ata-2026',
+    name: 'Example Conf 2026',
+    slug: 'example-conf-2026',
     hashtag: null,
     xHandle: null,
     timezone: 'America/New_York',
@@ -294,8 +294,8 @@ describe('speaker profile page lookup (#2001)', () => {
   });
 
   it('uses the linked profile field by field', async () => {
-    mocks.sessionFindMany.mockResolvedValue([snapshotRow('s1', 'Ada Lovelace', 'user_ada')]);
-    const profile = await findPublicEventSpeaker('ata-2026', 'ada-lovelace');
+    mocks.sessionFindMany.mockResolvedValue([snapshotRow('s1', 'Alex Rivera', 'user_ada')]);
+    const profile = await findPublicEventSpeaker('example-conf-2026', 'alex-rivera');
     expect(profile?.display).toEqual({
       ...imported,
       photo: OWN_PHOTO,
@@ -307,8 +307,8 @@ describe('speaker profile page lookup (#2001)', () => {
   });
 
   it('keeps the imported snapshot for an unlinked speaker without a profile query', async () => {
-    mocks.sessionFindMany.mockResolvedValue([snapshotRow('s2', 'Grace Hopper', null)]);
-    const profile = await findPublicEventSpeaker('ata-2026', 'grace-hopper');
+    mocks.sessionFindMany.mockResolvedValue([snapshotRow('s2', 'Jordan Chen', null)]);
+    const profile = await findPublicEventSpeaker('example-conf-2026', 'jordan-chen');
     expect(profile?.display).toEqual(imported);
     expect(mocks.userProfileFindMany).not.toHaveBeenCalled();
   });
@@ -324,12 +324,12 @@ describe('homepage speaker loaders (#2001)', () => {
     speakerBlurb: 'Organizer blurb',
     speakerPhoto: `https://cdn.example.com/${id}.jpg`,
     speakerClerkUserId,
-    event: { slug: 'ata-2025', scheduleStatus: 'PUBLISHED' },
+    event: { slug: 'example-conf-2025', scheduleStatus: 'PUBLISHED' },
   });
 
   it('grid and flip rows: a linked speaker shows profile photo, title and company', async () => {
-    const grace = pastRow('s2', 'Grace Hopper', null);
-    mocks.sessionFindMany.mockResolvedValue([pastRow('s1', 'Ada Lovelace', 'user_ada'), grace]);
+    const grace = pastRow('s2', 'Jordan Chen', null);
+    mocks.sessionFindMany.mockResolvedValue([pastRow('s1', 'Alex Rivera', 'user_ada'), grace]);
     const rows = await loadPastSpeakerSessionsPreview();
     expect(rows[0]).toMatchObject({
       speakerPhoto: OWN_PHOTO,
@@ -337,7 +337,7 @@ describe('homepage speaker loaders (#2001)', () => {
       speakerCompany: 'Own Company',
       speakerBlurb: 'Organizer blurb',
     });
-    expect(rows[1]).toEqual(pastRow('s2', 'Grace Hopper', null));
+    expect(rows[1]).toEqual(pastRow('s2', 'Jordan Chen', null));
     expect(mocks.userProfileFindMany).toHaveBeenCalledTimes(1);
   });
 
@@ -347,13 +347,13 @@ describe('homepage speaker loaders (#2001)', () => {
       { id: 'e2024', startDate: new Date('2024-03-24T00:00:00Z') },
     ]);
     mockPastSessionTable([
-      { ...pastRow('s1', 'Ada Lovelace', 'user_ada'), eventId: 'e2025' },
-      { ...pastRow('s3', 'Grace Hopper', null), eventId: 'e2024' },
+      { ...pastRow('s1', 'Alex Rivera', 'user_ada'), eventId: 'e2025' },
+      { ...pastRow('s3', 'Jordan Chen', null), eventId: 'e2024' },
     ]);
     const years = await loadSpeakerWallSessions([], 24);
     expect(years.map((year) => year.year)).toEqual([2025, 2024]);
     expect(years[0]!.rows[0]).toMatchObject({ speakerPhoto: OWN_PHOTO, speakerCompany: 'Own Company' });
-    expect(years[1]!.rows[0]).toEqual(pastRow('s3', 'Grace Hopper', null));
+    expect(years[1]!.rows[0]).toEqual(pastRow('s3', 'Jordan Chen', null));
     expect(mocks.userProfileFindMany).toHaveBeenCalledTimes(1);
     expect(mocks.userProfileFindMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { clerkUserId: { in: ['user_ada'] } } }),
@@ -363,8 +363,8 @@ describe('homepage speaker loaders (#2001)', () => {
 
 describe('two different "Alex Smith" accounts never borrow each other\'s profile (#2001 round 1)', () => {
   const event = {
-    name: 'All Things AI 2026',
-    slug: 'ata-2026',
+    name: 'Example Conf 2026',
+    slug: 'example-conf-2026',
     hashtag: null,
     xHandle: null,
     timezone: 'America/New_York',
@@ -435,7 +435,7 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
       sessions: [row('a1', 'user_alex_a'), row('b1', 'user_alex_b')],
     });
     const markup = renderToStaticMarkup(
-      await EventSpeakersPage({ params: Promise.resolve({ eventSlug: 'ata-2026' }) }),
+      await EventSpeakersPage({ params: Promise.resolve({ eventSlug: 'example-conf-2026' }) }),
     );
     expect(markup).toContain(
       'data-card="Alex Smith|https://cdn.example.com/a1.jpg|Imported title a1|Imported a1"',
@@ -473,7 +473,7 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
     it('by name: two linked accounts show the snapshot only', async () => {
       mocks.sessionFindFirst.mockResolvedValue(null);
       mocks.sessionFindMany.mockResolvedValue([a1, b1]);
-      const profile = await findPublicEventSpeaker('ata-2026', 'alex-smith');
+      const profile = await findPublicEventSpeaker('example-conf-2026', 'alex-smith');
       expect(profile?.display).toMatchObject({ bio: 'Imported bio a1', company: 'Imported a1' });
       expectNoAlexProfile(profile?.display);
     });
@@ -481,7 +481,7 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
     it("by session id: B's session shows B's own profile, never A's", async () => {
       mocks.sessionFindFirst.mockResolvedValue(b1);
       mocks.sessionFindMany.mockResolvedValue([a1, b1]);
-      const profile = await findPublicEventSpeaker('ata-2026', 'b1');
+      const profile = await findPublicEventSpeaker('example-conf-2026', 'b1');
       expect(profile?.display).toMatchObject({
         bio: 'Alex B bio',
         company: 'Alex B Co',
@@ -493,7 +493,7 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
     it("by session id: an unlinked session never borrows a same-name peer's account", async () => {
       mocks.sessionFindFirst.mockResolvedValue(unlinked);
       mocks.sessionFindMany.mockResolvedValue([a1, unlinked]);
-      const profile = await findPublicEventSpeaker('ata-2026', 'u1');
+      const profile = await findPublicEventSpeaker('example-conf-2026', 'u1');
       expectNoAlexProfile(profile?.display);
       expect(mocks.userProfileFindMany).not.toHaveBeenCalled();
     });
@@ -508,7 +508,7 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
     speakerBlurb: null,
     speakerPhoto: `https://cdn.example.com/${id}.jpg`,
     speakerClerkUserId: clerkUserId,
-    event: { slug: 'ata-2025', scheduleStatus: 'PUBLISHED' },
+    event: { slug: 'example-conf-2025', scheduleStatus: 'PUBLISHED' },
   });
 
   it('homepage grid and flip rows: `distinct` keeps one Alex row, and the hidden second account still blocks the override (#2001 round 2)', async () => {

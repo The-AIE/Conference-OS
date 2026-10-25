@@ -121,8 +121,8 @@ beforeEach(() => {
 describe('actual event metadata', () => {
   it('emits per-event icons and the legacy shortcut without reading the parent', async () => {
     mocks.org.mockResolvedValue({
-      parentSiteUrl: 'https://allthingsai.org',
-      faviconUrl: '/brand/allthingsai-favicon.svg',
+      parentSiteUrl: 'https://acme.example',
+      faviconUrl: '/brand/example-favicon.svg',
       name: 'Example Conf',
     });
     const meta = await generateMetadata(args);
@@ -182,7 +182,7 @@ describe('event layout footer', () => {
   }
 
   it.each([
-    { parentSiteUrl: 'https://allthingsai.org', name: 'Example Conf' },
+    { parentSiteUrl: 'https://acme.example', name: 'Example Conf' },
     { parentSiteUrl: 'https://acme.example', name: 'Acme Events' },
   ])('renders the event footer for parent $parentSiteUrl', async (org) => {
     mocks.org.mockResolvedValue(org);
@@ -207,8 +207,8 @@ describe('event layout footer', () => {
 describe('legacy ICO response', () => {
   it('serves the product ICO and does not consult organization branding', async () => {
     mocks.org.mockResolvedValue({
-      parentSiteUrl: 'https://allthingsai.org',
-      faviconUrl: '/brand/allthingsai-favicon.svg',
+      parentSiteUrl: 'https://acme.example',
+      faviconUrl: '/brand/example-favicon.svg',
       name: 'Example Conf',
     });
     const response = await GET();

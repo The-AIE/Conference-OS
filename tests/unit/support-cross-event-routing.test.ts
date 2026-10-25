@@ -63,16 +63,16 @@ describe('eligibleCurrentUpcomingWhere (#1745)', () => {
 describe('suggestEventIdFromSubject (#1745)', () => {
   it('suggests only when exactly one event name appears; never used to auto-route', () => {
     const events = [
-      { id: 'a', name: 'All Things AI 2026' },
+      { id: 'a', name: 'Example Conf 2026' },
       { id: 'b', name: 'Orbital Summit' },
     ];
     expect(
-      suggestEventIdFromSubject('Booth question for All Things AI 2026', events),
+      suggestEventIdFromSubject('Booth question for Example Conf 2026', events),
     ).toBe('a');
     expect(suggestEventIdFromSubject('Hello', events)).toBeNull();
     expect(
       suggestEventIdFromSubject(
-        'All Things AI 2026 and Orbital Summit',
+        'Example Conf 2026 and Orbital Summit',
         events,
       ),
     ).toBeNull();
@@ -84,7 +84,7 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    process.env.SUPPORT_INBOUND_DOMAIN = 'support.allthingsai.org';
+    process.env.SUPPORT_INBOUND_DOMAIN = 'support.example.org';
     mocks.queueFindMany.mockResolvedValue([]);
     mocks.queueFindUnique.mockResolvedValue(SPONSORS_Q);
     mocks.ruleFindMany.mockResolvedValue([]);
@@ -104,33 +104,33 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
     }
   });
 
-  it('generic ATA alias: exact inboundAddress match wins', async () => {
+  it('generic inbox alias: exact inboundAddress match wins', async () => {
     mocks.queueFindMany.mockResolvedValue([
       {
-        id: 'q-ata',
-        eventId: 'evt-ata',
-        inboundAddress: 'sponsors@support.allthingsai.org',
+        id: 'q-example',
+        eventId: 'evt-example',
+        inboundAddress: 'sponsors@support.example.org',
       },
     ]);
     const routed = await resolveEventAndQueue({
-      toAddresses: ['sponsors@support.allthingsai.org'],
+      toAddresses: ['sponsors@support.example.org'],
       fromEmail: 'unknown@example.com',
       subject: 'Hello',
     });
     expect(routed).toEqual({
-      eventId: 'evt-ata',
-      queueId: 'q-ata',
+      eventId: 'evt-example',
+      queueId: 'q-example',
       via: 'inbound_address',
     });
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
   });
 
   it('explicit +event-slug routes to that event\'s Sponsors queue', async () => {
-    mocks.eventFindUnique.mockResolvedValue({ id: 'evt-2026', slug: 'ata-2026' });
+    mocks.eventFindUnique.mockResolvedValue({ id: 'evt-2026', slug: 'example-conf-2026' });
     mocks.queueFindUnique.mockResolvedValue({ id: 'q-sp', eventId: 'evt-2026' });
     const routed = await resolveEventAndQueue({
-      toAddresses: ['sponsors+ata-2026@support.allthingsai.org'],
-      fromEmail: 'rep@sponsor.com',
+      toAddresses: ['sponsors+example-conf-2026@support.example.org'],
+      fromEmail: 'rep@sponsor.example',
       subject: 'Hello',
     });
     expect(routed).toEqual({
@@ -139,7 +139,7 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
       via: 'sponsors_plus_slug',
     });
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
-      where: { slug: 'ata-2026' },
+      where: { slug: 'example-conf-2026' },
       select: { id: true, slug: true },
     });
   });
@@ -149,17 +149,17 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
       {
         id: 'q-generic',
         eventId: 'evt-generic',
-        inboundAddress: 'sponsors@support.allthingsai.org',
+        inboundAddress: 'sponsors@support.example.org',
       },
     ]);
-    mocks.eventFindUnique.mockResolvedValue({ id: 'evt-2026', slug: 'ata-2026' });
+    mocks.eventFindUnique.mockResolvedValue({ id: 'evt-2026', slug: 'example-conf-2026' });
     mocks.queueFindUnique.mockResolvedValue({ id: 'q-sp', eventId: 'evt-2026' });
     const routed = await resolveEventAndQueue({
       toAddresses: [
-        'sponsors@support.allthingsai.org',
-        'sponsors+ata-2026@support.allthingsai.org',
+        'sponsors@support.example.org',
+        'sponsors+example-conf-2026@support.example.org',
       ],
-      fromEmail: 'rep@sponsor.com',
+      fromEmail: 'rep@sponsor.example',
       subject: 'Hello',
     });
     expect(routed).toEqual({
@@ -174,13 +174,13 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
       {
         id: 'q-generic',
         eventId: 'evt-generic',
-        inboundAddress: 'sponsors@support.allthingsai.org',
+        inboundAddress: 'sponsors@support.example.org',
       },
     ]);
     const routed = await resolveEventAndQueue({
       toAddresses: [
-        'sponsors@support.allthingsai.org',
-        'sponsors+ata-2026@attacker.example',
+        'sponsors@support.example.org',
+        'sponsors+example-conf-2026@attacker.example',
       ],
       fromEmail: 'unknown@example.com',
       subject: 'Hello',
@@ -203,8 +203,8 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
     ]);
     mocks.queueFindUnique.mockResolvedValue({ id: 'q-sp', eventId: 'evt-deal' });
     const routed = await resolveEventAndQueue({
-      toAddresses: ['sponsors@allthingsai.org'],
-      fromEmail: 'rep@sponsor.com',
+      toAddresses: ['sponsors@example.org'],
+      fromEmail: 'rep@sponsor.example',
       subject: 'Hello',
     });
     expect(routed).toEqual({
@@ -219,7 +219,7 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
       {
         id: 'q-generic',
         eventId: 'evt-generic',
-        inboundAddress: 'sponsors@support.allthingsai.org',
+        inboundAddress: 'sponsors@support.example.org',
       },
     ]);
     mocks.contactFindUnique.mockResolvedValue({
@@ -231,8 +231,8 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
     ]);
     mocks.queueFindUnique.mockResolvedValue({ id: 'q-sp', eventId: 'evt-deal' });
     const routed = await resolveEventAndQueue({
-      toAddresses: ['sponsors@support.allthingsai.org'],
-      fromEmail: 'rep@sponsor.com',
+      toAddresses: ['sponsors@support.example.org'],
+      fromEmail: 'rep@sponsor.example',
       subject: 'Hello',
     });
     expect(routed).toEqual({
@@ -249,7 +249,7 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
         eventId: 'evt-rule',
         queueId: 'q-rule',
         matchKind: 'TO_ADDRESS',
-        matchValue: 'sponsors@allthingsai.org',
+        matchValue: 'sponsors@example.org',
         priority: 1,
         enabled: true,
       },
@@ -263,8 +263,8 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
     ]);
     mocks.queueFindUnique.mockResolvedValue({ id: 'q-sp', eventId: 'evt-deal' });
     const routed = await resolveEventAndQueue({
-      toAddresses: ['sponsors@allthingsai.org'],
-      fromEmail: 'rep@sponsor.com',
+      toAddresses: ['sponsors@example.org'],
+      fromEmail: 'rep@sponsor.example',
       subject: 'Hello',
     });
     expect(routed).toEqual({
@@ -277,14 +277,14 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
   it('explicit Organization.sponsorshipInboxEventId is used when no tighter match', async () => {
     mocks.orgFindUnique.mockResolvedValue({
       sponsorshipInboxEventId: 'evt-default',
-      sponsorshipInboxEvent: { id: 'evt-default', slug: 'ata-2027' },
+      sponsorshipInboxEvent: { id: 'evt-default', slug: 'example-conf-2027' },
     });
     mocks.queueFindUnique.mockResolvedValue({
       id: 'q-sp',
       eventId: 'evt-default',
     });
     const routed = await resolveEventAndQueue({
-      toAddresses: ['sponsors@allthingsai.org'],
+      toAddresses: ['sponsors@example.org'],
       fromEmail: 'unknown@example.com',
       subject: 'Hello',
     });
@@ -296,11 +296,11 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
   });
 
   it('single current/upcoming event routes there', async () => {
-    mocks.eventFindMany.mockResolvedValue([{ id: 'evt-only', slug: 'ata' }]);
+    mocks.eventFindMany.mockResolvedValue([{ id: 'evt-only', slug: 'example-conf' }]);
     mocks.queueFindUnique.mockResolvedValue({ id: 'q-sp', eventId: 'evt-only' });
     const now = new Date('2026-08-30T12:00:00.000Z');
     const routed = await resolveEventAndQueue({
-      toAddresses: ['sponsors@allthingsai.org'],
+      toAddresses: ['sponsors@example.org'],
       fromEmail: 'unknown@example.com',
       subject: 'Hello',
       now,
@@ -323,7 +323,7 @@ describe('resolveEventAndQueue (#1745 ordered tiers)', () => {
       { id: 'evt-b', slug: 'b' },
     ]);
     const routed = await resolveEventAndQueue({
-      toAddresses: ['sponsors@allthingsai.org'],
+      toAddresses: ['sponsors@example.org'],
       fromEmail: 'unknown@example.com',
       subject: 'Hello',
     });
@@ -367,7 +367,7 @@ describe('resolveOpenSponsorshipDealsForSender (#1745)', () => {
       { id: 'a', eventId: 'evt-1', paid: false, pipelineStage: 'LEAD' },
       { id: 'b', eventId: 'evt-2', paid: false, pipelineStage: 'COMMITTED' },
     ]);
-    const deals = await resolveOpenSponsorshipDealsForSender('rep@sponsor.com');
+    const deals = await resolveOpenSponsorshipDealsForSender('rep@sponsor.example');
     expect(deals).toHaveLength(2);
   });
 });

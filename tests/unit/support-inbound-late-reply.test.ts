@@ -76,9 +76,9 @@ describe('processInboundEmail late reply after transfer (#1745)', () => {
     mocks.inngestSend.mockResolvedValue({ ids: ['evt'] });
     mocks.receivingGet.mockResolvedValue({
       data: {
-        from: 'rep@sponsor.com',
-        to: ['sponsors@support.allthingsai.org'],
-        received_for: ['sponsors@support.allthingsai.org'],
+        from: 'rep@sponsor.example',
+        to: ['sponsors@support.example.org'],
+        received_for: ['sponsors@support.example.org'],
         subject: 'Re: [CASE-12] Booth layout',
         text: 'Following up',
         html: null,
@@ -102,10 +102,10 @@ describe('processInboundEmail late reply after transfer (#1745)', () => {
       type: 'email.received',
       data: {
         email_id: 're_reply',
-        from: 'rep@sponsor.com',
-        to: ['sponsors@support.allthingsai.org'],
+        from: 'rep@sponsor.example',
+        to: ['sponsors@support.example.org'],
         cc: ['sponsors+other-event@attacker.example'],
-        received_for: ['sponsors@support.allthingsai.org'],
+        received_for: ['sponsors@support.example.org'],
         message_id: 'reply@mail',
         subject: 'Re: [CASE-12] Booth layout',
       },

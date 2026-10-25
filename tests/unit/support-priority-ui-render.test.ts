@@ -48,7 +48,7 @@ describe('support default and case priority controls (#1602)', () => {
   it('renders editable queue defaults for existing and new queues', () => {
     const html = renderToStaticMarkup(
       createElement(SupportSettingsClient, {
-        slug: 'ata',
+        slug: 'example-conf',
         queues: [
           {
             id: 'queue-1',
@@ -91,7 +91,7 @@ describe('support default and case priority controls (#1602)', () => {
   it('keeps the case-detail priority control with all canonical values', () => {
     const html = renderToStaticMarkup(
       createElement(CaseDetailClient, {
-        slug: 'ata',
+        slug: 'example-conf',
         caseId: 'case-1',
         status: 'OPEN',
         priority: 'URGENT',
@@ -118,7 +118,7 @@ describe('support default and case priority controls (#1602)', () => {
   it('renders a two-step Move to event selector targeting the destination Sponsors queue', () => {
     const html = renderToStaticMarkup(
       createElement(CaseDetailClient, {
-        slug: 'ata-2025',
+        slug: 'example-conf-2025',
         caseId: 'case-1',
         status: 'OPEN',
         priority: 'HIGH',
@@ -132,8 +132,8 @@ describe('support default and case priority controls (#1602)', () => {
         transferEvents: [
           {
             id: 'evt-2026',
-            slug: 'ata-2026',
-            name: 'All Things AI 2026',
+            slug: 'example-conf-2026',
+            name: 'Example Conf 2026',
             sponsorsQueueName: 'Sponsors',
           },
         ],
@@ -147,6 +147,6 @@ describe('support default and case priority controls (#1602)', () => {
     expect(html).toContain('Move to event');
     expect(html).toContain('aria-label="Destination event"');
     expect(html).toContain('aria-label="Destination Sponsors queue"');
-    expect(html).toContain('All Things AI 2026');
+    expect(html).toContain('Example Conf 2026');
   });
 });

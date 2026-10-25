@@ -25,11 +25,11 @@ describe("sitemap", () => {
   });
 
   it("includes published event routes when the database is available", async () => {
-    process.env.NEXT_PUBLIC_APP_URL = "https://conference-os-vercel.vercel.app";
+    process.env.NEXT_PUBLIC_APP_URL = "https://app.example.com";
     const updatedAt = new Date("2026-07-18T12:00:00.000Z");
     mocks.eventFindMany.mockResolvedValue([
       {
-        slug: "all-things-ai-2027",
+        slug: "example-conf-2027",
         updatedAt,
         cfpOpen: true,
         scholarshipOpen: false,
@@ -51,24 +51,24 @@ describe("sitemap", () => {
     // `/events` is deliberately absent (#657): it 308s to `/` now, and a
     // sitemap must not send crawlers to a URL that immediately redirects.
     expect(routes.map((route) => route.url)).toEqual([
-      "https://conference-os-vercel.vercel.app",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/schedule",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/speakers",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/tracks",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/venue",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/sponsors",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/sponsors/prospectus",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/partners",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/get-involved",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/speak",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/volunteers",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/offsite",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/policies",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/convince-your-boss",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/save-the-date",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/register",
-      "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/cfp",
+      "https://app.example.com",
+      "https://app.example.com/events/example-conf-2027",
+      "https://app.example.com/events/example-conf-2027/schedule",
+      "https://app.example.com/events/example-conf-2027/speakers",
+      "https://app.example.com/events/example-conf-2027/tracks",
+      "https://app.example.com/events/example-conf-2027/venue",
+      "https://app.example.com/events/example-conf-2027/sponsors",
+      "https://app.example.com/events/example-conf-2027/sponsors/prospectus",
+      "https://app.example.com/events/example-conf-2027/partners",
+      "https://app.example.com/events/example-conf-2027/get-involved",
+      "https://app.example.com/events/example-conf-2027/speak",
+      "https://app.example.com/events/example-conf-2027/volunteers",
+      "https://app.example.com/events/example-conf-2027/offsite",
+      "https://app.example.com/events/example-conf-2027/policies",
+      "https://app.example.com/events/example-conf-2027/convince-your-boss",
+      "https://app.example.com/events/example-conf-2027/save-the-date",
+      "https://app.example.com/events/example-conf-2027/register",
+      "https://app.example.com/events/example-conf-2027/cfp",
     ]);
     expect(routes.every((r) => !r.url.includes("conference-os.com"))).toBe(
       true
@@ -76,7 +76,7 @@ describe("sitemap", () => {
   });
 
   it("includes /faq only when the event has at least one published FaqItem", async () => {
-    process.env.NEXT_PUBLIC_APP_URL = "https://conference-os-vercel.vercel.app";
+    process.env.NEXT_PUBLIC_APP_URL = "https://app.example.com";
     const updatedAt = new Date("2026-07-18T12:00:00.000Z");
     mocks.eventFindMany.mockResolvedValue([
       {
@@ -103,15 +103,15 @@ describe("sitemap", () => {
     const urls = routes.map((route) => route.url);
 
     expect(urls).toContain(
-      "https://conference-os-vercel.vercel.app/events/with-faq/faq"
+      "https://app.example.com/events/with-faq/faq"
     );
     expect(urls).not.toContain(
-      "https://conference-os-vercel.vercel.app/events/without-faq/faq"
+      "https://app.example.com/events/without-faq/faq"
     );
   });
 
   it("keeps static routes when the event query cannot reach the database", async () => {
-    process.env.NEXT_PUBLIC_APP_URL = "https://conference-os-vercel.vercel.app";
+    process.env.NEXT_PUBLIC_APP_URL = "https://app.example.com";
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.eventFindMany.mockRejectedValue({ code: "P1001" });
 
@@ -119,7 +119,7 @@ describe("sitemap", () => {
 
     // Root only — `/events` left the sitemap when it became a 308 (#657).
     expect(routes.map((route) => route.url)).toEqual([
-      "https://conference-os-vercel.vercel.app",
+      "https://app.example.com",
     ]);
     expect(errorSpy).toHaveBeenCalledWith(
       "[sitemap] Database query failed; returning static routes only."

@@ -23,7 +23,7 @@ describe("social profile surfaces", () => {
           xHandle: "",
           linkedinUrl: "",
           githubUrl: "",
-          youtubeUrl: "https://youtube.com/@ada",
+          youtubeUrl: "https://example.org/videos/alex",
           websiteUrl: "",
         },
       })
@@ -31,26 +31,26 @@ describe("social profile surfaces", () => {
 
     expect(markup).toContain('name="youtubeUrl"');
     expect(markup).toContain('name="avatarUrl"');
-    expect(markup).toContain('value="https://youtube.com/@ada"');
+    expect(markup).toContain('value="https://example.org/videos/alex"');
   });
 
   it("renders accessible social links for a directory speaker", () => {
     const speaker: DirectorySpeaker = {
-      name: "Ada Lovelace",
+      name: "Alex Rivera",
       photo: null,
-      organization: "Analytical Engines",
+      organization: "Acme Corp",
       jobTitle: "Programmer",
-      linkedinUrl: "https://linkedin.com/in/ada",
-      xHandle: "@ada",
-      youtubeUrl: "https://youtube.com/@ada",
-      websiteUrl: "https://ada.example.com",
+      linkedinUrl: "https://example.org/in/alex-rivera",
+      xHandle: "@alex",
+      youtubeUrl: "https://example.org/videos/alex",
+      websiteUrl: "https://alex.example.com",
       talks: [
         {
           sessionId: "session-1",
-          title: "Computing Beyond Arithmetic",
+          title: "Opening Keynote",
           year: 2027,
-          eventName: "All Things AI 2027",
-          eventSlug: "all-things-ai-2027",
+          eventName: "Example Conf 2027",
+          eventSlug: "example-conf-2027",
           sessionType: "KEYNOTE",
         },
       ],
@@ -61,12 +61,12 @@ describe("social profile surfaces", () => {
       createElement(SpeakerDirectoryClient, { speakers: [speaker] })
     );
 
-    expect(markup).toContain('aria-label="Ada Lovelace on LinkedIn"');
-    expect(markup).toContain('href="https://x.com/ada"');
-    expect(markup).toContain('aria-label="Ada Lovelace on YouTube"');
-    expect(markup).toContain('aria-label="Ada Lovelace&#x27;s website"');
-    expect(markup).toContain('aria-label="Ada Lovelace avatar"');
-    expect(markup).toContain('AL');
+    expect(markup).toContain('aria-label="Alex Rivera on LinkedIn"');
+    expect(markup).toContain('href="https://x.com/alex"');
+    expect(markup).toContain('aria-label="Alex Rivera on YouTube"');
+    expect(markup).toContain('aria-label="Alex Rivera&#x27;s website"');
+    expect(markup).toContain('aria-label="Alex Rivera avatar"');
+    expect(markup).toContain('AR');
     expect(markup.match(/fill="currentColor"/g)).toHaveLength(4);
   });
 });

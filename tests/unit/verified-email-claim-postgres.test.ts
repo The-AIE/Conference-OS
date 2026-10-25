@@ -325,20 +325,20 @@ describe.runIf(Boolean(POSTGRES_BIN))(
         `TRUNCATE "SessionSpeaker", "SpeakerApplicant", "UserProfile", "CfpSubmission", "Registration", "Session", "Event" CASCADE`,
       );
       await execute(
-        `INSERT INTO "Event" (id, name, slug) VALUES ('event_2026', 'All Things AI 2026', 'all-things-ai-2026')`,
+        `INSERT INTO "Event" (id, name, slug) VALUES ('event_2026', 'Example Conf 2026', 'example-conf-2026')`,
       );
     });
 
     it('matches literally: _ and % are not wildcards; stored case and surrounding spaces are ignored', async () => {
-      await insertRegistration('reg_dot', 'ada.smith@example.com', null);
-      await insertRegistration('reg_spaces', ' Ada.Smith@Example.com ', null);
-      await insertRegistration('reg_other', 'grace@example.com', null);
-      await insertCfp('cfp_dot', 'ada.smith@example.com', null, 'Dot talk');
-      await insertCfp('cfp_spaces', ' Ada.Smith@Example.com ', null, 'Spaces talk');
+      await insertRegistration('reg_dot', 'casey.nguyen@example.com', null);
+      await insertRegistration('reg_spaces', ' Casey.Nguyen@Example.com ', null);
+      await insertRegistration('reg_other', 'jordan@example.com', null);
+      await insertCfp('cfp_dot', 'casey.nguyen@example.com', null, 'Dot talk');
+      await insertCfp('cfp_spaces', ' Casey.Nguyen@Example.com ', null, 'Spaces talk');
 
       for (const table of ['registration', 'cfpSubmission'] as const) {
         await expect(
-          findIdsMatchingVerifiedEmails(table, ['ada_smith@example.com']),
+          findIdsMatchingVerifiedEmails(table, ['casey_nguyen@example.com']),
         ).resolves.toEqual([]);
         await expect(
           findIdsMatchingVerifiedEmails(table, ['a%@example.com']),
@@ -347,21 +347,21 @@ describe.runIf(Boolean(POSTGRES_BIN))(
           findIdsMatchingVerifiedEmails(table, [
             '%@%',
             '_@_',
-            'ada.smith@example.co_',
+            'casey.nguyen@example.co_',
           ]),
         ).resolves.toEqual([]);
       }
       expect(
         (
           await findIdsMatchingVerifiedEmails('registration', [
-            'ada.smith@example.com',
+            'casey.nguyen@example.com',
           ])
         ).sort(),
       ).toEqual(['reg_dot', 'reg_spaces']);
       expect(
         (
           await findIdsMatchingVerifiedEmails('cfpSubmission', [
-            ' ADA.SMITH@example.com',
+            ' CASEY.NGUYEN@example.com',
           ])
         ).sort(),
       ).toEqual(['cfp_dot', 'cfp_spaces']);
@@ -391,13 +391,13 @@ describe.runIf(Boolean(POSTGRES_BIN))(
       expect(await registrationOwner('reg_interior')).toBeNull();
     });
 
-    it('public register duplicate path: a verified ada_smith@ claims its own null-owner registration, never one stored as ada.smith@', async () => {
+    it('public register duplicate path: a verified casey_nguyen@ claims its own null-owner registration, never one stored as casey.nguyen@', async () => {
       // The v1 API now stores clerkUserId null (#2001), so both rows are
       // claimable by email; only the literal match may take one.
-      await insertRegistration('reg_v1_dot', 'ada.smith@example.com', null);
-      await insertRegistration('reg_v1_underscore', 'ada_smith@example.com', null);
+      await insertRegistration('reg_v1_dot', 'casey.nguyen@example.com', null);
+      await insertRegistration('reg_v1_underscore', 'casey_nguyen@example.com', null);
       authMocks.getCurrentUser.mockResolvedValue(
-        actor('user_underscore', ['ada_smith@example.com']),
+        actor('user_underscore', ['casey_nguyen@example.com']),
       );
 
       await expect(claimImportedRegistrationsForCurrentUser()).resolves.toEqual({
@@ -408,10 +408,10 @@ describe.runIf(Boolean(POSTGRES_BIN))(
     });
 
     it('the registration claim never claims through a wildcard and claims a stored address with spaces', async () => {
-      await insertRegistration('reg_spaces', ' Ada.Smith@Example.com ', null);
+      await insertRegistration('reg_spaces', ' Casey.Nguyen@Example.com ', null);
 
       authMocks.getCurrentUser.mockResolvedValue(
-        actor('user_underscore', ['ada_smith@example.com']),
+        actor('user_underscore', ['casey_nguyen@example.com']),
       );
       await expect(claimImportedRegistrationsForCurrentUser()).resolves.toEqual({
         claimed: 0,
@@ -425,7 +425,7 @@ describe.runIf(Boolean(POSTGRES_BIN))(
       expect(await registrationOwner('reg_spaces')).toBeNull();
 
       authMocks.getCurrentUser.mockResolvedValue(
-        actor('user_ada', ['ada.smith@example.com']),
+        actor('user_ada', ['casey.nguyen@example.com']),
       );
       await expect(claimImportedRegistrationsForCurrentUser()).resolves.toEqual({
         claimed: 1,
@@ -434,11 +434,11 @@ describe.runIf(Boolean(POSTGRES_BIN))(
     });
 
     it('the CFP link never links through a wildcard and links a stored address with spaces', async () => {
-      await insertCfp('cfp_dot', 'ada.smith@example.com', null, 'Dot talk');
-      await insertCfp('cfp_spaces', ' Ada.Smith@Example.com ', null, 'Spaces talk');
+      await insertCfp('cfp_dot', 'casey.nguyen@example.com', null, 'Dot talk');
+      await insertCfp('cfp_spaces', ' Casey.Nguyen@Example.com ', null, 'Spaces talk');
 
       authMocks.getCurrentUser.mockResolvedValue(
-        actor('user_underscore', ['ada_smith@example.com']),
+        actor('user_underscore', ['casey_nguyen@example.com']),
       );
       await expect(claimCfpSubmissionsForCurrentUser()).resolves.toEqual({
         linked: 0,
@@ -453,7 +453,7 @@ describe.runIf(Boolean(POSTGRES_BIN))(
       expect(await cfpOwner('cfp_spaces')).toBeNull();
 
       authMocks.getCurrentUser.mockResolvedValue(
-        actor('user_ada', ['ada.smith@example.com']),
+        actor('user_ada', ['casey.nguyen@example.com']),
       );
       await expect(claimCfpSubmissionsForCurrentUser()).resolves.toEqual({
         linked: 2,
@@ -506,15 +506,15 @@ describe.runIf(Boolean(POSTGRES_BIN))(
         'cfp_unowned',
       ]);
       expect(titles(owned)).toEqual(["B's own talk", 'Unowned talk']);
-      expect(owned[0]?.event.name).toBe('All Things AI 2026');
+      expect(owned[0]?.event.name).toBe('Example Conf 2026');
       expect(await cfpOwner('cfp_a_real')).toBe('user_a');
       expect(await cfpOwner('cfp_synthetic')).toBe('anon_123');
       expect(await cfpOwner('cfp_unowned')).toBe('user_b');
     });
 
     it('the registration claim skips a row re-pointed to another real account during the Clerk lookup', async () => {
-      await insertRegistration('reg_eph', 'ada@example.com', 'user_ephemeral');
-      authMocks.getCurrentUser.mockResolvedValue(actor('user_ada', ['ada@example.com']));
+      await insertRegistration('reg_eph', 'casey@example.com', 'user_ephemeral');
+      authMocks.getCurrentUser.mockResolvedValue(actor('user_ada', ['casey@example.com']));
 
       await expect(
         claimImportedRegistrationsForCurrentUser({
@@ -532,15 +532,15 @@ describe.runIf(Boolean(POSTGRES_BIN))(
     });
 
     it('the registration claim skips a row whose email stopped matching during the Clerk lookup', async () => {
-      await insertRegistration('reg_eph', 'ada@example.com', 'user_ephemeral');
-      authMocks.getCurrentUser.mockResolvedValue(actor('user_ada', ['ada@example.com']));
+      await insertRegistration('reg_eph', 'casey@example.com', 'user_ephemeral');
+      authMocks.getCurrentUser.mockResolvedValue(actor('user_ada', ['casey@example.com']));
 
       await expect(
         claimImportedRegistrationsForCurrentUser({
           clerkUsers: {
             getUser: async (id) => {
               await execute(
-                `UPDATE "Registration" SET email = 'grace@example.com' WHERE id = 'reg_eph'`,
+                `UPDATE "Registration" SET email = 'jordan@example.com' WHERE id = 'reg_eph'`,
               );
               return { id, publicMetadata: IMPORTED_METADATA };
             },
@@ -551,9 +551,9 @@ describe.runIf(Boolean(POSTGRES_BIN))(
     });
 
     it('the registration claim takes an imported-owner row whose owner and email are unchanged', async () => {
-      await insertRegistration('reg_eph', ' ADA@example.com', 'user_ephemeral');
-      await insertRegistration('reg_real', 'ada@example.com', 'user_grace_real');
-      authMocks.getCurrentUser.mockResolvedValue(actor('user_ada', ['ada@example.com']));
+      await insertRegistration('reg_eph', ' CASEY@example.com', 'user_ephemeral');
+      await insertRegistration('reg_real', 'casey@example.com', 'user_grace_real');
+      authMocks.getCurrentUser.mockResolvedValue(actor('user_ada', ['casey@example.com']));
 
       await expect(
         claimImportedRegistrationsForCurrentUser({
@@ -571,27 +571,27 @@ describe.runIf(Boolean(POSTGRES_BIN))(
 
     it('speaker record links match literally and write only null links (#2001 PR 2)', async () => {
       await execute(
-        `INSERT INTO "SpeakerApplicant" (id, "emailNorm", "clerkUserId") VALUES ('app_ada', 'ada.smith@example.com', NULL), ('app_grace', 'grace@example.com', 'user_grace')`,
+        `INSERT INTO "SpeakerApplicant" (id, "emailNorm", "clerkUserId") VALUES ('app_ada', 'casey.nguyen@example.com', NULL), ('app_grace', 'jordan@example.com', 'user_grace')`,
       );
       await execute(
-        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_ada', 'Ada talk', 'event_2026', ' Ada  Smith', NULL), ('sess_changed', 'Changed talk', 'event_2026', 'Grace Hopper', NULL), ('sess_taken', 'Taken talk', 'event_2026', 'Ada Smith', 'user_grace')`,
+        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_ada', 'Casey talk', 'event_2026', ' Casey  Nguyen', NULL), ('sess_changed', 'Changed talk', 'event_2026', 'Jordan Chen', NULL), ('sess_taken', 'Taken talk', 'event_2026', 'Casey Nguyen', 'user_grace')`,
       );
       await execute(
-        `INSERT INTO "CfpSubmission" (id, "eventId", email, "clerkUserId", "talkTitle", status, "sessionId", "firstName", "lastName") VALUES ('cfp_ada', 'event_2026', 'ada.smith@example.com', 'user_ada', 'Ada talk', 'ACCEPTED', 'sess_ada', 'Ada', 'Smith'), ('cfp_changed', 'event_2026', 'ada.smith@example.com', 'user_ada', 'Changed talk', 'ACCEPTED', 'sess_changed', 'Ada', 'Smith'), ('cfp_taken', 'event_2026', 'ada.smith@example.com', 'user_ada', 'Taken talk', 'CONFIRMED', 'sess_taken', 'Ada', 'Smith')`,
+        `INSERT INTO "CfpSubmission" (id, "eventId", email, "clerkUserId", "talkTitle", status, "sessionId", "firstName", "lastName") VALUES ('cfp_ada', 'event_2026', 'casey.nguyen@example.com', 'user_ada', 'Casey talk', 'ACCEPTED', 'sess_ada', 'Casey', 'Nguyen'), ('cfp_changed', 'event_2026', 'casey.nguyen@example.com', 'user_ada', 'Changed talk', 'ACCEPTED', 'sess_changed', 'Casey', 'Nguyen'), ('cfp_taken', 'event_2026', 'casey.nguyen@example.com', 'user_ada', 'Taken talk', 'CONFIRMED', 'sess_taken', 'Casey', 'Nguyen')`,
       );
       await execute(
-        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_ada', 'sess_ada', ' ada  smith', NULL), ('sp_grace', 'sess_ada', 'Grace Hopper', NULL), ('sp_changed', 'sess_changed', 'Grace Hopper', NULL), ('sp_taken', 'sess_taken', 'Ada Smith', 'user_grace')`,
+        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_ada', 'sess_ada', ' casey  nguyen', NULL), ('sp_grace', 'sess_ada', 'Jordan Chen', NULL), ('sp_changed', 'sess_changed', 'Jordan Chen', NULL), ('sp_taken', 'sess_taken', 'Casey Nguyen', 'user_grace')`,
       );
       const none = { applicants: 0, sessions: 0, sessionSpeakers: 0 };
 
       authMocks.getCurrentUser.mockResolvedValue(
-        actor('user_underscore', ['ada_smith@example.com']),
+        actor('user_underscore', ['casey_nguyen@example.com']),
       );
       await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual(none);
       expect(await linkOwner('SpeakerApplicant', 'app_ada')).toBeNull();
 
       authMocks.getCurrentUser.mockResolvedValue(
-        actor('user_ada', [' Ada.Smith@Example.com', 'grace@example.com']),
+        actor('user_ada', [' Casey.Nguyen@Example.com', 'jordan@example.com']),
       );
       await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual({
         applicants: 1,
@@ -611,14 +611,14 @@ describe.runIf(Boolean(POSTGRES_BIN))(
       await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual(none);
     });
 
-    it('an applicant emailNorm stored as "\\tAda@Example.com\\r\\n" matches ada@example.com: the shared JavaScript-trim set, not plain btrim (#2001 PR 2)', async () => {
-      await baseClient.$executeRaw`INSERT INTO "SpeakerApplicant" (id, "emailNorm", "clerkUserId") VALUES (${'app_tab_crlf'}, ${'\tAda@Example.com\r\n'}, NULL), (${'app_interior'}, ${'ada @example.com'}, NULL)`;
+    it('an applicant emailNorm stored as "\\tCasey@Example.com\\r\\n" matches casey@example.com: the shared JavaScript-trim set, not plain btrim (#2001 PR 2)', async () => {
+      await baseClient.$executeRaw`INSERT INTO "SpeakerApplicant" (id, "emailNorm", "clerkUserId") VALUES (${'app_tab_crlf'}, ${'\tCasey@Example.com\r\n'}, NULL), (${'app_interior'}, ${'casey @example.com'}, NULL)`;
 
       await expect(
-        findIdsMatchingVerifiedEmails('speakerApplicant', ['ada@example.com']),
+        findIdsMatchingVerifiedEmails('speakerApplicant', ['casey@example.com']),
       ).resolves.toEqual(['app_tab_crlf']);
 
-      authMocks.getCurrentUser.mockResolvedValue(actor('user_ada', ['ada@example.com']));
+      authMocks.getCurrentUser.mockResolvedValue(actor('user_ada', ['casey@example.com']));
       await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual({
         applicants: 1,
         sessions: 0,
@@ -630,14 +630,14 @@ describe.runIf(Boolean(POSTGRES_BIN))(
 
     it('the /profile speaker link needs the proposal email verified on the account, not just ownership (#2001 round 1b)', async () => {
       await execute(
-        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_alice', 'Alice talk', 'event_2026', 'Alice Jones', NULL), ('sess_ada', 'Ada talk', 'event_2026', 'Ada Smith', NULL)`,
+        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_alice', 'Alice talk', 'event_2026', 'Alice Jones', NULL), ('sess_ada', 'Casey talk', 'event_2026', 'Casey Nguyen', NULL)`,
       );
       // The assistant, signed in as themselves, submitted Alice's accepted talk under Alice's email.
       await execute(
-        `INSERT INTO "CfpSubmission" (id, "eventId", email, "clerkUserId", "talkTitle", status, "sessionId", "firstName", "lastName") VALUES ('cfp_alice', 'event_2026', 'alice.jones@example.com', 'user_assistant', 'Alice talk', 'ACCEPTED', 'sess_alice', 'Alice', 'Jones'), ('cfp_ada', 'event_2026', ' Ada.Smith@Example.com ', 'user_ada', 'Ada talk', 'CONFIRMED', 'sess_ada', 'Ada', 'Smith')`,
+        `INSERT INTO "CfpSubmission" (id, "eventId", email, "clerkUserId", "talkTitle", status, "sessionId", "firstName", "lastName") VALUES ('cfp_alice', 'event_2026', 'alice.jones@example.com', 'user_assistant', 'Alice talk', 'ACCEPTED', 'sess_alice', 'Alice', 'Jones'), ('cfp_ada', 'event_2026', ' Casey.Nguyen@Example.com ', 'user_ada', 'Casey talk', 'CONFIRMED', 'sess_ada', 'Casey', 'Nguyen')`,
       );
       await execute(
-        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_alice', 'sess_alice', 'Alice Jones', NULL), ('sp_ada', 'sess_ada', 'Ada Smith', NULL)`,
+        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_alice', 'sess_alice', 'Alice Jones', NULL), ('sp_ada', 'sess_ada', 'Casey Nguyen', NULL)`,
       );
       const none = { applicants: 0, sessions: 0, sessionSpeakers: 0 };
 
@@ -650,7 +650,7 @@ describe.runIf(Boolean(POSTGRES_BIN))(
 
       // Ada's proposal email is her verified SECONDARY address: that links.
       authMocks.getCurrentUser.mockResolvedValue(
-        actor('user_ada', ['ada@work.example', 'ada.smith@example.com']),
+        actor('user_ada', ['casey@work.example', 'casey.nguyen@example.com']),
       );
       await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual({
         applicants: 0,
@@ -665,16 +665,16 @@ describe.runIf(Boolean(POSTGRES_BIN))(
     it('link and unlink serialize on the Session row lock, so parent and child stay consistent (#2001 round 1)', async () => {
       // Already linked (e.g. by /profile) before this speaker row existed.
       await execute(
-        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_lock', 'Lock talk', 'event_2026', 'Ada Smith', 'user_ada')`,
+        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_lock', 'Lock talk', 'event_2026', 'Casey Nguyen', 'user_ada')`,
       );
       await execute(
-        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_lock', 'sess_lock', 'Ada Smith', NULL)`,
+        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_lock', 'sess_lock', 'Casey Nguyen', NULL)`,
       );
       clerkMocks.getUserList.mockResolvedValue({
         data: [
           {
             id: 'user_ada',
-            emailAddresses: [{ emailAddress: 'ada@example.com', verification: { status: 'verified' } }],
+            emailAddresses: [{ emailAddress: 'casey@example.com', verification: { status: 'verified' } }],
           },
         ],
       });
@@ -695,13 +695,13 @@ describe.runIf(Boolean(POSTGRES_BIN))(
       };
 
       // Link A has locked and read the session, and not yet written the row.
-      const link = linkSessionSpeakerByEmail('sess_lock', 'ada@example.com', 'Ada Smith');
+      const link = linkSessionSpeakerByEmail('sess_lock', 'casey@example.com', 'Casey Nguyen');
       let unlinkSettled = false;
       let unlink: ReturnType<typeof unlinkSessionSpeaker> | null = null;
       try {
         await linkPaused;
         unlink = unlinkSessionSpeaker('sess_lock', {
-          speakerName: 'Ada Smith',
+          speakerName: 'Casey Nguyen',
           clerkUserId: 'user_ada',
         });
         void unlink.finally(() => {
@@ -734,9 +734,9 @@ describe.runIf(Boolean(POSTGRES_BIN))(
       await execute(
         `INSERT INTO "UserProfile" (id, "clerkUserId") VALUES ('profile_buyer', 'user_buyer')`,
       );
-      await insertRegistration('reg_buyer', 'ada.smith@example.com', 'user_buyer');
+      await insertRegistration('reg_buyer', 'casey.nguyen@example.com', 'user_buyer');
       await execute(
-        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_open', 'Open', 'event_2026', 'Ada Smith', NULL), ('sess_taken', 'Taken', 'event_2026', 'Ada Smith', 'user_grace')`,
+        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_open', 'Open', 'event_2026', 'Casey Nguyen', NULL), ('sess_taken', 'Taken', 'event_2026', 'Casey Nguyen', 'user_grace')`,
       );
       // Clerk's email filter is loose; the helper must still verify the exact address.
       clerkMocks.getUserList.mockResolvedValue({
@@ -748,35 +748,35 @@ describe.runIf(Boolean(POSTGRES_BIN))(
           {
             id: 'user_ada',
             emailAddresses: [
-              { emailAddress: ' Ada.Smith@Example.com', verification: { status: 'verified' } },
+              { emailAddress: ' Casey.Nguyen@Example.com', verification: { status: 'verified' } },
             ],
           },
         ],
       });
 
-      await expect(findSpeakerAccountByEmail('ada_smith@example.com')).resolves.toMatchObject({ ok: false });
+      await expect(findSpeakerAccountByEmail('casey_nguyen@example.com')).resolves.toMatchObject({ ok: false });
       await expect(findSpeakerAccountByEmail('a%@example.com')).resolves.toMatchObject({ ok: false });
-      await expect(findSpeakerAccountByEmail('ADA.smith@example.com')).resolves.toEqual({
+      await expect(findSpeakerAccountByEmail('CASEY.nguyen@example.com')).resolves.toEqual({
         ok: true,
         clerkUserId: 'user_ada',
       });
 
       await expect(
-        linkSessionSpeakerByEmail('sess_taken', 'ada.smith@example.com', 'Ada Smith'),
+        linkSessionSpeakerByEmail('sess_taken', 'casey.nguyen@example.com', 'Casey Nguyen'),
       ).resolves.toMatchObject({ ok: false });
       expect(await linkOwner('Session', 'sess_taken', 'speakerClerkUserId')).toBe('user_grace');
       await expect(
-        linkSessionSpeakerByEmail('sess_open', 'ada.smith@example.com', 'Ada Smith'),
-      ).resolves.toMatchObject({ ok: true, linked: true, eventSlug: 'all-things-ai-2026' });
+        linkSessionSpeakerByEmail('sess_open', 'casey.nguyen@example.com', 'Casey Nguyen'),
+      ).resolves.toMatchObject({ ok: true, linked: true, eventSlug: 'example-conf-2026' });
       expect(await linkOwner('Session', 'sess_open', 'speakerClerkUserId')).toBe('user_ada');
     });
 
     it("a speaker replaced between the Clerk lookup and the Session lock is never linked, and a stale Unlink keeps the new speaker's link (#2001 round 3)", async () => {
       await execute(
-        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_stale', 'Stale talk', 'event_2026', 'Ada Smith', NULL)`,
+        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_stale', 'Stale talk', 'event_2026', 'Casey Nguyen', NULL)`,
       );
       await execute(
-        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_stale_ada', 'sess_stale', 'Ada Smith', NULL), ('sp_stale_grace', 'sess_stale', 'Grace Hopper', NULL)`,
+        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_stale_ada', 'sess_stale', 'Casey Nguyen', NULL), ('sp_stale_grace', 'sess_stale', 'Jordan Chen', NULL)`,
       );
       const verifiedUser = (id: string, emailAddress: string) => ({
         id,
@@ -784,36 +784,36 @@ describe.runIf(Boolean(POSTGRES_BIN))(
       });
       clerkMocks.getUserList.mockImplementationOnce(async () => {
         // Another organizer's save replaces Ada with Grace while this Link waits on Clerk.
-        await writeSessionWithSpeakerLinkGuard('sess_stale', 'Grace Hopper', (tx, clearLink) =>
+        await writeSessionWithSpeakerLinkGuard('sess_stale', 'Jordan Chen', (tx, clearLink) =>
           tx.session.updateMany({
             where: { id: 'sess_stale' },
-            data: { speakerName: 'Grace Hopper', ...clearLink },
+            data: { speakerName: 'Jordan Chen', ...clearLink },
           }),
         );
-        return { data: [verifiedUser('user_ada', 'ada@example.com')] };
+        return { data: [verifiedUser('user_ada', 'casey@example.com')] };
       });
 
       await expect(
-        linkSessionSpeakerByEmail('sess_stale', 'ada@example.com', 'Ada Smith'),
+        linkSessionSpeakerByEmail('sess_stale', 'casey@example.com', 'Casey Nguyen'),
       ).resolves.toEqual({
         ok: false,
         error: "This session's speaker changed while you were linking. Reopen the session and try again.",
       });
       expect(clerkMocks.getUserList).toHaveBeenCalledTimes(1);
-      expect(await linkOwner('Session', 'sess_stale', 'speakerName')).toBe('Grace Hopper');
+      expect(await linkOwner('Session', 'sess_stale', 'speakerName')).toBe('Jordan Chen');
       expect(await linkOwner('Session', 'sess_stale', 'speakerClerkUserId')).toBeNull();
       expect(await linkOwner('SessionSpeaker', 'sp_stale_ada')).toBeNull();
       expect(await linkOwner('SessionSpeaker', 'sp_stale_grace')).toBeNull();
 
       // Grace is then linked for real; an Unlink still carrying Ada's name leaves it.
       clerkMocks.getUserList.mockResolvedValue({
-        data: [verifiedUser('user_grace', 'grace@example.com')],
+        data: [verifiedUser('user_grace', 'jordan@example.com')],
       });
       await expect(
-        linkSessionSpeakerByEmail('sess_stale', 'grace@example.com', 'Grace Hopper'),
+        linkSessionSpeakerByEmail('sess_stale', 'jordan@example.com', 'Jordan Chen'),
       ).resolves.toMatchObject({ ok: true, linked: true });
       await expect(
-        unlinkSessionSpeaker('sess_stale', { speakerName: 'Ada Smith', clerkUserId: 'user_grace' }),
+        unlinkSessionSpeaker('sess_stale', { speakerName: 'Casey Nguyen', clerkUserId: 'user_grace' }),
       ).resolves.toEqual({
         ok: false,
         error:
@@ -825,10 +825,10 @@ describe.runIf(Boolean(POSTGRES_BIN))(
 
     it('replacing a linked speaker clears the session and speaker-row links under the Session lock; a same-key edit keeps them (#2001 round 2)', async () => {
       await execute(
-        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_replace', 'Replace talk', 'event_2026', 'Ada Smith', 'user_ada'), ('sess_format', 'Format talk', 'event_2026', 'Ada Smith', 'user_ada')`,
+        `INSERT INTO "Session" (id, title, "eventId", "speakerName", "speakerClerkUserId") VALUES ('sess_replace', 'Replace talk', 'event_2026', 'Casey Nguyen', 'user_ada'), ('sess_format', 'Format talk', 'event_2026', 'Casey Nguyen', 'user_ada')`,
       );
       await execute(
-        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_replace_ada', 'sess_replace', 'Ada Smith', 'user_ada'), ('sp_replace_grace', 'sess_replace', 'Grace Hopper', NULL), ('sp_format_ada', 'sess_format', 'Ada Smith', 'user_ada')`,
+        `INSERT INTO "SessionSpeaker" (id, "sessionId", name, "clerkUserId") VALUES ('sp_replace_ada', 'sess_replace', 'Casey Nguyen', 'user_ada'), ('sp_replace_grace', 'sess_replace', 'Jordan Chen', NULL), ('sp_format_ada', 'sess_format', 'Casey Nguyen', 'user_ada')`,
       );
       // The same write shape the organizer save and the MCP tools use.
       const saveSpeakerName = (sessionId: string, speakerName: string) =>
@@ -856,7 +856,7 @@ describe.runIf(Boolean(POSTGRES_BIN))(
       });
       await held;
       let replaceSettled = false;
-      const replace = saveSpeakerName('sess_replace', 'Grace Hopper');
+      const replace = saveSpeakerName('sess_replace', 'Jordan Chen');
       void replace.finally(() => {
         replaceSettled = true;
       });
@@ -883,22 +883,22 @@ describe.runIf(Boolean(POSTGRES_BIN))(
       expect(await linkOwner('SessionSpeaker', 'sp_format_ada')).toBe('user_ada');
 
       // Letter case and spacing only: the same person keeps the link.
-      await expect(saveSpeakerName('sess_format', '  ada   SMITH ')).resolves.toEqual({ count: 1 });
-      expect(await linkOwner('Session', 'sess_format', 'speakerName')).toBe('  ada   SMITH ');
+      await expect(saveSpeakerName('sess_format', '  casey   NGUYEN ')).resolves.toEqual({ count: 1 });
+      expect(await linkOwner('Session', 'sess_format', 'speakerName')).toBe('  casey   NGUYEN ');
       expect(await linkOwner('Session', 'sess_format', 'speakerClerkUserId')).toBe('user_ada');
       expect(await linkOwner('SessionSpeaker', 'sp_format_ada')).toBe('user_ada');
 
       // A failed write rolls the clear back with it.
       await expect(
-        writeSessionWithSpeakerLinkGuard('sess_format', 'Grace Hopper', async (tx, clearLink) => {
+        writeSessionWithSpeakerLinkGuard('sess_format', 'Jordan Chen', async (tx, clearLink) => {
           await tx.session.updateMany({
             where: { id: 'sess_format' },
-            data: { speakerName: 'Grace Hopper', ...clearLink },
+            data: { speakerName: 'Jordan Chen', ...clearLink },
           });
           throw new Error('Session not found for this event.');
         }),
       ).rejects.toThrow('Session not found for this event.');
-      expect(await linkOwner('Session', 'sess_format', 'speakerName')).toBe('  ada   SMITH ');
+      expect(await linkOwner('Session', 'sess_format', 'speakerName')).toBe('  casey   NGUYEN ');
       expect(await linkOwner('Session', 'sess_format', 'speakerClerkUserId')).toBe('user_ada');
     });
   },

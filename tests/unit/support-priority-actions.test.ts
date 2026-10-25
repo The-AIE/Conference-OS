@@ -60,8 +60,8 @@ describe('support queue and case priority actions (#1602)', () => {
     mocks.requireAdmin.mockResolvedValue('admin-1');
     mocks.eventFindUnique.mockResolvedValue({
       id: 'event-1',
-      slug: 'ata',
-      name: 'All Things AI',
+      slug: 'example-conf',
+      name: 'Example Conf',
     });
     mocks.queueFindUnique.mockResolvedValue(null);
     mocks.queueFindFirst.mockResolvedValue({ id: 'queue-1' });
@@ -73,7 +73,7 @@ describe('support queue and case priority actions (#1602)', () => {
   });
 
   it('persists organizer-selected NORMAL explicitly when creating a queue', async () => {
-    const result = await createSupportQueueAction('ata', {
+    const result = await createSupportQueueAction('example-conf', {
       name: 'VIP',
       defaultPriority: 'NORMAL',
     });
@@ -90,7 +90,7 @@ describe('support queue and case priority actions (#1602)', () => {
   });
 
   it('uses explicit NORMAL for an older create caller that omits the field', async () => {
-    await createSupportQueueAction('ata', { name: 'General questions' });
+    await createSupportQueueAction('example-conf', { name: 'General questions' });
 
     expect(mocks.queueCreate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -102,7 +102,7 @@ describe('support queue and case priority actions (#1602)', () => {
   it.each(['LOW', 'NORMAL', 'HIGH', 'URGENT'])(
     'accepts the canonical %s queue default',
     async (defaultPriority) => {
-      const result = await updateSupportQueueAction('ata', 'queue-1', {
+      const result = await updateSupportQueueAction('example-conf', 'queue-1', {
         defaultPriority,
       });
 
@@ -115,11 +115,11 @@ describe('support queue and case priority actions (#1602)', () => {
   );
 
   it('rejects invalid create and update defaults before any queue mutation', async () => {
-    const created = await createSupportQueueAction('ata', {
+    const created = await createSupportQueueAction('example-conf', {
       name: 'Invalid',
       defaultPriority: 'BLOCKER',
     });
-    const updated = await updateSupportQueueAction('ata', 'queue-1', {
+    const updated = await updateSupportQueueAction('example-conf', 'queue-1', {
       defaultPriority: null as never,
     });
 
@@ -137,7 +137,7 @@ describe('support queue and case priority actions (#1602)', () => {
   });
 
   it('updates only the future-case default and leaves existing cases untouched', async () => {
-    const result = await updateSupportQueueAction('ata', 'queue-1', {
+    const result = await updateSupportQueueAction('example-conf', 'queue-1', {
       defaultPriority: 'NORMAL',
     });
 
@@ -160,7 +160,7 @@ describe('support queue and case priority actions (#1602)', () => {
   it('rejects a cross-event queue id without updating it', async () => {
     mocks.queueFindFirst.mockResolvedValue(null);
 
-    const result = await updateSupportQueueAction('ata', 'other-queue', {
+    const result = await updateSupportQueueAction('example-conf', 'other-queue', {
       defaultPriority: 'HIGH',
     });
 
@@ -174,7 +174,7 @@ describe('support queue and case priority actions (#1602)', () => {
 
   it('rejects invalid and cross-event case-priority updates', async () => {
     const invalid = await updateSupportCasePriorityAction(
-      'ata',
+      'example-conf',
       'case-1',
       'BLOCKER',
     );
@@ -183,7 +183,7 @@ describe('support queue and case priority actions (#1602)', () => {
 
     mocks.caseFindFirst.mockResolvedValue(null);
     const crossEvent = await updateSupportCasePriorityAction(
-      'ata',
+      'example-conf',
       'other-case',
       'HIGH',
     );

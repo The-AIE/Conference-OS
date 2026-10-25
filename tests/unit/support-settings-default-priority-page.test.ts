@@ -60,8 +60,8 @@ describe('support settings default-priority projection (#1602)', () => {
     mocks.requireEvent.mockResolvedValue({ demo: false });
     mocks.eventFindUnique.mockResolvedValue({
       id: 'event-1',
-      slug: 'ata',
-      name: 'All Things AI',
+      slug: 'example-conf',
+      name: 'Example Conf',
     });
     mocks.queueFindMany.mockResolvedValue([
       {
@@ -94,7 +94,7 @@ describe('support settings default-priority projection (#1602)', () => {
 
   it('maps legacy null to NORMAL without erasing an explicit organizer value', async () => {
     const page = await SupportSettingsPage({
-      params: Promise.resolve({ slug: 'ata' }),
+      params: Promise.resolve({ slug: 'example-conf' }),
     });
     renderToStaticMarkup(page);
 

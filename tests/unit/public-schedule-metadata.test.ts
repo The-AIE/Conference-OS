@@ -39,9 +39,9 @@ function metadataEventRow(
   overrides: Partial<MetadataEventRow> = {}
 ): MetadataEventRow {
   return {
-    name: 'All Things AI 2026',
-    slug: 'all-things-ai-2026',
-    description: 'The gathering for AI practitioners and builders in Durham.',
+    name: 'Example Conf 2026',
+    slug: 'example-conf-2026',
+    description: 'The gathering for practitioners and builders in Example City.',
     bannerUrl: null,
     logoUrl: null,
     startDate: new Date('2026-09-10T12:00:00.000Z'),
@@ -49,7 +49,7 @@ function metadataEventRow(
     websiteUrl: null,
     customDomain: null,
     scheduleStatus: 'PUBLISHED',
-    venue: { city: 'Durham', state: 'NC', name: 'Carolina Theatre' },
+    venue: { city: 'Example City', state: 'EX', name: 'Example Hall' },
     pageConfig: { heroImageUrl: null },
     sessions: [
       { title: DRAFT_SESSION_TITLE, speakerName: DRAFT_SPEAKER_NAME },
@@ -105,14 +105,14 @@ describe('public schedule generateMetadata (#2031)', () => {
     mockFindUniqueRow(metadataEventRow());
 
     const metadata = await generateMetadata({
-      params: Promise.resolve({ eventSlug: 'all-things-ai-2026' }),
+      params: Promise.resolve({ eventSlug: 'example-conf-2026' }),
     });
 
     expect(metadata.description).toBeTruthy();
     expect(metadata.description).toContain(
-      'The gathering for AI practitioners and builders in Durham.'
+      'The gathering for practitioners and builders in Example City.'
     );
-    expect(metadata.title).toContain('All Things AI 2026');
+    expect(metadata.title).toContain('Example Conf 2026');
     expect(metadata.description).not.toBe(GENERIC_SITE_DESCRIPTION);
     expect(metadataText(metadata)).not.toContain(GENERIC_SITE_DESCRIPTION);
   });
@@ -121,14 +121,14 @@ describe('public schedule generateMetadata (#2031)', () => {
     mockFindUniqueRow(metadataEventRow({ customDomain: null }));
 
     const metadata = await generateMetadata({
-      params: Promise.resolve({ eventSlug: 'all-things-ai-2026' }),
+      params: Promise.resolve({ eventSlug: 'example-conf-2026' }),
     });
 
-    const canonical = publicAppUrl('/events/all-things-ai-2026/schedule');
+    const canonical = publicAppUrl('/events/example-conf-2026/schedule');
     expect(metadata.alternates?.canonical).toBe(canonical);
     expect(metadata.openGraph?.url).toBe(canonical);
     expect(canonical).toBe(
-      'https://app.example.com/events/all-things-ai-2026/schedule'
+      'https://app.example.com/events/example-conf-2026/schedule'
     );
   });
 
@@ -136,7 +136,7 @@ describe('public schedule generateMetadata (#2031)', () => {
     mockFindUniqueRow(metadataEventRow({ customDomain: 'conf.example.com' }));
 
     const metadata = await generateMetadata({
-      params: Promise.resolve({ eventSlug: 'all-things-ai-2026' }),
+      params: Promise.resolve({ eventSlug: 'example-conf-2026' }),
     });
 
     expect(metadata.alternates?.canonical).toBe(
@@ -183,7 +183,7 @@ describe('public schedule generateMetadata (#2031)', () => {
     );
 
     const metadata = await generateMetadata({
-      params: Promise.resolve({ eventSlug: 'all-things-ai-2026' }),
+      params: Promise.resolve({ eventSlug: 'example-conf-2026' }),
     });
 
     const select = mocks.eventFindUnique.mock.calls[0]?.[0]?.select as
@@ -199,11 +199,11 @@ describe('public schedule generateMetadata (#2031)', () => {
     expect(blob).not.toContain(DRAFT_SPEAKER_NAME);
     // Event-level fields still appear — same boundary as the event home page.
     expect(metadata.description).toContain(
-      'The gathering for AI practitioners and builders in Durham.'
+      'The gathering for practitioners and builders in Example City.'
     );
-    expect(metadata.title).toContain('All Things AI 2026');
+    expect(metadata.title).toContain('Example Conf 2026');
     expect(metadata.alternates?.canonical).toBe(
-      publicAppUrl('/events/all-things-ai-2026/schedule')
+      publicAppUrl('/events/example-conf-2026/schedule')
     );
   });
 });

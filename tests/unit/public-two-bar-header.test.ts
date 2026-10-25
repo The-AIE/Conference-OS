@@ -65,13 +65,13 @@ const IDENTITY_2027: PublicFamilyEvent = {
   slug: 'brand-2027',
   name: 'Brand 2027',
   dates: 'Apr 18–21',
-  city: 'Raleigh',
+  city: 'Example City',
 };
 const IDENTITY_2026: PublicFamilyEvent = {
   slug: 'brand-2026',
   name: 'Brand 2026',
   dates: 'Apr 27–28',
-  city: 'Raleigh',
+  city: 'Example City',
 };
 
 function eventBrand(
@@ -188,7 +188,7 @@ describe('public shell: two bars, one family (#1983)', () => {
     const identity = container.querySelector('[data-testid="events-bar-identity"]');
     expect(identity?.getAttribute('href')).toBe('/events/brand-2027');
     expect(identity?.textContent).toContain('Brand 2027');
-    expect(identity?.textContent).toContain('Apr 18–21, Raleigh');
+    expect(identity?.textContent).toContain('Apr 18–21, Example City');
     const eventsNav = container.querySelector('nav[aria-label="Brand 2027"]') as HTMLElement;
     expect(eventsNav).not.toBeNull();
     expect(eventsNav.querySelector('a[href="/events/brand-2027/schedule"]')?.textContent).toBe('Schedule');
@@ -221,7 +221,7 @@ describe('public shell: two bars, one family (#1983)', () => {
       expect(parentClass).toBeTruthy();
       expect(eventClass).toBeTruthy();
 
-      for (const parentSiteUrl of ['https://brand.example.org', 'https://allthingsai.org', 'https://allthingsai.org.evil.com']) {
+      for (const parentSiteUrl of ['https://brand.example.org', 'https://acme.example', 'https://acme.example.evil.com']) {
         await render({ ...seed, family: { ...seed.family!, parentSiteUrl } }, '/events/brand-2027', 'brand-2027');
         expect(container.querySelector('[data-testid="parent-site-bar"]')).not.toBeNull();
         expect(container.querySelector('[data-parent-bar]')?.className).toBe(parentClass);
@@ -382,7 +382,7 @@ describe('public shell: two bars, one family (#1983)', () => {
     const tickets = container.querySelector('a[aria-label="Buy tickets for this event"]')!;
     expect(eventsNav.parentElement).toBe(identity.parentElement);
     expect(tickets.parentElement).toBe(identity.parentElement);
-    expect(identity.textContent).toContain('Apr 18–21, Raleigh');
+    expect(identity.textContent).toContain('Apr 18–21, Example City');
   });
 
   it('does not put featured event navigation on the speaker archive', async () => {

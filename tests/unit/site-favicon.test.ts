@@ -24,11 +24,11 @@ describe('product favicon bytes', () => {
 describe('organization favicon selection', () => {
   it.each([
     ['https://example.org/icon.svg', 'https://example.org'],
-    ['https://example.org/icon.svg', 'https://allthingsai.org'],
+    ['https://example.org/icon.svg', 'https://acme.example'],
     ['https://example.org/icon.svg', null],
     [' /brand/example.svg ', 'https://acme.example'],
-    ['https://cdn.example.org/mark.png', 'https://allthingsai.org'],
-    ['http://cdn.example.org/mark.png', 'https://example.org'],
+    ['https://cdn.example.org/portrait.png', 'https://acme.example'],
+    ['http://cdn.example.org/portrait.png', 'https://example.org'],
   ])('uses the tenant favicon %s for parent %s', (faviconUrl, parentSiteUrl) => {
     const url = faviconUrl.trim();
     expect(resolveOrganizationIcons({ faviconUrl, parentSiteUrl })).toEqual({
@@ -40,7 +40,7 @@ describe('organization favicon selection', () => {
   it('does not expand one tenant URL into a multi-file kit', () => {
     const selected = resolveOrganizationIcons({
       faviconUrl: '/brand/example.svg',
-      parentSiteUrl: 'https://allthingsai.org',
+      parentSiteUrl: 'https://acme.example',
     });
     expect(selected.kind).toBe('custom');
     if (selected.kind !== 'custom') throw new Error('expected custom');
@@ -57,7 +57,7 @@ describe('organization favicon selection', () => {
     'javascript:alert(1)',
     '//example.org/icon.svg',
   ])('rejects unusable favicon %s for a configured parent and for none', (faviconUrl) => {
-    for (const parentSiteUrl of ['https://allthingsai.org', 'https://example.org', null]) {
+    for (const parentSiteUrl of ['https://acme.example', 'https://example.org', null]) {
       expect(resolveOrganizationIcons({ faviconUrl, parentSiteUrl })).toEqual({ kind: 'none' });
     }
   });

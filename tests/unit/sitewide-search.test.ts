@@ -39,7 +39,7 @@ describe("search ranking helpers", () => {
 
   it("picks the best rank across fields", () => {
     expect(
-      bestFieldRank(["Opening Keynote", "Ada Lovelace"], "keynote")
+      bestFieldRank(["Opening Keynote", "Alex Rivera"], "keynote")
     ).toBe(MATCH_RANK.contains);
     expect(
       bestFieldRank(["Opening Keynote", "Keynote"], "keynote")
@@ -176,9 +176,9 @@ describe("searchPublicContent", () => {
             title: "Public Keynote",
             slug: null,
             description: "Visible talk",
-            speakerName: "Ada Lovelace",
+            speakerName: "Alex Rivera",
             speakerTitle: "Mathematician",
-            speakerCompany: "Analytical Engines",
+            speakerCompany: "Acme Corp",
             isPublished: true,
             event: {
               id: "e-pub",
@@ -294,8 +294,8 @@ describe("searchPublicContent", () => {
         findMany: vi.fn(async () => [
           {
             id: "e1",
-            name: "All Things AI Conference 2027",
-            slug: "ata-2027",
+            name: "Example Conf 2027",
+            slug: "example-conf-2027",
             description: null,
             status: "PUBLISHED",
           },
@@ -357,9 +357,9 @@ describe("searchOrganizerContent", () => {
             id: "reg-a",
             eventId: "evt_a",
             firstName: "Ada",
-            lastName: "Lovelace",
+            lastName: "Rivera",
             email: "ada@example.com",
-            organization: "Analytical Engines",
+            organization: "Acme Corp",
           },
           // Cross-event leakage attempt — must be filtered out.
           {
@@ -379,7 +379,7 @@ describe("searchOrganizerContent", () => {
             eventId: "evt_a",
             title: "Ada Talk",
             description: null,
-            speakerName: "Ada Lovelace",
+            speakerName: "Alex Rivera",
             isPublished: false,
           },
           {
@@ -398,7 +398,7 @@ describe("searchOrganizerContent", () => {
             id: "cfp-a",
             eventId: "evt_a",
             firstName: "Ada",
-            lastName: "Lovelace",
+            lastName: "Rivera",
             email: "ada@example.com",
             talkTitle: "On Computing",
             talkAbstract: "Notes",

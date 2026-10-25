@@ -72,17 +72,17 @@ function publishedSession(overrides: Record<string, unknown> = {}) {
     id: 'session-one',
     title: 'Safe AI Systems',
     sessionType: 'TALK',
-    speakerName: 'Ada Lovelace',
+    speakerName: 'Alex Rivera',
     speakerTitle: 'Engineer',
-    speakerCompany: 'Analytical Engines',
+    speakerCompany: 'Acme Corp',
     speakerPhoto: null as string | null,
-    speakerXHandle: '@@ada_lovelace',
+    speakerXHandle: '@@alex_rivera',
     startTime: new Date('2026-01-01T01:30:00.000Z'),
     event: {
-      name: 'All Things AI',
+      name: 'Example Conf',
       slug: 'event-one',
-      hashtag: '##AllThingsAI',
-      xHandle: '@@AllThingsAI',
+      hashtag: '##ExampleConf',
+      xHandle: '@@ExampleConf',
       timezone: 'America/New_York',
       scheduleStatus: 'PUBLISHED',
     },
@@ -112,9 +112,9 @@ describe('speaker share helpers', () => {
   });
 
   it('normalizes stored handle prefixes and formats in the event timezone', () => {
-    expect(normalizeXHandle('@@AllThingsAI')).toBe('@AllThingsAI');
-    expect(normalizeXHandle('https://x.com/ada_lovelace')).toBe('@ada_lovelace');
-    expect(normalizeHashtag('###AllThingsAI')).toBe('#AllThingsAI');
+    expect(normalizeXHandle('@@ExampleConf')).toBe('@ExampleConf');
+    expect(normalizeXHandle('https://x.com/alex_rivera')).toBe('@alex_rivera');
+    expect(normalizeHashtag('###ExampleConf')).toBe('#ExampleConf');
     expect(formatEventDate('2026-01-01T01:30:00.000Z', 'America/New_York')).toBe(
       'Wednesday, December 31, 2025',
     );
@@ -315,7 +315,7 @@ describe('speaker share page and metadata', () => {
     expect(result.props.canonicalSessionUrl).toBe(
       'https://self-hosted.example/events/event-one/schedule/session-one',
     );
-    expect(result.props.twitterText).toContain('@ada_lovelace is speaking at @AllThingsAI!');
+    expect(result.props.twitterText).toContain('@alex_rivera is speaking at @ExampleConf!');
     expect(result.props.twitterText).toContain('utm_source=x');
     expect(result.props.linkedinText).toContain('utm_source=linkedin');
     expect(result.props.eventDate).toBe('Wednesday, December 31, 2025');
@@ -378,14 +378,14 @@ describe('speaker OG route', () => {
     process.env.NEXT_PUBLIC_APP_URL = 'https://self-hosted.example';
     mocks.fetch.mockResolvedValue(
       Response.json({
-        speakerName: 'Ada Lovelace',
+        speakerName: 'Alex Rivera',
         speakerTitle: 'Engineer',
-        speakerCompany: 'Analytical Engines',
+        speakerCompany: 'Acme Corp',
         speakerPhoto: 'https://untrusted.invalid/photo.jpg',
         title: 'Safe AI Systems',
         sessionType: 'TALK',
         startTime: '2026-01-01T01:30:00.000Z',
-        eventName: 'All Things AI',
+        eventName: 'Example Conf',
         eventSlug: 'event-one',
         eventTimezone: 'America/New_York',
       }),

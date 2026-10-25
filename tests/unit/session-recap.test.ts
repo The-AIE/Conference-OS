@@ -34,10 +34,10 @@ describe('session-recap parse + finalize', () => {
 
   it('builds a prompt that includes recording + reviews', () => {
     const prompt = buildSessionRecapUserPrompt({
-      eventName: 'All Things AI 2026',
+      eventName: 'Example Conf 2026',
       title: 'Shipping AI Agents',
       description: 'How teams put agents into production.',
-      speakerName: 'Ada Lovelace',
+      speakerName: 'Alex Rivera',
       recordingUrl: 'https://example.com/watch',
       reviews: [{ rating: 5, comment: 'Actionable', isHighlighted: true }],
     });
@@ -61,8 +61,8 @@ describe('session-recap organizer edit + export', () => {
 
   it('exports only published sessions by default', () => {
     const md = buildBeehiivRecapExport({
-      eventName: 'All Things AI',
-      eventSlug: 'ata-2026',
+      eventName: 'Example Conf',
+      eventSlug: 'example-conf-2026',
       sessions: [
         {
           title: 'Published one',
@@ -86,8 +86,8 @@ describe('session-recap organizer edit + export', () => {
 
   it('can include drafts when requested', () => {
     const md = buildBeehiivRecapExport({
-      eventName: 'All Things AI',
-      eventSlug: 'ata-2026',
+      eventName: 'Example Conf',
+      eventSlug: 'example-conf-2026',
       includeDrafts: true,
       sessions: [
         {
@@ -102,8 +102,8 @@ describe('session-recap organizer edit + export', () => {
   });
 
   it('builds a safe download filename', () => {
-    expect(beehiivRecapExportFilename('all-things-ai-2026')).toBe(
-      'all-things-ai-2026-session-recaps-beehiiv.md'
+    expect(beehiivRecapExportFilename('example-conf-2026')).toBe(
+      'example-conf-2026-session-recaps-beehiiv.md'
     );
   });
 });

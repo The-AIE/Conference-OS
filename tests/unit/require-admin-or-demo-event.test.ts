@@ -291,7 +291,7 @@ describe("requireAdminOrDemoEvent", () => {
     );
   });
 
-  it("non-demo event (all-things-ai-2027 style) still redirects anonymous to sign-in (#1068 AC)", async () => {
+  it("non-demo event (example-conf-2027 style) still redirects anonymous to sign-in (#1068 AC)", async () => {
     mocks.auth.mockResolvedValue({ userId: null });
     mocks.findUnique.mockResolvedValue({ demoMode: false });
     mocks.readDemoSessionCookies.mockResolvedValue({
@@ -302,7 +302,7 @@ describe("requireAdminOrDemoEvent", () => {
     const { requireAdminOrDemoEvent } = await freshAuth();
     let digest = "";
     try {
-      await requireAdminOrDemoEvent("all-things-ai-2027");
+      await requireAdminOrDemoEvent("example-conf-2027");
     } catch (err) {
       digest = String((err as { digest?: string })?.digest ?? err);
     }

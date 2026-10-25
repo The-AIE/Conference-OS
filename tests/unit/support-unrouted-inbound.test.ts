@@ -65,9 +65,9 @@ import {
 } from '@/lib/support/unrouted-inbound';
 
 const payload = {
-  fromEmail: 'rep@sponsor.com',
+  fromEmail: 'rep@sponsor.example',
   fromName: 'Rep',
-  toEmails: ['sponsors@allthingsai.org'],
+  toEmails: ['sponsors@example.org'],
   subject: 'Booth',
   bodyText: 'Hi',
   bodyHtmlSanitized: null,
@@ -86,8 +86,8 @@ describe('holdUnroutedInboundEmail (#1745)', () => {
   it('creates a holding row on fail-closed', async () => {
     mocks.unroutedCreate.mockResolvedValue({ id: 'u1', messageId: 'mid-1@ex' });
     const result = await holdUnroutedInboundEmail({
-      fromEmail: 'rep@sponsor.com',
-      toEmail: 'sponsors@allthingsai.org',
+      fromEmail: 'rep@sponsor.example',
+      toEmail: 'sponsors@example.org',
       subject: 'Booth',
       messageId: 'mid-1@ex',
       reason: 'unroutable_needs_event',
@@ -110,8 +110,8 @@ describe('holdUnroutedInboundEmail (#1745)', () => {
       resolvedCaseId: null,
     });
     const result = await holdUnroutedInboundEmail({
-      fromEmail: 'rep@sponsor.com',
-      toEmail: 'sponsors@allthingsai.org',
+      fromEmail: 'rep@sponsor.example',
+      toEmail: 'sponsors@example.org',
       subject: 'Booth',
       messageId: 'mid-1@ex',
       reason: 'unroutable_needs_event',
@@ -140,8 +140,8 @@ describe('resolveUnroutedInboundToEvent (#1745)', () => {
     vi.resetAllMocks();
     mocks.unroutedFindUnique.mockResolvedValue({
       id: 'u1',
-      fromEmail: 'rep@sponsor.com',
-      toEmail: 'sponsors@allthingsai.org',
+      fromEmail: 'rep@sponsor.example',
+      toEmail: 'sponsors@example.org',
       subject: 'Booth',
       messageId: 'mid-1@ex',
       rawPayload: payload,
@@ -149,7 +149,7 @@ describe('resolveUnroutedInboundToEvent (#1745)', () => {
       resolvedAt: null,
       resolvedCaseId: null,
     });
-    mocks.eventFindUnique.mockResolvedValue({ id: 'evt-1', slug: 'ata' });
+    mocks.eventFindUnique.mockResolvedValue({ id: 'evt-1', slug: 'example-conf' });
     mocks.queueFindUnique.mockResolvedValue({ id: 'q-sp' });
     mocks.getNewCasePriorityForQueue.mockResolvedValue('HIGH');
     mocks.resolveCrmLinkForSender.mockResolvedValue(null);
@@ -173,7 +173,7 @@ describe('resolveUnroutedInboundToEvent (#1745)', () => {
       ok: true,
       caseId: 'case-new',
       caseNumber: 4,
-      eventSlug: 'ata',
+      eventSlug: 'example-conf',
     });
     expect(mocks.txUnroutedUpdateMany).toHaveBeenCalledWith({
       where: { id: 'u1', resolvedAt: null, resolvedCaseId: null },
@@ -206,7 +206,7 @@ describe('resolveUnroutedInboundToEvent (#1745)', () => {
       ok: true,
       caseId: 'case-new',
       caseNumber: 5,
-      eventSlug: 'ata',
+      eventSlug: 'example-conf',
     });
     // Fresh transaction per attempt so a P2002 cannot poison the retry.
     expect(mocks.transaction).toHaveBeenCalledTimes(2);

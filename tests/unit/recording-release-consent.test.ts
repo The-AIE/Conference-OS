@@ -35,17 +35,17 @@ function createConsentDb() {
 
 describe('recording-release-consent', () => {
   it('builds surface-specific disclosure text including event name', () => {
-    const cfp = buildRecordingPhotoReleaseText('All Things AI 2027', 'cfp');
-    expect(cfp).toContain('All Things AI 2027');
+    const cfp = buildRecordingPhotoReleaseText('Example Conf 2027', 'cfp');
+    expect(cfp).toContain('Example Conf 2027');
     expect(cfp).toContain('as a speaker / session participant');
     expect(cfp).not.toContain('as a volunteer');
     expect(cfp.toLowerCase()).toContain('photograph');
 
     const vol = buildRecordingPhotoReleaseText(
-      'All Things AI 2027',
+      'Example Conf 2027',
       'volunteer_signup'
     );
-    expect(vol).toContain('All Things AI 2027');
+    expect(vol).toContain('Example Conf 2027');
     expect(vol).toContain('as a volunteer');
     expect(vol).not.toContain('as a speaker / session participant');
 

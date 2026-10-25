@@ -21,8 +21,8 @@ function session(
     speakerPhoto: null,
     sessionType: "TALK",
     event: {
-      name: "All Things AI 2027",
-      slug: "all-things-ai-2027",
+      name: "Example Conf 2027",
+      slug: "example-conf-2027",
       startDate: new Date("2027-05-01T12:00:00Z"),
     },
     cfpSubmission: null,
@@ -38,86 +38,86 @@ describe("buildDirectorySpeakers", () => {
         speakerName: "Zoe Pattern",
         title: "Later Talk",
         event: {
-          name: "ATA 2027",
-          slug: "ata-2027",
+          name: "Example Conf 2027",
+          slug: "example-conf-2027",
           startDate: new Date("2027-05-01"),
         },
       }),
       // Newest-first: first-seen casing + profile fields win.
       session({
         id: "s3",
-        speakerName: "Ada Lovelace",
+        speakerName: "Alex Rivera",
         title: "Keynote",
         sessionType: "KEYNOTE",
         event: {
-          name: "ATA 2027",
-          slug: "ata-2027",
+          name: "Example Conf 2027",
+          slug: "example-conf-2027",
           startDate: new Date("2027-05-01"),
         },
         cfpSubmission: {
-          organization: "Analytical Engines",
+          organization: "Acme Corp",
           jobTitle: "Programmer",
-          photoUrl: "https://example.com/ada.jpg",
-          linkedinUrl: "https://linkedin.com/in/ada",
-          xHandle: "@ada",
+          photoUrl: "https://example.com/alex.jpg",
+          linkedinUrl: "https://example.org/in/alex-rivera",
+          xHandle: "@alex",
           youtubeUrl: null,
           websiteUrl: null,
         },
       }),
       session({
         id: "s1",
-        speakerName: "ada lovelace",
+        speakerName: "alex rivera",
         title: "First Talk",
         event: {
-          name: "ATA 2026",
-          slug: "ata-2026",
+          name: "Example Conf 2026",
+          slug: "example-conf-2026",
           startDate: new Date("2026-05-01"),
         },
       }),
     ]);
 
-    expect(speakers.map((s) => s.name)).toEqual(["Ada Lovelace", "Zoe Pattern"]);
+    expect(speakers.map((s) => s.name)).toEqual(["Alex Rivera", "Zoe Pattern"]);
     const ada = speakers[0];
     expect(ada.totalAppearances).toBe(2);
     expect(ada.talks).toHaveLength(2);
-    expect(ada.organization).toBe("Analytical Engines");
+    expect(ada.organization).toBe("Acme Corp");
     expect(ada.jobTitle).toBe("Programmer");
-    expect(ada.photo).toBe("https://example.com/ada.jpg");
-    expect(ada.linkedinUrl).toBe("https://linkedin.com/in/ada");
-    expect(ada.xHandle).toBe("@ada");
+    expect(ada.photo).toBe("https://example.com/alex.jpg");
+    expect(ada.linkedinUrl).toBe("https://example.org/in/alex-rivera");
+    expect(ada.xHandle).toBe("@alex");
   });
 
   it("fills missing profile fields from a later session row", () => {
     const speakers = buildDirectorySpeakers([
       session({
         id: "s1",
-        speakerName: "Ada Lovelace",
+        speakerName: "Alex Rivera",
         title: "Talk A",
         speakerPhoto: null,
         cfpSubmission: null,
       }),
       session({
         id: "s2",
-        speakerName: "Ada Lovelace",
+        speakerName: "Alex Rivera",
         title: "Talk B",
         cfpSubmission: {
-          organization: "Analytical Engines",
+          organization: "Acme Corp",
           jobTitle: "Programmer",
-          photoUrl: "https://example.com/ada.jpg",
+          photoUrl: "https://example.com/alex.jpg",
           linkedinUrl: null,
           xHandle: null,
-          youtubeUrl: "https://youtube.com/@ada",
-          websiteUrl: "https://ada.example.com",
+          youtubeUrl: "https://example.org/videos/alex",
+          websiteUrl: "https://alex.example.com",
         },
       }),
     ]);
 
     expect(speakers).toHaveLength(1);
-    expect(speakers[0].organization).toBe("Analytical Engines");
+    expect(speakers[0].organization).toBe("Acme Corp");
     expect(speakers[0].jobTitle).toBe("Programmer");
-    expect(speakers[0].photo).toBe("https://example.com/ada.jpg");
-    expect(speakers[0].youtubeUrl).toBe("https://youtube.com/@ada");
-    expect(speakers[0].websiteUrl).toBe("https://ada.example.com");
+    expect(speakers[0].photo).toBe("https://example.com/alex.jpg");
+    expect(speakers[0].youtubeUrl).toBe("https://example.org/videos/alex");
+    expect(speakers[0].websiteUrl).toBe("https://alex.example.com");
     expect(speakers[0].totalAppearances).toBe(2);
   });
 
@@ -135,8 +135,8 @@ describe("buildDirectorySpeakers", () => {
         speakerPhoto: null,
         sessionType: "TALK",
         event: {
-          name: "ATA",
-          slug: "ata",
+          name: "Example Conf",
+          slug: "example-conf",
           startDate: new Date("2027-01-01"),
         },
         cfpSubmission: null,
@@ -149,10 +149,10 @@ describe("buildDirectorySpeakers", () => {
     const speakers = buildDirectorySpeakers([
       session({
         id: "s1",
-        speakerName: "Ada Lovelace",
+        speakerName: "Alex Rivera",
         title: "Talk",
       }),
     ]);
-    expect(slugify(speakers[0].name)).toBe("ada-lovelace");
+    expect(slugify(speakers[0].name)).toBe("alex-rivera");
   });
 });

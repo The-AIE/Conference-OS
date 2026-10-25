@@ -118,8 +118,8 @@ function loggedText(spy: { mock: { calls: unknown[][] } }): string {
 const SIGNUP: SignupRow = {
   id: 'signup-1',
   status: 'SIGNED_UP',
-  email: 'ada@example.com',
-  name: 'Ada',
+  email: 'alex@example.com',
+  name: 'Alex',
   registrationId: 'reg-1',
   session: {
     id: 'session-1',
@@ -129,7 +129,7 @@ const SIGNUP: SignupRow = {
     speakerName: null,
     room: { name: 'Ballroom A' },
     speakers: [],
-    event: { id: 'evt-1', name: 'All Things AI', slug: 'atai', timezone: 'UTC' },
+    event: { id: 'evt-1', name: 'Example Conf', slug: 'example-conf', timezone: 'UTC' },
   },
 };
 
@@ -142,12 +142,12 @@ const DATA: SessionReminderRequestData = {
   signupId: 'signup-1',
   sessionId: 'session-1',
   eventId: 'evt-1',
-  eventSlug: 'atai',
-  eventName: 'All Things AI',
+  eventSlug: 'example-conf',
+  eventName: 'Example Conf',
   sessionStartTime: '2026-09-12T16:00:00.000Z',
   sessionTitle: 'Intro to Agents',
-  attendeeEmail: 'ada@example.com',
-  attendeeName: 'Ada',
+  attendeeEmail: 'alex@example.com',
+  attendeeName: 'Alex',
 };
 
 describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () => {
@@ -198,7 +198,7 @@ describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () =
     const result = await sendReminderPushLeg(DATA, 15);
     expect(result).toEqual({ attempted: 1, sent: 1, reason: 'ok' });
     expect(sendPushToEmailMock).toHaveBeenCalledWith(
-      'ada@example.com',
+      'alex@example.com',
       expect.objectContaining({ tag: 'session-reminder-signup-1' }),
       expect.objectContaining({ category: 'event_updates' })
     );
@@ -274,7 +274,7 @@ describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () =
       expect.objectContaining({
         where: {
           eventId: 'evt-1',
-          email: { equals: 'ada@example.com', mode: 'insensitive' },
+          email: { equals: 'alex@example.com', mode: 'insensitive' },
         },
       })
     );
@@ -407,7 +407,7 @@ describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () =
   );
 
   it('redacts attendee email when logging an email CommPreference opt-out', async () => {
-    const rawEmail = 'ada@example.com';
+    const rawEmail = 'alex@example.com';
     commPrefFindUniqueMock.mockImplementation(async (args: unknown) => {
       const a = args as {
         where: {
@@ -447,7 +447,7 @@ describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () =
   });
 
   it('redacts attendee email when logging Resend-unconfigured', async () => {
-    const rawEmail = 'ada@example.com';
+    const rawEmail = 'alex@example.com';
     isResendConfiguredMock.mockReturnValue(false);
     const spy = vi.spyOn(console, 'info').mockImplementation(() => {});
     try {
@@ -471,7 +471,7 @@ describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () =
   });
 
   it('redacts attendee email when logging a push CommPreference opt-out', async () => {
-    const rawEmail = 'ada@example.com';
+    const rawEmail = 'alex@example.com';
     sendPushToEmailMock.mockResolvedValue({
       attempted: 0,
       sent: 0,

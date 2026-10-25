@@ -221,9 +221,9 @@ describe('speaker name matching', () => {
   const rows = (...names: string[]) => names.map((name, index) => ({ id: `row_${index}`, name }));
 
   it('strict key trims, collapses whitespace and lowercases; fallback drops one middle initial', () => {
-    expect(strictSpeakerNameKey('  Mark   R. Hinkle ')).toBe('mark r. hinkle');
-    expect(normalizeSpeakerPersonName('  Mark   R. Hinkle ')).toBe('mark hinkle');
-    expect(normalizeSpeakerPersonName('Mark R Hinkle')).toBe('mark hinkle');
+    expect(strictSpeakerNameKey('  Alex   R. Rivera ')).toBe('alex r. rivera');
+    expect(normalizeSpeakerPersonName('  Alex   R. Rivera ')).toBe('alex rivera');
+    expect(normalizeSpeakerPersonName('Alex R Rivera')).toBe('alex rivera');
     expect(normalizeSpeakerPersonName('Mary A. B. Smith')).toBe('mary a. b. smith');
     expect(normalizeSpeakerPersonName('A. Smith')).toBe('a. smith');
     expect(normalizeSpeakerPersonName(null)).toBe('');
@@ -242,17 +242,17 @@ describe('speaker name matching', () => {
     });
   });
 
-  it('"Mark R. Hinkle" matches a lone "Mark Hinkle" row through the unique fallback', () => {
-    expect(selectSpeakerRowByName(rows('Mark Hinkle', 'Grace Hopper'), 'Mark R. Hinkle')).toEqual({
+  it('"Alex R. Rivera" matches a lone "Alex Rivera" row through the unique fallback', () => {
+    expect(selectSpeakerRowByName(rows('Alex Rivera', 'Jordan Chen'), 'Alex R. Rivera')).toEqual({
       kind: 'match',
       id: 'row_0',
     });
   });
 
   it('two rows with the same strict name are ambiguous; no match is none', () => {
-    expect(selectSpeakerRowByName(rows('Ada Smith', 'ada  smith'), 'Ada Smith')).toEqual({ kind: 'ambiguous' });
-    expect(selectSpeakerRowByName(rows('Grace Hopper'), 'Ada Smith')).toEqual({ kind: 'none' });
-    expect(selectSpeakerRowByName(rows('Ada Smith'), '  ')).toEqual({ kind: 'none' });
+    expect(selectSpeakerRowByName(rows('Casey Nguyen', 'casey  nguyen'), 'Casey Nguyen')).toEqual({ kind: 'ambiguous' });
+    expect(selectSpeakerRowByName(rows('Jordan Chen'), 'Casey Nguyen')).toEqual({ kind: 'none' });
+    expect(selectSpeakerRowByName(rows('Casey Nguyen'), '  ')).toEqual({ kind: 'none' });
   });
 });
 
@@ -260,24 +260,24 @@ describe('linkSpeakerRecordsForCurrentUser (/profile)', () => {
   beforeEach(() => {
     mocks.getCurrentUser.mockResolvedValue({
       id: 'user_ada',
-      email: 'ada.smith@example.com',
-      verifiedEmails: ['ada.smith@example.com'],
+      email: 'casey.nguyen@example.com',
+      verifiedEmails: ['casey.nguyen@example.com'],
     });
     tables.speakerApplicant.push(
-      { id: 'app_ada', emailNorm: 'ada.smith@example.com', clerkUserId: null },
-      { id: 'app_underscore', emailNorm: 'ada_smith@example.com', clerkUserId: null },
+      { id: 'app_ada', emailNorm: 'casey.nguyen@example.com', clerkUserId: null },
+      { id: 'app_underscore', emailNorm: 'casey_nguyen@example.com', clerkUserId: null },
     );
     tables.cfpSubmission.push(
-      { id: 'cfp_accepted', email: 'ada.smith@example.com', clerkUserId: 'user_ada', status: 'ACCEPTED', sessionId: 'sess_ada', firstName: 'Ada', lastName: 'Smith' },
-      { id: 'cfp_declined', email: 'ada.smith@example.com', clerkUserId: 'user_ada', status: 'DECLINED', sessionId: 'sess_declined', firstName: 'Ada', lastName: 'Smith' },
+      { id: 'cfp_accepted', email: 'casey.nguyen@example.com', clerkUserId: 'user_ada', status: 'ACCEPTED', sessionId: 'sess_ada', firstName: 'Casey', lastName: 'Nguyen' },
+      { id: 'cfp_declined', email: 'casey.nguyen@example.com', clerkUserId: 'user_ada', status: 'DECLINED', sessionId: 'sess_declined', firstName: 'Casey', lastName: 'Nguyen' },
     );
     tables.session.push(
-      { id: 'sess_ada', speakerName: ' Ada  Smith', speakerClerkUserId: null, event: { slug: 'ata-2026' } },
-      { id: 'sess_declined', speakerName: 'Ada Smith', speakerClerkUserId: null, event: { slug: 'ata-2026' } },
+      { id: 'sess_ada', speakerName: ' Casey  Nguyen', speakerClerkUserId: null, event: { slug: 'example-conf-2026' } },
+      { id: 'sess_declined', speakerName: 'Casey Nguyen', speakerClerkUserId: null, event: { slug: 'example-conf-2026' } },
     );
     tables.sessionSpeaker.push(
-      { id: 'sp_ada', sessionId: 'sess_ada', name: '  ada   smith ', clerkUserId: null },
-      { id: 'sp_grace', sessionId: 'sess_ada', name: 'Grace Hopper', clerkUserId: null },
+      { id: 'sp_ada', sessionId: 'sess_ada', name: '  casey   nguyen ', clerkUserId: null },
+      { id: 'sp_grace', sessionId: 'sess_ada', name: 'Jordan Chen', clerkUserId: null },
     );
   });
 
@@ -305,7 +305,7 @@ describe('linkSpeakerRecordsForCurrentUser (/profile)', () => {
   });
 
   it("owning an accepted proposal isn't identity: one submitted under an unverified email links nothing (#2001 round 1b)", async () => {
-    // An assistant signed in as themselves submitted "Ada Smith" with Ada's email.
+    // An assistant signed in as themselves submitted "Casey Nguyen" with Casey's email.
     mocks.getCurrentUser.mockResolvedValue({
       id: 'user_ada',
       email: 'assistant@example.com',
@@ -324,10 +324,10 @@ describe('linkSpeakerRecordsForCurrentUser (/profile)', () => {
   it('an owned accepted proposal whose email matches a verified secondary email links (#2001 round 1b)', async () => {
     mocks.getCurrentUser.mockResolvedValue({
       id: 'user_ada',
-      email: 'ada@work.example',
-      verifiedEmails: ['ada@work.example', 'ada.smith@example.com'],
+      email: 'casey@work.example',
+      verifiedEmails: ['casey@work.example', 'casey.nguyen@example.com'],
     });
-    tables.cfpSubmission[0]!.email = ' Ada.Smith@Example.com ';
+    tables.cfpSubmission[0]!.email = ' Casey.Nguyen@Example.com ';
     await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual({
       applicants: 1,
       sessions: 1,
@@ -337,8 +337,8 @@ describe('linkSpeakerRecordsForCurrentUser (/profile)', () => {
     expect(owners('sessionSpeaker')).toEqual(['user_ada', null]);
   });
 
-  it("does not link a session whose primary speaker an organizer changed to Grace", async () => {
-    tables.session[0]!.speakerName = 'Grace Hopper';
+  it('does not link a session whose primary speaker an organizer changed to Jordan', async () => {
+    tables.session[0]!.speakerName = 'Jordan Chen';
     await expect(linkSpeakerRecordsForCurrentUser()).resolves.toEqual({
       applicants: 1,
       sessions: 0,
@@ -348,8 +348,8 @@ describe('linkSpeakerRecordsForCurrentUser (/profile)', () => {
     expect(owners('sessionSpeaker')).toEqual([null, null]);
   });
 
-  it('requires an exact primary-speaker name: "Ada R. Smith" is not linked from "Ada Smith"', async () => {
-    tables.session[0]!.speakerName = 'Ada R. Smith';
+  it('requires an exact primary-speaker name: "Casey R. Nguyen" is not linked from "Casey Nguyen"', async () => {
+    tables.session[0]!.speakerName = 'Casey R. Nguyen';
     await expect(linkSpeakerRecordsForCurrentUser()).resolves.toMatchObject({ sessions: 0, sessionSpeakers: 0 });
     expect(owners('session', 'speakerClerkUserId')).toEqual([null, null]);
   });
@@ -368,10 +368,10 @@ describe('linkSpeakerRecordsForCurrentUser (/profile)', () => {
     expect(owners('sessionSpeaker')).toEqual([null, null]);
   });
 
-  it('links a lone "Mark R. Hinkle" speaker row for "Mark Hinkle" through the unique fallback', async () => {
-    Object.assign(tables.cfpSubmission[0]!, { firstName: 'Mark', lastName: 'Hinkle' });
-    tables.session[0]!.speakerName = 'Mark Hinkle';
-    tables.sessionSpeaker[0]!.name = 'Mark R. Hinkle';
+  it('links a lone "Alex R. Rivera" speaker row for "Alex Rivera" through the unique fallback', async () => {
+    Object.assign(tables.cfpSubmission[0]!, { firstName: 'Alex', lastName: 'Rivera' });
+    tables.session[0]!.speakerName = 'Alex Rivera';
+    tables.sessionSpeaker[0]!.name = 'Alex R. Rivera';
     await expect(linkSpeakerRecordsForCurrentUser()).resolves.toMatchObject({ sessions: 1, sessionSpeakers: 1 });
     expect(owners('sessionSpeaker')).toEqual(['user_ada', null]);
   });
@@ -404,28 +404,28 @@ describe('linkSpeakerRecordsForCurrentUser (/profile)', () => {
 
 describe('organizer speaker account link actions', () => {
   // #2001 round 3: both actions carry what the organizer saw in the modal.
-  const link = (email: string, expectedSpeakerName = 'Ada Smith') =>
+  const link = (email: string, expectedSpeakerName = 'Casey Nguyen') =>
     linkSessionSpeakerAccount({ sessionId: 'sess_ada', email, expectedSpeakerName });
-  const unlink = (expectedClerkUserId = 'user_ada', expectedSpeakerName = 'Ada Smith') =>
+  const unlink = (expectedClerkUserId = 'user_ada', expectedSpeakerName = 'Casey Nguyen') =>
     unlinkSessionSpeakerAccount({ sessionId: 'sess_ada', expectedSpeakerName, expectedClerkUserId });
 
   beforeEach(() => {
     tables.session.push({
       id: 'sess_ada',
-      speakerName: 'Ada Smith',
+      speakerName: 'Casey Nguyen',
       speakerClerkUserId: null,
-      event: { slug: 'ata-2026' },
+      event: { slug: 'example-conf-2026' },
     });
     tables.sessionSpeaker.push(
-      { id: 'sp_ada', sessionId: 'sess_ada', name: 'Ada R. Smith', clerkUserId: null },
-      { id: 'sp_grace', sessionId: 'sess_ada', name: 'Grace Hopper', clerkUserId: null },
+      { id: 'sp_ada', sessionId: 'sess_ada', name: 'Casey R. Nguyen', clerkUserId: null },
+      { id: 'sp_grace', sessionId: 'sess_ada', name: 'Jordan Chen', clerkUserId: null },
     );
-    clerkUsers.push({ id: 'user_ada', emailAddresses: [verified('Ada.Smith@example.com')] });
+    clerkUsers.push({ id: 'user_ada', emailAddresses: [verified('Casey.Nguyen@example.com')] });
   });
 
   it('requires an organizer before reading or writing anything', async () => {
     mocks.requireAdmin.mockRejectedValue(new Error('NEXT_REDIRECT'));
-    await expect(link('ada.smith@example.com')).rejects.toThrow('NEXT_REDIRECT');
+    await expect(link('casey.nguyen@example.com')).rejects.toThrow('NEXT_REDIRECT');
     await expect(unlink()).rejects.toThrow('NEXT_REDIRECT');
     expect(mocks.findUserIdsWithVerifiedEmail).not.toHaveBeenCalled();
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
@@ -433,8 +433,8 @@ describe('organizer speaker account link actions', () => {
   });
 
   it('asks the identity provider for the normalized email and links the one account that verified it exactly', async () => {
-    await expect(link(' Ada.Smith@Example.com ')).resolves.toMatchObject({ ok: true, linked: true });
-    expect(mocks.findUserIdsWithVerifiedEmail).toHaveBeenCalledWith('ada.smith@example.com');
+    await expect(link(' Casey.Nguyen@Example.com ')).resolves.toMatchObject({ ok: true, linked: true });
+    expect(mocks.findUserIdsWithVerifiedEmail).toHaveBeenCalledWith('casey.nguyen@example.com');
     expect(owners('session', 'speakerClerkUserId')).toEqual(['user_ada']);
     expect(owners('sessionSpeaker')).toEqual(['user_ada', null]);
     expect(operations).toEqual(['begin', 'lock:sess_ada', 'update:session', 'update:sessionSpeaker', 'commit']);
@@ -461,17 +461,17 @@ describe('organizer speaker account link actions', () => {
   it('never returns an account whose copy of the address is unverified', async () => {
     clerkUsers.splice(0, 1, {
       id: 'user_ada',
-      emailAddresses: [unverified('ada.smith@example.com'), verified('ada@personal.example')],
+      emailAddresses: [unverified('casey.nguyen@example.com'), verified('casey@personal.example')],
     });
-    await expect(link('ada.smith@example.com')).resolves.toEqual({
+    await expect(link('casey.nguyen@example.com')).resolves.toEqual({
       ok: false,
       error: expect.stringContaining('No account has verified that email yet'),
     });
     expect(owners('session', 'speakerClerkUserId')).toEqual([null]);
   });
 
-  it('matches the email exactly: ada_smith@ never finds the ada.smith@ account', async () => {
-    await expect(link('ada_smith@example.com')).resolves.toEqual({
+  it('matches the email exactly: casey_nguyen@ never finds the casey.nguyen@ account', async () => {
+    await expect(link('casey_nguyen@example.com')).resolves.toEqual({
       ok: false,
       error: expect.stringContaining('No account has verified that email yet'),
     });
@@ -479,14 +479,14 @@ describe('organizer speaker account link actions', () => {
   });
 
   it('refuses an email two accounts verified, and fails closed when Clerk errors', async () => {
-    clerkUsers.push({ id: 'user_b', emailAddresses: [verified('ada.smith@example.com')] });
-    await expect(link('ada.smith@example.com')).resolves.toEqual({
+    clerkUsers.push({ id: 'user_b', emailAddresses: [verified('casey.nguyen@example.com')] });
+    await expect(link('casey.nguyen@example.com')).resolves.toEqual({
       ok: false,
       error: expect.stringContaining('More than one account'),
     });
 
     mocks.findUserIdsWithVerifiedEmail.mockRejectedValueOnce(new Error('clerk down'));
-    await expect(link('ada.smith@example.com')).resolves.toEqual({
+    await expect(link('casey.nguyen@example.com')).resolves.toEqual({
       ok: false,
       error: expect.stringContaining("couldn't be checked"),
     });
@@ -502,7 +502,7 @@ describe('organizer speaker account link actions', () => {
       { id: 'sp_john_a', sessionId: 'sess_ada', name: 'John A. Smith', clerkUserId: null },
       { id: 'sp_john_b', sessionId: 'sess_ada', name: 'John B. Smith', clerkUserId: null },
     );
-    await expect(link('ada.smith@example.com', 'John Smith')).resolves.toEqual({
+    await expect(link('casey.nguyen@example.com', 'John Smith')).resolves.toEqual({
       ok: false,
       error: expect.stringContaining('More than one speaker on this session matches'),
     });
@@ -511,7 +511,7 @@ describe('organizer speaker account link actions', () => {
   });
 
   it('links the session and its unique fallback row, then unlinks both under the lock', async () => {
-    await expect(link('ada.smith@example.com')).resolves.toMatchObject({ ok: true, linked: true });
+    await expect(link('casey.nguyen@example.com')).resolves.toMatchObject({ ok: true, linked: true });
     expect(owners('sessionSpeaker')).toEqual(['user_ada', null]);
 
     operations = [];
@@ -527,7 +527,7 @@ describe('organizer speaker account link actions', () => {
   it('never re-points a speaker linked to a different account', async () => {
     tables.session[0]!.speakerClerkUserId = 'user_grace';
     tables.sessionSpeaker[0]!.clerkUserId = 'user_grace';
-    await expect(link('ada.smith@example.com')).resolves.toEqual({
+    await expect(link('casey.nguyen@example.com')).resolves.toEqual({
       ok: false,
       error: expect.stringContaining('different account'),
     });
@@ -549,13 +549,13 @@ describe('organizer speaker account link actions', () => {
     const UNLINK_CHANGED =
       "This session's speaker or account link changed while you were unlinking. Reopen the session and try again.";
 
-    it('Ada is replaced with Grace while the Clerk lookup runs: nothing is written and the organizer is told', async () => {
+    it('Casey is replaced with Jordan while the Clerk lookup runs: nothing is written and the organizer is told', async () => {
       mocks.findUserIdsWithVerifiedEmail.mockImplementation(async (email: string) => {
         // Another organizer's save lands between the lookup and the lock.
-        tables.session[0]!.speakerName = 'Grace Hopper';
+        tables.session[0]!.speakerName = 'Jordan Chen';
         return lookupVerifiedOwners(email);
       });
-      await expect(link('ada.smith@example.com')).resolves.toEqual({ ok: false, error: LINK_CHANGED });
+      await expect(link('casey.nguyen@example.com')).resolves.toEqual({ ok: false, error: LINK_CHANGED });
       expect(owners('session', 'speakerClerkUserId')).toEqual([null]);
       expect(owners('sessionSpeaker')).toEqual([null, null]);
       // The lookup ran before the transaction (no lock held across Clerk), and
@@ -568,7 +568,7 @@ describe('organizer speaker account link actions', () => {
     });
 
     it('an expected name with a different strict key writes nothing and returns the message', async () => {
-      await expect(link('ada.smith@example.com', 'Grace Hopper')).resolves.toEqual({
+      await expect(link('casey.nguyen@example.com', 'Jordan Chen')).resolves.toEqual({
         ok: false,
         error: LINK_CHANGED,
       });
@@ -578,7 +578,7 @@ describe('organizer speaker account link actions', () => {
     });
 
     it('an expected name differing only in letter case or spacing links', async () => {
-      await expect(link('ada.smith@example.com', '  ada   SMITH ')).resolves.toMatchObject({
+      await expect(link('casey.nguyen@example.com', '  casey   NGUYEN ')).resolves.toMatchObject({
         ok: true,
         linked: true,
         clerkUserId: 'user_ada',
@@ -589,18 +589,18 @@ describe('organizer speaker account link actions', () => {
 
     it('a Link without the expected speaker name is refused before any lookup', async () => {
       await expect(
-        linkSessionSpeakerAccount({ sessionId: 'sess_ada', email: 'ada.smith@example.com' }),
+        linkSessionSpeakerAccount({ sessionId: 'sess_ada', email: 'casey.nguyen@example.com' }),
       ).resolves.toMatchObject({ ok: false });
       expect(mocks.findUserIdsWithVerifiedEmail).not.toHaveBeenCalled();
       expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it('a stale Unlink from the Ada modal never clears the link made for Grace', async () => {
-      tables.session[0]!.speakerName = 'Grace Hopper';
+    it('a stale Unlink from the Casey modal never clears the link made for Jordan', async () => {
+      tables.session[0]!.speakerName = 'Jordan Chen';
       tables.session[0]!.speakerClerkUserId = 'user_grace';
       tables.sessionSpeaker[1]!.clerkUserId = 'user_grace';
-      // Even with Grace's account id, Ada's name is refused.
-      await expect(unlink('user_grace', 'Ada Smith')).resolves.toEqual({
+      // Even with Jordan's account id, Casey's name is refused.
+      await expect(unlink('user_grace', 'Casey Nguyen')).resolves.toEqual({
         ok: false,
         error: UNLINK_CHANGED,
       });
@@ -616,7 +616,7 @@ describe('organizer speaker account link actions', () => {
       expect(owners('session', 'speakerClerkUserId')).toEqual(['user_ada_work']);
       expect(owners('sessionSpeaker')).toEqual(['user_ada_work', null]);
 
-      await expect(unlink('user_ada_work', ' ADA  smith ')).resolves.toMatchObject({
+      await expect(unlink('user_ada_work', ' CASEY  NGUYEN ')).resolves.toMatchObject({
         ok: true,
         linked: false,
       });
@@ -625,28 +625,28 @@ describe('organizer speaker account link actions', () => {
     });
 
     it('speakerNameStillMatches compares strict keys', () => {
-      expect(speakerNameStillMatches('Ada Smith', '  ada   SMITH ')).toBe(true);
-      expect(speakerNameStillMatches('Ada Smith', 'Grace Hopper')).toBe(false);
-      expect(speakerNameStillMatches('Ada Smith', 'Ada R. Smith')).toBe(false);
+      expect(speakerNameStillMatches('Casey Nguyen', '  casey   NGUYEN ')).toBe(true);
+      expect(speakerNameStillMatches('Casey Nguyen', 'Jordan Chen')).toBe(false);
+      expect(speakerNameStillMatches('Casey Nguyen', 'Casey R. Nguyen')).toBe(false);
     });
   });
 });
 
 describe('replacing a linked speaker clears the account link (#2001 round 2)', () => {
   const ADA_PHOTO = 'https://images.example.com/ada-own.png';
-  const ADA_PROFILE_VALUES = [ADA_PHOTO, 'Ada Own Co', 'Ada Own Title', 'Ada own bio', 'ada_own'];
+  const ADA_PROFILE_VALUES = [ADA_PHOTO, 'Casey Own Co', 'Casey Own Title', 'Casey own bio', 'casey_own'];
 
   beforeEach(() => {
     mocks.getCurrentUser.mockResolvedValue({
       id: 'user_ada',
-      email: 'ada.smith@example.com',
-      verifiedEmails: ['ada.smith@example.com'],
+      email: 'casey.nguyen@example.com',
+      verifiedEmails: ['casey.nguyen@example.com'],
     });
-    tables.event.push({ id: 'evt_2026', slug: 'ata-2026' });
+    tables.event.push({ id: 'evt_2026', slug: 'example-conf-2026' });
     tables.session.push({
       id: 'sess_ada',
       eventId: 'evt_2026',
-      title: 'Ada talk',
+      title: 'Casey talk',
       description: null,
       isPublished: true,
       sessionType: 'TALK',
@@ -655,59 +655,59 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
       capacityOverride: null,
       startTime: new Date('2026-03-23T15:00:00Z'),
       endTime: new Date('2026-03-23T16:00:00Z'),
-      speakerName: 'Ada Smith',
-      speakerTitle: 'Imported Ada title',
-      speakerCompany: 'Imported Ada Co',
-      speakerBio: 'Imported Ada bio',
-      speakerPhoto: 'https://cdn.example.com/ada.jpg',
+      speakerName: 'Casey Nguyen',
+      speakerTitle: 'Imported Casey title',
+      speakerCompany: 'Imported Casey Co',
+      speakerBio: 'Imported Casey bio',
+      speakerPhoto: 'https://cdn.example.com/casey.jpg',
       speakerXHandle: null,
       speakerLinkedin: null,
       speakerClerkUserId: null,
       event: {
-        name: 'All Things AI 2026',
-        slug: 'ata-2026',
+        name: 'Example Conf 2026',
+        slug: 'example-conf-2026',
         hashtag: null,
         xHandle: null,
         timezone: 'America/New_York',
         scheduleStatus: 'PUBLISHED',
       },
     });
-    tables.sessionSpeaker.push({ id: 'sp_ada', sessionId: 'sess_ada', name: 'Ada Smith', clerkUserId: null });
+    tables.sessionSpeaker.push({ id: 'sp_ada', sessionId: 'sess_ada', name: 'Casey Nguyen', clerkUserId: null });
     tables.cfpSubmission.push({
       id: 'cfp_ada',
-      email: 'ada.smith@example.com',
+      email: 'casey.nguyen@example.com',
       clerkUserId: 'user_ada',
       status: 'ACCEPTED',
       sessionId: 'sess_ada',
-      firstName: 'Ada',
-      lastName: 'Smith',
+      firstName: 'Casey',
+      lastName: 'Nguyen',
     });
     tables.userProfile.push({
       clerkUserId: 'user_ada',
       avatarUrl: ADA_PHOTO,
-      workplace: 'Ada Own Co',
-      jobTitle: 'Ada Own Title',
-      bio: 'Ada own bio',
+      workplace: 'Casey Own Co',
+      jobTitle: 'Casey Own Title',
+      bio: 'Casey own bio',
       linkedinUrl: null,
-      xHandle: 'ada_own',
+      xHandle: 'casey_own',
       youtubeUrl: null,
       websiteUrl: null,
     });
   });
 
   it('decides by strict name key: a different person unlinks; case and spacing keep the link', () => {
-    const linked = { speakerName: 'Ada Smith', speakerClerkUserId: 'user_ada' };
-    expect(accountUnlinkedBySpeakerNameChange(linked, 'Grace Hopper')).toBe('user_ada');
+    const linked = { speakerName: 'Casey Nguyen', speakerClerkUserId: 'user_ada' };
+    expect(accountUnlinkedBySpeakerNameChange(linked, 'Jordan Chen')).toBe('user_ada');
     expect(accountUnlinkedBySpeakerNameChange(linked, null)).toBe('user_ada');
-    expect(accountUnlinkedBySpeakerNameChange(linked, 'Ada R. Smith')).toBe('user_ada');
-    expect(accountUnlinkedBySpeakerNameChange(linked, '  ada   SMITH ')).toBeNull();
+    expect(accountUnlinkedBySpeakerNameChange(linked, 'Casey R. Nguyen')).toBe('user_ada');
+    expect(accountUnlinkedBySpeakerNameChange(linked, '  casey   NGUYEN ')).toBeNull();
     expect(accountUnlinkedBySpeakerNameChange(linked, undefined)).toBeNull();
     expect(
-      accountUnlinkedBySpeakerNameChange({ speakerName: 'Ada Smith', speakerClerkUserId: null }, 'Grace Hopper'),
+      accountUnlinkedBySpeakerNameChange({ speakerName: 'Casey Nguyen', speakerClerkUserId: null }, 'Jordan Chen'),
     ).toBeNull();
   });
 
-  it("Ada links on /profile, an organizer replaces her with Grace: the public page shows Grace's snapshot, never Ada's profile", async () => {
+  it("Casey links on /profile, an organizer replaces them with Jordan: the public page shows Jordan's snapshot, never Casey's profile", async () => {
     await expect(linkSpeakerRecordsForCurrentUser()).resolves.toMatchObject({
       sessions: 1,
       sessionSpeakers: 1,
@@ -716,11 +716,11 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
 
     operations = [];
     await updateSession('evt_2026', 'sess_ada', {
-      speakerName: 'Grace Hopper',
-      speakerTitle: 'Rear Admiral',
-      speakerCompany: 'US Navy',
-      speakerBio: 'Grace bio',
-      speakerPhoto: 'https://cdn.example.com/grace.jpg',
+      speakerName: 'Jordan Chen',
+      speakerTitle: 'Principal Engineer',
+      speakerCompany: 'Acme Corp',
+      speakerBio: 'Jordan bio',
+      speakerPhoto: 'https://cdn.example.com/jordan.jpg',
     });
     // One transaction: the link lock first, then the session and its speaker rows.
     expect(operations).toEqual([
@@ -733,13 +733,13 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
     expect(owners('session', 'speakerClerkUserId')).toEqual([null]);
     expect(owners('sessionSpeaker')).toEqual([null]);
 
-    const speaker = await findPublicEventSpeaker('ata-2026', 'sess_ada');
-    expect(speaker?.speakerName).toBe('Grace Hopper');
+    const speaker = await findPublicEventSpeaker('example-conf-2026', 'sess_ada');
+    expect(speaker?.speakerName).toBe('Jordan Chen');
     expect(speaker?.display).toEqual({
-      photo: 'https://cdn.example.com/grace.jpg',
-      company: 'US Navy',
-      jobTitle: 'Rear Admiral',
-      bio: 'Grace bio',
+      photo: 'https://cdn.example.com/jordan.jpg',
+      company: 'Acme Corp',
+      jobTitle: 'Principal Engineer',
+      bio: 'Jordan bio',
       linkedinUrl: null,
       xHandle: null,
       youtubeUrl: null,
@@ -749,25 +749,25 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
     for (const leaked of ADA_PROFILE_VALUES) expect(text).not.toContain(leaked);
   });
 
-  it("a letter-case or spacing edit keeps the link, and Ada's profile still shows", async () => {
+  it("a letter-case or spacing edit keeps the link, and Casey's profile still shows", async () => {
     await linkSpeakerRecordsForCurrentUser();
     operations = [];
     await updateSession('evt_2026', 'sess_ada', {
-      speakerName: '  ada   SMITH ',
+      speakerName: '  casey   NGUYEN ',
       speakerBio: 'Edited imported bio',
     });
     expect(operations).toEqual(['begin', 'lock:sess_ada', 'update:session', 'commit']);
     expect(owners('session', 'speakerClerkUserId')).toEqual(['user_ada']);
     expect(owners('sessionSpeaker')).toEqual(['user_ada']);
 
-    const speaker = await findPublicEventSpeaker('ata-2026', 'sess_ada');
-    expect(speaker?.display).toMatchObject({ photo: ADA_PHOTO, bio: 'Ada own bio' });
+    const speaker = await findPublicEventSpeaker('example-conf-2026', 'sess_ada');
+    expect(speaker?.display).toMatchObject({ photo: ADA_PHOTO, bio: 'Casey own bio' });
   });
 
   it('a save that does not write the speaker name takes no lock and keeps the link', async () => {
     await linkSpeakerRecordsForCurrentUser();
     operations = [];
-    await updateSession('evt_2026', 'sess_ada', { title: 'Ada talk, revised' });
+    await updateSession('evt_2026', 'sess_ada', { title: 'Casey talk, revised' });
     expect(operations).toEqual(['update:session']);
     expect(owners('session', 'speakerClerkUserId')).toEqual(['user_ada']);
   });
@@ -780,12 +780,12 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
       role: 'event_admin',
     };
 
-    it('update_speaker replacing Ada with Grace clears both links in the locked write', async () => {
+    it('update_speaker replacing Casey with Jordan clears both links in the locked write', async () => {
       await linkSpeakerRecordsForCurrentUser();
       operations = [];
       const { updateSpeaker } = await import('@/lib/mcp-tools/handlers');
       await updateSpeaker(
-        { sessionId: 'sess_ada', speakerName: 'Grace Hopper', speakerBio: 'Grace bio' },
+        { sessionId: 'sess_ada', speakerName: 'Jordan Chen', speakerBio: 'Jordan bio' },
         ctx,
       );
       expect(operations).toEqual([
@@ -802,11 +802,11 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
     it('update_session with a same-key name keeps the link; a different speaker clears it', async () => {
       await linkSpeakerRecordsForCurrentUser();
       const { updateSession: mcpUpdateSession } = await import('@/lib/mcp-tools/handlers');
-      await mcpUpdateSession({ sessionId: 'sess_ada', speakerName: 'ADA smith' }, ctx);
+      await mcpUpdateSession({ sessionId: 'sess_ada', speakerName: 'CASEY nguyen' }, ctx);
       expect(owners('session', 'speakerClerkUserId')).toEqual(['user_ada']);
       expect(owners('sessionSpeaker')).toEqual(['user_ada']);
 
-      await mcpUpdateSession({ sessionId: 'sess_ada', speakerName: 'Grace Hopper' }, ctx);
+      await mcpUpdateSession({ sessionId: 'sess_ada', speakerName: 'Jordan Chen' }, ctx);
       expect(owners('session', 'speakerClerkUserId')).toEqual([null]);
       expect(owners('sessionSpeaker')).toEqual([null]);
     });

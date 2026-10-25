@@ -95,8 +95,8 @@ describe('support desk rendered contracts (#1602)', () => {
     mocks.getCurrentSubject.mockResolvedValue('clerk-1');
     mocks.eventFindUnique.mockResolvedValue({
       id: 'event-1',
-      slug: 'ata',
-      name: 'All Things AI',
+      slug: 'example-conf',
+      name: 'Example Conf',
     });
     mocks.savedViewFindMany.mockResolvedValue([]);
     mocks.memberFindMany.mockResolvedValue([]);
@@ -162,7 +162,7 @@ describe('support desk rendered contracts (#1602)', () => {
 
   it('renders the line-list queue metrics, bounded panel link, and Priority column/badges', async () => {
     const page = await SupportDeskPage({
-      params: Promise.resolve({ slug: 'ata' }),
+      params: Promise.resolve({ slug: 'example-conf' }),
       searchParams: Promise.resolve({}),
     });
     const html = renderToStaticMarkup(page);
@@ -198,7 +198,7 @@ describe('support desk rendered contracts (#1602)', () => {
     mocks.caseCount.mockResolvedValue(3);
 
     const page = await SupportDeskPage({
-      params: Promise.resolve({ slug: 'ata' }),
+      params: Promise.resolve({ slug: 'example-conf' }),
       searchParams: Promise.resolve({
         queue: 'general',
         priority: 'HIGH',
@@ -227,7 +227,7 @@ describe('support desk rendered contracts (#1602)', () => {
     ]);
 
     const page = await SupportDeskPage({
-      params: Promise.resolve({ slug: 'ata' }),
+      params: Promise.resolve({ slug: 'example-conf' }),
       searchParams: Promise.resolve({
         view: ['view-stale', 'ignored-view'],
       }),
@@ -244,7 +244,7 @@ describe('support desk rendered contracts (#1602)', () => {
 
   it('keeps an edited URL with an unknown queue as a visible no-match filter', async () => {
     const page = await SupportDeskPage({
-      params: Promise.resolve({ slug: 'ata' }),
+      params: Promise.resolve({ slug: 'example-conf' }),
       searchParams: Promise.resolve({ queue: 'missing-queue' }),
     });
     const html = renderToStaticMarkup(page);

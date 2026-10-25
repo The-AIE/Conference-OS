@@ -26,26 +26,26 @@ import { RecordingEventView } from '@/components/recording-event-view';
 import { loadRecordingEventSession } from '@/lib/recording-event-server';
 
 const SESSION = {
-  speakerName: 'Mark Hinkle',
-  speakerCompany: 'Peripety Labs',
+  speakerName: 'Alex Rivera',
+  speakerCompany: 'Acme Corp',
   tags: ['Workshop'],
-  slidesUrl: 'https://github.com/mrhinkle/VibeCoding-a-Website',
-  virtualSession: { youtubeVideoId: 'fhn3VzJ7Yno' },
+  slidesUrl: 'https://slides.example.org/example-workshop',
+  virtualSession: { youtubeVideoId: 'examplerec1' },
 };
 
 function render() {
   const root = document.createElement('div');
   root.innerHTML = renderToStaticMarkup(
     createElement(RecordingEventView, {
-      youtubeId: 'fhn3VzJ7Yno',
+      youtubeId: 'examplerec1',
       event: {
-        name: 'Vibe Coding a Website (For Non-Technical Users)',
-        description: 'From a business idea to a live website in about an hour.',
+        name: 'Example Workshop: Ship a Page',
+        description: 'A fictional workshop session used as sample copy.',
         startDate: new Date('2026-04-20T16:00:00Z'),
         endDate: new Date('2026-04-20T16:53:00Z'),
         timezone: 'America/New_York',
-        bannerUrl: 'https://i.ytimg.com/vi/fhn3VzJ7Yno/hqdefault.jpg',
-        websiteUrl: 'https://www.meetup.com/all-things-ai-live/events/314210555/',
+        bannerUrl: 'https://i.ytimg.com/vi/examplerec1/hqdefault.jpg',
+        websiteUrl: 'https://events.example.org/sessions/example-workshop',
       },
       session: SESSION,
     })
@@ -57,24 +57,24 @@ describe('RecordingEventView', () => {
   it('leads with the recording: title, date, presenter, poster and a Watch on YouTube CTA', () => {
     const root = render();
     expect(root.querySelector('h1')?.textContent).toBe(
-      'Vibe Coding a Website (For Non-Technical Users)'
+      'Example Workshop: Ship a Page'
     );
     const text = root.textContent ?? '';
     expect(text).toContain('Recorded April 20, 2026');
-    expect(text).toContain('Mark Hinkle, Peripety Labs');
+    expect(text).toContain('Alex Rivera, Acme Corp');
     expect(text).toContain('53 min');
     expect(text).toContain('Workshop');
 
     const watch = root.querySelector('[data-testid="recording-watch-cta"]');
-    expect(watch?.getAttribute('href')).toBe('https://www.youtube.com/watch?v=fhn3VzJ7Yno');
+    expect(watch?.getAttribute('href')).toBe('https://www.youtube.com/watch?v=examplerec1');
     expect(watch?.getAttribute('target')).toBe('_blank');
 
     const poster = root.querySelector('[data-testid="recording-player-poster"] img');
-    expect(poster?.getAttribute('src')).toBe('https://i.ytimg.com/vi/fhn3VzJ7Yno/hqdefault.jpg');
+    expect(poster?.getAttribute('src')).toBe('https://i.ytimg.com/vi/examplerec1/hqdefault.jpg');
 
     const hrefs = [...root.querySelectorAll('a')].map((a) => a.getAttribute('href'));
-    expect(hrefs).toContain('https://www.meetup.com/all-things-ai-live/events/314210555/');
-    expect(hrefs).toContain('https://github.com/mrhinkle/VibeCoding-a-Website');
+    expect(hrefs).toContain('https://events.example.org/sessions/example-workshop');
+    expect(hrefs).toContain('https://slides.example.org/example-workshop');
     expect(hrefs).toContain('/#past');
     // The player iframe is created only on click.
     expect(root.querySelector('iframe')).toBeNull();
@@ -93,11 +93,11 @@ describe('loadRecordingEventSession', () => {
     mocks.sessionCount.mockResolvedValue(1);
     mocks.sessionFindMany.mockResolvedValue([SESSION]);
     expect(await loadRecordingEventSession({ id: 'e', status: 'COMPLETED' })).toEqual({
-      youtubeId: 'fhn3VzJ7Yno',
-      speakerName: 'Mark Hinkle',
-      speakerCompany: 'Peripety Labs',
+      youtubeId: 'examplerec1',
+      speakerName: 'Alex Rivera',
+      speakerCompany: 'Acme Corp',
       tags: ['Workshop'],
-      slidesUrl: 'https://github.com/mrhinkle/VibeCoding-a-Website',
+      slidesUrl: 'https://slides.example.org/example-workshop',
     });
   });
 

@@ -236,11 +236,11 @@ describe('registration contact verification (#290)', () => {
       const issued = issueEmailVerifyToken(now);
       const url = buildEmailVerifyUrl(
         'https://app.example.com',
-        'all-things-ai',
+        'example-conf',
         issued.token
       );
       expect(url).toBe(
-        `https://app.example.com/events/all-things-ai/verify/email?token=${encodeURIComponent(issued.token)}`
+        `https://app.example.com/events/example-conf/verify/email?token=${encodeURIComponent(issued.token)}`
       );
       // Raw token is in the link; hash is never exposed
       expect(url).not.toContain(issued.tokenHash);

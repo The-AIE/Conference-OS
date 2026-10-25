@@ -52,21 +52,21 @@ describe('Slack webhook boundary', () => {
 
   it('formats plain-text fallback and Slack blocks within provider limits', () => {
     const payload = formatSlackMessage({
-      eventName: 'All Things AI',
+      eventName: 'Example Conf',
       title: 'Schedule update',
       body: 'Doors open at 8:00 AM.',
       details: [{ label: 'Audience', value: 'Confirmed attendees' }],
     });
 
     expect(payload.text).toBe(
-      'All Things AI: Schedule update — Doors open at 8:00 AM.'
+      'Example Conf: Schedule update — Doors open at 8:00 AM.'
     );
     expect(payload.blocks).toEqual([
       {
         type: 'header',
         text: {
           type: 'plain_text',
-          text: 'All Things AI: Schedule update',
+          text: 'Example Conf: Schedule update',
           emoji: true,
         },
       },
