@@ -34,7 +34,7 @@ export function utmSourceForChannel(channel: ChannelHint): string {
 
 /**
  * Build a stable utm_campaign slug from event + intent.
- * Example: all-things-ai-2027_early_bird
+ * Example: example-conf-2027_early_bird
  */
 export function buildUtmCampaign(
   eventSlug: string,

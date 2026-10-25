@@ -19,16 +19,16 @@ vi.mock('@/lib/public-event-access', () => ({
 }));
 
 vi.mock('@/lib/public-app-url', () => ({
-  resolvePublicAppOrigin: () => 'https://events.allthingsai.org',
+  resolvePublicAppOrigin: () => 'https://events.example.org',
 }));
 
 import { GET } from '../../src/app/(public)/events/[eventSlug]/calendar.ics/route';
 
 const SUMMIT_ROW = {
-  slug: 'all-things-ai-executive-summit-2027',
-  name: 'All Things AI Executive Summit',
+  slug: 'example-conf-summit-2027',
+  name: 'Example Conf Summit',
   description:
-    'An AI business summit for executives, the day after All Things AI 2027. A separate event with screened participation.',
+    'A one-day summit for operators, the day after Example Conf. A separate event with screened participation.',
   startDate: new Date('2027-04-21T12:00:00.000Z'),
   endDate: new Date('2027-04-21T22:00:00.000Z'),
   timezone: 'America/New_York',
@@ -36,11 +36,11 @@ const SUMMIT_ROW = {
   updatedAt: new Date('2026-09-27T12:00:00.000Z'),
   visibility: 'PUBLIC',
   accessPasswordHash: null,
-  venue: { name: 'Venue to be announced', address: '', city: 'Raleigh', state: 'NC', zip: null },
+  venue: { name: 'Venue to be announced', address: '', city: 'Example City', state: 'EX', zip: null },
 };
 
 function call(slug: string) {
-  const req = new NextRequest(`https://events.allthingsai.org/events/${slug}/calendar.ics`);
+  const req = new NextRequest(`https://events.example.org/events/${slug}/calendar.ics`);
   return GET(req, { params: Promise.resolve({ eventSlug: slug }) });
 }
 
@@ -57,13 +57,13 @@ describe('GET /events/[eventSlug]/calendar.ics', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('text/calendar; charset=utf-8');
     expect(res.headers.get('content-disposition')).toBe(
-      'attachment; filename="all-things-ai-executive-summit-2027.ics"'
+      'attachment; filename="example-conf-summit-2027.ics"'
     );
     const body = await res.text();
     expect(body).toContain('\r\nDTSTART;VALUE=DATE:20270421\r\n');
     expect(body).toContain('\r\nDTEND;VALUE=DATE:20270422\r\n');
-    expect(body).toContain('\r\nSUMMARY:All Things AI Executive Summit\r\n');
-    expect(body).toContain('\r\nLOCATION:Venue to be announced\\, Raleigh\\, NC\r\n');
+    expect(body).toContain('\r\nSUMMARY:Example Conf Summit\r\n');
+    expect(body).toContain('\r\nLOCATION:Venue to be announced\\, Example City\\, EX\r\n');
     expect(res.headers.get('cache-control')).toBe('private, no-store');
     expect(mocks.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { slug: SUMMIT_ROW.slug } })

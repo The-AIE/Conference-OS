@@ -12,7 +12,7 @@ vi.mock('@/lib/db', () => ({
 }));
 
 import type { HomeRenderContext } from '@/components/homepage-renderers';
-import { loadTrackRecordData, renderTrackRecord } from '@/components/homepage/track-record';
+import { loadTrackRecordData, renderTrackRecord, resolveHostedHistory } from '@/components/homepage/track-record';
 import {
   DEFAULT_TRACK_RECORD_TITLE,
   parseTrackRecordConfig,
@@ -252,6 +252,15 @@ describe('TRACK_RECORD loader', () => {
   it.each(['P2021', 'P2022'])('degrades quietly when storage is unavailable (%s)', async (code) => {
     MEETUPS.mockRejectedValue(Object.assign(new Error('unavailable'), { code }));
     await expect(loadTrackRecordData(ARGS)).resolves.toEqual({});
+  });
+
+  it('draws no section when history rows exist but no hosted class is configured', () => {
+    expect(resolveHostedHistory(HISTORY, undefined)).toBeNull();
+    expect(resolveHostedHistory(HISTORY, '  ')).toBeNull();
+    expect(resolveHostedHistory(HISTORY, 'partner')).toBeNull();
+    expect(resolveHostedHistory(HISTORY, HOSTED)?.length).toBeGreaterThan(0);
+    // Nothing to accept or reject: an unconfigured install with no rows is fine.
+    expect(resolveHostedHistory([], undefined)).toEqual([]);
   });
 
   it('rethrows other failures for the section-data aggregator to contain', async () => {

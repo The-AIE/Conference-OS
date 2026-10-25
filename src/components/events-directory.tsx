@@ -168,11 +168,9 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
             />
           ) : (
             /*
-             * Banner fallback. This was the All Things AI wordmark, which put one
-             * conference's brand on every bannerless event card — including other
-             * organizers' events and the demo. A typographic placeholder names the
-             * event it stands in for instead, and cannot go stale when branding
-             * changes. aria-hidden because the card's own <h3> already carries the
+             * Banner fallback. A typographic placeholder names the event it stands
+             * in for, so a bannerless card does not inherit another event's
+             * brand. aria-hidden because the card's own <h3> already carries the
              * name to assistive tech.
              */
             <div

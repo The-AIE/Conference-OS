@@ -82,7 +82,6 @@ export default async function ScholarshipPage({
   params,
 }: ScholarshipPageProps) {
   const { eventSlug } = await params;
-  const isAtai2027 = eventSlug === "all-things-ai-2027";
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: {
@@ -101,41 +100,16 @@ export default async function ScholarshipPage({
         {/* Header */}
         <div className="text-center mb-12">
           <h1 className="text-4xl sm:text-5xl font-bold text-slate-900 dark:text-white mb-4">
-            {event.name}{" "}
-            {isAtai2027 ? "Ada Lovelace Scholarships" : "Scholarships"}
+            {event.name} Scholarships
           </h1>
           <p className="text-xl text-slate-600 dark:text-slate-300 mb-6">
-            {isAtai2027
-              ? "Ada Lovelace saw possibilities for computers beyond calculation. We see that same horizon in AI, and we want everyone to participate. These scholarships help students, career changers and people historically underrepresented in technology build practical skills."
-              : "We believe in making tech events accessible to everyone. Our scholarships remove barriers and support diverse voices."}
+            We believe in making tech events accessible to everyone. Our scholarships remove barriers and support diverse voices.
           </p>
-
-          {isAtai2027 && (
-            <div className="mx-auto mb-8 max-w-3xl rounded-xl bg-nebula-50 p-6 text-left text-slate-800 dark:bg-slate-800 dark:text-slate-100">
-              <p className="mb-3 text-lg font-semibold">
-                1,000+ scholarships in 2026. 500 guaranteed in 2027.
-              </p>
-              <p>
-                More scholarships may be available based on attendance and
-                sponsorship. Sponsors fund seats; a nonprofit partner selects
-                participants. Every sponsor is recognized for helping future AI
-                leaders and a diverse North Carolina workforce take part.
-              </p>
-            </div>
-          )}
 
           {!event.scholarshipOpen && (
             <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-900 rounded-lg p-4 mb-8 inline-block">
               <p className="text-amber-900 dark:text-amber-200 font-medium">
                 Scholarship applications are currently closed. Check back soon!
-                {isAtai2027 && (
-                  <Link
-                    href={`/events/${eventSlug}/save-the-date`}
-                    className="ml-2 underline underline-offset-4"
-                  >
-                    Get application announcements
-                  </Link>
-                )}
               </p>
             </div>
           )}
@@ -192,7 +166,7 @@ export default async function ScholarshipPage({
                 aria-hidden="true"
               />
               <span>
-                {isAtai2027
+                {eventSlug === "all-things-ai-2027"
                   ? "Conference sessions; training workshop access depends on the scholarship awarded"
                   : "Access to all sessions and workshops"}
               </span>

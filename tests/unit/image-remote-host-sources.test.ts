@@ -20,8 +20,8 @@ describe('imageRemoteHostSources', () => {
   });
 
   it('accepts hostnames and emits https origins', () => {
-    expect(imageRemoteHostSources('allthingsai-org.vercel.app')).toEqual([
-      'https://allthingsai-org.vercel.app',
+    expect(imageRemoteHostSources('cdn.example.org')).toEqual([
+      'https://cdn.example.org',
     ]);
     expect(imageRemoteHostSources('a.example.org, b.example.org')).toEqual([
       'https://a.example.org',

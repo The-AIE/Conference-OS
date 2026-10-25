@@ -2,7 +2,6 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import Atai2027Prospectus from "@/components/prospectus/atai-2027-prospectus";
 import { prisma } from "@/lib/db";
 import { boothAvailability } from "@/lib/services/sponsorship-read";
 import {
@@ -13,8 +12,8 @@ import {
 } from "@/lib/prospectus-pdf";
 import { publicContactEmail } from "@/lib/placeholder-contact";
 import { eventPageTitle } from "@/lib/page-title";
-import { notFound } from "next/navigation";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { Check, Download, Mail, Store } from "lucide-react";
 
 export async function generateMetadata({
@@ -57,14 +56,31 @@ export default async function ProspectusPage({
   params: Promise<{ eventSlug: string }>;
 }) {
   const { eventSlug } = await params;
-  // The 2027 public prospectus is editorial HTML. Commercial terms are sent directly.
+  // Commercial terms for this event are shared directly, never published from
+  // the database. Keep it withheld until its data moves out of this install.
   if (eventSlug === "all-things-ai-2027") {
-    const publishedEvent = await prisma.event.findUnique({
+    const withheldEvent = await prisma.event.findUnique({
       where: { slug: eventSlug },
       select: { id: true },
     });
-    if (!publishedEvent) notFound();
-    return <Atai2027Prospectus />;
+    if (!withheldEvent) notFound();
+    return (
+      <main className="mx-auto max-w-2xl px-4 py-16 text-center">
+        <h1 className="text-2xl font-bold md:text-3xl">Sponsorship opportunities</h1>
+        <p className="mt-4 text-muted-foreground">
+          Our team shares package details directly. Get in touch to hear what
+          fits.
+        </p>
+        <p className="mt-6">
+          <Link
+            href={`/events/${eventSlug}/sponsors`}
+            className="text-primary hover:underline"
+          >
+            Back to sponsors
+          </Link>
+        </p>
+      </main>
+    );
   }
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
@@ -100,8 +116,7 @@ export default async function ProspectusPage({
         <h1 className="text-2xl font-bold md:text-3xl">Sponsorship Prospectus</h1>
         <p className="mt-2 text-muted-foreground">{event.name}</p>
         <p className="mx-auto mt-4 max-w-2xl text-sm text-muted-foreground">
-          Put your brand in front of the businesses building with AI — on stage, on the expo floor, in email
-          mailings to an audience of 80,000+, and in your own virtual booth on the event site.
+          Put your brand in front of the people at the event — on stage, on the expo floor, in email, and in a virtual booth on the event site.
         </p>
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           {contactEmail && (

@@ -168,7 +168,7 @@ describe('formatCfpCloseDate (#1367)', () => {
   });
 });
 
-const EVENT_SLUG = 'all-things-ai-2027';
+const EVENT_SLUG = 'example-conf-2027';
 const params = Promise.resolve({ eventSlug: EVENT_SLUG });
 
 function mockEvent(overrides: {
@@ -178,8 +178,8 @@ function mockEvent(overrides: {
   endDate?: Date | null;
 }) {
   mocks.eventFindUnique.mockResolvedValue({
-    id: 'evt_ata_2027',
-    name: 'All Things AI 2027',
+    id: 'evt_example_2027',
+    name: 'Example Conf',
     slug: EVENT_SLUG,
     cfpOpen: overrides.cfpOpen,
     cfpCloseDate: overrides.cfpCloseDate,
@@ -220,7 +220,9 @@ describe('public CFP page wiring (#1367)', () => {
     expect(markup).toContain(
       `/sign-up?redirect_url=${encodeURIComponent(`/events/${EVENT_SLUG}/cfp`)}`
     );
-    expect(markup).toContain('https://allthingsai.org/speak');
+    expect(markup).toContain(
+      'A strong talk is a specific story from work: what you built'
+    );
     expect(markup).not.toContain('name="firstName"');
     expect(mocks.loadPastTalkExamples).not.toHaveBeenCalled();
   });
@@ -300,7 +302,7 @@ describe('public CFP page wiring (#1367)', () => {
     expect(markup).not.toContain('February 1, 2027');
     expect(markup.match(/1 February 2027/g)).toHaveLength(1);
     expect(mocks.loadPastTalkExamples).toHaveBeenCalledWith({
-      eventId: 'evt_ata_2027',
+      eventId: 'evt_example_2027',
       limit: 5,
     });
   });

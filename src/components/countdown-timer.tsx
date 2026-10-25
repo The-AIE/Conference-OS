@@ -5,8 +5,7 @@
 'use client';
 
 /*
- * CountdownTimer: ticks down to a real event's start date. Matches
- * allthingsai.org's ConferenceCountdownHero treatment — mono digits,
+ * CountdownTimer: ticks down to a real event's start date. Mono digits,
  * brand blue, dark space section.
  */
 

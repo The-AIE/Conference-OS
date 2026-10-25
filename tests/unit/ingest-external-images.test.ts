@@ -40,8 +40,8 @@ const PUBLIC_IP = '93.184.216.34';
 const TEST_APP_ID = 'app-test';
 const UT_HOSTED = `https://${TEST_APP_ID}.ufs.sh/f/already-migrated.png`;
 const FOREIGN_UT = 'https://app-a.ufs.sh/f/from-other-install.png';
-const LEGACY_A = 'https://allthingsai-org.vercel.app/speakers/ada.png';
-const LEGACY_B = 'https://allthingsai-org.vercel.app/sponsors/acme.png';
+const LEGACY_A = 'https://assets.example.org/speakers/ada.png';
+const LEGACY_B = 'https://assets.example.org/sponsors/acme.png';
 const LEGACY_C = 'https://cdn.example.org/banners/hero.png';
 const BLOB_SLIDES =
   'https://sosvp9xfgksz7366.public.blob.vercel-storage.com/2026/talk.pptx';
@@ -188,7 +188,7 @@ describe('classifyAssetUrl', () => {
     const classified = classifyAssetUrl(LEGACY_A);
     expect(classified).toMatchObject({
       kind: 'external',
-      host: 'allthingsai-org.vercel.app',
+      host: 'assets.example.org',
     });
   });
 
@@ -898,13 +898,13 @@ describe('ingestExternalImages', () => {
     expect(report.relative).toBe(1);
     expect(report.byHostAndTable).toEqual([
       {
-        host: 'allthingsai-org.vercel.app',
+        host: 'assets.example.org',
         table: 'SessionSpeaker',
         column: 'imageUrl',
         count: 2,
       },
       {
-        host: 'allthingsai-org.vercel.app',
+        host: 'assets.example.org',
         table: 'Sponsor',
         column: 'logoUrl',
         count: 1,
@@ -922,7 +922,7 @@ describe('ingestExternalImages', () => {
         count: 1,
       },
     ]);
-    expect(formatIngestReport(report)).toContain('allthingsai-org.vercel.app');
+    expect(formatIngestReport(report)).toContain('assets.example.org');
     expect(formatIngestReport(report)).toContain('SessionSpeaker.imageUrl');
   });
 

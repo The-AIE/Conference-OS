@@ -6,7 +6,6 @@
 
 import { useState } from "react";
 import { ExternalLink, Users } from "lucide-react";
-import { MEETUP_GROUP_URL } from "@/lib/meetup-shared";
 
 export type MeetupLinkCardInitial = {
   proConfigured: boolean;
@@ -93,18 +92,9 @@ export function MeetupLinkCard({ initial }: MeetupLinkCardProps) {
             Meetup community
           </h2>
           <p className="mt-1 text-sm text-gray-600">
-            Link your{" "}
-            <a
-              href={MEETUP_GROUP_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-[#0055FF] hover:underline"
-            >
-              All Things AI Meetup
-            </a>{" "}
-            membership so we can show it on your profile and credit meetups
-            attended toward karma. We never show your Meetup profile without
-            your consent.
+            Link your Meetup membership so we can show it on your profile and
+            credit meetups attended toward karma. We never show your Meetup
+            profile without your consent.
           </p>
         </div>
       </div>
@@ -117,7 +107,7 @@ export function MeetupLinkCard({ initial }: MeetupLinkCardProps) {
           <p className="font-medium">
             {view.isGroupMember === false
               ? "Meetup profile linked"
-              : "ATA Meetup member"}
+              : "Meetup member"}
           </p>
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
             {typeof view.meetupsAttended === "number" ? (

@@ -35,9 +35,9 @@ describe('isValidUrlOrPath', () => {
   });
 
   it('accepts schemeless bare domains (#1115)', () => {
-    expect(isValidUrlOrPath('https://www.facebook.com/AllThingsAI')).toBe(true);
-    expect(isValidUrlOrPath('www.facebook.com/AllThingsAI')).toBe(true);
-    expect(isValidUrlOrPath('facebook.com/allthingsai')).toBe(true);
+    expect(isValidUrlOrPath('https://www.facebook.com/ExampleConf')).toBe(true);
+    expect(isValidUrlOrPath('www.facebook.com/ExampleConf')).toBe(true);
+    expect(isValidUrlOrPath('facebook.com/exampleconf')).toBe(true);
     expect(isValidUrlOrPath('example.com')).toBe(true);
   });
 
@@ -101,24 +101,24 @@ describe('isValidUrlOrPath', () => {
 
 describe('schemeless bare domain helpers (#1115)', () => {
   it('detects and normalizes host/path pastes without a scheme', () => {
-    expect(isSchemelessBareDomain('www.facebook.com/AllThingsAI')).toBe(true);
-    expect(isSchemelessBareDomain('facebook.com/allthingsai')).toBe(true);
-    expect(normalizeSchemelessBareDomain('www.facebook.com/AllThingsAI')).toBe(
-      'https://www.facebook.com/AllThingsAI'
+    expect(isSchemelessBareDomain('www.facebook.com/ExampleConf')).toBe(true);
+    expect(isSchemelessBareDomain('facebook.com/exampleconf')).toBe(true);
+    expect(normalizeSchemelessBareDomain('www.facebook.com/ExampleConf')).toBe(
+      'https://www.facebook.com/ExampleConf'
     );
-    expect(normalizeSchemelessBareDomain('facebook.com/allthingsai')).toBe(
-      'https://facebook.com/allthingsai'
+    expect(normalizeSchemelessBareDomain('facebook.com/exampleconf')).toBe(
+      'https://facebook.com/exampleconf'
     );
   });
 
   it('does not rewrite already-schemed or site-relative values', () => {
-    expect(isSchemelessBareDomain('https://www.facebook.com/AllThingsAI')).toBe(
+    expect(isSchemelessBareDomain('https://www.facebook.com/ExampleConf')).toBe(
       false
     );
     expect(isSchemelessBareDomain('/brand/logo.svg')).toBe(false);
     expect(
-      normalizeSchemelessBareDomain('https://www.facebook.com/AllThingsAI')
-    ).toBe('https://www.facebook.com/AllThingsAI');
+      normalizeSchemelessBareDomain('https://www.facebook.com/ExampleConf')
+    ).toBe('https://www.facebook.com/ExampleConf');
     expect(normalizeSchemelessBareDomain('/brand/logo.svg')).toBe(
       '/brand/logo.svg'
     );

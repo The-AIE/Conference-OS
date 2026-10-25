@@ -3,10 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 /*
- * SpaceBackground: Animated space-themed background layer, ported from
- * allthingsai.org's component of the same name (mrhinkle/allthingsai-org)
- * to match the conference site template's hero/footer treatment to the
- * parent brand.
+ * SpaceBackground: animated space-themed background layer for the public
+ * template's hero and footer.
  *
  * - Procedural twinkling star field with varied sizes (no images needed)
  * - Larger "accent" stars with prominent glow halos
@@ -230,7 +228,7 @@ export function SpaceBackground({
         return (
           <div
             key={`shooting-${i}`}
-            className="ata-shooting-star"
+            className="shooting-star"
             style={{
               left: serializeSpaceDimension(startX, '%'),
               top: serializeSpaceDimension(startY, '%'),

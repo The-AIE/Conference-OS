@@ -12,18 +12,18 @@ import {
 } from '@/components/homepage/home-hero';
 import type { HomeRenderContext } from '@/components/homepage-renderers';
 
-const EVENT_PATH = '/events/all-things-ai-2027';
-const MEETUP = 'https://www.meetup.com/all-things-ai-live/';
+const EVENT_PATH = '/events/example-conf-2027';
+const MEETUP = 'https://www.meetup.com/example-conf/';
 
 const featured = {
   eventType: 'CONFERENCE',
-  name: 'All Things AI 2027',
+  name: 'Example Conf 2027',
   description: null,
   startDate: new Date('2027-04-18T12:00:00Z'),
   endDate: new Date('2027-04-20T12:00:00Z'),
-  slug: 'all-things-ai-2027',
+  slug: 'example-conf-2027',
   scheduleStatus: null,
-  venue: { name: 'Raleigh Convention Center', city: 'Raleigh' },
+  venue: { name: 'Example Hall', city: 'Example City' },
 } satisfies HomeRenderContext['featured'];
 
 function context(overrides: Partial<HomeRenderContext> = {}): HomeRenderContext {
@@ -41,7 +41,7 @@ function context(overrides: Partial<HomeRenderContext> = {}): HomeRenderContext 
 }
 
 const FULL = {
-  eyebrow: '  All Things AI  ',
+  eyebrow: '  Example Conf  ',
   headline: ' We have a track record. ',
   subhead: ' We built experiences that help people learn. ',
   primaryCta: { label: ' See what is next ', href: ' /events ' },
@@ -49,7 +49,7 @@ const FULL = {
   media: {
     videoUrl: 'https://cdn.example.com/sizzle.mp4',
     posterUrl: '/brand/hero-poster.webp',
-    alt: ' Attendees at All Things AI ',
+    alt: ' Attendees at Example Conf ',
   },
   unknown: 'dropped',
 };
@@ -62,7 +62,7 @@ function markup(config: Record<string, unknown>, ctx = context()): string {
 describe('HOME_HERO config parser (#1983)', () => {
   it('parses a full config, trimming strings and dropping unknown keys', () => {
     expect(parseHomeHeroConfig(FULL)).toEqual({
-      eyebrow: 'All Things AI',
+      eyebrow: 'Example Conf',
       headline: 'We have a track record.',
       subhead: 'We built experiences that help people learn.',
       primaryCta: { label: 'See what is next', href: '/events' },
@@ -70,7 +70,7 @@ describe('HOME_HERO config parser (#1983)', () => {
       media: {
         videoUrl: 'https://cdn.example.com/sizzle.mp4',
         posterUrl: '/brand/hero-poster.webp',
-        alt: 'Attendees at All Things AI',
+        alt: 'Attendees at Example Conf',
       },
       showNextEvent: true,
     });
@@ -144,12 +144,12 @@ describe('HOME_HERO renderer (#1983)', () => {
     expect(html).toContain('data-page-hero');
     expect(html.match(/<h1\b/g)).toHaveLength(1);
     expect(html).toMatch(/<h1[^>]*>We have a track record\.<\/h1>/);
-    expect(html).toContain('All Things AI</p>');
+    expect(html).toContain('Example Conf</p>');
     expect(html).toContain('We built experiences that help people learn.');
     expect(html).toMatch(/<a[^>]*href="\/events"[^>]*>See what is next<\/a>/);
     expect(html).toContain(`href="${MEETUP}"`);
     expect(html).not.toContain('target="_blank"');
-    expect(html).toMatch(/<img[^>]*src="\/brand\/hero-poster\.webp"[^>]*alt="Attendees at All Things AI"/);
+    expect(html).toMatch(/<img[^>]*src="\/brand\/hero-poster\.webp"[^>]*alt="Attendees at Example Conf"/);
     // The hero's own type is never bold. The next-event strip's countdown has
     // its own treatment and now server-renders a placeholder (#2292).
     expect(html.slice(0, html.indexOf('data-home-hero-next-event'))).not.toContain('font-bold');
@@ -188,9 +188,9 @@ describe('HOME_HERO renderer (#1983)', () => {
   it('shows the next-event strip with name, dates, venue, and the featured CTA', () => {
     const html = markup(FULL);
     expect(html).toContain('data-home-hero-next-event');
-    expect(html).toContain('All Things AI 2027');
+    expect(html).toContain('Example Conf 2027');
     expect(html).toContain('April 18–20, 2027');
-    expect(html).toContain('Raleigh Convention Center, Raleigh');
+    expect(html).toContain('Example Hall, Example City');
     expect(html).toMatch(new RegExp(`<a[^>]*href="${EVENT_PATH}"[^>]*>See the event</a>`));
     expect(html).not.toMatch(/>Register</);
   });
@@ -240,7 +240,7 @@ describe('HOME_HERO renderer (#1983)', () => {
 
   it('gives every link a non-empty accessible name', () => {
     const html = markup(FULL, context({
-      featuredEventCta: { href: 'https://tickets.example.com/ata', external: true, label: 'Get tickets' },
+      featuredEventCta: { href: 'https://tickets.example.com/go', external: true, label: 'Get tickets' },
     }));
     const links = [...html.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)];
     expect(links.length).toBe(3);

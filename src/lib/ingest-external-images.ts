@@ -8,8 +8,8 @@
  * the install's own UploadThing storage.
  *
  * A portable install is database + install-owned storage. URL columns that
- * still point at a third-party host (the legacy `allthingsai-org.vercel.app`
- * project, the dying Vercel Blob store, a random CDN) are a portability
+ * still point at a third-party host (a previous static host, the dying
+ * Vercel Blob store, a random CDN) are a portability
  * risk: a DB dump of those rows would render broken images.
  *
  * This module is the job. The CLI entry is `scripts/ingest-external-images.mjs`.

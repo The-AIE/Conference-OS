@@ -166,12 +166,10 @@
 }
 
 /*
- * ─── allthingsai.org theme scope ───
- * Applied to the public-facing marketing template (platform homepage,
- * per-event public pages) to visually match allthingsai.org: Montserrat
- * body copy, Verdana headings (deliberate brand choice, not a fallback
- * failure), JetBrains Mono for stat numbers. Scoped so the admin console
- * keeps its existing Geist typography untouched.
+ * Public type ramp for every tenant: Montserrat body copy, Verdana
+ * headings, JetBrains Mono for stat numbers. Scoped so the admin console
+ * keeps its Geist typography. The class and custom properties below are
+ * the product tokens for that ramp.
  */
 .ata-theme {
   font-family: var(--font-ata-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
@@ -192,11 +190,11 @@
 
 /* Star twinkle animation — subtle pulse between dim and bright */
 .star-twinkle {
-  animation: ata-twinkle 4s ease-in-out infinite alternate;
+  animation: star-pulse 4s ease-in-out infinite alternate;
   will-change: opacity;
 }
 
-@keyframes ata-twinkle {
+@keyframes star-pulse {
   0%   { opacity: 0.35; transform: scale(0.9); }
   25%  { opacity: 1;    transform: scale(1.08); }
   50%  { opacity: 0.5;  transform: scale(0.95); }
@@ -205,18 +203,18 @@
 }
 
 /* Shooting star animation */
-.ata-shooting-star {
+.shooting-star {
   position: absolute;
   width: 3px;
   height: 3px;
   background: #FFFFFF;
   border-radius: 50%;
-  animation: ata-shoot 2s ease-out infinite;
+  animation: shooting-star 2s ease-out infinite;
   opacity: 0;
   box-shadow: 0 0 6px 2px rgba(102, 170, 255, 0.6);
 }
 
-.ata-shooting-star::after {
+.shooting-star::after {
   content: '';
   position: absolute;
   top: 50%;
@@ -228,7 +226,7 @@
   border-radius: 1px;
 }
 
-@keyframes ata-shoot {
+@keyframes shooting-star {
   0% { opacity: 0; transform: translate(0, 0) rotate(-35deg); }
   3% { opacity: 1; }
   15% { opacity: 0.9; }
@@ -441,7 +439,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .star-twinkle { animation: none; }
-  .ata-shooting-star { display: none; }
+  .shooting-star { display: none; }
   .ata-ticker-track { animation: none; overflow-x: auto; }
 
   [data-visual-template="orbit"] .vt-speaker-card,

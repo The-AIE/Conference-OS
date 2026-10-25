@@ -43,8 +43,8 @@ export type UrlFieldSpec<K extends string = string> = {
 
 /**
  * True when `value` looks like a schemeless host + optional path that we can
- * safely promote to `https://` (e.g. `www.facebook.com/AllThingsAI`,
- * `facebook.com/allthingsai`). Used by #1115: operators paste social URLs the
+ * safely promote to `https://` (e.g. `www.facebook.com/exampleconf`,
+ * `facebook.com/exampleconf`). Used by #1115: operators paste social URLs the
  * way a browser displays them (no scheme).
  *
  * Rejects values that already carry a scheme, site-relative paths, protocol-

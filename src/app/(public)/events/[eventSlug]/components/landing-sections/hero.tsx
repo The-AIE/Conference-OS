@@ -192,7 +192,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
     );
   }
 
-  // Orbit — full-bleed layered mission-control hero (allthingsai.org style).
+  // Orbit — full-bleed layered mission-control hero.
   return (
     <>
       {/* #1182: the banner renders only when a STILL is resolvable

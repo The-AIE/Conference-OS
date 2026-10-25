@@ -20,26 +20,26 @@ import {
 import { parseIcsEvents } from '../../src/lib/meetup';
 import { isPublicRouteFallback } from '../../src/middleware';
 
-// All Things AI 2027 as the events site stores it (instants, New York tz).
-const ATA_2027 = {
-  slug: 'all-things-ai-2027',
-  name: 'All Things AI 2027',
-  description: 'Agent Hackathon, workshops; and the conference, in Raleigh.',
+// Example Conf as an events site stores it (instants, New York tz).
+const EXAMPLE_CONF = {
+  slug: 'example-conf-2027',
+  name: 'Example Conf',
+  description: 'Workshops, labs; and the conference, in Example City.',
   startDate: new Date('2027-04-18T12:00:00.000Z'),
   endDate: new Date('2027-04-20T22:00:00.000Z'),
   timezone: 'America/New_York',
   status: 'PUBLISHED',
   updatedAt: new Date('2026-09-20T22:32:00.000Z'),
   venue: {
-    name: 'Atlantic Union Bank Convention Center',
-    address: '500 S Salisbury St',
-    city: 'Raleigh',
-    state: 'NC',
-    zip: '27601',
+    name: 'Example Hall',
+    address: '1 Example St',
+    city: 'Example City',
+    state: 'EX',
+    zip: '00000',
   },
 };
 
-const ORIGIN = 'https://events.allthingsai.org';
+const ORIGIN = 'https://events.example.org';
 
 describe('calendar days', () => {
   // The site renders event dates with date-fns `format` in the server process
@@ -70,7 +70,7 @@ describe('calendar days', () => {
     expect(days).toEqual({ start: '2027-05-01', endInclusive: '2027-05-03', endExclusive: '2027-05-04' });
     expect(format(start, 'MMMM d, yyyy')).toBe('May 1, 2027');
     expect(formatCalendarDaysLabel(days)).toBe('May 1–3, 2027');
-    const entry = eventCalendarEntry({ ...ATA_2027, startDate: start, endDate: end }, ORIGIN);
+    const entry = eventCalendarEntry({ ...EXAMPLE_CONF, startDate: start, endDate: end }, ORIGIN);
     const ics = buildEventIcs(entry);
     expect(ics).toContain('\r\nDTSTART;VALUE=DATE:20270501\r\n');
     expect(ics).toContain('\r\nDTEND;VALUE=DATE:20270504\r\n');
@@ -87,7 +87,7 @@ describe('calendar days', () => {
   });
 
   it('makes the end exclusive (day after the last day)', () => {
-    expect(eventCalendarDays(ATA_2027)).toEqual({
+    expect(eventCalendarDays(EXAMPLE_CONF)).toEqual({
       start: '2027-04-18',
       endInclusive: '2027-04-20',
       endExclusive: '2027-04-21',
@@ -114,7 +114,7 @@ describe('calendar days', () => {
   });
 
   it('formats the page label', () => {
-    expect(formatCalendarDaysLabel(eventCalendarDays(ATA_2027))).toBe('April 18–20, 2027');
+    expect(formatCalendarDaysLabel(eventCalendarDays(EXAMPLE_CONF))).toBe('April 18–20, 2027');
     expect(
       formatCalendarDaysLabel({ start: '2027-04-21', endInclusive: '2027-04-21', endExclusive: '2027-04-22' })
     ).toBe('April 21, 2027');
@@ -129,15 +129,15 @@ describe('calendar days', () => {
 
 describe('location', () => {
   it('joins venue, street and city/state/zip', () => {
-    expect(eventCalendarLocation(ATA_2027.venue)).toBe(
-      'Atlantic Union Bank Convention Center, 500 S Salisbury St, Raleigh, NC 27601'
+    expect(eventCalendarLocation(EXAMPLE_CONF.venue)).toBe(
+      'Example Hall, 1 Example St, Example City, EX 00000'
     );
   });
 
   it('skips blank parts (venue to be announced)', () => {
     expect(
-      eventCalendarLocation({ name: 'Venue to be announced', address: '', city: 'Raleigh', state: 'NC' })
-    ).toBe('Venue to be announced, Raleigh, NC');
+      eventCalendarLocation({ name: 'Venue to be announced', address: '', city: 'Example City', state: 'EX' })
+    ).toBe('Venue to be announced, Example City, EX');
     expect(eventCalendarLocation(null)).toBeNull();
     expect(eventCalendarLocation({ name: ' ', address: '' })).toBeNull();
   });
@@ -170,7 +170,7 @@ describe('ICS text escaping and folding', () => {
 });
 
 describe('buildEventIcs', () => {
-  const ics = buildEventIcs(eventCalendarEntry(ATA_2027, ORIGIN));
+  const ics = buildEventIcs(eventCalendarEntry(EXAMPLE_CONF, ORIGIN));
 
   it('is a CRLF VCALENDAR with an all-day exclusive-end VEVENT', () => {
     expect(ics.startsWith('BEGIN:VCALENDAR\r\nVERSION:2.0\r\n')).toBe(true);
@@ -178,9 +178,9 @@ describe('buildEventIcs', () => {
     expect(ics.replace(/\r\n/g, '')).not.toContain('\n');
     expect(ics).toContain('\r\nDTSTART;VALUE=DATE:20270418\r\n');
     expect(ics).toContain('\r\nDTEND;VALUE=DATE:20270421\r\n');
-    expect(ics).toContain('\r\nUID:all-things-ai-2027@events.allthingsai.org\r\n');
+    expect(ics).toContain('\r\nUID:example-conf-2027@events.example.org\r\n');
     expect(ics).toContain('\r\nDTSTAMP:20260920T223200Z\r\n');
-    expect(ics).toContain('\r\nSUMMARY:All Things AI 2027\r\n');
+    expect(ics).toContain('\r\nSUMMARY:Example Conf\r\n');
     expect(ics).toContain('\r\nMETHOD:PUBLISH\r\n');
     expect(ics).not.toContain('STATUS:CANCELLED');
   });
@@ -188,28 +188,28 @@ describe('buildEventIcs', () => {
   it('escapes the location and description and links the event page', () => {
     const unfolded = ics.replace(/\r\n /g, '');
     expect(unfolded).toContain(
-      'LOCATION:Atlantic Union Bank Convention Center\\, 500 S Salisbury St\\, Raleigh\\, NC 27601'
+      'LOCATION:Example Hall\\, 1 Example St\\, Example City\\, EX 00000'
     );
     expect(unfolded).toContain(
-      'DESCRIPTION:Agent Hackathon\\, workshops\\; and the conference\\, in Raleigh.\\n\\nDetails: https://events.allthingsai.org/events/all-things-ai-2027'
+      'DESCRIPTION:Workshops\\, labs\\; and the conference\\, in Example City.\\n\\nDetails: https://events.example.org/events/example-conf-2027'
     );
-    expect(unfolded).toContain('URL:https://events.allthingsai.org/events/all-things-ai-2027');
+    expect(unfolded).toContain('URL:https://events.example.org/events/example-conf-2027');
   });
 
   it('round-trips through the repo ICS parser', () => {
     const [parsed] = parseIcsEvents(ics);
-    expect(parsed.title).toBe('All Things AI 2027');
+    expect(parsed.title).toBe('Example Conf');
     expect(parsed.dateTime.toISOString()).toBe('2027-04-18T00:00:00.000Z');
     expect(parsed.endDateTime?.toISOString()).toBe('2027-04-21T00:00:00.000Z');
     expect(parsed.location).toBe(
-      'Atlantic Union Bank Convention Center, 500 S Salisbury St, Raleigh, NC 27601'
+      'Example Hall, 1 Example St, Example City, EX 00000'
     );
-    expect(parsed.description).toContain('workshops; and the conference, in Raleigh.');
+    expect(parsed.description).toContain('labs; and the conference, in Example City.');
   });
 
   it('marks cancelled events', () => {
     const cancelled = buildEventIcs(
-      eventCalendarEntry({ ...ATA_2027, status: 'CANCELLED' }, ORIGIN)
+      eventCalendarEntry({ ...EXAMPLE_CONF, status: 'CANCELLED' }, ORIGIN)
     );
     expect(cancelled).toContain('\r\nSTATUS:CANCELLED\r\n');
   });
@@ -228,18 +228,18 @@ describe('buildEventIcs', () => {
 });
 
 describe('calendar links', () => {
-  const entry = eventCalendarEntry(ATA_2027, ORIGIN);
+  const entry = eventCalendarEntry(EXAMPLE_CONF, ORIGIN);
 
   it('builds a Google Calendar template link with an exclusive end', () => {
     const url = new URL(googleCalendarUrl(entry));
     expect(url.origin + url.pathname).toBe('https://calendar.google.com/calendar/render');
     expect(url.searchParams.get('action')).toBe('TEMPLATE');
-    expect(url.searchParams.get('text')).toBe('All Things AI 2027');
+    expect(url.searchParams.get('text')).toBe('Example Conf');
     expect(url.searchParams.get('dates')).toBe('20270418/20270421');
     expect(url.searchParams.get('location')).toBe(
-      'Atlantic Union Bank Convention Center, 500 S Salisbury St, Raleigh, NC 27601'
+      'Example Hall, 1 Example St, Example City, EX 00000'
     );
-    expect(url.searchParams.get('details')).toContain('Details: https://events.allthingsai.org/events/all-things-ai-2027');
+    expect(url.searchParams.get('details')).toContain('Details: https://events.example.org/events/example-conf-2027');
   });
 
   it.each([
@@ -251,21 +251,21 @@ describe('calendar links', () => {
     expect(url.searchParams.get('path')).toBe('/calendar/action/compose');
     expect(url.searchParams.get('rru')).toBe('addevent');
     expect(url.searchParams.get('allday')).toBe('true');
-    expect(url.searchParams.get('subject')).toBe('All Things AI 2027');
+    expect(url.searchParams.get('subject')).toBe('Example Conf');
     expect(url.searchParams.get('startdt')).toBe('2027-04-18');
     expect(url.searchParams.get('enddt')).toBe('2027-04-21');
-    expect(url.searchParams.get('location')).toContain('Raleigh, NC 27601');
+    expect(url.searchParams.get('location')).toContain('Example City, EX 00000');
   });
 
   it('bundles the four save-the-date targets', () => {
-    const links = eventCalendarLinks(ATA_2027, ORIGIN);
-    expect(links.icsHref).toBe('/events/all-things-ai-2027/calendar.ics');
+    const links = eventCalendarLinks(EXAMPLE_CONF, ORIGIN);
+    expect(links.icsHref).toBe('/events/example-conf-2027/calendar.ics');
     expect(links.google).toMatch(/^https:\/\/calendar\.google\.com\//);
     expect(links.outlookCom).toMatch(/^https:\/\/outlook\.live\.com\//);
     expect(links.microsoft365).toMatch(/^https:\/\/outlook\.office\.com\//);
   });
 
   it('the ICS route is a public (signed-out) path', () => {
-    expect(isPublicRouteFallback('/events/all-things-ai-2027/calendar.ics')).toBe(true);
+    expect(isPublicRouteFallback('/events/example-conf-2027/calendar.ics')).toBe(true);
   });
 });

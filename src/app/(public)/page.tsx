@@ -6,11 +6,10 @@
 /*
  * Public homepage — the ConferenceOS default template.
  *
- * This file used to BE allthingsai.org: the name, FAQ, stats, news links and
- * speaker roster were string literals compiled into the page. That is exactly
- * why the codebase served one conference and only one. Everything
- * identity-shaped now comes from the `Organization` singleton and the
- * database, so standing up a second site is a data change, not a fork.
+ * Identity used to be string literals compiled into this page, so the
+ * codebase served one conference and only one. Everything identity-shaped
+ * now comes from the `Organization` singleton and the database, so standing
+ * up a second site is a data change, not a fork.
  *
  * Absence is a first-class state. On a fresh install there is no Organization
  * row, no events, no posts and no sizzle reel — every section below hides

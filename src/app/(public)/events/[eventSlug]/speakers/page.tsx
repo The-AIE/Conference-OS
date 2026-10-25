@@ -448,14 +448,8 @@ export default async function SpeakersPage({
           </p>
           <p className="mt-3 text-gray-700">
             Create a free speaker account, add your profile, and submit your
-            talk. Not sure what a strong proposal looks like?{" "}
-            <a
-              href="https://allthingsai.org/speak"
-              className="font-semibold text-nebula-700 underline hover:text-nebula-800"
-            >
-              See what makes a good talk
-            </a>
-            .
+            talk. A strong proposal is a specific story from work: what you
+            built, what broke, and what you would do differently.
           </p>
           <p className="mt-3 text-gray-700">{cfpCopy.body}</p>
           <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">

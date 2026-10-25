@@ -52,8 +52,9 @@ describe('CFP marketing pages wiring (#26 #24 #58)', () => {
     expect(source).toContain('firstTimeSpeaker');
     expect(source).toContain("I haven&apos;t spoken before");
     expect(source).toContain('Past talk recording URL');
-    expect(source).toContain('https://staging.allthingsai.org/speakers/submission-faq');
-    expect(source).toContain('https://staging.allthingsai.org/speakers/resources');
+    expect(source).toContain(
+      'A strong talk is a specific story from work: what you built'
+    );
   });
 
   it('speaker profile links to share kit', () => {

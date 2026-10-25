@@ -270,7 +270,7 @@ function HomeHero({
   );
 }
 
-/** HOME_HERO renderer (#1983): the root page's hero about All Things AI. */
+/** HOME_HERO renderer (#1983): the root page's hero about the organization. */
 export function renderHomeHero(
   ctx: HomeRenderContext,
   config: Record<string, unknown>,

@@ -33,12 +33,6 @@ export function ScheduleComingSoon({
         {eventSlug === "all-things-ai-2027" && (
           <div className="mt-6 flex flex-wrap justify-center gap-4 text-sm font-semibold text-nebula-700">
             <Link
-              href={`/events/${eventSlug}/sponsors/prospectus#program`}
-              className="underline underline-offset-4"
-            >
-              Explore the 2027 program overview
-            </Link>
-            <Link
               href={`/events/${eventSlug}/save-the-date`}
               className="underline underline-offset-4"
             >

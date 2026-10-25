@@ -6,8 +6,6 @@
 /*
  * AlienAbduction: the illustrated flying-saucer scene for the branded 404
  * page — a saucer beaming up a business person, a developer, and a cow.
- * Ported from allthingsai.org's NotFound page (mrhinkle/allthingsai-org)
- * so events.allthingsai.org gets the same treatment as the parent site.
  * Pure CSS animation over a static raster asset — no JS state needed.
  */
 

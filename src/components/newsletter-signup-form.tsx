@@ -6,8 +6,7 @@
 
 /*
  * NewsletterSignupForm: pill email input + button, honeypot spam guard,
- * posts to /api/subscribe. Matches allthingsai.org's HeroSection /
- * NetworkSection subscribe form treatment.
+ * posts to /api/subscribe.
  *
  * Optional eventSlug scopes the capture to an event and lets the API push
  * to that event's Beehiiv publication when configured (#720).

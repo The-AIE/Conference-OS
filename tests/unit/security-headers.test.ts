@@ -8,6 +8,7 @@ import {
   buildContentSecurityPolicy,
   buildSecurityHeaders,
   createCspNonce,
+  imageRemoteHostSources,
   injectScriptNonces,
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
@@ -85,6 +86,54 @@ describe("security headers", () => {
       new RegExp(`script-src[^;]+'nonce-${nonce.replace(/[+/=]/g, "\\$&")}'`),
     );
     expect(csp).toMatch(/script-src[^;]+'strict-dynamic'/);
+    // #628: product brand + seed logos are same-origin; do not widen img-src
+    // for CloudFront wordmarks or Wikimedia demo sponsor assets.
+    // Two-sided: every emitted token must be allowlisted, and every source the
+    // product renders must still be present. Membership alone stays green if
+    // img-src shrinks to 'self'. Required tokens are the integration-branch
+    // list. Per-deploy hosts (IMAGE_REMOTE_HOSTS,
+    // Clerk Frontend API) widen the allowlist only.
+    const imgSrc = directive(csp, "img-src");
+    const required = [
+      "'self'",
+      "data:",
+      "blob:",
+      "https://api.dicebear.com",
+      "https://img.clerk.com",
+      "https://*.clerk.com",
+      "https://*.clerk.accounts.dev",
+      "https://www.facebook.com",
+      "https://www.googletagmanager.com",
+      "https://www.google-analytics.com",
+      "https://*.google-analytics.com",
+      "https://www.google.com",
+      "https://*.public.blob.vercel-storage.com",
+      "https://utfs.io",
+      "https://*.ufs.sh",
+      "https://allthingsai-org.vercel.app",
+      "https://images.unsplash.com",
+      "https://i.ytimg.com",
+    ];
+    const allowed = new Set<string>(["img-src", ...required]);
+    for (const host of imageRemoteHostSources()) allowed.add(host);
+    const clerkHost = resolveClerkFrontendApiHost(
+      process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+    );
+    if (clerkHost) allowed.add(`https://${clerkHost}`);
+    const tokens = imgSrc.split(/\s+/);
+    const unexpected = tokens.filter((token) => !allowed.has(token));
+    expect(unexpected).toEqual([]);
+    const present = new Set(tokens);
+    const missing = required.filter((token) => !present.has(token));
+    expect(missing, `img-src missing required sources: ${missing.join(" ")}`).toEqual(
+      [],
+    );
+    expect(imgSrc).not.toContain("upload.wikimedia.org");
+    expect(imgSrc).not.toContain("d2xsxph8kpxj0f.cloudfront.net");
+    // The one legacy ATA image host stays allowlisted until its URLs migrate.
+    expect(csp.replace("https://allthingsai-org.vercel.app", "")).not.toMatch(
+      /allthingsai/i,
+    );
     expect(csp).toMatch(/img-src[^;]+api\.dicebear\.com/);
     const mediaSrc = directive(csp, "media-src");
     expect(mediaSrc).toContain("'self'");
@@ -104,17 +153,6 @@ describe("security headers", () => {
     expect(scriptSrc).not.toContain("'unsafe-inline'");
     // style-src may still use unsafe-inline (Tailwind/theme); out of #505 scope.
     expect(csp).toMatch(/style-src[^;]+'unsafe-inline'/);
-
-    // #628: product brand + seed logos are same-origin; do not widen img-src
-    // for CloudFront wordmarks or Wikimedia demo sponsor assets.
-    // #684: legacy conference brand hosts stay off img-src (pure shrinkage).
-    const imgSrc = csp.split(";").find((d) => d.trim().startsWith("img-src"));
-    expect(imgSrc).toBeDefined();
-    expect(imgSrc).not.toContain("upload.wikimedia.org");
-    expect(imgSrc).not.toContain("d2xsxph8kpxj0f.cloudfront.net");
-    expect(imgSrc).not.toContain("allthingsai.org");
-    expect(imgSrc).not.toContain("2025.allthingsai.org");
-    expect(imgSrc).not.toContain("2026.allthingsai.org");
   });
 
   it("allows only the exact privacy-enhanced YouTube origin in frame-src (#1902)", () => {
@@ -460,9 +498,9 @@ describe("resolveClerkFrontendApiHost (#1161)", () => {
   it("decodes a live key whose payload is the FAPI host plus trailing $", () => {
     expect(
       resolveClerkFrontendApiHost(
-        clerkPublishableKeyForHost("clerk.allthingsai.org", "live"),
+        clerkPublishableKeyForHost("clerk.example.org", "live"),
       ),
-    ).toBe("clerk.allthingsai.org");
+    ).toBe("clerk.example.org");
   });
 
   it("decodes a test key the same way", () => {
@@ -512,14 +550,11 @@ describe("resolveClerkFrontendApiHost (#1161)", () => {
     expect(resolveClerkFrontendApiHost(key)).toBe("clerk.example.org");
   });
 
-  it("resolves ATA's real live publishable key to clerk.allthingsai.org", () => {
-    // Lock: real All Things AI key payload is clerk.allthingsai.org$
-    // (base64: Y2xlcmsuYWxsdGhpbmdzYWkub3JnJA). Must never regress.
+  it("resolves a synthetic live key to the host encoded in its payload", () => {
+    const host = "clerk.example.org";
     expect(
-      resolveClerkFrontendApiHost(
-        "pk_live_Y2xlcmsuYWxsdGhpbmdzYWkub3JnJA",
-      ),
-    ).toBe("clerk.allthingsai.org");
+      resolveClerkFrontendApiHost(clerkPublishableKeyForHost(host, "live")),
+    ).toBe(host);
   });
 });
 
@@ -530,7 +565,7 @@ describe("Clerk custom Frontend API host in CSP (#1161)", () => {
   });
 
   it("injects the derived host into script-src, img-src, frame-src, and connect-src (https + wss)", async () => {
-    const host = "clerk.allthingsai.org";
+    const host = "clerk.example.org";
     vi.stubEnv(
       "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
       clerkPublishableKeyForHost(host, "live"),
@@ -570,7 +605,7 @@ describe("Clerk custom Frontend API host in CSP (#1161)", () => {
     const csp = buildCsp({ nonce });
 
     // Regression lock: no custom FAPI host tokens and no stray scheme-only tokens.
-    expect(csp).not.toContain("clerk.allthingsai.org");
+    expect(csp).not.toContain("clerk.example.org");
     expect(csp).not.toContain("https://undefined");
     expect(csp).not.toMatch(/(?:^|[\s;])https:\/\/(?=[\s;]|$)/);
     expect(csp).not.toMatch(/(?:^|[\s;])wss:\/\/(?=[\s;]|$)/);

@@ -41,7 +41,7 @@ export type CalendarVenue = {
 };
 
 export type EventCalendarEntry = {
-  /** Stable unique id, e.g. `all-things-ai-2027@events.allthingsai.org`. */
+  /** Stable unique id, e.g. `example-conf-2027@events.example.org`. */
   uid: string;
   title: string;
   days: CalendarDays;

@@ -8,9 +8,8 @@
  * and in WHAT ORDER, from data instead of from source.
  *
  * `src/app/(public)/page.tsx` fixed both in its JSX. Every new marketing block
- * meant editing that one file, for every tenant — the same shape of mistake as
- * the era when the page literally WAS allthingsai.org, with names and stats
- * compiled in as string literals.
+ * meant editing that one file, for every tenant, with names and stats compiled
+ * in as string literals.
  *
  * Three rules this module exists to keep.
  *

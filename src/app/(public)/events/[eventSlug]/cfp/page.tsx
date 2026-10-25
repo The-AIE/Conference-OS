@@ -129,14 +129,8 @@ export default async function CfpPage({ params }: CfpPageProps) {
               </Link>
             </div>
             <p className="mt-6 text-sm text-gray-500">
-              Not sure what makes a good talk?{' '}
-              <a
-                href="https://allthingsai.org/speak"
-                className="font-semibold text-nebula-700 underline"
-              >
-                Read the speaker guide
-              </a>
-              .
+              A strong talk is a specific story from work: what you built,
+              what broke, and what you would do differently.
             </p>
           </div>
         </div>

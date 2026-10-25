@@ -50,12 +50,9 @@ export function isUsableSpeakerPhoto(photo: string): boolean {
     const { hostname, protocol } = new URL(photo);
     // External photos must be HTTPS only (no mixed-content http:).
     if (protocol !== 'https:') return false;
-    // allthingsai.org (and its 2025/2026 subdomains) was rejected here
-    // pre-#1116/#1118: at the time it was an uncontrolled third-party host.
-    // It is now the deliberately mined source for this install's real
-    // speaker photos, and IMAGE_REMOTE_HOSTS + CSP img-src both allow it —
-    // rejecting it here just meant these portraits fell back to initials
-    // even though CSP would have rendered them fine.
+    // Any other https host is a candidate portrait. IMAGE_REMOTE_HOSTS and
+    // CSP img-src decide whether the browser will load it. This check does
+    // not special-case a host.
     // DiceBear robots are seed placeholders, not portraits. Current seeds
     // ship painted assets under public/avatars/ (#717), but a database
     // seeded before that still carries these URLs — degrade to initials

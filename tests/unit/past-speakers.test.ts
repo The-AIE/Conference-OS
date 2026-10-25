@@ -6,35 +6,18 @@
 import { describe, expect, it } from 'vitest';
 import { isUsableSpeakerPhoto } from '@/components/past-speakers';
 
-/**
- * Regression coverage for the homepage "Past Speakers" bug: this gate
- * rejected allthingsai.org (and its 2025/2026 subdomains) as an
- * uncontrolled third-party host, so every speaker whose mined photo lived
- * there fell back to initials — even though IMAGE_REMOTE_HOSTS + CSP
- * img-src both allow the exact same host.
- */
 describe('isUsableSpeakerPhoto', () => {
   it('accepts same-origin paths', () => {
     expect(isUsableSpeakerPhoto('/avatars/speaker.jpg')).toBe(true);
   });
 
-  it('accepts allthingsai.org and its dated subdomains (the mined photo source)', () => {
-    expect(isUsableSpeakerPhoto('https://allthingsai.org/2026/speakers/aaron-delp.jpg')).toBe(
-      true
-    );
-    expect(
-      isUsableSpeakerPhoto('https://2025.allthingsai.org/speakers/jane-doe.jpg')
-    ).toBe(true);
-    expect(
-      isUsableSpeakerPhoto('https://2026.allthingsai.org/speakers/jane-doe.jpg')
-    ).toBe(true);
-    expect(
-      isUsableSpeakerPhoto('https://allthingsai-org.vercel.app/speakers/jane-doe.jpg')
-    ).toBe(true);
+  it('accepts https portraits on any host', () => {
+    expect(isUsableSpeakerPhoto('https://cdn.example.org/speakers/ada.png')).toBe(true);
+    expect(isUsableSpeakerPhoto('https://images.example.org/speakers/ada.png')).toBe(true);
   });
 
   it('rejects http (mixed content)', () => {
-    expect(isUsableSpeakerPhoto('http://allthingsai.org/speaker.jpg')).toBe(false);
+    expect(isUsableSpeakerPhoto('http://cdn.example.org/speaker.jpg')).toBe(false);
   });
 
   it('rejects DiceBear placeholder bots', () => {

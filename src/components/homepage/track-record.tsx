@@ -21,7 +21,12 @@ import { TrackRecordRibbon } from '@/components/homepage/track-record-ribbon';
 import { prisma } from '@/lib/db';
 import type { SectionDataLoader } from '@/lib/homepage-section-data';
 import { createLogger } from '@/lib/logger';
-import { hostedMeetupHistory, MEETUP_HISTORY, partnerMeetupIds } from '@/lib/meetup-history';
+import {
+  hostedMeetupHistory,
+  MEETUP_HISTORY,
+  partnerMeetupIds,
+  type MeetupHistoryEntry,
+} from '@/lib/meetup-history';
 
 export {
   parseTrackRecordConfig,
@@ -49,9 +54,29 @@ function databaseErrorCode(error: unknown): string | null {
 }
 
 /**
- * TRACK_RECORD section data (#1983): the Meetup events All Things AI hosted,
+ * The deployment's hosted history, or null when rows exist but no hosted class
+ * is configured (the section then draws nothing).
+ */
+export function resolveHostedHistory(
+  entries: readonly MeetupHistoryEntry[],
+  hostedClass: string | undefined,
+): MeetupHistoryEntry[] | null {
+  try {
+    return hostedMeetupHistory(entries, hostedClass);
+  } catch (error) {
+    log.warn('track record hosted class not configured', {
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+}
+
+/**
+ * TRACK_RECORD section data (#1983): Meetup events this deployment hosted,
  * bucketed into the last 52 weeks with the conference weeks, plus what's next.
- * An empty or missing table yields no data, so the section draws nothing.
+ * An empty reviewed history, or an empty table, yields no data, so the
+ * section draws nothing. The hosted class is the deployment's configured
+ * class; a missing class with history rows present draws no section.
  */
 export const loadTrackRecordData: SectionDataLoader = async () => {
   const now = new Date();
@@ -73,11 +98,15 @@ export const loadTrackRecordData: SectionDataLoader = async () => {
         select: { startDate: true, endDate: true },
       }),
     ]);
+    const hosted = resolveHostedHistory(MEETUP_HISTORY, process.env.MEETUP_HOSTED_CLASS);
+    // Reviewed history rows exist but this deployment has not configured which
+    // class it hosts: draw no section rather than fail the page.
+    if (!hosted) return {};
     const data = buildTrackRecordData({
       meetups,
       conferences,
       now,
-      rules: buildCountRules(MEETUP_HISTORY, hostedMeetupHistory(), partnerMeetupIds()),
+      rules: buildCountRules(MEETUP_HISTORY, hosted, partnerMeetupIds(MEETUP_HISTORY)),
     });
     return data ? { trackRecord: data } : {};
   } catch (error) {

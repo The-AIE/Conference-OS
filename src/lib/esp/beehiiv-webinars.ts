@@ -13,7 +13,7 @@
  *
  * Official Beehiiv API v2 (developers.beehiiv.com OpenAPI, audited 2026-07-23)
  * does **not** expose webinar, registrant, attendance, or recording resources.
- * The product surface (Beehiiv Webinars / All Things AI Live plan) is real in
+ * The product surface (Beehiiv Webinars) is real in
  * the product UI, but programmatic control is not in public API v2 yet. This
  * client therefore:
  *   1. Documents the intended REST surface (publication-scoped paths mirroring

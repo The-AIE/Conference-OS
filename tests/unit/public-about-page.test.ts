@@ -3,54 +3,67 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it } from 'vitest';
-import {
-  ATAI_2027_RALEIGH_GALLERY,
-  ATAI_2027_ROOM_TO_GROW,
-  getAtai2027VenueHero,
-  isAllThingsAi2027,
-  isAllThingsAi2027Event,
-} from '@/lib/atai-2027-public-content';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-describe('All Things AI 2027 public page content', () => {
-  it('limits the About gallery to the exact organization and event', () => {
-    expect(isAllThingsAi2027('All Things AI', 'all-things-ai-2027')).toBe(true);
-    expect(isAllThingsAi2027('Another Organizer', 'all-things-ai-2027')).toBe(false);
-    expect(isAllThingsAi2027('All Things AI', 'another-event')).toBe(false);
-    expect(isAllThingsAi2027Event('another-event')).toBe(false);
-    expect(ATAI_2027_RALEIGH_GALLERY).toHaveLength(4);
-    expect(
-      ATAI_2027_RALEIGH_GALLERY.filter((photo) => 'credit' in photo).map(
-        (photo) => photo.credit,
-      ),
-    ).toEqual([
-      'Photo: Bryan Regan/visitRaleigh.com',
-      'Photo: Bryan Regan/visitRaleigh.com',
-    ]);
-    expect(ATAI_2027_ROOM_TO_GROW.src).toBe(
-      '/events/all-things-ai-2027/photos/raleigh-room-to-grow.webp',
-    );
-    expect(ATAI_2027_ROOM_TO_GROW.caption).toContain('Red Hat Amphitheater');
-    expect(ATAI_2027_ROOM_TO_GROW.credit).toBe('Rendering: LMN Architects');
+const findFirst = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/db', () => ({
+  prisma: { organization: { findFirst } },
+}));
+vi.mock('next/link', () => ({
+  default: ({
+    href,
+    children,
+    ...props
+  }: {
+    href: string;
+    children?: React.ReactNode;
+  }) => React.createElement('a', { href, ...props }, children),
+}));
+
+import AboutPage from '@/app/(public)/about/page';
+
+describe('public About page content', () => {
+  beforeEach(() => {
+    findFirst.mockReset();
   });
 
-  it('shows the venue hero only for the matching Raleigh Convention Center', () => {
-    const venue = {
-      address: '500 S Salisbury St',
-      city: 'Raleigh',
-      state: 'NC',
-    };
-    expect(
-      getAtai2027VenueHero({ eventSlug: 'all-things-ai-2027', venue })?.src,
-    ).toContain('raleigh-convention-center-night.webp');
-    expect(
-      getAtai2027VenueHero({ eventSlug: 'another-event', venue }),
-    ).toBeNull();
-    expect(
-      getAtai2027VenueHero({
-        eventSlug: 'all-things-ai-2027',
-        venue: { ...venue, city: 'Charlotte' },
-      }),
-    ).toBeNull();
+  it('renders the configured organization and no photo gallery', async () => {
+    findFirst.mockResolvedValue({
+      name: 'Example Conf',
+      tagline: 'A conference for Example City',
+      blurb: 'Builders meet once a year.',
+      location: 'Example City',
+      contactEmail: null,
+      featuredEvent: {
+        name: 'Example Conf 2027',
+        slug: 'example-conf-2027',
+        startDate: new Date('2027-04-18T12:00:00.000Z'),
+        endDate: new Date('2027-04-20T22:00:00.000Z'),
+        description: 'Talks and workshops.',
+        venue: { name: 'Example Hall', city: 'Example City' },
+      },
+    });
+
+    const html = renderToStaticMarkup(await AboutPage());
+
+    expect(html).toContain('About Example Conf');
+    expect(html).toContain('A conference for Example City');
+    expect(html).toContain('Example Conf 2027');
+    expect(html).toContain('Example Hall, Example City');
+    expect(html).not.toContain('<img');
+    expect(html).not.toContain('Room to grow');
+  });
+
+  it('describes the platform when no organization is configured', async () => {
+    findFirst.mockResolvedValue(null);
+
+    const html = renderToStaticMarkup(await AboutPage());
+
+    expect(html).toContain('About ConferenceOS');
+    expect(html).toContain('Events organized with clarity');
+    expect(html).toContain('ConferenceOS gives organizers one place');
+    expect(html).not.toContain('<img');
   });
 });
