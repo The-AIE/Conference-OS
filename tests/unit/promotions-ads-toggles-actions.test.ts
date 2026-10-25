@@ -124,7 +124,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
     mocks.requireAdmin.mockResolvedValue('admin_clerk_1');
     mocks.eventFindFirst.mockResolvedValue({
       id: 'evt_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
     });
     mocks.isAdsChannelEnabledForSite.mockResolvedValue(true);
     mocks.setAdsChannelToggle.mockResolvedValue({
@@ -138,7 +138,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
     mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
     const result = await setPromotionAdsChannelToggle({
       eventId: 'evt_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       channel: 'meta',
       enabled: false,
     });
@@ -168,7 +168,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
   it('persists a toggle and returns only non-secret toggle fields', async () => {
     const result = await setPromotionAdsChannelToggle({
       eventId: 'evt_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       channel: 'meta',
       enabled: false,
     });
@@ -184,7 +184,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
     expect(serialized).not.toMatch(/token|secret|accessToken|act_/i);
     expect(serialized).not.toContain('META_ADS');
     expect(mocks.revalidatePath).toHaveBeenCalledWith(
-      '/organizer/events/all-things-ai/promotions',
+      '/organizer/events/example-conf/promotions',
     );
   });
 
@@ -194,7 +194,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
     );
     const result = await setPromotionAdsChannelToggle({
       eventId: 'evt_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       channel: 'meta',
       enabled: false,
     });
@@ -206,7 +206,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
   it('rejects an unknown channel id', async () => {
     const result = await setPromotionAdsChannelToggle({
       eventId: 'evt_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       channel: 'tiktok',
       enabled: true,
     });
@@ -220,7 +220,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
 
     const result = await pushAssetSetToMeta({
       eventId: 'evt_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       assetSetId: 'set_1',
       confirmedBudget: '25.00',
     });
@@ -238,7 +238,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
 
     const result = await pushAssetSetToLinkedIn({
       eventId: 'evt_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       assetSetId: 'set_1',
       confirmedBudget: '25.00',
     });
@@ -256,7 +256,7 @@ describe('promotions ads channel toggle actions (#1219)', () => {
 
     const result = await pushAssetSetToGoogleAds({
       eventId: 'evt_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       assetSetId: 'set_1',
       confirmedBudget: '25.00',
     });
@@ -308,7 +308,7 @@ describe('campaign status management gated when channel OFF (#1219)', () => {
   it('refuses Meta status updates and does not mutate local campaign rows', async () => {
     const result = await updateMetaCampaignStatus({
       eventId: 'evt_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       campaignId: 'mc_1',
       status: 'ACTIVE',
     });
@@ -324,7 +324,7 @@ describe('campaign status management gated when channel OFF (#1219)', () => {
   it('refuses LinkedIn status updates and does not mutate local campaign rows', async () => {
     const result = await updateLinkedInCampaignStatus({
       eventId: 'evt_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       campaignId: 'lc_1',
       status: 'ACTIVE',
     });
@@ -340,7 +340,7 @@ describe('campaign status management gated when channel OFF (#1219)', () => {
   it('refuses Google status updates and does not mutate local campaign rows', async () => {
     const result = await updateGoogleAdsCampaignStatus({
       eventId: 'evt_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       campaignId: 'gc_1',
       status: 'ACTIVE',
     });

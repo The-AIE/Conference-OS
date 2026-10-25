@@ -100,9 +100,9 @@ describe('pickPrimaryRole', () => {
 describe('buildAttendeeBrief', () => {
   it('lists agenda sessions and next up', () => {
     const brief = buildAttendeeBrief({
-      recipientName: 'Ada',
-      eventName: 'All Things AI',
-      eventSlug: 'atai',
+      recipientName: 'Avery',
+      eventName: 'Example Conf',
+      eventSlug: 'example-conf',
       eventId: 'evt1',
       timezone: TZ,
       dayKey: '2026-09-12',
@@ -132,7 +132,7 @@ describe('buildAttendeeBrief', () => {
     });
 
     expect(brief.role).toBe('attendee');
-    expect(brief.headline).toContain('Ada');
+    expect(brief.headline).toContain('Avery');
     expect(brief.sections.find((s) => s.id === 'agenda')?.lines.length).toBe(2);
     expect(brief.sections.find((s) => s.id === 'next')?.lines[0]).toContain(
       'Keynote'
@@ -140,14 +140,14 @@ describe('buildAttendeeBrief', () => {
     expect(brief.sections.find((s) => s.id === 'highlights')?.lines[0]).toContain(
       'Closing'
     );
-    expect(brief.deepLinkPath).toBe('/events/atai/me');
+    expect(brief.deepLinkPath).toBe('/events/example-conf/me');
   });
 
   it('handles empty agenda', () => {
     const brief = buildAttendeeBrief({
-      recipientName: 'Ada',
-      eventName: 'All Things AI',
-      eventSlug: 'atai',
+      recipientName: 'Avery',
+      eventName: 'Example Conf',
+      eventSlug: 'example-conf',
       eventId: 'evt1',
       timezone: TZ,
       dayKey: '2026-09-12',
@@ -228,9 +228,9 @@ describe('buildSpeakerBrief / sponsor / organizer', () => {
 
 describe('email / SMS builders', () => {
   const brief = buildAttendeeBrief({
-    recipientName: 'Ada',
-    eventName: 'All Things AI',
-    eventSlug: 'atai',
+    recipientName: 'Avery',
+    eventName: 'Example Conf',
+    eventSlug: 'example-conf',
     eventId: 'evt1',
     timezone: 'UTC',
     dayKey: '2026-09-12',
@@ -246,7 +246,7 @@ describe('email / SMS builders', () => {
   });
 
   it('builds a subject with event and day', () => {
-    expect(buildMorningBriefSubject(brief)).toContain('All Things AI');
+    expect(buildMorningBriefSubject(brief)).toContain('Example Conf');
     expect(buildMorningBriefSubject(brief)).toContain('September 12');
   });
 
@@ -256,15 +256,15 @@ describe('email / SMS builders', () => {
       'https://example.com'
     );
     expect(text).toContain('Keynote');
-    expect(text).toContain('https://example.com/events/atai/me');
+    expect(text).toContain('https://example.com/events/example-conf/me');
     expect(html).toContain('Keynote');
-    expect(html).toContain('href="https://example.com/events/atai/me"');
+    expect(html).toContain('href="https://example.com/events/example-conf/me"');
   });
 
   it('builds a short SMS body', () => {
     const sms = buildMorningBriefSmsBody(brief, 'https://example.com');
     expect(sms).toContain('morning brief');
-    expect(sms).toContain('https://example.com/events/atai/me');
+    expect(sms).toContain('https://example.com/events/example-conf/me');
     expect(sms.length).toBeLessThanOrEqual(480);
   });
 
@@ -272,19 +272,19 @@ describe('email / SMS builders', () => {
     expect(
       morningBriefIdempotencyKey({
         eventId: 'e1',
-        email: 'Ada@Example.COM',
+        email: 'Avery@Example.COM',
         dayKey: '2026-09-12',
         role: 'attendee',
         channel: 'email',
       })
-    ).toBe('morning-brief-email-e1-ada@example.com-2026-09-12-attendee');
+    ).toBe('morning-brief-email-e1-avery@example.com-2026-09-12-attendee');
   });
 
   it('builds a web-push payload with title, headline, deep link, and a stable tag', () => {
     const push = buildMorningBriefPushPayload(brief, 'https://example.com');
     expect(push.title).toBe(buildMorningBriefSubject(brief));
     expect(push.body).toBe(brief.headline);
-    expect(push.url).toBe('https://example.com/events/atai/me');
+    expect(push.url).toBe('https://example.com/events/example-conf/me');
     expect(push.tag).toBe(`morning-brief-${brief.eventId}-${brief.dayKey}-${brief.role}`);
   });
 

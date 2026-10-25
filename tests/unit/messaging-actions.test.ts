@@ -114,8 +114,8 @@ beforeEach(() => {
   });
   mocks.eventFindFirst.mockResolvedValue({
     id: 'event_1',
-    name: 'All Things AI',
-    slug: 'all-things-ai',
+    name: 'Example Conf',
+    slug: 'example-conf',
   });
   mocks.ticketTypeFindMany.mockResolvedValue([]);
   mocks.registrationFindMany.mockResolvedValue([]);
@@ -139,7 +139,7 @@ describe('messaging test delivery', () => {
   it('authorizes first and resolves the destination from the current admin', async () => {
     const result = await sendTestBroadcast({
       eventId: 'event_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       subject: 'Doors open',
       body:
         '<p onclick="alert(1)">Hello <strong>team</strong></p>' +
@@ -168,7 +168,7 @@ describe('messaging test delivery', () => {
     await expect(
       sendTestBroadcast({
         eventId: 'event_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         subject: 'Doors open',
         body: '<p>Hello</p>',
         bodyFormat: 'html',
@@ -186,14 +186,14 @@ describe('messaging test delivery', () => {
     await expect(
       sendTestBroadcast({
         eventId: 'event_other',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         subject: 'Doors open',
         body: '<p>Hello</p>',
         bodyFormat: 'html',
       })
     ).resolves.toEqual({ success: false, error: 'Event not found' });
     expect(mocks.eventFindFirst).toHaveBeenCalledWith({
-      where: { id: 'event_other', slug: 'all-things-ai' },
+      where: { id: 'event_other', slug: 'example-conf' },
       select: { name: true },
     });
     expect(mocks.sendEmail).not.toHaveBeenCalled();
@@ -205,9 +205,9 @@ describe('rich broadcast delivery', () => {
     mocks.registrationFindMany.mockResolvedValue([
       {
         id: 'registration_1',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
+        firstName: 'Avery',
+        lastName: 'Quinn',
+        email: 'avery@example.com',
         phone: null,
         smsConsent: false,
       },
@@ -217,11 +217,11 @@ describe('rich broadcast delivery', () => {
       sendBroadcast({
         requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
         eventId: 'event_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         channel: 'EMAIL',
         subject: 'Event update',
         body:
-          '<h2>Doors open</h2><p onclick="bad()">Hello <strong>Ada</strong></p>' +
+          '<h2>Doors open</h2><p onclick="bad()">Hello <strong>Avery</strong></p>' +
           '<script>alert(1)</script>',
         bodyFormat: 'html',
         audience: { mode: 'segment' },
@@ -239,7 +239,7 @@ describe('rich broadcast delivery', () => {
 
     const stored = mocks.broadcastCreate.mock.calls[0]?.[0].data.body;
     expect(stored).toBe(
-      '<h2>Doors open</h2><p>Hello <strong>Ada</strong></p>'
+      '<h2>Doors open</h2><p>Hello <strong>Avery</strong></p>'
     );
     // Enqueue instead of send: the worker reconstructs and sends.
     expect(mocks.sendEmail).not.toHaveBeenCalled();
@@ -268,7 +268,7 @@ describe('rich broadcast delivery', () => {
       sendBroadcast({
         requestId: 'b2c3d4e5-6f70-4891-b123-456789abcdef',
         eventId: 'event_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         channel: 'EMAIL',
         subject: 'Vendor ops',
         body: 'Hello vendor',
@@ -295,30 +295,30 @@ describe('rich broadcast delivery', () => {
     mocks.registrationFindMany.mockResolvedValue([
       {
         id: 'registration_1',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
+        firstName: 'Avery',
+        lastName: 'Quinn',
+        email: 'avery@example.com',
         phone: null,
         smsConsent: false,
       },
       {
         id: 'registration_2',
-        firstName: 'Grace',
-        lastName: 'Hopper',
-        email: 'grace@example.com',
+        firstName: 'Jordan',
+        lastName: 'Hale',
+        email: 'jordan@example.com',
         phone: null,
         smsConsent: false,
       },
     ]);
     mocks.commPreferenceFindMany.mockResolvedValue([
-      { email: 'ada@example.com' },
+      { email: 'avery@example.com' },
     ]);
 
     await expect(
       sendBroadcast({
         requestId: 'a1b2c3d4-5e6f-4789-a012-3456789abcde',
         eventId: 'event_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         channel: 'EMAIL',
         subject: 'Event update',
         body: 'Hello',
@@ -337,7 +337,7 @@ describe('rich broadcast delivery', () => {
     expect(mocks.broadcastRecipientCreateMany).toHaveBeenCalledWith({
       data: [
         expect.objectContaining({
-          email: 'grace@example.com',
+          email: 'jordan@example.com',
           channel: 'EMAIL',
         }),
       ],
@@ -349,9 +349,9 @@ describe('rich broadcast delivery', () => {
     mocks.registrationFindMany.mockResolvedValue([
       {
         id: 'registration_1',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
+        firstName: 'Avery',
+        lastName: 'Quinn',
+        email: 'avery@example.com',
         phone: null,
         smsConsent: false,
       },
@@ -362,7 +362,7 @@ describe('rich broadcast delivery', () => {
       sendBroadcast({
         requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
         eventId: 'event_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         channel: 'EMAIL',
         subject: 'Event update',
         body: 'Hello',
@@ -386,9 +386,9 @@ describe('rich broadcast delivery', () => {
     mocks.registrationFindMany.mockResolvedValue([
       {
         id: 'registration_1',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
+        firstName: 'Avery',
+        lastName: 'Quinn',
+        email: 'avery@example.com',
         phone: null,
         smsConsent: false,
       },
@@ -407,7 +407,7 @@ describe('rich broadcast delivery', () => {
       sendBroadcast({
         requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
         eventId: 'event_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         channel: 'EMAIL',
         subject: 'Event update',
         body: 'Hello',
@@ -436,9 +436,9 @@ describe('rich broadcast delivery', () => {
     mocks.registrationFindMany.mockResolvedValue([
       {
         id: 'registration_1',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
+        firstName: 'Avery',
+        lastName: 'Quinn',
+        email: 'avery@example.com',
         phone: null,
         smsConsent: false,
       },
@@ -448,7 +448,7 @@ describe('rich broadcast delivery', () => {
     const input = {
       requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
       eventId: 'event_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       channel: 'EMAIL' as const,
       subject: 'Event update',
       body: 'Hello',
@@ -502,9 +502,9 @@ describe('rich broadcast delivery', () => {
     mocks.registrationFindMany.mockResolvedValue([
       {
         id: 'registration_1',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
+        firstName: 'Avery',
+        lastName: 'Quinn',
+        email: 'avery@example.com',
         phone: null,
         smsConsent: false,
       },
@@ -516,7 +516,7 @@ describe('rich broadcast delivery', () => {
     const input = {
       requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
       eventId: 'event_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       channel: 'EMAIL' as const,
       subject: 'Event update',
       body: 'Hello',
@@ -565,9 +565,9 @@ describe('rich broadcast delivery', () => {
     mocks.registrationFindMany.mockResolvedValue([
       {
         id: 'registration_1',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
+        firstName: 'Avery',
+        lastName: 'Quinn',
+        email: 'avery@example.com',
         phone: null,
         smsConsent: false,
       },
@@ -585,7 +585,7 @@ describe('rich broadcast delivery', () => {
       sendBroadcast({
         requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
         eventId: 'event_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         channel: 'EMAIL',
         subject: 'Event update',
         body: 'Hello',
@@ -607,9 +607,9 @@ describe('rich broadcast delivery', () => {
     mocks.registrationFindMany.mockResolvedValue([
       {
         id: 'registration_1',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
+        firstName: 'Avery',
+        lastName: 'Quinn',
+        email: 'avery@example.com',
         phone: null,
         smsConsent: false,
       },
@@ -627,7 +627,7 @@ describe('rich broadcast delivery', () => {
       sendBroadcast({
         requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
         eventId: 'event_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         channel: 'EMAIL',
         subject: 'Event update',
         body: 'Hello',
@@ -648,9 +648,9 @@ describe('rich broadcast delivery', () => {
     mocks.registrationFindMany.mockResolvedValue([
       {
         id: 'registration_1',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
+        firstName: 'Avery',
+        lastName: 'Quinn',
+        email: 'avery@example.com',
         phone: null,
         smsConsent: false,
       },
@@ -668,7 +668,7 @@ describe('rich broadcast delivery', () => {
     const result = await sendBroadcast({
       requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
       eventId: 'event_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       channel: 'EMAIL',
       subject: 'Event update',
       body: 'Hello',
@@ -700,7 +700,7 @@ describe('saved segment audience (#472)', () => {
       sendBroadcast({
         requestId: 'c0ffee00-5e31-4df1-b88f-86de77e4e0ea',
         eventId: 'event_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         channel: 'EMAIL',
         subject: 'Segment blast',
         body: 'Hello',
@@ -732,9 +732,9 @@ describe('saved segment audience (#472)', () => {
     mocks.registrationFindMany.mockResolvedValue([
       {
         id: 'registration_1',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
+        firstName: 'Avery',
+        lastName: 'Quinn',
+        email: 'avery@example.com',
         phone: null,
         smsConsent: false,
         ticketType: { roleKind: 'ATTENDEE', isVendor: false },
@@ -745,7 +745,7 @@ describe('saved segment audience (#472)', () => {
       sendBroadcast({
         requestId: 'd00dfeed-5e31-4df1-b88f-86de77e4e0ea',
         eventId: 'event_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         channel: 'EMAIL',
         subject: 'Segment blast',
         body: 'Hello VIP',
@@ -802,22 +802,22 @@ describe('saved segment audience (#472)', () => {
     mocks.registrationFindMany.mockResolvedValue([
       {
         id: 'registration_1',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
+        firstName: 'Avery',
+        lastName: 'Quinn',
+        email: 'avery@example.com',
         phone: null,
         smsConsent: false,
       },
     ]);
     mocks.commPreferenceFindMany.mockResolvedValue([
-      { email: 'ada@example.com' },
+      { email: 'avery@example.com' },
     ]);
 
     await expect(
       sendBroadcast({
         requestId: 'beadfeed-5e31-4df1-b88f-86de77e4e0ea',
         eventId: 'event_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         channel: 'EMAIL',
         subject: 'Segment blast',
         body: 'Hello',

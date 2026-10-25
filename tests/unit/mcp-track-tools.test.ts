@@ -18,10 +18,10 @@ type TrackRow = {
   description: string | null;
 };
 
-const EVENT_ID = "event-ata-2027";
+const EVENT_ID = "event-example-conf-2027";
 const OTHER_EVENT_ID = "event-other";
 const SLUGS: Record<string, string> = {
-  [EVENT_ID]: "all-things-ai-2027",
+  [EVENT_ID]: "example-conf-2027",
   [OTHER_EVENT_ID]: "other-2027",
 };
 
@@ -190,7 +190,7 @@ describe("update_track (#1983)", () => {
     const patch = { icon: "deep-thoughts", marketingDescription: "Big ideas.", orderIndex: 999, listed: true };
     expect(result).toEqual({ id: "track-keynote", name: "Keynote", ...patch });
     expect(mocks.update).toHaveBeenCalledWith({ where: { id: "track-keynote" }, data: patch, select: TOOL_SELECT });
-    expect(mocks.revalidatePath.mock.calls.map((call) => call[0])).toEqual(["/", "/events/all-things-ai-2027"]);
+    expect(mocks.revalidatePath.mock.calls.map((call) => call[0])).toEqual(["/", "/events/example-conf-2027"]);
     expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
     expect(mocks.auditLogCreate.mock.calls[0][0].data).toMatchObject({
       actorType: "API_KEY",

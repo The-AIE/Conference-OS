@@ -21,7 +21,7 @@ vi.mock('@/lib/homepage-data', () => ({
     sponsors: [],
     organization: {
       id: 'org-1',
-      name: 'All Things AI',
+      name: 'Example Conf',
       tagline: null,
       featuredEvent: null,
       featuredSpeakerNames: [],
@@ -63,7 +63,7 @@ function row(key: string, scheduleStatus: 'DRAFT' | 'PUBLISHED' | null) {
     speakerCompany: 'Company',
     speakerBlurb: null,
     speakerPhoto: `https://images.example.test/${key}.jpg`,
-    event: { slug: 'all-things-ai-2026', scheduleStatus },
+    event: { slug: 'example-conf-2026', scheduleStatus },
   };
 }
 
@@ -90,7 +90,7 @@ describe('buildHomeRenderContext past-speaker talk projection', () => {
     expect(byName.get('Speaker draft')).toMatchObject({
       company: 'Company',
       photo: 'https://images.example.test/draft.jpg',
-      eventSlug: 'all-things-ai-2026',
+      eventSlug: 'example-conf-2026',
     });
   });
 });

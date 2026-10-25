@@ -23,19 +23,19 @@ import {
 
 const event: SkillEventContext = {
   id: 'evt_1',
-  slug: 'all-things-ai-2027',
-  name: 'All Things AI 2027',
+  slug: 'example-conf-2027',
+  name: 'Example Conf 2027',
   description: 'A practical AI conference for operators.',
   startDate: new Date('2027-04-15T12:00:00Z'),
   endDate: new Date('2027-04-16T21:00:00Z'),
   timezone: 'America/New_York',
-  venueCity: 'Durham',
+  venueCity: 'Rivertown',
   venueState: 'NC',
-  hashtag: '#AllThingsAI',
+  hashtag: '#ExampleConf',
   ticketSummary: 'Early bird ($299), General ($499)',
   speakers: [
-    { name: 'Ada Lovelace', title: 'AI Operator' },
-    { name: 'Grace Hopper', title: 'Systems Lead' },
+    { name: 'Avery Quinn', title: 'AI Operator' },
+    { name: 'Jordan Hale', title: 'Systems Lead' },
   ],
   tracks: [
     { name: 'Enterprise AI', description: 'Ops and governance' },
@@ -155,7 +155,7 @@ describe('promotions skills library (#437)', () => {
     expect(targeting.interests.some((i) => i.includes('Enterprise AI'))).toBe(
       true
     );
-    expect(targeting.geo?.join(' ')).toMatch(/Durham/);
+    expect(targeting.geo?.join(' ')).toMatch(/Rivertown/);
 
     const sponsorSkill = getPromotionSkill('sponsor-thank-you')!;
     const sponsorBrief = sponsorSkill.buildBrief(event);

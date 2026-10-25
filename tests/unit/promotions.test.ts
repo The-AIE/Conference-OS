@@ -28,15 +28,15 @@ import {
 
 const event: EventAdContext = {
   id: 'evt_1',
-  slug: 'all-things-ai-2027',
-  name: 'All Things AI 2027',
+  slug: 'example-conf-2027',
+  name: 'Example Conf 2027',
   description: 'A practical AI conference for operators.',
   startDate: new Date('2027-04-15T12:00:00Z'),
   endDate: new Date('2027-04-16T21:00:00Z'),
   timezone: 'America/New_York',
-  venueCity: 'Durham',
+  venueCity: 'Rivertown',
   venueState: 'NC',
-  hashtag: '#AllThingsAI',
+  hashtag: '#ExampleConf',
 };
 
 describe('promotions foundation', () => {
@@ -67,7 +67,7 @@ describe('promotions foundation', () => {
       utm,
       origin: 'https://example.test',
     });
-    expect(url.startsWith('https://example.test/events/all-things-ai-2027/register?')).toBe(
+    expect(url.startsWith('https://example.test/events/example-conf-2027/register?')).toBe(
       true
     );
     expect(hasRequiredUtm(url)).toBe(true);
@@ -75,7 +75,7 @@ describe('promotions foundation', () => {
     expect(parsed.searchParams.get('utm_source')).toBe('meta');
     expect(parsed.searchParams.get('utm_medium')).toBe('paid');
     expect(parsed.searchParams.get('utm_campaign')).toBe(
-      'all-things-ai-2027_early_bird'
+      'example-conf-2027_early_bird'
     );
     expect(parsed.searchParams.get('utm_content')).toBe('v1');
   });

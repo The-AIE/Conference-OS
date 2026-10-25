@@ -137,7 +137,7 @@ const LEGAL_WRITE_TOOLS = [
 function baseEvent() {
   return {
     id: EVENT_A,
-    slug: "all-things-ai-2027",
+    slug: "example-conf-2027",
     termsOfService: "existing terms",
     codeOfConduct: "existing conduct",
     refundPolicy: "existing refund",
@@ -240,7 +240,7 @@ beforeEach(() => {
     if (args?.where?.id === EVENT_A) return baseEvent();
     return null;
   });
-  mockEventUpdate.mockResolvedValue({ id: EVENT_A, slug: "all-things-ai-2027" });
+  mockEventUpdate.mockResolvedValue({ id: EVENT_A, slug: "example-conf-2027" });
   mockPolicyFindMany.mockResolvedValue([]);
   mockPolicyFindUnique.mockResolvedValue(null);
   mockPolicyCreate.mockImplementation(async (args: { data: Record<string, unknown> }) => ({
@@ -527,7 +527,7 @@ describe("update_event_policies", () => {
     });
     expect(mockRevalidatePath).toHaveBeenCalledTimes(1);
     expect(mockRevalidatePath).toHaveBeenCalledWith(
-      "/organizer/events/all-things-ai-2027/settings"
+      "/organizer/events/example-conf-2027/settings"
     );
   });
 
@@ -593,12 +593,12 @@ describe("update_event_policies", () => {
 
     const slug = await callTool(
       "update_event_policies",
-      { eventId: "all-things-ai-2027", refundPolicy: "x", dryRun: false },
+      { eventId: "example-conf-2027", refundPolicy: "x", dryRun: false },
       systemKey()
     );
     expect(slug.error?.message).toMatch(/Event not found/);
     expect(mockEventFindUnique).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "all-things-ai-2027" } })
+      expect.objectContaining({ where: { id: "example-conf-2027" } })
     );
     expect(mockEventUpdate).not.toHaveBeenCalled();
   });

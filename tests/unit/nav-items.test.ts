@@ -177,7 +177,7 @@ describe('hasRenderedNavHref', () => {
 
 describe('seedRowsFromNavEntries (#1223)', () => {
   it('seeded-defaults-shown-when-zero-rows: mirrors publicEventNav labels and hrefs', () => {
-    const entries = publicEventNav('all-things-ai-2027', {
+    const entries = publicEventNav('example-conf-2027', {
       showRegister: true,
       cfpOpen: false,
     });

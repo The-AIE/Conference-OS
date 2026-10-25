@@ -101,7 +101,7 @@ describe('parseMeetupProfileUrl', () => {
   });
 
   it('rejects non-member URLs', () => {
-    expect(parseMeetupProfileUrl('https://www.meetup.com/all-things-ai-live/')).toBeNull();
+    expect(parseMeetupProfileUrl('https://www.meetup.com/example-conf-live/')).toBeNull();
     expect(parseMeetupProfileUrl('https://example.com/members/1')).toBeNull();
     expect(parseMeetupProfileUrl('')).toBeNull();
     expect(parseMeetupProfileUrl(null)).toBeNull();

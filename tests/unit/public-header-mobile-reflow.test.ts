@@ -9,9 +9,9 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * WCAG 1.4.10 Reflow. On 2026-09-10 the public header's 240px brand logo
- * pushed /events/all-things-ai-2027 to 457px wide at 360–414px viewports,
- * with the menu button off-screen. Capping the logo at 35vw below `sm` was
- * measured to fit at 360, 375, 390 and 414px. The browser-level gate is
+ * pushed a long event URL to 457px wide at 360–414px viewports, with the
+ * menu button off-screen. Capping the logo at 35vw below `sm` was measured
+ * to fit at 360, 375, 390 and 414px. The browser-level gate is
  * tests/e2e/responsive.spec.ts; this pins the fix in source.
  */
 const source = readFileSync(

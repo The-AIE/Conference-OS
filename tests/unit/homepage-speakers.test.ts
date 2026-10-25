@@ -300,13 +300,13 @@ describe('SPEAKERS flip SSR and interaction contract (#1920)', () => {
   it('links the flipped face to the talk, outside the disclosure summary', () => {
     const [linked] = normalizeHomepageFlipSpeakers([
       speaker(1, {
-        eventSlug: 'all-things-ai-2026',
+        eventSlug: 'example-conf-2026',
         sessionId: 'cmrpii1220061cbu0ai1jnk1m',
         talkTitle: 'Agents in the Enterprise',
       }),
     ]);
     expect(linked?.talkHref).toBe(
-      '/events/all-things-ai-2026/schedule#session-cmrpii1220061cbu0ai1jnk1m',
+      '/events/example-conf-2026/schedule#session-cmrpii1220061cbu0ai1jnk1m',
     );
 
     const { container } = render(
@@ -315,7 +315,7 @@ describe('SPEAKERS flip SSR and interaction contract (#1920)', () => {
     const link = container.querySelector<HTMLAnchorElement>('a[data-speaker-talk-link]');
     expect(link).not.toBeNull();
     expect(link?.getAttribute('href')).toBe(
-      '/events/all-things-ai-2026/schedule#session-cmrpii1220061cbu0ai1jnk1m',
+      '/events/example-conf-2026/schedule#session-cmrpii1220061cbu0ai1jnk1m',
     );
     expect(link?.textContent).toContain('Agents in the Enterprise');
     expect(link?.textContent).toContain('by Speaker 1');

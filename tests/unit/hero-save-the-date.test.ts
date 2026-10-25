@@ -33,11 +33,11 @@ const calendarEvent: EventCalendarSource = {
   status: 'PUBLISHED',
   updatedAt: new Date('2026-09-01T00:00:00.000Z'),
   venue: {
-    name: 'Raleigh Convention Center',
-    address: '500 S Salisbury St',
-    city: 'Raleigh',
+    name: 'Rivertown Hall',
+    address: '100 Market Street',
+    city: 'Rivertown',
     state: 'NC',
-    zip: '27601',
+    zip: '00000',
   },
 };
 
@@ -288,8 +288,8 @@ describe('featured-event hero inline block', () => {
         status: 'DRAFT',
         updatedAt: calendarEvent.updatedAt,
         venue: {
-          name: calendarEvent.venue?.name ?? 'Raleigh Convention Center',
-          city: calendarEvent.venue?.city ?? 'Raleigh',
+          name: calendarEvent.venue?.name ?? 'Rivertown Hall',
+          city: calendarEvent.venue?.city ?? 'Rivertown',
           address: calendarEvent.venue?.address ?? null,
           state: calendarEvent.venue?.state ?? null,
           zip: calendarEvent.venue?.zip ?? null,
@@ -310,9 +310,9 @@ describe('HOME_HERO primary only', () => {
   }
 
   const base = {
-    headline: 'All Things AI',
+    headline: 'Example Conf',
     subhead: 'Still in the DOM on small screens.',
-    secondaryCta: { label: 'Join us on Meetup', href: 'https://www.meetup.com/all-things-ai-live/' },
+    secondaryCta: { label: 'Join us on Meetup', href: 'https://www.meetup.com/example-conf-live/' },
     showNextEvent: true,
   };
 

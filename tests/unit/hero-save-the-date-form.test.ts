@@ -16,15 +16,15 @@ import { render, screen } from '../helpers/component-render';
 
 const LINKS = eventCalendarLinks(
   {
-    slug: 'all-things-ai-2027',
-    name: 'All Things AI 2027',
+    slug: 'example-conf-2027',
+    name: 'Example Conf 2027',
     description: 'Operators.',
     startDate: new Date('2027-04-18T16:00:00.000Z'),
     endDate: new Date('2027-04-21T16:00:00.000Z'),
     timezone: 'America/New_York',
     status: 'PUBLISHED',
     updatedAt: new Date('2026-09-01T00:00:00.000Z'),
-    venue: { name: 'Raleigh Convention Center', city: 'Raleigh' },
+    venue: { name: 'Rivertown Hall', city: 'Rivertown' },
   },
   resolvePublicAppOrigin(),
 );
@@ -32,8 +32,8 @@ const LINKS = eventCalendarLinks(
 function renderForm() {
   return render(
     createElement(HeroSaveTheDateForm, {
-      eventSlug: 'all-things-ai-2027',
-      eventName: 'All Things AI 2027',
+      eventSlug: 'example-conf-2027',
+      eventName: 'Example Conf 2027',
       links: LINKS,
       buttonClassName: 'bg-[#b93700]',
     }),
@@ -67,14 +67,14 @@ describe('HeroSaveTheDateForm (#2104)', () => {
     const website = container.querySelector('#hero-save-the-date-website');
     expect(website).toBeInstanceOf(HTMLInputElement);
     (website as HTMLInputElement).value = ' https://spam.example ';
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: '  Ada@Example.com  ' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: '  Avery@Example.com  ' } });
     fireEvent.submit(container.querySelector('form')!);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/events/all-things-ai-2027/notify');
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/events/example-conf-2027/notify');
     expect(fetchMock.mock.calls[0][1].method).toBe('POST');
     expect(postedBody(fetchMock)).toEqual({
-      email: 'Ada@Example.com',
+      email: 'Avery@Example.com',
       website: ' https://spam.example ',
       kind: 'save_the_date',
     });
@@ -95,7 +95,7 @@ describe('HeroSaveTheDateForm (#2104)', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const { container } = renderForm();
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ada@example.com' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'avery@example.com' } });
     fireEvent.submit(container.querySelector('form')!);
 
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Too many requests'));
@@ -128,7 +128,7 @@ describe('HeroSaveTheDateForm (#2104)', () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error('offline'));
     vi.stubGlobal('fetch', fetchMock);
     const { container } = renderForm();
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ada@example.com' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'avery@example.com' } });
     fireEvent.submit(container.querySelector('form')!);
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toBe('Failed to submit. Please try again.'),
@@ -141,8 +141,8 @@ describe('HeroSaveTheDateForm before hydration (#2110 r1)', () => {
   it('ships a POST form with the submit disabled, so a pre-hydration submit cannot put the email in a URL', () => {
     const html = renderToStaticMarkup(
       createElement(HeroSaveTheDateForm, {
-        eventSlug: 'all-things-ai-2027',
-        eventName: 'All Things AI 2027',
+        eventSlug: 'example-conf-2027',
+        eventName: 'Example Conf 2027',
         links: LINKS,
         buttonClassName: 'bg-[#b93700]',
       }),

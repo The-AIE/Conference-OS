@@ -64,9 +64,9 @@ describe('sendMorningBriefPush', () => {
   });
 
   const brief = buildAttendeeBrief({
-    recipientName: 'Ada',
-    eventName: 'All Things AI',
-    eventSlug: 'atai',
+    recipientName: 'Avery',
+    eventName: 'Example Conf',
+    eventSlug: 'example-conf',
     eventId: 'evt1',
     timezone: 'UTC',
     dayKey: '2026-09-12',
@@ -81,14 +81,14 @@ describe('sendMorningBriefPush', () => {
 
   it('reports opted_out when CommPreference push/event_updates is off', async () => {
     findUniqueMock.mockResolvedValue({ optedIn: false });
-    const result = await sendMorningBriefPush(brief, 'ada@example.com');
+    const result = await sendMorningBriefPush(brief, 'avery@example.com');
     expect(result).toEqual({ sent: false, reason: 'opted_out' });
   });
 
   it('reports no_subscription when opted in but no device is registered', async () => {
     findUniqueMock.mockResolvedValue(null); // default opted-in
     findManyMock.mockResolvedValue([]);
-    const result = await sendMorningBriefPush(brief, 'ada@example.com');
+    const result = await sendMorningBriefPush(brief, 'avery@example.com');
     expect(result).toEqual({ sent: false, reason: 'no_subscription' });
   });
 
@@ -99,10 +99,10 @@ describe('sendMorningBriefPush', () => {
         endpoint: 'https://push.example/ok',
         p256dh: 'p256dh',
         auth: 'auth',
-        email: 'ada@example.com',
+        email: 'avery@example.com',
       },
     ]);
-    const result = await sendMorningBriefPush(brief, 'ada@example.com');
+    const result = await sendMorningBriefPush(brief, 'avery@example.com');
     expect(result).toEqual({ sent: true, reason: 'ok' });
   });
 
@@ -113,17 +113,17 @@ describe('sendMorningBriefPush', () => {
         endpoint: 'https://push.example/fail',
         p256dh: 'p256dh',
         auth: 'auth',
-        email: 'ada@example.com',
+        email: 'avery@example.com',
       },
       {
         id: 'sub-2',
         endpoint: 'https://push.example/gone',
         p256dh: 'p256dh',
         auth: 'auth',
-        email: 'ada@example.com',
+        email: 'avery@example.com',
       },
     ]);
-    const result = await sendMorningBriefPush(brief, 'ada@example.com');
+    const result = await sendMorningBriefPush(brief, 'avery@example.com');
     expect(result).toEqual({ sent: false, reason: 'push_failed' });
     expect(deleteManyMock).toHaveBeenCalledWith({
       where: { endpoint: 'https://push.example/gone' },
@@ -132,7 +132,7 @@ describe('sendMorningBriefPush', () => {
 
   it('reports push_failed without throwing when the CommPreference lookup rejects', async () => {
     findUniqueMock.mockRejectedValue(new Error('connection reset'));
-    const result = await sendMorningBriefPush(brief, 'ada@example.com');
+    const result = await sendMorningBriefPush(brief, 'avery@example.com');
     expect(result).toEqual({ sent: false, reason: 'push_failed' });
   });
 });

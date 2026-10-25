@@ -561,7 +561,7 @@ describe('AUDIENCE_BAND semantic SSR renderer', () => {
     }
   });
 
-  it('contains no ATA defaults, client boundary, motion, HTML injection, URL, or import seam', () => {
+  it('contains no tenant-brand defaults, client boundary, motion, HTML injection, URL, or import seam', () => {
     const source = readFileSync(
       join(process.cwd(), 'src/components/homepage/audience-band.tsx'),
       'utf8',

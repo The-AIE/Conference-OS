@@ -56,7 +56,7 @@ describe('legal docType inventory and lookup (#1108)', () => {
 
 describe('resolveLegalDocumentSource — fallback vs override (#1108)', () => {
   const base = {
-    title: 'All Things AI Terms',
+    title: 'Example Conf Terms',
     body: '## Agreement\n\nThese are the real terms for this install.',
     isPublished: true,
     effectiveDate: new Date(Date.UTC(2026, 7, 1)),
@@ -66,7 +66,7 @@ describe('resolveLegalDocumentSource — fallback vs override (#1108)', () => {
     const source = resolveLegalDocumentSource(base);
     expect(source.kind).toBe('override');
     if (source.kind !== 'override') return;
-    expect(source.title).toBe('All Things AI Terms');
+    expect(source.title).toBe('Example Conf Terms');
     expect(source.body).toContain('These are the real terms for this install.');
     expect(source.body).not.toContain('[ORGANISATION NAME]');
     expect(source.body).not.toContain('These Terms are a template');
@@ -323,7 +323,7 @@ describe('legal go-live readiness (#1131)', () => {
     ).toBe(true);
     expect(
       isUnmodifiedLegalFallbackTemplate(
-        'All Things AI Terms of Service for registered attendees.'
+        'Example Conf Terms of Service for registered attendees.'
       )
     ).toBe(false);
   });
@@ -361,7 +361,7 @@ describe('legal go-live readiness (#1131)', () => {
     expect(
       evaluateLegalDocumentReadiness('TERMS', {
         isPublished: true,
-        body: 'All Things AI Terms of Service.',
+        body: 'Example Conf Terms of Service.',
       })
     ).toMatchObject({ ready: true, reason: 'ready' });
   });
@@ -374,7 +374,7 @@ describe('legal go-live readiness (#1131)', () => {
     expect(none.description).toMatch(/Refunds/);
 
     const placeholder = evaluateRequiredLegalDocumentsReadiness([
-      { docType: 'TERMS', isPublished: true, body: 'ATA terms.' },
+      { docType: 'TERMS', isPublished: true, body: 'Example Conf terms.' },
       {
         docType: 'PRIVACY',
         isPublished: true,
@@ -387,8 +387,8 @@ describe('legal go-live readiness (#1131)', () => {
     expect(placeholder.description).toContain('Privacy Policy');
 
     const ready = evaluateRequiredLegalDocumentsReadiness([
-      { docType: 'TERMS', isPublished: true, body: 'ATA terms.' },
-      { docType: 'PRIVACY', isPublished: true, body: 'ATA privacy policy.' },
+      { docType: 'TERMS', isPublished: true, body: 'Example Conf terms.' },
+      { docType: 'PRIVACY', isPublished: true, body: 'Example Conf privacy policy.' },
       { docType: 'REFUNDS', isPublished: true, body: 'Full refunds until 30 days out.' },
     ]);
     expect(ready.done).toBe(true);
@@ -400,11 +400,11 @@ describe('legal go-live readiness (#1131)', () => {
       toLegalDocumentStateInputs([
         {
           docType: 'TERMS',
-          document: { isPublished: true, body: 'ATA terms.' },
+          document: { isPublished: true, body: 'Example Conf terms.' },
         },
         { docType: 'PRIVACY', document: null },
       ])
-    ).toEqual([{ docType: 'TERMS', isPublished: true, body: 'ATA terms.' }]);
+    ).toEqual([{ docType: 'TERMS', isPublished: true, body: 'Example Conf terms.' }]);
   });
 });
 

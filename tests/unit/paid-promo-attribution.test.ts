@@ -56,7 +56,7 @@ describe('paid-promo attribution (#441)', () => {
         channel: 'meta',
         utmSource: 'meta',
         utmMedium: 'paid',
-        utmCampaign: 'all-things-ai-2027_early_bird',
+        utmCampaign: 'example-conf-2027_early_bird',
         spendCents: 20_000,
         impressions: 12_000,
         clicks: 340,
@@ -67,19 +67,19 @@ describe('paid-promo attribution (#441)', () => {
       {
         source: 'meta',
         medium: 'paid',
-        campaign: 'all-things-ai-2027_early_bird',
+        campaign: 'example-conf-2027_early_bird',
         revenueCents: 15_000,
       },
       {
         source: 'meta',
         medium: 'paid',
-        campaign: 'all-things-ai-2027_early_bird',
+        campaign: 'example-conf-2027_early_bird',
         revenueCents: 15_000,
       },
       {
         source: 'linkedin',
         medium: 'paid',
-        campaign: 'all-things-ai-2027_speaker_announcement',
+        campaign: 'example-conf-2027_speaker_announcement',
         revenueCents: 0,
       },
       {

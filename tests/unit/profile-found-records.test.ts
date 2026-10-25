@@ -30,41 +30,41 @@ describe("profile 'What we found for you' (#2001)", () => {
   it("counts registrations by event and lists CFP submissions and sessions by title", () => {
     const records = summarizeProfileFoundRecords({
       registrations: [
-        { event: { id: "evt_2026", name: "All Things AI 2026" } },
-        { event: { id: "evt_2025", name: "All Things AI 2025" } },
-        { event: { id: "evt_2025", name: "All Things AI 2025" } },
+        { event: { id: "evt_2026", name: "Example Conf 2026" } },
+        { event: { id: "evt_2025", name: "Example Conf 2025" } },
+        { event: { id: "evt_2025", name: "Example Conf 2025" } },
       ],
       cfpSubmissions: [
         {
           id: "cfp_1",
           talkTitle: "Agents in production",
-          event: { name: "All Things AI 2026" },
+          event: { name: "Example Conf 2026" },
           session: null,
         },
         {
           id: "cfp_2",
           talkTitle: "Proposal title",
-          event: { name: "All Things AI 2025" },
+          event: { name: "Example Conf 2025" },
           session: { title: "Shipping evals" },
         },
       ],
     });
 
     expect(records.registrationsByEvent).toEqual([
-      { eventId: "evt_2026", eventName: "All Things AI 2026", count: 1 },
-      { eventId: "evt_2025", eventName: "All Things AI 2025", count: 2 },
+      { eventId: "evt_2026", eventName: "Example Conf 2026", count: 1 },
+      { eventId: "evt_2025", eventName: "Example Conf 2025", count: 2 },
     ]);
     expect(records.talks).toEqual([
       {
         id: "cfp_1",
         title: "Agents in production",
-        eventName: "All Things AI 2026",
+        eventName: "Example Conf 2026",
         kind: "cfp-submission",
       },
       {
         id: "cfp_2",
         title: "Shipping evals",
-        eventName: "All Things AI 2025",
+        eventName: "Example Conf 2025",
         kind: "speaker-session",
       },
     ]);
@@ -76,14 +76,14 @@ describe("profile 'What we found for you' (#2001)", () => {
         createElement(ProfileFoundRecordsSection, {
           records: summarizeProfileFoundRecords({
             registrations: [
-              { event: { id: "evt_2025", name: "All Things AI 2025" } },
-              { event: { id: "evt_2025", name: "All Things AI 2025" } },
+              { event: { id: "evt_2025", name: "Example Conf 2025" } },
+              { event: { id: "evt_2025", name: "Example Conf 2025" } },
             ],
             cfpSubmissions: [
               {
                 id: "cfp_1",
                 talkTitle: "Agents in production",
-                event: { name: "All Things AI 2026" },
+                event: { name: "Example Conf 2026" },
               },
             ],
           }),
@@ -92,7 +92,7 @@ describe("profile 'What we found for you' (#2001)", () => {
     );
 
     expect(html).toContain("What we found for you");
-    expect(html).toContain("2 registrations for All Things AI 2025");
+    expect(html).toContain("2 registrations for Example Conf 2025");
     expect(html).toContain("Your CFP submission: Agents in production");
     expect(html).toContain(PROFILE_FOUND_RECORDS_DIFFERENT_EMAIL_LINE);
     expect(PROFILE_FOUND_RECORDS_DIFFERENT_EMAIL_LINE).toBe(

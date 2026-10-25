@@ -17,8 +17,8 @@ vi.mock('@/lib/db', () => ({
 import { generateMetadata as generatePoliciesIndexMetadata } from '../../src/app/(public)/events/[eventSlug]/policies/page';
 import { generateMetadata as generatePolicyMetadata } from '../../src/app/(public)/events/[eventSlug]/policies/[policyKey]/page';
 
-const EVENT_SLUG = 'all-things-ai-2027';
-const EVENT_NAME = 'All Things AI 2027';
+const EVENT_SLUG = 'example-conf-2027';
+const EVENT_NAME = 'Example Conf 2027';
 
 /** Stored custom policies, including one that is not published. */
 const CUSTOM_POLICIES = [

@@ -289,7 +289,7 @@ describe('subscribeNewsletterForKarma', () => {
     fulfillment: 'IN_APP' as const,
     providerKey: 'beehiiv',
     providerConfig: { publicationId: 'pub_abc' },
-    label: 'ATA Newsletter',
+    label: 'Example Conf Newsletter',
   };
 
   it('requires explicit consent', async () => {
@@ -440,10 +440,10 @@ describe('subscribeNewsletterForKarma', () => {
 
   it('buildNewsletterKarmaConsentText names the list', () => {
     const text = buildNewsletterKarmaConsentText({
-      label: 'All Things AI',
+      label: 'Example Conf',
       providerConfig: { publicationId: 'pub_x' },
     });
-    expect(text).toContain('All Things AI');
+    expect(text).toContain('Example Conf');
     expect(text).toContain('pub_x');
     expect(text.toLowerCase()).toContain('optional');
   });

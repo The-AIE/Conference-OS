@@ -84,7 +84,7 @@ describe('parent-site chrome resolves only tenant fields', () => {
   });
 });
 
-describe('parent chrome implementation has no ATA residue', () => {
+describe('parent chrome implementation has no tenant-brand residue', () => {
   it('reads every implementation file and fails on a match or a missing file', () => {
     const hits: string[] = [];
     for (const rel of IMPLEMENTATION) {

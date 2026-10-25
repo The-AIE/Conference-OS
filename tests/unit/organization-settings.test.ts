@@ -61,9 +61,9 @@ describe('isValidUrlOrPath', () => {
 
   it('accepts schemeless bare domains that normalize to https on save (#1115)', () => {
     // Issue table: operators paste social URLs the way a browser shows them.
-    expect(isValidUrlOrPath('https://www.facebook.com/AllThingsAI')).toBe(true);
-    expect(isValidUrlOrPath('www.facebook.com/AllThingsAI')).toBe(true);
-    expect(isValidUrlOrPath('facebook.com/allthingsai')).toBe(true);
+    expect(isValidUrlOrPath('https://www.facebook.com/ExampleConf')).toBe(true);
+    expect(isValidUrlOrPath('www.facebook.com/ExampleConf')).toBe(true);
+    expect(isValidUrlOrPath('facebook.com/exampleconf')).toBe(true);
     expect(isValidUrlOrPath('example.com')).toBe(true);
   });
 
@@ -200,7 +200,7 @@ describe('validateOrganizationInput', () => {
     expect(
       validateOrganizationInput({
         name: 'Valid',
-        facebookUrl: 'www.facebook.com/AllThingsAI',
+        facebookUrl: 'www.facebook.com/ExampleConf',
         linkedinUrl: 'linkedin.com/company/example',
       })
     ).toEqual({});
@@ -283,23 +283,23 @@ describe('normalizeOrganizationInput', () => {
     expect(
       normalizeOrganizationInput({
         name: 'AI Space Jam',
-        facebookUrl: 'https://www.facebook.com/AllThingsAI',
+        facebookUrl: 'https://www.facebook.com/ExampleConf',
       }).facebookUrl
-    ).toBe('https://www.facebook.com/AllThingsAI');
+    ).toBe('https://www.facebook.com/ExampleConf');
 
     expect(
       normalizeOrganizationInput({
         name: 'AI Space Jam',
-        facebookUrl: 'www.facebook.com/AllThingsAI',
+        facebookUrl: 'www.facebook.com/ExampleConf',
       }).facebookUrl
-    ).toBe('https://www.facebook.com/AllThingsAI');
+    ).toBe('https://www.facebook.com/ExampleConf');
 
     expect(
       normalizeOrganizationInput({
         name: 'AI Space Jam',
-        facebookUrl: 'facebook.com/allthingsai',
+        facebookUrl: 'facebook.com/exampleconf',
       }).facebookUrl
-    ).toBe('https://facebook.com/allthingsai');
+    ).toBe('https://facebook.com/exampleconf');
   });
 
   it('leaves site-relative brand paths and already-schemed URLs alone', () => {

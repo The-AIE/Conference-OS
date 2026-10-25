@@ -58,7 +58,7 @@ describe("loadHomepageData", () => {
   });
 
   it("preserves database-backed homepage data when queries succeed", async () => {
-    const nextEvent = { id: "event-2027", name: "All Things AI 2027" };
+    const nextEvent = { id: "event-2027", name: "Example Conf 2027" };
     const events = [nextEvent];
     const latestEventWithSessions = { id: "event-2026" };
     const sponsors = [{ id: "sp-1", companyName: "Acme", logoUrl: '/acme.png', latestEventDate: null }];
@@ -75,10 +75,10 @@ describe("loadHomepageData", () => {
     // The upcoming-event speaker query was a dead read (#1698) and is gone.
     const pastSpeakerRows = [
       {
-        speakerName: "Grace Hopper",
-        speakerTitle: "Rear Admiral",
+        speakerName: "Jordan Hale",
+        speakerTitle: "Systems Lead",
         speakerCompany: "Acme",
-        speakerPhoto: "https://example.com/gh.jpg",
+        speakerPhoto: "https://example.com/jh.jpg",
       },
     ];
     mocks.sessionFindMany

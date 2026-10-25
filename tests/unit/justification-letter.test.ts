@@ -20,16 +20,16 @@ import {
 const now = new Date('2026-08-04T12:00:00.000Z');
 
 const event: JustificationEventFacts = {
-  name: 'All Things AI 2027',
+  name: 'Example Conf 2027',
   // 9:00am Eastern on Mar 15 2027.
   startDate: new Date('2027-03-15T13:00:00.000Z'),
   endDate: null,
   timezone: 'America/New_York',
-  websiteUrl: 'https://allthingsai.org',
-  supportEmail: 'info@allthingsai.org',
+  websiteUrl: 'https://example.org',
+  supportEmail: 'hello@example.org',
   venue: {
-    name: 'Durham Convention Center',
-    city: 'Durham',
+    name: 'Rivertown Hall',
+    city: 'Rivertown',
     state: 'NC',
   },
 };
@@ -94,7 +94,7 @@ describe('resolveJustificationConfig', () => {
 
   it('derives the receipt line from supportEmail when unset', () => {
     const resolved = resolveJustificationConfig(null, event);
-    expect(resolved.receiptLine).toContain('info@allthingsai.org');
+    expect(resolved.receiptLine).toContain('hello@example.org');
   });
 
   it('leaves the receipt line null when there is no supportEmail', () => {
@@ -158,15 +158,15 @@ describe('formatting helpers', () => {
   it('degrades cleanly when the venue is missing', () => {
     expect(formatVenuePhrase(null)).toBeNull();
     expect(
-      formatVenuePhrase({ name: '', city: 'Durham', state: 'NC' })
-    ).toBe('Durham, NC');
+      formatVenuePhrase({ name: '', city: 'Rivertown', state: 'NC' })
+    ).toBe('Rivertown, NC');
   });
 });
 
 describe('composeJustificationLetter', () => {
   it('uses the event name in the subject', () => {
     expect(composeJustificationSubject(event)).toBe(
-      'Professional development request — All Things AI 2027'
+      'Professional development request — Example Conf 2027'
     );
   });
 

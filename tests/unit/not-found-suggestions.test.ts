@@ -18,15 +18,15 @@ describe('not-found path suggestions (#15)', () => {
   it('ranks a near-miss speaker path above unrelated roots', () => {
     const candidates = [
       ...ROOT_PATH_CANDIDATES,
-      ...eventPathCandidates('/events/all-things-ai-2026'),
+      ...eventPathCandidates('/events/example-conf-2026'),
     ];
     const hits = suggestPaths(
-      '/events/all-things-ai-2026/speakrs',
+      '/events/example-conf-2026/speakrs',
       candidates,
       { limit: 5, minScore: 0.2 }
     );
     expect(hits.length).toBeGreaterThan(0);
-    expect(hits[0].href).toBe('/events/all-things-ai-2026/speakers');
+    expect(hits[0].href).toBe('/events/example-conf-2026/speakers');
     expect(hits[0].label).toMatch(/speaker/i);
   });
 

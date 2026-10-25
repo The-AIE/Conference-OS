@@ -105,7 +105,7 @@ import {
 } from '@/app/(admin)/organizer/events/[slug]/promotions/actions';
 
 const LANDING =
-  'https://example.test/events/all-things-ai/register?utm_source=meta&utm_medium=paid&utm_campaign=all-things-ai_early_bird';
+  'https://example.test/events/example-conf/register?utm_source=meta&utm_medium=paid&utm_campaign=example-conf_early_bird';
 
 function assetSetRow(channelHint: 'meta' | 'linkedin' | 'google') {
   return {
@@ -118,7 +118,7 @@ function assetSetRow(channelHint: 'meta' | 'linkedin' | 'google') {
     packageJson: {
       version: 1,
       kind: 'ad-asset-package',
-      event: { id: 'evt_1', slug: 'all-things-ai', name: 'All Things AI' },
+      event: { id: 'evt_1', slug: 'example-conf', name: 'Example Conf' },
       intent: 'early_bird',
       landingTarget: 'register',
       channelHint,
@@ -126,7 +126,7 @@ function assetSetRow(channelHint: 'meta' | 'linkedin' | 'google') {
       variants: [{ landingUrl: LANDING }],
     },
     variants: [],
-    event: { id: 'evt_1', slug: 'all-things-ai', name: 'All Things AI' },
+    event: { id: 'evt_1', slug: 'example-conf', name: 'Example Conf' },
   };
 }
 
@@ -153,7 +153,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
     mocks.requireAdmin.mockResolvedValue('admin_clerk_1');
     mocks.eventFindFirst.mockResolvedValue({
       id: 'evt_1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
     });
     mocks.isAdsChannelEnabledForSite.mockResolvedValue(true);
     mocks.metaCampaignCreate.mockResolvedValue({ id: 'row_meta' });
@@ -165,7 +165,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
     it('rejects a missing confirmedBudget without calling the Meta client', async () => {
       const result = await pushAssetSetToMeta({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         assetSetId: 'set_1',
       } as Parameters<typeof pushAssetSetToMeta>[0]);
 
@@ -183,7 +183,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
     it('rejects a mismatched confirmedBudget without calling the Meta client', async () => {
       const result = await pushAssetSetToMeta({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         assetSetId: 'set_1',
         dailyBudgetAmount: '40.00',
         confirmedBudget: '25.00',
@@ -204,7 +204,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
 
       const result = await pushAssetSetToMeta({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         assetSetId: 'set_1',
         dailyBudgetAmount: '40.00',
         confirmedBudget: '40.00',
@@ -231,7 +231,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
 
       const result = await pushAssetSetToMeta({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         assetSetId: 'set_1',
         confirmedBudget: '25.00',
       });
@@ -247,7 +247,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
     it('rejects a missing confirmedBudget without calling the LinkedIn client', async () => {
       const result = await pushAssetSetToLinkedIn({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         assetSetId: 'set_1',
       } as Parameters<typeof pushAssetSetToLinkedIn>[0]);
 
@@ -262,7 +262,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
     it('rejects a mismatched confirmedBudget without calling the LinkedIn client', async () => {
       const result = await pushAssetSetToLinkedIn({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         assetSetId: 'set_1',
         dailyBudgetAmount: '40.00',
         confirmedBudget: '25.00',
@@ -284,7 +284,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
 
       const result = await pushAssetSetToLinkedIn({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         assetSetId: 'set_1',
         dailyBudgetAmount: '40.00',
         confirmedBudget: '40.00',
@@ -308,7 +308,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
     it('rejects a missing confirmedBudget without calling the Google Ads client', async () => {
       const result = await pushAssetSetToGoogleAds({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         assetSetId: 'set_1',
       } as Parameters<typeof pushAssetSetToGoogleAds>[0]);
 
@@ -323,7 +323,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
     it('rejects a mismatched confirmedBudget without calling the Google Ads client', async () => {
       const result = await pushAssetSetToGoogleAds({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         assetSetId: 'set_1',
         dailyBudgetAmount: '40.00',
         confirmedBudget: '25.00',
@@ -345,7 +345,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
 
       const result = await pushAssetSetToGoogleAds({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         assetSetId: 'set_1',
         dailyBudgetAmount: '40.00',
         confirmedBudget: '40.00',
@@ -378,7 +378,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
 
       const result = await updateMetaCampaignStatus({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         campaignId: 'row_meta',
         status: 'ACTIVE',
       });
@@ -403,7 +403,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
 
       const result = await updateMetaCampaignStatus({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         campaignId: 'row_meta',
         status: 'ACTIVE',
         confirmedBudget: '25.00',
@@ -428,7 +428,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
 
       const result = await updateMetaCampaignStatus({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         campaignId: 'row_meta',
         status: 'ACTIVE',
         confirmedBudget: '40.00',
@@ -454,7 +454,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
 
       const result = await updateMetaCampaignStatus({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         campaignId: 'row_meta',
         status: 'PAUSED',
       });
@@ -479,7 +479,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
 
       const result = await updateLinkedInCampaignStatus({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         campaignId: 'row_li',
         status: 'ACTIVE',
         confirmedBudget: '25.00',
@@ -504,7 +504,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
 
       const result = await updateLinkedInCampaignStatus({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         campaignId: 'row_li',
         status: 'ACTIVE',
         confirmedBudget: '40.00',
@@ -530,7 +530,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
 
       const result = await updateGoogleAdsCampaignStatus({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         campaignId: 'row_ga',
         status: 'ACTIVE',
         confirmedBudget: '25.00',
@@ -555,7 +555,7 @@ describe('paid campaign launch requires confirmedBudget (#1684)', () => {
 
       const result = await updateGoogleAdsCampaignStatus({
         eventId: 'evt_1',
-        slug: 'all-things-ai',
+        slug: 'example-conf',
         campaignId: 'row_ga',
         status: 'ACTIVE',
         confirmedBudget: '40.00',

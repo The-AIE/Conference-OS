@@ -71,7 +71,7 @@ beforeEach(() => {
     { id: "s_lib", key: "library", type: "SESSION_LIBRARY", isVisible: false, orderIndex: 2, updatedAt: T0 },
   ];
   mocks.orgFind.mockImplementation(async () =>
-    store.org ? { id: "org-1", featuredEvent: { slug: "all-things-ai-2027" } } : null
+    store.org ? { id: "org-1", featuredEvent: { slug: "example-conf-2027" } } : null
   );
   mocks.findMany.mockImplementation(async ({ select }) =>
     [...store.rows].sort((a, b) => a.orderIndex - b.orderIndex).map((row) => pick(row, select))
@@ -111,7 +111,7 @@ function expectAuditAndRevalidation(action: string, fields: object) {
   expect(mocks.revalidatePath.mock.calls.map((call) => call[0])).toEqual([
     "/",
     "/organizer/organization/homepage",
-    "/events/all-things-ai-2027",
+    "/events/example-conf-2027",
   ]);
 }
 

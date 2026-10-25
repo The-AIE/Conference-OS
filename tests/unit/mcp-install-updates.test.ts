@@ -66,7 +66,7 @@ describe("MCP install_status / promote_install (#1096)", () => {
     mocks.promoteInstall.mockResolvedValue({
       ok: true,
       state: "building",
-      pinBranch: "ata/release",
+      pinBranch: "example/release",
       targetSha: "bbb",
       previousSha: "aaa",
       promotionSha: "ccc",
@@ -133,7 +133,7 @@ describe("MCP install_status / promote_install (#1096)", () => {
       {
         confirm: true,
         freezeOverride: true,
-        authorizer: "Mark",
+        authorizer: "Casey",
       },
       cosAdmin,
       null,

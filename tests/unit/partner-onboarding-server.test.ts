@@ -105,8 +105,8 @@ function memoryPorts(opts?: {
         id,
         sponsorId: "spn_1",
         eventId: "evt_1",
-        eventName: "All Things AI",
-        eventSlug: "ata",
+        eventName: "Example Conf",
+        eventSlug: "example-conf",
       };
     },
     async listRecentInvites(email) {

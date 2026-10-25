@@ -39,7 +39,7 @@ import {
 } from '../../src/app/(admin)/organizer/events/[slug]/messaging/use-messaging-client';
 
 const controllerInput = {
-  event: { id: 'event-1', name: 'All Things AI', slug: 'all-things-ai' },
+  event: { id: 'event-1', name: 'Example Conf', slug: 'example-conf' },
   ticketTypes: [
     {
       id: 'ga',
@@ -76,8 +76,8 @@ const controllerInput = {
 
 const attendee = {
   id: 'registration-1',
-  name: 'Ada Lovelace',
-  email: 'ada@example.com',
+  name: 'Avery Quinn',
+  email: 'avery@example.com',
   smsEligible: true,
   status: 'CONFIRMED' as const,
   checkedIn: true,
@@ -133,7 +133,7 @@ describe('messaging client controller', () => {
     await advance(150);
     expect(mocks.previewBroadcastAudience).toHaveBeenLastCalledWith({
       eventId: 'event-1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       audience: {
         mode: 'segment',
         groups: ['attendees'],
@@ -210,21 +210,21 @@ describe('messaging client controller', () => {
     const { result } = renderHook(() => useMessagingClient(controllerInput));
     act(() => {
       result.current.setMode('individual');
-      result.current.setSearch('  Ada  ');
+      result.current.setSearch('  Avery  ');
     });
     await advance(250);
 
     expect(mocks.searchMessagingAttendees).toHaveBeenNthCalledWith(1, {
       eventId: 'event-1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       search: '',
       cursor: null,
       pageSize: 50,
     });
     expect(mocks.searchMessagingAttendees).toHaveBeenNthCalledWith(2, {
       eventId: 'event-1',
-      slug: 'all-things-ai',
-      search: 'Ada',
+      slug: 'example-conf',
+      search: 'Avery',
       cursor: null,
       pageSize: 50,
     });
@@ -286,7 +286,7 @@ describe('messaging client controller', () => {
     expect(mocks.sendBroadcast).toHaveBeenLastCalledWith({
       requestId,
       eventId: 'event-1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       channel: 'EMAIL',
       subject: 'Event update',
       body: '<p>Hello team</p>',
@@ -466,7 +466,7 @@ describe('messaging client controller', () => {
     expect(mocks.sendTestBroadcast).toHaveBeenCalledTimes(1);
     expect(mocks.sendTestBroadcast).toHaveBeenCalledWith({
       eventId: 'event-1',
-      slug: 'all-things-ai',
+      slug: 'example-conf',
       subject: 'Test subject',
       body: '<p>Preview</p>',
       bodyFormat: 'html',

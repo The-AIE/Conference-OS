@@ -68,8 +68,8 @@ beforeEach(() => {
   }));
   mocks.eventUpdate.mockImplementation(async () => ({
     id: "event-1",
-    name: "All Things AI 2027",
-    slug: "all-things-ai-2027",
+    name: "Example Conf 2027",
+    slug: "example-conf-2027",
     status: "PUBLISHED",
     updatedAt: new Date("2026-09-11T12:00:00.000Z"),
   }));
@@ -160,30 +160,30 @@ describe("update_event startDate / endDate", () => {
   });
 
   it("audits previous dates, revalidates the event page, and invalidates ticket counts", async () => {
-    await updateEvent({ name: "ATA 2027", endDate: "2027-04-21T21:00:00.000Z" }, ctx, "event-1");
+    await updateEvent({ name: "Example Conf 2027", endDate: "2027-04-21T21:00:00.000Z" }, ctx, "event-1");
 
     expect(mocks.auditLogCreate.mock.calls[0][0].data).toMatchObject({
       action: "MCP_UPDATE_EVENT",
       entityType: "event",
       entityId: "event-1",
       diff: expect.objectContaining({
-        patch: { name: "ATA 2027", endDate: "2027-04-21T21:00:00.000Z" },
+        patch: { name: "Example Conf 2027", endDate: "2027-04-21T21:00:00.000Z" },
         previousStartDate: STORED_START.toISOString(),
         previousEndDate: STORED_END.toISOString(),
       }),
     });
     expect(mocks.revalidatePath.mock.calls.map((call) => call[0])).toEqual([
-      "/events/all-things-ai-2027",
-      "/organizer/events/all-things-ai-2027/settings",
+      "/events/example-conf-2027",
+      "/organizer/events/example-conf-2027/settings",
     ]);
     expect(mocks.invalidateCounts).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a date-free patch as before: no date read, no previous dates", async () => {
-    await updateEvent({ name: "ATA 2027" }, ctx, "event-1");
+    await updateEvent({ name: "Example Conf 2027" }, ctx, "event-1");
 
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
-    expect(writtenData()).toEqual({ name: "ATA 2027" });
+    expect(writtenData()).toEqual({ name: "Example Conf 2027" });
     const { diff } = mocks.auditLogCreate.mock.calls[0][0].data;
     expect(diff).not.toHaveProperty("previousStartDate");
     expect(mocks.revalidatePath).not.toHaveBeenCalled();

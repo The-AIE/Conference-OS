@@ -38,7 +38,7 @@ vi.mock('@/components/messaging/rich-text-editor', () => ({
 import MessagingClient from '../../src/app/(admin)/organizer/events/[slug]/messaging/messaging-client';
 
 const baseProps = {
-  event: { id: 'evt-1', name: 'All Things AI 2026', slug: 'ata-2026' },
+  event: { id: 'evt-1', name: 'Example Conf 2026', slug: 'example-conf-2026' },
   ticketTypes: [
     {
       id: 'tt-ga',
@@ -112,7 +112,7 @@ function mockPreviewFromAudience(audience: {
   const ticketTypeIds = audience.ticketTypeIds ?? [];
   const statuses = audience.statuses ?? [];
   // Mirror the old client fixture: 3 attendees (2 GA, 1 VIP), statuses mixed.
-  // GA: Ada (CONFIRMED), Alan (PENDING). VIP: Grace (CONFIRMED).
+  // GA: Avery (CONFIRMED), Blake (PENDING). VIP: Jordan (CONFIRMED).
   type Row = { ticketTypeId: string; status: string; sms: boolean };
   const rows: Row[] = [
     { ticketTypeId: 'tt-ga', status: 'CONFIRMED', sms: true },
@@ -300,7 +300,7 @@ describe('broadcast audience selection accessibility', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 200));
     });
-    // VIP + CONFIRMED → still Grace only
+    // VIP + CONFIRMED → still Jordan only
     expect(live?.textContent).toMatch(/1\s*recipients/);
 
     const gaCheckbox = Array.from(
@@ -314,7 +314,7 @@ describe('broadcast audience selection accessibility', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 200));
     });
-    // GA + VIP + CONFIRMED → Ada + Grace
+    // GA + VIP + CONFIRMED → Avery + Jordan
     expect(live?.textContent).toMatch(/2\s*recipients/);
   });
 });

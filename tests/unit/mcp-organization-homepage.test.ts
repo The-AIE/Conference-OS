@@ -73,8 +73,8 @@ function slugFor(eventId: unknown): { slug: string } | null {
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
   store.events = new Map([
-    ["event-2027", "all-things-ai-2027"],
-    ["event-2026", "all-things-ai-2026"],
+    ["event-2027", "example-conf-2027"],
+    ["event-2026", "example-conf-2026"],
   ]);
   store.org = {
     id: "org-1",
@@ -120,10 +120,10 @@ describe("update_organization_homepage (#1970)", () => {
     const result = await updateOrganizationHomepageTool(
       {
         featuredSpeakerNames: [
-          "John Willis",
-          "  James Kaplan ",
-          "whurley",
-          "John Willis",
+          "Riley Chen",
+          "  Casey Nguyen ",
+          "jules-ok",
+          "Riley Chen",
         ],
       },
       ctx,
@@ -131,16 +131,16 @@ describe("update_organization_homepage (#1970)", () => {
     );
 
     expect(writtenData()).toEqual({
-      featuredSpeakerNames: ["John Willis", "James Kaplan", "whurley"],
+      featuredSpeakerNames: ["Riley Chen", "Casey Nguyen", "jules-ok"],
     });
     expect(result.featuredSpeakerNames).toEqual([
-      "John Willis",
-      "James Kaplan",
-      "whurley",
+      "Riley Chen",
+      "Casey Nguyen",
+      "jules-ok",
     ]);
     // Omitted fields keep their stored values.
     expect(result.heroHeadline).toBe("Old headline");
-    expect(result.featuredEventSlug).toBe("all-things-ai-2027");
+    expect(result.featuredEventSlug).toBe("example-conf-2027");
   });
 
   it("clears text and URL fields with null, and un-curates with null or []", async () => {
@@ -163,7 +163,7 @@ describe("update_organization_homepage (#1970)", () => {
   it("normalizes text and URL fields with the organizer form's own normalizer", async () => {
     const raw = {
       heroHeadline: "  The AI Conference for Business.  ",
-      heroBackgroundImageUrl: "allthingsai.org",
+      heroBackgroundImageUrl: "example.org",
       sizzlePosterUrl: "/brand/poster.jpg",
     };
     await updateOrganizationHomepageTool(raw, ctx, null);
@@ -199,11 +199,11 @@ describe("update_organization_homepage (#1970)", () => {
   });
 
   it.each([
-    ["a non-array", "John Willis", "must be an array"],
-    ["a non-string entry", ["John Willis", 7], "featuredSpeakerNames[1] must be a string"],
+    ["a non-array", "Riley Chen", "must be an array"],
+    ["a non-string entry", ["Riley Chen", 7], "featuredSpeakerNames[1] must be a string"],
     ["a blank entry", ["   "], "featuredSpeakerNames[0] is empty"],
     ["an over-long entry", ["x".repeat(121)], "longer than 120 characters"],
-    ["an invisible character", ["John\u200bWillis"], "control or invisible characters"],
+    ["an invisible character", ["Riley\u200bChen"], "control or invisible characters"],
     ["too many names", Array.from({ length: 51 }, (_, i) => `Speaker ${i}`), "at most 50 names"],
   ])("rejects a speaker list with %s, before any write", async (_label, value, message) => {
     await expect(
@@ -230,15 +230,15 @@ describe("update_organization_homepage (#1970)", () => {
       expect.arrayContaining([
         "/",
         "/organizer/organization",
-        "/events/all-things-ai-2026",
-        "/events/all-things-ai-2027",
+        "/events/example-conf-2026",
+        "/events/example-conf-2027",
       ])
     );
   });
 
   it("audits the call with the fields sent", async () => {
     await updateOrganizationHomepageTool(
-      { heroHeadline: "New", featuredSpeakerNames: ["John Willis"] },
+      { heroHeadline: "New", featuredSpeakerNames: ["Riley Chen"] },
       ctx,
       null
     );

@@ -30,13 +30,13 @@ import {
 
 const event: EventAdContext = {
   id: 'evt_1',
-  slug: 'all-things-ai-2027',
-  name: 'All Things AI 2027',
+  slug: 'example-conf-2027',
+  name: 'Example Conf 2027',
   description: 'A practical AI conference for operators.',
   startDate: new Date('2027-04-15T12:00:00Z'),
   endDate: new Date('2027-04-16T21:00:00Z'),
   timezone: 'America/New_York',
-  venueCity: 'Durham',
+  venueCity: 'Rivertown',
   venueState: 'NC',
 };
 
@@ -44,7 +44,7 @@ function samplePackage() {
   const copies = [
     {
       headline: 'Early bird for operators',
-      body: 'Join All Things AI 2027 in Durham. Practical talks, real ROI.',
+      body: 'Join Example Conf 2027 in Rivertown. Practical talks, real ROI.',
       cta: 'Register now',
     },
     {
@@ -107,11 +107,11 @@ describe('LinkedIn OAuth state', () => {
 
   it('signs and verifies state', () => {
     const state = signLinkedInOAuthState(
-      { eventSlug: 'all-things-ai-2027', clerkUserId: 'user_1' },
+      { eventSlug: 'example-conf-2027', clerkUserId: 'user_1' },
       env
     );
     const parsed = verifyLinkedInOAuthState(state, env);
-    expect(parsed?.eventSlug).toBe('all-things-ai-2027');
+    expect(parsed?.eventSlug).toBe('example-conf-2027');
     expect(parsed?.clerkUserId).toBe('user_1');
   });
 
