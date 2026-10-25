@@ -159,6 +159,27 @@ export function getInstallConfig(map, vercelProject) {
 }
 
 /**
+ * Branch prefixes (without the trailing slash) that installs in the map declare.
+ *
+ * @param {ReturnType<typeof loadInstallMap> | null} map
+ * @returns {string[]}
+ */
+function installBranchPrefixes(map) {
+  let installs;
+  try {
+    installs = (map ?? loadInstallMap()).installs;
+  } catch {
+    return [];
+  }
+  const prefixes = new Set();
+  for (const install of Object.values(installs ?? {})) {
+    const prefix = String(install?.branchPrefix ?? "").trim().replace(/\/+$/, "");
+    if (prefix) prefixes.add(prefix);
+  }
+  return [...prefixes];
+}
+
+/**
  * Parse a git branch from Vercel branch aliases like
  * `conference-os-vercel-git-ata-release-the-aie.vercel.app`.
  * Vercel flattens `/` to `-` in the alias slug, so recovery is best-effort —
@@ -166,10 +187,14 @@ export function getInstallConfig(map, vercelProject) {
  *
  * @param {string[] | undefined | null} aliases
  * @param {string | null} [projectName]
+ * @param {ReturnType<typeof loadInstallMap> | null} [map]
  * @returns {string | null}
  */
-export function parseGitBranchFromAliases(aliases, projectName = null) {
+export function parseGitBranchFromAliases(aliases, projectName = null, map = null) {
   if (!aliases?.length) return null;
+  // Install branch prefixes come from the committed install map, so
+  // no install name is hardcoded here.
+  const prefixes = installBranchPrefixes(map);
   for (const alias of aliases) {
     const host = String(alias)
       .replace(/^https?:\/\//, "")
@@ -181,11 +206,13 @@ export function parseGitBranchFromAliases(aliases, projectName = null) {
     // Drop trailing team slug if still present (older shapes).
     if (slug.endsWith("-the-aie")) slug = slug.slice(0, -"-the-aie".length);
     if (!slug) continue;
-    // Heuristic: known install prefixes keep a single slash after the install id.
-    // ata-upgrade-preview → ata/upgrade-preview when project is conference-os-ata
-    // or slug starts with ata-
-    if (projectName === "conference-os-ata" || slug.startsWith("ata-")) {
-      return slug.replace(/^ata-/, "ata/");
+    // A slug that starts with an install's branch prefix keeps one slash after
+    // it: <prefix>-upgrade-preview → <prefix>/upgrade-preview.
+    for (const prefix of prefixes) {
+      const hyphenated = `${prefix.replace(/\//g, "-")}-`;
+      if (slug.startsWith(hyphenated)) {
+        return `${prefix}/${slug.slice(hyphenated.length)}`;
+      }
     }
     // release stays release; feat-foo stays feat/foo only when a known prefix
     if (slug.startsWith("feat-")) return slug.replace(/^feat-/, "feat/");
@@ -436,7 +463,7 @@ export function resolveDeploymentDatabaseUrl(opts, deps = {}) {
     project = project || deployment.name;
     target = target || deployment.target || "preview";
     if (!gitBranch) {
-      gitBranch = parseGitBranchFromAliases(deployment.aliases, deployment.name);
+      gitBranch = parseGitBranchFromAliases(deployment.aliases, deployment.name, map);
     }
   }
 

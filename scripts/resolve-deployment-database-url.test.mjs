@@ -62,6 +62,29 @@ test("parseGitBranchFromAliases recovers ata/release", () => {
   assert.equal(branch, "ata/release");
 });
 
+test("parseGitBranchFromAliases takes install prefixes from the map, not a literal", () => {
+  const map = {
+    installs: {
+      "conference-os-foo": { vercelProject: "conference-os-foo", branchPrefix: "foo/" },
+      "conference-os-bar": { vercelProject: "conference-os-bar", branchPrefix: null },
+    },
+  };
+  assert.equal(
+    parseGitBranchFromAliases(["conference-os-foo-git-foo-upgrade-the-aie.vercel.app"], "conference-os-foo", map),
+    "foo/upgrade",
+  );
+  // `ata-` is only a prefix when the map says so.
+  assert.equal(
+    parseGitBranchFromAliases(["conference-os-foo-git-ata-release-the-aie.vercel.app"], "conference-os-foo", map),
+    "ata-release",
+  );
+});
+
+test("the alias parser source names no install literal", () => {
+  const source = parseGitBranchFromAliases.toString();
+  assert.doesNotMatch(source, /["'`]ata[-/"'`]/);
+});
+
 test("parseGitBranchFromAliases recovers feat prefix", () => {
   const branch = parseGitBranchFromAliases([
     "https://conference-os-vercel-git-feat-foo-bar-the-aie.vercel.app",

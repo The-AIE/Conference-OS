@@ -21,6 +21,9 @@
  * fails closed ("cannot evaluate" is never a pass). The optional `--live`
  * path uses the same oracle.
  *
+ * Kept deliberately while the ATA install is in the map: the Vercel setting it
+ * checks is live. It is removed together with the ATA install (#2412 PR 4).
+ *
  * Default (no flags): read the repo files. No network.
  * `--live`: also GET /v9/projects/{id} and evaluate with the same
  *           semantic oracle. Needs VERCEL_TOKEN. Never call this from a
