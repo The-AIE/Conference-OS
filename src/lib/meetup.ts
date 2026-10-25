@@ -241,7 +241,7 @@ function memberFromNode(node: unknown): MeetupGroupMember | null {
 }
 
 /**
- * Fetch ATA group memberships (paginated) via Meetup Pro GraphQL.
+ * Fetch group memberships (paginated) via Meetup Pro GraphQL.
  * Email is available to organizer-scoped Pro tokens for matching.
  * Degrades to not_configured when MEETUP_ACCESS_TOKEN is unset.
  */
@@ -353,7 +353,7 @@ export async function findGroupMemberByEmail(
 }
 
 /**
- * Import meetups-attended for a Meetup member in the ATA group.
+ * Import meetups-attended for a Meetup member in the configured group.
  * Prefers past RSVPs / memberEvents for the group; falls back to totalCount.
  */
 export async function fetchMemberAttendance(

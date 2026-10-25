@@ -23,7 +23,7 @@
  *
  * Default is dry-run. --live against a protected DATABASE_URL is refused
  * unless --allow-protected-db is set (owner-gated; do not run that from
- * an agent worktree against ATA production).
+ * an agent worktree against a protected production database).
  */
 
 import { spawnSync } from "node:child_process";

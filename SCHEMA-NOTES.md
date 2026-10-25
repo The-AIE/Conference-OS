@@ -10,7 +10,7 @@ Exactly one of-record row per event is enforced by the partial unique index
 `EventPlan_one_of_record_per_event` (`WHERE "isOfRecord" = true`) and by the
 mark-of-record transaction. `anchorAt` is the T+0 calendar day offsets were
 derived against. `sourceKey` (nullable unique per event) is the import
-idempotency key (`ata-2027-organizer-plan`). `projectId` is an optional 1:1
+idempotency key (`example-conf-organizer-plan`). `projectId` is an optional 1:1
 to the Production Hub project that materializes the tasks.
 
 ## `EventPlanSection`

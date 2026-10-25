@@ -47,7 +47,7 @@ export type ProjectTemplateItem = {
 
 export type ProjectTemplateItemsJson = ProjectTemplateItem[];
 
-/** Raised from 200 in #1363 so the ATA 2027 Playbook (~400 tasks) validates. */
+/** Raised from 200 in #1363 so a large organizer playbook (~400 tasks) validates. */
 export const MAX_PROJECT_TEMPLATE_ITEMS = 500;
 const MAX_ITEMS = MAX_PROJECT_TEMPLATE_ITEMS;
 const MAX_TITLE = 200;

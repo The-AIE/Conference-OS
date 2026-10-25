@@ -21,7 +21,7 @@
  *                      Default issue set is the **active fleet** (M0–M2 +
  *                      unassigned non-later). Pass --include-later or
  *                      --milestone all for the full open backlog.
- *   --milestone M0|M1|M2|M3|ATA_LAUNCH|GENERAL_RELEASE|HOMEPAGE_1_1|VENUS|EARTH|OPEN_SOURCE|MERCURY_SHIPPED|UNSCHEDULED|all
+ *   --milestone M0|M1|M2|M3|LAUNCH|GENERAL_RELEASE|HOMEPAGE_1_1|VENUS|EARTH|OPEN_SOURCE|MERCURY_SHIPPED|UNSCHEDULED|all
  *                      Restrict open issues to one classified milestone key.
  *   --include-later    Include M3 / later-labeled issues in the default view
  *   --publish          upsert the report into the `status-report`-labeled
@@ -151,7 +151,7 @@ export function countByMilestone(issues) {
     M1: 0,
     M2: 0,
     M3: 0,
-    ATA_LAUNCH: 0,
+    LAUNCH: 0,
     GENERAL_RELEASE: 0,
     HOMEPAGE_1_1: 0,
     VENUS: 0,
@@ -311,7 +311,7 @@ export function render({
   lines.push("## Execution milestones (M0–M3)");
   lines.push("");
   lines.push(
-    `Open counts (full backlog): **M0** ${milestoneCounts.M0}, **M1** ${milestoneCounts.M1}, **M2** ${milestoneCounts.M2}, **M3** ${milestoneCounts.M3}, **ATA_LAUNCH** ${milestoneCounts.ATA_LAUNCH}, **GENERAL_RELEASE** ${milestoneCounts.GENERAL_RELEASE}, **HOMEPAGE_1_1** ${milestoneCounts.HOMEPAGE_1_1}, **VENUS** ${milestoneCounts.VENUS}, **EARTH** ${milestoneCounts.EARTH}, **OPEN_SOURCE** ${milestoneCounts.OPEN_SOURCE}, **MERCURY_SHIPPED** ${milestoneCounts.MERCURY_SHIPPED}, unscheduled ${milestoneCounts.unscheduled}, unassigned ${milestoneCounts.unassigned}.`
+    `Open counts (full backlog): **M0** ${milestoneCounts.M0}, **M1** ${milestoneCounts.M1}, **M2** ${milestoneCounts.M2}, **M3** ${milestoneCounts.M3}, **LAUNCH** ${milestoneCounts.LAUNCH}, **GENERAL_RELEASE** ${milestoneCounts.GENERAL_RELEASE}, **HOMEPAGE_1_1** ${milestoneCounts.HOMEPAGE_1_1}, **VENUS** ${milestoneCounts.VENUS}, **EARTH** ${milestoneCounts.EARTH}, **OPEN_SOURCE** ${milestoneCounts.OPEN_SOURCE}, **MERCURY_SHIPPED** ${milestoneCounts.MERCURY_SHIPPED}, unscheduled ${milestoneCounts.unscheduled}, unassigned ${milestoneCounts.unassigned}.`
   );
   lines.push("");
   lines.push(

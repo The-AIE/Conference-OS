@@ -258,7 +258,7 @@ async function main() {
   ) {
     // Preview/dev pointed at an install production host is a
     // configuration error (#1097). Production + protected host is the
-    // expected ATA/canonical identity — refuse the apply, do not fail
+    // expected protected-host identity — refuse the apply, do not fail
     // the deploy. Apply is the production-migrate workflow's job.
     throw new Error(
       migrateDecision.warning ??

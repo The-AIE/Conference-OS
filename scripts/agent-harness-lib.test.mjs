@@ -15,8 +15,20 @@ import {
   isTierCIssue,
   isLaterIssue,
   EXECUTION_MILESTONE_TITLES,
+  LAUNCH_MILESTONE_KEY,
+  LAUNCH_MILESTONE_TITLE_PATTERN_ENV,
   UNSCHEDULED_MILESTONE_KEY,
 } from "./agent-harness-lib.mjs";
+
+const savedLaunchPattern = process.env[LAUNCH_MILESTONE_TITLE_PATTERN_ENV];
+delete process.env[LAUNCH_MILESTONE_TITLE_PATTERN_ENV];
+process.on("exit", () => {
+  if (savedLaunchPattern === undefined) {
+    delete process.env[LAUNCH_MILESTONE_TITLE_PATTERN_ENV];
+  } else {
+    process.env[LAUNCH_MILESTONE_TITLE_PATTERN_ENV] = savedLaunchPattern;
+  }
+});
 
 const issue = (overrides = {}) => ({
   number: 100,
@@ -49,11 +61,7 @@ test("classifyMilestoneTitle maps M0–M3 titles and prefixes", () => {
 });
 
 test("classifyMilestoneTitle maps current exact titles and rejects unknowns", () => {
-  assert.equal(classifyMilestoneTitle("ATA Launch"), "ATA_LAUNCH");
-  assert.equal(
-    classifyMilestoneTitle("ATA Launch — 2026-09-15 (duplicate, superseded by #'15')"),
-    "ATA_LAUNCH"
-  );
+  assert.equal(classifyMilestoneTitle("Launch"), LAUNCH_MILESTONE_KEY);
   assert.equal(classifyMilestoneTitle("1.0 — General Release"), "GENERAL_RELEASE");
   assert.equal(
     classifyMilestoneTitle("1.1 — Configurable Homepage"),
@@ -73,7 +81,71 @@ test("classifyMilestoneTitle maps current exact titles and rejects unknowns", ()
     classifyMilestoneTitle("not-a-real-milestone-9qzx"),
     UNSCHEDULED_MILESTONE_KEY
   );
-  assert.equal(classifyMilestoneTitle("ata launch"), UNSCHEDULED_MILESTONE_KEY);
+  assert.equal(classifyMilestoneTitle("launch"), UNSCHEDULED_MILESTONE_KEY);
+});
+
+test("a retired launch title is not a special class unless the pattern matches", () => {
+  const retired = "ATA Launch";
+  const retiredDuplicate =
+    "ATA Launch — 2026-09-15 (duplicate, superseded by #'15')";
+  assert.equal(classifyMilestoneTitle(retired), UNSCHEDULED_MILESTONE_KEY);
+  assert.equal(
+    classifyMilestoneTitle(retiredDuplicate),
+    UNSCHEDULED_MILESTONE_KEY
+  );
+
+  const configured = {
+    [LAUNCH_MILESTONE_TITLE_PATTERN_ENV]: "^ATA Launch",
+  };
+  assert.equal(
+    classifyMilestoneTitle(retired, configured),
+    LAUNCH_MILESTONE_KEY
+  );
+  assert.equal(
+    classifyMilestoneTitle(retiredDuplicate, configured),
+    LAUNCH_MILESTONE_KEY
+  );
+  assert.equal(
+    classifyMilestoneTitle(EXECUTION_MILESTONE_TITLES.M0, configured),
+    "M0"
+  );
+
+  const broad = { [LAUNCH_MILESTONE_TITLE_PATTERN_ENV]: "Launch" };
+  assert.equal(
+    classifyMilestoneTitle("M0 — Launch foundation", broad),
+    "M0"
+  );
+  assert.equal(classifyMilestoneTitle(retired, broad), LAUNCH_MILESTONE_KEY);
+});
+
+test("classifyMilestoneTitle refuses a launch pattern that cannot be compiled", () => {
+  const bad = { [LAUNCH_MILESTONE_TITLE_PATTERN_ENV]: "(" };
+  assert.throws(
+    () => classifyMilestoneTitle("Launch", bad),
+    /not a valid regular expression/
+  );
+  assert.throws(
+    () => classifyMilestoneTitle("not-a-real-milestone-9qzx", bad),
+    /not a valid regular expression/
+  );
+  assert.equal(
+    classifyMilestoneTitle("M0 — Launch foundation", bad),
+    "M0"
+  );
+  assert.throws(
+    () =>
+      classifyMilestoneTitle("Launch", {
+        [LAUNCH_MILESTONE_TITLE_PATTERN_ENV]: "   ",
+      }),
+    /empty/
+  );
+  assert.throws(
+    () =>
+      classifyMilestoneTitle("Launch", {
+        [LAUNCH_MILESTONE_TITLE_PATTERN_ENV]: "",
+      }),
+    /empty/
+  );
 });
 
 test("estimateIssueSize prefers size:* labels and EPIC titles", () => {
@@ -226,25 +298,25 @@ test("evaluatePreflight passes a clean M0 issue", () => {
   assert.equal(result.meta.milestoneKey, "M2");
 });
 
-test("filterIssuesForFleet keeps ATA Launch active and excludes unrecognized titles", () => {
+test("filterIssuesForFleet keeps Launch active and excludes unrecognized titles", () => {
   const unknown = issue({
     number: 19081,
     milestone: { title: "not-a-real-milestone-9qzx" },
   });
-  const ata = issue({
+  const launch = issue({
     number: 19082,
-    milestone: { title: "ATA Launch" },
+    milestone: { title: "Launch" },
   });
   const numbers = (rows) => rows.map((row) => row.number).sort((a, b) => a - b);
 
-  assert.deepEqual(numbers(filterIssuesForFleet([unknown, ata])), [19082]);
+  assert.deepEqual(numbers(filterIssuesForFleet([unknown, launch])), [19082]);
   assert.deepEqual(
-    numbers(filterIssuesForFleet([unknown, ata], { includeLater: true })),
+    numbers(filterIssuesForFleet([unknown, launch], { includeLater: true })),
     [19081, 19082]
   );
 });
 
-test("evaluatePreflight blocks unrecognized milestones and still passes ATA Launch", () => {
+test("evaluatePreflight blocks unrecognized milestones and still passes Launch", () => {
   const unknown = evaluatePreflight(
     issue({
       number: 19081,
@@ -260,16 +332,16 @@ test("evaluatePreflight blocks unrecognized milestones and still passes ATA Laun
   );
   assert.equal(unknown.meta.milestoneKey, UNSCHEDULED_MILESTONE_KEY);
 
-  const ata = evaluatePreflight(
+  const launch = evaluatePreflight(
     issue({
       number: 19082,
-      milestone: { title: "ATA Launch" },
+      milestone: { title: "Launch" },
     }),
     { openPrs: [], claims: [] }
   );
-  assert.equal(ata.ok, true);
-  assert.equal(ata.blockers.length, 0);
-  assert.equal(ata.meta.milestoneKey, "ATA_LAUNCH");
+  assert.equal(launch.ok, true);
+  assert.equal(launch.blockers.length, 0);
+  assert.equal(launch.meta.milestoneKey, LAUNCH_MILESTONE_KEY);
 });
 
 test("filterIssuesForFleet preserves current-era later-label parking", () => {

@@ -12,9 +12,76 @@
 export const UNSCHEDULED_MILESTONE_KEY = "UNSCHEDULED";
 export const LATER_MILESTONE_KEY = "M3";
 export const MERCURY_SHIPPED_KEY = "MERCURY_SHIPPED";
+export const LAUNCH_MILESTONE_KEY = "LAUNCH";
+
+/**
+ * Neutral default for the LAUNCH class: a JavaScript regular expression
+ * matched against the trimmed milestone title. Override with
+ * LAUNCH_MILESTONE_TITLE_PATTERN. Anchored so a title that merely contains
+ * the word does not collide with legacy milestones.
+ */
+export const DEFAULT_LAUNCH_MILESTONE_TITLE_PATTERN = "^Launch$";
+export const LAUNCH_MILESTONE_TITLE_PATTERN_ENV =
+  "LAUNCH_MILESTONE_TITLE_PATTERN";
+
+/**
+ * Compile the launch-title pattern.
+ * Unset → the neutral default.
+ * Set but empty, or not a valid regular expression → throw.
+ * A pattern that cannot be compiled must not be treated as "no match":
+ * that is the same answer as "not a launch milestone".
+ *
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {RegExp}
+ */
+export function compileLaunchMilestonePattern(env = process.env) {
+  if (!env || typeof env !== "object") {
+    throw new Error(
+      `${LAUNCH_MILESTONE_TITLE_PATTERN_ENV} could not be read; refusing to classify unmatched milestones.`
+    );
+  }
+  const hasOverride = Object.prototype.hasOwnProperty.call(
+    env,
+    LAUNCH_MILESTONE_TITLE_PATTERN_ENV
+  );
+  if (!hasOverride) {
+    return new RegExp(DEFAULT_LAUNCH_MILESTONE_TITLE_PATTERN);
+  }
+  const raw = env[LAUNCH_MILESTONE_TITLE_PATTERN_ENV];
+  if (typeof raw !== "string" || raw.trim() === "") {
+    throw new Error(
+      `${LAUNCH_MILESTONE_TITLE_PATTERN_ENV} is set but empty; refusing to classify unmatched milestones.`
+    );
+  }
+  try {
+    return new RegExp(raw);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `${LAUNCH_MILESTONE_TITLE_PATTERN_ENV} is not a valid regular expression (${message}); refusing to classify unmatched milestones.`
+    );
+  }
+}
+
+/**
+ * @param {string} title
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {boolean}
+ */
+function titleMatchesLaunchMilestone(title, env) {
+  const re = compileLaunchMilestonePattern(env);
+  re.lastIndex = 0;
+  return re.test(title);
+}
 
 /**
  * Exact GitHub milestone title → key → disposition.
+ *
+ * LAUNCH is not a row here. classifyMilestoneTitle matches it with
+ * LAUNCH_MILESTONE_TITLE_PATTERN, or with
+ * DEFAULT_LAUNCH_MILESTONE_TITLE_PATTERN when that env var is unset.
+ * Legacy M0–M3 aliasing runs first, so a legacy title that contains
+ * "launch" stays on its legacy key.
  *
  * Disposition:
  *   legacy-active — M0–M2: always in the default fleet set (historical behavior)
@@ -27,7 +94,6 @@ export const MERCURY_SHIPPED_KEY = "MERCURY_SHIPPED";
  * UNSCHEDULED for them. Missing/blank titles stay null.
  */
 export const MILESTONE_TABLE = Object.freeze([
-  Object.freeze({ title: "ATA Launch", key: "ATA_LAUNCH", disposition: "active" }),
   Object.freeze({
     title: "1.0 — General Release",
     key: "GENERAL_RELEASE",
@@ -66,11 +132,6 @@ export const MILESTONE_TABLE = Object.freeze([
     key: LATER_MILESTONE_KEY,
     disposition: "parked",
   }),
-  Object.freeze({
-    title: "ATA Launch — 2026-09-15 (duplicate, superseded by #'15')",
-    key: "ATA_LAUNCH",
-    disposition: "active",
-  }),
 ]);
 
 const TITLE_TO_KEY = new Map(MILESTONE_TABLE.map((row) => [row.title, row.key]));
@@ -87,7 +148,7 @@ export const EXECUTION_MILESTONE_TITLES = Object.freeze({
 
 export const ACTIVE_MILESTONE_KEYS = Object.freeze([
   ...LEGACY_ACTIVE_MILESTONE_KEYS,
-  "ATA_LAUNCH",
+  LAUNCH_MILESTONE_KEY,
   "GENERAL_RELEASE",
   "HOMEPAGE_1_1",
   "VENUS",
@@ -97,6 +158,7 @@ export const ACTIVE_MILESTONE_KEYS = Object.freeze([
 
 /** Keys accepted by `--milestone` (plus `all`) and by filterIssuesForFleet. */
 export const MILESTONE_FILTER_KEYS = Object.freeze([
+  LAUNCH_MILESTONE_KEY,
   ...new Set(MILESTONE_TABLE.map((row) => row.key)),
   UNSCHEDULED_MILESTONE_KEY,
 ]);
@@ -113,10 +175,14 @@ const TIER_C_TITLE_RE =
 
 /**
  * Map a GitHub milestone title to a classification key.
- * Exact table titles win. Missing/blank → null. Anything else → "UNSCHEDULED".
+ * Exact table titles win, then legacy M0–M3 aliases, then the launch
+ * pattern. Missing/blank → null. Anything else → "UNSCHEDULED".
  * Legacy M0–M3 keys still accept the bare key and key-as-prefix aliases.
+ *
+ * @param {string|null|undefined} title
+ * @param {NodeJS.ProcessEnv} [env]
  */
-export function classifyMilestoneTitle(title) {
+export function classifyMilestoneTitle(title, env = process.env) {
   if (!title || typeof title !== "string") return null;
   const t = title.trim();
   if (!t) return null;
@@ -126,7 +192,8 @@ export function classifyMilestoneTitle(title) {
 
   // Preserve legacy M0–M3 aliasing only (bare key and key-as-prefix).
   // Open-ended substring matching is intentionally gone — it collides with
-  // current titles (e.g. both M0 and "ATA Launch" contain "launch").
+  // current titles (e.g. both M0 and a launch title contain "launch").
+  // Legacy wins over the launch pattern for the same reason.
   for (const key of LEGACY_MILESTONE_KEYS) {
     if (
       t === key ||
@@ -142,12 +209,14 @@ export function classifyMilestoneTitle(title) {
     }
   }
 
+  if (titleMatchesLaunchMilestone(t, env)) return LAUNCH_MILESTONE_KEY;
+
   return UNSCHEDULED_MILESTONE_KEY;
 }
 
-export function milestoneKeyFromIssue(issue) {
+export function milestoneKeyFromIssue(issue, env = process.env) {
   const title = issue?.milestone?.title ?? null;
-  return classifyMilestoneTitle(title);
+  return classifyMilestoneTitle(title, env);
 }
 
 export function labelNames(issue) {

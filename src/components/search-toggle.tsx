@@ -14,7 +14,7 @@ interface SearchToggleProps {
   variant?: SearchFormVariant;
   headerTone?: 'light' | 'dark';
   className?: string;
-  /** Visible trigger text beside the icon (e.g. the ATA "Search (⌘K)" pill). */
+  /** Visible trigger text beside the icon (e.g. a "Search (⌘K)" pill). */
   label?: string;
   /** Classes for the label, e.g. to show it only on wide screens. */
   labelClassName?: string;

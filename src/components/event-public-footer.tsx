@@ -101,7 +101,7 @@ export function EventPublicFooter({
     ? 'inline-flex min-h-11 items-center gap-2 text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700'
     : 'inline-flex min-h-11 items-center gap-2 text-sm font-medium text-nebula-300 hover:text-nebula-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-400';
 
-  // gray-400, not gray-500: on bg-space-900 (#0b1426, ATA/Launchpad), gray-500
+  // gray-400, not gray-500: on bg-space-900 (#0b1426), gray-500
   // is 3.80:1 — under the 4.5:1 AA floor. gray-400 is 7.07:1 and matches this
   // footer's secondary/link text.
   // Broadside: stone-600, not stone-500: on bg-[#f5f2eb], stone-500 is 4.28:1

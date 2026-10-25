@@ -13,7 +13,7 @@ import 'server-only';
  *
  *   1. `sponsors+<event-slug>@<receiving-domain>` recipient
  *   2. Sender → exactly one open sponsorship deal
- *   3. Exact SupportQueue.inboundAddress (generic ATA alias)
+ *   3. Exact SupportQueue.inboundAddress (generic inbox alias)
  *   4. QueueRoutingRule TO_ADDRESS across events
  *   5. Organization.sponsorshipInboxEventId
  *   6. Exactly one eligible current/upcoming Event
@@ -196,7 +196,7 @@ export async function resolveEventAndQueue(input: {
     }
   }
 
-  // 3) Exact queue inboundAddress match (generic ATA alias). After plus-tag
+  // 3) Exact queue inboundAddress match (generic inbox alias). After plus-tag
   // and unique-deal so a generic mailbox cannot steal a more specific match.
   const byAddr = matchQueueByInboundAddress(queues, input.toAddresses);
   if (byAddr) {
