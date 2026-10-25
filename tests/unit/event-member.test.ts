@@ -151,19 +151,19 @@ describe("isReviewerAllowedOrganizerPath (#446)", () => {
   it("allows CFP organizer paths only", async () => {
     const { isReviewerAllowedOrganizerPath } = await freshMember();
     expect(
-      isReviewerAllowedOrganizerPath("/organizer/events/ata/cfp")
+      isReviewerAllowedOrganizerPath("/organizer/events/example-conf/cfp")
     ).toBe(true);
     expect(
-      isReviewerAllowedOrganizerPath("/organizer/events/ata/cfp/review")
+      isReviewerAllowedOrganizerPath("/organizer/events/example-conf/cfp/review")
     ).toBe(true);
     expect(
-      isReviewerAllowedOrganizerPath("/organizer/events/ata/tickets")
+      isReviewerAllowedOrganizerPath("/organizer/events/example-conf/tickets")
     ).toBe(false);
     expect(
-      isReviewerAllowedOrganizerPath("/organizer/events/ata")
+      isReviewerAllowedOrganizerPath("/organizer/events/example-conf")
     ).toBe(false);
     expect(
-      isReviewerAllowedOrganizerPath("/organizer/events/ata/settings")
+      isReviewerAllowedOrganizerPath("/organizer/events/example-conf/settings")
     ).toBe(false);
     expect(isReviewerAllowedOrganizerPath("/reviewer")).toBe(false);
   });
@@ -389,8 +389,8 @@ describe("requireEventWorkspaceAccess pure REVIEWER paths (#446)", () => {
     const { requireEventWorkspaceAccess } = await freshMember();
     await expect(
       requireEventWorkspaceAccess(
-        "ata",
-        "/organizer/events/ata/cfp/review"
+        "example-conf",
+        "/organizer/events/example-conf/cfp/review"
       )
     ).resolves.toEqual({
       mode: "member",
@@ -414,15 +414,15 @@ describe("requireEventWorkspaceAccess pure REVIEWER paths (#446)", () => {
     const { requireEventWorkspaceAccess } = await freshMember();
     // Non-CFP organizer surfaces must not remain reachable for pure REVIEWER.
     const nonCfpPaths = [
-      "/organizer/events/ata",
-      "/organizer/events/ata/tickets",
-      "/organizer/events/ata/settings",
-      "/organizer/events/ata/schedule",
-      "/organizer/events/ata/registrations",
+      "/organizer/events/example-conf",
+      "/organizer/events/example-conf/tickets",
+      "/organizer/events/example-conf/settings",
+      "/organizer/events/example-conf/schedule",
+      "/organizer/events/example-conf/registrations",
     ];
     for (const path of nonCfpPaths) {
       await expect(
-        requireEventWorkspaceAccess("ata", path)
+        requireEventWorkspaceAccess("example-conf", path)
       ).rejects.toThrow("REDIRECT:/reviewer");
     }
   });
@@ -440,7 +440,7 @@ describe("requireEventWorkspaceAccess pure REVIEWER paths (#446)", () => {
     });
     const { requireEventWorkspaceAccess } = await freshMember();
     await expect(
-      requireEventWorkspaceAccess("ata", "/organizer/events/ata/tickets")
+      requireEventWorkspaceAccess("example-conf", "/organizer/events/example-conf/tickets")
     ).resolves.toEqual({
       mode: "member",
       readOnly: false,
@@ -479,15 +479,15 @@ describe("requireEventWorkspaceAccess demo interstitial (#1068)", () => {
     mocks.eventFindUnique.mockResolvedValue({ id: "event_1", demoMode: true });
     const { requireEventWorkspaceAccess } = await freshMember();
     await expect(
-      requireEventWorkspaceAccess("ata", "/organizer/events/ata/checkin")
-    ).rejects.toThrow(/REDIRECT:\/demo-preview\?event=ata/);
+      requireEventWorkspaceAccess("example-conf", "/organizer/events/example-conf/checkin")
+    ).rejects.toThrow(/REDIRECT:\/demo-preview\?event=example-conf/);
   });
 
   it("still fails closed to sign-in for non-demo events without membership", async () => {
     mocks.eventFindUnique.mockResolvedValue({ id: "event_1", demoMode: false });
     const { requireEventWorkspaceAccess } = await freshMember();
     await expect(
-      requireEventWorkspaceAccess("ata", "/organizer/events/ata/checkin")
+      requireEventWorkspaceAccess("example-conf", "/organizer/events/example-conf/checkin")
     ).rejects.toThrow(/REDIRECT:\/sign-in/);
   });
 });
@@ -529,7 +529,7 @@ describe("requireEventWorkspaceAccess global-admin + transient Clerk failure pat
     );
     const { requireEventWorkspaceAccess } = await freshMember();
     await expect(
-      requireEventWorkspaceAccess("ata", "/organizer/events/ata")
+      requireEventWorkspaceAccess("example-conf", "/organizer/events/example-conf")
     ).resolves.toEqual({
       mode: "admin",
       readOnly: false,
@@ -550,7 +550,7 @@ describe("requireEventWorkspaceAccess global-admin + transient Clerk failure pat
     });
     const { requireEventWorkspaceAccess } = await freshMember();
     await expect(
-      requireEventWorkspaceAccess("ata", "/organizer/events/ata")
+      requireEventWorkspaceAccess("example-conf", "/organizer/events/example-conf")
     ).resolves.toEqual({
       mode: "admin",
       readOnly: false,
@@ -575,7 +575,7 @@ describe("requireEventWorkspaceAccess global-admin + transient Clerk failure pat
 
     const { requireEventWorkspaceAccess } = await freshMember();
     await expect(
-      requireEventWorkspaceAccess("ata", "/organizer/events/ata")
+      requireEventWorkspaceAccess("example-conf", "/organizer/events/example-conf")
     ).rejects.toThrow(/^REDIRECT:\/auth-retry/);
     // resolveClerkAdminRole() makes one currentUser() attempt plus one
     // getUserList() retry attempt. getEventMemberAccess() now shares the
@@ -615,7 +615,7 @@ describe("requireEventWorkspaceAccess global-admin + transient Clerk failure pat
     });
     const { requireEventWorkspaceAccess } = await freshMember();
     await expect(
-      requireEventWorkspaceAccess("ata", "/organizer/events/ata/cfp/review")
+      requireEventWorkspaceAccess("example-conf", "/organizer/events/example-conf/cfp/review")
     ).resolves.toEqual({
       mode: "member",
       readOnly: false,
@@ -639,7 +639,7 @@ describe("requireEventWorkspaceAccess global-admin + transient Clerk failure pat
 
     const { requireEventWorkspaceAccess } = await freshMember();
     await expect(
-      requireEventWorkspaceAccess("ata", "/organizer/events/ata")
+      requireEventWorkspaceAccess("example-conf", "/organizer/events/example-conf")
     ).rejects.toThrow("REDIRECT:/unauthorized");
     expect(mocks.getUserList).not.toHaveBeenCalled();
   });
@@ -689,7 +689,7 @@ describe("requireEventScopedPageAccess (#972 round 2 — page-level authz)", () 
     );
     const { requireEventScopedPageAccess } = await freshMember();
     await expect(
-      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+      requireEventScopedPageAccess("example-conf", "event_1", "tasks:view", "tasks:manage")
     ).resolves.toEqual({ mode: "admin", readOnly: false });
     expect(mocks.findFirst).not.toHaveBeenCalled();
   });
@@ -707,7 +707,7 @@ describe("requireEventScopedPageAccess (#972 round 2 — page-level authz)", () 
     });
     const { requireEventScopedPageAccess } = await freshMember();
     await expect(
-      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+      requireEventScopedPageAccess("example-conf", "event_1", "tasks:view", "tasks:manage")
     ).resolves.toEqual({ mode: "member", readOnly: false });
   });
 
@@ -724,7 +724,7 @@ describe("requireEventScopedPageAccess (#972 round 2 — page-level authz)", () 
     });
     const { requireEventScopedPageAccess } = await freshMember();
     await expect(
-      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+      requireEventScopedPageAccess("example-conf", "event_1", "tasks:view", "tasks:manage")
     ).resolves.toEqual({ mode: "member", readOnly: false });
   });
 
@@ -745,7 +745,7 @@ describe("requireEventScopedPageAccess (#972 round 2 — page-level authz)", () 
     });
     const { requireEventScopedPageAccess } = await freshMember();
     await expect(
-      requireEventScopedPageAccess("ata", "event_1", "cfp:review", "cfp:approve")
+      requireEventScopedPageAccess("example-conf", "event_1", "cfp:review", "cfp:approve")
     ).resolves.toEqual({ mode: "member", readOnly: true });
   });
 
@@ -762,7 +762,7 @@ describe("requireEventScopedPageAccess (#972 round 2 — page-level authz)", () 
     });
     const { requireEventScopedPageAccess } = await freshMember();
     await expect(
-      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+      requireEventScopedPageAccess("example-conf", "event_1", "tasks:view", "tasks:manage")
     ).rejects.toThrow("REDIRECT:/unauthorized");
   });
 
@@ -774,7 +774,7 @@ describe("requireEventScopedPageAccess (#972 round 2 — page-level authz)", () 
     mocks.findFirst.mockResolvedValue(null);
     const { requireEventScopedPageAccess } = await freshMember();
     await expect(
-      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+      requireEventScopedPageAccess("example-conf", "event_1", "tasks:view", "tasks:manage")
     ).rejects.toThrow("REDIRECT:/unauthorized");
   });
 
@@ -784,11 +784,11 @@ describe("requireEventScopedPageAccess (#972 round 2 — page-level authz)", () 
     mocks.eventFindUnique.mockResolvedValue({ id: "event_1", demoMode: true });
     mocks.readDemoSessionCookies.mockResolvedValue({
       active: true,
-      eventSlug: "ata",
+      eventSlug: "example-conf",
     });
     const { requireEventScopedPageAccess } = await freshMember();
     await expect(
-      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+      requireEventScopedPageAccess("example-conf", "event_1", "tasks:view", "tasks:manage")
     ).resolves.toEqual({ mode: "demo", readOnly: true });
   });
 
@@ -802,8 +802,8 @@ describe("requireEventScopedPageAccess (#972 round 2 — page-level authz)", () 
     });
     const { requireEventScopedPageAccess } = await freshMember();
     await expect(
-      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
-    ).rejects.toThrow(/REDIRECT:\/demo-preview\?event=ata/);
+      requireEventScopedPageAccess("example-conf", "event_1", "tasks:view", "tasks:manage")
+    ).rejects.toThrow(/REDIRECT:\/demo-preview\?event=example-conf/);
   });
 });
 
@@ -828,7 +828,7 @@ describe("hasDemoPreviewViewAccess (#972 round 10 review, MEDIUM finding)", () =
     mocks.eventFindUnique.mockResolvedValue({ demoMode: true });
     mocks.readDemoSessionCookies.mockResolvedValue({
       active: true,
-      eventSlug: "ata",
+      eventSlug: "example-conf",
     });
     const { hasDemoPreviewViewAccess } = await freshMember();
     await expect(hasDemoPreviewViewAccess("event_1")).resolves.toBe(true);
@@ -848,7 +848,7 @@ describe("hasDemoPreviewViewAccess (#972 round 10 review, MEDIUM finding)", () =
     mocks.eventFindUnique.mockResolvedValue({ demoMode: false });
     mocks.readDemoSessionCookies.mockResolvedValue({
       active: true,
-      eventSlug: "ata",
+      eventSlug: "example-conf",
     });
     const { hasDemoPreviewViewAccess } = await freshMember();
     await expect(hasDemoPreviewViewAccess("event_1")).resolves.toBe(false);

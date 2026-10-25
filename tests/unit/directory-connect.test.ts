@@ -74,12 +74,12 @@ describe('token shape and paths', () => {
   });
 
   it('builds event-scoped connect path', () => {
-    expect(buildDirectoryConnectPath('ata-2026', 'abc')).toBe(
-      '/events/ata-2026/connect/abc'
+    expect(buildDirectoryConnectPath('example-conf-2026', 'abc')).toBe(
+      '/events/example-conf-2026/connect/abc'
     );
     expect(
-      buildDirectoryConnectUrl('ata-2026', 'tok_x', 'https://example.com')
-    ).toBe('https://example.com/events/ata-2026/connect/tok_x');
+      buildDirectoryConnectUrl('example-conf-2026', 'tok_x', 'https://example.com')
+    ).toBe('https://example.com/events/example-conf-2026/connect/tok_x');
   });
 });
 

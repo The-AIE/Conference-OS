@@ -42,9 +42,9 @@ function membership(
   overrides: Partial<AccessMembership> & { memberId: string }
 ): AccessMembership {
   return {
-    eventId: "evt_ata",
-    eventName: "ATA 2027",
-    eventSlug: "ata-2027",
+    eventId: "evt_example",
+    eventName: "Example Conf 2027",
+    eventSlug: "example-conf-2027",
     email: "someone@example.com",
     userId: null,
     role: "ADMIN",
@@ -108,7 +108,7 @@ describe("People with access: union and grouping", () => {
       accountMissing: false,
     });
     expect(rows[3].memberships.map((m) => `${m.eventName} · ${m.role}`)).toEqual([
-      "ATA 2027 · ADMIN",
+      "Example Conf 2027 · ADMIN",
     ]);
   });
 
@@ -138,21 +138,22 @@ describe("People with access: union and grouping", () => {
     const rows = buildPeopleWithAccess(
       [ada],
       [
-        membership({ memberId: "m1", email: "  ADA@example.COM \n", eventId: "evt_a", eventName: "ATA 2027" }),
+        membership({ memberId: "m1", email: "  ADA@example.COM \n", eventId: "evt_a", eventName: "Example Conf 2027" }),
         membership({ memberId: "m2", email: "ada@example.com", userId: "user_ada", eventId: "evt_b", eventName: "Build Day" }),
       ]
     );
     expect(rows).toHaveLength(1);
     expect(rows[0].key).toBe("user:user_ada");
     expect(rows[0].hasAccount).toBe(true);
-    expect(rows[0].memberships.map((m) => m.eventName)).toEqual(["ATA 2027", "Build Day"]);
+    // Memberships sort by event name (en, base), not insertion order.
+    expect(rows[0].memberships.map((m) => m.eventName)).toEqual(["Build Day", "Example Conf 2027"]);
   });
 
   it("groups one invited person's memberships across events despite case and whitespace", () => {
     const rows = buildPeopleWithAccess(
       [],
       [
-        membership({ memberId: "m1", email: " Ada@Example.com", eventId: "evt_a", eventName: "ATA 2027" }),
+        membership({ memberId: "m1", email: " Ada@Example.com", eventId: "evt_a", eventName: "Example Conf 2027" }),
         membership({ memberId: "m2", email: "ada@example.com  ", eventId: "evt_b", eventName: "Build Day", role: "REVIEWER" }),
       ]
     );

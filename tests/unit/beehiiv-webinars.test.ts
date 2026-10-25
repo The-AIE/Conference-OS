@@ -160,7 +160,7 @@ describe("BeehiivWebinarsClient — happy path (capability override + mock fetch
         data: [
           {
             id: "w_1",
-            name: "ATA Live",
+            name: "Example Conf Live",
             status: "scheduled",
             starts_at: "2026-08-01T17:00:00Z",
             registration_url: "https://example.com/w/1",
@@ -182,7 +182,7 @@ describe("BeehiivWebinarsClient — happy path (capability override + mock fetch
       expect(result.data).toHaveLength(1);
       expect(result.data[0]).toMatchObject({
         id: "w_1",
-        name: "ATA Live",
+        name: "Example Conf Live",
         registrationUrl: "https://example.com/w/1",
         joinUrl: "https://example.com/w/1/live",
       });

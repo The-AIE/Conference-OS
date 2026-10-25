@@ -41,7 +41,7 @@ function makeTx(maxRevision: number | null) {
 const baseArgs = {
   eventId: 'evt_1',
   projectId: 'proj_1',
-  name: 'ATA 2027 Plan',
+  name: 'Example Conf 2027 Plan',
   actorId: 'user_1',
   sourceKey: null,
   anchorAt: null,

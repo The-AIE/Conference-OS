@@ -202,7 +202,7 @@ describe('create/link server actions with mocked Beehiiv client (#468)', () => {
       startTime: new Date('2027-04-08T15:00:00.000Z'),
       endTime: new Date('2027-04-08T16:00:00.000Z'),
       virtualSession: null,
-      event: { slug: 'ata-2027' },
+      event: { slug: 'example-conf-2027' },
     });
     mocks.createWebinar.mockResolvedValue({
       status: 'ok',
@@ -252,7 +252,7 @@ describe('create/link server actions with mocked Beehiiv client (#468)', () => {
       startTime: new Date(),
       endTime: new Date(),
       virtualSession: null,
-      event: { slug: 'ata' },
+      event: { slug: 'example-conf' },
     });
     mocks.createWebinar.mockResolvedValue({
       status: 'not_supported',
@@ -282,7 +282,7 @@ describe('create/link server actions with mocked Beehiiv client (#468)', () => {
         hostUrl: null,
         recordingUrl: null,
       },
-      event: { slug: 'ata' },
+      event: { slug: 'example-conf' },
     });
     mocks.getWebinar.mockResolvedValue({
       status: 'ok',
@@ -325,7 +325,7 @@ describe('create/link server actions with mocked Beehiiv client (#468)', () => {
       startTime: new Date(),
       endTime: new Date(),
       virtualSession: null,
-      event: { slug: 'ata' },
+      event: { slug: 'example-conf' },
     });
     mocks.getWebinar.mockResolvedValue({
       status: 'not_supported',

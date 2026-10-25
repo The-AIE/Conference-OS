@@ -313,7 +313,7 @@ describe("syncBeehiivAttendanceForSession", () => {
       return jsonResponse(200, {
         data: {
           id: "w_abc",
-          name: "ATA Live",
+          name: "Example Conf Live",
           status: "ended",
           recording_url: "https://example.com/replay/w_abc",
         },

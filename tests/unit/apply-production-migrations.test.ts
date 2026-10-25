@@ -929,7 +929,7 @@ describe("rehearsal target resolution (#1375)", () => {
   it("ignores ambient DATABASE_URL in workflow context and uses the trusted-map URI", async () => {
     // Codex #1405 round-3 residual B: a preset DATABASE_URL outranked the
     // trusted map for the canonical install, so a canonical secret
-    // mispointed at ATA would apply to ATA.
+    // mispointed at the pinned install would apply to the pinned install.
     const mappedUrl = `postgresql://mapped:mappedpass@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
     const fetchImpl = branchFetch(
       [{ id: "br-prod", name: "prod" }],
@@ -1226,7 +1226,7 @@ describe("strict-prefix --to-migrations pre-apply check (#1375)", () => {
   });
 
   it("refuses a shadow URL whose host is a protected production host", async () => {
-    // Codex #1405 round-3 residual C: a shadow on ATA while applying
+    // Codex #1405 round-3 residual C: a shadow on the pinned install while applying
     // canonical is a distinct database name/host pair but still production.
     const runCommand = vi.fn();
     const readDiff = vi.fn();

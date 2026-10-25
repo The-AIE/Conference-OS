@@ -90,7 +90,7 @@ import {
   syncVirtualEvidenceAction,
 } from '@/app/(admin)/organizer/events/[slug]/attendance/actions';
 
-const EVENT = { id: 'evt-1', slug: 'ata-2027', name: 'ATA' };
+const EVENT = { id: 'evt-1', slug: 'example-conf-2027', name: 'Example Conf' };
 
 /** Only a slug lookup for EVENT.slug hits; `where: { id: slug }` misses. */
 function eventForWhere(args: { where?: { slug?: string; id?: string } } = {}) {

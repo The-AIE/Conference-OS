@@ -82,7 +82,7 @@ charles@example.com,Charles,Babbage,Difference Engine,Engineer,555-0100,vip,spon
 describe('applyProspectCsvAction collision persistence (#1313)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.eventFindUnique.mockResolvedValue({ id: 'evt-1', slug: 'ata' });
+    mocks.eventFindUnique.mockResolvedValue({ id: 'evt-1', slug: 'example-conf' });
     mocks.crmContactFindMany.mockResolvedValue([
       {
         id: 'c-existing',
@@ -99,7 +99,7 @@ describe('applyProspectCsvAction collision persistence (#1313)', () => {
   });
 
   it('writes the full incoming payload at apply time, not preview', async () => {
-    const result = await applyProspectCsvAction('ata', CSV);
+    const result = await applyProspectCsvAction('example-conf', CSV);
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.collisions).toBe(1);
@@ -135,7 +135,7 @@ describe('applyProspectCsvAction collision persistence (#1313)', () => {
 ok@example.com,Ok,Person
 bad@example.com,Bad,Person
 `;
-    const result = await applyProspectCsvAction('ata', multi);
+    const result = await applyProspectCsvAction('example-conf', multi);
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.created).toBe(1);
@@ -146,7 +146,7 @@ bad@example.com,Bad,Person
 describe('acceptCrmContactCollisionAction (#1313)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.eventFindUnique.mockResolvedValue({ id: 'evt-1', slug: 'ata' });
+    mocks.eventFindUnique.mockResolvedValue({ id: 'evt-1', slug: 'example-conf' });
     mocks.acceptCrmContactCollision.mockResolvedValue({
       ok: true,
       contactId: 'c-1',
@@ -157,7 +157,7 @@ describe('acceptCrmContactCollisionAction (#1313)', () => {
   it('accept creates the link rather than only flipping status', async () => {
     // #1598 review round 3: the Server Action now requires a snapshot
     // fingerprint at this boundary (the review modal always has one).
-    const result = await acceptCrmContactCollisionAction('ata', 'col-1', 'fp-1');
+    const result = await acceptCrmContactCollisionAction('example-conf', 'col-1', 'fp-1');
     expect(result.success).toBe(true);
     expect(mocks.acceptCrmContactCollision).toHaveBeenCalledWith({
       collisionId: 'col-1',
@@ -168,7 +168,7 @@ describe('acceptCrmContactCollisionAction (#1313)', () => {
   });
 
   it('refuses to call through when no snapshot fingerprint is supplied (#1598 review round 3)', async () => {
-    const result = await acceptCrmContactCollisionAction('ata', 'col-1');
+    const result = await acceptCrmContactCollisionAction('example-conf', 'col-1');
     expect(result.success).toBe(false);
     expect(mocks.acceptCrmContactCollision).not.toHaveBeenCalled();
   });

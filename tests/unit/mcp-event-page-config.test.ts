@@ -139,7 +139,7 @@ function installPrisma() {
     if (!store.eventExists) return null;
     return {
       id: EVENT_ID,
-      slug: "ata-2027",
+      slug: "example-conf-2027",
       eventType: "CONFERENCE",
       pageConfig: store.config,
       pageSections: [],
@@ -248,7 +248,7 @@ describe("update_event_page_config (#1956)", () => {
         }),
       })
     );
-    expect(mocks.revalidatePath).toHaveBeenCalledWith("/events/ata-2027");
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/events/example-conf-2027");
   });
 
   it("null clears a field explicitly", async () => {
@@ -292,12 +292,12 @@ describe("update_event_page_config (#1956)", () => {
 
   it("keeps a valid site-relative hero video path as-is", async () => {
     await updateEventPageConfigTool(
-      { heroVideoUrl: "/events/ata-2027/hero.mp4" },
+      { heroVideoUrl: "/events/example-conf-2027/hero.mp4" },
       ctx,
       EVENT_ID
     );
     const data = mocks.configUpdateMany.mock.calls[0][0].data;
-    expect(data.heroVideoUrl).toBe("/events/ata-2027/hero.mp4");
+    expect(data.heroVideoUrl).toBe("/events/example-conf-2027/hero.mp4");
   });
 
   it("writes sizzle fields on Event inside the same transaction only when sent", async () => {
@@ -483,7 +483,7 @@ describe("update_event_travel_content (#1956)", () => {
     mocks.eventFindUnique.mockImplementationOnce(async () => {
       const snapshot = {
         id: EVENT_ID,
-        slug: "ata-2027",
+        slug: "example-conf-2027",
         eventType: "CONFERENCE",
         pageConfig: { ...store.config! },
         pageSections: [],

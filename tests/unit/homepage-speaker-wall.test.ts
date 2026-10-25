@@ -52,7 +52,7 @@ function row(
     speakerName: name,
     speakerCompany: `${name} Co`,
     speakerPhoto: `https://images.example.test/${slug}.jpg`,
-    event: { slug: 'ata-2026', scheduleStatus: 'PUBLISHED' },
+    event: { slug: 'example-conf-2026', scheduleStatus: 'PUBLISHED' },
     ...overrides,
   };
 }
@@ -73,8 +73,8 @@ const YEARS = [
   {
     year: 2025,
     rows: [
-      row('Carol Draft', { event: { slug: 'ata-2025', scheduleStatus: 'DRAFT' } }),
-      row('Zoe Zed', { id: 's-zoe-2025', event: { slug: 'ata-2025' } }),
+      row('Carol Draft', { event: { slug: 'example-conf-2025', scheduleStatus: 'DRAFT' } }),
+      row('Zoe Zed', { id: 's-zoe-2025', event: { slug: 'example-conf-2025' } }),
     ],
   },
 ];
@@ -161,7 +161,7 @@ describe('SPEAKERS wall data selection', () => {
     });
     expect(tiles()[0]).toMatchObject({
       talkTitle: 'Zoe Zed talk',
-      talkHref: '/events/ata-2026/schedule#session-s-zoe-zed',
+      talkHref: '/events/example-conf-2026/schedule#session-s-zoe-zed',
       company: 'Zoe Zed Co',
     });
   });
@@ -280,7 +280,7 @@ describe('SPEAKERS wall render', () => {
     expect(html.match(/\[overflow-wrap:anywhere\]/g)?.length).toBeGreaterThanOrEqual(4);
     expect(html).toMatch(/aria-pressed="true"[^>]*>All<\/button>/);
     expect(html.indexOf('>2026</button>')).toBeLessThan(html.indexOf('>2025</button>'));
-    expect(html).toContain('href="/events/ata-2026/schedule#session-s-zoe-zed"');
+    expect(html).toContain('href="/events/example-conf-2026/schedule#session-s-zoe-zed"');
     expect(html).not.toContain('Carol Draft talk');
     expect(html.match(/<li/g)).toHaveLength(4);
   });

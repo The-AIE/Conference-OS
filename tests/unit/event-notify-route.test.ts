@@ -46,7 +46,7 @@ function makeRequest(
   options?: { ip?: string }
 ) {
   const ip = options?.ip ?? `203.0.113.${(testIpCounter++ % 200) + 1}`;
-  return new NextRequest('https://events.example/api/events/ata-2027/notify', {
+  return new NextRequest('https://events.example/api/events/example-conf-2027/notify', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -76,7 +76,7 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
     mocks.update.mockResolvedValue({});
 
     const res = await POST(makeRequest({ email: 'Ada@Example.COM' }), {
-      params: Promise.resolve({ eventSlug: 'ata-2027' }),
+      params: Promise.resolve({ eventSlug: 'example-conf-2027' }),
     });
     const json = await res.json();
 
@@ -100,7 +100,7 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
 
     const res = await POST(
       makeRequest({ email: 'speaker@example.com', kind: 'cfp_interest' }),
-      { params: Promise.resolve({ eventSlug: 'ata-2027' }) }
+      { params: Promise.resolve({ eventSlug: 'example-conf-2027' }) }
     );
     const json = await res.json();
 
@@ -122,7 +122,7 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
 
     const res = await POST(
       makeRequest({ email: 'speaker@example.com', kind: 'cfp_interest' }),
-      { params: Promise.resolve({ eventSlug: 'ata-2027' }) }
+      { params: Promise.resolve({ eventSlug: 'example-conf-2027' }) }
     );
     const json = await res.json();
 
@@ -141,7 +141,7 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
 
     const res = await POST(
       makeRequest({ email: 'speaker@example.com', kind: 'cfp_interest' }),
-      { params: Promise.resolve({ eventSlug: 'ata-2027' }) }
+      { params: Promise.resolve({ eventSlug: 'example-conf-2027' }) }
     );
     const json = await res.json();
 
@@ -157,7 +157,7 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
         website: 'https://spam.example',
         kind: 'save_the_date',
       }),
-      { params: Promise.resolve({ eventSlug: 'ata-2027' }) }
+      { params: Promise.resolve({ eventSlug: 'example-conf-2027' }) }
     );
     const json = await res.json();
 
@@ -177,7 +177,7 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
     mocks.update.mockResolvedValue({});
 
     const sharedIp = '198.51.100.50';
-    const params = { params: Promise.resolve({ eventSlug: 'ata-2027' }) };
+    const params = { params: Promise.resolve({ eventSlug: 'example-conf-2027' }) };
 
     // First 20 requests should not be rate-limited (each still needs a body parse).
     for (let i = 0; i < 20; i++) {
@@ -215,7 +215,7 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
     const otherIp = '198.51.100.99';
     const res = await POST(
       makeRequest({ email: 'other@example.com' }, { ip: otherIp }),
-      { params: Promise.resolve({ eventSlug: 'ata-2027' }) }
+      { params: Promise.resolve({ eventSlug: 'example-conf-2027' }) }
     );
 
     expect(res.status).toBe(200);
@@ -227,7 +227,7 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
     mocks.assertNotBot.mockResolvedValue({ ok: false, error: 'blocked' });
 
     const res = await POST(makeRequest({ email: 'user@example.com' }), {
-      params: Promise.resolve({ eventSlug: 'ata-2027' }),
+      params: Promise.resolve({ eventSlug: 'example-conf-2027' }),
     });
     const json = await res.json();
 
@@ -244,7 +244,7 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
         website: 'https://spam.example',
         kind: 'save_the_date',
       }),
-      { params: Promise.resolve({ eventSlug: 'ata-2027' }) }
+      { params: Promise.resolve({ eventSlug: 'example-conf-2027' }) }
     );
 
     expect(res.status).toBe(200);

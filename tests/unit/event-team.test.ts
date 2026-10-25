@@ -74,7 +74,7 @@ import {
 } from "../../src/app/(admin)/organizer/admin/users/actions";
 import TeamManager from "../../src/app/(admin)/organizer/events/[slug]/projects/team/team-manager";
 
-const EVENT = { id: "evt_ata", name: "ATA 2027", slug: "ata-2027" };
+const EVENT = { id: "evt_example", name: "Example Conf 2027", slug: "example-conf-2027" };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -101,23 +101,23 @@ beforeEach(() => {
 
 describe("one shared event-team write path", () => {
   it("the Team page and Users & roles add people through the same shared function", async () => {
-    const team = await addTeamMemberAction("ata-2027", "evt_ata", "Todd@Example.com", "ADMIN");
+    const team = await addTeamMemberAction("example-conf-2027", "evt_example", "Todd@Example.com", "ADMIN");
     const users = await addOrganizerAction({
       email: "Todd@Example.com",
-      access: "event:evt_ata:ADMIN",
+      access: "event:evt_example:ADMIN",
     });
 
     expect(team).toEqual({ success: true, data: { id: "mem_1" } });
     expect(users.success).toBe(true);
     expect(mocks.addEventTeamMember).toHaveBeenCalledTimes(2);
     expect(mocks.addEventTeamMember.mock.calls[0][0]).toMatchObject({
-      eventId: "evt_ata",
+      eventId: "evt_example",
       email: "Todd@Example.com",
       role: "ADMIN",
       actorId: "user_admin",
     });
     expect(mocks.addEventTeamMember.mock.calls[1][0]).toMatchObject({
-      eventId: "evt_ata",
+      eventId: "evt_example",
       email: "todd@example.com",
       role: "ADMIN",
       actorId: "user_admin",
@@ -125,23 +125,23 @@ describe("one shared event-team write path", () => {
   });
 
   it("both surfaces remove people through the same shared function", async () => {
-    await removeTeamMemberAction("ata-2027", "evt_ata", "todd@example.com");
+    await removeTeamMemberAction("example-conf-2027", "evt_example", "todd@example.com");
     await removeEventMembershipAction({
-      eventId: "evt_ata",
+      eventId: "evt_example",
       email: "todd@example.com",
       confirmed: true,
     });
 
     expect(mocks.removeEventTeamMember).toHaveBeenCalledTimes(2);
     for (const [params] of mocks.removeEventTeamMember.mock.calls) {
-      expect(params).toMatchObject({ eventId: "evt_ata", email: "todd@example.com" });
+      expect(params).toMatchObject({ eventId: "evt_example", email: "todd@example.com" });
     }
   });
 
   it("the Team page still refuses a slug that doesn't match the event id", async () => {
     mocks.eventFindUnique.mockResolvedValue({ ...EVENT, id: "evt_other" });
 
-    const result = await addTeamMemberAction("ata-2027", "evt_ata", "todd@example.com", "ADMIN");
+    const result = await addTeamMemberAction("example-conf-2027", "evt_example", "todd@example.com", "ADMIN");
 
     expect(result).toEqual({ success: false, error: "Event not found" });
     expect(mocks.addEventTeamMember).not.toHaveBeenCalled();
@@ -163,8 +163,8 @@ describe("one shared event-team write path", () => {
 describe("event Team page", () => {
   it("links to Users & roles for editors and hides the link in read-only demo mode", () => {
     const props = {
-      eventId: "evt_ata",
-      slug: "ata-2027",
+      eventId: "evt_example",
+      slug: "example-conf-2027",
       members: [],
       roles: ["OWNER", "ADMIN", "REVIEWER"] as const,
     };

@@ -178,7 +178,7 @@ describe('activity feed taxonomy (#790)', () => {
       actorType: 'SYSTEM',
       actorId: null,
       createdAt: new Date('2026-07-27T12:00:00.000Z'),
-      eventSlug: 'ata-2026',
+      eventSlug: 'example-conf-2026',
     });
     expect(item).toMatchObject({
       id: 'evt_1',

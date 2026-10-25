@@ -52,7 +52,7 @@ vi.mock('next/cache', () => ({
 
 import { acknowledgePlanFigureAction } from '../../src/app/(admin)/organizer/events/[slug]/projects/plan-actions';
 
-const EVENT = { id: 'evt1', slug: 'ata-2027' };
+const EVENT = { id: 'evt1', slug: 'example-conf-2027' };
 const PLAN_ID = 'plan1';
 const FIGURE_ID = 'fig1';
 const PROJECT_ID = 'proj1';

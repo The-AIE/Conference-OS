@@ -45,10 +45,10 @@ import {
 
 const MAP: InstallMap = {
   installs: {
-    "conference-os-ata": {
-      slug: "ata",
-      vercelProject: "conference-os-ata",
-      pinBranch: "ata/release",
+    "acme-pinned": {
+      slug: "pinned",
+      vercelProject: "acme-pinned",
+      pinBranch: "pinned/release",
     },
     "conference-os-vercel": {
       slug: "canonical",
@@ -107,7 +107,7 @@ function mockGithub(overrides: Partial<GitHubPort> = {}): GitHubPort {
   const getMigrationFiles = vi.fn(async () => ({ truncated: false, files: [] }));
   const createCommit = vi.fn(async () => ({ sha: PIN_NEW }));
   const refs: Record<string, string> = {
-    "ata/release": PIN_OLD,
+    "pinned/release": PIN_OLD,
     release: RELEASE,
   };
   const updateRef = vi.fn(async (branch: string, sha: string) => {
@@ -116,7 +116,7 @@ function mockGithub(overrides: Partial<GitHubPort> = {}): GitHubPort {
   const commits: Record<string, GitHubCommit> = {
     [RUNNING]: commit(RUNNING, TREE_OLD, {
       date: "2026-08-01T00:00:00Z",
-      message: "chore(ata): promote conference-os-ata to release old\n",
+      message: "chore(pinned): promote acme-pinned to release old\n",
       parentShas: [PIN_OLD],
     }),
     [PIN_OLD]: commit(PIN_OLD, TREE_OLD, {
@@ -128,7 +128,7 @@ function mockGithub(overrides: Partial<GitHubPort> = {}): GitHubPort {
       message: "feat: newest blessed",
     }),
     [PIN_NEW]: commit(PIN_NEW, TREE_NEW, {
-      message: "chore(ata): promote conference-os-ata to release bbbbbbb\n",
+      message: "chore(pinned): promote acme-pinned to release bbbbbbb\n",
       parentShas: [RELEASE],
     }),
     [BAD]: commit(BAD, "3333333333333333333333333333333333333333", {
@@ -213,11 +213,11 @@ function asMock<T extends (...args: never[]) => unknown>(
   return fn as unknown as ReturnType<typeof vi.fn<T>>;
 }
 
-function envForAta(sha = RUNNING, extra: Record<string, string> = {}) {
+function envForExampleInstall(sha = RUNNING, extra: Record<string, string> = {}) {
   return {
     VERCEL_GIT_COMMIT_SHA: sha,
-    VERCEL_GIT_COMMIT_REF: "ata/release",
-    VERCEL_PROJECT_NAME: "conference-os-ata",
+    VERCEL_GIT_COMMIT_REF: "pinned/release",
+    VERCEL_PROJECT_NAME: "acme-pinned",
     VERCEL_ENV: "production",
     GITHUB_INSTALL_PROMOTE_TOKEN: "ghs_test",
     GITHUB_INSTALL_PROMOTE_BOT_NAME: "cos-install-promote[bot]",
@@ -229,10 +229,10 @@ function envForAta(sha = RUNNING, extra: Record<string, string> = {}) {
 
 const ACTOR: PromoteActor = { actorType: "HUMAN", actorId: "admin-1" };
 
-function ataIdentityDeps() {
+function exampleInstallIdentityDeps() {
   return {
     installMap: MAP,
-    env: envForAta(),
+    env: envForExampleInstall(),
     lock: createMemoryPromoteLock(),
     audit: createMemoryPromoteAudit(),
   };
@@ -240,17 +240,17 @@ function ataIdentityDeps() {
 
 describe("install identity helpers (#1096)", () => {
   it("accepts customer pin branches and refuses release/main", () => {
-    expect(isCustomerPinBranch("ata/release")).toBe(true);
-    expect(CUSTOMER_PIN_BRANCH_PATTERN.test("ata/release")).toBe(true);
+    expect(isCustomerPinBranch("pinned/release")).toBe(true);
+    expect(CUSTOMER_PIN_BRANCH_PATTERN.test("pinned/release")).toBe(true);
     expect(isCustomerPinBranch("release")).toBe(false);
     expect(isCustomerPinBranch("main")).toBe(false);
     expect(isCustomerPinBranch(null)).toBe(false);
   });
 
-  it("resolves ATA from the pin-branch git ref", () => {
-    const id = resolveThisInstall(envForAta(), MAP);
-    expect(id?.installKey).toBe("conference-os-ata");
-    expect(id?.pinBranch).toBe("ata/release");
+  it("resolves the pinned install from the pin-branch git ref", () => {
+    const id = resolveThisInstall(envForExampleInstall(), MAP);
+    expect(id?.installKey).toBe("acme-pinned");
+    expect(id?.pinBranch).toBe("pinned/release");
   });
 
   it("formats skew age in plain language", () => {
@@ -258,7 +258,7 @@ describe("install identity helpers (#1096)", () => {
     expect(formatSkewAge(86_400_000)).toBe("1 day");
     expect(formatSkewAge(3_600_000)).toBe("1 hour");
     expect(plainCommitMessage("feat(tickets): add refunds")).toBe("add refunds");
-    expect(isPromoteMarkerMessage("chore(ata): promote conference-os-ata to release abc")).toBe(
+    expect(isPromoteMarkerMessage("chore(pinned): promote acme-pinned to release abc")).toBe(
       true,
     );
     expect(shortSha(RUNNING)).toBe("aaaaaaa");
@@ -269,8 +269,8 @@ describe("getInstallUpdateStatus (#1096)", () => {
   it("renders already up to date when running tree matches release", async () => {
     const github = mockGithub();
     const status = await getInstallUpdateStatus({
-      ...ataIdentityDeps(),
-      env: envForAta(RELEASE),
+      ...exampleInstallIdentityDeps(),
+      env: envForExampleInstall(RELEASE),
       github,
       vercel: { listProductionDeployments: async () => [] },
     });
@@ -283,7 +283,7 @@ describe("getInstallUpdateStatus (#1096)", () => {
   it("shows update available with skew age when behind release", async () => {
     const github = mockGithub();
     const status = await getInstallUpdateStatus({
-      ...ataIdentityDeps(),
+      ...exampleInstallIdentityDeps(),
       github,
       vercel: { listProductionDeployments: async () => [] },
       now: () => new Date("2026-08-13T00:00:00Z"),
@@ -298,7 +298,7 @@ describe("getInstallUpdateStatus (#1096)", () => {
 
   it("shows building when the pin moved and Vercel is still building (survives navigate-away)", async () => {
     const github = mockGithub({
-      getRef: async (branch) => (branch === "ata/release" ? PIN_NEW : RELEASE),
+      getRef: async (branch) => (branch === "pinned/release" ? PIN_NEW : RELEASE),
     });
     const vercel: VercelPort = {
       listProductionDeployments: async () => [
@@ -312,7 +312,7 @@ describe("getInstallUpdateStatus (#1096)", () => {
       ],
     };
     const first = await getInstallUpdateStatus({
-      ...ataIdentityDeps(),
+      ...exampleInstallIdentityDeps(),
       github,
       vercel,
     });
@@ -321,7 +321,7 @@ describe("getInstallUpdateStatus (#1096)", () => {
 
     // Navigate away and back: no client memory — recompute from GitHub + Vercel.
     const second = await getInstallUpdateStatus({
-      ...ataIdentityDeps(),
+      ...exampleInstallIdentityDeps(),
       github,
       vercel,
     });
@@ -331,10 +331,10 @@ describe("getInstallUpdateStatus (#1096)", () => {
 
   it("shows failed and still-serving when the pin deploy errors", async () => {
     const github = mockGithub({
-      getRef: async (branch) => (branch === "ata/release" ? PIN_NEW : RELEASE),
+      getRef: async (branch) => (branch === "pinned/release" ? PIN_NEW : RELEASE),
     });
     const status = await getInstallUpdateStatus({
-      ...ataIdentityDeps(),
+      ...exampleInstallIdentityDeps(),
       github,
       vercel: {
         listProductionDeployments: async () => [
@@ -381,7 +381,7 @@ describe("promoteInstall safety gates (#1096)", () => {
   it("dry-run (confirm=false) never writes the pin and returns planned, not building", async () => {
     const result = await promoteInstall(
       { confirm: false },
-      { ...ataIdentityDeps(), github },
+      { ...exampleInstallIdentityDeps(), github },
     );
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -395,7 +395,7 @@ describe("promoteInstall safety gates (#1096)", () => {
   it("refuses a floating target without writing", async () => {
     const result = await promoteInstall(
       { confirm: true, target: "latest", actor: ACTOR },
-      { ...ataIdentityDeps(), github },
+      { ...exampleInstallIdentityDeps(), github },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -410,7 +410,7 @@ describe("promoteInstall safety gates (#1096)", () => {
   it("refuses a non-blessed ref and leaves the old version serving", async () => {
     const result = await promoteInstall(
       { confirm: true, target: BAD, actor: ACTOR },
-      { ...ataIdentityDeps(), github },
+      { ...exampleInstallIdentityDeps(), github },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -432,7 +432,7 @@ describe("promoteInstall safety gates (#1096)", () => {
     // "strictly forward" — a downgrade in disguise.
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), env: envForAta(""), github },
+      { ...exampleInstallIdentityDeps(), env: envForExampleInstall(""), github },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -462,7 +462,7 @@ describe("promoteInstall safety gates (#1096)", () => {
 
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), github },
+      { ...exampleInstallIdentityDeps(), github },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -497,7 +497,7 @@ describe("promoteInstall safety gates (#1096)", () => {
 
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), github },
+      { ...exampleInstallIdentityDeps(), github },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -518,7 +518,7 @@ describe("promoteInstall safety gates (#1096)", () => {
     });
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), github },
+      { ...exampleInstallIdentityDeps(), github },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe(SCHEMA_CHANGE_BLOCKED_REASON);
@@ -529,12 +529,12 @@ describe("promoteInstall safety gates (#1096)", () => {
     const audit = createMemoryPromoteAudit();
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), github, audit },
+      { ...exampleInstallIdentityDeps(), github, audit },
     );
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.state).toBe("building");
-      expect(result.pinBranch).toBe("ata/release");
+      expect(result.pinBranch).toBe("pinned/release");
       expect(result.promotionSha).toBe(PIN_NEW);
       expect(result.message).toMatch(/previous version/i);
     }
@@ -547,7 +547,7 @@ describe("promoteInstall safety gates (#1096)", () => {
     expect(created.author.name).toBe("cos-install-promote[bot]");
     expect(created.committer).toEqual(created.author);
     expect(created.message).toMatch(/Signed-off-by: cos-install-promote\[bot\]/);
-    expect(asMock(github.updateRef)).toHaveBeenCalledWith("ata/release", PIN_NEW, PIN_OLD);
+    expect(asMock(github.updateRef)).toHaveBeenCalledWith("pinned/release", PIN_NEW, PIN_OLD);
     expect(audit.entries).toHaveLength(1);
     expect(audit.entries[0]?.actorId).toBe("admin-1");
     expect(audit.entries[0]?.diff.ok).toBe(true);
@@ -556,7 +556,7 @@ describe("promoteInstall safety gates (#1096)", () => {
   it("returns up_to_date without writing when already on the target", async () => {
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), env: envForAta(RELEASE), github },
+      { ...exampleInstallIdentityDeps(), env: envForExampleInstall(RELEASE), github },
     );
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.state).toBe("up_to_date");
@@ -569,7 +569,7 @@ describe("promoteInstall safety gates (#1096)", () => {
     ];
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), github },
+      { ...exampleInstallIdentityDeps(), github },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -583,9 +583,9 @@ describe("promoteInstall safety gates (#1096)", () => {
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
       {
-        ...ataIdentityDeps(),
+        ...exampleInstallIdentityDeps(),
         env: {
-          ...envForAta(),
+          ...envForExampleInstall(),
           VERCEL_GIT_COMMIT_REF: "release",
           VERCEL_PROJECT_NAME: "conference-os-vercel",
         },
@@ -600,14 +600,14 @@ describe("promoteInstall safety gates (#1096)", () => {
     expect(asMock(github.updateRef)).not.toHaveBeenCalled();
   });
 
-  it("refuses a Preview deployment of the same project (does not write ata/release)", async () => {
+  it("refuses a Preview deployment of the same project (does not write pinned/release)", async () => {
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
       {
-        ...ataIdentityDeps(),
-        env: envForAta(RUNNING, {
+        ...exampleInstallIdentityDeps(),
+        env: envForExampleInstall(RUNNING, {
           VERCEL_ENV: "preview",
-          VERCEL_GIT_COMMIT_REF: "ata/feature",
+          VERCEL_GIT_COMMIT_REF: "pinned/feature",
         }),
         github,
       },
@@ -624,8 +624,8 @@ describe("promoteInstall safety gates (#1096)", () => {
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
       {
-        ...ataIdentityDeps(),
-        env: envForAta(RUNNING, { VERCEL_PROJECT_NAME: "conference-os-demo" }),
+        ...exampleInstallIdentityDeps(),
+        env: envForExampleInstall(RUNNING, { VERCEL_PROJECT_NAME: "conference-os-demo" }),
         github,
       },
     );
@@ -638,8 +638,8 @@ describe("promoteInstall safety gates (#1096)", () => {
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
       {
-        ...ataIdentityDeps(),
-        env: envForAta(RUNNING, { VERCEL_GIT_COMMIT_REF: "ata/feature" }),
+        ...exampleInstallIdentityDeps(),
+        env: envForExampleInstall(RUNNING, { VERCEL_GIT_COMMIT_REF: "pinned/feature" }),
         github,
       },
     );
@@ -674,7 +674,7 @@ describe("promoteInstall safety gates (#1096)", () => {
     };
     const result = await promoteInstall(
       { confirm: true, target: older, actor: ACTOR },
-      { ...ataIdentityDeps(), github },
+      { ...exampleInstallIdentityDeps(), github },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe(NOT_FORWARD_REASON);
@@ -694,7 +694,7 @@ describe("promoteInstall safety gates (#1096)", () => {
     };
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), github },
+      { ...exampleInstallIdentityDeps(), github },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe("freeze-active");
@@ -704,10 +704,10 @@ describe("promoteInstall safety gates (#1096)", () => {
 
   it("second concurrent promote is refused by the per-install lock", async () => {
     const lock = createMemoryPromoteLock();
-    await lock.acquire("conference-os-ata", "other-holder");
+    await lock.acquire("acme-pinned", "other-holder");
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), github, lock },
+      { ...exampleInstallIdentityDeps(), github, lock },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe("promote-in-progress");
@@ -723,10 +723,10 @@ describe("promoteInstall safety gates (#1096)", () => {
     // claim may be reclaimed.
     const lock = createMemoryPromoteLock();
     const sameHolder = `HUMAN:${ACTOR.actorId}:${RELEASE.slice(0, 12)}`;
-    await lock.acquire("conference-os-ata", sameHolder);
+    await lock.acquire("acme-pinned", sameHolder);
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), github, lock },
+      { ...exampleInstallIdentityDeps(), github, lock },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe("promote-in-progress");
@@ -749,7 +749,7 @@ describe("promoteInstall safety gates (#1096)", () => {
     };
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), github, lock },
+      { ...exampleInstallIdentityDeps(), github, lock },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe("promote-lease-lost");
@@ -769,7 +769,7 @@ describe("promoteInstall safety gates (#1096)", () => {
     };
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), github, lock: realLock },
+      { ...exampleInstallIdentityDeps(), github, lock: realLock },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toMatch(/pin-update/);
@@ -777,15 +777,15 @@ describe("promoteInstall safety gates (#1096)", () => {
     // The lease must still be held -- a second attempt must refuse,
     // proving release() was correctly suppressed rather than letting a
     // reclaiming caller in behind an unconfirmed outcome.
-    const second = await realLock.acquire("conference-os-ata", "someone-else");
+    const second = await realLock.acquire("acme-pinned", "someone-else");
     expect(second.ok).toBe(false);
   });
 
   it("retry of the same already-reached target is idempotent (no second marker)", async () => {
-    github.getRef = async (branch) => (branch === "ata/release" ? PIN_NEW : RELEASE);
+    github.getRef = async (branch) => (branch === "pinned/release" ? PIN_NEW : RELEASE);
     const result = await promoteInstall(
       { confirm: true, actor: ACTOR },
-      { ...ataIdentityDeps(), github },
+      { ...exampleInstallIdentityDeps(), github },
     );
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -801,7 +801,7 @@ describe("promoteInstall safety gates (#1096)", () => {
     const audit = createMemoryPromoteAudit();
     const result = await promoteInstall(
       { confirm: true, target: "latest", actor: ACTOR },
-      { ...ataIdentityDeps(), github, audit },
+      { ...exampleInstallIdentityDeps(), github, audit },
     );
     expect(result.ok).toBe(false);
     expect(audit.entries).toHaveLength(1);
@@ -999,9 +999,9 @@ describe("blessed ancestor + migration gate units", () => {
       updateRef: async () => {
         throw new Error("network drop");
       },
-      getRef: async (branch) => (branch === "ata/release" ? PIN_NEW : RELEASE),
+      getRef: async (branch) => (branch === "pinned/release" ? PIN_NEW : RELEASE),
     });
-    const applied = await applyPinUpdate(github, "ata/release", PIN_NEW, PIN_OLD);
+    const applied = await applyPinUpdate(github, "pinned/release", PIN_NEW, PIN_OLD);
     expect(applied.ok).toBe(true);
   });
 
@@ -1011,7 +1011,7 @@ describe("blessed ancestor + migration gate units", () => {
         throw new Error("GitHub updateRef failed: 502");
       },
     });
-    const applied = await applyPinUpdate(github, "ata/release", PIN_NEW, PIN_OLD);
+    const applied = await applyPinUpdate(github, "pinned/release", PIN_NEW, PIN_OLD);
     expect(applied.ok).toBe(false);
     if (!applied.ok) expect(applied.reason).toBe("pin-update-failed");
   });
@@ -1049,15 +1049,15 @@ describe("blessed ancestor + migration gate units", () => {
 
   it("assertProductionInstallTarget requires env, project, and pin ref to agree", () => {
     const identity = {
-      installKey: "conference-os-ata",
-      slug: "ata",
-      vercelProject: "conference-os-ata",
-      pinBranch: "ata/release",
+      installKey: "acme-pinned",
+      slug: "pinned",
+      vercelProject: "acme-pinned",
+      pinBranch: "pinned/release",
     };
-    expect(assertProductionInstallTarget(envForAta(), identity).ok).toBe(true);
+    expect(assertProductionInstallTarget(envForExampleInstall(), identity).ok).toBe(true);
     expect(
       assertProductionInstallTarget(
-        envForAta(RUNNING, { VERCEL_ENV: "preview" }),
+        envForExampleInstall(RUNNING, { VERCEL_ENV: "preview" }),
         identity,
       ).ok,
     ).toBe(false);
@@ -1065,12 +1065,12 @@ describe("blessed ancestor + migration gate units", () => {
 });
 
 describe("getInstallUpdateStatus production + schema gates (#1096 follow-up)", () => {
-  it("does not offer Update on an ATA Preview even when the project name matches", async () => {
+  it("does not offer Update on a pinned-install Preview even when the project name matches", async () => {
     const status = await getInstallUpdateStatus({
-      ...ataIdentityDeps(),
-      env: envForAta(RUNNING, {
+      ...exampleInstallIdentityDeps(),
+      env: envForExampleInstall(RUNNING, {
         VERCEL_ENV: "preview",
-        VERCEL_GIT_COMMIT_REF: "ata/feature",
+        VERCEL_GIT_COMMIT_REF: "pinned/feature",
       }),
       github: mockGithub(),
       vercel: { listProductionDeployments: async () => [] },
@@ -1096,7 +1096,7 @@ describe("getInstallUpdateStatus production + schema gates (#1096 follow-up)", (
       return { truncated: false, files: [] };
     });
     const status = await getInstallUpdateStatus({
-      ...ataIdentityDeps(),
+      ...exampleInstallIdentityDeps(),
       github,
       vercel: { listProductionDeployments: async () => [] },
     });
@@ -1107,14 +1107,14 @@ describe("getInstallUpdateStatus production + schema gates (#1096 follow-up)", (
 
   it("marks status unknown when a pin deploy has no Vercel signal after the timeout", async () => {
     const github = mockGithub({
-      getRef: async (branch) => (branch === "ata/release" ? PIN_NEW : RELEASE),
+      getRef: async (branch) => (branch === "pinned/release" ? PIN_NEW : RELEASE),
       getCommit: async (sha) => {
         if (sha === PIN_NEW) {
           return {
             sha: PIN_NEW,
             treeSha: TREE_NEW,
             parentShas: [RELEASE],
-            message: "chore(ata): promote conference-os-ata to release bbbbbbb\n",
+            message: "chore(pinned): promote acme-pinned to release bbbbbbb\n",
             date: "2026-08-13T00:00:00Z",
             author: "bot",
           };
@@ -1123,7 +1123,7 @@ describe("getInstallUpdateStatus production + schema gates (#1096 follow-up)", (
       },
     });
     const status = await getInstallUpdateStatus({
-      ...ataIdentityDeps(),
+      ...exampleInstallIdentityDeps(),
       github,
       vercel: { listProductionDeployments: async () => [] },
       now: () => new Date("2026-08-13T00:20:00Z"),

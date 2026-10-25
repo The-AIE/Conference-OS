@@ -53,7 +53,7 @@ vi.mock("@/components/person-avatar", () => ({
 
 import CheckInApp from "../../src/app/(admin)/organizer/events/[slug]/checkin/checkin-app";
 
-const EVENT = { id: "evt_checkin_1", name: "ATA 2026", slug: "ata-2026" };
+const EVENT = { id: "evt_checkin_1", name: "Example Conf 2026", slug: "example-conf-2026" };
 
 describe("lead capture auth (/scan, F-39) — offline queue", () => {
   let restoreIndexedDb: () => void;
