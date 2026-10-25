@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CheckCircle, ArrowRight } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   createCfpRequestId,
   cfpSubmissionSchema,
@@ -20,7 +21,23 @@ import {
   type CfpFieldName,
   type CfpStep,
 } from '@/lib/cfp-form-steps';
+import { extractUploadRejectionMessage } from '@/lib/project-collab-core';
+import { UploadButton } from '@/lib/uploadthing';
 import { submitCfpProposal } from './actions';
+
+/** Preview only https URLs. A typed `javascript:` or `data:` value must not become an img src. */
+function httpsPhotoPreview(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== 'https:') return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
 
 /** Inline zod message for one field; renders nothing when the field is clean. */
 function FieldError({
@@ -86,6 +103,7 @@ export default function CfpForm({
     handleSubmit,
     control,
     trigger,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<CfpSubmissionFormInput>({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -154,6 +172,8 @@ export default function CfpForm({
   const talkTitle = useWatch({ control, name: 'talkTitle' });
   const talkFormat = useWatch({ control, name: 'talkFormat' });
   const travelNeeds = useWatch({ control, name: 'travelNeeds' });
+  const photoUrl = useWatch({ control, name: 'photoUrl' });
+  const photoPreview = httpsPhotoPreview(photoUrl);
 
   if (submitSuccess && step === 3) {
     return (
@@ -490,22 +510,93 @@ export default function CfpForm({
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="cfp-photo" className="block text-sm font-medium text-gray-700 mb-1">
-                  Photo URL *
+              <fieldset>
+                <legend className="block text-sm font-medium text-gray-700 mb-1">
+                  Headshot *
+                </legend>
+                <p className="mb-2 text-sm text-gray-600">
+                  Upload a headshot, or paste a link. One of the two is required.
+                </p>
+                {photoPreview ? (
+                  <div className="mb-3 h-20 w-20 overflow-hidden rounded-full border border-gray-200 bg-gray-50">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- remote host varies (UploadThing or a pasted https URL) */}
+                    <img
+                      src={photoPreview}
+                      alt=""
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                ) : null}
+                <div
+                  className={
+                    isSubmitting
+                      ? 'pointer-events-none opacity-50'
+                      : '[&_label]:cursor-pointer'
+                  }
+                  aria-disabled={isSubmitting || undefined}
+                >
+                  <UploadButton
+                    endpoint="speakerHeadshot"
+                    onClientUploadComplete={(res) => {
+                      try {
+                        const rejectionMessage = extractUploadRejectionMessage(res);
+                        if (rejectionMessage) {
+                          toast.error(rejectionMessage);
+                          return;
+                        }
+                        const first = res?.[0];
+                        const serverData = first?.serverData as
+                          | { ok?: boolean; url?: string }
+                          | undefined;
+                        const url =
+                          (serverData?.ok !== false && serverData?.url) ||
+                          first?.ufsUrl ||
+                          first?.url;
+                        if (!url || typeof url !== 'string') {
+                          toast.error('Upload completed but no URL was returned');
+                          return;
+                        }
+                        setValue('photoUrl', url, { shouldValidate: true });
+                        toast.success('Headshot uploaded');
+                      } catch {
+                        toast.error(
+                          'Could not save your headshot. Check your connection and try again.'
+                        );
+                      }
+                    }}
+                    onUploadError={(uploadError) => {
+                      toast.error(uploadError.message || 'Upload failed');
+                    }}
+                    appearance={{
+                      button:
+                        'ut-ready:bg-nebula-500 ut-uploading:bg-nebula-600 text-sm font-semibold text-white rounded-lg px-4 py-2 border border-transparent hover:bg-nebula-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2',
+                      allowedContent: 'text-xs text-gray-500',
+                      container: 'flex flex-col items-start gap-1',
+                    }}
+                    content={{
+                      button({ ready, isUploading }) {
+                        if (isUploading) return 'Uploading…';
+                        if (ready) return 'Upload a headshot';
+                        return 'Preparing…';
+                      },
+                      allowedContent: 'PNG, JPG, or WebP · max 4MB',
+                    }}
+                  />
+                </div>
+                <label htmlFor="cfp-photo" className="mt-3 block text-sm font-medium text-gray-700 mb-1">
+                  or paste a link
                 </label>
                 <input
                   {...register('photoUrl')}
                   id="cfp-photo"
                   name="photoUrl"
-                    required
-                    aria-required="true"
+                  aria-required="true"
                   type="url"
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="https://yoursite.com/photo.jpg"
                 />
                 <FieldError errors={errors} name="photoUrl" />
-              </div>
+              </fieldset>
 
               <div className="flex justify-end">
                 <button

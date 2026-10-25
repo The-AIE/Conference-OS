@@ -55,6 +55,7 @@ import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { getCurrentUser, isClerkConfigured } from '@/lib/auth';
+import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { authorizePartnerLogoUpload } from '@/lib/partner-onboarding-server';
 
 const log = createLogger("api-uploadthing-core");
@@ -657,6 +658,88 @@ export const ourFileRouter = {
       const url = file.ufsUrl || file.url;
       if (!url || !isAllowedUploadThingUrl(url)) {
         log.error('Rejected non-UploadThing profile-avatar URL');
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'Invalid file URL',
+        });
+      }
+
+      return {
+        ok: true as const,
+        url,
+        contentType,
+        sizeBytes: file.size,
+        userId: metadata.userId,
+      };
+    }),
+
+  /**
+   * Speaker headshot for the CFP form and Speaker Portal (#2308).
+   *
+   * Security boundary:
+   * - Auth: the same resolver CFP submit uses (`getCurrentUserOrTestIdentity`),
+   *   so a test-mode identity can upload exactly where it can submit.
+   *   Unconfigured Clerk, no user, an empty user id, or a resolver failure
+   *   denies. This route does not accept an anonymous upload.
+   * - Types: exact MIME routes only (png/jpeg/webp; no SVG).
+   * - Cap: 4MB, single file, via the logo-sized event-image candidate check.
+   * - Persistence: returns the hosted URL only. The CFP form writes it into
+   *   `photoUrl`; the Speaker Portal action stores it on the owned submission.
+   *   Rejected uploads go through `rejectUploadedFile`, which skips provider
+   *   delete when a `ProjectTaskAttachment` row already owns the key.
+   */
+  speakerHeadshot: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
+    .middleware(async ({ files }) => {
+      if (!isClerkConfigured) {
+        throw new UploadThingError('Unauthorized');
+      }
+      let user: { id?: string | null } | null;
+      try {
+        user = await getCurrentUserOrTestIdentity();
+      } catch {
+        throw new UploadThingError('Unauthorized');
+      }
+      if (!user?.id) {
+        throw new UploadThingError('Unauthorized');
+      }
+
+      const candidates = validateEventImageUploadCandidate(
+        files.map((file) => ({
+          name: file.name,
+          size: file.size,
+          type: file.type,
+        })),
+        'logo'
+      );
+      if (!candidates.ok) {
+        throw new UploadThingError(candidates.error);
+      }
+
+      return { userId: user.id };
+    })
+    .onUploadComplete(async ({ metadata, file }) => {
+      const contentType = file.type || 'application/octet-stream';
+      if (!isAllowedEventImageContentType(contentType)) {
+        log.error('Rejected speaker-headshot content type after upload', contentType);
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'File type not allowed',
+        });
+      }
+      if (
+        !Number.isFinite(file.size) ||
+        file.size <= 0 ||
+        file.size > EVENT_IMAGE_LOGO_MAX_BYTES
+      ) {
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: `File must be between 1 byte and ${EVENT_IMAGE_LOGO_MAX_BYTES} bytes`,
+        });
+      }
+
+      const url = file.ufsUrl || file.url;
+      if (!url || !isAllowedUploadThingUrl(url)) {
+        log.error('Rejected non-UploadThing speaker-headshot URL');
         return rejectUploadedFile(file.key, {
           ok: false as const,
           error: 'Invalid file URL',

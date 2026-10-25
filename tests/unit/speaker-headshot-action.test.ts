@@ -1,0 +1,288 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * #2308: updateSubmissionPhoto. Denies when identity cannot be evaluated or
+ * the caller does not own the submission. Writes the new photo URL and does
+ * not delete the previous UploadThing object. No per-file ownership metadata
+ * exists to delete that object safely.
+ */
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  isClerkConfigured: true as boolean,
+  getCurrentUser: vi.fn(),
+  cfpFindFirst: vi.fn(),
+  cfpUpdateMany: vi.fn(),
+  deleteUploadThingFiles: vi.fn(),
+  revalidatePath: vi.fn(),
+}));
+
+vi.mock('@/lib/auth', () => ({
+  get isClerkConfigured() {
+    return mocks.isClerkConfigured;
+  },
+  getCurrentUser: mocks.getCurrentUser,
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    cfpSubmission: {
+      findFirst: mocks.cfpFindFirst,
+      updateMany: mocks.cfpUpdateMany,
+    },
+  },
+}));
+
+vi.mock('@/lib/uploadthing-cleanup', () => ({
+  deleteUploadThingFiles: mocks.deleteUploadThingFiles,
+}));
+
+vi.mock('next/cache', () => ({
+  revalidatePath: mocks.revalidatePath,
+}));
+
+import { updateSubmissionPhoto } from '@/app/(public)/speaker/actions';
+
+const USER = {
+  id: 'user_1',
+  email: 'Ada@Example.com',
+  firstName: 'Ada',
+  lastName: 'Lovelace',
+  imageUrl: null,
+  role: 'speaker' as const,
+};
+
+const OLD_URL = 'https://utfs.io/f/old-key';
+const NEXT_URL = 'https://utfs.io/f/new-key';
+
+const OWNED: {
+  id: string;
+  photoUrl: string | null;
+  event: { slug: string };
+} = {
+  id: 'sub_1',
+  photoUrl: OLD_URL,
+  event: { slug: 'cosmic-2027' },
+};
+
+function primeOwned(row: typeof OWNED | null = OWNED) {
+  mocks.cfpFindFirst.mockImplementation(
+    async (args: { where?: { id?: string } }) => {
+      if (row && args?.where?.id === row.id) return row;
+      return null;
+    }
+  );
+}
+
+describe('updateSubmissionPhoto (#2308)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.isClerkConfigured = true;
+    mocks.getCurrentUser.mockResolvedValue(USER);
+    primeOwned();
+    mocks.cfpUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.deleteUploadThingFiles.mockResolvedValue({
+      attempted: 1,
+      deleted: true,
+      orphanedKeys: [],
+    });
+  });
+
+  it('rejects when Clerk is not configured, before reading the user or the database', async () => {
+    mocks.isClerkConfigured = false;
+    mocks.getCurrentUser.mockResolvedValue(USER);
+
+    const result = await updateSubmissionPhoto({
+      submissionId: 'sub_1',
+      photoUrl: NEXT_URL,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'Sign in to update your headshot.',
+    });
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(mocks.cfpFindFirst).not.toHaveBeenCalled();
+    expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+  });
+
+  it('rejects a missing user before any database read', async () => {
+    mocks.getCurrentUser.mockResolvedValue(null);
+
+    const result = await updateSubmissionPhoto({
+      submissionId: 'sub_1',
+      photoUrl: NEXT_URL,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'Sign in to update your headshot.',
+    });
+    expect(mocks.cfpFindFirst).not.toHaveBeenCalled();
+    expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects when the user lookup throws', async () => {
+    mocks.getCurrentUser.mockRejectedValue(new Error('identity unknown'));
+
+    const result = await updateSubmissionPhoto({
+      submissionId: 'sub_1',
+      photoUrl: NEXT_URL,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'Sign in to update your headshot.',
+    });
+    expect(mocks.cfpFindFirst).not.toHaveBeenCalled();
+    expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects a user with no id', async () => {
+    mocks.getCurrentUser.mockResolvedValue({ ...USER, id: '' });
+
+    const result = await updateSubmissionPhoto({
+      submissionId: 'sub_1',
+      photoUrl: NEXT_URL,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(mocks.cfpFindFirst).not.toHaveBeenCalled();
+    expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects a signed-in caller who does not own the submission, and does not write', async () => {
+    primeOwned(null);
+
+    const result = await updateSubmissionPhoto({
+      submissionId: 'sub_1',
+      photoUrl: NEXT_URL,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'You can only update a headshot on your own confirmed talk.',
+    });
+    expect(mocks.cfpFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'sub_1',
+          status: { in: ['CONFIRMED', 'ACCEPTED'] },
+          OR: [
+            { clerkUserId: USER.id },
+            {
+              email: { equals: USER.email, mode: 'insensitive' },
+            },
+          ],
+        }),
+      })
+    );
+    expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+  });
+
+  it('omits the email clause when the caller has no email', async () => {
+    mocks.getCurrentUser.mockResolvedValue({ ...USER, email: '  ' });
+    primeOwned(null);
+
+    await updateSubmissionPhoto({
+      submissionId: 'sub_1',
+      photoUrl: NEXT_URL,
+    });
+
+    expect(mocks.cfpFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [{ clerkUserId: USER.id }],
+        }),
+      })
+    );
+    expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects a non-UploadThing URL before any database read', async () => {
+    const result = await updateSubmissionPhoto({
+      submissionId: 'sub_1',
+      photoUrl: 'https://example.com/photo.jpg',
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'Headshot URL must be an UploadThing file.',
+    });
+    expect(mocks.cfpFindFirst).not.toHaveBeenCalled();
+    expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+  });
+
+  it('writes an owned UploadThing URL when there was no previous file', async () => {
+    primeOwned({ ...OWNED, photoUrl: null });
+
+    const result = await updateSubmissionPhoto({
+      submissionId: 'sub_1',
+      photoUrl: NEXT_URL,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(mocks.cfpUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'sub_1',
+          photoUrl: null,
+        }),
+        data: { photoUrl: NEXT_URL },
+      })
+    );
+    expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/speaker');
+  });
+
+  it('rejects when the compare-and-swap matches zero rows, and does not delete', async () => {
+    mocks.cfpUpdateMany.mockResolvedValue({ count: 0 });
+
+    const result = await updateSubmissionPhoto({
+      submissionId: 'sub_1',
+      photoUrl: NEXT_URL,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+  });
+
+  it('replacing a headshot writes the new URL and never calls deleteUploadThingFiles', async () => {
+    const result = await updateSubmissionPhoto({
+      submissionId: 'sub_1',
+      photoUrl: NEXT_URL,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(mocks.cfpFindFirst).toHaveReturned();
+    expect(mocks.cfpUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'sub_1',
+          photoUrl: OLD_URL,
+        }),
+        data: { photoUrl: NEXT_URL },
+      })
+    );
+    expect(OLD_URL).toMatch(/^https:\/\/utfs\.io\//);
+    expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+  });
+
+  it('does not import deleteUploadThingFiles', () => {
+    const source = readFileSync(
+      join(process.cwd(), 'src/app/(public)/speaker/actions.ts'),
+      'utf8'
+    );
+    expect(source).not.toContain('deleteUploadThingFiles');
+    expect(source).not.toContain('uploadthing-cleanup');
+  });
+});

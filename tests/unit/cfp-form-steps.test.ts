@@ -11,6 +11,26 @@ import {
   stepForField,
 } from '../../src/lib/cfp-form-steps';
 import { cfpSubmissionSchema } from '../../src/lib/cfp-validation';
+import { normalizeOptionalHttpUrl } from '../../src/lib/url-validation';
+
+function validProposal(photoUrl: string) {
+  return {
+    firstName: 'Ada',
+    lastName: 'Lovelace',
+    email: 'ada@example.com',
+    bio: 'x'.repeat(60),
+    photoUrl,
+    organization: 'Analytical Engines',
+    jobTitle: 'Mathematician',
+    linkedinUrl: 'https://www.linkedin.com/in/ada',
+    talkTitle: 'A valid talk title',
+    talkAbstract: 'y'.repeat(120),
+    talkFormat: 'LIGHTNING' as const,
+    talkLevel: 'ALL_LEVELS' as const,
+    travelNeeds: false,
+    recordingRelease: true as const,
+  };
+}
 
 describe('cfp-form-steps (#2115)', () => {
   it('assigns every schema field to exactly one step', () => {
@@ -61,5 +81,41 @@ describe('cfp-form-steps (#2115)', () => {
     const errored = result.error.issues.map((i) => String(i.path[0]));
     expect(errored).toContain('linkedinUrl');
     expect(firstStepWithErrors(errored)).toBe(1);
+  });
+
+  it('an uploaded UploadThing URL satisfies the photo requirement', () => {
+    const uploaded = 'https://utfs.io/f/speaker-headshot';
+    expect(
+      normalizeOptionalHttpUrl(uploaded, { label: 'Photo URL', kind: 'image' })
+    ).toBe(uploaded);
+    expect(
+      normalizeOptionalHttpUrl('https://app123.ufs.sh/f/speaker-headshot', {
+        label: 'Photo URL',
+        kind: 'image',
+      })
+    ).toBe('https://app123.ufs.sh/f/speaker-headshot');
+
+    const result = cfpSubmissionSchema.safeParse(validProposal(uploaded));
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.photoUrl).toBe(uploaded);
+  });
+
+  it('neither an upload nor a pasted URL is a step 1 error', () => {
+    const { photoUrl: _photo, ...withoutPhoto } = validProposal(
+      'https://example.com/a.jpg'
+    );
+    for (const payload of [
+      withoutPhoto,
+      validProposal(''),
+      validProposal('   '),
+    ]) {
+      const result = cfpSubmissionSchema.safeParse(payload);
+      expect(result.success).toBe(false);
+      if (result.success) continue;
+      const errored = result.error.issues.map((issue) => String(issue.path[0]));
+      expect(errored).toContain('photoUrl');
+      expect(firstStepWithErrors(errored)).toBe(1);
+    }
   });
 });

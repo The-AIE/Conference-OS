@@ -7,6 +7,7 @@ import { prisma } from '@/lib/db';
 import { RoleStub } from '@/components/role-stub';
 import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
 import { buildSpeakerSuccessChecklist } from '@/lib/success-checklists';
+import { SpeakerHeadshotUploader } from './headshot-uploader';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,6 +42,8 @@ export default async function SpeakerPage() {
           orderBy: { updatedAt: 'desc' },
           take: 10,
           select: {
+            id: true,
+            talkTitle: true,
             status: true,
             bio: true,
             photoUrl: true,
@@ -84,6 +87,21 @@ export default async function SpeakerPage() {
       {checklist ? (
         <div className="mx-auto w-full max-w-2xl px-4 pt-10 sm:px-6">
           <SuccessChecklistPanel checklist={checklist} />
+        </div>
+      ) : null}
+      {submissions.length > 0 ? (
+        <div className="mx-auto w-full max-w-2xl px-4 pt-6 sm:px-6">
+          <ul className="space-y-8">
+            {submissions.map((submission) => (
+              <li key={submission.id}>
+                <SpeakerHeadshotUploader
+                  submissionId={submission.id}
+                  talkTitle={submission.talkTitle}
+                  photoUrl={submission.photoUrl}
+                />
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
       <RoleStub
