@@ -201,7 +201,7 @@ describe("SpaceJamLockup", () => {
     // Set-type wordmark (not constellation star-chart lines)
     expect(full).toContain("sj-lockup-wordmark");
     expect(full).toContain("SPACE JAM");
-    expect(full).toContain("var(--font-ata-sans)");
+    expect(full).toContain("var(--font-public-sans)");
     expect(full).toContain("Montserrat");
     expect(full).toContain("font-weight:800");
     expect(full).toContain("text-transform:uppercase");

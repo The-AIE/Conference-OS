@@ -36,14 +36,14 @@ const geistMono = Geist_Mono({
   preload: false,
 });
 
-const ataSans = Montserrat({
-  variable: "--font-ata-sans",
+const publicSans = Montserrat({
+  variable: "--font-public-sans",
   subsets: ["latin"],
   preload: false,
 });
 
-const ataMono = JetBrains_Mono({
-  variable: "--font-ata-mono",
+const publicMono = JetBrains_Mono({
+  variable: "--font-public-mono",
   subsets: ["latin"],
   preload: false,
 });
@@ -216,7 +216,7 @@ export default async function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${ataSans.variable} ${ataMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${publicSans.variable} ${publicMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
         {isStaging && (

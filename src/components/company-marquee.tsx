@@ -32,7 +32,7 @@ import { Pause, Play } from 'lucide-react';
  * and render as a grey silhouette — transparent vectors tint safely, and
  * black-on-white boxes read as harsh against the dark strip.
  *
- * CSS animation (.ata-ticker-track) drives the scroll; a visible
+ * CSS animation (.public-ticker-track) drives the scroll; a visible
  * pause/resume button satisfies WCAG 2.2.2 (Pause, Stop, Hide) for content
  * that auto-moves for more than 5 seconds — hover/focus alone would not
  * help a user who can't hover/focus reliably or who needs it paused
@@ -269,7 +269,7 @@ export function CompanyMarquee({
         }}
       >
         <div
-          className="ata-ticker-track flex w-max items-center gap-10 sm:gap-16"
+          className="public-ticker-track flex w-max items-center gap-10 sm:gap-16"
           data-paused={paused ? 'true' : undefined}
           style={{ '--marquee-duration': `${duration}s` } as CSSProperties}
           onMouseEnter={() => setHovering(true)}

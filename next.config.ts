@@ -86,7 +86,7 @@ const nextConfig: NextConfig = {
   // The dynamic legacy favicon route serves one of these exact local ICO files.
   outputFileTracingIncludes: {
     '/favicon.ico': [
-      './public/brand/atai-favicon-v1/favicon.ico',
+      './public/brand/product-favicon-v1/favicon.ico',
       './public/icons/favicon-default.ico',
     ],
   },

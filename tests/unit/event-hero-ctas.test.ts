@@ -169,7 +169,7 @@ describe('CompanyMarquee empty-state omission (#322)', () => {
       })
     );
     expect(html).toContain('Acme');
-    expect(html).toContain('ata-ticker-track');
+    expect(html).toContain('public-ticker-track');
   });
 });
 

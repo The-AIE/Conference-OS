@@ -50,7 +50,7 @@ export default async function NewsIndexPage() {
     .catch(() => []);
 
   return (
-    <div className="ata-theme min-h-full bg-space-900 text-white">
+    <div className="public-theme min-h-full bg-space-900 text-white">
       <header className="starfield relative overflow-hidden border-b border-white/10">
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-nebula-900/30 via-transparent to-space-900" />
         <div className="relative mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">

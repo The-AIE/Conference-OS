@@ -72,7 +72,7 @@ export default async function EventAccessPage({
   }
 
   return (
-    <div className="ata-theme flex min-h-[70vh] items-center justify-center bg-space-900 px-4 py-16">
+    <div className="public-theme flex min-h-[70vh] items-center justify-center bg-space-900 px-4 py-16">
       <div className="w-full max-w-md rounded-xl border border-white/10 bg-space-800 p-8 shadow-lg">
         <h1 className="text-2xl font-bold text-white">Private event</h1>
         <p className="mt-2 text-sm text-gray-400">

@@ -507,7 +507,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       supportEmail={event.supportEmail}
     >
       <JsonLdScript data={eventJsonLd} />
-      <div className="ata-theme flex flex-col">
+      <div className="public-theme flex flex-col">
         <EventLandingSections
           eventSlug={eventSlug}
           eventId={event.id}

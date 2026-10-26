@@ -171,21 +171,21 @@
  * keeps its Geist typography. The class and custom properties below are
  * the product tokens for that ramp.
  */
-.ata-theme {
-  font-family: var(--font-ata-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+.public-theme {
+  font-family: var(--font-public-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
 }
-.ata-theme h1,
-.ata-theme h2,
-.ata-theme h3,
-.ata-theme h4,
-.ata-theme h5,
-.ata-theme h6 {
+.public-theme h1,
+.public-theme h2,
+.public-theme h3,
+.public-theme h4,
+.public-theme h5,
+.public-theme h6 {
   font-family: Verdana, Geneva, Tahoma, sans-serif;
   letter-spacing: -0.02em;
   line-height: 1.1;
 }
-.ata-theme .font-mono-stat {
-  font-family: var(--font-ata-mono), monospace;
+.public-theme .font-mono-stat {
+  font-family: var(--font-public-mono), monospace;
 }
 
 /* Star twinkle animation — subtle pulse between dim and bright */
@@ -239,20 +239,20 @@
    speedSeconds prop (default 220s — up from 150s, per Mark's 2026-08-08
    follow-up after #1176 shipped bigger, full-color logos: slower reads
    better at the larger size). The 220s fallback here only covers a caller
-   that renders .ata-ticker-track without going through the component. */
-.ata-ticker-track {
-  animation: ata-ticker var(--marquee-duration, 220s) linear infinite;
+   that renders .public-ticker-track without going through the component. */
+.public-ticker-track {
+  animation: public-ticker var(--marquee-duration, 220s) linear infinite;
   will-change: transform;
 }
 
 /* Pause control (WCAG 2.2.2): the visible pause/resume button toggles this
    data attribute; hover/focus alone is not sufficient on its own, but pausing
    on hover is a reasonable supplement while the button is the primary control. */
-.ata-ticker-track[data-paused="true"] {
+.public-ticker-track[data-paused="true"] {
   animation-play-state: paused;
 }
 
-@keyframes ata-ticker {
+@keyframes public-ticker {
   0% { transform: translateX(0); }
   100% { transform: translateX(-50%); }
 }
@@ -440,7 +440,7 @@
 @media (prefers-reduced-motion: reduce) {
   .star-twinkle { animation: none; }
   .shooting-star { display: none; }
-  .ata-ticker-track { animation: none; overflow-x: auto; }
+  .public-ticker-track { animation: none; overflow-x: auto; }
 
   [data-visual-template="orbit"] .vt-speaker-card,
   [data-visual-template="orbit"] .vt-speaker-card:hover,

@@ -126,7 +126,7 @@ async function paintSection(page: Page, origin: string, sectionHtml: string): Pr
   // same-origin assets such as the app's fonts load without CORS errors, and no
   // app script runs in the measured page.
   const fixtureUrl = `${origin}/__place-town-lights-fixture`;
-  const fixtureHtml = `<!doctype html><html class="${safeClass}"><head><meta charset="utf-8">${head}</head><body><div class="ata-theme">${sectionHtml}</div></body></html>`;
+  const fixtureHtml = `<!doctype html><html class="${safeClass}"><head><meta charset="utf-8">${head}</head><body><div class="public-theme">${sectionHtml}</div></body></html>`;
   await page.route(fixtureUrl, (route) =>
     route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: fixtureHtml }),
   );

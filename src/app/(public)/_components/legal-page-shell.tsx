@@ -42,7 +42,7 @@ export function LegalPageShell({
   const noticeEntityName = legalEntityName?.trim() || '[ORGANISATION NAME]';
 
   return (
-    <div className="ata-theme min-h-full bg-space-900 text-white">
+    <div className="public-theme min-h-full bg-space-900 text-white">
       <div className="mx-auto max-w-[70ch] px-4 py-12 sm:px-6 sm:py-16 lg:py-20">
         {showTemplateNotice ? (
           <div

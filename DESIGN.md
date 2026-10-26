@@ -47,15 +47,15 @@ typography:
   console-mono:
     fontFamily: Geist Mono
     role: Code, IDs, tokens, technical values
-  ata-body:
+  public-body:
     fontFamily: Montserrat
-    role: Public allthingsai.org-themed event pages, body copy (scoped .ata-theme)
-  ata-heading:
+    role: Public event pages, body copy (scoped .public-theme) — the type ramp for every tenant
+  public-heading:
     fontFamily: Verdana
-    role: Public .ata-theme headings — deliberate brand choice, not a fallback failure
-  ata-stat:
+    role: Public .public-theme headings — deliberate system stack, not a fallback failure
+  public-stat:
     fontFamily: JetBrains Mono
-    role: Stat numbers on public .ata-theme pages
+    role: Stat numbers on public .public-theme pages
 rounded:
   base: 0.625rem
   scale: sm 0.6x / md 0.8x / lg 1x / xl 1.4x / 2xl 1.8x / 3xl 2.2x / 4xl 2.6x
@@ -76,9 +76,9 @@ ConferenceOS has **two visual layers on one token system**:
    backgrounds. Blue is the brand's voice; orange is its energy — used
    sparingly, never as wallpaper.
 
-Public event pages may additionally carry a **scoped tenant theme** (today:
-`.ata-theme` for allthingsai.org) which restyles typography inside its scope
-without touching the console.
+Public event pages carry a **scoped public type ramp** (`.public-theme`)
+which restyles typography inside its scope without touching the console.
+The ramp is the same for every tenant.
 
 The normative source for every value on this page is `src/app/globals.css`.
 This file is a mirror for agents and designers; if the two disagree, the CSS
@@ -103,9 +103,12 @@ is right and this file has a bug.
 
 - **Console:** Geist (body) and Geist Mono (code/IDs), loaded via `next/font`
   in `src/app/layout.tsx`.
-- **Public `.ata-theme` scope:** Montserrat body, Verdana headings (a
-  deliberate allthingsai.org brand choice — do not "fix" it), JetBrains Mono
-  for stat numbers. Self-hosted in `src/app/ata-fonts.css`.
+- **Public `.public-theme` scope:** Montserrat body, Verdana headings (a
+  deliberate system stack — do not "fix" it to a webfont), JetBrains Mono
+  for stat numbers. `next/font` in `src/app/layout.tsx` loads Montserrat
+  and JetBrains Mono onto `--font-public-sans` and `--font-public-mono`.
+  Matching `@font-face` rules live in `src/app/public-fonts.css`; that file
+  is not imported, so it is not what the browser uses.
 - Never introduce a new font family without adding it here and to the
   contract test in the same commit.
 
@@ -141,7 +144,7 @@ is right and this file has a bug.
 
 - **Do** consume semantic tokens in components; **don't** hardcode hex values
   or raw oklch anywhere outside `globals.css`.
-- **Do** keep the console neutral; **don't** leak `.ata-theme` (or any tenant
+- **Do** keep the console neutral; **don't** leak `.public-theme` (or any tenant
   theme) into organizer/admin surfaces.
 - **Do** use Rocket Orange for the one action that matters on a view;
   **don't** use it decoratively.

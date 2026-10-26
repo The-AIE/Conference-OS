@@ -68,7 +68,7 @@ export default async function NewsPostPage({ params }: NewsPostPageProps) {
   });
 
   return (
-    <div className="ata-theme min-h-full bg-space-900 text-white">
+    <div className="public-theme min-h-full bg-space-900 text-white">
       <article className="mx-auto max-w-[72ch] px-4 py-12 sm:px-6 sm:py-16 lg:py-20">
         <Link
           href="/news"

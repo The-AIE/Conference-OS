@@ -693,7 +693,7 @@ export function SpaceJamLockup({
             className="sj-lockup-wordmark"
             style={{
               fontFamily:
-                "var(--font-ata-sans), Montserrat, system-ui, sans-serif",
+                "var(--font-public-sans), Montserrat, system-ui, sans-serif",
               // Matches public/brand/space-jam-lockup.svg and the event logo
               // (#665): Montserrat 800 with wide positive tracking. Keep the
               // three in step — 5.5px at 35px is 0.157em, so the ratio holds
@@ -716,7 +716,7 @@ export function SpaceJamLockup({
           style={{
             margin: 0,
             fontFamily:
-              "var(--font-ata-sans), Montserrat, system-ui, sans-serif",
+              "var(--font-public-sans), Montserrat, system-ui, sans-serif",
             fontSize: "0.875rem",
             letterSpacing: "0.04em",
             color: "rgba(255, 255, 255, 0.8)",

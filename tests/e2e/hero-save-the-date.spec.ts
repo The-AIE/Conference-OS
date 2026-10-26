@@ -145,7 +145,7 @@ async function paintHero(page: Page, origin: string, sectionHtml: string): Promi
 
   const safeClass = htmlClass.replace(/"/g, '&quot;');
   const fixtureUrl = `${origin}/__hero-save-the-date-fixture`;
-  const fixtureHtml = `<!doctype html><html class="${safeClass}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}</head><body class="ata-theme" style="margin:0"><div style="height:4rem;background:#0B1426" data-fixture-header></div>${sectionHtml}</body></html>`;
+  const fixtureHtml = `<!doctype html><html class="${safeClass}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}</head><body class="public-theme" style="margin:0"><div style="height:4rem;background:#0B1426" data-fixture-header></div>${sectionHtml}</body></html>`;
   await page.route(fixtureUrl, (route) =>
     route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: fixtureHtml }),
   );

@@ -168,8 +168,8 @@ describe("DESIGN.md contract (/DESIGN.md)", () => {
 
   it("UNIT-DESIGN-font-sync: typography families are exactly the fonts the app loads", () => {
     // next/font loads Geist, Geist_Mono, Montserrat, JetBrains_Mono; Verdana
-    // is the .ata-theme heading system stack (deliberately not a webfont —
-    // see src/app/ata-fonts.css).
+    // is the .public-theme heading system stack (deliberately not a webfont —
+    // see src/app/public-fonts.css).
     expect(LAYOUT_TSX).toMatch(/\bGeist\b/);
     expect(LAYOUT_TSX).toMatch(/\bGeist_Mono\b/);
     expect(LAYOUT_TSX).toMatch(/\bMontserrat\b/);

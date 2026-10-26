@@ -944,7 +944,7 @@ export default function PublicLayoutClient({
   return (
     <HomepageCampaignPhaseProvider setPhase={setHomepageCampaignPhase}>
       <div
-        className={`ata-theme vt-public-shell flex min-h-screen flex-col ${
+        className={`public-theme vt-public-shell flex min-h-screen flex-col ${
           isBroadside ? 'bg-[#faf9f7]' : 'bg-white'
         }`}
         data-visual-template={visualTemplate}

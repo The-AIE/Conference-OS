@@ -67,7 +67,7 @@ export default async function EventReviewPage({
       agentAvatarUrl={event.agentAvatarUrl}
       supportEmail={event.supportEmail}
     >
-      <div className="ata-theme mx-auto max-w-2xl px-4 py-12 sm:px-6">
+      <div className="public-theme mx-auto max-w-2xl px-4 py-12 sm:px-6">
         <nav className="mb-6 text-sm text-gray-500">
           <Link
             href={`/events/${event.slug}`}
