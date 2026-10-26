@@ -6,10 +6,9 @@ Several slots intentionally share a prompt and receive distinct deterministic
 seeds in the dry-run plan; the file is not a claim of 200 unique prompt texts.
 
 The catalog's `rocket_orange` token (and the locked `style_suffix` that embeds
-it) is `#b93800`, the current All Things AI accent used by
-`public/brand/allthingsai-favicon.svg`. That value was updated in place for
-#1245 so future generations follow the live brand. Already-generated session
-images may still show the retired `#ef8b39`; the library is no longer a
+it) is `#b93800`. That value was updated in place for #1245. The suffix names
+this sample palette "Example Conf"; it is not a tenant brand. Already-generated
+session images may still show the retired `#ef8b39`; the library is no longer a
 verbatim record of those historical prompts.
 
 The server-only loader in `src/lib/session-images/catalog.ts` validates the
