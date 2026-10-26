@@ -20,8 +20,8 @@
  *
  * Usage:
  *   npm run list:seeded
- *   npm run list:seeded -- --event all-things-ai-2027
- *   npm run list:seeded -- --event all-things-ai-2027 --batch <id>
+ *   npm run list:seeded -- --event example-conf-2027
+ *   npm run list:seeded -- --event example-conf-2027 --batch <id>
  */
 
 import { createPrismaClient } from "@/lib/prisma-factory";

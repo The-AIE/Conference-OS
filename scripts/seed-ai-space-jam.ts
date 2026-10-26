@@ -34,7 +34,7 @@ import { createPrismaClient } from "@/lib/prisma-factory";
  * ───────────
  * - Only ever creates/populates the event with slug `ai-space-jam`.
  * - Every deleteMany / create for event children is filtered to THAT event id.
- * - Never touches all-things-ai-2026, all-things-ai-2027, or any other event.
+ * - Never touches any event other than `ai-space-jam`.
  * - Never deletes global Sponsor or Venue rows used by other events.
  * - No unscoped deleteMany.
  * - Refuses every protected Production database host with no override.

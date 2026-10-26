@@ -80,13 +80,13 @@ test('old /admin links redirect through /organizer and still fail closed', async
 test('legacy event ticket links redirect permanently to registration', async ({
   request,
 }) => {
-  const response = await request.get('/events/all-things-ai-2027/tickets', {
+  const response = await request.get('/events/example-conf-2027/tickets', {
     maxRedirects: 0,
   });
   expect(response.status()).toBe(308);
   expect(
     new URL(response.headers().location, 'http://conference-os.local').pathname
-  ).toBe('/events/all-things-ai-2027/register');
+  ).toBe('/events/example-conf-2027/register');
 });
 
 test('public branding is cleared when client navigation leaves an event', async ({ page }) => {
@@ -100,8 +100,8 @@ test('public branding is cleared when client navigation leaves an event', async 
   await expect(headerBrand).toHaveAttribute('aria-label', 'Home');
   await expect(page.locator('header img[src*="conferenceos-mark"]')).toHaveCount(0);
 
-  await page.locator('a[href="/events/all-things-ai-2027"]').first().click();
-  await expect(page).toHaveURL(/\/events\/all-things-ai-2027$/);
+  await page.locator('a[href="/events/example-conf-2027"]').first().click();
+  await expect(page).toHaveURL(/\/events\/example-conf-2027$/);
   await expect(headerBrand).not.toHaveAttribute('aria-label', 'Home');
 
   await page.goBack();
@@ -110,14 +110,14 @@ test('public branding is cleared when client navigation leaves an event', async 
 });
 
 test('2026 archive renders sessions', async ({ page }) => {
-  await page.goto('/events/all-things-ai-2026');
+  await page.goto('/events/example-conf-2026');
   await expect(
-    page.getByRole('heading', { level: 1, name: /All Things AI 2026/i })
+    page.getByRole('heading', { level: 1, name: /Example Conf 2026/i })
   ).toBeVisible();
 });
 
 test('public contextual help opens the matching guide section accessibly', async ({ page }) => {
-  await page.goto('/events/all-things-ai-2027/schedule');
+  await page.goto('/events/example-conf-2027/schedule');
 
   const trigger = page.getByRole('button', { name: 'Open schedule and session help' });
   await expect(trigger).toBeVisible();
@@ -140,7 +140,7 @@ test('public contextual help opens the matching guide section accessibly', async
 test('schedule table links each session to its detail page with breadcrumbs', async ({
   page,
 }) => {
-  await page.goto('/events/all-things-ai-2027/schedule');
+  await page.goto('/events/example-conf-2027/schedule');
 
   // Default view is Grid (#345); scannable sortable table is the Table view (#721).
   // Table is the default view (#721); still assert the control state.
@@ -175,14 +175,14 @@ test('schedule table links each session to its detail page with breadcrumbs', as
 
   await row.getByRole('link', { name: `View session details for ${title}` }).click();
   await expect(page).toHaveURL(
-    new RegExp(`/events/all-things-ai-2027/schedule/${sessionId}$`)
+    new RegExp(`/events/example-conf-2027/schedule/${sessionId}$`)
   );
   await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
 
   const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
   await expect(breadcrumb.getByRole('link', { name: 'Schedule', exact: true })).toHaveAttribute(
     'href',
-    '/events/all-things-ai-2027/schedule'
+    '/events/example-conf-2027/schedule'
   );
   await expect(breadcrumb.locator('a[href*="#day-"]')).toBeVisible();
   await expect(breadcrumb.locator('[aria-current="page"]')).toHaveText(title!);
@@ -195,7 +195,7 @@ test('CFP supports a cold direct load and hydrates the proposal form', async ({ 
   const pageErrors: Error[] = [];
   page.on('pageerror', (error) => pageErrors.push(error));
 
-  const response = await page.goto('/events/all-things-ai-2027/cfp');
+  const response = await page.goto('/events/example-conf-2027/cfp');
   expect(response?.status()).toBe(200);
   await expect(
     page.getByRole('heading', { level: 1, name: 'Create your speaker account to submit' })
@@ -221,7 +221,7 @@ test('site-wide speaker directory is public; event directory redirects', async (
 
   // Retired event-scoped path redirects to the site-wide directory.
   const legacyResponse = await page.goto(
-    '/events/all-things-ai-2027/speakers/directory'
+    '/events/example-conf-2027/speakers/directory'
   );
   expect(legacyResponse?.status()).toBe(200);
   await expect(page).toHaveURL(/\/speakers$/);
@@ -230,7 +230,7 @@ test('site-wide speaker directory is public; event directory redirects', async (
   ).toBeVisible();
 
   // Per-event speakers page is current-event only (no directory CTA).
-  await page.goto('/events/all-things-ai-2027/speakers');
+  await page.goto('/events/example-conf-2027/speakers');
   await expect(
     page.getByRole('link', { name: 'View Speaker Directory' })
   ).toHaveCount(0);

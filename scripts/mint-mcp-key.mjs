@@ -12,8 +12,8 @@
  * that out-of-band step, and it is deliberately a script you run once rather
  * than a route someone could reach.
  *
- *   node scripts/mint-mcp-key.mjs --event all-things-ai-2027 --role event_admin
- *   node scripts/mint-mcp-key.mjs --role cos_admin --name "Mark laptop"
+ *   node scripts/mint-mcp-key.mjs --event example-conf-2027 --role event_admin
+ *   node scripts/mint-mcp-key.mjs --role cos_admin --name "operator laptop"
  *
  * Roles (src/lib/mcp-acl.ts):
  *   speaker_admin  read + speakers and the CFP pipeline
@@ -117,8 +117,14 @@ try {
   console.log(`  ${token}\n`);
   console.log(`  Add it to Claude Code:\n`);
   console.log(`  claude mcp add --transport http conferenceos \\`);
-  console.log(`    https://events.allthingsai.org/api/mcp \\`);
+  console.log(`    ${mcpEndpoint()} \\`);
   console.log(`    --header "Authorization: Bearer ${token}"\n`);
 } finally {
   await prisma.$disconnect();
+}
+
+/** This deployment's MCP endpoint, from NEXT_PUBLIC_APP_URL; a placeholder when unset. */
+function mcpEndpoint() {
+  const base = (process.env.NEXT_PUBLIC_APP_URL ?? "").trim().replace(/\/+$/, "");
+  return `${base || "<your-app-url>"}/api/mcp`;
 }

@@ -5,9 +5,8 @@
 import { describe, it, expect } from 'vitest';
 import { parseIcsEvents } from '../../src/lib/meetup';
 
-// Modeled on the live all-things-ai-live feed fetched during the
-// Workstream D spike (2026-07-17): a VEVENT with TZID=America/New_York,
-// a folded DESCRIPTION line, and escaped text.
+// A VEVENT with TZID=America/New_York, a folded DESCRIPTION line, and
+// escaped text. The group slug in the URL is a fictional sample.
 const SAMPLE_ICS = [
   'BEGIN:VCALENDAR',
   'VERSION:2.0',
@@ -17,11 +16,11 @@ const SAMPLE_ICS = [
   'DTSTAMP:20260717T120000Z',
   'DTSTART;TZID=America/New_York:20260722T080000',
   'DTEND;TZID=America/New_York:20260722T170000',
-  'SUMMARY:Build an Agent Day - Atlanta',
+  'SUMMARY:Example Conf Workshop',
   'DESCRIPTION:Join us for a full day of hands-on agent building\\, with ',
   ' lunch included.',
-  'LOCATION:Atlanta Tech Village\\, Atlanta\\, GA',
-  'URL:https://www.meetup.com/all-things-ai-live/events/315468219/',
+  'LOCATION:Example Hall\\, Example City',
+  'URL:https://www.meetup.com/example-conf/events/315468219/',
   'END:VEVENT',
   'BEGIN:VEVENT',
   'UID:event_no_summary@meetup.com',
@@ -36,9 +35,9 @@ describe('parseIcsEvents', () => {
     expect(events).toHaveLength(1); // the UID-only/no-SUMMARY VEVENT is dropped
     const [e] = events;
     expect(e.meetupId).toBe('event_315468219@meetup.com');
-    expect(e.title).toBe('Build an Agent Day - Atlanta');
-    expect(e.url).toBe('https://www.meetup.com/all-things-ai-live/events/315468219/');
-    expect(e.location).toBe('Atlanta Tech Village, Atlanta, GA');
+    expect(e.title).toBe('Example Conf Workshop');
+    expect(e.url).toBe('https://www.meetup.com/example-conf/events/315468219/');
+    expect(e.location).toBe('Example Hall, Example City');
   });
 
   it('converts America/New_York wall-clock time to UTC (EDT = UTC-4 in July)', () => {

@@ -9,18 +9,18 @@
  * Usage:
  *   # Safe default: dry-run against a fixture (no network, no writes)
  *   npx tsx scripts/import-eventbrite-attendees.ts \
- *     --event all-things-ai-2025 \
+ *     --event example-conf \
  *     --fixture prisma/seed-data/eventbrite-attendees.fixture.json
  *
  *   # Dry-run against live EventBrite (read-only API; still no DB writes)
  *   EVENTBRITE_API_TOKEN=… npx tsx scripts/import-eventbrite-attendees.ts \
- *     --event all-things-ai-2025 \
+ *     --event example-conf \
  *     --eventbrite-event 123456789 \
  *     --dry-run
  *
  *   # Live write (nonprod only; protected hosts refused unless IMPORT_FORCE=1)
  *   EVENTBRITE_API_TOKEN=… npx tsx scripts/import-eventbrite-attendees.ts \
- *     --event all-things-ai-2025 \
+ *     --event example-conf \
  *     --eventbrite-event 123456789 \
  *     --live
  *

@@ -10,9 +10,9 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test';
  * Prefer live-registration events over archives.
  */
 export const CANDIDATE_EVENT_SLUGS = [
-  'all-things-ai-2027',
+  'example-conf-2027',
   'ai-space-jam',
-  'all-things-ai-2026',
+  'example-conf-2026',
 ] as const;
 
 /**

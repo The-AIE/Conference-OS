@@ -20,14 +20,29 @@ import { createLogger } from "@/lib/logger";
 import { prisma } from "./db";
 import { backfillHostedMeetupHistory } from "./meetup-history";
 import {
-  MEETUP_GROUP_SLUG,
-  MEETUP_GROUP_URL,
-  MEETUP_ICAL_URL,
+  MEETUP_GROUP_SLUG_ENV,
+  meetupGroupUrl,
+  meetupIcalUrl,
+  optionalMeetupGroupSlug,
 } from "./meetup-shared";
 
 const log = createLogger("lib-meetup");
 
-export { MEETUP_GROUP_SLUG, MEETUP_GROUP_URL, MEETUP_ICAL_URL };
+/**
+ * This deployment's Meetup group, read from `MEETUP_GROUP_SLUG` at import on
+ * the server. Empty strings when unconfigured or malformed: an empty string
+ * is not a configured group, and importing never throws. Callers that need a
+ * group call `requireMeetupGroupSlug(process.env.MEETUP_GROUP_SLUG)`.
+ */
+export const MEETUP_GROUP_SLUG = optionalMeetupGroupSlug(
+  process.env[MEETUP_GROUP_SLUG_ENV],
+);
+export const MEETUP_GROUP_URL = MEETUP_GROUP_SLUG
+  ? meetupGroupUrl(MEETUP_GROUP_SLUG)
+  : "";
+export const MEETUP_ICAL_URL = MEETUP_GROUP_SLUG
+  ? meetupIcalUrl(MEETUP_GROUP_SLUG)
+  : "";
 
 /** Meetup Pro GraphQL endpoint (post-2025 `gql-ext`). */
 const MEETUP_GQL_URL = "https://api.meetup.com/gql-ext";

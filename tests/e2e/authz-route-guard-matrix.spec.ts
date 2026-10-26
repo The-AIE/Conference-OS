@@ -370,7 +370,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
     // Prefer fixture slug; fall back to seeded public event when DB fixtures
     // were skipped so anonymous public + fail-closed still exercise in CI.
-    const slug = fixture?.slug ?? 'all-things-ai-2027';
+    const slug = fixture?.slug ?? 'example-conf-2027';
     const routes = routesForSlug(slug, partnerInvite?.inviteId);
     const expected = MATRIX.anonymous;
 

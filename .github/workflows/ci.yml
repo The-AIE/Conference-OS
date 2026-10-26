@@ -424,7 +424,7 @@ jobs:
       - name: Warm Lighthouse routes
         if: needs.detect-e2e-paths.outputs.lighthouse == 'true' && matrix.shard == 1
         run: |
-          for route in / /events/all-things-ai-2026; do
+          for route in / /events/example-conf-2026; do
             curl --fail --silent --show-error --max-time 15 --output /dev/null "http://localhost:3000${route}"
           done
       - name: Pin Lighthouse browser to Playwright Chromium

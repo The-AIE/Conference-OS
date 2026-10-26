@@ -27,11 +27,11 @@ function renderHero(): string {
     `import { renderToStaticMarkup } from 'react-dom/server';
 import { renderFeaturedEventHero } from '${root}/src/components/homepage/featured-event-hero.tsx';
 
-const slug = 'all-things-ai-2027';
+const slug = 'example-conf-2027';
 const ctx = {
   org: {
     heroHeadline: null,
-    heroSubhead: 'All Things AI brings operators, builders, and researchers together for three days of talks, workshops, and hallway conversations about shipping AI at work.',
+    heroSubhead: 'Example Conf brings operators, builders, and researchers together for three days of talks, workshops, and hallway conversations about shipping AI at work.',
     sizzlePosterUrl: null,
     contactEmail: null,
     markSvgUrl: null,
@@ -45,8 +45,8 @@ const ctx = {
   },
   featured: {
     eventType: 'CONFERENCE',
-    name: 'All Things AI 2027',
-    description: 'All Things AI brings operators, builders, and researchers together for three days of talks, workshops, and hallway conversations about shipping AI at work.',
+    name: 'Example Conf 2027',
+    description: 'Example Conf brings operators, builders, and researchers together for three days of talks, workshops, and hallway conversations about shipping AI at work.',
     startDate: new Date('2027-04-18T16:00:00.000Z'),
     endDate: new Date('2027-04-21T16:00:00.000Z'),
     timezone: 'America/New_York',
@@ -55,18 +55,18 @@ const ctx = {
     status: 'PUBLISHED',
     updatedAt: new Date('2026-09-01T00:00:00.000Z'),
     venue: {
-      name: 'Raleigh Convention Center',
-      city: 'Raleigh',
-      address: '500 S Salisbury St',
-      state: 'NC',
-      zip: '27601',
+      name: 'Example Hall',
+      city: 'Example City',
+      address: '100 Example Ave',
+      state: 'EX',
+      zip: '00000',
     },
   },
   featuredCaps: { registerCtaLabel: 'Get tickets', showScheduleCta: false, scheduleCtaLabel: 'View schedule' },
   campaignPhase: null,
   featuredEventCta: { href: '/events/' + slug + '/save-the-date', external: false, label: 'Get the announcements' },
   onFeaturedEventPage: true,
-  siteName: 'All Things AI',
+  siteName: 'Example Conf',
   tagline: null,
   posts: [],
   pastSpeakers: [],

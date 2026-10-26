@@ -29,7 +29,7 @@
  * ───────────
  * - Only ever creates/populates the event with slug `orbital-summit-2026`.
  * - Every deleteMany / create for event children is filtered to THAT event id.
- * - Never touches other events (including all-things-ai-*, ai-space-jam, demo).
+ * - Never touches other events (including ai-space-jam and demo).
  * - Never deletes global Sponsor or Venue rows used by other events.
  * - Venue is resolve-or-create by name; never deleted.
  * - No unscoped deleteMany.
@@ -64,7 +64,7 @@ import { seedOrbitalSummitSponsorsInbox } from "./lib/seed-sponsors-inbox";
 /**
  * True when DATABASE_URL points at a forbidden production host and SEED_FORCE
  * is not exactly `"1"`. Pure — no side effects. Delegates host matching to
- * isProductionDatabaseHost so ATA production and every other protected host
+ * isProductionDatabaseHost so every protected host
  * are covered without a local marker list.
  */
 export function isForbiddenProductionHost(

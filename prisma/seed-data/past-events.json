@@ -1,50 +1,34 @@
 [
   {
-    "name": "All Things Open AI 2025",
-    "slug": "all-things-open-ai-2025",
-    "description": "The inaugural AllThingsOpen.ai conference — the direct predecessor to All Things AI, spun off from All Things Open. ~1,600 attendees across two days of AI-focused keynotes, workshops, and sessions.",
+    "name": "Example Conf 2025",
+    "slug": "example-conf-2025",
+    "description": "A fictional earlier edition of Example Conf, included so the archive importer has a sample row.",
     "startDate": "2025-03-17T09:00:00-04:00",
     "endDate": "2025-03-18T18:00:00-04:00",
-    "websiteUrl": "https://2025.allthingsai.org/",
+    "websiteUrl": "https://example.org/events/2025",
     "venue": {
-      "name": "Carolina Theatre",
-      "address": "309 W Morgan St",
-      "city": "Durham",
-      "state": "NC",
-      "zip": "27701"
+      "name": "Example Hall",
+      "address": "1 Archive Way",
+      "city": "Example City",
+      "state": "EX",
+      "zip": "00000"
     },
-    "source": "https://2025.allthingsai.org/about (fetched 2026-07-17)"
+    "source": "Fictional sample. Not a sourced listing."
   },
   {
-    "name": "AI Forward: An AI Event for Executives",
-    "slug": "ai-forward-charlotte-2025",
-    "description": "A half-day executive briefing on moving AI from pilots to enterprise-scale production, hosted by the All Things AI Charlotte chapter. Featured an AIOS-for-Executives workshop with Mark Hinkle and an AI-for-DevOps workshop with John Willis.",
-    "startDate": "2025-10-27T07:00:00-04:00",
-    "endDate": "2025-10-27T09:00:00-04:00",
-    "websiteUrl": "https://www.meetup.com/all-things-ai-live-charlotte-chapter/events/311227041/",
+    "name": "Example Conf Workshop",
+    "slug": "example-conf-workshop",
+    "description": "A fictional half-day workshop for the Example Conf sample tenant.",
+    "startDate": "2025-10-27T09:00:00-04:00",
+    "endDate": "2025-10-27T13:00:00-04:00",
+    "websiteUrl": "https://example.org/events/workshop",
     "venue": {
-      "name": "UNC Charlotte City Center",
-      "address": "320 E 9th St",
-      "city": "Charlotte",
-      "state": "NC",
-      "zip": "28202"
+      "name": "Example Hall",
+      "address": "1 Archive Way",
+      "city": "Example City",
+      "state": "EX",
+      "zip": "00000"
     },
-    "source": "meetup.com event listing (fetched 2026-07-17)"
-  },
-  {
-    "name": "Build An Agent Day: Charlotte",
-    "slug": "build-an-agent-day-charlotte-2026",
-    "description": "A one-day, hands-on AI agent workshop and a program of All Things AI, held in Uptown Charlotte. Business professionals, government leaders, and educators brought a workflow from their own job and built a working AI agent for it on Claude Cowork, ChatGPT Work, or Manus. Presented with All Things Open and The AIE Network, with Return My Time as co-sponsor.",
-    "startDate": "2026-07-28T08:30:00-04:00",
-    "endDate": "2026-07-28T18:00:00-04:00",
-    "websiteUrl": "https://buildanagent.io/events/charlotte-nc",
-    "venue": {
-      "name": "Dubois Center at UNC Charlotte Center City",
-      "address": "320 E. 9th Street",
-      "city": "Charlotte",
-      "state": "NC",
-      "zip": "28202"
-    },
-    "source": "buildanagent.io src/lib/cities.ts charlotte-nc entry + /events/charlotte-nc (fetched 2026-09-28)"
+    "source": "Fictional sample. Not a sourced listing."
   }
 ]

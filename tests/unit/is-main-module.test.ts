@@ -5,9 +5,8 @@
 
 /**
  * Sensors for #1514 and #1515: symlink-safe isMainModule, adopted by the
- * five pathToFileURL(path.resolve(process.argv[1])) CLI guards, the two
- * ATA importers extracted from PR #1512, and the three remaining idiom
- * families in #1515 (resolve===fileURLToPath, file://${argv[1]}, and
+ * CLI guards that still import ./lib/is-main.mjs, and the three remaining
+ * idiom families in #1515 (resolve===fileURLToPath, file://${argv[1]}, and
  * argv[1] endsWith/includes basename).
  *
  * Discriminator is output, never exit status — the broken idiom exits 0
@@ -31,8 +30,6 @@ const ADOPTED = [
   "scripts/promote-install.mjs",
   "scripts/rehearse-install-upgrade.mjs",
   "scripts/neon-rehearsal-rollback.mjs",
-  "scripts/import-ata-2025.mjs",
-  "scripts/import-ata-2026-sessions.mjs",
   "scripts/agent-mutation-proof-execute.mjs",
   // #1515 family B
   "scripts/detect-e2e-paths.mjs",

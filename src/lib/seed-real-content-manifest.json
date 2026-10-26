@@ -1,27 +1,18 @@
 {
-  "description": "Seed-data paths that hold real, sourced conference content — not invented fixtures. Fictional-company allowlist rules apply only to Space Jam, Orbital Summit, demo shop-window, and the invented 2027 seed speakers. The inverted sensor fails if any listed file carries fixture branding (#1465 / #1469).",
+  "description": "Provenance-locked Example Conf sample files. These are fictional seed data (example.org, Northstar Cognition Labs, Cascade Compute), not a sourced archive of a real event. Writes may copy a string out of a listed file only when that exact string occurs in the file. The sample-archive sensor fails if a listed file contains a known real employer, a retired-tenant identifier, the generic Seed Speaker Co / Seed Fixture Co placeholder, or any other fictional-allowlist company besides the two sample employers. It also fails when the manifest is missing or malformed, or when a digest is missing or does not match the file bytes.",
   "provenanceNotes": [
-    "speakers-2026.json / sessions-2026.json: All Things AI 2026 archive. Real named speakers, real employers (Mistral AI, Netskope, Intuit, AWS, Microsoft, …), real bios, real headshots at https://allthingsai.org/2026/speakers/*.jpg. Labelled in prisma/seed.ts as 'real All Things AI 2026 content — showcase/recap mode'. Restored byte-for-byte from d53edfa1^1 after PR #1449 fictionalized them.",
-    "ata-2025-import.json: generatedFrom allthingsai-org 2025 archive modules + https://2025.allthingsai.org/schedule embedded JSON and /talk/<slug>/ speaker cards (cached 2026-07-22). Sample employers are real (Peripety Labs, Elastic, Amazon Web Services, Walmart, Twilio).",
-    "talk-speakers-2025.json: speaker cards with photos at https://2025.allthingsai.org/wp-content/uploads/… — WordPress 2025 site, not a fixture.",
-    "wp-schedule-2025.json: WordPress timetable scrape of the 2025 program (real talk titles and speaker names).",
-    "past-events.json: real past events with explicit source URLs (2025.allthingsai.org/about, Meetup, buildanagent.io). Included because it is sourced history, not a demo fixture.",
-    "NOT listed (invented / named fixtures): eventbrite-attendees.fixture.json (filename says fixture); rcc-booth-inventory.csv (booth layout helper, not speaker/employer archive)."
+    "speakers-2026.json / sessions-2026.json: fictional Example Conf 2026 sample. Two speakers (Avery Quinn at Northstar Cognition Labs, Jordan Hale at Cascade Compute) and two sessions. Photos and links are https://example.org placeholders.",
+    "past-events.json: fictional earlier Example Conf rows. Not a sourced listing.",
+    "Deleted import files from the retired tenant are not listed. Other invented fixtures that are not listed: eventbrite-attendees.fixture.json and rcc-booth-inventory.csv."
   ],
   "paths": [
     "prisma/seed-data/speakers-2026.json",
     "prisma/seed-data/sessions-2026.json",
-    "prisma/seed-data/ata-2025-import.json",
-    "prisma/seed-data/talk-speakers-2025.json",
-    "prisma/seed-data/wp-schedule-2025.json",
     "prisma/seed-data/past-events.json"
   ],
   "digests": {
-    "prisma/seed-data/speakers-2026.json": "30993933362ff73a5e0f7a90a755dfce083edc42147015402a31c5eae643f110",
-    "prisma/seed-data/sessions-2026.json": "2251a6cc3802cedd2401f99a19ab215afcdf500416b71483ccb1dd3e7e78b686",
-    "prisma/seed-data/ata-2025-import.json": "1cc192030e4794a8540188cd9ec1f6d7d2e26a3bd42541b1a71c2c75f69191f4",
-    "prisma/seed-data/talk-speakers-2025.json": "bcba194bbe727bafa3b93696dd901aeba41e838da75da67674f64a81172eb9cf",
-    "prisma/seed-data/wp-schedule-2025.json": "7fccd6cb2c9905245b8c17b42a79c31111a87b16c8e4ad32204daa59f2d7f462",
-    "prisma/seed-data/past-events.json": "317f290bcd7974014a0d346069afd84a482d1d9f9511764d7c606b9856b525eb"
+    "prisma/seed-data/speakers-2026.json": "94980d6480f8d34350cea059b14bfe35eb588720dff533f79c101b70392c707c",
+    "prisma/seed-data/sessions-2026.json": "a91ec4ac44449bcedd1413465f494eac1228a8ed10ac166cedc767edce8f69a7",
+    "prisma/seed-data/past-events.json": "2466d7c11ebda03835c4da23a78ae3ddfd8d8fd96884f4253dd73f5713a96cea"
   }
 }

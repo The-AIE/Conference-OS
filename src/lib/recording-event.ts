@@ -4,8 +4,8 @@
  */
 /**
  * Recording-backed events: a past virtual event whose whole point is one
- * YouTube recording (the All Things AI (Live) lunch and learns and workshops
- * ingested by /api/meetup/recordings-sync — see src/lib/meetup-recordings).
+ * YouTube recording (lunch-and-learns and workshops ingested by
+ * /api/meetup/recordings-sync — see src/lib/meetup-recordings).
  *
  * Pure and client-safe (no Prisma): the events directory and the public event
  * page both call `recordingYoutubeId` so they agree on which events get the

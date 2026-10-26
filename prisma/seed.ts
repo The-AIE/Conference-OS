@@ -113,17 +113,16 @@ export type ArchiveSessionFixture = {
 };
 
 /** Invented 2027 fixture event — stamped with the script batch id. */
-export async function seedAllThingsAi2027Event(
+export async function seedExampleConf2027Event(
   db: SeedBatchWriteClient,
   params: { seedBatch: string; venueId: string }
 ): Promise<{ id: string }> {
   return db.event.create({
     data: {
       seedBatch: params.seedBatch,
-      name: 'All Things AI 2027',
-      slug: 'all-things-ai-2027',
-      description: 'The premier conference for AI practitioners, business leaders, and builders. Two days of keynotes, deep-dive sessions, hands-on workshops, and community.',
-      // Match production configure script (Mar 23–24 2027, America/New_York).
+      name: 'Example Conf 2027',
+      slug: 'example-conf-2027',
+      description: 'A fictional sample conference for any tenant. Two days of keynotes, deep-dive sessions, hands-on workshops, and community.',
       startDate: new Date('2027-03-23T12:00:00.000Z'),
       endDate: new Date('2027-03-24T22:00:00.000Z'),
       venueId: params.venueId,
@@ -131,30 +130,30 @@ export async function seedAllThingsAi2027Event(
       scheduleStatus: 'PUBLISHED',
       schedulePublishedAt: new Date('2026-07-19T00:00:00Z'),
       totalCapacity: 500,
-      hashtag: '#AllThingsAI2027',
-      websiteUrl: 'https://allthingsai.org',
-      xHandle: '@AllThingsAI_',
-      linkedinUrl: 'https://linkedin.com/company/allthingsai',
+      hashtag: '#ExampleConf2027',
+      websiteUrl: 'https://example.org',
+      xHandle: '@example',
+      linkedinUrl: 'https://example.org',
       cfpOpen: true,
       cfpCloseDate: new Date('2027-01-31T23:59:59-05:00'),
       scholarshipOpen: true,
-      // Non-demo real event: never open a live ticket sale from fixtures (#1425).
+      // Non-demo fixture: never open a live ticket sale from fixtures (#1425).
       ticketSaleOpen: false,
       agentEnabled: true,
       agentName: 'Aiden',
-      agentContext: 'All Things AI 2027 is held March 23-24 in Raleigh, NC at the Raleigh Convention Center (500 S Salisbury St, downtown Raleigh). It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. The event is organized by The AIE Network. Contact info@allthingsai.org for help.',
+      agentContext: 'Example Conf 2027 is a fictional sample held March 23-24 at Example Hall. It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. Contact hello@example.org for help.',
       eventFormat: 'IN_PERSON',
       codeOfConduct: 'We are dedicated to providing a harassment-free conference experience for everyone. We do not tolerate harassment of conference participants in any form.',
       refundPolicy: 'Full refund up to 30 days before the event. 50% refund 15-30 days before. No refunds within 14 days.',
       privacyPolicy: 'Your personal data is used solely for event management and communication. We do not sell your information.',
       espProvider: 'BEEHIIV',
       espEnabled: true,
-      espListId: 'pub_allthingsai',
+      espListId: 'pub_example',
     },
   });
 }
 
-export type SeedAllThingsAi2027SessionIds = {
+export type SeedExampleConf2027SessionIds = {
   seedBatch: string;
   eventId: string;
   trackEngId: string;
@@ -168,9 +167,9 @@ export type SeedAllThingsAi2027SessionIds = {
 };
 
 /** Invented 2027 sessions — stamped with the script batch id. */
-export async function seedAllThingsAi2027Sessions(
+export async function seedExampleConf2027Sessions(
   db: SeedBatchWriteClient,
-  ids: SeedAllThingsAi2027SessionIds
+  ids: SeedExampleConf2027SessionIds
 ): Promise<Array<{ id: string }>> {
   const { seedBatch, eventId } = ids;
   const day1 = '2027-03-23';
@@ -391,80 +390,83 @@ export async function seedAllThingsAi2027Sessions(
 }
 
 /**
- * Real All Things AI 2026 archive (speakers/sessions from seed-data/*-2026.json).
- * Not a fixture: leave seedBatch unmarked (null). Speakers live on Session
- * rows (`speakerName`); this path does not create SessionSpeaker rows.
+ * Fictional Example Conf 2026 archive (speakers/sessions from
+ * seed-data/*-2026.json). Stamped with the caller's current seed batch,
+ * the same way seedExampleConf2027Event and seedExampleConf2027Sessions
+ * stamp their rows.
+ * Speaker identity lives on the Session row (`speakerName` and the other
+ * speaker* fields); this path does not create SessionSpeaker rows, so
+ * those fields are marked by the session's seedBatch.
  */
-export async function seedAllThingsAi2026Archive(
+export async function seedExampleArchive2026(
   db: SeedBatchWriteClient,
-  fixtures?: {
-    speakers: ArchiveSpeakerFixture[];
-    sessions: ArchiveSessionFixture[];
+  params: {
+    seedBatch: string;
+    speakers?: ArchiveSpeakerFixture[];
+    sessions?: ArchiveSessionFixture[];
   }
 ): Promise<{
   archiveEvent: { id: string };
   speakerCount: number;
   archiveCount: number;
 }> {
-  const speakers2026 = (fixtures?.speakers ??
+  if (typeof params?.seedBatch !== 'string' || params.seedBatch.length === 0) {
+    throw new Error('seedExampleArchive2026 requires the current seedBatch');
+  }
+  const seedBatch = params.seedBatch;
+  const speakers2026 = (params.speakers ??
     JSON.parse(
       fs.readFileSync(path.join(__dirname, 'seed-data', 'speakers-2026.json'), 'utf8')
     )) as ArchiveSpeakerFixture[];
-  const sessions2026 = (fixtures?.sessions ??
+  const sessions2026 = (params.sessions ??
     JSON.parse(
       fs.readFileSync(path.join(__dirname, 'seed-data', 'sessions-2026.json'), 'utf8')
     )) as ArchiveSessionFixture[];
 
-  const dcc = await db.venue.create({
+  const archiveVenue = await db.venue.create({
     data: {
-      name: 'Durham Convention Center',
-      address: '301 W Morgan St',
-      city: 'Durham',
-      state: 'NC',
-      zip: '27701',
+      name: 'Example Hall',
+      address: '1 Archive Way',
+      city: 'Example City',
+      state: 'EX',
+      zip: '00000',
       country: 'US',
-      website: 'https://durhamconventioncenter.com',
-      mapUrl: 'https://maps.google.com/?q=Durham+Convention+Center',
-      parkingInfo: 'Morgan-Rigsbee and Durham Centre garages adjacent; metered street parking nearby.',
-      accessibilityInfo: 'Fully wheelchair accessible. Elevators to all levels. ASL interpreters available on request.',
-      emergencyContact: 'DCC Security: (919) 956-9404',
+      website: 'https://example.org',
+      mapUrl: 'https://example.org/map',
+      parkingInfo: 'Sample parking note for the Example Conf archive.',
+      accessibilityInfo: 'Sample accessibility note. A real venue record replaces this.',
+      emergencyContact: 'Example Hall front desk',
     },
   });
 
   const roomSpecs: Record<string, { capacity: number; roomType: 'MAIN_STAGE' | 'KEYNOTE' | 'BREAKOUT' | 'WORKSHOP' }> = {
-    'Grand Ballrooms 1, 2 & 3': { capacity: 1700, roomType: 'MAIN_STAGE' },
-    'Grand Ballroom 1': { capacity: 450, roomType: 'BREAKOUT' },
-    'Grand Ballroom 2': { capacity: 215, roomType: 'BREAKOUT' },
-    'Grand Ballroom 3': { capacity: 530, roomType: 'BREAKOUT' },
-    'Junior Ballrooms B & C': { capacity: 540, roomType: 'WORKSHOP' },
-    'Junior Ballroom A': { capacity: 180, roomType: 'BREAKOUT' },
-    'Junior Ballroom D': { capacity: 180, roomType: 'BREAKOUT' },
-    'Fletcher Hall': { capacity: 1000, roomType: 'KEYNOTE' },
+    'Main Hall': { capacity: 400, roomType: 'MAIN_STAGE' },
+    'Breakout Room': { capacity: 80, roomType: 'BREAKOUT' },
   };
   const roomsByName: Record<string, { id: string }> = {};
   for (const [name, spec] of Object.entries(roomSpecs)) {
     roomsByName[name] = await db.room.create({
-      data: { venueId: dcc.id, name, capacity: spec.capacity, roomType: spec.roomType, building: 'Durham Convention Center', accessibleEntrance: true },
+      data: { venueId: archiveVenue.id, name, capacity: spec.capacity, roomType: spec.roomType, building: 'Example Hall', accessibleEntrance: true },
     });
   }
 
   const archiveEvent = await db.event.create({
     data: {
-      seedBatch: null,
-      name: 'All Things AI 2026',
-      slug: 'all-things-ai-2026',
-      description: "The Southeast's largest AI-for-business conference — 80+ speakers, 60 sponsors, keynotes, workshops, and deep dives across AI engineering, governance, and enterprise adoption.",
-      startDate: new Date('2026-03-23T08:00:00-04:00'),
-      endDate: new Date('2026-03-24T18:00:00-04:00'),
-      venueId: dcc.id,
+      seedBatch,
+      name: 'Example Conf 2026',
+      slug: 'example-conf-2026',
+      description: 'Fictional sample archive for Example Conf. Speakers and sessions come from the seed-data JSON files.',
+      startDate: new Date('2026-03-18T08:00:00-04:00'),
+      endDate: new Date('2026-03-18T18:00:00-04:00'),
+      venueId: archiveVenue.id,
       status: 'COMPLETED',
       scheduleStatus: 'PUBLISHED',
       schedulePublishedAt: new Date('2026-03-01T12:00:00-05:00'),
-      totalCapacity: 2000,
-      hashtag: '#AllThingsAI2026',
-      websiteUrl: 'https://allthingsai.org',
-      xHandle: '@AllThingsAI_',
-      linkedinUrl: 'https://linkedin.com/company/allthingsai',
+      totalCapacity: 400,
+      hashtag: '#ExampleConf2026',
+      websiteUrl: 'https://example.org',
+      xHandle: '@example',
+      linkedinUrl: 'https://example.org',
       eventFormat: 'IN_PERSON',
       agentEnabled: false,
     },
@@ -513,7 +515,7 @@ export async function seedAllThingsAi2026Archive(
     });
     await db.session.create({
       data: {
-        seedBatch: null,
+        seedBatch,
         eventId: archiveEvent.id,
         // Source session slug from sessions-2026.json, persisted so a
         // later import can match the same row.
@@ -548,7 +550,7 @@ export async function seedAllThingsAi2026Archive(
 
 async function seedDatabase(prisma: PrismaClient) {
   const seedBatch = makeSeedBatch('seed');
-  console.log('🌱 Seeding All Things AI sample data (2026 archive + 2027 upcoming)...');
+  console.log('🌱 Seeding Example Conf sample data (2026 archive + 2027 upcoming)...');
 
   // Clean up in reverse dependency order
   await prisma.supportMessage.deleteMany();
@@ -589,19 +591,19 @@ async function seedDatabase(prisma: PrismaClient) {
   // ─── VENUE ──────────────────────────────────────────────
   const venue = await prisma.venue.create({
     data: {
-      name: 'Raleigh Convention Center',
-      address: '500 S Salisbury St',
-      city: 'Raleigh',
-      state: 'NC',
-      zip: '27601',
+      name: 'Example Hall',
+      address: '100 Example Ave',
+      city: 'Example City',
+      state: 'EX',
+      zip: '00000',
       country: 'US',
-      website: 'https://www.raleighconvention.com',
-      mapUrl: 'https://maps.google.com/?q=Raleigh+Convention+Center',
-      parkingInfo: 'City parking decks adjacent to the center (Salisbury and Lenoir St decks); dozens more within a short walk. EV charging available in city decks. Ride-share drop-off on Salisbury St.',
-      accessibilityInfo: 'Fully wheelchair accessible. Elevators to all levels. ASL interpreters available on request. Service animals welcome.',
-      wifiNetwork: 'AllThingsAI-2027',
-      wifiPassword: 'AI@Raleigh2027!',
-      emergencyContact: 'RCC Security: (919) 996-8500',
+      website: 'https://example.org',
+      mapUrl: 'https://example.org/map',
+      parkingInfo: 'Sample parking note. A real venue record replaces this.',
+      accessibilityInfo: 'Sample accessibility note. A real venue record replaces this.',
+      wifiNetwork: 'ExampleConf-2027',
+      wifiPassword: 'example-demo',
+      emergencyContact: 'Example Hall front desk',
       floorPlanUrl: RCC_BALLROOM_FLOOR,
       floorPlanUrls: [RCC_BALLROOM_FLOOR, RCC_MAIN_FLOOR],
     },
@@ -623,10 +625,10 @@ async function seedDatabase(prisma: PrismaClient) {
       softCapacity: 1800,
       roomType: 'MAIN_STAGE',
       floor: '1',
-      building: 'Raleigh Convention Center',
+      building: 'Example Hall',
       avEquipment: { projector: true, microphone: true, livestream: true, stageMonitors: true },
       accessibleEntrance: true,
-      notes: '32,617 sq ft divisible ballroom. Full stage with LED backdrop; green room access backstage.',
+      notes: 'Sample main hall. A real venue record replaces this note.',
     },
   });
 
@@ -679,13 +681,13 @@ async function seedDatabase(prisma: PrismaClient) {
       floor: '1',
       avEquipment: { speakers: true, boothPower: true },
       accessibleEntrance: true,
-      notes: 'Part of the 150,000 sq ft contiguous exhibit hall. Open floor plan; 30 booth spaces configured, 12 covered loading docks.',
+      notes: 'Sample expo hall. Booth geometry below is a placeholder grid.',
     },
   });
 
   // ─── EVENT ──────────────────────────────────────────────
   const writes = prisma as unknown as SeedBatchWriteClient;
-  const event = await seedAllThingsAi2027Event(writes, {
+  const event = await seedExampleConf2027Event(writes, {
     seedBatch,
     venueId: venue.id,
   });
@@ -808,7 +810,7 @@ async function seedDatabase(prisma: PrismaClient) {
   void virtual; // retained for row-shape parity; no registrations use it yet
 
   // ─── SESSIONS (Day 1 Mar 23 / Day 2 Mar 24, EDT) ───────
-  const sessions = await seedAllThingsAi2027Sessions(writes, {
+  const sessions = await seedExampleConf2027Sessions(writes, {
     seedBatch,
     eventId: event.id,
     trackEngId: trackEng.id,
@@ -852,42 +854,42 @@ async function seedDatabase(prisma: PrismaClient) {
   });
 
   // ─── SPONSORS ──────────────────────────────────────────
-  const aether = await prisma.sponsor.create({
+  const acme = await prisma.sponsor.create({
     data: {
       seedBatch,
-      companyName: 'Aether Compute', website: 'https://example.com/aether-compute',
-      logoUrl: '/sponsors/space-jam/aether-compute.svg',
-      description: 'Fictional GPU cloud for model training and inference',
-      contactName: 'Dana Li', contactEmail: 'events@aether-compute.example.com',
+      companyName: 'Acme Demo Sponsors', website: 'https://example.org',
+      logoUrl: '/sponsors/seed/example.svg',
+      description: 'Fictional sample sponsor',
+      contactName: 'Dana Li', contactEmail: 'platinum@example.org',
     },
   });
 
-  const kepler = await prisma.sponsor.create({
+  const northstar = await prisma.sponsor.create({
     data: {
       seedBatch,
-      companyName: 'Kepler Intelligence', website: 'https://example.com/kepler-intelligence',
-      logoUrl: '/sponsors/space-jam/kepler-intelligence.svg',
-      description: 'Fictional applied AI lab building reliable assistants',
-      contactName: 'Tom Nguyen', contactEmail: 'partnerships@kepler-intelligence.example.com',
+      companyName: 'Northstar Cognition Labs', website: 'https://example.org',
+      logoUrl: '/sponsors/seed/example.svg',
+      description: 'Fictional sample sponsor',
+      contactName: 'Tom Nguyen', contactEmail: 'gold@example.org',
     },
   });
 
-  const nova = await prisma.sponsor.create({
+  const cascade = await prisma.sponsor.create({
     data: {
       seedBatch,
-      companyName: 'Nova Foundry', website: 'https://example.com/nova-foundry',
-      logoUrl: '/sponsors/space-jam/nova-foundry.svg',
-      description: 'Fictional data and AI platform',
-      contactName: 'Nina Patel', contactEmail: 'events@nova-foundry.example.com',
+      companyName: 'Cascade Compute', website: 'https://example.org',
+      logoUrl: '/sponsors/seed/example.svg',
+      description: 'Fictional sample sponsor',
+      contactName: 'Nina Patel', contactEmail: 'silver@example.org',
     },
   });
 
   // ─── EVENT SPONSORS ────────────────────────────────────
   await prisma.eventSponsor.createMany({
     data: [
-      { eventId: event.id, sponsorId: aether.id, tierId: platinum.id, boothNumber: 'A-1', paid: true, seedBatch },
-      { eventId: event.id, sponsorId: kepler.id, tierId: gold.id, boothNumber: 'B-1', paid: true, seedBatch },
-      { eventId: event.id, sponsorId: nova.id, tierId: silver.id, paid: true, seedBatch },
+      { eventId: event.id, sponsorId: acme.id, tierId: platinum.id, boothNumber: 'A-1', paid: true, seedBatch },
+      { eventId: event.id, sponsorId: northstar.id, tierId: gold.id, boothNumber: 'B-1', paid: true, seedBatch },
+      { eventId: event.id, sponsorId: cascade.id, tierId: silver.id, paid: true, seedBatch },
     ],
   });
 
@@ -904,31 +906,31 @@ async function seedDatabase(prisma: PrismaClient) {
   await prisma.cfpSubmission.createMany({
     data: [
       {
-        eventId: event.id, firstName: 'Raj', lastName: 'Patel', email: 'raj@mlstartup.com',
+        eventId: event.id, firstName: 'Raj', lastName: 'Patel', email: 'raj@example.org',
         bio: 'ML researcher with 10 years experience in distributed systems.',
         talkTitle: 'Scaling LLM Fine-tuning with Distributed Training', talkAbstract: 'Deep dive into distributed training techniques for large language models at enterprise scale.',
         talkFormat: 'SESSION', talkLevel: 'ADVANCED', trackPreference: 'AI Engineering', status: 'ACCEPTED',
       },
       {
-        eventId: event.id, firstName: 'Sophie', lastName: 'Turner', email: 'sophie@consulting.com',
+        eventId: event.id, firstName: 'Sophie', lastName: 'Turner', email: 'sophie@example.org',
         bio: 'Strategy consultant specializing in AI adoption for startups.',
         talkTitle: 'AI Adoption Roadmap for Startups', talkAbstract: 'Practical guide for early-stage companies integrating AI into products without breaking the bank.',
         talkFormat: 'SESSION', talkLevel: 'BEGINNER', trackPreference: 'AI for Business', status: 'ACCEPTED',
       },
       {
-        eventId: event.id, firstName: 'Wei', lastName: 'Liu', email: 'w.liu@university.edu',
+        eventId: event.id, firstName: 'Wei', lastName: 'Liu', email: 'wei@example.org',
         bio: 'Professor of Computer Science focusing on computer vision.',
         talkTitle: 'Vision Transformers in Medical Imaging', talkAbstract: 'Exploring ViT architectures and their applications in healthcare diagnostics.',
         talkFormat: 'SESSION', talkLevel: 'ADVANCED', trackPreference: 'AI Engineering', status: 'UNDER_REVIEW',
       },
       {
-        eventId: event.id, firstName: 'Amanda', lastName: 'Jackson', email: 'a.jackson@ethicslab.org',
+        eventId: event.id, firstName: 'Amanda', lastName: 'Jackson', email: 'amanda@example.org',
         bio: 'AI Ethics researcher and author.',
         talkTitle: 'Measuring AI Fairness in Production', talkAbstract: 'Tools, metrics, and organizational practices for ensuring fairness in deployed AI systems.',
         talkFormat: 'SESSION', talkLevel: 'INTERMEDIATE', trackPreference: 'AI for Business', status: 'SUBMITTED',
       },
       {
-        eventId: event.id, firstName: 'Tom', lastName: 'Roberts', email: 'tom@securityresearch.io',
+        eventId: event.id, firstName: 'Tom', lastName: 'Roberts', email: 'tom@example.org',
         bio: 'Security researcher specializing in LLM vulnerabilities.',
         talkTitle: 'Prompt Injection: Attacks and Defenses', talkAbstract: 'A security engineer\'s guide to hardening LLM-powered applications against prompt injection.',
         talkFormat: 'LIGHTNING', talkLevel: 'INTERMEDIATE', trackPreference: 'AI Engineering', status: 'SUBMITTED',
@@ -940,26 +942,26 @@ async function seedDatabase(prisma: PrismaClient) {
   await prisma.scholarshipApplication.createMany({
     data: [
       {
-        eventId: event.id, firstName: 'Jessica', lastName: 'Martinez', email: 'jessica.m@student.edu',
-        category: 'STUDENT', careerSituation: 'Final year CS student at UT Austin',
+        eventId: event.id, firstName: 'Jessica', lastName: 'Martinez', email: 'jessica@example.org',
+        category: 'STUDENT', careerSituation: 'Final year CS student at Example University',
         whyAttending: 'I\'m writing my thesis on AI agents and want to learn from practitioners.',
         status: 'APPROVED',
       },
       {
-        eventId: event.id, firstName: 'Ahmed', lastName: 'Hassan', email: 'ahmed@nonprofit.org',
+        eventId: event.id, firstName: 'Ahmed', lastName: 'Hassan', email: 'ahmed@example.org',
         category: 'NONPROFIT_PARTNER', careerSituation: 'Program Director at AI for Social Good',
         whyAttending: 'Our nonprofit uses AI to improve education access in underserved communities. This conference will help us stay current.',
         status: 'APPROVED',
       },
       {
-        eventId: event.id, firstName: 'Maria', lastName: 'Silva', email: 'maria.s@bootcamp.io',
+        eventId: event.id, firstName: 'Maria', lastName: 'Silva', email: 'maria@example.org',
         category: 'CAREER_TRANSITION', careerSituation: 'Former teacher transitioning to ML engineering via bootcamp',
         whyAttending: 'I\'m pivoting my career to AI/ML and can\'t afford the ticket on a bootcamp budget.',
         status: 'PENDING',
       },
       {
-        eventId: event.id, firstName: 'Kevin', lastName: 'Wong', email: 'kevin.w@veteran.org',
-        category: 'VETERAN', careerSituation: 'US Army veteran now studying AI at Georgia Tech',
+        eventId: event.id, firstName: 'Kevin', lastName: 'Wong', email: 'kevin@example.org',
+        category: 'VETERAN', careerSituation: 'Sample veteran now studying at Example University',
         whyAttending: 'The hands-on workshops would accelerate my transition from military to tech.',
         status: 'DENIED', reviewNotes: 'Strong candidate but scholarship fund exhausted for this category.',
       },
@@ -969,16 +971,16 @@ async function seedDatabase(prisma: PrismaClient) {
   // ─── REGISTRATIONS ─────────────────────────────────────
   const day1 = '2027-03-23';
   const attendees = [
-    { first: 'John', last: 'Smith', email: 'john.smith@bigcorp.com', org: 'BigCorp', job: 'VP Engineering', ticket: general, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:30:00-04:00`) },
-    { first: 'Rachel', last: 'Green', email: 'rachel.g@techco.com', org: 'TechCo', job: 'CTO', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:15:00-04:00`) },
-    { first: 'David', last: 'Kim', email: 'david.kim@startup.io', org: 'LaunchPad AI', job: 'Founder', ticket: general, status: 'CONFIRMED' as const, checkIn: null },
-    { first: 'Lisa', last: 'Anderson', email: 'lisa.a@enterprise.com', org: 'Enterprise Inc', job: 'Director of AI', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:45:00-04:00`) },
-    { first: 'Marcus', last: 'Brown', email: 'marcus.b@research.org', org: 'AI Research Lab', job: 'Research Scientist', ticket: earlyBird, status: 'CONFIRMED' as const, checkIn: null },
-    { first: 'Sofia', last: 'Rodriguez', email: 'sofia.r@edu.com', org: 'State University', job: 'PhD Candidate', ticket: earlyBird, status: 'CONFIRMED' as const, checkIn: null },
-    { first: 'James', last: 'Wilson', email: 'james.w@fortune500.com', org: 'MegaCorp', job: 'Chief Data Officer', ticket: vip, status: 'CONFIRMED' as const, checkIn: null },
-    { first: 'Emma', last: 'Thompson', email: 'emma.t@devshop.io', org: 'DevShop', job: 'Senior ML Engineer', ticket: general, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T09:00:00-04:00`) },
-    { first: 'Christopher', last: 'Lee', email: 'chris.l@company.org', org: 'Company Org', job: 'Product Manager', ticket: general, status: 'CANCELLED' as const, checkIn: null },
-    { first: 'Natalie', last: 'Jackson', email: 'natalie.j@bigtech.com', org: 'BigTech', job: 'AI Platform Lead', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:20:00-04:00`) },
+    { first: 'John', last: 'Smith', email: 'john.smith@example.org', org: 'Acme', job: 'VP Engineering', ticket: general, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:30:00-04:00`) },
+    { first: 'Rachel', last: 'Green', email: 'rachel@example.org', org: 'Acme', job: 'CTO', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:15:00-04:00`) },
+    { first: 'David', last: 'Kim', email: 'david@example.org', org: 'Northstar Cognition Labs', job: 'Founder', ticket: general, status: 'CONFIRMED' as const, checkIn: null },
+    { first: 'Lisa', last: 'Anderson', email: 'lisa@example.org', org: 'Cascade Compute', job: 'Director of AI', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:45:00-04:00`) },
+    { first: 'Marcus', last: 'Brown', email: 'marcus@example.org', org: 'Example Labs', job: 'Research Scientist', ticket: earlyBird, status: 'CONFIRMED' as const, checkIn: null },
+    { first: 'Sofia', last: 'Rodriguez', email: 'sofia@example.org', org: 'Example University', job: 'PhD Candidate', ticket: earlyBird, status: 'CONFIRMED' as const, checkIn: null },
+    { first: 'James', last: 'Wilson', email: 'james@example.org', org: 'Acme', job: 'Chief Data Officer', ticket: vip, status: 'CONFIRMED' as const, checkIn: null },
+    { first: 'Emma', last: 'Thompson', email: 'emma@example.org', org: 'Example Labs', job: 'Senior ML Engineer', ticket: general, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T09:00:00-04:00`) },
+    { first: 'Christopher', last: 'Lee', email: 'chris@example.org', org: 'Acme', job: 'Product Manager', ticket: general, status: 'CANCELLED' as const, checkIn: null },
+    { first: 'Natalie', last: 'Jackson', email: 'natalie@example.org', org: 'Cascade Compute', job: 'Platform Lead', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:20:00-04:00`) },
   ];
 
   for (const a of attendees) {
@@ -1001,10 +1003,10 @@ async function seedDatabase(prisma: PrismaClient) {
   // ─── FAQ ITEMS ─────────────────────────────────────────
   await prisma.faqItem.createMany({
     data: [
-      { seedBatch, eventId: event.id, question: 'Is parking available?', answer: 'Yes — city parking decks sit adjacent to the Raleigh Convention Center on Salisbury and Lenoir St, with many more decks within a short walk. EV charging is available in city decks. Ride-share drop-off is on Salisbury St.', category: 'Venue', displayOrder: 1 },
-      { seedBatch, eventId: event.id, question: 'What is the WiFi password?', answer: 'Network: AllThingsAI-2027, Password: AI@Raleigh2027! — available throughout the venue.', category: 'Venue', displayOrder: 2 },
-      { seedBatch, eventId: event.id, question: 'Are meals included?', answer: 'Yes. Continental breakfast and catered lunch are included both days for all in-person ticket holders. VIP ticket holders also receive access to the speaker dinner on Sept 15.', category: 'Food', displayOrder: 3 },
-      { seedBatch, eventId: event.id, question: 'What is the dress code?', answer: 'Smart casual. Raleigh in March is mild (50-70°F); bring a light jacket. The venue is climate controlled.', category: 'General', displayOrder: 4 },
+      { seedBatch, eventId: event.id, question: 'Is parking available?', answer: 'Sample answer: parking is next to Example Hall. A real event replaces this text.', category: 'Venue', displayOrder: 1 },
+      { seedBatch, eventId: event.id, question: 'What is the WiFi password?', answer: 'Network: ExampleConf-2027, Password: example-demo — a sample credential, not a live network.', category: 'Venue', displayOrder: 2 },
+      { seedBatch, eventId: event.id, question: 'Are meals included?', answer: 'Yes. Continental breakfast and catered lunch are included both days for all in-person ticket holders. VIP ticket holders also receive access to the speaker dinner.', category: 'Food', displayOrder: 3 },
+      { seedBatch, eventId: event.id, question: 'What is the dress code?', answer: 'Smart casual. The sample venue is climate controlled.', category: 'General', displayOrder: 4 },
       { seedBatch, eventId: event.id, question: 'Will sessions be recorded?', answer: 'Yes. All Main Hall sessions (keynotes, panels, lightning talks) will be recorded and available to all registered attendees within one week. Breakout sessions are not recorded.', category: 'Sessions', displayOrder: 5 },
       { seedBatch, eventId: event.id, question: 'What accessibility services are available?', answer: 'The venue is fully wheelchair accessible with elevators on every floor. ASL interpreters are available on request — please note this during registration. Service animals are welcome.', category: 'Accessibility', displayOrder: 6 },
     ],
@@ -1023,14 +1025,16 @@ async function seedDatabase(prisma: PrismaClient) {
   await prisma.supportMessage.createMany({
     data: [
       { chatId: chat.id, role: 'USER', content: 'Hi! Is there parking at the venue?' },
-      { chatId: chat.id, role: 'ASSISTANT', content: 'Hi Alex! Yes — there are city parking decks right next to the Raleigh Convention Center on Salisbury and Lenoir St, and plenty more within a short walk downtown. EV charging is available in the city decks. Ride-share works great too; drop-off is on Salisbury St. Anything else I can help with?' },
+      { chatId: chat.id, role: 'ASSISTANT', content: 'Hi Alex! This is a sample reply: parking is next to Example Hall. A real event replaces this text. Anything else I can help with?' },
       { chatId: chat.id, role: 'USER', content: 'That\'s perfect, thanks!' },
     ],
   });
 
-  // ─── 2026 ARCHIVE EVENT (real All Things AI 2026 content — showcase/recap mode) ───
-  // Speakers & sessions sourced from allthingsai.org 2026 site data (prisma/seed-data/*.json)
-  const { archiveEvent, speakerCount, archiveCount } = await seedAllThingsAi2026Archive(writes);
+  // ─── 2026 ARCHIVE EVENT (fictional Example Conf sample) ───
+  // Speakers and sessions come from prisma/seed-data/*-2026.json.
+  const { archiveEvent, speakerCount, archiveCount } = await seedExampleArchive2026(writes, {
+    seedBatch,
+  });
   void archiveEvent;
 
   // ─── KARMA + BADGES (idempotent catalog upserts; #54 / #244 / #245 / #1134 / #1066) ──
@@ -1300,9 +1304,9 @@ async function seedDatabase(prisma: PrismaClient) {
   }
 
   console.log('✅ Seed complete!');
-  console.log(`   Archive: All Things AI 2026 (slug: all-things-ai-2026) — ${speakerCount} speakers, ${archiveCount} sessions, 8 rooms at Durham Convention Center`);
-  console.log('   Event: All Things AI 2027 (slug: all-things-ai-2027)');
-  console.log('   Venue: Raleigh Convention Center (5 rooms + Ballroom/Main booth layouts)');
+  console.log(`   Archive: Example Conf 2026 (slug: example-conf-2026) — ${speakerCount} speakers, ${archiveCount} sessions at Example Hall`);
+  console.log('   Event: Example Conf 2027 (slug: example-conf-2027)');
+  console.log('   Venue: Example Hall (5 rooms + sample booth layouts)');
   console.log('   3 tracks, 4 ticket types, 12 sessions (2027 placeholder schedule)');
   console.log('   3 sponsors, 5 CFP submissions, 4 scholarship apps');
   console.log('   10 registrations, 3 discount codes, 6 FAQs');
@@ -1326,9 +1330,9 @@ async function main() {
 
 /**
  * Upsert Ballroom Level + Main Level VenueBoothLayout rows and a representative
- * booth set for the Raleigh Convention Center. Safe to re-run (keyed by layout
- * name + boothNumber). Geometry is approximate placeholders — the floor-plan
- * images are real assets under public/venues/raleigh-convention-center/.
+ * booth set. Safe to re-run (keyed by layout name + boothNumber). Geometry is
+ * approximate placeholders — the floor-plan images are committed sample assets
+ * under public/venues/raleigh-convention-center/.
  */
 async function seedRccBoothLayouts(
   db: PrismaClient,

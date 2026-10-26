@@ -1,0 +1,50 @@
+[
+  {
+    "slug": "opening-the-example-conf-archive",
+    "title": "Opening the Example Conf archive",
+    "speakers": [
+      {
+        "name": "Avery Quinn",
+        "title": "Fixture host",
+        "company": "Northstar Cognition Labs",
+        "speakerSlug": "avery-quinn",
+        "bio": "Fixture host at Northstar Cognition Labs. Avery opens the Example Conf archive with a short tour of the sample schedule.",
+        "imageUrl": "https://example.org/speakers/avery-quinn.jpg"
+      }
+    ],
+    "day": "Day 1",
+    "date": "March 18, 2026",
+    "time": "9:00 AM – 10:00 AM EDT",
+    "duration": "60 min",
+    "track": "Example Track",
+    "room": "Main Hall",
+    "type": "keynote",
+    "description": "A sample keynote that opens the Example Conf archive. No live recording is attached.",
+    "tags": ["sample"],
+    "slideCount": 0
+  },
+  {
+    "slug": "shipping-the-demo",
+    "title": "Shipping the demo",
+    "speakers": [
+      {
+        "name": "Jordan Hale",
+        "title": "Demo builder",
+        "company": "Cascade Compute",
+        "speakerSlug": "jordan-hale",
+        "bio": "Demo builder at Cascade Compute. Jordan walks through the Example Conf sample session from a blank page to a published card.",
+        "imageUrl": "https://example.org/speakers/jordan-hale.jpg"
+      }
+    ],
+    "day": "Day 1",
+    "date": "March 18, 2026",
+    "time": "10:30 AM – 11:15 AM EDT",
+    "duration": "45 min",
+    "track": "Example Track",
+    "room": "Main Hall",
+    "type": "session",
+    "description": "A sample session about publishing the Example Conf demo schedule.",
+    "tags": ["sample"],
+    "slideCount": 0
+  }
+]

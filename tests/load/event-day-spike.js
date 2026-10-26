@@ -19,7 +19,7 @@
  * Install k6 separately (not an npm dep): https://k6.io/docs/get-started/installation/
  *
  *   k6 run tests/load/event-day-spike.js
- *   BASE_URL=https://… EVENT_SLUG=all-things-ai-2027 PROFILE=spike k6 run tests/load/event-day-spike.js
+ *   BASE_URL=https://… EVENT_SLUG=example-conf-2027 PROFILE=spike k6 run tests/load/event-day-spike.js
  *   PROFILE=smoke k6 run tests/load/event-day-spike.js
  *   PROFILE=peak k6 run tests/load/event-day-spike.js
  */
@@ -29,7 +29,7 @@ import { check, group, sleep } from "k6";
 import { Rate, Trend } from "k6/metrics";
 
 const BASE_URL = (__ENV.BASE_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
-const EVENT_SLUG = __ENV.EVENT_SLUG || "all-things-ai-2027";
+const EVENT_SLUG = __ENV.EVENT_SLUG || "example-conf-2027";
 const PROFILE = (__ENV.PROFILE || "spike").toLowerCase();
 
 /** Optional: exercise authenticated check-in API (write). Off by default. */

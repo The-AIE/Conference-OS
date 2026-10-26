@@ -9,16 +9,16 @@
  * Seeds the real Raleigh Convention Center sponsor booth inventory (#287,
  * the data-population child of #276's venue booth-layout model) from
  * prisma/seed-data/rcc-booth-inventory.csv (columns booth,floor,zone,status,
- * note — 86 booths total, derived from the venue's 2025 expo floor plan,
- * ATO-2025 branding stripped and re-verified before this file was added).
+ * note — 86 booths total, a sample inventory for the committed floor-plan
+ * assets under public/venues/raleigh-convention-center/).
  *
  * Two layers, matching #276's model:
  *   1. VenueBoothLayout + VenueBooth — one reusable layout row per floor
  *      (3 = "Main Level", 4 = "Ballroom Level", matching the existing
  *      /public/venues/raleigh-convention-center/*.webp map images) on the
- *      venue this repo already has configured for the Raleigh Convention
- *      Center (see configure-all-things-ai-2027-venue.mjs).
- *   2. BoothSpace — instantiated onto the all-things-ai-2027 event,
+ *      venue named by --venue-name (default "Raleigh Convention Center",
+ *      because the committed floor-plan assets and CSV belong to that venue).
+ *   2. BoothSpace — instantiated onto the event named by --event-slug,
  *      provenance-linked back to its VenueBooth via sourceVenueBoothId.
  *      Active CSV rows become AVAILABLE; retired-prior-vintage rows
  *      (booths 89-92) become RETIRED so the numbering exists in the DB.
@@ -62,10 +62,12 @@
  *     inventory and aborts with the conflicting numbers listed.
  *
  * Usage:
- *   npx tsx scripts/seed-rcc-booths.ts                # dry run, no writes
- *   npx tsx scripts/seed-rcc-booths.ts --apply         # writes
- *   npx tsx scripts/seed-rcc-booths.ts --apply --event-slug=some-other-event
- *   npx tsx scripts/seed-rcc-booths.ts --apply --i-know-this-is-production
+ *   npx tsx scripts/seed-rcc-booths.ts --event-slug=<slug>
+ *   npx tsx scripts/seed-rcc-booths.ts --event-slug=<slug> --apply
+ *   npx tsx scripts/seed-rcc-booths.ts --event-slug=<slug> --apply --i-know-this-is-production
+ *
+ * --event-slug is required. A missing or malformed slug exits 1 before
+ * any database write. There is no default event.
  */
 
 import fs from 'node:fs';
@@ -75,6 +77,7 @@ import { Prisma } from '@prisma/client';
 import { createPrismaClient } from '@/lib/prisma-factory';
 import { isProductionDatabaseHost } from './database-env-guard.mjs';
 import { makeSeedBatch } from './seed-batch';
+import { isMainModule } from './lib/is-main.mjs';
 import {
   activeRccBoothRows,
   applyBoothSpaceRetirementWrite,
@@ -91,8 +94,21 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CSV_PATH = path.join(__dirname, '..', 'prisma', 'seed-data', 'rcc-booth-inventory.csv');
 
-const DEFAULT_EVENT_SLUG = 'all-things-ai-2027';
+const EVENT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DEFAULT_VENUE_NAME = 'Raleigh Convention Center';
+
+/**
+ * Event slug from argv. Missing, blank, and non-slug values throw.
+ * There is no default event.
+ */
+export function eventSlugFromArgv(argv: readonly string[]): string {
+  const slugArg = argv.find((arg) => arg.startsWith('--event-slug='));
+  const eventSlug = slugArg ? slugArg.slice('--event-slug='.length).trim() : '';
+  if (!EVENT_SLUG_RE.test(eventSlug)) {
+    throw new Error('--event-slug is not configured');
+  }
+  return eventSlug;
+}
 
 /** Floor -> venue-level layout. Matches the two map images already committed. */
 const FLOOR_LAYOUTS: Record<number, { name: string; floorPlanUrl: string }> = {
@@ -108,8 +124,7 @@ function jsonWrite(value: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNu
 function parseArgs(argv: string[]) {
   const apply = argv.includes('--apply');
   const iKnowThisIsProduction = argv.includes('--i-know-this-is-production');
-  const slugArg = argv.find((a) => a.startsWith('--event-slug='));
-  const eventSlug = slugArg ? slugArg.slice('--event-slug='.length) : DEFAULT_EVENT_SLUG;
+  const eventSlug = eventSlugFromArgv(argv);
   const venueNameArg = argv.find((a) => a.startsWith('--venue-name='));
   const venueName = venueNameArg ? venueNameArg.slice('--venue-name='.length) : DEFAULT_VENUE_NAME;
   return { apply, iKnowThisIsProduction, eventSlug, venueName };
@@ -189,8 +204,8 @@ async function main() {
     }
     if (!event.venueId) {
       console.error(
-        `🛑 Event "${eventSlug}" has no venue assigned. Run configure-all-things-ai-2027-venue.mjs ` +
-          'first, or assign the Raleigh Convention Center venue before seeding booths.'
+        `🛑 Event "${eventSlug}" has no venue assigned. Assign a venue named "${venueName}" ` +
+          'before seeding booths.'
       );
       process.exitCode = 1;
       return;
@@ -466,7 +481,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('❌ Seed failed:', err instanceof Error ? err.message : err);
-  process.exitCode = 1;
-});
+if (isMainModule(import.meta.url)) {
+  main().catch((err) => {
+    console.error('❌ Seed failed:', err instanceof Error ? err.message : err);
+    process.exitCode = 1;
+  });
+}

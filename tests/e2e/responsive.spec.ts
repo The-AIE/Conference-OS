@@ -12,16 +12,16 @@ interface ResponsiveJourney {
 }
 
 const journeys: ResponsiveJourney[] = [
-  { name: 'org-home', path: '/', heading: /All Things AI/i, navigation: 'home' },
+  { name: 'org-home', path: '/', heading: /Example Conf 2027/i, navigation: 'home' },
   {
     name: 'event-home',
-    path: '/events/all-things-ai-2026',
-    heading: /All Things AI 2026/i,
+    path: '/events/example-conf-2026',
+    heading: /Example Conf 2026/i,
     navigation: 'event',
   },
   {
     name: 'event-schedule',
-    path: '/events/all-things-ai-2026/schedule',
+    path: '/events/example-conf-2026/schedule',
     heading: /Schedule/i,
     navigation: 'event',
   },

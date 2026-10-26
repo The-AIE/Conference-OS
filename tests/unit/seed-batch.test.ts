@@ -16,9 +16,9 @@ import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import {
-  seedAllThingsAi2026Archive,
-  seedAllThingsAi2027Event,
-  seedAllThingsAi2027Sessions,
+  seedExampleArchive2026,
+  seedExampleConf2027Event,
+  seedExampleConf2027Sessions,
   type SeedBatchWriteClient,
 } from "../../prisma/seed";
 import {
@@ -438,8 +438,8 @@ function recordingSeedClient(): {
   };
 }
 
-describe("All Things AI 2026 archive is unmarked real data", () => {
-  it("does not stamp the archive event/sessions/speakers while invented fixtures are stamped", async () => {
+describe("Example Conf 2026 archive is stamped sample data", () => {
+  it("stamps the archive event and its speaker-bearing sessions with the current seed batch", async () => {
     const batch = makeSeedBatch(
       "seed",
       new Date("2026-08-19T17:05:32.000Z"),
@@ -447,11 +447,11 @@ describe("All Things AI 2026 archive is unmarked real data", () => {
     );
     const { writes, client } = recordingSeedClient();
 
-    const invented = await seedAllThingsAi2027Event(client, {
+    const invented = await seedExampleConf2027Event(client, {
       seedBatch: batch,
       venueId: "venue_rcc",
     });
-    await seedAllThingsAi2027Sessions(client, {
+    await seedExampleConf2027Sessions(client, {
       seedBatch: batch,
       eventId: invented.id,
       trackEngId: "tr_eng",
@@ -463,16 +463,20 @@ describe("All Things AI 2026 archive is unmarked real data", () => {
       expoHallId: "room_expo",
       workshopLabId: "room_lab",
     });
-    const archive = await seedAllThingsAi2026Archive(client);
+    // Mutation: restoring `seedBatch: null` on the archive event or session
+    // writes (or ignoring the batch passed in) must fail this case. Speaker
+    // identity on this path lives on the session row, so an unmarked session
+    // is an unmarked speaker.
+    const archive = await seedExampleArchive2026(client, { seedBatch: batch });
 
     const inventedEvent = writes.find(
-      (w) => w.model === "event" && w.data.name === "All Things AI 2027"
+      (w) => w.model === "event" && w.data.name === "Example Conf 2027"
     );
     const archiveEventWrite = writes.find(
-      (w) => w.model === "event" && w.data.name === "All Things AI 2026"
+      (w) => w.model === "event" && w.data.name === "Example Conf 2026"
     );
     expect(inventedEvent?.data.seedBatch).toBe(batch);
-    expect(archiveEventWrite?.data.seedBatch).toBeNull();
+    expect(archiveEventWrite?.data.seedBatch).toBe(batch);
 
     const inventedSessions = writes.filter(
       (w) => w.model === "session" && w.data.eventId === invented.id
@@ -484,7 +488,12 @@ describe("All Things AI 2026 archive is unmarked real data", () => {
       (w) => w.model === "session" && w.data.eventId === archive.archiveEvent.id
     );
     expect(archiveSessions.length).toBeGreaterThan(0);
-    expect(archiveSessions.every((w) => w.data.seedBatch === null)).toBe(true);
+    expect(archiveSessions.every((w) => w.data.seedBatch === batch)).toBe(true);
+    const speakerBearing = archiveSessions.filter(
+      (w) => typeof w.data.speakerName === "string" && w.data.speakerName.length > 0
+    );
+    expect(speakerBearing.length).toBe(archiveSessions.length);
+    expect(speakerBearing.every((w) => w.data.seedBatch === batch)).toBe(true);
     // The archive persists each source session slug.
     expect(
       archiveSessions.every(
@@ -631,7 +640,7 @@ function mockListDb(rows?: {
   return {
     findManyCalls,
     event: {
-      findUnique: async () => ({ id: "evt_1", slug: "all-things-ai-2027" }),
+      findUnique: async () => ({ id: "evt_1", slug: "example-conf-2027" }),
       findMany: capture("event", rows?.events ?? []),
     },
     session: { findMany: capture("session", rows?.sessions ?? []) },
@@ -650,19 +659,19 @@ describe("collectSeededRows — skips a null seedBatch even if a query leaked on
           id: "ses_real",
           title: "A real talk",
           seedBatch: null,
-          event: { slug: "all-things-ai-2027" },
+          event: { slug: "example-conf-2027" },
         },
         {
           id: "ses_seed",
           title: "A seeded talk",
           seedBatch: LIST_BATCH,
-          event: { slug: "all-things-ai-2027" },
+          event: { slug: "example-conf-2027" },
         },
       ],
     });
     const rows = await collectSeededRows(db, {
       eventId: "evt_1",
-      eventSlug: "all-things-ai-2027",
+      eventSlug: "example-conf-2027",
       batchId: LIST_BATCH,
     });
     expect(rows.map((r) => r.id)).toEqual(["ses_seed"]);
@@ -682,19 +691,19 @@ describe("collectSeededRows — skips a null seedBatch even if a query leaked on
           id: "ses_real",
           title: "A real talk",
           seedBatch: null,
-          event: { slug: "all-things-ai-2027" },
+          event: { slug: "example-conf-2027" },
         },
         {
           id: "ses_seed",
           title: "A seeded talk",
           seedBatch: LIST_BATCH,
-          event: { slug: "all-things-ai-2027" },
+          event: { slug: "example-conf-2027" },
         },
       ],
     });
     const rows = await collectSeededRows(db, {
       eventId: "evt_1",
-      eventSlug: "all-things-ai-2027",
+      eventSlug: "example-conf-2027",
     });
     expect(rows.map((r) => r.id)).toEqual(["ses_seed"]);
     expect(db.findManyCalls.length).toBeGreaterThan(0);
@@ -714,28 +723,28 @@ describe("collectSeededRows — skips a null seedBatch even if a query leaked on
           seedBatch: LIST_BATCH,
           events: [
             { event: { slug: "other-event" } },
-            { event: { slug: "all-things-ai-2027" } },
+            { event: { slug: "example-conf-2027" } },
           ],
         },
       ],
     });
     const rows = await collectSeededRows(db, {
       eventId: "evt_1",
-      eventSlug: "all-things-ai-2027",
+      eventSlug: "example-conf-2027",
       batchId: LIST_BATCH,
     });
     const sponsor = rows.find((r) => r.model === "Sponsor");
     expect(sponsor?.label).toBe("Acme Demo Sponsors");
-    expect(sponsor?.eventSlug).toBe("all-things-ai-2027");
+    expect(sponsor?.eventSlug).toBe("example-conf-2027");
     const listing = formatSeededListing(rows).join("\n");
-    expect(listing).toContain("Acme Demo Sponsors @ all-things-ai-2027");
+    expect(listing).toContain("Acme Demo Sponsors @ example-conf-2027");
     expect(listing).not.toContain("other-event");
     const sponsorCall = db.findManyCalls.find((c) => c.model === "sponsor");
     expect(sponsorCall?.args.where).toMatchObject({
-      events: { some: { event: { slug: "all-things-ai-2027" } } },
+      events: { some: { event: { slug: "example-conf-2027" } } },
     });
     expect(sponsorCall?.args.select).toMatchObject({
-      events: { where: { event: { slug: "all-things-ai-2027" } } },
+      events: { where: { event: { slug: "example-conf-2027" } } },
     });
   });
 });
@@ -763,13 +772,13 @@ describe("collectUnmarkedCounts — NULL is unmarked, not real", () => {
           id: "ses_real",
           title: "A real talk",
           seedBatch: null,
-          event: { slug: "all-things-ai-2027" },
+          event: { slug: "example-conf-2027" },
         },
         {
           id: "ses_seed",
           title: "A seeded talk",
           seedBatch: LIST_BATCH,
-          event: { slug: "all-things-ai-2027" },
+          event: { slug: "example-conf-2027" },
         },
       ],
       tickets: [
@@ -777,13 +786,13 @@ describe("collectUnmarkedCounts — NULL is unmarked, not real", () => {
           id: "tt_unmarked",
           name: "General Admission",
           seedBatch: null,
-          event: { slug: "all-things-ai-2027" },
+          event: { slug: "example-conf-2027" },
         },
       ],
     });
     const counts = await collectUnmarkedCounts(db, {
       eventId: "evt_1",
-      eventSlug: "all-things-ai-2027",
+      eventSlug: "example-conf-2027",
     });
     expect(counts.find((c) => c.model === "Session")?.count).toBe(1);
     expect(counts.find((c) => c.model === "TicketType")?.count).toBe(1);
@@ -801,7 +810,7 @@ describe("collectUnmarkedCounts — NULL is unmarked, not real", () => {
           seedBatch: null,
           events: [
             { event: { slug: "other-event" } },
-            { event: { slug: "all-things-ai-2027" } },
+            { event: { slug: "example-conf-2027" } },
           ],
         },
         {
@@ -814,13 +823,13 @@ describe("collectUnmarkedCounts — NULL is unmarked, not real", () => {
     });
     const counts = await collectUnmarkedCounts(db, {
       eventId: "evt_1",
-      eventSlug: "all-things-ai-2027",
+      eventSlug: "example-conf-2027",
     });
     expect(counts.find((c) => c.model === "Sponsor")?.count).toBe(1);
     const sponsorCall = db.findManyCalls.find((c) => c.model === "sponsor");
     expect(sponsorCall?.args.where).toMatchObject({
       seedBatch: null,
-      events: { some: { event: { slug: "all-things-ai-2027" } } },
+      events: { some: { event: { slug: "example-conf-2027" } } },
     });
   });
 });

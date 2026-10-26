@@ -8,8 +8,9 @@
  * extract-meetup-history.mjs
  *
  * Regenerates prisma/seed-data/meetup-history.json: every PAST event of the
- * Meetup group named by MEETUP_GROUP_URLNAME, from Meetup's public GraphQL API
- * (gql-ext, no token needed for a public group's past events).
+ * Meetup group named by MEETUP_GROUP_SLUG, from Meetup's public GraphQL API
+ * (gql-ext, no token needed for a public group's past events). A missing
+ * or malformed slug throws before any request. There is no built-in group.
  *
  * Classification is a human decision and is never inferred here. Each entry
  * carries `hostedBy`:
@@ -38,16 +39,22 @@ export const MEETUP_HISTORY_PATH = path.resolve(
   "seed-data",
   "meetup-history.json",
 );
-/** The deployment's Meetup group (the urlname in its meetup.com address). Required. */
-function groupUrlname() {
-  const value = (process.env.MEETUP_GROUP_URLNAME ?? "").trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(value)) {
-    throw new Error("MEETUP_GROUP_URLNAME is not configured");
-  }
-  return value;
-}
+export const MEETUP_GROUP_SLUG_ENV = "MEETUP_GROUP_SLUG";
+const MEETUP_GROUP_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const GQL_URL = "https://api.meetup.com/gql-ext";
-const queryFor = (groupName) => `query($after: String) { groupByUrlname(urlname: "${groupName}") { events(status: PAST, first: 50, after: $after) { totalCount pageInfo { hasNextPage endCursor } edges { node { id title dateTime eventUrl eventType venues { name city } rsvps { totalCount } } } } } }`;
+const QUERY = `query($urlname: String!, $after: String) { groupByUrlname(urlname: $urlname) { events(status: PAST, first: 50, after: $after) { totalCount pageInfo { hasNextPage endCursor } edges { node { id title dateTime eventUrl eventType venues { name city } rsvps { totalCount } } } } } }`;
+
+/**
+ * Meetup group slug. Missing, blank, and any value that is not a lowercase
+ * slug throw. Importing this module does not read the env.
+ */
+export function requireMeetupGroupSlug(value = process.env[MEETUP_GROUP_SLUG_ENV]) {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  if (!MEETUP_GROUP_RE.test(trimmed)) {
+    throw new Error(`${MEETUP_GROUP_SLUG_ENV} is not configured`);
+  }
+  return trimmed;
+}
 
 /** Meetup's iCal UID for an event id; the daily sync keys MeetupEvent on it. */
 export function meetupIdFor(eventId) {
@@ -89,15 +96,14 @@ export function serializeHistory(doc) {
   return `${head},\n  "events": [\n${body}\n  ]\n}\n`;
 }
 
-async function fetchPastEvents() {
+async function fetchPastEvents(urlname) {
   const nodes = [];
-  const query = queryFor(groupUrlname());
   let after = null;
   for (;;) {
     const res = await fetch(GQL_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, variables: { after } }),
+      body: JSON.stringify({ query: QUERY, variables: { urlname, after } }),
     });
     if (!res.ok) throw new Error(`Meetup GraphQL HTTP ${res.status}`);
     const json = await res.json();
@@ -116,15 +122,16 @@ async function fetchPastEvents() {
 }
 
 async function main() {
+  const urlname = requireMeetupGroupSlug();
   const existing = existsSync(MEETUP_HISTORY_PATH)
     ? JSON.parse(readFileSync(MEETUP_HISTORY_PATH, "utf8")).events
     : [];
-  const events = mergeHistory(existing, (await fetchPastEvents()).map(toHistoryEntry));
+  const events = mergeHistory(existing, (await fetchPastEvents(urlname)).map(toHistoryEntry));
   const counts = events.reduce((acc, entry) => ({ ...acc, [entry.hostedBy]: (acc[entry.hostedBy] ?? 0) + 1 }), {});
   console.log(`past events: ${events.length}`, counts);
   if (!process.argv.includes("--write")) return;
   const doc = {
-    source: `Meetup gql-ext groupByUrlname("${groupUrlname()}") events(status: PAST)`,
+    source: `Meetup gql-ext groupByUrlname($urlname=${urlname}) events(status: PAST)`,
     rule: 'hostedBy equal to MEETUP_HOSTED_CLASS means this deployment hosts, presents, or co-hosts the event; "partner" means another organization hosts it; "unreviewed" is not backfilled. A missing class fails closed.',
     events,
   };

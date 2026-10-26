@@ -28,6 +28,7 @@ import { syncMeetupEvents } from '@/lib/meetup';
 import {
   mergeHistory,
   meetupIdFor,
+  requireMeetupGroupSlug,
   serializeHistory,
   toHistoryEntry,
 } from '../../scripts/extract-meetup-history.mjs';
@@ -222,5 +223,21 @@ describe('extract-meetup-history helpers', () => {
     expect(merged.map((entry: { title: string }) => entry.title)).toEqual(['Old (renamed)', 'New']);
     expect(merged[0]).toMatchObject({ hostedBy: 'partner', note: 'Theirs.' });
     expect(merged[1]).toMatchObject({ hostedBy: 'unreviewed', note: null });
+  });
+});
+
+describe('extract-meetup-history group slug', () => {
+  it('throws when the slug is missing, blank, or malformed', () => {
+    vi.stubEnv('MEETUP_GROUP_SLUG', '');
+    expect(() => requireMeetupGroupSlug()).toThrow(/MEETUP_GROUP_SLUG is not configured/);
+    expect(() => requireMeetupGroupSlug(undefined)).toThrow(/is not configured/);
+    expect(() => requireMeetupGroupSlug('')).toThrow(/is not configured/);
+    expect(() => requireMeetupGroupSlug('   ')).toThrow(/is not configured/);
+    expect(() => requireMeetupGroupSlug('Example Conf')).toThrow(/is not configured/);
+    expect(() => requireMeetupGroupSlug('../x')).toThrow(/is not configured/);
+  });
+
+  it('accepts a lowercase slug and does not fetch', () => {
+    expect(requireMeetupGroupSlug('example-conf')).toBe('example-conf');
   });
 });

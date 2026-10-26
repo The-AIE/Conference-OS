@@ -744,16 +744,16 @@ test('crawler trust boundary and reviewed caps fail closed', async ({ browser },
   // Prisma cuids are `c` + ≥24 base36 chars (25+ total).
   expect(
     routeShape(
-      'http://localhost:3000/events/all-things-ai-2026/speakers/clxyzabcdefghijklmnopqrs01/share',
+      'http://localhost:3000/events/example-conf-2026/speakers/clxyzabcdefghijklmnopqrs01/share',
     ),
-  ).toBe('/events/all-things-ai-2026/speakers/[param]/share');
+  ).toBe('/events/example-conf-2026/speakers/[param]/share');
   expect(
     routeShape(
-      'http://localhost:3000/events/all-things-ai-2026/speakers/clothercuidvalue0123456789ab/share',
+      'http://localhost:3000/events/example-conf-2026/speakers/clothercuidvalue0123456789ab/share',
     ),
-  ).toBe('/events/all-things-ai-2026/speakers/[param]/share');
-  expect(routeShape('http://localhost:3000/events/all-things-ai-2026/speakers')).toBe(
-    '/events/all-things-ai-2026/speakers',
+  ).toBe('/events/example-conf-2026/speakers/[param]/share');
+  expect(routeShape('http://localhost:3000/events/example-conf-2026/speakers')).toBe(
+    '/events/example-conf-2026/speakers',
   );
   expect(routeShape('http://localhost:3000/help/ticketing')).toBe('/help/ticketing');
   expect(MAX_INSTANCES_PER_ROUTE_SHAPE).toBeGreaterThanOrEqual(1);

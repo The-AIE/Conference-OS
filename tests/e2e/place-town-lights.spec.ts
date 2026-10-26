@@ -6,10 +6,10 @@
 /**
  * Height and keyboard gate for the PLACE section (#2098).
  *
- * Renders the real section from the live All Things AI fact copy and the live
- * town distribution, then lays it out in a browser with the app stylesheet.
+ * Renders the section from a fictional Example Conf fact list and the product
+ * town keys, then lays it out in a browser with the app stylesheet.
  * CI's seeded database does not carry those town rows, so this is a fixture
- * page rather than a hit on `/events/all-things-ai-2027`.
+ * page rather than a hit on `/events/example-conf-2027`.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -27,10 +27,10 @@ function renderPlaceSection(): string {
 import { renderPlace } from '${root}/src/components/homepage/place.tsx';
 
 const facts = [
-  ['1st', 'Research Triangle Park is the largest research park in the United States — hundreds of companies and tens of thousands of technologists, twenty minutes from the venue.', 'Research Triangle Park', 'https://www.rtp.org/'],
-  ['3', 'Major research universities in one metro — Duke, UNC Chapel Hill and NC State, graduating AI-ready talent by the thousands every year.', 'Duke University', 'https://www.duke.edu/'],
-  ['#1', "CNBC's America's Top State for Business — 2022, 2023 and 2025, and never out of the top two since 2021.", "CNBC America's Top States for Business", 'https://www.cnbc.com/americas-top-states-for-business/'],
-  ['1,897', 'Distinct employers have sent someone to All Things AI. Not a mailing list — a register of companies that decided this was worth a day.', 'All Things AI', 'https://allthingsai.org/'],
+  ['1st', 'Example Valley is the sample region this map lights up. The towns are the product map keys, and the copy is fictional so the height gate does not depend on a real tenant.', 'Example Valley', 'https://example.org/valley'],
+  ['3', 'Three sample campuses sit in one metro on this map. The names are fictional and exist only to fill the fact row the same way production copy does.', 'Example University', 'https://example.org/campus'],
+  ['#1', 'A sample ranking line, long enough to wrap like production fact copy, so the height gate still measures a full fact stack.', 'Example Business Review', 'https://example.org/rankings'],
+  ['1,897', 'Distinct employers have sent someone to Example Conf. Not a mailing list — a register of companies that decided this was worth a day.', 'Example Conf', 'https://example.org/'],
 ];
 
 const sectors = [

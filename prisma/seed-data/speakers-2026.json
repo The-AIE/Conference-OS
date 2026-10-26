@@ -1,0 +1,20 @@
+[
+  {
+    "slug": "avery-quinn",
+    "name": "Avery Quinn",
+    "title": "Fixture host",
+    "company": "Northstar Cognition Labs",
+    "bio": "Fixture host at Northstar Cognition Labs. Avery opens the Example Conf archive with a short tour of the sample schedule.",
+    "image": "https://example.org/speakers/avery-quinn.jpg",
+    "website": "https://example.org"
+  },
+  {
+    "slug": "jordan-hale",
+    "name": "Jordan Hale",
+    "title": "Demo builder",
+    "company": "Cascade Compute",
+    "bio": "Demo builder at Cascade Compute. Jordan walks through the Example Conf sample session from a blank page to a published card.",
+    "image": "https://example.org/speakers/jordan-hale.jpg",
+    "website": "https://example.org"
+  }
+]
