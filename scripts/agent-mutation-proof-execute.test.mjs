@@ -4,7 +4,9 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { load } from "js-yaml";
@@ -21,6 +23,8 @@ import {
   capRunnableMutants,
   formatExecuteResult,
   parseVerdictOutput,
+  runNamedTestFile,
+  spawnSyncProcessGroup,
 } from "./agent-mutation-proof-execute-lib.mjs";
 import {
   BOOLEAN_KILL,
@@ -29,6 +33,7 @@ import {
   createMutationProofFixture,
   operatorFixtures,
   removeCopiedExecutor,
+  removeMutationProofFixture,
   runExecuteCli,
 } from "./agent-mutation-proof-execute-test-helpers.mjs";
 
@@ -299,7 +304,7 @@ test("sabotage: always report KILLED → the vacuous-test case goes red", () => 
     assert.equal(sabotaged.verdict, "KILLED");
   } finally {
     removeCopiedExecutor(copy);
-    rmSync(fixture.dir, { recursive: true, force: true });
+    removeMutationProofFixture(fixture);
   }
 });
 
@@ -319,7 +324,7 @@ test("sabotage: treat a red baseline as pass → red-baseline case goes red", ()
     assert.notEqual(sabotaged.reason, "red-baseline");
   } finally {
     removeCopiedExecutor(copy);
-    rmSync(fixture.dir, { recursive: true, force: true });
+    removeMutationProofFixture(fixture);
   }
 });
 
@@ -340,7 +345,7 @@ test("sabotage: treat no mutants as pass → no-mutants case goes red", () => {
     assert.notEqual(sabotaged.verdict, "ERROR");
   } finally {
     removeCopiedExecutor(copy);
-    rmSync(fixture.dir, { recursive: true, force: true });
+    removeMutationProofFixture(fixture);
   }
 });
 
@@ -374,7 +379,7 @@ test("sabotage: drop one operator → that operator's case goes red", () => {
     assert.notEqual(sabotaged.verdict, "KILLED");
   } finally {
     removeCopiedExecutor(copy);
-    rmSync(fixture.dir, { recursive: true, force: true });
+    removeMutationProofFixture(fixture);
   }
 });
 
@@ -399,7 +404,7 @@ test("sabotage: drop the changed-line restriction → the confinement case goes 
     );
   } finally {
     removeCopiedExecutor(copy);
-    rmSync(fixture.dir, { recursive: true, force: true });
+    removeMutationProofFixture(fixture);
   }
 });
 
@@ -532,7 +537,7 @@ test("cap: more mutants than the cap stops execution and emits MUTATION_PROOF_TR
     assert.equal(capped.verdict, "KILLED");
     assert.equal(capped.status, 0);
   } finally {
-    rmSync(fixture.dir, { recursive: true, force: true });
+    removeMutationProofFixture(fixture);
   }
 });
 
@@ -567,7 +572,7 @@ test("execute CLI writes mutation-proof-result.json for KILLED", () => {
     assertVerifiableEnvelope(json, fixture, "KILLED");
     assert.ok(json.mutants.length >= 1);
   } finally {
-    rmSync(fixture.dir, { recursive: true, force: true });
+    removeMutationProofFixture(fixture);
   }
 });
 
@@ -580,7 +585,7 @@ test("execute CLI writes mutation-proof-result.json for SURVIVED", () => {
     assertVerifiableEnvelope(json, fixture, "SURVIVED");
     assert.ok(json.mutants.length >= 1);
   } finally {
-    rmSync(fixture.dir, { recursive: true, force: true });
+    removeMutationProofFixture(fixture);
   }
 });
 
@@ -596,7 +601,7 @@ test("execute CLI writes mutation-proof-result.json for SKIP", () => {
     assertVerifiableEnvelope(json, fixture, "SKIP");
     assert.equal(json.mutants.length, 0);
   } finally {
-    rmSync(fixture.dir, { recursive: true, force: true });
+    removeMutationProofFixture(fixture);
   }
 });
 
@@ -608,7 +613,7 @@ test("execute CLI writes mutation-proof-result.json for ERROR", () => {
     const json = readResultJson(fixture);
     assertVerifiableEnvelope(json, fixture, "ERROR");
   } finally {
-    rmSync(fixture.dir, { recursive: true, force: true });
+    removeMutationProofFixture(fixture);
   }
 });
 
@@ -625,3 +630,180 @@ test("execute workflow uploads mutation-proof-result.json on always()", () => {
   assert.equal(upload.with.name, "mutation-proof-result");
   assert.equal(upload.with.path, RESULT_JSON_NAME);
 });
+
+// pgrep -f is a regex. Bracket one character so the pattern matches the
+// child's argv but not this process or the pgrep invocation itself.
+function processMatchPattern(token) {
+  const index = token.length > 1 ? 1 : 0;
+  return `${token.slice(0, index)}[${token[index]}]${token.slice(index + 1)}`;
+}
+
+function processIdsNaming(token) {
+  const pattern = processMatchPattern(token);
+  const pgrep = spawnSync("pgrep", ["-f", pattern], { encoding: "utf8" });
+  if (pgrep.error || (pgrep.status !== 0 && pgrep.status !== 1)) {
+    return processIdsFromPs(pattern);
+  }
+  if (pgrep.status === 1 || !pgrep.stdout) return [];
+  return pgrep.stdout
+    .split("\n")
+    .map((line) => Number(line.trim()))
+    .filter((pid) => Number.isInteger(pid) && pid > 1);
+}
+
+function processIdsFromPs(pattern) {
+  const ps = spawnSync("ps", ["-A", "-o", "pid=,command="], {
+    encoding: "utf8",
+  });
+  if (ps.error || ps.status !== 0) {
+    const detail = ps.error
+      ? `${ps.error.code ?? ""} ${ps.error.message}`.trim()
+      : `exit ${ps.status}`;
+    throw new Error(`ps process listing failed (${detail})`);
+  }
+  const re = new RegExp(pattern);
+  const pids = [];
+  for (const line of String(ps.stdout ?? "").split("\n")) {
+    if (!re.test(line)) continue;
+    const pid = Number(line.trim().split(/\s+/)[0]);
+    if (Number.isInteger(pid) && pid > 1) pids.push(pid);
+  }
+  return pids;
+}
+
+function killProcessesNaming(token) {
+  for (const pid of processIdsNaming(token)) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch (error) {
+      if (error?.code !== "ESRCH" && error?.code !== "EPERM") throw error;
+    }
+  }
+}
+
+async function assertNoProcessNaming(token) {
+  const deadline = Date.now() + 3_000;
+  let found = processIdsNaming(token);
+  while (found.length > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    found = processIdsNaming(token);
+  }
+  assert.deepEqual(found, [], `orphaned process ids: ${found.join(",")}`);
+}
+
+test(
+  "hanging node:test grandchildren are reaped when the runner is killed (#2332)",
+  { skip: process.platform === "win32" },
+  async () => {
+    const inheritedGroup = process.env.MUTATION_PROOF_PROCESS_GROUP;
+    delete process.env.MUTATION_PROOF_PROCESS_GROUP;
+    const directEnv = { ...process.env };
+    delete directEnv.MUTATION_PROOF_PROCESS_GROUP;
+    const token = `hang${process.pid.toString(16)}${Date.now().toString(16)}`;
+    const namedTestPath = `scripts/${token}.test.mjs`;
+    const markerDir = mkdtempSync(join(tmpdir(), "mutation-proof-marker-"));
+    const markerPath = join(markerDir, `${token}.started`);
+    const hangingTest = `import { writeFileSync } from "node:fs";
+import test from "node:test";
+test("hangs", () => {
+  writeFileSync(${JSON.stringify(markerPath)}, "started");
+  for (;;) {}
+});
+`;
+    let fixture;
+    try {
+      fixture = createMutationProofFixture({
+        namedTestPath,
+        baseFiles: {
+          "scripts/bool-guard.mjs": `export function isAllowed() {
+  return false;
+}
+`,
+          [namedTestPath]: hangingTest,
+        },
+        headFiles: {
+          "scripts/bool-guard.mjs": `export function isAllowed() {
+  return true;
+}
+`,
+          [namedTestPath]: hangingTest,
+        },
+      });
+      const direct = runNamedTestFile(namedTestPath, fixture.dir, {
+        ...directEnv,
+        MUTATION_PROOF_MUTANT_TIMEOUT_MS: "1500",
+      });
+      assert.equal(direct.kind, "timeout");
+      assert.equal(existsSync(markerPath), true, "direct hang never started");
+      rmSync(markerPath, { force: true });
+      await assertNoProcessNaming(token);
+
+      const cli = runExecuteCli(fixture, {
+        timeout: 8_000,
+        env: { MUTATION_PROOF_MUTANT_TIMEOUT_MS: "60000" },
+      });
+      assert.equal(
+        cli.error?.code === "ETIMEDOUT" ||
+          cli.signal === "SIGTERM" ||
+          cli.signal === "SIGKILL",
+        true,
+        `helper did not time out (status=${cli.status} signal=${cli.signal} error=${cli.error?.code})`
+      );
+      assert.equal(existsSync(markerPath), true, "cli hang never started");
+      await assertNoProcessNaming(token);
+    } finally {
+      if (inheritedGroup === undefined) {
+        delete process.env.MUTATION_PROOF_PROCESS_GROUP;
+      } else {
+        process.env.MUTATION_PROOF_PROCESS_GROUP = inheritedGroup;
+      }
+      let leftoverError;
+      try {
+        killProcessesNaming(token);
+        await assertNoProcessNaming(token);
+      } catch (error) {
+        leftoverError = error;
+      }
+      if (fixture) removeMutationProofFixture(fixture);
+      rmSync(markerDir, { recursive: true, force: true });
+      if (fixture) assert.equal(existsSync(fixture.dir), false);
+      if (leftoverError) throw leftoverError;
+    }
+  }
+);
+
+test(
+  "a spawn that never starts returns its error instead of undefined (#2332)",
+  { skip: process.platform === "win32" },
+  () => {
+    const inheritedGroup = process.env.MUTATION_PROOF_PROCESS_GROUP;
+    delete process.env.MUTATION_PROOF_PROCESS_GROUP;
+    const token = `${process.pid.toString(16)}${Date.now().toString(16)}`;
+    const missingCwd = join(tmpdir(), `mutation-proof-missing-cwd-${token}`);
+    try {
+      const missing = spawnSyncProcessGroup(
+        `mutation-proof-no-such-binary-${token}`,
+        []
+      );
+      assert.ok(missing, "spawnSyncProcessGroup returned undefined");
+      assert.equal(missing.error?.code, "ENOENT");
+
+      assert.equal(existsSync(missingCwd), false);
+      const named = runNamedTestFile(
+        "scripts/agent-mutation-proof-execute.test.mjs",
+        missingCwd,
+        {
+          ...process.env,
+          MUTATION_PROOF_MUTANT_TIMEOUT_MS: "2000",
+        }
+      );
+      assert.equal(typeof named?.kind, "string");
+    } finally {
+      if (inheritedGroup === undefined) {
+        delete process.env.MUTATION_PROOF_PROCESS_GROUP;
+      } else {
+        process.env.MUTATION_PROOF_PROCESS_GROUP = inheritedGroup;
+      }
+    }
+  }
+);

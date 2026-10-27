@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
   mkdirSync,
@@ -21,6 +21,7 @@ import {
   EXECUTE_CLI_PATH,
   EXECUTE_LIB_PATH,
   parseVerdictOutput,
+  spawnSyncProcessGroup,
 } from "./agent-mutation-proof-execute-lib.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -121,6 +122,10 @@ export function createMutationProofFixture({
   return { dir, base, head, eventPath, namedTestPath };
 }
 
+export function removeMutationProofFixture(fixture) {
+  if (fixture?.dir) rmSync(fixture.dir, { recursive: true, force: true });
+}
+
 export function fixtureArgv(fixture) {
   return [
     "--base",
@@ -136,17 +141,21 @@ export function runExecuteCli(
   fixture,
   { cli = EXECUTE_CLI, env = {}, timeout = 60_000 } = {}
 ) {
-  const result = spawnSync(process.execPath, [cli, ...fixtureArgv(fixture)], {
-    cwd: fixture.dir,
-    encoding: "utf8",
-    timeout,
-    env: {
-      ...process.env,
-      MUTATION_PROOF_MUTANT_TIMEOUT_MS:
-        env.MUTATION_PROOF_MUTANT_TIMEOUT_MS ?? "8000",
-      ...env,
-    },
-  });
+  const result = spawnSyncProcessGroup(
+    process.execPath,
+    [cli, ...fixtureArgv(fixture)],
+    {
+      cwd: fixture.dir,
+      encoding: "utf8",
+      timeout,
+      env: {
+        ...process.env,
+        MUTATION_PROOF_MUTANT_TIMEOUT_MS:
+          env.MUTATION_PROOF_MUTANT_TIMEOUT_MS ?? "8000",
+        ...env,
+      },
+    }
+  );
   const parsed = parseVerdictOutput(`${result.stdout ?? ""}\n${result.stderr ?? ""}`);
   return {
     status: result.status,

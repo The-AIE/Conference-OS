@@ -853,9 +853,45 @@ export function classifySpawnedTestRun(spawnResult, reporterKind) {
   return { kind: "crash" };
 }
 
+/**
+ * Keep each spawn tree in one process group and let that group's owner reap
+ * it (#2332). `spawnSync`'s timeout kills only the direct child, so a
+ * `node --test` grandchild is re-parented to PID 1 and keeps looping, but
+ * group membership survives re-parenting. The outermost caller detaches the
+ * child into its own group and SIGKILLs that group after the spawn returns. When
+ * `MUTATION_PROOF_PROCESS_GROUP` is already set, an ancestor owns the group:
+ * stay in it and do not signal it, or this process would kill itself. The
+ * owner reaps the whole tree when it finishes.
+ */
+export function spawnSyncProcessGroup(command, args, options = {}) {
+  if (process.platform === "win32") {
+    return spawnSync(command, args, options);
+  }
+  if (process.env.MUTATION_PROOF_PROCESS_GROUP) {
+    return spawnSync(command, args, options);
+  }
+  const baseEnv = options.env === undefined ? process.env : options.env;
+  const result = spawnSync(command, args, {
+    ...options,
+    detached: true,
+    env: {
+      ...baseEnv,
+      MUTATION_PROOF_PROCESS_GROUP: "1",
+    },
+  });
+  if (result?.pid) {
+    try {
+      process.kill(-result.pid, "SIGKILL");
+    } catch (error) {
+      if (error?.code !== "ESRCH" && error?.code !== "EPERM") throw error;
+    }
+  }
+  return result;
+}
+
 function tryImportMutant(absPath, timeoutMs, cwd) {
   const url = pathToFileURL(absPath).href;
-  const result = spawnSync(
+  const result = spawnSyncProcessGroup(
     process.execPath,
     ["--input-type=module", "-e", `import(${JSON.stringify(url)})`],
     {
@@ -877,7 +913,7 @@ function runVitest(testPath, cwd, timeoutMs, env) {
   const jsonDir = mkdtempSync(join(tmpdir(), "mutation-proof-vitest-"));
   const jsonPath = join(jsonDir, "result.json");
   try {
-    const result = spawnSync(
+    const result = spawnSyncProcessGroup(
       "npx",
       [
         "vitest",
@@ -912,7 +948,7 @@ function runVitest(testPath, cwd, timeoutMs, env) {
 }
 
 function runNodeTest(testPath, cwd, timeoutMs, env) {
-  return spawnSync(
+  return spawnSyncProcessGroup(
     process.execPath,
     ["--test", "--test-reporter=tap", testPath],
     {
