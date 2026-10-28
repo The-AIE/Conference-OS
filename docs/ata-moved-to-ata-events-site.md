@@ -13,4 +13,6 @@ same git blob id as the copy removed here (93 of 93 identical, 0 missing, 0 diff
 
 Held back from this removal, tracked in #2430: `docs/runbooks/ata-upgrade.md` (read by
 `scripts/ata-preview-rule.mjs`), `docs/events/ata-2027/organizer-plan.html` (read by the ATA plan import),
-and the two files over 1 MB (`docs/ata/brief/dist/*.pdf`, `docs/events/ata-2027/sponsorship-prospectus.html`).
+and the over-1-MB sponsorship prospectus (`docs/events/ata-2027/sponsorship-prospectus.html`).
+
+The brief PDF `docs/ata/brief/dist/All-Things-AI-Raleigh-Economic-Development-Brief.pdf` was removed afterwards; ata-events-site `main` carries the identical blob (48053c87e129a80a81de0298d038bc24c7aacede).
