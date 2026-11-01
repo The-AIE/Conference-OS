@@ -11,6 +11,7 @@
  *
  * Shared by:
  * - Signed-in / demo-session BugReporter (#291)
+ * - Signed-out public route POST /api/public/bug-reports (#2341)
  * - Report-a-problem widget + error boundary (#46a)
  * - QA walkthrough panel (#1059) — marks pageContext.qaWalkthrough
  */
@@ -24,6 +25,13 @@ import {
   normalizeUrl,
 } from '@/lib/input-security';
 import { assertClean } from '@/lib/moderation';
+
+/**
+ * `submitBugReportAction` sets this when the caller is neither signed in
+ * nor in a server-validated demo session. The client demo cookie is not
+ * this signal. The widget retries the public route once on this reason only.
+ */
+export const BUG_REPORT_UNAUTHORIZED_REASON = 'unauthorized' as const;
 
 // ── Status ──────────────────────────────────────────────────
 
@@ -111,6 +119,76 @@ function sanitizeContextToken(raw: string, maxLen: number): string | undefined {
   return safe || undefined;
 }
 
+const PAGE_LOCATION_MAX = 2_048;
+
+function stripHttpLocation(value: string): string {
+  const url = new URL(value);
+  url.username = '';
+  url.password = '';
+  url.search = '';
+  url.hash = '';
+  return url.toString();
+}
+
+/**
+ * Drop the query and fragment from a bug-report page location.
+ * `store` still checks absolute HTTP(S) values with normalizeUrl, so
+ * credentials and non-public hosts fail closed. `present` is for capture,
+ * export, and the GitHub mirror: it never throws and never returns the raw
+ * value. This does not scan free text or path segments, and it does not
+ * rewrite rows already stored in the database.
+ */
+export function sanitizeBugReportPageLocation(
+  value: unknown,
+  mode: 'store' | 'present' = 'present',
+): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().slice(0, PAGE_LOCATION_MAX);
+  if (!trimmed) return null;
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    if (mode === 'store') {
+      const validated = normalizeUrl(trimmed, { label: 'Page URL' });
+      if (!validated) return null;
+      return stripHttpLocation(validated);
+    }
+    try {
+      return stripHttpLocation(trimmed);
+    } catch {
+      return null;
+    }
+  }
+
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return (trimmed.split(/[?#]/, 1)[0] || '/').slice(0, PAGE_LOCATION_MAX);
+  }
+
+  return null;
+}
+
+function presentPageLocation(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  return sanitizeBugReportPageLocation(value, 'present');
+}
+
+function presentPageContextValue(value: unknown): unknown {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
+    return value;
+  }
+  const out: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+  if (typeof out.pageUrl === 'string') {
+    const pageUrl = presentPageLocation(out.pageUrl);
+    if (pageUrl) out.pageUrl = pageUrl;
+    else delete out.pageUrl;
+  }
+  if (typeof out.pathname === 'string') {
+    const pathname = presentPageLocation(out.pathname);
+    if (pathname) out.pathname = pathname;
+    else delete out.pathname;
+  }
+  return out;
+}
+
 // ── Page context ────────────────────────────────────────────
 
 export type BugReportPageContext = {
@@ -134,9 +212,14 @@ export function capturePageContextClient(): BugReportPageContext {
   if (typeof window === 'undefined') {
     return { capturedAt: new Date().toISOString() };
   }
+  const pathname = sanitizeBugReportPageLocation(
+    window.location.pathname,
+    'present',
+  );
+  const pageUrl = sanitizeBugReportPageLocation(window.location.href, 'present');
   return {
-    pathname: window.location.pathname,
-    pageUrl: window.location.href,
+    ...(pathname ? { pathname } : {}),
+    ...(pageUrl ? { pageUrl } : {}),
     viewport: {
       width: window.innerWidth,
       height: window.innerHeight,
@@ -201,10 +284,12 @@ export function normalizePageContext(
   const out: BugReportPageContext = {};
 
   if (typeof src.pathname === 'string') {
-    out.pathname = src.pathname.slice(0, 2_048);
+    const pathname = sanitizeBugReportPageLocation(src.pathname, 'store');
+    if (pathname) out.pathname = pathname;
   }
   if (typeof src.pageUrl === 'string') {
-    out.pageUrl = src.pageUrl.slice(0, 2_048);
+    const pageUrl = sanitizeBugReportPageLocation(src.pageUrl, 'store');
+    if (pageUrl) out.pageUrl = pageUrl;
   }
   if (typeof src.userAgent === 'string') {
     out.userAgent = src.userAgent.slice(0, 1_024);
@@ -314,15 +399,10 @@ export function normalizeCreateBugReportInput(
 
   let pageUrl: string | null = null;
   if (input.pageUrl != null && String(input.pageUrl).trim() !== '') {
-    // Page URL is auto-captured from the client; accept http(s) or relative.
-    const raw = String(input.pageUrl).trim().slice(0, 2_048);
-    if (/^https?:\/\//i.test(raw)) {
-      pageUrl = normalizeUrl(raw, { label: 'Page URL' });
-    } else if (raw.startsWith('/')) {
-      pageUrl = raw;
-    } else {
-      pageUrl = raw;
-    }
+    // Page URL is auto-captured from the client; accept http(s) or a
+    // same-origin path. Query and fragment are removed. Anything else is
+    // dropped rather than stored raw.
+    pageUrl = sanitizeBugReportPageLocation(String(input.pageUrl), 'store');
   }
 
   let screenshotUrl: string | null = null;
@@ -494,8 +574,8 @@ export function shapeBugReportsForExport(
     severity: row.severity ?? null,
     title: row.title,
     description: row.description,
-    pageUrl: row.pageUrl ?? null,
-    pageContext: pageContextToString(row.pageContext),
+    pageUrl: presentPageLocation(row.pageUrl),
+    pageContext: pageContextToString(presentPageContextValue(row.pageContext)),
     screenshotUrl: row.screenshotUrl ?? null,
     reporterName: row.reporterName ?? null,
     reporterEmail: row.reporterEmail ?? null,
@@ -594,6 +674,8 @@ export function buildGitHubIssueBody(report: {
   severity?: string | null;
 }): string {
   const isFeedback = report.type === 'FEEDBACK';
+  const pageUrl = presentPageLocation(report.pageUrl);
+  const ctx = presentPageContextValue(report.pageContext);
   const lines: string[] = [
     isFeedback
       ? '## Feedback (from ConferenceOS)'
@@ -609,10 +691,9 @@ export function buildGitHubIssueBody(report: {
     `- **Clerk ID:** ${report.reporterClerkId?.trim() || '—'}`,
     '',
     '### Page context',
-    `- **Page URL:** ${report.pageUrl?.trim() || '—'}`,
+    `- **Page URL:** ${pageUrl?.trim() || '—'}`,
   ];
 
-  const ctx = report.pageContext;
   if (ctx && typeof ctx === 'object') {
     const c = ctx as BugReportPageContext;
     if (c.pathname) lines.push(`- **Pathname:** ${c.pathname}`);

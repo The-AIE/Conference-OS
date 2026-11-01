@@ -347,6 +347,20 @@ prompts.
 
 ## Triage submitted bug reports
 
+Signed-out visitors can submit a bug or a feedback note from the public site.
+Those rows have no Clerk id. Name and email are optional and are collected
+only so an organizer can follow up. Screenshot attachments stay limited to
+signed-in and demo sessions. Publishing a report to GitHub stays a manual
+triage action; anonymous reports are never published automatically.
+
+The stored page address keeps the site and path, or the relative path. The
+query string and fragment are removed when a report is captured, saved,
+exported, or copied into a GitHub issue. That removal does not read the title,
+description, or other free text, and it does not rewrite reports already in
+the database. A screenshot link keeps its query string so an upload signature
+still works. If a visitor closes the form after a failed attempt and opens it
+again, the previous error is cleared and the text they typed stays.
+
 1. Open **Bug reports** and filter by status, source, type, or page.
 2. Read the report, page context, reporter details, and available screenshot
    without exposing personal data in a public issue.

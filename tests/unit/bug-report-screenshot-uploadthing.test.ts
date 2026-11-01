@@ -142,7 +142,7 @@ describe('bugReportScreenshot UploadThing route (#1191)', () => {
     });
   });
 
-  describe('middleware — auth gate (matches BugReporterInner visibility)', () => {
+  describe('middleware — auth gate (signed-in or demo only; signed-out refused, #2341)', () => {
     it('rejects an unauthenticated non-demo caller', async () => {
       mocks.cookieGet.mockReturnValue(undefined);
       mocks.readDemoSessionCookies.mockResolvedValue({

@@ -159,6 +159,14 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
     method: "POST",
     exemptFromCustomDomainVariant: true,
   },
+  // Public bug / feedback widget (#2341). Same-origin fetch from
+  // BugReporter. Signed-in and demo submissions use a server action and
+  // do not depend on this entry.
+  {
+    path: "/api/public/bug-reports",
+    method: "POST",
+    exemptFromCustomDomainVariant: true,
+  },
 
   // --- Phase 6 (#791 round 2 review, MEDIUM finding) — media credentials
   // application. submitMediaRegistration() already calls assertNotBot()

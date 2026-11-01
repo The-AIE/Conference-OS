@@ -101,6 +101,8 @@ describe("BOTID_PROTECTED_PATHS (#951 route contract)", () => {
         "POST /api/subscribe",
         // Public contact form (#1123):
         "POST /api/public/contact",
+        // Public bug / feedback widget (#2341):
+        "POST /api/public/bug-reports",
         // Phase 6 (#791 round 2 review):
         "POST /events/*/media/apply",
         "POST /media/apply",

@@ -13,6 +13,7 @@ import {
   resolveClerkAdminRole,
 } from '@/lib/auth';
 import {
+  BUG_REPORT_UNAUTHORIZED_REASON,
   bugReportsToCsv,
   bugReportsToJson,
   createGitHubIssueFromBugReport,
@@ -30,6 +31,7 @@ import { InputSecurityError } from '@/lib/input-security';
 import { createLogger } from '@/lib/logger';
 
 const TRIAGE_PATH = '/organizer/bug-reports';
+const SIGN_IN_OR_DEMO_REQUIRED = 'Sign in or use demo mode to report a bug.';
 const GITHUB_MIRROR_TIMEOUT_MS = 10_000;
 const log = createLogger('qa-bug-report-mirror');
 
@@ -40,7 +42,12 @@ const fetchGitHubMirror: typeof fetch = (input, init) =>
   });
 
 export type SubmitBugReportResult =
-  { success: true; id: string } | { success: false; error: string };
+  | { success: true; id: string }
+  | {
+      success: false;
+      error: string;
+      reason?: typeof BUG_REPORT_UNAUTHORIZED_REASON;
+    };
 
 export type UpdateBugReportStatusResult =
   | { success: true; id: string; status: BugReportStatus }
@@ -76,8 +83,10 @@ async function isDemoSessionActive(): Promise<boolean> {
 }
 
 /**
- * Anyone who can open the widget may submit: demo-session visitors or
- * signed-in users. Fail closed when neither is present.
+ * Signed-in users and demo sessions. Fail closed otherwise.
+ * Signed-out visitors use POST /api/public/bug-reports (#2341), which is
+ * rate-limited. Do not open this action to anonymous callers — it has no
+ * per-IP limit and can mirror admin QA reports to GitHub.
  */
 async function assertCanSubmitBugReport(): Promise<{
   clerkId: string | null;
@@ -89,12 +98,12 @@ async function assertCanSubmitBugReport(): Promise<{
   }
 
   if (!isClerkConfigured) {
-    throw new Error('Sign in or use demo mode to report a bug.');
+    throw new Error(SIGN_IN_OR_DEMO_REQUIRED);
   }
 
   const user = await getCurrentUser();
   if (!user) {
-    throw new Error('Sign in or use demo mode to report a bug.');
+    throw new Error(SIGN_IN_OR_DEMO_REQUIRED);
   }
   return { clerkId: user.id };
 }
@@ -226,6 +235,13 @@ export async function submitBugReportAction(
   } catch (err) {
     if (err instanceof InputSecurityError) {
       return { success: false, error: err.message };
+    }
+    if (err instanceof Error && err.message === SIGN_IN_OR_DEMO_REQUIRED) {
+      return {
+        success: false,
+        error: err.message,
+        reason: BUG_REPORT_UNAUTHORIZED_REASON,
+      };
     }
     return {
       success: false,

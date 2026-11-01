@@ -551,6 +551,19 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
   {
+    path: "/api/public/bug-reports",
+    source: "src/app/api/public/bug-reports/route.ts",
+    audience: "public",
+    operations: [
+      {
+        method: "POST",
+        summary:
+          "Signed-out bug or feedback report into the organizer triage inbox (#2341). Rate limited; no screenshot; no GitHub publish.",
+        auth: "rate_limited_public",
+      },
+    ],
+  },
+  {
     path: "/api/public/contact",
     source: "src/app/api/public/contact/route.ts",
     audience: "public",

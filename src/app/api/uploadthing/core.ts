@@ -501,8 +501,9 @@ export const ourFileRouter = {
    * Bug / feedback reporter screenshot (#1191).
    *
    * Security boundary:
-   * - Auth: matches BugReporterInner visibility — signed-in Clerk user OR
-   *   active demo-session cookie. No event-scoped permission (a bug can be
+   * - Auth: signed-in Clerk user OR active demo-session cookie. The public
+   *   launcher is visible to signed-out visitors (#2341); this upload route
+   *   stays closed to them. No event-scoped permission (a bug can be
    *   reported from any page). Same gate as submitBugReportAction.
    * - Types: exact MIME routes only (png/jpeg/gif/webp; no SVG XSS vector).
    * - Cap: 8MB, single file — consistent with other image routes.
@@ -512,8 +513,8 @@ export const ourFileRouter = {
    */
   bugReportScreenshot: f(BUG_REPORT_SCREENSHOT_UPLOADTHING_ROUTES)
     .middleware(async ({ files }) => {
-      // Match BugReporterInner / assertCanSubmitBugReport: demo session OR
-      // signed-in user. Fail closed when neither is present.
+      // Demo session OR signed-in user. Fail closed when neither is present.
+      // Do not widen this to match the public launcher (#2341).
       // Demo session = cookie + Event.demoMode still on (#1210 / #387).
       let demoActive = false;
       try {

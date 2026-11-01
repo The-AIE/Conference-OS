@@ -50,11 +50,11 @@ describe("assertNotBot (#951)", () => {
 
     const result = await assertNotBot();
 
-    expect(result.ok).toBe(false);
-    expect(result).toMatchObject({
+    expect(result).toEqual({
       ok: false,
       error: expect.stringContaining("automated"),
     });
+    expect(result).not.toHaveProperty("reason");
   });
 
   it("relies solely on isBot, not isVerifiedBot — a bot BotID marks isBot:false (e.g. a verified crawler) passes, per this helper's own policy of trusting isBot alone", async () => {
@@ -119,5 +119,86 @@ describe("assertNotBot (#951)", () => {
       "bot_protection_check_failed",
       expect.objectContaining({ reason: "network unreachable" })
     );
+  });
+
+  it("fails CLOSED when checkBotId throws and failClosedOnError is set (#2341)", async () => {
+    mocks.checkBotId.mockRejectedValue(new Error("classifier down"));
+
+    const result = await assertNotBot({ failClosedOnError: true });
+
+    // A classifier outage is not a bot classification. Callers that fail
+    // closed must be able to answer 503 instead of 403.
+    expect(result).toEqual({
+      ok: false,
+      reason: "classifier_error",
+      error: "We couldn't verify this request. Please try again in a moment.",
+    });
+    expect(mocks.logWarn).toHaveBeenCalledWith(
+      "bot_protection_check_failed",
+      expect.objectContaining({ failClosedOnError: true })
+    );
+  });
+
+  it("labels a positive classification as reason bot when fail-closed (#2341)", async () => {
+    mocks.checkBotId.mockResolvedValue({
+      isHuman: false,
+      isBot: true,
+      isVerifiedBot: false,
+      bypassed: false,
+    });
+
+    const result = await assertNotBot({ failClosedOnError: true });
+
+    expect(result).toEqual({
+      ok: false,
+      reason: "bot",
+      error: expect.stringContaining("automated"),
+    });
+  });
+
+  it.each([
+    ["undefined", undefined],
+    ["null", null],
+    ["empty object", {}],
+    ["isBot null", { isBot: null }],
+    ["isBot undefined", { isBot: undefined }],
+    ["isBot string false", { isBot: "false" }],
+    ["isBot string true", { isBot: "true" }],
+    ["isBot zero", { isBot: 0 }],
+    ["non-object", "false"],
+  ])(
+    "fail-closed treats a malformed classifier result (%s) as classifier_error (#2341)",
+    async (_label, value) => {
+      mocks.checkBotId.mockResolvedValue(value);
+
+      const result = await assertNotBot({ failClosedOnError: true });
+
+      expect(result).toEqual({
+        ok: false,
+        reason: "classifier_error",
+        error: "We couldn't verify this request. Please try again in a moment.",
+      });
+    },
+  );
+
+  it("default callers are unchanged for a malformed classifier result (#2341)", async () => {
+    // A truthy non-boolean is still a bot block, with no reason field.
+    mocks.checkBotId.mockResolvedValue({ isBot: "false" });
+
+    const truthy = await assertNotBot();
+
+    expect(truthy).toEqual({
+      ok: false,
+      error: expect.stringContaining("automated"),
+    });
+    expect(truthy).not.toHaveProperty("reason");
+
+    // A falsy non-boolean still fail-opens. Do not validate this path.
+    mocks.logWarn.mockClear();
+    mocks.checkBotId.mockResolvedValue({});
+    const empty = await assertNotBot();
+
+    expect(empty).toEqual({ ok: true });
+    expect(mocks.logWarn).not.toHaveBeenCalled();
   });
 });

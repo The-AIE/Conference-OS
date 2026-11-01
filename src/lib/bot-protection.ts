@@ -40,22 +40,79 @@ import "server-only";
 import { checkBotId } from "botid/server";
 import { logWarn } from "@/lib/logger";
 
-export type BotProtectionResult = { ok: true } | { ok: false; error: string };
+/**
+ * `classifier_error` is only produced when `failClosedOnError` is set and
+ * the check cannot be evaluated: `checkBotId` throws, or the resolved value
+ * is not an object whose `isBot` is exactly a boolean. `bot` is `isBot`
+ * exactly `true` on that same path. Default callers omit `reason` and keep
+ * `{ ok: false, error }`.
+ */
+export type BotDenialReason = "bot" | "classifier_error";
+
+export type BotProtectionResult =
+  | { ok: true }
+  | { ok: false; error: string; reason?: BotDenialReason };
 
 const BOT_BLOCKED_MESSAGE =
   "This request looks automated and was blocked. If you're a real person seeing this, please try again or contact the organizers.";
 
+export type AssertNotBotOptions = {
+  /**
+   * When the check cannot be evaluated, reject instead of allowing.
+   * That is a thrown `checkBotId`, or a resolved value whose `isBot` is
+   * not exactly boolean true or false. Default false preserves #951:
+   * BotID is additive and must not lock out a legitimate user when the
+   * classifier itself errors. Anonymous bug reports pass true (#2341):
+   * an unevaluable check must not allow the write.
+   */
+  failClosedOnError?: boolean;
+};
+
+const BOT_CHECK_FAILED_MESSAGE =
+  "We couldn't verify this request. Please try again in a moment.";
+
 /**
- * Returns `{ ok: false }` only when BotID positively classifies the current
- * request as a bot. Any error while checking classifies as `{ ok: true }`
- * (fail open) rather than blocking a real user or an unconfigured
- * environment.
+ * BotID's types say `isBot` is boolean. The installed runtime copies the
+ * classifier field through without that check, so a falsy non-boolean
+ * (`null`, a missing field, `0`) would otherwise fail open.
  */
-export async function assertNotBot(): Promise<BotProtectionResult> {
+function isBooleanIsBot(value: unknown): value is { isBot: boolean } {
+  if (typeof value !== "object" || value === null) return false;
+  return typeof (value as { isBot?: unknown }).isBot === "boolean";
+}
+
+/**
+ * Returns `{ ok: false }` when BotID positively classifies the current
+ * request as a bot. A classifier error is `{ ok: true }` (fail open)
+ * unless `failClosedOnError` is set. That path stays fail-closed, but it
+ * is not a bot verdict: `{ ok: false, reason: "classifier_error" }` when
+ * the check throws or `isBot` is not exactly a boolean, versus
+ * `{ ok: false, reason: "bot" }` when `isBot` is exactly `true`.
+ * Default callers do not receive `reason` and still use truthiness.
+ */
+export async function assertNotBot(
+  options?: AssertNotBotOptions,
+): Promise<BotProtectionResult> {
+  const failClosed = options?.failClosedOnError === true;
   try {
     const verification = await checkBotId();
+    if (failClosed && !isBooleanIsBot(verification)) {
+      logWarn("bot_protection_check_failed", {
+        scope: "bot-protection",
+        code: "BOT_PROTECTION_CHECK_FAILED",
+        reason: "malformed classifier result",
+        failClosedOnError: true,
+      });
+      return {
+        ok: false,
+        error: BOT_CHECK_FAILED_MESSAGE,
+        reason: "classifier_error",
+      };
+    }
     if (verification.isBot) {
-      return { ok: false, error: BOT_BLOCKED_MESSAGE };
+      return failClosed
+        ? { ok: false, error: BOT_BLOCKED_MESSAGE, reason: "bot" }
+        : { ok: false, error: BOT_BLOCKED_MESSAGE };
     }
     return { ok: true };
   } catch (error) {
@@ -63,7 +120,15 @@ export async function assertNotBot(): Promise<BotProtectionResult> {
       scope: "bot-protection",
       code: "BOT_PROTECTION_CHECK_FAILED",
       reason: error instanceof Error ? error.message : String(error),
+      failClosedOnError: failClosed,
     });
+    if (failClosed) {
+      return {
+        ok: false,
+        error: BOT_CHECK_FAILED_MESSAGE,
+        reason: "classifier_error",
+      };
+    }
     return { ok: true };
   }
 }

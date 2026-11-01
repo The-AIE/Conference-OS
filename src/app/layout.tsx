@@ -246,7 +246,7 @@ export default async function RootLayout({
             </Suspense>
             {children}
             <StickyCountdownBar />
-            {/* In-app bug reporter (#291): demo session or signed-in users */}
+            {/* In-app bug reporter (#291, #2341): every visitor. Screenshots stay signed-in or demo. */}
             <BugReporter />
             {/* #74 B33: register attendee PWA service worker */}
             <PwaRegister />

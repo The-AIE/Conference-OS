@@ -127,6 +127,70 @@ describe('bug reports (#291 / #292 core)', () => {
       expect(caseInsensitive.severity).toBeNull();
     });
 
+    it('rejects title, description, name, and email past the hard caps (#2341)', () => {
+      // These limits live in normalizeCreateBugReportInput (and normalizeEmail).
+      // Raising or deleting a cap makes the matching assertion fail.
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'T'.repeat(201),
+          description: 'short',
+        })
+      ).toThrow(InputSecurityError);
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'T'.repeat(200),
+          description: 'short',
+        })
+      ).not.toThrow();
+
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'short',
+          description: 'D'.repeat(20_001),
+        })
+      ).toThrow(InputSecurityError);
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'short',
+          description: 'D'.repeat(20_000),
+        })
+      ).not.toThrow();
+
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'short',
+          description: 'short',
+          reporterName: 'N'.repeat(121),
+        })
+      ).toThrow(/Name must be 120 characters or fewer/);
+      expect(
+        normalizeCreateBugReportInput({
+          title: 'short',
+          description: 'short',
+          reporterName: 'N'.repeat(120),
+        }).reporterName
+      ).toHaveLength(120);
+
+      const overEmail = `${'a'.repeat(243)}@example.com`;
+      const atEmail = `${'a'.repeat(242)}@example.com`;
+      expect(overEmail).toHaveLength(255);
+      expect(atEmail).toHaveLength(254);
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'short',
+          description: 'short',
+          reporterEmail: overEmail,
+        })
+      ).toThrow(/Email must be 254 characters or fewer/);
+      expect(
+        normalizeCreateBugReportInput({
+          title: 'short',
+          description: 'short',
+          reporterEmail: atEmail,
+        }).reporterEmail
+      ).toBe(atEmail);
+    });
+
     it('rejects invalid type and severity with InputSecurityError', () => {
       expect(() =>
         normalizeCreateBugReportInput({
@@ -220,6 +284,106 @@ describe('bug reports (#291 / #292 core)', () => {
       expect(normalized.pageContext?.userAgent?.length).toBe(1_024);
       expect(normalized.pageContext).not.toHaveProperty('evil');
       expect(normalized.reporterEmail).toBeNull();
+    });
+
+    it.each([
+      [
+        'query only',
+        'https://example.com/events/demo/register?token=query-only-token',
+        '/events/demo/register?token=query-only-token',
+        'query-only-token',
+      ],
+      [
+        'fragment only',
+        'https://example.com/events/demo/register#fragment-only-token',
+        '/events/demo/register#fragment-only-token',
+        'fragment-only-token',
+      ],
+      [
+        'query and fragment',
+        'https://example.com/events/demo/register?token=combined-query-token#combined-fragment-token',
+        '/events/demo/register?token=combined-query-token#combined-fragment-token',
+        'combined-query-token',
+      ],
+    ])(
+      'drops the %s from an absolute page URL and from nested context',
+      (_label, absolute, relative, token) => {
+        const normalized = normalizeCreateBugReportInput({
+          title: 'Token in the address',
+          description: 'The typed note may still say token=free-text-token.',
+          pageUrl: absolute,
+          pageContext: {
+            pathname: relative,
+            pageUrl: absolute,
+            viewport: { width: 800, height: 600 },
+          },
+          screenshotUrl:
+            'https://cdn.example.com/shot.png?signature=synthetic-upload-sig',
+        });
+
+        expect(normalized.pageUrl).toBe(
+          'https://example.com/events/demo/register',
+        );
+        expect(normalized.pageContext?.pathname).toBe('/events/demo/register');
+        expect(normalized.pageContext?.pageUrl).toBe(
+          'https://example.com/events/demo/register',
+        );
+        expect(normalized.screenshotUrl).toBe(
+          'https://cdn.example.com/shot.png?signature=synthetic-upload-sig',
+        );
+        expect(normalized.description).toContain('free-text-token');
+        expect(JSON.stringify(normalized.pageContext)).not.toContain(token);
+        expect(normalized.pageUrl).not.toContain(token);
+      },
+    );
+
+    it('keeps a relative path and drops its query and fragment', () => {
+      const normalized = normalizeCreateBugReportInput({
+        title: 'Relative address',
+        description: 'Only the path is useful.',
+        pageUrl: '/events/demo/register?token=relative-query#relative-fragment',
+        pageContext: {
+          pathname: '/events/demo/register?token=relative-query#relative-fragment',
+          pageUrl: '/events/demo/register?token=relative-query#relative-fragment',
+        },
+      });
+
+      expect(normalized.pageUrl).toBe('/events/demo/register');
+      expect(normalized.pageContext).toMatchObject({
+        pathname: '/events/demo/register',
+        pageUrl: '/events/demo/register',
+      });
+      expect(JSON.stringify(normalized)).not.toContain('relative-query');
+      expect(JSON.stringify(normalized)).not.toContain('relative-fragment');
+    });
+
+    it('rejects an absolute page URL that carries credentials', () => {
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'Credentialed address',
+          description: 'Must not store the userinfo.',
+          pageUrl: 'https://user:secret-pass@example.com/events/demo?token=cred-token',
+        }),
+      ).toThrow(InputSecurityError);
+    });
+
+    it('drops a malformed page URL instead of storing the raw value', () => {
+      const normalized = normalizeCreateBugReportInput({
+        title: 'Malformed address',
+        description: 'Unsafe locations are not page context.',
+        pageUrl: 'javascript:alert(1)?token=unsafe-token',
+        pageContext: {
+          pathname: 'javascript:alert(1)?token=unsafe-path-token',
+          pageUrl: 'not a url ?token=unsafe-context-token',
+        },
+      });
+
+      expect(normalized.pageUrl).toBeNull();
+      expect(normalized.pageContext?.pathname).toBeUndefined();
+      expect(normalized.pageContext?.pageUrl).toBeUndefined();
+      expect(JSON.stringify(normalized)).not.toContain('unsafe-token');
+      expect(JSON.stringify(normalized)).not.toContain('unsafe-path-token');
+      expect(JSON.stringify(normalized)).not.toContain('unsafe-context-token');
     });
 
     it('normalizePageContext rejects non-objects', () => {
@@ -419,6 +583,80 @@ describe('bug reports (#291 / #292 core)', () => {
       expect(body).toContain('user_ada');
       expect(body).toContain('390×844');
       expect(body).toContain('br_1');
+    });
+
+    it('redacts a legacy structured page location on export without scanning free text', () => {
+      const legacy = sampleRow({
+        title: 'Legacy row',
+        description: 'The note itself says token=free-text-token.',
+        pageUrl:
+          'https://example.com/events/demo/register?token=legacy-query#legacy-fragment',
+        pageContext: {
+          pathname: '/events/demo/register?token=legacy-path-query#legacy-path-fragment',
+          pageUrl:
+            'https://example.com/events/demo/register?token=legacy-context-query#legacy-context-fragment',
+          viewport: { width: 390, height: 844 },
+        },
+        screenshotUrl:
+          'https://cdn.example.com/shot.png?signature=legacy-upload-sig',
+      });
+
+      const shaped = shapeBugReportsForExport([legacy]);
+      const serialized = `${bugReportsToJson([legacy])}\n${bugReportsToCsv([legacy])}`;
+
+      expect(shaped[0]?.pageUrl).toBe(
+        'https://example.com/events/demo/register',
+      );
+      expect(shaped[0]?.pageContext).toContain('/events/demo/register');
+      expect(shaped[0]?.pageContext).toContain('390');
+      expect(shaped[0]?.screenshotUrl).toBe(
+        'https://cdn.example.com/shot.png?signature=legacy-upload-sig',
+      );
+      expect(serialized).toContain('free-text-token');
+      expect(serialized).toContain('legacy-upload-sig');
+      for (const token of [
+        'legacy-query',
+        'legacy-fragment',
+        'legacy-path-query',
+        'legacy-path-fragment',
+        'legacy-context-query',
+        'legacy-context-fragment',
+      ]) {
+        expect(serialized).not.toContain(token);
+      }
+    });
+
+    it('redacts a legacy page location in the GitHub mirror independently of export', () => {
+      const body = buildGitHubIssueBody(
+        sampleRow({
+          pageUrl:
+            'https://user:mirror-secret@example.com/events/demo/register?token=mirror-query#mirror-fragment',
+          pageContext: {
+            pathname:
+              '/events/demo/register?token=mirror-path-query#mirror-path-fragment',
+            pageUrl:
+              'https://example.com/events/demo/register?token=mirror-context-query',
+            viewport: { width: 390, height: 844 },
+          },
+          screenshotUrl:
+            'https://cdn.example.com/shot.png?signature=mirror-upload-sig',
+        }),
+      );
+
+      expect(body).toContain('https://example.com/events/demo/register');
+      expect(body).toContain('/events/demo/register');
+      expect(body).toContain('mirror-upload-sig');
+      expect(body).toContain('390×844');
+      for (const token of [
+        'mirror-secret',
+        'mirror-query',
+        'mirror-fragment',
+        'mirror-path-query',
+        'mirror-path-fragment',
+        'mirror-context-query',
+      ]) {
+        expect(body).not.toContain(token);
+      }
     });
 
     it('mirrors a FEEDBACK report with a feedback title/label, not bug (Codex review)', async () => {

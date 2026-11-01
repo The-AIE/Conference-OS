@@ -52,6 +52,7 @@ import {
   getQaPageFeedbackAction,
   submitBugReportAction,
 } from '@/app/(admin)/organizer/bug-reports/actions';
+import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 
 describe('QA walkthrough feedback lookup (#1302)', () => {
   beforeEach(() => {
@@ -205,6 +206,57 @@ describe('QA walkthrough feedback lookup (#1302)', () => {
       }),
     ).resolves.toEqual({ success: true, id: 'report-4' });
     expect(create).toHaveBeenCalled();
+    expect(createGitHubIssueFromBugReport).not.toHaveBeenCalled();
+  });
+
+  it('still rejects a signed-out caller with no demo session (#2341)', async () => {
+    vi.mocked(readDemoSessionCookies).mockResolvedValueOnce({
+      active: false,
+      eventSlug: null,
+    });
+    getCurrentUser.mockResolvedValue(null);
+
+    const result = await submitBugReportAction({
+      title: 'Anonymous bypass',
+      description: 'This must not land through the signed-in action.',
+    });
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Sign in or use demo mode to report a bug.',
+      reason: 'unauthorized',
+    });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('still attributes a signed-in submission to the Clerk user when demo is off', async () => {
+    vi.mocked(readDemoSessionCookies).mockResolvedValueOnce({
+      active: false,
+      eventSlug: null,
+    });
+    getCurrentUser.mockResolvedValue({
+      id: 'user_signed_in',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      email: 'ada@example.com',
+    });
+    create.mockResolvedValue({ id: 'report-signed-in' });
+    isGitHubBugReportConfigured.mockReturnValue(false);
+
+    await expect(
+      submitBugReportAction({
+        title: 'Signed in bug',
+        description: 'The schedule filter drops sessions.',
+      }),
+    ).resolves.toEqual({ success: true, id: 'report-signed-in' });
+
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          reporterClerkId: 'user_signed_in',
+        }),
+      }),
+    );
     expect(createGitHubIssueFromBugReport).not.toHaveBeenCalled();
   });
 });

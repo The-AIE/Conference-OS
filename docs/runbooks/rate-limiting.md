@@ -48,6 +48,13 @@ Resolution order in `clientIpFromRequest` / `clientIpFromHeaders`:
 
 Production sits behind Vercel; do not invent a second IP trust model per route.
 
+`POST /api/public/bug-reports` (bucket `public:bug-report`, #2341) uses
+preset `publicSensitive` (5 requests per 60 seconds, fail closed — stricter
+than `publicBurst`). `rateLimitResponse` maps exhaustion to 429 and a limiter
+backend error to 503. When `clientIpFromRequest` returns `"unknown"` or a
+blank address, the route returns 503 before `checkRateLimitPreset`, so the
+shared `"unknown"` bucket never accumulates, and it does not write a report.
+
 ## Monitoring
 
 Structured logs (JSON via `@/lib/logger`):
