@@ -196,6 +196,48 @@ webhook): **[email-deliverability.md](./email-deliverability.md)** (#97).
 4. Enable Vercel Speed Insights (RUM) + set up Lighthouse CI budgets in GitHub Actions (BACKLOG S-6).
 5. Deploy. Verify: `/` renders, `/organizer` requires sign-in, Stripe webhook test event returns 200.
 
+### Deploy Button
+
+[Deploy ConferenceOS to Vercel](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FThe-AIE%2Fconference-os&project-name=conference-os&repository-name=conference-os&stores=%5B%7B%22type%22%3A%22integration%22%2C%22integrationSlug%22%3A%22neon%22%2C%22productSlug%22%3A%22neon%22%7D%5D&env=SECRETS_ENCRYPTION_KEY&envDescription=Generate%20SECRETS_ENCRYPTION_KEY%20with%20openssl%20rand%20-base64%2032.%20It%20encrypts%20integration%20secrets%20at%20rest.&envLink=https%3A%2F%2Fgithub.com%2FThe-AIE%2Fconference-os%2Fblob%2Fmain%2Fdocs%2Frunbooks%2Fproduction-setup.md%23deploy-button&demo-title=ConferenceOS&demo-description=Multi-event%20conference%20operating%20system%20for%20registration%2C%20ticketing%2C%20CFP%2C%20sponsors%2C%20and%20the%20organizer%20back%20office.&demo-url=https%3A%2F%2Fdemo.conferenceos.io)
+
+The button clones `https://github.com/The-AIE/conference-os` (private until #2238) and opens Vercel's project creation flow. The `stores` parameter provisions Neon. `productSlug` is `neon`, from the Marketplace product at <https://vercel.com/marketplace/neon/neon> (`vc i neon/neon`). Vercel's parameter contract is <https://vercel.com/docs/deploy-button/source>. `integration-ids` is empty: Clerk and Resend `oac_` ids live in the Vercel Integrations Console (<https://vercel.com/docs/deploy-button/integrations>) and are not on the public Marketplace pages. Leave them empty until a signed-in console read supplies them. Do not invent an id.
+
+The button prompts for `SECRETS_ENCRYPTION_KEY` (`openssl rand -base64 32`). That name is not injected by Neon, Clerk, or Resend.
+
+On Vercel, when `NEXT_PUBLIC_APP_URL` is unset, `scripts/build.mjs` assigns `https://$VERCEL_PROJECT_PRODUCTION_URL` for both `VERCEL_ENV=production` and `VERCEL_ENV=preview`. It never reads `VERCEL_URL`. An explicit value is still preferred for a custom domain. `npm run bootstrap` treats the variable as satisfied when `VERCEL=1`, `VERCEL_ENV` is production or preview, and `VERCEL_PROJECT_PRODUCTION_URL` is present. Off Vercel, a missing `NEXT_PUBLIC_APP_URL` still fails the required check.
+
+#### Environment variables each integration injects
+
+Per the vendors' published docs, not yet observed on a throwaway project.
+
+Neon, Vercel-managed native integration (the `stores` product above): <https://neon.com/docs/guides/vercel-managed-integration#environment-variables-set-by-the-integration>
+
+- `DATABASE_URL` — pooled connection string
+- `DATABASE_URL_UNPOOLED` — direct connection string
+- `PGHOST`, `PGHOST_UNPOOLED`, `PGUSER`, `PGDATABASE`, `PGPASSWORD`
+- `POSTGRES_*` — legacy names for old Vercel Postgres templates
+- `NEON_AUTH_BASE_URL`, `VITE_NEON_AUTH_URL` — only when Managed Better Auth is enabled
+- `NEON_REALTIME_URL`, `NEON_REALTIME_SECRET` — only when Realtime is enabled
+
+The Neon-managed "link an existing account" integration documents the same `DATABASE_URL` and `DATABASE_URL_UNPOOLED` names, plus legacy `POSTGRES_URL` and `PG*` variables: <https://neon.com/docs/guides/neon-managed-vercel-integration>. The Deploy Button store is the native product, so the Vercel-managed list is the one that applies to the button.
+
+Clerk Marketplace integration: <https://clerk.com/docs/guides/development/integrations/platforms/vercel-marketplace>
+
+- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`
+- `CLERK_SECRET_KEY`
+
+Resend's Vercel integration listing says the connected project receives `RESEND_API_KEY`: <https://vercel.com/integrations/resend>. The Marketplace guide at <https://resend.com/docs/guides/vercel-marketplace-integration> says the install provisions an API key and does not print the variable name.
+
+ConferenceOS requires the canonical names `DATABASE_URL`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, and `RESEND_API_KEY`. A different injected name is a stop, not an alias (#229). `validateCanonicalDatabaseUrlSource` in `src/lib/database-url.ts` fails closed when `DATABASE_URL` is unset and any of these sidecars is set: `conferenceos_DATABASE_URL`, `conferenceos_POSTGRES_URL`, `conferenceos_POSTGRES_PRISMA_URL`, `POSTGRES_URL`, `POSTGRES_PRISMA_URL`, `POSTGRES_URL_NON_POOLING`, `DATABASE_URL_UNPOOLED`. The app reads unprefixed `DATABASE_URL` only.
+
+Regenerate the link above and compare it to this section's anchor:
+
+```bash
+npm run check:deploy-button
+```
+
+The README does not include this button yet. A first deployment is Production and still fails today's production gates until #2444 slice 4.
+
 ## 10. Post-deploy verification checklist
 
 - [ ] `npm run bootstrap -- --prod` exits 0 (run locally with prod env pulled via `vercel env pull`)

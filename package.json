@@ -60,6 +60,7 @@
     "scale:bar:check": "node scripts/scale-bar-check.mjs",
     "check:stale-test-dates": "node scripts/check-stale-test-dates.mjs",
     "check:changed-code-test-ratchet": "node scripts/check-changed-code-test-ratchet.mjs",
+    "check:deploy-button": "node scripts/deploy-button-url.mjs --check",
     "manifest:real-content-digests": "node scripts/update-real-content-manifest-digests.mjs"
   },
   "prisma": {

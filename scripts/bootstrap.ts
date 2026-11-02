@@ -18,6 +18,10 @@
  */
 
 import { execSync } from 'child_process';
+import { isMainModule } from './lib/is-main.mjs';
+import { vercelSuppliesPublicAppUrl } from './build-app-url.mjs';
+
+export { vercelSuppliesPublicAppUrl };
 import {
   databaseAuthFailureHint,
   isProductionDatabaseHost,
@@ -196,6 +200,7 @@ const CHECKS: Check[] = [
 
 const pad = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s.padEnd(n));
 
+function main() {
 let missingRequired = 0;
 const rows: string[] = [];
 const featureGaps = new Map<string, string[]>();
@@ -205,6 +210,16 @@ for (const c of CHECKS) {
   const treatRequired = c.level === 'required' || (c.level === 'required-prod' && isProd);
   let status: string;
   let note = '';
+
+  if (c.key === 'NEXT_PUBLIC_APP_URL' && (!raw || raw.trim() === '')) {
+    const supplied = vercelSuppliesPublicAppUrl(process.env);
+    if (supplied.satisfied) {
+      status = '✓';
+      note = `Satisfied by ${supplied.source} because VERCEL=1. An explicit NEXT_PUBLIC_APP_URL is still preferred for custom domains.`;
+      rows.push(`${pad(status, 15)} ${pad(c.key, 36)} ${note}`);
+      continue;
+    }
+  }
 
   if (!raw || raw.trim() === '') {
     status = treatRequired ? '✗ MISSING' : c.level === 'feature' ? '○ unset' : '△ unset (ok outside prod)';
@@ -335,3 +350,8 @@ rows.forEach(r => console.log(r));
     : '✓ READY — all required configuration present.'));
   process.exit(missingRequired ? 1 : 0);
 })();
+}
+
+if (isMainModule(import.meta.url)) {
+  main();
+}

@@ -9,10 +9,10 @@ import { describe, expect, it } from 'vitest';
 const repoRoot = path.resolve(__dirname, '../..');
 const tsxCli = path.join(repoRoot, 'node_modules/tsx/dist/cli.mjs');
 
-function runDoctor(
+function runDoctorResult(
   args: string[],
   keys: Record<string, string>,
-): string {
+) {
   const result = spawnSync(
     process.execPath,
     [tsxCli, 'scripts/bootstrap.ts', ...args],
@@ -29,6 +29,14 @@ function runDoctor(
   );
 
   expect(result.error).toBeUndefined();
+  return result;
+}
+
+function runDoctor(
+  args: string[],
+  keys: Record<string, string>,
+): string {
+  const result = runDoctorResult(args, keys);
   return `${result.stdout}${result.stderr}`;
 }
 
@@ -199,6 +207,47 @@ describe('bootstrap production key validation', () => {
     const output = runDoctor([], keys);
 
     expect(output).toContain('Clerk not fully configured');
+  });
+
+  it('fails off Vercel when NEXT_PUBLIC_APP_URL is missing', () => {
+    const result = runDoctorResult([], {});
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(1);
+    expectStatus(output, 'NEXT_PUBLIC_APP_URL', '✗ MISSING');
+    expect(output).toContain('NOT READY');
+  });
+
+  it('treats NEXT_PUBLIC_APP_URL as satisfied on a Vercel preview that has VERCEL_PROJECT_PRODUCTION_URL', () => {
+    const output = runDoctor([], {
+      VERCEL: '1',
+      VERCEL_ENV: 'preview',
+      VERCEL_PROJECT_PRODUCTION_URL: 'conference-os.vercel.app',
+    });
+
+    expectStatus(output, 'NEXT_PUBLIC_APP_URL', '✓');
+    expect(output).toContain(
+      'Satisfied by VERCEL_PROJECT_PRODUCTION_URL because VERCEL=1.',
+    );
+    expect(output).toContain(
+      'An explicit NEXT_PUBLIC_APP_URL is still preferred for custom domains.',
+    );
+  });
+
+  it('reports NEXT_PUBLIC_APP_URL missing on a Vercel preview that has only VERCEL_URL', () => {
+    const result = runDoctorResult([], {
+      VERCEL: '1',
+      VERCEL_ENV: 'preview',
+      VERCEL_URL: 'feat-2445.vercel.app',
+      DATABASE_URL:
+        'postgresql://app:local@127.0.0.1:1/conference?sslmode=require&connect_timeout=1',
+    });
+    const output = `${result.stdout}${result.stderr}`;
+
+    expectStatus(output, 'NEXT_PUBLIC_APP_URL', '✗ MISSING');
+    expectStatus(output, 'DATABASE_URL', '✓');
+    expect(result.status).toBe(1);
+    expect(output).toContain('NOT READY');
   });
 
   it('does not warn when both Clerk keys are valid for the mode', () => {

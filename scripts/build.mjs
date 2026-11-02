@@ -25,6 +25,7 @@ import {
   skipMigrateDeployMessage,
 } from "./migrate-deploy-policy.mjs";
 import { assertBuildHardeningPass } from "./hardening-pass.mjs";
+import { assignNextPublicAppUrl } from "./build-app-url.mjs";
 
 /**
  * A fail-closed gate has to be diagnosable, or it stops being a gate and
@@ -163,6 +164,10 @@ async function main() {
       "scripts/build.mjs may apply schema only inside a recognized Vercel build. Use npm run build locally."
     );
   }
+
+  // Only when unset. Off this branch (VERCEL !== 1) the script has already
+  // thrown, so a local build does not rewrite the variable.
+  assignNextPublicAppUrl(process.env);
 
   // Site hardening pass (issue #667): registers existing fail-closed guards
   // (Clerk production keys #120, DB isolation #229, secrets encryption key

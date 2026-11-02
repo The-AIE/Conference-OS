@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { describe, expect, it } from "vitest";
+import { assignNextPublicAppUrl } from "../../scripts/build-app-url.mjs";
 import {
   DEFAULT_PUBLIC_APP_ORIGIN,
   publicAppUrl,
@@ -29,6 +30,23 @@ describe("resolvePublicAppOrigin", () => {
     const origin = resolvePublicAppOrigin({ NODE_ENV: "production" });
     expect(origin).toBe(DEFAULT_PUBLIC_APP_ORIGIN);
     expect(origin).not.toContain("conference-os.com");
+  });
+
+  it("resolves a preview to the production host after the build assignment", () => {
+    // The build assigns NEXT_PUBLIC_APP_URL from VERCEL_PROJECT_PRODUCTION_URL
+    // on preview. VERCEL_URL is not the assigned origin.
+    const env = {
+      VERCEL_ENV: "preview",
+      VERCEL_PROJECT_PRODUCTION_URL: "conference-os.vercel.app",
+      VERCEL_URL: "feat-2445.vercel.app",
+    };
+    const assigned = assignNextPublicAppUrl(env, () => {});
+    expect(assigned.assigned).toBe(true);
+    expect(assigned.source).toBe("VERCEL_PROJECT_PRODUCTION_URL");
+    const origin = resolvePublicAppOrigin(env);
+    expect(origin).toBe("https://conference-os.vercel.app");
+    expect(origin).not.toBe("https://demo.conferenceos.io");
+    expect(origin).not.toBe(DEFAULT_PUBLIC_APP_ORIGIN);
   });
 
   it("uses localhost in development when nothing else is set", () => {
