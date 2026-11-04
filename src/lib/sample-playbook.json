@@ -169,28 +169,28 @@
     },
     {
       "title": "Set ticket tiers, prices and capacity in ConferenceOS",
-      "dueOffsetDays": -180,
+      "dueOffsetDays": -205,
       "milestone": "Tickets & registration",
       "priority": "MEDIUM",
-      "description": "Owner: Registration lead\nGate: Before on-sale\nSource: §06",
+      "description": "Owner: Registration lead\nGate: 2026-09-25\nSource: §06",
       "sectionNumber": "06",
       "sourceNumber": 19
     },
     {
       "title": "Write the terms of sale and refund policy",
-      "dueOffsetDays": -180,
+      "dueOffsetDays": -205,
       "milestone": "Tickets & registration",
       "priority": "HIGH",
-      "description": "Owner: Event lead\nGate: Before on-sale\nSource: §06",
+      "description": "Owner: Event lead\nGate: 2026-09-25\nSource: §06",
       "sectionNumber": "06",
       "sourceNumber": 20
     },
     {
       "title": "Open early-bird ticket sales",
-      "dueOffsetDays": -185,
+      "dueOffsetDays": -199,
       "milestone": "Tickets & registration",
       "priority": "MEDIUM",
-      "description": "Owner: Registration lead\nGate: October 2026\nSource: §06",
+      "description": "Owner: Registration lead\nGate: 2026-10-01\nSource: §06",
       "sectionNumber": "06",
       "sourceNumber": 21
     },
@@ -322,10 +322,10 @@
     },
     {
       "title": "Verify the sending domain for event email",
-      "dueOffsetDays": -180,
+      "dueOffsetDays": -200,
       "milestone": "Platform",
       "priority": "HIGH",
-      "description": "Owner: Platform lead\nGate: Before on-sale\nSource: §08",
+      "description": "Owner: Platform lead\nGate: 2026-09-30\nSource: §08",
       "sectionNumber": "08",
       "sourceNumber": 36
     },

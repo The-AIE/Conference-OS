@@ -172,6 +172,16 @@ describe('sample plan-of-record Playbook', () => {
     expect(samplePlaybookJson).toEqual(built.catalog);
   });
 
+  it('schedules on-sale prerequisites before tickets go on sale', () => {
+    const due = new Map(
+      PLAYBOOK_SAMPLE_PLAN_OF_RECORD.items.map((i) => [i.sourceNumber, i.dueOffsetDays])
+    );
+    const onSale = due.get(21)!;
+    for (const prerequisite of [19, 20, 36]) {
+      expect(due.get(prerequisite)!).toBeLessThan(onSale);
+    }
+  });
+
   it('binds the sample figures to sections the sample has', () => {
     const numbers = new Set(
       PLAYBOOK_SAMPLE_PLAN_OF_RECORD.sections?.map((sec) => sec.sectionNumber)
