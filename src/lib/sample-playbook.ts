@@ -100,6 +100,27 @@ export type SamplePlaybookCatalog = {
   supersededPairs: PlaybookSupersededPair[];
 };
 
+/** "205 days before the event", "the day of the event", "30 days after the event". */
+export function relativeDue(dueOffsetDays: number): string {
+  if (dueOffsetDays === 0) return 'the day of the event';
+  const n = Math.abs(dueOffsetDays);
+  const days = n === 1 ? '1 day' : `${n} days`;
+  return dueOffsetDays < 0 ? `${days} before the event` : `${days} after the event`;
+}
+
+/**
+ * The plan's gate column holds calendar dates for the fictional event. A
+ * project created from the Playbook re-anchors due dates to its own event,
+ * so the description says when the task is due relative to the event instead
+ * of repeating a date that would not move with it.
+ */
+function relativeGateDescription(description: string, dueOffsetDays: number): string {
+  return description
+    .split('\n')
+    .map((line) => (line.startsWith('Gate: ') ? `Due: ${relativeDue(dueOffsetDays)}` : line))
+    .join('\n');
+}
+
 export function buildSamplePlaybookCatalog(
   html: string
 ): { ok: true; catalog: SamplePlaybookCatalog } | { ok: false; error: string } {
@@ -111,7 +132,7 @@ export function buildSamplePlaybookCatalog(
     .map((t) => ({
       sourceNumber: t.sourceNumber,
       title: t.title,
-      description: t.description,
+      description: relativeGateDescription(t.description, t.dueOffsetDays),
       owner: t.owner,
       gate: t.gate,
       milestone: t.milestone,
@@ -128,7 +149,14 @@ export function buildSamplePlaybookCatalog(
       name: SAMPLE_PLAYBOOK_NAME,
       description: SAMPLE_PLAYBOOK_DESCRIPTION,
       derivedFromAnchorDate: ATA_2027_EVENT_START,
-      items: importedTasksToTemplateItems(plan.tasks),
+      items: importedTasksToTemplateItems(plan.tasks).map((item) =>
+        item.description
+          ? {
+              ...item,
+              description: relativeGateDescription(item.description, item.dueOffsetDays),
+            }
+          : item
+      ),
       sections: plan.sections,
       figures: SAMPLE_PLAYBOOK_FIGURES,
       supersededPairs,

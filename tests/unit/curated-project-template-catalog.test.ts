@@ -25,6 +25,7 @@ import {
   SAMPLE_PLAYBOOK_ID,
   SAMPLE_PLAYBOOK_SOURCE_KEY,
   buildSamplePlaybookCatalog,
+  relativeDue,
 } from '../../src/lib/sample-playbook';
 import samplePlaybookJson from '../../src/lib/sample-playbook.json';
 
@@ -156,7 +157,13 @@ describe('parseAta2027OrganizerPlan', () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(parsed.items).toHaveLength(56);
-    expect(PLAYBOOK_SAMPLE_PLAN_OF_RECORD.items).toEqual(parsed.items);
+    // The catalog rewrites each "Gate:" line to a relative "Due:" line (see
+    // the next suite); everything else matches the parse.
+    const withoutGate = (d?: string) =>
+      (d ?? '').split('\n').filter((l) => !/^(Gate|Due): /.test(l)).join('\n');
+    expect(
+      PLAYBOOK_SAMPLE_PLAN_OF_RECORD.items.map((i) => ({ ...i, description: withoutGate(i.description) }))
+    ).toEqual(parsed.items.map((i) => ({ ...i, description: withoutGate(i.description) })));
     expect(PLAYBOOK_SAMPLE_PLAN_OF_RECORD.sections).toEqual(r.plan.sections);
   });
 });
@@ -170,6 +177,28 @@ describe('sample plan-of-record Playbook', () => {
     if (!built.ok) return;
     // Regenerate with: npx tsx scripts/gen-sample-playbook.ts
     expect(samplePlaybookJson).toEqual(built.catalog);
+  });
+
+  it('describes due dates relative to the event, not as fixed dates', () => {
+    const descriptions = [
+      ...PLAYBOOK_SAMPLE_PLAN_OF_RECORD.items.map((i) => ({
+        text: i.description ?? '',
+        offset: i.dueOffsetDays,
+      })),
+      ...curatedSupersededPairs(SAMPLE_PLAYBOOK_ID).map((p) => ({
+        text: p.description,
+        offset: p.dueOffsetDays,
+      })),
+    ];
+    expect(descriptions.length).toBeGreaterThan(50);
+    for (const { text, offset } of descriptions) {
+      expect(text).not.toMatch(/^Gate: /m);
+      expect(text).not.toMatch(/\b20\d\d\b/);
+      expect(text).toContain(`Due: ${relativeDue(offset)}`);
+    }
+    expect(relativeDue(-205)).toBe('205 days before the event');
+    expect(relativeDue(0)).toBe('the day of the event');
+    expect(relativeDue(1)).toBe('1 day after the event');
   });
 
   it('schedules on-sale prerequisites before tickets go on sale', () => {
