@@ -16,6 +16,11 @@ import {
   toLegalDocumentStateInputs,
 } from '@/lib/legal-documents';
 import SettingsPageClient from './settings-client';
+import { isResendConfigured } from '@/lib/resend';
+import {
+  ORGANIZER_EMAIL_INTEGRATION_ID,
+  parseOrganizerEmailSettings,
+} from '@/lib/organizer-notifications/settings';
 import {
   findSeededRowsForEvent,
   type SeedProvenanceDb,
@@ -32,7 +37,7 @@ interface SettingsPageProps {
 
 export default async function SettingsPage({ params, searchParams }: SettingsPageProps) {
   const { slug } = await params;
-  await requireAdminOrDemoEvent(slug);
+  const access = await requireAdminOrDemoEvent(slug);
   const requestedTab = (await searchParams)?.tab;
   const initialTab = Array.isArray(requestedTab) ? requestedTab[0] : requestedTab;
   const event = await prisma.event.findUnique({
@@ -107,6 +112,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
     embedConfigs,
     legalDocumentRows,
     seededRows,
+    emailIntegration,
   ] = await Promise.all([
       prisma.venue.findMany({
         include: {
@@ -137,11 +143,30 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       }),
       listLegalDocumentsForAdmin(),
       findSeededRowsForEvent(prisma as unknown as SeedProvenanceDb, event.id),
+      // Recipient addresses are private even when this event allows demo previews.
+      access.mode === 'admin'
+        ? prisma.eventIntegration.findUnique({
+            where: {
+              eventId_integrationId: {
+                eventId: event.id,
+                integrationId: ORGANIZER_EMAIL_INTEGRATION_ID,
+              },
+            },
+            select: { config: true, enabled: true },
+          })
+        : Promise.resolve(null),
     ]);
 
   const legalGoLive = evaluateRequiredLegalDocumentsReadiness(
     toLegalDocumentStateInputs(legalDocumentRows)
   );
+  const emailNotificationSettings = parseOrganizerEmailSettings(emailIntegration?.config);
+  if (!emailIntegration?.enabled) {
+    emailNotificationSettings.registrations = false;
+    emailNotificationSettings.cfp = false;
+    emailNotificationSettings.registrationsSince = null;
+    emailNotificationSettings.cfpSince = null;
+  }
 
   return (
     <SettingsPageClient
@@ -149,6 +174,9 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       venues={venues}
       slackSettings={toSlackSettingsDto(slackIntegration)}
       discordSettings={toDiscordSettingsDto(discordIntegration)}
+      emailNotificationSettings={emailNotificationSettings}
+      emailNotificationsConfigured={access.mode === 'admin' && isResendConfigured()}
+      emailNotificationsReadOnly={access.readOnly}
       testimonials={testimonials}
       embedConfigs={embedConfigs.map((c) => toEmbedConfigDto(c))}
       attendeeOrganizations={attendeeOrganizations}

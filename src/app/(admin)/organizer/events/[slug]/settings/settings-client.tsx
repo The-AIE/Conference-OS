@@ -32,6 +32,8 @@ import ConvinceYourBossSection from './sections/convince-your-boss';
 import TrackingSection from './sections/tracking';
 import SlackIntegrationSection from './sections/slack-integration';
 import DiscordIntegrationSection from './sections/discord-integration';
+import EmailNotificationsSection from './sections/email-notifications';
+import { parseOrganizerEmailSettings, type OrganizerEmailSettings } from '@/lib/organizer-notifications/settings';
 import AiAgentSection from './sections/ai-agent';
 import KnowledgeBaseSection from './sections/knowledge-base';
 import ReviewsSection from './sections/reviews';
@@ -66,6 +68,9 @@ interface SettingsPageClientProps {
   venues: (Venue & { rooms: Room[] })[];
   slackSettings: SlackSettingsDto;
   discordSettings: DiscordSettingsDto;
+  emailNotificationSettings?: OrganizerEmailSettings;
+  emailNotificationsConfigured?: boolean;
+  emailNotificationsReadOnly?: boolean;
   testimonials: EventTestimonial[];
   embedConfigs: EmbedConfigDto[];
   /** #322: curated attendee orgs for the public hero marquee. */
@@ -95,6 +100,7 @@ type SectionTab =
   | 'embeds'
   | 'custom-domain'
   | 'discord'
+  | 'email-notifications'
   | 'agent'
   | 'knowledge'
   | 'reviews'
@@ -117,6 +123,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'slack', label: 'Slack' },
   { id: 'embeds', label: 'Embeds' },
   { id: 'discord', label: 'Discord' },
+  { id: 'email-notifications', label: 'Email notifications' },
   { id: 'agent', label: 'AI Agent' },
   { id: 'knowledge', label: 'Knowledge Base' },
   { id: 'reviews', label: 'Reviews' },
@@ -134,6 +141,9 @@ export default function SettingsPageClient({
   venues,
   slackSettings,
   discordSettings,
+  emailNotificationSettings = parseOrganizerEmailSettings(null),
+  emailNotificationsConfigured = false,
+  emailNotificationsReadOnly = false,
   testimonials,
   embedConfigs,
   attendeeOrganizations = [],
@@ -260,6 +270,14 @@ export default function SettingsPageClient({
           )}
           {activeTab === 'agent' && (
             <AiAgentSection event={event} />
+          )}
+          {activeTab === 'email-notifications' && (
+            <EmailNotificationsSection
+              eventSlug={event.slug}
+              initialSettings={emailNotificationSettings}
+              configured={emailNotificationsConfigured}
+              readOnly={emailNotificationsReadOnly}
+            />
           )}
           {activeTab === 'knowledge' && (
             <KnowledgeBaseSection eventId={event.id} faqItems={event.faqItems} />

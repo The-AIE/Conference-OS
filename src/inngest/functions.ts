@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { inngest } from "./client";
+import { organizerEmailNotifications } from './organizer-email-notifications';
 import { prisma } from "@/lib/db";
 import { appError, mapDatabaseError } from "@/lib/errors";
 import { createLogger } from "@/lib/logger";
@@ -80,6 +81,7 @@ export const heartbeat = inngest.createFunction(
 );
 
 export const functions = [
+  organizerEmailNotifications,
   heartbeat,
   meetupMemberDailySync,
   sessionSignupReminder,

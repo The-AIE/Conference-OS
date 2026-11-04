@@ -60,6 +60,31 @@ Do not use **Published** as a substitute for completing the readiness work.
 Publishing changes public visibility; it does not validate prices, inventory,
 policy content, links, provider configuration, or schedule quality.
 
+## Receive registration and CFP emails
+
+Open **Operations → Settings → Email notifications** for the event.
+
+1. Enter up to 10 recipient email addresses, separated by commas or new lines.
+   Choose team members authorized to receive attendee and speaker details.
+2. Enable **New registrations**, **New CFP submissions**, or both.
+3. Select **Save email notifications** and wait for the saved confirmation.
+
+Each recipient receives a separate email. Registration alerts cover confirmed
+ticket seats (including group seats, invitations, sponsor tickets and imports)
+and webinar signups. Pending and canceled registrations do not trigger alerts.
+Each new CFP proposal generates its own alert.
+
+Each option starts with records created after it is enabled; earlier records
+are not backfilled. Notifications are checked about once a minute and temporary
+delivery failures are retried in the background. Email delivery and the site's
+background jobs must be configured for notifications to arrive. The settings
+page displays a notice when email delivery is not configured.
+
+Save with an option switched off to stop those notifications. Re-enabling it
+starts with new records from that point. Editing the recipient list while an
+option remains enabled preserves its original start time. Recipient addresses
+are hidden from demo visitors, who cannot change these settings.
+
 ## Apply branding and build the public page
 
 **Branding & Theme** controls event presentation. **Public page** controls the
