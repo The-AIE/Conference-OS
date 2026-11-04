@@ -1,0 +1,17 @@
+# Live paths whose EARLIER versions held private data (#2238).
+# Every historical version except the one at HEAD is stripped from the public
+# export, so published history only shows the current content. Each path must
+# be tracked at HEAD. Literal paths only.
+
+# Held real speaker bios and session abstracts before they became fixtures
+prisma/seed-data/speakers-2026.json
+prisma/seed-data/sessions-2026.json
+
+# Held a real event's budget estimate, vendors and contractor names before
+# #2422 made the expense seed generic
+scripts/seed-expenses.ts
+tests/unit/expense-seed-catalog.test.ts
+
+# Began as a copy of the web prospectus test (third-party names, contact
+# addresses) before #2271 made it generic
+tests/unit/public-prospectus-schedule-scholarship.test.ts

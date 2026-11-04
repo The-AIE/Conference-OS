@@ -1,0 +1,41 @@
+# Paths removed from EVERY commit of the public ConferenceOS export
+# (#2238, #2231 option B). See public-history-plan.mjs.
+#
+# Every path here must already be gone from the tree being published.
+# scrub-public-history.sh refuses to run while one is still tracked, because
+# filter-repo would silently drop a live file. Remove it in a normal PR first,
+# then list it here. Literal paths only; a trailing / means a directory.
+
+# All Things AI planning: budget, contractors, prospecting, sponsor pricing,
+# legal drafts, economic-development brief (#2238, #2271, #2430)
+docs/ata/
+docs/ata-config-todo.md
+docs/events/ata-2027/
+src/lib/ata-2027-playbook.json
+
+# Real attendee, speaker and session data from past events
+prisma/seed-data/ata-2025-import.json
+prisma/seed-data/talk-speakers-2025.json
+prisma/seed-data/wp-schedule-2025.json
+prisma/import-data/ata-2026-recordings.json
+
+# Photos of real people and events, and venue-owned floor plans
+public/2027/
+public/events/all-things-ai/logo.png
+public/events/all-things-ai-2026/
+public/events/all-things-ai-2027/
+public/venues/raleigh-convention-center/mezzanine-level.webp
+
+# Web edition of the sponsorship prospectus (personal emails, third-party
+# names) and the past-speakers roster
+src/components/prospectus/
+tests/unit/atai-2027-web-prospectus.test.ts
+src/lib/past-speakers-data.ts
+
+# Third-party company logos
+public/org-marks/
+public/sponsors/seed/
+public/sponsors/allthingsopen.svg
+
+# Renders of the private-repository case-study edition
+tmp/
