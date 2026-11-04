@@ -27,7 +27,11 @@ import {
   parsePlanSectionsJson,
   sectionIdForTask,
 } from '@/lib/event-plan-server';
-import { parsePlaybookFigures } from '@/lib/project-template-defaults';
+import {
+  curatedPlanSourceKey,
+  curatedSupersededPairs,
+  parsePlaybookFigures,
+} from '@/lib/project-template-defaults';
 import {
   anchorUtcMidnight,
   buildAnchoredPlaybookPlan,
@@ -43,7 +47,6 @@ import {
   type ReanchorProposal,
 } from '@/lib/project-reanchor-core';
 import { toUtcDateOnly } from '@/lib/project-template-core';
-import ata2027Playbook from '@/lib/ata-2027-playbook.json';
 
 const log = createLogger("slug-projects-playbook-actions");
 
@@ -118,8 +121,12 @@ export async function createProjectFromPlaybookAction(
       return { success: false, error: parsed.error };
     }
 
+    // ATA 2027 keeps its key so projects already imported from that
+    // template (it now lives only in existing databases) stay guarded.
     const sourceKey =
-      template.id === ATA_2027_PLAYBOOK_ID ? ATA_2027_SOURCE_KEY : null;
+      template.id === ATA_2027_PLAYBOOK_ID
+        ? ATA_2027_SOURCE_KEY
+        : curatedPlanSourceKey(template.id);
     if (sourceKey) {
       const existingPlan = await prisma.eventPlan.findUnique({
         where: {
@@ -131,7 +138,7 @@ export async function createProjectFromPlaybookAction(
         return {
           success: false,
           error:
-            'The ATA 2027 plan of record is already imported for this event. Open that project instead of importing again.',
+            'This plan of record is already imported for this event. Open that project instead of importing again.',
         };
       }
     }
@@ -279,36 +286,34 @@ export async function createProjectFromPlaybookAction(
         sortOrder += 1;
       }
 
-      if (template.id === ATA_2027_PLAYBOOK_ID) {
-        for (const pair of ata2027Playbook.supersededPairs) {
-          const successorId = taskIdBySourceNumber.get(pair.sourceNumber);
-          if (!successorId) continue;
-          await tx.projectTask.create({
-            data: {
-              eventId: event.id,
-              projectId: project.id,
-              milestoneId: pair.milestone
-                ? milestoneIdByName.get(pair.milestone) ?? null
-                : null,
-              title: pair.title,
-              description: pair.description || null,
-              status: 'TODO',
-              priority: pair.priority === 'HIGH' || pair.priority === 'LOW'
-                ? pair.priority
-                : 'MEDIUM',
-              createdByClerkId: actorId,
-              sortOrder,
-              tags: ['superseded'],
-              playbookGenerated: true,
-              sectionId: pair.sectionNumber
-                ? sectionIdByNumber.get(pair.sectionNumber) ?? null
-                : null,
-              sourceNumber: pair.sourceNumber,
-              supersededById: successorId,
-            },
-          });
-          sortOrder += 1;
-        }
+      for (const pair of curatedSupersededPairs(template.id)) {
+        const successorId = taskIdBySourceNumber.get(pair.sourceNumber);
+        if (!successorId) continue;
+        await tx.projectTask.create({
+          data: {
+            eventId: event.id,
+            projectId: project.id,
+            milestoneId: pair.milestone
+              ? milestoneIdByName.get(pair.milestone) ?? null
+              : null,
+            title: pair.title,
+            description: pair.description || null,
+            status: 'TODO',
+            priority: pair.priority === 'HIGH' || pair.priority === 'LOW'
+              ? pair.priority
+              : 'MEDIUM',
+            createdByClerkId: actorId,
+            sortOrder,
+            tags: ['superseded'],
+            playbookGenerated: true,
+            sectionId: pair.sectionNumber
+              ? sectionIdByNumber.get(pair.sectionNumber) ?? null
+              : null,
+            sourceNumber: pair.sourceNumber,
+            supersededById: successorId,
+          },
+        });
+        sortOrder += 1;
       }
 
       return project;

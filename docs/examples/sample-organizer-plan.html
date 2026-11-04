@@ -1,0 +1,286 @@
+<!doctype html>
+<!--
+  Sample organizer plan (fictional).
+
+  This is an illustrative plan of record for an invented two-day conference,
+  "Example Conf 2027". Every name, venue, figure and date in it is made up so
+  the repository can ship a working plan-of-record Playbook without any real
+  event's private planning material. Owners are roles, not people.
+
+  It is the source for src/lib/sample-playbook.json. After editing this file,
+  regenerate the catalog with:
+
+      npx tsx scripts/gen-sample-playbook.ts
+
+  tests/unit/curated-project-template-catalog.test.ts fails if the two drift.
+  The parser (src/lib/ata-2027-plan-import-core.ts) reads one section element
+  per plan section, each with a .secno number, an h2 title and optional
+  tables, and exactly one master-task section (number 14) whose rows are #,
+  task, owner, gate, status pill and source (section reference). Keep markup
+  out of this comment: the parser does not skip comments.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Example Conf 2027 — Sample organizer plan</title>
+</head>
+<body>
+<p class="kicker">Sample · Organizer plan · fictional</p>
+<h1>Example Conf 2027</h1>
+<p class="theme">Build Better Events</p>
+
+<section>
+  <p class="secno">01</p>
+  <h2>Executive summary</h2>
+  <p>Example Conf is a fictional two-day technology conference used to demonstrate a ConferenceOS plan of record. This sample shows how a single document can carry the narrative, the numbers and the master task list for an event.</p>
+  <p>The plan assumes one venue, three session tracks on day one, workshops on day two, and a sponsor hall that is open both days.</p>
+  <table><tbody>
+    <tr><td class="k">Event</td><td>Example Conf 2027</td></tr>
+    <tr><td class="k">Dates</td><td>18–19 April 2027</td></tr>
+    <tr><td class="k">Venue</td><td>Example Hall (fictional)</td></tr>
+    <tr><td class="k">Planned attendance</td><td>1,200 across both days</td></tr>
+    <tr><td class="k">Format</td><td>Keynotes, three tracks, hands-on workshops, sponsor hall</td></tr>
+  </tbody></table>
+  <div class="note"><p>All figures in this sample are illustrative. Replace them with your own event's numbers.</p></div>
+</section>
+
+<section>
+  <p class="secno">02</p>
+  <h2>The shape of the event</h2>
+  <p>Day one is the main conference: an opening keynote, three parallel tracks and a closing panel. Day two is smaller and practical, with ticketed workshops in the morning and an unconference in the afternoon.</p>
+  <table>
+    <thead><tr><th>Day</th><th>Format</th><th>Expected attendance</th></tr></thead>
+    <tbody>
+      <tr><td>Day 1</td><td>Keynotes and three tracks</td><td class="r">1,000</td></tr>
+      <tr><td>Day 2</td><td>Workshops and unconference</td><td class="r">450</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <p class="secno">03</p>
+  <h2>Run of show</h2>
+  <p>Doors open at 8:00 on both days. Badge pickup runs from the main lobby with a second desk for speakers and sponsors.</p>
+  <table>
+    <thead><tr><th>Time</th><th>Day 1</th><th>Day 2</th></tr></thead>
+    <tbody>
+      <tr><td>8:00</td><td>Registration and breakfast</td><td>Registration and breakfast</td></tr>
+      <tr><td>9:00</td><td>Opening keynote</td><td>Workshops, block one</td></tr>
+      <tr><td>10:30</td><td>Track sessions</td><td>Workshops, block two</td></tr>
+      <tr><td>12:30</td><td>Lunch in the sponsor hall</td><td>Lunch</td></tr>
+      <tr><td>13:30</td><td>Track sessions</td><td>Unconference</td></tr>
+      <tr><td>17:00</td><td>Closing panel and reception</td><td>Close</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <p class="secno">04</p>
+  <h2>Venue &amp; rooms</h2>
+  <p>Example Hall offers one ballroom that splits into three rooms, two workshop rooms and an exhibit floor. Room capacities below drive the capacity figures shown in the plan.</p>
+  <table>
+    <thead><tr><th>Room</th><th>Use</th><th>Capacity</th></tr></thead>
+    <tbody>
+      <tr><td>Ballroom (combined)</td><td>Keynotes</td><td class="r">1,000</td></tr>
+      <tr><td>Ballroom A / B / C</td><td>Tracks</td><td class="r">330 each</td></tr>
+      <tr><td>Workshop rooms 1–2</td><td>Workshops</td><td class="r">60 each</td></tr>
+      <tr><td>Exhibit floor</td><td>Sponsor hall</td><td class="r">40 booths</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <p class="secno">05</p>
+  <h2>Program</h2>
+  <p>The program comes from an open call for papers reviewed by a volunteer committee. Each track has a chair who owns the final lineup for that track.</p>
+  <table><tbody>
+    <tr><td class="k">CFP opens</td><td>September 2026</td></tr>
+    <tr><td class="k">CFP closes</td><td>December 2026</td></tr>
+    <tr><td class="k">Acceptances</td><td>January 2027</td></tr>
+    <tr><td class="k">Sessions</td><td>45 talks, 8 workshops, 2 keynotes</td></tr>
+  </tbody></table>
+</section>
+
+<section>
+  <p class="secno">06</p>
+  <h2>Tickets</h2>
+  <p>Tickets go on sale in October with an early-bird tier, then step up twice. Workshop seats are sold separately because rooms are small.</p>
+  <table>
+    <thead><tr><th>Tier</th><th>Window</th><th>Price</th></tr></thead>
+    <tbody>
+      <tr><td>Early bird</td><td>October – November</td><td class="r">$149</td></tr>
+      <tr><td>Standard</td><td>December – March</td><td class="r">$249</td></tr>
+      <tr><td>Late</td><td>April</td><td class="r">$349</td></tr>
+      <tr><td>Workshop add-on</td><td>Any time</td><td class="r">$99</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <p class="secno">07</p>
+  <h2>Sponsorship</h2>
+  <p>Sponsorship is sold in three tiers plus a handful of named items such as the reception and the lanyard. The prospectus goes out before ticket sales open.</p>
+  <table>
+    <thead><tr><th>Package</th><th>Includes</th><th>Price</th></tr></thead>
+    <tbody>
+      <tr><td>Supporter</td><td>Logo, two passes</td><td class="r">$2,500</td></tr>
+      <tr><td>Partner</td><td>Booth, four passes</td><td class="r">$7,500</td></tr>
+      <tr><td>Headline</td><td>Premium booth, keynote mention, eight passes</td><td class="r">$15,000</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <p class="secno">08</p>
+  <h2>The platform</h2>
+  <p>ConferenceOS runs the event site, CFP, schedule, registration, badges and check-in. Agents with scoped MCP keys answer organizer questions and draft routine updates; people approve anything that sends email or changes money.</p>
+</section>
+
+<section>
+  <p class="secno">09</p>
+  <h2>Community commitment</h2>
+  <p>A share of passes is reserved for students and community groups. Local meetups are invited to host evening sessions in the week before the conference.</p>
+  <table><tbody>
+    <tr><td class="k">Scholarship passes</td><td>100</td></tr>
+    <tr><td class="k">Community partners</td><td>Up to 20 groups</td></tr>
+  </tbody></table>
+</section>
+
+<section>
+  <p class="secno">10</p>
+  <h2>Budget</h2>
+  <p>The budget below is a sample shape, not a forecast. It shows the categories a two-day event of this size usually carries.</p>
+  <table>
+    <thead><tr><th>Line</th><th>Amount</th></tr></thead>
+    <tbody>
+      <tr><td>Venue and catering</td><td class="r">$180,000</td></tr>
+      <tr><td>AV and streaming</td><td class="r">$45,000</td></tr>
+      <tr><td>Speaker travel</td><td class="r">$25,000</td></tr>
+      <tr><td>Marketing</td><td class="r">$20,000</td></tr>
+      <tr><td>Staffing and volunteers</td><td class="r">$15,000</td></tr>
+      <tr class="tot"><td>Total</td><td class="r">$285,000</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <p class="secno">11</p>
+  <h2>Lead-up events</h2>
+  <p>Monthly online sessions keep the audience warm between announcements and give prospective speakers a low-stakes stage.</p>
+</section>
+
+<section>
+  <p class="secno">12</p>
+  <h2>Audience &amp; marketing</h2>
+  <p>Marketing leans on the event newsletter, partner communities and speaker announcements. Every speaker gets a share kit when their session is published.</p>
+</section>
+
+<section>
+  <p class="secno">13</p>
+  <h2>Volunteers &amp; accessibility</h2>
+  <p>About 40 volunteers cover registration, rooms and wayfinding. Every room has captioning, and the venue walkthrough checks step-free routes, quiet space and seating.</p>
+</section>
+
+<section>
+  <p class="secno">14</p>
+  <h2>The master task list</h2>
+  <p>Every task carries an owner role, a gate and the plan section it comes from. When a row is revised, the new version keeps its number and the old one is kept as history.</p>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>#</th><th>Task</th><th>Owner</th><th>Gate</th><th>Status</th><th>Source</th></tr></thead>
+    <tbody>
+      <tr class="grp"><td colspan="6">Venue &amp; operations</td></tr>
+      <tr><td class="r">1</td><td>Sign the venue contract and pay the deposit</td><td class="k">Event lead</td><td>2026-08-31</td><td><span class="pill p-done">done</span></td><td>§04</td></tr>
+      <tr><td class="r">2</td><td>Confirm the room split and capacities with the venue</td><td class="k">Ops lead</td><td>October 2026</td><td><span class="pill p-open">open</span></td><td>§04</td></tr>
+      <tr><td class="r">3</td><td>Book the AV and streaming vendor</td><td class="k">Ops lead</td><td>November 2026</td><td><span class="pill p-open">open</span></td><td>§04</td></tr>
+      <tr><td class="r">4</td><td>Agree the catering menu and dietary options</td><td class="k">Ops lead</td><td>February 2027</td><td><span class="pill p-open">open</span></td><td>§10</td></tr>
+      <tr><td class="r">5</td><td>Run the accessibility walkthrough with the venue</td><td class="k">Accessibility lead</td><td>January 2027</td><td><span class="pill p-open">open</span></td><td>§13</td></tr>
+      <tr><td class="r">6</td><td>Publish the venue map and wayfinding plan</td><td class="k">Ops lead</td><td>March 2027</td><td><span class="pill p-open">open</span></td><td>§03</td></tr>
+      <tr><td class="r">7</td><td>Final headcount to the caterer</td><td class="k">Ops lead</td><td>2027-04-04</td><td><span class="pill p-block">hard date</span></td><td>§10</td></tr>
+      <tr><td class="r">8</td><td>Load-in, room set and AV check</td><td class="k">Ops lead</td><td>2027-04-17</td><td><span class="pill p-block">hard date</span></td><td>§03</td></tr>
+
+      <tr class="grp"><td colspan="6">Program</td></tr>
+      <tr><td class="r">9</td><td>Recruit track chairs for all three tracks</td><td class="k">Program chair</td><td>August 2026</td><td><span class="pill p-done">done</span></td><td>§05</td></tr>
+      <tr><td class="r">10</td><td>Publish the call for papers</td><td class="k">Program chair</td><td>September 2026</td><td><span class="pill p-open">open</span></td><td>§05</td></tr>
+      <tr><td class="r">11</td><td>Recruit the review committee and share the scoring rubric</td><td class="k">Program chair</td><td>October 2026</td><td><span class="pill p-open">open</span></td><td>§05</td></tr>
+      <tr><td class="r">12</td><td>Invite the two keynote speakers</td><td class="k">Event lead</td><td>October 2026</td><td><span class="pill p-mark">decide</span></td><td>§05</td></tr>
+      <tr><td class="r">13</td><td>Close the call for papers</td><td class="k">Program chair</td><td>Before CFP closes</td><td><span class="pill p-open">open</span></td><td>§05</td></tr>
+      <tr><td class="r">14</td><td>Finish reviews and score every submission</td><td class="k">Track chairs</td><td>2026-12-20</td><td><span class="pill p-open">open</span></td><td>§05</td></tr>
+      <tr><td class="r">15</td><td>Send acceptances and declines in one batch</td><td class="k">Program chair</td><td>January 2027</td><td><span class="pill p-open">open</span></td><td>§05</td></tr>
+      <tr><td class="r">15</td><td>Send acceptances first, then declines a week later with feedback from reviewers</td><td class="k">Program chair</td><td>January 2027</td><td><span class="pill p-open">open</span></td><td>§05</td></tr>
+      <tr><td class="r">16</td><td>Publish the full schedule</td><td class="k">Program chair</td><td>February 2027</td><td><span class="pill p-open">open</span></td><td>§05</td></tr>
+      <tr><td class="r">17</td><td>Collect speaker slides and recording releases</td><td class="k">Speaker manager</td><td>2027-04-08</td><td><span class="pill p-open">open</span></td><td>§05</td></tr>
+      <tr><td class="r">18</td><td>Speaker briefing call</td><td class="k">Speaker manager</td><td>2027-04-13</td><td><span class="pill p-open">open</span></td><td>§03</td></tr>
+
+      <tr class="grp"><td colspan="6">Tickets &amp; registration</td></tr>
+      <tr><td class="r">19</td><td>Set ticket tiers, prices and capacity in ConferenceOS</td><td class="k">Registration lead</td><td>2026-09-25</td><td><span class="pill p-open">open</span></td><td>§06</td></tr>
+      <tr><td class="r">20</td><td>Write the terms of sale and refund policy</td><td class="k">Event lead</td><td>2026-09-25</td><td><span class="pill p-block">blocking</span></td><td>§06</td></tr>
+      <tr><td class="r">21</td><td>Open early-bird ticket sales</td><td class="k">Registration lead</td><td>2026-10-01</td><td><span class="pill p-open">open</span></td><td>§06</td></tr>
+      <tr><td class="r">22</td><td>Move pricing from early bird to standard</td><td class="k">Registration lead</td><td>December 2026</td><td><span class="pill p-open">open</span></td><td>§06</td></tr>
+      <tr><td class="r">23</td><td>Open workshop add-on sales</td><td class="k">Registration lead</td><td>January 2027</td><td><span class="pill p-open">open</span></td><td>§06</td></tr>
+      <tr><td class="r">24</td><td>Move pricing to the late tier</td><td class="k">Registration lead</td><td>2027-04-01</td><td><span class="pill p-open">open</span></td><td>§06</td></tr>
+      <tr><td class="r">25</td><td>Print badges and test check-in scanners</td><td class="k">Registration lead</td><td>2027-04-14</td><td><span class="pill p-open">open</span></td><td>§08</td></tr>
+
+      <tr class="grp"><td colspan="6">Sponsorship</td></tr>
+      <tr><td class="r">26</td><td>Draft the sponsorship prospectus</td><td class="k">Sponsorship lead</td><td>September 2026</td><td><span class="pill p-open">open</span></td><td>§07</td></tr>
+      <tr><td class="r">27</td><td>Contact last year's sponsors about renewal</td><td class="k">Sponsorship lead</td><td>October 2026</td><td><span class="pill p-open">open</span></td><td>§07</td></tr>
+      <tr><td class="r">28</td><td>Sell the headline package</td><td class="k">Sponsorship lead</td><td>December 2026</td><td><span class="pill p-mark">decide</span></td><td>§07</td></tr>
+      <tr><td class="r">29</td><td>Assign booths on the exhibit floor plan</td><td class="k">Sponsorship lead</td><td>February 2027</td><td><span class="pill p-open">open</span></td><td>§07</td></tr>
+      <tr><td class="r">30</td><td>Collect sponsor logos and booth requirements</td><td class="k">Sponsorship lead</td><td>March 2027</td><td><span class="pill p-open">open</span></td><td>§07</td></tr>
+      <tr><td class="r">31</td><td>Send the sponsor logistics pack</td><td class="k">Sponsorship lead</td><td>2027-04-01</td><td><span class="pill p-open">open</span></td><td>§07</td></tr>
+      <tr><td class="r">32</td><td>Send sponsor lead reports</td><td class="k">Sponsorship lead</td><td>Post-event</td><td><span class="pill p-open">open</span></td><td>§07</td></tr>
+
+      <tr class="grp"><td colspan="6">Platform</td></tr>
+      <tr><td class="r">33</td><td>Create the event in ConferenceOS and set the start date</td><td class="k">Platform lead</td><td>2026-08-31</td><td><span class="pill p-done">done</span></td><td>§08</td></tr>
+      <tr><td class="r">34</td><td>Publish the event site and the CFP form</td><td class="k">Platform lead</td><td>September 2026</td><td><span class="pill p-open">open</span></td><td>§08</td></tr>
+      <tr><td class="r">35</td><td>Issue scoped MCP keys for the organizer agents</td><td class="k">Platform lead</td><td>October 2026</td><td><span class="pill p-open">open</span></td><td>§08</td></tr>
+      <tr><td class="r">36</td><td>Verify the sending domain for event email</td><td class="k">Platform lead</td><td>2026-09-30</td><td><span class="pill p-block">blocking</span></td><td>§08</td></tr>
+      <tr><td class="r">37</td><td>Load-test registration ahead of each price change</td><td class="k">Platform lead</td><td>November 2026</td><td><span class="pill p-open">open</span></td><td>§08</td></tr>
+      <tr><td class="r">38</td><td>Run an offline check-in drill</td><td class="k">Platform lead</td><td>March 2027</td><td><span class="pill p-open">open</span></td><td>§08</td></tr>
+
+      <tr class="grp"><td colspan="6">Community</td></tr>
+      <tr><td class="r">39</td><td>Open scholarship pass applications</td><td class="k">Community lead</td><td>November 2026</td><td><span class="pill p-open">open</span></td><td>§09</td></tr>
+      <tr><td class="r">40</td><td>Invite community partner groups</td><td class="k">Community lead</td><td>December 2026</td><td><span class="pill p-open">open</span></td><td>§09</td></tr>
+      <tr><td class="r">41</td><td>Award scholarship passes</td><td class="k">Community lead</td><td>February 2027</td><td><span class="pill p-open">open</span></td><td>§09</td></tr>
+      <tr><td class="r">42</td><td>Schedule partner meetups for conference week</td><td class="k">Community lead</td><td>March 2027</td><td><span class="pill p-open">open</span></td><td>§11</td></tr>
+
+      <tr class="grp"><td colspan="6">Marketing</td></tr>
+      <tr><td class="r">43</td><td>Announce dates and venue</td><td class="k">Marketing lead</td><td>September 2026</td><td><span class="pill p-open">open</span></td><td>§12</td></tr>
+      <tr><td class="r">44</td><td>Launch the monthly lead-up session series</td><td class="k">Marketing lead</td><td>October 2026</td><td><span class="pill p-open">open</span></td><td>§11</td></tr>
+      <tr><td class="r">45</td><td>Announce keynotes</td><td class="k">Marketing lead</td><td>January 2027</td><td><span class="pill p-open">open</span></td><td>§12</td></tr>
+      <tr><td class="r">46</td><td>Send speaker share kits</td><td class="k">Marketing lead</td><td>February 2027</td><td><span class="pill p-open">open</span></td><td>§12</td></tr>
+      <tr><td class="r">47</td><td>Final-week attendee email with logistics</td><td class="k">Marketing lead</td><td>2027-04-12</td><td><span class="pill p-open">open</span></td><td>§12</td></tr>
+      <tr><td class="r">48</td><td>Publish session recordings</td><td class="k">Marketing lead</td><td>Post-event</td><td><span class="pill p-open">open</span></td><td>§12</td></tr>
+
+      <tr class="grp"><td colspan="6">Volunteers &amp; accessibility</td></tr>
+      <tr><td class="r">49</td><td>Open volunteer signups</td><td class="k">Volunteer lead</td><td>January 2027</td><td><span class="pill p-open">open</span></td><td>§13</td></tr>
+      <tr><td class="r">50</td><td>Book captioning for every room</td><td class="k">Accessibility lead</td><td>February 2027</td><td><span class="pill p-open">open</span></td><td>§13</td></tr>
+      <tr><td class="r">51</td><td>Publish the accessibility page</td><td class="k">Accessibility lead</td><td>March 2027</td><td><span class="pill p-open">open</span></td><td>§13</td></tr>
+      <tr><td class="r">52</td><td>Volunteer training session</td><td class="k">Volunteer lead</td><td>2027-04-15</td><td><span class="pill p-open">open</span></td><td>§13</td></tr>
+
+      <tr class="grp"><td colspan="6">Budget &amp; wrap-up</td></tr>
+      <tr><td class="r">53</td><td>Approve the budget</td><td class="k">Event lead</td><td>2026-08-31</td><td><span class="pill p-done">done</span></td><td>§10</td></tr>
+      <tr><td class="r">54</td><td>Monthly budget-versus-actual review</td><td class="k">Event lead</td><td>This month</td><td><span class="pill p-open">open</span></td><td>§10</td></tr>
+      <tr><td class="r">55</td><td>Send the attendee survey</td><td class="k">Event lead</td><td>Post-event</td><td><span class="pill p-open">open</span></td><td>§12</td></tr>
+      <tr><td class="r">56</td><td>Close the books and write the retrospective</td><td class="k">Event lead</td><td>Post-event</td><td><span class="pill p-open">open</span></td><td>§10</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <p class="secno">15</p>
+  <h2>Critical path</h2>
+  <p>Four dates drive everything else: the venue contract, ticket on-sale, CFP close and the final catering headcount. A slip on any of them moves the rest of the plan.</p>
+  <table>
+    <thead><tr><th>Milestone</th><th>Date</th></tr></thead>
+    <tbody>
+      <tr><td>Venue contract signed</td><td>31 August 2026</td></tr>
+      <tr><td>Ticket sales open</td><td>October 2026</td></tr>
+      <tr><td>CFP closes</td><td>December 2026</td></tr>
+      <tr><td>Final headcount</td><td>4 April 2027</td></tr>
+    </tbody>
+  </table>
+</section>
+</body>
+</html>

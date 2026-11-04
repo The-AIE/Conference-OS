@@ -100,6 +100,11 @@ import {
   parseCuratedPlaybookCatalog,
   parsePlaybookFigures,
 } from '../../src/lib/project-template-defaults';
+import {
+  SAMPLE_PLAYBOOK_ID,
+  SAMPLE_PLAYBOOK_SOURCE_KEY,
+} from '../../src/lib/sample-playbook';
+import { ATA_2027_SOURCE_KEY } from '../../src/lib/ata-2027-plan-import-core';
 
 const EVENT = {
   id: 'evt1',
@@ -251,6 +256,127 @@ describe('createProjectFromPlaybookAction fail-closed plan import', () => {
     expect(mocks.tx.projectCreate).not.toHaveBeenCalled();
     expect(mocks.materializeEventPlan).not.toHaveBeenCalled();
     expect(txState.committed).toBe(false);
+  });
+});
+
+describe('createProjectFromPlaybookAction curated plan of record', () => {
+  function sampleTemplate() {
+    return plainTemplate({
+      id: SAMPLE_PLAYBOOK_ID,
+      name: 'Sample plan of record',
+      sectionsJson: [VALID_SECTION],
+      figuresJson: [VALID_FIGURE],
+    });
+  }
+
+  it('records the sample plan under its source key', async () => {
+    seedHappyPath(sampleTemplate());
+    const result = await createProjectFromPlaybookAction('ata-2027', 'evt1', {
+      templateId: SAMPLE_PLAYBOOK_ID,
+    });
+    expect(result.success).toBe(true);
+    expect(mocks.prisma.eventPlanFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          eventId_sourceKey: {
+            eventId: 'evt1',
+            sourceKey: SAMPLE_PLAYBOOK_SOURCE_KEY,
+          },
+        },
+      })
+    );
+    expect(mocks.materializeEventPlan).toHaveBeenCalledTimes(1);
+    expect(mocks.materializeEventPlan.mock.calls[0][0].sourceKey).toBe(
+      SAMPLE_PLAYBOOK_SOURCE_KEY
+    );
+  });
+
+  it('refuses a second import of the same plan of record', async () => {
+    seedHappyPath(sampleTemplate());
+    mocks.prisma.eventPlanFindUnique.mockResolvedValue({ id: 'plan-existing' });
+    const result = await createProjectFromPlaybookAction('ata-2027', 'evt1', {
+      templateId: SAMPLE_PLAYBOOK_ID,
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/already imported/i);
+    expect(result.error).not.toMatch(/ATA/);
+    expect(mocks.tx.projectCreate).not.toHaveBeenCalled();
+    expect(txState.committed).toBe(false);
+  });
+
+  it('keeps the ATA key for a playbook-ata-2027 row left in a database', async () => {
+    seedHappyPath(
+      plainTemplate({ id: 'playbook-ata-2027', sectionsJson: [VALID_SECTION], figuresJson: [VALID_FIGURE] })
+    );
+    const first = await createProjectFromPlaybookAction('ata-2027', 'evt1', {
+      templateId: 'playbook-ata-2027',
+    });
+    expect(first.success).toBe(true);
+    expect(mocks.prisma.eventPlanFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { eventId_sourceKey: { eventId: 'evt1', sourceKey: ATA_2027_SOURCE_KEY } },
+      })
+    );
+    expect(mocks.materializeEventPlan.mock.calls[0][0].sourceKey).toBe(ATA_2027_SOURCE_KEY);
+
+    mocks.prisma.eventPlanFindUnique.mockResolvedValue({ id: 'plan-existing' });
+    mocks.tx.projectCreate.mockClear();
+    const second = await createProjectFromPlaybookAction('ata-2027', 'evt1', {
+      templateId: 'playbook-ata-2027',
+    });
+    expect(second.success).toBe(false);
+    expect(second.error).toMatch(/already imported/i);
+    expect(mocks.tx.projectCreate).not.toHaveBeenCalled();
+  });
+
+  it('writes superseded history rows linked to their successor', async () => {
+    seedHappyPath(
+      plainTemplate({
+        id: SAMPLE_PLAYBOOK_ID,
+        itemsJson: [
+          {
+            title: 'Send acceptances first, then declines a week later',
+            dueOffsetDays: -100,
+            milestone: 'Program',
+            priority: 'MEDIUM',
+            sourceNumber: 15,
+          },
+        ],
+        sectionsJson: [VALID_SECTION],
+        figuresJson: [VALID_FIGURE],
+      })
+    );
+    mocks.tx.taskCreate.mockImplementation(
+      async (args: { data: { sourceNumber?: number | null } }) => ({
+        id: `task-${args.data.sourceNumber ?? 'x'}`,
+        sourceNumber: args.data.sourceNumber ?? null,
+      })
+    );
+    const result = await createProjectFromPlaybookAction('ata-2027', 'evt1', {
+      templateId: SAMPLE_PLAYBOOK_ID,
+    });
+    expect(result.success).toBe(true);
+    const writes = mocks.tx.taskCreate.mock.calls.map((c) => c[0].data);
+    const history = writes.filter((d) => d.tags?.includes('superseded'));
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      title: 'Send acceptances and declines in one batch',
+      sourceNumber: 15,
+      supersededById: 'task-15',
+      milestoneId: 'ms-Program',
+    });
+  });
+
+  it('does not key ordinary templates as a plan of record', async () => {
+    seedHappyPath(
+      plainTemplate({ sectionsJson: [VALID_SECTION], figuresJson: [VALID_FIGURE] })
+    );
+    const result = await createProjectFromPlaybookAction('ata-2027', 'evt1', {
+      templateId: 'tpl-plain',
+    });
+    expect(result.success).toBe(true);
+    expect(mocks.prisma.eventPlanFindUnique).not.toHaveBeenCalled();
+    expect(mocks.materializeEventPlan.mock.calls[0][0].sourceKey).toBeNull();
   });
 });
 

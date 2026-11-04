@@ -13,7 +13,8 @@
 import type { FigureBinding } from './event-plan-figure-core';
 import type { PlanSectionPayload } from './event-plan-core';
 import type { ProjectTemplateItem } from './project-template-core';
-import ata2027Playbook from './ata-2027-playbook.json';
+import samplePlaybook from './sample-playbook.json';
+import type { PlaybookSupersededPair } from './sample-playbook';
 import { parseProjectTemplateItems } from './project-template-core';
 import { parsePlanSectionsJson } from './event-plan-core';
 import { parseFigureBinding } from './event-plan-figure-core';
@@ -327,12 +328,14 @@ export function parseCuratedPlaybookCatalog(
   };
 }
 
-function loadAta2027Playbook(): DefaultProjectTemplate {
-  return parseCuratedPlaybookCatalog(ata2027Playbook);
-}
-
-/** First live Playbook (#1363): ATA 2027 organizer plan, T-offsets from 18 April 2027. */
-export const PLAYBOOK_ATA_2027: DefaultProjectTemplate = loadAta2027Playbook();
+/**
+ * Sample plan-of-record Playbook: a fictional organizer plan
+ * (`docs/examples/sample-organizer-plan.html`) with sections, live figures,
+ * and a master task list. Replaces the ATA 2027 plan, which was a real
+ * event's private plan and has left this repository.
+ */
+export const PLAYBOOK_SAMPLE_PLAN_OF_RECORD: DefaultProjectTemplate =
+  parseCuratedPlaybookCatalog(samplePlaybook);
 
 export const DEFAULT_PROJECT_TEMPLATES: readonly DefaultProjectTemplate[] = [
   PLAYBOOK_SINGLE_TRACK_200,
@@ -341,10 +344,45 @@ export const DEFAULT_PROJECT_TEMPLATES: readonly DefaultProjectTemplate[] = [
 
 /** Plan-of-record Playbooks (narrative sections + live-data figures). */
 export const PLAN_OF_RECORD_TEMPLATES: readonly DefaultProjectTemplate[] = [
-  PLAYBOOK_ATA_2027,
+  PLAYBOOK_SAMPLE_PLAN_OF_RECORD,
 ];
 
 export const ALL_CURATED_PROJECT_TEMPLATES: readonly DefaultProjectTemplate[] = [
   ...DEFAULT_PROJECT_TEMPLATES,
   ...PLAN_OF_RECORD_TEMPLATES,
 ];
+
+/**
+ * Import idempotency key for a curated plan-of-record template, or null when
+ * the template is not one. Creating a second project from the same plan of
+ * record for one event is refused.
+ */
+export function curatedPlanSourceKey(templateId: string): string | null {
+  return (
+    PLAN_OF_RECORD_TEMPLATES.find((tpl) => tpl.id === templateId)?.sourceKey ??
+    null
+  );
+}
+
+const SUPERSEDED_PAIRS_BY_TEMPLATE_ID: ReadonlyMap<
+  string,
+  readonly PlaybookSupersededPair[]
+> = new Map([
+  [
+    samplePlaybook.id,
+    // A JSON import types an empty array as never[]; the generator
+    // (scripts/gen-sample-playbook.ts) writes PlaybookSupersededPair rows.
+    samplePlaybook.supersededPairs as unknown as PlaybookSupersededPair[],
+  ],
+]);
+
+/**
+ * Earlier task versions a curated plan of record replaced. They are created
+ * as `superseded` history rows linked to their successor. Empty for every
+ * other template.
+ */
+export function curatedSupersededPairs(
+  templateId: string
+): readonly PlaybookSupersededPair[] {
+  return SUPERSEDED_PAIRS_BY_TEMPLATE_ID.get(templateId) ?? [];
+}

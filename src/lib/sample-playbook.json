@@ -1,0 +1,940 @@
+{
+  "id": "playbook-sample-plan-of-record",
+  "sourceKey": "sample-organizer-plan",
+  "name": "Sample plan of record · two-day conference",
+  "description": "A fictional two-day conference plan: narrative sections, live figures, and a master task list to adapt for your own event.",
+  "derivedFromAnchorDate": "2027-04-18",
+  "items": [
+    {
+      "title": "Sign the venue contract and pay the deposit",
+      "dueOffsetDays": -230,
+      "milestone": "Venue & operations",
+      "priority": "MEDIUM",
+      "description": "Owner: Event lead\nDue: 230 days before the event\nSource: §04",
+      "sectionNumber": "04",
+      "sourceNumber": 1
+    },
+    {
+      "title": "Confirm the room split and capacities with the venue",
+      "dueOffsetDays": -185,
+      "milestone": "Venue & operations",
+      "priority": "MEDIUM",
+      "description": "Owner: Ops lead\nDue: 185 days before the event\nSource: §04",
+      "sectionNumber": "04",
+      "sourceNumber": 2
+    },
+    {
+      "title": "Book the AV and streaming vendor",
+      "dueOffsetDays": -154,
+      "milestone": "Venue & operations",
+      "priority": "MEDIUM",
+      "description": "Owner: Ops lead\nDue: 154 days before the event\nSource: §04",
+      "sectionNumber": "04",
+      "sourceNumber": 3
+    },
+    {
+      "title": "Agree the catering menu and dietary options",
+      "dueOffsetDays": -62,
+      "milestone": "Venue & operations",
+      "priority": "MEDIUM",
+      "description": "Owner: Ops lead\nDue: 62 days before the event\nSource: §10",
+      "sectionNumber": "10",
+      "sourceNumber": 4
+    },
+    {
+      "title": "Run the accessibility walkthrough with the venue",
+      "dueOffsetDays": -93,
+      "milestone": "Venue & operations",
+      "priority": "MEDIUM",
+      "description": "Owner: Accessibility lead\nDue: 93 days before the event\nSource: §13",
+      "sectionNumber": "13",
+      "sourceNumber": 5
+    },
+    {
+      "title": "Publish the venue map and wayfinding plan",
+      "dueOffsetDays": -34,
+      "milestone": "Venue & operations",
+      "priority": "MEDIUM",
+      "description": "Owner: Ops lead\nDue: 34 days before the event\nSource: §03",
+      "sectionNumber": "03",
+      "sourceNumber": 6
+    },
+    {
+      "title": "Final headcount to the caterer",
+      "dueOffsetDays": -14,
+      "milestone": "Venue & operations",
+      "priority": "HIGH",
+      "description": "Owner: Ops lead\nDue: 14 days before the event\nSource: §10",
+      "sectionNumber": "10",
+      "sourceNumber": 7
+    },
+    {
+      "title": "Load-in, room set and AV check",
+      "dueOffsetDays": -1,
+      "milestone": "Venue & operations",
+      "priority": "HIGH",
+      "description": "Owner: Ops lead\nDue: 1 day before the event\nSource: §03",
+      "sectionNumber": "03",
+      "sourceNumber": 8
+    },
+    {
+      "title": "Recruit track chairs for all three tracks",
+      "dueOffsetDays": -246,
+      "milestone": "Program",
+      "priority": "MEDIUM",
+      "description": "Owner: Program chair\nDue: 246 days before the event\nSource: §05",
+      "sectionNumber": "05",
+      "sourceNumber": 9
+    },
+    {
+      "title": "Publish the call for papers",
+      "dueOffsetDays": -215,
+      "milestone": "Program",
+      "priority": "MEDIUM",
+      "description": "Owner: Program chair\nDue: 215 days before the event\nSource: §05",
+      "sectionNumber": "05",
+      "sourceNumber": 10
+    },
+    {
+      "title": "Recruit the review committee and share the scoring rubric",
+      "dueOffsetDays": -185,
+      "milestone": "Program",
+      "priority": "MEDIUM",
+      "description": "Owner: Program chair\nDue: 185 days before the event\nSource: §05",
+      "sectionNumber": "05",
+      "sourceNumber": 11
+    },
+    {
+      "title": "Invite the two keynote speakers",
+      "dueOffsetDays": -185,
+      "milestone": "Program",
+      "priority": "HIGH",
+      "description": "Owner: Event lead\nDue: 185 days before the event\nSource: §05",
+      "sectionNumber": "05",
+      "sourceNumber": 12
+    },
+    {
+      "title": "Close the call for papers",
+      "dueOffsetDays": -120,
+      "milestone": "Program",
+      "priority": "MEDIUM",
+      "description": "Owner: Program chair\nDue: 120 days before the event\nSource: §05",
+      "sectionNumber": "05",
+      "sourceNumber": 13
+    },
+    {
+      "title": "Finish reviews and score every submission",
+      "dueOffsetDays": -119,
+      "milestone": "Program",
+      "priority": "MEDIUM",
+      "description": "Owner: Track chairs\nDue: 119 days before the event\nSource: §05",
+      "sectionNumber": "05",
+      "sourceNumber": 14
+    },
+    {
+      "title": "Send acceptances first, then declines a week later with feedback from reviewers",
+      "dueOffsetDays": -93,
+      "milestone": "Program",
+      "priority": "MEDIUM",
+      "description": "Owner: Program chair\nDue: 93 days before the event\nSource: §05",
+      "sectionNumber": "05",
+      "sourceNumber": 15
+    },
+    {
+      "title": "Publish the full schedule",
+      "dueOffsetDays": -62,
+      "milestone": "Program",
+      "priority": "MEDIUM",
+      "description": "Owner: Program chair\nDue: 62 days before the event\nSource: §05",
+      "sectionNumber": "05",
+      "sourceNumber": 16
+    },
+    {
+      "title": "Collect speaker slides and recording releases",
+      "dueOffsetDays": -10,
+      "milestone": "Program",
+      "priority": "MEDIUM",
+      "description": "Owner: Speaker manager\nDue: 10 days before the event\nSource: §05",
+      "sectionNumber": "05",
+      "sourceNumber": 17
+    },
+    {
+      "title": "Speaker briefing call",
+      "dueOffsetDays": -5,
+      "milestone": "Program",
+      "priority": "MEDIUM",
+      "description": "Owner: Speaker manager\nDue: 5 days before the event\nSource: §03",
+      "sectionNumber": "03",
+      "sourceNumber": 18
+    },
+    {
+      "title": "Set ticket tiers, prices and capacity in ConferenceOS",
+      "dueOffsetDays": -205,
+      "milestone": "Tickets & registration",
+      "priority": "MEDIUM",
+      "description": "Owner: Registration lead\nDue: 205 days before the event\nSource: §06",
+      "sectionNumber": "06",
+      "sourceNumber": 19
+    },
+    {
+      "title": "Write the terms of sale and refund policy",
+      "dueOffsetDays": -205,
+      "milestone": "Tickets & registration",
+      "priority": "HIGH",
+      "description": "Owner: Event lead\nDue: 205 days before the event\nSource: §06",
+      "sectionNumber": "06",
+      "sourceNumber": 20
+    },
+    {
+      "title": "Open early-bird ticket sales",
+      "dueOffsetDays": -199,
+      "milestone": "Tickets & registration",
+      "priority": "MEDIUM",
+      "description": "Owner: Registration lead\nDue: 199 days before the event\nSource: §06",
+      "sectionNumber": "06",
+      "sourceNumber": 21
+    },
+    {
+      "title": "Move pricing from early bird to standard",
+      "dueOffsetDays": -124,
+      "milestone": "Tickets & registration",
+      "priority": "MEDIUM",
+      "description": "Owner: Registration lead\nDue: 124 days before the event\nSource: §06",
+      "sectionNumber": "06",
+      "sourceNumber": 22
+    },
+    {
+      "title": "Open workshop add-on sales",
+      "dueOffsetDays": -93,
+      "milestone": "Tickets & registration",
+      "priority": "MEDIUM",
+      "description": "Owner: Registration lead\nDue: 93 days before the event\nSource: §06",
+      "sectionNumber": "06",
+      "sourceNumber": 23
+    },
+    {
+      "title": "Move pricing to the late tier",
+      "dueOffsetDays": -17,
+      "milestone": "Tickets & registration",
+      "priority": "MEDIUM",
+      "description": "Owner: Registration lead\nDue: 17 days before the event\nSource: §06",
+      "sectionNumber": "06",
+      "sourceNumber": 24
+    },
+    {
+      "title": "Print badges and test check-in scanners",
+      "dueOffsetDays": -4,
+      "milestone": "Tickets & registration",
+      "priority": "MEDIUM",
+      "description": "Owner: Registration lead\nDue: 4 days before the event\nSource: §08",
+      "sectionNumber": "08",
+      "sourceNumber": 25
+    },
+    {
+      "title": "Draft the sponsorship prospectus",
+      "dueOffsetDays": -215,
+      "milestone": "Sponsorship",
+      "priority": "MEDIUM",
+      "description": "Owner: Sponsorship lead\nDue: 215 days before the event\nSource: §07",
+      "sectionNumber": "07",
+      "sourceNumber": 26
+    },
+    {
+      "title": "Contact last year's sponsors about renewal",
+      "dueOffsetDays": -185,
+      "milestone": "Sponsorship",
+      "priority": "MEDIUM",
+      "description": "Owner: Sponsorship lead\nDue: 185 days before the event\nSource: §07",
+      "sectionNumber": "07",
+      "sourceNumber": 27
+    },
+    {
+      "title": "Sell the headline package",
+      "dueOffsetDays": -124,
+      "milestone": "Sponsorship",
+      "priority": "HIGH",
+      "description": "Owner: Sponsorship lead\nDue: 124 days before the event\nSource: §07",
+      "sectionNumber": "07",
+      "sourceNumber": 28
+    },
+    {
+      "title": "Assign booths on the exhibit floor plan",
+      "dueOffsetDays": -62,
+      "milestone": "Sponsorship",
+      "priority": "MEDIUM",
+      "description": "Owner: Sponsorship lead\nDue: 62 days before the event\nSource: §07",
+      "sectionNumber": "07",
+      "sourceNumber": 29
+    },
+    {
+      "title": "Collect sponsor logos and booth requirements",
+      "dueOffsetDays": -34,
+      "milestone": "Sponsorship",
+      "priority": "MEDIUM",
+      "description": "Owner: Sponsorship lead\nDue: 34 days before the event\nSource: §07",
+      "sectionNumber": "07",
+      "sourceNumber": 30
+    },
+    {
+      "title": "Send the sponsor logistics pack",
+      "dueOffsetDays": -17,
+      "milestone": "Sponsorship",
+      "priority": "MEDIUM",
+      "description": "Owner: Sponsorship lead\nDue: 17 days before the event\nSource: §07",
+      "sectionNumber": "07",
+      "sourceNumber": 31
+    },
+    {
+      "title": "Send sponsor lead reports",
+      "dueOffsetDays": 30,
+      "milestone": "Sponsorship",
+      "priority": "MEDIUM",
+      "description": "Owner: Sponsorship lead\nDue: 30 days after the event\nSource: §07",
+      "sectionNumber": "07",
+      "sourceNumber": 32
+    },
+    {
+      "title": "Create the event in ConferenceOS and set the start date",
+      "dueOffsetDays": -230,
+      "milestone": "Platform",
+      "priority": "MEDIUM",
+      "description": "Owner: Platform lead\nDue: 230 days before the event\nSource: §08",
+      "sectionNumber": "08",
+      "sourceNumber": 33
+    },
+    {
+      "title": "Publish the event site and the CFP form",
+      "dueOffsetDays": -215,
+      "milestone": "Platform",
+      "priority": "MEDIUM",
+      "description": "Owner: Platform lead\nDue: 215 days before the event\nSource: §08",
+      "sectionNumber": "08",
+      "sourceNumber": 34
+    },
+    {
+      "title": "Issue scoped MCP keys for the organizer agents",
+      "dueOffsetDays": -185,
+      "milestone": "Platform",
+      "priority": "MEDIUM",
+      "description": "Owner: Platform lead\nDue: 185 days before the event\nSource: §08",
+      "sectionNumber": "08",
+      "sourceNumber": 35
+    },
+    {
+      "title": "Verify the sending domain for event email",
+      "dueOffsetDays": -200,
+      "milestone": "Platform",
+      "priority": "HIGH",
+      "description": "Owner: Platform lead\nDue: 200 days before the event\nSource: §08",
+      "sectionNumber": "08",
+      "sourceNumber": 36
+    },
+    {
+      "title": "Load-test registration ahead of each price change",
+      "dueOffsetDays": -154,
+      "milestone": "Platform",
+      "priority": "MEDIUM",
+      "description": "Owner: Platform lead\nDue: 154 days before the event\nSource: §08",
+      "sectionNumber": "08",
+      "sourceNumber": 37
+    },
+    {
+      "title": "Run an offline check-in drill",
+      "dueOffsetDays": -34,
+      "milestone": "Platform",
+      "priority": "MEDIUM",
+      "description": "Owner: Platform lead\nDue: 34 days before the event\nSource: §08",
+      "sectionNumber": "08",
+      "sourceNumber": 38
+    },
+    {
+      "title": "Open scholarship pass applications",
+      "dueOffsetDays": -154,
+      "milestone": "Community",
+      "priority": "MEDIUM",
+      "description": "Owner: Community lead\nDue: 154 days before the event\nSource: §09",
+      "sectionNumber": "09",
+      "sourceNumber": 39
+    },
+    {
+      "title": "Invite community partner groups",
+      "dueOffsetDays": -124,
+      "milestone": "Community",
+      "priority": "MEDIUM",
+      "description": "Owner: Community lead\nDue: 124 days before the event\nSource: §09",
+      "sectionNumber": "09",
+      "sourceNumber": 40
+    },
+    {
+      "title": "Award scholarship passes",
+      "dueOffsetDays": -62,
+      "milestone": "Community",
+      "priority": "MEDIUM",
+      "description": "Owner: Community lead\nDue: 62 days before the event\nSource: §09",
+      "sectionNumber": "09",
+      "sourceNumber": 41
+    },
+    {
+      "title": "Schedule partner meetups for conference week",
+      "dueOffsetDays": -34,
+      "milestone": "Community",
+      "priority": "MEDIUM",
+      "description": "Owner: Community lead\nDue: 34 days before the event\nSource: §11",
+      "sectionNumber": "11",
+      "sourceNumber": 42
+    },
+    {
+      "title": "Announce dates and venue",
+      "dueOffsetDays": -215,
+      "milestone": "Marketing",
+      "priority": "MEDIUM",
+      "description": "Owner: Marketing lead\nDue: 215 days before the event\nSource: §12",
+      "sectionNumber": "12",
+      "sourceNumber": 43
+    },
+    {
+      "title": "Launch the monthly lead-up session series",
+      "dueOffsetDays": -185,
+      "milestone": "Marketing",
+      "priority": "MEDIUM",
+      "description": "Owner: Marketing lead\nDue: 185 days before the event\nSource: §11",
+      "sectionNumber": "11",
+      "sourceNumber": 44
+    },
+    {
+      "title": "Announce keynotes",
+      "dueOffsetDays": -93,
+      "milestone": "Marketing",
+      "priority": "MEDIUM",
+      "description": "Owner: Marketing lead\nDue: 93 days before the event\nSource: §12",
+      "sectionNumber": "12",
+      "sourceNumber": 45
+    },
+    {
+      "title": "Send speaker share kits",
+      "dueOffsetDays": -62,
+      "milestone": "Marketing",
+      "priority": "MEDIUM",
+      "description": "Owner: Marketing lead\nDue: 62 days before the event\nSource: §12",
+      "sectionNumber": "12",
+      "sourceNumber": 46
+    },
+    {
+      "title": "Final-week attendee email with logistics",
+      "dueOffsetDays": -6,
+      "milestone": "Marketing",
+      "priority": "MEDIUM",
+      "description": "Owner: Marketing lead\nDue: 6 days before the event\nSource: §12",
+      "sectionNumber": "12",
+      "sourceNumber": 47
+    },
+    {
+      "title": "Publish session recordings",
+      "dueOffsetDays": 30,
+      "milestone": "Marketing",
+      "priority": "MEDIUM",
+      "description": "Owner: Marketing lead\nDue: 30 days after the event\nSource: §12",
+      "sectionNumber": "12",
+      "sourceNumber": 48
+    },
+    {
+      "title": "Open volunteer signups",
+      "dueOffsetDays": -93,
+      "milestone": "Volunteers & accessibility",
+      "priority": "MEDIUM",
+      "description": "Owner: Volunteer lead\nDue: 93 days before the event\nSource: §13",
+      "sectionNumber": "13",
+      "sourceNumber": 49
+    },
+    {
+      "title": "Book captioning for every room",
+      "dueOffsetDays": -62,
+      "milestone": "Volunteers & accessibility",
+      "priority": "MEDIUM",
+      "description": "Owner: Accessibility lead\nDue: 62 days before the event\nSource: §13",
+      "sectionNumber": "13",
+      "sourceNumber": 50
+    },
+    {
+      "title": "Publish the accessibility page",
+      "dueOffsetDays": -34,
+      "milestone": "Volunteers & accessibility",
+      "priority": "MEDIUM",
+      "description": "Owner: Accessibility lead\nDue: 34 days before the event\nSource: §13",
+      "sectionNumber": "13",
+      "sourceNumber": 51
+    },
+    {
+      "title": "Volunteer training session",
+      "dueOffsetDays": -3,
+      "milestone": "Volunteers & accessibility",
+      "priority": "MEDIUM",
+      "description": "Owner: Volunteer lead\nDue: 3 days before the event\nSource: §13",
+      "sectionNumber": "13",
+      "sourceNumber": 52
+    },
+    {
+      "title": "Approve the budget",
+      "dueOffsetDays": -230,
+      "milestone": "Budget & wrap-up",
+      "priority": "MEDIUM",
+      "description": "Owner: Event lead\nDue: 230 days before the event\nSource: §10",
+      "sectionNumber": "10",
+      "sourceNumber": 53
+    },
+    {
+      "title": "Monthly budget-versus-actual review",
+      "dueOffsetDays": -251,
+      "milestone": "Budget & wrap-up",
+      "priority": "MEDIUM",
+      "description": "Owner: Event lead\nDue: 251 days before the event\nSource: §10",
+      "sectionNumber": "10",
+      "sourceNumber": 54
+    },
+    {
+      "title": "Send the attendee survey",
+      "dueOffsetDays": 30,
+      "milestone": "Budget & wrap-up",
+      "priority": "MEDIUM",
+      "description": "Owner: Event lead\nDue: 30 days after the event\nSource: §12",
+      "sectionNumber": "12",
+      "sourceNumber": 55
+    },
+    {
+      "title": "Close the books and write the retrospective",
+      "dueOffsetDays": 30,
+      "milestone": "Budget & wrap-up",
+      "priority": "MEDIUM",
+      "description": "Owner: Event lead\nDue: 30 days after the event\nSource: §10",
+      "sectionNumber": "10",
+      "sourceNumber": 56
+    }
+  ],
+  "sections": [
+    {
+      "sectionNumber": "01",
+      "title": "Executive summary",
+      "prose": "Example Conf is a fictional two-day technology conference used to demonstrate a ConferenceOS plan of record. This sample shows how a single document can carry the narrative, the numbers and the master task list for an event.\n\nThe plan assumes one venue, three session tracks on day one, workshops on day two, and a sponsor hall that is open both days.\n\nAll figures in this sample are illustrative. Replace them with your own event's numbers.",
+      "tables": [
+        {
+          "headers": [],
+          "rows": [
+            [
+              "Event",
+              "Example Conf 2027"
+            ],
+            [
+              "Dates",
+              "18–19 April 2027"
+            ],
+            [
+              "Venue",
+              "Example Hall (fictional)"
+            ],
+            [
+              "Planned attendance",
+              "1,200 across both days"
+            ],
+            [
+              "Format",
+              "Keynotes, three tracks, hands-on workshops, sponsor hall"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "sectionNumber": "02",
+      "title": "The shape of the event",
+      "prose": "Day one is the main conference: an opening keynote, three parallel tracks and a closing panel. Day two is smaller and practical, with ticketed workshops in the morning and an unconference in the afternoon.",
+      "tables": [
+        {
+          "headers": [
+            "Day",
+            "Format",
+            "Expected attendance"
+          ],
+          "rows": [
+            [
+              "Day 1",
+              "Keynotes and three tracks",
+              "1,000"
+            ],
+            [
+              "Day 2",
+              "Workshops and unconference",
+              "450"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "sectionNumber": "03",
+      "title": "Run of show",
+      "prose": "Doors open at 8:00 on both days. Badge pickup runs from the main lobby with a second desk for speakers and sponsors.",
+      "tables": [
+        {
+          "headers": [
+            "Time",
+            "Day 1",
+            "Day 2"
+          ],
+          "rows": [
+            [
+              "8:00",
+              "Registration and breakfast",
+              "Registration and breakfast"
+            ],
+            [
+              "9:00",
+              "Opening keynote",
+              "Workshops, block one"
+            ],
+            [
+              "10:30",
+              "Track sessions",
+              "Workshops, block two"
+            ],
+            [
+              "12:30",
+              "Lunch in the sponsor hall",
+              "Lunch"
+            ],
+            [
+              "13:30",
+              "Track sessions",
+              "Unconference"
+            ],
+            [
+              "17:00",
+              "Closing panel and reception",
+              "Close"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "sectionNumber": "04",
+      "title": "Venue & rooms",
+      "prose": "Example Hall offers one ballroom that splits into three rooms, two workshop rooms and an exhibit floor. Room capacities below drive the capacity figures shown in the plan.",
+      "tables": [
+        {
+          "headers": [
+            "Room",
+            "Use",
+            "Capacity"
+          ],
+          "rows": [
+            [
+              "Ballroom (combined)",
+              "Keynotes",
+              "1,000"
+            ],
+            [
+              "Ballroom A / B / C",
+              "Tracks",
+              "330 each"
+            ],
+            [
+              "Workshop rooms 1–2",
+              "Workshops",
+              "60 each"
+            ],
+            [
+              "Exhibit floor",
+              "Sponsor hall",
+              "40 booths"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "sectionNumber": "05",
+      "title": "Program",
+      "prose": "The program comes from an open call for papers reviewed by a volunteer committee. Each track has a chair who owns the final lineup for that track.",
+      "tables": [
+        {
+          "headers": [],
+          "rows": [
+            [
+              "CFP opens",
+              "September 2026"
+            ],
+            [
+              "CFP closes",
+              "December 2026"
+            ],
+            [
+              "Acceptances",
+              "January 2027"
+            ],
+            [
+              "Sessions",
+              "45 talks, 8 workshops, 2 keynotes"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "sectionNumber": "06",
+      "title": "Tickets",
+      "prose": "Tickets go on sale in October with an early-bird tier, then step up twice. Workshop seats are sold separately because rooms are small.",
+      "tables": [
+        {
+          "headers": [
+            "Tier",
+            "Window",
+            "Price"
+          ],
+          "rows": [
+            [
+              "Early bird",
+              "October – November",
+              "$149"
+            ],
+            [
+              "Standard",
+              "December – March",
+              "$249"
+            ],
+            [
+              "Late",
+              "April",
+              "$349"
+            ],
+            [
+              "Workshop add-on",
+              "Any time",
+              "$99"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "sectionNumber": "07",
+      "title": "Sponsorship",
+      "prose": "Sponsorship is sold in three tiers plus a handful of named items such as the reception and the lanyard. The prospectus goes out before ticket sales open.",
+      "tables": [
+        {
+          "headers": [
+            "Package",
+            "Includes",
+            "Price"
+          ],
+          "rows": [
+            [
+              "Supporter",
+              "Logo, two passes",
+              "$2,500"
+            ],
+            [
+              "Partner",
+              "Booth, four passes",
+              "$7,500"
+            ],
+            [
+              "Headline",
+              "Premium booth, keynote mention, eight passes",
+              "$15,000"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "sectionNumber": "08",
+      "title": "The platform",
+      "prose": "ConferenceOS runs the event site, CFP, schedule, registration, badges and check-in. Agents with scoped MCP keys answer organizer questions and draft routine updates; people approve anything that sends email or changes money.",
+      "tables": []
+    },
+    {
+      "sectionNumber": "09",
+      "title": "Community commitment",
+      "prose": "A share of passes is reserved for students and community groups. Local meetups are invited to host evening sessions in the week before the conference.",
+      "tables": [
+        {
+          "headers": [],
+          "rows": [
+            [
+              "Scholarship passes",
+              "100"
+            ],
+            [
+              "Community partners",
+              "Up to 20 groups"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "sectionNumber": "10",
+      "title": "Budget",
+      "prose": "The budget below is a sample shape, not a forecast. It shows the categories a two-day event of this size usually carries.",
+      "tables": [
+        {
+          "headers": [
+            "Line",
+            "Amount"
+          ],
+          "rows": [
+            [
+              "Venue and catering",
+              "$180,000"
+            ],
+            [
+              "AV and streaming",
+              "$45,000"
+            ],
+            [
+              "Speaker travel",
+              "$25,000"
+            ],
+            [
+              "Marketing",
+              "$20,000"
+            ],
+            [
+              "Staffing and volunteers",
+              "$15,000"
+            ],
+            [
+              "Total",
+              "$285,000"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "sectionNumber": "11",
+      "title": "Lead-up events",
+      "prose": "Monthly online sessions keep the audience warm between announcements and give prospective speakers a low-stakes stage.",
+      "tables": []
+    },
+    {
+      "sectionNumber": "12",
+      "title": "Audience & marketing",
+      "prose": "Marketing leans on the event newsletter, partner communities and speaker announcements. Every speaker gets a share kit when their session is published.",
+      "tables": []
+    },
+    {
+      "sectionNumber": "13",
+      "title": "Volunteers & accessibility",
+      "prose": "About 40 volunteers cover registration, rooms and wayfinding. Every room has captioning, and the venue walkthrough checks step-free routes, quiet space and seating.",
+      "tables": []
+    },
+    {
+      "sectionNumber": "14",
+      "title": "The master task list",
+      "prose": "Every task carries an owner role, a gate and the plan section it comes from. When a row is revised, the new version keeps its number and the old one is kept as history.",
+      "tables": []
+    },
+    {
+      "sectionNumber": "15",
+      "title": "Critical path",
+      "prose": "Four dates drive everything else: the venue contract, ticket on-sale, CFP close and the final catering headcount. A slip on any of them moves the rest of the plan.",
+      "tables": [
+        {
+          "headers": [
+            "Milestone",
+            "Date"
+          ],
+          "rows": [
+            [
+              "Venue contract signed",
+              "31 August 2026"
+            ],
+            [
+              "Ticket sales open",
+              "October 2026"
+            ],
+            [
+              "CFP closes",
+              "December 2026"
+            ],
+            [
+              "Final headcount",
+              "4 April 2027"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "figures": [
+    {
+      "key": "event_capacity",
+      "label": "Event capacity",
+      "binding": {
+        "kind": "event_capacity"
+      },
+      "sectionNumbers": [
+        "01",
+        "04"
+      ]
+    },
+    {
+      "key": "room_capacity",
+      "label": "Total room capacity",
+      "binding": {
+        "kind": "capacity",
+        "day": "all"
+      },
+      "sectionNumbers": [
+        "02",
+        "04"
+      ]
+    },
+    {
+      "key": "keynote_headroom",
+      "label": "Keynote room headroom",
+      "binding": {
+        "kind": "headroom"
+      },
+      "sectionNumbers": [
+        "04"
+      ]
+    },
+    {
+      "key": "ticket_revenue",
+      "label": "Planned ticket revenue",
+      "binding": {
+        "kind": "ticket_revenue"
+      },
+      "sectionNumbers": [
+        "06",
+        "10"
+      ]
+    },
+    {
+      "key": "comped_bodies",
+      "label": "Comped and scholarship passes",
+      "binding": {
+        "kind": "comped_bodies"
+      },
+      "sectionNumbers": [
+        "09"
+      ]
+    }
+  ],
+  "supersededPairs": [
+    {
+      "sourceNumber": 15,
+      "title": "Send acceptances and declines in one batch",
+      "description": "Owner: Program chair\nDue: 93 days before the event\nSource: §05",
+      "owner": "Program chair",
+      "gate": "January 2027",
+      "milestone": "Program",
+      "dueOffsetDays": -93,
+      "priority": "MEDIUM",
+      "taskStatus": "TODO",
+      "sectionNumber": "05"
+    }
+  ]
+}

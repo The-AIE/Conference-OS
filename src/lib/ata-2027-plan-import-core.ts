@@ -4,7 +4,9 @@
  */
 
 /**
- * Import path from `docs/events/ata-2027/organizer-plan.html` (#1363).
+ * Organizer-plan HTML import (#1363). Written for the ATA 2027 plan, which
+ * has since left this repository; the shipped source is the fictional
+ * `docs/examples/sample-organizer-plan.html` (see `sample-playbook.ts`).
  *
  * Pure: takes an HTML string, returns sections + tasks with dueOffsetDays
  * derived from the April 2027 event date (2027-04-18). No Prisma / fs.
