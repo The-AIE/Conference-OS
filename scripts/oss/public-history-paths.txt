@@ -39,3 +39,39 @@ public/sponsors/allthingsopen.svg
 
 # Renders of the private-repository case-study edition
 tmp/
+
+# Private-repository evidence edition of the case study (20 versions, about
+# 2 MB each; renders private appendices and names production endpoints) and
+# the IP and entity strategy memo to counsel. Copies kept in the owner's Drive.
+output/
+docs/ip-hardening-briefing.md
+
+# Private agent-fleet and dev-process material removed for the open source
+# tree in 37ad0c16 and held back in 4b71735e (case-study disclosure call)
+MEMORY.md
+SPEC.md
+STATE.md
+docs/CODEX-HANDOFF.md
+docs/active-work.md
+docs/agent-harness.md
+docs/agent-reference.md
+docs/archive/2026-07-27/agent-wave-1.md
+docs/archive/2026-07-27/handoff-2026-07-23-grok-fanout.md
+# ...and their paths before the 2026-07-27 archive move
+docs/agent-wave-1.md
+docs/handoff-2026-07-23-grok-fanout.md
+docs/archive/2026-07-30/
+docs/concurrent-agents.md
+docs/fleet-board.md
+docs/fleet-memory.md
+docs/handoff-claude-merge-2026-07-26.md
+docs/process/
+docs/runbooks/agent-efficiency.md
+docs/runbooks/agent-qa-playbook.md
+docs/runbooks/merge-cadence.md
+docs/runbooks/three-role-pr-workflow.md
+plugins/conference-os-dev/
+spec-review.log
+docs/case-study-assets/ai-delivery-loop.svg
+docs/case-study-assets/cortex-architecture.svg
+docs/case-study-assets/product-architecture.svg

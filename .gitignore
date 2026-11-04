@@ -80,3 +80,6 @@ cos-break-glass-*
 
 # scratch directory for generated artifacts (case-study PDF renders, etc.)
 /tmp/
+# case-study PDF output (scripts/build-conferenceos-case-study-pdf.mjs); the
+# evidence edition renders private appendices and is kept outside the repo
+/output/

@@ -32,7 +32,7 @@ suspect.
 |---|---|
 | Run it locally, first event | [`../GETTING_STARTED.md`](../GETTING_STARTED.md) |
 | What the product does | [`../FEATURES.md`](../FEATURES.md) |
-| How ConferenceOS was designed and built with AI | [`BUILDING-CONFERENCEOS-CASE-STUDY.md`](./BUILDING-CONFERENCEOS-CASE-STUDY.md) · [shareable PDF](../output/pdf/conferenceos-build-case-study.pdf) |
+| How ConferenceOS was designed and built with AI | [`BUILDING-CONFERENCEOS-CASE-STUDY.md`](./BUILDING-CONFERENCEOS-CASE-STUDY.md) |
 | Operate a live event | [`user/`](./user/) |
 | Walk one feature end to end | [`feature-walkthroughs/`](./feature-walkthroughs/) |
 | Integrate with the HTTP/API surface | [`api/`](./api/) (OpenAPI: `GET /api/docs?manifest=openapi`) |

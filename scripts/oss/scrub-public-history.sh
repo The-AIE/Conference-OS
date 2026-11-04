@@ -29,13 +29,33 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 rules="$here/public-history-replacements.txt"
 plan="$here/public-history-plan.mjs"
 
-command -v git-filter-repo >/dev/null || { echo "git-filter-repo is required (brew install git-filter-repo)" >&2; exit 1; }
-command -v node >/dev/null || { echo "node is required" >&2; exit 1; }
 clone="$(cd "$clone" && pwd)"
 if [ -n "$(git -C "$clone" remote)" ]; then
   echo "Refusing: $clone has a remote ($(git -C "$clone" remote | tr '\n' ' ')). Use a fresh clone and add the public remote after scrubbing." >&2
   exit 1
 fi
+# filter-repo --force resets the worktree when it finishes, which would discard
+# uncommitted edits, and the plan check below only reads HEAD. A status that
+# cannot be read is not a clean status, and status does not report edits to
+# files flagged assume-unchanged or skip-worktree, so refuse those too.
+if ! status="$(git -C "$clone" status --porcelain --untracked-files=normal)"; then
+  echo "Refusing: cannot read the status of $clone." >&2
+  exit 1
+fi
+if [ -n "$status" ]; then
+  echo "Refusing: $clone has uncommitted changes; the rewrite would discard them. Use a fresh clone." >&2
+  exit 1
+fi
+if ! index_flags="$(git -C "$clone" ls-files -v)"; then
+  echo "Refusing: cannot read the index of $clone." >&2
+  exit 1
+fi
+if grep -qE '^([a-z]|S) ' <<<"$index_flags"; then
+  echo "Refusing: $clone has files flagged assume-unchanged or skip-worktree, which git status does not check. Use a fresh clone." >&2
+  exit 1
+fi
+command -v git-filter-repo >/dev/null || { echo "git-filter-repo is required (brew install git-filter-repo)" >&2; exit 1; }
+command -v node >/dev/null || { echo "node is required" >&2; exit 1; }
 
 node "$plan" check "$clone"
 # The rewrite must not change what HEAD contains: every listed path is gone

@@ -213,6 +213,76 @@ test("remapGitleaksIgnore follows the commit map and drops gone findings", () =>
   );
 });
 
+test("scrub-public-history.sh refuses a clone with uncommitted changes and leaves them alone", () => {
+  const r = tempRepo();
+  try {
+    r.write("keep.txt", "public\n");
+    r.commit("init");
+    r.write("keep.txt", "edited, not committed\n");
+    const script = join(repoRoot, "scripts/oss/scrub-public-history.sh");
+    const run = spawnSync("bash", [script, r.dir], { encoding: "utf8" });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /has uncommitted changes/);
+    assert.equal(readFileSync(join(r.dir, "keep.txt"), "utf8"), "edited, not committed\n");
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("scrub-public-history.sh sees untracked files even when config hides them from status", () => {
+  const r = tempRepo();
+  try {
+    r.write("keep.txt", "public\n");
+    r.commit("init");
+    r.git("config", "status.showUntrackedFiles", "no");
+    r.write("notes.txt", "untracked\n");
+    assert.equal(r.git("status", "--porcelain"), "", "fixture: status should not list the file");
+    const script = join(repoRoot, "scripts/oss/scrub-public-history.sh");
+    const run = spawnSync("bash", [script, r.dir], { encoding: "utf8" });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /has uncommitted changes/);
+    assert.equal(readFileSync(join(r.dir, "notes.txt"), "utf8"), "untracked\n");
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("scrub-public-history.sh refuses edits that git status hides behind assume-unchanged", () => {
+  const r = tempRepo();
+  try {
+    r.write("keep.txt", "public\n");
+    r.commit("init");
+    r.git("update-index", "--assume-unchanged", "keep.txt");
+    r.write("keep.txt", "edited, hidden from status\n");
+    assert.equal(r.git("status", "--porcelain"), "", "fixture: status should not see the edit");
+    const script = join(repoRoot, "scripts/oss/scrub-public-history.sh");
+    const run = spawnSync("bash", [script, r.dir], { encoding: "utf8" });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /flagged assume-unchanged or skip-worktree/);
+    assert.equal(readFileSync(join(r.dir, "keep.txt"), "utf8"), "edited, hidden from status\n");
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("scrub-public-history.sh refuses a clone whose status cannot be read", () => {
+  const r = tempRepo();
+  try {
+    r.write("keep.txt", "public\n");
+    r.commit("init");
+    r.write("keep.txt", "edited, not committed\n");
+    // An invalid color.status makes git status exit non-zero with no output.
+    r.git("config", "color.status", "not-a-boolean");
+    const script = join(repoRoot, "scripts/oss/scrub-public-history.sh");
+    const run = spawnSync("bash", [script, r.dir], { encoding: "utf8" });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /cannot read the status/);
+    assert.equal(readFileSync(join(r.dir, "keep.txt"), "utf8"), "edited, not committed\n");
+  } finally {
+    r.cleanup();
+  }
+});
+
 const hasFilterRepo = spawnSync("git", ["filter-repo", "--version"]).status === 0;
 
 test("scrub-public-history.sh end to end on a throwaway repo", { skip: !hasFilterRepo && "git-filter-repo not installed" }, () => {
