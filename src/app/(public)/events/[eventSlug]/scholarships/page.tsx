@@ -7,6 +7,7 @@ export const dynamic = "force-dynamic";
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { scholarshipProgramInfo } from "@/lib/scholarship-program-info";
 import {
   Users,
   Medal,
@@ -73,8 +74,10 @@ export async function generateMetadata({
 }) {
   const { eventSlug } = await params;
   const event = await prisma.event.findUnique({ where: { slug: eventSlug } });
+  const program = scholarshipProgramInfo(eventSlug);
   return {
     title: event ? `Scholarships — ${event.name}` : "Scholarships",
+    ...(program ? { description: program.terms } : {}),
   };
 }
 
@@ -94,6 +97,7 @@ export default async function ScholarshipPage({
   if (!event) {
     notFound();
   }
+  const program = scholarshipProgramInfo(eventSlug);
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 to-white dark:from-slate-950 dark:to-slate-900">
       <div className="max-w-6xl mx-auto px-4 py-12 sm:px-6 lg:px-8">
@@ -102,9 +106,23 @@ export default async function ScholarshipPage({
           <h1 className="text-4xl sm:text-5xl font-bold text-slate-900 dark:text-white mb-4">
             {event.name} Scholarships
           </h1>
-          <p className="text-xl text-slate-600 dark:text-slate-300 mb-6">
-            We believe in making tech events accessible to everyone. Our scholarships remove barriers and support diverse voices.
-          </p>
+          {program ? (
+            <div className="max-w-3xl mx-auto mb-6 space-y-3 text-xl text-slate-600 dark:text-slate-300">
+              <p>{program.terms}</p>
+              <p>
+                <a
+                  href={program.url}
+                  className="font-semibold text-nebula-600 underline underline-offset-4 hover:text-nebula-500 dark:text-nebula-400"
+                >
+                  How the {program.name} works
+                </a>
+              </p>
+            </div>
+          ) : (
+            <p className="text-xl text-slate-600 dark:text-slate-300 mb-6">
+              We believe in making tech events accessible to everyone. Our scholarships remove barriers and support diverse voices.
+            </p>
+          )}
 
           {!event.scholarshipOpen && (
             <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-900 rounded-lg p-4 mb-8 inline-block">
