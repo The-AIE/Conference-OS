@@ -20,12 +20,15 @@ import {
   REQUIRED_CHECK_WORKFLOW_PATH,
   REVIEW_EVIDENCE_CONTEXT,
   shouldRequestBranchUpdate,
+  authorGate,
+  TRUSTED_AUTHOR_ASSOCIATIONS,
   workflowMajorBumps,
 } from "./merge-on-green.mjs";
 import { evaluateReviewEvidence } from "./pr-review-evidence.mjs";
 import { classifyPullRequestRisk } from "./pr-risk-classifier.mjs";
 
 const HEAD_SHA = "a".repeat(40);
+const REPOSITORY = "The-AIE/conference-os";
 const BASE_SHA = "d".repeat(40);
 const SCRIPT_PATH = new URL("./merge-on-green.mjs", import.meta.url);
 const WORKFLOW_PATH = new URL(
@@ -60,8 +63,10 @@ function routinePullRequest(overrides = {}) {
     mergeable: true,
     mergeable_state: "clean",
     labels: [{ name: "routine" }],
-    head: { sha: HEAD_SHA },
-    base: { ref: "main" },
+    head: { sha: HEAD_SHA, repo: { full_name: REPOSITORY } },
+    base: { ref: "main", repo: { full_name: REPOSITORY } },
+    user: { login: "cos-agent-lanes[bot]", type: "Bot" },
+    author_association: "NONE",
     ...overrides,
   };
 }
@@ -108,6 +113,7 @@ function decide(overrides = {}) {
       "workflowMajorBumps" in overrides ? overrides.workflowMajorBumps : [],
     evidence: "evidence" in overrides ? overrides.evidence : { pass: true },
     ignoreStaleBase: overrides.ignoreStaleBase === true,
+    authorPermission: overrides.authorPermission ?? null,
   });
 }
 
@@ -1142,6 +1148,152 @@ test("a non-success commit status blocks even when every check run is green", ()
 
   assert.equal(decision.merge, false);
   assert.match(decision.reason, /snyk/);
+});
+
+test("a fork's head never merges unattended, whatever its checks say", () => {
+  // A fork's pull_request runs use the fork's own workflow files, so it can
+  // make every required check name pass. Green checks prove nothing here.
+  const decision = decide({
+    pullRequest: {
+      head: { sha: HEAD_SHA, repo: { full_name: "stranger/conference-os" } },
+      user: { login: "stranger", type: "User" },
+      author_association: "NONE",
+    },
+  });
+
+  assert.equal(decision.merge, false);
+  assert.match(decision.reason, /forks never merge unattended/);
+});
+
+test("a fork cannot borrow a trusted author or the bot type", () => {
+  for (const author of [
+    { user: { login: "a-member", type: "User" }, author_association: "MEMBER" },
+    { user: { login: "some-app[bot]", type: "Bot" }, author_association: "NONE" },
+  ]) {
+    const decision = decide({
+      pullRequest: {
+        head: { sha: HEAD_SHA, repo: { full_name: "a-member/conference-os" } },
+        ...author,
+      },
+    });
+    assert.equal(decision.merge, false, JSON.stringify(author));
+    assert.match(decision.reason, /forks never merge unattended/);
+  }
+});
+
+test("an unreadable head repository is a block (a deleted fork reports null)", () => {
+  for (const head of [
+    { sha: HEAD_SHA, repo: null },
+    { sha: HEAD_SHA },
+    { sha: HEAD_SHA, repo: { full_name: "" } },
+  ]) {
+    const decision = decide({ pullRequest: { head } });
+    assert.equal(decision.merge, false, JSON.stringify(head));
+    assert.match(decision.reason, /repository could not be read/);
+  }
+  const noBase = decide({ pullRequest: { base: { ref: "main" } } });
+  assert.equal(noBase.merge, false);
+  assert.match(noBase.reason, /repository could not be read/);
+});
+
+test("an outsider's pull request from a branch in this repository does not merge", () => {
+  // On a public repository anyone can open a pull request from an existing
+  // branch here, for example an unfinished agent branch.
+  for (const association of [
+    "NONE",
+    "CONTRIBUTOR",
+    "FIRST_TIMER",
+    "FIRST_TIME_CONTRIBUTOR",
+    "MANNEQUIN",
+    undefined,
+  ]) {
+    const decision = decide({
+      pullRequest: {
+        user: { login: "stranger", type: "User" },
+        author_association: association,
+      },
+      authorPermission: "write",
+    });
+    assert.equal(decision.merge, false, String(association));
+    assert.match(decision.reason, /is not an owner, member, collaborator, or trusted app/);
+  }
+});
+
+test("a member or collaborator without write access does not merge", () => {
+  // MEMBER and COLLABORATOR do not imply write: an org member or a read-only
+  // collaborator can open a pull request from an existing agent branch.
+  for (const authorPermission of ["read", "triage", "none", null, undefined]) {
+    const decision = decide({
+      pullRequest: {
+        user: { login: "teammate", type: "User" },
+        author_association: "MEMBER",
+      },
+      authorPermission,
+    });
+    assert.equal(decision.merge, false, String(authorPermission));
+    assert.match(decision.reason, /not write or higher/);
+  }
+});
+
+test("an installed app that is not on the trusted bot list does not merge", () => {
+  // Any app installed on the repository can open a same-repository pull
+  // request, including one that acts on an outsider's issue or comment.
+  for (const login of ["some-triage-agent[bot]", "renovate[bot]", ""]) {
+    const decision = decide({
+      pullRequest: {
+        user: { login, type: "Bot" },
+        author_association: "NONE",
+      },
+    });
+    assert.equal(decision.merge, false, login);
+    assert.match(decision.reason, /not on the trusted bot list/);
+  }
+});
+
+test("owners, members and collaborators with write, and trusted apps, may merge", () => {
+  for (const [author, authorPermission] of [
+    [{ user: { login: "mrhinkle", type: "User" }, author_association: "OWNER" }, "admin"],
+    [{ user: { login: "teammate", type: "User" }, author_association: "member" }, "write"],
+    [{ user: { login: "helper", type: "User" }, author_association: "COLLABORATOR" }, "maintain"],
+    [{ user: { login: "dependabot[bot]", type: "Bot" }, author_association: "NONE" }, null],
+    [{ user: { login: "cos-agent-lanes[bot]", type: "Bot" }, author_association: "CONTRIBUTOR" }, null],
+  ]) {
+    const decision = decide({ pullRequest: author, authorPermission });
+    assert.equal(decision.merge, true, `${JSON.stringify(author)}: ${decision.reason}`);
+  }
+  assert.deepEqual([...TRUSTED_AUTHOR_ASSOCIATIONS].sort(), [
+    "COLLABORATOR",
+    "MEMBER",
+    "OWNER",
+  ]);
+});
+
+test("the author gate runs before the expensive per-PR reads", async () => {
+  // A fork or outsider must cost one pull request read (and, for a person,
+  // one permission read), not the full status, check-run and compare sweep.
+  const source = await readFile(SCRIPT_PATH, "utf8");
+  const main = source.slice(source.indexOf("pullRequest = await ghJson("));
+  const identity = main.indexOf("authorGate(pullRequest, null, { requirePermission: false })");
+  const permissionRead = main.indexOf("/permission`");
+  const gate = main.indexOf("authorGate(pullRequest, authorPermission)");
+  assert.ok(identity > 0, "main() does not run the identity gate");
+  assert.ok(permissionRead > identity, "the permission read runs before forks and outsiders are refused");
+  assert.ok(gate > permissionRead, "the permission gate runs before the permission is read");
+  for (const laterRead of ["baseTip(", "/status?per_page", "/check-runs?per_page", "/compare/"]) {
+    const at = main.indexOf(laterRead);
+    assert.ok(at > gate, `${laterRead} runs before the author gate`);
+  }
+  // Identity-only mode refuses forks and unlisted apps, and passes a
+  // same-repository member without asking for a permission yet.
+  const fork = routinePullRequest({ head: { sha: HEAD_SHA, repo: { full_name: "x/y" } } });
+  assert.equal(authorGate(fork, null, { requirePermission: false }).merge, false);
+  const member = routinePullRequest({ user: { login: "teammate", type: "User" }, author_association: "MEMBER" });
+  assert.equal(authorGate(member, null, { requirePermission: false }), null);
+  assert.equal(authorGate(member, null).merge, false);
+  assert.equal(
+    authorGate(routinePullRequest({ head: { sha: HEAD_SHA, repo: { full_name: "x/y" } } })).merge,
+    false
+  );
 });
 
 test("state GitHub has not computed yet is a block, not an assumption", () => {

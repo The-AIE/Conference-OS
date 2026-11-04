@@ -335,6 +335,81 @@ function block(reason) {
   return { merge: false, reason };
 }
 
+// Accounts GitHub reports as belonging to this repository's people. A
+// CONTRIBUTOR has only had an earlier pull request merged; NONE, FIRST_TIMER
+// and FIRST_TIME_CONTRIBUTOR have no relationship to the repository at all.
+export const TRUSTED_AUTHOR_ASSOCIATIONS = new Set([
+  "OWNER",
+  "MEMBER",
+  "COLLABORATOR",
+]);
+
+// MEMBER and COLLABORATOR do not imply write access (an org member or a
+// read-only collaborator can still open a pull request from an existing
+// branch), so a human author also needs one of these repository roles, read
+// from the collaborators permission endpoint at merge time.
+export const MERGEABLE_AUTHOR_PERMISSIONS = new Set(["admin", "maintain", "write"]);
+
+// Installed apps that open pull requests here. `user.type: "Bot"` alone is not
+// enough: any app installed on the repository can open a same-repository pull
+// request, including one that acts on outsiders' issues or comments.
+export const TRUSTED_BOT_LOGINS = new Set([
+  "dependabot[bot]",
+  "devin-ai-integration[bot]",
+  "cos-agent-lanes[bot]",
+  "aie-agent-lanes-grok[bot]",
+  "aie-agent-lanes-mini[bot]",
+]);
+
+// Public-repository boundary (#2238). Returns a block, or null when the head
+// lives in this repository and its author may have it merged unattended.
+// main() calls it twice: first with `requirePermission: false`, straight after
+// reading the pull request, so a fork or outsider is refused before any other
+// request; then with the author's permission once a same-repository human
+// has passed the identity checks.
+export function authorGate(
+  pullRequest,
+  authorPermission = null,
+  { requirePermission = true } = {}
+) {
+  const baseRepository = normalize(pullRequest?.base?.repo?.full_name);
+  const headRepository = normalize(pullRequest?.head?.repo?.full_name);
+  if (!baseRepository || !headRepository) {
+    return block(
+      "head or base repository could not be read (a deleted fork reports none)"
+    );
+  }
+  // A fork's `pull_request` runs use the fork's own workflow files, so its
+  // required checks can be made to pass by name and prove nothing.
+  if (headRepository !== baseRepository) {
+    return block(
+      `head branch is in ${headRepository}, not ${baseRepository}; pull requests from forks never merge unattended`
+    );
+  }
+  const login = normalize(pullRequest?.user?.login);
+  if (pullRequest?.user?.type === "Bot") {
+    return TRUSTED_BOT_LOGINS.has(login)
+      ? null
+      : block(`app ${login || "unknown"} is not on the trusted bot list`);
+  }
+  const association =
+    typeof pullRequest?.author_association === "string"
+      ? pullRequest.author_association.trim().toUpperCase()
+      : "";
+  if (!TRUSTED_AUTHOR_ASSOCIATIONS.has(association)) {
+    return block(
+      `author ${login || "unknown"} (${association || "no association"}) is not an owner, member, collaborator, or trusted app`
+    );
+  }
+  if (!requirePermission) return null;
+  if (!MERGEABLE_AUTHOR_PERMISSIONS.has(normalize(authorPermission))) {
+    return block(
+      `author ${login} has ${authorPermission ? `${normalize(authorPermission)} permission` : "no readable permission"}, not write or higher`
+    );
+  }
+  return null;
+}
+
 // A pure decision over authenticated GitHub state. Every unknown is a block:
 // this runs unattended, so "I could not tell" and "no" must behave the same.
 export function decideMerge({
@@ -374,6 +449,9 @@ export function decideMerge({
   // posted by any actor with write access). `null` means evidence could not be
   // evaluated, which is as much of a block as a fail.
   evidence = null,
+  // The PR author's repository role (`admin`, `maintain`, `write`, ...), read
+  // from repos/{repo}/collaborators/{login}/permission. Ignored for apps.
+  authorPermission = null,
 }) {
   const headSha = normalize(pullRequest?.head?.sha);
   if (!FULL_SHA_PATTERN.test(headSha)) {
@@ -384,6 +462,9 @@ export function decideMerge({
   if (normalize(pullRequest?.base?.ref) !== normalize(baseRef)) {
     return block(`does not target ${baseRef}`);
   }
+
+  const authorBlock = authorGate(pullRequest, authorPermission);
+  if (authorBlock) return authorBlock;
 
   if (!classification) {
     return block("risk could not be recomputed from the changed files");
@@ -891,9 +972,26 @@ async function main(argv) {
     let majorBumps;
     let workflowMajorBumps;
     let evidence;
+    let authorPermission = null;
     try {
       // The list endpoint omits `mergeable`; re-read each PR individually.
       pullRequest = await ghJson(`repos/${args.repo}/pulls/${candidate.number}`);
+      // Forks and outsiders stop here, before any other request. On a public
+      // repository anyone can open pull requests to spend this token's quota.
+      let earlyBlock = authorGate(pullRequest, null, { requirePermission: false });
+      if (!earlyBlock && pullRequest?.user?.type !== "Bot") {
+        const permission = await ghJson(
+          `repos/${args.repo}/collaborators/${encodeURIComponent(pullRequest.user.login)}/permission`
+        ).catch(() => null);
+        authorPermission = permission?.permission ?? null;
+        earlyBlock = authorGate(pullRequest, authorPermission);
+      }
+      if (earlyBlock) {
+        process.stdout.write(
+          `${JSON.stringify({ pr: candidate.number, ...earlyBlock })}\n`
+        );
+        continue;
+      }
       headSha = normalize(pullRequest?.head?.sha);
       baseSha = await baseTip(args.repo, args.baseRef);
       if (FULL_SHA_PATTERN.test(headSha) && FULL_SHA_PATTERN.test(baseSha)) {
@@ -970,6 +1068,7 @@ async function main(argv) {
       majorBumps,
       workflowMajorBumps,
       evidence,
+      authorPermission,
     };
     const decision = decideMerge(decisionInputs);
     const ignoringStaleDecision = decideMerge({
