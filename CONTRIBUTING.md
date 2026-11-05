@@ -9,6 +9,12 @@ Everyone who takes part in this project follows the
 [Code of Conduct](./CODE_OF_CONDUCT.md). Report a concern to
 mrhinkle@peripety.com.
 
+## Reporting vulnerabilities
+
+Do not open a public issue for a security vulnerability. Report it privately.
+How to report, and which version is supported, is in
+[`SECURITY.md`](./SECURITY.md).
+
 ## Licensing of contributions
 
 You keep the copyright in your contribution. By submitting it, you license it
