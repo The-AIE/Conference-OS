@@ -1,0 +1,3 @@
+regex:Platinum/Title \$[0-9.]+[kK] x[0-9]+, Gold \$[0-9.]+[kK] x[0-9]+, Silver \$[0-9.]+[kK] x[0-9]+,\n  Booth \$[0-9.]+[kK] x[0-9]+, Logo \$[0-9.]+[kK] open; Community Partner comped x[0-9]+==>Platinum/Title, Gold, Silver, Booth, and Logo, each with a price and\n  a sponsor cap; Community Partner comped
+regex:\(Workshop Track x[0-9]+,\n  Evening Reception x[0-9]+, \.\.\.\)==>(Workshop Track,\n  Evening Reception, ...)
+regex:Booth floor: [0-9]+ x 20x10 \+ [0-9]+ x 10x10\.==>Booth floor sized to the booth-bearing levels.

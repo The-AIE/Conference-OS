@@ -295,7 +295,19 @@ test("scrub-public-history.sh end to end on a throwaway repo", { skip: !hasFilte
     r.write(strippedPath, "private\n");
     lists.superseded.forEach((path, i) => r.write(path, `{"real":"person ${i}"}\n`));
     r.write("keep.txt", "public\n");
-    r.commit("private era");
+    // Same shape as the sponsorship commit message the scrub rewrites; the
+    // numbers are made up.
+    r.commit(
+      [
+        "private era",
+        "",
+        "- Levels: Platinum/Title $9k x9, Gold $8k x8, Silver $7k x7,",
+        "  Booth $6k x6, Logo $5.5k open; Community Partner comped x5",
+        "- Add-ons: all 11 one-offs with inventory (Workshop Track x4,",
+        "  Evening Reception x3, ...).",
+        "- Booth floor: 2 x 20x10 + 9 x 10x10.",
+      ].join("\n")
+    );
     const oldHead = r.git("rev-parse", "HEAD");
     r.git("rm", "-q", strippedPath);
     lists.superseded.forEach((path, i) => r.write(path, `{"fixture":${i}}\n`));
@@ -313,6 +325,11 @@ test("scrub-public-history.sh end to end on a throwaway repo", { skip: !hasFilte
     assert.ok(!remapped.includes(oldHead), "fingerprint still names the old commit");
     assert.equal(r.git("rev-parse", "HEAD~1^{tree}"), tree, "the rewrite changed HEAD's tree");
     assert.match(r.git("log", "-1", "--format=%B"), /Signed-off-by:/);
+    const messages = r.git("log", "--all", "--format=%B");
+    assert.doesNotMatch(messages, /\$9k|x9\b|\$5\.5k|Workshop Track x4|Evening Reception x3|2 x 20x10/);
+    assert.match(messages, /- Levels: Platinum\/Title, Gold, Silver, Booth, and Logo, each with a price and\n  a sponsor cap; Community Partner comped\n/);
+    assert.match(messages, /- Add-ons: all 11 one-offs with inventory \(Workshop Track,\n  Evening Reception, \.\.\.\)\./);
+    assert.match(messages, /- Booth floor sized to the booth-bearing levels\./);
   } finally {
     r.cleanup();
   }

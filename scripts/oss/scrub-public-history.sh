@@ -18,6 +18,10 @@
 #     third-party logos.
 #   - earlier versions of the live files in public-history-superseded-paths.txt
 #     that held real data before they became fixtures.
+#   - the sponsor levels, prices, slot counts, add-on inventory and booth floor
+#     that one sponsorship commit message listed. The rules in
+#     public-history-message-replacements.txt match the shape of those lines,
+#     not their values, so this repository never contains the numbers.
 # public-history-plan.mjs refuses to start while a listed path is still
 # tracked, an earlier version of a superseded file is live elsewhere, or a
 # stripped file's content survives under another path; afterwards it checks
@@ -30,6 +34,7 @@ set -euo pipefail
 clone="${1:?usage: scrub-public-history.sh <path-to-fresh-main-only-clone>}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 rules="$here/public-history-replacements.txt"
+message_rules="$here/public-history-message-replacements.txt"
 plan="$here/public-history-plan.mjs"
 
 clone="$(cd "$clone" && pwd)"
@@ -74,6 +79,7 @@ echo "Stripping $(wc -l < "$work/paths.txt" | tr -d ' ') path(s) and $(wc -l < "
 cd "$clone"
 git filter-repo \
   --replace-text "$rules" \
+  --replace-message "$message_rules" \
   --invert-paths --paths-from-file "$work/paths.txt" \
   --strip-blobs-with-ids "$work/blobs.txt" \
   --force
@@ -84,6 +90,15 @@ left=$(git log --all --format=%H -G 'token:[A-Z0-9]{20} [0-9]+/[0-9]+ reset=|key
   | grep -vE 'token:EXAMPLETOKEN0000000A|key:EXAMPLEKEY00000000' || true; done | wc -l | tr -d ' ')
 if [ "$left" != "0" ]; then
   echo "FAIL: $left unscrubbed rate-limit header line(s) remain in history." >&2
+  exit 1
+fi
+
+# No commit message may still pair a sponsor price with a slot count
+# ("$12k x3"), or list add-on inventory or the booth floor by number.
+left_messages=$(git log --all --format=%B \
+  | grep -cE '\$[0-9.]+[kK] x[0-9]+|Workshop Track x[0-9]+,|[0-9]+ x 20x10 \+ [0-9]+ x 10x10' || true)
+if [ "$left_messages" != "0" ]; then
+  echo "FAIL: $left_messages commit message line(s) still list sponsorship prices or inventory." >&2
   exit 1
 fi
 

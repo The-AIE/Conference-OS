@@ -15,3 +15,10 @@ tests/unit/expense-seed-catalog.test.ts
 # Began as a copy of the web prospectus test (third-party names, contact
 # addresses) before #2271 made it generic
 tests/unit/public-prospectus-schedule-scholarship.test.ts
+
+# Held a real event's sponsorship prices, slot counts, comp-ticket and email
+# counts, add-on inventory and revenue target before they became sample
+# values; earlier versions also named the event
+scripts/seed-prospectus.ts
+tests/unit/prospectus-catalog.test.ts
+tests/unit/prospectus-pdf.test.ts
