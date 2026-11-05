@@ -7,9 +7,12 @@
 # run this against the private repo or its remote: it rewrites every commit SHA.
 #
 # Removes, in one git filter-repo pass:
-#   - a live Eventbrite x-rate-limit header (OAuth token + app key) committed
-#     in #1227 and quoted in a .gitleaksignore comment. The rules in
-#     public-history-replacements.txt are patterns, so no secret is stored here.
+#   - an Eventbrite x-rate-limit header (OAuth token + app key) committed in
+#     #1227 and quoted in a .gitleaksignore comment. The token is revoked: it
+#     authenticated in August 2026 and Eventbrite rejected it as INVALID_AUTH
+#     on 2026-11-04. It is still replaced so the published history never
+#     carries it. The rules in public-history-replacements.txt are patterns,
+#     so no secret is stored here.
 #   - every path in public-history-paths.txt, from every commit (#2238): private
 #     event planning, real attendee and speaker data, photos of real people,
 #     third-party logos.

@@ -202,6 +202,10 @@ describe("EventbriteClient", () => {
   });
 
   describe("parseRateLimitResetSeconds", () => {
+    // Earlier versions of this test in the published history show
+    // EXAMPLETOKEN/EXAMPLEKEY placeholders where #1227 had pasted a real
+    // Eventbrite header. That token is revoked: it authenticated in August
+    // 2026, and Eventbrite rejected it as INVALID_AUTH on 2026-11-04.
     it("parses the reset= token out of an x-rate-limit header (shape copied from Eventbrite, values fake)", () => {
       expect(
         parseRateLimitResetSeconds(

@@ -33,8 +33,10 @@ c82a3a35ecbdb30003cd3c5c8a03a8685f7f12d0:.gitleaksignore:generic-api-key:13
 #   - eventbrite-client.test.ts: CORRECTION (2026-10-14, #2289): this was
 #     NOT fabricated. #1227 copied a live Eventbrite x-rate-limit header
 #     (OAuth token + app key) from a real curl. The tree now uses fake
-#     values; the credential must be revoked, and the public repo's history
-#     is scrubbed by scripts/oss/scrub-public-history.sh. The entries stay
+#     values, and the token is revoked: it authenticated in August 2026
+#     (that is how the header was produced), and on 2026-11-04 Eventbrite's
+#     API rejected it as INVALID_AUTH. The public repo's history is also
+#     scrubbed by scripts/oss/scrub-public-history.sh. The entries stay
 #     only because this private repo's history cannot be rewritten.
 #   - promotions-client.tsx:105: not a secret at all — a false match on a
 #     component prop assignment (LinkedIn-campaigns state initializer), not
