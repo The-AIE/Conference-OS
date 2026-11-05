@@ -105,7 +105,8 @@ Set `NEXT_PUBLIC_SOURCE_CODE_URL` to your repository at build time and the
 public footer's "Source code" link will point there.
 
 Contributions are accepted under the Developer Certificate of Origin; see
-[`CONTRIBUTING.md`](./CONTRIBUTING.md). The ConferenceOS name
+[`CONTRIBUTING.md`](./CONTRIBUTING.md). Everyone who takes part follows the
+[Code of Conduct](./CODE_OF_CONDUCT.md). The ConferenceOS name
 and logos are not licensed under the AGPL; see [`TRADEMARKS.md`](./TRADEMARKS.md).
 Third-party material bundled in this repository is listed with its license in
 [`NOTICE`](./NOTICE). Operator terms shown at first-run setup live in

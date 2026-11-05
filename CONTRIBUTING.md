@@ -3,6 +3,12 @@
 ConferenceOS is open source under the **GNU Affero General Public License
 v3.0 or later** (`AGPL-3.0-or-later`). See [`LICENSE`](./LICENSE).
 
+## Code of conduct
+
+Everyone who takes part in this project follows the
+[Code of Conduct](./CODE_OF_CONDUCT.md). Report a concern to
+mrhinkle@peripety.com.
+
 ## Licensing of contributions
 
 You keep the copyright in your contribution. By submitting it, you license it

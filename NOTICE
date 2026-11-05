@@ -148,3 +148,14 @@ are trademarks of their owner and are not licensed under the AGPL.
 Floor plans under public/venues/raleigh-convention-center depict a real venue
 and are included as sample venue maps only. They are not licensed under the
 AGPL; replace them with your own venue's maps.
+
+------------------------------------------------------------------------------
+6. Contributor Covenant
+------------------------------------------------------------------------------
+Files: CODE_OF_CONDUCT.md
+Source: https://www.contributor-covenant.org/version/3/0/
+Contributor Covenant 3.0, stewarded by the Organization for Ethical Source.
+License: CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
+Changes: the reporting contact is filled in, moderators are named as the
+project maintainers, and the template's editing note is removed. The adapted
+file is shared under the same license.
