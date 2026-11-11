@@ -97,11 +97,15 @@ describe("RENDERABLE_SECTION_TYPES", () => {
     ).toEqual(["TESTIMONIALS", "TICKETS"]);
   });
 
-  it("appends COMMITMENT after TICKETS, then the home page types (#1983), then NEXT_UP", () => {
-    expect(RENDERABLE_SECTION_TYPES.slice(-5)).toEqual([
-      "TICKETS",
-      "COMMITMENT",
-      "HOME_HERO",
+  it("appends COMMITMENT after TICKETS, then the home page types (#1983)", () => {
+    const ticketsIndex = RENDERABLE_SECTION_TYPES.indexOf("TICKETS");
+    expect(
+      RENDERABLE_SECTION_TYPES.slice(ticketsIndex, ticketsIndex + 4),
+    ).toEqual(["TICKETS", "COMMITMENT", "HOME_HERO", "TRACK_RECORD"]);
+  });
+
+  it("appends NEXT_UP after the home page types", () => {
+    expect(RENDERABLE_SECTION_TYPES.slice(-2)).toEqual([
       "TRACK_RECORD",
       "NEXT_UP",
     ]);

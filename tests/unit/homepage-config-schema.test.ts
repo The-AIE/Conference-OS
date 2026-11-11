@@ -284,9 +284,24 @@ function runtimeImportClosure(entry: string): readonly string[] {
 }
 
 describe('homepage renderer config-schema registry (#1863)', () => {
-  it('registers the exact thirteen config-editable renderer parsers and shapes', () => {
+  it('registers NEXT_UP as the thirteenth config-editable type, after the original twelve', () => {
     expect(REGISTERED_HOMEPAGE_CONFIG_TYPES).toEqual(EXPECTED_TYPES);
     expect(Object.keys(HOMEPAGE_CONFIG_SCHEMAS)).toEqual(EXPECTED_TYPES);
+    expect(EXPECTED_TYPES).toHaveLength(13);
+    expect(EXPECTED_TYPES[12]).toBe('NEXT_UP');
+    expect(HOMEPAGE_CONFIG_SCHEMAS.NEXT_UP.parser).toBe(parseNextUpConfig);
+    expect(getHomepageSectionConfigSchema('NEXT_UP')?.acceptedShape).toBe(
+      EXPECTED_SHAPES.NEXT_UP,
+    );
+  });
+
+  it('registers the exact twelve config-editable renderer parsers and shapes', () => {
+    expect(REGISTERED_HOMEPAGE_CONFIG_TYPES.slice(0, 12)).toEqual(
+      EXPECTED_TYPES.slice(0, 12),
+    );
+    expect(Object.keys(HOMEPAGE_CONFIG_SCHEMAS).slice(0, 12)).toEqual(
+      EXPECTED_TYPES.slice(0, 12),
+    );
     expect(Object.isFrozen(HOMEPAGE_CONFIG_SCHEMAS)).toBe(true);
     expect(Object.isFrozen(REGISTERED_HOMEPAGE_CONFIG_TYPES)).toBe(true);
 
@@ -316,7 +331,6 @@ describe('homepage renderer config-schema registry (#1863)', () => {
     );
     expect(HOMEPAGE_CONFIG_SCHEMAS.HOME_HERO.parser).toBe(parseHomeHeroConfig);
     expect(HOMEPAGE_CONFIG_SCHEMAS.TRACK_RECORD.parser).toBe(parseTrackRecordConfig);
-    expect(HOMEPAGE_CONFIG_SCHEMAS.NEXT_UP.parser).toBe(parseNextUpConfig);
   });
 
   it('keeps the actual runtime dependency closure pure and server-safe', () => {
