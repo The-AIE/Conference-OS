@@ -35,6 +35,10 @@ import {
   TRACK_RECORD_ACCEPTED_SHAPE,
   parseTrackRecordConfig,
 } from '@/components/homepage/track-record-config';
+import {
+  NEXT_UP_ACCEPTED_SHAPE,
+  parseNextUpConfig,
+} from '@/components/homepage/next-up-config';
 import { parseSpeakersConfig } from '@/lib/homepage-speakers';
 
 const EXPECTED_TYPES = [
@@ -50,6 +54,7 @@ const EXPECTED_TYPES = [
   'SESSION_LIBRARY',
   'HOME_HERO',
   'TRACK_RECORD',
+  'NEXT_UP',
 ] as const satisfies readonly ConfigEditableHomepageSectionType[];
 
 const EXPECTED_SHAPES = {
@@ -74,6 +79,7 @@ const EXPECTED_SHAPES = {
   // Owned by each type's config module (#1983), so its lane updates one place.
   HOME_HERO: HOME_HERO_ACCEPTED_SHAPE,
   TRACK_RECORD: TRACK_RECORD_ACCEPTED_SHAPE,
+  NEXT_UP: NEXT_UP_ACCEPTED_SHAPE,
 } as const satisfies Record<ConfigEditableHomepageSectionType, string>;
 
 const SAMPLES = {
@@ -148,6 +154,7 @@ const SAMPLES = {
   SESSION_LIBRARY: { eventSlug: ' PAST-Event ', limit: 12 },
   HOME_HERO: { headline: ' We are building a workforce fluent in AI. ' },
   TRACK_RECORD: { title: 'A track record, not just a conference.' },
+  NEXT_UP: { eyebrow: ' Coming soon ', flagship: 'hide' },
 } as const satisfies Record<
   ConfigEditableHomepageSectionType,
   Record<string, unknown>
@@ -186,6 +193,8 @@ function rendererParsed(
       return parseHomeHeroConfig(input);
     case 'TRACK_RECORD':
       return parseTrackRecordConfig(input);
+    case 'NEXT_UP':
+      return parseNextUpConfig(input);
   }
 }
 
@@ -275,7 +284,7 @@ function runtimeImportClosure(entry: string): readonly string[] {
 }
 
 describe('homepage renderer config-schema registry (#1863)', () => {
-  it('registers the exact twelve config-editable renderer parsers and shapes', () => {
+  it('registers the exact thirteen config-editable renderer parsers and shapes', () => {
     expect(REGISTERED_HOMEPAGE_CONFIG_TYPES).toEqual(EXPECTED_TYPES);
     expect(Object.keys(HOMEPAGE_CONFIG_SCHEMAS)).toEqual(EXPECTED_TYPES);
     expect(Object.isFrozen(HOMEPAGE_CONFIG_SCHEMAS)).toBe(true);
@@ -307,6 +316,7 @@ describe('homepage renderer config-schema registry (#1863)', () => {
     );
     expect(HOMEPAGE_CONFIG_SCHEMAS.HOME_HERO.parser).toBe(parseHomeHeroConfig);
     expect(HOMEPAGE_CONFIG_SCHEMAS.TRACK_RECORD.parser).toBe(parseTrackRecordConfig);
+    expect(HOMEPAGE_CONFIG_SCHEMAS.NEXT_UP.parser).toBe(parseNextUpConfig);
   });
 
   it('keeps the actual runtime dependency closure pure and server-safe', () => {

@@ -6,6 +6,7 @@
 import 'server-only';
 
 import { loadAudienceBandData } from '@/components/homepage/audience-band';
+import { loadNextUpData } from '@/components/homepage/next-up';
 import { loadProgramDaysData } from '@/components/homepage/program-days';
 import { loadSessionLibraryData } from '@/components/homepage/session-library';
 import { loadSpeakersData } from '@/components/homepage/speakers';
@@ -56,6 +57,7 @@ export const SECTION_DATA_LOADERS: SectionDataLoaders = Object.freeze(
     TICKETS: loadTicketsData,
     TRACK_RECORD: loadTrackRecordData,
     SPEAKERS: loadSpeakersData,
+    NEXT_UP: loadNextUpData,
   }),
 );
 

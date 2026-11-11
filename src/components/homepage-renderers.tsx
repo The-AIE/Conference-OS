@@ -25,6 +25,7 @@ import { renderCommitment } from '@/components/homepage/commitment';
 import { renderFeaturedEventHero } from '@/components/homepage/featured-event-hero';
 import { renderHomeHero } from '@/components/homepage/home-hero';
 import { renderManifesto } from '@/components/homepage/manifesto';
+import { renderNextUp } from '@/components/homepage/next-up';
 import { renderPlace } from '@/components/homepage/place';
 import { renderSessionLibrary } from '@/components/homepage/session-library';
 import { renderSpeakers } from '@/components/homepage/speakers';
@@ -426,4 +427,5 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
   COMMITMENT: renderCommitment,
   HOME_HERO: renderHomeHero,
   TRACK_RECORD: renderTrackRecord,
+  NEXT_UP: (ctx, config) => renderNextUp(ctx, config),
 };

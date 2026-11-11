@@ -12,6 +12,10 @@ import {
   parseHomeHeroConfig,
 } from '@/components/homepage/home-hero-config';
 import { parseManifestoConfig } from '@/components/homepage/manifesto-config';
+import {
+  NEXT_UP_ACCEPTED_SHAPE,
+  parseNextUpConfig,
+} from '@/components/homepage/next-up-config';
 import { parsePlaceConfig } from '@/components/homepage/place-config';
 import { parseProgramDaysConfig } from '@/components/homepage/program-days-config';
 import { parseSessionLibraryConfig } from '@/components/homepage/session-library-parser';
@@ -96,6 +100,7 @@ const CONFIG_SCHEMAS = {
   // that grow these configs never edit this registry.
   HOME_HERO: schema(HOME_HERO_ACCEPTED_SHAPE, parseHomeHeroConfig),
   TRACK_RECORD: schema(TRACK_RECORD_ACCEPTED_SHAPE, parseTrackRecordConfig),
+  NEXT_UP: schema(NEXT_UP_ACCEPTED_SHAPE, parseNextUpConfig),
 } as const satisfies Partial<Record<HomepageSectionType, HomepageConfigSchema>>;
 
 export type ConfigEditableHomepageSectionType = keyof typeof CONFIG_SCHEMAS;
