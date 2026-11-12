@@ -13,7 +13,7 @@ import type { ResolvedCampaignState } from '@/lib/homepage-campaign-server';
 import { loadHomepageData } from '@/lib/homepage-data';
 import { loadHomepageSectionData } from '@/lib/homepage-section-data';
 import { shownSectionTypes } from '@/lib/homepage-compose';
-import { parseHomeHeroConfig } from '@/components/homepage/home-hero-config';
+import { homeHeroShowsFeaturedEvent } from '@/components/homepage/home-hero-config';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { deduplicateParticipatingOrganizations, hasOrganizationLogo } from '@/lib/participating-organizations';
 import {
@@ -184,10 +184,12 @@ export async function buildHomeRenderContext(
     heroBgPosterUrl,
     hasHeroBackgroundMedia,
     sectionData,
-    // A HOME_HERO whose config its renderer rejects shows nothing, so it must
-    // not make NEXT_UP step aside for a hero that is not there.
+    // NEXT_UP steps aside for a HOME_HERO only when that hero shows the
+    // featured event: its config must parse (or it renders nothing) and keep
+    // the next-event strip on. Erring toward showing NEXT_UP never hides the
+    // featured event from the page.
     plannedSectionTypes: shownSectionTypes(plan, {
-      HOME_HERO: (config) => parseHomeHeroConfig(config) !== null,
+      HOME_HERO: homeHeroShowsFeaturedEvent,
     }),
     eventsColumnLinks,
     legalLinks,

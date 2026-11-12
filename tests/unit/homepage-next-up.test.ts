@@ -329,3 +329,12 @@ describe("nextUpDateRange", () => {
     expect(nextUpDateRange(day, day, "Not/AZone")).toBe("Mar 27, 2026");
   });
 });
+
+describe("homeHeroShowsFeaturedEvent", () => {
+  it("counts only a renderable hero that keeps its next-event strip", async () => {
+    const { homeHeroShowsFeaturedEvent } = await import("@/components/homepage/home-hero-config");
+    expect(homeHeroShowsFeaturedEvent({ headline: "All Things AI" })).toBe(true);
+    expect(homeHeroShowsFeaturedEvent({ headline: "All Things AI", showNextEvent: false })).toBe(false);
+    expect(homeHeroShowsFeaturedEvent({ showNextEvent: true })).toBe(false);
+  });
+});
