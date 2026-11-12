@@ -25,8 +25,10 @@ export function resolveDefaultFrom(): string {
 /**
  * One mailbox, no header-breaking characters. Deliberately strict: an unquoted
  * RFC 5322 dot-atom local part (allowlisted `atext`, no empty or doubled
- * dots), ASCII hostname labels (use punycode for IDN), and a dotted domain.
+ * dots) of at most 64 octets (RFC 5321 §4.5.3.1.1), ASCII hostname labels
+ * (use punycode for IDN), and a dotted domain.
  */
+const MAX_LOCAL_PART_LENGTH = 64;
 const LOCAL_PART_PATTERN =
   /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;
 const DOMAIN_PATTERN =
@@ -40,7 +42,9 @@ function cleanAddress(value: unknown): string | undefined {
   if (at <= 0) return undefined;
   const local = trimmed.slice(0, at);
   const domain = trimmed.slice(at + 1);
-  return LOCAL_PART_PATTERN.test(local) && DOMAIN_PATTERN.test(domain)
+  return local.length <= MAX_LOCAL_PART_LENGTH &&
+    LOCAL_PART_PATTERN.test(local) &&
+    DOMAIN_PATTERN.test(domain)
     ? trimmed
     : undefined;
 }

@@ -113,6 +113,19 @@ describe('resolveBroadcastFrom', () => {
     }
   });
 
+  it('accepts a 64-character local part and rejects a 65-character one', () => {
+    process.env.RESEND_FROM_EMAIL = 'events@example.org';
+    const sixtyFour = `${'a'.repeat(64)}@example.org`;
+    const sixtyFive = `${'a'.repeat(65)}@example.org`;
+
+    expect(resolveBroadcastFrom('Example Conf', { fromEmail: sixtyFour })).toBe(
+      `"Example Conf" <${sixtyFour}>`
+    );
+    expect(resolveBroadcastFrom('Example Conf', { fromEmail: sixtyFive })).toBe(
+      '"Example Conf" <events@example.org>'
+    );
+  });
+
   it('strips header-breaking characters from the display name', () => {
     process.env.RESEND_FROM_EMAIL = 'events@example.org';
 

@@ -42,8 +42,10 @@ until the explicit send or schedule action is confirmed.
 **Sender address:** email broadcasts and test sends go out from the **From
 email** and **From name** set on the event's **Integrations → Resend** page. If
 those are blank, the deployment's default sender is used with the event name as
-the display name. The address must be on a domain verified with the email
-provider, or the send is rejected.
+the display name. A saved **From email** that is not a valid single address
+is ignored, and the send uses the deployment's default sender address instead.
+The address must be on a domain verified with the email provider, or the send
+is rejected.
 
 ## Test, schedule, and send a broadcast
 
