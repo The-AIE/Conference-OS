@@ -23,11 +23,12 @@ export function resolveDefaultFrom(): string {
 }
 
 /**
- * One mailbox, no header-breaking characters. Deliberately strict: ASCII
- * hostname labels (use punycode for IDN), a dotted domain, and no empty or
- * doubled dots on either side of the `@`.
+ * One mailbox, no header-breaking characters. Deliberately strict: an unquoted
+ * RFC 5322 dot-atom local part (allowlisted `atext`, no empty or doubled
+ * dots), ASCII hostname labels (use punycode for IDN), and a dotted domain.
  */
-const LOCAL_PART_PATTERN = /^[^\s<>"',;:\\@.]+(?:\.[^\s<>"',;:\\@.]+)*$/;
+const LOCAL_PART_PATTERN =
+  /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;
 const DOMAIN_PATTERN =
   /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]$/;
 
