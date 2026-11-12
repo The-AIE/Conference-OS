@@ -23,6 +23,11 @@ import {
   deleteOrgPartnerContact,
   updateOrgPartnerContact,
 } from '@/lib/org-partner-contacts';
+import { listCommunityPartners } from '@/lib/community-partners';
+import {
+  createMissingPartnerDiscountCodes,
+  createPartnerDiscountCode,
+} from '@/lib/partner-discount-codes-server';
 
 const log = createLogger("slug-community-partners-actions");
 
@@ -45,6 +50,8 @@ function refresh(slug: string) {
   revalidatePath(`/organizer/events/${slug}/sponsorship`);
   revalidatePath(`/events/${slug}`);
   revalidatePath(`/events/${slug}/sponsors`);
+  revalidatePath(`/events/${slug}/partners`);
+  revalidatePath(`/organizer/events/${slug}/discount-codes`);
 }
 
 export async function createCommunityPartnerAction(
@@ -140,6 +147,77 @@ async function requirePartnerOnEvent(slug: string, partnerId: string) {
     throw new Error('Community partner not found for this event');
   }
   return event;
+}
+
+/** #27: create and link this partner's community code (default 25% off). */
+export async function createPartnerCodeAction(
+  slug: string,
+  partnerId: string,
+  code?: string | null
+): Promise<ActionResult> {
+  try {
+    const actorId = await requireAdmin();
+    const event = await requirePartnerOnEvent(slug, partnerId);
+    const org = await prisma.affiliateOrganization.findFirst({
+      where: { id: partnerId, eventId: event.id },
+      select: { notes: true },
+    });
+    const eventSponsorId = parseCommunityPartnerNotes(org?.notes).eventSponsorId;
+    if (!eventSponsorId) {
+      return { success: false, error: 'This partner has no listing record.' };
+    }
+    const result = await createPartnerDiscountCode({
+      eventId: event.id,
+      eventSponsorId,
+      actorId,
+      code,
+    });
+    if (result.status === 'error') return { success: false, error: result.error };
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    log.error('createPartnerCodeAction failed:', error);
+    return { success: false, error: 'Could not create the code.' };
+  }
+}
+
+export interface BulkCodeActionResult {
+  success: boolean;
+  error?: string;
+  lines?: Array<{ name: string; outcome: string }>;
+}
+
+/** #27: create a 25% community code for every partner that lacks one. */
+export async function createAllPartnerCodesAction(
+  slug: string
+): Promise<BulkCodeActionResult> {
+  try {
+    const actorId = await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    const partners = await listCommunityPartners(event.id);
+    const results = await createMissingPartnerDiscountCodes({
+      eventId: event.id,
+      actorId,
+      partners: partners.map((p) => ({ eventSponsorId: p.eventSponsorId, name: p.name })),
+    });
+    refresh(slug);
+    return {
+      success: true,
+      lines: results.map(({ name, result }) => ({
+        name,
+        outcome:
+          result.status === 'error'
+            ? result.error
+            : result.status === 'created'
+              ? `Created ${result.code}`
+              : `Already had ${result.code}`,
+      })),
+    };
+  } catch (error) {
+    log.error('createAllPartnerCodesAction failed:', error);
+    return { success: false, error: 'Could not create the codes.' };
+  }
 }
 
 export async function addPartnerContactAction(

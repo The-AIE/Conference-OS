@@ -29,6 +29,9 @@ import {
 import { getLeadsEnrichmentForSponsor } from "@/lib/crm/enrichment";
 import { notFound, redirect } from "next/navigation";
 import SponsorDashboard from "./sponsor-dashboard";
+import { partnerKindForTier } from "@/lib/community-partners-core";
+import { getPartnerDiscountCode } from "@/lib/partner-discount-codes-server";
+import { publicPartnerPath } from "@/lib/sponsor-public-path";
 import SponsorLeadsPanel, {
   type SponsorLeadEnrichmentRow,
 } from "./sponsor-leads-panel";
@@ -241,6 +244,18 @@ export default async function SponsorshipDetailPage({
     }));
   }
 
+  // #27: partners see their community code and the partner page that applies it.
+  const linkedCode = partnerKindForTier(es.tier)
+    ? await getPartnerDiscountCode(es)
+    : null;
+  const partnerCode = linkedCode
+    ? {
+        code: linkedCode.code,
+        label: linkedCode.label,
+        partnerPagePath: publicPartnerPath(es.event.slug, es.sponsor.companyName),
+      }
+    : null;
+
   return (
     <>
       <SponsorDashboard
@@ -262,6 +277,7 @@ export default async function SponsorshipDetailPage({
         }}
         ticketTypes={eventTicketTypes}
         successChecklist={successChecklist}
+        partnerCode={partnerCode}
       />
       <div className="mx-auto w-full max-w-4xl px-4 pb-12 sm:px-6">
         <SponsorLeadsPanel

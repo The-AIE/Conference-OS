@@ -26,6 +26,8 @@ import { eventPageTitle } from "@/lib/page-title";
 import { looksLikeCuid } from "@/lib/sponsor-public-path";
 import { isPublicEventSponsor } from "@/lib/public-sponsors";
 import { slugify } from "@/lib/slug";
+import { partnerKindForTier } from "@/lib/community-partners-core";
+import { getPartnerDiscountCode } from "@/lib/partner-discount-codes-server";
 /* eslint-disable @next/next/no-img-element */
 
 async function resolveEventSponsor(eventSlug: string, segment: string) {
@@ -44,7 +46,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
             xHandle: true,
           },
         },
-        tier: { select: { name: true, kind: true } },
+        tier: { select: { name: true, kind: true, price: true } },
         virtualBooth: {
           include: {
             offers: { orderBy: { displayOrder: "asc" } },
@@ -84,7 +86,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
           xHandle: true,
         },
       },
-      tier: { select: { name: true, kind: true } },
+      tier: { select: { name: true, kind: true, price: true } },
       virtualBooth: {
         include: {
           offers: { orderBy: { displayOrder: "asc" } },
@@ -137,10 +139,33 @@ export default async function SponsorDetailPage({
   const booth = toPublicSponsorBoothView(es);
   // Strip placeholder websites before any CTA renders.
   booth.website = publicWebsiteUrl(booth.website);
-  return <PublicSponsorBooth booth={booth} />;
+
+  // #27: community and media partners get the same booth page plus a
+  // Register button that carries their community code when it is live.
+  let partnerCta: PartnerCta | null = null;
+  if (partnerKindForTier(es.tier)) {
+    const code = await getPartnerDiscountCode(es);
+    const registerPath = `/events/${eventSlug}/register`;
+    partnerCta =
+      code?.live && code.label
+        ? {
+            href: `${registerPath}?code=${encodeURIComponent(code.code)}`,
+            label: `Register with ${code.label}`,
+          }
+        : { href: registerPath, label: "Register" };
+  }
+  return <PublicSponsorBooth booth={booth} partnerCta={partnerCta} />;
 }
 
-function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
+type PartnerCta = { href: string; label: string };
+
+function PublicSponsorBooth({
+  booth,
+  partnerCta,
+}: {
+  booth: PublicSponsorBoothView;
+  partnerCta: PartnerCta | null;
+}) {
   const embed = booth.videoUrl ? toVideoEmbedUrl(booth.videoUrl) : null;
   const images = booth.assets.filter((a) => a.kind === "IMAGE");
   const files = booth.assets.filter((a) => a.kind !== "IMAGE");
@@ -149,8 +174,9 @@ function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
       ? booth.xHandle
       : `https://x.com/${booth.xHandle.replace(/^@/, "")}`
     : null;
-  const tierLabel =
-    booth.tierKind === "ORGANIZING"
+  const tierLabel = partnerCta
+    ? booth.tierName
+    : booth.tierKind === "ORGANIZING"
       ? "Organizing Sponsor"
       : booth.tierKind === "MEDIA"
         ? booth.tierName || "Media Partner"
@@ -166,10 +192,10 @@ function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
   return (
     <div className="container mx-auto max-w-4xl px-4 py-12">
       <Link
-        href={`/events/${booth.eventSlug}/sponsors`}
+        href={`/events/${booth.eventSlug}/${partnerCta ? "partners" : "sponsors"}`}
         className="text-sm text-primary hover:underline"
       >
-        ← All sponsors
+        {partnerCta ? "← All partners" : "← All sponsors"}
       </Link>
 
       {/* ── Hero ─────────────────────────────────────────── */}
@@ -242,8 +268,17 @@ function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
                   </div>
                 )}
               </div>
-              {booth.website && (
-                <div className="mt-5">
+              {(booth.website || partnerCta) && (
+                <div className="mt-5 flex flex-wrap gap-3">
+                  {partnerCta && (
+                    <Link
+                      href={partnerCta.href}
+                      className="inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition-opacity hover:opacity-90"
+                    >
+                      {partnerCta.label}
+                    </Link>
+                  )}
+                  {booth.website && (
                   <a
                     href={booth.website}
                     target="_blank"
@@ -253,6 +288,7 @@ function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
                     Visit website
                     <ExternalLink className="h-4 w-4" />
                   </a>
+                  )}
                 </div>
               )}
             </div>

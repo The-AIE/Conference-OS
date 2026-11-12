@@ -9,6 +9,7 @@ import { Handshake } from 'lucide-react';
 import { eventPageTitle } from '@/lib/page-title';
 import { listPublicPartnersByKind } from '@/lib/community-partners';
 import { mapPartnersForPublicPage } from '@/lib/public-partners';
+import { publicPartnerPath } from '@/lib/sponsor-public-path';
 import {
   PARTNER_GROUP_BLURB,
   PARTNER_GROUP_LABEL,
@@ -146,26 +147,16 @@ export default async function PartnersPage({
                   </>
                 );
 
+                // #27: each card opens the partner's own page.
                 return (
                   <li key={partner.id}>
-                    {partner.website ? (
-                      <a
-                        href={partner.website}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`${className} transition-shadow hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-500`}
-                        title={partner.companyName}
-                      >
-                        {inner}
-                      </a>
-                    ) : (
-                      <div
-                        className={className}
-                        title={partner.companyName}
-                      >
-                        {inner}
-                      </div>
-                    )}
+                    <Link
+                      href={publicPartnerPath(eventSlug, partner.companyName)}
+                      className={`${className} transition-shadow hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-500`}
+                      title={partner.companyName}
+                    >
+                      {inner}
+                    </Link>
                   </li>
                 );
               })}

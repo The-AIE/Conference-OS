@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useState, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { normalizeDiscountCodeParam } from '@/lib/partner-discount-code';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
@@ -100,10 +101,15 @@ export default function RegisterClient({
     '';
   const [selectedTicketTypeId, setSelectedTicketTypeId] =
     useState<string>(defaultTicketId);
-  const [discountCode, setDiscountCode] = useState('');
+  // #27: a partner page links here with ?code=…; prefill it and apply it once.
+  const [linkCode] = useState(() =>
+    normalizeDiscountCodeParam(searchParams.get('code'))
+  );
+  const [discountCode, setDiscountCode] = useState(linkCode ?? '');
   const [appliedDiscount, setAppliedDiscount] = useState<DiscountCode | null>(
     null
   );
+  const linkCodeApplied = useRef(false);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
@@ -178,6 +184,22 @@ export default function RegisterClient({
       setTimeout(() => setSuccessMessage(''), 3000);
     }
   }
+
+  useEffect(() => {
+    if (!linkCode || linkCodeApplied.current) return;
+    linkCodeApplied.current = true;
+    // Same validation path as typing the code; state is set only in the
+    // callback. A bad link code shows the normal error and full price stays.
+    void validateDiscountCode({ eventId: event.id, code: linkCode }).then(
+      (result) => {
+        if (result.error) {
+          setError(`The discount code in your link didn't work: ${result.error}`);
+        } else if (result.data) {
+          setAppliedDiscount(result.data);
+        }
+      }
+    );
+  }, [linkCode, event.id]);
 
   function handleRemoveCode() {
     setDiscountCode('');

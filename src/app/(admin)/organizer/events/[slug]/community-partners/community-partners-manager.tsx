@@ -6,10 +6,13 @@
 
 import { Fragment, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Handshake, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Handshake, Pencil, Plus, Ticket, Trash2, X } from 'lucide-react';
 import type { CommunityPartnerRow } from '@/lib/community-partners';
 import type { CommunityPartnerFormInput } from '@/lib/community-partners-core';
+import type { PartnerDiscountCodeView } from '@/lib/partner-discount-codes-server';
+import PartnerManagePanel, { type PartnerPassesView } from './partner-manage-panel';
 import {
+  createAllPartnerCodesAction,
   createCommunityPartnerAction,
   updateCommunityPartnerAction,
   deleteCommunityPartnerAction,
@@ -73,11 +76,17 @@ export default function CommunityPartnersManager({
   slug,
   eventName,
   partners,
+  codes = {},
+  passes = {},
 }: {
   eventId: string;
   slug: string;
   eventName: string;
   partners: CommunityPartnerRow[];
+  /** #27: linked community code per EventSponsor id. */
+  codes?: Record<string, PartnerDiscountCodeView>;
+  /** #27: staff-pass usage per EventSponsor id. */
+  passes?: Record<string, PartnerPassesView>;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -86,6 +95,25 @@ export default function CommunityPartnersManager({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<PartnerFormState>(EMPTY_FORM);
   const [contactsOpenId, setContactsOpenId] = useState<string | null>(null);
+  const [manageOpenId, setManageOpenId] = useState<string | null>(null);
+  const [bulkLines, setBulkLines] = useState<Array<{ name: string; outcome: string }> | null>(
+    null
+  );
+  const missingCodes = partners.filter((p) => !codes[p.eventSponsorId]).length;
+
+  const handleCreateAllCodes = () => {
+    setError(null);
+    setBulkLines(null);
+    startTransition(async () => {
+      const result = await createAllPartnerCodesAction(slug);
+      if (!result.success) {
+        setError(result.error ?? 'Could not create the codes.');
+        return;
+      }
+      setBulkLines(result.lines ?? []);
+      router.refresh();
+    });
+  };
 
   const openCreate = () => {
     setEditingId(null);
@@ -154,15 +182,43 @@ export default function CommunityPartnersManager({
             scholarship free-pass quota (via affiliate organizations).
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
-        >
-          <Plus className="h-4 w-4" aria-hidden />
-          Add partner
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {missingCodes > 0 && (
+            <button
+              type="button"
+              onClick={handleCreateAllCodes}
+              disabled={isPending}
+              className="inline-flex items-center gap-2 rounded-md border border-gray-600 px-4 py-2 text-sm font-medium text-gray-200 hover:bg-gray-800 disabled:opacity-50"
+            >
+              <Ticket className="h-4 w-4" aria-hidden />
+              Create 25% codes for {missingCodes} partner{missingCodes === 1 ? '' : 's'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
+          >
+            <Plus className="h-4 w-4" aria-hidden />
+            Add partner
+          </button>
+        </div>
       </div>
+
+      {bulkLines && (
+        <div
+          role="status"
+          className="rounded-md border border-gray-700 bg-gray-900/60 px-4 py-3 text-sm text-gray-200"
+        >
+          <ul className="space-y-1">
+            {bulkLines.map((line) => (
+              <li key={line.name}>
+                <span className="font-medium">{line.name}:</span> {line.outcome}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {error && (
         <div
@@ -326,6 +382,9 @@ export default function CommunityPartnersManager({
                   Remaining
                 </th>
                 <th scope="col" className="px-4 py-3 text-left font-medium text-gray-300">
+                  Community code
+                </th>
+                <th scope="col" className="px-4 py-3 text-left font-medium text-gray-300">
                   Primary contact
                 </th>
                 <th scope="col" className="px-4 py-3 text-right font-medium text-gray-300">
@@ -379,6 +438,21 @@ export default function CommunityPartnersManager({
                       {p.remaining}
                     </span>
                   </td>
+                  <td className="px-4 py-3 text-gray-200">
+                    {codes[p.eventSponsorId] ? (
+                      <span className="font-mono">{codes[p.eventSponsorId].code}</span>
+                    ) : (
+                      <span className="text-gray-500">None</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setManageOpenId((id) => (id === p.id ? null : p.id))}
+                      className="mt-1 block text-xs text-blue-400 hover:underline"
+                      aria-expanded={manageOpenId === p.id}
+                    >
+                      {manageOpenId === p.id ? 'Hide' : 'Code, passes & portal'}
+                    </button>
+                  </td>
                   <td className="px-4 py-3 text-gray-300">
                     <div className="text-sm">{p.contactName || '—'}</div>
                     <div className="text-xs text-gray-500">{p.contactEmail || ''}</div>
@@ -417,9 +491,23 @@ export default function CommunityPartnersManager({
                     </div>
                   </td>
                 </tr>
+                {manageOpenId === p.id && (
+                  <tr>
+                    <td colSpan={7} className="bg-gray-950/50 px-4 py-4">
+                      <PartnerManagePanel
+                        slug={slug}
+                        partnerId={p.id}
+                        partnerName={p.name}
+                        eventSponsorId={p.eventSponsorId}
+                        code={codes[p.eventSponsorId] ?? null}
+                        passes={passes[p.eventSponsorId] ?? null}
+                      />
+                    </td>
+                  </tr>
+                )}
                 {contactsOpenId === p.id && (
                   <tr>
-                    <td colSpan={6} className="bg-gray-950/50 px-4 py-4">
+                    <td colSpan={7} className="bg-gray-950/50 px-4 py-4">
                       <OrgPartnerContactsPanel
                         contacts={p.contacts}
                         embeddedName={p.contactName}

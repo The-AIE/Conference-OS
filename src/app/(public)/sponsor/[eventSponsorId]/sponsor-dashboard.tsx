@@ -57,6 +57,7 @@ import {
   discloseConsenteeAttendeesAction,
 } from './actions';
 import type { DisclosableAttendee } from '@/lib/sponsor-consent';
+import PartnerCodeCard, { type PartnerCodeCardProps } from './partner-code-card';
 
 type EventSponsorFull = EventSponsor & {
   event: {
@@ -113,6 +114,8 @@ interface Props {
   /** Allotment + claimed/remaining (#139). */
   compUsage: CompUsageView;
   ticketTypes: TicketTypeOption[];
+  /** #27: community code card for partner tiers; null for sponsors. */
+  partnerCode?: PartnerCodeCardProps | null;
 }
 
 const dollars = (cents: number) =>
@@ -128,6 +131,7 @@ export default function SponsorDashboard({
   passesPanel,
   compUsage,
   ticketTypes,
+  partnerCode = null,
 }: Props) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -508,6 +512,8 @@ export default function SponsorDashboard({
       </section>
 
       {/* ── Private: passes & benefits (owner-only portal) ─ */}
+      {partnerCode && <PartnerCodeCard {...partnerCode} />}
+
       <section className="mt-12 border-t border-gray-200 pt-10" aria-labelledby="passes-benefits-heading">
         <h2 id="passes-benefits-heading" className="flex items-center gap-2 text-lg font-semibold text-gray-900">
           <ShieldCheck className="h-5 w-5 text-[#0055FF]" /> Your passes &amp; benefits

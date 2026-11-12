@@ -1,0 +1,210 @@
+'use client';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * Sponsor-style controls for one community partner (#27): community code,
+ * staff passes, portal invite, and the public partner page. Passes and the
+ * invite reuse the exact Sponsorship → Sponsors server actions.
+ */
+
+import { useState, useTransition } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import type { PartnerDiscountCodeView } from '@/lib/partner-discount-codes-server';
+import { suggestPartnerDiscountCode } from '@/lib/partner-discount-code';
+import { publicPartnerPath } from '@/lib/sponsor-public-path';
+import { setCompAllotmentOverrideAction } from '../sponsorship/actions';
+import { invitePartnerToOnboardingAction } from '../sponsorship/invite-actions';
+import { createPartnerCodeAction } from './actions';
+
+export type PartnerPassesView = {
+  allotment: number;
+  claimed: number;
+  used: number;
+  remaining: number;
+  tierTicketsIncluded: number;
+  overrideAllotment: number | null;
+};
+
+const inputClass =
+  'w-40 rounded-md border border-gray-600 bg-gray-900 px-2 py-1 text-sm text-gray-100 focus:border-blue-500 focus:outline-none';
+const buttonClass =
+  'rounded-md border border-gray-600 px-3 py-1 text-sm text-gray-200 hover:bg-gray-800 disabled:opacity-50';
+
+export default function PartnerManagePanel({
+  slug,
+  partnerId,
+  partnerName,
+  eventSponsorId,
+  code,
+  passes,
+}: {
+  slug: string;
+  partnerId: string;
+  partnerName: string;
+  eventSponsorId: string;
+  code: PartnerDiscountCodeView | null;
+  passes: PartnerPassesView | null;
+}) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [codeInput, setCodeInput] = useState(
+    () => suggestPartnerDiscountCode(partnerName) ?? ''
+  );
+  const [allotmentInput, setAllotmentInput] = useState(
+    passes?.overrideAllotment != null ? String(passes.overrideAllotment) : ''
+  );
+
+  const run = (fn: () => Promise<{ success: boolean; error?: string }>, ok: string) => {
+    setMessage(null);
+    startTransition(async () => {
+      const result = await fn();
+      setMessage(
+        result.success
+          ? { ok: true, text: ok }
+          : { ok: false, text: result.error ?? 'That did not work.' }
+      );
+      if (result.success) router.refresh();
+    });
+  };
+
+  if (!eventSponsorId) {
+    return (
+      <p className="text-sm text-amber-300">
+        This partner has no listing record, so codes, passes, and the portal are
+        unavailable. Edit and save the partner to repair it.
+      </p>
+    );
+  }
+
+  const saveAllotment = () => {
+    const trimmed = allotmentInput.trim();
+    const value = trimmed === '' ? null : Number.parseInt(trimmed, 10);
+    if (value != null && (!Number.isFinite(value) || value < 0)) {
+      setMessage({ ok: false, text: 'Staff passes must be 0 or more.' });
+      return;
+    }
+    run(
+      () => setCompAllotmentOverrideAction(slug, eventSponsorId, value),
+      value == null ? 'Using the Community Partner level default.' : 'Staff passes saved.'
+    );
+  };
+
+  return (
+    <div className="grid gap-5 md:grid-cols-3">
+      <section aria-label="Community code" className="space-y-2">
+        <h4 className="text-sm font-medium text-gray-300">Community code</h4>
+        {code ? (
+          <div className="space-y-1 text-sm text-gray-200">
+            <div>
+              <span className="rounded bg-gray-800 px-2 py-0.5 font-mono">{code.code}</span>{' '}
+              {code.label && <span className="text-gray-400">{code.label}</span>}
+            </div>
+            <div className="text-xs text-gray-400">
+              {code.usedCount} registration{code.usedCount === 1 ? '' : 's'}
+              {code.live ? '' : ' · not usable (expired or at its limit)'}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="sr-only" htmlFor={`code-${partnerId}`}>
+              Code for {partnerName}
+            </label>
+            <input
+              id={`code-${partnerId}`}
+              value={codeInput}
+              onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
+              className={inputClass}
+              disabled={isPending}
+            />
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={isPending}
+              onClick={() =>
+                run(
+                  () => createPartnerCodeAction(slug, partnerId, codeInput),
+                  'Code created at 25% off.'
+                )
+              }
+            >
+              Create code
+            </button>
+          </div>
+        )}
+        <Link
+          href={publicPartnerPath(slug, partnerName)}
+          target="_blank"
+          className="block text-xs text-blue-400 hover:underline"
+        >
+          Open partner page
+        </Link>
+      </section>
+
+      <section aria-label="Staff passes" className="space-y-2">
+        <h4 className="text-sm font-medium text-gray-300">Staff passes</h4>
+        <p className="text-sm text-gray-200">
+          {passes
+            ? `${passes.claimed} claimed · ${passes.remaining} left of ${passes.allotment}`
+            : 'No passes yet'}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="sr-only" htmlFor={`passes-${partnerId}`}>
+            Staff passes for {partnerName}
+          </label>
+          <input
+            id={`passes-${partnerId}`}
+            type="number"
+            min={0}
+            step={1}
+            value={allotmentInput}
+            placeholder={`Level default: ${passes?.tierTicketsIncluded ?? 0}`}
+            onChange={(e) => setAllotmentInput(e.target.value)}
+            className={inputClass}
+            disabled={isPending}
+          />
+          <button type="button" className={buttonClass} disabled={isPending} onClick={saveAllotment}>
+            Save
+          </button>
+        </div>
+        <p className="text-xs text-gray-500">Leave blank to use the level default.</p>
+      </section>
+
+      <section aria-label="Partner portal" className="space-y-2">
+        <h4 className="text-sm font-medium text-gray-300">Partner portal</h4>
+        <button
+          type="button"
+          className={buttonClass}
+          disabled={isPending}
+          onClick={() =>
+            run(
+              () => invitePartnerToOnboardingAction(slug, eventSponsorId),
+              'Portal invite sent to the primary contact.'
+            )
+          }
+        >
+          Invite to portal
+        </button>
+        <Link
+          href={`/organizer/events/${slug}/sponsorship`}
+          className="block text-xs text-blue-400 hover:underline"
+        >
+          Benefit checklist and booth in Sponsorship
+        </Link>
+      </section>
+
+      {message && (
+        <p
+          role={message.ok ? 'status' : 'alert'}
+          className={`md:col-span-3 text-sm ${message.ok ? 'text-green-300' : 'text-red-300'}`}
+        >
+          {message.text}
+        </p>
+      )}
+    </div>
+  );
+}

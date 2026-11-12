@@ -17,6 +17,17 @@ export function publicSponsorPath(
   return `/events/${eventSlug}/sponsors/${slugify(companyName)}`;
 }
 
+/**
+ * Public page for a community or media partner (#27). Same booth page as a
+ * sponsor, served under /partners so the URL matches what partners share.
+ */
+export function publicPartnerPath(
+  eventSlug: string,
+  companyName: string
+): string {
+  return `/events/${eventSlug}/partners/${slugify(companyName)}`;
+}
+
 /** True when a route segment looks like a Prisma CUID (legacy links). */
 export function looksLikeCuid(segment: string): boolean {
   return /^c[a-z0-9]{20,}$/i.test(segment);
