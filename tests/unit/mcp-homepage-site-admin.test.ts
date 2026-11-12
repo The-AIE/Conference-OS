@@ -248,7 +248,7 @@ describe("tools/call", () => {
 describe("oauthGrantScopes", () => {
   const original = process.env.CLERK_SECRET_KEY;
   beforeEach(() => {
-    process.env.CLERK_SECRET_KEY = "sk_test_placeholder";
+    process.env.CLERK_SECRET_KEY = "configured-for-this-test";
   });
   afterEach(() => {
     if (original === undefined) delete process.env.CLERK_SECRET_KEY;
