@@ -141,3 +141,12 @@ export function parseHomeHeroConfig(config: unknown): HomeHeroConfig | null {
     return null;
   }
 }
+
+/**
+ * Whether a HOME_HERO with this config shows the featured event through its
+ * next-event strip. False for a config the renderer rejects or one that turns
+ * the strip off, so NEXT_UP only steps aside for a hero that shows the event.
+ */
+export function homeHeroShowsFeaturedEvent(config: unknown): boolean {
+  return parseHomeHeroConfig(config)?.showNextEvent === true;
+}

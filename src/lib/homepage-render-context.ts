@@ -12,6 +12,8 @@ import { getEventTypeCapabilities } from '@/lib/event-type';
 import type { ResolvedCampaignState } from '@/lib/homepage-campaign-server';
 import { loadHomepageData } from '@/lib/homepage-data';
 import { loadHomepageSectionData } from '@/lib/homepage-section-data';
+import { shownSectionTypes } from '@/lib/homepage-compose';
+import { homeHeroShowsFeaturedEvent } from '@/components/homepage/home-hero-config';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { deduplicateParticipatingOrganizations, hasOrganizationLogo } from '@/lib/participating-organizations';
 import {
@@ -182,7 +184,13 @@ export async function buildHomeRenderContext(
     heroBgPosterUrl,
     hasHeroBackgroundMedia,
     sectionData,
-    plannedSectionTypes: new Set(plan.map((section) => section.type)),
+    // NEXT_UP steps aside for a HOME_HERO only when that hero shows the
+    // featured event: its config must parse (or it renders nothing) and keep
+    // the next-event strip on. Erring toward showing NEXT_UP never hides the
+    // featured event from the page.
+    plannedSectionTypes: shownSectionTypes(plan, {
+      HOME_HERO: homeHeroShowsFeaturedEvent,
+    }),
     eventsColumnLinks,
     legalLinks,
   };

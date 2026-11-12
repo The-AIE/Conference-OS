@@ -42,9 +42,29 @@ export const RENDERABLE_SECTION_TYPES = [
   'COMMITMENT',
   'HOME_HERO',
   'TRACK_RECORD',
+  'NEXT_UP',
 ] as const;
 
 export type RenderableSectionType = (typeof RENDERABLE_SECTION_TYPES)[number];
+
+/**
+ * Section types the page will actually show, for decisions one section makes
+ * about another (NEXT_UP steps aside when a hero already leads with the
+ * featured event). `accepts` names types whose renderer can still return
+ * nothing for a bad config: such a row only counts when its config passes.
+ */
+export function shownSectionTypes(
+  plan: ReadonlyArray<{ readonly type: string; readonly config: unknown }>,
+  accepts: Readonly<Partial<Record<string, (config: unknown) => boolean>>> = {},
+): Set<string> {
+  const shown = new Set<string>();
+  for (const section of plan) {
+    const accept = accepts[section.type];
+    if (accept && !accept(section.config)) continue;
+    shown.add(section.type);
+  }
+  return shown;
+}
 
 export function planHomepage(
   sections: readonly ResolvedSection[],

@@ -262,7 +262,7 @@ describe('RENDERERS map is exactly the renderable set', () => {
     expect(Object.keys(RENDERERS).sort()).toEqual(
       [...RENDERABLE_SECTION_TYPES].sort(),
     );
-    expect(RENDERABLE.size).toBe(20);
+    expect(RENDERABLE.size).toBe(21);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(RENDERABLE.has(type)).toBe(true);
     }

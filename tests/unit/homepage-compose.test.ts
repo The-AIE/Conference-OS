@@ -9,6 +9,7 @@ import {
   planHomepage,
   RENDERABLE_SECTION_TYPES,
   renderHomepage,
+  shownSectionTypes,
 } from "@/lib/homepage-compose";
 import {
   DEFAULT_SECTION_ORDER,
@@ -51,6 +52,7 @@ describe("RENDERABLE_SECTION_TYPES", () => {
       "COMMITMENT",
       "HOME_HERO",
       "TRACK_RECORD",
+      "NEXT_UP",
     ]);
     for (const type of RENDERABLE_SECTION_TYPES) {
       expect(HOMEPAGE_SECTION_TYPES).toContain(type);
@@ -97,11 +99,16 @@ describe("RENDERABLE_SECTION_TYPES", () => {
   });
 
   it("appends COMMITMENT after TICKETS, then the home page types (#1983)", () => {
-    expect(RENDERABLE_SECTION_TYPES.slice(-4)).toEqual([
-      "TICKETS",
-      "COMMITMENT",
-      "HOME_HERO",
+    const ticketsIndex = RENDERABLE_SECTION_TYPES.indexOf("TICKETS");
+    expect(
+      RENDERABLE_SECTION_TYPES.slice(ticketsIndex, ticketsIndex + 4),
+    ).toEqual(["TICKETS", "COMMITMENT", "HOME_HERO", "TRACK_RECORD"]);
+  });
+
+  it("appends NEXT_UP after the home page types", () => {
+    expect(RENDERABLE_SECTION_TYPES.slice(-2)).toEqual([
       "TRACK_RECORD",
+      "NEXT_UP",
     ]);
   });
 });
@@ -279,5 +286,25 @@ describe("renderHomepage", () => {
     expect(output).toEqual([]);
     expect(hero).not.toHaveBeenCalled();
     expect(news).not.toHaveBeenCalled();
+  });
+});
+
+describe("shownSectionTypes", () => {
+  const accepts = { HOME_HERO: (config: unknown) => (config as { ok?: boolean })?.ok === true };
+
+  it("counts a HOME_HERO only when its renderer accepts the config", () => {
+    const plan = [
+      { type: "HOME_HERO", config: { ok: false } },
+      { type: "NEXT_UP", config: {} },
+    ];
+    expect([...shownSectionTypes(plan, accepts)]).toEqual(["NEXT_UP"]);
+    expect(shownSectionTypes([{ type: "HOME_HERO", config: { ok: true } }], accepts).has("HOME_HERO")).toBe(true);
+  });
+
+  it("counts every other type as planned", () => {
+    expect([...shownSectionTypes([{ type: "HERO", config: {} }, { type: "CONTACT", config: {} }])]).toEqual([
+      "HERO",
+      "CONTACT",
+    ]);
   });
 });

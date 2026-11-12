@@ -34,6 +34,7 @@ export const HOMEPAGE_SECTION_TYPES = [
   'SESSION_LIBRARY',
   'HOME_HERO',
   'TRACK_RECORD',
+  'NEXT_UP',
 ] as const;
 
 export type HomepageSectionType = (typeof HOMEPAGE_SECTION_TYPES)[number];
