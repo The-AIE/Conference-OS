@@ -333,6 +333,21 @@ describe("MCP access page actions", () => {
     expect(mocks.orgUpdate.mock.calls[0][0].data).toEqual({ mcpOAuthTokenTtlHours: null });
   });
 
+  it("refuses when the signed-in admin cannot be identified for the audit", async () => {
+    mocks.requireAdminApi.mockResolvedValue(null);
+    mocks.getCurrentUser.mockResolvedValue(null);
+    expect(await saveMcpSignInLifetimeAction({ days: 30 })).toEqual({ success: false, error: "Forbidden" });
+    expect(mocks.orgUpdate).not.toHaveBeenCalled();
+  });
+
+  it("treats a missing days value as an error, not a reset", async () => {
+    signedInAdmin();
+    mocks.orgFindFirst.mockResolvedValue({ id: "org_1", mcpOAuthTokenTtlHours: 24 });
+    const result = await saveMcpSignInLifetimeAction({} as { days: number | null });
+    expect(result.success).toBe(false);
+    expect(mocks.orgUpdate).not.toHaveBeenCalled();
+  });
+
   it("rejects lifetimes outside 1-365 whole days", async () => {
     signedInAdmin();
     for (const days of [0, 366, 2.5, -3]) {

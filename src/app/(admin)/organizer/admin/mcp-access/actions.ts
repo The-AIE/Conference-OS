@@ -37,8 +37,10 @@ const ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
 async function authorize(): Promise<{ actorId: string } | null> {
   const denied = await requireAdminApi();
   if (denied) return null;
+  // Every change here is audited, so an unresolved actor is refused rather
+  // than recorded as "unknown".
   const actor = await getCurrentUser();
-  return { actorId: actor?.id ?? "unknown" };
+  return actor?.id ? { actorId: actor.id } : null;
 }
 
 const forbidden = { success: false, error: "Forbidden" } as const;
@@ -57,7 +59,10 @@ export async function saveMcpSignInLifetimeAction(input: {
   const actor = await authorize();
   if (!actor) return forbidden;
 
-  const days = input?.days ?? null;
+  if (!input || !("days" in input) || input.days === undefined) {
+    return { success: false, error: "Enter a number of days, or clear the setting." };
+  }
+  const days = input.days;
   if (
     days !== null &&
     (typeof days !== "number" ||

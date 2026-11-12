@@ -55,6 +55,7 @@ export function SignInLifetimeForm({
 
   const save = (days: number | null) =>
     startTransition(async () => {
+      setResult(null);
       try {
         setResult(await saveMcpSignInLifetimeAction({ days }));
       } catch {
@@ -91,7 +92,10 @@ export function SignInLifetimeForm({
           step={1}
           value={value}
           placeholder="365"
-          onChange={(event) => setValue(event.target.value)}
+          onChange={(event) => {
+            setValue(event.target.value);
+            setResult(null);
+          }}
           className={`${FIELD} w-28`}
         />
         <button type="submit" disabled={pending} className={PRIMARY_BUTTON}>

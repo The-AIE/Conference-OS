@@ -97,7 +97,12 @@ export function McpConnections({
             <tbody className="text-gray-300">
               {connections.map((c) => (
                 <tr key={c.id} className="border-t border-gray-700 align-top">
-                  <td className="py-1.5 pr-4">{c.person}</td>
+                  <td className="py-1.5 pr-4">
+                    {c.person}
+                    <span className="block text-xs text-gray-500">
+                      Client <code>{c.clientId}</code>
+                    </span>
+                  </td>
                   <td className="py-1.5 pr-4">
                     <time dateTime={c.createdAt.toISOString()}>
                       {c.createdAt.toLocaleString("en-US")}
@@ -121,7 +126,7 @@ export function McpConnections({
                   <td className="py-1.5">
                     {c.status === "active" && (
                       <div className="flex flex-wrap gap-2">
-                        <RevokeConnectionButton id={c.id} person={c.person} />
+                        <RevokeConnectionButton id={c.id} person={`${c.person} (${c.clientId})`} />
                         {firstActiveRowFor.get(c.personId) === c.id && (
                           <SignOutEverywhereButton userId={c.personId} person={c.person} />
                         )}
