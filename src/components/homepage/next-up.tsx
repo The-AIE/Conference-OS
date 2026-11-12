@@ -20,11 +20,11 @@
  * event is closer.
  */
 
-import { format } from 'date-fns';
 import Link from 'next/link';
 import { ArrowRight, Calendar, MapPin } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import {
+  nextUpDateRange,
   nextUpTimingLabel,
   parseNextUpConfig,
   type NextUpConfig,
@@ -40,7 +40,6 @@ import type {
   SectionData,
   SectionDataLoader,
 } from '@/lib/homepage-section-data';
-import { formatCardDateRange } from '@/lib/recording-event';
 
 export {
   NEXT_UP_ACCEPTED_SHAPE,
@@ -151,7 +150,7 @@ function resolveFlagship(
   return {
     slug: featured.slug,
     name: featured.name,
-    dateLabel: formatCardDateRange(start, end, format),
+    dateLabel: nextUpDateRange(start, end, featured.timezone),
     locationLabel: featured.venue
       ? [featured.venue.name, featured.venue.city, featured.venue.state]
           .map((part) => (typeof part === 'string' ? part.trim() : ''))
@@ -238,7 +237,7 @@ function NextUpSection({
             <p className="flex items-start gap-2 text-sm text-white/70">
               <Calendar className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <time dateTime={event.start.toISOString()}>
-                {formatCardDateRange(event.start, event.end, format)}
+                {nextUpDateRange(event.start, event.end, event.timezone)}
               </time>
             </p>
             {locationLabel && (

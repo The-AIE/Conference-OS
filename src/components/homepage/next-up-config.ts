@@ -82,6 +82,38 @@ function calendarDayNumber(instant: Date, timeZone: string): number | null {
  * event tomorrow morning is "in 0 days". Null when the event is over or the
  * dates are unusable; an unknown zone falls back to UTC.
  */
+/**
+ * "Mar 27, 2026" or "Mar 27, 2026 – Mar 28, 2026", read in the event's own
+ * time zone so the card shows the same calendar days as its countdown. A
+ * missing or unknown zone falls back to UTC, as the countdown does.
+ */
+export function nextUpDateRange(
+  start: Date,
+  end: Date,
+  timeZone?: string | null,
+): string {
+  const zone = typeof timeZone === 'string' && timeZone.trim() ? timeZone : 'UTC';
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  } catch {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  }
+  const a = formatter.format(start);
+  const b = formatter.format(end);
+  return a === b ? a : `${a} – ${b}`;
+}
+
 export function nextUpTimingLabel(
   start: Date,
   end: Date,

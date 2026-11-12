@@ -311,3 +311,21 @@ describe("loadNextUpData", () => {
     expect(data.nextUpEvent).toBeUndefined();
   });
 });
+
+describe("nextUpDateRange", () => {
+  it("reads the calendar day in the event's time zone, not the server's", async () => {
+    const { nextUpDateRange } = await import("@/components/homepage/next-up-config");
+    // 03:00 UTC on Mar 27 is still Mar 26 in New York.
+    const start = new Date("2026-03-27T03:00:00Z");
+    const end = new Date("2026-03-27T22:00:00Z");
+    expect(nextUpDateRange(start, end, "America/New_York")).toBe("Mar 26, 2026 – Mar 27, 2026");
+    expect(nextUpDateRange(start, end, "UTC")).toBe("Mar 27, 2026");
+  });
+
+  it("falls back to UTC for a missing or unknown zone", async () => {
+    const { nextUpDateRange } = await import("@/components/homepage/next-up-config");
+    const day = new Date("2026-03-27T03:00:00Z");
+    expect(nextUpDateRange(day, day, null)).toBe("Mar 27, 2026");
+    expect(nextUpDateRange(day, day, "Not/AZone")).toBe("Mar 27, 2026");
+  });
+});
