@@ -30,6 +30,16 @@
  * not interchangeable.
  */
 
+import { SITE_ADMIN_ROLE } from "./access-directory";
+
+/**
+ * Name prefix the OAuth token endpoint gives every connector sign-in key
+ * (mintMcpOAuthAccessToken). mcp-auth.ts uses it to apply the per-call
+ * access check (#24); the MCP access page uses it to list sign-ins. A key
+ * minted by hand with this prefix only ever gets checked harder, never more.
+ */
+export const MCP_OAUTH_KEY_NAME_PREFIX = "MCP OAuth · ";
+
 /** Whether a tool mutates event data. */
 export type McpAccessMode = "read" | "write";
 
@@ -71,6 +81,28 @@ export const CLERK_MCP_ADMIN_SCOPES = [
   MCP_SCOPE_EXPENSES_WRITE,
   MCP_SCOPE_LEGAL_WRITE,
 ] as const;
+
+/**
+ * Scope for the site-wide home page content tools (#21). A system-wide
+ * principal at event tier or above that holds it may call the tools that
+ * declare `siteContentScope` (see canUseSiteContentTool). Not in
+ * DEFAULT_SCOPES_FOR_ROLE or CLERK_MCP_ADMIN_SCOPES: a Clerk MCP admin gets
+ * it only when their site role is admin (clerkMcpAdminScopes), the same
+ * check the organizer home page screen makes.
+ */
+export const MCP_SCOPE_HOMEPAGE_WRITE = "homepage:write";
+
+
+/**
+ * Scopes for a Clerk MCP admin, on both the session path (mcp-auth.ts) and
+ * the OAuth token mint (mcp-oauth.ts): the base set, plus homepage:write
+ * only when the person's site role is exactly "admin" (#21).
+ */
+export function clerkMcpAdminScopes(siteRole: unknown): string[] {
+  const scopes: string[] = [...CLERK_MCP_ADMIN_SCOPES];
+  if (siteRole === SITE_ADMIN_ROLE) scopes.push(MCP_SCOPE_HOMEPAGE_WRITE);
+  return scopes;
+}
 
 /**
  * Mintable MCP roles stored on ApiKey.mcpRole.
@@ -138,7 +170,8 @@ export type McpPrincipalType = "API_KEY" | "CLERK";
 /**
  * Role granted to a Clerk-authenticated human with publicMetadata.mcpAdmin.
  * Content-only: event-tier writes across events (explicit eventId required),
- * never cos_admin system tools (create_api_key, etc.).
+ * never cos_admin system tools (create_api_key, etc.). The one exception is
+ * the site content tools a site admin may call with homepage:write (#21).
  */
 export const CLERK_MCP_ADMIN_ROLE: McpRole = "event_admin";
 
@@ -275,6 +308,25 @@ export function authorizeToolCall(
     };
   }
   return { ok: true, eventId: targetEventId };
+}
+
+/**
+ * Site content tools (#21) stay system tier for API keys, so cos_admin keys
+ * keep calling them exactly as before. A system-wide principal at event tier
+ * or above that also holds the tool's scope may call them as
+ * organization-wide event-tier tools instead (authorizeToolCall with
+ * noEventTarget). That is how a site admin signed in through Clerk or OAuth
+ * manages the home page without a cos_admin key. Event-scoped principals
+ * never qualify, and no other system tool is affected.
+ */
+export function canUseSiteContentTool(
+  ctx: McpAuthContext,
+  scope: string | undefined
+): boolean {
+  if (!scope) return false;
+  if (ctx.eventId !== null) return false;
+  if (!roleCanReach(ctx.role, "event")) return false;
+  return principalHasScopes(ctx, [scope]);
 }
 
 /**

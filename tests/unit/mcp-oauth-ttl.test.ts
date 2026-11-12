@@ -28,7 +28,8 @@ import {
 
 describe("mcp oauth lifetimes", () => {
   it("keeps the documented defaults", () => {
-    expect(formatDuration(MCP_OAUTH_ACCESS_TOKEN_TTL_MS)).toBe("24 hours");
+    // #24: connector sign-ins default to a year; access is re-checked per call.
+    expect(formatDuration(MCP_OAUTH_ACCESS_TOKEN_TTL_MS)).toBe("365 days");
     expect(formatDuration(MCP_OAUTH_CODE_TTL_MS)).toBe("10 minutes");
   });
 
@@ -55,7 +56,7 @@ describe("mcp oauth lifetimes", () => {
 describe("access token lifetime override", () => {
   const H = 3600_000;
 
-  it("falls back to 24h when unset, blank or unparseable", () => {
+  it("falls back to the 365-day default when unset, blank or unparseable", () => {
     for (const raw of [undefined, "", "   ", "abc", "NaN", "Infinity", "0x10", "1e3", "1e309", "-5"]) {
       expect(resolveAccessTokenTtlMs(raw)).toBe(MCP_OAUTH_ACCESS_TOKEN_TTL_MS);
     }
@@ -66,10 +67,10 @@ describe("access token lifetime override", () => {
     expect(resolveAccessTokenTtlMs("1.5")).toBe(1.5 * H);
   });
 
-  it("clamps into 1h–720h and never yields zero or no-expiry", () => {
+  it("clamps into 1h–8760h and never yields zero or no-expiry", () => {
     expect(resolveAccessTokenTtlMs("0")).toBe(1 * H);
     expect(resolveAccessTokenTtlMs("0.001")).toBe(1 * H);
-    expect(resolveAccessTokenTtlMs("100000")).toBe(720 * H);
+    expect(resolveAccessTokenTtlMs("100000")).toBe(8760 * H);
   });
 });
 

@@ -2,14 +2,14 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { authorizeToolCall, describeMcpAcl, isContentOnlyPrincipal, isDeniedMcpTool, MCP_READ_ONLY_ACL, principalHasScopes, type McpAccessMode, type McpAuthContext, type McpPermission, type McpToolAcl } from "./mcp-acl";
+import { authorizeToolCall, canUseSiteContentTool, describeMcpAcl, isContentOnlyPrincipal, isDeniedMcpTool, MCP_READ_ONLY_ACL, principalHasScopes, type McpAccessMode, type McpAuthContext, type McpPermission, type McpToolAcl } from "./mcp-acl";
 import { str, audit, type McpInputSchema, type McpToolDefinition } from "./mcp-tools/_shared";
-import { BY_NAME, MCP_TOOLS, toolsForRole } from "./mcp-tools/registry";
+import { BY_NAME, MCP_TOOLS, toolsForPrincipal } from "./mcp-tools/registry";
 
 export type { McpInputSchema } from "./mcp-tools/_shared";
 export type { McpToolDefinition } from "./mcp-tools/_shared";
 export { MCP_TOOLS } from "./mcp-tools/registry";
-export { toolsForRole } from "./mcp-tools/registry";
+export { toolsForPrincipal, toolsForRole } from "./mcp-tools/registry";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -191,11 +191,12 @@ export async function handleMcpRequest(
   }
 
   if (method === "tools/list") {
-    // Only advertise tools this key's role can actually call.
+    // Only advertise tools this principal can actually call (role tier, plus
+    // site content tools it holds the scope for, #21).
     return {
       jsonrpc: "2.0",
       id,
-      result: { tools: toProtocolTools(toolsForRole(ctx.role)) },
+      result: { tools: toProtocolTools(toolsForPrincipal(ctx)) },
     };
   }
 
@@ -220,8 +221,15 @@ export async function handleMcpRequest(
       };
     }
 
-    // Content-only Clerk principals never reach system-tier tools (#59).
-    if (isContentOnlyPrincipal(ctx) && tool.tier === "system") {
+    // Site content tools (#21): a system-wide principal holding the tool's
+    // scope calls them as organization-wide event-tier tools. Everyone else
+    // meets the tool's own tier, exactly as before.
+    const asSiteContent =
+      tool.tier === "system" && canUseSiteContentTool(ctx, tool.siteContentScope);
+
+    // Content-only Clerk principals never reach system-tier tools (#59),
+    // except a site content tool they hold the scope for.
+    if (isContentOnlyPrincipal(ctx) && tool.tier === "system" && !asSiteContent) {
       return {
         jsonrpc: "2.0",
         id,
@@ -236,8 +244,8 @@ export async function handleMcpRequest(
     // ── ACL: role tier + event scoping ──
     // noEventTarget is per tool. It does not relax step 4 for other tools.
     const targetEventId = str(toolParams.eventId) ?? null;
-    const authz = authorizeToolCall(tool.tier, ctx, targetEventId, {
-      noEventTarget: tool.noEventTarget === true,
+    const authz = authorizeToolCall(asSiteContent ? "event" : tool.tier, ctx, targetEventId, {
+      noEventTarget: asSiteContent || tool.noEventTarget === true,
     });
     if (!authz.ok) {
       return {

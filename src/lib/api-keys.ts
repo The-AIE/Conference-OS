@@ -6,7 +6,7 @@ import { randomBytes } from "crypto";
 import bcrypt from "bcryptjs";
 import type { ActorType } from "@prisma/client";
 import { prisma } from "./db";
-import { isMcpRole, DEFAULT_SCOPES_FOR_ROLE } from "./mcp-acl";
+import { isMcpRole, DEFAULT_SCOPES_FOR_ROLE, MCP_OAUTH_KEY_NAME_PREFIX } from "./mcp-acl";
 
 /**
  * Single source of truth for API-key lifecycle (mint / list / revoke). Shared
@@ -46,6 +46,11 @@ export type MintApiKeyResult =
 export async function mintApiKey(input: MintApiKeyInput): Promise<MintApiKeyResult> {
   const name = (input.name ?? "").trim();
   if (!name) return { ok: false, error: "name is required" };
+  // #24: this prefix marks connector sign-ins, which get the per-call access
+  // check and can be revoked from the MCP access page. Reserve it.
+  if (name.startsWith(MCP_OAUTH_KEY_NAME_PREFIX.trim())) {
+    return { ok: false, error: `name must not start with "${MCP_OAUTH_KEY_NAME_PREFIX.trim()}"` };
+  }
   if (!isMcpRole(input.mcpRole)) {
     return { ok: false, error: "mcpRole must be one of: speaker_admin, event_admin, cos_admin" };
   }

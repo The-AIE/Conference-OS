@@ -202,6 +202,24 @@ advice.
 Site settings affect the installation, not only the event you most recently
 opened. Secrets, domains, billing, and schema work retain their separate gates.
 
+## Arrange the home page
+
+1. Open **Site settings → Homepage order and visibility**.
+2. To add a section, scroll to **Add a section**, enter a key (lowercase words
+   joined by hyphens, for example `home-next-up`), choose a type, and select
+   **Add section**. Save any unsaved order changes first, because adding a
+   section reloads the list.
+3. The new section appears hidden at the end of the list. Move it into place,
+   select its visibility button so it shows **Visible**, and select **Save
+   homepage order**.
+4. For types with a configuration editor, edit the JSON and save it on that
+   section.
+5. Check the public home page signed out.
+
+Adding a section never changes the public page by itself, because new
+sections start hidden. A site admin with MCP access can do the same steps
+through an agent; see [Running your conference with an AI agent](using-agents.md).
+
 ## Manage karma activities and achievement badges
 
 1. Open **Site Admin → Karma activities** to review reusable activity types,
@@ -328,7 +346,10 @@ organizer skills library under `plugins/conference-os-admin/`.
 4. Start with read-only discovery and one event.
 5. Dry-run any batch-capable workflow, review the proposed event, records, and
    count, then confirm only the intended write.
-6. Revoke the key when the task or operator relationship ends.
+6. Revoke the key when the task or operator relationship ends. For a Claude or
+   ChatGPT app sign-in, use **Revoke** or **Sign out everywhere** in
+   **Site Admin → MCP access**; that page also sets how long new app sign-ins
+   last (1–365 days, 365 by default).
 
 See [Running your conference with an AI agent](./using-agents.md) for client
 setup, roles, skills, design-contract use, and safety boundaries.

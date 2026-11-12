@@ -17,6 +17,7 @@
 
 import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
+import { forgetMcpConnectorAccess } from "@/lib/mcp-connector-access";
 import { getCurrentUser, requireAdminApi } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { logError } from "@/lib/logger";
@@ -117,6 +118,9 @@ async function writeAudit(
 
 function afterWrite(extraPaths: readonly string[] = []): void {
   invalidateSiteAccessCache();
+  // #24: role and MCP access changes reach connector sign-ins on this
+  // instance immediately; other instances within the cache window.
+  forgetMcpConnectorAccess();
   revalidatePath(USERS_AND_ROLES_PATH);
   for (const path of extraPaths) revalidatePath(path);
 }

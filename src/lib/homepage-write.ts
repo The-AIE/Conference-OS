@@ -164,11 +164,19 @@ export function writeHomepageSectionConfig(
 
 // ── MCP system tools: the Organization singleton's sections, addressed by key ──
 
+/**
+ * A refusal written for the person or agent making the change (bad key,
+ * unknown type, row cap, conflict). Callers may show its message as-is;
+ * any other error is unexpected and should not be echoed (#21). Its name
+ * stays "Error" so existing callers and MCP clients see no difference.
+ */
+export class HomepageWriteFailure extends Error {}
+
 function throwFailure(failure: Failure, what: string): never {
   const conflict = `Conflict: ${what} was changed by another write, so its updatedAt no longer matches.`;
-  if (failure.code === 'stale') throw new Error(`${conflict} Nothing was written; re-read and retry.`);
+  if (failure.code === 'stale') throw new HomepageWriteFailure(`${conflict} Nothing was written; re-read and retry.`);
   const setup = 'No organization exists yet. Complete site setup first.';
-  throw new Error(failure.message === ORGANIZATION_NOT_FOUND_MESSAGE ? setup : failure.message);
+  throw new HomepageWriteFailure(failure.message === ORGANIZATION_NOT_FOUND_MESSAGE ? setup : failure.message);
 }
 
 /** Validate a new section's identity before any database work. */
@@ -180,10 +188,10 @@ export function parseAddHomepageSectionInput(value: { key: unknown; type: unknow
     key.length > MAX_HOMEPAGE_SECTION_KEY_LENGTH ||
     !HOMEPAGE_SECTION_KEY_PATTERN.test(key)
   ) {
-    throw new Error('key must be 1–64 characters of lowercase letters and digits in hyphen-separated words, starting with a letter (for example "home-reel").');
+    throw new HomepageWriteFailure('key must be 1–64 characters of lowercase letters and digits in hyphen-separated words, starting with a letter (for example "home-reel").');
   }
   if (!isHomepageSectionType(type)) {
-    throw new Error(`Unknown section type "${String(type)}". Valid types: ${HOMEPAGE_SECTION_TYPES.join(', ')}.`);
+    throw new HomepageWriteFailure(`Unknown section type "${String(type)}". Valid types: ${HOMEPAGE_SECTION_TYPES.join(', ')}.`);
   }
   return { key, type };
 }

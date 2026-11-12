@@ -19,11 +19,22 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/authz", () => ({ requireAuthorized: mocks.requireAuthorized }));
+
+// #24: the MCP access page falls back to MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS when
+// the site setting is unset; pin it blank so the 365-day default is what shows.
+beforeEach(() => {
+  vi.stubEnv("MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS", "");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 vi.mock("@/lib/db", () => ({
   prisma: {
     event: { findMany: mocks.eventFindMany },
     eventMember: { findMany: mocks.memberFindMany },
     apiKey: { findMany: mocks.apiKeyFindMany },
+    // #24: the MCP access page reads the site lifetime setting; unset here.
+    organization: { findFirst: async () => null },
   },
 }));
 vi.mock("@/lib/mcp-admin-users", () => ({
@@ -445,8 +456,10 @@ describe("pages that point at Users & roles", () => {
 
     const text = decode(renderToStaticMarkup(await McpAccessAdminPage()));
 
-    expect(text).toContain("Sign-in lifetimes");
-    expect(text).toContain("24 hours");
+    expect(text).toContain("Sign-in lifetime");
+    // #24 default; the source is named next to it.
+    expect(text).toContain("365 days");
+    expect(text).toContain("(the default)");
     expect(text).toContain("10 minutes");
     expect(text).toContain("Mark Hinkle");
     expect(text).toMatch(/3 hours (4|5) minutes? left/);

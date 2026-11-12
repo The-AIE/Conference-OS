@@ -8,11 +8,8 @@ import { headers } from "next/headers";
 import Link from "next/link";
 import { requireAuthorized } from "@/lib/authz";
 import { listMcpOAuthConnections } from "@/lib/mcp-oauth-connections";
-import {
-  MCP_OAUTH_CODE_TTL_MS,
-  formatDuration,
-  mcpOAuthAccessTokenTtlMs,
-} from "@/lib/mcp-oauth-ttl";
+import { currentMcpOAuthAccessTokenTtl } from "@/lib/mcp-oauth";
+import { MCP_OAUTH_CODE_TTL_MS, formatDuration } from "@/lib/mcp-oauth-ttl";
 import { McpConnectInstructions } from "./connect-instructions";
 import { McpConnections } from "./connections";
 
@@ -40,7 +37,16 @@ export default async function McpAccessAdminPage() {
   const proto = host.startsWith("localhost") ? "http" : "https";
   const mcpEndpoint = host ? `${proto}://${host}/api/mcp` : "/api/mcp";
 
-  const connections = await listMcpOAuthConnections();
+  const [connections, lifetime] = await Promise.all([
+    listMcpOAuthConnections(),
+    currentMcpOAuthAccessTokenTtl(),
+  ]);
+  const accessTokenLifetime = formatDuration(lifetime.ms);
+  // The setting is stored in hours; the page edits whole days.
+  const settingDays =
+    lifetime.source === "setting" && lifetime.settingHours !== null
+      ? Math.round(lifetime.settingHours / 24)
+      : null;
 
   return (
     <div>
@@ -90,13 +96,15 @@ export default async function McpAccessAdminPage() {
 
       <McpConnections
         connections={connections}
-        accessTokenLifetime={formatDuration(mcpOAuthAccessTokenTtlMs())}
+        accessTokenLifetime={accessTokenLifetime}
+        lifetimeSource={lifetime.source}
+        settingDays={settingDays}
         signInWindow={formatDuration(MCP_OAUTH_CODE_TTL_MS)}
       />
 
       <McpConnectInstructions
         endpoint={mcpEndpoint}
-        accessTokenLifetime={formatDuration(mcpOAuthAccessTokenTtlMs())}
+        accessTokenLifetime={accessTokenLifetime}
       />
     </div>
   );

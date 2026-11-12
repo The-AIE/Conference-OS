@@ -85,6 +85,12 @@ export interface ToolDescriptor {
    * ctx.eventId before the handler. Unset for every other tool.
    */
   noEventTarget?: boolean;
+  /**
+   * Site content tool (#21). The tool keeps its own tier for API keys, but a
+   * system-wide event-tier principal holding this scope may also call it as
+   * an organization-wide tool. See canUseSiteContentTool in mcp-acl.ts.
+   */
+  siteContentScope?: string;
   handler: ToolHandler;
 }
 

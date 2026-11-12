@@ -13,7 +13,8 @@ import {
   getHomepageSectionConfigSchema,
   parseHomepageSectionConfig,
 } from '@/lib/homepage-config-schema';
-import { isHomepageSectionType } from '@/lib/homepage-sections';
+import { HOMEPAGE_SECTION_TYPES, isHomepageSectionType } from '@/lib/homepage-sections';
+import HomepageAddSectionForm from './homepage-add-section-form';
 import HomepageOrderClient from './homepage-order-client';
 import type { HomepageConfigAdminRow } from './homepage-config-admin-core';
 import { HOMEPAGE_ADMIN_MAX_ROWS } from './homepage-order-core';
@@ -125,7 +126,7 @@ export default async function HomepageOrderPage() {
         </Link>
         <h1 className="mt-3 text-2xl font-bold text-white">Homepage order and visibility</h1>
         <p className="mt-2 text-sm text-gray-400">
-          Reorder or hide configured public homepage sections for this Organization. Registered
+          Add, reorder, or hide public homepage sections for this Organization. Registered
           section types also expose their validated JSON configuration.
         </p>
         <Link
@@ -145,11 +146,18 @@ export default async function HomepageOrderPage() {
       ) : hasUnsupportedType ? (
         <SetupAlert message="At least one stored section type is not supported by this version. Update the application before changing the order." />
       ) : (
-        <HomepageOrderClient
-          organizationId={organization.id}
-          organizationName={organization.name}
-          initialRows={rows}
-        />
+        <>
+          {/* Remount when the set of rows changes, so a section added below shows up. */}
+          <HomepageOrderClient
+            key={rows.map((row) => row.id).join('|')}
+            organizationId={organization.id}
+            organizationName={organization.name}
+            initialRows={rows}
+          />
+          {rows.length > 0 && rows.length < HOMEPAGE_ADMIN_MAX_ROWS ? (
+            <HomepageAddSectionForm types={HOMEPAGE_SECTION_TYPES} />
+          ) : null}
+        </>
       )}
     </main>
   );
