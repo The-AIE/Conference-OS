@@ -366,6 +366,20 @@ describe('Stripe checkout unit_amount is applyDiscountCents (#1329)', () => {
     await expectCheckoutSessionCreated(expected);
   });
 
+  it('charges a community partner code exactly as the partner e2e saves it (25% off $100.00, #27)', async () => {
+    // Same ticket price and code as tests/e2e/partner-discount-link.spec.ts,
+    // which proves the saved registration carries this discount code.
+    const price = 10000;
+    const discountCode = { discountPercent: 25, discountAmount: null };
+    const expected = applyDiscountCents(price, discountCode);
+    expect(expected).toBe(7500);
+
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ price, discountCode })
+    );
+    await expectCheckoutSessionCreated(expected);
+  });
+
   it('charges the fixed-amount-discounted price ($15.00 off $299.00)', async () => {
     const price = DEFAULT_TICKET_PRICE_CENTS; // 29900
     const discountCode = { discountPercent: null, discountAmount: 1500 };

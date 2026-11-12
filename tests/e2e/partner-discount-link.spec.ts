@@ -85,6 +85,13 @@ test('partner page Register link applies the partner code at the checkout price'
     await expect(page.getByText('$75.00', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Proceed to Checkout' })).toBeEnabled();
 
+    // The checkout's own quote for the same code and ticket is the same price.
+    const quote = await page.request.get(
+      `/api/events/${event.slug}/tickets/validate-discount?code=${code}&ticketTypeId=${event.ticketTypes[0].id}`,
+    );
+    expect(quote.ok()).toBe(true);
+    expect(await quote.json()).toMatchObject({ discountedPrice: 7500 });
+
     // Register and follow the order to checkout. The hand-off to
     // /api/checkout is stubbed (no Stripe here); the saved registration is
     // what that route prices, with the same applyDiscountCents call.
@@ -111,7 +118,8 @@ test('partner page Register link applies the partner code at the checkout price'
       include: { ticketType: true, discountCode: true },
     });
     expect(registration).toMatchObject({ status: 'PENDING', discountCodeId: discount.id });
-    // $75.00 shown on the form is $75.00 charged.
+    // $75.00 shown on the form is $75.00 charged. The checkout route's own
+    // unit_amount for this price and code is pinned in stripe-checkout.test.ts.
     expect(applyDiscountCents(registration.ticketType.price, registration.discountCode)).toBe(7500);
   } finally {
     await prisma.event.delete({ where: { id: event.id } });
