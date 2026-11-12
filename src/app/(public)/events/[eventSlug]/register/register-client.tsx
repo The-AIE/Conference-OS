@@ -110,6 +110,12 @@ export default function RegisterClient({
     null
   );
   const linkCodeApplied = useRef(false);
+  // True until the link code's validation settles; registering meanwhile
+  // would silently charge full price.
+  const [linkCodePending, setLinkCodePending] = useState(() => linkCode !== null);
+  // Cleared when the person edits, applies, or removes a code themselves,
+  // so a slower link validation can't override their choice.
+  const linkCodeOwnsField = useRef(linkCode !== null);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
@@ -160,6 +166,7 @@ export default function RegisterClient({
   const priceDisplay = formatCentsUsd(calculatePrice);
 
   async function handleValidateCode() {
+    linkCodeOwnsField.current = false;
     if (!discountCode.trim()) {
       setError('Please enter a discount code');
       return;
@@ -190,20 +197,25 @@ export default function RegisterClient({
     linkCodeApplied.current = true;
     // Same validation path as typing the code; state is set only in the
     // callback. A bad link code shows the normal error and full price stays.
-    void validateDiscountCode({ eventId: event.id, code: linkCode }).then(
-      (result) => {
+    void validateDiscountCode({ eventId: event.id, code: linkCode })
+      .then((result) => {
+        if (!linkCodeOwnsField.current) return;
         if (result.error) {
           setError(`The discount code in your link didn't work: ${result.error}`);
         } else if (result.data) {
-          const linked = result.data;
-          // A code the person applied by hand before this resolved wins.
-          setAppliedDiscount((current) => current ?? linked);
+          setAppliedDiscount(result.data);
         }
-      }
-    );
+      })
+      .catch(() => {
+        if (linkCodeOwnsField.current) {
+          setError("We couldn't check the discount code in your link. Apply it below.");
+        }
+      })
+      .finally(() => setLinkCodePending(false));
   }, [linkCode, event.id]);
 
   function handleRemoveCode() {
+    linkCodeOwnsField.current = false;
     setDiscountCode('');
     setAppliedDiscount(null);
     setError('');
@@ -211,6 +223,7 @@ export default function RegisterClient({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (linkCodePending) return; // button is disabled; guard Enter-key submits
     setError('');
     setLoading(true);
     const useInvoice = calculatePrice > 0 && paymentMethod === 'invoice';
@@ -728,7 +741,10 @@ export default function RegisterClient({
                 id="register-discount-code"
                 type="text"
                 value={discountCode}
-                onChange={(e) => setDiscountCode(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  linkCodeOwnsField.current = false;
+                  setDiscountCode(e.target.value.toUpperCase());
+                }}
                 placeholder="Enter discount code"
                 disabled={appliedDiscount !== null || validatingCode}
                 aria-describedby={fieldHelpDescribedById('register.discountCode')}
@@ -938,11 +954,11 @@ export default function RegisterClient({
           {/* Submit Button */}
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || linkCodePending}
             className="w-full rounded-lg bg-nebula-500 px-6 py-3 font-semibold text-white hover:bg-nebula-600 disabled:bg-gray-400 transition-colors flex items-center justify-center gap-2"
           >
-            {loading && <Loader className="w-4 h-4 animate-spin" />}
-            {loading ? 'Processing...' : paymentMethod === 'invoice' && calculatePrice > 0 ? 'Request Invoice' : 'Proceed to Checkout'}
+            {(loading || linkCodePending) && <Loader className="w-4 h-4 animate-spin" />}
+            {loading ? 'Processing...' : linkCodePending ? 'Applying your discount…' : paymentMethod === 'invoice' && calculatePrice > 0 ? 'Request Invoice' : 'Proceed to Checkout'}
           </button>
         </form>
       </div>

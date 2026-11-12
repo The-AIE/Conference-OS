@@ -30,7 +30,7 @@ vi.mock('@/lib/db', () => {
     findMany: vi.fn(async ({ where }: { where: { eventId: string; id: { in: string[] } } }) =>
       [...store.codes.values()]
         .filter((c) => c.eventId === where.eventId && where.id.in.includes(c.id as string))
-        .map((c) => ({ ...c, _count: { registrations: 0 } }))
+        .map((c) => ({ ...c, _count: { registrations: (c.used as number | undefined) ?? 0 } }))
     ),
     create: vi.fn(async ({ data }: { data: Row }) => {
       const row = { id: `dc_${store.nextId++}`, expiresAt: null, maxUses: null, discountAmount: null, ...data };
@@ -191,6 +191,27 @@ describe('createPartnerDiscountCode (#27)', () => {
       (await createPartnerDiscountCode({ eventId: 'event_2', eventSponsorId: 'es_ced', actorId: 'a' })).status
     ).toBe('error');
     expect(store.codes.size).toBe(0);
+  });
+});
+
+describe('getPartnerDiscountCodes', () => {
+  it('reports real usage and marks a code at its limit as not live', async () => {
+    store.codes.set('dc_full', {
+      id: 'dc_full', eventId: 'event_1', code: 'FULL25', discountPercent: 25,
+      discountAmount: null, expiresAt: null, maxUses: 2, used: 2,
+    });
+    store.codes.set('dc_open', {
+      id: 'dc_open', eventId: 'event_1', code: 'OPEN25', discountPercent: 25,
+      discountAmount: null, expiresAt: null, maxUses: 10, used: 3,
+    });
+    const views = await getPartnerDiscountCodes('event_1', [
+      { id: 'es_full', customBenefits: { [PARTNER_DISCOUNT_CODE_KEY]: 'dc_full' } },
+      { id: 'es_open', customBenefits: { [PARTNER_DISCOUNT_CODE_KEY]: 'dc_open' } },
+      { id: 'es_none', customBenefits: null },
+    ]);
+    expect(views.get('es_full')).toMatchObject({ code: 'FULL25', usedCount: 2, live: false });
+    expect(views.get('es_open')).toMatchObject({ code: 'OPEN25', usedCount: 3, live: true });
+    expect(views.has('es_none')).toBe(false);
   });
 });
 

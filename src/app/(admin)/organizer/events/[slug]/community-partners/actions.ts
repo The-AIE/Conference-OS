@@ -29,6 +29,8 @@ import {
   createPartnerDiscountCode,
 } from '@/lib/partner-discount-codes-server';
 
+import { slugify } from '@/lib/slug';
+
 const log = createLogger("slug-community-partners-actions");
 
 interface ActionResult {
@@ -52,6 +54,20 @@ function refresh(slug: string) {
   revalidatePath(`/events/${slug}/sponsors`);
   revalidatePath(`/events/${slug}/partners`);
   revalidatePath(`/organizer/events/${slug}/discount-codes`);
+}
+
+/** #27: the public pages that show a partner's code-aware Register button. */
+function refreshPartnerPages(
+  slug: string,
+  partners: Array<{ eventSponsorId: string; name: string }>
+) {
+  for (const { eventSponsorId, name } of partners) {
+    const segments = [eventSponsorId, slugify(name)].filter(Boolean);
+    for (const segment of segments) {
+      revalidatePath(`/events/${slug}/partners/${segment}`);
+      revalidatePath(`/events/${slug}/sponsors/${segment}`);
+    }
+  }
 }
 
 export async function createCommunityPartnerAction(
@@ -160,7 +176,7 @@ export async function createPartnerCodeAction(
     const event = await requirePartnerOnEvent(slug, partnerId);
     const org = await prisma.affiliateOrganization.findFirst({
       where: { id: partnerId, eventId: event.id },
-      select: { notes: true },
+      select: { notes: true, name: true },
     });
     const eventSponsorId = parseCommunityPartnerNotes(org?.notes).eventSponsorId;
     if (!eventSponsorId) {
@@ -174,6 +190,7 @@ export async function createPartnerCodeAction(
     });
     if (result.status === 'error') return { success: false, error: result.error };
     refresh(slug);
+    refreshPartnerPages(slug, [{ eventSponsorId, name: org?.name ?? '' }]);
     return { success: true };
   } catch (error) {
     log.error('createPartnerCodeAction failed:', error);
@@ -196,12 +213,14 @@ export async function createAllPartnerCodesAction(
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const partners = await listCommunityPartners(event.id);
+    const targets = partners.map((p) => ({ eventSponsorId: p.eventSponsorId, name: p.name }));
     const results = await createMissingPartnerDiscountCodes({
       eventId: event.id,
       actorId,
-      partners: partners.map((p) => ({ eventSponsorId: p.eventSponsorId, name: p.name })),
+      partners: targets,
     });
     refresh(slug);
+    refreshPartnerPages(slug, targets.filter((t) => t.eventSponsorId));
     return {
       success: true,
       lines: results.map(({ name, result }) => ({

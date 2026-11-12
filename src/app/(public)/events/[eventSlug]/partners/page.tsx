@@ -9,7 +9,7 @@ import { Handshake } from 'lucide-react';
 import { eventPageTitle } from '@/lib/page-title';
 import { listPublicPartnersByKind } from '@/lib/community-partners';
 import { mapPartnersForPublicPage } from '@/lib/public-partners';
-import { publicPartnerPath } from '@/lib/sponsor-public-path';
+import { getPartnerPagePaths } from '@/lib/partner-discount-codes-server';
 import {
   PARTNER_GROUP_BLURB,
   PARTNER_GROUP_LABEL,
@@ -58,7 +58,10 @@ export default async function PartnersPage({
   });
   if (!event) notFound();
 
-  const rawByKind = await listPublicPartnersByKind(event.id);
+  const [rawByKind, pagePaths] = await Promise.all([
+    listPublicPartnersByKind(event.id),
+    getPartnerPagePaths(event.id, eventSlug),
+  ]);
   const groups = PARTNER_KINDS.map((kind) => ({
     kind,
     label: PARTNER_GROUP_LABEL[kind],
@@ -151,7 +154,10 @@ export default async function PartnersPage({
                 return (
                   <li key={partner.id}>
                     <Link
-                      href={publicPartnerPath(eventSlug, partner.companyName)}
+                      href={
+                        pagePaths.get(partner.id) ??
+                        `/events/${eventSlug}/partners/${partner.id}`
+                      }
                       className={`${className} transition-shadow hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-500`}
                       title={partner.companyName}
                     >

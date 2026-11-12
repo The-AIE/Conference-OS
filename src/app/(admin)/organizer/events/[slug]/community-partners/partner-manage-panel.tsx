@@ -15,7 +15,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { PartnerDiscountCodeView } from '@/lib/partner-discount-codes-server';
 import { suggestPartnerDiscountCode } from '@/lib/partner-discount-code';
-import { publicPartnerPath } from '@/lib/sponsor-public-path';
 import { setCompAllotmentOverrideAction } from '../sponsorship/actions';
 import { invitePartnerToOnboardingAction } from '../sponsorship/invite-actions';
 import { createPartnerCodeAction } from './actions';
@@ -41,6 +40,7 @@ export default function PartnerManagePanel({
   eventSponsorId,
   code,
   passes,
+  pagePath,
 }: {
   slug: string;
   partnerId: string;
@@ -48,6 +48,7 @@ export default function PartnerManagePanel({
   eventSponsorId: string;
   code: PartnerDiscountCodeView | null;
   passes: PartnerPassesView | null;
+  pagePath: string | null;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -62,13 +63,18 @@ export default function PartnerManagePanel({
   const run = (fn: () => Promise<{ success: boolean; error?: string }>, ok: string) => {
     setMessage(null);
     startTransition(async () => {
-      const result = await fn();
-      setMessage(
-        result.success
-          ? { ok: true, text: ok }
-          : { ok: false, text: result.error ?? 'That did not work.' }
-      );
-      if (result.success) router.refresh();
+      try {
+        const result = await fn();
+        setMessage(
+          result.success
+            ? { ok: true, text: ok }
+            : { ok: false, text: result.error ?? 'That did not work.' }
+        );
+        if (result.success) router.refresh();
+      } catch {
+        // A server action can reject (network, thrown error); say so here.
+        setMessage({ ok: false, text: 'That did not work. Refresh and try again.' });
+      }
     });
   };
 
@@ -136,13 +142,15 @@ export default function PartnerManagePanel({
             </button>
           </div>
         )}
-        <Link
-          href={publicPartnerPath(slug, partnerName)}
-          target="_blank"
-          className="block text-xs text-blue-400 hover:underline"
-        >
-          Open partner page
-        </Link>
+        {pagePath && (
+          <Link
+            href={pagePath}
+            target="_blank"
+            className="block text-xs text-blue-400 hover:underline"
+          >
+            Open partner page
+          </Link>
+        )}
       </section>
 
       <section aria-label="Staff passes" className="space-y-2">
@@ -193,7 +201,7 @@ export default function PartnerManagePanel({
           href={`/organizer/events/${slug}/sponsorship`}
           className="block text-xs text-blue-400 hover:underline"
         >
-          Benefit checklist and booth in Sponsorship
+          Benefit checklist and booth: Sponsorship → Sponsors
         </Link>
       </section>
 

@@ -98,3 +98,19 @@ describe('partnerDiscountLabel and isPartnerDiscountCodeLive', () => {
     expect(isPartnerDiscountCodeLive({ expiresAt: null, maxUses: 10 }, 9, now)).toBe(true);
   });
 });
+
+describe('uniquePartnerPaths (#27)', () => {
+  it('uses the name slug only when no other event sponsor shares it', async () => {
+    const { uniquePartnerPaths } = await import('../../src/lib/sponsor-public-path');
+    const paths = uniquePartnerPaths('ata-2027', [
+      { id: 'es_ced', companyName: 'CED' },
+      { id: 'es_a1', companyName: 'Acme Inc.' },
+      { id: 'es_a2', companyName: 'Acme-Inc' },
+    ]);
+    expect(paths.get('es_ced')).toBe('/events/ata-2027/partners/ced');
+    // Two names that slugify alike fall back to their ids, so neither link
+    // can open the other organization's page or code.
+    expect(paths.get('es_a1')).toBe('/events/ata-2027/partners/es_a1');
+    expect(paths.get('es_a2')).toBe('/events/ata-2027/partners/es_a2');
+  });
+});

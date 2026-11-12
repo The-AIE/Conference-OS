@@ -78,6 +78,7 @@ export default function CommunityPartnersManager({
   partners,
   codes = {},
   passes = {},
+  pagePaths = {},
 }: {
   eventId: string;
   slug: string;
@@ -87,6 +88,8 @@ export default function CommunityPartnersManager({
   codes?: Record<string, PartnerDiscountCodeView>;
   /** #27: staff-pass usage per EventSponsor id. */
   passes?: Record<string, PartnerPassesView>;
+  /** #27: public partner page path per EventSponsor id. */
+  pagePaths?: Record<string, string>;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -501,6 +504,7 @@ export default function CommunityPartnersManager({
                         eventSponsorId={p.eventSponsorId}
                         code={codes[p.eventSponsorId] ?? null}
                         passes={passes[p.eventSponsorId] ?? null}
+                        pagePath={pagePaths[p.eventSponsorId] ?? null}
                       />
                     </td>
                   </tr>

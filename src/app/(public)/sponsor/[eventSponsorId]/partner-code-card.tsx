@@ -31,15 +31,18 @@ function CopyRow({
   absolute?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
+  // Set when the clipboard refuses: show the full text to copy by hand.
+  const [manual, setManual] = useState<string | null>(null);
   const copy = async () => {
+    const text = absolute ? `${window.location.origin}${value}` : value;
     try {
-      await navigator.clipboard.writeText(
-        absolute ? `${window.location.origin}${value}` : value
-      );
+      await navigator.clipboard.writeText(text);
+      setManual(null);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
       setCopied(false);
+      setManual(text);
     }
   };
   return (
@@ -57,6 +60,12 @@ function CopyRow({
         {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
         {copied ? 'Copied' : 'Copy'}
       </button>
+      {manual && (
+        <p role="alert" className="w-full text-xs text-amber-700">
+          Couldn&apos;t copy automatically. Select and copy:{' '}
+          <span className="select-all break-all font-mono text-gray-900">{manual}</span>
+        </p>
+      )}
     </div>
   );
 }

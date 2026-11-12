@@ -18,14 +18,28 @@ export function publicSponsorPath(
 }
 
 /**
- * Public page for a community or media partner (#27). Same booth page as a
- * sponsor, served under /partners so the URL matches what partners share.
+ * Public pages for community and media partners (#27): the sponsor booth page
+ * served under /partners. The resolver matches a name slug to the first
+ * EventSponsor with that slug, so a slug is used only when it is unique among
+ * all of the event's EventSponsors; otherwise the EventSponsor id, which
+ * always resolves to exactly one page.
  */
-export function publicPartnerPath(
+export function uniquePartnerPaths(
   eventSlug: string,
-  companyName: string
-): string {
-  return `/events/${eventSlug}/partners/${slugify(companyName)}`;
+  rows: Array<{ id: string; companyName: string }>
+): Map<string, string> {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const slug = slugify(row.companyName);
+    counts.set(slug, (counts.get(slug) ?? 0) + 1);
+  }
+  return new Map(
+    rows.map((row) => {
+      const slug = slugify(row.companyName);
+      const segment = slug && counts.get(slug) === 1 ? slug : row.id;
+      return [row.id, `/events/${eventSlug}/partners/${segment}`];
+    })
+  );
 }
 
 /** True when a route segment looks like a Prisma CUID (legacy links). */

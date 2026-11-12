@@ -8,7 +8,10 @@ import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { listCommunityPartners } from '@/lib/community-partners';
-import { getPartnerDiscountCodes } from '@/lib/partner-discount-codes-server';
+import {
+  getPartnerDiscountCodes,
+  getPartnerPagePaths,
+} from '@/lib/partner-discount-codes-server';
 import { getCompTicketUsageByEvent } from '@/lib/services/sponsorship-read';
 import CommunityPartnersManager from './community-partners-manager';
 import type { PartnerPassesView } from './partner-manage-panel';
@@ -38,13 +41,15 @@ export default async function CommunityPartnersPage({
   const eventSponsorIds = partners
     .map((p) => p.eventSponsorId)
     .filter((id): id is string => Boolean(id));
-  const [listingRows, usageBySponsor] = await Promise.all([
+  const [listingRows, usageBySponsor, pathMap] = await Promise.all([
     prisma.eventSponsor.findMany({
       where: { eventId: event.id, id: { in: eventSponsorIds } },
       select: { id: true, customBenefits: true },
     }),
     getCompTicketUsageByEvent(event.id),
+    getPartnerPagePaths(event.id, event.slug),
   ]);
+  const pagePaths = Object.fromEntries(pathMap);
   const codeMap = await getPartnerDiscountCodes(event.id, listingRows);
   const codes = Object.fromEntries(codeMap);
   const passes: Record<string, PartnerPassesView> = {};
@@ -69,6 +74,7 @@ export default async function CommunityPartnersPage({
       partners={partners}
       codes={codes}
       passes={passes}
+      pagePaths={pagePaths}
     />
   );
 }

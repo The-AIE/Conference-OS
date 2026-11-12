@@ -10,6 +10,7 @@
  * EventSponsor.customBenefits (see partner-discount-code.ts). No schema change.
  */
 
+import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { createLogger } from '@/lib/logger';
@@ -24,6 +25,7 @@ import {
   suggestPartnerDiscountCode,
 } from '@/lib/partner-discount-code';
 import { occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { uniquePartnerPaths } from '@/lib/sponsor-public-path';
 
 const log = createLogger('partner-discount-codes');
 
@@ -82,6 +84,25 @@ export async function getPartnerDiscountCodes(
     });
   }
   return result;
+}
+
+/**
+ * Public partner page path per EventSponsor id for one event. A name slug is
+ * used only when no other EventSponsor in the event shares it; otherwise the
+ * id, so a link can never open another organization's page or code.
+ */
+export async function getPartnerPagePaths(
+  eventId: string,
+  eventSlug: string
+): Promise<Map<string, string>> {
+  const rows = await prisma.eventSponsor.findMany({
+    where: { eventId },
+    select: { id: true, sponsor: { select: { companyName: true } } },
+  });
+  return uniquePartnerPaths(
+    eventSlug,
+    rows.map((r) => ({ id: r.id, companyName: r.sponsor.companyName }))
+  );
 }
 
 /** One EventSponsor's linked code, or null. */

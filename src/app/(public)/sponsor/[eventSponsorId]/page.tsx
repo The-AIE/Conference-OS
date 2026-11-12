@@ -30,8 +30,10 @@ import { getLeadsEnrichmentForSponsor } from "@/lib/crm/enrichment";
 import { notFound, redirect } from "next/navigation";
 import SponsorDashboard from "./sponsor-dashboard";
 import { partnerKindForTier } from "@/lib/community-partners-core";
-import { getPartnerDiscountCode } from "@/lib/partner-discount-codes-server";
-import { publicPartnerPath } from "@/lib/sponsor-public-path";
+import {
+  getPartnerDiscountCode,
+  getPartnerPagePaths,
+} from "@/lib/partner-discount-codes-server";
 import SponsorLeadsPanel, {
   type SponsorLeadEnrichmentRow,
 } from "./sponsor-leads-panel";
@@ -248,12 +250,16 @@ export default async function SponsorshipDetailPage({
   const linkedCode = partnerKindForTier(es.tier)
     ? await getPartnerDiscountCode(es)
     : null;
+  const partnerPaths = linkedCode
+    ? await getPartnerPagePaths(es.event.id, es.event.slug)
+    : null;
   const partnerCode = linkedCode
     ? {
         code: linkedCode.code,
         label: linkedCode.label,
         live: linkedCode.live,
-        partnerPagePath: publicPartnerPath(es.event.slug, es.sponsor.companyName),
+        partnerPagePath:
+          partnerPaths?.get(es.id) ?? `/events/${es.event.slug}/partners/${es.id}`,
       }
     : null;
 

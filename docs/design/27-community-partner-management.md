@@ -30,10 +30,10 @@ override already is: as a key inside `EventSponsor.customBenefits`.
 | Create one | Community Partners → partner row → **Create code** | Creates the `DiscountCode` (percent off, no use limit, no expiry), audit-logs it like Discount Codes does, and links it. If a code with that name already exists anywhere, it refuses and names the clash. It never links a code the partner didn't get from this button. |
 | Create all | Community Partners → **Create codes for all partners** | The same thing for every partner without a code. Reports one line per partner: created, already had one, or why it failed. |
 | Auto-apply | `/events/[slug]/register?code=CED25` | Prefills the code field and validates it once on load, through the existing `validateDiscountCode` action. A bad code shows the existing error, and the person can still register at full price. |
-| Partner page | `/events/[slug]/partners/[partner]` | The same public booth page sponsors get (logo, description, virtual booth content the partner edits in their portal), labeled Community Partner. Adds **Register with 25% off** linking to `/register?code=…` when the linked code is live, or a plain **Register** button when it isn't. The `/partners` grid links each card here. |
+| Partner page | `/events/[slug]/partners/[partner]` (name slug when unique in the event, else the EventSponsor id) | The same public booth page sponsors get (logo, description, virtual booth content the partner edits in their portal), labeled Community Partner. Adds **Register with 25% off** linking to `/register?code=…` when the linked code is live, or a plain **Register** button when it isn't. The `/partners` grid links each card here. |
 | Portal | `/sponsor/[eventSponsorId]` | Shows "Your community code", the percent, the partner page link, and copy buttons. |
 | Organizer view | Community Partners row | Shows the code, the percent, and the number of registrations that used it. |
-| Sponsor parity | Community Partners row | Staff passes (allotment, override, and claimed count) and **Invite to portal**, using the same server actions as Sponsorship → Sponsors. Links to the partner's full sponsor card for the benefit checklist and booth. |
+| Sponsor parity | Community Partners row | Staff passes (allotment, override, and claimed count) and **Invite to portal**, using the same server actions as Sponsorship → Sponsors. Links to the event's Sponsorship page, where the partner's card has the benefit checklist and booth. |
 
 ## Rules
 
