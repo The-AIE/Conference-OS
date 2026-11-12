@@ -192,4 +192,24 @@ describe('RegisterClient holds submit while a discount code is checked (#27)', (
       expect.objectContaining({ discountCodeId: undefined })
     );
   });
+
+  it('a malformed ?code= says so, leaves the field empty, and still registers at full price', async () => {
+    mocks.search.value = 'code=CED%2025';
+    const form = renderForm();
+
+    expect(mocks.validateDiscountCode).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(
+        "The discount code in your link didn't work. Type your code below and apply it."
+      )
+    ).toBeTruthy();
+    expect((screen.getByPlaceholderText('Enter discount code') as HTMLInputElement).value).toBe('');
+    expect(submitButton().disabled).toBe(false);
+
+    fireEvent.submit(form);
+    await waitFor(() => expect(mocks.createRegistration).toHaveBeenCalledTimes(1));
+    expect(mocks.createRegistration).toHaveBeenCalledWith(
+      expect.objectContaining({ discountCodeId: undefined })
+    );
+  });
 });
