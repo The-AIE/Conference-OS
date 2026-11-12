@@ -30,7 +30,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ActorType } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { prisma } from "./db";
-import { CLERK_MCP_ADMIN_ROLE, CLERK_MCP_ADMIN_SCOPES } from "./mcp-acl";
+import { CLERK_MCP_ADMIN_ROLE, CLERK_MCP_ADMIN_SCOPES, clerkMcpAdminScopes } from "./mcp-acl";
 import { MCP_OAUTH_CODE_TTL_MS, mcpOAuthAccessTokenTtlMs } from "./mcp-oauth-ttl";
 import {
   asPublicMetadata,
@@ -491,11 +491,15 @@ export type TokenResult =
  * still omit expenses:write and legal:write). Existing keys are not
  * rewritten; they keep minted scopes until the client re-authorizes
  * (access tokens last 24h by default; see mcp-oauth-ttl.ts).
+ *
+ * `scopes` overrides the default grant; the token endpoint passes the result
+ * of oauthGrantScopes, which adds homepage:write for a site admin (#21).
  */
 export async function mintMcpOAuthAccessToken(input: {
   clerkUserId: string;
   clientId: string;
   now?: number;
+  scopes?: readonly string[];
 }): Promise<
   | { ok: true; token: string; expiresIn: number; keyId: string }
   | { ok: false; error: string }
@@ -517,7 +521,7 @@ export async function mintMcpOAuthAccessToken(input: {
         keyPrefix,
         // Match Clerk mcpAdmin session scopes (mcp-auth.ts). OAuth mints only
         // after authorize-time mcpAdmin=true — not a default API-key grant.
-        scopes: [...CLERK_MCP_ADMIN_SCOPES],
+        scopes: input.scopes ? [...input.scopes] : [...CLERK_MCP_ADMIN_SCOPES],
         // Same role as CLERK_MCP_ADMIN_ROLE; system-wide (null eventId) like humans.
         mcpRole: CLERK_MCP_ADMIN_ROLE,
         eventId: null,
@@ -677,10 +681,12 @@ export async function exchangeAuthorizationCode(
     };
   }
 
+  const scopes = await oauthGrantScopes(record.clerkUserId);
   const minted = await mintMcpOAuthAccessToken({
     clerkUserId: record.clerkUserId,
     clientId,
     now,
+    scopes,
   });
 
   if (!minted.ok) {
@@ -698,6 +704,24 @@ export async function exchangeAuthorizationCode(
     token_type: "Bearer",
     expires_in: minted.expiresIn,
     // Space-delimited granted scopes — must match mintMcpOAuthAccessToken.
-    scope: CLERK_MCP_ADMIN_SCOPES.join(" "),
+    scope: scopes.join(" "),
   };
+}
+
+/**
+ * Scopes for an OAuth access token: the Clerk MCP admin set, plus
+ * homepage:write when the person's site role is admin at exchange time
+ * (#21), the same rule as the session path in mcp-auth.ts. Without Clerk
+ * configured, or when the lookup fails, it grants the base set only.
+ */
+export async function oauthGrantScopes(clerkUserId: string): Promise<string[]> {
+  if (!process.env.CLERK_SECRET_KEY) return [...CLERK_MCP_ADMIN_SCOPES];
+  try {
+    // mcp-admin-users.ts is the allowlisted Clerk lookup (clerk-import-boundary).
+    const { getAccessAccount } = await import("./mcp-admin-users");
+    const account = await getAccessAccount(clerkUserId);
+    return clerkMcpAdminScopes(account?.role ?? null);
+  } catch {
+    return [...CLERK_MCP_ADMIN_SCOPES];
+  }
 }

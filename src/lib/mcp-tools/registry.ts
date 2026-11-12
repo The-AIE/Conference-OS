@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { isDeniedMcpTool, roleCanReach, type McpAuthContext } from "../mcp-acl";
+import { canUseSiteContentTool, isDeniedMcpTool, MCP_SCOPE_HOMEPAGE_WRITE, roleCanReach, type McpAuthContext } from "../mcp-acl";
 import { MCP_CRM_TOOLS } from "../mcp-crm";
 import { MCP_EXPENSE_TOOLS } from "../mcp-expenses";
 import { MCP_POLICY_TOOLS } from "../mcp-policies";
@@ -677,10 +677,11 @@ const REGISTRY: ToolDescriptor[] = [
   {
     tier: "system",
     write: true,
+    siteContentScope: MCP_SCOPE_HOMEPAGE_WRITE,
     handler: updateOrganizationHomepageTool,
     def: makeDef(
       "update_organization_homepage",
-      "Update the site-wide homepage fields on the Organization: hero headline/subhead, sizzle reel, hero background media, the parent brand site (parentSiteUrl, parentSiteName), the featured event, and the curated Past Speakers list (featuredSpeakerNames, in display order). Every text/URL field accepts null to clear it. Requires Conference OS Administrator.",
+      "Update the site-wide homepage fields on the Organization: hero headline/subhead, sizzle reel, hero background media, the parent brand site (parentSiteUrl, parentSiteName), the featured event, and the curated Past Speakers list (featuredSpeakerNames, in display order). Every text/URL field accepts null to clear it. Requires Conference OS Administrator, or a site admin signed in with MCP access (homepage:write).",
       {
         type: "object",
         properties: {
@@ -718,10 +719,11 @@ const REGISTRY: ToolDescriptor[] = [
   {
     tier: "system",
     write: true,
+    siteContentScope: MCP_SCOPE_HOMEPAGE_WRITE,
     handler: addHomepageSectionTool,
     def: makeDef(
       "add_homepage_section",
-      "Add one hidden, config-less site-wide homepage section after the last one. Idempotent by key when the type matches; refuses on an empty homepage, which must be adopted first. Then use set_homepage_order to place and show it and update_homepage_section_config to configure it. Requires Conference OS Administrator.",
+      "Add one hidden, config-less site-wide homepage section after the last one. Idempotent by key when the type matches; refuses on an empty homepage, which must be adopted first. Then use set_homepage_order to place and show it and update_homepage_section_config to configure it. Requires Conference OS Administrator, or a site admin signed in with MCP access (homepage:write).",
       {
         type: "object",
         properties: {
@@ -738,10 +740,11 @@ const REGISTRY: ToolDescriptor[] = [
   {
     tier: "system",
     write: true,
+    siteContentScope: MCP_SCOPE_HOMEPAGE_WRITE,
     handler: setHomepageOrderTool,
     def: makeDef(
       "set_homepage_order",
-      "Set the order and visibility of the site-wide homepage sections. Send the FULL ordered list: every existing section key exactly once, in display order. Visibility here is the stored default: an active campaign phase's showKeys/hideKeys overlay it on the public page, so a hidden section can still render (and a visible one be hidden) while that phase runs. Requires Conference OS Administrator.",
+      "Set the order and visibility of the site-wide homepage sections. Send the FULL ordered list: every existing section key exactly once, in display order. Visibility here is the stored default: an active campaign phase's showKeys/hideKeys overlay it on the public page, so a hidden section can still render (and a visible one be hidden) while that phase runs. Requires Conference OS Administrator, or a site admin signed in with MCP access (homepage:write).",
       {
         type: "object",
         properties: {
@@ -757,10 +760,11 @@ const REGISTRY: ToolDescriptor[] = [
   {
     tier: "system",
     write: true,
+    siteContentScope: MCP_SCOPE_HOMEPAGE_WRITE,
     handler: updateHomepageSectionConfigTool,
     def: makeDef(
       "update_homepage_section_config",
-      "Replace one site-wide homepage section's config, validated by that section type's renderer parser. Display-only types (for example NEWSLETTER, CONTACT, SPONSOR_MARQUEE, EVENTS_DIRECTORY) have no config and are rejected. Parsers normalize: unknown fields and invalid array entries are silently dropped, so read the returned config to see what was saved. Requires Conference OS Administrator.",
+      "Replace one site-wide homepage section's config, validated by that section type's renderer parser. Display-only types (for example NEWSLETTER, CONTACT, SPONSOR_MARQUEE, EVENTS_DIRECTORY) have no config and are rejected. Parsers normalize: unknown fields and invalid array entries are silently dropped, so read the returned config to see what was saved. Requires Conference OS Administrator, or a site admin signed in with MCP access (homepage:write).",
       {
         type: "object",
         properties: {
@@ -915,6 +919,20 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = REGISTRY.map((t) => t.def
 export function toolsForRole(role: McpAuthContext["role"]): McpToolDefinition[] {
   return REGISTRY.filter(
     (t) => !isDeniedMcpTool(t.def.name) && roleCanReach(role, t.tier)
+  ).map((t) => t.def);
+}
+
+/**
+ * The tools one principal may see and call: everything its role reaches,
+ * plus any site content tool it can call with a scope (#21). Used by
+ * tools/list so the list matches what tools/call allows.
+ */
+export function toolsForPrincipal(ctx: McpAuthContext): McpToolDefinition[] {
+  return REGISTRY.filter(
+    (t) =>
+      !isDeniedMcpTool(t.def.name) &&
+      (roleCanReach(ctx.role, t.tier) ||
+        canUseSiteContentTool(ctx, t.siteContentScope))
   ).map((t) => t.def);
 }
 
