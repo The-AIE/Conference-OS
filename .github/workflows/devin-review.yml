@@ -6,6 +6,11 @@ name: Devin Review
 # or the merge-captain decision. The workflow runs trusted default-branch code
 # only, never checks out or executes pull-request code, never writes to the
 # repository, and never fails a pull request when the request cannot be made.
+#
+# Automatic requests run only for pull requests whose head lives in this
+# repository. A fork's pull request would otherwise spend the DEVIN_API_KEY
+# account's review quota on every push. Maintainers can still request a
+# review of a fork's pull request with workflow_dispatch.
 
 on:
   pull_request_target:
@@ -28,7 +33,10 @@ concurrency:
 jobs:
   request-review:
     name: Request Devin Review
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout trusted requester
