@@ -757,7 +757,9 @@ export async function oauthGrantScopes(clerkUserId: string): Promise<string[]> {
     // mcp-admin-users.ts is the allowlisted Clerk lookup (clerk-import-boundary).
     const { getAccessAccount } = await import("./mcp-admin-users");
     const account = await getAccessAccount(clerkUserId);
-    return clerkMcpAdminScopes(account?.role ?? null);
+    // MCP access turned off between authorize and exchange: no site write.
+    if (!account?.mcpAdmin) return [...CLERK_MCP_ADMIN_SCOPES];
+    return clerkMcpAdminScopes(account.role ?? null);
   } catch {
     return [...CLERK_MCP_ADMIN_SCOPES];
   }

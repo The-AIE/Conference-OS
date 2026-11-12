@@ -58,6 +58,8 @@ const OTHER_SYSTEM_TOOLS = [
   "list_all_events",
   "update_site_footer",
   "update_site_announcement",
+  "install_status",
+  "promote_install",
 ];
 const BASE_SCOPES = ["mcp", MCP_SCOPE_EXPENSES_WRITE, MCP_SCOPE_LEGAL_WRITE];
 
@@ -267,6 +269,11 @@ describe("oauthGrantScopes", () => {
     mocks.getAccessAccount.mockResolvedValueOnce(null);
     await expect(oauthGrantScopes("user_deleted")).resolves.toEqual(BASE_SCOPES);
     mocks.getAccessAccount.mockRejectedValueOnce(new Error("clerk down"));
+    await expect(oauthGrantScopes("user_site_admin")).resolves.toEqual(BASE_SCOPES);
+  });
+
+  it("withholds homepage:write from a site admin whose MCP access was turned off", async () => {
+    mocks.getAccessAccount.mockResolvedValueOnce({ id: "user_site_admin", role: "admin", mcpAdmin: false });
     await expect(oauthGrantScopes("user_site_admin")).resolves.toEqual(BASE_SCOPES);
   });
 

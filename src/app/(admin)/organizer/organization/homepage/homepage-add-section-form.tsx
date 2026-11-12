@@ -31,7 +31,14 @@ export default function HomepageAddSectionForm({ types }: { types: readonly stri
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     startTransition(async () => {
-      const result = await addHomepageSection({ key: key.trim(), type });
+      let result: Awaited<ReturnType<typeof addHomepageSection>>;
+      try {
+        result = await addHomepageSection({ key: key.trim(), type });
+      } catch {
+        setIsError(true);
+        setMessage("Couldn't reach the server, so nothing was added. Try again.");
+        return;
+      }
       if (!result.ok) {
         setIsError(true);
         setMessage(result.message);
