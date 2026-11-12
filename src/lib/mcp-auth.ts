@@ -19,6 +19,8 @@ import { isClerkConfigured } from "./auth";
 import {
   CLERK_MCP_ADMIN_ROLE,
   clerkMcpAdminScopes,
+  MCP_OAUTH_KEY_NAME_PREFIX,
+  MCP_SCOPE_HOMEPAGE_WRITE,
   type McpAuthContext,
 } from "./mcp-acl";
 import {
@@ -31,6 +33,14 @@ import {
 } from "./mcp-oauth-metadata";
 
 const API_KEY_PREFIX = "cos_";
+
+/** Why a connector sign-in was refused on a call (#24). */
+const CONNECTOR_DENIED = {
+  mcp_off:
+    "MCP access for this account was turned off. Ask a site admin to turn it back on, then sign in again.",
+  not_found: "The account behind this sign-in no longer exists. Sign in again.",
+  lookup_failed: "Couldn't confirm MCP access right now. Try again in a minute.",
+} as const;
 
 function jsonRpcAuthError(
   status: number,
@@ -91,10 +101,33 @@ export async function resolveMcpAuth(
           : null) || "Invalid API key";
       return jsonRpcAuthError(result.status, message, requestUrl);
     }
+
+    // #24: a connector sign-in re-checks its person's current access on every
+    // call (cached briefly), so losing MCP access or the site admin role takes
+    // effect within a minute rather than at token expiry. Fails closed.
+    let scopes = result.scopes;
+    if (result.name?.startsWith(MCP_OAUTH_KEY_NAME_PREFIX)) {
+      if (!result.createdBy) {
+        return jsonRpcAuthError(403, CONNECTOR_DENIED.not_found, requestUrl);
+      }
+      const { checkMcpConnectorAccess } = await import("./mcp-connector-access");
+      const access = await checkMcpConnectorAccess(result.createdBy);
+      if (!access.ok) {
+        return jsonRpcAuthError(
+          access.reason === "lookup_failed" ? 503 : 403,
+          CONNECTOR_DENIED[access.reason],
+          requestUrl
+        );
+      }
+      if (!access.siteAdmin) {
+        scopes = scopes.filter((scope) => scope !== MCP_SCOPE_HOMEPAGE_WRITE);
+      }
+    }
+
     return {
       keyId: result.keyId,
       eventId: result.eventId,
-      scopes: result.scopes,
+      scopes,
       role: result.mcpRole,
       principalType: "API_KEY",
       clerkUserId: null,

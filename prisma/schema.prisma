@@ -403,6 +403,11 @@ model Organization {
   /// when unset. Wiring of the Stripe path is a separate lane.
   statementDescriptor String?
 
+  /// #24: how long an MCP connector sign-in (OAuth access token) stays valid,
+  /// in whole hours (1–8760). Null falls back to MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS,
+  /// then to the 365-day default. Applies to tokens minted after a change.
+  mcpOAuthTokenTtlHours Int?
+
   // #876 org-scoped CRM contact spine (people across events)
   crmContacts       CrmContact[]
   /// #1313 collision review queue (relation only; no Organization column)

@@ -158,6 +158,8 @@ const PREFIX_LOOKUP = {
     keyHash: true,
     scopes: true,
     mcpRole: true,
+    name: true,
+    createdBy: true,
   },
 };
 

@@ -77,7 +77,10 @@ Example prompts:
    - Event-scoped API key with the `mcp` scope (operator or cos_admin
      `create_api_key`), **or**
    - Clerk user with **MCP access** turned on in **Site Admin → Users & roles**
-     (`/organizer/admin/users`).
+     (`/organizer/admin/users`). A Claude or ChatGPT app stays signed in for
+     the lifetime set in **Site Admin → MCP access** (365 days unless changed).
+     Turning MCP access off, or revoking the sign-in on that page, stops it
+     within a minute.
 3. **Connect your agent**
    - _Claude Code:_ add this repository as a plugin marketplace, install
      **`conference-os-admin@conference-os`**, and add the HTTP MCP connection

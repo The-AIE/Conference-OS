@@ -1,0 +1,143 @@
+"use server";
+
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * MCP access page server actions (#24): the site-wide connector sign-in
+ * lifetime, revoking one sign-in, and signing a person out everywhere.
+ *
+ * Every export runs requireAdminApi() first, the same guard as Users & roles,
+ * and returns "Forbidden" before touching the database. Lifetime changes
+ * apply to sign-ins minted afterwards; revocations apply on the next call.
+ */
+
+import { revalidatePath } from "next/cache";
+import { getCurrentUser, requireAdminApi } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+import { logError } from "@/lib/logger";
+import {
+  revokeMcpOAuthConnection,
+  revokeMcpOAuthConnectionsForPerson,
+} from "@/lib/mcp-oauth-connections";
+import {
+  MCP_SIGN_IN_LIFETIME_MAX_DAYS,
+  MCP_SIGN_IN_LIFETIME_MIN_DAYS,
+} from "@/lib/mcp-oauth-ttl";
+
+export type McpAccessActionResult =
+  | { success: true; message: string }
+  | { success: false; error: string };
+
+const MCP_ACCESS_PATH = "/organizer/admin/mcp-access";
+const ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
+
+async function authorize(): Promise<{ actorId: string } | null> {
+  const denied = await requireAdminApi();
+  if (denied) return null;
+  const actor = await getCurrentUser();
+  return { actorId: actor?.id ?? "unknown" };
+}
+
+const forbidden = { success: false, error: "Forbidden" } as const;
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/**
+ * Set how long new connector sign-ins last, in days. `days: null` clears the
+ * setting, which falls back to the environment variable, then 365 days.
+ */
+export async function saveMcpSignInLifetimeAction(input: {
+  days: number | null;
+}): Promise<McpAccessActionResult> {
+  const actor = await authorize();
+  if (!actor) return forbidden;
+
+  const days = input?.days ?? null;
+  if (
+    days !== null &&
+    (typeof days !== "number" ||
+      !Number.isInteger(days) ||
+      days < MCP_SIGN_IN_LIFETIME_MIN_DAYS ||
+      days > MCP_SIGN_IN_LIFETIME_MAX_DAYS)
+  ) {
+    return {
+      success: false,
+      error: `Enter a whole number of days from ${MCP_SIGN_IN_LIFETIME_MIN_DAYS} to ${MCP_SIGN_IN_LIFETIME_MAX_DAYS}.`,
+    };
+  }
+
+  const org = await prisma.organization.findFirst({
+    select: { id: true, mcpOAuthTokenTtlHours: true },
+  });
+  if (!org) {
+    return { success: false, error: "Set up the organization before changing this." };
+  }
+
+  const hours = days === null ? null : days * 24;
+  await prisma.organization.update({
+    where: { id: org.id },
+    data: { mcpOAuthTokenTtlHours: hours },
+  });
+  try {
+    await prisma.auditLog.create({
+      data: {
+        actorType: "HUMAN",
+        actorId: actor.actorId,
+        action: "MCP_SIGN_IN_LIFETIME_SET",
+        entityType: "organization",
+        entityId: org.id,
+        diff: { from: org.mcpOAuthTokenTtlHours, to: hours },
+      },
+    });
+  } catch (error) {
+    logError("MCP sign-in lifetime audit-log write failed", error, {
+      scope: "mcp-access",
+      actorId: actor.actorId,
+    });
+  }
+  revalidatePath(MCP_ACCESS_PATH);
+  return {
+    success: true,
+    message:
+      days === null
+        ? "Reset to the default. New sign-ins use it; existing ones keep their expiry."
+        : `New sign-ins now last ${plural(days, "day")}. Existing ones keep their expiry.`,
+  };
+}
+
+/** Revoke one connector sign-in. The client must sign in again. */
+export async function revokeMcpConnectionAction(input: {
+  id: string;
+}): Promise<McpAccessActionResult> {
+  const actor = await authorize();
+  if (!actor) return forbidden;
+  const id = typeof input?.id === "string" ? input.id : "";
+  if (!ID_SHAPE.test(id)) return { success: false, error: "Choose a sign-in first." };
+
+  const revoked = await revokeMcpOAuthConnection(id, actor.actorId);
+  revalidatePath(MCP_ACCESS_PATH);
+  return revoked
+    ? { success: true, message: "Sign-in revoked. That client must sign in again." }
+    : { success: false, error: "That sign-in is already revoked or expired." };
+}
+
+/** Revoke every active connector sign-in one person holds. */
+export async function signOutMcpEverywhereAction(input: {
+  userId: string;
+}): Promise<McpAccessActionResult> {
+  const actor = await authorize();
+  if (!actor) return forbidden;
+  const userId = typeof input?.userId === "string" ? input.userId : "";
+  if (!ID_SHAPE.test(userId)) return { success: false, error: "Choose a person first." };
+
+  const count = await revokeMcpOAuthConnectionsForPerson(userId, actor.actorId);
+  revalidatePath(MCP_ACCESS_PATH);
+  return count > 0
+    ? { success: true, message: `Signed out of ${plural(count, "MCP client")}.` }
+    : { success: false, error: "They have no active MCP sign-ins." };
+}

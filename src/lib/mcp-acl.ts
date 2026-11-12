@@ -32,6 +32,14 @@
 
 import { SITE_ADMIN_ROLE } from "./access-directory";
 
+/**
+ * Name prefix the OAuth token endpoint gives every connector sign-in key
+ * (mintMcpOAuthAccessToken). mcp-auth.ts uses it to apply the per-call
+ * access check (#24); the MCP access page uses it to list sign-ins. A key
+ * minted by hand with this prefix only ever gets checked harder, never more.
+ */
+export const MCP_OAUTH_KEY_NAME_PREFIX = "MCP OAuth · ";
+
 /** Whether a tool mutates event data. */
 export type McpAccessMode = "read" | "write";
 

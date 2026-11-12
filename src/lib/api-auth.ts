@@ -36,6 +36,10 @@ export interface ApiAuthResult {
   scopes: string[];
   /** MCP role carried by this key (null = read-only). */
   mcpRole: McpRole | null;
+  /** Key name; connector sign-ins share MCP_OAUTH_KEY_NAME_PREFIX (#24). */
+  name?: string;
+  /** Who minted the key; the signed-in person for connector sign-ins. */
+  createdBy?: string;
 }
 
 /**
@@ -91,6 +95,8 @@ export async function validateApiKey(
       keyHash: true,
       scopes: true,
       mcpRole: true,
+      name: true,
+      createdBy: true,
     },
   });
 
@@ -130,6 +136,8 @@ export async function validateApiKey(
     eventId: matchedKey.eventId,
     scopes: matchedKey.scopes,
     mcpRole: isMcpRole(matchedKey.mcpRole) ? matchedKey.mcpRole : null,
+    name: matchedKey.name,
+    createdBy: matchedKey.createdBy,
   };
 }
 

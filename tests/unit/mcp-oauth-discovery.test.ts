@@ -444,10 +444,10 @@ describe("mintMcpOAuthAccessToken lifetime", () => {
     return { expiresIn: out.expiresIn, expiresAt: data.expiresAt as Date };
   }
 
-  it("expires after 24h by default, expires_in matching the stored key", async () => {
+  it("expires after 365 days by default, expires_in matching the stored key", async () => {
     const { expiresIn, expiresAt } = await mint();
-    expect(expiresIn).toBe(24 * 3600);
-    expect(expiresAt).toEqual(new Date(now + 24 * H));
+    expect(expiresIn).toBe(365 * 24 * 3600);
+    expect(expiresAt).toEqual(new Date(now + 365 * 24 * H));
   });
 
   it("uses MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS for both values", async () => {
@@ -457,10 +457,10 @@ describe("mintMcpOAuthAccessToken lifetime", () => {
     expect(expiresAt).toEqual(new Date(now + 48 * H));
   });
 
-  it("clamps an oversized value to 720h", async () => {
+  it("clamps an oversized value to 8760h", async () => {
     vi.stubEnv("MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS", "100000");
     const { expiresIn, expiresAt } = await mint();
-    expect(expiresIn).toBe(720 * 3600);
-    expect(expiresAt).toEqual(new Date(now + 720 * H));
+    expect(expiresIn).toBe(8760 * 3600);
+    expect(expiresAt).toEqual(new Date(now + 8760 * H));
   });
 });

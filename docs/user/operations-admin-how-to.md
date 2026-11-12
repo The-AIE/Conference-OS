@@ -346,7 +346,10 @@ organizer skills library under `plugins/conference-os-admin/`.
 4. Start with read-only discovery and one event.
 5. Dry-run any batch-capable workflow, review the proposed event, records, and
    count, then confirm only the intended write.
-6. Revoke the key when the task or operator relationship ends.
+6. Revoke the key when the task or operator relationship ends. For a Claude or
+   ChatGPT app sign-in, use **Revoke** or **Sign out everywhere** in
+   **Site Admin → MCP access**; that page also sets how long new app sign-ins
+   last (1–365 days, 365 by default).
 
 See [Running your conference with an AI agent](./using-agents.md) for client
 setup, roles, skills, design-contract use, and safety boundaries.

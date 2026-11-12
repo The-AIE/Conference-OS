@@ -445,8 +445,10 @@ describe("pages that point at Users & roles", () => {
 
     const text = decode(renderToStaticMarkup(await McpAccessAdminPage()));
 
-    expect(text).toContain("Sign-in lifetimes");
-    expect(text).toContain("24 hours");
+    expect(text).toContain("Sign-in lifetime");
+    // #24 default; the source is named next to it.
+    expect(text).toContain("365 days");
+    expect(text).toContain("(the default)");
     expect(text).toContain("10 minutes");
     expect(text).toContain("Mark Hinkle");
     expect(text).toMatch(/3 hours (4|5) minutes? left/);

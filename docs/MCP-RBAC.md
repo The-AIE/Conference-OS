@@ -56,11 +56,34 @@ refused.
   admin role sees the same refusal as before.
 - **OAuth connector token:** the token endpoint looks the person up when it
   mints the token and adds `homepage:write` only for a site admin. If the
-  lookup fails, the token gets the base scopes (fail closed). A token keeps
-  its scopes for its lifetime (24 hours by default), so removing someone's
-  admin role takes effect at their next sign-in.
+  lookup fails, the token gets the base scopes (fail closed). Every call then
+  re-checks the person (see "Connector sign-in lifetime and revocation"), so
+  removing someone's admin role drops `homepage:write` within about a minute.
 - **API keys:** `homepage:write` is not in any default scope bundle. A
   `cos_admin` key can mint a system-wide `event_admin` key with it explicitly.
+
+### Connector sign-in lifetime and revocation (#24)
+
+A Claude or ChatGPT connector signs in once over OAuth and gets an access
+token stored as an `ApiKey` row named `MCP OAuth · <client>`. There is no
+refresh token, so the token lifetime is how long the connector stays signed
+in.
+
+- **Lifetime.** Site Admin → MCP access sets it site-wide, 1–365 days, stored
+  as `Organization.mcpOAuthTokenTtlHours`. Unset falls back to
+  `MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS`, then 365 days. A change applies to
+  sign-ins minted afterwards; existing tokens keep their expiry.
+- **Per-call access check.** Because a token can live a year, `resolveMcpAuth`
+  re-reads the person behind a connector token on every call
+  (`src/lib/mcp-connector-access.ts`): MCP access off or account gone → 403;
+  Clerk unreachable → 503 (fail closed, never cached); no longer a site
+  admin → `homepage:write` is dropped. Results are cached per server instance
+  for 60 seconds, and Users & roles clears the cache on its own instance, so
+  a change reaches every instance within a minute.
+- **Revocation.** The same page lists every active sign-in with Revoke and
+  Sign out everywhere. Both set `isActive=false`, which `validateApiKey`
+  refuses on the next call, and write an `AuditLog` row. Machine API keys are
+  never touched. Sign-ins unused for 30 days are flagged.
 
 The organizer screen (`/organizer/organization/homepage`) can also add a
 section. Like `add_homepage_section`, it appends a hidden, config-less row,

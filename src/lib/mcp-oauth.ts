@@ -18,7 +18,8 @@
  * that token unchanged.
  *
  * Tokens already minted keep their stored scopes until the client
- * re-authorizes. Access tokens last 24h by default (mcp-oauth-ttl.ts; MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS overrides).
+ * re-authorizes. Access tokens last 365 days by default (#24): the MCP access
+ * page setting, then MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS, then mcp-oauth-ttl.ts.
  * This module does not rewrite existing ApiKey rows.
  *
  * The mcpAdmin gate is the shared helper from `mcp-admin-metadata.ts` —
@@ -30,8 +31,18 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ActorType } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { prisma } from "./db";
-import { CLERK_MCP_ADMIN_ROLE, CLERK_MCP_ADMIN_SCOPES, clerkMcpAdminScopes } from "./mcp-acl";
-import { MCP_OAUTH_CODE_TTL_MS, mcpOAuthAccessTokenTtlMs } from "./mcp-oauth-ttl";
+import {
+  CLERK_MCP_ADMIN_ROLE,
+  CLERK_MCP_ADMIN_SCOPES,
+  clerkMcpAdminScopes,
+  MCP_OAUTH_KEY_NAME_PREFIX,
+} from "./mcp-acl";
+import {
+  MCP_OAUTH_ACCESS_TOKEN_TTL_ENV,
+  MCP_OAUTH_CODE_TTL_MS,
+  effectiveAccessTokenTtl,
+  type AccessTokenTtlSource,
+} from "./mcp-oauth-ttl";
 import {
   asPublicMetadata,
   isMcpAdminEnabled,
@@ -490,7 +501,7 @@ export type TokenResult =
  * mintApiKey. Does not expand DEFAULT_SCOPES_FOR_ROLE (ordinary API keys
  * still omit expenses:write and legal:write). Existing keys are not
  * rewritten; they keep minted scopes until the client re-authorizes
- * (access tokens last 24h by default; see mcp-oauth-ttl.ts).
+ * (access tokens last 365 days by default; see currentMcpOAuthAccessTokenTtl).
  *
  * `scopes` overrides the default grant; the token endpoint passes the result
  * of oauthGrantScopes, which adds homepage:write for a site admin (#21).
@@ -506,13 +517,13 @@ export async function mintMcpOAuthAccessToken(input: {
 > {
   try {
     const now = input.now ?? Date.now();
-    const ttlMs = mcpOAuthAccessTokenTtlMs();
+    const ttlMs = (await currentMcpOAuthAccessTokenTtl()).ms;
     const expiresIn = Math.floor(ttlMs / 1000);
     const expiresAt = new Date(now + ttlMs);
     const token = `cos_${randomBytes(24).toString("hex")}`;
     const keyHash = await bcrypt.hash(token, 10);
     const keyPrefix = token.slice(0, 12);
-    const name = `MCP OAuth · ${input.clientId.slice(0, 24)}`;
+    const name = `${MCP_OAUTH_KEY_NAME_PREFIX}${input.clientId.slice(0, 24)}`;
 
     const key = await prisma.apiKey.create({
       data: {
@@ -706,6 +717,32 @@ export async function exchangeAuthorizationCode(
     // Space-delimited granted scopes — must match mintMcpOAuthAccessToken.
     scope: scopes.join(" "),
   };
+}
+
+/**
+ * The connector sign-in lifetime new tokens get, and where it came from
+ * (#24): the site setting, then MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS, then the
+ * default. A failed settings read falls through to the environment.
+ */
+export async function currentMcpOAuthAccessTokenTtl(): Promise<{
+  ms: number;
+  source: AccessTokenTtlSource;
+  settingHours: number | null;
+}> {
+  let settingHours: number | null = null;
+  try {
+    const org = await prisma.organization.findFirst({
+      select: { mcpOAuthTokenTtlHours: true },
+    });
+    settingHours = org?.mcpOAuthTokenTtlHours ?? null;
+  } catch {
+    settingHours = null;
+  }
+  const effective = effectiveAccessTokenTtl(
+    settingHours,
+    process.env[MCP_OAUTH_ACCESS_TOKEN_TTL_ENV]
+  );
+  return { ...effective, settingHours };
 }
 
 /**
