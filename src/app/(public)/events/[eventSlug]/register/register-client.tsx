@@ -4,8 +4,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { normalizeDiscountCodeParam } from '@/lib/partner-discount-code';
+import { useLinkedDiscountCode } from './use-linked-discount-code';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
@@ -109,13 +110,6 @@ export default function RegisterClient({
   const [appliedDiscount, setAppliedDiscount] = useState<DiscountCode | null>(
     null
   );
-  const linkCodeApplied = useRef(false);
-  // True until the link code's validation settles; registering meanwhile
-  // would silently charge full price.
-  const [linkCodePending, setLinkCodePending] = useState(() => linkCode !== null);
-  // Cleared when the person edits, applies, or removes a code themselves,
-  // so a slower link validation can't override their choice.
-  const linkCodeOwnsField = useRef(linkCode !== null);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
@@ -166,7 +160,7 @@ export default function RegisterClient({
   const priceDisplay = formatCentsUsd(calculatePrice);
 
   async function handleValidateCode() {
-    linkCodeOwnsField.current = false;
+    releaseLinkCode();
     if (!discountCode.trim()) {
       setError('Please enter a discount code');
       return;
@@ -192,30 +186,17 @@ export default function RegisterClient({
     }
   }
 
-  useEffect(() => {
-    if (!linkCode || linkCodeApplied.current) return;
-    linkCodeApplied.current = true;
-    // Same validation path as typing the code; state is set only in the
-    // callback. A bad link code shows the normal error and full price stays.
-    void validateDiscountCode({ eventId: event.id, code: linkCode })
-      .then((result) => {
-        if (!linkCodeOwnsField.current) return;
-        if (result.error) {
-          setError(`The discount code in your link didn't work: ${result.error}`);
-        } else if (result.data) {
-          setAppliedDiscount(result.data);
-        }
-      })
-      .catch(() => {
-        if (linkCodeOwnsField.current) {
-          setError("We couldn't check the discount code in your link. Apply it below.");
-        }
-      })
-      .finally(() => setLinkCodePending(false));
-  }, [linkCode, event.id]);
+  // #27: same validation path as typing the code; see the hook for the rules.
+  const { pending: linkCodePending, release: releaseLinkCode } =
+    useLinkedDiscountCode<DiscountCode>({
+      linkCode,
+      validate: (code) => validateDiscountCode({ eventId: event.id, code }),
+      onApplied: setAppliedDiscount,
+      onError: setError,
+    });
 
   function handleRemoveCode() {
-    linkCodeOwnsField.current = false;
+    releaseLinkCode();
     setDiscountCode('');
     setAppliedDiscount(null);
     setError('');
@@ -742,7 +723,7 @@ export default function RegisterClient({
                 type="text"
                 value={discountCode}
                 onChange={(e) => {
-                  linkCodeOwnsField.current = false;
+                  releaseLinkCode();
                   setDiscountCode(e.target.value.toUpperCase());
                 }}
                 placeholder="Enter discount code"
