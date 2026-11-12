@@ -74,6 +74,35 @@ Also test these stories against the intended deployment and database:
 - Schema, data migration, branch promotion, and production apply are separate
   owner-controlled decisions even when code review and CI are green.
 
+### How destructive scripts protect your data
+
+`npm run seed` and the other destructive maintenance scripts delete or rewrite
+rows, so they refuse any database they cannot prove is disposable. A local
+database (loopback) passes. A remote database passes only if it is on the
+proven-safe list, so your production database is refused without you having to
+list it anywhere.
+
+To seed or reset a remote staging or development database, declare it:
+
+```bash
+# Comma-separated Neon endpoint fingerprints (the ep-... label of the host)
+NONPRODUCTION_DATABASE_HOSTS="ep-quiet-staging-a1b2c3d4"
+```
+
+The rules (`src/lib/protected-database-hosts.ts`):
+
+- Entries must be bare Neon endpoint fingerprints. Hostnames, URLs, and
+  wildcards are ignored, so a typo cannot widen the list.
+- An entry that overlaps a production or protected host is ignored.
+- The variable is ignored when `VERCEL_ENV` or `NEXT_PUBLIC_APP_ENV` is
+  `production`.
+- `PROTECTED_DATABASE_HOSTS` adds hosts that must always be treated as
+  production. It can only add, never remove.
+
+Never list a production database in `NONPRODUCTION_DATABASE_HOSTS`, and prefer
+declaring a staging database over `SEED_FORCE=1`, which switches the check off
+for that run.
+
 ## Authentication and roles
 
 Configure Clerk for the exact deployment domain. Use site admin only for

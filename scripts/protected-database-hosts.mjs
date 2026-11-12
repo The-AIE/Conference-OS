@@ -436,6 +436,87 @@ export const SAFE_DATABASE_HOST_FINGERPRINTS = Object.freeze(
   deriveSafeDatabaseHostFingerprints(installMap),
 );
 
+const NEON_ENDPOINT_FINGERPRINT_PATTERN = /^ep-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * @param {Record<string, string | undefined>} env
+ * @returns {boolean}
+ */
+function declaresProductionEnvironment(env) {
+  return (
+    env.VERCEL_ENV === "production" ||
+    env.NEXT_PUBLIC_APP_ENV === "production"
+  );
+}
+
+/**
+ * Operator-declared non-production Neon endpoints (#31).
+ *
+ * NONPRODUCTION_DATABASE_HOSTS lets any deployment mark its own staging or
+ * development Neon endpoints as proven-safe, so destructive tooling (the
+ * seed, purge and reset scripts) accepts them without SEED_FORCE=1. Every
+ * other non-local host stays refused. The variable can only ADD to the
+ * proven-safe set, and it never overrides protection:
+ *
+ *   - entries must be bare Neon endpoint fingerprints (`ep-...`); anything
+ *     else (a hostname, URL, wildcard, or connection string) is ignored, so
+ *     the hardened fingerprint matcher in isProvenSafeDatabaseHost stays the
+ *     only way a remote host becomes proven-safe;
+ *   - an entry that overlaps a protected or production host, in either
+ *     direction, is ignored, so the two lists stay disjoint (the denylist is
+ *     also checked first by isProductionDatabaseHost);
+ *   - the variable is ignored entirely when the environment declares itself
+ *     production (VERCEL_ENV or NEXT_PUBLIC_APP_ENV is "production", the
+ *     same rule src/lib/rate-limit.ts and the secrets key guard use).
+ *
+ * Mirrors src/lib/protected-database-hosts.ts.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string[]}
+ */
+export function resolveNonproductionDatabaseHostFingerprints(env = process.env) {
+  if (declaresProductionEnvironment(env)) return [];
+  const raw = env.NONPRODUCTION_DATABASE_HOSTS;
+  if (raw == null || !String(raw).trim()) return [];
+  const protectedMarkers = [
+    ...resolveProtectedDatabaseHosts(env),
+    ...ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
+  ]
+    .map((marker) => String(marker).trim().toLowerCase())
+    .filter(Boolean);
+  const seen = new Set();
+  const out = [];
+  for (const entry of String(raw).split(",")) {
+    const fingerprint = entry.trim().toLowerCase();
+    if (!NEON_ENDPOINT_FINGERPRINT_PATTERN.test(fingerprint)) continue;
+    const overlapsProtected = protectedMarkers.some(
+      (marker) => marker.includes(fingerprint) || fingerprint.includes(marker),
+    );
+    if (overlapsProtected || seen.has(fingerprint)) continue;
+    seen.add(fingerprint);
+    out.push(fingerprint);
+  }
+  return out;
+}
+
+/**
+ * The proven-safe Neon fingerprints for this environment: the committed
+ * allowlist plus any operator-declared NONPRODUCTION_DATABASE_HOSTS (#31).
+ *
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string[]}
+ */
+export function resolveSafeDatabaseHostFingerprints(env = process.env) {
+  const out = [...SAFE_DATABASE_HOST_FINGERPRINTS];
+  const seen = new Set(out.map((marker) => String(marker).toLowerCase()));
+  for (const fingerprint of resolveNonproductionDatabaseHostFingerprints(env)) {
+    if (seen.has(fingerprint)) continue;
+    seen.add(fingerprint);
+    out.push(fingerprint);
+  }
+  return out;
+}
+
 /**
  * True when `host` is loopback or a documented preview/nonprod Neon
  * fingerprint. Hostnames must be
@@ -471,7 +552,7 @@ export const SAFE_DATABASE_HOST_FINGERPRINTS = Object.freeze(
  */
 export function isProvenSafeDatabaseHost(
   host,
-  safeFingerprints = SAFE_DATABASE_HOST_FINGERPRINTS,
+  safeFingerprints = resolveSafeDatabaseHostFingerprints(),
   options = {},
 ) {
   const allowBareEndpointId = options?.allowBareEndpointId === true;
