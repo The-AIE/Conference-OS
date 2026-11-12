@@ -18,7 +18,7 @@ import { validateApiKey } from "./api-auth";
 import { isClerkConfigured } from "./auth";
 import {
   CLERK_MCP_ADMIN_ROLE,
-  CLERK_MCP_ADMIN_SCOPES,
+  clerkMcpAdminScopes,
   type McpAuthContext,
 } from "./mcp-acl";
 import {
@@ -190,9 +190,10 @@ async function resolveClerkViaAuthHelper(): Promise<
       keyId: userId,
       eventId: null,
       // Clerk MCP admins (publicMetadata.mcpAdmin=true) deliberately hold
-      // event_admin plus expenses:write and legal:write. API keys still must
-      // mint those scopes explicitly — not granted via DEFAULT_SCOPES_FOR_ROLE.
-      scopes: [...CLERK_MCP_ADMIN_SCOPES],
+      // event_admin plus expenses:write and legal:write, and homepage:write
+      // when their site role is admin (#21). API keys still must mint those
+      // scopes explicitly — not granted via DEFAULT_SCOPES_FOR_ROLE.
+      scopes: clerkMcpAdminScopes(meta.role),
       role: CLERK_MCP_ADMIN_ROLE,
       principalType: "CLERK",
       clerkUserId: userId,
@@ -229,9 +230,10 @@ async function buildClerkMcpContext(
     keyId: userId,
     eventId: null,
     // Clerk MCP admins (publicMetadata.mcpAdmin=true) deliberately hold
-    // event_admin plus expenses:write and legal:write. API keys still must
-    // mint those scopes explicitly — not granted via DEFAULT_SCOPES_FOR_ROLE.
-    scopes: [...CLERK_MCP_ADMIN_SCOPES],
+    // event_admin plus expenses:write and legal:write, and homepage:write
+    // when their site role is admin (#21). API keys still must mint those
+    // scopes explicitly — not granted via DEFAULT_SCOPES_FOR_ROLE.
+    scopes: clerkMcpAdminScopes(meta.role),
     role: CLERK_MCP_ADMIN_ROLE,
     principalType: "CLERK",
     clerkUserId: userId,

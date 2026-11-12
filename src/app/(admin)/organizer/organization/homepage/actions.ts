@@ -11,6 +11,8 @@ import { parseHomepageSectionConfig } from '@/lib/homepage-config-schema';
 import { HOMEPAGE_SECTION_TYPES, isHomepageSectionType } from '@/lib/homepage-sections';
 // #1970: the guarded transactions are shared with the MCP system tools.
 import {
+  addHomepageSectionByKey,
+  HomepageWriteFailure,
   HOMEPAGE_STALE_MESSAGE as STALE_MESSAGE,
   writeHomepageOrder,
   writeHomepageSectionConfig,
@@ -132,6 +134,37 @@ export async function saveHomepageConfig(input: unknown): Promise<SaveHomepageCo
     revalidatePath('/organizer/organization/homepage');
   }
   return result;
+}
+
+export type AddHomepageSectionResult =
+  | { ok: true; created: boolean; key: string; type: string }
+  | { ok: false; message: string };
+
+const ADD_SECTION_FAILED = 'The section could not be added. Reload the page and try again.';
+
+/**
+ * Append one hidden, config-less section to the end of the homepage (#21).
+ * Same transaction, validation, and idempotence as the add_homepage_section
+ * MCP tool: an existing key of the same type is returned unchanged.
+ */
+export async function addHomepageSection(input: unknown): Promise<AddHomepageSectionResult> {
+  await requireAuthorized('organizer:admin', '/organizer/organization/homepage');
+
+  const value =
+    input !== null && typeof input === 'object' && !Array.isArray(input)
+      ? (input as { key?: unknown; type?: unknown })
+      : {};
+  try {
+    const { created, row } = await addHomepageSectionByKey({ key: value.key, type: value.type });
+    if (created) revalidatePath('/organizer/organization/homepage');
+    return { ok: true, created, key: row.key, type: row.type };
+  } catch (error) {
+    // Only deliberate refusals reach the screen; anything else is generic.
+    return {
+      ok: false,
+      message: error instanceof HomepageWriteFailure ? error.message : ADD_SECTION_FAILED,
+    };
+  }
 }
 
 export type { HomepageConfigSaveInput };

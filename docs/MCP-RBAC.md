@@ -36,8 +36,35 @@ Clerk `publicMetadata.mcpAdmin` to `true`:
 
 Humans with `mcpAdmin` get **content-only** tools (speaker + event tiers). They
 never receive `cos_admin` system tools (`create_event`, `list_all_events`,
-`create_api_key`, `install_status`, `promote_install`), even if their site
-role is `admin`.
+`create_api_key`, `install_status`, `promote_install`, the site footer and
+announcement tools), even if their site role is `admin`.
+
+### Site admins and the home page (`homepage:write`, #21)
+
+The four home page tools (`update_organization_homepage`,
+`add_homepage_section`, `set_homepage_order`,
+`update_homepage_section_config`) are the one exception. They stay system
+tier for API keys, so `cos_admin` keys use them exactly as before. A
+system-wide principal at event tier or above that also holds the
+`homepage:write` scope may call them as organization-wide tools (the
+`noEventTarget` rule): it may omit `eventId`, and event-scoped principals are
+refused.
+
+- **Clerk session:** an `mcpAdmin` human gets `homepage:write` only when their
+  Clerk `publicMetadata.role` is exactly `admin`, the same check the organizer
+  home page screen makes (`organizer:admin`). An MCP admin without the site
+  admin role sees the same refusal as before.
+- **OAuth connector token:** the token endpoint looks the person up when it
+  mints the token and adds `homepage:write` only for a site admin. If the
+  lookup fails, the token gets the base scopes (fail closed). A token keeps
+  its scopes for its lifetime (24 hours by default), so removing someone's
+  admin role takes effect at their next sign-in.
+- **API keys:** `homepage:write` is not in any default scope bundle. A
+  `cos_admin` key can mint a system-wide `event_admin` key with it explicitly.
+
+The organizer screen (`/organizer/organization/homepage`) can also add a
+section. Like `add_homepage_section`, it appends a hidden, config-less row,
+so the public page does not change until someone shows it.
 
 ```bash
 # Machine client

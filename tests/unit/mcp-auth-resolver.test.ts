@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLERK_MCP_ADMIN_ROLE,
   MCP_SCOPE_EXPENSES_WRITE,
+  MCP_SCOPE_HOMEPAGE_WRITE,
   MCP_SCOPE_LEGAL_WRITE,
 } from "@/lib/mcp-acl";
 
@@ -140,7 +141,8 @@ describe("resolveMcpAuth HTTP auth resolver", () => {
       eventId: null,
       // #1188/#2084: Clerk MCP admins get expenses:write and legal:write.
       // API keys do not, unless those scopes are minted explicitly.
-      scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE, MCP_SCOPE_LEGAL_WRITE],
+      // #21: this user's site role is admin, so homepage:write is added too.
+      scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE, MCP_SCOPE_LEGAL_WRITE, MCP_SCOPE_HOMEPAGE_WRITE],
       role: CLERK_MCP_ADMIN_ROLE,
       principalType: "CLERK",
       clerkUserId: "user_mcp_admin",
