@@ -12,6 +12,8 @@ import { getEventTypeCapabilities } from '@/lib/event-type';
 import type { ResolvedCampaignState } from '@/lib/homepage-campaign-server';
 import { loadHomepageData } from '@/lib/homepage-data';
 import { loadHomepageSectionData } from '@/lib/homepage-section-data';
+import { shownSectionTypes } from '@/lib/homepage-compose';
+import { parseHomeHeroConfig } from '@/components/homepage/home-hero-config';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { deduplicateParticipatingOrganizations, hasOrganizationLogo } from '@/lib/participating-organizations';
 import {
@@ -182,7 +184,11 @@ export async function buildHomeRenderContext(
     heroBgPosterUrl,
     hasHeroBackgroundMedia,
     sectionData,
-    plannedSectionTypes: new Set(plan.map((section) => section.type)),
+    // A HOME_HERO whose config its renderer rejects shows nothing, so it must
+    // not make NEXT_UP step aside for a hero that is not there.
+    plannedSectionTypes: shownSectionTypes(plan, {
+      HOME_HERO: (config) => parseHomeHeroConfig(config) !== null,
+    }),
     eventsColumnLinks,
     legalLinks,
   };

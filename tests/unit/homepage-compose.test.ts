@@ -9,6 +9,7 @@ import {
   planHomepage,
   RENDERABLE_SECTION_TYPES,
   renderHomepage,
+  shownSectionTypes,
 } from "@/lib/homepage-compose";
 import {
   DEFAULT_SECTION_ORDER,
@@ -285,5 +286,25 @@ describe("renderHomepage", () => {
     expect(output).toEqual([]);
     expect(hero).not.toHaveBeenCalled();
     expect(news).not.toHaveBeenCalled();
+  });
+});
+
+describe("shownSectionTypes", () => {
+  const accepts = { HOME_HERO: (config: unknown) => (config as { ok?: boolean })?.ok === true };
+
+  it("counts a HOME_HERO only when its renderer accepts the config", () => {
+    const plan = [
+      { type: "HOME_HERO", config: { ok: false } },
+      { type: "NEXT_UP", config: {} },
+    ];
+    expect([...shownSectionTypes(plan, accepts)]).toEqual(["NEXT_UP"]);
+    expect(shownSectionTypes([{ type: "HOME_HERO", config: { ok: true } }], accepts).has("HOME_HERO")).toBe(true);
+  });
+
+  it("counts every other type as planned", () => {
+    expect([...shownSectionTypes([{ type: "HERO", config: {} }, { type: "CONTACT", config: {} }])]).toEqual([
+      "HERO",
+      "CONTACT",
+    ]);
   });
 });
