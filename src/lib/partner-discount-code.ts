@@ -88,6 +88,20 @@ export function normalizeDiscountCodeParam(
   return code;
 }
 
+/**
+ * The message to show when a link carries a `?code=` that isn't a code
+ * shape (e.g. `CED%2025`). Null when there is no code or it looks valid.
+ * Nothing is applied either way, so registration continues at full price.
+ */
+export function discountCodeParamError(
+  raw: string | string[] | null | undefined
+): string | null {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== 'string' || !value.trim()) return null;
+  if (normalizeDiscountCodeParam(value)) return null;
+  return "The discount code in your link didn't work. Type your code below and apply it.";
+}
+
 /** Discount label for a code, e.g. "25% off". Null when it gives nothing off. */
 export function partnerDiscountLabel(code: {
   discountPercent: number | null;

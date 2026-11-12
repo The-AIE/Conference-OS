@@ -10,7 +10,8 @@
  * - `pending` is true until that validation settles, so the form can refuse
  *   to submit and nobody is charged full price by clicking early.
  * - `release()` hands the field to the person: once they edit, apply, or
- *   remove a code themselves, a slower link result is ignored.
+ *   remove a code themselves, `pending` clears at once and a slower link
+ *   result is ignored.
  * - A failed validation reports through `onError`, and nothing is applied,
  *   so registration continues at full price.
  */
@@ -65,8 +66,11 @@ export function useLinkedDiscountCode<T>({
       .finally(() => setPending(false));
   }, [linkCode]);
 
+  // Taking over the field also ends the wait, so a slow or hung link check
+  // never keeps the form from submitting.
   const release = useCallback(() => {
     ownsField.current = false;
+    setPending(false);
   }, []);
 
   return { pending, release };

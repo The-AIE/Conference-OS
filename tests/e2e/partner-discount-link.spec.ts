@@ -8,13 +8,14 @@ import { nanoid } from 'nanoid';
 import { createPrismaClient } from '@/lib/prisma-factory';
 import { PARTNER_DISCOUNT_CODE_KEY } from '@/lib/partner-discount-code';
 import { slugify } from '@/lib/slug';
+import { applyDiscountCents } from '@/lib/ticket-price';
 
 const prisma = createPrismaClient();
 
 test.afterAll(async () => prisma.$disconnect());
 
 // #27: a community partner's page links to registration with their code, and
-// the price shown there is the price checkout charges.
+// the price shown there is the price checkout charges for the saved order.
 test('partner page Register link applies the partner code at the checkout price', async ({
   page,
 }, testInfo) => {
@@ -84,12 +85,34 @@ test('partner page Register link applies the partner code at the checkout price'
     await expect(page.getByText('$75.00', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Proceed to Checkout' })).toBeEnabled();
 
-    // The checkout's own quote for the same code and ticket is the same price.
-    const quote = await page.request.get(
-      `/api/events/${event.slug}/tickets/validate-discount?code=${code}&ticketTypeId=${event.ticketTypes[0].id}`,
+    // Register and follow the order to checkout. The hand-off to
+    // /api/checkout is stubbed (no Stripe here); the saved registration is
+    // what that route prices, with the same applyDiscountCents call.
+    await page.route(/\/api\/checkout\?/, (route) =>
+      route.fulfill({ status: 200, contentType: 'text/html', body: '<p>checkout stub</p>' }),
     );
-    expect(quote.ok()).toBe(true);
-    expect(await quote.json()).toMatchObject({ discountedPrice: 7500 });
+    const checkoutRequest = page.waitForRequest((request) =>
+      new URL(request.url()).pathname === '/api/checkout',
+    );
+    await page.getByPlaceholder('John', { exact: true }).fill('Pat');
+    await page.getByPlaceholder('Doe', { exact: true }).fill('Partner');
+    await page
+      .getByPlaceholder('john@example.com', { exact: true })
+      .fill(`registrant-${unique.toLowerCase()}@example.com`);
+    await page.getByRole('checkbox', { name: /Terms of Service/i }).check();
+    await page.getByRole('button', { name: 'Proceed to Checkout' }).click();
+
+    const registrationId = new URL((await checkoutRequest).url()).searchParams.get(
+      'registrationId',
+    );
+    expect(registrationId).toBeTruthy();
+    const registration = await prisma.registration.findUniqueOrThrow({
+      where: { id: registrationId! },
+      include: { ticketType: true, discountCode: true },
+    });
+    expect(registration).toMatchObject({ status: 'PENDING', discountCodeId: discount.id });
+    // $75.00 shown on the form is $75.00 charged.
+    expect(applyDiscountCents(registration.ticketType.price, registration.discountCode)).toBe(7500);
   } finally {
     await prisma.event.delete({ where: { id: event.id } });
     await prisma.sponsor.delete({ where: { id: sponsor.id } }).catch(() => undefined);

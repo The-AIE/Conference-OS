@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   PARTNER_DISCOUNT_CODE_KEY,
+  discountCodeParamError,
   isPartnerDiscountCodeLive,
   mergePartnerDiscountCodeId,
   normalizeDiscountCodeParam,
@@ -79,6 +80,22 @@ describe('normalizeDiscountCodeParam (?code= on /register)', () => {
     expect(normalizeDiscountCodeParam('<script>')).toBeNull();
     expect(normalizeDiscountCodeParam('CED 25')).toBeNull();
     expect(normalizeDiscountCodeParam('A'.repeat(65))).toBeNull();
+  });
+});
+
+describe('discountCodeParamError (malformed ?code= on /register)', () => {
+  it('reports a code-shaped param that is not a valid code', () => {
+    const message = "The discount code in your link didn't work. Type your code below and apply it.";
+    expect(discountCodeParamError('CED 25')).toBe(message);
+    expect(discountCodeParamError(['<script>'])).toBe(message);
+    expect(discountCodeParamError('A'.repeat(65))).toBe(message);
+  });
+
+  it('says nothing when there is no code or the code looks valid', () => {
+    expect(discountCodeParamError(null)).toBeNull();
+    expect(discountCodeParamError(undefined)).toBeNull();
+    expect(discountCodeParamError('   ')).toBeNull();
+    expect(discountCodeParamError('ced25')).toBeNull();
   });
 });
 

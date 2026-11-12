@@ -76,11 +76,27 @@ describe('useLinkedDiscountCode (#27 ?code= on /register)', () => {
     );
 
     act(() => result.current.release());
+    // The form can submit right away, before the slow check settles.
+    expect(result.current.pending).toBe(false);
     await act(async () => {
       pendingResult.resolve({ data: { id: 'dc_1', discountPercent: 25 } });
     });
 
     expect(onApplied).not.toHaveBeenCalled();
+    expect(result.current.pending).toBe(false);
+  });
+
+  it('a link check that never settles does not block the form after release', () => {
+    const { result } = renderHook(() =>
+      useLinkedDiscountCode<Code>({
+        linkCode: 'CED25',
+        validate: () => new Promise(() => undefined),
+        onApplied: vi.fn(),
+        onError: vi.fn(),
+      })
+    );
+    expect(result.current.pending).toBe(true);
+    act(() => result.current.release());
     expect(result.current.pending).toBe(false);
   });
 

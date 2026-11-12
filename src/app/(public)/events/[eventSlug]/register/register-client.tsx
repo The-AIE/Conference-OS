@@ -5,7 +5,10 @@
  */
 
 import { useMemo, useState } from 'react';
-import { normalizeDiscountCodeParam } from '@/lib/partner-discount-code';
+import {
+  discountCodeParamError,
+  normalizeDiscountCodeParam,
+} from '@/lib/partner-discount-code';
 import { useLinkedDiscountCode } from './use-linked-discount-code';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
@@ -131,7 +134,12 @@ export default function RegisterClient({
   const [taxId, setTaxId] = useState('');
   const [invoiceRequestKey] = useState(() => crypto.randomUUID());
   const [answers, setAnswers] = useState<RegistrationAnswerInput>({});
-  const [error, setError] = useState(searchParams.get('error') || '');
+  const [error, setError] = useState(
+    () =>
+      searchParams.get('error') ||
+      discountCodeParamError(searchParams.get('code')) ||
+      ''
+  );
   const [loading, setLoading] = useState(false);
   const [validatingCode, setValidatingCode] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
