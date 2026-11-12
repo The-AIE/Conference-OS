@@ -3,7 +3,7 @@
 **Audience:** operators wiring Slack/Discord and testing SLA / auto-ack safely.  
 **Agents:** documentation and code only. Do **not** create production webhooks or change Production env without Mark.
 
-Related: [#879](https://github.com/The-AIE/conference-os/issues/879) ·
+Related: #879 ·
 [`support-inbound-setup.md`](./support-inbound-setup.md) ·
 [`feature-walkthroughs/support-desk.md`](../feature-walkthroughs/support-desk.md)
 

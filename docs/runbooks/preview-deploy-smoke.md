@@ -1,8 +1,8 @@
 # Preview-deploy smoke lane
 
-**Issue:** [#1289](https://github.com/The-AIE/conference-os/issues/1289)
+**Issue:** #1289
 **Workflow:** `.github/workflows/preview-deploy-smoke.yml` · **Suite:** `tests/preview-deploy/` (own `playwright.preview.config.ts`)
-**First green run:** [31891948954](https://github.com/The-AIE/conference-os/actions/runs/31891948954) (2026-08-15, 9 passed / 1 loud Stripe skip)
+**First green run:** 31891948954 (2026-08-15, 9 passed / 1 loud Stripe skip)
 
 The only CI lane that executes the deployed app: public-route render assertions
 plus the Stripe TEST-mode checkout happy path, run against the Vercel Preview

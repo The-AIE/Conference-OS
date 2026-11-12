@@ -25,6 +25,15 @@ Docs decay here in days, not months — this repo took ~1,000 commits in its fir
 eleven days. Treat any undated claim older than the code it describes as
 suspect.
 
+## Issue numbers in this tree
+
+ConferenceOS was developed in a private tracker before this repository was
+published. Issue and pull request numbers written in docs, code comments,
+commit messages, and test names before November 12, 2026 (for example
+"issue #89" or "#1348") refer to that pre-publication tracker. They are
+historical provenance, not links: the same numbers in this repository's
+tracker are unrelated items. New references point at this repository.
+
 ## Where to go
 
 ### If you are a person setting this up
@@ -55,7 +64,8 @@ suspect.
 
 ### Planning
 `docs/BACKLOG.md` and GitHub issues are the live plan. `docs/STATUS.md` is
-generated. `docs/MILESTONES.md` is the phase view. Triage open issues by
+generated. `docs/MILESTONES.md` is the historical phase view from the
+pre-publication tracker. Triage open issues by
 **decision** (build / park / decline / needs-decision), not only by
 implementation: [`runbooks/backlog-triage.md`](./runbooks/backlog-triage.md)
 (#777).

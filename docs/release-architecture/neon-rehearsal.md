@@ -1,6 +1,6 @@
 # Neon schema rehearsal (CI)
 
-**Issue:** [#585](https://github.com/The-AIE/conference-os/issues/585) (apply) + [#1417](https://github.com/The-AIE/conference-os/issues/1417) (executed rollback)  
+**Issue:** #585 (apply) + #1417 (executed rollback)  
 **Pipeline stage:** Rehearsal in [staged-promotion-pipeline.md](./staged-promotion-pipeline.md)  
 **Workflow:** `.github/workflows/neon-schema-rehearsal.yml` (`pull_request_target` caller) → `.github/workflows/neon-rehearsal-cow.yml` (reusable, pinned to a 40-hex SHA) → five jobs (`provision`, `apply`, `rehearse`, `verify`, `cleanup`) so `NEON_API_KEY` never shares a runner with PR code, PR migration SQL is applied with trusted prisma as data, and rollback runs on a runner that never executed PR code. Git-only migration guards remain in `.github/workflows/schema-migration-guard.yml` (`pull_request`) and do not receive `NEON_API_KEY`.
 

@@ -1,7 +1,7 @@
 # Runbook: Production error tracking + alerting (Sentry)
 
-**Issues:** [#589](https://github.com/The-AIE/conference-os/issues/589),
-[#96](https://github.com/The-AIE/conference-os/issues/96)  
+**Issues:** #589,
+#96  
 **Audience:** Mark / operators during event week  
 **Related:** [uptime-status.md](./uptime-status.md), [mcp-monitoring.md](./mcp-monitoring.md), [production-setup.md](./production-setup.md)
 

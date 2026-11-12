@@ -22,8 +22,8 @@ generated > prose). *(Note: `docs/FEATURE-BACKLOG.md` references a phased
 | What is the product, for whom, and why? | [`PRD.md`](./PRD.md) | Canonical, shareable |
 | What words do we use publicly? | [`PRODUCT-POSITIONING.md`](./PRODUCT-POSITIONING.md) | Approved language |
 | What exactly is 1.0? | [`MVP-1.0.md`](./MVP-1.0.md) | Scope + standing decisions |
-| What does it look like? | [`/DESIGN.md`](../DESIGN.md) | Contract-tested tokens (product brand); tenant contracts tracked in [#1152](https://github.com/The-AIE/conference-os/issues/1152) |
-| What are we building right now? | [`MILESTONES.md`](./MILESTONES.md) + [live boards](https://github.com/The-AIE/conference-os/milestones) | Execution |
+| What does it look like? | [`/DESIGN.md`](../DESIGN.md) | Contract-tested tokens (product brand); tenant contracts tracked in #1152 |
+| What are we building right now? | This repository's [issues](https://github.com/The-AIE/conference-os/issues) and pull requests; [`MILESTONES.md`](./MILESTONES.md) is the historical phase view | Execution |
 | What have we thought about but not committed? | [`BACKLOG.md`](./BACKLOG.md) (F/R/I series + decisions log), [`FEATURE-BACKLOG.md`](./FEATURE-BACKLOG.md) (B series) | Idea layers |
 | What did buyers tell us? | `conferenceos-website` repo: `docs/POSITIONING.md`, `docs/BUYER-COMPLAINTS-2026-07-31.md` | Research |
 | How do agents work here? | [`/AGENTS.md`](../AGENTS.md) | Contract |
@@ -74,7 +74,7 @@ writes — 1.0-track, the product story's biggest credibility risk until shipped
 | Decision | Where it stands | Surfaces in |
 |---|---|---|
 | Commit Venus (2.0) scope as a release definition | Open — five EPICs are candidates, nothing committed | MILESTONES.md, PRD §8 |
-| Open-source under AGPL-3.0 | **DECIDED at portfolio level** (Mark, 2026-08-05 — chatterbuilt `DECISIONS.md` #34; license reversed from Apache-2.0 to AGPL-3.0 on 2026-08-28 to close the hosted-competitor loophole, same reasoning as Firecrawl.dev): open-source ConferenceOS under AGPL-3.0; revenue = the ConferenceOS integration package sold as part of Chatterbuilt. Release prep/execution is what remains open | [#1071](https://github.com/The-AIE/conference-os/issues/1071) |
+| Open-source under AGPL-3.0 | **DECIDED at portfolio level** (Mark, 2026-08-05 — chatterbuilt `DECISIONS.md` #34; license reversed from Apache-2.0 to AGPL-3.0 on 2026-08-28 to close the hosted-competitor loophole, same reasoning as Firecrawl.dev): open-source ConferenceOS under AGPL-3.0; revenue = the ConferenceOS integration package sold as part of Chatterbuilt. Release prep/execution is what remains open | #1071 |
 | Native ticketing return timing | Standing decision: ~Oct 2026 when the design event's sales open | MVP-1.0.md, theme 1 |
 | Productization gate — when does "sellable to others" become scheduled work? | Explicitly post-1.0-metrics; not scheduled | PRD §8 |
 | Business model / pricing | Deliberately absent from the PRD (2026-08-07) | — |

@@ -11,8 +11,8 @@ evidence table at the bottom is filled with dates and redacted fingerprints.
 
 Related:
 
-- Blocks-launch issue: [#229](https://github.com/The-AIE/conference-os/issues/229)
-- Predecessor isolation: [#88](https://github.com/The-AIE/conference-os/issues/88)
+- Blocks-launch issue: #229
+- Predecessor isolation: #88
   (Preview/Development cut over to `the nonproduction resource named in the committed install map`)
 - Canonical deploy map: [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
 - Install / operator notes: [`docs/runbooks/production-setup.md`](./production-setup.md)

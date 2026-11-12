@@ -1,6 +1,12 @@
 # ConferenceOS execution milestones
 
-Canonical **execution** plan. Scope and rationale live in
+> **Historical.** This file records the milestone scheme used in the
+> pre-publication tracker (July–November 2026). Those milestone boards and the
+> issue numbers below are not part of this repository's tracker (see
+> [Issue numbers in this tree](./README.md#issue-numbers-in-this-tree)). For
+> current work, use this repository's issues and pull requests.
+
+Canonical **execution** plan at the time. Scope and rationale live in
 [`docs/MVP-1.0.md`](./MVP-1.0.md) — this file is the operational layer: which board to
 pull from, and the rules for working it.
 
@@ -20,13 +26,13 @@ pull from, and the rules for working it.
 > before this reorg and are not fixed here. Don't trust their milestone-filtered output until
 > updated; use `gh issue list --milestone "Mercury (1.0)"` etc. directly in the meantime.
 
-Live boards (always prefer GitHub over this file for counts):
+Boards as of 2026-07-30 in the pre-publication tracker:
 
-| Milestone | Open | Meaning | Board |
-|-----------|-----:|---------|--------|
-| **Mercury (1.0)** | 46 | The current active push — everything not explicitly deferred | https://github.com/The-AIE/conference-os/milestone/1 |
-| **Venus (2.0)** | 0 | Reserved for the next release; scope not yet defined | https://github.com/The-AIE/conference-os/milestone/2 |
-| **Earth (3.0)** | 10 | The `later`-labeled parking lot — deliberately deferred EPICs | https://github.com/The-AIE/conference-os/milestone/3 |
+| Milestone | Open | Meaning |
+|-----------|-----:|---------|
+| **Mercury (1.0)** | 46 | The current active push — everything not explicitly deferred |
+| **Venus (2.0)** | 0 | Reserved for the next release; scope not yet defined |
+| **Earth (3.0)** | 10 | The `later`-labeled parking lot — deliberately deferred EPICs |
 
 Re-derive full status anytime — **note the milestone-filtering options on this script are stale
 (M0–M3 only, see the known-gap callout above); its non-milestone output may still be useful, but

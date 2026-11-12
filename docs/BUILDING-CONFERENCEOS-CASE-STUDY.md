@@ -119,7 +119,7 @@ All figures in this section stop at the dated snapshot commit
 | Bounded change size | Five files at the median; 451 of 885 PRs touched at most five files; 17 files at the 90th percentile | The mature delivery system increasingly favored narrow seams | File count does not measure conceptual risk |
 | Recorded PR churn | 672,701 additions and 85,766 deletions across merged PRs | The history contains about 758,000 line-change events | Revisions count the same line more than once and include generated files, lockfiles, tests, and docs |
 | Test surface | 820 test/spec files and about 177,000 test lines versus about 315,000 source lines | Verification became a first-class body of work, roughly 56 test lines per 100 source lines | This is not statement, branch, or mutation coverage |
-| Exact-head full suite | 7,517 passing tests and 15 tracked todos in [CI run 33361438397](https://github.com/The-AIE/conference-os/actions/runs/33361438397) at `e2e7a25d0698bd2fccc1b4387edbd8e93a47b3e2` | A real shared runner executed the broad suite on the visual-handbook candidate | A passing suite proves only the properties the tests encode |
+| Exact-head full suite | 7,517 passing tests and 15 tracked todos in CI run 33361438397 at `e2e7a25d0698bd2fccc1b4387edbd8e93a47b3e2` | A real shared runner executed the broad suite on the visual-handbook candidate | A passing suite proves only the properties the tests encode |
 
 The speed figures are striking, but the boundedness figures matter just as
 much. A median of five files per PR is evidence that the system moved away from
@@ -254,24 +254,24 @@ What did these reviews catch? The authenticated FAIL records include concrete,
 reachable defects such as:
 
 - preview cleanup that protected the wrong branch names and counted HTTP errors
-  as successful deletions ([#1015](https://github.com/The-AIE/conference-os/pull/1015));
+  as successful deletions (#1015);
 - a provider self-review path that could machine-approve its own implementation
-  ([#1009](https://github.com/The-AIE/conference-os/pull/1009));
+  (#1009);
 - a cache that claimed to prevent a thundering herd but did not deduplicate
-  concurrent in-flight requests ([#1021](https://github.com/The-AIE/conference-os/pull/1021));
+  concurrent in-flight requests (#1021);
 - a supposedly fail-open review workflow that exited red on network or malformed
-  provider responses ([#1011](https://github.com/The-AIE/conference-os/pull/1011));
+  provider responses (#1011);
 - rejected or deleted uploads that could leave vendor-stored objects behind
-  ([#1025](https://github.com/The-AIE/conference-os/pull/1025));
+  (#1025);
 - a merge token choice that could suppress post-merge workflows, plus mutable
   evidence and dependency-risk bypasses
-  ([#1033](https://github.com/The-AIE/conference-os/pull/1033));
+  (#1033);
 - an older carried PASS that could override a current-head FAIL
-  ([#1032](https://github.com/The-AIE/conference-os/pull/1032));
+  (#1032);
 - secret-bearing browser tests that could execute code from an untrusted branch
-  ([#1345](https://github.com/The-AIE/conference-os/pull/1345)); and
+  (#1345); and
 - a rewritten, already-applied migration that created database drift
-  ([#1353](https://github.com/The-AIE/conference-os/pull/1353)).
+  (#1353).
 
 Not every FAIL was an application bug. Review also rejected stale heads, missing
 evidence, contradictory operator instructions, legal-signoff ambiguity, and
@@ -287,10 +287,10 @@ operating strength differed.
 **Snyk produced a useful point-in-time triage, not continuous enforcement at
 the snapshot.** A recorded 2026-07-27 Snyk CLI scan reported 113 Snyk Code
 findings and 12 software-composition findings. Issue
-[#860](https://github.com/The-AIE/conference-os/issues/860) records 101 of the
+#860 records 101 of the
 113 code findings as noise and a post-triage baseline of 10 real SAST findings
 plus 12 SCA findings, all tracked. Issue
-[#859](https://github.com/The-AIE/conference-os/issues/859) records a useful
+#859 records a useful
 example: an MD5 warning was correct syntactically but not a vulnerability
 because Mailchimp requires that digest as an API address, not as a security
 control. The resulting `.snyk` policy scoped suppressions by rule and path with
@@ -302,7 +302,7 @@ preserves the issue's stated baseline rather than presenting it as an
 independently reconstructed unique-finding count. Second, Snyk's GitHub Actions
 steps were optional and report-only. Logs sampled on July 29, August 7, August
 17, August 27, and exact-snapshot security run
-[33361438396](https://github.com/The-AIE/conference-os/actions/runs/33361438396)
+33361438396
 all report `SNYK_TOKEN not configured`, so the steps skipped fail-open. The
 defensible conclusion is: **Snyk improved a manual triage and the future CI
 design; it was not an operating continuous control at the snapshot.**
@@ -447,14 +447,14 @@ minutes to adjudicate, and whether the defect would have escaped another layer.
 ### The governance system was designed better than it was enforced
 
 A post-snapshot 1.0 closeout audit flagged eight merged PRs—
-[#1767](https://github.com/The-AIE/conference-os/pull/1767),
-[#1769](https://github.com/The-AIE/conference-os/pull/1769),
-[#1771](https://github.com/The-AIE/conference-os/pull/1771),
-[#1774](https://github.com/The-AIE/conference-os/pull/1774),
-[#1780](https://github.com/The-AIE/conference-os/pull/1780),
-[#1781](https://github.com/The-AIE/conference-os/pull/1781),
-[#1782](https://github.com/The-AIE/conference-os/pull/1782), and
-[#1784](https://github.com/The-AIE/conference-os/pull/1784)—for unresolved
+#1767,
+#1769,
+#1771,
+#1774,
+#1780,
+#1781,
+#1782, and
+#1784—for unresolved
 owner-command and/or independent exact-head evidence exceptions. This is not a
 count of code defects, and several merges had otherwise valid CI or review
 work. It is evidence that a policy expressed as comments and bot-postable
@@ -750,10 +750,10 @@ release. That distinction is central to this case study.
 
 The visual handbook itself is a good example. The initial request sounded like
 “write complete documentation with screenshots” and “make help contextual.” It
-became issue [#1770](https://github.com/The-AIE/conference-os/issues/1770) with
+became issue #1770 with
 explicit roles, screenshot provenance, privacy limits, link integrity, and no
 schema or authorization changes. Pull request
-[#1771](https://github.com/The-AIE/conference-os/pull/1771) ultimately delivered
+#1771 ultimately delivered
 18,516 words across `docs/user`, 14 real fictional-data screenshots,
 contextual help mapped to the exact organizer route, a safer Markdown renderer,
 and deterministic coverage for every registered organizer navigation surface.
@@ -1793,7 +1793,7 @@ Adjust the process from evidence, not loyalty to a tool.
 
 The quantitative section was reconstructed on 2026-08-31 from immutable git
 objects and live GitHub records. Issue
-[#1785](https://github.com/The-AIE/conference-os/issues/1785) preserves the
+#1785 preserves the
 bounded documentation contract. The measurements use these definitions:
 
 | Measure | Method |
